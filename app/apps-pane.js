@@ -56,15 +56,21 @@ function createAppsPane(deps) {
   function noteInput(input) {
     if (!input || typeof input !== 'object') return;
     const key = typeof input.key === 'string' ? input.key : '';
-    const real = input.type === 'mouseUp'
-      || (input.type === 'keyDown' && (key === 'Enter' || key === ' ' || input.keyCode === 'Enter' || input.keyCode === 'Space' || input.keyCode === 'Return'));
-    if (real) lastInput = { time: now(), used: new Set() };
+    // Windows delivers a real key press as `rawKeyDown` (then `char`); `keyDown` is what CDP sends.
+    const mouse = input.type === 'mouseUp';
+    const real = mouse
+      || ((input.type === 'keyDown' || input.type === 'rawKeyDown') && (key === 'Enter' || key === ' ' || input.keyCode === 'Enter' || input.keyCode === 'Space' || input.keyCode === 'Return'));
+    if (real) lastInput = { time: now(), used: new Set(), mouse };
   }
   // One gesture allows one save and one open (the button saves an edited folder link, then opens).
+  // The gesture is window-wide: any real mouse release, Enter or Space in Mako's window in the last
+  // 3 seconds, typing in a terminal pane included. Opening the pane needs a mouse release, so typing
+  // alone never opens it (review run 1 on PR #750).
   function takeGesture(purpose) {
     const g = lastInput;
     if (purpose !== 'save' && purpose !== 'open') return false;
     if (!g || g.used.has(purpose) || now() - g.time > GESTURE_MS || now() < g.time) return false;
+    if (purpose === 'open' && !g.mouse) return false;
     g.used.add(purpose);
     return true;
   }
@@ -219,22 +225,25 @@ function createAppsPane(deps) {
     }
   }
 
-  function removeCreated(created) {
+  // `retry`: rmSync's retries wait synchronously on Mako's main process, so the pass before the
+  // kill (the pane's process still holds its folder on Windows) tries each entry once, and the exit
+  // pass, after the process is gone, retries (review run 1 on PR #750).
+  function removeCreated(created, retry = true) {
     const failures = [];
     for (const entry of [...created].reverse()) {
       try {
         if (entry.file) fsx.rmSync(entry.file, { force: true });
-        else if (entry.dir) fsx.rmSync(entry.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+        else if (entry.dir) fsx.rmSync(entry.dir, retry ? { recursive: true, force: true, maxRetries: 3, retryDelay: 100 } : { recursive: true, force: true });
       } catch (error) { failures.push({ entry, code: error && error.code ? error.code : 'error' }); }
     }
     return failures;
   }
 
   // Closing the pane ends its apps: its list (so the guard refuses every call) and its folder go.
-  function release(paneKey) {
+  function release(paneKey, { retry = true } = {}) {
     const entry = open.get(paneKey);
     if (!entry) return { ok: true, released: false };
-    const failures = removeCreated(entry.created);
+    const failures = removeCreated(entry.created, retry);
     // What couldn't go yet (Windows holds a running process's folder) stays listed for the next try.
     if (failures.length) {
       open.set(paneKey, { created: failures.map((f) => f.entry) });

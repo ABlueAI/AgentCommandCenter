@@ -69,7 +69,13 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     t.click(); t.tick(GESTURE_MS + 1);
     assert(!t.pane.takeGesture('open'), 'gesture: a click older than the window is spent');
     t.pane.noteInput({ type: 'keyDown', key: 'Enter' });
-    assert(t.pane.takeGesture('open'), 'gesture: Enter on the button counts');
+    assert(!t.pane.takeGesture('open') && t.pane.takeGesture('save'), 'gesture: Enter saves an edited link but never opens the pane (typing in a terminal is window-wide input)');
+    t.tick(4000);
+    t.pane.noteInput({ type: 'rawKeyDown', key: 'Enter' });
+    assert(t.pane.takeGesture('save'), 'gesture: a real Windows key press (rawKeyDown) counts for a save');
+    t.tick(4000);
+    t.pane.noteInput({ type: 'rawKeyDown', key: 'a' });
+    assert(!t.pane.takeGesture('save'), 'gesture: a letter key never counts');
     t.click();
     assert(!t.pane.takeGesture('anything'), 'gesture: an unknown purpose never counts');
     t.tick(GESTURE_MS + 1);
@@ -125,8 +131,8 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     const settings = JSON.parse(r.args[r.args.indexOf('--settings') + 1]);
     assert(JSON.stringify(settings.allowedMcpServers) === JSON.stringify([{ serverUrl: policy.getApp('google-drive').serverUrl }]),
       'open: only the ticked app; a planted .mcp.json or project setting adds nothing');
-    assert(!r.args.includes('--strict-mcp-config') && r.args.includes('--no-chrome') && r.args[r.args.indexOf('--tools') + 1] === 'Read,Glob,Grep,ToolSearch',
-      'open: the launch line has only Read, Glob, Grep and ToolSearch');
+    assert(!r.args.includes('--strict-mcp-config') && r.args.includes('--no-chrome') && r.args[r.args.indexOf('--tools') + 1] === 'ToolSearch',
+      'open: the launch line has only ToolSearch');
     for (const tool of ['Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'Agent', 'Skill', 'Write', 'Edit', 'SendMessage']) {
       assert(!r.args[r.args.indexOf('--tools') + 1].includes(tool) && settings.permissions.deny.includes(tool), `open: ${tool} is absent and denied`);
     }
@@ -208,9 +214,19 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     const none = await t.pane.prepare(req(), 'apps-pty12');
     assert(!none.ok && /No app is ticked/.test(none.error), 'fail closed: no ticked app refuses');
     // The apps folder inside a project refuses.
-    const inside = make({ userDataDir: path.join(repo, 'ud') });
+    // A saved, ticked choice, so prepare reaches the folder check (review run 1 on PR #750).
+    const ticked = { loadProfile: async () => ({ state: 'ok', apps: ['google-drive'], driveFolderId: FOLDER }) };
+    const tickedProfiles = Object.assign({}, profiles, ticked);
+    const inside = make({ userDataDir: path.join(repo, 'ud'), profiles: tickedProfiles });
     const insideR = await inside.pane.prepare(req(), 'apps-pty13');
-    assert(!insideR.ok, 'fail closed: a user data folder inside the project refuses');
+    assert(!insideR.ok && /inside a project/.test(insideR.error), 'fail closed: a user data folder inside the project refuses at the folder check');
+    const underRoot = make({ userDataDir: path.join(projectsRoot, 'mako-ud'), profiles: tickedProfiles });
+    const underRootR = await underRoot.pane.prepare(req(), 'apps-pty14');
+    assert(!underRootR.ok && /inside a project/.test(underRootR.error), 'fail closed: a user data folder in the projects root, outside the selected project, refuses');
+    const control = make({ profiles: tickedProfiles });
+    const controlR = await control.pane.prepare(req(), 'apps-pty15');
+    assert(controlR.ok, 'control: the same ticked choice with user data outside every project opens');
+    if (controlR.ok) control.pane.release('apps-pty15');
   }
 
   // ---- Windows holds a running process's folder: the list goes at once, the folder on exit ----
@@ -269,6 +285,10 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     assert(/handleTrustedIpc\('apps-choice-save', \(req\) => appsPaneController\(\)\.saveChoice\(req\)\);/.test(main), 'wiring: a save is gated the same way');
     assert(/try \{ connectorGuardSource = fs\.readFileSync\(CONNECTOR_GUARD\); \}/.test(main) && /'hooks', 'connector-guard\.js'/.test(main), 'wiring: the guard is read once at start-up from scripts/hooks');
     assert(fs.existsSync(path.join(__dirname, '..', 'scripts', 'hooks', 'connector-guard.js')), 'wiring: S99\'s guard script is present');
+    const rend = fs.readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8');
+    assert(/if \(!appsPane && window\.ccAuthorityChoice\.routeLaunch\(opts, state\.authority\) === 'cloud'\)/.test(rend)
+      && /S96's apps pane has no authority level either and starts locally at every level, Maximum/.test(fs.readFileSync(path.join(__dirname, 'authority-level.js'), 'utf8')),
+      'authority: the apps pane starts locally at every level, Maximum included, and authority-level.js says so (PR #750 decision)');
   }
 
   fs.rmSync(tmp, { recursive: true, force: true });

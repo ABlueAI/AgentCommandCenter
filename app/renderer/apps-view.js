@@ -114,8 +114,11 @@
       } catch { res = { ok: false, error: 'Mako could not save the choice.' }; }
       busy = false;
       if (!res || res.ok !== true) {
-        status((res && res.error) || 'Mako could not save the choice.', 'error');
+        const refused = (res && res.error) || 'Mako could not save the choice.';
+        status(refused, 'error');
+        // Reload the saved choice, then show the refusal again: refresh() sets its own status.
         await refresh();
+        status(refused, 'error');
         return false;
       }
       saved = { apps: res.apps.filter((a) => a.ticked).map((a) => a.id), driveFolderId: res.driveFolderId || null };

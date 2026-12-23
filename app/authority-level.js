@@ -16,6 +16,10 @@
 // authority, and plan mode would stop them writing their reports. Codex, Gemini, Video Scout and
 // shell panes have no Claude permission mode. For those, a level other than Maximum is recorded as
 // not applied (`applied: false`, shown in the Logs tab by the caller), never silently changed.
+// S96's apps pane has no authority level either and starts locally at every level, Maximum
+// included: its fence (only ToolSearch and the ticked apps' read and draft tools, S99's guard, an
+// empty Mako-owned folder) is its authority, it needs Blue's own Claude sign-in on this PC, and only
+// his click in Mako opens it (PR #750; review run 1).
 
 // #510 / #517: the read-only roles (pure, no I/O), never switched to auto mode.
 const { READ_ONLY_ROLES } = require('./read-only-roles');

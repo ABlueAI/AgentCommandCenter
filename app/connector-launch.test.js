@@ -119,9 +119,9 @@ const guard = {
   assert(!launch.flags.includes('--strict-mcp-config') && !('disableClaudeAiConnectors' in s) && !('syncClaudeAiPlugins' in s)
     && !('ENABLE_CLAUDEAI_MCP_SERVERS' in launch.env), 'apps pane: none of the off switches (they would hide the ticked app)');
   const toolsAt = launch.flags.indexOf('--tools');
-  assert(toolsAt !== -1 && launch.flags[toolsAt + 1] === 'Read,Glob,Grep,ToolSearch' && launch.flags.includes('--no-chrome'),
-    'apps pane: only Read, Glob, Grep and ToolSearch, and no browser');
-  for (const tool of ['Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'Agent', 'Task', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit',
+  assert(toolsAt !== -1 && launch.flags[toolsAt + 1] === 'ToolSearch' && launch.flags.includes('--no-chrome'),
+    'apps pane: only ToolSearch, and no browser');
+  for (const tool of ['Read', 'Glob', 'Grep', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'Agent', 'Task', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit',
     'SendMessage', 'PushNotification', 'ReadMcpResourceTool', 'ListMcpResourcesTool', 'McpEvents', 'SlashCommand', 'Workflow']) {
     assert(s.permissions.deny.includes(tool) && !launch.flags[toolsAt + 1].split(',').includes(tool), `apps pane: ${tool} is denied by bare name and not in --tools`);
   }

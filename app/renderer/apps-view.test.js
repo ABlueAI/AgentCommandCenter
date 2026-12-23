@@ -123,6 +123,8 @@ function harness(over = {}) {
     boxes[0].fire('change');
     await settle(); await settle(); await settle();
     assert(t.calls.get.length === before + 1, 'save: a refusal reloads the saved choice');
+    assert(/Only your own click/.test(t.document.ids.appsStatus.textContent) && /error/.test(t.document.ids.appsStatus.className),
+      'save: the refusal is still shown after the reload');
   }
   {
     const t = harness();

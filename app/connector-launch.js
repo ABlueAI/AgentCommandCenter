@@ -32,12 +32,15 @@ const OFF_FLAGS = Object.freeze([STRICT_FLAG]);
 // the main chat's design names 2.1.352 as the floor). An older or unreadable version refuses.
 const MIN_CLAUDE_VERSION = '2.1.352';
 
-// The apps pane's only built-in tools (`--tools`), and the bare-name deny rules that keep every other
-// tool off even if `--tools` were ever ignored: shell, web, browser, publishing, messaging,
-// helper-agent, skill, file-write and task tools, and the MCP resource tools the `mcp__.*` guard
-// matcher can't see.
-const APPS_PANE_TOOLS = 'Read,Glob,Grep,ToolSearch';
+// The apps pane's only built-in tool (`--tools`), and the bare-name deny rules that keep every other
+// tool off even if `--tools` were ever ignored: file-read, shell, web, browser, publishing,
+// messaging, helper-agent, skill, file-write and task tools, and the MCP resource tools the
+// `mcp__.*` guard matcher can't see. Its folder is fresh and empty, so the file-read tools have no
+// use there; they are denied so nothing outside it can be read even if
+// `blockReadsOutsideWorkingDirectories` were not honoured (review run 1 on PR #750).
+const APPS_PANE_TOOLS = 'ToolSearch';
 const APPS_PANE_DENY = Object.freeze([
+  'Read', 'Glob', 'Grep', 'LS',
   'Bash', 'BashOutput', 'KillShell', 'KillBash', 'PowerShell', 'Monitor',
   'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'NotebookRead',
   'WebFetch', 'WebSearch',

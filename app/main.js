@@ -829,7 +829,8 @@ function createWindow() {
 app.whenReady().then(() => {
   loadStoredCredentials(); // decrypt stored credentials before any PTY can launch
   // S96: nothing is remembered as on: files a crashed run left for an apps pane are removed.
-  { const cleared = appsPaneController().clearLive(); if (!cleared.ok) tlog(`apps pane: ${cleared.error}`, 'error'); }
+  // Start-up runs before the window exists, so the line is queued for main-error (noteCredential).
+  { const cleared = appsPaneController().clearLive(); if (!cleared.ok) noteCredential(`apps pane: ${cleared.error}`); }
   // S84: the morning brief and evening summary check (start-up, then every minute).
   stopDailyNotes = dailyNotes.start();
   // S79: the safe phrase reads its hash and checks it against the digest on record. A problem is
@@ -3031,7 +3032,7 @@ const CONNECTOR_GUARD = path.join(SCRIPTS_DIR, 'hooks', 'connector-guard.js');
 // while Mako runs can't change the guard a pane uses. Missing: every apps pane refuses visibly.
 let connectorGuardSource = null;
 try { connectorGuardSource = fs.readFileSync(CONNECTOR_GUARD); }
-catch { tlog('apps pane: the connected-apps guard (scripts/hooks/connector-guard.js) is missing', 'error'); }
+catch { noteCredential('apps pane: the connected-apps guard (scripts/hooks/connector-guard.js) is missing'); }
 let appsPaneInstance = null;
 function appsPaneController() {
   appsPaneInstance ??= createAppsPane({
@@ -3070,12 +3071,19 @@ function refuseAppsPane(id, message) {
 function releaseAppsPane(id, final = false) {
   const key = appsPaneIds.get(id);
   if (!key) return;
-  const released = appsPaneController().release(key);
+  const released = appsPaneController().release(key, { retry: final });
   if (released.ok || final) appsPaneIds.delete(id);
   if (!released.ok && final) {
     tlog(`apps pane: ${released.error}`, 'error');
     if (win && !win.isDestroyed()) win.webContents.send('main-error', `Apps pane: ${released.error}`);
   }
+}
+// The two late refusals release a pane that never started; a removal that fails is said, not dropped.
+function releaseUnstarted(key) {
+  const released = appsPaneController().release(key);
+  if (released.ok) return;
+  tlog(`apps pane: ${released.error}`, 'error');
+  if (win && !win.isDestroyed()) win.webContents.send('main-error', `Apps pane: ${released.error}`);
 }
 // Closing ends its apps: the list and folder go whichever way the process ended.
 function onAppsPaneExit(id, p) {
@@ -3098,7 +3106,7 @@ handleTrustedIpc('apps-pane-open', async (id, req) => {
   const prepared = await appsPaneController().prepare(req, key);
   if (!prepared.ok) return refuseAppsPane(id, prepared.error);
   if (!pendingPaneIds.delete(id)) {
-    appsPaneController().release(key);
+    releaseUnstarted(key);
     return refuseAppsPane(id, 'The pane was closed before it started.');
   }
   // No pane-status enrolment, no agent git identity, no token: Tier 1, the scrub and the apps
@@ -3107,9 +3115,10 @@ handleTrustedIpc('apps-pane-open', async (id, req) => {
   let child;
   try {
     child = pty.spawn(prepared.exe, prepared.args, { name: 'xterm-256color', cols: req.cols, rows: req.rows, cwd: prepared.cwd, env });
-  } catch {
-    appsPaneController().release(key);
-    return refuseAppsPane(id, "Claude Code didn't start.");
+  } catch (error) {
+    releaseUnstarted(key);
+    const detail = boundedDetail(error && (error.code || error.message));
+    return refuseAppsPane(id, detail ? `Claude Code didn't start (${detail}).` : "Claude Code didn't start.");
   }
   ptys.set(id, child);
   startedPaneIds.add(id);

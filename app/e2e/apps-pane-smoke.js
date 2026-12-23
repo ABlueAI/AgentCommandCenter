@@ -10,7 +10,7 @@
 //
 // It checks: the Connected apps screen draws; a script's click (no real input) can neither save a
 // choice nor open the pane; Blue's real clicks save the choice and open the pane; the header names
-// the apps that are on; the launch line has only Read, Glob, Grep and ToolSearch, no browser, and
+// the apps that are on; the launch line has only ToolSearch, no browser, and
 // none of the off switches, with S99's guard; the pane runs in a Mako-owned folder with no token
 // and no saved prompt history; and closing the pane removes its list and folder.
 
@@ -122,7 +122,7 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
   if (!call) { fail('the stand-in Claude Code never started'); return failures; }
   const argv = call.argv;
   const after = (flag) => { const i = argv.indexOf(flag); return i === -1 ? undefined : argv[i + 1]; };
-  if (after('--tools') !== 'Read,Glob,Grep,ToolSearch') fail(`--tools is ${after('--tools')}`);
+  if (after('--tools') !== 'ToolSearch') fail(`--tools is ${after('--tools')}`);
   if (!argv.includes('--no-chrome')) fail('no --no-chrome');
   if (argv.includes('--strict-mcp-config')) fail('the apps pane has --strict-mcp-config (it would hide the ticked app)');
   let settings = null;
@@ -132,7 +132,7 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
     if ('disableClaudeAiConnectors' in settings || 'syncClaudeAiPlugins' in settings) fail('the apps pane carries an off switch');
     const pre = settings.hooks && settings.hooks.PreToolUse;
     if (!Array.isArray(pre) || pre.length !== 1 || pre[0].matcher !== 'mcp__.*' || pre[0].hooks[0].onFailure !== 'block') fail('the guard hook is not the one PreToolUse hook on mcp__.*, blocking');
-    for (const t of ['Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'Agent', 'Skill', 'Write', 'Edit']) {
+    for (const t of ['Read', 'Glob', 'Grep', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'Agent', 'Skill', 'Write', 'Edit']) {
       if (!settings.permissions.deny.includes(t)) fail(`${t} is not denied`);
     }
     if (settings.permissions.denyInsteadOfPrompting !== true || settings.permissions.blockReadsOutsideWorkingDirectories !== true) fail('pop-ups or outside reads are not off');

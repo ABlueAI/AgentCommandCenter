@@ -1,0 +1,122 @@
+'use strict';
+// S96 (PR #750, review run 1): runs main.js's own apps-pane-open handler, its refusals and its
+// cleanup, with injected fakes, so a later edit that drops a release or a refusal fails here and not
+// only in a source regex. Electron, node-pty and the filesystem stay out of it.
+
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+let passed = 0;
+let failed = 0;
+function assert(cond, label) {
+  if (cond) { process.stdout.write(`  ✓ ${label}\n`); passed++; }
+  else { process.stderr.write(`  ✗ FAIL: ${label}\n`); failed++; }
+}
+
+const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+const FROM = '// Apps panes by Mako pane id, for the close path.';
+const UNTIL = "ipcMain.handle('pty-reserve'";
+
+function harness({ gesture = true, prepared = null, spawnThrows = null, closeDuringPrepare = false, releaseFails = false } = {}) {
+  const calls = { prepare: 0, release: [], errors: [], logs: [], spawn: 0 };
+  const pendingPaneIds = new Set(['pty1']);
+  const ptys = new Map();
+  const handlers = new Map();
+  const controller = {
+    takeGesture: (purpose) => purpose === 'open' && gesture,
+    prepare: async () => {
+      calls.prepare++;
+      if (closeDuringPrepare) pendingPaneIds.delete('pty1');
+      return prepared || { ok: true, exe: 'C:\\claude\\claude.exe', args: ['--tools', 'ToolSearch'], cwd: 'C:\\room', labels: ['Google Drive'], version: '2.1.355' };
+    },
+    release: (key, opts) => {
+      calls.release.push({ key, opts });
+      return releaseFails ? { ok: false, error: 'Mako couldn\'t remove every file of the closed apps pane (EBUSY).' } : { ok: true, released: true };
+    },
+    getChoice: () => ({}),
+    saveChoice: () => ({}),
+  };
+  const child = { onData() {}, onExit(fn) { child.exit = fn; } };
+  const context = {
+    handleTrustedIpc: (channel, fn) => handlers.set(channel, fn),
+    appsPaneController: () => controller,
+    pendingPaneIds,
+    pendingPaneKills: new Set(),
+    ptys,
+    startedPaneIds: new Set(),
+    buildPtyEnv: () => ({ TIER: '1' }),
+    pty: {
+      spawn: () => {
+        calls.spawn++;
+        if (spawnThrows) throw spawnThrows;
+        return child;
+      },
+    },
+    tlog: (line) => calls.logs.push(line),
+    win: { isDestroyed: () => false, webContents: { send: (channel, line) => { if (channel === 'main-error') calls.errors.push(line); } } },
+    boundedDetail: (t) => String(t || '').split(/\r?\n/)[0].slice(0, 200),
+    process: { env: {} },
+  };
+  const first = main.indexOf(FROM);
+  const last = main.indexOf(UNTIL, first);
+  if (first < 0 || last < first) throw new Error('main.js apps pane section not found');
+  vm.runInNewContext(main.slice(first, last), context, { filename: 'main.js' });
+  return { calls, pendingPaneIds, ptys, child, open: (id = 'pty1') => handlers.get('apps-pane-open')(id, { repo: 'C:\\p', cols: 80, rows: 24 }) };
+}
+
+(async () => {
+  {
+    const t = harness({ gesture: false });
+    const r = await t.open();
+    assert(!r.ok && /your own click/.test(r.error) && t.calls.prepare === 0 && t.calls.spawn === 0,
+      'no click: refused before prepare, nothing started');
+    assert(!t.pendingPaneIds.has('pty1') && t.calls.errors.length === 1, 'no click: the reserved pane is dropped and main-error says why');
+  }
+  {
+    const t = harness();
+    const r = await t.open('pty9');
+    assert(!r.ok && /no reserved pane/.test(r.error) && t.calls.prepare === 0, 'no reserved pane: refused before prepare');
+  }
+  {
+    const t = harness({ prepared: { ok: false, error: 'No app is ticked for this project.' } });
+    const r = await t.open();
+    assert(!r.ok && r.error === 'No app is ticked for this project.' && t.calls.spawn === 0 && t.calls.release.length === 0,
+      'prepare refused: its reason is passed on, nothing started (prepare cleans up itself)');
+  }
+  {
+    const t = harness({ closeDuringPrepare: true });
+    const r = await t.open();
+    assert(!r.ok && /closed before it started/.test(r.error) && t.calls.spawn === 0, 'closed during prepare: refused, nothing started');
+    assert(t.calls.release.length === 1 && t.calls.release[0].key === 'apps-pty1', 'closed during prepare: the prepared files are released once');
+  }
+  {
+    const t = harness({ closeDuringPrepare: true, releaseFails: true });
+    await t.open();
+    assert(t.calls.errors.some((l) => /EBUSY/.test(l)), 'closed during prepare: a release that fails is said on main-error');
+  }
+  {
+    const err = Object.assign(new Error('spawn failed'), { code: 'ENOENT' });
+    const t = harness({ spawnThrows: err });
+    const r = await t.open();
+    assert(!r.ok && /didn't start \(ENOENT\)/.test(r.error), 'spawn throws: refused with its error code');
+    assert(t.calls.release.length === 1 && t.calls.release[0].key === 'apps-pty1' && !t.ptys.has('pty1'), 'spawn throws: released once, no pane left');
+  }
+  {
+    const t = harness();
+    const r = await t.open();
+    assert(r.ok && t.ptys.has('pty1') && r.apps.join() === 'Google Drive', 'opens: the pane runs and names its apps');
+    const again = await t.open();
+    assert(!again.ok, 'opens: a second open of the same pane is refused');
+    t.child.exit();
+    assert(t.calls.release.some((c) => c.key === 'apps-pty1' && c.opts && c.opts.retry === true) && !t.ptys.has('pty1'),
+      'exit: the apps are released (with retries, the process is gone) and the pane is removed');
+  }
+  process.stdout.write(`apps-pane-open-ipc: ${passed} passed, ${failed} failed\n`);
+  if (failed) process.exitCode = 1;
+})().catch((error) => {
+  process.stderr.write(`  ✗ FAIL: ${error && error.stack}\n`);
+  failed++;
+  process.stdout.write(`apps-pane-open-ipc: ${passed} passed, ${failed} failed\n`);
+  process.exitCode = 1;
+});
