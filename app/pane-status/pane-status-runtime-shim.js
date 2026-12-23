@@ -2,7 +2,7 @@
 // Blue Helm production pane status — the runtime shim and the exact hook invocation.
 //
 // EVERY CONSTANT IN THIS FILE IS AN EMPIRICAL RESULT, NOT A TRANSCRIPTION.
-// See docs/BUILDER-HANDOFF-pane-status-production.md § discovery for the fixture evidence.
+// See docs/history/BUILDER-HANDOFF-pane-status-production.md § discovery for the fixture evidence.
 //
 // THE CHAIN
 //   Claude Code  ->  cmd.exe  ->  pane-status-reporter.cmd  ->  Electron (as node)  ->  reporter.js
