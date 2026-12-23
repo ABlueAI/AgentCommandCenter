@@ -120,11 +120,17 @@ function runGit(execFile, args, opts) {
 }
 
 // A failed run as { ok: false, error, detail }: a status run that hit the buffer cap or the timeout
-// says so; the config listing's failures are all `git-config-check-failed`.
+// says so in its error; the config listing's failures are all `git-config-check-failed`, and one that
+// hit the cap or the timeout says so in its detail instead of git's command line.
 function failureOf(r, error) {
   const err = r.err;
-  if (error === REASON.GIT_FAILED && err && err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') error = REASON.TOO_LARGE;
-  else if (error === REASON.GIT_FAILED && err && err.killed && err.signal) error = REASON.TIMED_OUT;
+  const tooLarge = err && err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
+  const timedOut = !tooLarge && err && err.killed && err.signal;
+  if (error === REASON.GIT_FAILED && tooLarge) error = REASON.TOO_LARGE;
+  else if (error === REASON.GIT_FAILED && timedOut) error = REASON.TIMED_OUT;
+  if (error === REASON.CONFIG_CHECK_FAILED && (tooLarge || timedOut)) {
+    return { ok: false, error, detail: tooLarge ? 'the config listing was larger than its 4 MB cap' : 'the config listing timed out' };
+  }
   const detail = sliceWhole(String(r.stderr || (err && err.message) || err || '').trim().split(/\r?\n/)[0], 300);
   return { ok: false, error, detail };
 }
@@ -169,6 +175,8 @@ const MAX_PATHS = 64;
 // 8, not 4, since each folder takes two git runs: Windows CI read 21 folders in 1008 ms at 4 against
 // 473 ms for the status alone (#784, 2026-12-23).
 const CONCURRENCY = 8;
+// The `git worktree list` of each repo under projectsRoot is one git run, so it keeps #760's cap.
+const LIST_CONCURRENCY = 4;
 async function readBranchStatuses(deps, paths) {
   if (!Array.isArray(paths) || paths.length > MAX_PATHS) throw new Error(REASON.INVALID_INPUT);
   const authorize = deps && deps.authorize;
@@ -237,7 +245,7 @@ async function listAuthorizedDirs(deps) {
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, repos.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(LIST_CONCURRENCY, repos.length) }, worker));
   return { dirs, failures };
 }
 
@@ -269,5 +277,5 @@ async function answerBranchStatus(deps, paths) {
 
 module.exports = {
   parseStatusV2, readBranchStatus, readBranchStatuses, listAuthorizedDirs, answerBranchStatus, gitEnv,
-  STATUS_ARGS, LIST_WORKTREES_ARGS, REASON, MAX_BUFFER, DEFAULT_TIMEOUT_MS, MAX_PATHS, CONCURRENCY,
+  STATUS_ARGS, LIST_WORKTREES_ARGS, REASON, MAX_BUFFER, DEFAULT_TIMEOUT_MS, MAX_PATHS, CONCURRENCY, LIST_CONCURRENCY,
 };

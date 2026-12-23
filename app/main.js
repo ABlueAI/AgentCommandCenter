@@ -2291,7 +2291,8 @@ ipcMain.handle('verify-fence', async (e, req) => {
 // worktrees under projectsRoot, the rule the one-click launchers use (launcher-authz.js), so the
 // renderer can't point git at an arbitrary folder. The set is listed asynchronously, once per call
 // (this runs on a 20-second poll, so it never blocks main), and each folder's real path is resolved
-// once per call. git runs with a minimal environment and no fsmonitor (branch-status.js). Every
+// once per call. git runs the hardened way of issue #366 (git-hardening.js: a minimal environment,
+// and every program the folder's config names emptied; branch-status.js). Every
 // refusal and failure comes back as { ok: false, error, detail? } in that path's slot and the card
 // says "status unavailable"; none is reported as clean.
 // branch-status.js names the program 'git', as child_process.execFile would; main starts every helper

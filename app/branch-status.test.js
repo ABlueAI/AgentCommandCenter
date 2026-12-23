@@ -10,7 +10,7 @@ const os = require('os');
 const path = require('path');
 const { execFile, execFileSync } = require('child_process');
 const {
-  parseStatusV2, readBranchStatus, readBranchStatuses, listAuthorizedDirs, answerBranchStatus, gitEnv,
+  parseStatusV2, readBranchStatus, readBranchStatuses, listAuthorizedDirs, LIST_CONCURRENCY, answerBranchStatus, gitEnv,
   STATUS_ARGS, REASON, MAX_BUFFER, MAX_PATHS, CONCURRENCY,
 } = require('./branch-status');
 const { createLauncherAuthorizer } = require('./launcher-authz');
@@ -152,20 +152,29 @@ async function main() {
   section('readBranchStatuses: the batch main answers the renderer with');
   {
     const ran = [];
-    let live = 0, peak = 0;
+    let live = 0, peak = 0, listings = 0;
+    // Both git runs of a folder count toward the peak: the config listing and the status each hold
+    // a process for a few milliseconds (review run 1 on 49a8ef8: the listing was answered at once
+    // and never counted).
     const deps = {
       authorize: (p) => (p.startsWith('ok') ? { ok: true, dir: 'REAL-' + p } : { ok: false, reason: 'not-authorized' }),
-      execFile: cfg((c, args, o, cb) => {
-        ran.push(args[1]); live++; peak = Math.max(peak, live);
+      execFile: (c, args, o, cb) => {
+        live++; peak = Math.max(peak, live);
+        if (isConfigList(args)) { listings++; setTimeout(() => { live--; cb(null, CMD_LISTING(), ''); }, 5); return; }
+        ran.push(args[1]);
         setTimeout(() => { live--; cb(null, Z(...H(args[1]))); }, 5);
-      }),
+      },
     };
-    const paths = ['ok1', 'evil', 'ok2', 'ok3', 'ok4', 'ok5', 'ok6'];
+    // Built from CONCURRENCY, so the cap is reached whatever it is set to (at 8, the old list of 6
+    // authorized paths never reached it and the test passed whatever the cap did).
+    const oks = Array.from({ length: CONCURRENCY * 2 + 1 }, (_, i) => `ok${i + 1}`);
+    const paths = [oks[0], 'evil', ...oks.slice(1)];
     const res = await readBranchStatuses(deps, paths);
     assert(res.length === paths.length, 'one answer per path');
-    assert(res.map((r) => (r.ok ? r.head : r.error)).join(',') === 'REAL-ok1,not-authorized,REAL-ok2,REAL-ok3,REAL-ok4,REAL-ok5,REAL-ok6', 'answers keep the input order; git runs on the authorized real path');
+    assert(res.map((r) => (r.ok ? r.head : r.error)).join(',') === ['REAL-ok1', 'not-authorized', ...oks.slice(1).map((p) => 'REAL-' + p)].join(','), 'answers keep the input order; git runs on the authorized real path');
     assert(!ran.includes('evil') && !ran.includes('REAL-evil'), 'a refused path never reaches git');
-    assert(peak <= CONCURRENCY && peak > 1, `at most ${CONCURRENCY} git processes at once (peak ${peak})`);
+    assert(listings === oks.length, `each authorized folder gets one config listing (${listings} of ${oks.length})`);
+    assert(peak === CONCURRENCY, `at most ${CONCURRENCY} git processes at once, listings included, and the cap is reached (peak ${peak})`);
   }
   {
     let called = false;
@@ -252,9 +261,27 @@ async function main() {
   {
     const r = await readBranchStatus({ execFile: (c, args, o, cb) => { const e = new Error('killed'); e.killed = true; e.signal = 'SIGTERM'; cb(e, '', ''); } }, 'D:\\x');
     assert(r.ok === false && r.error === REASON.CONFIG_CHECK_FAILED, 'a listing that times out: git-config-check-failed, not a status timeout');
+    assert(r.detail === 'the config listing timed out', `a listing that times out says so, not git's command line (${r.detail})`);
+  }
+  {
+    const r = await readBranchStatus({ execFile: (c, args, o, cb) => { const e = new Error('Command failed: git -C D:\\x config --list'); e.code = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'; cb(e, '', ''); } }, 'D:\\x');
+    assert(r.ok === false && r.error === REASON.CONFIG_CHECK_FAILED && r.detail === 'the config listing was larger than its 4 MB cap', `an oversize listing says so (${r.detail})`);
   }
 
   section('listAuthorizedDirs: the folders this channel may read, listed without blocking');
+  {
+    // The `git worktree list` runs keep their own cap (LIST_CONCURRENCY, #760's 4), not the status
+    // reads' CONCURRENCY (review run 1 on 49a8ef8).
+    let live = 0, peak = 0;
+    const names = Array.from({ length: LIST_CONCURRENCY * 3 }, (_, i) => `r${i}`);
+    const res = await listAuthorizedDirs({
+      projectsRoot: 'C:\\P',
+      readdir: async () => names.map((name) => ({ name, isDirectory: () => true })),
+      exists: () => true,
+      execFile: (c, args, o, cb) => { live++; peak = Math.max(peak, live); setTimeout(() => { live--; cb(null, '', ''); }, 5); },
+    });
+    assert(res.dirs.length === names.length && LIST_CONCURRENCY === 4 && peak === LIST_CONCURRENCY, `at most ${LIST_CONCURRENCY} worktree listings at once, and the cap is reached (peak ${peak})`);
+  }
   {
     const dirent = (name, dir) => ({ name, isDirectory: () => dir });
     const calls = [];
