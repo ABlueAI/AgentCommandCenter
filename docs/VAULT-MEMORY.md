@@ -48,7 +48,7 @@ Mako/System/state/tidy.json                  the tidy's place in each repository
 Mako/System/state/recall-misses-<pc>.jsonl   searches that found nothing, one file per PC
 Mako/System/state/note-failures-<pc>.jsonl   task notes that failed, one file per PC (no note text)
 pictures, videos, any non-note file          stay on the PC: never committed (Blue: "i dont want you to have access to my photos or videos, ever.")
-everything else                              Blue's private notes: never committed, never given to a worker agent
+everything else                              Blue's private notes: never committed, never given to an agent
 ```
 
 A project's name is its folder name: letters, digits, `.`, `_` and `-`, at most 64, one path
@@ -122,7 +122,7 @@ The rules for notes come from the pattern-mined projects (OSS-memory.md, "Build 
   2026-12-22, D-169). `recall` takes `--project` and searches only those two; with no `--project` it
   refuses. A folder on the way that is a link is refused, never followed, since it could point at
   another project or at Blue's private notes.
-- **Blue's private notes** stay outside `Mako/`. No worker agent is given them (D-142, "ever"):
+- **Blue's private notes** stay outside `Mako/`. No agent is given them (D-142, "ever"):
   `sync` commits only the text notes under `Mako/` and the vault's own files, `scan` reads only
   those, and the vault's `.gitignore` (BLUE-CHECKLIST.md step 56) keeps the rest out of the
   repository. If the vault repository ever tracks a file outside them (a `git add -f`, an old
@@ -130,10 +130,10 @@ The rules for notes come from the pattern-mined projects (OSS-memory.md, "Build 
   refuses before anything is pushed and says so, until that file is out of the repository
   (`git rm -r --cached <file>`, or `git reset --soft @{u}` for an unpushed commit; the file stays
   on the PC). A file already pushed by an older version stays in the repository's history: Blue
-  decides whether that history needs rewriting. One exception, outside these scripts: since
-  2026-12-22 Blue lets the Composer alone read "The whole vault" for now, on his PC (relayed by
-  Mako main in the worker prompt of 2026-12-23; not verified here as his words). No script here
-  gives it that, and no cloud agent ever gets the private notes: they are never in the repository.
+  decides whether that history needs rewriting. Not verified: Mako main relayed on 2026-12-23
+  that since 2026-12-22 Blue lets the Composer alone read the whole vault on his PC for now; it is
+  not yet in docs/DECISIONS.md. No script here gives it that, and no cloud agent ever gets the
+  private notes: they are never in the repository.
 - **`Mako/System/`** is the tidy's own: the nightly reports and the logs name tasks from every
   project, so agents don't read it. Blue reads the reports in Obsidian; the morning check reads
   only a report's `result`.

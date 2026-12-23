@@ -1446,7 +1446,7 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     `registered: \Mako\Mako vault check daily at 07:43`: the morning check runs on this PC too,
     so a failed night on H1 shows as a toast on the PC you use. Adding `-WhatIf` to either line
     prints what it would register and changes nothing. If it says
-    access is denied instead, run that last line again in an administrator PowerShell (not
+    access is denied instead, run both register lines again in an administrator PowerShell (not
     verified whether a new `\Mako\` task folder needs one). `.obsidian/` stays out of the
     repository: Obsidian runs what is in it, so nothing pulled from GitHub may change it
     (docs/VAULT-MEMORY.md, "Guards"); `BatchMode=yes` stops a scheduled run from waiting for a
