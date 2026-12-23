@@ -68,12 +68,18 @@ function createLlmGuard(deps) {
   }
   if (!d.masker || typeof d.masker.mask !== 'function') throw new TypeError('LLM Guard needs the secret masker');
 
-  // The outage: null while the detector works; { retried, reason, down } once it has failed.
+  // The outage: null while the detector works; { id, retried, reason, down, by } once it has failed.
+  // Each outage gets its own id, so guardAdapter tells Blue of each one once (#793 review run 1).
   let outage = null;
+  let outageSeq = 0;
+  const newOutage = (fields) => ({ id: ++outageSeq, by: 'auto', ...fields });
+  let statusErr = null; // the last error status() threw, named in the outage's reason
   let retrying = null; // the one automatic retry in flight, shared by checks that arrive meanwhile
 
   const detectorFailed = () => {
-    try { const st = d.detector.status(); return Boolean(st && st.state === 'failed'); } catch { return true; }
+    // A status() that throws counts as failed on purpose: failing closed means a retry and, at worst,
+    // a refusal, never text passed unchecked. Its error is kept for the outage's reason.
+    try { const st = d.detector.status(); return Boolean(st && st.state === 'failed'); } catch (e) { statusErr = reasonOf(e); return true; }
   };
 
   async function runCheck(text, source) {
@@ -85,8 +91,9 @@ function createLlmGuard(deps) {
   }
 
   function downResult(source) {
-    const reason = sliceWhole(`${outage.reason}; one automatic retry also failed, so the check stays off until Try again`, 300);
-    return { state: 'refused', source, reason, detector_down: true, warning: detectorDownWarning(outage.reason), action: DETECTOR_DOWN_ACTION };
+    const how = outage.by === 'manual' ? 'Try again also failed' : 'one automatic retry also failed';
+    const reason = sliceWhole(`${outage.reason}; ${how}, so the check stays off until Try again`, 300);
+    return { state: 'refused', source, reason, detector_down: true, outage_id: outage.id, warning: detectorDownWarning(outage.reason), action: DETECTOR_DOWN_ACTION };
   }
 
   async function checkIncoming(text, opts) {
@@ -101,7 +108,10 @@ function createLlmGuard(deps) {
       // A check that failed while another's retry is in flight belongs to the same outage (the
       // retry may already have readied the detector), so it waits for that retry.
       if (!(e instanceof DetectorError) || (!detectorFailed() && !retrying)) return { state: 'refused', source, reason: why };
-      if (!outage) outage = { retried: false, reason: why, down: false };
+      if (!outage) {
+        outage = newOutage({ retried: false, reason: statusErr ? sliceWhole(`${why} (the detector's status could not be read: ${statusErr})`, 240) : why, down: false });
+        statusErr = null;
+      }
       if (outage.down) return downResult(source);
       if (!outage.retried) {
         outage.retried = true;
@@ -121,11 +131,14 @@ function createLlmGuard(deps) {
       } catch (e3) {
         const why3 = e3 instanceof DetectorError ? reasonOf(e3) : `the check failed (${reasonOf(e3)})`;
         if (e3 instanceof DetectorError && detectorFailed()) {
-          if (!outage) outage = { retried: true, reason: why3, down: false };
+          if (!outage) outage = newOutage({ retried: true, reason: why3, down: false });
           outage.down = true;
           outage.reason = why3;
           return downResult(source);
         }
+        // The reload worked and the detector is not failed: that outage is over, so a later failure
+        // gets its own automatic retry (#793 review run 1).
+        if (!detectorFailed()) outage = null;
         return { state: 'refused', source, reason: why3 };
       }
     }
@@ -140,7 +153,8 @@ function createLlmGuard(deps) {
       return { ok: true };
     } catch (e) {
       const why = reasonOf(e);
-      outage = { retried: true, reason: why, down: true };
+      // A Try again that fails keeps the outage it was pressed for (Blue already has its warning).
+      outage = outage ? { ...outage, retried: true, reason: why, down: true, by: 'manual' } : newOutage({ retried: true, reason: why, down: true, by: 'manual' });
       return { ok: false, reason: why, warning: detectorDownWarning(why), action: DETECTOR_DOWN_ACTION };
     }
   }
@@ -194,7 +208,7 @@ function guardAdapter(adapter, guard, notify) {
     try { notify(event); return null; } catch (e) { return `LLM Guard could not tell Blue directly (${e && e.message ? e.message : String(e)})`; }
   };
   const withNote = (list, note) => (note ? [...list, note] : list);
-  let downTold = false; // the detector_down warning is told once per outage
+  let toldOutage = null; // the id of the last outage whose detector_down warning was told: once per outage
 
   const wrapped = {};
   for (const m of ADAPTER_METHODS) {
@@ -256,7 +270,6 @@ function guardAdapter(adapter, guard, notify) {
     if (text === null) return r;
     const source = whole ? `receipt from ${paneId}` : `reason the receipt from ${paneId} could not be read`;
     const check = await guard.checkIncoming(text, { source });
-    if (check.state !== 'refused') downTold = false; // the check ran: the outage is over
     if (check.state === 'clean') return r;
     if (check.state === 'flagged') {
       const warning = describeFlag(check);
@@ -267,11 +280,10 @@ function guardAdapter(adapter, guard, notify) {
     const note = tell({ kind: 'refused', direction: 'incoming', pane_id: paneId, reason: check.reason });
     // The detector down after its automatic retry: one warning with a Try again button per outage.
     let downNote = null;
-    if (check.detector_down && !downTold) {
-      downTold = true;
+    if (check.detector_down && check.outage_id !== toldOutage) {
+      toldOutage = check.outage_id;
       downNote = tell({ kind: 'detector_down', direction: 'incoming', pane_id: paneId, reason: check.reason, warning: check.warning, action: check.action });
     }
-    if (!check.detector_down) downTold = false;
     const warnings = withNote(withNote([...(r.warnings || []), reason], note), downNote);
     // An unreadable receipt keeps its own state and cause; only its unchecked reason is replaced.
     if (!whole) return { ...r, reason, warnings };
