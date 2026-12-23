@@ -99,7 +99,7 @@ async function bootRenderer({ cc, admission }) {
       }),
       createPushToTalk: () => ({}),
     },
-    ccEmblemRail: { createEmblemRail: () => ({ render: noop }) },
+    ccEmblemRail: { createEmblemRail: () => ({ render: noop, setFavourites: noop }) },
     addEventListener: noop, setTimeout: noop, setInterval: noop,
     // main's renderer keeps its pane-ID sequence in the window's session storage (#331).
     sessionStorage: (() => {

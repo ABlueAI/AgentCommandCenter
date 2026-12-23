@@ -9,6 +9,11 @@ state.agentGroupsOpen = new Set();
 const pendingPreferenceSaves = new Map();
 const preferenceSaveErrors = new Map();
 
+function sameSettingValue(a, b) {
+  if (a === b) return true;
+  try { return JSON.stringify(a) === JSON.stringify(b) && a !== undefined; }
+  catch { return false; }
+}
 async function savePreference(key, value, label) {
   const partial = { [key]: value };
   pendingPreferenceSaves.set(key, partial);
@@ -16,7 +21,9 @@ async function savePreference(key, value, label) {
   let reason = '';
   try {
     const result = await cc.saveSettings(partial);
-    saved = result && result.ok !== false && (result.ok === true || result[key] === value);
+    // main's save-settings returns the saved settings, copied over IPC, so a list value (S73's
+    // agentGroupsOpen and railFavourites) is a new array: compare by value, not by identity.
+    saved = result && result.ok !== false && (result.ok === true || sameSettingValue(result[key], value));
     if (!saved) reason = (result && result.error) || 'save refused';
   } catch (e) {
     saved = false;
@@ -1821,6 +1828,7 @@ function startShell(settings) {
   try {
     emblemRail = window.ccEmblemRail.createEmblemRail({
       doc: document, host: $('#makoRail'), log: (line) => appendLog(line),
+      onFavouritesChange: (list) => { void savePreference('railFavourites', list, 'the rail favourites'); },
       onSelect: (value) => {
         const sel = $('#repoSelect');
         if (shell.getState().layout === 'tabs' && shell.getState().view !== 'tab') shell.closeSettings();
@@ -2562,6 +2570,8 @@ async function boot() {
     if (window.ccAgentList.validOpenGroups(s.agentGroupsOpen)) state.agentGroupsOpen = new Set(s.agentGroupsOpen);
     else appendLog('[settings] agentGroupsOpen not recognised; every agent group starts closed\n');
   }
+  // S73 (D-100): the rail's favourites in Blue's order (the rail refuses a bad list visibly).
+  if (emblemRail && s) emblemRail.setFavourites(s.railFavourites);
   // Issue #161: a refused status check says why (the reply carries the reason, so it doesn't depend
   // on main's main-error line) and shows the key banner, never a silent "no key".
   updateKeyBanner(await geminiKeyStatusOrLog());
@@ -3678,6 +3688,9 @@ function wireUi() {
   $('#newAgent').onclick = openModal;
   $('#modalCancel').onclick = closeModal;
   $('#modalCreate').onclick = createAgent;
+  // S47 piece 1: start the crew picked in the dialog (launch-crew.js).
+  if ($('#crewLaunch')) $('#crewLaunch').onclick = launchPickedCrew;
+  if ($('#crewSelect')) $('#crewSelect').onchange = showPickedCrew;
   $('#taskName').oninput = () => showVideoUrlError('');
   // S15: hand the last page-reader report to the Reviewer. MAIN copies report.md into a fresh folder
   // (never the page-reader's own, which a page-reading agent can write) and names that folder and the
@@ -4033,6 +4046,7 @@ function openModal() {
   if (focusErr) { focusErr.textContent = ''; focusErr.classList.add('hidden'); }
   updateAnalysisFocusCounter();
   updateModalHint();
+  refreshCrewPicker();
   // Belt-and-suspenders: disable pointer events on the terminal grid so
   // xterm's WebGL compositing layer can't intercept modal clicks, and
   // blur any active terminal so keystrokes reach the name input.
@@ -4435,43 +4449,7 @@ async function createAgent() {
   }
 
   if (needsWorktree) {
-    const description = role === 'plain' ? `plain ${chosenCli}` : `${role}${hardTask ? ', opus/xhigh' : ''}`;
-    const request = { repo, provider: role === 'plain' ? chosenCli : (meta ? meta.cli : 'claude') };
-    if (input) request.name = input;
-    if (agentTaskText) request.taskText = agentTaskText;
-    const shown = input || agentTaskText || 'new agent';
-    appendLog(`\n[agent] new worktree agent (${description})…\n`);
-    let res;
-    try {
-      appendLog('[TIMING] createAgent: newAgent START\n');
-      res = await cc.newAgent(request);
-      appendLog('[TIMING] createAgent: newAgent END\n');
-      // S73: the worktree exists but main could not save its record (name, badge): say so now.
-      if (res && res.ok === true && typeof res.warning === 'string') appendLog(`[agent] WARNING: ${res.warning}\n`);
-      appendLog('[TIMING] createAgent: refreshAgents START\n');
-      await refreshAgents();
-      appendLog('[TIMING] createAgent: refreshAgents END\n');
-    } catch (error) {
-      const why = (error && error.message) || String(error);
-      if (!res) {
-        appendLog(`[agent] could not create worktree for "${shown}": ${why}\n`);
-        alert('Could not create the worktree. See Logs for details, then try again.');
-      } else if (worktreeOk(res, shown)) {
-        appendLog(`[agent] could not refresh the worktree list; the terminal was not started: ${why}\n`);
-        alert('The worktree was created, but Mako could not refresh the Agents list to open it. See Logs for details.');
-      }
-      return;
-    }
-    if (!worktreeOk(res, shown)) return;
-    if (role === 'plain') {
-      appendLog('[TIMING] createAgent: openInAppTerminal (plain)\n');
-      openInAppTerminal({ worktree: res.worktree, cli: chosenCli });
-      return;
-    }
-    const model = hardTask ? 'opus' : undefined;
-    const effort = hardTask ? 'xhigh' : undefined;
-    appendLog('[TIMING] createAgent: openInAppTerminal (builder)\n');
-    openInAppTerminal({ worktree: res.worktree, role, cli: 'claude', model, effort, title: `${meta.label} · ${input || agentTaskText || res.id || 'agent'}` });
+    await launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText });
   } else {
     if (!taskCheck.ok) { refuseTask(); return; }
     closeModal();
@@ -4498,4 +4476,157 @@ async function createAgent() {
   }
 }
 
+// The worktree launch the New Agent dialog's Builder and Plain choices use, shared with S47's crews
+// (launch-crew.js), so a crew pane gets exactly the checks a hand-made one does. Resolves true once
+// the pane's terminal is opened (and, when `waitForStart` is set, main has acknowledged its PTY),
+// false after saying why in Logs and an alert, or (with `waitForStart`) 'unconfirmed' when main gave
+// no answer within 60 seconds.
+async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText, waitForStart }) {
+  const meta = role !== 'plain' ? ROLES[role] : null;
+  const opened = (opts) => {
+    if (!waitForStart) { openInAppTerminal(opts); return true; }
+    return new Promise((resolve) => {
+      let settled = false;
+      const settle = (value) => { if (!settled) { settled = true; clearTimeout(timer); resolve(value); } };
+      // No answer from main in 60 seconds: the PTY may still start later, so this is "unconfirmed",
+      // never "not started", and a late answer is written to Logs.
+      const timer = setTimeout(() => {
+        appendLog(`[agent] no start confirmation from main within 60 seconds for the pane in ${opts.worktree}; it may still start\n`);
+        settle('unconfirmed');
+      }, 60000);
+      const onStarted = (res) => {
+        const ok = !!(res && res.ok === true);
+        if (settled) appendLog(`[agent] the pane in ${opts.worktree} answered after its 60-second wait: ${ok ? 'started' : 'refused'}\n`);
+        settle(ok);
+      };
+      Promise.resolve(openInAppTerminal({ ...opts, onStarted }))
+        .then((paneId) => { if (paneId === null || paneId === undefined) settle(false); })
+        .catch(() => settle(false));
+    });
+  };
+  const description = role === 'plain' ? `plain ${chosenCli}` : `${role}${hardTask ? ', opus/xhigh' : ''}`;
+  const request = { repo, provider: role === 'plain' ? chosenCli : (meta ? meta.cli : 'claude') };
+  if (input) request.name = input;
+  if (agentTaskText) request.taskText = agentTaskText;
+  const shown = input || agentTaskText || 'new agent';
+  appendLog(`\n[agent] new worktree agent (${description})…\n`);
+  let res;
+  try {
+    appendLog('[TIMING] createAgent: newAgent START\n');
+    res = await cc.newAgent(request);
+    appendLog('[TIMING] createAgent: newAgent END\n');
+    // S73: the worktree exists but main could not save its record (name, badge): say so now.
+    if (res && res.ok === true && typeof res.warning === 'string') appendLog(`[agent] WARNING: ${res.warning}\n`);
+    appendLog('[TIMING] createAgent: refreshAgents START\n');
+    await refreshAgents();
+    appendLog('[TIMING] createAgent: refreshAgents END\n');
+  } catch (error) {
+    const why = (error && error.message) || String(error);
+    if (!res) {
+      appendLog(`[agent] could not create worktree for "${shown}": ${why}\n`);
+      alert('Could not create the worktree. See Logs for details, then try again.');
+    } else if (worktreeOk(res, shown)) {
+      appendLog(`[agent] could not refresh the worktree list; the terminal was not started: ${why}\n`);
+      alert('The worktree was created, but Mako could not refresh the Agents list to open it. See Logs for details.');
+    }
+    return false;
+  }
+  if (!worktreeOk(res, shown)) return false;
+  if (role === 'plain') {
+    appendLog('[TIMING] createAgent: openInAppTerminal (plain)\n');
+    return opened({ worktree: res.worktree, cli: chosenCli });
+  }
+  const model = hardTask ? 'opus' : undefined;
+  const effort = hardTask ? 'xhigh' : undefined;
+  appendLog('[TIMING] createAgent: openInAppTerminal (builder)\n');
+  return opened({ worktree: res.worktree, role, cli: 'claude', model, effort, title: `${meta.label} · ${input || agentTaskText || res.id || 'agent'}` });
+}
+
+
+// S47 piece 1: the crew picker in the New Agent dialog (docs/CREW-PRESETS.md). Main reads and checks
+// crew-presets.json; the row stays hidden while no crew is saved, and shows main's reason when the file
+// is refused, so a typo in it is never silently ignored.
+let crewList = [];
+let crewLauncher = null;
+let crewRepo = null;       // the repo when Launch crew was clicked, so one crew never spans two repos
+let crewRefreshSeq = 0;    // only the newest crew list read fills the picker
+function crewLauncherNow() {
+  if (!crewLauncher) {
+    crewLauncher = window.ccLaunchCrew.createCrewLauncher({
+      launchOne: (pane) => launchWorktreeAgent({
+        repo: crewRepo, role: pane.role, cli: pane.cli, hardTask: pane.hard === true,
+        name: pane.name, taskText: pane.task, waitForStart: true,
+      }),
+      refuseStart: (what) => !!(pauseAll && pauseAll.refuseStart(what)),
+      log: appendLog,
+    });
+  }
+  return crewLauncher;
+}
+
+function showPickedCrew() {
+  const crew = crewList.find((c) => c.id === $('#crewSelect').value);
+  $('#crewHint').textContent = crew ? window.ccLaunchCrew.describeCrew(crew) : '';
+}
+
+async function refreshCrewPicker() {
+  const row = $('#crewRow');
+  const select = $('#crewSelect');
+  const button = $('#crewLaunch');
+  if (!row || !select || !button) return;
+  const seq = ++crewRefreshSeq;
+  crewList = [];
+  row.classList.add('hidden');
+  if (typeof cc === 'undefined' || !cc || typeof cc.crewPresetsList !== 'function') return;
+  let res;
+  try { res = await cc.crewPresetsList(); }
+  catch { res = { ok: false, reason: 'ipc-rejected' }; }
+  if (seq !== crewRefreshSeq) return;
+  select.textContent = '';
+  if (!res || res.ok !== true || !Array.isArray(res.crews)) {
+    let reason = (res && typeof res.reason === 'string') ? res.reason.slice(0, 60) : 'unexpected-response';
+    if (res && typeof res.code === 'string' && /^E[A-Z]{1,15}$/.test(res.code)) reason += ` (${res.code})`;
+    appendLog(`[crew] crew-presets.json refused: ${reason}\n`);
+    button.disabled = true;
+    $('#crewHint').textContent = `Your saved crews (crew-presets.json) could not be read: ${reason}. See docs/CREW-PRESETS.md.`;
+    row.classList.remove('hidden');
+    return;
+  }
+  if (res.crews.length === 0) return;
+  crewList = res.crews;
+  for (const crew of crewList) {
+    const option = document.createElement('option');
+    option.value = crew.id;
+    option.textContent = `${crew.label} (${crew.panes.length} pane${crew.panes.length === 1 ? '' : 's'})`;
+    select.appendChild(option);
+  }
+  button.disabled = false;
+  showPickedCrew();
+  row.classList.remove('hidden');
+}
+
+async function launchPickedCrew() {
+  const crew = crewList.find((c) => c.id === $('#crewSelect').value);
+  if (!crew) return;
+  if (!state.repo) { alert('Pick a repo first (set your projects root with 📁).'); return; }
+  // Refuse a second click before touching crewRepo, so it never moves a running crew to another repo.
+  if (crewLauncherNow().isRunning()) {
+    alert('A crew is still starting. Wait for it to finish, then try again.');
+    return;
+  }
+  closeModal();
+  crewRepo = state.repo;
+  const result = await crewLauncherNow().run(crew);
+  if (result.ok) return;
+  if (result.reason === 'pane-failed') {
+    alert(`The crew "${crew.label}" stopped after ${result.started} of ${crew.panes.length} panes. `
+      + `Not started: ${result.notStarted.join(', ')}. See Logs for why.`);
+  } else if (result.reason === 'pane-unconfirmed') {
+    alert(`The crew "${crew.label}" stopped: main did not confirm that ${result.notStarted[0]} started within `
+      + `60 seconds, so it may still be running. Check its pane before starting it again. `
+      + `Not started: ${result.notStarted.slice(1).join(', ') || 'none'}.`);
+  } else if (result.reason === 'crew-busy') {
+    alert('A crew is still starting. Wait for it to finish, then try again.');
+  }
+}
 boot();
