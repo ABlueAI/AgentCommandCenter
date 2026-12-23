@@ -21,9 +21,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFile, execFileSync } = require('child_process');
-const { answerBranchStatus, listAuthorizedDirs, gitEnv, CONCURRENCY } = require('./branch-status');
-const { createLauncherAuthorizer } = require('./launcher-authz');
+const { execFileSync } = require('child_process');
+const { gitEnv, CONCURRENCY } = require('./branch-status');
 const view = require('./renderer/branch-status-view');
 
 let passed = 0, failed = 0;
@@ -38,34 +37,75 @@ const g = (cwd, ...args) => execFileSync('git', args, {
   cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: Object.assign({}, process.env, GIT_ID),
 });
 
-// main.js's worktree-branch-status handler, deps for deps: the same listing, authorizer and env.
-function mainAnswer(projectsRoot, paths) {
-  const env = gitEnv(process.env);
-  return answerBranchStatus({
-    listAuthorizedDirs: () => listAuthorizedDirs({ projectsRoot, readdir: fs.promises.readdir, exists: fs.existsSync, execFile, env }),
-    createAuthorizer: (listFn) => {
-      const real = new Map();
-      return createLauncherAuthorizer({
-        realpath: (p) => { if (!real.has(p)) { try { real.set(p, fs.realpathSync.native(p)); } catch (e) { real.set(p, e); } } const r = real.get(p); if (r instanceof Error) throw r; return r; },
-        isDirectory: (p) => fs.statSync(p).isDirectory(),
-        listAuthorizedDirs: listFn,
-      });
+// The real handler: app/main.js is evaluated with Electron and node-pty stubbed (the way
+// admission-main-startup.test.js does it), and the function main registered for
+// 'worktree-branch-status' is called with a trusted sender. Nothing is copied from main.js, so a
+// handler that fails before git starts fails here. (S19, 2026-12-23: the copy this replaced supplied
+// its own child_process.execFile, so it passed 47 of 47 while main's handler named an `execFile`
+// main.js never defined and every agent card on Blue's PC said "status unavailable".)
+const Module = require('module');
+const MAIN_PATH = path.join(__dirname, 'main.js');
+const ENTRY_URL = require('url').pathToFileURL(path.join(__dirname, 'renderer', 'index.html')).toString();
+
+function electronStub(userDataDir, handled) {
+  const webContents = {
+    mainFrame: { url: ENTRY_URL },
+    on() {}, once() {}, isDestroyed: () => false, setWindowOpenHandler() {}, openDevTools() {}, send() {},
+    session: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} },
+  };
+  class BrowserWindow {
+    constructor() {
+      const w = { webContents, isDestroyed: () => false, isMinimized: () => false };
+      return new Proxy(w, { get(t, k) { return k in t ? t[k] : () => {}; } });
+    }
+    static getAllWindows() { return []; }
+  }
+  return {
+    webContents,
+    stub: {
+      app: {
+        whenReady: () => Promise.resolve(),
+        getPath: (name) => (name === 'userData' ? userDataDir : os.tmpdir()),
+        setAppUserModelId() {}, on() {}, quit() {},
+        requestSingleInstanceLock() { throw new Error('main.js must not request the single-instance lock'); },
+      },
+      BrowserWindow,
+      ipcMain: { handle(ch, fn) { handled.set(ch, fn); }, on() {} },
+      shell: { openExternal: async () => {}, openPath: async () => {} },
+      dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+      session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
+      safeStorage: { isEncryptionAvailable: () => false, encryptString: (s) => Buffer.from(s, 'utf8'), decryptString: (b) => Buffer.from(b).toString('utf8') },
+      clipboard: { readText: () => '', writeText: () => {} },
     },
-    execFile,
-    env,
-  }, paths);
+  };
 }
 
-// mainAnswer mirrors main.js's handler; this pins the parts it copies, so a change there fails here.
-function checkMirror() {
-  const src = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
-  const start = src.indexOf("handleTrustedIpc('worktree-branch-status'");
-  const handler = start === -1 ? '' : src.slice(start, src.indexOf('\n});', start));
-  assert(/const env = branchStatusGitEnv\(process\.env\);/.test(handler), 'main.js: git gets branchStatusGitEnv(process.env), as mainAnswer does');
-  assert(/listBranchStatusDirs\(\{ projectsRoot, readdir: fs\.promises\.readdir, exists: fs\.existsSync, execFile, env \}\)/.test(handler), 'main.js: the listing gets the same deps as mainAnswer');
-  assert(/fs\.realpathSync\.native\(p\)/.test(handler) && /isDirectory: \(p\) => fs\.statSync\(p\)\.isDirectory\(\)/.test(handler), 'main.js: the authorizer resolves with realpathSync.native and fs.statSync, as mainAnswer does');
-  assert(/execFile,\s*\n\s*env,\s*\n\s*\}, worktrees\)/.test(handler), 'main.js: the read gets the same execFile and env');
+// Boot main.js once with projectsRoot in its settings; returns the handler main registered.
+async function bootMainHandler(userDataDir, projectsRoot) {
+  fs.writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ projectsRoot, selectedRepo: '' }));
+  const handled = new Map();
+  const { stub, webContents } = electronStub(userDataDir, handled);
+  const ptyStub = { spawn() { throw new Error('pty.spawn must not run in this test'); } };
+  const realLoad = Module._load;
+  Module._load = function (request) {
+    if (request === 'electron') return stub;
+    if (request === '@lydell/node-pty') return ptyStub;
+    return realLoad.apply(this, arguments);
+  };
+  try {
+    require(MAIN_PATH);
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+  } finally {
+    Module._load = realLoad;
+  }
+  const fn = handled.get('worktree-branch-status');
+  if (typeof fn !== 'function') throw new Error("main.js registered no 'worktree-branch-status' handler");
+  const trusted = { sender: webContents, senderFrame: webContents.mainFrame };
+  return (paths) => fn(trusted, paths);
 }
+
+let mainAnswer = null;
 
 // main.js's list-worktrees, the paths only.
 function agentPaths(repo) {
@@ -81,8 +121,6 @@ async function main() {
   const projects = path.join(BASE, 'projects');
   const store = path.join(BASE, 'local', 'Mako', 'worktrees', 'alpha-0123abcd');
   const codexHome = path.join(BASE, 'home', '.codex', 'worktrees');
-  section('mainAnswer is still main.js\'s wiring');
-  checkMirror();
   try {
     fs.mkdirSync(projects, { recursive: true });
     fs.mkdirSync(store, { recursive: true });
@@ -128,6 +166,13 @@ async function main() {
     fs.writeFileSync(path.join(layouts.sibling, 'new.txt'), 'new\n');
     fs.mkdirSync(path.join(layouts.codexApp, 'node_modules', 'x'), { recursive: true });
     fs.writeFileSync(path.join(layouts.codexApp, 'node_modules', 'x', 'i.js'), '');
+
+    section('the real handler from main.js');
+    const userData = path.join(BASE, 'userData');
+    fs.mkdirSync(userData);
+    const handler = await bootMainHandler(userData, projects);
+    mainAnswer = (_root, p) => handler(p);
+    assert(typeof handler === 'function', 'main.js evaluates and registers worktree-branch-status');
 
     const paths = agentPaths(alpha);
     section('the agent list holds every worktree');

@@ -19,10 +19,10 @@
 //   them: `git status` starts no hook or transport, and `-c core.fsmonitor=false` works on any git.
 // - The system config is read, as every other git run Mako makes reads it (S19, 2026-12-22). An
 //   earlier GIT_CONFIG_NOSYSTEM=1 dropped it, so a folder whose safe.directory exception is set at
-//   system scope got "detected dubious ownership" here while Mako's agent list (main's git()) and
-//   Blue's own git read it fine: the agent card said "status unavailable" for a folder that was
-//   fine. It also dropped Git for Windows' core.autocrlf, so this read could count files the agent's
-//   git calls clean. Reading it trusts it no more than the global config (~/.gitconfig), which was
+//   system scope would get "detected dubious ownership" here while Mako's agent list (main's git())
+//   read it fine, and Git for Windows' core.autocrlf was dropped, so this read could count files the
+//   agent's git calls clean. That was not the cause on Blue's PC (no safe.directory set there): main's
+//   handler named an undefined `execFile`, so git never started (fixed in main.js, 2026-12-23). Reading it trusts it no more than the global config (~/.gitconfig), which was
 //   always read: the safety here comes from the arguments above and the minimal environment, not
 //   from which config files git reads. Still open: issue #366's branch-status half (its details are
 //   in Blue's private notes on #366, AGENTS.md hard rule 6).
