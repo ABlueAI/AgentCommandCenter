@@ -85,6 +85,13 @@ process.stdout.write('\nbuildPrompt\n');
   assert(literal.includes('has no hidden characters') && literal.includes('any <U+XXXX> text in it is ordinary source'), `code with only a literal <U+XXXX> says it has none (${literal})`);
   const mixed = s.codeHiddenLine("a\u200Bb // '<U+202E>'");
   assert(mixed.includes('has 1 hidden character ') && mixed.includes('Only 1 of the <U+XXXX> texts in it is a hidden character'), `one real and one literal counts one (${mixed})`);
+  assert(trojanLine.includes('on line 1 of the block'), `the line names where the real ones are (${trojanLine})`);
+  // A decoy: planted code puts the text <U+202E> on one line and a real zero-width space on another;
+  // the trusted line names only the real one's line, so the Reviewer can tell them apart.
+  const decoy = s.codeHiddenLine("// harmless <U+202E> note\nconst is\u200BAdmin = 1;\nok();");
+  assert(decoy.includes('has 1 hidden character ') && decoy.includes('on line 2 of the block') && !decoy.includes('line 1'), `a decoy line is not named, the real one is (${decoy})`);
+  const many = s.codeHiddenLine(Array.from({ length: 25 }, () => 'x\u200By').join('\n'));
+  assert(many.includes('has 25 hidden characters') && many.includes('lines 1, 2, 3') && many.includes('20 and 5 more lines'), `at most 20 lines are named, the rest counted (${many.slice(0, 200)})`);
   assert(s.buildPrompt([mixed, { untrusted: "a\u200Bb // '<U+202E>'", source: 'code' }], fixed).stripped[0].total === 1, 'the line agrees with the block\'s own count');
   throws(() => s.codeHiddenLine(null), /must be a string/, 'codeHiddenLine refuses a non-string');
   assert(s.hiddenNotice('a\u200Bb', 'code') === 'showed 1 hidden character (1 zero-width) as <U+XXXX> in code or a diff'

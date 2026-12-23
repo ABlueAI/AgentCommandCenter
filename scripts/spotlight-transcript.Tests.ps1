@@ -154,7 +154,7 @@ Describe 'New-SpotlightedTranscript: the marked copy beside the captions' {
     }
 
     It 'never writes over an existing file' {
-        { New-SpotlightedTranscript -File (Get-Item -LiteralPath $srt) } | Should Throw 'may already exist'
+        { New-SpotlightedTranscript -File (Get-Item -LiteralPath $srt) } | Should Throw 'it already exists'
     }
 
     It 'refuses a file that is not .srt' {
@@ -166,8 +166,16 @@ Describe 'New-SpotlightedTranscript: the marked copy beside the captions' {
     It 'refuses captions that are not UTF-8, and writes no copy' {
         $bad = Join-Path $dir 'Bad.en.srt'
         [System.IO.File]::WriteAllBytes($bad, [byte[]](0x31, 0x0A, 0xFF, 0xFE, 0x41))
-        { New-SpotlightedTranscript -File (Get-Item -LiteralPath $bad) } | Should Throw 'could not read the captions as UTF-8'
+        { New-SpotlightedTranscript -File (Get-Item -LiteralPath $bad) } | Should Throw 'holds bytes that are not UTF-8'
         Test-Path -LiteralPath (Join-Path $dir 'Bad.en.marked.srt') | Should Be $false
+    }
+
+    It 'names the real cause when the captions file is missing (not an encoding problem)' {
+        $gone = New-Object System.IO.FileInfo (Join-Path $dir 'Gone.en.srt')
+        $threw = $null
+        try { [void](New-SpotlightedTranscript -File $gone) } catch { $threw = $_.Exception.Message }
+        $threw | Should Match "could not read the captions file 'Gone.en.srt'"
+        $threw | Should Not Match 'not UTF-8'
     }
 
     It 'gives each run a new tag' {

@@ -599,7 +599,9 @@ try {
 
     # V5c1: record this run's downloaded artifact in the manifest BEFORE the paid Gemini call (and
     # before the NoFeed completion). Ownership comes ONLY from $file -- the run's own run-scoped output
-    # (Get-RunOutputFile above), never a scan of the directory and never a caller-provided name. The
+    # (Get-RunOutputFile above), never a scan of the directory and never a caller-provided name. (Issue
+    # #650: the only other file this run records is the marked copy of the captions, which
+    # New-SpotlightedTranscript writes below from this same $file.) The
     # recorder validates provenance (direct child, ordinary file, no reparse, extension==mode/kind,
     # exists, real on-disk size, no duplicate) and updates the manifest ATOMICALLY. If it fails, the
     # manifest claims NO ownership, the paid request is NOT made, the downloaded file is left untouched

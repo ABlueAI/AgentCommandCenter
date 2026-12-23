@@ -51,6 +51,8 @@ $name = if ($argline -match 'audio-format mp3') { 'Fake_Audio.mp3' }
         elseif ($argline -match 'merge-output-format mp4') { 'Fake_Video.mp4' }
         else { 'Fake_Video.en.srt' }
 Set-Content -LiteralPath (Join-Path $runDir $name) -Value ("fake media bytes for " + $name) -Encoding ASCII
+# Issue #650: captions that are not UTF-8, so marking them fails and the run must stop before Gemini.
+if ($env:VS_STUB_BAD_UTF8 -eq '1') { [System.IO.File]::WriteAllBytes((Join-Path $runDir $name), [byte[]](0x31, 0x0A, 0xFF, 0xFE, 0x41)) }
 # Optional UNOWNED sibling (never recorded in the manifest) to prove cleanup never scans/globs.
 if ($env:VS_STUB_EXTRA -eq '1') { Set-Content -LiteralPath (Join-Path $runDir 'Unowned_Sibling.mp4') -Value 'unowned' -Encoding ASCII }
 if ($env:VS_STUB_READONLY_MANIFEST -eq '1') { Set-ItemProperty -LiteralPath (Join-Path $runDir 'manifest.json') -Name IsReadOnly -Value $true }
@@ -58,8 +60,10 @@ if ($env:VS_STUB_READONLY_MANIFEST -eq '1') { Set-ItemProperty -LiteralPath (Joi
 '@ | Set-Content -LiteralPath (Join-Path $commonBin 'yt-dlp.ps1') -Encoding ASCII
 Install-VideoScoutNativeStub (Join-Path $commonBin 'yt-dlp.ps1')
 
-# gemini.ps1: the CLI fallback executable (analysis output for the CLI route).
+# gemini.ps1: the CLI fallback executable (analysis output for the CLI route). It leaves a mark in
+# the run folder (its working directory) so a test can tell it was never started.
 @'
+Set-Content -LiteralPath (Join-Path (Get-Location).Path 'gemini-was-called.txt') -Value 'called' -Encoding ASCII
 $mode = $env:VS_STUB_MODE
 $code = if ($env:VS_STUB_EXIT) { [int]$env:VS_STUB_EXIT } else { 0 }
 if ($mode -ne 'empty') { Write-Output 'CLI-ANALYSIS-MARKER: TLDR first.'; Write-Output 'More analysis.' }
@@ -82,7 +86,8 @@ function Invoke-Feed {
         [string]$ProbeLine = '100|NA',
         [switch]$NoOutput,
         [switch]$ReadonlyManifest,
-        [switch]$ExtraSibling
+        [switch]$ExtraSibling,
+        [switch]$BadUtf8
     )
     $outDir = Join-Path $stubRoot ('out-' + [Guid]::NewGuid().ToString('N'))
     function global:Start-Job   { [PSCustomObject]@{ Id = 1 } }
@@ -100,9 +105,10 @@ function Invoke-Feed {
     if ($NoOutput) { $env:VS_STUB_NO_OUTPUT = '1' } else { Remove-Item Env:\VS_STUB_NO_OUTPUT -ErrorAction SilentlyContinue }
     if ($ReadonlyManifest) { $env:VS_STUB_READONLY_MANIFEST = '1' } else { Remove-Item Env:\VS_STUB_READONLY_MANIFEST -ErrorAction SilentlyContinue }
     if ($ExtraSibling) { $env:VS_STUB_EXTRA = '1' } else { Remove-Item Env:\VS_STUB_EXTRA -ErrorAction SilentlyContinue }
+    if ($BadUtf8) { $env:VS_STUB_BAD_UTF8 = '1' } else { Remove-Item Env:\VS_STUB_BAD_UTF8 -ErrorAction SilentlyContinue }
     $env:PATH = (($ExtraPathBins + $commonBin) -join ';') + ';' + $savedPath
     try {
-        Write-VideoScoutFixtureEnvironment -OutputRoot $outDir -Names 'VS_STUB_MODE', 'VS_STUB_EXIT', 'VS_STUB_NO_OUTPUT', 'VS_STUB_READONLY_MANIFEST', 'VS_STUB_EXTRA'
+        Write-VideoScoutFixtureEnvironment -OutputRoot $outDir -Names 'VS_STUB_MODE', 'VS_STUB_EXIT', 'VS_STUB_NO_OUTPUT', 'VS_STUB_READONLY_MANIFEST', 'VS_STUB_EXTRA', 'VS_STUB_BAD_UTF8'
         $p = @{ OutDir = $outDir } + $Params
         $text = ''
         try { $text = (& $feedGemini @p 6>&1 2>&1 | Out-String -Width 32767) }
@@ -128,7 +134,7 @@ function Invoke-Feed {
         $env:PATH = $savedPath
         if ($null -eq $savedKey) { Remove-Item Env:\GEMINI_API_KEY -ErrorAction SilentlyContinue }
         else { $env:GEMINI_API_KEY = $savedKey }
-        Remove-Item Env:\VS_STUB_MODE, Env:\VS_STUB_EXIT, Env:\VS_STUB_NO_OUTPUT, Env:\VS_STUB_READONLY_MANIFEST, Env:\VS_STUB_EXTRA, Env:\VS_PROBE_LINE -ErrorAction SilentlyContinue
+        Remove-Item Env:\VS_STUB_MODE, Env:\VS_STUB_EXIT, Env:\VS_STUB_NO_OUTPUT, Env:\VS_STUB_READONLY_MANIFEST, Env:\VS_STUB_EXTRA, Env:\VS_STUB_BAD_UTF8, Env:\VS_PROBE_LINE -ErrorAction SilentlyContinue
         'Start-Job', 'Wait-Job', 'Receive-Job', 'Stop-Job', 'Remove-Job' |
             ForEach-Object { Remove-Item "function:global:$_" -ErrorAction SilentlyContinue }
     }
@@ -224,6 +230,26 @@ Describe 'V5c1 failure truth' {
         # fabricated terminal state. A recording refusal that does NOT wedge the manifest finalizes as
         # 'error' via the existing terminal-truth path (see the recorder unit tests for the fail-closed
         # throw + revert).
+    }
+}
+
+Describe 'Issue #650: captions that cannot be marked are never sent to Gemini' {
+    It 'a marking failure stops the run before Gemini: error outcome, no report, no marked copy' {
+        $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; RunId = (New-RunId) } -BadUtf8
+        $r.Output | Should Match 'The captions were not sent to Gemini'
+        $r.Manifest.outcome | Should Be 'error'
+        $r.Manifest.reason | Should Match 'not sent to Gemini'
+        $r.Manifest.reportFile | Should Be $null
+        Test-Path -LiteralPath (Join-Path $r.RunDir 'gemini-was-called.txt') | Should Be $false
+        ($r.Output -match 'CLI-ANALYSIS-MARKER') | Should Be $false
+        Test-Path -LiteralPath (Join-Path $r.RunDir 'Fake_Video.en.marked.srt') | Should Be $false
+        # The captions stay recorded and in place (an error run's media waits for the retention sweep).
+        @($r.Manifest.mediaArtifacts).Count | Should Be 1
+        Test-Path -LiteralPath (Join-Path $r.RunDir 'Fake_Video.en.srt') | Should Be $true
+    }
+    It 'a run that marks the captions does start Gemini (the mark above is a real signal)' {
+        $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; RunId = (New-RunId) }
+        Test-Path -LiteralPath (Join-Path $r.RunDir 'gemini-was-called.txt') | Should Be $true
     }
 }
 

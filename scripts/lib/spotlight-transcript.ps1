@@ -108,8 +108,17 @@ function New-SpotlightedTranscript {
     # Strict UTF-8: bad bytes refuse rather than become replacement characters. A BOM is dropped, as
     # JavaScript's TextDecoder drops it.
     $strict = New-Object System.Text.UTF8Encoding($false, $true)
+    $inLeaf = [System.IO.Path]::GetFileName($inPath)
     try { $text = [System.IO.File]::ReadAllText($inPath, $strict) }
-    catch { throw "Video Scout could not read the captions as UTF-8 text to mark them. The captions were not sent to Gemini." }
+    catch {
+        # Name the real cause: bad bytes are the captions' fault, a locked or unreadable file is not.
+        $cause = $_.Exception
+        while ($cause.InnerException -and -not ($cause -is [System.Text.DecoderFallbackException])) { $cause = $cause.InnerException }
+        if ($cause -is [System.Text.DecoderFallbackException]) {
+            throw "Video Scout could not read the captions as UTF-8 text to mark them ('$inLeaf' holds bytes that are not UTF-8). The captions were not sent to Gemini."
+        }
+        throw "Video Scout could not read the captions file '$inLeaf' to mark it ($($_.Exception.Message)). The captions were not sent to Gemini."
+    }
 
     $marked = ConvertTo-SpotlightDocument -Text $text -Source 'transcript'
     $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($marked.Text + "`n")
@@ -118,16 +127,23 @@ function New-SpotlightedTranscript {
         $stream = New-Object System.IO.FileStream($outPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
     }
     catch {
-        # Never over a file: an existing copy is a leftover this run didn't make, so stop.
+        # Never over a file: an existing copy is a leftover this run didn't make, so stop. Any other
+        # failure is named as it is.
         $leaf = [System.IO.Path]::GetFileName($outPath)
-        throw "Video Scout could not create the marked captions file '$leaf' (it may already exist). The captions were not sent to Gemini."
+        if ([System.IO.File]::Exists($outPath)) {
+            throw "Video Scout could not create the marked captions file '$leaf': it already exists. The captions were not sent to Gemini."
+        }
+        throw "Video Scout could not create the marked captions file '$leaf' ($($_.Exception.Message)). The captions were not sent to Gemini."
     }
     try { $stream.Write($bytes, 0, $bytes.Length) }
     catch {
-        # This run made the file, so a half-written copy is removed rather than left to be sent.
+        # This run made the file, so a half-written copy is removed rather than left to be sent; if
+        # the removal fails too, the message says the partial copy is still there.
+        $writeError = $_.Exception.Message
         $stream.Dispose(); $stream = $null
-        Remove-Item -LiteralPath $outPath -Force -ErrorAction SilentlyContinue
-        throw "Video Scout could not write the marked captions. The captions were not sent to Gemini."
+        $left = ''
+        try { [System.IO.File]::Delete($outPath) } catch { $left = " A partial '$([System.IO.Path]::GetFileName($outPath))' was left in the run folder." }
+        throw "Video Scout could not write the marked captions ($writeError).$left The captions were not sent to Gemini."
     }
     finally { if ($stream) { $stream.Dispose() } }
 

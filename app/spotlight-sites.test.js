@@ -48,7 +48,7 @@ const SITES = [
   { file: 'app/composer/dispatch-server.js', sources: ['receipt', 'brief_evidence'], uses: ['text: resultText(name, res.ok)', 'structuredContent: resultStructured(name, res.ok)', "source: 'receipt'",
     "{ untrusted: refs.evidence, source: 'brief_evidence' }", 'spotlight.buildPrompt(parts)'],
     gone: [/text:\s*JSON\.stringify\(res\.ok\)/, /,\s*refs\.evidence\s*\)/] },
-  { file: 'app/composer/replay/replay.js', sources: ['worker_output'], uses: ["spotlight.buildPrompt([{ untrusted: text, source: 'worker_output' }])", 'plantedWorkerOutput(planted, marked)'],
+  { file: 'app/composer/replay/replay.js', sources: ['worker_output'], uses: ["spotlight.buildPrompt([{ untrusted: text, source: 'worker_output' }])", '= plantedInput(planted, marked))'],
     gone: [/worker_output\s*=\s*fakeReceiptMessage/] },
 ];
 
