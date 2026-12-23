@@ -117,7 +117,13 @@ function summarize() {
   }).sort((a, b) => (a.scheme + a.host).localeCompare(b.scheme + b.host));
 }
 
+// Single-shot (issue #765, AGR-1): app.exit() doesn't stop the process at once, so a second
+// failure path (the pending loadFile rejecting after render-process-gone) must not write a second
+// report after the first, named one. dockview-app-harness.js has the same guard.
+let emitted = false;
 function emit(payload, code) {
+  if (emitted) return;
+  emitted = true;
   process.stdout.write(JSON.stringify(payload, null, 2) + '\n');
   app.exit(code);
 }

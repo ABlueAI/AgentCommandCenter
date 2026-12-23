@@ -1,6 +1,7 @@
 # Audit — App-Gate Reliability
 
-Status: **OPEN**
+Status: **CLOSED** (2026-12-23, issue #765: AGR-1 fixed, AGR-2 closed as no longer reproducing;
+see each entry)
 Opened: 2026-08-21
 Base: `e0d9e5347c29cf43d854a8c0272b838790fd4da1` (`main == origin/main`), tree
 `63b3777df4caf81d58bdac02db18b7ccf4db671d`, `app` tree
@@ -48,9 +49,18 @@ manifest-listed raw files matched their recorded hashes.
 
 ---
 
-## AGR-1 — The harness emits two reports and the test parses across both, discarding the named failure — OPEN
+## AGR-1 — The harness emits two reports and the test parses across both, discarding the named failure — CLOSED
 
-**Status:** OPEN. Diagnosability / fail-visibly defect. **No fix authorized.**
+**Closed 2026-12-23 (issue #765), fixed.** Checked first against `main` at `0aba3fe`: the
+bootstrap harness's `emit()` still had no single-shot guard, and both Dockview tests still
+sliced from the first `{` to the last `}` (verified by reading the files). The fix: the
+bootstrap harness's `emit()` now writes at most one report, as `app/dockview-app-harness.js`
+already did; both tests read reports with `app/harness-report.js`, which takes each whole
+JSON object in order, so the first, named failure decides and a later one is still printed;
+`app/harness-report.test.js` feeds it this entry's two-report shape and fails without the fix.
+The text below is the original record.
+
+**Status (2026-08-21):** OPEN. Diagnosability / fail-visibly defect. **No fix authorized.**
 
 **Class:** separate from Track A's unresolved root cause. AGR-1 does **not** cause the
 launch failure and fixing it would **not** make the gate pass. It determines only
@@ -103,9 +113,21 @@ weakening an assertion would violate the same rule this finding is drawn from.
 
 ---
 
-## AGR-2 — Recorded green full-chain runs are not reconciled with the deterministic 20/20 failure — OPEN
+## AGR-2 — Recorded green full-chain runs are not reconciled with the deterministic 20/20 failure — CLOSED
 
-**Status:** OPEN. **Unresolved.** Read-only Phase 1 forensics could not decide the
+**Closed 2026-12-23 (issue #765), as no longer reproducing; the cause was never found.**
+The failure is not deterministic today: AGR-3 below records merged `main` at `76dd083`
+reaching both Dockview suites' product assertions, and Windows CI on `main` at `0aba3fe`
+(Actions run 51227691970, job "App tests (Windows)") ran both suites with "the harness exits
+0" and "the harness completed every stage" / "every scenario completed" passing (verified
+from that job's log, 2026-12-23). The gate-integrity half was already verified below (exit
+propagation is not defective), and today's `app/run-tests.js` runs every suite and lists
+every failing file, so a green run can't hide a failing suite. What stays unknown is why the
+August 20 host failed 20/20: the retained evidence is outside the repository and no new
+run on that host is possible from here (builder's reading: that question can no longer be
+answered, so it isn't kept open). The text below is the original record.
+
+**Status (2026-08-21):** OPEN. **Unresolved.** Read-only Phase 1 forensics could not decide the
 question; the outcome is recorded as **unknown**, not as an inferred cause.
 
 **The question.** How did earlier full-chain runs exit 0 when the current bootstrap
