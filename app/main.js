@@ -2278,6 +2278,15 @@ ipcMain.handle('verify-fence', async (e, req) => {
 // once per call. git runs with a minimal environment and no fsmonitor (branch-status.js). Every
 // refusal and failure comes back as { ok: false, error, detail? } in that path's slot and the card
 // says "status unavailable"; none is reported as clean.
+// branch-status.js names the program 'git', as child_process.execFile would; main starts every helper
+// by its resolved path through helper-programs (PR #323), so only git is passed on, by that path. A
+// git that can't be found throws here, and branch-status.js turns the throw into a visible refusal.
+// (S19, 2026-12-23: this handler named an `execFile` main.js never defined, so every request failed
+// with "execFile is not defined" before git started, and every agent card said "status unavailable".)
+function branchStatusExecFile(file, args, options, callback) {
+  if (file !== 'git') throw new Error(`branch status runs only git, not ${String(file)}`);
+  return helpers.execFile(helpers.path('git'), args, options, callback);
+}
 handleTrustedIpc('worktree-branch-status', async (worktrees) => {
   if (!Array.isArray(worktrees) || worktrees.length > BRANCH_STATUS_MAX_PATHS) {
     throw new Error(reportIpcRefusal('worktree-branch-status', `invalid-worktree-list (an array of at most ${BRANCH_STATUS_MAX_PATHS} paths)`));
@@ -2288,7 +2297,7 @@ handleTrustedIpc('worktree-branch-status', async (worktrees) => {
       let projectsRoot = null;
       try { projectsRoot = loadSettings().projectsRoot; }
       catch (e) { return { dirs: [], failures: [{ step: 'settings', detail: sliceWhole(String((e && e.message) || e), 300) }] }; }
-      return listBranchStatusDirs({ projectsRoot, readdir: fs.promises.readdir, exists: fs.existsSync, execFile, env });
+      return listBranchStatusDirs({ projectsRoot, readdir: fs.promises.readdir, exists: fs.existsSync, execFile: branchStatusExecFile, env });
     },
     createAuthorizer: (listFn) => {
       const real = new Map();
@@ -2298,7 +2307,7 @@ handleTrustedIpc('worktree-branch-status', async (worktrees) => {
         listAuthorizedDirs: listFn,
       });
     },
-    execFile,
+    execFile: branchStatusExecFile,
     env,
   }, worktrees);
 });

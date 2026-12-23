@@ -12,8 +12,20 @@
 // - This runs on a timer in Mako's main process, in folders agents can write to, so git is kept from
 //   running programs the repository's config names: `-c core.fsmonitor=false` (a configured
 //   fsmonitor is a command git would start), `--ignore-submodules=all` (no git run inside a
-//   submodule with its own config), and a minimal environment (gitEnv: no tokens or keys from
-//   main's environment, no system git config). The rest of this hardening is a follow-up issue.
+//   submodule with its own config), and a minimal environment (gitEnv, app/git-hardening.js: no
+//   tokens or keys from main's environment, no inherited GIT_* variable, GIT_ALLOW_PROTOCOL=none).
+//   That environment also carries git-hardening's command-scope keys (core.hooksPath, protocol.allow);
+//   branch status doesn't check that git applied them (commandScopeApplied), so it doesn't count on
+//   them: `git status` starts no hook or transport, and `-c core.fsmonitor=false` works on any git.
+// - The system config is read, as every other git run Mako makes reads it (S19, 2026-12-22). An
+//   earlier GIT_CONFIG_NOSYSTEM=1 dropped it, so a folder whose safe.directory exception is set at
+//   system scope would get "detected dubious ownership" here while Mako's agent list (main's git())
+//   read it fine, and Git for Windows' core.autocrlf was dropped, so this read could count files the
+//   agent's git calls clean. That was not the cause on Blue's PC (no safe.directory set there): main's
+//   handler named an undefined `execFile`, so git never started (fixed in main.js, 2026-12-23). Reading it trusts it no more than the global config (~/.gitconfig), which was
+//   always read: the safety here comes from the arguments above and the minimal environment, not
+//   from which config files git reads. Still open: issue #366's branch-status half (its details are
+//   in Blue's private notes on #366, AGENTS.md hard rule 6).
 //
 // Failures refuse visibly (AGENTS.md "Security rules"): a failed or unreadable status returns
 // { ok: false, error } with a fixed reason; it never comes back as "clean".
@@ -21,6 +33,7 @@
 // Failure details reach Logs through the branch-status view, so each fixed-length cut keeps a
 // surrogate pair whole (issue #621).
 const { sliceWhole } = require('./slice-whole');
+const gitHardening = require('./git-hardening');
 
 const STATUS_ARGS = Object.freeze([
   '--no-optional-locks', '-c', 'core.fsmonitor=false', 'status', '--porcelain=v2', '--branch', '-z',
@@ -28,18 +41,12 @@ const STATUS_ARGS = Object.freeze([
 ]);
 const LIST_WORKTREES_ARGS = Object.freeze(['worktree', 'list', '--porcelain']);
 
-// The environment git gets: only what it needs to find itself, the user's global config and a temp
-// folder, matched case-insensitively (Windows spells them Path, SystemRoot, ...). Nothing else from
-// main's environment, so a command git might start never sees a token or key.
-const ENV_KEEP = new Set(['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'HOME', 'USERPROFILE',
-  'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'XDG_CONFIG_HOME']);
+// The environment git gets: git-hardening's (issue #366), the one the Reviewer's diff uses. Only
+// what git needs to find itself, the user's and the system's config and a temp folder, matched
+// case-insensitively (Windows spells them Path, SystemRoot, ...); nothing else from main's
+// environment, so a command git might start never sees a token or key.
 function gitEnv(env) {
-  const out = {};
-  for (const k of Object.keys(env || {})) if (ENV_KEEP.has(k.toUpperCase())) out[k] = env[k];
-  out.GIT_CONFIG_NOSYSTEM = '1';
-  out.GIT_TERMINAL_PROMPT = '0';
-  out.GIT_OPTIONAL_LOCKS = '0';
-  return out;
+  return gitHardening.gitEnv(env);
 }
 const DEFAULT_TIMEOUT_MS = 10000;
 const MAX_BUFFER = 8 * 1024 * 1024;
