@@ -164,8 +164,8 @@ push" or "one more review run", so those are not listed here.
   test set is re-based on a frozen snapshot and you confirm the swaps (about 10 minutes), and after
   the first replay you score 3 calibration cards (about 10 minutes). You approved them on 2026-12-07 (D-124), and S80 has
   started (PR #733) and waits for nothing from you (your words, 2026-12-22, on PR #729: "S80 has
-  started and waits for nothing from me."); hand the test set to S86's session
-  too. Never on GitHub.
+  started and waits for nothing from me."). The two short tasks above happen inside S80's own
+  session and don't hold it. Hand the test set to S86's session too. Never on GitHub.
 - **The Composer scout report and study material** (S49, `NEEDS BLUE (the vault material the
   write-ups need)`): they are in your vault, so hand them to the session that writes S49's audit
   and records, in that session, never on GitHub. S49's hands-on VM trial is covered by your S86
