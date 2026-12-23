@@ -1914,6 +1914,7 @@ function brainInput(id) {
     status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
     staleFrom: s && s.staleFrom ? s.staleFrom : '',
     failedTries: stallWatch ? stallWatch.failedTries(id) : 0, // issue #463: the control room's count
+    recovered: stallWatch ? stallWatch.recovered(id) : false, // its new turn clearly worked since
     usageResetAt: window.ccBrainStage.usageResetAt({ status: s ? s.state : 'unknown', staleFrom: s && s.staleFrom ? s.staleFrom : '', lastOutputAt: t.brain.lastOutputAt },
       brainUsage, Date.now(), window.ccStallWatch),
     lines: screen.lines, linesTruncated: screen.truncated,
@@ -2813,7 +2814,8 @@ if (needsYouStrip) {
 if (paneStatusBadge) {
   window.ccPaneStatus.onView((view) => {
     // The stall watch counts a failed try first, so the brain tab's refresh below already sees it.
-    if (stallWatch) stallWatch.noteView(view);
+    // A recovery repaints the headers at once, not on the next 30-second tick, so both tabs clear together.
+    if (stallWatch && stallWatch.noteView(view) && stallWatch.recovered(view.paneId)) stallWatch.tick();
     brainNoteStatus(view);
     aquariumNoteStatus(view);
     if (view && typeof view.paneId === 'string' && view.paneId) {

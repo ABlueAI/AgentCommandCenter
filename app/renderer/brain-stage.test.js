@@ -122,6 +122,13 @@ process.stdout.write('\ntasks: states, stall watch, usage stop\n');
   eq(B.buildTask(pane('ft8', 'working', { failedTries: 'x', lastOutputAt: NOW }), NOW).stalled, false, 'a count that is not a number counts as 0');
   eq(B.buildTask(pane('ft10', 'unknown', { failedTries: 5, lastOutputAt: NOW }), NOW).stalled, false, 'an unknown that was never working is not stalled by tries');
   eq(B.buildTask(pane('ft11', 'idle', { failedTries: 5, lastOutputAt: NOW }), NOW).stalled, false, 'an idle pane is not stalled by tries');
+  // A pane whose new turn clearly worked after five failed tries is not stalled by them any more.
+  eq(B.buildTask(pane('ft12', 'working', { failedTries: 5, recovered: true, lastOutputAt: NOW }), NOW).stalled, false, 'recovered and working: not stalled by tries');
+  eq(B.buildTask(pane('ft13', 'working', { failedTries: 5, recovered: true, lastOutputAt: NOW }), NOW).state, 'working', 'and shown as working');
+  eq(B.buildTask(pane('ft14', 'unknown', { staleFrom: 'working', failedTries: 5, recovered: true, lastOutputAt: NOW }), NOW).stalled, false, 'recovered then aged into a stale unknown: not stalled by tries');
+  eq(B.buildTask(pane('ft15', 'failed', { failedTries: 6, recovered: true, lastOutputAt: NOW }), NOW).stalled, true, 'failed again: stalled whatever the flag says');
+  eq(B.buildTask(pane('ft16', 'working', { failedTries: 5, recovered: true, lastOutputAt: NOW - B.STALL_SILENCE_MS }), NOW).stalled, true, 'recovered but 20 minutes silent: stalled on silence');
+  eq(B.buildTask(pane('ft17', 'working', { failedTries: 5, recovered: 'yes', lastOutputAt: NOW }), NOW).stalled, true, 'only a true flag counts');
   eq(B.STALL_FAILED_TRIES, require('./stall-watch').FAILED_TRIES, 'the brain tab and the control room stall at the same try');
   const triedUsage = B.buildTask(pane('ft9', 'failed', { failedTries: 9, lastOutputAt: NOW, usageResetAt: NOW + 30 * MIN }), NOW);
   assert(triedUsage.stalled === false && /^Waiting for reset at /.test(triedUsage.word), 'a usage stop wins over failed tries: waiting for reset, never stalled');
@@ -157,6 +164,9 @@ process.stdout.write('\nusage stop from the usage figures: waiting for reset, ne
   const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
   assert(/usage = await cc\.usageRead\(\);[\s\S]{0,400}brainUsage = usage && usage\.ok !== false \? usage : null;[\s\S]{0,120}stallWatch\.setUsage\(usage\)/.test(appSrc), 'app.js keeps the stall watch\'s usage read for the brain tab');
   const input = appSrc.slice(appSrc.indexOf('function brainInput('), appSrc.indexOf('function brainOutputParsed('));
+  assert(/failedTries: stallWatch \? stallWatch\.failedTries\(id\) : 0/.test(input), 'brainInput passes the stall watch\'s failed tries');
+  assert(/recovered: stallWatch \? stallWatch\.recovered\(id\) : false/.test(input), 'brainInput passes the stall watch\'s recovered flag');
+  assert(/if \(stallWatch && stallWatch\.noteView\(view\) && stallWatch\.recovered\(view\.paneId\)\) stallWatch\.tick\(\);/.test(appSrc), 'a recovery repaints the pane headers at once');
   assert(/usageResetAt: window\.ccBrainStage\.usageResetAt\(\{ status: s \? s\.state : 'unknown', staleFrom: [^}]*lastOutputAt: t\.brain\.lastOutputAt \},\s*brainUsage, Date\.now\(\), window\.ccStallWatch\)/.test(input), 'brainInput passes the usage reset to the task model');
 }
 

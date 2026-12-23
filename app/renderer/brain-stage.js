@@ -222,9 +222,11 @@
   /**
    * Build one task from what the app knows about a pane.
    * input: { id, title, repo, branch, role, model, authority, holder, status, statusSince,
-   *          lastOutputAt, usageResetAt, held, lines, staleFrom, failedTries }
+   *          lastOutputAt, usageResetAt, held, lines, staleFrom, failedTries, recovered }
    * staleFrom: 'working' when the pane's status aged from working into a stale unknown.
    * failedTries: the stall watch's count of failed tries in a row (stall-watch.js), 0 if absent.
+   * recovered: true when the stall watch saw the pane's new turn clearly work since its last failed
+   *   try (stall-watch.js, RECOVERED_MS): a pane still working is then not stalled by its tries.
    * Returns null for an exited pane (it leaves the stage) or input without an id.
    */
   function buildTask(input, now) {
@@ -260,13 +262,13 @@
     for (let i = lines.length - 1; i >= 0; i--) { const l = str(lines[i], 200).trim(); if (l) { task.latest = l; break; } }
     if (task.state === 'needs' && p.status === 'attention') task.prompt = readPrompt(lines, { truncated: p.linesTruncated === true });
     // Stall watch (V7): a usage stop is never stalled; otherwise 5 failed tries in a row (while
-    // failed or still working, output or not), or 20 minutes of silence.
+    // failed, or still working until the new turn has clearly worked), or 20 minutes of silence.
     const reset = num(p.usageResetAt);
     const tries = num(p.failedTries) || 0;
     const workingNow = task.state === 'working' || (p.status === 'unknown' && p.staleFrom === 'working');
     if (reset !== null && reset > t) {
       task.word = `Waiting for reset at ${clock(reset)}`;
-    } else if (tries >= STALL_FAILED_TRIES && (workingNow || p.status === 'failed')) {
+    } else if (tries >= STALL_FAILED_TRIES && ((workingNow && p.recovered !== true) || p.status === 'failed')) {
       task.state = 'needs'; task.stalled = true; task.word = 'Stalled';
     } else if (workingNow) {
       // A hung pane sends no hook events, so pane status ages its `working` into `unknown` (reason
