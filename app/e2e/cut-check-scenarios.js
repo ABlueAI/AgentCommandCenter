@@ -634,6 +634,41 @@ const SCENARIOS = [
       ctx.check('Start fresh stops offering the old session', !!answered, JSON.stringify(records().find((r) => r.sessionId === otherId)));
       const reopened = await waitRecord((r) => r.sessionId === resumedId && r.stoppedAt === null);
       ctx.check('the resumed session\'s record is open again', !!reopened, JSON.stringify(records().find((r) => r.sessionId === resumedId)));
+      // S19 (2026-12-23): after the restart, each resumed or restarted pane and the agent card show a
+      // true status in the real window, not only in the controller's unit test (#741). The dev copy
+      // never installs the Claude Code hooks, so main's one honest view for each pane is
+      // `unknown`/`not-enrolled`: a pane with no badge, or with a state carried over from before the
+      // restart, fails here. A picture of each view goes to --artifacts, pass or fail.
+      await openView(m, 'terminals');
+      const paneCount = () => m.page.$$eval('#terminalGrid .term-pane, #terminalDock .term-pane', (ns) => ns.length);
+      const badgesUp = await m.waitFor(() => {
+        const ps = [...document.querySelectorAll('#terminalGrid .term-pane, #terminalDock .term-pane')];
+        return ps.length >= 2 && ps.every((p) => p.querySelector('.pane-status-badge[data-pane-status]'));
+      }, null, 'a status badge on each pane').then(() => true, () => false);
+      const badges = await m.page.$$eval('#terminalGrid .term-pane, #terminalDock .term-pane', (ps) => ps.map((p) => {
+        const b = p.querySelector('.pane-status-badge');
+        return b ? { state: b.getAttribute('data-pane-status'), text: b.textContent, title: b.getAttribute('title') } : null;
+      }));
+      if (ctx.opts.artifactsDir) {
+        fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-after-restart-panes.png'), timeout: 10000 });
+      }
+      ctx.check('after the restart both panes are open (the resumed one and the fresh one)', (await paneCount()) === 2, `${await paneCount()} pane(s)`);
+      ctx.check('after the restart each pane shows its own status badge', badgesUp && badges.length === 2 && badges.every(Boolean), JSON.stringify(badges));
+      ctx.check('each badge says what is true in the dev copy: unknown, because the pane was opened without the hooks',
+        badges.length === 2 && badges.every((b) => b && b.state === 'unknown' && /opened while pane status was not on/.test(b.title || '')), JSON.stringify(badges));
+      await openView(m, 'agents');
+      const branchAgain = await m.waitFor(() => {
+        const nodes = [...document.querySelectorAll('#agentGrid .branch-status')];
+        return nodes.length > 0 && nodes.every((n) => !['loading', 'error'].includes(n.getAttribute('data-state')));
+      }, null, 'the agent\'s branch status after the restart').then(() => true, () => false);
+      const branchAfter = await m.page.$$eval('#agentGrid .branch-status', (ns) => ns.map((n) => ({ state: n.getAttribute('data-state'), text: n.textContent, title: n.getAttribute('title') })));
+      if (ctx.opts.artifactsDir) {
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-after-restart-agents.png'), timeout: 10000 });
+      }
+      ctx.check('after the restart the agent card still shows a real branch status, not "status unavailable"', branchAgain
+        && branchAfter.length > 0 && branchAfter.every((n) => n.state !== 'error' && !/status unavailable/.test(n.text)), JSON.stringify(branchAfter));
+      ctx.check('after the restart it still counts the agent\'s one changed file', branchAfter.some((n) => /1 changed/.test(n.text)), JSON.stringify(branchAfter));
       // A test profile holds no ABlueAgent token, and Mako says so once on an agent pane (S06).
       const NO_TOKEN = /^\[main error\] Agent pane started WITHOUT the ABlueAgent token: /;
       ctx.check('Logs warn once that the agent pane has no ABlueAgent token (none in a test profile)',

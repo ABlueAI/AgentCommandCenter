@@ -68,3 +68,12 @@ Code reports; a hook with a token from the run before is refused; and the resume
 then drive the strip and the badge as usual. It doesn't start a real `claude --resume` or run in Electron, it doesn't feed the pane header's
 status badge (`app/renderer/pane-status-badge.js`, which shows the same views), and a crash
 in the middle of a settings write is the recovery tests' job (`app/pane-status/pane-status-recovery.test.js`).
+
+The real app's side of it is the `claude-panes-stub` scenario in `app/e2e/cut-check-scenarios.js`,
+which Windows CI's e2e runs. It quits the real Mako with two Claude panes open, starts it again,
+resumes one pane and starts the other fresh, then checks in the real window that each pane's header
+shows its own status badge with the true state (in the dev copy, which never installs the hooks,
+`unknown` because the pane was opened without them) and that the agent card shows a real branch
+status, not "status unavailable". It saves a picture of the Terminals and Agents views. A badge
+driven by real hooks after a restart in the stable copy is not covered: the stub `claude` runs no
+hooks.
