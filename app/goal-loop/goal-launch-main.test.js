@@ -69,7 +69,7 @@ assert(at("if (process.platform !== 'win32') return refuse(goalLaunch.REASON.NOT
 assert(shim < claim, 'the shim and settings are prepared before the admission claim');
 assert(minted < write && write < cmd && cmd < env && env < spawn, 'the state file is written with the minted session id, before the command, env and spawn');
 const writeBlock = pty.slice(write, cmd);
-assert(/closeAfterFailedSpawn\(admissionBudget, id, admissionLaunch\);\n      const refused = refuseLaunch\('Pane launch', started\.reason[^\n]*\n(?:[^\n]*\n){0,3}      return refused;/.test(writeBlock), 'a refused state write hands the claim back and refuses visibly');
+assert(/closeAfterFailedSpawn\(admissionBudget, id, admissionLaunch\);\n      const refused = refuseLaunch\('Pane launch', started\.reason[^\n]*\n(?:[^\n]*\n){0,5}      return refused;/.test(writeBlock), 'a refused state write hands the claim back and refuses visibly');
 const buildCatch = pty.slice(cmd, env);
 assert(/catch \(error\) \{[\s\S]*?undoGoal\(\);\n      closeAfterFailedSpawn/.test(buildCatch), 'a builder refusal removes the state file');
 const spawnCatch = pty.slice(spawn, pty.indexOf("tlog('pty-start: pty.spawn END ok');"));
@@ -107,6 +107,19 @@ has("if (started.reason === 'goal-loop-running' && !goalLoopLiveIn(cwd)) refused
   const body = main.slice(at, main.indexOf('\n});', at));
   assert(body.indexOf('resolvePtyWorkingDirectory(cwd,') > 0 && body.indexOf('resolvePtyWorkingDirectory(cwd,') < body.indexOf('clearStoppedGoalState('), 'the folder passes pty-start\'s own folder check before anything is removed');
   assert(body.includes('[...goalPanes.values()].map((g) => g.cwd)'), 'and the live goal panes\' folders are passed in, so a running loop is never cleared');
+}
+
+
+console.log('the dialog half: preload and the renderer offer the clear (review run 3)');
+{
+  const preload = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8').replace(/\r\n/g, '\n');
+  assert(preload.includes("goalClearStopped: (cwd) => ipcRenderer.invoke('goal-clear-stopped', cwd),"), 'preload exposes goalClearStopped as an invoke of goal-clear-stopped');
+  const app = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  assert(app.includes("if (res.error === 'goal-loop-running' && res.stoppedLoop === true && opts.goal) offerClearStoppedGoal(worktree);"), 'the renderer offers the clear only for a stopped loop\'s refusal on a goal launch');
+  const offer = app.slice(app.indexOf('async function offerClearStoppedGoal(worktree) {'), app.indexOf('// S47 piece 2: the "Run as a goal loop" choice'));
+  assert(/window\.confirm\(ask\)/.test(offer) && offer.indexOf('window.confirm(ask)') < offer.indexOf('cc.goalClearStopped(worktree)'), 'and asks Blue before it calls main');
+  assert(main.includes("refused.stoppedLoop = true") && app.includes('res.stoppedLoop === true'), 'main and the renderer use the same field name');
+  has("else if (started.reason === 'goal-loop-running') tlog('Goal loop: a goal pane still open in this folder holds the loop; close that pane to end it and clear its file');", 'a loop held by an open pane says how to free the folder');
 }
 
 console.log(`\ngoal-launch-main: ${passed} passed, ${failed} failed`);

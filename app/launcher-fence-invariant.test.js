@@ -476,8 +476,10 @@ const REGIONS = [
     // after the PTY handle is dropped, which removes only that pane's own state file. The sender gate,
     // classification, cwd gates, admission claim, command, env and spawn sink are unchanged.
     // Previous pin retained: 23546 / 0ea7fed938f5cd1f72b90650e232d9f5b6909f21fc8148d19a66b7df1dacb4d5
-    utf16Length: 23985,
-    sha: 'c8f6569e382890f4193c22881c920ec0c34e9bcd35f68ce0610be0d42b626c6e',
+    // 23985 -> 24159 in review run 3 of the same PR: one more Logs line when a goal pane still open in
+    // that folder holds the loop. Previous pin retained: 23985 / c8f6569e382890f4193c22881c920ec0c34e9bcd35f68ce0610be0d42b626c6e
+    utf16Length: 24159,
+    sha: '18d3eec424aaefde014e22c84ed97f63500fec5467b0373a4a77241d6372a6e3',
   },
 ];
 

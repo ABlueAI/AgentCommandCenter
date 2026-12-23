@@ -70,8 +70,10 @@ with ralph-loop's stop-hook script ported to Node one-for-one (a FORK, D-125 and
      shows to the user, is left as it is. So an agent that is done in round 1 learns the line when
      its first stop is blocked, and the loop ends in round 2. Before this, such an agent never
      learned it and the loop ran to its cap (Blue's main chat, 2026-12-22).
-- **When the pane ends.** When a goal pane's process exits or the pane is closed, main removes its
-  state file if the file still names that pane's session. If Mako closed mid-loop or crashed, a
+- **When the pane ends.** When a goal pane's process exits (its PowerShell, not only Claude Code)
+  or the pane is closed, main removes its state file if the file still names that pane's session.
+  While a goal pane stays open, its folder counts as held even if its Claude Code has ended, and a
+  new goal there is refused with a Logs line saying to close that pane. If Mako closed mid-loop or crashed, a
   later goal in that folder is refused as "a loop is already running". When no live goal pane runs
   there, Mako asks whether to clear the stopped loop's file (`goal-clear-stopped`, which refuses
   while a live goal pane runs in that folder). After the clear, start the goal again from New Agent.

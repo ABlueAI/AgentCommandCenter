@@ -3264,6 +3264,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
       // A loop's file is in the folder, but no live Mako goal pane runs there: the loop has stopped
       // (Mako closed mid-loop, or a crash). The renderer then offers to clear it (goal-clear-stopped).
       if (started.reason === 'goal-loop-running' && !goalLoopLiveIn(cwd)) refused.stoppedLoop = true;
+      else if (started.reason === 'goal-loop-running') tlog('Goal loop: a goal pane still open in this folder holds the loop; close that pane to end it and clear its file');
       return refused;
     }
     goalStateWritten = true;
