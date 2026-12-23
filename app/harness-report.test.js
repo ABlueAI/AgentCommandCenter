@@ -80,9 +80,12 @@ process.stdout.write('\na dropped later report: one stderr line the tests can fi
   assert(line.startsWith(LATER_REPORT_PREFIX), 'the line starts with the dropped-report prefix');
   assert(line.includes('stage="loadFile"') && line.includes(JSON.stringify(SECOND.error)),
     'the line names the dropped report\'s stage and error');
-  assert(!line.includes('\n'), 'the line is one line, even when the error holds a newline');
+  assert(!line.includes('\n'), 'the line is one line');
   assert(!laterReportLine({ ok: false, stage: 's', error: 'a\nb' }).includes('\n'),
     'a newline inside the error is escaped, not written');
+  const appLine = laterReportLine({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' } });
+  assert(appLine.includes('"scenario":"watchdog"') && appLine.includes('over budget'),
+    'an app-harness report (failure in fatal) names its scenario and error');
   assert(laterReportLine(null) === `${LATER_REPORT_PREFIX} stage=null error=null`,
     'a missing payload still gives one readable line');
   const stderr = `[harness] step 1\r\n${laterReportLine(FIRST)}\r\nnoise\n${line}\n  ${LATER_REPORT_PREFIX} indented is not ours\n`;

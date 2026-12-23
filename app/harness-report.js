@@ -85,7 +85,11 @@ const LATER_REPORT_PREFIX = '[harness] later report not written:';
 
 function laterReportLine(payload) {
   const stage = payload && typeof payload === 'object' ? payload.stage : undefined;
-  const error = payload && typeof payload === 'object' ? payload.error : undefined;
+  // The app harness puts its failure in `fatal: { scenario, error }`, not in `error`, so fall
+  // back to it as describeReport does (review run 1 on #806).
+  const error = payload && typeof payload === 'object'
+    ? (payload.error !== undefined ? payload.error : payload.fatal)
+    : undefined;
   return `${LATER_REPORT_PREFIX} stage=${JSON.stringify(stage === undefined ? null : stage)} error=${JSON.stringify(error === undefined ? null : error)}`;
 }
 
