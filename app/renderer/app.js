@@ -2785,7 +2785,8 @@ if (needsYouStrip) {
 if (paneStatusBadge) {
   window.ccPaneStatus.onView((view) => {
     // The stall watch counts a failed try first, so the brain tab's refresh below already sees it.
-    if (stallWatch) stallWatch.noteView(view);
+    // A recovery repaints the headers at once, not on the next 30-second tick, so both tabs clear together.
+    if (stallWatch && stallWatch.noteView(view) && stallWatch.recovered(view.paneId)) stallWatch.tick();
     brainNoteStatus(view);
     aquariumNoteStatus(view);
     if (view && typeof view.paneId === 'string' && view.paneId) {

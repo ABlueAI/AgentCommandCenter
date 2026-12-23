@@ -164,6 +164,9 @@ process.stdout.write('\nusage stop from the usage figures: waiting for reset, ne
   const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
   assert(/usage = await cc\.usageRead\(\);[\s\S]{0,400}brainUsage = usage && usage\.ok !== false \? usage : null;[\s\S]{0,120}stallWatch\.setUsage\(usage\)/.test(appSrc), 'app.js keeps the stall watch\'s usage read for the brain tab');
   const input = appSrc.slice(appSrc.indexOf('function brainInput('), appSrc.indexOf('function brainOutputParsed('));
+  assert(/failedTries: stallWatch \? stallWatch\.failedTries\(id\) : 0/.test(input), 'brainInput passes the stall watch\'s failed tries');
+  assert(/recovered: stallWatch \? stallWatch\.recovered\(id\) : false/.test(input), 'brainInput passes the stall watch\'s recovered flag');
+  assert(/if \(stallWatch && stallWatch\.noteView\(view\) && stallWatch\.recovered\(view\.paneId\)\) stallWatch\.tick\(\);/.test(appSrc), 'a recovery repaints the pane headers at once');
   assert(/usageResetAt: window\.ccBrainStage\.usageResetAt\(\{ status: s \? s\.state : 'unknown', staleFrom: [^}]*lastOutputAt: t\.brain\.lastOutputAt \},\s*brainUsage, Date\.now\(\), window\.ccStallWatch\)/.test(input), 'brainInput passes the usage reset to the task model');
 }
 

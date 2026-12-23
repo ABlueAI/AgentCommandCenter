@@ -15,7 +15,7 @@
   //     (pane-status-freshness.js), so a fresh `working` past 3 minutes proves a later hook event: a
   //     tool call (PreToolUse or PostToolUse) after the retry. It stops showing "stalled · N failed
   //     tries" then; the count stays, so one more failure stalls it again at once, and a normal turn
-  //     end or idle still resets it (the follow-up to issue #463: Blue, 2026-12-23, worker A's queue);
+  //     end or idle still resets it (the follow-up to issue #463, item 4 of worker A's stored queue, 2026-12-23);
   //   * a usage stop = a 5-hour or weekly window at 100% or more whose reset is still ahead (S11's
   //     usage figures); a pane that is then silent for a minute, or failed, is waiting for the reset.
   //
@@ -112,7 +112,8 @@
     function forget(paneId) { return panes.delete(paneId); }
     // Issue #463: the brain tab reads the same count, so both tabs stall a pane at the same try.
     function failedTries(paneId) { const p = panes.get(paneId); return p ? p.failedTries : 0; }
-    // The brain tab reads this too, so both tabs clear a recovered pane's Stalled at the same moment.
+    // The brain tab reads this too, and app.js repaints the headers when noteView reports a recovery,
+    // so both tabs clear a recovered pane's Stalled on the same view.
     function recovered(paneId) { const p = panes.get(paneId); return p ? p.recovered === true : false; }
 
     function paint(paneId, shown) {
