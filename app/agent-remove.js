@@ -174,11 +174,20 @@ async function run({
     refuse(`Not removed: ${worktree} is not a worktree of this repository (its Git directory is elsewhere).`);
   }
 
-  // 3. No uncommitted or untracked file.
-  const status = await inTree(['status', '--porcelain=v1', '--untracked-files=all']);
+  // 3. No submodule: Git would run in its folder under that folder's own config, outside the
+  // hardening above, and its files would be lost with the folder. Refused before any status call.
+  const stage = await inTree(['ls-files', '--stage', '-z']);
+  const gitlinks = stage.split('\0').filter((l) => l.startsWith('160000 ')).map((l) => l.slice(l.indexOf('\t') + 1));
+  if (gitlinks.length) {
+    const shown = gitlinks.slice(0, 3).join(', ') + (gitlinks.length > 3 ? `, and ${gitlinks.length - 3} more` : '');
+    refuse(`Not removed: the worktree has a submodule (${shown}), and Mako won't run Git inside it. Remove this agent's folder by hand. Worktree: ${worktree}`);
+  }
+
+  // 4. No uncommitted or untracked file. (--ignore-submodules=all: never a Git run in a submodule.)
+  const status = await inTree(['status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=all']);
   const dirty = status.split(/\r?\n/).filter((l) => l !== '').length;
 
-  // 4. Every commit on HEAD held by a merged PR or the remote's default branch.
+  // 5. Every commit on HEAD held by a merged PR or the remote's default branch.
   let defaultRef;
   try { defaultRef = (await git(['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/HEAD'], repoDir)).trim(); }
   catch (e) {
@@ -213,7 +222,7 @@ async function run({
     refuse(`Not removed: the worktree has ${files} and ${commits}. Commit it, push it and merge its PR, then remove it again. Worktree: ${worktree}`);
   }
 
-  // 5. Unlink every link Git doesn't track, without following it; then Git's own remove, never forced.
+  // 6. Unlink every link Git doesn't track, without following it; then Git's own remove, never forced.
   const links = await findLinks(worktree, { fsImpl, pathImpl });
   if (links.length) {
     const tracked = new Set((await inTree(['ls-files', '-z'])).split('\0').filter(Boolean));

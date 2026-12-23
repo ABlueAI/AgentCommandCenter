@@ -152,10 +152,33 @@ function deps(record, over = {}) {
       const fake = path.join(top, `fake-${a.id}`);
       runGit(['init', '-q', '-b', 'main', fake], top);
       runGit(['-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x'], fake);
-      fs.writeFileSync(path.join(a.worktree, '.git'), `gitdir: ${path.join(fake, '.git')}\n`);
+      // Windows refuses to open a hidden file with 'w' (EPERM): truncate it, then write in place.
+      const dotGit = path.join(a.worktree, '.git');
+      fs.truncateSync(dotGit, 0);
+      fs.writeFileSync(dotGit, `gitdir: ${path.join(fake, '.git')}\n`, { flag: 'r+' });
       const res = await rm.removeRecordedAgent(deps(a));
       assert(res.ok === false && /Git directory is elsewhere/.test(res.error) && fs.existsSync(a.worktree),
         `a repointed .git file is refused and the folder kept (got ${res.error})`);
+    }
+
+    // A worktree with a submodule is refused before any status call (Git would run inside it).
+    {
+      const a = makeAgent();
+      const sub = path.join(a.worktree, 'vendor', 'sub');
+      fs.mkdirSync(sub, { recursive: true });
+      runGit(['init', '-q', '-b', 'main', sub], top);
+      runGit(['-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'sub'], sub);
+      const subHead = runGit(['rev-parse', 'HEAD'], sub).trim();
+      runGit(['update-index', '--add', '--cacheinfo', `160000,${subHead},vendor/sub`], a.worktree);
+      runGit(['-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'add a submodule'], a.worktree);
+      const before = gitCalls.length;
+      const res = await rm.removeRecordedAgent(deps(a));
+      const statusRan = gitCalls.slice(before).some((c) => c.args.includes('status'));
+      assert(res.ok === false && /has a submodule \(vendor\/sub\)/.test(res.error) && fs.existsSync(sub),
+        `a worktree with a submodule is refused and its folder kept (got ${res.error})`);
+      assert(!statusRan, 'and no git status ran before the refusal');
+      const statusCall = gitCalls.find((c) => c.args.includes('status'));
+      assert(statusCall && statusCall.args.includes('--ignore-submodules=all'), 'every status call ignores submodules');
     }
 
     // Git's own words reach the refusal, and links already unlinked are named.
@@ -261,7 +284,7 @@ function deps(record, over = {}) {
     failed++;
   } finally {
     try { fs.rmSync(top, { recursive: true, force: true }); } catch { /* best effort */ }
-    process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+    process.stdout.write(`\nagent-remove: ${passed} passed, ${failed} failed\n`);
     process.exit(failed ? 1 : 0);
   }
 })();
