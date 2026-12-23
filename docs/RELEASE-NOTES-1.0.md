@@ -49,7 +49,7 @@ each in its own git worktree, on his existing primary workstation.
   dependencies (`tar`, `sharp`/libvips). Mako does not process untrusted archives or images through
   them. Fix planned in 1.1 (S02) with voice regression checks.
 - **Electron test flake history:** one Electron-launch test suite has failed intermittently on some
-  machines (docs/AUDIT-app-gate-reliability.md). CI results are the reference.
+  machines (docs/history/AUDIT-app-gate-reliability.md). CI results are the reference.
 
 ## Upgrading
 

@@ -61,7 +61,7 @@ const { defaultUsageFilePath } = require('./usage/usage-file');
 // role definition is resolved across the documented scopes and refuses when it cannot be
 // established; and the fenced-role declaration must carry the canonical fence hook and declare only
 // allowlisted tools. Admission eligibility is still derived separately (see buildAgentCommand).
-// See docs/BUILDER-HANDOFF-fence-completion.md.
+// See docs/history/BUILDER-HANDOFF-fence-completion.md.
 const { classifyPtyLaunch, KIND: LAUNCH_KIND } = require('./pty-launch-classify');
 // S10: the authority level Blue picks maps to a main-owned Claude permission mode (authority-level.js).
 const { applyAuthority, authorityArgs, modeToSwitchTo } = require('./authority-level');

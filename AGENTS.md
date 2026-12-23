@@ -861,6 +861,6 @@ merges a PR, so it is not a merge loop.
 
 ## History
 
-`BLUE-HELM-MASTER-STATUS.md`, the numbered `BLUE-HELM-CHAT-HANDOFF-*.md` files, `docs/BUILDER-HANDOFF-*.md`
+`docs/history/BLUE-HELM-MASTER-STATUS.md`, the numbered `docs/history/BLUE-HELM-CHAT-HANDOFF-*.md` files, `docs/history/BUILDER-HANDOFF-*.md`
 records and pinned `.agent-review-*.diff` files are historical. Read them for background; do not
 recreate their ceremonies (pre-registration commits, hash tables, verdict relays).

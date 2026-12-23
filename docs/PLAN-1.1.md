@@ -1243,9 +1243,9 @@ never starts them ("Business rows" above). An environment's secrets reach every 
 ### S16 details: Composer research
 
 Background: the Composer is not in this plan yet. Its ancestor is the deferred "Coordinator"
-(docs/source-material/2026-07-14-browser-transfer/originals/BLUE-HELM-PROGRESS-MAP-7-1-2026.docx,
-sections 4 and 5; the last line of agent-roles/operator.md; docs/PROJECT-STATE.md:101;
-BLUE-HELM-MASTER-STATUS.md R15, around line 2842). The Operator role (agent-roles/operator.md) is not
+(docs/history/source-material/2026-07-14-browser-transfer/originals/BLUE-HELM-PROGRESS-MAP-7-1-2026.docx,
+sections 4 and 5; the last line of agent-roles/operator.md; docs/history/PROJECT-STATE.md:101;
+docs/history/BLUE-HELM-MASTER-STATUS.md R15, around line 2842). The Operator role (agent-roles/operator.md) is not
 a Composer shell: it is a fenced marketing role that can't start or read other panes, and S16 leaves it
 unchanged.
 
@@ -1305,7 +1305,7 @@ and later").
    (routines are a research preview, so S04 re-checks):
    - the minimum interval is one hour; more frequent cron expressions are rejected;
    - scheduled runs are capped at 100 per hour per account; the page states no daily cap. An
-     earlier note in this repo (docs/handoff/GPT-BRIEFING-2026-10-17.md) said routines had daily
+     earlier note in this repo (docs/history/handoff/GPT-BRIEFING-2026-10-17.md) said routines had daily
      caps, so S04 confirms the daily limit before applying any schedule more frequent than daily;
    - at the subscription usage limit, new runs are rejected until the usage window resets, unless
      usage credits (paid, metered overage) are turned on;
