@@ -3142,8 +3142,9 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     if (!shim.ok) return refuseLaunch('Pane launch', shim.reason, shim.code ? boundedDetail(shim.code) : undefined);
     try {
       goalSettingsArg = goalLaunch.goalSettingsArg({ cmdExe: paneStatusShim.resolveCmdExe(process.env), shimPath: shim.shimPath }, encodeRoleArg);
-    } catch {
-      return refuse(goalLaunch.REASON.SHIM_PATH);
+    } catch (error) {
+      return refuseLaunch('Pane launch', 'goal-settings-build-failed',
+        boundedDetail(`${(error && error.name) || 'Error'}: ${(error && error.message) || 'no message'}`));
     }
   }
   // Main-owned CLI/script launches keep the flags required by the tool shims.
@@ -3212,8 +3213,9 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   const undoGoal = () => {
     if (!goalStateWritten) return;
     goalStateWritten = false;
-    if (!goalLaunch.undoGoalState(cwd)) {
-      const line = 'Goal loop: the state file .claude/ralph-loop.local.md could not be removed after a failed start; delete it before starting another goal in this folder.';
+    const undone = goalLaunch.undoGoalState(cwd);
+    if (!undone.ok) {
+      const line = `Goal loop: the state file .claude/ralph-loop.local.md could not be removed after a failed start (${boundedDetail(undone.code)}); delete it before starting another goal in this folder.`;
       tlog(line);
       if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
     }

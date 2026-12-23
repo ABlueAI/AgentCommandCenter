@@ -27,6 +27,7 @@ for (const [fields, field, label] of [
   [{ prompt: '-x', cap: '5' }, 'prompt', 'a prompt starting with -'],
   [{ prompt: 'Go', doneCondition: '<done>', cap: '5' }, 'done', 'a < in the done-condition'],
   [{ prompt: 'Go', doneCondition: 'null', cap: '5' }, 'done', 'the done-condition "null"'],
+  [{ prompt: 'iteration: 3 more tests', cap: '5' }, 'prompt', 'a prompt starting with "iteration: " (the hook would rewrite it)'],
   [{ prompt: 'Go', cap: '' }, 'cap', 'no cap'],
   [{ prompt: 'Go', cap: '0' }, 'cap', 'a cap of 0'],
   [{ prompt: 'Go', cap: '201' }, 'cap', 'a cap over 200'],
@@ -42,9 +43,10 @@ for (const fields of [
   { prompt: 'Make every test in app pass', doneCondition: 'ALL TESTS PASS', cap: '10' },
   { prompt: "Fix the lint errors (all of them), then stop: it's fine", doneCondition: '', cap: '200' },
   { prompt: 'a', doneCondition: 'x', cap: '1' },
+  { prompt: "Every allowed mark: . , / ! ? _ : ( ) ' - and 0-9", doneCondition: 'OK', cap: '3' },
 ]) {
   const r = C.readGoal({ enabled: true, ...fields });
-  eq(r.ok && G.goalLaunchRefusal(r.goal, CLAUDE, {}), null, `main accepts: ${fields.prompt}`);
+  eq(r.ok && G.goalLaunchRefusal(r.goal, CLAUDE, { cwd: path.resolve('worktree') }), null, `main accepts: ${fields.prompt}`);
 }
 
 console.log('goalAllowed');
@@ -54,8 +56,9 @@ for (const [role, cli] of [['plain', 'codex'], ['plain', 'gemini'], ['builder', 
 }
 
 console.log('the dialog and its wiring');
-const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-const app = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+// Windows CI checks files out with CRLF; the regexes below are written with LF.
+const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8').replace(/\r\n/g, '\n');
+const app = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
 for (const id of ['goalRow', 'goalEnabled', 'goalFields', 'goalPrompt', 'goalDone', 'goalCap', 'goalError']) {
   assert(html.includes(`id="${id}"`), `index.html has #${id}`);
 }

@@ -26,12 +26,14 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'goal-launch-'));
 const CLAUDE = { ok: true, kind: 'cli', role: null, cli: 'claude', fenced: false, videoScout: false };
 const GOAL = { prompt: 'Make every test pass', doneCondition: 'ALL TESTS PASS', maxIterations: 5 };
 const SESSION = '0f8fad5b-d9cb-469f-a165-70867728950e';
+// The dialog always names the pane's worktree.
+const OPTS = { cwd: path.join(os.tmpdir(), 'worktree') };
 
 console.log('goalLaunchRefusal: where a goal is allowed');
-eq(G.goalLaunchRefusal(undefined, CLAUDE, {}), null, 'no goal is no refusal');
-eq(G.goalLaunchRefusal(null, CLAUDE, {}), null, 'a null goal is no refusal');
-eq(G.goalLaunchRefusal(GOAL, CLAUDE, {}), null, 'a good goal on a bare Claude pane passes');
-eq(G.goalLaunchRefusal({ ...GOAL, doneCondition: '' }, CLAUDE, {}), null, 'an empty done-condition (none) passes');
+eq(G.goalLaunchRefusal(undefined, CLAUDE, OPTS), null, 'no goal is no refusal');
+eq(G.goalLaunchRefusal(null, CLAUDE, OPTS), null, 'a null goal is no refusal');
+eq(G.goalLaunchRefusal(GOAL, CLAUDE, OPTS), null, 'a good goal on a bare Claude pane passes');
+eq(G.goalLaunchRefusal({ ...GOAL, doneCondition: '' }, CLAUDE, OPTS), null, 'an empty done-condition (none) passes');
 for (const [launch, label] of [
   [{ ok: true, kind: 'role', role: 'builder', cli: null, fenced: false, videoScout: false }, 'a role pane'],
   [{ ok: true, kind: 'role', role: 'web-scout', cli: null, fenced: true, videoScout: false }, 'a fenced role'],
@@ -42,11 +44,12 @@ for (const [launch, label] of [
   [{ ...CLAUDE, fenced: true }, 'a Claude pane marked fenced'],
   [undefined, 'no classification'],
 ]) {
-  eq(G.goalLaunchRefusal(GOAL, launch, {}), G.REASON.NOT_CLAUDE_PANE, `refused on ${label}`);
+  eq(G.goalLaunchRefusal(GOAL, launch, OPTS), G.REASON.NOT_CLAUDE_PANE, `refused on ${label}`);
 }
-eq(G.goalLaunchRefusal(GOAL, CLAUDE, { resumeSessionId: SESSION }), G.REASON.WITH_RESUME, 'refused with a resume');
-eq(G.goalLaunchRefusal(GOAL, CLAUDE, { resumeSessionId: null }), null, 'a null resume id is no resume');
-eq(G.goalLaunchRefusal(GOAL, CLAUDE, { initialPrompt: 'hello' }), G.REASON.WITH_OPENING_PROMPT, 'refused with a separate opening prompt');
+eq(G.goalLaunchRefusal(GOAL, CLAUDE, { ...OPTS, resumeSessionId: SESSION }), G.REASON.WITH_RESUME, 'refused with a resume');
+eq(G.goalLaunchRefusal(GOAL, CLAUDE, { ...OPTS, resumeSessionId: null }), null, 'a null resume id is no resume');
+eq(G.goalLaunchRefusal(GOAL, CLAUDE, { ...OPTS, initialPrompt: 'hello' }), G.REASON.WITH_OPENING_PROMPT, 'refused with a separate opening prompt');
+eq(G.goalLaunchRefusal(GOAL, CLAUDE, {}), G.REASON.NO_FOLDER, 'refused with no folder (the home-folder fallback would put the state file in ~/.claude)');
 
 console.log('goalLaunchRefusal: the fields');
 for (const [goal, reason, label] of [
@@ -72,7 +75,7 @@ for (const [goal, reason, label] of [
   [{ ...GOAL, doneCondition: 'two  spaces' }, 'goal-promise-invalid', 'a done-condition with doubled spaces'],
   [{ ...GOAL, doneCondition: 7 }, 'goal-promise-invalid', 'a done-condition that is not text'],
 ]) {
-  eq(G.goalLaunchRefusal(goal, CLAUDE, {}), reason, `refused: ${label}`);
+  eq(G.goalLaunchRefusal(goal, CLAUDE, OPTS), reason, `refused: ${label}`);
 }
 
 console.log('the shim and the hook settings');
@@ -150,8 +153,8 @@ console.log('startGoalState and undoGoalState');
   assert(text.includes('\ncompletion_promise: "ALL TESTS PASS"\n') && text.includes('\nmax_iterations: 5\n'), 'with the done-condition and the cap');
   eq(readGoalState(dir), { iteration: 1, maxIterations: 5, completionPromise: 'ALL TESTS PASS' }, 'and reads back as round 1 of 5');
   eq(G.startGoalState(dir, GOAL, SESSION).reason, 'goal-loop-running', 'a second loop in the same folder is refused');
-  assert(G.undoGoalState(dir) === true && !fs.existsSync(started.file), 'undo removes it');
-  assert(G.undoGoalState(dir) === true, 'undo with nothing there is fine');
+  assert(G.undoGoalState(dir).ok === true && !fs.existsSync(started.file), 'undo removes it');
+  assert(G.undoGoalState(dir).ok === true, 'undo with nothing there is fine');
   eq(G.startGoalState(dir, GOAL, '').reason, G.REASON.SESSION_MISSING, 'refused without a session id');
   eq(G.startGoalState(dir, GOAL, undefined).reason, G.REASON.SESSION_MISSING, 'refused with no session id at all');
   const none = G.startGoalState(dir, { ...GOAL, doneCondition: '' }, SESSION);
@@ -162,7 +165,7 @@ console.log('startGoalState and undoGoalState');
   eq([denied.ok, denied.reason, denied.code], [false, G.REASON.STATE_WRITE, 'EPERM'], 'a failed write is a visible refusal with its code');
   const stuck = { ...fs, rmSync: () => { const e = new Error('busy'); e.code = 'EBUSY'; throw e; } };
   G.startGoalState(dir, GOAL, SESSION);
-  assert(G.undoGoalState(dir, { fsImpl: stuck }) === false, 'undo says when it could not remove the file');
+  eq(G.undoGoalState(dir, { fsImpl: stuck }), { ok: false, code: 'EBUSY' }, 'undo says when it could not remove the file, with the code');
 }
 
 console.log('goal-hook-entry: a state file Mako did not write');
@@ -174,9 +177,19 @@ console.log('goal-hook-entry: a state file Mako did not write');
   fs.writeFileSync(path.join(dir, STATE_FILE), foreign);
   eq(stateHasSession(dir), false, 'an empty session id is not Mako\'s');
   const res = runGoalHook({ hookInput: JSON.stringify({ session_id: SESSION, transcript_path: '/none' }), cwd: dir });
-  eq([res.exitCode, res.stdout], [0, ''], 'the stop goes through');
+  // Exit 1: Claude Code shows the reason as a hook error, and a non-2 exit never blocks the stop.
+  eq([res.exitCode, res.stdout], [1, ''], 'the stop goes through, as a visible hook error');
   assert(/no session id/.test(res.stderr), 'and stderr says why');
   eq(fs.readFileSync(path.join(dir, STATE_FILE), 'utf8'), foreign, 'the file is left as it is');
+  const noLine = '---\nactive: true\niteration: 1\nmax_iterations: 5\ncompletion_promise: null\n---\n\nDo it\n';
+  fs.writeFileSync(path.join(dir, STATE_FILE), noLine);
+  eq(stateHasSession(dir), false, 'a file with no session_id line at all is not Mako\'s either');
+  const res2 = runGoalHook({ hookInput: JSON.stringify({ session_id: SESSION, transcript_path: '/none' }), cwd: dir });
+  assert(res2.exitCode === 1 && res2.stdout === '' && /no session id/.test(res2.stderr), 'and its stop goes through the same way');
+  eq(fs.readFileSync(path.join(dir, STATE_FILE), 'utf8'), noLine, 'that file is left as it is too');
+  let threw = null;
+  try { stateHasSession(dir, { fsImpl: { ...fs, readFileSync: () => { const e = new Error('denied'); e.code = 'EACCES'; throw e; } } }); } catch (e) { threw = e.code; }
+  eq(threw, 'EACCES', 'an unreadable state file is an error (the entry exits 1), never "no loop"');
 }
 
 console.log('goal-hook-entry: Mako\'s own state file goes to the ported hook');
@@ -204,6 +217,9 @@ function transcriptWith(dir, text) {
 }
 
 console.log('the whole chain, as Claude Code spawns it (Windows only)');
+// The runtime here is the test's own node.exe, not Mako's electron.exe: this checks cmd.exe, the shim,
+// its quoting and its pass-through of stdin, stdout and the exit code. Electron in node mode under the
+// shim is left to the next S47 PR's real-pane check (docs/GOAL-LOOP.md).
 if (process.platform !== 'win32') {
   console.log('  - skipped: cmd.exe exists only on Windows (CI runs this on windows-latest)');
 } else {

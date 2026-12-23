@@ -6,7 +6,7 @@
   // pty-start takes ({ prompt, doneCondition, maxIterations }), or a reason to show Blue, so a typo
   // is said in the dialog and never silently dropped. Main checks every field again (app/goal-loop/
   // goal-launch.js) and has the last word; these checks only mirror its rules so the reason is clear:
-  //   - the prompt: a letter or digit first, then letters, digits, spaces and . , / ! ? _ : ( ) ' -
+  //   - the prompt: not starting with "iteration: " (goal-state.js); a letter or digit first, then letters, digits, spaces and . , / ! ? _ : ( ) ' -
   //     (the opening-prompt rule, app/opening-prompt.js), at most 4096 characters;
   //   - the done-condition: optional, one line, no double quote, "<" or ">", single spaces;
   //   - the cap: a whole number from 1 to 200, required (a goal loop never runs without one).
@@ -29,6 +29,8 @@
     if (p.length > MAX_PROMPT || !PROMPT_RE.test(p)) {
       return { ok: false, error: "The goal's prompt must start with a letter or digit and use only letters, digits, spaces and . , / ! ? _ : ( ) ' - (one line).", field: 'prompt' };
     }
+    // goal-state.js's rule: the hook's `sed` rewrites a line starting with "iteration: ".
+    if (/^iteration: /.test(p)) return { ok: false, error: 'The goal\'s prompt must not start with "iteration: ".', field: 'prompt' };
     const d = typeof doneCondition === 'string' ? doneCondition.trim().replace(/ +/g, ' ') : '';
     if (d.length > MAX_DONE || /["<>\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(d) || d === 'null') {
       return { ok: false, error: 'The done-condition must be one line of at most 200 characters, with no double quote, "<" or ">".', field: 'done' };

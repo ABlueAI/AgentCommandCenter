@@ -20,7 +20,8 @@ function assert(condition, label) {
 }
 const eq = (a, b, label) => assert(JSON.stringify(a) === JSON.stringify(b), `${label} (got ${JSON.stringify(a)})`);
 
-const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+// Windows CI checks files out with CRLF; the regexes below are written with LF.
+const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
 const start = main.indexOf('function buildAgentCommand(');
 const end = main.indexOf('// Video-scout: download a video', start);
 const build = vm.runInNewContext(main.slice(start, end) + '\nbuildAgentCommand;', {
@@ -73,7 +74,8 @@ const buildCatch = pty.slice(cmd, env);
 assert(/catch \(error\) \{[\s\S]*?undoGoal\(\);\n      closeAfterFailedSpawn/.test(buildCatch), 'a builder refusal removes the state file');
 const spawnCatch = pty.slice(spawn, pty.indexOf("tlog('pty-start: pty.spawn END ok');"));
 assert(/undoGoal\(\);/.test(spawnCatch), 'a failed spawn removes the state file');
-assert(/if \(!goalLaunch\.undoGoalState\(cwd\)\) \{[\s\S]*?main-error/.test(pty), 'an undo that fails is said on the visible error channel');
+assert(/const undone = goalLaunch\.undoGoalState\(cwd\);\n    if \(!undone\.ok\) \{[\s\S]*?boundedDetail\(undone\.code\)[\s\S]*?main-error/.test(pty), 'an undo that fails is said on the visible error channel, with its code');
+assert(/'goal-settings-build-failed',\n        boundedDetail\(/.test(pty), 'a settings build failure keeps its own reason and the error text');
 
 console.log('MAKO_GOAL_SETTINGS in the pane environment');
 const base = { PATH: 'x', MAKO_GOAL_SETTINGS: 'ambient', mako_goal_settings: 'ambient2' };

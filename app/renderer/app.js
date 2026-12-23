@@ -3964,7 +3964,6 @@ function syncVideoProvider() {
   updateModalHint();
 }
 
-// Reflect what the modal will actually launch.
 // S47 piece 2: the "Run as a goal loop" choice (goal-choice.js, docs/GOAL-LOOP.md). Shown for Plain
 // with Claude only; its fields reset every time the dialog opens, so a goal never carries over.
 function updateGoalRow() {
@@ -4006,6 +4005,7 @@ function readGoalChoice() {
   return undefined;
 }
 
+// Reflect what the modal will actually launch.
 function updateModalHint() {
   const hint = $('#modalHint');
   if (!hint) return;

@@ -43,6 +43,7 @@ const REASON = Object.freeze({
   NOT_CLAUDE_PANE: 'goal-needs-plain-claude-pane',
   WITH_RESUME: 'goal-with-resume',
   WITH_OPENING_PROMPT: 'goal-with-opening-prompt',
+  NO_FOLDER: 'goal-needs-folder',
   PROMPT_INVALID: 'goal-prompt-invalid',
   NOT_WINDOWS: 'goal-windows-only',
   SHIM_PATH: 'goal-shim-path-refused',
@@ -63,6 +64,9 @@ function goalLaunchRefusal(goal, launch, opts) {
   const o = opts || {};
   if (o.resumeSessionId !== undefined && o.resumeSessionId !== null) return REASON.WITH_RESUME;
   if (o.initialPrompt !== undefined && o.initialPrompt !== '') return REASON.WITH_OPENING_PROMPT;
+  // A goal runs in a worktree the dialog names, never in the home-folder fallback, where its state
+  // file would land in the user's own .claude folder.
+  if (o.cwd === undefined) return REASON.NO_FOLDER;
   // The prompt becomes the pane's opening prompt, so it must pass that allowlist (no quote, `$`,
   // backtick or newline) as well as the state file's own rules.
   if (typeof goal.prompt !== 'string' || goal.prompt === '' || !isSafeOpeningPrompt(goal.prompt)) return REASON.PROMPT_INVALID;
@@ -165,8 +169,11 @@ function startGoalState(cwd, goal, sessionId, deps = {}) {
 
 // After a failed spawn: remove the state file this launch wrote, so a later launch isn't refused as
 // "a loop is already running". Returns false when it could not (the caller says so in Logs).
+// Returns { ok:true } or { ok:false, code } (the error's code, for the Logs line).
 function undoGoalState(cwd, deps = {}) {
-  try { clearGoalState(cwd, deps); return true; } catch { return false; }
+  try { clearGoalState(cwd, deps); return { ok: true }; } catch (e) {
+    return { ok: false, code: e && typeof e.code === 'string' ? e.code : 'unknown' };
+  }
 }
 
 module.exports = {

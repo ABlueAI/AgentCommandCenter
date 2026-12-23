@@ -466,10 +466,12 @@ const REGIONS = [
     // and `undoGoal`, called on the builder's refusal and on a failed spawn; buildAgentCommand's new
     // last argument, the goal's prompt; and the ptyEnv block's argument pinned above. The sender gate,
     // classification, fenced-role cwd gate, admission claim, WebFetch decision, spawn sink and exit
-    // path are unchanged. goal-launch-main.test.js pins the new order.
+    // path are unchanged. goal-launch-main.test.js pins the new order. 23347 -> 23546 in review run 1
+    // of the same PR: the settings-build refusal keeps its own reason and the error text, and a failed
+    // undo names the error's code.
     // Previous pin retained: 21124 / 58f4ebe5feb6f7a5f2bb1c271bae97a66cf86e2cef71010ab5a4fef4e6ed4ae1
-    utf16Length: 23347,
-    sha: '8bd46c545ff7d5068d08e04409beaa5fc40784bb36c42647198b1424d3505c00',
+    utf16Length: 23546,
+    sha: '0ea7fed938f5cd1f72b90650e232d9f5b6909f21fc8148d19a66b7df1dacb4d5',
   },
 ];
 
