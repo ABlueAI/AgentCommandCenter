@@ -168,8 +168,8 @@ function startGoalState(cwd, goal, sessionId, deps = {}) {
 }
 
 // After a failed spawn: remove the state file this launch wrote, so a later launch isn't refused as
-// "a loop is already running". Returns false when it could not (the caller says so in Logs).
-// Returns { ok:true } or { ok:false, code } (the error's code, for the Logs line).
+// "a loop is already running". Returns { ok:true }, or { ok:false, code } when it could not (the
+// caller says so in Logs, with the error's code).
 function undoGoalState(cwd, deps = {}) {
   try { clearGoalState(cwd, deps); return { ok: true }; } catch (e) {
     return { ok: false, code: e && typeof e.code === 'string' ? e.code : 'unknown' };

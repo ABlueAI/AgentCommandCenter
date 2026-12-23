@@ -37,7 +37,9 @@ with ralph-loop's stop-hook script ported to Node one-for-one (a FORK, D-125 and
   dialog open with its reason. A crew pane never gets a goal.
 - **pty-start** (`app/main.js`, `app/goal-loop/goal-launch.js`). A goal is refused, visibly, unless
   the pane is a bare Claude pane (no role, not fenced, not Video Scout, not Codex or Gemini), with no
-  resume and no other opening prompt, on Windows. Its prompt must pass the opening-prompt rule
+  resume and no other opening prompt, in a folder the dialog names (never the home-folder fallback), on
+  Windows. A goal pane is also never the turn admission budget's controlled pane
+  (`admission-launch-goal-blocked`): its rounds start turns the budget can't admit. Its prompt must pass the opening-prompt rule
   (`app/opening-prompt.js`: a letter or digit first, then letters, digits, spaces and
   `. , / ! ? _ : ( ) ' -`), because it is the pane's opening prompt. Then main:
   1. writes the hook's shim, `goal-loop\goal-stop-hook.cmd` in Mako's user-data folder, before the
