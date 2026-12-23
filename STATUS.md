@@ -9,23 +9,27 @@ history below stays the record. The Log below is the coverage record Job D reads
   PR sweeper):** #402 (S73, the agent-list redesign), #649 (S94, spotlighting; sensitive), #732
   (worker F's plan rows: S76, S78, S79, S85 and S92 `DONE`) and #736 (S34's verdict recorded,
   checklist step 22 ticked), all merged 2026-12-22 by ABlueAI. S73 stays `IN PROGRESS`: its rail
-  favourites are on draft #752. S94 stays `IN PROGRESS`: the real planted-text replay measurement
+  favourites are on draft #752 (verified: GitHub's REST API, this fire). S94 stays `IN PROGRESS`: the real planted-text replay measurement
   is left to Blue (builder's reading of #649's TLDR). S34's row is left to #735, which edits it.
 - **Ready for Blue's merge, any order (builder's reading of their TLDRs; the sweeper's test-merge
   of every ready PR with `main` 4f16d1c, 2026-12-23 about 00:45 UTC, is clean):** #751 (S47, the
   goal loop's Stop hook), #748 (S99, app choice and guard), #745 (S81's T12 guard tests), #741 (S19,
   pane status after a restart) and #699 (plan change: connected apps into 1.1, D-172).
-- **Ready but held for Blue's word:** #746 (S47 launch crew) and #652 (S93, LLM Guard) are
+- **Ready but held for Blue's word (builder's reading of their TLDRs):** #746 (S47 launch crew) and #652 (S93, LLM Guard) are
   `NOT READY: final security check`: both runs are used and a later push came after the check; Blue
   allows one more run or accepts it. #674 (R4, the dispatcher) is `NOT READY: no Codex pass` after
   two Codex reviews of its head gave no 👍; Blue decides at the merge.
-- **Waiting on a merge:** #735 and #747 wait for #652; #738 and #729 wait for #699; #667 (S95)
+- **Waiting on a merge (verified: their `waits-for-merge` and `builds-ahead` labels and handover
+  comments, this fire):** #735 and #747 wait for #652; #738 and #729 wait for #699; #667 (S95)
   waits for both. #750 (S96, apps pane) builds ahead on #748.
 - **In progress:** #752 (S73 rail favourites, draft). #411 (S48, vault memory) is at its review
-  cap with CI failing on 9b50c83; the sweeper merged `main` into it as 55e6a81 (one
+  cap with CI failing on 9b50c83 (builder's reading of its last handover); the sweeper merged `main`
+  into it as 55e6a81 (verified: this fire's push) (one
   docs/DECISIONS.md conflict, both sides kept). #733 (S80 part 1, the Composer pane) asks Blue
-  about the Codex CLI version and conflicts with `main` in `app/composer/replay/replay.js` and
+  about the Codex CLI version and conflicts (verified: this fire's `git merge-tree` check) with `main` in `app/composer/replay/replay.js` and
   docs/PLAN-1.1.md; it is an `agent/` branch, so the sweeper doesn't merge into it.
+- **The scheduled workers still start no new row or issue** until docs/WORKER.md (#674, R4) or
+  their stored prompts drop the old pause line (D-150; not verified whether the prompts changed).
 - **Held for Blue:** R6 (#676) is parked by Blue (D-158), and R7 waits with it. Older asks stay
   open on #545, #226, #170, #169 and #134 (code or rule-file conflicts), and on #632, #546, #544
   and #342.
