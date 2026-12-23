@@ -634,29 +634,25 @@ const SCENARIOS = [
       ctx.check('Start fresh stops offering the old session', !!answered, JSON.stringify(records().find((r) => r.sessionId === otherId)));
       const reopened = await waitRecord((r) => r.sessionId === resumedId && r.stoppedAt === null);
       ctx.check('the resumed session\'s record is open again', !!reopened, JSON.stringify(records().find((r) => r.sessionId === resumedId)));
-      // S19 (2026-12-23): after the restart, each resumed or restarted pane and the agent card show a
-      // true status in the real window, not only in the controller's unit test (#741). The dev copy
-      // never installs the Claude Code hooks, so main's one honest view for each pane is
-      // `unknown`/`not-enrolled`: a pane with no badge, or with a state carried over from before the
-      // restart, fails here. A picture of each view goes to --artifacts, pass or fail.
+      // S19 (2026-12-23): after the restart, both panes are open in the real window and the agent card
+      // still shows a real branch status. Each pane's status badge is checked in the stable copy below:
+      // the dev copy's pane-status controller is a stub that sends no view (app/instance-profile.js).
+      // Pictures of each view go to --artifacts, pass or fail.
+      const PANES = '#terminalGrid .term-pane, #terminalDock .term-pane';
+      const paneFacts = async () => ({
+        listed: await m.page.$$eval(PANES, (ns) => ns.length),
+        anywhere: await m.page.$$eval('.term-pane', (ns) => ns.map((n) => `${(n.querySelector('.name') || {}).textContent || '?'}@${(n.parentElement || {}).id || (n.parentElement || {}).className || '?'}`)),
+        stubCalls: calls().length,
+        log: ((await m.log()).match(/^\[(pty|resume|pane-status)[^\n]*/gm) || []).slice(-12),
+      });
       await openView(m, 'terminals');
-      const paneCount = () => m.page.$$eval('#terminalGrid .term-pane, #terminalDock .term-pane', (ns) => ns.length);
-      const badgesUp = await m.waitFor(() => {
-        const ps = [...document.querySelectorAll('#terminalGrid .term-pane, #terminalDock .term-pane')];
-        return ps.length >= 2 && ps.every((p) => p.querySelector('.pane-status-badge[data-pane-status]'));
-      }, null, 'a status badge on each pane').then(() => true, () => false);
-      const badges = await m.page.$$eval('#terminalGrid .term-pane, #terminalDock .term-pane', (ps) => ps.map((p) => {
-        const b = p.querySelector('.pane-status-badge');
-        return b ? { state: b.getAttribute('data-pane-status'), text: b.textContent, title: b.getAttribute('title') } : null;
-      }));
+      const twoUp = await m.waitFor((sel) => document.querySelectorAll(sel).length >= 2, PANES, 'both panes after the restart')
+        .then(() => true, () => false);
       if (ctx.opts.artifactsDir) {
         fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
         await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-after-restart-panes.png'), timeout: 10000 });
       }
-      ctx.check('after the restart both panes are open (the resumed one and the fresh one)', (await paneCount()) === 2, `${await paneCount()} pane(s)`);
-      ctx.check('after the restart each pane shows its own status badge', badgesUp && badges.length === 2 && badges.every(Boolean), JSON.stringify(badges));
-      ctx.check('each badge says what is true in the dev copy: unknown, because the pane was opened without the hooks',
-        badges.length === 2 && badges.every((b) => b && b.state === 'unknown' && /opened while pane status was not on/.test(b.title || '')), JSON.stringify(badges));
+      ctx.check('after the restart both panes are open (the resumed one and the fresh one)', twoUp, JSON.stringify(await paneFacts()));
       await openView(m, 'agents');
       const branchAgain = await m.waitFor(() => {
         const nodes = [...document.querySelectorAll('#agentGrid .branch-status')];
@@ -675,6 +671,58 @@ const SCENARIOS = [
         ((await m.log()).match(/Agent pane started WITHOUT the ABlueAgent token/g) || []).length === 1);
       const errs = await mainErrors(m, [NO_TOKEN]);
       ctx.check('no other [main error] line in Logs', errs.length === 0, errs.join(' | '));
+      await m.close();
+
+      // S19 (2026-12-23): the same restart in the stable copy, the one Blue runs, whose real
+      // pane-status controller gives every pane a view. With the hooks not set up in this profile,
+      // the true state of each resumed or restarted pane is `unknown`, because it was opened without
+      // them (pane-status-controller.js refuseEnrollment). A pane with no badge, or with a state
+      // carried over from before the restart, fails here.
+      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: main, authority: 'medium' }, 'stable');
+      const stableMemory = path.join(ctx.userData('stable'), 'session-memory.json');
+      const stableRecords = () => (fs.existsSync(stableMemory) ? ctx.readJson(stableMemory).records : []);
+      m = await ctx.launch({ instance: 'stable' });
+      await setLevel('medium');
+      const sBase = calls().length;
+      await openClaude();
+      await waitCalls(sBase + 1);
+      await openClaude();
+      const sTwo = (await waitCalls(sBase + 2)).slice(sBase);
+      const sIds = sTwo.map((c) => argAfter(c.argv, '--session-id'));
+      ctx.check('stable: two Claude panes are open', sTwo.length === 2 && sIds.every((x) => UUID.test(x || '')), JSON.stringify(sIds));
+      await m.close();
+      ctx.check('stable: closing Mako with them open records "mako-closed"',
+        stableRecords().filter((r) => sIds.includes(r.sessionId) && r.stopReason === 'mako-closed').length === 2, JSON.stringify(stableRecords().map((r) => r.stopReason)));
+      m = await ctx.launch({ instance: 'stable' });
+      await openView(m, 'terminals');
+      const sOffer = await m.waitFor(() => document.querySelectorAll('#resumeHost button').length >= 4, null, 'the stable offer')
+        .then(() => true, () => false);
+      ctx.check('stable: after a restart the offer lists both panes', sOffer, JSON.stringify(await m.page.$$eval('#resumeHost button', (ns) => ns.map((n) => n.textContent))));
+      if (sOffer) {
+        const sAfter = calls().length;
+        await m.page.locator('#resumeHost button:text-is("Resume")').first().click();
+        await waitCalls(sAfter + 1);
+        await m.page.locator('#resumeHost button:text-is("Start fresh")').first().click();
+        await waitCalls(sAfter + 2);
+      }
+      const badgesUp = await m.waitFor((sel) => {
+        const ps = [...document.querySelectorAll(sel)];
+        return ps.length >= 2 && ps.every((p) => p.querySelector('.pane-status-badge[data-pane-status]'));
+      }, PANES, 'a status badge on each pane').then(() => true, () => false);
+      const badges = await m.page.$$eval(PANES, (ps) => ps.map((p) => {
+        const b = p.querySelector('.pane-status-badge');
+        return b ? { state: b.getAttribute('data-pane-status'), text: b.textContent, title: b.getAttribute('title') } : null;
+      }));
+      if (ctx.opts.artifactsDir) {
+        fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-stable-after-restart.png'), timeout: 10000 });
+      }
+      ctx.check('stable: after the restart each pane shows its own status badge', badgesUp && badges.length === 2 && badges.every(Boolean),
+        JSON.stringify({ badges, facts: await paneFacts() }));
+      ctx.check('stable: each badge says what is true: unknown, because the pane was opened without the hooks',
+        badges.length === 2 && badges.every((b) => b && b.state === 'unknown' && /opened while pane status was not on/.test(b.title || '')), JSON.stringify(badges));
+      const sErrs = await mainErrors(m, [NO_TOKEN]);
+      ctx.check('stable: no [main error] line in Logs beyond the token warning', sErrs.length === 0, sErrs.join(' | '));
     },
   },
 ];
