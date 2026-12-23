@@ -726,6 +726,16 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-brain-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .mk-brain-right { width: 272px; flex: none; display: flex; flex-direction: column; gap: 8px; border-left: 1px solid var(--mk-line); padding-left: 16px; }
 @media (max-width: 1280px) { .mk-brain-right { width: 228px; } }
+/* S18: the brief's own lines and this week's merges in "Right now" (brain-stage.js renderBrief, renderMerges). */
+.mk-brain-right { overflow-y: auto; min-height: 0; }
+.mk-right-line { font: 400 13px/19px var(--mk-sans); color: var(--mk-ink, var(--text)); margin: 2px 0; overflow-wrap: anywhere; }
+.mk-right-list { list-style: none; margin: 0; padding: 0; }
+.mk-right-more { align-self: flex-start; margin-top: 4px; }
+.mk-right-rest { max-height: 40vh; overflow-y: auto; }
+/* The brief's and summary's state lines are sentences, not name/value pairs: one per row, never cut
+   off by .mk-props' max-content column (Mako main's look on aeea7b4). */
+#makoRightNowDaily { display: block; list-style: none; padding: 0; }
+.mk-right-merged { color: var(--mk-ink-muted, var(--muted)); font-style: italic; }
 .mk-stage { border: 1px solid var(--mk-line); border-radius: 12px; padding: 12px; background: var(--mk-surface-sunken); }
 .mk-stage-top { display: flex; align-items: center; gap: 8px; }
 .mk-stage-live { flex: 1; }

@@ -2337,11 +2337,12 @@ function startBrainStage() {
   }, true);
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
   setInterval(() => { if (!document.hidden && brainTabShowing()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
-  setInterval(() => { if (!document.hidden && brainTabShowing()) brainDailyRefresh(); }, 30000);
-  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainDailyRefresh(); } });
+  setInterval(() => { if (!document.hidden && brainTabShowing()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);
+  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainDailyRefresh(); brainRightRefresh(); } });
   brainRefresh();
   brainConvoRefresh();
   brainDailyRefresh();
+  brainRightRefresh();
 }
 // S84: the morning brief's and evening summary's states in "Right now", from knows-read('daily')
 // (main's daily-notes.js status), worded by knows-panel.js's dailyLines. A failed read is an error
@@ -2368,6 +2369,34 @@ function brainDailyRefresh() {
       appendLog(`[brain] REFUSED: the brief and summary state could not be read (read-failed: ${why})\n`);
     })
     .finally(() => { brainDailyBusy = false; });
+}
+
+// S18: the brief's own words and this week's merges in "Right now", from brain-right-read (main's
+// brain-right.js: the vault's brief note, git and, at most every 30 minutes, GitHub's public API).
+// A failed read is an error in both sections, never an empty panel.
+let brainRightBusy = false;
+let brainRightMalformedLogged = false;
+function brainRightRefresh() {
+  if (!brainStage || typeof brainStage.setRight !== 'function' || brainRightBusy) return;
+  const refused = (reason) => ({ ok: true,
+    brief: { state: 'error', reason, detail: '' },
+    merges: { ok: false, reason, total: 0, items: [], sources: {} } });
+  if (typeof cc.brainRightRead !== 'function') { brainStage.setRight(refused('right-module-missing')); return; }
+  brainRightBusy = true;
+  Promise.resolve().then(() => cc.brainRightRead())
+    .then((r) => {
+      // Logged once per run of malformed answers: the panel reads every 30 seconds.
+      const ok = brainStage.setRight(r);
+      if (!ok && !brainRightMalformedLogged) appendLog('[brain] REFUSED: the right panel\'s data was malformed (right-malformed)\n');
+      brainRightMalformedLogged = !ok;
+    })
+    .catch((e) => {
+      // The error's kind only: app.js never echoes an exception's text (dockview-default-path.test.js).
+      const why = String((e && e.name) || 'Error').replace(/[^A-Za-z]/g, '').slice(0, 40);
+      brainStage.setRight(refused(`read-failed: ${why}`));
+      appendLog(`[brain] REFUSED: the brief and this week's merges could not be read (read-failed: ${why})\n`);
+    })
+    .finally(() => { brainRightBusy = false; });
 }
 
 // S19: give the shell's Pause all button its effect. A pause restored from the last run sends no

@@ -176,6 +176,8 @@ const { createVaultKnows } = require('./composer/vault-knows');
 const { createTopics } = require('./composer/topics');
 const { createKnowsIpc } = require('./composer/knows-ipc');
 const { createDailyNotes, readUsageFile } = require('./composer/daily-notes');
+const { createBrainRight } = require('./brain-right');
+const { createMergeHistoryStore } = require('./merge-history');
 let stopDailyNotes = null; // S84: set when the jobs' check starts (app.whenReady below)
 const sessionResume = require('./session-resume');
 const sessionHygiene = require('./session-hygiene');
@@ -2758,6 +2760,29 @@ ipcMain.handle('knows-search', (e, query) => knowsIpc.handleSearch(e, query));
 ipcMain.handle('knows-open', (e, link) => knowsIpc.handleOpen(e, link));
 ipcMain.handle('knows-choose-vault', (e) => knowsIpc.handleChooseVault(e));
 ipcMain.handle('topics-phrase', (e, text) => knowsIpc.handlePhrase(e, text));
+// ---- S18: the brain tab's right panel: the brief's own words and this week's merges -----------
+// app/brain-right.js. Read-only, no arguments, trusted sender only. It reads the vault's
+// Mako/Briefs note, this checkout's origin/main merges with git (no fetch) and, at most every 30
+// minutes, GitHub's public API with no token; the merges are kept in S62's store (merge-history.js)
+// beneath userData, so the list works with gh signed out and survives a restart.
+let brainRight = null;
+handleTrustedIpc('brain-right-read', () => {
+  if (!brainRight) {
+    brainRight = createBrainRight({
+      fs,
+      openVault: () => vaultKnows.openVault(),
+      // execFile's own timeout ends a git that hangs (brain-right.js also stops waiting at 30 s).
+      runGit: async (args) => (await runHelper('git', args, { cwd: __dirname, windowsHide: true, timeout: 30000 })).trim(),
+      fetch: globalThis.fetch,
+      store: createMergeHistoryStore({ userDataDir: app.getPath('userData') }),
+      // A source that can't be read is shown in the panel itself, by name and reason, and on
+      // stdout. It is not sent to the Logs tab: a "REFUSED" line there is a main-error, and a
+      // checkout with no origin/main (CI's, for one) is a state the panel already names.
+      log: (line) => console.log(line),
+    });
+  }
+  return brainRight.read();
+});
 
 // ---- IPC: ABlueAgent GitHub token (S06; safeStorage, same rules as the Gemini key) ---------------
 // Trusted sender only. The renderer can learn whether a token is stored and save or clear one; the
