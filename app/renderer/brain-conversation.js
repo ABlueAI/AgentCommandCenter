@@ -389,7 +389,7 @@
 
   /** Only Blue's own click counts: a real input event (isTrusted), never a synthetic one or code. */
   function isBlueClick(e) {
-    return !!e && e.isTrusted === true && (e.type === undefined || e.type === 'click');
+    return !!e && e.isTrusted === true && e.type === 'click'; // #714: an event with no type is refused
   }
 
   // ---- DOM ----------------------------------------------------------------------------------------

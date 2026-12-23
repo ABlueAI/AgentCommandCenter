@@ -228,6 +228,26 @@ process.stdout.write('\ncard keys: only a digit the menu offered, or Esc\n');
   const wrapped = B.buildTask(pane('wr', 'attention', { lines: ['Edit file', 'Do you want to make this edit to', 'src/some/very/long/path.js?', '❯ 1. Yes', '  2. Yes, allow all edits during this session', '  3. No, and tell Claude what to do differently'] }), NOW);
   eq(wrapped.prompt.kind, 'permission', 'a menu that opens with "Yes" is a permission even when its question line wrapped');
   eq(B.keysForAction('answer', wrapped, B.promptSignature(wrapped.prompt), 'opt-1'), { ok: false, reason: 'allow-in-pane' }, 'and its "Yes" is never sent as an answer');
+  // #410: an approval menu not worded "Yes" is a permission too, so its approving choice is never sent.
+  const notYes = [
+    ['Allow this tool to run?', '❯ 1. Allow', '  2. Deny'],
+    ['Apply the patch?', '❯ 1. Approve', '  2. Reject'],
+    ['Next step', '❯ 1. Proceed', '  2. Cancel'],
+    ['Next step', '❯ 1. No, stop here', '  2. Run it'],
+    ['Do you want to make this change?', '❯ 1. Go for it', '  2. Not now'],
+    ['Trust the files in this folder?', '❯ 1. Trust folder', '  2. Exit'],
+    ['Which one?', '❯ 1. Ok', '  2. Later'],
+  ];
+  for (const lines of notYes) {
+    const t = B.buildTask(pane('ny', 'attention', { lines }), NOW);
+    const ts = B.promptSignature(t.prompt);
+    eq(t.prompt.kind, 'permission', `"${lines.slice(1).map((l) => l.trim()).join(' / ')}" is a permission, not a question`);
+    for (const o of t.prompt.options) eq(B.keysForAction('answer', t, ts, `opt-${o.n}`), { ok: false, reason: 'allow-in-pane' }, `  and "${o.label}" is never sent as an answer`);
+    eq(B.keysForAction('deny', t, ts), { ok: true, keys: '\u001b' }, '  Deny still sends Esc');
+  }
+  eq(['Yes', 'yes.', 'Allow once', 'Proceed', 'Run it', '  Approve'].map(B.approves), [true, true, true, true, true, true], 'approves() reads the choice\'s first word');
+  eq(['No', 'No, and tell Claude', 'Adapter', 'Port', 'Something else', 'Plan', 'Cancel', 'Yesterday\'s log', 'Runtime only'].map(B.approves), [false, false, false, false, false, false, false, false, false], 'and a refusal or a plain choice doesn\'t approve');
+  eq(B.readPrompt(QUESTION_LINES).kind, 'question', 'a plain choice menu is still a question with its answer buttons');
   const w = B.buildTask(pane('w1', 'working'), NOW);
   eq(B.keysForAction('interrupt', w, ''), { ok: true, keys: '\u001b' }, 'Interrupt sends Esc to a working pane');
   eq(B.keysForAction('interrupt', perm, ''), { ok: false, reason: 'not-working' }, 'Interrupt never on a waiting pane');
@@ -331,7 +351,15 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     assert(/^Not sent: already-answered/.test(status()), 'and says it was already answered');
     const qCard = cardOf('question');
     assert(qCard.all((n) => n.attrs['data-answer']).every((b) => !/mk-btn-primary/.test(b.className)), 'no question answer is styled as Mako\'s recommendation');
-    qCard.all((n) => n.attrs['data-answer'] === 'opt-2')[0].click();
+    // #716: a question card's answer also acts only on Blue's own click.
+    const opt2 = qCard.all((n) => n.attrs['data-answer'] === 'opt-2')[0];
+    opt2.click();
+    opt2.fire('click', { isTrusted: false, type: 'click' });
+    opt2.fire('click', { isTrusted: true }); // #714: a trusted event with no type is not a click
+    opt2.fire('click', { isTrusted: true, type: 'keydown' });
+    eq(sent.length, 1, 'a synthetic, untyped or non-click answer on a question card sends nothing');
+    assert(/^Not sent: not-blue/.test(status()), 'and says why, never silent');
+    opt2.userClick();
   }, () => {
     eq(sent[1], ['pty2', '2'], 'a question card answer reaches the pane as its digit');
     cardOf('question').all((n) => n.attrs['data-action'] === 'openPane')[0].click();
@@ -391,7 +419,7 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     // Pause freezes the view, not the agents, and its cards send nothing.
     byId(host, 'makoStagePause').click();
     live.pty2 = pane('pty2', 'attention', { title: 'Pick a store', lines: QUESTION_LINES, statusSince: NOW - MIN });
-    cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-1')[0].click();
+    cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-1')[0].userClick();
   }, () => {
     eq(sent.length, 3, 'paused: a card click sends nothing');
     assert(/^Not sent: view-paused/.test(status()), 'and says the view is paused');
@@ -605,6 +633,32 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
   push();
   assert(fdoc.activeElement === null && !nodeOf('pty3'), 'a focused node whose task has gone: no focus is guessed');
   eq(logs.filter((l) => /REFUSED/.test(l)), [], 'and nothing is refused along the way');
+}
+
+process.stdout.write('\nDOM: an In-focus answer acts only on Blue\'s own click (#716, #714)\n');
+{
+  const host = new Node('div');
+  const sent = [];
+  const logs = [];
+  const live = { q1: pane('q1', 'attention', { title: 'Pick a store', lines: QUESTION_LINES }) };
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: (id, keys) => { sent.push([id, keys]); return Promise.resolve({ ok: true }); },
+    onOpenPane: () => {},
+  });
+  stage.update(Object.values(live));
+  host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'q1')[0].click();
+  const ans = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'answer');
+  eq(ans().length, 3, 'the In-focus card shows the question\'s answers');
+  ans()[0].click();
+  ans()[0].fire('click', { isTrusted: false, type: 'click' });
+  ans()[0].fire('click', { isTrusted: true });
+  eq(sent, [], 'a synthetic or untyped In-focus answer sends nothing');
+  assert(/^Not sent: not-blue/.test(byId(host, 'makoStageFindStatus').textContent), 'and says why');
+  assert(logs.some((l) => /REFUSED: a card answer .*not-blue/.test(l)), 'and logs the refusal');
+  ans()[1].userClick();
+  await_(() => { eq(sent, [['q1', '2']], 'Blue\'s own click on an In-focus answer reaches the pane as its digit'); });
 }
 
 // Small sequential runner for the promise-based clicks.

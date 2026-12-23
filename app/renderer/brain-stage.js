@@ -67,8 +67,9 @@
    * Claude Code draws a permission request as a question line ("Do you want to proceed?") over a
    * numbered menu ("❯ 1. Yes", "2. Yes, and don't ask again ...", "3. No, and tell Claude ...").
    * The last numbered menu that counts up from 1 wins. Returns null when there is none.
-   * kind is 'permission' for ANY menu whose first option starts with "Yes", whatever the question
-   * says (so the brain tab never answers it "Yes"); anything else with a menu is a 'question'.
+   * kind is 'permission' for ANY menu with an approving choice ("Yes", "Allow", "Proceed" ...;
+   * approves()) or a question asking for permission, whatever its wording (so the brain tab never
+   * approves anything, #410); anything else with a menu is a 'question'.
    */
   function readPrompt(lines, opts) {
     if (!Array.isArray(lines) || lines.length === 0) return null;
@@ -122,9 +123,11 @@
     for (let k = 0; k < block.length; k++) if (TOOL_HEADER.test(block[k])) { top = k; break; }
     const complete = top >= 0 && !truncated;
     const detail = (top >= 0 ? block.slice(top) : block.slice(-12)).map((t) => str(t, 200));
-    // Any menu that opens with "Yes" is treated as a permission request, whatever the line above it
-    // says (a wrapped question can hide "Do you want to"), so the brain tab never answers it "Yes".
-    const permission = /^Yes\b/i.test(options[0].label);
+    // Any menu that offers an approving choice ("Yes", "Allow", "Approve", "Proceed" ...) anywhere,
+    // or asks "Do you want to ...", is treated as a permission request, whatever else the line above
+    // it says (a wrapped question can hide "Do you want to"), so the brain tab never approves
+    // anything (#410: an approval menu not worded "Yes" was a question with answer buttons).
+    const permission = options.some((o) => approves(o.label)) || ASKS_PERMISSION.test(question);
     return { kind: permission ? 'permission' : 'question', question, detail, complete, options };
   }
 
@@ -172,6 +175,13 @@
   // offers one as a button; Blue picks it in the pane if he wants it.
   const WIDENING = /don'?t ask|always|\ball\b|session|auto-?accept|bypass/i;
   function widens(label) { return WIDENING.test(String(label || '')); }
+  // A choice that approves or goes ahead with something, whatever its wording (#410). The brain tab
+  // never sends one; Blue picks it in the pane. Its first word decides, so "No, don't proceed"
+  // stays a choice a card may send.
+  const APPROVING = /^(?:yes|y|yeah|yep|sure|ok(?:ay)?|allow|approve|accept|agree|proceed|continue|go(?:\s+ahead)?|run|execute|apply|confirm|trust|grant|permit|enable|install|overwrite|replace|delete|remove|commit|push|merge|deploy|send|submit)\b/i;
+  function approves(label) { return APPROVING.test(String(label || '').trim()); }
+  // A question line that asks for permission, however its choices are worded.
+  const ASKS_PERMISSION = /\bdo you want (?:me )?to\b|\b(?:allow|approve|permission|permit|trust)\b/i;
   // Kept for the follow-up that brings Allow once back (nothing calls it in this PR): it allows
   // only when the whole request is shown (header to question) and the menu has a plain "Yes".
   function allowOnceOption(prompt) {
@@ -207,7 +217,7 @@
       const n = Number(m[1]);
       const opt = task.prompt.options.find((o) => o.n === n);
       if (!opt) return { ok: false, reason: 'bad-answer' };
-      if (task.prompt.kind === 'permission' || /^Yes\b/i.test(opt.label)) return { ok: false, reason: 'allow-in-pane' };
+      if (task.prompt.kind === 'permission' || approves(opt.label)) return { ok: false, reason: 'allow-in-pane' };
       if (widens(opt.label)) return { ok: false, reason: 'widening-option' };
       return { ok: true, keys: String(n) };
     }
@@ -422,7 +432,7 @@
       state: focusState(task),
       title: task.title,
       // No answer is marked recommended: the pane's own order is not Mako's advice.
-      answers: task.prompt && task.prompt.kind === 'question' ? task.prompt.options.filter((o) => !widens(o.label) && !/^Yes\b/i.test(o.label)).map((o) => ({ id: `opt-${o.n}`, label: o.label })) : [],
+      answers: task.prompt && task.prompt.kind === 'question' ? task.prompt.options.filter((o) => !widens(o.label) && !approves(o.label)).map((o) => ({ id: `opt-${o.n}`, label: o.label })) : [],
       heldBy: task.holder, repo: task.repo, role: task.role, model: task.model, authority: task.authority, branch: task.branch,
       elapsed: task.since === null ? '' : `${minutes(t - task.since)} min`,
       latest: task.prompt && task.prompt.detail && task.prompt.detail.length ? task.prompt.detail.join(' · ') : task.latest,
@@ -468,13 +478,14 @@
     'widening-option': 'That choice widens what the agent may do; pick it in the pane if you want it.',
     'bad-answer': 'That isn\'t one of the choices on screen.',
     'unknown-action': 'Open the pane.',
-    'not-blue': 'Only your own click answers a permission request (S81); click Deny yourself, or open the pane.',
+    'not-blue': 'Only your own click answers a card (S81); click the answer yourself, or open the pane.',
   });
 
-  /** S81: only Blue's own click (a real input event, isTrusted) answers a permission card; a
-   *  synthetic event or a call from code never does. Same check as brain-conversation.js isBlueClick. */
+  /** S81: only Blue's own click (a real input event, isTrusted, of type "click") answers a card,
+   *  permission or question (#716); a synthetic event, an event with no type (#714) or a call from
+   *  code never does. Same check as brain-conversation.js isBlueClick. */
   function isBlueClick(e) {
-    return !!e && e.isTrusted === true && (e.type === undefined || e.type === 'click');
+    return !!e && e.isTrusted === true && e.type === 'click';
   }
 
   function createBrainStage(deps) {
@@ -611,7 +622,7 @@
     // and nothing is sent while the view is paused (its cards may be out of date).
     function refuseNotBlue() {
       notice(`Not sent: not-blue. ${REFUSAL_TEXT['not-blue']}`);
-      log('[brain] REFUSED: a permission answer that was not Blue\'s own click (not-blue)\n');
+      log('[brain] REFUSED: a card answer that was not Blue\'s own click (not-blue)\n');
       return Promise.resolve({ ok: false, reason: 'not-blue' });
     }
 
@@ -699,8 +710,8 @@
         actions.appendChild(h(doc, 'span', 'mk-meta', 'To allow it, open the pane.', { 'data-allow': 'in-pane' }));
       } else {
         for (const o of t.prompt.options) {
-          if (widens(o.label) || /^Yes\b/i.test(o.label)) { actions.appendChild(h(doc, 'span', 'mk-meta', `${o.n}. ${o.label} (in the pane only)`, { 'data-widening': `opt-${o.n}` })); continue; }
-          btn(o.label, false, () => act('answer', t.id, sig, `opt-${o.n}`), { 'data-action': 'answer', 'data-answer': `opt-${o.n}` });
+          if (widens(o.label) || approves(o.label)) { actions.appendChild(h(doc, 'span', 'mk-meta', `${o.n}. ${o.label} (in the pane only)`, { 'data-widening': `opt-${o.n}` })); continue; }
+          btn(o.label, false, (e) => (isBlueClick(e) ? act('answer', t.id, sig, `opt-${o.n}`) : refuseNotBlue()), { 'data-action': 'answer', 'data-answer': `opt-${o.n}` });
         }
       }
       btn('Open pane', false, () => openPane(t.id), { 'data-action': 'openPane' });
@@ -717,7 +728,7 @@
         try {
           card = d.inFocus.buildInFocusCard(doc, focusTask(task, now()), {
             deny: (_t, _a, e) => (isBlueClick(e) ? act('deny', task.id, sig) : refuseNotBlue()),
-            answer: (_t, answerId) => act('answer', task.id, sig, answerId),
+            answer: (_t, answerId, e) => (isBlueClick(e) ? act('answer', task.id, sig, answerId) : refuseNotBlue()),
             interrupt: () => act('interrupt', task.id, ''),
             openPane: () => openPane(task.id),
             terminal: () => openPane(task.id),
@@ -970,7 +981,7 @@
 
   return {
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, GROUP_MODES, FROM_PANE_STATUS,
-    readPrompt, screenLines, promptSignature, allowOnceOption, widens, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems,
+    readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord,
   };
 });
