@@ -197,6 +197,13 @@ function createContext(id, root, opts) {
         for (const k of Object.keys(env)) if (/^(TEMP|TMP|TMPDIR)$/i.test(k)) delete env[k];
         Object.assign(env, { TEMP: lo.tempDir, TMP: lo.tempDir, TMPDIR: lo.tempDir });
       }
+      // A scenario may put its own folder first among the Program Files roots app/helper-programs.js
+      // looks under (lo.programRoot, as ProgramW6432): a stub there wins over a tool installed on the
+      // PC, while ProgramFiles keeps finding the real Git. Any other spelling is removed first.
+      if (lo.programRoot) {
+        for (const k of Object.keys(env)) if (/^ProgramW6432$/i.test(k)) delete env[k];
+        env.ProgramW6432 = lo.programRoot;
+      }
       // A scenario that draws the shark asks for Chromium's software WebGL (isolated-profile.js).
       if (lo.softwareGl) env.MAKO_E2E_SOFTWARE_GL = '1'; else delete env.MAKO_E2E_SOFTWARE_GL;
       if (lo.fakeMedia) env.MAKO_E2E_FAKE_MEDIA = '1'; else delete env.MAKO_E2E_FAKE_MEDIA;

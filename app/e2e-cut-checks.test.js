@@ -160,6 +160,12 @@ assert(covered.has(73), 'step 73 has a scenario');
   assert(scout && scout.steps.join() === '73' && typeof scout.skipReason === 'function', 'step 73 is its own Windows-only scenario');
   assert(stub.includes('\\"authMethod\\":\\"claude.ai\\"') && stub.includes('\\"subscriptionType\\":\\"max\\"'),
     'the stub claude reports a Claude.ai subscription, as Video Scout requires');
+  const runner = read('app/e2e/cut-checks.js');
+  assert(/if \(lo\.programRoot\) \{[^}]*env\.ProgramW6432 = lo\.programRoot;/.test(runner),
+    'ctx.launch puts a scenario\'s programRoot first among the Program Files roots (ProgramW6432)');
+  assert(/ctx\.launch\(\{ tempDir: temp, programRoot \}\)/.test(scout.run.toString())
+    && scout.run.toString().includes("ctx.check('Mako finds the stub copy of each Video Scout tool first'"),
+    'step 73 launches with its own programRoot and checks each tool resolves to its stub before launching');
   assert(/Thread\.Sleep\(Timeout\.Infinite\)/.test(stub) && stub.includes('Array.IndexOf(args, "--simulate") >= 0'), 'the stub yt-dlp answers the lookup and then never finishes its download');
 }
 const onlyWindows = SCENARIOS.filter((s) => typeof s.skipReason === 'function');

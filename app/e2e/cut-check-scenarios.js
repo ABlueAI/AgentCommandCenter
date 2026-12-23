@@ -651,16 +651,26 @@ const SCENARIOS = [
       { encoding: 'utf8', timeout: 120000, windowsHide: true });
       if (!ctx.check('Windows PowerShell compiled the stub helper program', r.status === 0 && fs.existsSync(exe),
         `exit ${r.status}: ${String(r.stderr || r.stdout || (r.error && r.error.message) || '').slice(0, 300)}`)) return;
-      // The fixed paths app/helper-programs.js looks at, under the scenario's own USERPROFILE and
-      // LOCALAPPDATA (ctx.launch points both there). FFmpeg is only looked up, never run: the run is
-      // closed during the download.
+      // The first fixed paths app/helper-programs.js looks at: claude under the scenario's own
+      // USERPROFILE (ctx.launch points it there), the others under the scenario's own first Program
+      // Files root (programRoot below), so a yt-dlp or FFmpeg installed on the PC is never run.
+      // FFmpeg is only looked up, never run: the run is closed during the download.
+      const programRoot = path.join(ctx.paths.root, 'program-files');
       const claudeDir = path.join(ctx.paths.home, '.local', 'bin');
-      const links = path.join(ctx.paths.local, 'Microsoft', 'WinGet', 'Links');
-      for (const [dir, name] of [[claudeDir, 'claude.exe'], [links, 'yt-dlp.exe'], [links, 'ffprobe.exe'], [links, 'ffmpeg.exe']]) {
+      const ytDir = path.join(programRoot, 'yt-dlp');
+      const ffDir = path.join(programRoot, 'FFmpeg', 'bin');
+      const stubs = [[claudeDir, 'claude'], [ytDir, 'yt-dlp'], [ffDir, 'ffprobe'], [ffDir, 'ffmpeg']];
+      for (const [dir, name] of stubs) {
         fs.mkdirSync(dir, { recursive: true });
-        fs.copyFileSync(exe, path.join(dir, name));
+        fs.copyFileSync(exe, path.join(dir, `${name}.exe`));
       }
-      const stubCalls = () => [claudeDir, links].flatMap((dir) => {
+      // The same lookup main makes, with the folders ctx.launch gives it: each tool must be a stub.
+      const lookup = helpers.createHelperPrograms({ env: Object.assign({}, process.env,
+        { USERPROFILE: ctx.paths.home, LOCALAPPDATA: ctx.paths.local, APPDATA: ctx.paths.appData, ProgramW6432: programRoot }) });
+      const found = stubs.map(([dir, name]) => [name, path.join(dir, `${name}.exe`), lookup.path(name)]);
+      if (!ctx.check('Mako finds the stub copy of each Video Scout tool first', found.every(([, want, got]) => samePath(want, got)),
+        JSON.stringify(found))) return;
+      const stubCalls = () => [claudeDir, ytDir, ffDir].flatMap((dir) => {
         const file = path.join(dir, 'video-stub.log');
         if (!fs.existsSync(file)) return [];
         // Only whole lines: a stub may be half-way through writing the last one.
@@ -677,7 +687,7 @@ const SCENARIOS = [
 
       const repo = ctx.repo('alpha');
       ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo });
-      const m = await ctx.launch({ tempDir: temp });
+      const m = await ctx.launch({ tempDir: temp, programRoot });
       // os.tmpdir() reads TEMP and TMP, as app.getPath('temp') does; require isn't a global there.
       const tmpdir = await m.app.evaluate(({ app }) => app.getPath('temp'));
       ctx.check('the copy uses the scenario\'s own temporary folder', samePath(tmpdir, temp), tmpdir);
