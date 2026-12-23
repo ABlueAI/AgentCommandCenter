@@ -288,7 +288,7 @@ function compareWorktree(before, after) {
   const ok = (x) => x && x.state === 'ok' && typeof x.fingerprint === 'string' && x.paths && typeof x.paths === 'object';
   if (!ok(before) || !ok(after)) return `${WORKTREE_CHANGED}, or Mako could not tell: its state before or after the review is not on record`;
   if (before.fingerprint === after.fingerprint) return null;
-  if (before.head !== after.head) return `${WORKTREE_CHANGED}: HEAD moved from ${String(before.head).slice(0, 12)} to ${String(after.head).slice(0, 12)}`;
+  if (before.head !== after.head) return `${WORKTREE_CHANGED}: HEAD moved from ${sliceWhole(String(before.head), 12)} to ${sliceWhole(String(after.head), 12)}`;
   const keys = [...new Set([...Object.keys(before.paths), ...Object.keys(after.paths)])].sort();
   const changed = keys.filter((k) => before.paths[k] !== after.paths[k]);
   if (changed.length === 0) return `${WORKTREE_CHANGED}: the content of an already changed tracked file differs`;

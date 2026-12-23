@@ -124,7 +124,7 @@ async function readWorktreeState({ run, dir, env }) {
   const paths = {};
   for (const entry of status.split('\0').filter(Boolean)) {
     if (entry.length < 4 || entry[2] !== ' ') return fail('git status gave an entry Mako cannot read');
-    paths[normPath(entry.slice(3))] = entry.slice(0, 2);
+    paths[normPath(entry.slice(3))] = entry[0] + entry[1];
   }
   const fresh = untracked.split('\0').filter(Boolean);
   if (fresh.length > MAX_FILES) return fail(`git lists more than ${MAX_FILES} untracked files`);
