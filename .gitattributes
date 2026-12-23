@@ -21,4 +21,4 @@
 
 # Preserve transferred source evidence byte-for-byte. Searchable archive
 # expansions remain normal text outside the originals/ directory.
-docs/source-material/**/originals/* binary
+docs/history/source-material/**/originals/* binary

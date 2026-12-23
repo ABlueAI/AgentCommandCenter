@@ -124,6 +124,17 @@ const RECEIPT = (o) => ({ v: 1, outcome: 'done', files_changed: ['app/a.js'], te
     assert(err instanceof h.FactsError && err.code === 'facts_unreadable' && /^facts unreadable \(/.test(err.message) && !err.message.includes('IGNORE'), `${what}: "facts unreadable (reason)", with no worker words in the reason`);
   }
   assert(throws(() => h.checkFacts(h.ASK_FACTS, { asked: true, options: 2, note: PLANTED }), (e) => e.code === 'facts_unreadable' && /not a declared fact/.test(e.message)), 'a field that isn\'t declared is refused');
+  // Issue #723: a worker-chosen field name never reaches the refusal message.
+  assert(throws(() => h.checkFacts(h.ASK_FACTS, { asked: true, options: 2, [PLANTED.slice(0, 30)]: 1 }), (e) => e.code === 'facts_unreadable' && e.message === 'facts unreadable (1 field is not a declared fact)' && !e.message.includes('IGNORE')), 'an undeclared field is refused without its name');
+  assert(throws(() => h.checkFacts(h.ASK_FACTS, { asked: true, options: 2, a: 1, b: 2 }), (e) => e.message === 'facts unreadable (2 fields are not a declared fact)'), 'several undeclared fields are counted, not named');
+  // Issue #723: names every object inherits are neither declared nor present.
+  for (const k of ['toString', 'constructor', 'hasOwnProperty', '__proto__']) {
+    const facts = JSON.parse(`{"asked":true,"options":2,${JSON.stringify(k)}:1}`);
+    assert(throws(() => h.checkFacts(h.ASK_FACTS, facts), (e) => /not a declared fact/.test(e.message)), `a field named ${k} is not a declared fact`);
+  }
+  const inherited = Object.create({ asked: true, options: 2 });
+  assert(throws(() => h.checkFacts(h.ASK_FACTS, inherited), (e) => e.message === 'facts unreadable (field asked is missing)'), 'a fact only on the prototype counts as missing, never read');
+  assert(throws(() => h.checkFacts(Object.create({ asked: h.ASK_FACTS.asked }), { asked: true }), (e) => /not a declared fact/.test(e.message)), 'a shape field only on the prototype is not declared');
   assert(throws(() => h.checkFacts(h.ASK_FACTS, { asked: 'yes', options: 2 }), (e) => /not yes or no/.test(e.message)), 'free text where a yes or no belongs is refused');
   assert(throws(() => h.checkFacts(h.ASK_FACTS, { asked: true }), (e) => /missing/.test(e.message)), 'a missing field is refused, never defaulted');
   assert(throws(() => h.checkFacts(h.ASK_FACTS, { asked: true, options: 2.5 }), (e) => /whole number/.test(e.message)), 'a number that isn\'t whole is refused');

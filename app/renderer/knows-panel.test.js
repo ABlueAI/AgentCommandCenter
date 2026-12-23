@@ -96,6 +96,14 @@ process.stdout.write('knows-panel: S84, the evening summary and the jobs\' state
   assert(text.includes('Morning brief 07:30, 2026-12-09: ran late (Mako was not running at its time) at 09:15.'), 'a late brief says so');
   assert(text.includes('Evening summary 22:00, 2026-12-08: failed (vault-write: EBUSY).'), 'a failed job names its reason');
   assert(text.includes('Morning brief missed (Mako was not running): 2026-12-07.'), 'missed days are listed');
+  const sumSec = panel.all((n) => n.attrs['data-section'] === 'summary')[0];
+  const heads = sumSec.all((n) => n.attrs.role === 'heading').map((n) => n.textContent);
+  eq(heads, ['Evening summary, 2026-12-08', 'Merged today'], 'the summary\'s headings stay headings');
+  // A note past the safety limit ends with how many lines were left out, and its link.
+  const cut = P.renderKnows(doc, { ok: true, knows: Object.assign({}, knows.overview(), { summary: { state: 'ok', date: '2026-12-08', lines: ['a', 'b'], heads: [], more: 7, link: 'Mako/Summaries/2026-12-08.md' } }), topics: topics.list(), daily }, handlers());
+  const more = cut.all((n) => n.attrs['data-knows-more'] === '7')[0];
+  assert(!!more && more.textContent.includes('7 more lines, open the note'), 'a cut note says "N more lines, open the note"');
+  assert(!!more && more.all((n) => n.attrs['data-link'] === 'Mako/Summaries/2026-12-08.md').length === 1, 'with the note\'s Open link');
   const none = P.renderKnows(doc, READ, handlers()).textContent;
   assert(none.includes('Brief and summary: state unknown (daily-notes-missing).'), 'no job state is named, never left out');
   eq(P.dailyLines({ ok: false, reason: 'vault-not-set', detail: 'no vault folder chosen yet' }), [{ text: 'Brief and summary: not running (vault-not-set: no vault folder chosen yet).', error: true }], 'a refused status is one error line');

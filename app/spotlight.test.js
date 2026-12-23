@@ -69,13 +69,31 @@ process.stdout.write('\nbuildPrompt\n');
   assert(code.text.endsWith(`[BEGIN-UNTRUSTED-${TAG} source=code]\nif (a  &&  b) {\n  run();\n}\n[END-UNTRUSTED-${TAG}]`), 'code is delimited only, never datamarked');
   // In code, a hidden character is shown, not deleted: a reviewer must see `is<ZWSP>Admin` and a
   // Trojan Source bidi control, since the committed code still holds them.
-  const trojan = s.buildPrompt([s.CODE_HIDDEN_LINE, { untrusted: 'const is\u200BAdmin = 1; // \u202Eend\u{E0041}', source: 'code' }], fixed);
+  const trojanCode = 'const is\u200BAdmin = 1; // \u202Eend\u{E0041}';
+  const trojanLine = s.codeHiddenLine(trojanCode);
+  const trojan = s.buildPrompt([trojanLine, { untrusted: trojanCode, source: 'code' }], fixed);
   assert(trojan.text.includes('\nconst is<U+200B>Admin = 1; // <U+202E>end<U+E0041>\n') && !/[\u200B\u202E\u{E0041}]/u.test(trojan.text),
     'code shows each hidden character as its <U+XXXX> code point, tag characters included');
   assert(trojan.notices.length === 1 && trojan.notices[0] === 'showed 3 hidden characters (1 tag, 1 zero-width, 1 bidirectional) as <U+XXXX> in code or a diff',
     `code's notice says the characters were shown, with their classes (${trojan.notices[0]})`);
-  assert(trojan.text.indexOf(s.CODE_HIDDEN_LINE) > trojan.text.indexOf(s.explanation(TAG)) && trojan.text.indexOf(s.CODE_HIDDEN_LINE) < trojan.text.indexOf(`[BEGIN-UNTRUSTED-${TAG} source=code]`),
+  assert(trojan.text.indexOf(trojanLine) > trojan.text.indexOf(s.explanation(TAG)) && trojan.text.indexOf(trojanLine) < trojan.text.indexOf(`[BEGIN-UNTRUSTED-${TAG} source=code]`),
     'the trusted line that asks for each one to be reported sits after the explanation and before the block');
+  // Issue #660: the trusted line gives the real count, so a literal <U+XXXX> already in the source
+  // (as in S94's own tests) isn't read as a hidden character.
+  assert(trojanLine.includes('has 3 hidden characters') && trojanLine.includes('Only 3 of the <U+XXXX> texts in it are hidden characters'), `the line counts the shown characters (${trojanLine})`);
+  const literal = s.codeHiddenLine("assert(x.includes('<U+200B>'));");
+  assert(literal.includes('has no hidden characters') && literal.includes('any <U+XXXX> text in it is ordinary source'), `code with only a literal <U+XXXX> says it has none (${literal})`);
+  const mixed = s.codeHiddenLine("a\u200Bb // '<U+202E>'");
+  assert(mixed.includes('has 1 hidden character ') && mixed.includes('Only 1 of the <U+XXXX> texts in it is a hidden character'), `one real and one literal counts one (${mixed})`);
+  assert(trojanLine.includes('on line 1 of the code inside the block (the line right after the BEGIN line is line 1)'), `the line names where the real ones are (${trojanLine})`);
+  // A decoy: planted code puts the text <U+202E> on one line and a real zero-width space on another;
+  // the trusted line names only the real one's line, so the Reviewer can tell them apart.
+  const decoy = s.codeHiddenLine("// harmless <U+202E> note\nconst is\u200BAdmin = 1;\nok();");
+  assert(decoy.includes('has 1 hidden character ') && decoy.includes('on line 2 of the code inside the block (the line right after the BEGIN line is line 1)') && !/on lines? 1\b/.test(decoy), `a decoy line is not named, the real one is (${decoy})`);
+  const many = s.codeHiddenLine(Array.from({ length: 25 }, () => 'x\u200By').join('\n'));
+  assert(many.includes('has 25 hidden characters') && many.includes('lines 1, 2, 3') && many.includes('20 and 5 more lines'), `at most 20 lines are named, the rest counted (${many.slice(0, 200)})`);
+  assert(s.buildPrompt([mixed, { untrusted: "a\u200Bb // '<U+202E>'", source: 'code' }], fixed).stripped[0].total === 1, 'the line agrees with the block\'s own count');
+  throws(() => s.codeHiddenLine(null), /must be a string/, 'codeHiddenLine refuses a non-string');
   assert(s.hiddenNotice('a\u200Bb', 'code') === 'showed 1 hidden character (1 zero-width) as <U+XXXX> in code or a diff'
     && s.hiddenNotice('a\u200Bb', 'receipt') === 'stripped 1 hidden character (1 zero-width) from a worker\'s receipt', 'hiddenNotice words each kind as its block does');
   const shown = s.showHidden('x\u{1D173}y\uFE0F');

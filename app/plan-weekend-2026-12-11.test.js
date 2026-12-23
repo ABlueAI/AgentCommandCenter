@@ -85,7 +85,10 @@ for (const id of ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'A1']) {
 }
 assert(/^\| R1 \|.*\| (IN PROGRESS|DONE) \(#671\) \|$/m.test(section), 'R1 is built in PR #671');
 assert(/^\| R6 \| \*\*Rule guards\.\*\*/m.test(section), 'R6 is the rule guards row');
-assert(/^\| R7 \| \*\*Files that trim themselves\*\* \(D-135\)\..*\| R2, R6 \| READY \|$/m.test(section), 'R7 is the files row and waits for R2 and R6');
+// A1-3 (docs/audits/A1-scoped-audit-2026-12.md): R7's status moves in normal work (held with R6,
+// claimed, built), so a live status passes (READY, HOLD (Blue), IN PROGRESS or DONE) and dropping
+// it still fails; its Needs stay pinned.
+assert(/^\| R7 \| \*\*Files that trim themselves\*\* \(D-135\)\..*\| R2, R6 \| (READY|HOLD \(Blue\)|IN PROGRESS \(#\d+\)|DONE \(#\d+\)) \|$/m.test(section), 'R7 is the files row and waits for R2 and R6 (any live status, A1-3)');
 assert(/^\| A1 \| \*\*Scoped audit, 2026-12-16 to 2026-12-19\*\* \(D-130\)\./m.test(section), 'A1 is the scoped audit from 2026-12-16 to 2026-12-19');
 assert(!/audit,? \(?R6\b|plan row R6\b/.test(flat(entry + planText)), 'no text still calls the audit R6');
 assert(flat(planText).includes('fixes the scoped audit (A1) finds go into 1.1 (Blue: "Yes, fix in 1.1"; D-130)'), '"Mako 1.1 scope" records the audit\'s scope-freeze exception');

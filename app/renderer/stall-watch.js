@@ -59,7 +59,8 @@
 
   /**
    * deps: { doc, getHead(paneId) -> the pane's header element or null, now() -> ms, log(line) }
-   * Returns { noteView(view), noteOutput(paneId), setUsage(result), forget(paneId), tick() -> Map }.
+   * Returns { noteView(view), noteOutput(paneId), setUsage(result), forget(paneId), failedTries(paneId),
+   *           tick() -> Map }.
    */
   function createStallWatch(deps) {
     if (!deps || !deps.doc || typeof deps.getHead !== 'function') throw new Error('stall-watch: deps-missing');
@@ -94,6 +95,8 @@
     function noteOutput(paneId) { if (typeof paneId === 'string' && paneId) entry(paneId).lastOutputMs = now(); }
     function setUsage(result) { usage = result && result.ok !== false ? result : null; }
     function forget(paneId) { return panes.delete(paneId); }
+    // Issue #463: the brain tab reads the same count, so both tabs stall a pane at the same try.
+    function failedTries(paneId) { const p = panes.get(paneId); return p ? p.failedTries : 0; }
 
     function paint(paneId, shown) {
       // A null header is normal (the pane isn't in the page right now); a throw goes to tick's log.
@@ -126,7 +129,7 @@
       return out;
     }
 
-    return { noteView, noteOutput, setUsage, forget, tick };
+    return { noteView, noteOutput, setUsage, forget, failedTries, tick };
   }
 
   const api = { SILENCE_MS, FAILED_TRIES, USAGE_SILENCE_MS, usageResetMs, hhmm, classify, createStallWatch };

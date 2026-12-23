@@ -167,10 +167,18 @@ function make(opts) {
     assert(text.includes('unknown, not empty'), `${fail}: the brief says the lists are unknown`);
     assert(!text.includes('## Merged overnight'), `${fail}: no empty list is shown as a result`);
     eq(st.jobs.find((j) => j.id === 'brief').state, 'done-github-error', `${fail}: the panel state shows the GitHub error`);
+    // Issue #720: the failure is the first line after the heading, and no "at first" line suggests a
+    // later try worked.
+    const body = text.split('\n---\n')[1].split('\n').filter((l) => l && !l.startsWith('# '));
+    assert(body[0].startsWith(`GitHub could not be read (${code}`), `${fail}: the failure is the brief's first line (got ${JSON.stringify(body[0])})`);
+    assert(!text.includes('could not be read at first'), `${fail}: no "could not be read at first" line in a give-up note`);
     eq(logs.filter((l) => l.includes(`brief (${code})`)).length, dn.GITHUB_TRIES, `${fail}: each try is logged`);
     let s2 = await notes.tick();
     for (let i = 1; i < dn.GITHUB_TRIES; i += 1) { setNow(T('2026-12-18T07:31:00') + (2 + i) * dn.RETRY_MS); s2 = await notes.tick(); }
-    assert(read(v.root, 'Mako/Summaries/2026-12-17.md').includes(`GitHub could not be read (${code}`), `${fail}: the summary names it too`);
+    const sText = read(v.root, 'Mako/Summaries/2026-12-17.md');
+    assert(sText.includes(`GitHub could not be read (${code}`), `${fail}: the summary names it too`);
+    const sBody = sText.split('\n---\n')[1].split('\n').filter((l) => l && !l.startsWith('# '));
+    assert(sBody[0].startsWith(`GitHub could not be read (${code}`) && !sText.includes('could not be read at first'), `${fail}: the failure is the summary's first line too (got ${JSON.stringify(sBody[0])})`);
     eq(s2.jobs.find((j) => j.id === 'summary').state, 'done-github-error', `${fail}: summary state`);
   }
 
@@ -275,7 +283,26 @@ function make(opts) {
     eq(writes, 1, 'no retry inside 10 minutes');
     now += 1;
     st = await notes.tick();
-    eq(st.jobs.find((j) => j.id === 'brief').state, 'late', 'retried after 10 minutes, and now late');
+    // Issue #720: Mako was running at 7:30, so a write retried at 7:40 is not late.
+    eq(st.jobs.find((j) => j.id === 'brief').state, 'done', 'retried after 10 minutes, and not late: Mako was running at 7:30');
+    const text = read(v.root, 'Mako/Briefs/2026-12-18.md');
+    assert(text.includes('late: false') && !text.includes('Mako was not running'), 'a vault-write retry never claims Mako was not running');
+  }
+  {
+    // Issue #720: a first try that was itself late stays late after a vault-write retry, with the
+    // first try's time.
+    const v = tmpVault();
+    let writes = 0;
+    const flakyFs = Object.assign({}, fs, { writeFileSync: (...a) => { writes += 1; if (writes === 1) { const e = new Error('locked'); e.code = 'EBUSY'; throw e; } return fs.writeFileSync(...a); } });
+    let now = T('2026-12-18T09:00:00');
+    const notes = dn.createDailyNotes({ fs: flakyFs, now: () => now, clock: UTC, openVault: v.open, fetch: fakeFetch(), readUsage: () => USAGE, log: () => {} });
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Summaries'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Summaries', '2026-12-17.md'), '---\ngithub: ok\n---\n');
+    await notes.tick();
+    now += dn.RETRY_MS;
+    const st = await notes.tick();
+    eq(st.jobs.find((j) => j.id === 'brief').state, 'late', 'a late first try stays late after a write retry');
+    assert(read(v.root, 'Mako/Briefs/2026-12-18.md').includes('Late (Mako was not running at 07:30); ran at 09:00.'), 'with the first try\'s time');
   }
 
   // --- a note already there is never replaced ---------------------------------------------------
@@ -451,6 +478,34 @@ function make(opts) {
     const notes = dn.createDailyNotes({ fs: countingFs, now: () => T('2026-12-18T08:00:00'), clock: UTC, openVault: v.open, fetch: fakeFetch(), readUsage: () => USAGE });
     eq(notes.noteState(v.root, dn.JOBS.brief, '2026-12-18').late, true, 'the front matter is read');
     assert(bytes <= dn.HEAD_BYTES, `only the head is read (${bytes} bytes)`);
+  }
+
+  // --- the PC's own clock across a clock change (issue #720) --------------------------------------
+  {
+    // A child Node with TZ set, so the test doesn't depend on this PC's zone: LOCAL_CLOCK itself, not
+    // the UTC fake. America/New_York moves its clocks on 2026-03-08 and 2026-11-01.
+    const { execFileSync } = require('child_process');
+    const script = `
+      const dn = require(${JSON.stringify(path.join(__dirname, 'daily-notes.js'))});
+      const C = dn.LOCAL_CLOCK;
+      const offsets = [new Date(2026, 0, 15).getTimezoneOffset(), new Date(2026, 6, 15).getTimezoneOffset()];
+      const row = (y, mo, d, h, mi) => {
+        const now = C.at(y, mo, d, h, mi);
+        const today = dn.scheduledAt(C, dn.JOBS.brief, now, 0);
+        const yesterday = dn.scheduledAt(C, dn.JOBS.brief, now, 1);
+        const p = (ms) => C.parts(ms);
+        return { today: p(today), yesterday: p(yesterday), gapHours: (today - yesterday) / 3600000, latest: p(dn.occurrences(C, dn.JOBS.brief, now).latest.at) };
+      };
+      process.stdout.write(JSON.stringify({ offsets, spring: row(2026, 3, 8, 12, 0), fall: row(2026, 11, 1, 12, 0) }));`;
+    const out = JSON.parse(execFileSync(process.execPath, ['-e', script], { env: Object.assign({}, process.env, { TZ: 'America/New_York' }), encoding: 'utf8' }));
+    eq(out.offsets, [300, 240], 'the child runs in New York time, with summer time (the zone took effect)');
+    const hm = (p) => [p.h, p.mi];
+    for (const k of ['spring', 'fall']) {
+      eq(hm(out[k].today), [7, 30], `${k}: the day of the clock change keeps 7:30 at 7:30`);
+      eq(hm(out[k].yesterday), [7, 30], `${k}: the day before keeps 7:30 too`);
+      eq(hm(out[k].latest), [7, 30], `${k}: the latest occurrence is at 7:30`);
+    }
+    eq([out.spring.gapHours, out.fall.gapHours], [23, 25], 'the gap is 23 hours in spring and 25 in autumn: calendar days, not 24-hour steps');
   }
 
   // --- usage -------------------------------------------------------------------------------------
