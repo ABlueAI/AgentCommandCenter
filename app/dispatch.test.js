@@ -509,6 +509,13 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     assert(d.reviewLeavesNothingOpen(r748.replace(/No high or medium is open[^\n]*/, '')), '#748 without that line: its heading counts ("no findings", "0 critical, 0 high, 0 medium") are clean');
     assert(!d.reviewLeavesNothingOpen(r748.replace('1 finding (0 critical, 0 high, 0 medium, 1 low)', '1 finding (0 critical, 1 high, 0 medium, 0 low)').replace(/No high or medium is open[^\n]*/, '')), '#748 with a heading counting a HIGH and no line saying none is open: not clean');
     assert(!d.reviewLeavesNothingOpen('## Independent review (Opus)\n\n### pr-reviewer: 2 findings (0 critical, 0 high, 2 medium)\n\n### Builder\'s response\n- MEDIUM 1: will fix in the next batch.'), 'a builder\'s response that leaves a MEDIUM to fix later does not close it');
+    // Run on 71ef701 (pr-reviewer LOW, security-reviewer LOW): a response must name each counted severity.
+    const hi = 'Verdict: 1 finding (0 critical, 1 high, 0 medium, 0 low)\n\n### Builder\'s response\n';
+    assert(!d.reviewLeavesNothingOpen(hi), 'an empty builder\'s response after "1 high" leaves it open');
+    assert(!d.reviewLeavesNothingOpen(`${hi}- The low is a follow-up.`), 'a response that never names the counted HIGH leaves it open');
+    assert(!d.reviewLeavesNothingOpen(`${hi}- HIGH: deferred.`), 'a HIGH named without "fixed" or "answered" stays open');
+    assert(d.reviewLeavesNothingOpen(`${hi}- HIGH (the guard): fixed in abc1234.`), 'a HIGH named as fixed is answered');
+    assert(!d.reviewLeavesNothingOpen('Verdict: 1 finding (0 critical, 1 high, 0 medium, 0 low)\n> No high or medium finding is open.'), 'a quoted "none open" line from an earlier run does not clear this run\'s counts');
     // The old reader, for the record: both were left off.
     const old = (body) => { const v = [...body.matchAll(/Verdict:\s*([^\n]*)/gi)].map((m) => m[1]); return /^\s*no (critical, )?high or medium findings? (is |are )?(still )?open\b/im.test(body) || (v.length > 0 && v.every((x) => /^\s*no findings\b/i.test(x))); };
     assert(!old(r699) && !old(r748), 'the reader before this fix read both reviews as open (the miss Blue found)');
@@ -541,12 +548,15 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     }
     assert(peak <= 1000 * d.REQUEST_SHARE && mine <= 1000 * d.REQUEST_SHARE && scans >= 3, `at today's pace no dispatcher scan takes the repository past half its limit (at most ${peak} of 1000 after a scan; ${mine} requests in ${scans} scans; ${used} used in the hour with the other workflows)`);
     // The count is the request hook's, pages included, and it is in the job summary.
-    const hooks = [];
-    const fakeGithub = { hook: { after: (name, fn) => { if (name === 'request') hooks.push(fn); } }, rest: { pulls: { list: 'list' } },
-      paginate: async () => { hooks.forEach((fn) => fn()); hooks.forEach((fn) => fn()); return []; } };
+    const wraps = [];
+    const send = (ok) => { const req = async () => { if (!ok) throw new Error('HTTP 502'); return {}; }; return wraps.reduce((r, w) => (o) => w(r, o), req)({}); };
+    const fakeGithub = { hook: { wrap: (name, fn) => { if (name === 'request') wraps.push(fn); } }, rest: { pulls: { list: 'list' } },
+      paginate: async () => { await send(true); await send(true); return []; } };
     const counted = d.githubApi(fakeGithub, { owner: 'ABlueAI', repo: 'AgentCommandCenter' });
     await counted.openPulls();
     assert(counted.requests() === 2, 'githubApi counts every request at the request hook, each page included');
+    await rejects(send(false), /HTTP 502/, 'a failed request still fails');
+    assert(counted.requests() === 3, 'a failed request (it still uses the limit) is counted too (run on 71ef701)');
     assert(d.githubApi({ rest: {} }, { owner: 'o', repo: 'r' }).requests() === null, 'a client with no hook says the count is missing, never 0');
     const seen = fake({ requests: () => 42 });
     const r = await d.run({ api: seen.api, repo: REPO, now: NOW, writes: false });
@@ -565,6 +575,21 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     assert(/const only = context\.payload\.pull_request && context\.payload\.pull_request\.number;/.test(wf) && /writes: false, only: only \|\| null,/.test(wf), 'the scan job passes the event\'s PR number, so an event costs one PR\'s reads');
   }
 
+  // ---------- CI green from every run on the head (latestRuns; run on 71ef701) ----------
+  {
+    const run = (name, conclusion, min, id) => ({ id, name, app: { slug: 'github-actions' }, status: 'completed', conclusion, started_at: ago(min) });
+    const g = (all) => d.facts(pr(5, { checks: undefined, allChecks: all }), NOW).ciGreen;
+    assert(!g([run('App tests', 'success', 30, 1), run('App tests', 'failure', 10, 2)]), 'a failed re-run after a success is not green');
+    assert(g([run('App tests', 'failure', 30, 1), run('App tests', 'success', 10, 2)]), 'a successful re-run after a failure is green');
+    assert(!g([run('App tests', 'success', 10, 1), run('E2E', 'failure', 10, 2)]), 'two checks, one failing, is not green');
+    assert(!g([run('App tests', 'success', 10, 1), run('App tests', 'failure', 10, 2)]), 'same start time: the later run (higher id) decides');
+    assert(d.latestRuns([run('A', 'success', 10, 1), { ...run('A', 'failure', 5, 2), app: { slug: 'other-app' } }]).length === 2, 'the same name from two apps is two checks');
+    const read = [];
+    const viaRun = fake({ allChecks: async (sha) => { read.push(sha); return [run('App tests', 'success', 30, 1), run('App tests', 'failure', 10, 2)]; } });
+    const r = await d.run({ api: viaRun.api, repo: REPO, now: NOW, writes: false });
+    assert(read.length === 1 && r.work.a.some((i) => i.steps.includes('a check failed')), 'run(): the head\'s checks come from its every-run read, so a failed re-run is a failed check');
+  }
+
   // ---------- rows owned by workers D, E and F (Blue, 2026-12-23, on #674) ----------
   {
     const st = { checks: green, draft: true };
@@ -572,11 +597,15 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     const ids = [...w.a, ...w.c].map((i) => i.n);
     assert(ids.join() === '748', `PRs of rows D, E and F own, and their own plan-row PRs, are left to them (${JSON.stringify(ids)}; skipped ${JSON.stringify(w.skipped)})`);
     assert(w.skipped.some((x) => x.n === 725 && /worker E's row/.test(x.why)) && w.skipped.some((x) => x.n === 735 && /worker D's row/.test(x.why)), 'the summary says whose row each is');
+    const ownedOnly = d.workList({ open: [pr(725, { ...st, title: 'S18: Brain tab' })], allPrs: [{ title: 'R1: x', state: 'open', user: { login: d.AGENT }, head: { repo: { full_name: REPO } } }, ...['R2', 'R3', 'R4', 'R5'].map((id) => ({ title: `${id}: x`, merged_at: ago(999), user: { login: d.AGENT }, head: { repo: { full_name: REPO } } }))], repo: REPO, now: NOW });
+    assert(!d.shouldFire({ work: ownedOnly, lastWorkerActivity: ago(200), fires: [], now: NOW }).fire, 'nothing is fired for an owned row alone');
+    assert(/NOT READY: workers idle.*PR #725/.test(d.deadMan({ work: ownedOnly, lastWorkerActivity: ago(200), lastAlertAt: null, now: NOW }) || ''), 'an owned row waiting with every worker idle still raises the dead-man alert (run on 71ef701)');
     const worker = fs.readFileSync(path.join(__dirname, '..', 'docs', 'WORKER.md'), 'utf8').replace(/\s+/g, ' ');
     for (const [who, rows] of Object.entries(d.OWNED_ROWS)) {
       assert(worker.includes(`**Worker ${who} owns** ${rows.map((x) => `${x}`).join(', ')}`), `docs/WORKER.md lists worker ${who}'s rows as the script does`);
     }
     assert(worker.includes('A, B, C and any new worker never take those rows'), 'docs/WORKER.md: A, B, C and any new worker never take the owned rows');
+    assert(worker.includes('or a "Builder\'s response" heading follows the last count and names each counted critical, high or medium with "fixed" or "answered"') && !worker.includes('"Verdict:" line counting one, with no line'), 'docs/WORKER.md step 0 d reads reviews as the script does (run on 71ef701)');
     assert(worker.includes('At most 4 pushes in one run') && !worker.includes('At most 8 pushes') && worker.includes('none once the agent account has 20 pushes in the last hour'), 'docs/WORKER.md: at most 4 pushes a run, and none once the account has 20 pushes in the last hour');
   }
 

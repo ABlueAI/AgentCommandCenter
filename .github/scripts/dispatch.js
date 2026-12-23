@@ -110,7 +110,7 @@ function facts(pr, now) {
   //   in its own thread (`in_reply_to_id`) posted after it, or by a Codex 👍 given after it and after
   //   the head (Codex passed a head that holds the fix; run 6 finding: a fix with no reply);
   // - a Codex review with a body is answered through its inline findings when it has any (each one
-  //   answered as above); with none, by a push after it (the head commit's date), an agent comment
+  //   answered as above); with none, by a push after it (the head's arrival, see above), an agent comment
   //   after it that links that review (`#pullrequestreview-<id>`), or a Codex 👍 given after it and
   //   after the head; a clean review (Codex reporting no major issues) asks nothing.
   const reviewComments = pr.reviewComments || [];
@@ -149,10 +149,9 @@ function facts(pr, now) {
     .filter((c) => { const n = namedHead(c); return !n || (headSha && headSha.startsWith(n)); });
   const reviewedHead = reviews.some((c) => t(c.created_at) > head);
   // The loop is finished only when the newest review since the head leaves no high or medium finding
-  // open: every "Verdict:" line counts 0 critical, 0 high and 0 medium (or says "no findings"), or
-  // the comment states "No high or medium finding is open" (the builder answered the rest). A review
-  // that found some and was never followed by a fix push or that line keeps the PR on the work list
-  // (Codex finding on b9a0da0).
+  // open, read as reviewLeavesNothingOpen below says (a "none open" line, clean counts, or a builder's
+  // response answering each counted one). A review that found some and was never followed by a fix
+  // push or such an answer keeps the PR on the work list (Codex finding on b9a0da0).
   const newestReview = reviews.filter((c) => t(c.created_at) > head).sort((x, y) => t(y.created_at) - t(x.created_at))[0];
   const reviewDone = Boolean(newestReview) && reviewLeavesNothingOpen(newestReview.body || '');
   const lastActivity = Math.max(0, ...[head, ...[...(pr.comments || []), ...(pr.reviewComments || [])].map((c) => t(c.created_at)),
@@ -176,11 +175,13 @@ function facts(pr, now) {
 // 3. otherwise, the findings are answered when a "Builder's response" heading follows the last count
 //    and no line of that response says a critical, high or medium one stays open or is still to be
 //    fixed (AGENTS.md step 5: no high or medium finding open, "apart from ones the builder has
-//    answered in the PR"). #699's newest review is this form.
+//    answered in the PR"), and each counted severity (critical, high, medium) is named in the
+//    response with "fixed" or "answered" on its line. #699's newest review is this form.
 const OPEN_WORDS = /\b(?:still|left|stays?|remains?|kept) open\b|\bnot (?:yet )?(?:fixed|answered)\b|\bunfixed\b|\bwill fix\b|\bto (?:be )?fix(?:ed)?\b|\bfixing\b|\bnext (?:batch|push|run)\b|\bopen:/i;
+const CLOSE_WORDS = /\b(?:fixed|answered|not a (?:bug|finding)|out of scope)\b/i;
 function reviewLeavesNothingOpen(body) {
   const text = String(body || '');
-  if (/^[\s>*_-]*no (?:critical, )?high or medium(?: findings?)? (?:is |are )?(?:still )?open\b/im.test(text)) return true;
+  if (/^[\s*_-]*no (?:critical, )?high or medium(?: findings?)? (?:is |are )?(?:still )?open\b/im.test(text)) return true;
   const lines = text.split('\n');
   const counted = [];
   lines.forEach((line, i) => {
@@ -198,7 +199,13 @@ function reviewLeavesNothingOpen(body) {
   const resp = lines.findIndex((line, i) => i > last && /^\s*#{2,6}\s*Builder['’]s response\b/i.test(line));
   if (resp < 0) return false;
   const answer = lines.slice(resp + 1);
-  return !answer.some((line) => /\b(?:critical|high|medium)\b/i.test(line) && OPEN_WORDS.test(line));
+  if (answer.some((line) => /\b(?:critical|high|medium)\b/i.test(line) && OPEN_WORDS.test(line))) return false;
+  // Each severity a count reports must be named in the response with a word that closes it ("fixed",
+  // "answered"); a response that never mentions a counted HIGH leaves it open (run on 71ef701).
+  const counts = (line) => ['critical', 'high', 'medium'].filter((sev) => { const m = new RegExp(`(\\d+)\\s+${sev}\\b`, 'i').exec(line); return m && Number(m[1]) > 0; });
+  const named = new Set(counted.filter((c) => !clean(c.line)).flatMap((c) => counts(c.line)));
+  if (!named.size) return false; // an unclean count with no number to answer: unreadable, so open
+  return [...named].every((sev) => answer.some((line) => new RegExp(`\\b${sev}\\b`, 'i').test(line) && CLOSE_WORDS.test(line)));
 }
 
 // docs/WORKER.md step 0 d: the builder steps a PR needs. Empty means none.
@@ -225,7 +232,7 @@ const isSkippedKind = (pr) => /^Sweeper status /.test(pr.title || '') || (pr.use
 // The work list: a (R-item PRs needing a step), b (R-items with no PR, open or merged), c (other
 // agent PRs needing a step). allPrs: every PR, open and closed, for b; open: the open ones with facts.
 function workList({ open, allPrs, repo, now }) {
-  const out = { a: [], b: [], c: [], skipped: [] };
+  const out = { a: [], b: [], c: [], skipped: [], owned: [] };
   for (const pr of open) {
     const f = facts(pr, now);
     // Every list takes only the agent account's PRs from this repository: a title is outside text,
@@ -235,7 +242,8 @@ function workList({ open, allPrs, repo, now }) {
     const rItem = R_ITEMS.find((id) => (pr.title || '').startsWith(`${id}:`));
     const steps = builderSteps(pr, f);
     if (!steps.length) continue;
-    if (owner) { out.skipped.push({ n: pr.number, why: `worker ${owner}'s row (only worker ${owner} takes it)` }); continue; }
+    // Never fired for, but still counted by the dead-man alert, so stopped workers show up either way.
+    if (owner) { out.skipped.push({ n: pr.number, why: `worker ${owner}'s row (only worker ${owner} takes it)` }); out.owned.push({ id: `PR #${pr.number}`, n: pr.number, waitingSince: f.lastActivity }); continue; }
     if ((now - f.lastActivity) / 60000 < QUIET_MINUTES) { out.skipped.push({ n: pr.number, why: 'active in the last 20 minutes' }); continue; }
     if (f.liveLock) { out.skipped.push({ n: pr.number, why: 'under a runner lock' }); continue; }
     (rItem ? out.a : out.c).push({ id: `PR #${pr.number}`, n: pr.number, title: pr.title, steps, waitingSince: f.lastActivity });
@@ -295,13 +303,14 @@ function mergeList({ open, now, conflicts = null, repo }) {
 // Work counts as waiting more than an hour when a PR item has had no activity for 60 minutes, or an
 // R-item still has no PR (b: unclaimed backlog waits from the moment it is listed).
 function deadMan({ work, lastWorkerActivity, lastAlertAt, now }) {
-  if (!hasWork(work)) return null;
-  const longWait = work.b.length > 0 || [...work.a, ...work.c].some((i) => Number.isFinite(i.waitingSince) && (now - i.waitingSince) / 60000 > DEAD_MAN_MINUTES);
+  const owned = work.owned || [];
+  if (!hasWork(work) && !owned.length) return null;
+  const longWait = work.b.length > 0 || [...work.a, ...work.c, ...owned].some((i) => Number.isFinite(i.waitingSince) && (now - i.waitingSince) / 60000 > DEAD_MAN_MINUTES);
   if (!longWait) return null;
   const idle = Number.isFinite(t(lastWorkerActivity)) ? minutesAgo(lastWorkerActivity, now) : Infinity;
   if (idle <= DEAD_MAN_MINUTES) return null;
   if (Number.isFinite(t(lastAlertAt)) && minutesAgo(lastAlertAt, now) <= DEAD_MAN_MINUTES) return null; // one alert an hour
-  const items = [...work.a, ...work.b, ...work.c].map((i) => i.id).join(', ');
+  const items = [...work.a, ...work.b, ...work.c, ...owned].map((i) => i.id).join(', ');
   const since = Number.isFinite(idle) ? `${Math.round(idle)} minutes` : 'longer than the events list reaches';
   return `${ALERT_MARKER}\nNOT READY: workers idle. Work is waiting (${items}) and the agent account has pushed or commented nothing for ${since}. Check that the worker routines are on (claude.ai routines page) and that a run isn't failing at its start.`;
 }
@@ -459,7 +468,8 @@ function githubApi(github, { owner, repo }) {
   // Every REST request this run makes, pages included, counted at octokit's request hook.
   // null when the client has no request hook (a test fake); github-script's octokit always has one.
   let requests = null;
-  if (github.hook && typeof github.hook.after === 'function') { requests = 0; github.hook.after('request', () => { requests++; }); }
+  // Wrapped, not an after-hook, so a failed request (a 404 or 5xx, which still uses the limit) counts.
+  if (github.hook && typeof github.hook.wrap === 'function') { requests = 0; github.hook.wrap('request', (request, options) => { requests++; return request(options); }); }
   return {
     requests: () => requests,
     // The shared REST limit this hour (GET /rate_limit, which GitHub doesn't count against it).

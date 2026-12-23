@@ -80,8 +80,12 @@ none." Do this first, before reading any other file.
         merge" line doesn't say READY TO MERGE;
       - GitHub reports it can't merge (conflict with `main`);
       - it is a draft with CI green and the review loop not finished (no "Independent review (Opus)"
-        comment since its head, or the newest one leaves a high or medium finding open: a
-        "Verdict:" line counting one, with no line "No high or medium finding is open"), unless its
+        comment since its head, or the newest one leaves a high or medium finding open. It leaves
+        none open when it has a line saying none is open ("No high or medium finding is open", "No
+        high or medium is open on head …"); or every "Verdict:" line and every heading that gives
+        a count says "no findings" or 0 critical, 0 high and 0 medium; or a "Builder's response"
+        heading follows the last count and names each counted critical, high or medium with
+        "fixed" or "answered", and no line of it says one stays open), unless its
         TLDR's "Ready to merge" line says "review cap reached" (no more runs are allowed);
       - it carries `waits-for-merge` and either its blocker has merged or closed, or its TLDR names
         no blocker ("waits for #N").
