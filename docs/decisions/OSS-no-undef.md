@@ -35,7 +35,10 @@ the renderer's shared names included, is in `app/no-undef.test.js`, where a revi
   CI installs them like `playwright-core`.
 - **Dependency tree:** `eslint` brings 66 more packages (68 new lockfile entries in all), every one
   MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC or BlueOak-1.0.0; `app/licence-policy.js`
-  passes all of them (`app/third-party-notices.test.js` green). Verified by command.
+  passes all of them (`app/third-party-notices.test.js` green). Verified by command. Every one of
+  the 68 entries is listed with its version, integrity and licence in `app/no-undef-pins.json`,
+  and `app/quick-links-integration.test.js` (the no-dependency-delta guard) checks each against
+  the lockfile, dev only and with no install script, before it sets them aside.
 - **Install-time code:** none. No package in the new tree declares a `preinstall`, `install` or
   `postinstall` script. Verified by reading each `package.json` in a clean install.
 - **China-origin rule:** passed. ESLint is the OpenJS Foundation's; `globals` is Sindre Sorhus's.
@@ -57,5 +60,5 @@ vendor bundles set and the other renderer scripts declare or assign to `window`.
 It does not check that a defined name holds what the caller expects (a wrong member, such as
 `helpers.execFile` called with no path, still passes), and it does not lint test files.
 
-Moving to a newer ESLint or `globals` is a reviewed pin change to this record, `app/package.json`
-and the lockfile; `app/no-undef.test.js` fails if they differ.
+Moving to a newer ESLint or `globals` is a reviewed pin change to this record, `app/package.json`,
+the lockfile and `app/no-undef-pins.json`; `app/no-undef.test.js` fails if they differ.
