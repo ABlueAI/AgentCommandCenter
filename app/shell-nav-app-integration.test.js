@@ -191,6 +191,22 @@ assert(r.headerShown === false && r.controlShown === true && r.brainShown === fa
 assert(r.paletteShown === true && r.offersTabs === true, 'Ctrl K still works and offers the three-tab layout');
 assert(r.settingsFromTopbar === true && r.boxChecked === true, 'the top bar\'s Settings button opens the page, with the switch on');
 
+process.stdout.write('\ntop bar: the build mode button at 1280, 1306 and 1600 wide, usage at 95%\n');
+{
+  const sizes = (S.buildModeWidth && S.buildModeWidth.sizes) || [];
+  eq(sizes.map((x) => `${x.width}:${x.mode}`), ['1280:full_tilt', '1280:off', '1306:full_tilt', '1306:off', '1600:full_tilt', '1600:off'], 'each width is checked with full tilt and off');
+  for (const x of sizes) {
+    const at = `${x.width} wide (inner ${x.innerWidth}), ${x.mode}`;
+    assert(x.innerWidth === x.width, `${at}: the window is that wide inside`);
+    assert(x.textOk === true && x.warnOk === true, `${at}: the button reads "${x.text}" and the usage chip shows its 90% warning`);
+    assert(x.lines === 1 && x.clipped === false, `${at}: the label stays on one line, uncut (lines ${x.lines}, height ${x.height})`);
+    assert(x.inside === true, `${at}: the button stays inside the top bar, top, bottom and right`);
+  }
+  const d = (S.buildModeWidth && S.buildModeWidth.dialog) || {};
+  assert(d.steadyEnds === false && d.fullEnds === true, `the date box hides for steady and shows for full tilt (steady ${d.steadyEnds}, full tilt ${d.fullEnds})`);
+  assert(d.byHandShown === true && d.byHand === 'Mako main applies this by hand for now; the cloud workers keep running until it does.', 'the dialog says Mako main applies the mode by hand for now');
+}
+
 process.stdout.write('\ntop bar: usage chip, quiet hours and Pause all\n');
 const b = S.topBar || {};
 assert(b.pausedRestored === true && /^Paused since .+\.Resume all$/.test(b.pausedText || ''), 'a saved Pause all comes back after a restart, with Resume all');

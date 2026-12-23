@@ -8,11 +8,24 @@
 // Run: node app/build-mode-read.js --file <absolute path to build-modes.json> --repo <name>
 //        [--repo <name> ...] [--applied <name>=<off|steady|full_tilt> ...]
 //
+// How the main chat uses it (AGENTS.md "Build modes" names only this script; its arguments and
+// paths live here). Before it starts a lane, and for each evening merge list, it runs
+//   node app/build-mode-read.js --file <build-modes.json> --repo <name> --applied <name>=<mode it applied>
+// applies the mode in force, and puts each repository's `mergeListLine` in the merge list.
+//   - The file is the one in the userData folder of the Mako copy Blue uses,
+//     `%APPDATA%\command-center\build-modes.json`; the dev copy's (`command-center-dev`) is not it.
+//   - `--repo` is the name the top bar's switch saved the mode under (the rail's repository name,
+//     such as AgentCommandCenter); a name the file lacks is a NOT READY line listing the names it has.
+//   - A missing file is not readable: set a mode once with the switch before the first read.
+//   - A NOT READY line starts no new lane; the reader never carries on in the last mode it read.
+//
 // `--applied` is the mode the reader last applied to the sweeper and the lanes for that repository.
 // Output: one line of JSON, the shape `report` returns, plus `ok`. Each repository gets a
 // `mergeListLine` for the evening merge list:
 //   - in force and applied agree:  "Build mode <repo>: Full tilt until 2026-12-16 (applied: full tilt)"
 //   - they differ (an end date passed, or a mode never applied): a NOT READY line naming both
+//   - the file has no entry for that name (a mode saved under another spelling of the repository,
+//     such as its folder name): a NOT READY line that lists the names the file has, never steady
 //   - the mode can't be read (no file at --file, a damaged file, an unknown mode, a mode with no
 //     valid end date):
 //     a NOT READY line, and `newLanes: false`, so the reader starts no new lane and never carries
@@ -30,8 +43,22 @@ const cut = (s, n) => String(s).slice(0, n);
 const labelOf = (id) => (bm.MODE_IDS.includes(id) ? bm.MODES[id].label.toLowerCase() : 'unknown');
 
 // One repository. `stored` is what build-mode-store.js read() returned for it (undefined, a record,
-// or { unreadable }); `applied` the mode id the reader last applied, or undefined.
-function repoReport(repo, stored, applied, now) {
+// or { unreadable }); `applied` the mode id the reader last applied, or undefined; `known` the names
+// the file has (build-mode-store.js names()), listed when `stored` is undefined.
+function repoReport(repo, stored, applied, now, known) {
+  if (stored === undefined || stored === null) {
+    // Inside the app a repository with no record is steady (nothing was ever set). Here it is more
+    // often a different spelling of the name (Off saved under the folder name agent-command-center
+    // reads as nothing for AgentCommandCenter), so the reader refuses and lists what the file has.
+    const names = Array.isArray(known) ? known.map((n) => cut(n, 100)).slice(0, 20) : [];
+    const has = names.length ? `it has: ${names.join(', ')}` : 'it has no entries';
+    return {
+      repo, stored: null, readable: false, inForce: null, ends: null, lanes: null, sweeper: null,
+      expired: false, applied: applied === undefined ? null : applied, newLanes: false, notReady: true,
+      known: names,
+      mergeListLine: `NOT READY: build mode for ${repo}: build-modes.json has no entry for that name (${has}): check the name, or set a mode for it with the top bar's switch; no new lane starts until then.`,
+    };
+  }
   const eff = bm.effectiveMode(stored, now);
   // effectiveMode shows steady with a notice for anything it can't trust. An expired end date is
   // a real reading (steady is the mode in force); every other notice means the mode can't be read.
@@ -47,7 +74,8 @@ function repoReport(repo, stored, applied, now) {
     sweeper: unreadable ? null : eff.limits.sweeper,
     expired: eff.expired === true,
     applied: applied === undefined ? null : applied,
-    newLanes: !unreadable,
+    // Off allows no lane: never newLanes: true beside lanes: 0.
+    newLanes: !unreadable && eff.limits.lanes > 0,
     notReady: false,
     mergeListLine: '',
   };
@@ -71,11 +99,16 @@ function repoReport(repo, stored, applied, now) {
 }
 
 // readRepo(repo): build-mode-store.js read(); a throw counts as unreadable for that repository.
-function report({ readRepo, repos, applied, now }) {
+// knownNames(): build-mode-store.js names(), for the line about a name the file doesn't have.
+function report({ readRepo, repos, applied, now, knownNames }) {
+  let known = null;
   const rows = repos.map((repo) => {
     let stored;
     try { stored = readRepo(repo); } catch (e) { stored = { unreadable: cut((e && e.message) || 'the read failed', 200) }; }
-    return repoReport(repo, stored, applied[repo], now);
+    if (stored === undefined && known === null) {
+      try { known = typeof knownNames === 'function' ? (knownNames() || []) : []; } catch { known = []; }
+    }
+    return repoReport(repo, stored, applied[repo], now, known);
   });
   return {
     repos: rows,
@@ -131,13 +164,14 @@ function main(argv, write, now) {
   // missing file is more often a wrong --file or the other Mako copy's folder, so it is not
   // readable: a reader that took it as steady could start lanes while Blue had set Off.
   let readRepo = store.read;
+  const knownNames = store.names;
   try { fs.lstatSync(opts.file); } catch (e) {
     const why = e && e.code === 'ENOENT'
       ? 'no build-modes.json at that --file path: a wrong path, the other Mako copy\'s folder, or no mode ever set there (set one once with the top bar\'s switch)'
       : `the file can't be read (${e && e.code ? e.code : 'error'})`;
     readRepo = () => ({ unreadable: why });
   }
-  const r = report({ readRepo, repos: opts.repos, applied: opts.applied, now });
+  const r = report({ readRepo, repos: opts.repos, applied: opts.applied, now, knownNames });
   write(JSON.stringify({ ok: !r.notReady, ...r }) + '\n');
   return r.notReady ? 1 : 0;
 }

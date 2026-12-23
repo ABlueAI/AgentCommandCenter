@@ -2,8 +2,11 @@
 // S95: the build mode switch in the top bar, next to Pause all (docs/PLAN-1.1.md "S95 details").
 //
 //   chipView(r)                 what the top-bar button says for one answer from build-mode-get:
-//                               "Full tilt until 2026-12-16", "Steady", "Off until <day>", or the
-//                               steady notice when a mode file is damaged or an end date passed
+//                               "Full tilt to Dec 16", "Steady", "Off to Dec 26" (short, so it stays
+//                               on one line in the top bar; the full line with the year is its
+//                               tooltip), or the steady notice when a mode file is damaged or an
+//                               end date passed
+//   shortLabel(r)               that short text for one readable answer
 //   requestFrom(repo, mode, ends) the payload build-mode-set takes ({ repo, mode, ends }); steady
 //                               carries no end date
 //   resultText(r)               the dialog's line after a set: the new mode, or why it was refused
@@ -24,6 +27,18 @@
   ];
   const TONES = { off: 'warn', steady: 'ok', full_tilt: 'hot' };
   const cut = (s, n) => String(s).slice(0, n);
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  // "Full tilt to Dec 30": the mode's label and its end day without the year. Falls back to main's
+  // own line when the answer has no mode Mako knows or no end day it can read.
+  function shortLabel(r) {
+    const m = MODES.find((x) => x.id === r.mode);
+    if (!m) return cut(r.line, 60);
+    if (!m.endRequired) return m.label;
+    const d = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(r.ends || ''));
+    if (!d || +d[1] < 1 || +d[1] > 12) return cut(r.line, 60);
+    return `${m.label} to ${MONTHS[+d[1] - 1]} ${+d[2]}`;
+  }
 
   function chipView(r) {
     if (!r || r.ok !== true || typeof r.line !== 'string') {
@@ -34,7 +49,7 @@
       return { text: `${cut(r.line, 60)} (notice)`, tone: 'warn', title: cut(`${r.line}: ${r.notice}`, 300) };
     }
     const lanes = Number.isInteger(r.lanes) ? `${r.lanes} ${r.lanes === 1 ? 'lane' : 'lanes'} at once` : '';
-    return { text: cut(r.line, 60), tone: TONES[r.mode] || 'ok', title: cut(`Build mode: ${r.line}${lanes ? `. ${lanes}` : ''}. Click to change it.`, 300) };
+    return { text: shortLabel(r), tone: TONES[r.mode] || 'ok', title: cut(`Build mode: ${r.line}${lanes ? `. ${lanes}` : ''}. Click to change it.`, 300) };
   }
 
   function requestFrom(repo, mode, ends) {
@@ -80,6 +95,7 @@
     const endsLabel = el(doc, 'label', { className: 'mk-check', for: 'makoBuildModeEnds', text: 'Until (Eastern) ' }, [ends]);
     dlg.appendChild(el(doc, 'h2', { className: 'mk-title', id: 'makoBuildModeTitle', text: 'Build mode' }));
     dlg.appendChild(el(doc, 'p', { className: 'mk-meta', text: 'Steady runs until changed (2 lanes). Full tilt (6 lanes) and Off need an end date and drop to steady after it, even while Mako is closed.' }));
+    dlg.appendChild(el(doc, 'p', { className: 'mk-meta', id: 'makoBuildModeByHand', text: 'Mako main applies this by hand for now; the cloud workers keep running until it does.' }));
     dlg.appendChild(el(doc, 'label', { className: 'mk-check', for: 'makoBuildModeSelect', text: 'Mode ' }, [select]));
     dlg.appendChild(endsLabel);
     dlg.appendChild(save);
@@ -155,7 +171,7 @@
     return { refresh, button, dialog: dlg };
   }
 
-  const api = { chipView, requestFrom, resultText, mount, MODE_IDS: MODES.map((m) => m.id) };
+  const api = { chipView, shortLabel, requestFrom, resultText, mount, MODE_IDS: MODES.map((m) => m.id) };
   global.ccBuildModeSwitch = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof window === 'undefined' ? globalThis : window);

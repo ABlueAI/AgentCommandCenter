@@ -22,11 +22,11 @@ const view = (o) => Object.assign({ ok: true, mode: 'steady', label: 'Steady', e
 process.stdout.write('\nwhat the button says\n');
 {
   const ft = S.chipView(view({ mode: 'full_tilt', label: 'Full tilt', ends: '2026-12-16', line: 'Full tilt until 2026-12-16', lanes: 6 }));
-  assert(ft.text === 'Full tilt until 2026-12-16' && ft.tone === 'hot' && /6 lanes at once/.test(ft.title), 'full tilt shows its end date, hot, and its lane count');
+  assert(ft.text === 'Full tilt to Dec 16' && ft.tone === 'hot' && /6 lanes at once/.test(ft.title) && /Full tilt until 2026-12-16/.test(ft.title), 'full tilt shows its end day short, hot; the tooltip keeps the full date and its lane count');
   const st = S.chipView(view());
   assert(st.text === 'Steady' && st.tone === 'ok' && /2 lanes at once/.test(st.title), 'steady shows plain');
   const off = S.chipView(view({ mode: 'off', label: 'Off', ends: '2026-12-20', line: 'Off until 2026-12-20', lanes: 0 }));
-  assert(off.text === 'Off until 2026-12-20' && off.tone === 'warn' && /0 lanes at once/.test(off.title), 'off shows its end date as a warning');
+  assert(off.text === 'Off to Dec 20' && off.tone === 'warn' && /0 lanes at once/.test(off.title), 'off shows its end date as a warning');
   const n = S.chipView(view({ notice: 'Full tilt ended on 2026-12-16; steady since then.' }));
   assert(n.tone === 'warn' && /\(notice\)$/.test(n.text) && /Full tilt ended/.test(n.title), 'the steady notice is shown, never dropped');
   for (const bad of [null, undefined, { ok: false, error: 'untrusted-sender' }, { ok: true }]) {
@@ -34,6 +34,13 @@ process.stdout.write('\nwhat the button says\n');
     assert(b.tone === 'bad' && b.text === 'Build mode: not readable' && /starts no new lane/.test(b.title), `an unreadable answer (${JSON.stringify(bad)}) says so, never a mode`);
   }
   assert(S.chipView(view({ line: 'x'.repeat(500) })).text.length <= 60, 'the button text is bounded');
+  assert(S.shortLabel(view({ mode: 'full_tilt', ends: '2026-12-30' })) === 'Full tilt to Dec 30' && S.shortLabel(view({ mode: 'off', ends: '2027-01-02' })) === 'Off to Jan 2',
+    'the short label drops the year and leading zero ("Full tilt to Dec 30", "Off to Jan 2")');
+  assert(S.shortLabel(view({ mode: 'full_tilt', ends: '2026-13-01', line: 'Full tilt until 2026-13-01' })) === 'Full tilt until 2026-13-01' && S.shortLabel(view({ mode: 'turbo', line: 'Turbo' })) === 'Turbo',
+    'an end day or mode it can\'t read falls back to main\'s own line, never a made-up date');
+  for (const v of [view({ mode: 'full_tilt', ends: '2026-12-30' }), view({ mode: 'off', ends: '2026-12-26' }), view()]) {
+    assert(S.chipView(v).text.length <= 19, `the label is short enough for one line in the top bar ("${S.chipView(v).text}")`);
+  }
 }
 
 process.stdout.write('\nthe payload and the result line\n');
@@ -96,7 +103,7 @@ async function mounted() {
   const sw = S.mount(doc, host, api, () => repo, (l) => logs.push(l), { setInterval: () => {} }); // a real timer would keep this test running
   await tick();
   const btn = doc.byId.get('makoBuildMode');
-  assert(host.children[0] === btn && btn.textContent === 'Full tilt until 2026-12-16' && btn.attrs['data-tone'] === 'hot', 'on mount it reads the mode and shows it next to Pause all');
+  assert(host.children[0] === btn && btn.textContent === 'Full tilt to Dec 16' && btn.attrs['data-tone'] === 'hot', 'on mount it reads the mode and shows it next to Pause all');
   assert(calls[0][0] === 'get' && calls[0][1] === 'Repo', 'it asks main for the selected repository by name');
 
   btn.fire('click');
@@ -109,13 +116,13 @@ async function mounted() {
   doc.byId.get('makoBuildModeSave').fire('click');
   await tick();
   assert(dlg.open && doc.byId.get('makoBuildModeResult').textContent === 'Not set: Off needs an end date; it drops to steady then.', 'a refusal keeps the dialog open with main\'s reason');
-  assert(btn.textContent === 'Full tilt until 2026-12-16', 'and the button still shows the mode in force');
+  assert(btn.textContent === 'Full tilt to Dec 16', 'and the button still shows the mode in force');
   assert(logs.some((l) => /refused for Repo/.test(l)), 'and the refusal reaches Logs');
 
   ends.value = '2026-12-20';
   doc.byId.get('makoBuildModeSave').fire('click');
   await tick();
-  assert(!dlg.open && btn.textContent === 'Off until 2026-12-20' && btn.attrs['data-tone'] === 'warn', 'a set mode closes the dialog and shows at once');
+  assert(!dlg.open && btn.textContent === 'Off to Dec 20' && btn.attrs['data-tone'] === 'warn', 'a set mode closes the dialog and shows at once');
   assert(JSON.stringify(calls.filter((c) => c[0] === 'set').pop()[1]) === '{"repo":"Repo","mode":"off","ends":"2026-12-20"}', 'the set carries the repository, the mode and the end date');
 
   btn.fire('click');
@@ -161,7 +168,7 @@ async function rereads() {
   S.mount(doc, host, api, () => 'Repo', () => {}, { everyMs: 1000, setInterval: (f, ms) => { timers.push({ f, ms }); }, window: win });
   await tick();
   const btn = doc.byId.get('makoBuildMode');
-  assert(btn.textContent === 'Full tilt until 2026-12-16' && gets === 1, 'it shows full tilt on mount');
+  assert(btn.textContent === 'Full tilt to Dec 16' && gets === 1, 'it shows full tilt on mount');
   assert(timers.length === 1 && timers[0].ms === 1000, 'it sets one timer at the interval given');
   answer = view({ notice: 'Full tilt ended on 2026-12-16; the mode dropped to steady.' });
   timers[0].f(); await tick();
@@ -169,7 +176,7 @@ async function rereads() {
   answer = view({ mode: 'off', label: 'Off', ends: '2026-12-20', line: 'Off until 2026-12-20', lanes: 0 });
   for (const f of win.listeners.focus || []) f();
   await tick();
-  assert(gets === 3 && btn.textContent === 'Off until 2026-12-20', 'focus reads it again too');
+  assert(gets === 3 && btn.textContent === 'Off to Dec 20', 'focus reads it again too');
   const logged = [];
   const doc2 = fakeDoc();
   const t2 = [];

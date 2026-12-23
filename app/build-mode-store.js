@@ -11,6 +11,9 @@
 //                       { mode, ends } when set, or { unreadable: reason } when the file can't be
 //                       read or parsed. build-mode.js effectiveMode() turns the last into steady
 //                       with a notice, never full tilt.
+//   names()             the repository names the file has a record for, sorted; [] for a missing
+//                       file, null when the file can't be read (build-mode-read.js lists them when
+//                       it is asked for a name the file doesn't have)
 //   effective(repo)     effectiveMode(read(repo), now()): what the dispatch core and the top bar use
 //   set(repo, request)  checks the request (build-mode.js checkSet) and writes it; refuses visibly
 //                       (throws) on a bad request or a file it can't read, never overwriting a file
@@ -73,6 +76,11 @@ function createBuildModeStore(options) {
     return { mode: rec.mode, ends: rec.ends === undefined ? null : rec.ends };
   }
 
+  function names() {
+    const l = load();
+    return l.ok ? Object.keys(l.doc.repos).sort() : null;
+  }
+
   function effective(repo) {
     return bm.effectiveMode(read(repo), now());
   }
@@ -100,7 +108,7 @@ function createBuildModeStore(options) {
     return effective(repo);
   }
 
-  return { read, effective, set, file };
+  return { read, names, effective, set, file };
 }
 
 module.exports = { createBuildModeStore, BuildModeError, MAX_BYTES };

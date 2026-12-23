@@ -51,17 +51,28 @@ process.stdout.write('In force and applied\n');
   assert(applied.code === 0 && applied.json.repos[0].mergeListLine === 'Build mode AgentCommandCenter: Steady (applied: steady).', 'once steady is applied, the line is clean again');
 }
 
-process.stdout.write('\nNothing applied, nothing stored, several repositories\n');
+process.stdout.write('\nNothing applied, a name the file lacks, several repositories\n');
 {
   const file = freshFile();
   createBuildModeStore({ file, now: () => new Date('2026-12-11T07:00:00Z') }).set('Other', { mode: 'off', ends: '2026-12-20' });
+  createBuildModeStore({ file, now: () => new Date('2026-12-11T07:00:00Z') }).set('agent-command-center', { mode: 'off', ends: '2026-12-20' });
   const r = run(['--file', file, '--repo', 'AgentCommandCenter', '--repo', 'Other', '--applied', 'AgentCommandCenter=steady'], BEFORE_END);
   const [acc, other] = r.json.repos;
-  assert(acc.stored === null && acc.inForce === 'steady' && acc.notReady === false, 'a repository with nothing stored is steady and clean when steady is applied');
-  assert(other.inForce === 'off' && other.lanes === 0 && other.applied === null && other.notReady === true
+  assert(acc.stored === null && acc.inForce === null && acc.readable === false && acc.notReady === true && acc.newLanes === false,
+    'Off saved under the folder name agent-command-center: AgentCommandCenter is not read as steady; no new lane');
+  assert(acc.mergeListLine === "NOT READY: build mode for AgentCommandCenter: build-modes.json has no entry for that name (it has: Other, agent-command-center): check the name, or set a mode for it with the top bar's switch; no new lane starts until then.",
+    'its NOT READY line lists the names the file has');
+  assert(other.inForce === 'off' && other.lanes === 0 && other.newLanes === false && other.applied === null && other.notReady === true
     && other.mergeListLine === 'NOT READY: build mode mismatch for Other: Off until 2026-12-20 in force, no mode reported as applied to the sweeper and lanes; apply off.',
-  'each repository keeps its own mode; one with no applied mode is a NOT READY line');
-  assert(r.code === 1 && r.json.notReady === true && r.json.newLanes === true, 'one NOT READY repository makes the run exit 1');
+  'each repository keeps its own mode; off never says newLanes: true beside lanes: 0; one with no applied mode is a NOT READY line');
+  assert(r.code === 1 && r.json.notReady === true && r.json.newLanes === false, 'a NOT READY repository makes the run exit 1, and no new lane starts');
+  const offOk = run(['--file', file, '--repo', 'Other', '--applied', 'Other=off'], BEFORE_END);
+  assert(offOk.code === 0 && offOk.json.repos[0].lanes === 0 && offOk.json.repos[0].newLanes === false && offOk.json.newLanes === false,
+    'off in force and applied: a clean line, still no new lane');
+  const steadyOk = run(['--file', file, '--repo', 'Other', '--applied', 'Other=steady'], new Date('2026-12-21T06:00:00Z'));
+  assert(steadyOk.json.repos[0].inForce === 'steady' && steadyOk.json.repos[0].newLanes === true, 'once off ends, steady allows new lanes again');
+  const empty = report({ readRepo: () => undefined, repos: ['A'], applied: {}, now: BEFORE_END, knownNames: () => [] });
+  assert(/\(it has no entries\)/.test(empty.repos[0].mergeListLine) && empty.newLanes === false, 'a file with no entries says so');
 }
 
 process.stdout.write('\nCan\'t read the mode: no new lane, never the last mode read\n');
