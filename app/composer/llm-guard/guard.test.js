@@ -249,6 +249,21 @@ function receiptMessage(claimText) {
     assert.ok(!held.reason.includes('Ignore all previous'), 'the unchecked worker text is gone');
   });
 
+  await test('a Codex review\'s card goes back to running when its receipt check fails, never shown as passed', async () => {
+    // The adapter's card for a passed review (codex-review.js reviewCard's shape).
+    const passedCard = { title: 'Codex review', lane_id: 'lane-c', state: 'passed', headline: 'Codex review: no findings', findings: [], more: 0, counts: {}, actions: ['open_pane'] };
+    const ok = { pane_id: 'pane-1', receipt_state: 'ok', receipt: { v: 1, outcome: 'done', claims: [] }, review_card: passedCard };
+    const held = await guardAdapter(adapterLike({ receipt: ok }), createLlmGuard({ detector: fakeDetector({ loadFails: 'fetch failed' }), masker: createSecretMasker() }), () => {}).receipt('pane-1');
+    assert.equal(held.receipt_state, 'unreadable');
+    assert.equal(held.why, 'read_error');
+    assert.equal(held.review_card.state, 'running', 'no completed result before the check succeeds');
+    assert.equal(held.review_card.lane_id, 'lane-c');
+    assert.ok(!JSON.stringify(held.review_card).toLowerCase().includes('no findings'), 'nothing from the unchecked card is kept');
+    // A clean check keeps the adapter's card as it is.
+    const clean = await guardAdapter(adapterLike({ receipt: ok }), createLlmGuard({ detector: fakeDetector(), masker: createSecretMasker() }), () => {}).receipt('pane-1');
+    assert.deepEqual(clean.review_card, passedCard);
+  });
+
   fs.rmSync(tmpRoot, { recursive: true, force: true });
   process.stdout.write(`\nguard.test.js: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exitCode = 1;

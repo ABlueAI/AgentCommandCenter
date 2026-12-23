@@ -38,6 +38,7 @@ const { sliceWhole } = require('../../slice-whole');
 const { scan, DetectorError } = require('./prompt-injection');
 const { MaskerError } = require('./secrets');
 const { ADAPTER_METHODS, REFUSAL_CODES } = require('../contracts');
+const { reviewCard } = require('../codex-review');
 const { AdapterError, MAX_SEND_CHARS } = require('../adapters');
 const { MAX_BRIEF_CHARS } = require('../codex-review');
 
@@ -181,7 +182,12 @@ function guardAdapter(adapter, guard, notify) {
     // An unreadable receipt keeps its own state and cause; only its unchecked reason is replaced.
     if (!whole) return { ...r, reason, warnings };
     const { receipt, ...rest } = r; // eslint-disable-line no-unused-vars
-    return { ...rest, receipt_state: 'unreadable', why: 'read_error', reason, warnings };
+    // A Codex review's card was built from the unchecked receipt (it may say "passed"): it goes back
+    // to running, as for Mako's own read error, so Blue sees no result before the check succeeds.
+    const card = r.review_card !== undefined
+      ? { review_card: reviewCard({ lane_id: r.review_card && r.review_card.lane_id, result: { receipt_state: 'unreadable', why: 'read_error' } }) }
+      : {};
+    return { ...rest, ...card, receipt_state: 'unreadable', why: 'read_error', reason, warnings };
   };
 
   GUARDED.add(wrapped);
