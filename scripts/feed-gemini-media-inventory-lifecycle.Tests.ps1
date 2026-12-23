@@ -135,13 +135,17 @@ function Invoke-Feed {
 }
 
 Describe 'V5c1 CLI route records the correct kind' {
-    It 'transcript -> one .srt artifact (kind transcript), completed + report + inventory' {
+    It 'transcript -> the .srt and its marked copy (kind transcript), completed + report + inventory' {
         $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; RunId = (New-RunId) }
         $r.Manifest.schemaVersion | Should Be 2
         $m = @($r.Manifest.mediaArtifacts)
-        $m.Count | Should Be 1
+        # Issue #650: the Spotlighting-marked copy Gemini read is recorded after the captions.
+        $m.Count | Should Be 2
         $m[0].kind | Should Be 'transcript'
         $m[0].fileName | Should Be 'Fake_Video.en.srt'
+        $m[1].kind | Should Be 'transcript'
+        $m[1].fileName | Should Be 'Fake_Video.en.marked.srt'
+        $m[1].state | Should Be 'deleted'
         # V5c2a: the artifact is recorded 'present' before analysis, then automatically cleaned up
         # AFTER the run completes with a report, so the durable end state here is 'deleted' (its audit
         # entry -- fileName/kind/size -- is retained). The full deletion contract is proven in
@@ -197,8 +201,9 @@ Describe 'V5c1 failure truth' {
     It 'analysis failure AFTER a successful download RETAINS the recorded artifact (outcome error)' {
         $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; RunId = (New-RunId) } -StubExit 1
         $m = @($r.Manifest.mediaArtifacts)
-        $m.Count | Should Be 1                       # artifact stays owned
+        $m.Count | Should Be 2                       # both stay owned: the captions and their marked copy (#650)
         $m[0].kind | Should Be 'transcript'
+        $m[1].fileName | Should Be 'Fake_Video.en.marked.srt'
         $r.Manifest.outcome | Should Be 'error'      # analysis failed
         $r.Manifest.reportFile | Should Be $null     # no report
         Test-Path -LiteralPath $r.ReportPath | Should Be $false
@@ -226,8 +231,9 @@ Describe 'V5c1 NoFeed records the download' {
     It 'NoFeed -> records the artifact, completes without a report' {
         $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; NoFeed = $true; RunId = (New-RunId) }
         $m = @($r.Manifest.mediaArtifacts)
-        $m.Count | Should Be 1
+        $m.Count | Should Be 2                       # the captions and their marked copy (#650)
         $m[0].kind | Should Be 'transcript'
+        $m[1].kind | Should Be 'transcript'
         $r.Manifest.outcome | Should Be 'completed'
         $r.Manifest.reportFile | Should Be $null
     }
@@ -259,11 +265,14 @@ Describe 'V5c2a CLI success cleanup — deletes the owned media, keeps the repor
         Test-Path -LiteralPath $r.ReportPath | Should Be $true
         # The owned media file is gone; its audit entry remains as state=deleted with deletedAt + reason.
         Test-Path -LiteralPath (Join-Path $r.RunDir 'Fake_Video.en.srt') | Should Be $false
+        Test-Path -LiteralPath (Join-Path $r.RunDir 'Fake_Video.en.marked.srt') | Should Be $false
         $m = @($r.Manifest.mediaArtifacts)
-        $m.Count | Should Be 1
-        $m[0].state | Should Be 'deleted'
-        $m[0].deletedAt | Should Match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$'
-        $m[0].deletionReason | Should Be 'completed-analysis'
+        $m.Count | Should Be 2
+        foreach ($a in $m) {
+            $a.state | Should Be 'deleted'
+            $a.deletedAt | Should Match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$'
+            $a.deletionReason | Should Be 'completed-analysis'
+        }
     }
     It 'audio success deletes the .mp3 too (cleanup covers every CLI mode that produced a report)' {
         $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'audio'; RunId = (New-RunId) }
@@ -281,7 +290,9 @@ Describe 'V5c2a CLI success cleanup — deletes the owned media, keeps the repor
         $r.Manifest.outcome | Should Be 'completed'
         $r.Manifest.reportFile | Should Be $null
         Test-Path -LiteralPath (Join-Path $r.RunDir 'Fake_Video.en.srt') | Should Be $true
+        Test-Path -LiteralPath (Join-Path $r.RunDir 'Fake_Video.en.marked.srt') | Should Be $true
         (@($r.Manifest.mediaArtifacts))[0].state | Should Be 'present'
+        (@($r.Manifest.mediaArtifacts))[1].state | Should Be 'present'
     }
 }
 
