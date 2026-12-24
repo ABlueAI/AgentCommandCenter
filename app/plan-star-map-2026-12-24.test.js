@@ -2,9 +2,12 @@
 // Run: node app/plan-star-map-2026-12-24.test.js
 //
 // Pins what PR #842's plan change records (D-181, docs/DECISIONS.md 2026-12-24), so a later edit
-// can't silently drop it: row S98, the star map, splits into part 1 (a trial outside the app that
-// needs no other row) and part 2 (the brain tab, after S80's three PRs and S82); its stars come from
-// git-tracked files and vault notes only; part 1 carries the reader's and viewer's safety tests;
+// can't silently drop it: row S98, the star map, is one nebula (no separate project clouds, no 8 to
+// 16 regions), its brightest stars Blue's main repos with their agents and subfolders around them,
+// on the star brain with the shark laid over it; it splits into part 1 (a second trial outside the
+// app that needs no other row; no engine or look named, Blue picks from it) and part 2 (the brain
+// tab, after S80's three PRs and S82); its stars come from git-tracked files and vault notes only;
+// part 1 carries the reader's and viewer's safety tests;
 // and Blue's finish line holds (every review stays, the approved code moves unchanged, finished
 // only when he says the built map matches the approved one beside it, one worker until he merges).
 
@@ -36,31 +39,45 @@ const part2 = needs.split('Part 2:')[1] || '';
 assert(part2.includes('S18') && part2.includes('S80\'s three PRs') && part2.includes('#733') && part2.includes('S82'), 'part 2 needs S80\'s three PRs (#733 and its parts 2 and 3) and S82');
 assert(all.includes('**part 1** needs nothing from S80') && all.includes('**part 2**, after S80\'s three PRs and S82'), 'the row describes part 1 and part 2');
 assert(all.includes('git-tracked files and vault notes only'), 'part 1\'s stars come from git-tracked files and vault notes only');
-assert(all.includes('Galaxy Nodes against 3d-force-graph') && all.includes('this plan names no winner'), 'the engine comes from a measured trial, with no winner named');
-assert(all.includes('a region with nothing assigned stays white') && all.includes('Blue can add and drop projects'), 'empty regions stay white and Blue adds and drops projects (Q40)');
+assert(all.includes('this plan names no engine and no look: Blue picks from the second trial'), 'no engine or look is named: Blue picks from the second trial');
+assert(all.includes('a project with nothing in it stays white') && all.includes('Blue can add and drop projects'), 'empty projects stay white and Blue adds and drops projects (Q40)');
+
+process.stdout.write('\nS98: one nebula over the star brain (D-181, Blue 2026-12-24)\n');
+assert(all.includes('should be one nebula with stars within and the brightest stars are main repos where the smaller ones are agents or subfolders'), 'the row quotes Blue\'s one-nebula words');
+assert(all.includes('not a separate cloud for each project') && all.includes('the brightest stars are Blue\'s main repos, and the smaller stars around each are that repo\'s agents and subfolders'), 'one nebula; main repos brightest, agents and subfolders smaller around them');
+assert(all.includes('the approved shark (D-162) is laid over it and can be hidden'), 'the star brain is the base and the shark is laid over it, hideable');
+assert(all.includes('one on the head being AgentCommandCenter, one on the tail being business, one on the fin being health and fitness'), 'the row quotes where the stars sit (2026-12-21)');
+assert(all.includes('no separate project clouds and no fixed number of regions'), 'the row says what it replaces');
+for (const gone of ['inside each project\'s cloud on the shark', 'fewer than 8 or more than 16', 'one per body part, which Blue assigns', 'clicking a region zooms', 'Galaxy Nodes and 3d-force-graph are']) {
+  assert(!all.replace(/D-166's "[^"]*"/g, '').includes(gone), `the row no longer describes "${gone}" (outside the quoted replaced lines)`);
+}
 
 process.stdout.write('\nS98: part 1 carries the reader\'s and viewer\'s safety tests\n');
 const p1 = (all.split('**Part 1 tests:**')[1] || '').split('**Part 2 tests**')[0];
 assert(p1.length > 0, 'the row has a "Part 1 tests" list before "Part 2 tests"');
-for (const t of ['a test proves no process starts', '`node_modules` folder', 'shows exactly the cap and a visible note', 'never opened through the shell', 'never a white empty one', 'recorded in `docs/decisions/OSS-star-map.md` with its reason']) {
+for (const t of ['the shark laid over it, and the shark hidden', 'a test proves no process starts', '`node_modules` folder', 'shows exactly the cap and a visible note', 'never opened through the shell', 'never a white empty one', 'recorded in `docs/decisions/OSS-star-map.md` with its reason']) {
   assert(p1.includes(t), `part 1's tests include "${t}"`);
 }
 
 process.stdout.write('\nS98: Blue\'s finish line (Q41)\n');
 assert(all.includes('every review stays'), 'every review stays');
+assert(all.includes('one nebula, with no separate cloud for any project') && all.includes('hiding the shark leaves the star brain whole'), 'part 2 tests one nebula and the hidden shark');
 assert(all.includes('is the code that moves into Mako, never a redrawn version'), 'the approved code moves into Mako, never redrawn');
 assert(all.includes('shown beside the approved trial page in the same view and Blue says it matches'), 'finished only when Blue says the built map matches the approved one beside it');
 assert(all.includes('one worker stays on S98 until Blue merges its last PR'), 'one worker stays on S98 until Blue merges');
 
 process.stdout.write('\ndocs/DECISIONS.md: D-181 with Blue\'s words\n');
 const dec = read('docs', 'DECISIONS.md');
-const heading = '## 2026-12-24: the star map splits in two, with a trial first and Blue\'s finish line (D-181)';
+const heading = '## 2026-12-24: the star map is one nebula over the star brain, with a second trial first and Blue\'s finish line (D-181)';
 assert(dec.includes(heading + '\n'), 'DECISIONS.md has the D-181 heading');
 const entry = flat((dec.split(heading)[1] || '').split('\n## ')[0]);
 assert(entry.includes('Yes, all three'), 'D-181 quotes "Yes, all three"');
 assert(entry.includes('light reviews is how we got ourselves twisted around in the first place'), 'D-181 quotes Blue\'s refusal of lighter reviews');
 assert(entry.includes('Q40: leave empty projects white. ability to add and drop projects., but yes to Q38, Q39, Q40'), 'D-181 quotes Blue\'s Q40 answer');
 assert(entry.includes('check to see what is the best option that fits and lets move with it already'), 'D-181 quotes Blue on the engine');
+assert(entry.includes('honestly those look horrible. is that OSS. are those projects any good. start over. should be one nebula'), 'D-181 quotes Blue\'s refusal of the first trial and his one-nebula words');
+assert(entry.includes('**D-181: the star map is one nebula.**') && entry.includes('This replaces D-166\'s'), 'D-181 says which D-166 lines it replaces');
+assert(entry.includes('Blue picks from the second trial'), 'D-181 names no engine or look');
 
 process.stdout.write(`\nplan-star-map-2026-12-24: ${passed} passed, ${failed} failed\n`);
 if (failed > 0) process.exit(1);
