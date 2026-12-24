@@ -614,7 +614,23 @@ const SCENARIOS = [
         JSON.stringify(leftOpen.map((r) => r.stopReason)));
 
       m = await ctx.launch();
-      await openView(m, 'terminals');
+      // The first screen, before any click, shows "2 panes to resume" (Blue, 2026-12-23: "there is
+      // nothing to resume", when the offer was only on the Terminals screen). Its click opens the offer.
+      const bannerUp = await m.waitFor(() => {
+        const b = document.getElementById('resumeBanner');
+        const btn = document.getElementById('resumeBannerBtn');
+        return !!b && !b.hidden && b.offsetParent !== null && !!btn && btn.textContent === '2 panes to resume';
+      }, null, 'the first screen\'s resume button').then(() => true, () => false);
+      ctx.check('the first screen shows "2 panes to resume" before any click', bannerUp,
+        await m.page.evaluate(() => { const b = document.getElementById('resumeBanner'); return b ? `hidden=${b.hidden} text=${b.textContent.trim()}` : 'no #resumeBanner'; }));
+      await m.page.click('#resumeBannerBtn');
+      const onTerminals = await m.waitFor(() => {
+        const t = document.querySelector('.tab[data-tab="terminals"]');
+        const first = document.querySelector('#resumeHost button');
+        return !!t && t.classList.contains('active') && !!first && document.activeElement === first;
+      }, null, 'the offer after the button').then(() => true, () => false);
+      ctx.check('clicking it opens the Terminals screen with the offer\'s first button focused', onTerminals,
+        await m.page.evaluate(() => `active=${(document.querySelector('.tab.active') || {}).dataset ? document.querySelector('.tab.active').dataset.tab : 'none'} focus=${document.activeElement ? document.activeElement.textContent : 'none'}`));
       const rowsUp = await m.waitFor(() => document.querySelectorAll('#resumeHost button').length >= 4, null, 'the offer')
         .then(() => true, () => false);
       ctx.check('after a restart the offer lists both panes', rowsUp, JSON.stringify(await m.page.$$eval('#resumeHost button', (ns) => ns.map((n) => n.textContent))));
@@ -635,6 +651,10 @@ const SCENARIOS = [
       const otherId = ids.find((x) => x !== resumedId);
       ctx.check('Start fresh opens the other one with a new --session-id and no --resume',
         !!fresh && UUID.test(freshId || '') && !ids.includes(freshId) && argAfter(fresh.argv, '--resume') === undefined, fresh ? fresh.argv.join(' ') : 'no call');
+      const bannerGone = await m.waitFor(() => document.getElementById('resumeBanner').hidden === true, null, 'the resume button going away')
+        .then(() => true, () => false);
+      ctx.check('once both are answered the first screen\'s resume button is gone', bannerGone,
+        await m.page.evaluate(() => document.getElementById('resumeBannerBtn').textContent));
       const answered = await waitRecord((r) => r.sessionId === otherId && r.offered === true);
       ctx.check('Start fresh stops offering the old session', !!answered, JSON.stringify(records().find((r) => r.sessionId === otherId)));
       const reopened = await waitRecord((r) => r.sessionId === resumedId && r.stoppedAt === null);

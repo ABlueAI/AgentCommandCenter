@@ -21,6 +21,13 @@
   <nav id="makoRail" class="mk-rail"></nav>
   <!-- S66: the quiet-hours and Pause all banners, shown in both layouts and on every tab. -->
   <div id="makoBanners" class="mk-banners"></div>
+  <!-- S09 on the first screen: "N panes to resume", on every tab and in both layouts, while the Resume
+       or Start fresh offer (#resumeHost, on the Terminals screen) holds a pane that can be resumed. A
+       click opens that offer. Hidden when there is nothing to resume. -->
+  <div id="resumeBanner" class="mk-banner mk-banner-notice" hidden>
+    <span>Mako closed with Claude panes open.</span>
+    <button id="resumeBannerBtn" class="mk-banner-btn mini accent" type="button" title="Open the Resume or Start fresh offer on the Terminals screen"></button>
+  </div>
   <div id="preferenceSaveErrors" class="key-banner hidden" role="alert"></div>
   <!-- Top bar: brand + active repo selector + global refresh -->
   <header class="topbar">
