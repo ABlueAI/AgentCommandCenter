@@ -98,11 +98,32 @@ if ($dirtyCount -gt 0 -or $unpushedCount -gt 0) {
 # inside a link. A link Git tracks is left to Git, which removes the link itself. Any link the dirty
 # check above would have counted (untracked, not ignored) has already stopped the remove, so every
 # link cut here is one Git ignores.
-$trackedLines = @(& $GitExe -c core.fsmonitor=false -C $worktreePath ls-files -z)
+# `-s` gives each entry as "<mode> <object> <stage><TAB><path>"; mode 160000 is a submodule (a gitlink).
+$trackedLines = @(& $GitExe -c core.fsmonitor=false -C $worktreePath ls-files -s -z)
 if ($LASTEXITCODE -ne 0) { throw "Could not list the worktree's tracked files, so nothing was removed: $worktreePath" }
 $tracked = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+$gitlinks = New-Object 'System.Collections.Generic.List[string]'
 foreach ($entry in (($trackedLines -join '') -split "`0")) {
-    if ($entry -ne '') { [void]$tracked.Add(($entry -replace '/', '\')) }
+    if ($entry -eq '') { continue }
+    $tab = $entry.IndexOf("`t")
+    if ($tab -lt 0) { throw "Could not read the worktree's tracked files, so nothing was removed: $worktreePath" }
+    $entryPath = $entry.Substring($tab + 1)
+    if ($entry.StartsWith('160000 ')) { $gitlinks.Add($entryPath) }
+    [void]$tracked.Add(($entryPath -replace '/', '\'))
+}
+# Git's own remove refuses a worktree that has submodules: a gitlink in its index, or a `modules`
+# folder in its Git directory, which `git submodule deinit` leaves behind (Git's
+# validate_no_submodules in builtin/worktree.c; review run 4 on PR #821). Refuse on the same
+# condition here, before any link is cut, so a refusal by Git never comes after the cut.
+$modulesDir = (& $GitExe -c core.fsmonitor=false -C $worktreePath rev-parse --path-format=absolute --git-path modules)
+if ($LASTEXITCODE -ne 0 -or -not $modulesDir) { throw "Could not read the worktree's Git directory, so nothing was removed: $worktreePath" }
+if ($gitlinks.Count -gt 0 -or [System.IO.Directory]::Exists(([string]$modulesDir).Trim())) {
+    $named = if ($gitlinks.Count -gt 0) { " ($($gitlinks -join ', '))" } else { '' }
+    # One line, path last, like the refusals above.
+    [Console]::Error.WriteLine(
+        "Not removed: the worktree has Git submodules$named, and Git doesn't remove a worktree with submodules, " +
+        "so nothing was removed or cut. Save any work in them, then remove the worktree folder yourself. Worktree: $worktreePath")
+    exit 3
 }
 $rootFull = [System.IO.Path]::GetFullPath($worktreePath).TrimEnd('\', '/')
 $links = New-Object 'System.Collections.Generic.List[System.IO.FileSystemInfo]'
@@ -129,11 +150,11 @@ try {
     throw "Could not check the worktree for links, so nothing was removed: $worktreePath ($($_.Exception.Message))"
 }
 if ($nestedRepos.Count -gt 0) {
-    # One line, path last, like the refusal above. Git's own remove refuses a worktree with a
-    # checked-out submodule as well; this refuses before any link is cut, so nothing changes.
+    # One line, path last, like the refusal above. A folder with its own `.git` that is no submodule
+    # (an ignored clone) is refused as well: its links can't be told apart from its tracked files.
     [Console]::Error.WriteLine(
-        "Not removed: the worktree has a submodule or another repository inside it ($($nestedRepos -join ', ')), " +
-        "so nothing was removed. Remove it with Git first (git submodule deinit), then remove the worktree again. Worktree: $worktreePath")
+        "Not removed: the worktree has another repository inside it ($($nestedRepos -join ', ')), " +
+        "so nothing was removed or cut. Move that folder out of the worktree, then remove the worktree again. Worktree: $worktreePath")
     exit 3
 }
 $cut = New-Object 'System.Collections.Generic.List[string]'

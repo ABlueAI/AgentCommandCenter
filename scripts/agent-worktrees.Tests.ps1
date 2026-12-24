@@ -16,6 +16,8 @@ Describe 'PowerShell agent worktree commands' {
             Unpushed = '0'
             Tracked = @()
             LsFilesExit = 0
+            ModulesDir = $null
+            ModulesExit = 0
             Link = $null
             LinkAtRemove = $null
             WorktreeCommon = $null
@@ -53,7 +55,12 @@ Describe 'PowerShell agent worktree commands' {
                     return $fixture.Status
                 }
                 '-c|core.fsmonitor=false|-C|*|rev-list|--count|HEAD|--not|--remotes' { return $fixture.Unpushed }
-                '-c|core.fsmonitor=false|-C|*|ls-files|-z' { $global:LASTEXITCODE = $fixture.LsFilesExit; return $fixture.Tracked }
+                '-c|core.fsmonitor=false|-C|*|ls-files|-s|-z' { $global:LASTEXITCODE = $fixture.LsFilesExit; return $fixture.Tracked }
+                '-c|core.fsmonitor=false|-C|*|rev-parse|--path-format=absolute|--git-path|modules' {
+                    $global:LASTEXITCODE = $fixture.ModulesExit
+                    if ($fixture.ModulesDir) { return $fixture.ModulesDir }
+                    return (Join-Path $TestDrive 'no-modules-folder-here')
+                }
                 default { throw "Unexpected git call: $command" }
             }
         }
@@ -190,7 +197,8 @@ Describe 'PowerShell agent worktree commands' {
             "$noMonitor|-C|${worktree}|rev-parse|--path-format=absolute|--git-common-dir, " +
             "$noMonitor|-C|${worktree}|status|--porcelain=v1|--untracked-files=all, " +
             "$noMonitor|-C|${worktree}|rev-list|--count|HEAD|--not|--remotes, " +
-            "$noMonitor|-C|${worktree}|ls-files|-z, $noMonitor|worktree|remove|${worktree}")
+            "$noMonitor|-C|${worktree}|ls-files|-s|-z, " +
+            "$noMonitor|-C|${worktree}|rev-parse|--path-format=absolute|--git-path|modules, $noMonitor|worktree|remove|${worktree}")
     }
 
     It 'cuts an untracked junction inside the worktree before Git''s remove, and leaves its target alone (issue #810)' {
@@ -234,7 +242,7 @@ Describe 'PowerShell agent worktree commands' {
         [void](New-Item -ItemType Directory -Path (Join-Path $worktree 'docs') -ErrorAction Stop)
         $fixture.Link = Join-Path $worktree 'docs\link'
         [void](New-Item -ItemType Junction -Path $fixture.Link -Target $target -ErrorAction Stop)
-        $fixture.Tracked = @("README.md`0docs/link`0")
+        $fixture.Tracked = @("100644 1111111111111111111111111111111111111111 0`tREADME.md`0120000 2222222222222222222222222222222222222222 0`tdocs/link`0")
         & $removeAgent -Task 'sample-task' 6>$null
         $fixture.LinkAtRemove | Should Be $true
     }
@@ -255,6 +263,40 @@ Describe 'PowerShell agent worktree commands' {
         $LASTEXITCODE | Should Be 3
         Test-Path -LiteralPath $inner | Should Be $true
         Test-Path -LiteralPath $outer | Should Be $true
+        ($fixture.Calls -join ', ') | Should Not Match 'worktree\|remove'
+    }
+
+    It 'refuses, cutting nothing, when the index has a submodule (a gitlink), as Git''s own remove would (review run 4 on PR #821)' {
+        $packages = Join-Path $TestDrive 'gitlink-packages'
+        [void](New-Item -ItemType Directory -Path $packages -ErrorAction Stop)
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $outer = Join-Path $worktree 'node_modules'
+        [void](New-Item -ItemType Junction -Path $outer -Target $packages -ErrorAction Stop)
+        $fixture.Tracked = @("100644 1111111111111111111111111111111111111111 0`t.gitmodules`0160000 3333333333333333333333333333333333333333 0`tlib`0")
+        & $removeAgent -Task 'sample-task' 2>$null 6>$null
+        $LASTEXITCODE | Should Be 3
+        Test-Path -LiteralPath $outer | Should Be $true
+        ($fixture.Calls -join ', ') | Should Not Match 'worktree\|remove'
+    }
+
+    It 'refuses, cutting nothing, when the worktree''s Git folder keeps a modules folder (left by git submodule deinit)' {
+        $packages = Join-Path $TestDrive 'modules-packages'
+        [void](New-Item -ItemType Directory -Path $packages -ErrorAction Stop)
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $outer = Join-Path $worktree 'node_modules'
+        [void](New-Item -ItemType Junction -Path $outer -Target $packages -ErrorAction Stop)
+        $fixture.ModulesDir = Join-Path $TestDrive 'kept-modules'
+        [void](New-Item -ItemType Directory -Path $fixture.ModulesDir -ErrorAction Stop)
+        & $removeAgent -Task 'sample-task' 2>$null 6>$null
+        $LASTEXITCODE | Should Be 3
+        Test-Path -LiteralPath $outer | Should Be $true
+        ($fixture.Calls -join ', ') | Should Not Match 'worktree\|remove'
+    }
+
+    It 'refuses, removing nothing, when the modules folder cannot be read' {
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.ModulesExit = 128
+        { & $removeAgent -Task 'sample-task' 6>$null } | Should Throw 'nothing was removed'
         ($fixture.Calls -join ', ') | Should Not Match 'worktree\|remove'
     }
 
@@ -467,9 +509,34 @@ Describe 'remove-agent.ps1 against real Git worktrees' {
         Invoke-TestGit -C $worktree push origin agent/sample-task | Out-Null
         $r = Invoke-Remove
         $r.Exit | Should Be 3
-        $r.Text | Should Match 'Not removed: the worktree has a submodule or another repository inside it \(lib\)'
+        $r.Text | Should Match 'Not removed: the worktree has Git submodules \(lib\)'
+        $r.Text | Should Not Match 'deinit'
         Test-Path -LiteralPath (Join-Path $worktree 'lib\lib.txt') | Should Be $true
         (Invoke-TestGit -C $worktree status --porcelain | Out-String).Trim() | Should Be ''
+    }
+
+    It 'still refuses after git submodule deinit, and keeps an ignored junction (review run 4 on PR #821)' {
+        $libRepo = Join-Path $TestDrive "$name-deinit-lib"
+        Invoke-TestGit init $libRepo | Out-Null
+        Set-Content -LiteralPath (Join-Path $libRepo 'lib.txt') -Value 'lib'
+        Invoke-TestGit -C $libRepo add lib.txt | Out-Null
+        Invoke-TestGit -C $libRepo commit -m 'lib' | Out-Null
+        Invoke-TestGit -C $worktree -c protocol.file.allow=always submodule add ($libRepo -replace '\\', '/') lib | Out-Null
+        Invoke-TestGit -C $worktree commit -m 'add lib' | Out-Null
+        Invoke-TestGit -C $worktree push origin agent/sample-task | Out-Null
+        Invoke-TestGit -C $worktree submodule deinit -f lib | Out-Null
+        Add-Content -LiteralPath (Join-Path $repo '.git\info\exclude') -Value 'node_modules'
+        $packages = Join-Path $TestDrive "$name-deinit-packages"
+        [void](New-Item -ItemType Directory -Path $packages -ErrorAction Stop)
+        Set-Content -LiteralPath (Join-Path $packages 'keep.txt') -Value 'main copy'
+        $junction = Join-Path $worktree 'node_modules'
+        [void](New-Item -ItemType Junction -Path $junction -Target $packages -ErrorAction Stop)
+        $r = Invoke-Remove
+        $r.Exit | Should Be 3
+        $r.Text | Should Match 'Not removed: the worktree has Git submodules \(lib\)'
+        Test-Path -LiteralPath $junction | Should Be $true
+        Test-Path -LiteralPath (Join-Path $packages 'keep.txt') | Should Be $true
+        Test-Path -LiteralPath $worktree | Should Be $true
     }
 
     It 'never runs a file-system monitor hook configured for the repository' {
