@@ -804,6 +804,7 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-card-alert { border-color: var(--mk-status-needs); }
 .mk-convo-line { margin: 0; }
 .mk-question { margin: 0; font: 600 18px/24px var(--mk-sans); }
+.mk-btn .mk-answer-note { display: block; margin-top: 2px; font-weight: 400; }
 .mk-message-box { background: var(--mk-composer); border: 1px solid var(--mk-composer-line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .mk-message-input { background: transparent; border: none; resize: vertical; }
 .mk-message-input::placeholder { color: var(--mk-composer-placeholder); }

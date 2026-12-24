@@ -305,6 +305,65 @@ process.stdout.write('\nIn-focus mapping\n');
   assert(/waiting 5 min · asks Do you want to proceed\?$/.test(B.hoverLine(perm)), 'hover: title · state waiting n min · asks the question');
 }
 
+
+// A real question screen, recorded 2026-12-24 from Claude Code v2.1.357 (AskUserQuestion, 100
+// columns, through a terminal emulator): each choice has a description line under it, and the
+// question says "do you want to" in the middle.
+const RECORDED_QUESTION_ROWS = [
+  '────────────────────────────────────────────────────────────────────────────────────────────────────',
+  '  Ask · Colour',
+  '',
+  '  Which colour do you want to use for the button?',
+  '',
+  '  ❯ 1. Red',
+  '       Warm and bold',
+  '    2. Blue',
+  '       Calm and cool',
+  '    3. Green',
+  '       Fresh',
+  '    4. Type something else',
+  '',
+  '  ↑/↓ to navigate · enter to select · esc to cancel',
+];
+
+process.stdout.write('\nprompt reader: a recorded question with description lines (d) and "do you want to" (e)\n');
+{
+  const { isChrome } = require('./pty-parser');
+  const read = B.screenLines(RECORDED_QUESTION_ROWS.map((text) => ({ text, wrapped: false })), { isChrome });
+  const q = B.readPrompt(read.lines, { truncated: read.truncated });
+  assert(q !== null, 'the recorded question screen is read as a menu (it was "couldn\'t read a menu it can answer")');
+  eq(q && q.kind, 'question', '"Which colour do you want to use for the button?" is a question, not a permission request');
+  eq(q && q.question, 'Which colour do you want to use for the button?', 'its question line');
+  eq(q && q.options, [
+    { n: 1, label: 'Red', desc: 'Warm and bold' }, { n: 2, label: 'Blue', desc: 'Calm and cool' },
+    { n: 3, label: 'Green', desc: 'Fresh' }, { n: 4, label: 'Type something else' },
+  ], 'each choice keeps its description line');
+  const t = B.buildTask(pane('rq', 'attention', { lines: read.lines }), NOW);
+  eq(B.keysForAction('answer', t, B.promptSignature(t.prompt), 'opt-2'), { ok: true, keys: '2' }, 'a described choice is answered with its digit');
+  const ft = B.focusTask(t, NOW);
+  eq(ft.question, 'Which colour do you want to use for the button?', 'the In-focus card gets the question (a)');
+  eq(ft.answers[0], { id: 'opt-1', label: 'Red', note: 'Warm and bold' }, 'and each answer with its description');
+  // A description is part of the prompt's signature, so a changed description is a changed prompt.
+  const other = B.readPrompt(read.lines.map((l) => l.replace('Calm and cool', 'Cold')));
+  assert(B.promptSignature(other) !== B.promptSignature(q), 'a different description is a different prompt');
+}
+{
+  eq(B.readPrompt(['Do you want to proceed?', '❯ 1. Yes', '  2. No']).kind, 'permission', '"Do you want to" at the start still asks for permission');
+  eq(B.readPrompt(['  "Do you want me to run it?"', '❯ 1. Later', '  2. Never']).kind, 'permission', 'also after a quote mark, whatever the choices say');
+  eq(B.readPrompt(['Which file do you want to open?', '❯ 1. a.js', '  2. b.js']).kind, 'question', 'in the middle of a question it is a question');
+  eq(B.readPrompt(['Which file do you want to open?', '❯ 1. Proceed', '  2. b.js']).kind, 'permission', 'an approving choice still makes it a permission request');
+  // A description that approves or widens makes its choice pane-only (or the menu a permission request).
+  const approvingDesc = B.readPrompt(['Pick one', '  ❯ 1. Fast', '       Yes, run every command', '    2. Slow']);
+  eq(approvingDesc.kind, 'permission', 'a description that approves makes the menu a permission request');
+  const wideDesc = B.buildTask(pane('wd', 'attention', { lines: ['Pick one', '  ❯ 1. Fast', '       for this session', '    2. Slow'] }), NOW);
+  eq(B.focusTask(wideDesc, NOW).answers.map((a) => a.id), ['opt-2'], 'a choice whose description widens is not offered on a card');
+  eq(B.keysForAction('answer', wideDesc, B.promptSignature(wideDesc.prompt), 'opt-1'), { ok: false, reason: 'widening-option' }, 'and is refused if sent');
+  // The question line above a menu, or a numbered list in the agent's answer, is never read as a description.
+  const listAbove = B.readPrompt(['1. first point', '  Which one?', '❯ 1. A', '  2. B']);
+  eq([listAbove.question, listAbove.options], ['Which one?', [{ n: 1, label: 'A' }, { n: 2, label: 'B' }]], 'a less indented line above the menu is its question, not a description');
+  eq(B.readPrompt(['Pick', '  ❯ 1. A', '       one', '       two', '       three', '    2. B']), null, 'more than 2 description lines under a choice: not a menu Mako reads');
+}
+
 // ---- DOM ------------------------------------------------------------------------------------------
 class Node {
   constructor(tag) { this.tagName = String(tag).toUpperCase(); this.children = []; this.parentNode = null; this.attrs = {}; this.className = ''; this._text = ''; this.listeners = {}; this.disabled = false; this.style = {}; this.value = ''; this.hidden = false; }
@@ -350,7 +409,8 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     onKeys: (id, keys) => { sent.push([id, keys]); return Promise.resolve({ ok: true }); },
     onOpenPane: (id) => opened.push(id),
   });
-  const push = () => stage.update(Object.values(live));
+  // Blue reads a card before he clicks it: the clock moves past the settle time (SETTLE_MS) after each refresh.
+  const push = () => { const r = stage.update(Object.values(live)); clock += 1000; return r; };
   const status = () => byId(host, 'makoStageFindStatus').textContent;
   const cardOf = (kind) => host.all((n) => n.tagName === 'ARTICLE' && n.attrs['data-kind'] === kind)[0];
   assert(byId(host, 'makoStage') && byId(host, 'makoConvo') && byId(host, 'makoBrainRight') && byId(host, 'makoFlowStrip'), 'stage, conversation, right panel and work-flow strip are mounted');
@@ -547,8 +607,10 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
 
     // A failed write is visible.
     host2 = new Node('div');
-    const s2 = B.createBrainStage({ doc, host: host2, now: () => NOW, inFocus: F, onKeys: () => Promise.resolve({ ok: false, reason: 'pty-gone' }), onOpenPane: () => {} });
+    let clock2 = NOW;
+    const s2 = B.createBrainStage({ doc, host: host2, now: () => clock2, inFocus: F, onKeys: () => Promise.resolve({ ok: false, reason: 'pty-gone' }), onOpenPane: () => {} });
     s2.update([pane('z', 'attention', { lines: PERMISSION_LINES })]);
+    clock2 += 1000;
     host2.all((n) => n.attrs['data-action'] === 'deny')[0].userClick();
   }, () => {
     assert(/^Not sent: pty-gone/.test(byId(host2, 'makoStageFindStatus').textContent), 'a write the pane refused is shown, never silent');
@@ -728,13 +790,15 @@ process.stdout.write('\nDOM: an In-focus answer acts only on Blue\'s own click (
   const sent = [];
   const logs = [];
   const live = { q1: pane('q1', 'attention', { title: 'Pick a store', lines: QUESTION_LINES }) };
+  let clock = NOW;
   const stage = B.createBrainStage({
-    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    doc, host, log: (l) => logs.push(l), now: () => clock, inFocus: F,
     readPane: (id) => live[id] || null,
     onKeys: (id, keys) => { sent.push([id, keys]); return Promise.resolve({ ok: true }); },
     onOpenPane: () => {},
   });
   stage.update(Object.values(live));
+  clock += 1000;
   host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'q1')[0].click();
   const ans = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'answer');
   eq(ans().length, 3, 'the In-focus card shows the question\'s answers');
@@ -747,6 +811,54 @@ process.stdout.write('\nDOM: an In-focus answer acts only on Blue\'s own click (
     eq(sent, [], 'a synthetic or untyped In-focus answer sends nothing');
     ans()[1].userClick();
   }, () => { eq(sent, [['q1', '2']], 'Blue\'s own click on an In-focus answer reaches the pane as its digit'); });
+}
+
+
+process.stdout.write('\nDOM: a card that just changed takes no click; a held key repeats nothing; Interrupt checks the click (c, f)\n');
+{
+  const host = new Node('div');
+  const sent = [];
+  let clock = NOW;
+  const live = { q1: pane('q1', 'attention', { title: 'Pick a store', lines: QUESTION_LINES }), w1: pane('w1', 'working', { title: 'Build' }) };
+  const stage = B.createBrainStage({
+    doc, host, now: () => clock, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: (id, keys) => { sent.push([id, keys]); return Promise.resolve({ ok: true }); },
+    onOpenPane: () => {},
+  });
+  const status = () => byId(host, 'makoStageFindStatus').textContent;
+  stage.update(Object.values(live));
+  clock += 200;
+  const qCard = () => host.all((n) => n.tagName === 'ARTICLE' && n.attrs['data-kind'] === 'question')[0];
+  qCard().all((n) => n.attrs['data-answer'] === 'opt-1')[0].userClick();
+  assert(/^Not sent: too-soon/.test(status()), 'a click 0.2 s after the card appeared is refused, and says why');
+  // The card changes (a new question): the settle time starts again.
+  clock += 1000;
+  live.q1 = pane('q1', 'attention', { title: 'Pick a store', lines: ['Which cache?', '❯ 1. Memory', '  2. Disk'] });
+  stage.update(Object.values(live));
+  clock += 300;
+  qCard().all((n) => n.attrs['data-answer'] === 'opt-2')[0].userClick();
+  assert(/^Not sent: too-soon/.test(status()), 'a fast second click on the card that replaced it is refused');
+  clock += 300;
+  qCard().all((n) => n.attrs['data-answer'] === 'opt-2')[0].userClick();
+  await_(() => {
+    eq(sent, [['q1', '2']], 'past the settle time Blue\'s click answers it');
+    // A held Enter: its repeats never press a card's button.
+    const btn = qCard().all((n) => n.attrs['data-answer'] === 'opt-1')[0];
+    let stopped = 0;
+    const key = (repeat, k) => host.children[0].fire('keydown', { key: k || 'Enter', repeat, target: btn, preventDefault() { stopped += 1; } });
+    key(false); key(true); key(true, ' ');
+    eq(stopped, 2, 'a repeated Enter or Space on a button is stopped; the first press is not');
+    // (f) Interrupt on the In-focus card of a working pane acts only on Blue's own click.
+    host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'w1')[0].click();
+    const intr = byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'interrupt')[0];
+    intr.click();
+    intr.fire('click', { isTrusted: true, type: 'keydown' });
+    assert(/^Not sent: not-blue/.test(status()), 'a synthetic Interrupt is refused, and says why');
+  }, () => {
+    eq(sent.length, 1, 'and sends no Esc');
+    byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'interrupt')[0].userClick();
+  }, () => { eq(sent[1], ['w1', '\u001b'], 'Blue\'s own click on Interrupt sends Esc (a keyboard or accessibility click is a trusted click too)'); });
 }
 
 // Small sequential runner for the promise-based clicks.
@@ -835,6 +947,39 @@ function await_(...fns) { steps.push(...fns); }
   {
     const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
     assert(/#makoRightNowDaily\s*\{\s*display:\s*block;\s*list-style:\s*none;\s*padding:\s*0;\s*\}/.test(css), 'the brief and summary list is one line per row (display: block), not the .mk-props grid');
+  }
+  // (b) The periodic redraw waits while the mouse button is down, so the click isn't lost.
+  {
+    const host = new Node('div');
+    let clock = NOW;
+    const live = { q1: pane('q1', 'attention', { title: 'Pick a store', lines: QUESTION_LINES }) };
+    const stage = B.createBrainStage({ doc, host, now: () => clock, inFocus: F, readPane: (id) => live[id] || null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    const root = host.children[0];
+    stage.update(Object.values(live));
+    clock += 1000;
+    const before = byAttr(host, 'data-answer', 'opt-1')[0];
+    root.fire('pointerdown', { button: 0 });
+    stage.update(Object.values(live));
+    stage.setDaily([{ text: 'Brief: done.', error: false }]);
+    assert(byAttr(host, 'data-answer', 'opt-1')[0] === before, 'with the button down, a refresh doesn\'t rebuild the card under it');
+    root.fire('pointerup', {});
+    assert(byAttr(host, 'data-answer', 'opt-1')[0] === before, 'nor at the release itself (the click comes after it)');
+    await new Promise((r) => setTimeout(r, 5));
+    assert(byAttr(host, 'data-answer', 'opt-1')[0] !== before, 'the waiting redraw runs right after the click');
+    assert(host.textContent.includes('Brief: done.'), 'with what came in meanwhile');
+    // A release never seen (outside the window): the redraw waits at most PRESS_HOLD_MS.
+    const held = byAttr(host, 'data-answer', 'opt-1')[0];
+    root.fire('pointerdown', { button: 0 });
+    stage.update(Object.values(live));
+    assert(byAttr(host, 'data-answer', 'opt-1')[0] === held, 'held: no redraw');
+    clock += 2500;
+    stage.update(Object.values(live));
+    assert(byAttr(host, 'data-answer', 'opt-1')[0] !== held, 'held over 2 s: the refresh redraws anyway');
+    // A right-button press doesn't hold the redraw.
+    const r2 = byAttr(host, 'data-answer', 'opt-1')[0];
+    root.fire('pointerdown', { button: 2 });
+    stage.update(Object.values(live));
+    assert(byAttr(host, 'data-answer', 'opt-1')[0] !== r2, 'a right-button press holds nothing');
   }
   await new Promise((r) => setImmediate(r));
   process.stdout.write(`\nbrain-stage: ${passed} passed, ${failed} failed\n`);
