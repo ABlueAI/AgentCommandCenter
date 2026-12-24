@@ -122,6 +122,13 @@ process.stdout.write('\ntasks: states, stall watch, usage stop\n');
   eq(B.buildTask(pane('ft8', 'working', { failedTries: 'x', lastOutputAt: NOW }), NOW).stalled, false, 'a count that is not a number counts as 0');
   eq(B.buildTask(pane('ft10', 'unknown', { failedTries: 5, lastOutputAt: NOW }), NOW).stalled, false, 'an unknown that was never working is not stalled by tries');
   eq(B.buildTask(pane('ft11', 'idle', { failedTries: 5, lastOutputAt: NOW }), NOW).stalled, false, 'an idle pane is not stalled by tries');
+  // A pane whose new turn clearly worked after five failed tries is not stalled by them any more.
+  eq(B.buildTask(pane('ft12', 'working', { failedTries: 5, recovered: true, lastOutputAt: NOW }), NOW).stalled, false, 'recovered and working: not stalled by tries');
+  eq(B.buildTask(pane('ft13', 'working', { failedTries: 5, recovered: true, lastOutputAt: NOW }), NOW).state, 'working', 'and shown as working');
+  eq(B.buildTask(pane('ft14', 'unknown', { staleFrom: 'working', failedTries: 5, recovered: true, lastOutputAt: NOW }), NOW).stalled, false, 'recovered then aged into a stale unknown: not stalled by tries');
+  eq(B.buildTask(pane('ft15', 'failed', { failedTries: 6, recovered: true, lastOutputAt: NOW }), NOW).stalled, true, 'failed again: stalled whatever the flag says');
+  eq(B.buildTask(pane('ft16', 'working', { failedTries: 5, recovered: true, lastOutputAt: NOW - B.STALL_SILENCE_MS }), NOW).stalled, true, 'recovered but 20 minutes silent: stalled on silence');
+  eq(B.buildTask(pane('ft17', 'working', { failedTries: 5, recovered: 'yes', lastOutputAt: NOW }), NOW).stalled, true, 'only a true flag counts');
   eq(B.STALL_FAILED_TRIES, require('./stall-watch').FAILED_TRIES, 'the brain tab and the control room stall at the same try');
   const triedUsage = B.buildTask(pane('ft9', 'failed', { failedTries: 9, lastOutputAt: NOW, usageResetAt: NOW + 30 * MIN }), NOW);
   assert(triedUsage.stalled === false && /^Waiting for reset at /.test(triedUsage.word), 'a usage stop wins over failed tries: waiting for reset, never stalled');
@@ -157,6 +164,9 @@ process.stdout.write('\nusage stop from the usage figures: waiting for reset, ne
   const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
   assert(/usage = await cc\.usageRead\(\);[\s\S]{0,400}brainUsage = usage && usage\.ok !== false \? usage : null;[\s\S]{0,120}stallWatch\.setUsage\(usage\)/.test(appSrc), 'app.js keeps the stall watch\'s usage read for the brain tab');
   const input = appSrc.slice(appSrc.indexOf('function brainInput('), appSrc.indexOf('function brainOutputParsed('));
+  assert(/failedTries: stallWatch \? stallWatch\.failedTries\(id\) : 0/.test(input), 'brainInput passes the stall watch\'s failed tries');
+  assert(/recovered: stallWatch \? stallWatch\.recovered\(id\) : false/.test(input), 'brainInput passes the stall watch\'s recovered flag');
+  assert(/if \(stallWatch && stallWatch\.noteView\(view\) && stallWatch\.recovered\(view\.paneId\)\) stallWatch\.tick\(\);/.test(appSrc), 'a recovery repaints the pane headers at once');
   assert(/usageResetAt: window\.ccBrainStage\.usageResetAt\(\{ status: s \? s\.state : 'unknown', staleFrom: [^}]*lastOutputAt: t\.brain\.lastOutputAt \},\s*brainUsage, Date\.now\(\), window\.ccStallWatch\)/.test(input), 'brainInput passes the usage reset to the task model');
 }
 
@@ -245,6 +255,29 @@ process.stdout.write('\ncard keys: only a digit the menu offered, or Esc\n');
   const wrapped = B.buildTask(pane('wr', 'attention', { lines: ['Edit file', 'Do you want to make this edit to', 'src/some/very/long/path.js?', '❯ 1. Yes', '  2. Yes, allow all edits during this session', '  3. No, and tell Claude what to do differently'] }), NOW);
   eq(wrapped.prompt.kind, 'permission', 'a menu that opens with "Yes" is a permission even when its question line wrapped');
   eq(B.keysForAction('answer', wrapped, B.promptSignature(wrapped.prompt), 'opt-1'), { ok: false, reason: 'allow-in-pane' }, 'and its "Yes" is never sent as an answer');
+  // #410: an approval menu not worded "Yes" is a permission too, so its approving choice is never sent.
+  const notYes = [
+    ['Allow this tool to run?', '❯ 1. Allow', '  2. Deny'],
+    ['Apply the patch?', '❯ 1. Approve', '  2. Reject'],
+    ['Next step', '❯ 1. Proceed', '  2. Cancel'],
+    ['Next step', '❯ 1. No, stop here', '  2. Run it'],
+    ['Do you want to make this change?', '❯ 1. Go for it', '  2. Not now'],
+    ['Trust the files in this folder?', '❯ 1. Trust folder', '  2. Exit'],
+    ['Which one?', '❯ 1. Ok', '  2. Later'],
+    // The question line alone makes it a permission, whatever the choices say.
+    ['Do you want to make this edit?', '❯ 1. Make the edit', '  2. Not now'],
+    ['Grant permission to read the notes folder?', '❯ 1. Read it', '  2. Skip'],
+  ];
+  for (const lines of notYes) {
+    const t = B.buildTask(pane('ny', 'attention', { lines }), NOW);
+    const ts = B.promptSignature(t.prompt);
+    eq(t.prompt.kind, 'permission', `"${lines.slice(1).map((l) => l.trim()).join(' / ')}" is a permission, not a question`);
+    for (const o of t.prompt.options) eq(B.keysForAction('answer', t, ts, `opt-${o.n}`), { ok: false, reason: 'allow-in-pane' }, `  and "${o.label}" is never sent as an answer`);
+    eq(B.keysForAction('deny', t, ts), { ok: true, keys: '\u001b' }, '  Deny still sends Esc');
+  }
+  eq(['Yes', 'yes.', 'Allow once', 'Proceed', 'Run it', '  Approve', '✔ Allow', '(Recommended) Allow', '"Yes"', '[ok]'].map(B.approves), [true, true, true, true, true, true, true, true, true, true], 'approves() reads the choice\'s first word');
+  eq(['No', 'No, and tell Claude', 'Adapter', 'Port', 'Something else', 'Plan', 'Cancel', 'Yesterday\'s log', 'Runtime only'].map(B.approves), [false, false, false, false, false, false, false, false, false], 'and a refusal or a plain choice doesn\'t approve');
+  eq(B.readPrompt(QUESTION_LINES).kind, 'question', 'a plain choice menu is still a question with its answer buttons');
   const w = B.buildTask(pane('w1', 'working'), NOW);
   eq(B.keysForAction('interrupt', w, ''), { ok: true, keys: '\u001b' }, 'Interrupt sends Esc to a working pane');
   eq(B.keysForAction('interrupt', perm, ''), { ok: false, reason: 'not-working' }, 'Interrupt never on a waiting pane');
@@ -354,8 +387,19 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     assert(/^Not sent: already-answered/.test(status()), 'and says it was already answered');
     const qCard = cardOf('question');
     assert(qCard.all((n) => n.attrs['data-answer']).every((b) => !/mk-btn-primary/.test(b.className)), 'no question answer is styled as Mako\'s recommendation');
-    qCard.all((n) => n.attrs['data-answer'] === 'opt-2')[0].click();
+    // #716: a question card's answer also acts only on Blue's own click.
+    const opt2 = qCard.all((n) => n.attrs['data-answer'] === 'opt-2')[0];
+    opt2.click();
+    opt2.fire('click', { isTrusted: false, type: 'click' });
+    opt2.fire('click', { isTrusted: true }); // #714: a trusted event with no type is not a click
+    opt2.fire('click', { isTrusted: true, type: 'keydown' });
+    assert(/^Not sent: not-blue/.test(status()), 'and says why, never silent');
   }, () => {
+    // Checked a step later: a click that got through would reach onKeys only after a microtask.
+    eq(sent.length, 1, 'a synthetic, untyped or non-click answer on a question card sends nothing');
+    cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-2')[0].userClick();
+  }, () => {
+    assert(!/already-answered/.test(status()), 'Blue\'s own click is the one that answers (nothing was spent before it)');
     eq(sent[1], ['pty2', '2'], 'a question card answer reaches the pane as its digit');
     cardOf('question').all((n) => n.attrs['data-action'] === 'openPane')[0].click();
     eq(opened, ['pty2'], 'Open pane opens that pane');
@@ -395,6 +439,54 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     assert(byId(host, 'makoRightNowDaily').textContent.includes('daily-malformed'), 'and shown as an error, never dropped');
     eq(stage.setDaily('nope'), false, 'a non-list is refused');
 
+    // S18: the brief's own words and this week's merges in Right now.
+    assert(byId(host, 'makoRightBrief').textContent.includes('not read yet'), 'before a read, the brief says it is not read yet');
+    assert(byId(host, 'makoRightMerges').textContent.includes('not read yet'), 'and so do the merges');
+    assert(!byId(host, 'makoBrainRight').textContent.includes('S62'), 'the out-of-date "history data (S62)" line is gone');
+    const rest = Array.from({ length: 6 }, (_, i) => `Rest line ${i + 1}`);
+    const merges = Array.from({ length: 7 }, (_, i) => ({ number: 760 - i, title: `Merge ${i + 1}`, session: null, mergedAt: new Date(NOW - i * 3600000).toISOString() }));
+    const rightData = {
+      ok: true,
+      brief: { state: 'ok', date: '2026-12-18', head: ['Merge #741 first: it is marked ready.', 'Usage: 41% of the week.', 'Merged overnight'], rest, cut: 2 },
+      merges: { ok: true, total: 7, items: merges, since: new Date(NOW - 7 * 86400000).toISOString(), sources: { git: { ok: true, at: new Date(NOW).toISOString(), reason: null }, github: { ok: false, at: null, reason: 'rate-limited' } } },
+    };
+    eq(stage.setRight(rightData), true, 'setRight takes brain-right.js\'s answer');
+    let brief = byId(host, 'makoRightBrief');
+    assert(brief.textContent.includes('Merge #741 first') && brief.textContent.includes('Usage: 41%'), 'the brief\'s own first lines show');
+    assert(!brief.textContent.includes('Rest line 1'), 'the rest is folded');
+    const briefMore = byId(host, 'makoBriefMore');
+    eq(briefMore.textContent, 'Show the whole brief (8 more lines)', 'one button names how much more there is');
+    briefMore.click();
+    brief = byId(host, 'makoRightBrief');
+    assert(brief.textContent.includes('Rest line 6') && brief.textContent.includes('and 2 more lines in the note itself'), 'one click shows the rest, and names what was cut');
+    eq(byId(host, 'makoBriefMore').getAttribute('aria-expanded'), 'true', 'the button says it is open');
+    // Codex P2 on b507ce0: a redraw keeps where Blue had scrolled the open brief and the panel.
+    byId(host, 'makoBriefRest').scrollTop = 120;
+    byId(host, 'makoBrainRight').scrollTop = 40;
+    const later = JSON.parse(JSON.stringify(rightData));
+    later.merges.sources.git.at = new Date(NOW + 60000).toISOString();
+    eq(stage.setRight(later), true, 'a later read (a new git time) redraws the panel');
+    eq([byId(host, 'makoBriefRest').scrollTop, byId(host, 'makoBrainRight').scrollTop], [120, 40], 'a redraw keeps the open brief\'s and the panel\'s scroll positions');
+    let list = byId(host, 'makoRightMergeList');
+    eq(list.children.length, 5, 'five merges show at first');
+    assert(list.children[0].textContent.startsWith('#760 Merge 1'), 'newest first');
+    assert(byId(host, 'makoRightMerges').textContent.includes('7 merged in the last 7 days'), 'the week\'s count shows');
+    byId(host, 'makoMergesMore').click();
+    eq(byId(host, 'makoRightMergeList').children.length, 7, 'Show all lists the whole week');
+    const failed = byId(host, 'makoRightMerges').all((n) => n.attrs['data-source'] === 'github')[0];
+    assert(failed && failed.className.includes('mk-shark-error') && failed.textContent.includes('rate-limited'), 'a source that could not be read is named, with its reason');
+    eq(stage.setRight({ ok: true, brief: { state: 'ok', date: 'today', head: [], rest: [], cut: 0 }, merges: rightData.merges }), false, 'a malformed answer is refused');
+    assert(byId(host, 'makoRightBrief').textContent.includes('right-malformed') && byId(host, 'makoRightMerges').textContent.includes('right-malformed'), 'and shown as an error in both sections');
+    eq(stage.setRight({ ok: true, brief: { state: 'none', days: 7 }, merges: { ok: false, reason: 'merge-history-invalid', total: 0, items: [], sources: {} } }), true, 'no brief and a damaged store are valid answers');
+    assert(byId(host, 'makoRightBrief').textContent.includes('No morning brief'), 'no brief says so');
+    assert(byId(host, 'makoRightMerges').textContent.includes('could not be listed (merge-history-invalid)'), 'a damaged store is named');
+    const empty = (sources) => ({ ok: true, brief: { state: 'none', days: 7 }, merges: { ok: true, total: 0, items: [], sources } });
+    stage.setRight(empty({ git: { ok: false, at: null, reason: 'git-failed (128)' }, github: { ok: false, at: null, reason: 'network-error' } }));
+    assert(byId(host, 'makoRightMerges').textContent.includes('No merges known: neither source could be read yet.'), 'an empty list with no source read says so, not "nothing merged"');
+    stage.setRight(empty({ git: { ok: true, at: new Date(NOW).toISOString(), reason: null }, github: { ok: null, at: null, reason: null } }));
+    const m2 = byId(host, 'makoRightMerges');
+    assert(m2.textContent.includes('Nothing merged in the last 7 days.') && m2.textContent.includes('(git): read '), 'with a source read, an empty week is "nothing merged", and the source says when it was read');
+
     // Ctrl+F finds a node and focuses it.
     eq(stage.find('store'), ['pty2'], 'Ctrl+F finds a node by title');
     eq(stage.state().focusId, 'pty2', 'and puts it in focus');
@@ -414,7 +506,7 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     // Pause freezes the view, not the agents, and its cards send nothing.
     byId(host, 'makoStagePause').click();
     live.pty2 = pane('pty2', 'attention', { title: 'Pick a store', lines: QUESTION_LINES, statusSince: NOW - MIN });
-    cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-1')[0].click();
+    cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-1')[0].userClick();
   }, () => {
     eq(sent.length, 3, 'paused: a card click sends nothing');
     assert(/^Not sent: view-paused/.test(status()), 'and says the view is paused');
@@ -630,6 +722,33 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
   eq(logs.filter((l) => /REFUSED/.test(l)), [], 'and nothing is refused along the way');
 }
 
+process.stdout.write('\nDOM: an In-focus answer acts only on Blue\'s own click (#716, #714)\n');
+{
+  const host = new Node('div');
+  const sent = [];
+  const logs = [];
+  const live = { q1: pane('q1', 'attention', { title: 'Pick a store', lines: QUESTION_LINES }) };
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: (id, keys) => { sent.push([id, keys]); return Promise.resolve({ ok: true }); },
+    onOpenPane: () => {},
+  });
+  stage.update(Object.values(live));
+  host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'q1')[0].click();
+  const ans = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'answer');
+  eq(ans().length, 3, 'the In-focus card shows the question\'s answers');
+  ans()[0].click();
+  ans()[0].fire('click', { isTrusted: false, type: 'click' });
+  ans()[0].fire('click', { isTrusted: true });
+  assert(/^Not sent: not-blue/.test(byId(host, 'makoStageFindStatus').textContent), 'and says why');
+  assert(logs.some((l) => /REFUSED: a card answer .*not-blue/.test(l)), 'and logs the refusal');
+  await_(() => {
+    eq(sent, [], 'a synthetic or untyped In-focus answer sends nothing');
+    ans()[1].userClick();
+  }, () => { eq(sent, [['q1', '2']], 'Blue\'s own click on an In-focus answer reaches the pane as its digit'); });
+}
+
 // Small sequential runner for the promise-based clicks.
 function await_(...fns) { steps.push(...fns); }
 (async () => {
@@ -667,6 +786,55 @@ function await_(...fns) { steps.push(...fns); }
     B.createBrainStage({ doc, host: hostC, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {}, log: (l) => logged.push(l), onShark: () => { throw new Error('x'); } });
     byId(hostC, 'makoShark').userClick();
     assert(logged.some((l) => /knows-open-failed/.test(l)), 'a handler that throws is logged, not lost');
+  }
+  // S18, Mako main's look on aeea7b4: the brief says how old it is, marks a PR merged since, and
+  // says plainly when today's is missing. Local clock times, so any time zone gives the same day.
+  {
+    let at = new Date(2026, 11, 23, 12, 42).getTime();
+    const hostR = new Node('div');
+    const sR = B.createBrainStage({ doc, host: hostR, now: () => at, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {} });
+    const merged = new Date(2026, 11, 23, 11, 16).toISOString();
+    const before = new Date(2026, 11, 23, 6, 0).toISOString();
+    const mergesR = { ok: true, total: 2, items: [{ number: 741, title: 'S19', mergedAt: merged }, { number: 745, title: 'S81', mergedAt: before }], sources: { git: { ok: true, at: merged, reason: null } } };
+    const briefR = { state: 'ok', date: '2026-12-23', ranAt: '2026-12-23 07:30', head: ['First: merge #741, it is marked ready.', 'Usage: 41%.'], rest: ['Merged overnight', '#745 "S81"', 'Waits on you', '#741 "S19": marked ready'], cut: 0 };
+    eq(sR.setRight({ ok: true, brief: briefR, merges: mergesR }), true, 'a brief with its time is taken');
+    eq(byId(hostR, 'makoBriefAsOf').textContent, 'Today\'s brief, as of 7:30 AM', 'today\'s brief is headed with the note\'s own time');
+    let first = byId(hostR, 'makoRightBrief').all((n) => n.className === 'mk-right-line')[0];
+    eq(first.textContent, 'First: merge #741, it is marked ready. (#741 merged since, 11:16 AM)', 'a PR the brief names that merged since is marked, with when');
+    byId(hostR, 'makoBriefMore').click();
+    const restLines = byId(hostR, 'makoBriefRest').all((n) => n.className === 'mk-right-line').map((n) => n.textContent);
+    eq(restLines[1], '#745 "S81"', 'a PR merged before the brief was written is not marked');
+    assert(/merged since, 11:16 AM/.test(restLines[3]), 'the rest is marked too');
+    eq(byId(hostR, 'makoBriefMissing'), null, 'today\'s brief is there: nothing is missing');
+    eq(sR.setRight({ ok: true, brief: Object.assign({}, briefR, { ranAt: '2026-12-22 07:30' }), merges: mergesR }), false, 'a time from another day than the note is refused');
+    eq(sR.setRight({ ok: true, brief: Object.assign({}, briefR, { ranAt: '7:30' }), merges: mergesR }), false, 'a malformed time is refused');
+
+    // Yesterday's note, after 7:30: today's is missing, said plainly, as an error.
+    const old = Object.assign({}, briefR, { date: '2026-12-22', ranAt: '2026-12-22 07:31' });
+    eq(sR.setRight({ ok: true, brief: old, merges: mergesR }), true, 'yesterday\'s brief is taken');
+    const missing = byId(hostR, 'makoBriefMissing');
+    assert(missing && missing.className.includes('mk-shark-error') && missing.textContent.startsWith('Today\'s brief is missing'), 'after 7:30 with no note for today, it says today\'s brief is missing');
+    eq(byId(hostR, 'makoBriefAsOf').textContent, 'The latest brief, 2026-12-22', 'and never that today\'s is still to come');
+    first = byId(hostR, 'makoRightBrief').all((n) => n.className === 'mk-right-line')[0];
+    assert(/#741 merged since, 11:16 AM/.test(first.textContent), 'yesterday\'s advice is marked stale too');
+    // Before 7:30 it is still coming.
+    at = new Date(2026, 11, 23, 7, 29).getTime();
+    sR.setRight({ ok: true, brief: Object.assign({}, old, { head: ['Old.'] }), merges: { ok: true, total: 0, items: [], sources: {} } });
+    eq(byId(hostR, 'makoBriefMissing'), null, 'before 7:30 nothing is missing yet');
+    eq(byId(hostR, 'makoBriefAsOf').textContent, 'The latest brief, 2026-12-22 (today\'s is written at 7:30)', 'and today\'s is still to come');
+    // No brief at all, after 7:30.
+    at = new Date(2026, 11, 23, 9, 0).getTime();
+    sR.setRight({ ok: true, brief: { state: 'none', days: 7 }, merges: { ok: true, total: 0, items: [], sources: {} } });
+    assert(byId(hostR, 'makoBriefMissing') !== null, 'no brief in the week, after 7:30: today\'s is missing');
+    // A note with no time (one Blue wrote himself) says so, and compares merges with 7:30.
+    sR.setRight({ ok: true, brief: { state: 'ok', date: '2026-12-23', head: ['Look at #741.'], rest: [], cut: 0 }, merges: mergesR });
+    eq(byId(hostR, 'makoBriefAsOf').textContent, 'Today\'s brief, 2026-12-23 (its time is not in the note)', 'a note with no time says so');
+    assert(/#741 merged since/.test(byId(hostR, 'makoRightBrief').textContent), 'and a PR merged after 7:30 is still marked');
+  }
+  // The state lines are sentences in a plain list, not the two-column name/value grid that cut them off.
+  {
+    const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
+    assert(/#makoRightNowDaily\s*\{\s*display:\s*block;\s*list-style:\s*none;\s*padding:\s*0;\s*\}/.test(css), 'the brief and summary list is one line per row (display: block), not the .mk-props grid');
   }
   await new Promise((r) => setImmediate(r));
   process.stdout.write(`\nbrain-stage: ${passed} passed, ${failed} failed\n`);
