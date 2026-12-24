@@ -166,8 +166,16 @@ assert(JSON.stringify(depsWithoutS15) === JSON.stringify(basePkg.dependencies), 
 const S72_DEV_DEPENDENCY = ['playwright-core', '1.65.1'];
 assert(currentPkg.devDependencies.electron === '42.11.16', 'S36: electron is pinned exactly to 42.11.16');
 assert(currentPkg.devDependencies[S72_DEV_DEPENDENCY[0]] === S72_DEV_DEPENDENCY[1], 'S72: playwright-core is pinned exactly to 1.65.1');
-assert(JSON.stringify(currentPkg.devDependencies) === JSON.stringify({ ...basePkg.devDependencies, electron: '42.11.16', [S72_DEV_DEPENDENCY[0]]: S72_DEV_DEPENDENCY[1] }),
-  'devDependencies unchanged from base apart from S36\'s Electron pin and S72\'s playwright-core pin');
+// The no-undef test (app/no-undef.test.js, docs/decisions/OSS-no-undef.md) adds eslint and globals,
+// pinned exactly, as dev dependencies; their 68 lockfile entries are listed in app/no-undef-pins.json.
+const NO_UNDEF_DEV_DEPENDENCIES = [['eslint', '10.17.0'], ['globals', '17.15.0']];
+for (const [name, version] of NO_UNDEF_DEV_DEPENDENCIES) {
+  assert(currentPkg.devDependencies[name] === version, `no-undef: ${name} is pinned exactly to ${version}`);
+}
+const devWithoutNoUndef = Object.assign({}, currentPkg.devDependencies);
+for (const [name] of NO_UNDEF_DEV_DEPENDENCIES) delete devWithoutNoUndef[name];
+assert(JSON.stringify(devWithoutNoUndef) === JSON.stringify({ ...basePkg.devDependencies, electron: '42.11.16', [S72_DEV_DEPENDENCY[0]]: S72_DEV_DEPENDENCY[1] }),
+  'devDependencies unchanged from base apart from S36\'s Electron pin, S72\'s playwright-core pin and the no-undef test\'s eslint and globals');
 // Compared as JSON with the app's OWN version fields set aside: the 1.0.0 release bump (2026-10-16)
 // changes those two fields and nothing else, and the point here is that no dependency changed.
 // Also set aside: the 1.1 S02 `npm audit fix` (docs/DEPENDENCY-ADVISORIES.md), which moved exactly
@@ -283,6 +291,20 @@ for (const [key, integrity] of Object.entries(NODE_PTY_LOCK)) {
     && entry.resolved === `https://registry.npmjs.org/${name}/-/${name.split('/').pop()}-${NODE_PTY_DEPENDENCY[1]}.tgz`,
     `#815: ${name} is ${NODE_PTY_DEPENDENCY[1]} from registry.npmjs.org with the pinned integrity and no install script`);
 }
+// The no-undef test's lockfile entries: each matches app/no-undef-pins.json (version, integrity, a
+// permissive licence), is dev only, comes from registry.npmjs.org and has no install script; then all
+// are set aside. A listed entry missing from the lockfile fails too.
+const NO_UNDEF_PINS = JSON.parse(read('no-undef-pins.json')).packages;
+const NO_UNDEF_LICENCES = new Set(['MIT', 'ISC', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'BlueOak-1.0.0']);
+assert(Object.keys(NO_UNDEF_PINS).length === 68, `no-undef: 68 pinned lockfile entries (${Object.keys(NO_UNDEF_PINS).length})`);
+const noUndefBad = Object.entries(NO_UNDEF_PINS).filter(([key, [version, integrity, licence]]) => {
+  const entry = currentLock.packages[key] || {};
+  const name = key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length);
+  return !(entry.version === version && entry.integrity === integrity && entry.license === licence
+    && NO_UNDEF_LICENCES.has(licence) && !entry.hasInstallScript && entry.dev === true
+    && entry.resolved === `https://registry.npmjs.org/${name}/-/${name.split('/').pop()}-${version}.tgz`);
+}).map(([key]) => key);
+assert(noUndefBad.length === 0, `no-undef: every pinned entry matches its version, integrity and licence, dev only, from registry.npmjs.org, no install script${noUndefBad.length ? ' (bad: ' + noUndefBad.join(', ') + ')' : ''}`);
 const withoutOwnVersion = (lockText) => {
   const lock = JSON.parse(lockText);
   delete lock.version;
@@ -296,7 +318,9 @@ const withoutOwnVersion = (lockText) => {
     if (lock.packages[''].devDependencies) lock.packages[''].devDependencies.electron = basePkg.devDependencies.electron;
     if (lock.packages[''].devDependencies) delete lock.packages[''].devDependencies[S72_DEV_DEPENDENCY[0]];
     if (lock.packages[''].dependencies) for (const [name] of S75_DEPENDENCIES) delete lock.packages[''].dependencies[name];
+    if (lock.packages[''].devDependencies) for (const [name] of NO_UNDEF_DEV_DEPENDENCIES) delete lock.packages[''].devDependencies[name];
   }
+  for (const key of Object.keys(NO_UNDEF_PINS)) if (lock.packages) delete lock.packages[key];
   for (const key of Object.keys(S75_PINS)) if (lock.packages) delete lock.packages[key];
   for (const key of S75_NOW_RUNTIME) if (lock.packages && lock.packages[key]) delete lock.packages[key].dev;
   // S15's top-level playwright-core (before S72) and its nested copies (after S72) are both set
@@ -315,7 +339,7 @@ const withoutOwnVersion = (lockText) => {
   return JSON.stringify(lock);
 };
 assert(withoutOwnVersion(read('package-lock.json')) === withoutOwnVersion(fromBase('package-lock.json')),
-  'package-lock.json has no dependency delta from base beyond the S02 audit fix, S15\'s three entries, S36\'s Electron pin, #162\'s ipaddr.js, S72\'s playwright-core, S75\'s MCP SDK, S93\'s Defender and #815\'s node-pty pin');
+  'package-lock.json has no dependency delta from base beyond the S02 audit fix, S15\'s three entries, S36\'s Electron pin, #162\'s ipaddr.js, S72\'s playwright-core, S75\'s MCP SDK, S93\'s Defender, the no-undef test\'s ESLint and #815\'s node-pty pin');
 const requiredTests = [
   'quick-links-policy.test.js', 'quick-links-store.test.js', 'quick-links-ipc.test.js',
   'quick-links-integration.test.js', 'renderer/quick-links-view.test.js',
