@@ -1575,6 +1575,7 @@ Step 72 comes from PR #227 (docs/DECISIONS.md, 2026-11-23). Step numbers 69 to 7
     the requests, the approximate tokens and whether the report matched the video, and how long each
     run took, so it can tick the step with the date and those numbers. Keep the transcripts and
     account details out of GitHub.
+  - *Covered in CI by S74's cut checks (issue #388): `video-scout-close-cleans-up` opens Agents → + New → Video with Claude Code, lets the run reach the download (stub `claude` and `yt-dlp` programs, no network), closes the pane with its ✕, and checks that the downloader is stopped, that no `mako-claude-video-` folder is left in the temporary folder and that nothing was sent to Claude. Not covered: real videos, the estimate, Whisper and the report (a Claude sign-in, real downloads and the Whisper model). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 ### From PR #319 (Video Scout hardening)
 

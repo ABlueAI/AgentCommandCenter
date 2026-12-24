@@ -16,7 +16,9 @@
 //
 // Stubs sit only at the process boundary: `shell.openExternal` is replaced in main through
 // `electronApp.evaluate` where a scenario must see which link would open, and a stub `claude` is put
-// first on PATH for the scenarios that open Claude panes. Nothing inside Mako's own code is changed.
+// first on PATH for the scenarios that open Claude panes. Claude Video Scout finds its helper programs
+// only at fixed .exe paths, so its scenario compiles stubs/video-tools-stub.cs and puts the copies at
+// those paths inside the scenario's own profile folders. Nothing inside Mako's own code is changed.
 //
 // Failing visibly (AGENTS.md "Failures refuse visibly"): a failed check, a scenario that throws or
 // passes its timeout, and Playwright's own breakage all fail the run with the scenario and check
@@ -111,6 +113,12 @@ function loadElectron() {
 }
 
 // One scenario's world: its folders, its seeds, its launches and its checks.
+// The PC's 64-bit Program Files, read from this runner's own environment, whatever the spelling.
+function programFiles64() {
+  const get = (name) => { const k = Object.keys(process.env).find((x) => x.toUpperCase() === name.toUpperCase()); return k ? process.env[k] : ''; };
+  return get('ProgramW6432') || get('ProgramFiles');
+}
+
 function createContext(id, root, opts) {
   const paths = {
     root,
@@ -186,9 +194,25 @@ function createContext(id, root, opts) {
       });
       delete env.Path;
       delete env.ELECTRON_RUN_AS_NODE;
-      // A scenario may move the temp folders into its own folder (lo.tempDir), so main's new-agent,
-      // which refuses a worktree folder inside the temp folder, can create worktrees there.
-      if (lo.tempDir) { fs.mkdirSync(lo.tempDir, { recursive: true }); env.TEMP = lo.tempDir; env.TMP = lo.tempDir; env.TMPDIR = lo.tempDir; }
+      // A scenario may move the temp folders into its own folder (lo.tempDir): main's new-agent,
+      // which refuses a worktree folder inside the temp folder, can then create worktrees there, and
+      // a scenario can check what the copy leaves there (issue #388). os.tmpdir() reads TEMP and TMP
+      // on Windows, TMPDIR elsewhere; any other spelling of those names is removed first.
+      if (lo.tempDir) {
+        fs.mkdirSync(lo.tempDir, { recursive: true });
+        for (const k of Object.keys(env)) if (/^(TEMP|TMP|TMPDIR)$/i.test(k)) delete env[k];
+        Object.assign(env, { TEMP: lo.tempDir, TMP: lo.tempDir, TMPDIR: lo.tempDir });
+      }
+      // A scenario may put its own folder first among the Program Files roots app/helper-programs.js
+      // looks under (lo.programRoot, as ProgramW6432): a stub there wins over a tool installed on the
+      // PC. Windows gives a 64-bit child ProgramFiles from ProgramW6432 (CI on a3d4805: Git was then
+      // not found), so the real 64-bit Program Files goes in ProgramFiles(x86), the third root, and
+      // Git is still found. Any other spelling of the three names is removed first.
+      if (lo.programRoot) {
+        const real = programFiles64();
+        for (const k of Object.keys(env)) if (/^(ProgramW6432|ProgramFiles|ProgramFiles\(x86\))$/i.test(k)) delete env[k];
+        Object.assign(env, { ProgramW6432: lo.programRoot, ProgramFiles: lo.programRoot, 'ProgramFiles(x86)': real });
+      }
       // A scenario that draws the shark asks for Chromium's software WebGL (isolated-profile.js).
       if (lo.softwareGl) env.MAKO_E2E_SOFTWARE_GL = '1'; else delete env.MAKO_E2E_SOFTWARE_GL;
       if (lo.fakeMedia) env.MAKO_E2E_FAKE_MEDIA = '1'; else delete env.MAKO_E2E_FAKE_MEDIA;
@@ -356,4 +380,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, verdict, oneLine, createContext, runScenario, PRELOAD };
+module.exports = { programFiles64, parseArgs, verdict, oneLine, createContext, runScenario, PRELOAD };
