@@ -115,7 +115,9 @@ async function readGitChanges({ run, dir, base, env }) {
 // HEAD`) and in the index (each staged path's blob id, `git diff --cached --raw`, so new staged
 // content under an unchanged working tree is caught: Codex's finding on #786),
 // the status of every path and every untracked file's content (`git hash-object --no-filters`,
-// which writes nothing), and the repository's git folder where a write could run code later or
+// which writes nothing; an untracked link by its target, #801; an untracked nested repository
+// refuses the read, since nothing inside it would be covered), and the repository's git folder
+// where a write could run code later or
 // hide a file from the check (#786 review run 1): HEAD's branch, refs, config, info/exclude,
 // info/attributes and the hooks folder, leaving out what other lanes' worktrees change in their
 // normal work (gitDirState below says exactly what). It also covers the index's per-file flags
@@ -174,35 +176,34 @@ async function readWorktreeState({ run, dir, env }) {
   const flaggedFiles = [];
   for (const [f, tag] of flagged) {
     const k = normPath(f);
-    let st = null;
-    try { st = fs.lstatSync(path.join(dir, f)); } catch (e) { if (!e || (e.code !== 'ENOENT' && e.code !== 'ENOTDIR')) return fail(errText(e)); }
-    let token;
-    if (!st) token = 'gone';
-    else if (st.isSymbolicLink()) { try { token = `link ${fs.readlinkSync(path.join(dir, f))}`; } catch (e) { return fail(errText(e)); } }
-    else if (st.isFile()) { token = null; flaggedFiles.push(f); }
-    else token = 'other';
-    paths[k] = `${paths[k] || '--'} flag ${tag}${token === null ? '' : ` ${token}`}`;
+    const token = entryToken(dir, f);
+    if (token.reason) return fail(token.reason);
+    if (token.file) flaggedFiles.push(f);
+    paths[k] = `${paths[k] || '--'} flag ${tag}${token.file ? '' : ` ${token.token}`}`;
   }
-  try {
-    for (let i = 0; i < flaggedFiles.length; i += 100) {
-      const part = flaggedFiles.slice(i, i + 100);
-      const out = await run('git', ['-C', dir, 'hash-object', '--no-filters', '--', ...part], opts);
-      const ids = typeof out === 'string' ? out.split(/\r?\n/).filter(Boolean) : [];
-      if (ids.length !== part.length || !ids.every((x) => /^[0-9a-f]{40,64}$/.test(x))) return fail('git hash-object gave no id for every flagged file');
-      part.forEach((f, k) => { paths[normPath(f)] += ` ${ids[k]}`; });
-    }
-  } catch (e) { return fail(errText(e)); }
+  const flaggedIds = await hashFiles(run, dir, opts, flaggedFiles, 'flagged');
+  if (flaggedIds.reason) return fail(flaggedIds.reason);
+  flaggedFiles.forEach((f, k) => { paths[normPath(f)] += ` ${flaggedIds.ids[k]}`; });
+  // #801: each untracked entry by lstat, as a flagged one: a plain file by its content id; a link
+  // by its target (never followed, so a dangling link no longer fails the read); anything else
+  // but a folder as "other"; "gone" when it went away after git listed it. A folder (a nested
+  // repository, which git lists as "sub/") refuses the read, as before.
   const fresh = untracked.split('\0').filter(Boolean);
   if (fresh.length > MAX_FILES) return fail(`git lists more than ${MAX_FILES} untracked files`);
-  try {
-    for (let i = 0; i < fresh.length; i += 100) {
-      const part = fresh.slice(i, i + 100);
-      const out = await run('git', ['-C', dir, 'hash-object', '--no-filters', '--', ...part], opts);
-      const ids = typeof out === 'string' ? out.split(/\r?\n/).filter(Boolean) : [];
-      if (ids.length !== part.length || !ids.every((x) => /^[0-9a-f]{40,64}$/.test(x))) return fail('git hash-object gave no id for every untracked file');
-      part.forEach((f, k) => { paths[normPath(f)] = `${paths[normPath(f)] || '??'} ${ids[k]}`; });
-    }
-  } catch (e) { return fail(errText(e)); }
+  const freshFiles = [];
+  for (const f of fresh) {
+    const k = normPath(f);
+    const token = entryToken(dir, f);
+    if (token.reason) return fail(token.reason);
+    // Review run 1 (#832): a folder git lists by name is a nested repository; nothing inside it
+    // would be read, so a write there would go unseen. It still refuses, now naming the folder.
+    if (token.dir) return fail(`an untracked nested repository can't be checked (${oneLine(k, 120)})`);
+    if (token.file) freshFiles.push(f);
+    else paths[k] = `${paths[k] || '??'} ${token.token}`;
+  }
+  const freshIds = await hashFiles(run, dir, opts, freshFiles, 'untracked');
+  if (freshIds.reason) return fail(freshIds.reason);
+  freshFiles.forEach((f, k) => { paths[normPath(f)] = `${paths[normPath(f)] || '??'} ${freshIds.ids[k]}`; });
   let gitdir;
   try { gitdir = await gitDirState(run, dir, opts); } catch (e) { return fail(errText(e)); }
   if (gitdir.reason) return fail(gitdir.reason);
@@ -214,6 +215,56 @@ async function readWorktreeState({ run, dir, env }) {
   for (const k of Object.keys(paths).sort()) h.update(`${k}\0${paths[k]}\0`);
   h.update(diff);
   return { state: 'ok', head, fingerprint: h.digest('hex'), gitdir: gitdir.digest, paths };
+}
+
+// #801: one entry of the worktree, read with lstat (a link is never followed).
+// -> { file: true } for a plain file (hashed by the caller), { token, dir } for anything else ("gone"
+//    when it or a folder above it is missing: ENOENT, or ENOTDIR, a folder now a file, as git reads
+//    it), or { reason } when it can't be read.
+function entryToken(dir, f) {
+  const p = path.join(dir, f);
+  let st;
+  try { st = fs.lstatSync(p); } catch (e) {
+    if (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')) return { token: 'gone' };
+    return { reason: errText(e) };
+  }
+  if (st.isSymbolicLink()) { try { return { token: `link ${fs.readlinkSync(p)}` }; } catch (e) { return { reason: errText(e) }; } }
+  if (st.isFile()) return { file: true };
+  return { token: 'other', dir: st.isDirectory() };
+}
+
+// #801: the paths for one `git hash-object` call, cut so no call passes Windows' command-line limit
+// (32,767 characters for the whole line): at most HASH_BATCH paths and HASH_BATCH_CHARS characters of
+// paths each, counting 3 more per path for its quotes and space. A path longer than that goes alone.
+const HASH_BATCH = 100;
+const HASH_BATCH_CHARS = 16000;
+function hashBatches(files) {
+  const out = [];
+  let part = [];
+  let chars = 0;
+  for (const f of files) {
+    const n = f.length + 3;
+    if (part.length && (part.length >= HASH_BATCH || chars + n > HASH_BATCH_CHARS)) { out.push(part); part = []; chars = 0; }
+    part.push(f);
+    chars += n;
+  }
+  if (part.length) out.push(part);
+  return out;
+}
+
+// The content id of each file, in order, through `git hash-object --no-filters` (it writes
+// nothing), in hashBatches' parts. -> { ids } or { reason }; kind names the files in the reason.
+async function hashFiles(run, dir, opts, files, kind) {
+  const ids = [];
+  try {
+    for (const part of hashBatches(files)) {
+      const out = await run('git', ['-C', dir, 'hash-object', '--no-filters', '--', ...part], opts);
+      const got = typeof out === 'string' ? out.split(/\r?\n/).filter(Boolean) : [];
+      if (got.length !== part.length || !got.every((x) => /^[0-9a-f]{40,64}$/.test(x))) return { reason: `git hash-object gave no id for every ${kind} file` };
+      ids.push(...got);
+    }
+  } catch (e) { return { reason: errText(e) }; }
+  return { ids };
 }
 
 const MAX_GITDIR_FILE = 4 * 1024 * 1024;
@@ -737,7 +788,7 @@ function createSampleStore({ fs, dir }) {
 
 module.exports = {
   SAMPLE_SIZE, SOURCES, VERDICT_WORDS, ClaimCheckError,
-  readGitChanges, readWorktreeState, readHead, readCommitted, readCheckRuns, ciFromCheckRuns, compareReceipt, receiptMark, createClaimCheck,
+  readGitChanges, readWorktreeState, hashBatches, readHead, readCommitted, readCheckRuns, ciFromCheckRuns, compareReceipt, receiptMark, createClaimCheck,
   crossCheckBriefs, crossCheckVerdicts, claimsForBlue,
   weekOf, drawWeeklySample, scoreSample, sampleSummaryLine, createSampleStore,
 };
