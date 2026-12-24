@@ -2813,14 +2813,16 @@ const knowsIpc = createKnowsIpc({
   knows: vaultKnows,
   topics: vaultTopics,
   daily: dailyNotes,
-  // S82: each topic's sessions with their true state after a restart, from S76's recovery card as
-  // the start-up read it. A card built from an unreadable log is named, not shown as empty.
+  // S82: each topic's sessions with their state as Mako's start-up read it from S76's recovery card
+  // (no live panes yet then, so "pane gone" or "not started"; S80's pane wiring brings live states).
+  // A card built from an unreadable log is named; a readable one with torn or corrupt records passes
+  // their count, so a session missing from it isn't stated as "was not running".
   ledger: () => {
     const card = composerRecovery && composerRecovery.card;
     if (!card || !card.log || card.log.state !== 'ok') {
       return { ok: false, reason: (composerRecovery && composerRecovery.readBack && composerRecovery.readBack.reason) || 'the event log is not open' };
     }
-    return { ok: true, tasks: card.tasks };
+    return { ok: true, tasks: card.tasks, problems: Array.isArray(card.log.problems) ? card.log.problems.length : 0 };
   },
   // Policy-checked in knows-ipc.js (isKnowsUrl): an obsidian://open?path= link to a served note, or
   // the fixed docs/DECISIONS.md URL; nothing else reaches the OS.

@@ -167,17 +167,35 @@ const OTHER = { trusted: false };
       { session_id: S1, state: 'resumed', pane_id: 'p1', lane_id: 'A-1' },
       { session_id: S2, state: 'pane_gone', pane_id: 'p2', lane_id: 'A-2' },
       { session_id: S3, state: 'not_in_ledger', pane_id: null, lane_id: null },
-    ] }, 'the panel read gives each session its state from the recovery card, and names one not on it');
+    ], problems: 0 }, 'the panel read gives each session its state from the recovery card, and names one not on it');
     eq(otter(ipc.handleRead(BLUE, 'topics')).ledger.sessions.map((s) => s.state), ['resumed', 'pane_gone', 'not_in_ledger'], 'the control room\'s topics-only read carries it too');
+    eq(ipc.handlePhrase(BLUE, 'new topic: Seal closed').ok, true, 'a second topic with a session');
+    eq(topics.update('Seal closed', { addSession: S1 }).ok, true, 'it gets a session');
+    eq(ipc.handlePhrase(BLUE, 'close topic seal closed').topic.state, 'done', 'and is closed');
     const others = ipc.handleRead(BLUE).topics.topics.filter((t) => t.name !== 'Otter restart');
-    assert(others.every((t) => t.ledger === undefined), 'a topic with no sessions, or a closed one, gets no ledger');
+    assert(others.some((t) => t.name === 'Seal closed' && t.sessions.length === 1), 'the closed topic still lists its session');
+    assert(others.every((t) => t.ledger === undefined), 'a topic with no sessions, or a closed one with sessions, gets no ledger');
     const before = calls;
     ipc.handleRead(BLUE);
     eq(calls - before, 1, 'the recovery card is asked once per read, not once per topic');
 
+    let quiet = 0;
+    const fresh = fs.mkdtempSync(path.join(TMP, 'v-'));
+    const q = rig({ vault: fresh, ledger: () => { quiet++; return { ok: true, tasks: card }; } });
+    q.ipc.handlePhrase(BLUE, 'new topic: Empty one');
+    q.ipc.handleRead(BLUE); q.ipc.handleRead(BLUE, 'topics');
+    eq(quiet, 0, 'with no open topic that lists sessions, the recovery card is not read');
+
+    // A readable card with damaged lines passes their count, so the panel can say so.
+    const torn = rig({ ledger: () => ({ ok: true, tasks: card, problems: 2 }) });
+    eq(otter(torn.ipc.handleRead(BLUE)).ledger.problems, 2, 'a card with torn or corrupt records carries their count');
+
     // An unreadable card, a ledger that throws, and no ledger wired: each is named, never "not on the card".
     const down = rig({ ledger: () => ({ ok: false, reason: 'the event log is not open' }) });
     eq(otter(down.ipc.handleRead(BLUE)).ledger, { ok: false, reason: 'the event log is not open' }, 'an unreadable recovery card is named on the topic');
+    assert(down.state.logs.some((l) => l.includes('knows-read refused: ledger-unreadable (the event log is not open)')), 'and logged');
+    down.ipc.handleRead(BLUE);
+    eq(down.state.logs.filter((l) => l.includes('ledger-unreadable')).length, 1, 'once, though the panel polls');
     const broke = rig({ ledger: () => { throw new Error('card broke'); } });
     eq(otter(broke.ipc.handleRead(BLUE)).ledger, { ok: false, reason: 'the restart record could not be read (card broke)' }, 'a ledger that throws is named, and the read still answers');
     const none = rig();
@@ -191,7 +209,12 @@ const OTHER = { trusted: false };
     assert(!!wire, 'main.js wires ledger into createKnowsIpc');
     const { runInNewContext } = require('vm');
     const call = (composerRecovery) => runInNewContext(`(${wire[0].trim().replace(/^ledger: /, '').replace(/,$/, '')})()`, { composerRecovery });
-    eq(call({ card: { log: { state: 'ok' }, tasks: card } }), { ok: true, tasks: card }, 'main: a readable card gives its rows');
+    eq(call({ card: { log: { state: 'ok', problems: [] }, tasks: card } }), { ok: true, tasks: card, problems: 0 }, 'main: a readable card gives its rows');
+    eq(call({ card: { log: { state: 'ok', problems: [{ kind: 'torn' }, { kind: 'corrupt' }] }, tasks: [] } }).problems, 2, 'main: and the count of its damaged lines');
+    // The real start-up card (startup.js has no live panes then): only "pane gone" or "not started".
+    const { recoveryCard } = require('./recovery');
+    const rows = recoveryCard({ state: 'ok', records: [], problems: [] }, new Map(), {}).tasks;
+    eq(call({ card: { log: { state: 'ok', problems: [] }, tasks: rows } }), { ok: true, tasks: [], problems: 0 }, 'main: an empty log gives no rows');
     eq(call({ readBack: { reason: 'lease held elsewhere' }, card: { log: { state: 'unreadable' }, tasks: [] } }), { ok: false, reason: 'lease held elsewhere' }, 'main: an unreadable card gives the read-back\'s reason');
     eq(call(null), { ok: false, reason: 'the event log is not open' }, 'main: no start-up read yet is named');
   }

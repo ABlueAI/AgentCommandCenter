@@ -30,7 +30,8 @@
     'internal-error': 'Mako hit an error reading the vault.',
   });
   const STATE_WORDS = Object.freeze({ working: 'working', needs_you: 'needs you', waiting: 'waiting', done: 'done' });
-  // A topic's session after a restart (topics.js withLedger over S76's recovery card).
+  // A topic's session as Mako's start-up read it (topics.js withLedger over S76's recovery card).
+  // Until S80 wires live panes into the card, start-up gives only "pane gone" or "not started".
   const LEDGER_WORDS = Object.freeze({
     resumed: 'running again',
     waiting_on_you: 'waiting on you',
@@ -38,6 +39,7 @@
     not_started: 'not started',
     not_in_ledger: 'not on the restart card (it was not running when Mako last stopped)',
   });
+  const LEDGER_MAX = 20; // topics.js MAX_SESSIONS
   const PHRASE_WORDS = Object.freeze({
     'not-a-topic-phrase': 'Type "new topic: <name>" or "close topic <name>".',
     'topic-name-invalid': 'That topic name needs a letter or digit, and at most 80 characters.',
@@ -135,19 +137,24 @@
     return list(doc, items, empty);
   }
 
-  // A topic's sessions and their state after a restart, one line each; an unreadable restart record
+  // A topic's sessions and their state at Mako's start-up, one line each; an unreadable restart record
   // is named once on the topic. Nothing when the topic has no `ledger` (no sessions).
   function renderLedger(doc, led) {
     if (!led || typeof led !== 'object') return null;
     if (led.ok !== true) {
       return h(doc, 'p', 'mk-meta mk-shark-error mk-topic-ledger', `Its sessions' state after a restart can't be read: ${str(led.reason || 'unknown reason', 200)}`, { 'data-ledger': 'refused' });
     }
-    const ul = h(doc, 'ul', 'mk-knows-list mk-topic-ledger', null, { 'aria-label': 'Sessions after a restart' });
-    for (const s of (Array.isArray(led.sessions) ? led.sessions : []).slice(0, 20)) {
+    const probs = Number.isInteger(led.problems) && led.problems > 0 ? led.problems : 0;
+    const ul = h(doc, 'ul', 'mk-knows-list mk-topic-ledger', null, { 'aria-label': 'Sessions at Mako\'s start-up' });
+    if (probs) {
+      ul.appendChild(h(doc, 'li', 'mk-meta mk-shark-error', `The restart record has ${probs} damaged line${probs === 1 ? '' : 's'} (see the recovery card), so a session may be missing from it.`, { 'data-ledger': 'problems' }));
+    }
+    for (const s of (Array.isArray(led.sessions) ? led.sessions : []).slice(0, LEDGER_MAX)) {
       if (!s || typeof s !== 'object') continue;
-      const words = LEDGER_WORDS[s.state] || `unknown state (${str(s.state, 40)})`;
+      let words = LEDGER_WORDS[s.state] || `unknown state (${str(s.state, 40)})`;
+      if (s.state === 'not_in_ledger' && probs) words = 'not on the restart card (it may have been on a damaged line)';
       const where = [s.lane_id ? `lane ${str(s.lane_id, 40)}` : null, s.pane_id ? `pane ${str(s.pane_id, 40)}` : null].filter(Boolean).join(', ');
-      ul.appendChild(h(doc, 'li', 'mk-meta', `Session ${str(s.session_id, 9)}${where ? ` (${where})` : ''}: ${words}`, { 'data-session-state': str(s.state, 40) }));
+      ul.appendChild(h(doc, 'li', 'mk-meta', `Session ${str(s.session_id, 9)}${where ? ` (${where})` : ''}, at Mako's start-up: ${words}`, { 'data-session-state': str(s.state, 40) }));
     }
     return ul;
   }

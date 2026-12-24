@@ -16,9 +16,10 @@
 //                          it is not in main.js's SETTING_KEYS)
 //   topics-phrase(text) -> "new topic: ..." / "close topic ..." typed by Blue (topics.js)
 //
-// Each open topic's sessions carry their true state after a restart (`ledger`, topics.js withLedger
-// over S76's recovery card, d.ledger()), so a topic shows which of its panes came back. A recovery
-// card that can't be read is named on the topic, never shown as "not on the card".
+// Each open topic's sessions carry their state as Mako's start-up read it (`ledger`, topics.js
+// withLedger over S76's recovery card, d.ledger()). A recovery card that can't be read is named on
+// the topic (and logged once), never shown as "not on the card"; one read from a log with torn or
+// corrupt records carries their count, so a missing session isn't stated as "was not running".
 //
 // A refusal is returned with its reason and logged once per reason and detail (the panel polls, so a
 // repeat of the same refusal is not logged again; a new detail is), never thrown
@@ -81,13 +82,19 @@ function createKnowsIpc(deps) {
   // The recovery card's rows for withLedger. No ledger dep, a card the start-up couldn't read, or a
   // ledger call that throws -> { ok: false, reason }, which the panel names on each topic.
   function ledgerTasks() {
-    if (typeof d.ledger !== 'function') return { ok: false, reason: 'the restart record is not wired' };
+    const refuse = (reason) => {
+      note('knows-read', { ok: false, reason: 'ledger-unreadable', detail: reason });
+      return { ok: false, reason };
+    };
+    if (typeof d.ledger !== 'function') return refuse('the restart record is not wired');
     try {
       const r = d.ledger();
-      if (r && r.ok === true && Array.isArray(r.tasks)) return r;
-      return { ok: false, reason: r && typeof r.reason === 'string' ? sliceWhole(r.reason, 200) : 'the restart record could not be read' };
+      if (r && r.ok === true && Array.isArray(r.tasks)) {
+        return { ok: true, tasks: r.tasks, problems: Number.isInteger(r.problems) && r.problems > 0 ? r.problems : 0 };
+      }
+      return refuse(r && typeof r.reason === 'string' ? sliceWhole(r.reason, 200) : 'the restart record could not be read');
     } catch (e) {
-      return { ok: false, reason: `the restart record could not be read (${e && e.message ? sliceWhole(e.message, 160) : 'unknown'})` };
+      return refuse(`the restart record could not be read (${e && e.message ? sliceWhole(e.message, 160) : 'unknown'})`);
     }
   }
   // Adds `ledger` to every open topic that lists sessions: { ok: true, sessions: withLedger(...) }
@@ -98,7 +105,7 @@ function createKnowsIpc(deps) {
     const l = ledgerTasks();
     const topics = list.topics.map((t) => {
       if (!t || t.state === 'done' || !Array.isArray(t.sessions) || !t.sessions.length) return t;
-      return { ...t, ledger: l.ok ? { ok: true, sessions: withLedger(t, l.tasks) } : { ok: false, reason: l.reason } };
+      return { ...t, ledger: l.ok ? { ok: true, sessions: withLedger(t, l.tasks), problems: l.problems } : { ok: false, reason: l.reason } };
     });
     return { ...list, topics };
   }
