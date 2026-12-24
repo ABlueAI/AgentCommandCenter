@@ -451,6 +451,146 @@ function fakeRun(answers, calls) {
     }
   }
 
+  console.log('12. readWorktreeState with a real git (#658)');
+  {
+    const { execFileSync } = require('child_process');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'claim-check-wt-'));
+    try {
+      const markers = path.join(root, 'markers');
+      fs.mkdirSync(markers);
+      const repo = path.join(root, 'repo');
+      const git = (...args) => execFileSync('git', ['-C', repo, ...args], { stdio: 'pipe' }).toString();
+      const commit = (msg) => git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', msg);
+      execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'one\n');
+      fs.writeFileSync(path.join(repo, '.gitignore'), 'ignored/\n');
+      git('add', '.');
+      commit('Base');
+      const run = async (cmd, args, opts) => execFileSync(cmd, args, { env: opts.env, windowsHide: true, stdio: 'pipe' }).toString();
+      const read = () => cc.readWorktreeState({ run, dir: repo, env: process.env });
+      // A clean filter the repository's own config names must never run (hardened env, --no-filters).
+      const mark = `echo ran > '${path.join(markers, 'filter').split(path.sep).join('/')}'; cat`;
+      git('config', 'filter.evil.clean', mark);
+      fs.writeFileSync(path.join(repo, '.git', 'info', 'attributes'), '*.txt filter=evil\n');
+
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\n'); // an uncommitted change before the review
+      fs.writeFileSync(path.join(repo, '-n.txt'), 'dash\n'); // an untracked file named like an option
+      // The fixture is armed: plain git (no hardening, filters on) runs the planted filter.
+      execFileSync('git', ['-C', repo, 'hash-object', '--', 'a.txt'], { stdio: 'pipe' });
+      assert(fs.existsSync(path.join(markers, 'filter')), 'the fixture is armed: plain git hash-object runs the planted filter');
+      fs.rmSync(path.join(markers, 'filter'));
+      const a = await read();
+      assert(a.state === 'ok' && /^[0-9a-f]{40}$/.test(a.head) && /^[0-9a-f]{64}$/.test(a.fingerprint), `a worktree's state is read (${a.reason || 'ok'})`);
+      assert(a.paths['a.txt'] === ' M' && /^\?\? [0-9a-f]{40}$/.test(a.paths['-n.txt']), 'it lists each changed path, and each untracked file with its content id');
+      assert(fs.readdirSync(markers).length === 0, 'no filter the repository\'s config names ran');
+      const b = await read();
+      assert(b.fingerprint === a.fingerprint, 'an unchanged worktree reads the same twice (nothing the read does changes it)');
+      const cmp = require('./codex-review').compareWorktree;
+      assert(cmp(a, b) === null, 'compareWorktree: unchanged');
+
+      fs.mkdirSync(path.join(repo, 'ignored'));
+      fs.writeFileSync(path.join(repo, 'ignored', 'x.txt'), 'x\n');
+      assert((await read()).fingerprint === a.fingerprint, 'not covered, as documented: a file in an ignored folder');
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'one\nthree\n');
+      assert(/already changed tracked file differs/.test(cmp(a, await read())), 'a tracked file changed again is caught');
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\n');
+      fs.writeFileSync(path.join(repo, '-n.txt'), 'other\n');
+      assert(/: -n\.txt$/.test(cmp(a, await read())), 'an untracked file whose content changed is caught');
+      fs.writeFileSync(path.join(repo, '-n.txt'), 'dash\n');
+      fs.writeFileSync(path.join(repo, 'new.txt'), 'new\n');
+      assert(/: new\.txt$/.test(cmp(a, await read())), 'a new file is caught');
+      fs.rmSync(path.join(repo, 'new.txt'));
+      fs.writeFileSync(path.join(repo, '__proto__'), 'p\n');
+      const pr = await read();
+      assert(Object.keys(pr.paths).includes('__proto__') && /: __proto__$/.test(cmp(a, pr)), 'an untracked file named __proto__ is listed and caught');
+      fs.rmSync(path.join(repo, '__proto__'));
+      // #786 review run 1: the git folder's parts a review could write to run code later or hide a file.
+      const gd = (label, change, undo) => {
+        change();
+        return read().then((x) => { assert(/git folder changed/.test(cmp(a, x)), `the git folder: ${label} is caught`); undo(); });
+      };
+      const headNow = git('rev-parse', 'HEAD').trim();
+      const stand = git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit-tree', `${headNow}^{tree}`, '-m', 'stand-in').trim();
+      await gd('a replace ref (it changes what git reads)', () => git('replace', '-f', headNow, stand), () => git('replace', '-d', headNow));
+      await gd('a config value', () => git('config', 'core.fsmonitor', 'evil'), () => git('config', '--unset', 'core.fsmonitor'));
+      const hook = path.join(repo, '.git', 'hooks', 'pre-commit');
+      await gd('a new hook', () => fs.writeFileSync(hook, '#!/bin/sh\n'), () => fs.rmSync(hook));
+      const excl = path.join(repo, '.git', 'info', 'exclude');
+      const exclWas = fs.readFileSync(excl);
+      await gd('an exclude pattern that hides a new file', () => { fs.appendFileSync(excl, 'hidden.txt\n'); fs.writeFileSync(path.join(repo, 'hidden.txt'), 'h\n'); },
+        () => { fs.writeFileSync(excl, exclWas); fs.rmSync(path.join(repo, 'hidden.txt')); });
+      // #786 review run 4: a git-folder file over the 4 MB cap refuses the read, never skipped.
+      const big = path.join(repo, '.git', 'hooks', 'big-hook');
+      fs.writeFileSync(big, Buffer.alloc(4 * 1024 * 1024 + 1, 0x61));
+      const tooBig = await read();
+      assert(tooBig.state === 'unreadable' && /larger than/.test(tooBig.reason), `a git-folder file over 4 MB makes the state unreadable (${tooBig.reason})`);
+      fs.rmSync(big);
+      assert(cmp(a, await read()) === null, 'every git-folder change undone, it is the same again');
+      assert(fs.readdirSync(markers).length === 0, 'after every read, still no filter ran');
+      // (The other lane's own git add below runs the planted filter: that is the fixture, not a read.)
+      // #786 review run 2: another lane's linked worktree, at work during the review, is not a change here.
+      const other = path.join(root, 'other');
+      git('worktree', 'add', '-q', '-b', 'lane-b', other);
+      const og = (...args) => execFileSync('git', ['-C', other, ...args], { stdio: 'pipe' }).toString();
+      const a3 = await read();
+      fs.writeFileSync(path.join(other, 'b.txt'), 'b\n');
+      og('add', 'b.txt');
+      og('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'Lane B');
+      og('config', 'branch.lane-b.remote', 'origin');
+      og('update-ref', 'refs/remotes/origin/lane-b', 'HEAD');
+      assert(cmp(a3, await read()) === null, 'another lane\'s commit, its push -u config and a remote-tracking ref are not caught here');
+      git('tag', 'lane-tag');
+      fs.writeFileSync(path.join(other, 'stashed.txt'), 's\n');
+      og('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'stash', 'push', '-u', '-q'); // another lane's stash
+      assert(git('stash', 'list').trim() !== '', 'the fixture is armed: a stash exists');
+      git('worktree', 'remove', '--force', other); // a lane removed (its branch stays, as remove-agent.ps1 leaves it)
+      assert(cmp(a3, await read()) === null, 'a lane removed during the review, its branch left behind, is not caught here');
+      git('worktree', 'add', '-q', other, 'lane-b'); // and started again on its existing branch (new-agent.ps1)
+      git('tag', '-d', 'lane-tag');
+      assert(cmp(a3, await read()) === null, 'nor a lane started again on its existing branch, nor a tag');
+      git('config', 'branch.main.remote', 'evil');
+      assert(/git folder changed/.test(cmp(a3, await read())), 'and this branch\'s own config is caught');
+      git('config', '--unset', 'branch.main.remote');
+      git('branch', 'same');
+      const a4 = await read();
+      git('symbolic-ref', 'HEAD', 'refs/heads/same');
+      assert(/git folder changed/.test(cmp(a4, await read())), 'a switch to another branch at the same commit is caught');
+      git('symbolic-ref', 'HEAD', 'refs/heads/main');
+      git('config', '--unset', 'filter.evil.clean'); // the fixture's own git add below would run it
+      assert(/git folder changed/.test(cmp(a, await read())), 'removing a config value is caught too');
+      const a2 = await read(); // the new baseline, without the filter
+      git('add', 'a.txt');
+      assert(/: a\.txt$/.test(cmp(a2, await read())), 'a change staged is caught');
+      git('reset', '-q');
+      assert(cmp(a2, await read()) === null, 'and undone, it is the same again');
+      // Codex's finding on #786: a path staged and changed again (MM) whose staged content changes,
+      // its working tree left as it was, is caught (the index's blob id is in the state).
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'staged A\n');
+      git('add', 'a.txt');
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'work\n');
+      const mm = await read();
+      assert(mm.state === 'ok' && /^MM index 100644 [0-9a-f]{40}$/.test(mm.paths['a.txt']), `an MM path carries its index blob id (${mm.paths['a.txt']})`);
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'staged B\n');
+      git('add', 'a.txt');
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'work\n');
+      const mm2 = await read();
+      assert(mm2.paths['a.txt'] !== mm.paths['a.txt'] && /: a\.txt$/.test(cmp(mm, mm2)), 'new staged content under an unchanged working tree is caught');
+      assert(cmp(mm2, await read()) === null, 'an MM worktree reads the same twice');
+      git('reset', '-q');
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\n');
+      assert(cmp(a2, await read()) === null, 'and undone, it is the same again');
+      git('add', 'a.txt');
+      commit('Moved');
+      assert(/HEAD moved/.test(cmp(a2, await read())), 'a commit is caught');
+      const notAbs = await cc.readWorktreeState({ run, dir: 'repo' });
+      assert(notAbs.state === 'unreadable' && /^worktree unreadable: .*absolute/.test(notAbs.reason), 'a relative folder is refused');
+      const noRepo = await cc.readWorktreeState({ run, dir: path.join(root, 'markers') });
+      assert(noRepo.state === 'unreadable' && /^worktree unreadable: /.test(noRepo.reason), `a folder that isn't a repository is unreadable, never a state (${noRepo.reason})`);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+
   console.log(`\ncomposer-claim-check: ${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
 })().catch((e) => { console.error(e); process.exit(1); });
