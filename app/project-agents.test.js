@@ -473,8 +473,9 @@ if (sharedBlocks.length > 0) {
   assert(flat.includes('apart from the one extra run in "One small last fix" below'),
     'the run cap names its one exception');
   const reviewer = fs.readFileSync(path.join(agentsDir, 'pr-reviewer.md'), 'utf8').replace(/\s+/g, ' ');
-  assert(reviewer.includes('The one exception is a single extra delta run on one small last fix'),
-    'pr-reviewer.md knows the one extra run');
+  assert(reviewer.includes('Two runs are not counted: a single extra delta run on one small last fix')
+    && reviewer.includes('and a second review (D-182, AGENTS.md "Codex\'s quota")'),
+    'pr-reviewer.md knows the two uncounted runs: the one extra run and the second review (D-182)');
 
   assert(flat.includes('**One main chat** (D-155; Blue, 2026-12-17: "i ended the H1 local main chats')
     && flat.includes('There is exactly one at a time, on any PC or in the cloud.')
