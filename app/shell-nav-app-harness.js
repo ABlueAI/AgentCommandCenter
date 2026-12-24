@@ -358,6 +358,17 @@ async function scenarioRestartOld() {
   return r;
 }
 
+// #834: Blue's own click on a top-bar button, a real mouse event through Electron's input pipeline
+// (isTrusted in the page), unlike el.click() from executeJavaScript, which Pause all and Resume all
+// refuse. The same method as brain-app-harness.js realClick.
+async function trustedClick(selector) {
+  const at = await run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el || el.getClientRects().length === 0) return null; el.scrollIntoView({ block: 'center', inline: 'center' }); const b = el.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+  if (!at) throw new Error(`trustedClick: nothing shown matches ${selector}`);
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+  win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+  win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+}
+
 async function scenarioTopBar() {
   // The usage chip on every tab, the two switches (shown, disabled until S18 and S19), and the
   // banners on every tab and in the old layout, restored after a restart.
@@ -403,14 +414,18 @@ async function scenarioTopBar() {
     out.quietInOld = t.shown('#makoQuietBanner');
     out.usageInOldTopbar = t.shown('#usagePanel') && document.getElementById('usagePanel').parentNode.classList.contains('topbar');
     out.usageBeforeTheme = document.getElementById('usagePanel').nextElementSibling && document.getElementById('usagePanel').nextElementSibling.className;
-    // End now and Resume all clear them.
+    // End now clears quiet hours. Resume all from page code (el.click()) is refused (#834).
     document.getElementById('makoQuietEnd').click();
     document.getElementById('makoResumeAll').click();
     out.quietAfterEnd = t.shown('#makoQuietBanner');
-    out.pausedAfterResume = t.shown('#makoPausedBanner');
+    out.pausedAfterSyntheticResume = t.shown('#makoPausedBanner');
+    out.syntheticResumeLogged = await t.waitFor(() => t.log().includes('[shell] REFUSED: Resume all acts only on your own click (not-blue-click)'), 3000);
     await t.sleep(50);
     return out;
   })()`);
+  // Blue's own click on Resume all clears the banner.
+  await trustedClick('#makoResumeAll');
+  r.pausedAfterResume = await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000).then((ok) => !ok)`);
   r.saves = ipc.saves.slice();
   await park();
   return r;
@@ -580,8 +595,16 @@ async function scenarioPauseAll() {
       win.webContents.send('pane-status-view', { paneId: waiting, state: 'attention', reason: null });
       if (await run(`window.__t.waitFor(() => window.__t.log().includes(${JSON.stringify(waiting + ' -> needs you')}), 250)`)) break;
     }
+    // #834: Pause all from page code (el.click(), isTrusted false) sends nothing and stays off.
     ipc.writes = [];
     await run(`document.getElementById('makoPauseAll').click()`);
+    await run(`window.__t.sleep(100)`);
+    out.syntheticPauseWrites = ipc.writes.length;
+    out.syntheticPauseBanner = await run(`window.__t.shown('#makoPausedBanner')`);
+    out.syntheticPauseLogged = await run(`window.__t.log().includes('[shell] REFUSED: Pause all acts only on your own click (not-blue-click)')`);
+    ipc.writes = [];
+    await trustedClick('#makoPauseAll');
+    await run(`window.__t.waitFor(() => window.__t.shown('#makoPausedBanner'), 3000)`);
     await run(`window.__t.sleep(100)`);
     out.escWrites = ipc.writes.filter((w) => w[1] === '\u001b');
     out.otherWrites = ipc.writes.filter((w) => w[1] !== '\u001b').length;
@@ -596,7 +619,8 @@ async function scenarioPauseAll() {
     out.reservedWhilePaused = ipc.reserves - reservesBefore;
     out.refusalLogged = await run(`window.__t.log().includes('refused to start a shell: Pause all is on')`);
     ipc.writes = [];
-    await run(`document.getElementById('makoResumeAll').click()`);
+    await trustedClick('#makoResumeAll');
+    await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000)`);
     await run(`window.__t.sleep(100)`);
     out.writesOnResume = ipc.writes.length;
     out.bannerAfterResume = await run(`window.__t.shown('#makoPausedBanner')`);

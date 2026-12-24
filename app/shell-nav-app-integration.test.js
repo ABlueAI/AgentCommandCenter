@@ -230,7 +230,8 @@ assert(b.enableUnknown === false && b.enableQuiet === true, 'only known switches
 assert(b.quietAfterToggle === null && b.quietPressed === 'true', 'an enabled switch toggles by click (on to off, then on again)');
 assert(b.pausedInOld === true && b.quietInOld === true, 'both banners show in the old layout too');
 assert(b.usageInOldTopbar === true && b.usageBeforeTheme === 'theme-picker', 'the usage chip goes back to its old place in the old top bar');
-assert(b.quietAfterEnd === false && b.pausedAfterResume === false, 'End now and Resume all clear the banners');
+assert(b.pausedAfterSyntheticResume === true && b.syntheticResumeLogged === true, '#834: Resume all from page code (el.click()) is refused, logged, and the pause stays (got ' + JSON.stringify([b.pausedAfterSyntheticResume, b.syntheticResumeLogged]) + ')');
+assert(b.quietAfterEnd === false && b.pausedAfterResume === false, 'End now and Blue\'s own click on Resume all clear the banners');
 assert((b.saves || []).some((x) => x.uiQuietSince === null) && (b.saves || []).some((x) => x.uiPausedSince === null), 'both states are saved with the settings');
 
 process.stdout.write('\na shell that can\'t start refuses visibly and leaves the old layout untouched\n');
@@ -278,7 +279,8 @@ const pa = S.pauseAll || {};
 assert(pa.pauseEnabled === true, 'the Pause all button is enabled');
 eq(pa.started, 2, 'two panes started');
 eq(pa.headerTags, [], 'S19: a plain shell pane carries no branch or authority tag');
-eq(pa.escWrites, [[pa.working, '\u001b']], 'Pause all sends exactly one Esc, to the working pane only');
+eq([pa.syntheticPauseWrites, pa.syntheticPauseBanner, pa.syntheticPauseLogged], [0, false, true], '#834: Pause all from page code (el.click()) sends no Esc, does not pause, and logs its refusal');
+eq(pa.escWrites, [[pa.working, '\u001b']], 'Blue\'s own click on Pause all sends exactly one Esc, to the working pane only');
 eq(pa.otherWrites, 0, 'and writes nothing else');
 eq(pa.kills, [], 'nothing is killed');
 assert(pa.banner === true, 'the "Paused since" banner shows');
