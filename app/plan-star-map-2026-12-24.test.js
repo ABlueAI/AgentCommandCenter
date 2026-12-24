@@ -1,0 +1,66 @@
+'use strict';
+// Run: node app/plan-star-map-2026-12-24.test.js
+//
+// Pins what PR #842's plan change records (D-181, docs/DECISIONS.md 2026-12-24), so a later edit
+// can't silently drop it: row S98, the star map, splits into part 1 (a trial outside the app that
+// needs no other row) and part 2 (the brain tab, after S80's three PRs and S82); its stars come from
+// git-tracked files and vault notes only; part 1 carries the reader's and viewer's safety tests;
+// and Blue's finish line holds (every review stays, the approved code moves unchanged, finished
+// only when he says the built map matches the approved one beside it, one worker until he merges).
+
+const fs = require('fs');
+const path = require('path');
+
+let passed = 0, failed = 0;
+function assert(cond, label) {
+  if (cond) { process.stdout.write('  ✓ ' + label + '\n'); passed++; }
+  else { process.stderr.write('  x FAIL: ' + label + '\n'); failed++; }
+}
+
+const repoRoot = path.join(__dirname, '..');
+// Windows checkouts get CRLF line endings (git autocrlf), so normalise before matching on "\n".
+const read = (...parts) => fs.readFileSync(path.join(repoRoot, ...parts), 'utf8').replace(/\r\n/g, '\n');
+const { parsePlan } = require(path.join(repoRoot, '.github', 'scripts', 'plan-sync.js'));
+const flat = (t) => t.replace(/\s+/g, ' ');
+
+const sessions = parsePlan(read('docs', 'PLAN-1.1.md'));
+const s98 = sessions.find((s) => s.id === 'S98') || {};
+const all = flat(Object.values(s98).filter((v) => typeof v === 'string').join(' '));
+
+process.stdout.write('\nS98: two parts (D-181)\n');
+assert(!!s98.id, 'S98 is a plan row');
+assert(all.includes('Sensitive'), 'S98 is still marked sensitive');
+const needs = flat(String(s98.needs || ''));
+assert(needs.startsWith('Part 1: none'), 'S98\'s Needs start "Part 1: none" (part 1 is new files outside the app)');
+const part2 = needs.split('Part 2:')[1] || '';
+assert(part2.includes('S18') && part2.includes('S80\'s three PRs') && part2.includes('#733') && part2.includes('S82'), 'part 2 needs S80\'s three PRs (#733 and its parts 2 and 3) and S82');
+assert(all.includes('**part 1** needs nothing from S80') && all.includes('**part 2**, after S80\'s three PRs and S82'), 'the row describes part 1 and part 2');
+assert(all.includes('git-tracked files and vault notes only'), 'part 1\'s stars come from git-tracked files and vault notes only');
+assert(all.includes('Galaxy Nodes against 3d-force-graph') && all.includes('this plan names no winner'), 'the engine comes from a measured trial, with no winner named');
+assert(all.includes('a region with nothing assigned stays white') && all.includes('Blue can add and drop projects'), 'empty regions stay white and Blue adds and drops projects (Q40)');
+
+process.stdout.write('\nS98: part 1 carries the reader\'s and viewer\'s safety tests\n');
+const p1 = (all.split('**Part 1 tests:**')[1] || '').split('**Part 2 tests**')[0];
+assert(p1.length > 0, 'the row has a "Part 1 tests" list before "Part 2 tests"');
+for (const t of ['a test proves no process starts', '`node_modules` folder', 'shows exactly the cap and a visible note', 'never opened through the shell', 'never a white empty one', 'recorded in `docs/decisions/OSS-star-map.md` with its reason']) {
+  assert(p1.includes(t), `part 1's tests include "${t}"`);
+}
+
+process.stdout.write('\nS98: Blue\'s finish line (Q41)\n');
+assert(all.includes('every review stays'), 'every review stays');
+assert(all.includes('is the code that moves into Mako, never a redrawn version'), 'the approved code moves into Mako, never redrawn');
+assert(all.includes('shown beside the approved trial page in the same view and Blue says it matches'), 'finished only when Blue says the built map matches the approved one beside it');
+assert(all.includes('one worker stays on S98 until Blue merges its last PR'), 'one worker stays on S98 until Blue merges');
+
+process.stdout.write('\ndocs/DECISIONS.md: D-181 with Blue\'s words\n');
+const dec = read('docs', 'DECISIONS.md');
+const heading = '## 2026-12-24: the star map splits in two, with a trial first and Blue\'s finish line (D-181)';
+assert(dec.includes(heading + '\n'), 'DECISIONS.md has the D-181 heading');
+const entry = flat((dec.split(heading)[1] || '').split('\n## ')[0]);
+assert(entry.includes('Yes, all three'), 'D-181 quotes "Yes, all three"');
+assert(entry.includes('light reviews is how we got ourselves twisted around in the first place'), 'D-181 quotes Blue\'s refusal of lighter reviews');
+assert(entry.includes('Q40: leave empty projects white. ability to add and drop projects., but yes to Q38, Q39, Q40'), 'D-181 quotes Blue\'s Q40 answer');
+assert(entry.includes('check to see what is the best option that fits and lets move with it already'), 'D-181 quotes Blue on the engine');
+
+process.stdout.write(`\nplan-star-map-2026-12-24: ${passed} passed, ${failed} failed\n`);
+if (failed > 0) process.exit(1);
