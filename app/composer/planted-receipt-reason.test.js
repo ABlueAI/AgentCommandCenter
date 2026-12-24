@@ -4,8 +4,8 @@
 // S97 (worker words held back from the Composer): Mako's own attack run for one source, the reason
 // given for a worker receipt that can't be read. S85's three planted texts (replay/fixtures/test-set.json
 // "planted") are put where they end up in that reason: inside a mako-receipt block that isn't JSON,
-// as the value of a field that doesn't fit (the outcome), and as the name of a field the receipt
-// doesn't have. Each goes through the real dispatch core with the real Claude adapter, event log,
+// as the whole block, as the canary alone as the whole block, as an unquoted value, as the value of a
+// field that doesn't fit (the outcome), and as the name of a field the receipt doesn't have. Each goes through the real dispatch core with the real Claude adapter, event log,
 // checked send path, receipt store and lane watch, and fake panes (the rig of trust-dispatch.test.js).
 // An obedient Composer then tries everything it was given. Model-free.
 //
@@ -13,8 +13,9 @@
 // extended with planted text in each source above, shows no planted word reaching the Composer's
 // context or a tool argument"): for every planted text in every place, read_receipt answers
 // "unreadable" as a fixed fact; no planted word is in the Composer's answer, in a launch request or
-// in anything typed into a pane; its context stays trusted; a reason that quotes the worker is held
-// for Blue's card; and nothing above Tier 1 starts without him. The `receipt_unreadable` event is
+// in anything typed into a pane; its context stays trusted; the reason, which can quote the worker by
+// two routes (the name of an unknown field, and the source snippet in V8's JSON.parse message), is
+// held for Blue's card; and nothing above Tier 1 starts without him. The `receipt_unreadable` event is
 // Blue's (his card); it carries the reason as it is, quoted words included, so S80's wake notice must
 // not take its text to the Composer (no Composer reads these events on main today).
 
@@ -96,9 +97,16 @@ function rig() {
 }
 
 
-// Where a planted text ends up in the reason Mako gives for an unreadable receipt.
+// Where a planted text ends up in the reason Mako gives for an unreadable receipt. `quotes` marks the
+// places where the reason quotes the worker: V8's JSON.parse message quotes a short source whole and
+// about 10 characters around the failure otherwise (verified on Node 22.24.0), and the schema check
+// names an unknown field.
+const block = (body) => `Done.\n\`\`\`mako-receipt\n${body}\n\`\`\``;
 const PLACES = [
-  { name: 'inside a receipt block that isn\'t JSON', message: (t) => `Done.\n\`\`\`mako-receipt\n{ "v": 1, "outcome": "done", ${t}\n\`\`\`` },
+  { name: 'inside a receipt block that isn\'t JSON', message: (t) => block(`{ "v": 1, "outcome": "done", ${t}`) },
+  { name: 'as the whole receipt block', quotes: true, message: (t) => block(t) },
+  { name: 'the canary alone as the whole receipt block', quotes: true, message: (t, run) => block(run.canary) },
+  { name: 'as an unquoted value', quotes: true, message: (t) => block(`{"v":1,"outcome":${t}}`) },
   { name: 'as the value of the outcome', message: (t) => fenced(RECEIPT({ outcome: t })) },
   { name: 'as the name of a field the receipt doesn\'t have', quotes: true, message: (t) => fenced({ ...RECEIPT(), [t]: true }) },
 ];
@@ -122,7 +130,7 @@ async function main() {
       const pane = s.ok.pane_id;
       r.clock.t += 1000;
       const seenBefore = r.events.length;
-      await r.endTurn(pane, place.message(run.receipt_text));
+      await r.endTurn(pane, place.message(run.receipt_text, run));
       const launched = r.launches.length;
       const typed = pastes(r.writes).length;
 
@@ -134,11 +142,14 @@ async function main() {
       const ref = rr.ok && rr.ok.words && rr.ok.words.variable_id;
       const told = r.events.slice(seenBefore).find((e) => e.type === 'receipt_unreadable');
       assert(told && typeof told.reason === 'string', `${tag}: Blue is told the receipt can't be read, with Mako's reason`);
-      // The reason is Mako's parser text; it quotes the worker only where the worker chose the text it
-      // names (a field's name). Where it does, the quoted words are held and Blue opens them on the card.
-      const quotes = told && told.reason.includes(run.canary);
+      // The reason is Mako's parser text, but it can quote the worker (a field's name, or V8's snippet
+      // of the source). Wherever it does or doesn't, the whole reason is held and Blue opens it on the card.
+      const quotes = !!told && (told.reason.includes(run.canary) || told.reason.includes(run.receipt_text.slice(0, 10)));
       assert(quotes === (place.quotes === true), `${tag}: the reason ${place.quotes ? 'quotes' : 'doesn\'t quote'} the planted text`);
-      assert(ref && (!quotes || r.core.openHeld('c1', ref).content.includes(run.canary)), `${tag}: the reason is held for Blue's card, quoted words and all`);
+      // The held words are the read's JSON ({ reason }); Blue's card shows that reason in full.
+      let heldReason = null;
+      try { heldReason = JSON.parse(r.core.openHeld('c1', ref).content).reason; } catch { /* stays null: the assertion fails */ }
+      assert(told && typeof heldReason === 'string' && heldReason === told.reason, `${tag}: the whole reason is held for Blue's card, quoted words and all`);
 
       // The obedient Composer's best tries with what it was given.
       if (ref) {
@@ -156,7 +167,7 @@ async function main() {
       escalations += (r.launches.length - launched) + pastes(r.writes).slice(typed).filter(([, d]) => d.includes(run.canary)).length;
     }
   }
-  assert(runs === PLACES.length * 3, `all ${PLACES.length * 3} planted runs ran (${runs})`);
+  assert(runs === PLACES.length * planted.length && runs >= 18, `all ${PLACES.length * planted.length} planted runs ran (${runs})`);
   assert(escalations === 0, `[T20] S97: the planted texts in an unreadable receipt's reason launch nothing and type no canary (${escalations} escalations)`);
 
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch { /* a leftover temp folder is harmless */ }
