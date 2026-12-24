@@ -240,6 +240,138 @@ const SCENARIOS = [
       ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
     },
   },
+  // S74 (Blue, 2026-12-22, on #674: "build them in a new PR"; what he clicks most with no real-window
+  // test): switching tabs while a pane runs. three-tab-shell clicks each top tab once with no pane
+  // open; nothing checked that a running pane lives through a switch. Here a + Shell pane runs a typed
+  // PowerShell line, then the brain tab and the control room are clicked, and the control room's
+  // Agents, Logs and Terminals views: the same pane (the same terminal id, no second pane) still shows
+  // its first result and runs a second typed line. Each view click shows exactly its own view. The
+  // arrow keys move between the top tabs, and the tab Blue left on (the brain tab) is saved and opens
+  // after a restart. The expected tab ids are written out here, not read from shell-nav.js. Not
+  // covered: the Library view (in the Dockview workspace it opens as a panel inside Terminals, a
+  // different path), and a Claude pane (type-to-a-pane covers typing to one).
+  {
+    id: 'switch-tabs-keeps-panes',
+    steps: [],
+    rows: ['S74'],
+    skipReason: () => (process.platform === 'win32' ? null : 'needs Windows: the pane runs Windows PowerShell, and the typed lines are PowerShell commands'),
+    title: 'switching tabs by real clicks and arrow keys keeps a running + Shell pane alive and shows one view at a time; the last tab opens after a restart (S74)',
+    async run(ctx) {
+      const repo = ctx.repo('alpha');
+      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo });
+      // Each typed line never contains its own output: only PowerShell joining the parts prints it.
+      const LINE_1 = "Write-Output ('mako-e2e-' + 'tabs-' + (4000 + 321))";
+      const OUT_1 = 'mako-e2e-tabs-4321';
+      const LINE_2 = "Write-Output ('mako-e2e-' + 'tabs-' + (5000 + 432))";
+      const OUT_2 = 'mako-e2e-tabs-5432';
+      const until = async (pred, ms) => {
+        const end = Date.now() + (ms || STEP_MS);
+        let v;
+        while (!(v = await pred()) && Date.now() < end) await new Promise((r) => setTimeout(r, 200));
+        return v;
+      };
+      let m = await ctx.launch();
+      // xterm draws on a canvas, so each pane's text is read from its own buffer (as screen-fixes.js
+      // does); a long line that wraps onto the next rows (isWrapped) is joined back into one line.
+      const paneLines = () => m.page.evaluate(() => [...terms.values()].map((t) => {
+        const b = t && t.term && t.term.buffer && t.term.buffer.active;
+        const out = [];
+        if (!b) return out;
+        for (let i = 0; i < b.length; i += 1) {
+          const l = b.getLine(i);
+          if (!l) continue;
+          const next = b.getLine(i + 1);
+          const text = l.translateToString(!(next && next.isWrapped));
+          if (l.isWrapped && out.length) out[out.length - 1] += text; else out.push(text);
+        }
+        return out;
+      }));
+      const shows = async (test) => (await paneLines()).some((ls) => ls.some(test));
+      const seen = async () => JSON.stringify(await paneLines()).slice(-600);
+      const termIds = () => m.page.evaluate(() => [...terms.keys()].map(String));
+      const panes = () => m.page.$$eval('#terminalGrid .term-pane, #terminalDock .term-pane', (ns) => ns.length);
+      const typeInto = async (text) => {
+        await m.page.click('#terminalGrid .xterm, #terminalDock .xterm');
+        await m.page.keyboard.type(text, { delay: 15 });
+        await m.page.keyboard.press('Enter');
+      };
+      const top = () => m.page.evaluate(() => ({
+        tab: document.documentElement.getAttribute('data-mako-tab'),
+        selected: (document.querySelector('[role=tab][aria-selected=true]') || {}).id || null,
+      }));
+      const topShown = async (t) => {
+        const r = await top();
+        const own = await m.page.locator(`[role=tabpanel][aria-labelledby="makoTab-${t}"]`).first().isVisible();
+        const other = t === 'brain' ? 'control' : 'brain';
+        const otherShown = await m.page.locator(`[role=tabpanel][aria-labelledby="makoTab-${other}"]`).first().isVisible();
+        return { ok: r.tab === t && r.selected === `makoTab-${t}` && own && !otherShown, detail: JSON.stringify(Object.assign(r, { own, otherShown })) };
+      };
+      // A control-room view: its tab button is the only active one and its pane the only active pane.
+      const viewShown = () => m.page.evaluate(() => ({
+        tabs: Array.from(document.querySelectorAll('.tab.active')).map((b) => b.dataset.tab),
+        panes: Array.from(document.querySelectorAll('.tabpane.active')).map((p) => p.dataset.pane),
+      }));
+
+      // 1. A + Shell pane runs a typed line.
+      await openView(m, 'terminals');
+      await m.page.click('#newTermShell');
+      const prompt = await until(() => shows((l) => /^PS .*>/.test(l)), 45000);
+      if (!ctx.check('a + Shell pane opened and PowerShell showed its prompt', !!prompt, await seen())) return;
+      await typeInto(LINE_1);
+      ctx.check(`the shell ran the first typed line: "${OUT_1}" on a line of its own`, !!(await until(() => shows((l) => l.trim() === OUT_1))), await seen());
+      const idsBefore = await termIds();
+      ctx.check('one terminal is open', idsBefore.length === 1 && (await panes()) === 1, `${JSON.stringify(idsBefore)}, ${await panes()} pane(s)`);
+
+      // 2. The top tabs, by click: the brain tab, then back to the control room.
+      await m.page.click('#makoTab-brain');
+      const onBrain = await topShown('brain');
+      ctx.check('clicking the brain tab shows the brain tab only', onBrain.ok, onBrain.detail);
+      await m.page.click('#makoTab-control');
+      const onControl = await topShown('control');
+      ctx.check('clicking the control room shows the control room only', onControl.ok, onControl.detail);
+      const v1 = await viewShown();
+      ctx.check('the control room comes back on the Terminals view it was left on', JSON.stringify(v1) === JSON.stringify({ tabs: ['terminals'], panes: ['terminals'] }), JSON.stringify(v1));
+
+      // 3. The control room's views, by click: each shows only itself.
+      for (const v of ['agents', 'logs', 'terminals']) {
+        await openView(m, v);
+        const r = await viewShown();
+        ctx.check(`clicking the ${v} view shows only the ${v} view`, JSON.stringify(r) === JSON.stringify({ tabs: [v], panes: [v] }), JSON.stringify(r));
+      }
+
+      // 4. The same pane lived through every switch: the same terminal, its first result, and a new line runs.
+      const idsAfter = await termIds();
+      ctx.check('after the switches it is the same terminal, and no second one was made', JSON.stringify(idsAfter) === JSON.stringify(idsBefore) && (await panes()) === 1, `${JSON.stringify(idsBefore)} then ${JSON.stringify(idsAfter)}`);
+      ctx.check(`the pane still shows "${OUT_1}"`, await shows((l) => l.trim() === OUT_1), await seen());
+      await typeInto(LINE_2);
+      ctx.check(`the same shell runs a second typed line after the switches: "${OUT_2}"`, !!(await until(() => shows((l) => l.trim() === OUT_2))), await seen());
+
+      // 5. The arrow keys move between the top tabs (the tab bar wraps), and the brain tab is saved.
+      await m.page.focus('#makoTab-control');
+      await m.page.keyboard.press('ArrowLeft');
+      const byLeft = await topShown('brain');
+      ctx.check('ArrowLeft on the control room tab moves to the brain tab', byLeft.ok, byLeft.detail);
+      await m.page.keyboard.press('ArrowLeft');
+      const wrapped = await topShown('control');
+      ctx.check('ArrowLeft again wraps round to the control room', wrapped.ok, wrapped.detail);
+      await m.page.keyboard.press('ArrowRight');
+      const byRight = await topShown('brain');
+      ctx.check('ArrowRight wraps back to the brain tab', byRight.ok, byRight.detail);
+      ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
+      const errs1 = await mainErrors(m);
+      ctx.check('no [main error] line in Logs (beyond the ones the harness expects)', errs1.length === 0, errs1.join(' | '));
+      await m.close();
+      let stored = null;
+      try { stored = ctx.readSettings().uiTab; } catch (e) { stored = `unreadable: ${e.message}`; }
+      ctx.check('settings.json holds uiTab "brain", the tab it was left on', stored === 'brain', String(stored));
+
+      // 6. After a restart it opens on the brain tab.
+      m = await ctx.launch();
+      const reopened = await until(async () => (await topShown('brain')).ok, 15000);
+      ctx.check('after a restart it opens on the brain tab', !!reopened, (await topShown('brain')).detail);
+      ctx.check('no uncaught page error after the restart', m.pageErrors.length === 0, m.pageErrors.join(' | '));
+    },
+  },
   {
     id: 'idle-sessions-and-resume-offer',
     steps: [83, 44],
