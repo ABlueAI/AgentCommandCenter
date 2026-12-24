@@ -138,7 +138,7 @@ function makeQueue(mine) {
     getPlaybackRate: () => speed,
     onError: (reason) => {
       // The queue's single failure path; only the owning (latest) request may show it,
-      // and nothing later overwrites it with idle (see the outcome check in speak()).
+      // and nothing later overwrites it with idle (see the outcome check in speakText()).
       if (mine === requestId) { speaking = false; setStatus('error', 'speech playback failed: ' + reason); }
     },
   });
