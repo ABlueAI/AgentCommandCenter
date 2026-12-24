@@ -270,12 +270,10 @@ function pullGuarded(vault) {
   // The commits waiting to be pushed are checked before any rebase too: replaying a hand commit of a
   // private note or a picture, then the commit that untracked it, would overwrite the PC's newer
   // copy and then delete it (review run 14 on 2e29685). Refused here, nothing on the PC changes.
-  refuseOutgoingUnsynced(vault);
+  refuseOutgoingUnsynced(vault, 'pull');
   const fetched = git(vault, ['fetch', '--quiet', 'origin']);
   if (fetched.status !== 0) throw Object.assign(new Error(`git pull failed (nothing was forced; any commit stays local): ${firstLine(fetched.stderr || fetched.stdout)}`), { stage: 'pull' });
-  const up = git(vault, ['rev-parse', '--verify', '--quiet', '@{u}']);
-  if (up.status !== 0) throw Object.assign(new Error('git pull failed: the vault\'s branch has no upstream branch. Run "git push -u origin main" in the vault once (BLUE-CHECKLIST.md step 56).'), { stage: 'pull' });
-  const upstream = up.stdout.trim();
+  const upstream = upstreamOf(vault, 'pull');
   // Nothing new on the remote: no rebase, so its autostash never takes Blue's unsaved typing out of
   // an open note and puts it back (Mako main's test of 2026-12-23 saw that 7 times in one hour).
   const behind = git(vault, ['rev-list', '--count', `HEAD..${upstream}`]);
@@ -362,11 +360,10 @@ function refuseTrackedUnsynced(vault) {
 // The commits a push would send (those the upstream branch doesn't have) must not touch a file the
 // sync never carries, even one added and then removed again (a merge's own changes included), must
 // add no link or submodule, and must hold no credential: a commit made by hand in the vault never
-// went through the scan, so every outgoing note is scanned as it stands at HEAD.
-function refuseOutgoingUnsynced(vault) {
-  const up = git(vault, ['rev-parse', '--verify', '--quiet', '@{u}']);
-  if (up.status !== 0) throw Object.assign(new Error('git push refused: the vault\'s branch has no upstream branch. Run "git push -u origin main" in the vault once (BLUE-CHECKLIST.md step 56).'), { stage: 'push' });
-  const range = `${up.stdout.trim()}..HEAD`;
+// went through the scan, so every version of a file the outgoing commits add or change is scanned.
+function refuseOutgoingUnsynced(vault, stage = 'push') {
+  const upstream = upstreamOf(vault, stage);
+  const range = `${upstream}..HEAD`;
   // Deletions don't count: removing a file the sync never carries (the fix the messages give) must
   // be pushable, and a file added and removed again is still caught by the commit that added it.
   const r = git(vault, ['log', '--format=', '--name-only', '--no-renames', '--diff-filter=d', '--diff-merges=first-parent', '-z', range]);
@@ -376,7 +373,7 @@ function refuseOutgoingUnsynced(vault) {
   if (bad.length) {
     throw Object.assign(new Error(`Refused to push: the commits waiting to go to the vault repository touch ${bad.length} file(s) the sync never carries. Nothing was pushed. To see them, run "git log --name-only @{u}..HEAD" in the vault; undo those commits with "git reset --soft @{u}" (the files stay on this PC), then let the next sync commit the notes again (docs/VAULT-MEMORY.md, "Who reads what").`), { stage: 'guard' });
   }
-  const raw = git(vault, ['diff', '--no-renames', '--raw', '-z', up.stdout.trim(), 'HEAD']);
+  const raw = git(vault, ['diff', '--no-renames', '--raw', '-z', upstream, 'HEAD']);
   if (raw.status !== 0) throw Object.assign(new Error(`git push refused: the changes to push could not be listed: ${firstLine(raw.stderr)}`), { stage: 'push' });
   const parts = raw.stdout.split('\0');
   let links = 0;
@@ -385,16 +382,47 @@ function refuseOutgoingUnsynced(vault) {
     if (meta[1] === '120000' || meta[1] === '160000') links++;
   }
   if (links) throw Object.assign(new Error(`Refused to push: the commits waiting to go to the vault repository add ${links} link(s) or submodule(s), which vault memory never carries. Nothing was pushed. Undo those commits with "git reset --soft @{u}" in the vault and remove the links (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
-  const tree = git(vault, ['ls-tree', '-r', '--name-only', '-z', 'HEAD']);
-  if (tree.status !== 0) throw Object.assign(new Error(`git push refused: the files at HEAD could not be listed: ${firstLine(tree.stderr)}`), { stage: 'push' });
-  const atHead = new Set(tree.stdout.split('\0').filter(Boolean));
-  for (const f of files) {
-    if (!atHead.has(f)) continue; // removed by a later commit: not at HEAD (an earlier commit's copy is not scanned here; issue to follow)
-    const blob = spawnSync('git', ['-C', vault, 'cat-file', 'blob', `HEAD:${f}`], { windowsHide: true, timeout: 120000, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
-    if (blob.status !== 0) throw Object.assign(new Error(`git push refused: ${f} could not be read for the credential scan: ${firstLine(String(blob.stderr || blob.error || ''))}`), { stage: 'push' });
-    const hits = core.findSecretsInBuffer(blob.stdout);
-    if (hits.length) throw Object.assign(new Error(`Refused to push ${f}: a commit waiting to go to the vault repository holds what looks like a credential (${hits.join(', ')}). Nothing was pushed. First undo the commit with "git reset --soft @{u}" in the vault (the file stays on this PC), then remove the credential from the file.`), { stage: 'secret' });
+  // Every version of a file that an outgoing commit adds or changes is scanned, not only the file as
+  // it stands at HEAD: a credential one commit added and a later one cleaned would still be pushed
+  // in the earlier commit (issue #814). Each blob is read once, whichever commits hold it.
+  const log = git(vault, ['log', '--format=', '--raw', '--no-abbrev', '--no-renames', '--diff-filter=d', '--diff-merges=first-parent', '-z', range]);
+  if (log.status !== 0) throw Object.assign(new Error(`git push refused: the commits to push could not be listed for the credential scan: ${firstLine(log.stderr)}`), { stage: 'push' });
+  const { blobs, paths } = outgoingBlobs(log.stdout);
+  // Every file the commits touch must have come through the parse, or the scan would pass unread.
+  const unread = files.filter((f) => !paths.has(f));
+  if (unread.length) throw Object.assign(new Error(`git push refused: ${unread.length} file(s) in the commits to push could not be read for the credential scan (${unread.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}). Nothing was pushed.`), { stage: 'push' });
+  for (const { blob, file } of blobs) {
+    const got = spawnSync('git', ['-C', vault, 'cat-file', 'blob', blob], { windowsHide: true, timeout: 120000, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    if (got.status !== 0) throw Object.assign(new Error(`git push refused: ${file} could not be read for the credential scan: ${firstLine(String(got.stderr || got.error || ''))}`), { stage: 'push' });
+    const hits = core.findSecretsInBuffer(got.stdout);
+    if (hits.length) throw Object.assign(new Error(`Refused to push ${file}: a commit waiting to go to the vault repository holds what looks like a credential (${hits.join(', ')}), even if a later commit removed it. Nothing was pushed. First undo the commits with "git reset --soft @{u}" in the vault (the file stays on this PC), then remove the credential from the file if it is still there.`), { stage: 'secret' });
   }
+}
+
+// The blobs that "git log --raw -z" lists as added or changed, each once, with the first path that
+// holds it, and every path the listing names. A submodule entry (mode 160000) names a commit, not a blob, and is refused above anyway.
+function outgoingBlobs(stdout) {
+  const parts = stdout.split('\0');
+  const seen = new Map();
+  const paths = new Set();
+  for (let i = 0; i < parts.length; i++) {
+    const meta = parts[i].replace(/^\s+/, '');
+    if (!meta.startsWith(':')) continue;
+    const file = parts[++i] || '';
+    paths.add(file);
+    const [, mode, , blob] = meta.slice(1).split(' ');
+    if (mode === '160000' || !/^[0-9a-f]{40,64}$/.test(blob || '') || /^0+$/.test(blob)) continue;
+    if (!seen.has(blob)) seen.set(blob, file);
+  }
+  return { blobs: [...seen].map(([blob, file]) => ({ blob, file })), paths };
+}
+
+// The upstream branch's commit. With none, nothing is pulled or pushed, and the message says so the
+// same way whichever step found it (issue #814, item 3).
+function upstreamOf(vault, stage) {
+  const up = git(vault, ['rev-parse', '--verify', '--quiet', '@{u}']);
+  if (up.status !== 0) throw Object.assign(new Error('Nothing was pulled or pushed: the vault\'s branch has no upstream branch. Run "git push -u origin main" in the vault once (BLUE-CHECKLIST.md step 56).'), { stage });
+  return up.stdout.trim();
 }
 
 // Commit only the synced files under the given vault paths, then pull (rebase) and push. A
@@ -1007,7 +1035,7 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   }
 }
 
-module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, isSyncedFile: core.isSyncedFile, refuseLinkedPath, REPO_ROOT };
+module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, isSyncedFile: core.isSyncedFile, refuseLinkedPath, outgoingBlobs, REPO_ROOT };
 
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; });

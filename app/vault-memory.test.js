@@ -1300,6 +1300,66 @@ test('sync: a commit made by hand is scanned for credentials and links before it
   assert.equal(git(v.bare, 'rev-parse', 'main'), before);
 });
 
+test('sync: a credential a hand commit added and a later commit removed is still refused before the push (#814)', async () => {
+  const v = makeVault();
+  const before = git(v.bare, 'rev-parse', 'main');
+  const f = path.join(v.vault, 'Mako', 'Shared', 'key.md');
+  fs.writeFileSync(f, 'ghp_' + 'k'.repeat(36) + '\n');
+  git(v.vault, 'add', 'Mako/Shared/key.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'by hand, with a key');
+  fs.writeFileSync(f, 'cleaned\n');
+  git(v.vault, 'commit', '--quiet', '-am', 'cleaned by hand');
+  // The file at HEAD is clean; the earlier commit that would go with it is not.
+  for (const args of [['sync'], ['note', '--task', 't', '--project', 'Mako', '--title', 'T', '--outcome', 'o']]) {
+    const r = await run(args, v);
+    assert.notEqual(r.code, 0, args[0]);
+    assert.match(r.err + r.out, /Refused to push Mako\/Shared\/key\.md: a commit waiting to go to the vault repository holds what looks like a credential \(.+\), even if a later commit removed it/, args[0]);
+    assert.equal(git(v.bare, 'rev-parse', 'main'), before, `${args[0]}: nothing was pushed`);
+  }
+  // A key added and the file then deleted again is caught by the commit that added it too.
+  git(v.vault, 'reset', '--quiet', '--hard', '@{u}');
+  const g = path.join(v.vault, 'Mako', 'Shared', 'gone.md');
+  fs.writeFileSync(g, 'xoxb-' + '1'.repeat(12) + '-' + 'a'.repeat(24) + '\n');
+  git(v.vault, 'add', 'Mako/Shared/gone.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'key');
+  git(v.vault, 'rm', '--quiet', 'Mako/Shared/gone.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'removed');
+  const gone = await run(['sync'], v);
+  assert.equal(gone.code, 1);
+  assert.match(gone.err, /Refused to push Mako\/Shared\/gone\.md: a commit waiting to go/);
+  assert.equal(git(v.bare, 'rev-parse', 'main'), before);
+  // The message's own fix: undo the commits; the cleaned note then syncs.
+  git(v.vault, 'reset', '--quiet', '--soft', '@{u}');
+  git(v.vault, 'reset', '--quiet');
+  const ok = await run(['sync'], v);
+  assert.equal(ok.code, 0, ok.err);
+  assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/gone.md'), 'the removed file never reached the vault repository');
+  assert.doesNotMatch(git(v.bare, 'log', '-p', 'main'), /xoxb-|ghp_/, 'no pushed commit holds either key');
+});
+
+test('sync: outgoingBlobs reads every added or changed blob once, skips submodules, and names every path', () => {
+  const a = 'a'.repeat(40);
+  const b = 'b'.repeat(40);
+  const z = '0'.repeat(40);
+  const out = [`:000000 100644 ${z} ${a} A`, 'Mako/Shared/x.md', `:100644 100644 ${a} ${b} M`, 'Mako/Shared/x.md',
+    `\n:000000 100644 ${z} ${a} A`, 'Mako/Shared/copy.md', `:000000 160000 ${z} ${'c'.repeat(40)} A`, 'Mako/sub', ''].join('\0');
+  const { blobs, paths } = vm.outgoingBlobs(out);
+  assert.deepEqual(blobs, [{ blob: a, file: 'Mako/Shared/x.md' }, { blob: b, file: 'Mako/Shared/x.md' }]);
+  assert.deepEqual([...paths].sort(), ['Mako/Shared/copy.md', 'Mako/Shared/x.md', 'Mako/sub']);
+  assert.deepEqual(vm.outgoingBlobs('').blobs, [], 'no commits, no blobs');
+});
+
+test('sync and note: with no upstream branch the message says nothing was pulled or pushed, whichever step finds it (#814)', async () => {
+  const v = makeVault();
+  git(v.vault, 'branch', '--quiet', '--unset-upstream');
+  for (const args of [['sync'], ['note', '--task', 't', '--project', 'Mako', '--title', 'T', '--outcome', 'o']]) {
+    const r = await run(args, v);
+    assert.notEqual(r.code, 0, args[0]);
+    assert.match(r.err + r.out, /Nothing was pulled or pushed: the vault's branch has no upstream branch\. Run "git push -u origin main"/, args[0]);
+    assert.doesNotMatch(r.err + r.out, /git push refused: the vault's branch|git pull failed: the vault's branch/, args[0]);
+  }
+});
+
 test('sync: only text notes go to the vault repository; pictures, videos, briefs and summaries stay on the PC and are counted', async () => {
   const v = makeVault();
   const shared = path.join(v.vault, 'Mako', 'Shared');
