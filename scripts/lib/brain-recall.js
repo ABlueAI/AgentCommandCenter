@@ -123,6 +123,30 @@ function answerAll(questions, cands) {
 }
 
 /**
+ * A checker for an answer's source: true when it is a URL, or a [[link]] or path to a note that
+ * exists in one of `dirs`. The automatic answers and a session's answers go through the same one, so
+ * a fact citing a note that doesn't exist is unsourced either way.
+ */
+function sourceChecker(dirs) {
+  const notes = new Set(dirs.flatMap((d) => listNotes(d)).map((r) => r.toLowerCase()));
+  const names = new Set([...notes].map((r) => r.split('/').pop().replace(/\.md$/, '')));
+  return (s) => {
+    if (typeof s !== 'string' || !s.trim()) return false;
+    if (/^https?:\/\/\S+$/.test(s.trim())) return true;
+    const link = /^\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/.exec(s.trim());
+    const p = (link ? link[1] : s.trim()).replace(/\\/g, '/').toLowerCase();
+    return notes.has(p) || notes.has(`${p}.md`) || names.has(p.split('/').pop().replace(/\.md$/, ''));
+  };
+}
+
+/** Blank every source in `answers` that `real` doesn't accept (the answer stays, unsourced). */
+function checkSources(answers, real) {
+  const out = {};
+  for (const [id, a] of Object.entries(answers)) out[id] = a ? { text: a.text, source: real(a.source) ? a.source : '' } : null;
+  return out;
+}
+
+/**
  * A session's own answers ({ "<id>": { answer, source } }), as { id: { text, source } }. Every key
  * must be a question id (a file keyed wrong would score 0 without a word). A source counts when it
  * is a URL, or a [[link]] or path to a note that exists in one of `dirs` (after the pass, the brain
@@ -136,15 +160,7 @@ function loadAnswers(file, dirs, questions) {
   const ids = new Set(questions.map((q) => q.id));
   const unknown = Object.keys(doc).filter((k) => !ids.has(k));
   if (unknown.length) throw new Error(`answers file ${label} has ${unknown.length} key(s) that are not question ids`);
-  const notes = new Set(dirs.flatMap((d) => listNotes(d)).map((r) => r.toLowerCase()));
-  const names = new Set([...notes].map((r) => r.split('/').pop().replace(/\.md$/, '')));
-  const real = (s) => {
-    if (typeof s !== 'string' || !s.trim()) return false;
-    if (/^https?:\/\/\S+$/.test(s.trim())) return true;
-    const link = /^\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/.exec(s.trim());
-    const p = (link ? link[1] : s.trim()).replace(/\\/g, '/').toLowerCase();
-    return notes.has(p) || notes.has(`${p}.md`) || names.has(p.split('/').pop().replace(/\.md$/, ''));
-  };
+  const real = sourceChecker(dirs);
   const out = {};
   for (const [id, a] of Object.entries(doc)) {
     out[id] = a && typeof a.answer === 'string' ? { text: a.answer, source: real(a.source) ? a.source : '' } : null;
@@ -180,10 +196,10 @@ function run(o) {
   const notes = { before: null, after: null };
   let before, after;
   if (o.answersBefore) before = loadAnswers(o.answersBefore, [o.vault], questions);
-  else { const p = plainCandidates(o.vault); notes.before = { read: p.read, skipped: p.skipped }; before = answerAll(questions, p.cands); }
+  else { const p = plainCandidates(o.vault); notes.before = { read: p.read, skipped: p.skipped }; before = checkSources(answerAll(questions, p.cands), sourceChecker([o.vault])); }
   if (o.answersAfter) after = loadAnswers(o.answersAfter, [o.brain, o.vault], questions);
-  else { const b = brainCandidates(o.brain, today); notes.after = { read: b.read, skipped: b.skipped }; after = answerAll(questions, b.cands); }
+  else { const b = brainCandidates(o.brain, today); notes.after = { read: b.read, skipped: b.skipped }; after = checkSources(answerAll(questions, b.cands), sourceChecker([o.brain, o.vault])); }
   return Object.assign(compare(questions, before, after), { notes, answered: { before: answered(before), after: answered(after) } });
 }
 
-module.exports = { QUESTION_COUNT, loadQuestions, plainCandidates, brainCandidates, answerAll, loadAnswers, compare, run };
+module.exports = { QUESTION_COUNT, loadQuestions, plainCandidates, brainCandidates, answerAll, sourceChecker, loadAnswers, compare, run };

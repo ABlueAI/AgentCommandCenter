@@ -50,23 +50,40 @@ function frontMatter(lines) {
 }
 
 /**
- * One `- [fact] text (key: value; key: value)` observation. The context is the last parenthesis
- * group at the end of the line (basic-memory's observation context). Returns null for a line that
- * isn't a fact, else { fields }.
+ * Where the context starts: the `(` that matches the `)` ending `rest`, counting nested pairs, so a
+ * source such as `[[Marina call (November)]]` stays inside it. -1 when `rest` doesn't end in `)` or
+ * its parentheses don't balance. One pass from the end: linear time.
+ */
+function contextStart(rest) {
+  if (!rest.endsWith(')')) return -1;
+  let depth = 0;
+  for (let i = rest.length - 1; i >= 0; i--) {
+    const c = rest.charCodeAt(i);
+    if (c === 41) depth += 1; // )
+    else if (c === 40) { depth -= 1; if (depth === 0) return i; } // (
+  }
+  return -1;
+}
+
+/**
+ * One `- [fact] text (key: value; key: value)` observation. The context is the parenthesis group
+ * that ends the line (basic-memory's observation context); parentheses inside it, such as in a
+ * source's note name or URL, are allowed when they pair up. Returns null for a line that isn't a
+ * fact, else { text, fields }.
  */
 function readFact(line) {
   const m = FACT.exec(line);
   if (!m) return null;
   const rest = m[1];
   const fields = {};
-  const ctx = /\(([^()]*)\)\s*$/.exec(rest);
-  if (ctx) {
-    for (const part of ctx[1].split(';')) {
+  const start = contextStart(rest);
+  if (start >= 0) {
+    for (const part of rest.slice(start + 1, -1).split(';')) {
       const kv = /^\s*([a-z_]+)\s*:\s*(.*?)\s*$/.exec(part);
       if (kv) fields[kv[1]] = kv[2];
     }
   }
-  const text = (ctx ? rest.slice(0, ctx.index) : rest).trim();
+  const text = (start >= 0 ? rest.slice(0, start) : rest).trim();
   return { text, fields };
 }
 

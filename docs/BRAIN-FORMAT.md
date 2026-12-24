@@ -62,7 +62,9 @@ created: "2026-12-20"
 
 - `type: "brain-note"`, `tier` and, for the archive, `topic` are required; `title` and `created`
   are basic-memory's own fields.
-- Every fact is a `- [fact]` observation whose context holds `key: value` pairs split by `;`:
+- Every fact is a `- [fact]` observation whose context (the parenthesis group that ends the line;
+  parentheses inside it, as in `[[Marina call (November)]]` or a URL, are fine when they pair up)
+  holds `key: value` pairs split by `;`:
   - `source`: where the fact came from: a `[[note]]` link, a URL, or a path. Required.
   - `valid_at`: the day it became true, `YYYY-MM-DD`. Required.
   - `invalid_at`: the day it stopped being true, empty or missing while it is still true; never
@@ -127,7 +129,9 @@ gives at least as many answers that are right and cite a source.
   (`valid_at` on or before it, and no `invalid_at`, or one after it; `--today` sets the day), is a
   candidate, ranked the same way; the best fact is the answer and its own `source` is the source.
   Notes the checker doesn't file are not used, and their count is printed.
-- An answer counts when it matches `expect`, doesn't match `stale`, and has a source.
+- An answer counts when it matches `expect`, doesn't match `stale`, and has a source that
+  resolves: a URL, or a note that exists, checked the same way for these answers as for a
+  session's below.
 - `--answers-before <file> --answers-after <file>` scores answers a Claude session wrote instead
   (`{ "<id>": { "answer", "source" } }`), so the real run can use a session that reads the search
   results. Every key must be a question id, or the run stops (exit 2). A source counts when it is

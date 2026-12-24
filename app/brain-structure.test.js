@@ -49,6 +49,16 @@ try {
   assert(p('- [fact] X (source: a; valid_at: 2026-10-01; invalid_at: 2026-09-01; trust: notes)').includes('ends-before-it-starts'), 'a fact that ends before it starts is refused');
   assert(p('- [fact] X (source: a; valid_at: 2026-10-01; trust: rumour)').includes('bad-trust'), 'a trust tier outside the four is refused');
   assert(F.TRUST_TIERS.join() === 'confirmed,notes,tool,untrusted', 'the four trust tiers are GBrain\'s');
+  const paren = F.readFact('- [fact] The call went well (source: [[Marina call (November)]]; valid_at: 2026-11-03; trust: notes)');
+  assert(paren && paren.text === 'The call went well' && paren.fields.source === '[[Marina call (November)]]' && F.factProblems(paren).length === 0, 'a source with parentheses in its note name keeps the whole context (Codex finding on 1c1dd98)');
+  const url = F.readFact('- [fact] Y (source: https://example.com/wiki/Boat_(sail); valid_at: 2026-11-03; trust: tool)');
+  assert(url && url.text === 'Y' && url.fields.source === 'https://example.com/wiki/Boat_(sail)' && F.factProblems(url).length === 0, 'a URL with parentheses is read whole');
+  const inText = F.readFact('- [fact] Tea (green) is best (source: a; valid_at: 2026-11-03; trust: notes)');
+  assert(inText && inText.text === 'Tea (green) is best' && inText.fields.source === 'a', 'parentheses in the fact text stay in the text');
+  assert(F.readFact('- [fact] Odd ) one (source: a; valid_at: 2026-11-03; trust: notes)').fields.source === 'a', 'a stray ) in the text does not hide the context');
+  assert(p('- [fact] Unbalanced source: a) ').join() === 'no-source,no-date,no-trust', 'a line whose parentheses never pair has no context');
+  const longT = Date.now(); F.readFact(`- [fact] ${'('.repeat(200000)}x)`); F.readFact(`- [fact] x${')'.repeat(200000)}`);
+  assert(Date.now() - longT < 2000, 'the context search stays fast on 200,000 parentheses');
 
   process.stdout.write('\nthe checker on the made-up brain\n');
   const r = F.checkBrain(BRAIN);
@@ -163,6 +173,17 @@ try {
   }
   const bad = R.run({ questions: QUESTIONS, vault: VAULT, brain: nb, today: TODAY });
   assert(bad.after === 0 && bad.verdict === 'fail', 'facts without a source count for nothing, and the verdict is fail');
+  // A brain whose facts cite notes that don't exist answers nothing that counts either (Codex finding on 1c1dd98).
+  const ghost = copyBrain();
+  for (const rel of F.listNotes(ghost)) {
+    const f = path.join(ghost, ...rel.split('/'));
+    fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(/source: [^;]+;/g, 'source: [[nonexistent-source]];'));
+  }
+  assert(F.checkBrain(ghost).filed === 5, 'the made-up brain with ghost sources still files (the checker reads format, not links)');
+  const gr = R.run({ questions: QUESTIONS, vault: VAULT, brain: ghost, today: TODAY });
+  assert(gr.after === 0 && gr.verdict === 'fail' && gr.answered.after === 20, 'automatic answers citing a note that does not exist are unsourced: after is 0 and the verdict fails');
+  const real = R.sourceChecker([VAULT]);
+  assert(real('[[2026-11-20]]') && real('Daily/2026-11-20.md') && real('https://example.com/a') && !real('[[nonexistent-source]]') && !real(''), 'the source checker accepts a vault note link, a path and a URL, and refuses a missing note');
   // An ended fact is not today's answer, but it was before it ended.
   const early = R.run({ questions: QUESTIONS, vault: VAULT, brain: BRAIN, today: '2026-10-01' });
   assert(early.perQuestion.find((x) => x.id === 'q02').after === false, 'on a day before the change, the brain gives the old fact (which the key marks stale)');
