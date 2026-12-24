@@ -10,8 +10,8 @@
 // Mako's: which files are listed, what is refused, and that nothing is lost by a restart. With
 // --artifacts it writes the pictures map-1 to map-7. Every name in them is made up.
 //
-// Five parts, each with its own Mako and its own folders, so app/brain-map-app.test.js runs them side
-// by side: `look` (flying around by mouse), `views` (wheel, Find, tasks, the shark switch), `files`
+// Five parts, each with its own Mako and its own folders, so app/brain-map-app.test.js runs each on
+// its own, in turn on Windows and two at a time elsewhere: `look` (flying around by mouse), `views` (wheel, Find, tasks, the shark switch), `files`
 // (what is listed, what is refused, new files) and `restart` (add, drop, undo, a restart, a lost
 // folder, damaged settings), `edges` (a box that hides, resizes or closes, a save that fails, all
 // places taken). They draw the map in a small box away from the window's corner, as the
