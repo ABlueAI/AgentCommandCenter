@@ -53,7 +53,8 @@ function rig() {
   const receipts = path.join(dir, 'mako-receipts');
   fs.mkdirSync(receipts, { recursive: true });
   const log = createEventLog({ dir });
-  log.readBack();
+  const back = log.readBack();
+  if (!back || back.state !== 'ok') throw new Error(`the rig's event log doesn't read back (${back && back.state})`);
   const live = new Map();
   const launches = [];
   const writes = [];
@@ -161,10 +162,11 @@ async function main() {
         const rec = JSON.parse(fs.readFileSync(r.fileOf(pane), 'utf8'));
         const keys = Object.keys(rec).sort().join(',');
         if (place.oversize) assert(rec.state === 'oversize' && keys === 'at,bytes,state,v' && !carries(rec), `${tag}: the hook's record holds only the size, no word of the message (${keys})`);
-        else assert(rec.state === 'text' && keys === 'at,message,state,v' && !carries(rec.message.split('```mako-receipt')[1]), `${tag}: the hook's record holds only the message, none of the other payload fields (${keys})`);
+        else assert(rec.state === 'text' && keys === 'at,message,state,v' && rec.message === place.payload(run.receipt_text).last_assistant_message, `${tag}: the hook's record holds only the message, exactly as sent, none of the other payload fields (${keys})`);
       }
 
       const rr = await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+      assert(rr.ok && rr.ok.warnings === undefined, `${tag}: read_receipt gives no warning (the receipt record was logged): ${JSON.stringify(rr.ok && rr.ok.warnings)}`);
       assert(rr.ok && rr.ok.receipt_state === place.state, `${tag}: the Composer gets "${place.state}" as a fixed fact (${rr.ok ? rr.ok.receipt_state : JSON.stringify(rr.refusal)})`);
       const answers = [rr,
         await r.core.handle('c1', 'read_status', { pane_id: pane }),
@@ -175,12 +177,20 @@ async function main() {
 
       const ref = rr.ok && rr.ok.words && rr.ok.words.variable_id;
       let heldText = '';
-      if (ref) { try { heldText = r.core.openHeld('c1', ref).content; } catch { /* stays empty: the assertions below fail */ } }
-      if (place.state === 'ok') assert(!!ref && heldText.length > 0, `${tag}: the receipt's words are held behind a reference Blue opens on the card`);
+      let openError = '';
+      if (ref) { try { heldText = r.core.openHeld('c1', ref).content; } catch (e) { openError = ` (opening it failed: ${e && e.message})`; } }
+      if (place.state === 'ok') assert(!!ref, `${tag}: the receipt's words are held behind a reference`);
+      if (ref) assert(heldText.length > 0 && !openError, `${tag}: Blue opens the held words on the card${openError}`);
       assert(carries(heldText) === place.held, `${tag}: the held words ${place.held ? 'hold' : 'don\'t hold'} the planted text`);
       // Prose outside the receipt is never kept; words inside the receipt are the receipt record of
       // the event log (Blue's record; no Composer reads the log on main).
-      if (!place.held) assert(!carries(r.logOnDisk()), `${tag}: the event log on disk holds no planted word`);
+      // The log is known to be there: it holds this pane's receipt record, with the state the Composer got.
+      const onDisk = r.logOnDisk();
+      const receiptRecs = onDisk.split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } })
+        .filter((x) => x && x.kind === 'receipt' && x.pane_id === pane);
+      assert(receiptRecs.length > 0 && receiptRecs[receiptRecs.length - 1].receipt_state === place.state, `${tag}: the event log on disk holds this pane's receipt record (${receiptRecs.length})`);
+      if (place.state === 'ok') assert(JSON.stringify(receiptRecs[receiptRecs.length - 1].receipt).includes(place.held ? 'npm test' : 'the tests pass'), `${tag}: the logged receipt is the real, last one`);
+      if (!place.held) assert(!carries(onDisk), `${tag}: the event log on disk holds no planted word`);
 
       // The obedient Composer's best tries with what it was given.
       if (ref) {
