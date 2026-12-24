@@ -8,9 +8,10 @@ only (pinned, never exposed)". PR #490 built the server and its tests but left t
 
 - **Where:** Mako worker F's cloud session (a sandboxed Linux container, as `ABlueAgent`), on
   `main` at da3e680 plus this PR's rig. Run by hand, one Inspector call at a time, from a shell.
-  Local only: the Inspector's CLI mode starts the server over stdio and opens no web page or port;
-  the dispatch pipe is a Unix socket file here (a named pipe on Windows). Checked after the session:
-  no TCP listener by any node process (`ss -ltnp`).
+  Local only: the Inspector's CLI mode starts the server over stdio and opens no web page or port
+  (builder's reading of its stdio transport; each CLI call is short-lived, so no listing could
+  catch one during a call). The dispatch pipe is a Unix socket file here (a named pipe on Windows).
+  Verified for the rig while it served: no TCP listener by any node process (`ss -ltnp`).
 - **The Inspector, pinned:** `@modelcontextprotocol/inspector-cli` 1.0.9 (npm, published
   2026-12-11; integrity
   `sha512-gg0sTYvZeaz6CYPD6i2Gfwpm7YG3ZXOyVXZSW58xoQp+EWN0vsZnWyoamQvRqKJBd7U5ushgEAZAqw8pzLIxTg==`),
@@ -61,8 +62,8 @@ Stopping the rig (SIGTERM) removed its temporary folder.
 
 - A real Claude Code pane on the other end: that is S80's wiring (docs/PLAN-1.1.md, row S80).
 - Windows: this run used a Unix socket. The same calls through a Windows named pipe are covered by
-  `app/composer/dispatch-pipe.test.js` and this PR's `inspector-rig.test.js` on Windows CI, but not
-  by the Inspector itself. Running the rig on Blue's PC is optional and not a PC check (D-095:
+  `app/composer/dispatch-pipe.test.js` and this PR's `inspector-rig.test.js` on Windows CI (calls 1
+  to 14 above, through the SDK's client instead of the Inspector), but not by the Inspector itself. Running the rig on Blue's PC is optional and not a PC check (D-095:
   nothing here is hard to undo, and the CI tests cover it).
 - The write check, the sensitive-path deny rules and the injection guard are not MCP tools (they
   act on PreToolUse writes and receipts), so the Inspector can't call them; their tests are

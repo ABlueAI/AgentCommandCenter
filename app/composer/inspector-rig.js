@@ -87,7 +87,7 @@ async function buildRig(o, dir) {
     lastMessage: () => undefined,
     mintSessionId: () => crypto.randomUUID(),
     isPaused: () => Boolean(core && core.isPaused()),
-  }), createLlmGuard({ detector: standInDetector(), masker: createSecretMasker() }), (e) => say(`[rig] LLM Guard: ${e && e.kind}`));
+  }), createLlmGuard({ detector: standInDetector(), masker: createSecretMasker() }), (e) => say(`[rig] LLM Guard: ${JSON.stringify(e)}`));
   const sendPath = createSendPath({
     // The send path's own write reaches the same stand-in panes (the test rig's shape).
     write: (id) => (live.has(id) ? { ok: true } : { ok: false, reason: 'gone' }),
@@ -102,7 +102,7 @@ async function buildRig(o, dir) {
     repos: () => [REPO],
     sendPath,
     sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))),
-    onEvent: (e) => say(`[rig] event ${e && e.type}`),
+    onEvent: (e) => say(`[rig] event ${JSON.stringify(e)}`),
     worktreeOf: () => path.join(dir, 'worktree'),
     buildMode: () => effectiveMode({ mode: 'steady' }, new Date()),
   });
@@ -110,18 +110,21 @@ async function buildRig(o, dir) {
   const pipeName = process.platform === 'win32' ? buildPipeName(suffix, { platform: 'win32' }) : buildPipeName(suffix, { platform: process.platform, socketDir: dir });
   let pipe = null;
   const tokens = createTokenRegistry({ onRevoke: (id) => pipe && pipe.dropCaller(id) });
-  pipe = createDispatchPipe({ net, pipeName, tokens, serve: (id) => createDispatchMcpServer(core, id), log: (l) => say(l) });
+  // The token is minted before the pipe starts, so nothing after the start can fail and leave it listening.
+  const token = tokens.mint({ caller_id: o.callerId || 'composer-inspector' });
+  pipe = createDispatchPipe({ net, pipeName, tokens, serve: (id) => createDispatchMcpServer(core, id), log: (l) => say(l),
+    // A pipe that fails after it started is said out loud, so nobody tests a dead server.
+    onFatal: (code) => { say(`[rig] the dispatch pipe failed after it started (${code}): stop the rig and start it again`); process.exitCode = 1; } });
   const started = await pipe.start();
   if (!started || !started.ok) throw new Error(`the dispatch pipe did not start: ${started && started.error}`);
-  const token = tokens.mint({ caller_id: o.callerId || 'composer-inspector' });
   return {
     core,
     pipeName,
     token,
     dir,
     async stop() {
-      await pipe.stop();
-      fs.rmSync(dir, { recursive: true, force: true });
+      // The folder goes even if closing the pipe fails; either failure reaches the caller.
+      try { await pipe.stop(); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   };
 }
@@ -130,7 +133,12 @@ async function main() {
   const rig = await createRig();
   process.stdout.write(`MAKO_DISPATCH_PIPE=${rig.pipeName}\nMAKO_DISPATCH_TOKEN=${rig.token}\n`);
   process.stdout.write('Serving until Ctrl+C (stand-in panes; nothing listens on a port).\n');
-  const end = () => { rig.stop().finally(() => process.exit(0)); };
+  const end = () => {
+    rig.stop().then(() => process.exit(process.exitCode || 0), (e) => {
+      process.stderr.write(`inspector-rig: stop failed: ${e && e.stack ? e.stack : e} (folder ${rig.dir})\n`);
+      process.exit(1);
+    });
+  };
   process.on('SIGINT', end);
   process.on('SIGTERM', end);
 }
