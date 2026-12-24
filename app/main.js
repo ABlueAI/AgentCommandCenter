@@ -3414,7 +3414,7 @@ const lanePaneCalls = createLanePaneCalls({
 });
 const lanePtyStart = createLanePtyStart({
   lanes,
-  onStarted: (paneId, fields) => lanePaneCalls.noteLanePane(paneId, fields),
+  onStarted: (paneId, fields, where) => lanePaneCalls.noteLanePane(paneId, fields, where),
   senderRefusal: (e) => ipcSenderRefusal('pty-start', e),
   repoDir: (name) => (railRepoNames().includes(name) ? path.join(loadSettings().projectsRoot, name) : null),
   validRoles: VALID_ROLES,
@@ -3527,6 +3527,8 @@ const composerApp = createComposerApp({
     : null),
   getSafePhrase,
   paneCalls: { write: lanePaneCalls.write, status: lanePaneCalls.status, readReceipt: lanePaneCalls.readReceipt },
+  // S80 part 2b: each lane pane's own worktree, so a worker's write is checked against it.
+  worktreeOf: (paneId) => lanePaneCalls.worktreeOf(paneId),
   launch: (req) => lanes.launch(req),
   mintSessionId: () => crypto.randomUUID(),
   fencedRoles: FENCED_ROLES,

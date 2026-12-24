@@ -230,6 +230,18 @@ function rig(o) {
     assert.equal((await answer).pane_id, 'pty3');
   });
 
+  await test('onStarted hears the lane\'s worktree with a worktree, and null without one', async () => {
+    const heard = [];
+    const r = rig({ makeWorktree: async () => ({ ok: true, dir: WT }), onStarted: (id, f, where) => heard.push(where) });
+    r.lanes.launch(req());
+    await r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id);
+    const r2 = rig({ onStarted: (id, f, where) => heard.push(where) });
+    r2.lanes.launch(req());
+    r2.handler.handle(TRUSTED, {}, 'pty2', r2.asked[0].request_id);
+    assert.deepEqual(heard, [{ worktree: WT }, { worktree: null }]);
+    assert.ok(Object.isFrozen(heard[0]));
+  });
+
   await test('a worktree that is refused, malformed, rejected or thrown refuses the lane, starts nothing and says so in Logs', async () => {
     const cases = [
       [() => ({ ok: false, reason: 'worktree-creation-failed\nsecond line' }), /lane worktree not made \[worktree-creation-failed second line\]/],
@@ -326,7 +338,8 @@ function rig(o) {
     assert.match(wiring, /fencedRoles: FENCED_ROLES/);
     assert.match(wiring, /start: startPtyPane/);
     assert.match(wiring, /log: \(line\) => tlog\(line, 'error'\)/, 'its refusals reach Logs as errors');
-    assert.match(wiring, /onStarted: \(paneId, fields\) => lanePaneCalls\.noteLanePane\(paneId, fields\)/);
+    assert.match(wiring, /onStarted: \(paneId, fields, where\) => lanePaneCalls\.noteLanePane\(paneId, fields, where\)/);
+    assert.match(main, /\n  worktreeOf: \(paneId\) => lanePaneCalls\.worktreeOf\(paneId\),\n/, "the Composer reads each lane's worktree from the lane pane calls");
     assert.match(wiring, /railRepoNames\(\)\.includes\(name\)/, 'the folder is a repository on the rail, from main\'s own list');
     // S80 part 2b: each lane's worktree is made by the New agent dialog's own path, and no lane is
     // ever started with worktrees switched off or in the shared checkout.

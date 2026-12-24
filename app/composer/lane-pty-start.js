@@ -142,6 +142,7 @@ function createLanePtyStart(deps) {
   }
 
   function startLane(event, opts, paneId, requestId, built, fields) {
+    const where = Object.freeze({ worktree: d.makeWorktree ? opts.cwd : null });
     let res;
     try { res = d.start(event, opts, paneId, Object.freeze({ sessionId: built.sessionId, tier: built.tier })); } catch (err) {
       answer(lanes.failed, requestId, REASON.START_THREW);
@@ -152,7 +153,7 @@ function createLanePtyStart(deps) {
       // Composer, so the lane is told it failed, with a reason that says a pane may be running.
       let noted = true;
       if (d.onStarted) {
-        try { d.onStarted(res.id, fields); } catch (err) {
+        try { d.onStarted(res.id, fields, where); } catch (err) {
           noted = false;
           log(`[composer] lane pane ${sliceWhole(String(res.id), 40)} started but not noted as a lane pane [${(err && err.name) || 'error'}]`);
         }
