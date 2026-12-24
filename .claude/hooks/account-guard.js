@@ -516,6 +516,26 @@ function matchParen(s, open, ctx) {
   return s.length;
 }
 
+// True when a `${...}` in the text holds a quote or a backtick before its closing `}`, or never
+// closes (issue #840). Bash reads the quotes inside a `${...}` by rules of their own (within double
+// quotes they pair up inside the braces, and some operators take single quotes as quotes), which
+// the splitter below doesn't follow, so it could end a string where bash doesn't. Such a script
+// gets the text scan too (scanCommand marks it unbalanced). The walk is one linear pass over the
+// whole text in every quoting context, so it may also flag text bash reads as data: that only adds
+// the text scan, never removes a check. A backslash escapes the next character, as bash's does.
+function bracedExpansionHoldsQuote(s) {
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '\\') { i++; continue; }
+    if (c === '$' && s[i + 1] === '{') { depth++; i++; continue; }
+    if (depth === 0) continue;
+    if (c === '}') depth--;
+    else if (c === '"' || c === "'" || c === '`') return true;
+  }
+  return depth > 0;
+}
+
 // Split a shell command line into simple commands (arrays of words). Quote-aware, so text inside
 // quotes (a commit message, an echo) is never mistaken for a command; command substitutions
 // (`$(...)`, backticks) are split out as commands of their own, since the shell runs them.
@@ -1421,6 +1441,11 @@ function scanCommand(command, depth, mode, work) {
   // The alias names a `git config` (or GIT_CONFIG_* assignment) in this tool call defines (issue #337).
   if (depth === 0 && !work.aliasNames) work.aliasNames = scriptAliasNames(script);
   const ctx = scanContext(work);
+  // Every script scanned, a nested `bash -c` or `eval` text included (issue #840).
+  if (mode !== 'ps') {
+    charge(work, script.length);
+    if (bracedExpansionHoldsQuote(script)) ctx.unbalanced = true;
+  }
   const hits = [];
   const split = mode === 'ps' ? splitPowerShell : splitCommands;
   for (const words of split(script, depth, ctx)) {

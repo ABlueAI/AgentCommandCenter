@@ -1781,5 +1781,46 @@ assert(fs.existsSync(path.join(REPO_ROOT, '.claude', 'hooks', 'account-guard.js'
     "the known-gaps list doesn't name `gh -R x api`, which the hook reads (issue #271)");
 }
 
+// Issue #840 (security, CRITICAL; title and severity only in public text). A `${...}` that holds a
+// quote can make the splitter end a string where bash doesn't, so such a script also gets the text
+// scan. Break-it cases: each runs the guarded command in bash 5.2, and the guard must report it.
+{
+  const hidden = [
+    [`echo "\${x#'"'}"; gh pr create #'`, 'gh pr create'],
+    [`echo "\${x#'"'}"; git push origin HEAD #'`, 'git push'],
+    [`echo "\${x%'"'}" && gh pr merge 5 #'`, 'gh pr merge'],
+    [`echo "\${x#\\}'"'}"; gh pr ready 3 #'`, 'gh pr ready'],
+    [`echo "\${x##'"'}"
+gh pr create #'`, 'gh pr create'],
+    [`bash -c 'echo "\${x#'"'"'"'"'"'}"; gh pr create #'"'"''`, 'gh pr create'],
+    [`echo "\${x:-\${y#'"'}}"; gh pr create #'`, 'gh pr create'],
+  ];
+  for (const [cmd, want] of hidden) {
+    assert(guard.findGuardedCommand(cmd) === want, `#840: ${JSON.stringify(cmd)} -> ${want}`);
+  }
+  // Plain `${...}` with no quote inside keeps the parse alone (no text scan, so text in quotes stays text).
+  const plain = [
+    `echo "\${HOME}/a" 'gh pr merge 5' && ls`,
+    `git commit -m "\${MSG} (gh pr create later)"`,
+    `echo "\${x#'"'}"`,
+  ];
+  for (const cmd of plain) {
+    assert(guard.findGuardedCommand(cmd) === null, `#840: ${JSON.stringify(cmd)} -> not guarded`);
+  }
+  // The same cases in a real bash, where one is on PATH: bash runs the guarded command each time, so
+  // these are real misses on the code before this fix, not made-up ones.
+  const bash = process.platform === 'win32' ? null : spawnSync('bash', ['--version'], { encoding: 'utf8' });
+  if (bash && bash.status === 0) {
+    const stub = 'gh(){ echo "RAN gh $*"; }; git(){ echo "RAN git $*"; }; ';
+    for (const [cmd, want] of hidden) {
+      if (cmd.startsWith('bash -c')) continue; // the inner bash has no stub functions
+      const out = spawnSync('bash', ['-c', stub + cmd], { encoding: 'utf8' }).stdout || '';
+      assert(out.includes(`RAN ${want}`), `#840: bash runs ${want} in ${JSON.stringify(cmd)}`);
+    }
+  } else {
+    process.stdout.write('  - #840: no bash on PATH (or Windows), the bash cross-check is skipped\n');
+  }
+}
+
 process.stdout.write(`\naccount-guard: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
