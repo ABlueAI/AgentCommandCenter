@@ -150,6 +150,10 @@ const HOME_PATH_ALLOWLIST = {
   'docs/SMART-APP-CONTROL-AND-DISTRIBUTION.md': [1, HISTORICAL_DOC],
   'app/pane-status/pane-status-version.js': [7, 'comments recording the measured Claude install path'],
   'app/pane-status/pane-status-resolution.test.js': [1, 'a comment recording the measured Claude install path'],
+  // UI UX Pro Max's pinned data (issue #734): upstream's example strings, byte for byte at
+  // 4f2dbb6 (app/ui-ux-pro-max-pin.test.js), so they can't be edited out without breaking the pin.
+  '.claude/skills/ui-ux-pro-max/data/stacks/avalonia.csv': [1, 'upstream example of a hard-coded path (the "don\'t" column), pinned'],
+  '.claude/skills/ui-ux-pro-max/data/stacks/laravel.csv': [1, 'upstream example route in a form action, pinned'],
 };
 
 // Compares per-file home-path counts with the allowlist. Returns a list of error strings that
@@ -404,7 +408,7 @@ section('real scan of every tracked file');
   const allowed = Object.keys(HOME_PATH_ALLOWLIST).length;
   const total = Object.values(HOME_PATH_ALLOWLIST).reduce((a, [n]) => a + n, 0);
   // Lower this together with each entry removed as a historical file is cleaned.
-  assert(allowed === 18, `the allowlist holds the expected 18 files (${allowed}, ${total} mentions)`);
+  assert(allowed === 20, `the allowlist holds the expected 20 files (${allowed}, ${total} mentions)`);
 }
 
 process.stdout.write(`\nrepo-sanitizer: ${passed} passed, ${failed} failed\n`);

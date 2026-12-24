@@ -52,11 +52,14 @@ This record was written before D-125 was recorded in the repo (PR #547). The sam
      the builder's reading beyond D-117's two listed parts (session list, pause and resume), taken
      from Claude Squad's README (its list of command-line flags); Claude Squad's auto-yes is not taken as a mode setting (D-117).
   No file, text or code from it goes into Mako (AGPL-3.0 can't go into MIT Mako, and it needs tmux).
-- **Pin: not done yet.** The three parts above come from the README and licence read on 2026-12-09
-  (Options table above), which this record did not pin to a commit; the commit read is **not
-  verified**. S95's depth check pins the Claude Squad commit those parts come from before S95's first
-  build commit, as OSS-composer.md does for S78 ("its commit not verified; S78's PR pins it"), and
-  lists any file it reads there.
+- **Pin (S95, PR #667, 2026-12-11).** The three parts above are pinned to Claude Squad's release tag
+  `v1.0.20`, commit `11630a8f08608e7cd46c0314bb33066d05de4b58` (**verified**: `git ls-remote
+  https://github.com/smtg-ai/claude-squad` on 2026-12-11 shows that tag at that commit; the branch
+  head was then `070eb9387cda2be2e64aa1a32ee81be160c457a1`). S95 read no file there: the parts are
+  design only, from the README and licence read on 2026-12-09, so no file is listed. That the README
+  read on 2026-12-09 matches this tag is the builder's reading (it was the latest release then).
+  The pin came after S95's first build commit, not before as this record asked; the build commits
+  take no code or text from it, so the order changes nothing (builder's reading).
 - **Reference only, not borrowed:** Vibe Kanban and Crystal (the options table above). Neither has modes,
   ends or pacing, and both are being shut down.
 - **Measured test (D-125 item 3).** The baseline is how Mako paces lanes today, with no mode in the

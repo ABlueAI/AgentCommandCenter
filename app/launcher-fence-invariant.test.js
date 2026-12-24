@@ -478,8 +478,20 @@ const REGIONS = [
     // Previous pin retained: 23546 / 0ea7fed938f5cd1f72b90650e232d9f5b6909f21fc8148d19a66b7df1dacb4d5
     // 23985 -> 24159 in review run 3 of the same PR: one more Logs line when a goal pane still open in
     // that folder holds the loop. Previous pin retained: 23985 / c8f6569e382890f4193c22881c920ec0c34e9bcd35f68ce0610be0d42b626c6e
-    utf16Length: 24159,
-    sha: '18d3eec424aaefde014e22c84ed97f63500fec5467b0373a4a77241d6372a6e3',
+    // Re-pinned for "Closing Mako with several agents open can crash it" (node-pty 1.2.0-beta.19),
+    // 21124 -> 21740 code units: onData sets `paneHasPrinted`, and onExit takes `exit` and, for a pane
+    // that never printed, logs paneExitBeforeOutputLine (app/pane-exit-note.js) and sends it on
+    // main-error, because beta.19 ends a failed ConPTY start as an exit where beta.12 threw to
+    // uncaughtException. That line comes after the explicit-close guard; the sender gate,
+    // classification, admission claim, command, ptyEnv block, spawn sink and failure cleanup are
+    // unchanged (app/pane-exit-note.test.js pins the new wiring).
+    // Previous pin retained: 21124 / 58f4ebe5feb6f7a5f2bb1c271bae97a66cf86e2cef71010ab5a4fef4e6ed4ae1
+    // Merged both on S47's branch (2026-12-24, worker C): 24159 (S47) and 21740 (node-pty beta.19)
+    // each grew from 21124; the merged handler holds both sets of additions and nothing else.
+    // Previous pins retained: 24159 / 18d3eec424aaefde014e22c84ed97f63500fec5467b0373a4a77241d6372a6e3
+    // and 21740 / c6b85279fcf12c6f1cfabcb5b801335c901b242fee01befb098c1705f95412ea
+    utf16Length: 24775,
+    sha: '173f4578f935c6eac67a1d01078f15f14ee6ef45e27553c63681be23b255fc36',
   },
 ];
 
@@ -682,7 +694,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
     'S09: a resumed record is reopened only after a successful spawn');
   assert(handler.indexOf('if (rec.ok || resumeSessionId) paneSessions.set(id, claudeSessionId);') > resumeAt,
     'S09: a resumed session counts as running even if its record could not be reopened');
-  assert(handler.indexOf('if (claudeSessionId) stopPaneSession(id, sessionMemoryMod.STOP_REASON.EXITED, claudeSessionId);') > handler.indexOf('p.onExit(() => {'),
+  assert(handler.indexOf('if (claudeSessionId) stopPaneSession(id, sessionMemoryMod.STOP_REASON.EXITED, claudeSessionId);') > handler.indexOf('p.onExit((exit) => {') && handler.indexOf('p.onExit((exit) => {') !== -1,
     'S08: the process exit closes only the session this launch started, as `exited`');
   // The three call sites outside pty-start. Each runs AFTER its kill, so recording can never block one.
   const kill = src.slice(mustFind(src, "ipcMain.on('pty-kill'", 'pty-kill'), src.indexOf('\n});', src.indexOf("ipcMain.on('pty-kill'")));

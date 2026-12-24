@@ -521,7 +521,7 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
     const appJs = fs.readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
     const mainJs = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace(/\r\n/g, '\n');
     const rendererExit = appJs.match(/^  cc\.onPtyExit\([\s\S]*?^  \}\);/m)[0];
-    const mainExit = mainJs.match(/^  p\.onExit\(\(\) => \{[\s\S]*?^  \}\);/m)[0];
+    const mainExit = mainJs.match(/^  p\.onExit\(\(exit\) => \{[\s\S]*?^  \}\);/m)[0];
     const mainClose = mainJs.match(/^ipcMain\.on\('pty-kill',[\s\S]*?^\}\);/m)[0];
     const mainRetire = mainJs.match(/^function retirePtyPane\([\s\S]*?^\}/m)[0];
     const STOP_REASON = require('./session-memory').STOP_REASON;
@@ -554,7 +554,8 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
         // PR #325: the exit handler acts only for the process main still owns under this pane id.
         const p = { onExit: (cb) => cb() };
         s.panes.set('pty1', p);
-        runMain(mainExit, { p, claudeSessionId: null });
+        // #815: a pane that printed, so the exit handler's "ended before it printed" line stays off.
+        runMain(mainExit, { p, claudeSessionId: null, paneHasPrinted: true });
       } else {
         terms.delete('pty1');
         // PR #325 moved the close work into retirePtyPane, which pty-kill calls for a started pane.

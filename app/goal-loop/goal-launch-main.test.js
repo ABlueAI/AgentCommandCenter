@@ -94,7 +94,7 @@ console.log('a goal pane\'s loop ends with its pane, and a stopped loop\'s file 
 const has = (text, label) => assert(main.includes(text), label);
 has('if (goalStateWritten) goalPanes.set(id, { cwd, sessionId: claudeSessionId });', 'a goal pane is recorded only after its process started and its state file was written');
 {
-  const exitAt = main.indexOf('p.onExit(() => {');
+  const exitAt = main.indexOf('p.onExit((exit) => {'); // node-pty beta.19's exit handler takes `exit` (from main)
   const endAt = main.indexOf('endGoalPane(id);', exitAt);
   assert(exitAt > 0 && endAt > exitAt && endAt < main.indexOf('win.webContents.send(\'pty-exit\'', exitAt), 'the process exit ends the pane\'s loop (its own state file goes)');
   const retire = main.indexOf('function retirePtyPane(id, stopReason) {');
