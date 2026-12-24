@@ -3374,20 +3374,29 @@ function agentRefreshFailedNote(className) {
   return note;
 }
 
+// Issue #405: what Remove sends for a worktree, or null when Mako can't remove it. An agent Mako
+// created in its own worktree folder is named by its record's id (main finds the folder itself);
+// an older <repo>-<task> sibling by its task name.
+function removeTargetOf(wt) {
+  if (wt.record && typeof wt.record.id === 'string' && wt.record.id) return { id: wt.record.id };
+  const task = taskOf(wt);
+  return task ? { task } : null;
+}
+
 // S73: live rows by status ("Needs you", "Working", "Idle"), at most MAX_VISIBLE_LIVE showing and the
 // rest scrolling inside the list; then the collapsed groups ("Automatic", "Other apps", "Finished"),
 // whose open state is remembered. A closed group renders no rows.
 function agentRowFor(item) {
   const wt = item.wt;
-  const task = taskOf(wt);
+  const target = removeTargetOf(wt);
   // wt.branch / wt.path / the label are git- or user-derived — built with safe DOM APIs, never
-  // innerHTML (finding #1). removable=false (a folder that isn't a <repo>-<task> sibling, including
-  // Mako's own worktree folder) disables Remove rather than sending an unvalidatable name (finding M1).
+  // innerHTML (finding #1). removable=false (a folder Mako did not create: no record and not a
+  // <repo>-<task> sibling) disables Remove rather than sending an unvalidatable name (finding M1).
   const row = agentDom.buildAgentRow(document, {
     status: item.status, colorClass: 'idle', label: item.label, name: item.label.text, path: wt.path,
-    provider: item.provider, removable: !!task,
+    provider: item.provider, removable: !!target,
   });
-  if (task) row.querySelector('.x').onclick = () => removeAgent(task);
+  if (target) { const x = row.querySelector('.x'); x.onclick = () => removeAgent(target, x); }
   trackBranchStatusNode(wt.path, row);
   // Issue #479: kept by worktree path, so focus on its Remove button survives a rebuild.
   if (!agentRows.has(wt.path)) agentRows.set(wt.path, row);
@@ -3494,12 +3503,12 @@ function toggleAgentGroup(id) {
 // are in view; the rest scroll inside the grid.
 function agentCardFor(item, group) {
   const wt = item.wt;
-  const task = taskOf(wt);
+  const target = removeTargetOf(wt);
   // wt.branch / wt.path are git-derived — build with safe DOM APIs, never innerHTML (finding #1).
-  // removable=false disables the card's Remove button for non-<repo>-<task> folders (finding M1).
+  // removable=false disables the card's Remove button for a folder Mako did not create (finding M1).
   const card = agentDom.buildAgentCard(document, {
     status: item.status, colorClass: 'idle', label: item.label, branchText: item.label.text, path: wt.path,
-    provider: item.provider, removable: !!task,
+    provider: item.provider, removable: !!target,
   });
   if (group) card.setAttribute('data-group', group);
   card.querySelectorAll('[data-act]').forEach((b) => {
@@ -3511,7 +3520,7 @@ function agentCardFor(item, group) {
       else if (act === 'scout') openInAppTerminal({ worktree: wt.path, role: 'codebase-scout', cli: 'claude' });
       else if (act === 'code') cc.openVscode(wt.path);
       else if (act === 'term') cc.openTerminal(wt.path);
-      else if (act === 'rm') { if (task) removeAgent(task); } // disabled button won't fire; guard anyway
+      else if (act === 'rm') { if (target) removeAgent(target, b); } // disabled button won't fire; guard anyway
     };
   });
   agentCards.set(wt.path, card);
@@ -3564,11 +3573,26 @@ const agentCards = new Map();
 // The sidebar rows on screen by worktree path (issue #479), rebuilt by every renderAgentList.
 const agentRows = new Map();
 
-async function removeAgent(task) {
+// Issue #405: the agents whose Remove is running, so a second click starts nothing.
+const removingAgents = new Set();
+
+async function removeAgent(target, button) {
   // Normalized contract: remove-agent returns { ok, error? }. On refusal (e.g. a bypassed renderer
   // sent an invalid name), surface it the same way worktreeOk() does on the create side — log +
-  // alert — instead of silently swallowing it (finding L3).
-  const res = await cc.removeAgent({ repo: state.repo, task });
+  // alert — instead of silently swallowing it (finding L3). target is { id } or { task }
+  // (removeTargetOf). The clicked button is disabled while it runs (main refuses a second request
+  // for the same id too).
+  const key = target.id ? `id:${target.id}` : `task:${target.task}`;
+  if (removingAgents.has(key)) return;
+  removingAgents.add(key);
+  if (button) button.setAttribute('disabled', '');
+  let res;
+  try { res = await cc.removeAgent(Object.assign({ repo: state.repo }, target)); }
+  catch (error) { res = { ok: false, error: (error && error.message) || String(error) }; }
+  finally {
+    removingAgents.delete(key);
+    if (button) button.removeAttribute('disabled');
+  }
   if (res && res.ok === false) {
     appendLog(`[agent] remove refused: ${res.error || 'unknown error'}\n`);
     alert(`Could not remove the worktree:\n\n${res.error || 'unknown error'}`);

@@ -35,6 +35,7 @@ class Element {
   set className(value) { this.classes = new Set(value.split(' ')); }
   setAttribute(name, value) { if (name === 'data-act') this.dataset.act = value; (this.attrs ||= {})[name] = value; }
   getAttribute(name) { return this.attrs && name in this.attrs ? this.attrs[name] : null; }
+  removeAttribute(name) { if (this.attrs) delete this.attrs[name]; }
   set innerHTML(value) { this.textContent = value; }
   set textContent(value) {
     this.children = [];
@@ -252,10 +253,12 @@ test('S73 the agent list groups by status, keeps groups closed, and re-renders w
   const prs = deferred();
   const saved = [];
   let prCalls = 0;
+  const removedById = [];
   const env = setup({
     listWorktrees: async () => trees,
     agentPrs: () => { prCalls++; return prs.promise; },
     saveSettings: async (patch) => { saved.push(patch); return { ok: true }; },
+    removeAgent: async (req) => { removedById.push(req); return { ok: true }; },
   });
   await env.evaluate("onRepoChange('R')");
   const list = env.document.querySelector('#agentList');
@@ -267,6 +270,22 @@ test('S73 the agent list groups by status, keeps groups closed, and re-renders w
   assert.equal(live.querySelectorAll('.agent-row').length, 13, 'all 13 live rows are in the list (the rest scroll)');
   assert.equal(grid.children.length, 13, 'the grid shows only live agents');
   assert.match(list.textContent, /“My <b>agent<\/b>”/, 'a typed name shows in quotation marks, as text');
+  // Issue #405: an agent with a record (Mako's own worktrees folder, not <repo>-<task>) can be removed,
+  // from its row and its card, and Remove sends only its id.
+  const namedRow = live.querySelectorAll('.agent-row').find((r) => /My <b>agent/.test(r.textContent));
+  const namedX = namedRow.querySelector('.x');
+  assert.equal(namedX.getAttribute('disabled'), null, 'a recorded agent\'s row has a working Remove');
+  namedX.onclick();
+  assert.notEqual(namedX.getAttribute('disabled'), null, 'Remove is disabled while it runs');
+  namedX.onclick();   // a second click while the first runs sends nothing
+  await nextTurn();
+  const namedCard = grid.querySelectorAll('.card').find((c) => /My <b>agent/.test(c.textContent));
+  const namedRm = namedCard.querySelectorAll('[data-act]').find((b) => b.dataset.act === 'rm');
+  assert.equal(namedRm.getAttribute('disabled'), null, 'and so does its card');
+  namedRm.onclick();
+  await nextTurn();
+  assert.equal(JSON.stringify(removedById), JSON.stringify([{ repo: 'R', id: 'abcdefgh' }, { repo: 'R', id: 'abcdefgh' }]),
+    'Remove sends { repo, id } for a recorded agent, from the row and the card');
   const heads = list.querySelectorAll('.agent-group-head');
   assert.deepEqual(heads.map((h) => h.textContent), ['▸Automatic1', '▸Other apps1'], 'collapsed groups with counts; empty groups are not shown');
   assert.equal(list.querySelectorAll('.agent-group-body').length, 0, 'closed groups render no rows');
