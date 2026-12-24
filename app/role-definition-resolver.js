@@ -6,6 +6,8 @@
 
 const path = require('path');
 const { parseRoleFrontmatter } = require('./role-frontmatter');
+// #737: the short model names in role files map to the 5.5 IDs before they reach --agents.
+const { roleModelId } = require('./claude-model-ids');
 
 const ROLE_ARG_ENV = 'MAKO_LAUNCH_ROLE_ARG';
 const ROLE_SETTINGS_ENV = 'MAKO_LAUNCH_ROLE_SETTINGS';
@@ -153,7 +155,9 @@ function createRoleDefinitionResolver(deps) {
     if (color !== undefined && !['red', 'blue', 'green', 'yellow', 'purple', 'orange', 'pink', 'cyan'].includes(color)) {
       return refuse(REASON.ROLE_INVALID_COLOR);
     }
-    const definition = { description, prompt: parsed.prompt, tools: parsed.tools, model, effort, permissionMode, color };
+    // #737: the role file's `opus` or `sonnet` starts the 5.5 model, as AGENTS.md's model rule says,
+    // not whatever newer model Claude Code reads the short name as.
+    const definition = { description, prompt: parsed.prompt, tools: parsed.tools, model: roleModelId(model), effort, permissionMode, color };
     if (parsed.disallowedTools.length) definition.disallowedTools = parsed.disallowedTools;
     const roleArg = encodeRoleArg({ [role]: definition });
     const events = Object.keys(parsed.events);

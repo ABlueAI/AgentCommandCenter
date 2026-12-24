@@ -19,4 +19,12 @@ function modelArg(name) {
   return Object.prototype.hasOwnProperty.call(MODEL_IDS, name) ? MODEL_IDS[name] : name;
 }
 
-module.exports = { MODEL_IDS, modelArg };
+// The `model` of a role definition passed through --agents (app/role-definition-resolver.js). An
+// ordinary role pane sends no --model, so the role file's `model:` decides which model the pane
+// starts on; `opus` and `sonnet` there become their full 5.5 IDs too. Any other value (none, a full
+// ID already, haiku) comes back unchanged: the resolver has already checked its characters.
+function roleModelId(model) {
+  return typeof model === 'string' && Object.prototype.hasOwnProperty.call(MODEL_IDS, model) ? MODEL_IDS[model] : model;
+}
+
+module.exports = { MODEL_IDS, modelArg, roleModelId };

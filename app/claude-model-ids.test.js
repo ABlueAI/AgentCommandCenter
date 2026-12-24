@@ -87,3 +87,83 @@ test('the launcher passes the mapped value: a role pane picked as opus starts cl
   assert.ok(!cmd('claude-opus-5-6').includes('--model'), 'a model off the list adds no --model');
   assert.ok(!cmd(undefined).includes('--model'), 'no model picked adds no --model');
 });
+
+test('roleModelId maps a role file\'s opus and sonnet, and leaves every other value alone', () => {
+  const { roleModelId } = claudeModelIds;
+  assert.equal(roleModelId('opus'), 'claude-opus-5-5');
+  assert.equal(roleModelId('sonnet'), 'claude-sonnet-5-5');
+  for (const other of [undefined, 'haiku', 'claude-opus-5-5', 'claude-sonnet-5-6', 'constructor', '__proto__']) {
+    assert.equal(roleModelId(other), other, String(other) + ' comes back unchanged');
+  }
+});
+
+// Mako main's look at PR #824 (2026-12-23): an ordinary role pane (no "Hard task") sends no --model,
+// so the model is the one in the role definition Mako passes through --agents. That definition is
+// the resolver's roleArg, which pty-start puts in MAKO_LAUNCH_ROLE_ARG for `--agents $env:...`.
+function decodeRoleArg(roleArg) {
+  // Undo encodeRoleArg's native-argv quoting (2n backslashes + \" back to n backslashes + "); JSON
+  // reads its \u escapes itself.
+  return JSON.parse(roleArg.replace(/(\\*)\\"/g, (_, run) => '\\'.repeat(run.length / 2) + '"'));
+}
+
+test('ordinary Builder, Reviewer and scout panes start the full 5.5 model from their role file', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const { createRoleDefinitionResolver } = require('./role-definition-resolver');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-737-roles-'));
+  const agents = path.join(home, '.claude', 'agents');
+  fs.mkdirSync(agents, { recursive: true });
+  const source = path.join(__dirname, '..', 'agent-roles');
+  const resolver = createRoleDefinitionResolver({
+    fsx: fs, homeDir: home, probeRegistryKey: () => ({ present: false }), managedPaths: [], managedRegistryKeys: [],
+  });
+  const expected = {
+    builder: 'claude-sonnet-5-5', reviewer: 'claude-opus-5-5', 'codebase-scout': 'claude-sonnet-5-5',
+    'source-scout': 'claude-sonnet-5-5', 'web-scout': 'claude-sonnet-5-5',
+  };
+  try {
+    for (const [role, model] of Object.entries(expected)) {
+      const text = readFileSync(path.join(source, role + '.md'), 'utf8')
+        .replace('__CC_NODE__', process.execPath.replace(/\\/g, '/'))
+        .replace('__CC_HOOK__', path.join(home, 'hook-file.js').replaceAll('\\', '/'));
+      fs.writeFileSync(path.join(agents, role + '.md'), text);
+      const resolved = resolver.resolve({ role });
+      assert.ok(resolved.ok, role + ' resolves (' + resolved.reason + ')');
+      assert.equal(decodeRoleArg(resolved.roleArg)[role].model, model, role + ' starts ' + model);
+      assert.ok(!/"model":"(opus|sonnet)"/.test(JSON.stringify(decodeRoleArg(resolved.roleArg))),
+        role + ' carries no short opus or sonnet name');
+      assert.match(text, /^model: (opus|sonnet)$/m, role + '\'s role file still says the short name: the mapping is Mako\'s');
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('an ordinary role pane\'s command sends no --model, so the role definition decides', () => {
+  const start = main.indexOf('function buildAgentCommand(');
+  const end = main.indexOf('// Video-scout: download a video', start);
+  const build = vm.runInNewContext(main.slice(start, end) + '\nbuildAgentCommand;', {
+    sessionMemoryMod: require('./session-memory'),
+    AGENT_CMD: { claude: 'claude', codex: 'codex' },
+    VALID_ROLES: new Set(['builder', 'reviewer']),
+    VALID_MODELS,
+    VALID_EFFORTS: new Set(['high']),
+    CLI_DENIED_TOOLS: [],
+    pageReaderMod: require('./page-reader'),
+    authorityArgs: require('./authority-level').authorityArgs,
+    safePhraseMod: require('./composer/safe-phrase'),
+    webScoutFenceLogPrefix: () => '',
+    openingPromptArg: require('./opening-prompt').openingPromptArg,
+    claudeModelIds,
+    ROLE_ARG_ENV: 'MAKO_LAUNCH_ROLE_ARG',
+    ROLE_SETTINGS_ENV: 'MAKO_LAUNCH_ROLE_SETTINGS',
+  });
+  const launch = { kind: 'role', role: 'builder', fenced: false };
+  const cmd = build({ role: 'builder' }, launch, null, undefined, false, { settingsArg: null });
+  assert.ok(!cmd.includes('--model'), 'no --model on an ordinary role pane: ' + cmd);
+  assert.ok(cmd.includes(' --agent builder') && cmd.includes(' --agents $env:MAKO_LAUNCH_ROLE_ARG'),
+    'the pane gets its role definition (with its mapped model) through --agents');
+  const renderer = readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8');
+  assert.ok(renderer.includes("const model = hardTask ? 'opus' : undefined;"),
+    'the New Agent dialog sends a model only for Hard task (app/renderer/app.js)');
+});
