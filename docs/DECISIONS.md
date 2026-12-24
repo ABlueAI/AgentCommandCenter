@@ -3,6 +3,25 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-23: Blue's answers of 2026-12-22 and 2026-12-23 (D-176 to D-180)
+
+Blue gave these to his main chat on 2026-12-22 and 2026-12-23; Mako main relayed them, word for
+word, in worker E's stored prompt of 2026-12-23 (not verified as typed in this session: it can't see
+that chat, and the prompt doesn't say which of the two days each was given, apart from D-179). The
+end of full tilt on 2026-12-30 at 1 PM Eastern, given with them, is not repeated here: open PR #667
+records it as D-175, with those words (verified: #667's diff to docs/DECISIONS.md, read through
+GitHub's REST API on 2026-12-24 about 03:55 UTC). If #667 closes unmerged, a later `Decisions:` PR
+records it. This entry records his answers only and adds no rule. Merging this PR approves
+it.
+
+| Decision | Blue's words |
+|---|---|
+| **D-176: the star map's real stars are bright and coloured.** On S98's star map, the stars that stand for real notes, folders and files are bright and coloured, as S98's row already reads (bright and tinted in their project's colour). | "Bright and colored" |
+| **D-177: the Composer reads the whole vault for now.** The Composer pane reads Blue's whole vault for now; in the long term he wants it to read only the Mako folder. | "The whole vault" for now; "long term i would like it to only be the Mako folder" |
+| **D-178: agents add files only to a private "Agent drafts" folder.** In connected apps, agents add files only to one private folder named "Agent drafts" (builder's reading: the one private Drive folder of D-172's fourth recommendation). | a private "Agent drafts" folder (relayed by Mako main; his exact words beyond the folder's name were not relayed) |
+| **D-179: CI keeps pictures only for failed runs.** The e2e job keeps its pictures and reports only when a check fails. PR #798 built it (merged 2026-12-23, verified: GitHub's REST API). | "yes, only save failures" (2026-12-23; verified as quoted in PR #798's TLDR) |
+| **D-180: connected apps use a separate Google account.** Connected apps sign in with a Google account made only for the agents, not Blue's own. | "Separate account" |
+
 ## 2026-12-23: full tilt for the scheduled workers, until 2026-12-30 1 PM Eastern (D-174, D-175)
 
 Blue said these in his main Mako chat on 2026-12-22 and 2026-12-23. They reached PR #667 (S95, the
