@@ -634,7 +634,12 @@ authority's "ask before commands with side effects"), only these stop for Blue:
 - a step on Blue's PCs (BLUE-CHECKLIST.md);
 - a look decision (D-183): a new screen, or a visible change to the brain tab, the shark or the star
   map, is shown to Blue as a picture beside the approved one (for a new screen, the approved screen
-  nearest it), and he picks before the PR is marked ready; small wording, spacing and bug fixes stay with the agent;
+  nearest it), and he picks before the PR is marked ready; small wording, spacing and bug fixes stay with the agent.
+  A look he has already approved doesn't stop again: a build that copies an approved picture faithfully
+  shows the two side by side, and he only confirms that they match. A pick or confirmation he gives in
+  the main chat counts as his answer once the main chat posts it on the PR word for word with its date,
+  marked as relayed (for a look decision only, an exception to "only a comment by `ABlueAI`"
+  below), so the worker goes on without waiting for a comment from him;
 - anything in a sensitive area ("Sensitive areas" below) that the task did not already authorize;
 - a hard rule that seems to conflict with the task ("Hard rules");
 - a CRITICAL finding, which the builder fixes without waiting and reports to Blue at once ("How a
