@@ -52,6 +52,15 @@ eq(N.normalizeSince(1732475100000), { since: null, fellBack: true }, 'a number i
 assert(/^Quiet hours since .+\. Agents keep working\.$/.test(N.quietBannerText('2026-11-24T19:05:00.000Z')), 'the quiet banner says since when, and that agents keep working');
 assert(/^Paused since .+\.$/.test(N.pausedBannerText('2026-11-24T19:05:00.000Z')), 'the paused banner says since when');
 
+process.stdout.write('\n#834: Pause all and Resume all act only on Blue\'s own click\n');
+eq([N.isBlueClick({ isTrusted: true, type: 'click' }), N.isBlueClick({ isTrusted: false, type: 'click' }), N.isBlueClick({ isTrusted: true }), N.isBlueClick({ isTrusted: true, type: 'keydown' }), N.isBlueClick(undefined), N.isBlueClick(null), N.isBlueClick({ isTrusted: 'true', type: 'click' })], [true, false, false, false, false, false, false], 'a real click counts; synthetic, typeless, other-type, missing and look-alike events do not');
+{
+  const src = require('fs').readFileSync(require('path').join(__dirname, 'shell-nav.js'), 'utf8');
+  assert(/pauseButton\.addEventListener\('click', onBlueClick\('Pause all',/.test(src), 'the Pause all button goes through the real-click check');
+  assert(/pausedResume\.addEventListener\('click', onBlueClick\('Resume all',/.test(src), 'the banner\'s Resume all goes through it too');
+  eq((src.match(/setPaused\(/g) || []).length, 3, 'setPaused is defined once and called only from those two buttons (the API export at the return is not a call)');
+}
+
 process.stdout.write('\ntab keyboard (WAI-ARIA tabs pattern)\n');
 eq(N.nextTabIndex('ArrowRight', 0, 3), 1, 'Right moves on');
 eq(N.nextTabIndex('ArrowRight', 2, 3), 0, 'Right wraps to the first');

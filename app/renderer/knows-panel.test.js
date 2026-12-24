@@ -188,6 +188,44 @@ process.stdout.write('knows-panel: a refused vault is named, never an empty pane
   assert(probs.textContent.includes("Couldn't read Mako/Topics/x.md: no mako-topic field"), 'a bad topic note is named');
 }
 
+process.stdout.write('knows-panel: a topic\'s sessions show their state after a restart\n');
+{
+  const hd = handlers();
+  const S = (n) => `${String(n).repeat(8)}-${String(n).repeat(4)}-4${String(n).repeat(3)}-8${String(n).repeat(3)}-${String(n).repeat(12)}`;
+  const base = { slug: 'otter', name: 'Otter', state: 'working', repo: '', next: '', holder: 'mako', sessions: [S(1), S(2), S(3), S(4), S(5)], link: 'Mako/Topics/otter.md' };
+  const sessions = [
+    { session_id: S(1), state: 'resumed', pane_id: 'p1', lane_id: 'A-1' },
+    { session_id: S(2), state: 'waiting_on_you', pane_id: null, lane_id: 'A-2' },
+    { session_id: S(3), state: 'pane_gone', pane_id: 'p3', lane_id: null },
+    { session_id: S(4), state: 'not_in_ledger', pane_id: null, lane_id: null },
+    { session_id: S(5), state: '<img src=x onerror=1>', pane_id: null, lane_id: null },
+  ];
+  const t = P.renderTopics(doc, { ok: true, topics: [{ ...base, ledger: { ok: true, sessions } }], problems: [] }, hd);
+  const rows = t.all((n) => n.getAttribute('data-session-state') !== null);
+  eq(rows.map((r) => r.getAttribute('data-session-state')), ['resumed', 'waiting_on_you', 'pane_gone', 'not_in_ledger', '<img src=x onerror=1>'], 'one line per session, in the topic\'s order');
+  eq(rows[0].textContent, "Session 11111111… (lane A-1, pane p1), at Mako's start-up: running again", 'a resumed session names its lane and pane');
+  eq(rows[1].textContent, "Session 22222222… (lane A-2), at Mako's start-up: waiting on you", 'a session waiting on Blue says so');
+  eq(rows[2].textContent, "Session 33333333… (pane p3), at Mako's start-up: pane gone", 'a lost pane says so');
+  assert(rows[3].textContent.endsWith('not on the restart card (it was not running when Mako last stopped)'), 'a session the card doesn\'t hold is named, not hidden');
+  assert(rows[4].textContent.includes('unknown state (<img src=x onerror=1>)') && rows[4].children.length === 0, 'an unknown state is shown as text, never as HTML');
+  const topicLine = t.all((n) => n.getAttribute('data-topic') === 'otter')[0];
+  assert(topicLine && topicLine.all((n) => n.getAttribute('data-session-state') !== null).length === 5, 'the sessions sit under their own topic');
+  const refused = P.renderTopics(doc, { ok: true, topics: [{ ...base, ledger: { ok: false, reason: 'the event log is not open' } }], problems: [] }, hd);
+  const r = refused.all((n) => n.getAttribute('data-ledger') === 'refused');
+  assert(r.length === 1 && r[0].textContent === "Its sessions' state after a restart can't be read: the event log is not open", 'an unreadable restart record is named on the topic');
+  assert(refused.all((n) => n.getAttribute('data-session-state') !== null).length === 0, 'and no session is shown as "not on the card" then');
+  const damaged = P.renderTopics(doc, { ok: true, topics: [{ ...base, ledger: { ok: true, problems: 2, sessions: sessions.slice(2, 4) } }], problems: [] }, hd);
+  const dl = damaged.all((n) => n.getAttribute('data-ledger') === 'problems');
+  assert(dl.length === 1 && dl[0].textContent.includes('has 2 damaged lines (see the recovery card)'), 'a restart record with damaged lines says so on the topic');
+  const dRows = damaged.all((n) => n.getAttribute('data-session-state') === 'not_in_ledger');
+  assert(dRows.length === 1 && dRows[0].textContent.endsWith('not on the restart card (it may have been on a damaged line)') && !dRows[0].textContent.includes('was not running'), 'then a missing session is never stated as "was not running"');
+  const many = Array.from({ length: 21 }, (_, i) => ({ session_id: S(i % 10), state: 'pane_gone', pane_id: null, lane_id: null }));
+  const capped = P.renderTopics(doc, { ok: true, topics: [{ ...base, ledger: { ok: true, sessions: many } }], problems: [] }, hd);
+  eq(capped.all((n) => n.getAttribute('data-session-state') !== null).length, 20, 'at most 20 session lines (the topic\'s own cap)');
+  const plain = P.renderTopics(doc, { ok: true, topics: [{ ...base, sessions: [] }], problems: [] }, hd);
+  assert(plain.all((n) => n.getAttribute('data-session-state') !== null || n.getAttribute('data-ledger') !== null).length === 0, 'a topic with no sessions shows no session lines');
+}
+
 process.stdout.write('knows-panel: a failed Open or folder choice is written where Blue clicked\n');
 {
   const answers = [];

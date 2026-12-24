@@ -30,6 +30,16 @@ function withTimeout(p, ms, label) {
 }
 function progress(line) { process.stderr.write(`[shell-harness] ${line}\n`); }
 function run(source) { return withTimeout(win.webContents.executeJavaScript(source, true), STEP_TIMEOUT_MS, 'page step'); }
+// Blue's own click: a real mouse event through Electron's input pipeline (isTrusted in the page),
+// unlike el.click() from executeJavaScript, which Interrupt must refuse (#827 item 6). The same
+// helper as brain-app-harness.js realClick.
+async function realClick(selector) {
+  const at = await run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center', inline: 'center' }); const b = el.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+  if (!at) throw new Error(`realClick: nothing matches ${selector}`);
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+  win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+  win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+}
 
 // Page-side helpers, installed before boot continues past `await cc.getSettings()`.
 const PRELUDE = `(() => {
@@ -373,6 +383,17 @@ async function scenarioRestartOld() {
   return r;
 }
 
+// #834: Blue's own click on a top-bar button, a real mouse event through Electron's input pipeline
+// (isTrusted in the page), unlike el.click() from executeJavaScript, which Pause all and Resume all
+// refuse. The same method as brain-app-harness.js realClick.
+async function trustedClick(selector) {
+  const at = await run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el || el.getClientRects().length === 0) return null; el.scrollIntoView({ block: 'center', inline: 'center' }); const b = el.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+  if (!at) throw new Error(`trustedClick: nothing shown matches ${selector}`);
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+  win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+  win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+}
+
 async function scenarioTopBar() {
   // The usage chip on every tab, the two switches (shown, disabled until S18 and S19), and the
   // banners on every tab and in the old layout, restored after a restart.
@@ -418,14 +439,19 @@ async function scenarioTopBar() {
     out.quietInOld = t.shown('#makoQuietBanner');
     out.usageInOldTopbar = t.shown('#usagePanel') && document.getElementById('usagePanel').parentNode.classList.contains('topbar');
     out.usageBeforeTheme = document.getElementById('usagePanel').nextElementSibling && document.getElementById('usagePanel').nextElementSibling.className;
-    // End now and Resume all clear them.
+    // End now clears quiet hours. Resume all from page code (el.click()) is refused (#834).
     document.getElementById('makoQuietEnd').click();
     document.getElementById('makoResumeAll').click();
     out.quietAfterEnd = t.shown('#makoQuietBanner');
-    out.pausedAfterResume = t.shown('#makoPausedBanner');
+    out.pausedAfterSyntheticResume = t.shown('#makoPausedBanner');
+    out.syntheticResumeLogged = await t.waitFor(() => t.log().includes('[shell] REFUSED: Resume all acts only on your own click (not-blue-click)'), 3000);
     await t.sleep(50);
     return out;
   })()`);
+  // Blue's own click on Resume all clears the banner.
+  await trustedClick('#makoResumeAll');
+  r.pausedAfterResume = await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000).then((ok) => !ok)`);
+  await run(`window.__t.sleep(50)`); // the save from that click reaches main before ipc.saves is read
   r.saves = ipc.saves.slice();
   await park();
   return r;
@@ -595,8 +621,16 @@ async function scenarioPauseAll() {
       win.webContents.send('pane-status-view', { paneId: waiting, state: 'attention', reason: null });
       if (await run(`window.__t.waitFor(() => window.__t.log().includes(${JSON.stringify(waiting + ' -> needs you')}), 250)`)) break;
     }
+    // #834: Pause all from page code (el.click(), isTrusted false) sends nothing and stays off.
     ipc.writes = [];
     await run(`document.getElementById('makoPauseAll').click()`);
+    await run(`window.__t.sleep(100)`);
+    out.syntheticPauseWrites = ipc.writes.length;
+    out.syntheticPauseBanner = await run(`window.__t.shown('#makoPausedBanner')`);
+    out.syntheticPauseLogged = await run(`window.__t.log().includes('[shell] REFUSED: Pause all acts only on your own click (not-blue-click)')`);
+    ipc.writes = [];
+    await trustedClick('#makoPauseAll');
+    await run(`window.__t.waitFor(() => window.__t.shown('#makoPausedBanner'), 3000)`);
     await run(`window.__t.sleep(100)`);
     out.escWrites = ipc.writes.filter((w) => w[1] === '\u001b');
     out.otherWrites = ipc.writes.filter((w) => w[1] !== '\u001b').length;
@@ -611,10 +645,27 @@ async function scenarioPauseAll() {
     out.reservedWhilePaused = ipc.reserves - reservesBefore;
     out.refusalLogged = await run(`window.__t.log().includes('refused to start a shell: Pause all is on')`);
     ipc.writes = [];
-    await run(`document.getElementById('makoResumeAll').click()`);
+    await trustedClick('#makoResumeAll');
+    await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000)`);
     await run(`window.__t.sleep(100)`);
     out.writesOnResume = ipc.writes.length;
     out.bannerAfterResume = await run(`window.__t.shown('#makoPausedBanner')`);
+    // #834: the keyboard still works. Enter on the focused Pause all, then on the banner's Resume all,
+    // gives a real click: the pause turns on and off, and no not-blue-click refusal is logged.
+    const refusalsBefore = await run(`window.__t.log().split('not-blue-click').length`);
+    const pressEnter = async (id) => {
+      win.focus();
+      win.webContents.focus();
+      await run(`document.getElementById(${JSON.stringify(id)}).focus()`);
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+      win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+    };
+    await pressEnter('makoPauseAll');
+    out.keyboardPaused = await run(`window.__t.waitFor(() => window.__t.shown('#makoPausedBanner'), 3000)`);
+    await pressEnter('makoResumeAll');
+    out.keyboardResumed = await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000)`);
+    out.keyboardRefusals = (await run(`window.__t.log().split('not-blue-click').length`)) - refusalsBefore;
     // S19: the stall watch paints the real pane header: five failed turns in a row read "stalled".
     for (let i = 0; i < 5; i += 1) {
       win.webContents.send('pane-status-view', { paneId: working, state: 'failed', reason: null });
@@ -627,8 +678,14 @@ async function scenarioPauseAll() {
     // its In-focus card; Interrupt sends exactly one Esc to that pane, counted at the boundary.
     await run(`terms.get(${JSON.stringify(working)}).pane.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
     out.panel = await run(`(() => { const p = document.getElementById('controlFocus'); const c = p.querySelector('[data-state]'); return { state: c ? c.getAttribute('data-state') : null, shown: window.__t.shown('#controlFocus'), wide: window.innerWidth >= 1280, hasInterrupt: !!p.querySelector('[data-action="interrupt"]') }; })()`);
+    // A click from page code (el.click(), isTrusted false) is refused; only a real click sends Esc.
     ipc.writes = [];
     await run(`(() => { const b = document.querySelector('#controlFocus [data-action="interrupt"]'); if (b) b.click(); })()`);
+    await run(`window.__t.sleep(100)`);
+    out.interruptSyntheticWrites = ipc.writes.slice();
+    out.interruptSyntheticLogged = await run(`window.__t.log().includes('not-blue-click')`);
+    ipc.writes = [];
+    await realClick('#controlFocus [data-action="interrupt"]');
     await run(`window.__t.sleep(100)`);
     out.interruptWrites = ipc.writes.slice();
     out.interruptKills = ipc.kills.slice();

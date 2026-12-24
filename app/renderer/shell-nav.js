@@ -141,6 +141,12 @@
   function pausedBannerText(since) {
     return `Paused since ${clockTime(since)}.`;
   }
+  // Pause all sends Esc to every working pane, and Resume all lets new panes start again (S19,
+  // process control), so their buttons act only on Blue's own click: a real input event (isTrusted)
+  // of type "click". A mouse click, Enter or Space on the focused button, and Windows' accessibility
+  // tools all give one; el.click() or dispatchEvent from page code does not (issue #834; the same
+  // check as brain-stage.js isBlueClick and the control room's Interrupt, #833).
+  function isBlueClick(e) { return !!e && e.isTrusted === true && e.type === 'click'; }
 
   function normalizeLayout(value) {
     return LAYOUTS.includes(value) ? { layout: value, fellBack: false } : { layout: DEFAULT_LAYOUT, fellBack: value !== undefined && value !== null };
@@ -830,9 +836,14 @@
     glowStrengthInput.addEventListener('change', () => setSharkGlow({ strength: Number(glowStrengthInput.value) }));
     glowReset.addEventListener('click', () => setSharkGlow({ ...DEFAULT_SHARK_GLOW }));
     quietButton.addEventListener('click', () => setQuiet(!state.quietSince));
-    pauseButton.addEventListener('click', () => setPaused(!state.pausedSince));
+    // #834: a click from page code is refused and logged; the state stays as it was.
+    const onBlueClick = (what, act) => (e) => {
+      if (!isBlueClick(e)) { log(`[shell] REFUSED: ${what} acts only on your own click (not-blue-click)\n`); return; }
+      act();
+    };
+    pauseButton.addEventListener('click', onBlueClick('Pause all', () => setPaused(!state.pausedSince)));
     quietEnd.addEventListener('click', () => setQuiet(false));
-    pausedResume.addEventListener('click', () => setPaused(false));
+    pausedResume.addEventListener('click', onBlueClick('Resume all', () => setPaused(false)));
     paletteBackdrop.addEventListener('mousedown', (e) => { if (e.target === paletteBackdrop) closePalette(); });
 
     paletteInput.addEventListener('input', () => { state.activeIndex = 0; renderList(); });
@@ -917,6 +928,6 @@
     TABS, TAB_IDS, PARKED_TABS, shownTabs, LAYOUTS, DEFAULT_LAYOUT, DEFAULT_TAB, SHORTCUTS, SETTINGS_SECTIONS,
     SHARK_FRAME_RATES, DEFAULT_SHARK_FRAME_RATE, SHARK_COLOURS, normalizeSharkFrameRate,
     DEFAULT_SHARK_GLOW, SHARK_GLOW_MAX, validSharkGlow, normalizeSharkGlow, sharkGlowLook, sharkGlowStrengthText,
-    normalizeLayout, normalizeTab, normalizeSince, quietBannerText, pausedBannerText, nextTabIndex, isPaletteChord, isPushToTalkChord, createPushToTalk, errorKind, rankCommands, createShell, reasonOf,
+    normalizeLayout, normalizeTab, normalizeSince, quietBannerText, pausedBannerText, isBlueClick, nextTabIndex, isPaletteChord, isPushToTalkChord, createPushToTalk, errorKind, rankCommands, createShell, reasonOf,
   };
 });
