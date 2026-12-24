@@ -252,6 +252,26 @@ function scriptAliasNames(text) {
 // The alias names that git's options before the subcommand (`-c`, `--config-env`) and the
 // assignments before `git` (GIT_CONFIG_KEY_n, GIT_CONFIG_PARAMETERS) define. git hands these to the
 // programs a shell alias starts, so they stay known inside one.
+// The environment that the assignment words before `git` give it, applied left to right as bash
+// applies them: `X=v` sets, `X+=v` appends (issue #683, case 3; review run 1 on #838). A git config
+// variable whose value can't be known from the command (an append to a value set outside it, or a
+// subscripted name) is listed in `unknown`, and an alias it could define is then not read as known.
+function prefixEnv(assigns) {
+  const env = {};
+  const unknown = [];
+  for (const a of assigns) {
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)(\[[^]*\])?(\+?)=([^]*)$/.exec(a);
+    if (!m) continue;
+    const [, name, sub, plus, value] = m;
+    if (sub) { if (/^GIT_CONFIG/.test(name)) unknown.push(name); continue; }
+    if (plus) {
+      if (!Object.hasOwn(env, name) && /^GIT_CONFIG/.test(name)) unknown.push(name);
+      env[name] = (Object.hasOwn(env, name) ? env[name] : '') + value;
+    } else env[name] = value;
+  }
+  return { env, unknown };
+}
+
 function definedAliasNames(gitOpts, assigns) {
   const names = new Set();
   const add = (v) => {
@@ -263,11 +283,9 @@ function definedAliasNames(gitOpts, assigns) {
     if (o === '-c' || o === '--config-env') add(gitOpts[++k]);
     else if (o.startsWith('--config-env=')) add(o.slice('--config-env='.length));
   }
-  for (const a of assigns) {
-    const m = /^GIT_CONFIG_(?:KEY_\d+=(.*)|PARAMETERS=(.*))$/.exec(a);
-    if (!m) continue;
-    if (m[1] !== undefined) add(m[1]);
-    else for (const x of m[2].matchAll(/alias\.([A-Za-z0-9][A-Za-z0-9-]*)/gi)) names.add(x[1].toLowerCase());
+  for (const [k, v] of Object.entries(prefixEnv(assigns).env)) {
+    if (/^GIT_CONFIG_KEY_\d+$/.test(k)) add(v);
+    else if (k === 'GIT_CONFIG_PARAMETERS') for (const x of v.matchAll(/alias\.([A-Za-z0-9][A-Za-z0-9-]*)/gi)) names.add(x[1].toLowerCase());
   }
   return names;
 }
@@ -289,11 +307,8 @@ function resolveGitAlias(name, gitOpts, assigns, work) {
     found = o === '-c' ? (eq === -1 ? null : { value: v.slice(eq + 1) }) : { unknown: true, why: 'its value comes from --config-env' };
   }
   if (found) return found;
-  const env = {};
-  for (const a of assigns) {
-    const eq = a.indexOf('=');
-    if (eq > 0) env[a.slice(0, eq)] = a.slice(eq + 1);
-  }
+  const { env, unknown } = prefixEnv(assigns);
+  if (unknown.length) return { unknown: true, why: `${unknown[0]} is appended to or subscripted on the command` };
   for (const [k, v] of Object.entries(env)) {
     const m = /^GIT_CONFIG_KEY_(\d+)$/.exec(k);
     if (m && v.toLowerCase() === key) {
@@ -527,17 +542,25 @@ function matchParen(s, open, ctx) {
 // (`$'gh\0x'y` is the word ghy), as bash's C strings do.
 const ANSI_C_SIMPLE = { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?' };
 function readAnsiC(s, start) {
+  // Where the quote ends is found first, as bash's lexer finds it: a backslash takes the next
+  // character with it, whatever it is, and the first other `'` closes the quote. Only the text
+  // inside is decoded, so no escape can read past the closing quote (review run 1 on #838).
+  let end = -1;
+  for (let k = start; k < s.length; k++) {
+    if (s[k] === '\\') { k++; continue; }
+    if (s[k] === "'") { end = k; break; }
+  }
+  const body = s.slice(start, end === -1 ? s.length : end);
   let text = '';
-  for (let j = start; j < s.length; j++) {
-    const c = s[j];
-    if (c === "'") return { text: text.split('\0')[0], end: j }; // bash ends the quoted part at a NUL
-    if (c !== '\\' || j + 1 >= s.length) { text += c; continue; }
-    const e = s[j + 1];
+  for (let j = 0; j < body.length; j++) {
+    const c = body[j];
+    if (c !== '\\' || j + 1 >= body.length) { text += c; continue; }
+    const e = body[j + 1];
     if (Object.hasOwn(ANSI_C_SIMPLE, e)) { text += ANSI_C_SIMPLE[e]; j++; continue; }
-    const digits = (re, max, from) => { let k = from; while (k < s.length && k - from < max && re.test(s[k])) k++; return k; };
+    const digits = (re, max, from) => { let k = from; while (k < body.length && k - from < max && re.test(body[k])) k++; return k; };
     if (/[0-7]/.test(e)) {
       const k = digits(/[0-7]/, 3, j + 1);
-      text += String.fromCharCode(parseInt(s.slice(j + 1, k), 8) & 0xff);
+      text += String.fromCharCode(parseInt(body.slice(j + 1, k), 8) & 0xff);
       j = k - 1;
       continue;
     }
@@ -545,13 +568,13 @@ function readAnsiC(s, start) {
     if (hex) {
       const k = digits(/[0-9A-Fa-f]/, hex, j + 2);
       if (k === j + 2) { text += `\\${e}`; j++; continue; } // no digits: bash keeps it as written
-      const code = parseInt(s.slice(j + 2, k), 16);
+      const code = parseInt(body.slice(j + 2, k), 16);
       text += code <= 0x10ffff ? String.fromCodePoint(code) : '';
       j = k - 1;
       continue;
     }
-    if (e === 'c' && j + 2 < s.length) {
-      const x = s[j + 2];
+    if (e === 'c' && j + 2 < body.length) {
+      const x = body[j + 2];
       text += x === '?' ? '\x7f' : String.fromCharCode(x.toUpperCase().charCodeAt(0) & 0x1f);
       j += 2;
       continue;
@@ -559,7 +582,7 @@ function readAnsiC(s, start) {
     text += `\\${e}`;
     j++;
   }
-  return { text, end: -1 };
+  return { text: text.split('\0')[0], end }; // bash ends the quoted part at a NUL
 }
 
 // Split a shell command line into simple commands (arrays of words). Quote-aware, so text inside
@@ -617,6 +640,8 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
     }
     // `$'...'` is bash's ANSI-C quoting: its escapes are decoded, so `$'\x67h'` is the word gh
     // (issue #683, case 2). `$"..."` is a locale-translated string, which bash reads as "...".
+    // `$$` (the shell's process ID) is one token to bash, so a quote right after it is a plain one.
+    if (c === '$' && s[i + 1] === '$') { word = (word || '') + '$$'; i++; continue; }
     if (c === '$' && s[i + 1] === "'") {
       const q = readAnsiC(s, i + 2);
       if (q.end === -1) ctx.unbalanced = true;
@@ -678,6 +703,9 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
       continue;
     }
     if (c === '#' && word === null) { // comment to end of line
+      // Inside an assignment's subscript (`a[x #]=1 cmd`) bash reads `#` as text, not a comment, so
+      // a word left with an open `[` sends the call to the text scan (review run 1 on #838).
+      if (words.some(isOpenSubscript)) ctx.unbalanced = true;
       while (i + 1 < s.length && s[i + 1] !== '\n') i++;
       continue;
     }
@@ -1243,8 +1271,27 @@ function wrappedCommand(words, start, valueOptions, onValue) {
   return i;
 }
 
-const ASSIGN_PREFIX = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\+?=/;
-const OPEN_SUBSCRIPT = /^[A-Za-z_][A-Za-z0-9_]*\[[^\]]*$/;
+// An assignment word's name, read past a subscript whose brackets may nest (`a[b[0]]=v`), as bash's
+// lexer reads it; null when the word isn't an assignment.
+function assignName(w) {
+  const m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(w);
+  if (!m) return null;
+  let k = m[0].length;
+  if (w[k] === '[') {
+    let depth = 0;
+    for (; k < w.length; k++) {
+      if (w[k] === '[') depth++;
+      else if (w[k] === ']' && --depth === 0) break;
+    }
+    if (depth !== 0) return null;
+    k++;
+  }
+  if (w[k] === '+') k++;
+  return w[k] === '=' ? m[0] : null;
+}
+// A word that opens a subscript and doesn't close it (the splitter cut it at a space).
+const OPEN_SUBSCRIPT = /^[A-Za-z_][A-Za-z0-9_]*\[/;
+const isOpenSubscript = (w) => OPEN_SUBSCRIPT.test(w) && assignName(w) === null && (w.match(/\[/g) || []).length > (w.match(/\]/g) || []).length;
 function classifySimpleCommand(words, depth, mode, work) {
   if (depth > MAX_DEPTH) throw new ScanLimit('the command exceeded the supported shell nesting depth');
   charge(work, words.length + 1);
@@ -1263,9 +1310,9 @@ function classifySimpleCommand(words, depth, mode, work) {
     // command after a subscripted one too, with a warning. A subscript with a space in it (`a[x y]=v`)
     // is one word to bash but two to the splitter, so the words up to the one that closes it are read
     // as the assignment.
-    const name = ASSIGN_PREFIX.exec(w);
-    if (name) { assigned.push(name[1]); i++; continue; }
-    if (OPEN_SUBSCRIPT.test(w)) {
+    const name = assignName(w);
+    if (name) { assigned.push(name); i++; continue; }
+    if (isOpenSubscript(w)) {
       const k = words.findIndex((x, n) => n > i && /\](?:\+)?=/.test(x));
       if (k !== -1 && !words.slice(i + 1, k).some((x) => x.includes(']'))) {
         assigned.push(w.slice(0, w.indexOf('[')));
@@ -1954,7 +2001,7 @@ if (require.main === module) {
 }
 
 module.exports = {
-  splitCommands, splitPowerShell, findGuardedCommand, rawScan, psWordScan, resolveGh, decide, verdictFor, readGhLogin, readGitAlias,
+  splitCommands, splitPowerShell, scanContext, findGuardedCommand, rawScan, psWordScan, resolveGh, decide, verdictFor, readGhLogin, readGitAlias,
   GIT_COMMANDS, GIT_ALIAS_NOTE,
   BLOCKED_LOGIN, BLOCK_MESSAGE, NEVER_MESSAGE, ALWAYS_BLOCKED, PS_WORDS_NOTE,
 };

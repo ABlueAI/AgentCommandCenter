@@ -175,6 +175,22 @@ const GUARDED = [
   ["$'gh\\0zz' pr merge 5", 'gh pr merge'],
   ['$"gh" pr merge 5', 'gh pr merge'],
   ['bash -c $\'gh pr merge 5\'', 'gh pr merge'],
+  // An unclosed `$'` falls back to the text scan, like an unclosed `'` (review run 1 on #838).
+  ["git push && echo $'unclosed && gh api repos/o/r/pulls/5/merge -X PUT", 'gh api merge'],
+  // Review run 1 on #838 (each checked with bash 5.2): the quote ends where bash's lexer ends it, a
+  // quote after `$$` is a plain one, and `#` inside a subscript is not a comment.
+  ["$'\\c'; gh pr merge 5 #'", 'gh pr merge'],
+  ["echo $'\\c';gh pr create #'", 'gh pr create'],
+  ["echo $'\\c\\\\';gh pr create #'", 'gh pr create'],
+  ["echo $'\\c\\' x ' ; gh pr merge 5 #'", 'gh pr merge'],
+  ["echo $$'\\' ; gh pr create #'", 'gh pr create'],
+  ["echo $$'\\' ; gh pr merge 5 #'", 'gh pr merge'],
+  ['a[x #]=1 gh pr merge 5', 'gh pr merge'],
+  ['a[x y]+=1 gh pr merge 5', 'gh pr merge'],
+  ['a[b[0]]=1 gh pr create', 'gh pr create'],
+  // A git alias's value built with `+=` is read as bash builds it, left to right.
+  ["GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0='!echo' GIT_CONFIG_VALUE_0+='; git push origin topic' git p", 'git push'],
+  ['GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=ali GIT_CONFIG_KEY_0+=as.p GIT_CONFIG_VALUE_0=push git p origin topic', 'git push'],
 ];
 // The other direction: a review or merge command first, then a login-dependent one, is still a merge.
 assert(guard.findGuardedCommand('gh pr merge 5 && git push') === 'gh pr merge', 'a review or merge command before a push is still reported');
@@ -244,6 +260,13 @@ const NOT_GUARDED = [
   'echo $"git push"',
   "printf '%s\\n' $'a\\tb'",
   "echo \"$'gh' pr merge\"",
+  "echo $$'x'",
+  // A subscript the splitter cut at a space is read as an assignment only up to a word that closes it.
+  'a[x gh pr merge 5',
+  'a[b[0]]=1 ls',
+  "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0='st' GIT_CONFIG_VALUE_0+='atus' git p",
+  'a[x y] gh pr merge 5 z]=1',
+  "echo $'\\c\\'' gh pr merge",
   '',
 ];
 for (const cmd of NOT_GUARDED) {
@@ -257,7 +280,7 @@ for (const [body, want] of [
   ['\\x67h', 'gh'], ['\\147h', 'gh'], ['\\u0067h', 'gh'], ['\\U00000067h', 'gh'], ['g\\u68', 'gh'],
   ['a\\tb', 'a\tb'], ["it\\'s", "it's"], ['\\"q\\"', '"q"'], ['\\\\x67h', '\\x67h'],
   ['\\q', '\\q'], ['\\x', '\\x'], ['\\xzz', '\\xzz'], ['\\x6g', '\x06g'], ['\\1010', 'A0'],
-  ['\\cA', '\x01'], ['\\c?', '\x7f'], ['\\e[', '\x1b['], ['gh\\0x', 'gh'], ['\\x00zz', ''],
+  ['\\cA', '\x01'], ['\\c?', '\x7f'], ['\\e[', '\x1b['], ['gh\\0x', 'gh'], ['\\x00zz', ''], ['a\\c', 'a\\c'],
 ]) {
   const [words] = guard.splitCommands(`x $'${body}'`);
   assert(words && words[1] === want, `$'${body}' -> ${JSON.stringify(want)} (got ${JSON.stringify(words && words[1])})`);
@@ -265,8 +288,9 @@ for (const [body, want] of [
 {
   const [words] = guard.splitCommands("$'gh\\0x'y pr");
   assert(JSON.stringify(words) === JSON.stringify(['ghy', 'pr']), 'a NUL ends only the quoted part: $\'gh\\0x\'y is the word ghy, as in bash');
-  const c2 = guard.splitCommands("echo $'unclosed");
-  assert(Array.isArray(c2) && c2.length === 1, 'an unclosed $\' quote still yields the command (and marks the scan unbalanced)');
+  const ctx = guard.scanContext();
+  const c2 = guard.splitCommands("echo $'unclosed", 0, ctx);
+  assert(Array.isArray(c2) && c2.length === 1 && ctx.unbalanced === true, 'an unclosed $\' quote still yields the command and marks the scan unbalanced');
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -918,7 +942,10 @@ process.stdout.write('\npush destinations (review run 1 on #324)\n');
   }
   for (const cmd of ['GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.pushurl GIT_CONFIG_VALUE_0=https://github.com/o/r.git git push origin shared2',
     'GIT_DIR=/tmp/other/.git git push origin topic', 'env HOME=/tmp/h git push origin topic',
-    'export GIT_CONFIG_GLOBAL=/tmp/c; git push origin topic', 'git --config-env=remote.origin.pushurl=URL push origin topic']) {
+    'export GIT_CONFIG_GLOBAL=/tmp/c; git push origin topic', 'git --config-env=remote.origin.pushurl=URL push origin topic',
+    // Issue #683, case 3 (review run 1 on #838): the other assignment spellings reach the same check.
+    'GIT_DIR+=/x git push origin topic', 'HOME[0]=/x git push origin topic', 'a[x y]=1 GIT_DIR=/x git push origin topic',
+    'export GIT_DIR+=/x; git push origin topic', 'export HOME[0]=/x; git push origin topic']) {
     assert(refused(run(cmd), /environment variables/), `${cmd}: refused, it changes what git reads`);
   }
   for (const cmd of ["$env:GIT_DIR = 'C:\\x\\.git'; git push origin topic", "[Environment]::SetEnvironmentVariable('GIT_CONFIG_GLOBAL', 'x'); git push origin topic"]) {
