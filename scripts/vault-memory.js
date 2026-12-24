@@ -977,11 +977,10 @@ function cmdCheck(opts, deps) {
   if (opts.date && !core.isDate(opts.date)) throw new UsageError('--date is a date (YYYY-MM-DD).');
   const today = opts.date || core.localDate(deps.now());
   const problems = [];
-  const nightlyRel = `${core.NIGHTLY_DIR}/${today}.md`;
-  const nightlyFile = path.join(vault, ...nightlyRel.split('/'));
+  const nightlyFile = path.join(vault, ...core.NIGHTLY_DIR.split('/'), `${today}.md`);
   if (!fs.existsSync(nightlyFile)) problems.push(`no nightly report for ${today}: the tidy didn't run or didn't finish`);
   else {
-    const result = core.parseNote(readVaultText(vault, nightlyRel)).fields.result;
+    const result = core.parseNote(fs.readFileSync(nightlyFile, 'utf8')).fields.result;
     if (result !== 'ok') problems.push(`the ${today} nightly report says "${core.cleanLine(result || 'no result', 20)}"; read it in the vault`);
   }
   const local = readStatus(vault);
@@ -1052,8 +1051,12 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   }
 }
 
-module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, isSyncedFile: core.isSyncedFile, refuseLinkedPath, linkOnPath, readVaultText, REPO_ROOT };
+module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, isSyncedFile: core.isSyncedFile, refuseLinkedPath, REPO_ROOT };
 
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; });
 }
+
+// #808's link guards, for the tests (a line of their own, so it merges beside other exports).
+module.exports.linkOnPath = linkOnPath;
+module.exports.readVaultText = readVaultText;
