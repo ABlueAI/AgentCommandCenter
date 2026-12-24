@@ -48,7 +48,36 @@ function refusal(kind) { const e = new Error(`shark-renderer: ${kind}`); e.kind 
 // deps: { host, shape (checked by shark-shape.js), look (a look id or a partial settings object),
 //         onError(kind), onView() (the camera moved: ask the clock for a frame),
 //         onSharkClick(event) (a click on the shark's body; shark-shape.js's createSharkTap), log(line) }
+// A create that throws after the canvas joined the page takes the canvas out again.
 function create(deps) {
+  const undo = { release: null };
+  try { return build(deps, undo); } catch (e) {
+    try { if (undo.release) undo.release(); } catch { /* the reason create failed is thrown below */ }
+    throw e;
+  }
+}
+// Why a setLook() call is refused ("water must be a number from 0 to 1"), or null when it is fine.
+// water, nebula and sparkles are shares; the other numbers are multipliers (the looks use 0.1 to 2).
+const HEX = /^#[0-9a-f]{6}$/i;
+const COLOUR_KEYS = ['shell', 'edge', 'hot', 'deep', 'mist'];
+const PATHS = ['cruise', 'loop', 'eight'];
+const RANGES = { water: [0, 1], nebula: [0, 1], sparkles: [0, 1], pectoral: [0.1, 4], eye: [0.1, 4] };
+function lookProblem(n) {
+  if (n.look !== undefined && !Object.hasOwn(LOOKS, n.look)) return 'look is not one of the looks';
+  for (const k of KEYS) {
+    if (k === 'shape' || n[k] === undefined) continue;
+    if (COLOUR_KEYS.includes(k)) { if (typeof n[k] !== 'string' || !HEX.test(n[k])) return `${k} must be a colour like #2a66ff`; continue; }
+    if (k === 'path') { if (!PATHS.includes(n[k])) return `path must be one of ${PATHS.join(', ')}`; continue; }
+    const [lo, hi] = RANGES[k] || [0, 4];
+    if (!Number.isFinite(n[k]) || n[k] < lo || n[k] > hi) return `${k} must be a number from ${lo} to ${hi}`;
+  }
+  if (n.show !== undefined) {
+    if (n.show === null || typeof n.show !== 'object') return 'show must be an object of switches';
+    for (const k of Object.keys(SHOW)) if (n.show[k] !== undefined && typeof n.show[k] !== 'boolean') return `show.${k} must be true or false`;
+  }
+  return null;
+}
+function build(deps, undo) {
 const d = deps || {};
 if (!d.host || !d.shape) throw refusal('deps-missing');
 // glue: the checked inner shape object (shark-shape.js), never the whole file
@@ -558,10 +587,11 @@ canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (typ
 renderer.toneMapping = THREE.NoToneMapping;
 // glue: a shader the GPU won't compile does not throw from render(); report it, never a blank stage.
 // Setting the hook stops Three.js's own console.error, so the GPU's compile log goes there here.
-renderer.debug.onShaderError = (gl, program) => {
-  try { console.error(`shark-renderer: shader-failed: ${gl.getProgramInfoLog(program) || ''}`); } catch { /* the kind below still reports it */ }
+renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
+  try { console.error(`shark-renderer: shader-failed: ${gl.getProgramInfoLog(program) || ''} | vertex: ${gl.getShaderInfoLog(vertex) || 'ok'} | fragment: ${gl.getShaderInfoLog(fragment) || 'ok'}`); } catch { /* the kind below still reports it */ }
   if (typeof d.onError === 'function') d.onError('shader-failed');
 };
+undo.release = () => { canvas.remove(); renderer.dispose(); };
 d.host.appendChild(canvas);
 
 /* ---- approved: scene, passes, materials, eyes (source 787-826) ---- */
@@ -638,7 +668,7 @@ buildShark();
 /* ---- approved, adapted: camera, drag, zoom, reset (source 852-878) ---- */
 const quality = 1;
 const cam = { yaw: 0, pitch: 0.10, zoom: 1, baseDist: 9 };
-let drawn = false;
+let drawn = false, resizeFailed = false;
 function resize() {
   const w = Math.max(1, d.host.clientWidth | 0), h = Math.max(1, d.host.clientHeight | 0);
   const pr = Math.min(window.devicePixelRatio || 1, quality);
@@ -652,7 +682,15 @@ function resize() {
   U.uPR.value = pr * h * fit / 800;
   const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   cam.baseDist = Math.max(7.2, 2.9 / (half * camera.aspect));
-  if (drawn) { placeCamera(); composer.render(0); }   // setSize clears the canvas
+  // setSize clears the canvas, so draw again. This runs outside the clock's own try, so a draw that
+  // throws here is reported the same way (once), never left as a blank stage.
+  if (drawn && !resizeFailed) {
+    try { placeCamera(); composer.render(0); } catch (e) {
+      resizeFailed = true;
+      if (typeof d.onError !== 'function') throw e;
+      d.onError('draw-failed');
+    }
+  }
 }
 const camTarget = new THREE.Vector3();
 function placeCamera() {
@@ -791,11 +829,15 @@ function draw(frame) {
   drawn = true;
 }
 // next: a look id ('dusk'), or any of KEYS, plus show: { shark, glow, stars }. Unknown keys are ignored.
+// A value of the wrong kind or out of range refuses the whole call: nothing changes, it returns
+// false, and the reason goes to Logs.
 function setLook(next) {
   const n = typeof next === 'string' ? { look: next } : (next || {});
-  if (n.look !== undefined) { if (!Object.hasOwn(LOOKS, n.look)) return false; for (const k of LOOK_KEYS) S[k] = LOOKS[n.look][k]; S.name = LOOKS[n.look].name; }
+  const problem = lookProblem(n);
+  if (problem) { if (typeof d.log === 'function') d.log(`[shark] REFUSED: the look was not changed: ${problem}\n`); return false; }
+  if (n.look !== undefined) { for (const k of LOOK_KEYS) S[k] = LOOKS[n.look][k]; S.name = LOOKS[n.look].name; }
   for (const k of KEYS) if (k !== 'shape' && n[k] !== undefined) S[k] = n[k];
-  if (n.show) for (const k of Object.keys(show)) if (typeof n.show[k] === 'boolean') show[k] = n.show[k];
+  if (n.show) for (const k of Object.keys(show)) if (n.show[k] !== undefined) show[k] = n.show[k];
   applyColours(); ensureShark(); applySparkCount(); applyShow(); viewMoved();
   return true;
 }

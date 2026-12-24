@@ -105,6 +105,10 @@ process.stdout.write('\nsetLook\n');
 assert((o.lookResults || []).length === 15 && o.lookResults.every(([, ok, applied]) => ok === true && applied === true), 'every look applies, its name included');
 eq(o.unknownLook, { r: false, same: true }, 'an unknown look is refused and changes nothing');
 eq(o.everyKey, { ok: true, wrong: [], shapeKept: 'B3' }, 'every setting applies; the shape is not a setting');
+const REASONS = ['water must be a number from 0 to 1', 'rim must be a number from 0 to 4', 'core must be a number from 0 to 4', 'bloom must be a number from 0 to 4', 'eye must be a number from 0.1 to 4',
+  'hot must be a colour like #2a66ff', 'path must be one of cruise, loop, eight', 'show.glow must be true or false', 'show must be an object of switches', 'look is not one of the looks'];
+eq(o.badValues, REASONS.map((why) => ({ r: false, same: true, logs: [`[shark] REFUSED: the look was not changed: ${why}\n`] })), 'a value of the wrong kind or out of range changes nothing and says why in Logs');
+eq(o.goodLogs, { r: true, logs: [] }, 'values at the ends of their ranges apply, with no log line');
 const sh = o.show || {};
 assert(sh.all && sh.all.orange > 0 && sh.noGlow && sh.noGlow.orange === 0 && sh.noGlow.litCount > 0.3 * sh.all.litCount, 'show.glow off hides the core and keeps the shark');
 assert(sh.none && sh.none.litCount < 0.01 * sh.all.litCount, 'show all off leaves only the water');
@@ -117,6 +121,13 @@ assert(W.litCount > 0 && W.orange > 0, 'resize drew a new picture with no draw c
 assert(W.box && (W.box.maxX - W.box.minX) > 0.4 * W.w && (W.box.maxX - W.box.minX) < 0.6 * W.w, `the fit rule: the shark is about half the stage's width (${W.box && W.box.maxX - W.box.minX} of ${W.w} px)`);
 assert(facesRight(W), 'and faces right');
 eq(o.disposed, 0, 'dispose removes the canvas');
+
+process.stdout.write('\nfailures are reported and leave nothing behind\n');
+eq(o.resizeThrows, { errors: ['draw-failed'], threw: 0 }, 'a redraw that throws during resize is reported once as draw-failed');
+eq(o.lateFailure, { kind: 'tap-missing', during: 1, left: 0 }, 'a create that fails after adding its canvas takes the canvas out again');
+const sf = o.shaderFailure || {};
+assert((sf.errors || []).length > 0 && sf.errors.every((k) => k === 'shader-failed'), `a shader that won't compile is reported as shader-failed (got ${JSON.stringify(sf.errors)})`);
+assert((sf.said || []).some((l) => /shader-failed: .*\| vertex: ok \| fragment: .*planted_error/s.test(l)), `and the console gets that shader's own compile log (got ${JSON.stringify(sf.said).slice(0, 400)})`);
 
 process.stdout.write(`\nshark-render: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);
