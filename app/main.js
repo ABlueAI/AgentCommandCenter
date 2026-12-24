@@ -192,6 +192,8 @@ const { createGeminiKeyIpc } = require('./gemini-key-ipc');
 // S79: the safe phrase (Tier 3's approval): scrypt hash in safeStorage, its Settings box and window.
 const safePhraseMod = require('./composer/safe-phrase');
 const { createHelloVerifier } = require('./composer/windows-hello');
+const { createLaneLauncher } = require('./composer/lane-launch');
+const { createLanePtyStart } = require('./composer/lane-pty-start');
 const { createSafePhraseIpc } = require('./safe-phrase-ipc');
 // S95: the build mode switch (per-repository mode, its store and its two IPC channels).
 const { createBuildModeStore } = require('./build-mode-store');
@@ -3125,6 +3127,28 @@ function refusePty(channel, reason) {
   return { ok: false, error: reason };
 }
 
+// S80 part 2, step 3b: a Composer lane's pane. The dispatch core's Claude adapter asks `lanes` for a
+// pane; main sends the window only the request's id (`composer-lane-open`), and the renderer calls
+// pty-start naming it, with nothing but the terminal size. lane-pty-start.js checks the sender,
+// claims the request once, builds the opts in main (lane-pty-opts.js) and starts the pane through
+// startPtyPane below, so every check an ordinary pane passes runs on those opts too. The core that
+// calls lanes.launch is built in a later step (#839's TLDR); until then no request is ever made.
+const lanes = createLaneLauncher({
+  requestPane: (msg) => {
+    if (!win || win.isDestroyed()) return { ok: false, reason: 'no window to open it in' };
+    win.webContents.send('composer-lane-open', msg);
+    return { ok: true };
+  },
+});
+const lanePtyStart = createLanePtyStart({
+  lanes,
+  senderRefusal: (e) => ipcSenderRefusal('pty-start', e),
+  repoDir: (name) => (railRepoNames().includes(name) ? path.join(loadSettings().projectsRoot, name) : null),
+  validRoles: VALID_ROLES,
+  fencedRoles: FENCED_ROLES,
+  start: startPtyPane,
+  log: (line) => tlog(line),
+});
 ipcMain.handle('pty-reserve', (e) => {
   if (ipcSenderRefusal('pty-reserve', e)) return { ok: false, error: 'untrusted-sender' };
   if (ptyRendererUnavailable) return refusePty('pty-reserve', 'renderer-navigating');
@@ -3141,7 +3165,17 @@ ipcMain.on('pty-release', (e, id) => {
   if (!pendingPaneIds.delete(id)) refusePty('pty-release', 'unknown-reservation');
 });
 
-ipcMain.handle('pty-start', (e, opts, id) => {
+ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {
+  // The sender is checked here first, for both paths, with the reason the launch authority gives;
+  // startPtyPane's own launch authority and lane-pty-start.js still check it again.
+  const sender = launcherGate.assess(e);
+  if (!sender.ok) return refusePty('pty-start', sender.reason);
+  return laneRequestId === undefined
+    ? startPtyPane(e, opts, id, null) : lanePtyStart.handle(e, opts, id, laneRequestId);
+});
+// `lane` is null for every pane the renderer starts; only lane-pty-start.js passes one, after its
+// own claim, and it carries only the lane's session id (a UUID lane-pty-opts.js checked).
+function startPtyPane(e, opts, id, lane) {
   // Sender trust and classification precede filesystem reads, claims, and process startup.
   const authorized = ptyStartAuthority.assess(e, opts);
   if (!authorized.ok) {
@@ -3264,6 +3298,10 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     return { ok: false, error: resumeCheck.reason };
   }
   const resumeSessionId = resumeCheck.sessionId;
+  // S80 part 2: a Composer lane's pane runs under the session id its adapter minted, never one from
+  // the renderer, and only for a role pane; one already running here is refused, not reused.
+  const laneSessionId = lane && launch.kind === LAUNCH_KIND.ROLE ? lane.sessionId : null;
+  if (laneSessionId && new Set(paneSessions.values()).has(laneSessionId)) return refuse('lane-session-running');
   // Main-owned CLI/script launches keep the flags required by the tool shims.
   const args = ['-NoLogo', '-ExecutionPolicy', 'Bypass', '-NoExit'];
   if (launch.videoScout) {
@@ -3320,7 +3358,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   });
   // S08: every Claude pane (a role pane, or a bare `claude` CLI pane) gets a main-minted session ID.
   // S09: a checked resume keeps the record's own ID instead.
-  const claudeSessionId = resumeSessionId
+  const claudeSessionId = resumeSessionId || laneSessionId
     || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === 'claude'))
       ? crypto.randomUUID() : null);
   if (!launch.videoScout) {
@@ -3482,7 +3520,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   const switchMode = modeToSwitchTo(launch);
   if (switchMode) tlog(`pty-start: renderer switches the pane to ${switchMode} after start (#510)`);
   return { ok: true, id, switchMode };
-});
+}
 // TURN ADMISSION BUDGET — THE DIRECT-INPUT CHOKEPOINT.
 //
 // Every ordinary route into a PTY converges here: `term.onData` (typing), the clipboard consumer's

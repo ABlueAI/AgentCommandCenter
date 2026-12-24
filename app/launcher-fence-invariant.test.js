@@ -349,7 +349,7 @@ const REGIONS = [
     // pane-status enrolment, admission claim, command construction or spawn. The IPC event parameter
     // is consequently `e` rather than `_e`, which moves this region's own start anchor.
     // Previous pin retained: 13566 / da784a2e5c6be38e4daecc0e7fdfaf1f404aacfa5aac2cd01c8f6c2e2235fad9
-    start: "ipcMain.handle('pty-start', (e, opts, id) => {",
+    start: "ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {",
     end: "ipcMain.on('pty-write'",
     // RE-PINNED when Experiment A was retired and production pane status landed. The handler now
     // enrolls the pane through the production controller instead of the prototype's envForPane().
@@ -462,8 +462,22 @@ const REGIONS = [
     // classification, admission claim, command, ptyEnv block, spawn sink and failure cleanup are
     // unchanged (app/pane-exit-note.test.js pins the new wiring).
     // Previous pin retained: 21124 / 58f4ebe5feb6f7a5f2bb1c271bae97a66cf86e2cef71010ab5a4fef4e6ed4ae1
-    utf16Length: 21740,
-    sha: 'c6b85279fcf12c6f1cfabcb5b801335c901b242fee01befb098c1705f95412ea',
+    // Re-pinned for S80 part 2, step 3b (#839, a Composer lane's pane), 21740 -> 22820 code units.
+    // The handler's body moved, unchanged, into `function startPtyPane(e, opts, id, lane)`, and the
+    // `ipcMain.handle('pty-start', ...)` dispatcher (this region's new start anchor, so the hash covers
+    // it) first checks the sender with launcherGate, refusing with the gate's own reason as the launch
+    // authority did (ipc-gate-coverage.test.js reads it), then sends a call with no fourth argument to
+    // startPtyPane with `lane` null, exactly as before, and a call naming
+    // a lane request to app/composer/lane-pty-start.js, which checks the sender, claims the request
+    // once, builds the opts in main and calls startPtyPane with them. Inside the body, two additions:
+    // after the resume check, `laneSessionId` (the lane's adapter-minted UUID, only for a role pane)
+    // with a `lane-session-running` refusal for one already running, and `|| laneSessionId` in the
+    // claudeSessionId choice ahead of the S08 mint. The sender gate, classification, fenced-role cwd
+    // gate, resume check, admission claim, WebFetch decision, command, ptyEnv block, spawn sink, failure
+    // cleanup and exit path are unchanged; app/composer/lane-pty-start.test.js pins the new wiring.
+    // Previous pin retained: 21740 / c6b85279fcf12c6f1cfabcb5b801335c901b242fee01befb098c1705f95412ea
+    utf16Length: 22820,
+    sha: 'dd443864b8bae8bec94b89b04290c7b1c407353c66febd1eb553c635f9ba1bec',
   },
 ];
 
@@ -593,7 +607,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
 // it with the hash. The config is taken only after the sandbox is spent, only by the page-reader role, a
 // missing one refuses, and the builder gets it as its last argument rather than a shared path.
 {
-  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id) => {", 'pty-start handler');
+  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {", 'pty-start handler');
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
   const consumeAt = handler.indexOf("if (!preparedSandboxes.consume(sandbox.dir, launch.role)) return refuse('not-authorized');");
   const takeAt = handler.indexOf("if (launch.role === pageReaderMod.ROLE) {\n      pageReaderConfig = takePageReaderLaunchConfig(sandbox.dir);\n      if (!pageReaderConfig) return refuse('page-reader-config-missing');\n    }");
@@ -611,7 +625,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
 // hash. The grant is decided only after the admission claim, only from main-owned values, and the
 // command is built exactly once, after that decision.
 {
-  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id) => {", 'pty-start handler');
+  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {", 'pty-start handler');
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
   const claimAt = handler.indexOf('admissionPaneClaimed = admissionLaunch.controlled === true;');
   const decideAt = handler.indexOf('const webFetch = controlledWebFetchLaunch({');
@@ -632,9 +646,9 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
 // the hash. The session ID is minted in main, after the WebFetch decision, only for Claude panes; it is
 // recorded only after a successful spawn; and the command builder accepts only a UUID.
 {
-  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id) => {", 'pty-start handler');
+  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {", 'pty-start handler');
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
-  const mintAt = handler.indexOf('const claudeSessionId = resumeSessionId\n    || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === \'claude\'))\n      ? crypto.randomUUID() : null);');
+  const mintAt = handler.indexOf('const claudeSessionId = resumeSessionId || laneSessionId\n    || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === \'claude\'))\n      ? crypto.randomUUID() : null);');
   assert(mintAt !== -1 && mintAt > handler.indexOf('const webFetch = controlledWebFetchLaunch({')
     && mintAt < handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig)'),
     'S08: the session ID is main-minted (crypto.randomUUID) for role and claude CLI panes, before the command');
