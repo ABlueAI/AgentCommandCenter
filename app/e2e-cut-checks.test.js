@@ -242,6 +242,30 @@ process.stdout.write('\nthe stub claude\n');
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
+process.stdout.write('\na scenario that runs first sees the runner\'s exports (--only)\n');
+{
+  // A scenario's run starts before main()'s first await, so the first scenario (video-scout-close-cleans-up
+  // alone, with --only) runs while cut-checks.js is still loading. Started the way CI starts it, the
+  // runner must already export programFiles64 when main() loads the scenarios. Checked from a preload
+  // that looks at the runner's exports at that moment, then lets --list finish.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-cut-exports-'));
+  const hook = path.join(tmp, 'hook.js');
+  const runnerFile = path.join(__dirname, 'e2e', 'cut-checks.js');
+  fs.writeFileSync(hook, `const Module = require('module');
+const load = Module._load;
+Module._load = function (request, parent, isMain) {
+  if (/cut-check-scenarios\\.js$/.test(request) && parent && /[\\\\/]e2e[\\\\/]cut-checks\\.js$/.test(parent.filename || '')) {
+    process.stderr.write('EXPORTS-AT-SCENARIO-LOAD ' + typeof (parent.exports && parent.exports.programFiles64) + '\\n');
+  }
+  return load.apply(this, arguments);
+};
+`);
+  const r = spawnSync(process.execPath, ['-r', hook, runnerFile, '--list'], { encoding: 'utf8', timeout: 60000, cwd: __dirname });
+  assert(r.status === 0 && /EXPORTS-AT-SCENARIO-LOAD function/.test(r.stderr || ''),
+    `cut-checks.js exports programFiles64 before main() loads the scenarios (exit ${r.status}; ${String(r.stderr || '').trim().slice(0, 200)})`);
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
 process.stdout.write('\nthe window icon (step 45)\n');
 {
   const ICO_SHA256 = 'baa99e545ce11bc5901ad882cda250739490b66004b5a32e876ba6a9ff11baa9';
