@@ -42,7 +42,8 @@ const sentinel = path.join(mainCopy, 'keep-me.txt');
 let n = 0;
 function makeAgent({ commit = false, nested = false } = {}) {
   n += 1;
-  const id = `agent${'abcdefghijklmnopqrstuvwxyz'[n]}xy`.slice(0, 8);
+  const letters = 'abcdefghijklmnopqrstuvwxyz';
+  const id = `agent${letters[n % 26]}${n < 26 ? 'xy' : `${letters[Math.floor(n / 26)]}z`}`.slice(0, 8);
   const worktree = path.join(key, id);
   runGit(['worktree', 'add', '-q', '-b', `agent/${id}`, worktree, 'origin/main'], repo);
   junction(mainCopy, path.join(worktree, 'node_modules'));
@@ -227,6 +228,31 @@ function deps(record, over = {}) {
       assert(res.ok === false && /already unlinked these links in the folder \(their targets untouched\): node_modules\./.test(res.error)
         && !/put back the links it had unlinked/.test(res.error) && fs.existsSync(sentinel),
         `a link not put back is named, its target untouched (got ${res.error})`);
+      junction(mainCopy, path.join(a.worktree, 'node_modules'));
+      assert((await rm.removeRecordedAgent(deps(a))).ok === true, 'and a later Remove works');
+    }
+    // A link put back wrong that can't be unlinked again is named as such, with why, never as unlinked.
+    {
+      const a = makeAgent();
+      const failing = async (args, cwd, env) => {
+        if (args.includes('worktree') && args.includes('remove')) {
+          throw Object.assign(new Error('Command failed: git worktree remove'), { code: 128, stderrExcerpt: "fatal: cannot remove: Permission denied\n" });
+        }
+        return git(args, cwd, env);
+      };
+      const other = path.join(top, `other-${a.id}`);
+      fs.mkdirSync(other);
+      let madeBack = false;
+      const wrongFs = Object.assign(Object.create(fs), {
+        symlinkSync: (t, p, type) => { madeBack = true; fs.symlinkSync(other, p, type); },
+        unlinkSync: (p) => { if (madeBack) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); fs.unlinkSync(p); },
+        rmdirSync: (p) => { if (madeBack) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); fs.rmdirSync(p); },
+      });
+      const res = await rm.removeRecordedAgent(deps(a, { git: failing, fsImpl: wrongFs }));
+      assert(res.ok === false && /did not match the old one and could not unlink it again, so check it by hand: node_modules \(other target; unlinking it again failed: EBUSY\)\./.test(res.error)
+        && !/already unlinked/.test(res.error) && !/put back the links it had unlinked/.test(res.error) && fs.existsSync(sentinel),
+        `a wrong link left in place is named for a check by hand (got ${res.error})`);
+      rm.unlinkOnly(path.join(a.worktree, 'node_modules'));
       junction(mainCopy, path.join(a.worktree, 'node_modules'));
       assert((await rm.removeRecordedAgent(deps(a))).ok === true, 'and a later Remove works');
     }
@@ -642,8 +668,8 @@ function deps(record, over = {}) {
       junction(dirTarget, path.join(d, 'abs-dir'));
       const items = [cut('abs-dir')];
       if (process.platform !== 'win32') {
-        // Relative targets and a link to a file: before #818 these came back resolved against
-        // Mako's own working folder, and a file link came back as a junction.
+        // Relative targets and a link to a file are put back exactly (off Windows the link type is
+        // ignored, so this pins the read-back; the Windows type choice is the fake file system test below).
         fs.symlinkSync(path.relative(path.join(d, 'sub'), dirTarget), path.join(d, 'sub', 'rel-dir'));
         fs.symlinkSync(path.relative(path.join(d, 'sub'), fileTarget), path.join(d, 'sub', 'rel-file'));
         items.push(cut('sub/rel-dir'), cut('sub/rel-file'));
@@ -662,14 +688,22 @@ function deps(record, over = {}) {
       }
       assert(fs.lstatSync(path.join(d, 'abs-dir')).isSymbolicLink() && fs.existsSync(path.join(d, 'abs-dir', 'in.txt')),
         'the full-path folder link is a link to the same folder again');
-      // A kind that changed meanwhile (the folder replaced by a file) is not put back as if it were the old link.
+      // A link whose recorded kind (a file) no longer matches what its target is (a folder) is not
+      // put back as if it were the old link.
       rm.unlinkOnly(path.join(d, 'abs-dir'));   // the link only, never what it points at
       const late = { rel: 'abs-dir', target: items[0].target, kind: 'file' };
       const notBack = rm.restoreLinks(d, [late]);
       assert(notBack.join() === 'abs-dir' && !fs.existsSync(path.join(d, 'abs-dir')),
         'a link that would lead to another kind of thing is unlinked again and named as not put back');
-      assert(rm.restoreLinks(d, [{ rel: 'never', target: dirTarget, kind: null }]).join() === 'never'
-        && !fs.existsSync(path.join(d, 'never')), 'a link whose kind was never read is not guessed');
+      if (process.platform === 'win32') {
+        assert(rm.restoreLinks(d, [{ rel: 'never', target: dirTarget, kind: null }]).join() === 'never'
+          && !fs.existsSync(path.join(d, 'never')), 'on Windows a link whose kind was never read is not guessed');
+      } else {
+        fs.symlinkSync(path.join(top, 'putback-gone'), path.join(d, 'dangling'));
+        const dangling = cut('dangling');
+        assert(dangling.kind === null && rm.restoreLinks(d, [dangling]).length === 0
+          && fs.readlinkSync(path.join(d, 'dangling')) === dangling.target, 'off Windows a dangling link comes back as it was');
+      }
     }
     // Which type each link comes back with on Windows, and how Windows targets are compared.
     {
@@ -695,6 +729,26 @@ function deps(record, over = {}) {
         { fsImpl: fakeFs, pathImpl: w, platform: 'win32' });
       assert(nb.join() === 'node_modules' && calls.join(',') === 'symlink junction,unlink',
         'a put-back link that reads back with another target is unlinked again and named');
+      const fake = (over) => Object.assign({}, fakeFs, { readlinkSync: () => 'C:\\main\\node_modules' }, over);
+      const one = [{ rel: 'node_modules', target: 'C:\\main\\node_modules', kind: 'dir' }];
+      const opts = (f, stuck) => ({ fsImpl: f, pathImpl: w, platform: 'win32', stuck });
+      calls.length = 0;
+      assert(rm.restoreLinks('C:\\wt', one, opts(fake({ statSync: () => ({ isDirectory: () => false }) }))).join() === 'node_modules'
+        && calls.join(',') === 'symlink junction,unlink', 'a put-back link that leads to a file where a folder was is unlinked again and named');
+      let lstats = 0;
+      const notLink = fake({ lstatSync: () => ({ isSymbolicLink: () => (lstats++ > 0) }) });
+      assert(rm.restoreLinks('C:\\wt', one, opts(notLink)).join() === 'node_modules', 'a put-back that does not read back as a link is named');
+      const stuck = [];
+      const cannotCut = fake({
+        statSync: () => ({ isDirectory: () => false }),
+        unlinkSync: () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); },
+        rmdirSync: () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); },
+      });
+      const out = rm.restoreLinks('C:\\wt', one, opts(cannotCut, stuck));
+      assert(out.length === 0 && stuck.length === 1 && stuck[0].rel === 'node_modules' && /other kind; unlinking it again failed: EBUSY/.test(stuck[0].why),
+        'a wrong link that cannot be unlinked again is reported as stuck, with why, never as unlinked');
+      assert(rm.sameTarget('..\\main\\x', '../main/x', { pathImpl: w, platform: 'win32' })
+        && !rm.sameTarget('..\\main', 'C:\\main', { pathImpl: w, platform: 'win32' }), 'on Windows relative targets compare with either slash');
     }
 
     // The walk stops at its limit.

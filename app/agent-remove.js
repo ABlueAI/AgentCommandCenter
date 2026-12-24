@@ -193,7 +193,8 @@ async function findLinks(dir, { fsImpl = nodeFs, pathImpl = nodePath, maxEntries
 
 /**
  * What a link or junction points at, read before it is cut, so it can be put back exactly:
- * 'dir', 'file', or null when the target can't be read (a dangling link). Issue #818.
+ * 'dir', 'file', or null when the target can't be read (dangling, or an error such as EACCES).
+ * Issue #818.
  */
 function linkKind(abs, { fsImpl = nodeFs } = {}) {
   try { return fsImpl.statSync(abs).isDirectory() ? 'dir' : 'file'; } catch { return null; }
@@ -218,12 +219,14 @@ function unlinkOnly(abs, { fsImpl = nodeFs, platform = process.platform } = {}) 
 }
 
 /**
- * The link type to put a link back with (issue #818): a link to a file comes back as a file link;
- * a link to a folder as a junction on Windows only when its target is a full path (Node would
- * resolve a relative junction target against Mako's own working folder, not the link's), else as
- * a folder link. null when the kind was never read: Mako won't guess.
+ * The link type to put a link back with (issue #818). Off Windows the type is ignored, so any link
+ * comes back as it was, a dangling one included. On Windows: a link to a file comes back as a file
+ * link; a link to a folder as a junction only when its target is a full path (a junction always
+ * stores a full path, so a relative target would come back as another one), else as a folder link;
+ * null when the kind was never read, so Mako won't guess.
  */
 function restoreType(target, kind, { pathImpl = nodePath, platform = process.platform } = {}) {
+  if (platform !== 'win32') return kind === 'file' ? 'file' : 'dir';
   if (kind === 'file') return 'file';
   if (kind !== 'dir') return null;
   return platform === 'win32' && pathImpl.isAbsolute(target) ? 'junction' : 'dir';
@@ -232,18 +235,22 @@ function restoreType(target, kind, { pathImpl = nodePath, platform = process.pla
 /** Whether a put-back link points where the original did (Windows paths compared as Windows does). */
 function sameTarget(now, target, { pathImpl = nodePath, platform = process.platform } = {}) {
   if (now === target) return true;
-  if (platform !== 'win32' || !pathImpl.isAbsolute(now) || !pathImpl.isAbsolute(target)) return false;
-  const norm = (p) => pathImpl.resolve(p).replace(/[\\/]+$/, '').toLowerCase();
+  if (platform !== 'win32') return false;
+  const abs = pathImpl.isAbsolute(now);
+  if (abs !== pathImpl.isAbsolute(target)) return false;
+  // Windows writes a relative target with "\\" and a junction's with a trailing one, any case.
+  const norm = (p) => (abs ? pathImpl.resolve(p) : p.replace(/\//g, '\\')).replace(/[\\/]+$/, '').toLowerCase();
   return norm(now) === norm(target);
 }
 
 /**
  * Put back links unlinked before a Git remove that failed; returns the ones that could not be put
- * back exactly. Each one put back is read again: it must be a link, point at the same target and
- * lead to the same kind of thing (folder or file) as before; one that doesn't is unlinked again
- * (never followed) and counted as not put back, so the refusal never says a wrong link is the old one.
+ * back exactly, each still unlinked. Each one put back is read again: it must be a link, point at
+ * the same target and lead to the same kind of thing (folder or file) as before; one that doesn't
+ * is unlinked again (never followed) and counted as not put back. One that can't be unlinked again
+ * goes into `stuck` (with why) instead, so the refusal never calls a wrong link unlinked or the old one.
  */
-function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath, platform = process.platform } = {}) {
+function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath, platform = process.platform, stuck = [] } = {}) {
   const failed = [];
   for (const { rel, target, kind } of unlinked) {
     const abs = pathImpl.join(worktree, ...rel.split('/'));
@@ -257,8 +264,14 @@ function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath
       if (!fsImpl.lstatSync(abs).isSymbolicLink()) throw new Error('not a link');
       if (!sameTarget(fsImpl.readlinkSync(abs), target, { pathImpl, platform })) throw new Error('other target');
       if (linkKind(abs, { fsImpl }) !== kind) throw new Error('other kind');
-    } catch {
-      if (made) { try { unlinkOnly(abs, { fsImpl, platform }); } catch { /* named below as not put back */ } }
+    } catch (e) {
+      if (made) {
+        try { unlinkOnly(abs, { fsImpl, platform }); }
+        catch (e2) {
+          stuck.push({ rel, why: `${(e && e.message) || 'mismatch'}; unlinking it again failed: ${(e2 && (e2.code || e2.message)) || 'error'}` });
+          continue;
+        }
+      }
       failed.push(rel);
     }
   }
@@ -557,10 +570,13 @@ async function run({
       const said = errorText(e);
       if (left.registered === true && left.exists) {
         // Git kept the folder's record: put the links back, so the folder is as it was.
-        const notBack = restoreLinks(worktree, progress.unlinked, { fsImpl, pathImpl, platform });
-        const back = progress.unlinked.filter((u) => !notBack.includes(u.rel)).map((u) => u.rel);
+        const stuck = [];
+        const notBack = restoreLinks(worktree, progress.unlinked, { fsImpl, pathImpl, platform, stuck });
+        const stuckRels = stuck.map((x) => x.rel);
+        const back = progress.unlinked.filter((u) => !notBack.includes(u.rel) && !stuckRels.includes(u.rel)).map((u) => u.rel);
         progress.unlinked = progress.unlinked.filter((u) => notBack.includes(u.rel));
-        refuse(`Not removed: ${said}${back.length ? ` Mako put back the links it had unlinked (${listed(back)}).` : ''}`);
+        const wrong = stuck.length ? ` Mako put back a link that did not match the old one and could not unlink it again, so check it by hand: ${stuck.map((x) => `${x.rel} (${x.why})`).join('; ')}.` : '';
+        refuse(`Not removed: ${said}${back.length ? ` Mako put back the links it had unlinked (${listed(back)}).` : ''}${wrong}`);
       }
       // The path first: main cuts a long reason at 400 characters, and Git's own words go last.
       if (left.registered === null) {
