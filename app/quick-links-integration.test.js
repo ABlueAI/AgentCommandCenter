@@ -316,7 +316,7 @@ const withoutOwnVersion = (lockText) => {
   return JSON.stringify(lock);
 };
 assert(withoutOwnVersion(read('package-lock.json')) === withoutOwnVersion(fromBase('package-lock.json')),
-  'package-lock.json has no dependency delta from base beyond the S02 audit fix, #807\'s semver, S15\'s three entries, S36\'s Electron pin, #162\'s ipaddr.js, S72\'s playwright-core, S75\'s MCP SDK, S93\'s Defender and the no-undef test\'s ESLint');
+  'package-lock.json has no dependency delta from base beyond the S02 audit fix, S15\'s three entries, S36\'s Electron pin, #162\'s ipaddr.js, S72\'s playwright-core, S75\'s MCP SDK, S93\'s Defender and the no-undef test\'s ESLint');
 const requiredTests = [
   'quick-links-policy.test.js', 'quick-links-store.test.js', 'quick-links-ipc.test.js',
   'quick-links-integration.test.js', 'renderer/quick-links-view.test.js',
