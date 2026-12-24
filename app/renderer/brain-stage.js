@@ -248,6 +248,11 @@
    * failedTries: the stall watch's count of failed tries in a row (stall-watch.js), 0 if absent.
    * recovered: true when the stall watch saw the pane's new turn clearly work since its last failed
    *   try (stall-watch.js, RECOVERED_MS): a pane still working is then not stalled by its tries.
+   * receiptOutcome: S80 (D-161 follow-up 1): the checked `outcome` of the worker's receipt for the
+   *   turn that just ended ('done' or 'failed', contracts.js ReceiptSchema), or absent. A turn that
+   *   ended with a `failed` receipt shows "Failed", never "Turn ended"; any other value, or a pane
+   *   whose turn hasn't ended, keeps the pane status's own word, so a receipt from an earlier turn
+   *   can't mark a pane that is working again.
    * Returns null for an exited pane (it leaves the stage) or input without an id.
    */
   function buildTask(input, now) {
@@ -278,6 +283,7 @@
     if (mapped === 'exited') { task.word = 'Exited'; return task; }
     if (p.status === 'unknown' || !Object.prototype.hasOwnProperty.call(FROM_PANE_STATUS, p.status)) task.word = 'Status unknown';
     if (p.status === 'failed') task.word = 'Failed';
+    if (mapped === 'ended' && p.receiptOutcome === 'failed') { task.word = 'Failed'; task.receiptFailed = true; }
     if (p.held === true && mapped !== 'needs') { task.state = 'held'; task.word = STATE_INFO.held.word; }
     const lines = Array.isArray(p.lines) ? p.lines : [];
     for (let i = lines.length - 1; i >= 0; i--) { const l = str(lines[i], 200).trim(); if (l) { task.latest = l; break; } }
