@@ -212,6 +212,8 @@ const { createHelloVerifier } = require('./composer/windows-hello');
 const { createLaneLauncher } = require('./composer/lane-launch');
 const { createLanePtyStart } = require('./composer/lane-pty-start');
 const { createLanePaneCalls } = require('./composer/lane-pane-calls');
+const { laneReceiptLaunch, withStopHook, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
+const { createReceiptStore } = require('./composer/receipt-store');
 const { createComposerApp } = require('./composer/composer-app');
 const { createInjectionDetector } = require('./composer/llm-guard/detector');
 const { createSecretMasker } = require('./composer/llm-guard/secrets');
@@ -3388,6 +3390,7 @@ const lanes = createLaneLauncher({
 // one production PTY write primitive, so the admission budget's direct-input block holds; the status
 // is pane-status's own view, mapped onto the dispatch contract's states.
 const lanePaneCalls = createLanePaneCalls({
+  readStore: (paneId, since) => laneReceiptStore().read(paneId, since),
   writeDirect: (paneId, data) => {
     const res = admissionPtyBoundary.writeDirect(paneId, data);
     if (res && res.ok) touchPaneSession(paneId);
@@ -3409,12 +3412,67 @@ const lanePtyStart = createLanePtyStart({
 // LLM Guard on the injection detector and the masker, the dispatch core with `launch: lanes.launch`,
 // and the dispatch pipe serving only that core. Nothing builds or starts it at Mako's start-up:
 // composerApp.start() is called only when the Composer pane is about to start, which waits for
-// #733's launch line. Step 4a wires the write path and the pane's state (lanePaneCalls above); until
-// step 4b adds the receipt call (each worker's MAKO_RECEIPT_FILE and its receipt Stop hook),
-// start() refuses with pane_calls_not_wired and says so in Logs.
+// #733's launch line. Step 4a wires the write path and the pane's state (lanePaneCalls above), and
+// step 4b the receipt read (laneReceiptStore below; each lane pane's MAKO_RECEIPT_FILE and Stop hook
+// come from laneReceiptPart in startPtyPane).
 function composerEventKind(event) {
   const k = event && (event.kind || event.type);
   return typeof k === 'string' && /^[a-z][a-z0-9_.-]{0,39}$/.test(k) ? k : 'unnamed';
+}
+// S80 part 2, step 4b: a lane pane's receipt (composer/lane-receipt.js, receipt-hook.js). The hook is
+// read once at start-up and runs from a copy in user data, as the connected-apps guard does: Claude
+// Code's node can't read a file inside the packaged app, and an edit to the tracked file while Mako
+// runs can't change the hook a worker uses. Missing or unreadable: every lane's launch refuses
+// visibly (lane-receipt-failed, with the reason in Logs), never a worker whose receipt can't arrive.
+const RECEIPT_HOOK = path.join(__dirname, 'composer', 'receipt-hook.js');
+let receiptHookSource = null;
+let receiptHookSourceError = null;
+try { receiptHookSource = fs.readFileSync(RECEIPT_HOOK); }
+catch (error) { receiptHookSourceError = (error && error.code) || 'error'; }
+let receiptHookCopy = null;
+function laneReceiptsDir() { return path.join(app.getPath('userData'), RECEIPTS_FOLDER); }
+function receiptHookPath() {
+  if (receiptHookCopy && fs.existsSync(receiptHookCopy)) return receiptHookCopy;
+  if (!receiptHookSource || !receiptHookSource.length) throw new Error(`receipt-hook.js could not be read at start-up (${receiptHookSourceError || 'empty'})`);
+  const dir = path.join(app.getPath('userData'), 'mako-receipt-hook');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `receipt-hook-${crypto.randomBytes(8).toString('hex')}.js`);
+  fs.writeFileSync(file, receiptHookSource, { flag: 'wx' });
+  receiptHookCopy = file;
+  return file;
+}
+// startPtyPane's receipt part: for a lane's pane only (an unfenced role pane), the role definition
+// with the receipt Stop hook added to its one --settings (every hook already there kept) and the
+// pane's MAKO_RECEIPT_FILE for buildPtyEnv. A record left from an earlier run under the same pane id
+// is removed first. Any other pane gets its definition back unchanged and no receipt file.
+function laneReceiptPart(lane, launch, id, definition) {
+  if (!lane) return { ok: true, definition, env: undefined };
+  if (launch.kind !== LAUNCH_KIND.ROLE || launch.fenced === true || launch.videoScout === true) return { ok: false, reason: 'lane-receipt-not-a-worker' };
+  try {
+    const node = helpers.resolve('node');
+    if (!node || node.ok !== true) throw new Error(`node was not found (${(node && node.reason) || 'no reason'})`);
+    const dir = laneReceiptsDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const r = laneReceiptLaunch({ receiptsDir: dir, paneId: id, nodePath: node.exe, hookPath: receiptHookPath() });
+    try { fs.unlinkSync(r.file); } catch (error) { if (!error || error.code !== 'ENOENT') throw error; }
+    const settings = withStopHook(definition && definition.settings ? definition.settings : undefined, r.settings);
+    return { ok: true, definition: { ...(definition || { ok: true, roleArg: null }), settings }, env: r.env };
+  } catch (error) {
+    tlog(`[composer] lane receipt refused: ${boundedDetail(`${(error && error.name) || 'Error'}: ${(error && error.message) || 'no message'}`)}`, 'error');
+    return { ok: false, reason: 'lane-receipt-failed' };
+  }
+}
+// The receipt store reads only a lane pane's own file (receipt-store.js), made on first use, since
+// userData is set only after app ready.
+let laneReceiptStoreInstance = null;
+function laneReceiptStore() {
+  if (!laneReceiptStoreInstance) {
+    laneReceiptStoreInstance = createReceiptStore({
+      fs,
+      fileFor: (paneId) => (lanePaneCalls.isLanePane(paneId) ? receiptFileFor(laneReceiptsDir(), paneId) : null),
+    });
+  }
+  return laneReceiptStoreInstance;
 }
 const composerApp = createComposerApp({
   net: nodeNet,
@@ -3428,7 +3486,7 @@ const composerApp = createComposerApp({
     ? { log: composerRecovery.log, records: (composerRecovery.readBack && composerRecovery.readBack.records) || [] }
     : null),
   getSafePhrase,
-  paneCalls: { write: lanePaneCalls.write, status: lanePaneCalls.status },
+  paneCalls: { write: lanePaneCalls.write, status: lanePaneCalls.status, readReceipt: lanePaneCalls.readReceipt },
   launch: (req) => lanes.launch(req),
   mintSessionId: () => crypto.randomUUID(),
   fencedRoles: FENCED_ROLES,
@@ -3804,6 +3862,10 @@ function startPtyPane(e, opts, id, lane) {
     }
     args.push(...geminiArgs);
   }
+  // S80 part 2, step 4b: a lane's pane gets its receipt file and Stop hook (laneReceiptPart).
+  const laneReceipt = laneReceiptPart(lane, launch, id, definition);
+  if (!laneReceipt.ok) return refuse(laneReceipt.reason);
+  definition = laneReceipt.definition;
   // S96: connected apps off for every Claude Code this pane starts (app/connector-launch.js).
   definition = appsOffDefinition(launch, definition);
   if (!definition.ok) return refuse(definition.reason);
@@ -3885,6 +3947,7 @@ function startPtyPane(e, opts, id, lane) {
     agentGit: agentPane,
     agentGitToken,
     roleDefinition: definition,
+    laneReceipt: laneReceipt.env,
   });
   let p;
   const envMode = fencedRole ? 'fenced-tier-1' : 'unfenced-current';

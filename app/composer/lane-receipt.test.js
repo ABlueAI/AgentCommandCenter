@@ -100,5 +100,41 @@ test('the receipt store reads the file this module names', () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+// S80 part 2, step 4b (second piece): the launch keeps the Stop hook through S96's apps-off merge, and
+// app/main.js wires the pieces for a lane's pane only. The wiring is read from main.js's text, as
+// lane-pty-start.test.js reads its own.
+test('the apps-off merge keeps the receipt Stop hook and the role\'s own hooks', () => {
+  const connectorLaunch = require('../connector-launch');
+  const hook = laneReceiptLaunch({ receiptsDir: WIN_DIR, paneId: 'pty3', nodePath: NODE, hookPath: HOOK }).settings;
+  const role = { hooks: { PreToolUse: [{ matcher: 'Read', hooks: [{ type: 'command', command: 'fence' }] }] } };
+  const off = connectorLaunch.appsOffLaunch({ settings: withStopHook(role, hook), denyRules: [] });
+  assert.deepEqual(off.settings.hooks.Stop, hook.hooks.Stop);
+  assert.deepEqual(off.settings.hooks.PreToolUse, role.hooks.PreToolUse);
+  assert.equal(off.settings.disableClaudeAiConnectors, true, 'and the apps stay off');
+});
+
+test('main.js gives a lane\'s pane, and only it, the receipt file and Stop hook', () => {
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').split('\r\n').join('\n');
+  const start = main.indexOf('function startPtyPane(e, opts, id, lane) {');
+  assert.ok(start > 0, 'startPtyPane is there');
+  const body = main.slice(start, main.indexOf('\n}\n', start));
+  const part = body.indexOf('const laneReceipt = laneReceiptPart(lane, launch, id, definition);');
+  const off = body.indexOf('definition = appsOffDefinition(launch, definition);');
+  assert.ok(part > 0 && off > part, 'the receipt part comes before the apps-off merge, so its Stop hook is in the one --settings');
+  assert.match(body, /if \(!laneReceipt\.ok\) return refuse\(laneReceipt\.reason\);\n  definition = laneReceipt\.definition;/);
+  assert.match(body, /laneReceipt: laneReceipt\.env,/, 'buildPtyEnv gets the receipt file');
+  const fnStart = main.indexOf('function laneReceiptPart(lane, launch, id, definition) {');
+  const fn = main.slice(fnStart, main.indexOf('\n}\n', fnStart));
+  assert.match(fn, /if \(!lane\) return \{ ok: true, definition, env: undefined \};/, 'no lane: the definition unchanged, no file');
+  assert.match(fn, /launch\.kind !== LAUNCH_KIND\.ROLE \|\| launch\.fenced === true \|\| launch\.videoScout === true\) return \{ ok: false/, 'a lane that isn\'t an unfenced role pane refuses');
+  assert.match(fn, /laneReceiptLaunch\(\{ receiptsDir: dir, paneId: id, nodePath: node\.exe, hookPath: receiptHookPath\(\) \}\)/);
+  assert.match(fn, /withStopHook\(/);
+  assert.match(fn, /return \{ ok: false, reason: 'lane-receipt-failed' \};/, 'a failure refuses the launch, never a worker with no receipt');
+  assert.match(main, /readStore: \(paneId, since\) => laneReceiptStore\(\)\.read\(paneId, since\),/, 'the pane calls read through the store');
+  assert.match(main, /fileFor: \(paneId\) => \(lanePaneCalls\.isLanePane\(paneId\) \? receiptFileFor\(laneReceiptsDir\(\), paneId\) : null\),/, 'the store names a file only for a lane pane');
+  assert.match(main, /paneCalls: \{ write: lanePaneCalls\.write, status: lanePaneCalls\.status, readReceipt: lanePaneCalls\.readReceipt \},/, 'the Composer gets readReceipt');
+  assert.match(main, /fs\.writeFileSync\(file, receiptHookSource, \{ flag: 'wx' \}\);/, 'the hook runs from a fresh copy in user data');
+});
+
 console.log(`lane-receipt: ${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

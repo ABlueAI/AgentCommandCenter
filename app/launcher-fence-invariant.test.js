@@ -338,9 +338,14 @@ const REGIONS = [
     // Re-pinned after merging main: main's page-reader pin (421) plus the role-definition line (+32).
     // Previous pins: 302 / fc8deeab...; branch 334 / def093a0...; main 421 / 0341bc5c...
     start: 'const fencedRole = launch.fenced;',
+    // Re-pinned for S80 part 2, step 4b (#839, a lane pane's receipt), 453 -> 487 code units: one
+    // buildPtyEnv argument, `laneReceipt: laneReceipt.env,`, which is undefined for every pane but a
+    // Composer lane's. buildPtyEnv emits MAKO_RECEIPT_FILE only for an unfenced, non-Video-Scout,
+    // non-apps pane and only as a path receipt-hook.isReceiptFile accepts (pty-env.test.js).
+    // Previous pin retained: 453 / ef7d4bf80686b6cb4e08a968ca6536b97a6bc18131840790a27c011b26afa40d
     end: 'let p;',
-    utf16Length: 453,
-    sha: 'ef7d4bf80686b6cb4e08a968ca6536b97a6bc18131840790a27c011b26afa40d',
+    utf16Length: 487,
+    sha: 'ca27e148b51f01df947075ce3437d3c7db374ff318591c84686a4efd3ff92036',
   },
   {
     name: 'pty-start handler',
@@ -488,8 +493,17 @@ const REGIONS = [
     // above together and nothing else. The handler is #839's startPtyPane with S96's two statements
     // (`definition = appsOffDefinition(launch, definition);` and its visible refusal) just before the
     // admission claim, so a Composer lane's pane gets the apps-off settings like any other launch.
-    utf16Length: 23025,
-    sha: '512a097d892a09d7b45aad684448eeae8bc8fe1852b6afc996d448faff157af3',
+    // Previous pin retained: 23025 / 512a097d892a09d7b45aad684448eeae8bc8fe1852b6afc996d448faff157af3 (#839 after main's S96 merge)
+    // Re-pinned for S80 part 2, step 4b (#839, a lane pane's receipt), 23025 -> 23320 code units:
+    // just before S96's appsOffDefinition, one comment line and three statements, `const laneReceipt =
+    // laneReceiptPart(lane, launch, id, definition);`, its visible refusal, and `definition =
+    // laneReceipt.definition;`, plus the ptyEnv block's one new argument above. laneReceiptPart
+    // (outside this region) returns the definition unchanged for every pane with no lane, so an
+    // ordinary pane's launch is as before; for a lane's role pane it adds the receipt Stop hook to the
+    // one --settings, which appsOffDefinition then merges with the apps-off switches. Nothing else in
+    // the handler changed; app/composer/lane-receipt.test.js pins the new wiring.
+    utf16Length: 23320,
+    sha: 'f973bcf59d65cc3206c643845e6f32528127c25bd2053bb139bc3e04c2f1162e',
   },
 ];
 

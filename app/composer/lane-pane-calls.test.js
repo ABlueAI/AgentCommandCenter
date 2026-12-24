@@ -255,7 +255,7 @@ function rig(o) {
     assert.match(block, /admissionPtyBoundary\.writeDirect\(paneId, data\)/, 'the one production write primitive');
     assert.match(block, /paneStatus\.registry \? paneStatus\.registry\.viewFor\(paneId\) : null/);
     assert.doesNotMatch(block, /ptys\.get|\.write\(/, 'no PTY handle is written here directly');
-    assert.match(main, /paneCalls: \{ write: lanePaneCalls\.write, status: lanePaneCalls\.status \}/);
+    assert.match(main, /paneCalls: \{ write: lanePaneCalls\.write, status: lanePaneCalls\.status, readReceipt: lanePaneCalls\.readReceipt \}/);
     assert.ok(at < main.indexOf('const lanePtyStart = createLanePtyStart({'));
   });
 

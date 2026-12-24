@@ -348,6 +348,8 @@ test('PTY spawn failure releases status enrollment, closes the failed launch, an
     controlledWebFetchLaunch: () => ({}),
     buildAgentCommand: () => '',
     appsOffDefinition: (_launch, definition) => definition || { ok: true },
+    // S80 part 2, step 4b: no lane here, so the receipt part hands the definition back unchanged.
+    laneReceiptPart: (_lane, _launch, _id, definition) => ({ ok: true, definition, env: undefined }),
     paneStatus: {
       enrollPane(id) { operations.push(['enroll', id]); return { ok: true, env: {} }; },
       releasePane(id) { operations.push(['release', id]); },
@@ -414,6 +416,8 @@ test('#341: a command-builder refusal hands back the admission claim and refuses
       crypto: { randomUUID: () => '00000000-0000-4000-8000-000000000000' },
       buildAgentCommand: () => { throw thrown; },
       appsOffDefinition: (_launch, definition) => definition || { ok: true },
+      // S80 part 2, step 4b: no lane here, so the receipt part hands the definition back unchanged.
+      laneReceiptPart: (_lane, _launch, _id, definition) => ({ ok: true, definition, env: undefined }),
       paneStatus: {
         enrollPane(paneId) { operations.push(['enroll', paneId]); return { ok: true, env: {} }; },
         releasePane(paneId) { operations.push(['release', paneId]); },

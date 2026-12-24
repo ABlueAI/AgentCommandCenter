@@ -22,6 +22,11 @@ const { AGENT_GIT_ENV_KEYS, buildAgentGitEnv } = require('./agent-git-env');
 // ambient spelling can turn it back on. The apps pane alone leaves it unset (still reserved) and gets
 // its own entries instead (app/connector-launch.js).
 const { OFF_ENV, OFF_ENV_KEY, APPS_PANE_ENV } = require('./connector-launch');
+// S80 part 2, step 4b: a Composer lane's receipt file (composer/receipt-hook.js reads it in its Stop
+// hook). Reserved for EVERY pane, so no ambient spelling points a pane's hook at a file; emitted only
+// for the lane pane main names, as one path receipt-hook.isReceiptFile accepts, and never for a fenced
+// role, Video Scout or the apps pane.
+const { FILE_ENV: RECEIPT_FILE_ENV_KEY, isReceiptFile } = require('./composer/receipt-hook');
 
 // Blue-approved Tier 1 allowlist, 2026-08-25. Matching is ASCII-case-insensitive because every
 // approved name is ASCII and Unicode case folding would admit non-Windows-equivalent aliases. A
@@ -137,7 +142,7 @@ function omitReservedWindowsEnv(baseEnv, reservedNames) {
  * safeStorage supplies no valid key, preventing ambient fallback in both absent-value cases. The
  * controlled-WebFetch mode and page-reader policy names are owned for every pane, emitted or not.
  */
-function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane }) {
+function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane, laneReceipt }) {
   const mainIssued = { [SUBPROCESS_SCRUB_ENV_KEY]: '1' };
   // S96: apps off, unless this is the apps pane (strictly true, from main's own launch only).
   if (appsPane === true) Object.assign(mainIssued, APPS_PANE_ENV);
@@ -175,6 +180,10 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
   if (fencedRole !== true && videoScout !== true && typeof composerRef === 'string' && COMPOSER_TOKEN_RE.test(composerRef)) {
     mainIssued[COMPOSER_PANE_REF_ENV_KEY] = composerRef;
   }
+  const receiptFile = laneReceipt && typeof laneReceipt === 'object' ? laneReceipt[RECEIPT_FILE_ENV_KEY] : undefined;
+  if (fencedRole !== true && videoScout !== true && appsPane !== true && isReceiptFile(receiptFile)) {
+    mainIssued[RECEIPT_FILE_ENV_KEY] = receiptFile;
+  }
   const reservedNames = [...new Set([
     ...Object.keys(mainIssued),
     ...PANE_STATUS_ENV_KEYS,
@@ -184,6 +193,7 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
     POLICY_ENV_KEY,
     ROLE_ARG_ENV, ROLE_SETTINGS_ENV,
     ...COMPOSER_DISPATCH_ENV_KEYS,
+    RECEIPT_FILE_ENV_KEY,
     OFF_ENV_KEY,
     ...(appsPane === true ? Object.keys(APPS_PANE_ENV) : []),
   ])];
@@ -196,10 +206,10 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
  * `fencedRole` is computed in main from the standing predicate:
  *   !opts.videoScout && opts.role && FENCED_ROLES.has(opts.role)
  */
-function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane }) {
+function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane, laneReceipt }) {
   const source = baseEnv && typeof baseEnv === 'object' ? baseEnv : {};
   const { mainIssued, reservedNames } = buildMainIssuedEnv({
-    videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane,
+    videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane, laneReceipt,
   });
   // S96: the apps pane starts from the same Tier 1 allowlist as a fenced role (no tokens, no git
   // identity, nothing ambient beyond what Windows and Claude Code need).
