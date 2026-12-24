@@ -48,7 +48,7 @@ assert(/path\.join\(app\.getPath\('userData'\), REMOVES_IN_PROGRESS_FILE\)/.test
   assert(pre > 0 && ps > pre && /if \(!pre\.ok\) return \{ ok: false/.test(oldPath), 'the old path runs checkOldAgentFolder, and stops on its refusal, before the script');
   assert(/paneInFolder,\n/.test(oldPath.slice(pre, ps)), 'the old path checks for an open pane');
   assert(oldPath.indexOf('knownRepo(repo)') > 0 && oldPath.indexOf('knownRepo(repo)') < pre && /cwd: authorized\.dir/.test(oldPath), 'the old path runs only in a known repository');
-  assert(/'-IgnoredDigest', pre\.ignoredDigest/.test(oldPath), 'the script gets the digest of the ignored paths Mako saw');
+  assert(/'-IgnoredDigest', pre\.ignoredDigest, '-IgnoredCount', String\(pre\.ignoredCount\)/.test(oldPath), 'the script gets the digest and count of the ignored paths Mako saw');
 }
 assert(/default_app\.asar/.test(src) && /copyFileSync\(asarSource/.test(src), 'case 5 holds a real Electron .asar file');
 assert(/\[data-act="\$\{a\}"\]/.test(src) && /clickIn\(c\.id, 'rm'\)/.test(src), 'Remove is clicked in the Agents view, not called from code');

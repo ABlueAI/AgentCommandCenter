@@ -575,7 +575,7 @@ async function run({
  * than packages, caches and logs (named), a hidden local edit, a lock, an open Mako pane, and a
  * folder that is a link, missing, or not a worktree of this repository (its Git directory checked as
  * the new path does). The script's own checks (uncommitted files, commits on no remote branch,
- * submodules, links) still follow. Returns { ok: true, worktree, ignoredDigest } (the digest goes to
+ * submodules, links) still follow. Returns { ok: true, worktree, ignoredDigest, ignoredCount } (both go to
  * the script, which refuses if Git's ignored paths changed before it cuts) or { ok: false, error }.
  * deps: { repoDir, task, git(args, cwd, env), listWorktrees(repoDir), folderKey, realpath,
  *         paneInFolder(worktree), fsImpl, pathImpl, env }
@@ -611,7 +611,7 @@ async function checkOld({
   if (kept.length) refuse(keptText(kept, worktree));
   await refuseIfHidden(inTree, worktree);
   if (paneInFolder(worktree)) refuse(paneRefusal(worktree));
-  return { ok: true, worktree, ignoredDigest: ignoredDigest(ignored) };
+  return { ok: true, worktree, ignoredDigest: ignoredDigest(ignored), ignoredCount: ignored.length };
 }
 
 module.exports = {

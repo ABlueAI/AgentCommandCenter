@@ -640,6 +640,11 @@ function deps(record, over = {}) {
       assert(r.ok && r.ignoredDigest === rm.ignoredDigest(statusIgnored(clean.dir)) && /^[0-9a-f]{64}$/.test(r.ignoredDigest),
         'old path: the digest is the SHA-256 of the ignored paths Git names, in its order');
       assert(rm.ignoredDigest([]) === 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'ignoredDigest of no paths is the SHA-256 of the empty text (the script hashes the same)');
+      // The same constants scripts/agent-worktrees.Tests.ps1 pins, so both languages are held to one join.
+      assert(rm.ignoredDigest(['node_modules/']) === 'f1a9a09b226cf8e98a4286200c5d9ebd5c28924707ac3317947f8ecf06ab167b'
+        && rm.ignoredDigest(['node_modules/', '.env']) === '89cf264e02627eee9aac1991bb6a4faaeea5fcefd8e3bac9e649c97172661ffd',
+        'ignoredDigest pins the paths joined by "\\n" (the constants the Pester cases use)');
+      assert(r.ok && r.ignoredCount === statusIgnored(clean.dir).length, 'old path: the count of ignored paths Mako saw goes with the digest');
       fs.writeFileSync(path.join(clean.dir, '.env'), 'x');
       assert(rm.ignoredDigest(statusIgnored(clean.dir)) !== r.ignoredDigest, 'old path: an ignored file saved after the check changes the digest the script compares');
       fs.rmSync(path.join(clean.dir, '.env'));

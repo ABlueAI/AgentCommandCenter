@@ -515,6 +515,7 @@ Describe 'remove-agent.ps1 against real Git worktrees' {
         $r = Invoke-Remove -Digest 'f1a9a09b226cf8e98a4286200c5d9ebd5c28924707ac3317947f8ecf06ab167b'
         $r.Exit | Should Be 3
         $r.Text | Should Match 'Not removed: the files Git ignores in the worktree changed while Mako checked it'
+        $r.Text | Should Match 'this check sees 2: \.env, node_modules/'
         Test-Path -LiteralPath (Join-Path $worktree '.env') | Should Be $true
         Test-Path -LiteralPath (Join-Path $worktree 'node_modules\pkg.js') | Should Be $true
     }

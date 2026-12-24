@@ -31,7 +31,9 @@ param(
     # Mako passes the SHA-256 of the paths Git ignores, as app/agent-remove.js read them when it
     # refused the files it won't delete (ignoredDigest). Right before the first link is cut, this
     # script reads them again and refuses if they changed, so a file saved meanwhile is not deleted.
-    [string]$IgnoredDigest = ''
+    [string]$IgnoredDigest = '',
+    # How many ignored paths Mako saw, named in the refusal when the digests differ.
+    [int]$IgnoredCount = -1
 )
 $ErrorActionPreference = "Stop"
 
@@ -180,11 +182,16 @@ if ($IgnoredDigest) {
     # The ignored paths again, in Git's order, as app/agent-remove.js read them (readStatus): read as
     # UTF-8, so a non-ASCII name hashes the same. A difference refuses, never deletes.
     $previousEncoding = [Console]::OutputEncoding
-    try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
+    # If UTF-8 can't be set (no console), a non-ASCII name hashes differently and the check below
+    # refuses: never a deletion. The refusal then says the encoding could not be set.
+    $encodingNote = ''
+    try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false }
+    catch { $encodingNote = " (PowerShell could not read Git's output as UTF-8, so a name with non-English letters may differ only in how it was read: $($_.Exception.Message))" }
     try {
         $ignoredLines = @(& $GitExe -c core.fsmonitor=false -C $worktreePath status --porcelain=v1 -z --untracked-files=all --ignored=matching --ignore-submodules=all)
         $ignoredExit = $LASTEXITCODE
     } finally {
+        # Putting the old encoding back can fail the same way; the script ends soon after either way.
         try { [Console]::OutputEncoding = $previousEncoding } catch { }
     }
     if ($ignoredExit -ne 0) { throw "Could not check the worktree for files Git ignores, so nothing was removed: $worktreePath" }
@@ -195,9 +202,15 @@ if ($IgnoredDigest) {
     $seenDigest = -join ($hash | ForEach-Object { $_.ToString('x2') })
     if ($seenDigest -cne $IgnoredDigest) {
         # One line, path last, like the refusals above.
+        # What the script sees, so a late save can be told from a difference in reading the names.
+        $shown = @($ignoredPaths | Select-Object -First 3) -join ', '
+        if ($ignoredPaths.Count -gt 3) { $shown += ", and $($ignoredPaths.Count - 3) more" }
+        if (-not $shown) { $shown = 'none' }
+        $sawText = if ($IgnoredCount -ge 0) { "Mako saw $IgnoredCount" } else { 'Mako did not say how many it saw' }
         [Console]::Error.WriteLine(
             "Not removed: the files Git ignores in the worktree changed while Mako checked it, so nothing was removed or cut. " +
-            "Check what was saved there, then remove it again. Worktree: $worktreePath")
+            "$sawText; this check sees $($ignoredPaths.Count): $shown.$encodingNote " +
+            "If nothing was saved there and this repeats, remove the folder by hand. Worktree: $worktreePath")
         exit 3
     }
 }
