@@ -1,6 +1,7 @@
 // The star brain: a round cloud of small linked stars, and the real stars inside it.
 // Star glow, wobble and halo: ported from jarvisOrbRenderer.js by bertrandmbanwi (MIT, commit d17d396).
 // Neighbour lines: the three.js "drawrange" example (MIT, r170), computed once and not every frame.
+// snoise below: 3D simplex noise by Ian McEwan, Ashima Arts, and Stefan Gustavson (MIT, webgl-noise). THIRD-PARTY-NOTICES.md.
 import * as THREE from '../vendor/three/three.module.min.js';
 import { rand, inBody } from './data.js';
 const NOISE = /* glsl */`

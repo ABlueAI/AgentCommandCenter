@@ -1,9 +1,12 @@
+// S98: the brain map's own copy of shark-renderer.js, with the changes the map Blue approved needs
+// (approved-changes.json).
+//
 // S18: the shark renderer, the approved design's drawing code (shape B3 Heavy, Dusk, deep water;
 // Blue approved the design on 2026-11-18 and its code for this public repo on 2026-12-19,
 // docs/DECISIONS.md). An ES module on the vendored Three.js 0.160.0. The blocks marked "approved"
 // are copied from the approved page and are not retuned; the blocks marked "glue" are Mako's.
 //
-// It publishes `window.ccSharkRenderer.create(deps)` and fires `mako-shark-renderer-ready`.
+// It exports create() and publishes nothing on window: Mako's own shark does that.
 // create() returns { draw(frame), resize(), setLook(next), settings(), dispose(), canvas }; it
 // throws a refusal with a fixed `kind` (deps-missing, shape-not-checked, shape-unsupported,
 // webgl-unavailable, tap-missing), and reports webgl-context-lost and shader-failed through onError, all of which

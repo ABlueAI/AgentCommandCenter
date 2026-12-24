@@ -28,7 +28,7 @@ export function buildStars(data, slots, places) {
   const stars = [], byId = new Map(), push = (s) => { s.i = stars.length; stars.push(s); byId.set(s.id, s); return s; };
   for (const slot of SLOTS) {
     const use = slots[slot.key]; if (!use) continue;
-    const r = use.root ? data.roots.findIndex((x) => x.id === use.root) : -1, error = use.root ? (r < 0 ? 'its folder is not in the settings any more' : data.roots[r].error || '') : '', empty = !error && (r < 0 || !data.files.some((f) => f[0] === r)), name = use.name || NAMES[use.root] || use.root;
+    const r = use.root ? data.roots.findIndex((x) => x.id === use.root) : -1, error = use.root ? (r < 0 ? 'its folder is not in the settings any more' : data.roots[r].error ?? 'its files are not read yet') : '', empty = !error && (r < 0 || !data.files.some((f) => f[0] === r)), name = use.name || NAMES[use.root] || use.root;
     const main = push({ id: `slot:${slot.key}`, kind: 'project', name, slot: slot.key, p: slot.at, tint: empty ? '#ffffff' : TINTS[slot.key], empty, error, note: r < 0 ? '' : data.roots[r].note || '', root: use.root, files: [], kids: [], path: '' });
     if (empty || error) continue;
     const files = data.files.map((f, i) => ({ f, i })).filter((x) => x.f[0] === r), dirs = new Map(), agents = [];

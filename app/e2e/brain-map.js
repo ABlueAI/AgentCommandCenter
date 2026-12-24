@@ -1,5 +1,5 @@
 'use strict';
-// Run: node app/e2e/brain-map.js [--only look|views|files|restart] [--artifacts <dir>] [--keep]
+// Run: node app/e2e/brain-map.js [--only look|views|files|restart|edges] [--artifacts <dir>] [--keep]
 //
 // S98: the brain map in the real Mako. It starts the dev copy in a fresh `mako-e2e-*` profile
 // through cut-checks.js's harness, with made-up projects on disk, draws the map in Mako's own window
@@ -10,10 +10,11 @@
 // Mako's: which files are listed, what is refused, and that nothing is lost by a restart. With
 // --artifacts it writes the pictures map-1 to map-7. Every name in them is made up.
 //
-// Four parts, each with its own Mako and its own folders, so app/brain-map-app.test.js runs them side
+// Five parts, each with its own Mako and its own folders, so app/brain-map-app.test.js runs them side
 // by side: `look` (flying around by mouse), `views` (wheel, Find, tasks, the shark switch), `files`
 // (what is listed, what is refused, new files) and `restart` (add, drop, undo, a restart, a lost
-// folder, damaged settings). They draw the map in a small box away from the window's corner, as the
+// folder, damaged settings), `edges` (a box that hides, resizes or closes, a save that fails, all
+// places taken). They draw the map in a small box away from the window's corner, as the
 // brain tab will; with --artifacts, the first two fill the window for their pictures.
 //
 // Nothing in Mako opens the map yet (S98's second PR puts it in the brain tab), so the test opens it
@@ -93,7 +94,7 @@ const BOX = { left: '130px', top: '70px', width: '760px', height: '500px' };
 function kit(ctx) {
   const helpers = require('../helper-programs.js');
   const git = (args, cwd) => String(helpers.execFileSync(helpers.path('git'), ['-c', 'user.name=mako-e2e', '-c', 'user.email=mako-e2e@invalid', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })).trim();
-  const at = makeProjects(fs.realpathSync(ctx.paths.projects), git);
+  const at = makeProjects(fs.realpathSync.native(ctx.paths.projects), git);
   const k = { git, at, m: null, asked: [], stateFile: path.join(ctx.userData(), 'brain-map.json') };
   ctx.writeSettings({ projectsRoot: ctx.paths.projects, authority: 'medium' });
   k.launch = async () => {
@@ -245,8 +246,12 @@ async function files(ctx) {
   // ---- the list stays fresh, with nobody pressing anything
   await k.hit('slot:head'); await k.settled();
   write(at.light, { 'docs/brand-new.md': 'new\n' }); git(['add', 'docs/brand-new.md'], at.light);
+  write(at.empty, { 'first.md': 'first\n' }); git(['add', 'first.md'], at.empty); // no folder: its name tag must still be made again
   const seen = await k.m.waitFor(() => !!window.brain.byId('lighthouse/docs/brand-new.md'), null, 'the new file', 75000).then(() => true, () => false);
   ctx.check('a file added while Mako runs becomes a star by itself, and you stay where you are', seen && (await trail()) === 'Shark > Nebula > Lighthouse' && /Lighthouse/.test((await all('#file h2')).join()), await trail());
+  await k.until(() => window.brain.byId('slot:tail')?.empty === false, undefined, 'the first file'); await k.esc(2); await k.pause(500);
+  const tag = (await all('.name.show.project')).filter((t) => /blank-page/.test(t)).join();
+  ctx.check('an empty project that gets its first file no longer says it has nothing', tag === 'blank-page', tag);
   k.quiet(); await k.m.close();
 }
 
@@ -286,7 +291,65 @@ async function restart(ctx) {
   k.quiet(); await k.m.close();
 }
 
-const PARTS = { look, views, files, restart };
+// Part 2 of S98 puts the map in a tab, which hides, shows and resizes. And what the page says when
+// something fails, on the screen and not only in the answer.
+async function edges(ctx) {
+  const k = kit(ctx), { page, all, at } = k;
+  k.seed(); await k.launch(); await k.open({ box: BOX }); await k.settled();
+  const waited = (n) => page((count) => new Promise((done) => { let i = 0; const f = () => (++i >= count ? done() : requestAnimationFrame(f)); requestAnimationFrame(f); }), n);
+  // ---- the box
+  await page(() => { document.getElementById('e2eMap').style.width = '1000px'; }); await waited(4); await k.settled();
+  await k.hit('slot:fin'); await k.settled();
+  ctx.check('after the box grows, a click still lands on its star', (await k.trail()) === 'Shark > Nebula > Summer trip', await k.trail());
+  await k.click('#dots'); await k.click('#menu button', 'Link a folder'); await k.pick(at.plain); await k.click('#menu button', 'Choose a folder…'); await k.until(() => /not a git project/.test(window.brain.page.root.querySelector('#toast').textContent), undefined, 'the refusal');
+  ctx.check('linking a folder that is no project is refused, and the project stays', /not a git project/.test(await k.toast()) && await page(() => window.brain.byId('slot:fin').empty), await k.toast());
+  await k.pick(at.boat); await k.click('#dots'); await k.click('#menu button', 'Link a folder'); await k.click('#menu button', 'Choose a folder…'); await k.pause(600);
+  ctx.check('a folder that is on the map already is not linked twice', /on the map already/.test(await k.toast()), await k.toast());
+  await page(() => { const h = document.getElementById('e2eMap'); window.drawn = window.brain.page.body.dataset.fps; h.style.display = 'none'; delete window.brain.page.body.dataset.fps; }); await k.pause(2500);
+  const hidden = await page(() => window.brain.page.body.dataset.fps === undefined);
+  await page(() => { document.getElementById('e2eMap').style.display = ''; });
+  const back = await k.until(() => window.brain.page.body.dataset.fps !== undefined, undefined, 'the map to draw again');
+  ctx.check('a hidden map stops drawing, and draws again when it is shown', hidden && back, JSON.stringify({ hidden, back }));
+  const mount = (style, api) => page(async ([css, change]) => {
+    const real = { data: window.cc.brainMapData, save: window.cc.brainMapSave, file: window.cc.brainMapFile, addFolder: window.cc.brainMapAddFolder };
+    if (change === 'unsaved') real.save = async () => ({ ok: false, error: 'the disk is full' });
+    const { mountBrainMap } = await import('./brain-map/map.js');
+    const host = document.getElementById('e2eMap'); Object.assign(host.style, css);
+    try { window.brain = await mountBrainMap({ host, api: real }); return 'opened'; } catch (e) { return e.message; }
+  }, [style, api]);
+  // ---- closing
+  await k.esc(3); await k.hit('slot:head', 'right'); await k.click('#menu button', 'Take off the map').catch((e) => ctx.check('the menu', false, oneLine(e)));
+  const saved = await page(() => window.brain.dispose());
+  const state = JSON.parse(fs.readFileSync(k.stateFile, 'utf8'));
+  ctx.check('closing the map right after a change still saves it', saved === true && state.slots.head === null, JSON.stringify([saved, state.slots]));
+  await k.m.page.keyboard.press('/');
+  ctx.check('a closed map leaves nothing behind', await page(() => document.getElementById('e2eMap').childElementCount === 0 && document.activeElement === document.body));
+  ctx.check('a hidden box is refused, with nothing left in it', /hidden box/.test(await mount({ display: 'none' })) && await page(() => document.getElementById('e2eMap').childElementCount === 0));
+  // ---- a save that fails
+  const o1 = await mount({ display: '' }, 'unsaved');
+  await k.click('#add'); await k.click('#menu button', 'Lighthouse'); await k.pause(150);
+  const said = await k.toast(), star = await page(() => { const s = window.brain.byId('slot:head'); return { error: s.error, empty: s.empty }; });
+  ctx.check('a project that could not be saved never says it is on the map, or empty', o1 === 'opened' && /Could not save this change \(the disk is full\)/.test(said) && !/is on the map/.test(said) && !!star.error && !star.empty, JSON.stringify([o1, said, star]));
+  // ---- a key file, at its star; a damaged settings file, on the screen
+  const o2 = await mount({}); await k.settled();
+  await k.click('#add'); await k.click('#menu button', 'Lighthouse'); await k.until(() => !!window.brain.byId('lighthouse/app/config/.env'), undefined, 'the project');
+  ctx.check('opening it again replaces the old map', o2 === 'opened' && await page(() => document.getElementById('e2eMap').childElementCount === 1));
+  await k.m.page.keyboard.press('/'); await k.m.page.keyboard.type('.env'); await k.m.page.keyboard.press('Enter');
+  const kept = await k.until(() => /may hold a key or a password/.test(window.brain.page.root.querySelector('#file pre')?.textContent || ''), undefined, 'the refusal');
+  ctx.check('a key file\'s star says why it does not open', kept, (await all('#file pre')).join());
+  // ---- all places taken
+  await k.esc(3);
+  for (const name of ['One', 'Two', 'Three']) { await k.click('#add'); await k.click('#menu button', 'New empty project'); await k.m.page.keyboard.type(name); await k.m.page.keyboard.press('Enter'); await k.pause(400); }
+  await k.click('#add');
+  ctx.check('a ninth project is refused, with the reason', (await page(() => window.brain.stars.filter((s) => s.kind === 'project').length)) === 8 && /All 8 places are taken/.test((await all('#menu')).join()), (await all('#menu')).join());
+  await k.esc();
+  await page(() => window.brain.dispose()); fs.writeFileSync(k.stateFile, '{ damaged');
+  const o3 = await mount({});
+  ctx.check('a damaged settings file is named on the screen', /damaged/.test(o3) && await page(() => /could not read its projects: brain-map\.json is damaged/.test(document.getElementById('e2eMap').firstElementChild.shadowRoot.querySelector('#stop').textContent)), o3);
+  k.quiet(); await k.m.close();
+}
+
+const PARTS = { files, look, views, restart, edges }; // the longest first
 const scenario = (name) => ({ id: `brain-map-${name}`, steps: [], title: `S98: the approved brain map in the real Mako, with made-up projects (${name})`, run: PARTS[name] });
 
 async function main() {

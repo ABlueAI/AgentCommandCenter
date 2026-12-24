@@ -1,5 +1,5 @@
 {
- "about": "Every change made to the files Blue approved on 2026-12-24 when they moved into Mako (S98). app/brain-map-approved.test.js undoes each one and checks that the approved file comes back, by its SHA-256. \"changes\" are [in Mako, approved] pairs. Where the approved file named private folders, \"approvedMasked\" is its SHA-256 with those names replaced by the \"/* private: ... */\" notes seen below.",
+ "about": "Every change made to the files Blue approved on 2026-12-24 when they moved into Mako (S98). \"changes\" are [in Mako, approved] pairs; app/brain-map-approved.test.js undoes each one and checks the SHA-256 of what comes back. \"approved\" is the approved file itself. \"approvedMasked\" is the approved file with its private names replaced by the \"/* private: ... */\" notes seen below: the session that moved the code in checked the file itself first, and its own checksum is left out because it could be used to test guesses at those names. The approved page made its shark from Mako's shark-renderer.js with a script, v2/patch-shark.mjs: a change with that name in third place was made by it, and \"approvedPatched\" is the SHA-256 of what the script writes.",
  "files": {
   "nebula.js": {
    "approvedFrom": "v2/src/nebula.js",
@@ -16,6 +16,10 @@
    "approved": "b51936e3fe52ea1548756aadbd4d63456aa384ca1a6c07cc3d0d9ae1b0a45c1a",
    "changes": [
     [
+     "// Neighbour lines: the three.js \"drawrange\" example (MIT, r170), computed once and not every frame.\n// snoise below: 3D simplex noise by Ian McEwan, Ashima Arts, and Stefan Gustavson (MIT, webgl-noise). THIRD-PARTY-NOTICES.md.\n",
+     "// Neighbour lines: the three.js \"drawrange\" example (MIT, r170), computed once and not every frame.\n"
+    ],
+    [
      "import * as THREE from '../vendor/three/three.module.min.js';",
      "import * as THREE from 'three';"
     ]
@@ -23,7 +27,6 @@
   },
   "data.js": {
    "approvedFrom": "v2/src/data.js",
-   "approved": "1dfa957e46164d6bd14393ed0671b04121bcea2902ad0b667a83d4084b6085a5",
    "approvedMasked": "7c0af1059eba5022eaaa11f6b2516e604759450a2f84e33b6d6d3e188de30d78",
    "changes": [
     [
@@ -39,7 +42,7 @@
      "export const FIRST = { /* private: folder names */ };"
     ],
     [
-     "const r = use.root ? data.roots.findIndex((x) => x.id === use.root) : -1, error = use.root ? (r < 0 ? 'its folder is not in the settings any more' : data.roots[r].error || '') : '', empty = !error && (r < 0 || !data.files.some((f) => f[0] === r)), name",
+     "const r = use.root ? data.roots.findIndex((x) => x.id === use.root) : -1, error = use.root ? (r < 0 ? 'its folder is not in the settings any more' : data.roots[r].error ?? 'its files are not read yet') : '', empty = !error && (r < 0 || !data.files.some((f) => f[0] === r)), name",
      "const r = use.root ? data.roots.findIndex((x) => x.id === use.root) : -1, empty = r < 0, name"
     ],
     [
@@ -54,7 +57,6 @@
   },
   "map.js": {
    "approvedFrom": "v2/src/map.js",
-   "approved": "21a1907ee0f029ad02071ce051438f256e845775dc7dcd3d4557441b1f62bf36",
    "approvedMasked": "b2d1f8a529e1c4b61d009c9c1e0da24ce45db4d41b2caef8d6979b004b7b6396",
    "changes": [
     [
@@ -70,7 +72,7 @@
      "let data; try { data = await (await fetch('/data')).json(); } catch { fail('The map\\'s small server is not answering. Close this page and open the map again.'); throw new Error('no data'); }"
     ],
     [
-     "let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;\nconst saveNow = async () => { clearTimeout(saveT); try { const r = await api.save({ slots, places, names: { ...NAMES } }); if (r?.ok !== true) throw new Error(r?.error || 'Mako did not answer'); return true; } catch (e) { toast('Could not save this change (' + e.message + '). It will be gone after a restart.'); return false; } };\nconst save = () => { clearTimeout(saveT); saveT = setTimeout(saveNow, 250); };\n// main reads only the projects on the map, so a change to them is saved first and then read again\nconst reread = async () => { if (!(await saveNow())) return; try { const next = await api.data(); if (next?.ok !== true) throw new Error(next?.error || 'Mako did not answer'); data = next; } catch (e) { toast('Could not read the projects again: ' + e.message); } };",
+     "let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;\nconst saveNow = async () => { clearTimeout(saveT); saveT = 0; try { const r = await api.save({ slots, places, names: { ...NAMES } }); if (r?.ok !== true) throw new Error(r?.error || 'Mako did not answer'); return true; } catch (e) { toast('Could not save this change (' + e.message + '). It will be gone after a restart.'); return false; } };\nconst save = () => { clearTimeout(saveT); saveT = setTimeout(saveNow, 250); };\n// main reads only the projects on the map, so a change to them is saved first and then read again\nconst reread = async () => { if (!(await saveNow())) return false; try { const next = await api.data(); if (next?.ok !== true) throw new Error(next?.error || 'Mako did not answer'); data = next; return true; } catch (e) { toast('Could not read the projects again: ' + e.message); return false; } };",
      "let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;\nconst save = () => { clearTimeout(saveT); saveT = setTimeout(async () => { try { const r = await fetch('/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slots, places }) }); if (!r.ok) throw 0; } catch { toast('Could not save this change. It will be gone after a restart.'); } }, 250); };"
     ],
     [
@@ -82,11 +84,19 @@
      "makeNebula('nebula.jpg', (e) => { if (e instanceof Error) fail('The nebula picture did not load.'); document.body.dataset.ready = Math.round(performance.now()); })"
     ],
     [
+     "(k) => fail('The picture stopped (' + k + '). Close the map and open it again.')",
+     "(k) => fail('The picture stopped (' + k + '). Reload the page.')"
+    ],
+    [
+     "const tagKey = (s) => [s.name, s.kids?.length, !!s.error, !!s.empty].join('|'); // what a name on the map was made from\nfunction layNames() {",
+     "function layNames() {"
+    ],
+    [
      "const edge = $('file').hidden || innerWidth <= 900 ? innerWidth : $('file').getBoundingClientRect().left - page.box().left;",
      "const edge = $('file').hidden || innerWidth <= 900 ? innerWidth : $('file').getBoundingClientRect().left;"
     ],
     [
-     "className: 'name ' + s.kind + (s.empty ? ' empty' : '') }, s.name); t.kids = s.kids?.length; if (s.kind === 'project') t.append(el('small', { textContent: s.error ? 'Cannot be read' : s.empty ?",
+     "className: 'name ' + s.kind + (s.empty ? ' empty' : '') }, s.name); t.key = tagKey(s); if (s.kind === 'project') t.append(el('small', { textContent: s.error ? 'Cannot be read' : s.empty ?",
      "className: 'name ' + s.kind + (s.empty ? ' empty' : '') }, s.name); if (s.kind === 'project') t.append(el('small', { textContent: s.empty ?"
     ],
     [
@@ -134,19 +144,27 @@
      "i.onkeydown = (e) => { if (e.key === 'Enter' && i.value.trim()) { closeMenu(); done(i.value.trim()); } }; $('menu').append(i); i.focus(); }"
     ],
     [
-     "const put = async (u) => { slots[free.key] = u; await reread(); changed(`${nameOf(u)} is on the map.`); };",
+     "const put = async (u) => { const free = SLOTS.find((q) => !slots[q.key]); if (!free) return toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`); slots[free.key] = u; changed((await reread()) && `${nameOf(u)} is on the map.`); };",
      "const put = (u) => { slots[free.key] = u; changed(`${nameOf(u)} is on the map.`); };"
+    ],
+    [
+     "save(); if (msg) toast(msg, undo); }",
+     "save(); toast(msg, undo); }"
+    ],
+    [
+     "function changed(msg, undo) { if (page.closed()) return; clearNames();",
+     "function changed(msg, undo) { clearNames();"
     ],
     [
      "() => put({ root: id })]), ['Choose a folder…', () => askFolder(x, y, (id) => put({ root: id }))], ['New empty project',",
      "() => put({ root: id })]), ['New empty project',"
     ],
     [
-     "const link = async (id) => { slots[s.slot] = { root: id, name }; await reread(); changed(`${name} is linked.`); }; if (!u.root) items.push(['Link a folder', () => showMenu(x, y, `Folder for ${name}`, [...roots.map((id) => [NAMES[id] || id, () => link(id)]), ['Choose a folder…', () => askFolder(x, y, link)]])]);",
+     "const link = async (id) => { slots[s.slot] = { root: id, name }; changed((await reread()) && `${name} is linked.`); }; if (!u.root) items.push(['Link a folder', () => showMenu(x, y, `Folder for ${name}`, [...roots.map((id) => [NAMES[id] || id, () => link(id)]), ['Choose a folder…', () => askFolder(x, y, link)]])]);",
      "if (!u.root && roots.length) items.push(['Link a folder', () => showMenu(x, y, `Folder for ${name}`, roots.map((id) => [NAMES[id] || id, () => { slots[s.slot] = { root: id, name }; changed(`${name} is linked.`); }]))]);"
     ],
     [
-     "changed(`${name} is off the map. Its files are untouched.`, async () => { slots[s.slot] = u; await reread(); changed(`${name} is back.`); }); }",
+     "changed(`${name} is off the map. Its files are untouched.`, async () => { if (slots[s.slot]) return toast('Another project has that place now. Press + to add this one again.'); slots[s.slot] = u; changed((await reread()) && `${name} is back.`); }); }",
      "changed(`${name} is off the map. Its files are untouched.`, () => { slots[s.slot] = u; changed(`${name} is back.`); }); }"
     ],
     [
@@ -178,11 +196,11 @@
      "document.body.dataset.fps ="
     ],
     [
-     "requestAnimationFrame(tick);\n// ---- the list of files is read again while the map is open; you stay where you are\nasync function refresh() {\n  let next; try { next = await api.data(); if (next?.ok !== true) throw new Error(next?.error || 'Mako did not answer'); } catch (e) { toast('Could not read the projects again: ' + e.message); return false; }\n  if (page.closed() || next.stamp === data.stamp) return false; data = next; const at = focus?.id, open1 = chosen?.id, top = $('file').scrollTop, text = $('file').dataset.is === 'text'; hover = null; rebuild();\n  for (const [id, t] of tags) { const s = byId.get(id); if (!s || s.kids?.length !== t.kids) { t.remove(); tags.delete(id); } }\n  if (at && !byId.get(at)) { go(outside ? 'shark' : null); return true; } focus = at ? byId.get(at) : null; chosen = open1 ? byId.get(open1) || null : null; if (!text) { showList(); $('file').scrollTop = top; } relight(); trail(); return true;\n}\npage.every(30000, refresh); if (!stars.length) toast('No projects yet. Press + to add one.');\nconst brain = {",
+     "requestAnimationFrame(tick);\n// ---- the list of files is read again while the map is open; you stay where you are\nasync function refresh() {\n  let next; try { next = await api.data(); if (next?.ok !== true) throw new Error(next?.error || 'Mako did not answer'); } catch (e) { toast('Could not read the projects again: ' + e.message); return false; }\n  if (page.closed() || next.stamp === data.stamp) return false; data = next; const at = focus?.id, open1 = chosen?.id, top = $('file').scrollTop, text = $('file').dataset.is === 'text'; hover = null; rebuild();\n  for (const [id, t] of tags) { const s = byId.get(id); if (!s || tagKey(s) !== t.key) { t.remove(); tags.delete(id); } }\n  if (at && !byId.get(at)) { go(outside ? 'shark' : null); return true; } focus = at ? byId.get(at) : null; chosen = open1 ? byId.get(open1) || null : null; if (!text) { showList(); $('file').scrollTop = top; } relight(); trail(); return true;\n}\npage.every(30000, refresh); if (!stars.length) toast('No projects yet. Press + to add one.');\nconst brain = {",
      "requestAnimationFrame(tick);\nwindow.brain = {"
     ],
     [
-     "byId: (id) => byId.get(id), still() { sway.t = 0; }, boxes: () => boxes, hitBody: (x, y) => { const p = page.box(); return engine.hitShark(x + p.left, y + p.top); }, refresh, page, dispose() { page.close(); clearTimeout(saveT); clearTimeout(toastT); neb.U.map.value.dispose(); drawn.dispose(); engine.dispose(); } };",
+     "byId: (id) => byId.get(id), still() { sway.t = 0; }, boxes: () => boxes, hitBody: (x, y) => { const p = page.box(); return engine.hitShark(x + p.left, y + p.top); }, refresh, page, dispose() { if (page.closed()) return Promise.resolve(true); const saved = saveT ? saveNow() : Promise.resolve(true); page.close(); clearTimeout(toastT); neb.U.map.value.dispose(); drawn.dispose(); engine.dispose(); return saved; } };",
      "byId: (id) => byId.get(id), still() { sway.t = 0; }, boxes: () => boxes };"
     ],
     [
@@ -194,6 +212,7 @@
   "shark.js": {
    "approvedFrom": "app/renderer/shark-renderer.js at da3e6800",
    "approved": "e2283bef5ab8fec7dc05558cd0747572674af7c8ccdc87b9be23169233a5fb19",
+   "approvedPatched": "6cca11a935fef34ccc1e31aa74f4a521eb208099388123f0903a5e1459caa3fd",
    "changes": [
     [
      "'../vendor/three/three.module.min.js'",
@@ -216,44 +235,62 @@
      "'./vendor/three/addons/postprocessing/OutputPass.js'"
     ],
     [
+     "// S98: the brain map's own copy of shark-renderer.js, with the changes the map Blue approved needs\n// (approved-changes.json).\n//\n// S18: the shark renderer, the approved design's drawing code",
+     "// S18: the shark renderer, the approved design's drawing code"
+    ],
+    [
+     "// It exports create() and publishes nothing on window: Mako's own shark does that.\n",
+     "// It publishes `window.ccSharkRenderer.create(deps)` and fires `mako-shark-renderer-ready`.\n"
+    ],
+    [
      "float fr = pow(1.0 - ndv, 2.4)*mix(1.0, 0.22, step(vEdge, 0.999));",
-     "float fr = pow(1.0 - ndv, 2.4);"
+     "float fr = pow(1.0 - ndv, 2.4);",
+     "v2/patch-shark.mjs"
     ],
     [
      "smoothstep(4.5, 2.0, -mv.z/3.2)",
-     "smoothstep(4.5, 2.0, -mv.z)"
+     "smoothstep(4.5, 2.0, -mv.z)",
+     "v2/patch-shark.mjs"
     ],
     [
      "smoothstep(16.0, 6.0, -mv.z/3.2)",
-     "smoothstep(16.0, 6.0, -mv.z)"
+     "smoothstep(16.0, 6.0, -mv.z)",
+     "v2/patch-shark.mjs"
     ],
     [
      "update(dt); d.before(dt, { U, shark, bloom, layers, bg, dust, shellVS, shellMat }); composer.render(dt);",
-     "update(dt); placeCamera(); composer.render(dt);"
+     "update(dt); placeCamera(); composer.render(dt);",
+     "v2/patch-shark.mjs"
     ],
     [
      "if (drawn) composer.render(0);",
-     "if (drawn) { placeCamera(); composer.render(0); }"
+     "if (drawn) { placeCamera(); composer.render(0); }",
+     "v2/patch-shark.mjs"
     ],
     [
      "const quality = 1.5;",
-     "const quality = 1;"
+     "const quality = 1;",
+     "v2/patch-shark.mjs"
     ],
     [
      "if (0) canvas.addEventListener('pointerdown', e => { if (e.button !== 0) return; drag =",
-     "canvas.addEventListener('pointerdown', e => { if (e.button !== 0) return; drag ="
+     "canvas.addEventListener('pointerdown', e => { if (e.button !== 0) return; drag =",
+     "v2/patch-shark.mjs"
     ],
     [
      "if (0) canvas.addEventListener('wheel'",
-     "canvas.addEventListener('wheel'"
+     "canvas.addEventListener('wheel'",
+     "v2/patch-shark.mjs"
     ],
     [
      "if (0) canvas.addEventListener('dblclick', () => { cam.yaw",
-     "canvas.addEventListener('dblclick', () => { cam.yaw"
+     "canvas.addEventListener('dblclick', () => { cam.yaw",
+     "v2/patch-shark.mjs"
     ],
     [
      "return { scene, camera, renderer, U, draw, resize,",
-     "return { draw, resize,"
+     "return { draw, resize,",
+     "v2/patch-shark.mjs"
     ],
     [
      "export { create }; // not published on window: Mako's own shark keeps window.ccSharkRenderer",

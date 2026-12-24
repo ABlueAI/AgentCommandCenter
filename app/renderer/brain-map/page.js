@@ -5,7 +5,10 @@
 // are listed in app/brain-map-approved.test.js.
 import { MARKUP } from './page-markup.js';
 
+const openIn = new WeakMap(); // host -> close: a box holds one map, also after one that failed to open
+
 export async function openPage(host) {
+  openIn.get(host)?.();
   const frame = document.createElement('div');
   frame.style.position = 'absolute';
   frame.style.inset = '0';
@@ -30,9 +33,12 @@ export async function openPage(host) {
     closed = true;
     for (const stop of stops) stop();
     frame.remove();
+    if (openIn.get(host) === close) openIn.delete(host);
   };
+  openIn.set(host, close);
   try {
     await styled;
+    if (closed) throw new Error('the map was closed while it was opening');
     if (!frame.clientWidth || !frame.clientHeight) throw new Error('the map was opened in a hidden box');
   } catch (e) { close(); throw e; }
 
@@ -44,9 +50,10 @@ export async function openPage(host) {
   const mine = () => { const at = document.activeElement; return !at || at === document.body || at === frame; };
 
   // The approved code's window listeners. 'resize' means this box, and is not told of a hidden one.
+  // It is told of the size once at the start: the box may have changed while the projects were read.
   function listen(type, fn, options) {
     if (type === 'resize') {
-      let last = size();
+      let last = { width: 0, height: 0 };
       const watch = new ResizeObserver(() => {
         const now = size();
         if (!now.width || !now.height || (now.width === last.width && now.height === last.height)) return;

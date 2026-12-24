@@ -17,7 +17,8 @@ function assert(cond, label, detail) {
   if (cond) { process.stdout.write(`  ✓ ${label}\n`); passed++; }
   else { process.stderr.write(`  ✗ FAIL: ${label}${detail === undefined ? '' : ` (got ${JSON.stringify(detail)})`}\n`); failed++; }
 }
-const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mako brain map ')));
+// .native: the temp folder on GitHub's Windows runners is a short name (RUNNER~1), which it spells out.
+const top = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mako brain map ')));
 const git = (dir, ...args) => helpers.execFileSync(helpers.path('git'), ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@invalid', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const put = (rel, text = 'x\n') => { const f = path.join(top, ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return f; };
 const repo = (name, files) => { for (const f of files) put(`${name}/${f}`); const dir = path.join(top, name); git(dir, 'init', '-q'); if (files.length) git(dir, 'add', '-A'); return dir; };
@@ -46,8 +47,8 @@ async function main() {
   assert(B.parseLsFiles('', false).length === 0, 'an empty list is an empty project');
   for (const bad of ['../x', 'a/../../x', '/etc/x', 'a//b', '.git/config', 'a/.GIT/x', './x', '', 'a\0b']) assert(!B.safeRel(bad, false), `not a safe name: ${JSON.stringify(bad)}`);
   for (const bad of ['a\\..\\..\\x', 'C:x', 'a.txt:stream']) assert(!B.safeRel(bad, true) && B.safeRel(bad, false), `not a safe name on Windows: ${bad}`);
-  for (const s of ['.env', 'x/.env.local', 'k/server.PEM', 'id_rsa', 'secrets.json', 'a/.npmrc', '.ssh/config', '.mcp.json', 'my.kdbx']) assert(B.isSecretName(s), `a key or password by its name: ${s}`);
-  for (const s of ['README.md', 'AGENTS.md', 'src/monkey.js', 'envelope.md']) assert(!B.isSecretName(s), `not one: ${s}`);
+  for (const s of ['.env', 'x/.env.local', 'k/server.PEM', 'id_rsa', 'secrets.json', 'a/.npmrc', '.ssh/config', '.mcp.json', 'my.kdbx', '.aws/x', '.azure/x', 'a/.gnupg/x', 'Passwords.md', 'my password.txt', 'api-key.txt', 'apiKeys.json', 'API keys.md', 'client_secret.json', 'credentials-prod.json', 'Notes/gh token.md', 'service-account.json', 'recovery codes.txt', 'prod.env', '.envrc']) assert(B.isSecretName(s), `a key or password by its name: ${s}`);
+  for (const s of ['README.md', 'AGENTS.md', 'src/monkey.js', 'envelope.md', 'keyboard.md', 'monkeys.md', 'token-usage.js', 'app/password-box.css', 'secretary.md', 'Key ideas.md']) assert(!B.isSecretName(s), `not one: ${s}`);
 
   // ---- a git project
   const light = repo('lighthouse', ['README.md', 'docs/a.md', 'docs/deep/er/b.md', 'gone.txt', '.env']);
@@ -69,7 +70,7 @@ async function main() {
   assert(env.GIT_ALLOW_PROTOCOL === 'none' && env.GIT_OPTIONAL_LOCKS === '0' && !Object.keys(env).some((k) => /TOKEN|KEY$/i.test(k)), 'with git-hardening\'s small environment');
   const before = m.ran.length;
   put('lighthouse/new.md'); git(light, 'add', 'new.md');
-  assert(!names(await m.data()).includes('new.md') && m.ran.length === before, 'a list is kept for 30 seconds');
+  assert(!names(await m.data()).includes('new.md') && m.ran.length === before, 'a list is kept for a while');
   m.clock.t += B.FRESH_MS;
   const [x, y] = await Promise.all([m.data(), m.data()]);
   assert(names(x).includes('new.md') && x.stamp === y.stamp && x.stamp !== d.stamp && m.ran.length === before + 1, 'then read again, once, however many ask', m.ran.length - before);
@@ -92,10 +93,18 @@ async function main() {
   assert(!r.ok && /link to another place/.test(r.error), 'a file behind a folder link is refused', r);
   let fileLink = true; fs.unlinkSync(path.join(boat, 'b.txt'));
   try { fs.symlinkSync(path.join(top, 'elsewhere', 'secret.txt'), path.join(boat, 'b.txt')); } catch { fileLink = false; } // Windows needs a right to make one
+  // GitHub's Windows runners may make links, so there a skip would hide a lost check.
+  if (!fileLink) { process.stdout.write('  - skipped: this PC may not make a file link, so two checks on one did not run\n'); assert(process.env.GITHUB_ACTIONS !== 'true', 'a file link could be made on the CI machine'); }
   if (fileLink) { r = await m.file('paper-boat/b.txt'); assert(!r.ok && /link to another place/.test(r.error), 'a file that became a link is refused', r); m.clock.t += B.FRESH_MS; assert(!names(await m.data()).includes('b.txt'), 'and leaves the map at the next read'); }
   fs.renameSync(boat, `${boat}-real`); fs.symlinkSync(path.join(top, 'elsewhere'), boat, 'junction'); m.clock.t += B.FRESH_MS;
   d = await m.data();
   assert(d.files.length === 0 && /now a link/.test(d.roots[0].error), 'a project whose whole folder became a link is not followed', d.roots[0]);
+  r = await m.file('paper-boat/b.txt');
+  assert(/could not read this project: its folder is now a link/.test(r.error), 'and opening one of its stars gives that reason', r);
+  { // the chosen folder is itself one that holds keys
+    const dir = repo('.ssh', ['config-notes.md']); m = map(); seed(m, [{ id: 'keys', dir, kind: 'git' }]);
+    assert(/key or a password/.test((await m.file('keys/config-notes.md')).error), 'nothing is opened when the picked folder is itself a key folder');
+  }
   { // the file is swapped between the check and the opening
     const dir = repo('swap', ['s.txt']);
     const other = put('elsewhere/other.txt', 'private');
@@ -118,14 +127,29 @@ async function main() {
   m.save({ slots: { head: { root: 'garden' }, top: { root: 'Roses' } }, places: {}, names: {} });
   d = await m.data();
   assert(d.files.map((f) => `${f[0]}:${f[1]}`).join() === '0:Hello.md,0:Roses/red.md,0:Roses/Old/blue.MD,1:red.md,1:Old/blue.MD', 'its notes only: no dot folder, picture, link or node_modules', d.files);
+  assert(d.roots[0].note === '1 link to another place is not followed.' && d.roots[1].note === '', 'and the link left out is counted out loud', d.roots);
   assert(m.ran.length === 0, 'and git is not started for it');
   const bare = path.join(top, 'plain-vault'); put('plain-vault/n.md');
   m = map({ vault: bare }); m.next = bare; assert((await m.addFolder()).kind === 'vault', 'so is the vault folder Mako is set to');
+  put('plain-vault/Topic/t.md'); put('plain-vault-2/n.md');
+  m.next = path.join(bare, 'Topic'); assert((await m.addFolder()).kind === 'vault', 'and a topic in it');
+  for (const p of [top, `${bare}-2`]) { m.next = p; r = await m.addFolder(); assert(!r.ok && /not a git project/.test(r.error), `but not its parent or a folder beside it: ${path.basename(p).slice(0, 14)}`, r); }
   { // one folder in it can't be read
     const fsp = { ...fs.promises, readdir: async (f, ...a) => { if (path.basename(f) === 'Old') throw Object.assign(new Error('no'), { code: 'EACCES' }); return fs.promises.readdir(f, ...a); } };
     m = map({ deps: { fs: { ...fs, promises: fsp } } }); seed(m, [{ id: 'garden', dir: vault, kind: 'vault' }]);
-    d = await m.data(); assert(d.files.length === 2 && /1 folders in it could not be read/.test(d.roots[0].note), 'a folder in it that cannot be read is counted out loud', d.roots[0]);
+    d = await m.data(); assert(d.files.length === 2 && /1 folder in it could not be read/.test(d.roots[0].note), 'a folder in it that cannot be read is counted out loud', d.roots[0]);
   }
+
+  { // nothing but folders that can't be read is not an empty vault
+    put('locked/.obsidian/x.json'); put('locked/In/a.md');
+    const fsp = { ...fs.promises, readdir: async (f, ...a) => { if (path.basename(f) === 'In') throw Object.assign(new Error('no'), { code: 'EACCES' }); return fs.promises.readdir(f, ...a); } };
+    m = map({ deps: { fs: { ...fs, promises: fsp } } }); seed(m, [{ id: 'locked', dir: path.join(top, 'locked'), kind: 'vault' }]);
+    d = await m.data(); assert(/none of its notes could be read/.test(d.roots[0].error), 'a vault whose every folder is locked is an error, not an empty project', d.roots[0]);
+  }
+  m = map({ deps: { vaultDepth: 1 } }); seed(m, [{ id: 'garden', dir: vault, kind: 'vault' }]); d = await m.data();
+  assert(names(d).join() === 'Hello.md,Roses/red.md' && /^1 folder is too many levels down/.test(d.roots[0].note), 'folders too deep are left off, and called that', d.roots[0]);
+  m = map({ deps: { vaultMax: 2 } }); seed(m, [{ id: 'garden', dir: vault, kind: 'vault' }]); d = await m.data();
+  assert(/more than 2 notes/.test(d.roots[0].error), 'a vault with too many notes says so', d.roots[0]);
 
   // ---- what can't be read says so
   const plain = path.join(top, 'plain'); put('plain/a.txt');
@@ -137,8 +161,8 @@ async function main() {
   seed(m, [{ id: 'plain', dir: plain, kind: 'git' }, { id: 'gone', dir: path.join(top, 'nowhere'), kind: 'git' }, { id: 'gonev', dir: path.join(top, 'nowhere'), kind: 'vault' }]);
   d = await m.data();
   assert(/not a git project/.test(d.roots[0].error) && /not there/.test(d.roots[1].error) && /not there/.test(d.roots[2].error) && d.files.length === 0, 'each project that cannot be read carries its reason', d.roots);
-  const failing = [[(f, a, o, cb) => cb(Object.assign(new Error('x'), { killed: true })), /too long/], [(f, a, o, cb) => cb(new Error('boom'), '', 'fatal: detected dubious ownership'), /dubious ownership/], [() => { throw new Error('git is missing'); }, /could not start \(git is missing\)/], [(f, a, o, cb) => cb(null, 'nonsense'), /unfinished/]];
-  for (const [execFile, re] of failing) { m = map({ deps: { execFile } }); seed(m, [{ id: 'lighthouse', dir: light, kind: 'git' }]); d = await m.data(); assert(re.test(d.roots[0].error) && d.files.length === 0, `git failing is shown: ${re.source}`, d.roots); }
+  const failing = [[(f, a, o, cb) => cb(Object.assign(new Error('x'), { killed: true })), /too long/], [(f, a, o, cb) => cb(new Error('boom'), '', `fatal: detected dubious ownership in repository at '${light.replace(/\\/g, '/')}'`), /another Windows user owns/], [(f, a, o, cb) => cb(Object.assign(new Error(`Command failed: git -C ${light}`), { code: 128 }), '', `fatal: cannot change to '${light}': No such file`), /cannot change to \(a folder\): No such file/], [(f, a, o, cb) => cb(Object.assign(new Error('x'), { code: 128 }), '', `error: bad config line 1 in file ${light}`), /bad config line 1 in file \(a folder\)/], [(f, a, o, cb) => cb(new Error(`Command failed: git -C ${light}`), '', ''), /git stopped\)/], [() => { throw new Error('git is missing'); }, /could not start \(git is missing\)/], [(f, a, o, cb) => cb(null, 'nonsense'), /unfinished/]];
+  for (const [execFile, re] of failing) { m = map({ deps: { execFile } }); seed(m, [{ id: 'lighthouse', dir: light, kind: 'git' }]); d = await m.data(); assert(re.test(d.roots[0].error) && d.files.length === 0 && !JSON.stringify(d.roots).includes('mako brain map'), `git failing is shown, with no path in it: ${re.source}`, d.roots); }
 
   // ---- the star cap
   const big = repo('big', [...Array.from({ length: 12 }, (_, i) => `sub/f${i}.txt`), 'top.txt', '.claude/agents/one.md']);
@@ -159,16 +183,23 @@ async function main() {
   m = map(); m.next = light; await m.addFolder(); const again = await m.addFolder(); put('second/lighthouse/a.txt'); git(path.join(top, 'second', 'lighthouse'), 'init', '-q'); m.next = path.join(top, 'second', 'lighthouse'); r = await m.addFolder();
   assert(again.id === 'lighthouse' && r.id === 'lighthouse-2', 'the same folder is one project; another of the same name gets its own id', [again, r]);
 
+  { // the page saves while the folder window is open
+    const mine = map({ deps: { chooseFolder: async () => { mine.save({ slots: { fin: { name: 'Trip' } }, places: {}, names: {} }); return light; } } });
+    r = await mine.addFolder(); const kept2 = JSON.parse(fs.readFileSync(mine.stateFile, 'utf8'));
+    assert(r.ok && kept2.slots.fin.name === 'Trip' && kept2.roots.length === 1, 'a change saved while the folder window is open is kept', kept2);
+  }
+
   // ---- the approved star code, with this module's answers
   const D = await import(pathToFileURL(path.join(__dirname, 'renderer', 'brain-map', 'data.js')).href);
   assert(D.SLOTS.length === B.SLOT_KEYS.size && D.SLOTS.every((s) => B.SLOT_KEYS.has(s.key)), 'both halves know the same places on the shark');
   assert(Object.keys(D.NAMES).length === 0 && Object.keys(D.FIRST).length === 0, 'no folder name is built in');
   const files = [[0, 'README.md', 1], [0, '.claude/agents/keeper.md', 1], [0, '.claude/agents/README.md', 1], ...Array.from({ length: 10 }, (_, i) => [0, `docs/plans/p${i}.md`, 1])];
-  const roots = [{ id: 'lh', kind: 'git', error: '', note: 'n' }, { id: 'none', kind: 'git', error: '' }, { id: 'bad', kind: 'git', error: 'it broke' }];
-  const slots = { head: { root: 'lh' }, top: { root: 'none' }, heart: { root: 'bad' }, fin: { name: 'Trip' }, tail: { root: 'unknown' } };
+  const roots = [{ id: 'lh', kind: 'git', error: '', note: 'n' }, { id: 'none', kind: 'git', error: '' }, { id: 'bad', kind: 'git', error: 'it broke' }, { id: 'new', kind: 'git' }];
+  const slots = { head: { root: 'lh' }, top: { root: 'none' }, heart: { root: 'bad' }, fin: { name: 'Trip' }, tail: { root: 'unknown' }, low: { root: 'new' } };
   const places = {}; const S = D.buildStars({ roots, files }, slots, places), at = (id) => S.byId.get(id);
   assert(at('slot:top').empty && at('slot:top').tint === '#ffffff' && at('slot:fin').empty && at('slot:fin').tint === '#ffffff', 'a project with nothing in it is white');
   assert(!at('slot:heart').empty && at('slot:heart').error === 'it broke' && at('slot:heart').tint !== '#ffffff' && at('slot:tail').error && !at('slot:tail').empty, 'one that cannot be read is not');
+  assert(at('slot:low').error === 'its files are not read yet' && !at('slot:low').empty, 'nor is one whose files were not read yet');
   assert(at('lh/.claude/agents/keeper.md').kind === 'agent' && at('lh/docs/plans').kind === 'folder' && !at('slot:head').error && at('slot:head').note === 'n', 'agents and folders get stars');
   const S2 = D.buildStars({ roots, files: [...files, [0, 'new/a.md', 1]] }, slots, JSON.parse(JSON.stringify(places)));
   assert(S.stars.every((s) => JSON.stringify(S2.byId.get(s.id).p) === JSON.stringify(s.p)), 'no star moves when a new one appears');

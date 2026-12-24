@@ -4,7 +4,10 @@
 // S98: the brain map in Mako is the code Blue approved on 2026-12-24, not a redrawn version. The
 // approved page's files are on his PC and named by their SHA-256. renderer/brain-map/approved-changes.json
 // lists every change made to them when they moved in. This test undoes each change, one by one, and
-// checks that the approved file comes back byte for byte (line ends as LF). So a later edit to the
+// checks that the approved file comes back byte for byte (line ends as LF). data.js and map.js named
+// private folders: for those two it is the approved file with a note in place of the names. The
+// shark is checked twice: against Mako's own shark, and against what the approved page's script
+// (patch-shark.mjs) made of it. So a later edit to the
 // look or the logic that isn't on that list fails here, and a reviewer can read the list as the
 // whole difference. Mako's own shark (renderer/shark-renderer.js) is a separate file: the map has its
 // own copy, and this checks only the copy.
@@ -36,7 +39,13 @@ function undo(text, changes) {
 for (const [name, f] of Object.entries(list.files)) {
   const r = undo(lf(path.join(DIR, name)), f.changes);
   assert(!r.missing, `${name}: each of its ${f.changes.length} listed changes is there once${r.missing ? ` (not: ${r.missing})` : ''}`);
-  assert(!r.missing && sha(r.text) === (f.approvedMasked || f.approved), `${name}: with them undone, it is the approved ${f.approvedFrom}`);
+  assert(!r.missing && sha(r.text) === (f.approvedMasked || f.approved), `${name}: with them undone, it is the approved ${f.approvedFrom}${f.approvedMasked ? ', with its private names masked' : ''}`);
+}
+{ // the shark as the approved page had it: only Mako's own changes undone, and three.js under its page name
+  const f = list.files['shark.js'], own = f.changes.filter((c) => !c[2]);
+  const r = undo(lf(path.join(DIR, 'shark.js')), own);
+  const page = r.missing ? '' : r.text.replace("'./vendor/three/three.module.min.js'", "'three'").replace(/'\.\/vendor\/three\/addons\//g, "'three/addons/");
+  assert(own.length === 8 && f.changes.length === 18 && sha(page) === f.approvedPatched, `shark.js: with Mako's own ${own.length} changes undone, it is the shark the approved page's script makes`);
 }
 {
   const m = /^export const MARKUP = `([\s\S]*)`;$/m.exec(lf(path.join(DIR, 'page-markup.js')));

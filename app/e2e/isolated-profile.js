@@ -47,6 +47,13 @@ if (process.env.MAKO_E2E_FAKE_MEDIA === '1') app.commandLine.appendSwitch('use-f
 // With MAKO_E2E_SOFTWARE_GL=1 (app/e2e/screen-fixes.js), Chromium's software WebGL, so the shark draws
 // on a machine with no GPU.
 if (process.env.MAKO_E2E_SOFTWARE_GL === '1') app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+// With MAKO_E2E_SIDE_BY_SIDE=1 (app/brain-map-app.test.js), several copies run at once and their
+// windows cover each other: Windows then calls the covered ones hidden, and Chromium stops drawing
+// them. These switches keep a covered window drawing.
+if (process.env.MAKO_E2E_SIDE_BY_SIDE === '1') {
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+}
 // No scenario reads the real GitHub: main's public-API reads (the agent list's PR data without gh,
 // app/agent-prs-fallback.js) fail as "GitHub could not be reached", the same answer an offline PC
 // gets. Every other fetch is left as it is.

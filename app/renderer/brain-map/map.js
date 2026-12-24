@@ -16,13 +16,13 @@ const fail = (m) => { $('stop').textContent = m; $('stop').hidden = false; };
 let data; try { data = await api.data(); if (data?.ok !== true) throw new Error(data?.error || 'Mako did not answer'); } catch (e) { fail('The map could not read its projects: ' + e.message); throw e; }
 Object.assign(NAMES, data.state?.names);
 let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;
-const saveNow = async () => { clearTimeout(saveT); try { const r = await api.save({ slots, places, names: { ...NAMES } }); if (r?.ok !== true) throw new Error(r?.error || 'Mako did not answer'); return true; } catch (e) { toast('Could not save this change (' + e.message + '). It will be gone after a restart.'); return false; } };
+const saveNow = async () => { clearTimeout(saveT); saveT = 0; try { const r = await api.save({ slots, places, names: { ...NAMES } }); if (r?.ok !== true) throw new Error(r?.error || 'Mako did not answer'); return true; } catch (e) { toast('Could not save this change (' + e.message + '). It will be gone after a restart.'); return false; } };
 const save = () => { clearTimeout(saveT); saveT = setTimeout(saveNow, 250); };
 // main reads only the projects on the map, so a change to them is saved first and then read again
-const reread = async () => { if (!(await saveNow())) return; try { const next = await api.data(); if (next?.ok !== true) throw new Error(next?.error || 'Mako did not answer'); data = next; } catch (e) { toast('Could not read the projects again: ' + e.message); } };
+const reread = async () => { if (!(await saveNow())) return false; try { const next = await api.data(); if (next?.ok !== true) throw new Error(next?.error || 'Mako did not answer'); data = next; return true; } catch (e) { toast('Could not read the projects again: ' + e.message); return false; } };
 
 // ---- the picture
-let engine; try { engine = createShark({ host: $('sky'), shape: SHAPE.shape, look: 'dusk', before, onError: (k) => fail('The picture stopped (' + k + '). Reload the page.') }); } catch (e) { fail('This window cannot draw the map (' + (e.kind || e.message) + ').'); throw e; }
+let engine; try { engine = createShark({ host: $('sky'), shape: SHAPE.shape, look: 'dusk', before, onError: (k) => fail('The picture stopped (' + k + '). Close the map and open it again.') }); } catch (e) { fail('This window cannot draw the map (' + (e.kind || e.message) + ').'); throw e; }
 const { scene, camera, canvas } = engine;
 const neb = makeNebula(new URL('./nebula.jpg', import.meta.url).href, (e) => { if (e instanceof Error) fail('The nebula picture did not load.'); page.body.dataset.ready = Math.round(performance.now()); }), cloud = makeCloud(); scene.add(neb.mesh, cloud.group);
 function rebuild() { if (drawn) { scene.remove(drawn.group); drawn.dispose(); } const known = Object.keys(places).length; ({ stars, byId } = buildStars(data, slots, places)); drawn = makeStars(stars); scene.add(drawn.group); if (Object.keys(places).length !== known) save(); relight(); }
@@ -83,11 +83,12 @@ function named() {
   else { out.push(focus); if (namesOn) out.push(...stars.filter((s) => s.kind === 'folder' && s.path.startsWith(focus.path + '/') && s.root === focus.root), ...focus.files.slice(0, 26)); }
   return [...new Set(out)];
 }
+const tagKey = (s) => [s.name, s.kids?.length, !!s.error, !!s.empty].join('|'); // what a name on the map was made from
 function layNames() {
   const edge = $('file').hidden || innerWidth <= 900 ? innerWidth : $('file').getBoundingClientRect().left - page.box().left; const list = named(), seen = new Set(), used = []; if (tasksOn) for (const { id } of TASKS) { const q = byId.get(id); if (q) { const [tx, ty] = where(q); used.push([tx - 16, ty - 34, tx + 190, ty + 16]); } } boxes = []; if (focus) { const [fx, fy] = where(focus); used.push([fx - 15, fy - 15, fx + 15, fy + 15]); if (focus.kind === 'project') for (const s of focus.kids) { const [x, y] = where(s); used.push([x - 6, y - 6, x + 6, y + 6]); } }
   for (const s of list) {
     const [x, y, ok] = where(s); if (!ok || x < -60 || y < -30 || x > innerWidth + 60 || y > innerHeight + 30) continue;
-    let t = tags.get(s.id); if (!t) { t = el('div', { className: 'name ' + s.kind + (s.empty ? ' empty' : '') }, s.name); t.kids = s.kids?.length; if (s.kind === 'project') t.append(el('small', { textContent: s.error ? 'Cannot be read' : s.empty ? 'Nothing in it yet' : [['folder', s.kids.filter((k) => k.kind === 'folder' && !k.deep).length], ['agent', s.kids.filter((k) => k.kind === 'agent').length]].filter((x) => x[1]).map(([w, n]) => `${n} ${w}${n > 1 ? 's' : ''}`).join(', ') })); t.style.setProperty('--c', s.tint); $('names').append(t); t.w = t.offsetWidth; t.h = t.offsetHeight; tags.set(s.id, t); }
+    let t = tags.get(s.id); if (!t) { t = el('div', { className: 'name ' + s.kind + (s.empty ? ' empty' : '') }, s.name); t.key = tagKey(s); if (s.kind === 'project') t.append(el('small', { textContent: s.error ? 'Cannot be read' : s.empty ? 'Nothing in it yet' : [['folder', s.kids.filter((k) => k.kind === 'folder' && !k.deep).length], ['agent', s.kids.filter((k) => k.kind === 'agent').length]].filter((x) => x[1]).map(([w, n]) => `${n} ${w}${n > 1 ? 's' : ''}`).join(', ') })); t.style.setProperty('--c', s.tint); $('names').append(t); t.w = t.offsetWidth; t.h = t.offsetHeight; tags.set(s.id, t); }
     const must = s === hover || s === chosen || s === focus || (!focus && s.kind === 'project'), g = s.kind === 'project' ? 28 : s.kind === 'file' ? 7 : 13, spots = [[-t.w / 2, g], [g, -t.h / 2], [-t.w - g, -t.h / 2], [-t.w / 2, -t.h - g]]; if (t.side === undefined && s.kind === 'project' && s.slot === 'head' && !focus) spots.unshift(spots[3]); else if (t.side) spots.unshift(spots[t.side]);
     let put = null; for (const [dx, dy] of spots) { const b = [x + dx, y + dy, x + dx + t.w, y + dy + t.h]; if (b[0] < 6 || b[2] > edge - 6 || b[1] < 62 || b[3] > innerHeight - 34) { if (!must) continue; b[0] = clamp(b[0], 6, edge - t.w - 6); b[1] = clamp(b[1], 62, innerHeight - t.h - 34); } if (used.every((u) => b[0] > u[2] + 5 || b[2] < u[0] - 5 || b[1] > u[3] + 2 || b[3] < u[1] - 2)) { put = b; t.side = [[-t.w / 2, g], [g, -t.h / 2], [-t.w - g, -t.h / 2], [-t.w / 2, -t.h - g]].findIndex((q) => q[0] === dx && q[1] === dy); break; } }
     if (!put && must) put = [x - t.w / 2, y + g, x + t.w / 2, y + g + t.h]; if (!put) continue;
@@ -144,7 +145,7 @@ $('q').addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' || e.key =
 
 // ---- one small menu: right-click a star, or the dots and plus buttons. It only changes the map, never a file.
 const nameOf = (u) => u.name || NAMES[u.root] || u.root;
-function changed(msg, undo) { clearNames(); hover = chosen = null; const id = focus?.id; const was = outside; focus = null; rebuild(); go((id && byId.get(id)) || (was ? 'shark' : null)); save(); toast(msg, undo); }
+function changed(msg, undo) { if (page.closed()) return; clearNames(); hover = chosen = null; const id = focus?.id; const was = outside; focus = null; rebuild(); go((id && byId.get(id)) || (was ? 'shark' : null)); save(); if (msg) toast(msg, undo); }
 function closeMenu() { $('menu').hidden = true; $('viewmenu').hidden = true; for (const b of ['add', 'view']) $(b).setAttribute('aria-expanded', 'false'); }
 function showMenu(x, y, title, items) {
   closeMenu(); const m = $('menu'); m.replaceChildren(el('small', { textContent: title }), ...items.map(([label, act, soft]) => { const b = el('button', { textContent: label, className: soft ? 'soft' : '', onclick: () => { closeMenu(); act(); } }); b.setAttribute('role', 'menuitem'); return b; }));
@@ -156,14 +157,14 @@ function askName(x, y, done, start = '') { showMenu(x, y, 'Name the new project'
 async function askFolder(x, y, done) { let r; try { r = await api.addFolder(); } catch (e) { r = { ok: false, error: e.message }; } if (r?.cancelled) return; if (r?.ok !== true) return toast(r?.error || 'Mako did not answer.'); if (Object.values(slots).some((q) => q?.root === r.id)) return toast('That folder is on the map already.'); if (!data.roots.some((q) => q.id === r.id)) data.roots.push({ id: r.id, kind: r.kind }); askName(x, y, (name) => { NAMES[r.id] = name; done(r.id); }, NAMES[r.id] || r.id); }
 function addMenu(x, y) {
   const free = SLOTS.find((q) => !slots[q.key]); if (!free) return showMenu(x, y, `All ${SLOTS.length} places are taken. Take a project off the map first.`, []);
-  const put = async (u) => { slots[free.key] = u; await reread(); changed(`${nameOf(u)} is on the map.`); };
+  const put = async (u) => { const free = SLOTS.find((q) => !slots[q.key]); if (!free) return toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`); slots[free.key] = u; changed((await reread()) && `${nameOf(u)} is on the map.`); };
   showMenu(x, y, 'Add a project', [...freeRoots().map((id) => [NAMES[id] || id, () => put({ root: id })]), ['Choose a folder…', () => askFolder(x, y, (id) => put({ root: id }))], ['New empty project', () => askName(x, y, (name) => put({ name }))]]);
 }
 function starMenu(s, x, y) {
   if (s.kind !== 'project') return showMenu(x, y, s.name, [['Open', () => open(s)]]);
   const u = slots[s.slot], name = nameOf(u), roots = freeRoots(), items = s === focus ? [] : [['Open', () => go(s)]];
-  const link = async (id) => { slots[s.slot] = { root: id, name }; await reread(); changed(`${name} is linked.`); }; if (!u.root) items.push(['Link a folder', () => showMenu(x, y, `Folder for ${name}`, [...roots.map((id) => [NAMES[id] || id, () => link(id)]), ['Choose a folder…', () => askFolder(x, y, link)]])]);
-  items.push(['Take off the map', () => { slots[s.slot] = null; changed(`${name} is off the map. Its files are untouched.`, async () => { slots[s.slot] = u; await reread(); changed(`${name} is back.`); }); }, true]); showMenu(x, y, name, items);
+  const link = async (id) => { slots[s.slot] = { root: id, name }; changed((await reread()) && `${name} is linked.`); }; if (!u.root) items.push(['Link a folder', () => showMenu(x, y, `Folder for ${name}`, [...roots.map((id) => [NAMES[id] || id, () => link(id)]), ['Choose a folder…', () => askFolder(x, y, link)]])]);
+  items.push(['Take off the map', () => { slots[s.slot] = null; changed(`${name} is off the map. Its files are untouched.`, async () => { if (slots[s.slot]) return toast('Another project has that place now. Press + to add this one again.'); slots[s.slot] = u; changed((await reread()) && `${name} is back.`); }); }, true]); showMenu(x, y, name, items);
 }
 canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); const s = pick(cx(e), cy(e)); if (s) starMenu(s, cx(e), cy(e)); else addMenu(cx(e), cy(e)); });
 addEventListener('pointerdown', (e) => { if (!e.composedPath()[0].closest?.('.menu, #add, #view, #dots')) closeMenu(); }, true);
@@ -181,11 +182,11 @@ requestAnimationFrame(tick);
 async function refresh() {
   let next; try { next = await api.data(); if (next?.ok !== true) throw new Error(next?.error || 'Mako did not answer'); } catch (e) { toast('Could not read the projects again: ' + e.message); return false; }
   if (page.closed() || next.stamp === data.stamp) return false; data = next; const at = focus?.id, open1 = chosen?.id, top = $('file').scrollTop, text = $('file').dataset.is === 'text'; hover = null; rebuild();
-  for (const [id, t] of tags) { const s = byId.get(id); if (!s || s.kids?.length !== t.kids) { t.remove(); tags.delete(id); } }
+  for (const [id, t] of tags) { const s = byId.get(id); if (!s || tagKey(s) !== t.key) { t.remove(); tags.delete(id); } }
   if (at && !byId.get(at)) { go(outside ? 'shark' : null); return true; } focus = at ? byId.get(at) : null; chosen = open1 ? byId.get(open1) || null : null; if (!text) { showList(); $('file').scrollTop = top; } relight(); trail(); return true;
 }
 page.every(30000, refresh); if (!stars.length) toast('No projects yet. Press + to add one.');
-const brain = { sharkShown: () => scene.children.some((c) => c.type === "Group" && c.children.length > 5 && c.visible), get outside() { return outside; }, get stars() { return stars; }, get focus() { return focus; }, get slots() { return slots; }, places: () => places, go, open, where, cam, goal, byId: (id) => byId.get(id), still() { sway.t = 0; }, boxes: () => boxes, hitBody: (x, y) => { const p = page.box(); return engine.hitShark(x + p.left, y + p.top); }, refresh, page, dispose() { page.close(); clearTimeout(saveT); clearTimeout(toastT); neb.U.map.value.dispose(); drawn.dispose(); engine.dispose(); } };
+const brain = { sharkShown: () => scene.children.some((c) => c.type === "Group" && c.children.length > 5 && c.visible), get outside() { return outside; }, get stars() { return stars; }, get focus() { return focus; }, get slots() { return slots; }, places: () => places, go, open, where, cam, goal, byId: (id) => byId.get(id), still() { sway.t = 0; }, boxes: () => boxes, hitBody: (x, y) => { const p = page.box(); return engine.hitShark(x + p.left, y + p.top); }, refresh, page, dispose() { if (page.closed()) return Promise.resolve(true); const saved = saveT ? saveNow() : Promise.resolve(true); page.close(); clearTimeout(toastT); neb.U.map.value.dispose(); drawn.dispose(); engine.dispose(); return saved; } };
 if (args.get('look') === 'in') go(null); else if (args.get('look')) { const s = byId.get(args.get('look')); if (s) go(s); }
 return brain;
 }

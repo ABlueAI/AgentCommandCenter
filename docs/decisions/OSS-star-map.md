@@ -21,6 +21,7 @@ access covers only Mako's repository.
 | Orion Nebula photo, ESO picture eso1723a | the file at `cdn.eso.org`, sha256 starts `d52306aa7bba`, 2,033,103 bytes | CC BY 4.0, credit must stay visible | European Southern Observatory, G. Beccari | the nebula | ADOPT, changed as the credit says |
 | `jarvisOrbRenderer.js` from bertrandmbanwi/Jarvis | `d17d396404515a14b8cc511dba550a107d7a53e2` | MIT | one GitHub user, bertrandmbanwi; no name or place given | star glow, slow wobble, halo (in `brain.js`) | FORK of a named part |
 | three.js `webgl_buffergeometry_drawrange` example | tag r170 | MIT | three.js authors | the rule for joining near stars | FORK of a named part |
+| 3D simplex noise (`snoise`, `perm`, `m9` in `brain.js`) | webgl-noise; compared with `src/noise3D.glsl` in the npm package `webgl-noise` 0.0.1 | MIT | Ian McEwan, Ashima Arts, and Stefan Gustavson | the slow wobble | FORK of a named part |
 | three.js 0.160.0 | Mako's own vendored copy, unchanged | MIT | three.js authors | drawing | already in Mako |
 | Mako's shark | `app/renderer/shark-renderer.js` on `main` at `da3e6800` | Mako's own | Mako | the map's own copy of the shark, with the changes the trial made | Mako's own file does not change |
 
@@ -40,8 +41,13 @@ trial (Galaxy Nodes against 3d-force-graph) is the one Blue refused.
 - **`jarvisOrbRenderer.js`:** all 857 lines were read; no imports, network calls or hidden code
   (from the trial's scan). The rest of that project was not read and none of it was taken. **Not
   settled:** who bertrandmbanwi is.
+- **The noise code had no credit in the trial.** Found by this PR's review. The function in
+  `brain.js` is webgl-noise's, shortened: same steps and numbers (verified by reading both side by
+  side, 2026-12-24). Whether it came with the Jarvis file or was added for the trial is **not
+  verified**. The credit and the licence text are in this PR.
 - **Credits and licences:** THIRD-PARTY-NOTICES.md ("Adapted code"), `LICENSES/MIT-jarvis-orb.txt`,
-  `LICENSES/MIT-three.js.txt`, `LICENSES/CC-BY-4.0-nebula-photo.txt`. The photo credit is drawn on
+  `LICENSES/MIT-three.js.txt`, `LICENSES/MIT-webgl-noise.txt`,
+  `LICENSES/CC-BY-4.0-nebula-photo.txt`. The photo credit is drawn on
   the map itself, and a test checks it is there.
 
 ## How "the same code" is proved
@@ -51,6 +57,8 @@ into Mako is listed, old text and new text, in `app/renderer/brain-map/approved-
 test puts the old text back and the result must have the approved checksum, so an unlisted change of
 even one letter fails. Two of the approved files named private folders. The list has a
 note in their place, and those two files are checked against their checksum with that note put in.
+The shark is checked twice: against Mako's own `shark-renderer.js`, and against what the approved
+page's `patch-shark.mjs` makes of it.
 
 ## What was measured
 

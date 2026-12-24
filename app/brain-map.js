@@ -16,7 +16,8 @@
 //     node_modules or .git;
 //   * a file reached through a link or junction is refused, not followed, and it must still be the
 //     same file after it is opened;
-//   * a file whose name says it holds a key or a password (dispatch-policy.js's list) is not opened;
+//   * a file whose name says it holds a key or a password is not opened (isSecretName below: the
+//     Composer's list in dispatch-policy.js, and more words for notes and settings files);
 //   * at most 300 KB is shown, and a file that isn't text is not shown;
 //   * git runs with git-hardening.js's minimal environment and no optional locks; `ls-files` only
 //     reads the index, so no filter, hook or network of that folder's config is used.
@@ -32,7 +33,7 @@ const gitHardening = require('./git-hardening');
 const { sliceWhole } = require('./slice-whole');
 const { SECRET_NAMES } = require('./composer/dispatch-policy');
 
-const FRESH_MS = 30_000; // a list is at most this old, as in the trial
+const FRESH_MS = 25_000; // a list older than this is read again; the page asks every 30 seconds, as the trial did
 const PREVIEW_MAX = 300 * 1024;
 const STATE_MAX = 4e6;
 const MAX_FILES = 3000; // per project, shallow files first; how many more there are is shown
@@ -58,9 +59,31 @@ function safeRel(rel, isWin) {
   return rel.split('/').every((s) => s !== '' && s !== '.' && s !== '..' && !/^(\.git|node_modules)$/i.test(s));
 }
 
+// Does this name say the file holds a key or a password? Names only: a key inside a file with a plain
+// name is not found. Program code is judged by the Composer's list alone, so token-usage.js opens.
+const CODE_FILE = /\.(js|cjs|mjs|jsx|ts|tsx|py|ps1|psm1|cs|css|html|sh|go|rs|java|rb|php|c|h|cpp)$/;
+const SECRET_FOLDER = /(^|[\\/])\.(ssh|aws|azure|gnupg)([\\/]|$)/i;
+const SECRET_WORDS = [
+  /passw(or)?ds?|passphrase|passcode/,
+  /(^|[^a-z])(api|private|secret|access|signing|encryption|recovery|licen[cs]e)[ ._-]*keys?([^a-z]|$)/,
+  /(^|[^a-z])(secret|credential|token)s?([^a-z]|$)/,
+  /service[ ._-]*account/,
+  /(^|[^a-z])(client[ ._-]*secret|seed[ ._-]*phrase|recovery[ ._-]*codes?)/,
+  /\.env$|^\.envrc$/,
+];
 function isSecretName(rel) {
   const low = rel.toLowerCase();
-  return SECRET_NAMES.some((re) => re.test(low.slice(low.lastIndexOf('/') + 1))) || /(^|\/)\.(ssh|aws|azure|gnupg)\//.test(low);
+  const base = low.slice(low.lastIndexOf('/') + 1);
+  return SECRET_NAMES.some((re) => re.test(base)) || SECRET_FOLDER.test(low.slice(0, low.length - base.length))
+    || (!CODE_FILE.test(base) && SECRET_WORDS.some((re) => re.test(base)));
+}
+
+// Git's words without the folder paths in them: the page never gets one.
+function gitSaid(text) {
+  if (/not a git repository/i.test(text)) return 'it is not a git project';
+  if (/dubious ownership/i.test(text)) return 'git does not trust it, because another Windows user owns the folder';
+  const said = text.replace(/'[^']*[\\/][^']*'|"[^"]*[\\/][^"]*"/g, '(a folder)').replace(/[A-Za-z]:[\\/].*|(^|\s)[\\/]\S.*/g, ' (a folder)');
+  return sliceWhole(`git could not list it (${said.trim() || 'git gave no reason'})`, 300);
 }
 
 // `git ls-files --stage -z`: "mode sha stage<TAB>path", each ended by NUL. Links (120000) and
@@ -134,6 +157,8 @@ function createBrainMap(deps) {
   const now = d.now || Date.now;
   const env = gitHardening.gitEnv(d.env || process.env);
   const maxFiles = d.maxFiles || MAX_FILES;
+  const vaultMax = d.vaultMax || VAULT_SCAN_MAX;
+  const vaultDepth = d.vaultDepth || VAULT_DEPTH;
   const lists = new Map(); // root id -> { at, dir, files: Map(rel -> mtime seconds), error, note }
   let running = null;
 
@@ -150,7 +175,7 @@ function createBrainMap(deps) {
       return { roots, ...checkState(s, new Set(roots.map((r) => r.id))) };
     } catch (e) {
       // Never written over: it may hold the only copy of your star places.
-      throw new Error(`brain-map.json is damaged (${why(e)}). Rename or delete it to start a new map`);
+      throw new Error(`brain-map.json is damaged (${why(e)}). It is in Mako's settings folder, beside settings.json: rename it to start a new map`);
     }
   }
   function store(state) {
@@ -168,8 +193,7 @@ function createBrainMap(deps) {
         if (!err) return resolve(String(stdout));
         if (err.killed) return reject(new Error('git took too long'));
         const said = String(stderr || '').trim().split(/\r?\n/)[0];
-        if (/not a git repository/i.test(said)) return reject(new Error('it is not a git project'));
-        reject(new Error(sliceWhole(`git could not list it (${said || why(err)})`, 300)));
+        reject(new Error(gitSaid(said || (err.code === undefined || err.code === null ? 'git stopped' : `git stopped with ${err.code}`))));
       };
       try { d.execFile('git', ['-C', dir, ...LS_ARGS], { encoding: 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_BUFFER, windowsHide: true, env }, done); }
       catch (e) { reject(new Error(`git could not start (${why(e)})`)); }
@@ -178,22 +202,29 @@ function createBrainMap(deps) {
   async function notes(dir) {
     const out = [];
     const stack = [{ rel: '', deep: 0 }];
-    let skipped = 0;
+    let unread = 0, tooDeep = 0, links = 0;
     while (stack.length) {
       const { rel, deep } = stack.pop();
       let entries;
       try { entries = await fsp.readdir(path.join(dir, ...rel.split('/').filter(Boolean)), { withFileTypes: true }); }
-      catch (e) { if (!rel) throw new Error(`the folder cannot be read (${why(e)})`); skipped++; continue; }
+      catch (e) { if (!rel) throw new Error(`the folder cannot be read (${why(e)})`); unread++; continue; }
       for (const ent of entries) {
-        if (ent.name.startsWith('.') || ent.isSymbolicLink()) continue;
+        if (ent.name.startsWith('.')) continue;
+        if (ent.isSymbolicLink()) { links++; continue; }
         const child = rel ? `${rel}/${ent.name}` : ent.name;
         if (!safeRel(child, isWin)) continue;
-        if (ent.isDirectory()) { if (deep < VAULT_DEPTH) stack.push({ rel: child, deep: deep + 1 }); else skipped++; }
+        if (ent.isDirectory()) { if (deep < vaultDepth) stack.push({ rel: child, deep: deep + 1 }); else tooDeep++; }
         else if (ent.isFile() && /\.md$/i.test(ent.name)) out.push(child);
-        if (out.length > VAULT_SCAN_MAX) throw new Error(`it holds more than ${VAULT_SCAN_MAX} notes`);
+        if (out.length > vaultMax) throw new Error(`it holds more than ${vaultMax} notes`);
       }
     }
-    return { names: out, skipped };
+    // Nothing found but something left out is not an empty vault.
+    if (!out.length && unread) throw new Error('none of its notes could be read');
+    if (!out.length && (links || tooDeep)) throw new Error('no note in it can be reached: links to other places and very deep folders are left out');
+    const n = (count, one, many) => (count ? [`${count} ${count === 1 ? one : many}`] : []);
+    return { names: out, notes: [...n(unread, 'folder in it could not be read.', 'folders in it could not be read.'),
+      ...n(tooDeep, 'folder is too many levels down and is left off.', 'folders are too many levels down and are left off.'),
+      ...n(links, 'link to another place is not followed.', 'links to other places are not followed.')] };
   }
   async function realFolder(dir) {
     if (isNetworkPath(dir) || !path.isAbsolute(dir)) throw new Error('it is not a folder on this PC');
@@ -206,7 +237,7 @@ function createBrainMap(deps) {
   async function listRoot(root) {
     const dir = await realFolder(root.dir);
     if (path.relative(root.dir, dir) !== '') throw new Error('its folder is now a link to another place');
-    const { names, skipped } = root.kind === 'vault' ? await notes(dir) : { names: parseLsFiles(await git(dir), isWin), skipped: 0 };
+    const { names, notes: said } = root.kind === 'vault' ? await notes(dir) : { names: parseLsFiles(await git(dir), isWin), notes: [] };
     const all = names.sort(shallowFirst);
     const kept = all.slice(0, maxFiles);
     const files = new Map();
@@ -219,7 +250,7 @@ function createBrainMap(deps) {
       part.forEach((rel, k) => { if (stats[k] && stats[k].isFile()) files.set(rel, Math.floor(stats[k].mtimeMs / 1000)); });
     }
     const left = all.length - kept.length;
-    const note = [left ? `${left} more files are left off the map, to keep it fast.` : '', skipped ? `${skipped} folders in it could not be read.` : ''].filter(Boolean).join(' ');
+    const note = [...(left ? [`${left} more files are left off the map, to keep it fast.`] : []), ...said].join(' ');
     return { dir, files, note, error: '' };
   }
   const onMap = (state) => { const ids = new Set(Object.values(state.slots).map((u) => u && u.root)); return state.roots.filter((r) => ids.has(r.id)); };
@@ -248,7 +279,7 @@ function createBrainMap(deps) {
       const files = [];
       const roots = state.roots.map(({ id, kind }, i) => {
         const l = lists.get(id);
-        if (!l) return { id, kind };
+        if (!l) return { id, kind }; // not on the map, so not read: no error and no files, and the page must not call it empty
         for (const [rel, at] of l.files) files.push([i, rel, at]);
         return { id, kind, error: l.error, note: l.note };
       });
@@ -277,8 +308,9 @@ function createBrainMap(deps) {
       await refresh(state);
       list = cut > 0 ? lists.get(id.slice(0, cut)) : null;
     } catch (e) { return no(`The map could not read its settings: ${why(e)}`); }
-    if (!list || !list.dir || !list.files.has(rel)) return no('This file is not on the map.');
-    if (isSecretName(rel)) return no('This file may hold a key or a password, so the map does not open it.');
+    if (list && list.error) return no(`Mako could not read this project: ${list.error}`);
+    if (!list || !list.files.has(rel)) return no('This file is not on the map.');
+    if (isSecretName(rel) || SECRET_FOLDER.test(list.dir)) return no('This file may hold a key or a password, so the map does not open it.');
     const full = path.join(list.dir, ...rel.split('/'));
     // The real path must be this very path: a link anywhere on the way leads somewhere else.
     const inPlace = async () => path.relative(await fsp.realpath(full), full) === '';
