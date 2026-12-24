@@ -157,6 +157,15 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     'nor does it clear run 2\'s MEDIUM when run 2 has its own response that leaves it open');
   assert(d.reviewLeavesNothingOpen(`${run1Clean}### pr-reviewer, run 2: 1 finding (0 critical, 0 high, 1 medium, 0 low)\n\n### Builder's response\n\nMEDIUM: fixed.\nNo high or medium finding is open.`),
     'run 2\'s own response saying none is open still counts');
+  // Codex finding on f892416: the newest run is found whether or not its own builder's response is
+  // posted yet. Codex's fixture: run 1 with one MEDIUM and its fix, then a clean run 2.
+  const codexRuns = '## Independent review (Opus): runs 1 and 2\n\n### pr-reviewer, run 1\nVerdict: 1 finding (0 critical, 0 high, 1 medium, 0 low)\n\n### Builder\'s response\n- MEDIUM: fixed in abc1234.\n\n### pr-reviewer, run 2 (delta)\nVerdict: no findings\nPrevious findings: 1 fixed, 0 still open\n';
+  assert(d.reviewLeavesNothingOpen(codexRuns), 'a clean run 2 with no response of its own leaves nothing open');
+  assert(d.reviewLeavesNothingOpen(`${codexRuns}\n### Builder's response\n- None needed.`), 'and still does once run 2\'s response is appended (Codex\'s fixture)');
+  assert(!d.reviewLeavesNothingOpen(`${codexRuns.replace('Verdict: no findings', 'Verdict: 1 finding (0 critical, 0 high, 1 medium, 0 low)')}\n### Builder's response\n- LOW: filed.`),
+    'a run 2 MEDIUM that its own response never closes keeps it open, response appended or not');
+  assert(!d.reviewLeavesNothingOpen('### pr-reviewer, run 1\nVerdict: no findings\n\n### Builder\'s response\n- none\n\n### pr-reviewer, run 2\nVerdict: 1 finding (0 critical, 1 high, 0 medium, 0 low)\n\n### Builder\'s response (run 2)\n- HIGH: will be fixed in the next push.'),
+    'a response heading that names its run is not read as the start of a run');
   // Review run 6 on a2d4e89: a later section with no run number ("### Extra delta run", a final
   // security check) is not cleared by the response above it.
   const extra = '### Run 2 (delta)\nVerdict: 1 finding (0 critical, 0 high, 1 medium, 0 low)\n\n### Builder\'s response\nMEDIUM: fixed.\nNo high or medium finding is open.\n\n';

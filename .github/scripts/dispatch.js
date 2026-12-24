@@ -198,19 +198,26 @@ function facts(pr, now) {
 const OPEN_WORDS = /\b(?:still|left|stays?|remains?|kept) open\b|\bnot (?:yet )?(?:fixed|answered)\b|\bunfixed\b|\b(?:will|shall|going to|plan(?:s|ned)? to) (?:(?:be|get) )?(?:fix(?:ed)?|answer(?:ed)?|address(?:ed)?|handled?|done)\b|\bto be (?:fixed|answered|addressed|handled|done)\b|\bto fix\b|\bfixing\b|\bnext (?:batch|push|run)\b|\b(?:fix(?:ed)?|answer(?:ed)?|address(?:ed)?|done) (?:in|by|with|for) (?:a |the )?(?:follow-?up|later|future|separate|another) (?:batch|push|commit|run|round|PR)\b|\b(?:fixed|answered|done) later\b|\b(?:fix|answer)(?:es)? (?:is |are )?(?:pending|planned|deferred)\b|\b(?:pending|planned) (?:fix|answer)\b|\bdeferred\b|\bopen:/i;
 const CLOSE_WORDS = /\b(?:fixed|answered|not a (?:bug|finding)|out of scope)\b/i;
 // 4. Each review run is read on its own (Mako main, 2026-12-23: #793 and #798 were left off): when a
-//    later run's heading ("### Run 2, pr-reviewer (delta)", "### pr-reviewer, run 2") comes after the
-//    last "Builder's response" and names a higher run number than any heading above that response,
-//    that later run is the newest review, and only it is read (by rules 1 to 3).
+//    comment holds more than one run ("### Run 2, pr-reviewer (delta)", "### pr-reviewer, run 2"),
+//    the first heading naming its highest run number starts the newest review, and only it is read
+//    (by rules 1 to 3), whether or not its own "Builder's response" is posted yet (Codex finding on
+//    f892416: once run 2's response was appended, run 2 was no longer found and run 1's counts were
+//    read instead).
 const RUN_HEADING = /^\s*#{2,6}\s.*?\brun\s+(\d+)\b/i; // the first "run N": "run 5 (delta since run 4's input)" is run 5
 const BUILDER_RESPONSE = /^\s*#{2,6}\s*Builder['’]s response\b/i;
 function newestRun(lines) {
-  let resp = -1;
-  lines.forEach((line, i) => { if (BUILDER_RESPONSE.test(line)) resp = i; });
-  if (resp < 0) return null;
-  const runOf = (line) => { const m = RUN_HEADING.exec(line); return m && !/Independent review/i.test(line) ? Number(m[1]) : null; };
-  const before = Math.max(0, ...lines.slice(0, resp).map(runOf).filter((n) => n !== null));
-  const start = lines.findIndex((line, i) => i > resp && runOf(line) !== null && runOf(line) > before);
-  return start < 0 || before === 0 ? null : lines.slice(start);
+  const runOf = (line) => {
+    if (/Independent review/i.test(line) || BUILDER_RESPONSE.test(line)) return null;
+    const m = RUN_HEADING.exec(line); return m ? Number(m[1]) : null;
+  };
+  const runs = lines.map(runOf);
+  const numbers = runs.filter((n) => n !== null);
+  if (!numbers.length) return null;
+  const top = Math.max(...numbers);
+  const start = runs.indexOf(top);
+  // One run only (or the highest run named first): the whole comment is that run.
+  if (!runs.slice(0, start).some((n) => n !== null && n < top)) return null;
+  return lines.slice(start);
 }
 // "Previous findings" lines (PR #674 runs 3 and 4, and its final security check): every one in a
 // comment is read, apart from one in a section that a later section of the same comment overrides
