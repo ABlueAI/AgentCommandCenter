@@ -452,7 +452,7 @@ function validateVideoUrl(url) {
 // ---- tiny settings store (userData/settings.json) ---------------------------
 const SETTING_KEYS = new Set([
   'projectsRoot', 'selectedRepo', 'theme', 'ttsVoice', 'ttsSpeed', 'authority',
-  'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince', 'uiSharkFrameRate', 'agentGroupsOpen',
+  'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince', 'uiSharkFrameRate', 'uiSharkView', 'agentGroupsOpen',
   'railFavourites',
 ]);
 // S73: which collapsed groups of the agent list are open (app/renderer/agent-list.js GROUP_ORDER).

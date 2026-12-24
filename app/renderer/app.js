@@ -1804,6 +1804,7 @@ function fillGeneralSettings() {
   window.addEventListener('mako-shell-change', () => { pick.value = theme.value; });
 }
 function startShell(settings) {
+  storedSharkView = settings ? settings.uiSharkView : undefined;
   try {
     shell = window.ccShellNav.createShell({
       doc: document, win: window, tokens: window.ccUiTokens,
@@ -2228,6 +2229,13 @@ function refusalKind(e, fallback) {
 }
 let sharkClock = null;
 let sharkRenderer = null;
+// The saved stage view (uiSharkView: the shark, stars and glow, or stars only), read in startShell;
+// brain-stage.js checks it and owns the picker.
+let storedSharkView;
+// The shark renderer's show switches for a stage view, or null for a value not on the list.
+function sharkViewShow(view) {
+  return window.ccBrainStage ? window.ccBrainStage.sharkViewShow(view) : null;
+}
 function startShark(shape) {
   const begin = () => {
     if (sharkRenderer || !brainStage) return;
@@ -2241,6 +2249,8 @@ function startShark(shape) {
       // frame for it (under reduced motion it has stopped after its still frame).
       sharkRenderer = window.ccSharkRenderer.create({
         host: brainStage.sharkHost, shape,
+        // The stage view Blue picked (brain-stage.js SHARK_VIEWS): the shark, or only its stars and glow.
+        look: { show: sharkViewShow(brainStage.sharkView()) || { shark: true, glow: true, stars: true } },
         onError: (kind) => { if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); },
         onView: () => { if (sharkClock) sharkClock.start(); },
         // S82: a click on the shark's body opens "What Mako knows", through brain-stage.js's
@@ -2320,6 +2330,16 @@ function startBrainStage() {
       onOpenPane: (id) => aquariumRevealPane(id, 'brain-open'),
       // S82: the shark opens "What Mako knows" (V9); brain-stage.js calls this on Blue's click only.
       onShark: () => knowsToggle(),
+      // The stage view picker (the shark, stars and glow, or stars only): redraw a running shark at
+      // once (the renderer asks the clock for a frame, so it shows under reduced motion too), and
+      // save it. A shark not started yet takes it when it starts (startShark).
+      sharkView: storedSharkView,
+      onSharkView: (view) => {
+        const show = sharkViewShow(view);
+        if (!show) throw new Error('bad-shark-view');
+        if (sharkRenderer && !sharkRenderer.setLook({ show })) appendLog('[shark] REFUSED: the renderer did not take the stage view\n');
+        savePreference('uiSharkView', view, 'the stage view');
+      },
     });
   } catch (e) {
     brainStage = null;

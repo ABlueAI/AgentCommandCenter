@@ -571,6 +571,56 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
   eq(threw, 'brain-stage: in-focus-card-missing', 'no In-focus card module: refuses to mount');
 }
 
+process.stdout.write('\nThe stage view: hide the shark, keep its stars and glow, or only its stars (Blue, 2026-12-19 and 2026-12-23)\n');
+{
+  eq(B.SHARK_VIEWS.map((v) => [v.value, v.label]), [['shark', 'Shark, stars and glow'], ['glow', 'Stars and glow'], ['stars', 'Stars only']], 'three choices, in plain words');
+  eq(B.sharkViewShow('shark'), { shark: true, glow: true, stars: true }, 'the shark: every layer');
+  eq(B.sharkViewShow('glow'), { shark: false, glow: true, stars: true }, 'stars and glow: the shark hidden');
+  eq(B.sharkViewShow('stars'), { shark: false, glow: false, stars: true }, 'stars only: the shark and the glow hidden');
+  eq(B.sharkViewShow('none'), null, 'anything else has no switches');
+  eq(B.normalizeSharkView(undefined), { view: 'shark', fellBack: false }, 'nothing saved: the shark, with no complaint');
+  eq(B.normalizeSharkView('stars'), { view: 'stars', fellBack: false }, 'a saved choice is kept');
+  eq(B.normalizeSharkView('hidden'), { view: 'shark', fellBack: true }, 'an unknown saved value falls back to the shark, and says so');
+  const host = new Node('div');
+  const logs = [];
+  const picked = [];
+  let shark = 0;
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+    onShark: () => { shark += 1; },
+    sharkView: 'stars', onSharkView: (v) => picked.push(v),
+  });
+  const sel = byId(host, 'makoStageLook');
+  assert(sel && sel.tagName === 'SELECT' && sel.getAttribute('aria-label') === 'What the stage shows', 'the brain tab\'s top bar has the picker, with a name');
+  eq(sel.value, 'stars', 'it opens on the saved choice');
+  eq(byId(host, 'makoBrain').getAttribute('data-shark-view'), 'stars', 'and the stage is marked with it');
+  sel.value = 'glow'; sel.fire('change');
+  eq(picked, ['glow'], 'a pick goes to app.js (which redraws the shark and saves it)');
+  eq([stage.sharkView(), byId(host, 'makoBrain').getAttribute('data-shark-view')], ['glow', 'glow'], 'and the stage takes it');
+  eq(stage.setSharkView('none'), false, 'a value not on the list is refused');
+  eq([sel.value, stage.sharkView(), picked.length], ['glow', 'glow', 1], 'the picker goes back and nothing is sent');
+  assert(logs.some((l) => /REFUSED: that is not one of the stage views \(bad-shark-view\)/.test(l)), 'the refusal is logged');
+  // With the shark hidden, "What Mako knows" still opens with one visible click: the Mako button.
+  const mako = byId(host, 'makoShark');
+  assert(mako && mako.disabled === false, 'the Mako button stays on with the shark hidden');
+  mako.userClick();
+  eq(shark, 1, 'one click on it opens "What Mako knows"');
+  // A pick app.js could not take is shown, never silent.
+  const host3 = new Node('div');
+  const s3 = B.createBrainStage({
+    doc, host: host3, log: () => {}, now: () => NOW, inFocus: F,
+    readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+    sharkView: 'hidden', onSharkView: () => { throw new Error('boom'); },
+  });
+  eq(byId(host3, 'makoStageLook').value, 'shark', 'an unknown saved value opens on the shark');
+  eq(s3.setSharkView('stars'), false, 'a pick app.js throws on reports false');
+  assert(/shark-view-failed/.test(byId(host3, 'makoStageFindStatus').textContent), 'and says so on the stage');
+  const logs4 = [];
+  B.createBrainStage({ doc, host: new Node('div'), log: (l) => logs4.push(l), now: () => NOW, inFocus: F, readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {}, sharkView: 42 });
+  assert(logs4.some((l) => /stored shark view not recognised; showing the shark/.test(l)), 'a bad saved value is logged');
+}
+
 process.stdout.write('\nS81 node marks: setMarks shows the Composer log\'s words on nodes (V4a, V4d)\n');
 {
   const host = new Node('div');

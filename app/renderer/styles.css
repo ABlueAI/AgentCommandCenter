@@ -743,8 +743,8 @@ input:focus { outline: none; border-color: var(--accent); }
 #makoRightNowDaily { display: block; list-style: none; padding: 0; }
 .mk-right-merged { color: var(--mk-ink-muted, var(--muted)); font-style: italic; }
 .mk-stage { border: 1px solid var(--mk-line); border-radius: 12px; padding: 12px; background: var(--mk-surface-sunken); }
-.mk-stage-top { display: flex; align-items: center; gap: 8px; }
-.mk-stage-live { flex: 1; }
+.mk-stage-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mk-stage-live { flex: 1 1 12em; }
 .mk-input, .mk-select, .mk-message-input { background: var(--mk-surface-sunken); color: var(--mk-ink); border: 1px solid var(--mk-line-strong); border-radius: 7px; padding: 4px 8px; font: 500 13.5px/20px var(--mk-sans); }
 .mk-input:focus-visible, .mk-select:focus-visible, .mk-message-input:focus-visible, .mk-node:focus-visible, .mk-shark-slot:focus-visible { outline: 2px solid var(--mk-focus); outline-offset: 2px; }
 /* The shark's canvas fills the stage, behind the lines, the nodes and the "Mako" label: the host is

@@ -13,11 +13,19 @@
 //                                commit alone, and the one plain line saying GitHub could not be read;
 //   4. four-4-crew-task.png      a crew's Builder pane, whose stub `claude` prints the opening message
 //                                it was started with: the crew's task.
+// And the brain tab's stage view (Blue, 2026-12-23: "i need the ability to hid the shark"), picked in
+// the brain tab's own top bar, one picture of each choice:
+//   5. five-shark.png, five-glow.png, five-stars.png  the shark with its stars and glow, the stars and
+//                                glow alone, the stars alone; with the shark hidden the Mako button
+//                                still opens "What Mako knows", a pane's box stays on top and
+//                                clickable, reduced motion still holds the picture still, and the
+//                                choice holds after a restart.
 // Every check fails the run visibly; nothing is skipped. CI runs it on Windows (the e2e job).
 
 const fs = require('fs');
 const path = require('path');
 const { runScenario, verdict, oneLine } = require('./cut-checks.js');
+const { openView } = require('./cut-check-scenarios.js');
 
 const SUMMARY_LINES = 45;
 const LAST_LINE = 'S99 waits for Blue on the apps guard';
@@ -245,9 +253,95 @@ const SCENARIO = {
         await shot(m, 'four-2-shark-click.png');
       }
     }
+    // ---- 5. the stage view: hide the shark ----
+    if (drawn) {
+      // A plain shell pane, so the stage has a box to read and click with the shark hidden.
+      await m.page.click('#makoTab-control');
+      await openView(m, 'terminals');
+      await m.page.click('#newTermShell');
+      const paneUp = await m.waitFor(() => !!document.querySelector('#terminalGrid .xterm, #terminalDock .xterm'), null, 'a shell pane', STEP_MS).then(() => true, () => false);
+      ctx.check('5: a shell pane opened, for a box on the stage', paneUp);
+      await m.page.click('#makoTab-brain');
+      const nodeUp = await m.waitFor(() => !!document.querySelector('#makoStageField .mk-node[data-task]'), null, 'its box on the stage', STEP_MS).then(() => true, () => false);
+      ctx.check('5: the pane has its box on the stage', nodeUp);
+      if (!(await m.page.evaluate(() => document.getElementById('makoKnows').hidden))) await m.page.click('#makoShark');
+      const want = { shark: { shark: true, glow: true, stars: true }, glow: { shark: false, glow: true, stars: true }, stars: { shark: false, glow: false, stars: true } };
+      const options = await m.page.$$eval('#makoStageLook option', (os) => os.map((o) => [o.value, o.textContent]));
+      ctx.check('5: the brain tab\'s top bar offers the three choices', JSON.stringify(options) === JSON.stringify([['shark', 'Shark, stars and glow'], ['glow', 'Stars and glow'], ['stars', 'Stars only']]), JSON.stringify(options));
+      for (const view of ['shark', 'glow', 'stars']) {
+        await m.page.selectOption('#makoStageLook', view);
+        const shown = await m.waitFor((w) => JSON.stringify(sharkRenderer.settings().show) === w, JSON.stringify(want[view]), `the ${view} view`, 5000).then(() => true, () => false);
+        ctx.check(`5 (${view}): the drawing takes it`, shown, JSON.stringify(await m.page.evaluate(() => sharkRenderer.settings().show)));
+        // The stage's top bar keeps every control inside the stage (it wraps rather than spill).
+        const inside = await m.page.evaluate(() => {
+          const s = document.getElementById('makoStage').getBoundingClientRect();
+          return [...document.querySelectorAll('#makoStage .mk-stage-top > *')].every((n) => { const r = n.getBoundingClientRect(); return r.left >= s.left - 1 && r.right <= s.right + 1; });
+        });
+        ctx.check(`5 (${view}): the top bar's controls stay inside the stage`, inside);
+        // The picture shows the picker in the stage's top bar, above the stage.
+        await m.page.evaluate(() => document.getElementById('makoStageLook').scrollIntoView({ block: 'start' }));
+        await new Promise((r) => setTimeout(r, 600));
+        await shot(m, `five-${view}.png`);
+        if (view === 'shark') continue;
+        // The hidden shark's body takes no click: a click where it would be leaves the panel shut.
+        const hit = await m.page.evaluate(() => {
+          const r = document.querySelector('.mk-shark-canvas').getBoundingClientRect();
+          for (let y = r.top + 4; y < r.bottom - 4; y += 6) for (let x = r.left + 4; x < r.right - 4; x += 6) if (sharkRenderer.hitShark(x, y)) return true;
+          return false;
+        });
+        ctx.check(`5 (${view}): the hidden shark has no body to click`, hit === false);
+        // The Mako button: one visible click opens "What Mako knows", a second closes it.
+        const visible = await m.page.isVisible('#makoShark');
+        await m.page.click('#makoShark');
+        const opened = await m.waitFor(() => document.getElementById('makoKnows').hidden === false, null, 'the panel', 5000).then(() => true, () => false);
+        ctx.check(`5 (${view}): the Mako button shows and one click on it opens "What Mako knows"`, visible && opened);
+        await m.page.click('#makoShark');
+        await m.waitFor(() => document.getElementById('makoKnows').hidden === true, null, 'the panel to close', 5000).catch(() => {});
+        if (nodeUp) {
+          // The box is on top where it is drawn (nothing covers it) and a click focuses it.
+          const top = await m.page.evaluate(() => {
+            const n = document.querySelector('#makoStageField .mk-node[data-task]');
+            const r = n.getBoundingClientRect();
+            const at = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+            return !!at && n.contains(at) && r.width > 40 && r.height > 16;
+          });
+          ctx.check(`5 (${view}): the pane's box is on top and readable`, top);
+          await m.page.click('#makoStageField .mk-node[data-task]');
+          const focused = await m.waitFor(() => !!document.querySelector('#makoStageField .mk-node-focus'), null, 'the box in focus', 5000).then(() => true, () => false);
+          ctx.check(`5 (${view}): a click on the box brings it into focus`, focused);
+        }
+      }
+      // Reduced motion: a change still redraws once, then the picture holds still.
+      await m.page.emulateMedia({ reducedMotion: 'reduce' });
+      await m.page.selectOption('#makoStageLook', 'shark');
+      await new Promise((r) => setTimeout(r, 800));
+      const canvas = m.page.locator('.mk-shark-canvas');
+      const a = await canvas.screenshot({ timeout: 10000 });
+      await m.page.selectOption('#makoStageLook', 'stars');
+      await new Promise((r) => setTimeout(r, 800));
+      const b = await canvas.screenshot({ timeout: 10000 });
+      await new Promise((r) => setTimeout(r, 1500));
+      const c = await canvas.screenshot({ timeout: 10000 });
+      ctx.check('5: under reduced motion a change of view still redraws', !a.equals(b));
+      ctx.check('5: under reduced motion the stars-only picture holds still', b.equals(c));
+      await m.page.emulateMedia({ reducedMotion: null });
+    }
     const pageErrors = m.pageErrors.slice();
     ctx.check('no uncaught error in the page', pageErrors.length === 0, pageErrors.join(' | '));
     await m.close();
+    if (drawn) {
+      // 5: the choice holds after a restart.
+      let stored = null;
+      try { stored = ctx.readSettings().uiSharkView; } catch (e) { stored = `unreadable: ${e.message}`; }
+      ctx.check('5: settings.json holds uiSharkView "stars"', stored === 'stars', stored);
+      const m2 = await ctx.launch({ tempDir: path.join(ctx.paths.root, 'tmp'), softwareGl: true });
+      await m2.page.click('#makoTab-brain');
+      const held = await m2.waitFor(() => typeof sharkRenderer !== 'undefined' && !!sharkRenderer && document.getElementById('makoStageLook').value === 'stars'
+        && sharkRenderer.settings().show.shark === false && sharkRenderer.settings().show.glow === false, null, 'the saved view', STEP_MS).then(() => true, () => false);
+      ctx.check('5: after a restart the brain tab opens on stars only, and the shark is drawn that way', held);
+      ctx.check('no uncaught error in the page after the restart', m2.pageErrors.length === 0, m2.pageErrors.join(' | '));
+      await m2.close();
+    }
   },
 };
 

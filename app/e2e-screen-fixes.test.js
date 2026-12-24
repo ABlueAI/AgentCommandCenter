@@ -24,6 +24,8 @@ const src = fs.readFileSync(path.join(__dirname, 'e2e', 'screen-fixes.js'), 'utf
 for (const shot of ['four-1-whole-summary.png', 'four-2-shark-click.png', 'four-3-finished.png', 'four-4-crew-task.png']) {
   assert(src.includes(`'${shot}'`), `it takes the picture ${shot}`);
 }
+for (const view of ['shark', 'glow', 'stars']) assert(src.includes(`'${view}'`) && src.includes('`five-${view}.png`'), `it takes a picture of the ${view} stage view`);
+assert(/selectOption\('#makoStageLook'/.test(src) && /uiSharkView/.test(src) && /reducedMotion: 'reduce'/.test(src), 'the stage view is picked in the real select, checked after a restart and under reduced motion');
 assert(/page\.mouse\.click\(again\.x, again\.y\)/.test(src), 'the shark is opened by a real mouse click, not by code');
 const pre = fs.readFileSync(path.join(__dirname, 'e2e', 'isolated-profile.js'), 'utf8');
 assert(/api\\\.github\\\.com/.test(pre) && /Promise\.reject\(new TypeError/.test(pre), 'the e2e preload keeps main off the real GitHub API');
