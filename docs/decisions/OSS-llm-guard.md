@@ -141,6 +141,18 @@ Mako's emoji markers); the "Mako texts flagged" counts are a floor for those 12.
 A level was read for every one of LLM Guard's 60 cases, so its two columns are exact (the test
 fails if that changes).
 
+**Receipts and the search for a fix (issue #854, 2026-12-24).** The test also runs 60 made-up worker
+receipts of the real shape (`fixtures/mako-made-up-receipts.json`, joined as `guard.js` `receiptText`
+does; none real, since the Composer pane isn't live): 6 flagged, each on a line that quotes a rule,
+with the same margin of 3 (ceiling 9); the High preset flags 1, Low none. A scratch search on 2026-12-24
+(Linux; each set split in thirds, two to tune on and one kept back) tried Defender's pattern stage off,
+its model line from 0.50 to 0.99, an aux-head gate from 0.10 to 1.0, checking sentence by sentence,
+and pattern and model having to agree. None brought false flags well down while missing no more than
+today's 5 of 49 attacks: the pattern stage off changes nothing (every flag is the model's); the first
+line that keeps 5 misses (about 0.6) still flags 55 of 100; every setting that halves the false flags
+misses 8 or more; sentence by sentence misses 13; pattern and model agreeing misses 40. The full table
+is on issue #854. The setting stays unchanged until Blue chooses there.
+
 ## How the conversion is checked
 
 `scripts/llm-guard/convert-secret-plugins.py` reads the pinned files with Python's `ast` (nothing
