@@ -46,6 +46,26 @@ const CEILING = Object.freeze([
     // Tools that must carry exactly these argument rules (by argument name).
     requiredArgs: Object.freeze([Object.freeze({ tool: 'mcp__claude_ai_Google_Drive__create_file', args: Object.freeze(['parentId']) })]),
   }),
+  Object.freeze({
+    id: 'canva',
+    serverName: 'claude.ai Canva',
+    source: 'claudeai',
+    tools: Object.freeze([
+      'mcp__claude_ai_Canva__search-designs',
+      'mcp__claude_ai_Canva__get-design',
+      'mcp__claude_ai_Canva__get-design-pages',
+      'mcp__claude_ai_Canva__get-design-content',
+      'mcp__claude_ai_Canva__get-export-formats',
+      'mcp__claude_ai_Canva__list-folder-items',
+      'mcp__claude_ai_Canva__search-folders',
+      'mcp__claude_ai_Canva__list-comments',
+      'mcp__claude_ai_Canva__list-replies',
+      'mcp__claude_ai_Canva__generate-design',
+      'mcp__claude_ai_Canva__create-design-from-candidate',
+    ]),
+    // No Canva tool carries an argument rule, so a Canva tool in a list must have none.
+    requiredArgs: Object.freeze([]),
+  }),
 ]);
 
 class Broken extends Error {}

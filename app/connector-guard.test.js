@@ -445,3 +445,79 @@ test('a huge crafted title or tool name is answered at once, never hangs the gua
   assert.ok(Date.now() - started < 3000, `answered in ${Date.now() - started} ms`);
   for (const line of logLines(env)) assert.ok(line.file.length <= 200 && line.action.length <= 200);
 });
+
+// ---- Canva (S99's second app) ------------------------------------------------------------------
+
+const CANVA = 'mcp__claude_ai_Canva__';
+const CANVA_SERVER = { name: 'claude.ai Canva', source: 'claudeai' };
+
+test('a listed Canva read or draft tool from the claude.ai Canva connector is allowed and logged', (t) => {
+  const env = setup(t, { apps: ['canva'] });
+  for (const tool of ['search-designs', 'get-design-content', 'list-comments', 'generate-design', 'create-design-from-candidate']) {
+    assertAllowed(call(env, hookInput(CANVA + tool, { query: 'budget-words', title: 'Spring flyer' }, CANVA_SERVER)));
+  }
+  const lines = logLines(env);
+  assert.equal(lines.length, 5);
+  assert.ok(lines.every((line) => line.app === 'canva' && line.result === 'allowed'));
+  assert.equal(lines[0].action, 'search-designs');
+  assert.equal(lines[4].action, 'create-design-from-candidate');
+  assert.equal(lines[0].file, 'Spring flyer');
+  assert.doesNotMatch(fs.readFileSync(env.logFile, 'utf8'), /budget-words/, 'no arguments in the log beyond the name');
+});
+
+test('every never-allowed Canva tool, and every look-alike, is refused', (t) => {
+  const env = setup(t, { apps: ['canva'] });
+  const tools = [
+    'export-design',
+    'comment-on-design',
+    'reply-to-comment',
+    'upload-asset-from-url',
+    'import-design-from-url',
+    'create-folder',
+    'move-item-to-folder',
+    'resize-design',
+    'start-editing-transaction',
+    'perform-editing-operations',
+    'commit-editing-transaction',
+    'cancel-editing-transaction',
+    'share-design',
+    'search_designs',
+    'Search-Designs',
+    'search-dеsigns', // Cyrillic e
+    '__proto__',
+  ].map((tool) => CANVA + tool);
+  tools.push('mcp__claude_ai_canva__search-designs', `${DRIVE}search_files`, `${CANVA}search_files`);
+  for (const tool of tools) assertDenied(call(env, hookInput(tool, {}, CANVA_SERVER)), JSON.stringify(tool));
+  assert.ok(logLines(env).every((line) => line.result === 'refused'));
+});
+
+test('a Canva tool from the Drive connector, or a Drive tool from Canva, is refused', (t) => {
+  const env = setup(t, { apps: ['google-drive', 'canva'] });
+  assertAllowed(call(env, hookInput(`${CANVA}search-designs`, {}, CANVA_SERVER)));
+  assertAllowed(call(env, hookInput(`${DRIVE}search_files`, {}, SERVER)));
+  assertDenied(call(env, hookInput(`${CANVA}search-designs`, {}, SERVER)), 'Canva tool, Drive server');
+  assertDenied(call(env, hookInput(`${DRIVE}search_files`, {}, CANVA_SERVER)), 'Drive tool, Canva server');
+  assertDenied(call(env, hookInput(`${CANVA}search-designs`, {}, { name: 'claude.ai Canva', source: 'user' })), 'Canva, user source');
+  assertDenied(call(env, hookInput(`${CANVA}search-designs`, {}, { name: 'Canva', source: 'claudeai' })), 'Canva, bare name');
+  // Drive's folder rule still holds beside Canva.
+  assertDenied(call(env, hookInput(`${DRIVE}create_file`, { parentId: 'root' }, SERVER)), 'Drive draft outside the folder');
+  assertAllowed(call(env, hookInput(`${DRIVE}create_file`, { parentId: FOLDER }, SERVER)));
+});
+
+test('a Canva entry edited to widen it is refused as damaged', (t) => {
+  const env = setup(t, { apps: ['canva'] });
+  const canva = env.list.apps[0];
+  const edits = [
+    ['a never-allowed Canva tool', { ...canva, tools: [...canva.tools, { name: `${CANVA}export-design`, action: 'read', args: [] }] }],
+    ['a Drive tool under Canva', { ...canva, tools: [...canva.tools, { name: `${DRIVE}share_file`, action: 'read', args: [] }] }],
+    ['an argument rule Canva never has', { ...canva, tools: [{ ...canva.tools[0], args: [{ name: 'folderId', equals: 'x' }] }] }],
+    ['the Drive server name', { ...canva, serverName: 'claude.ai Google Drive' }],
+    ['another source', { ...canva, source: 'user' }],
+  ];
+  for (const [label, app] of edits) {
+    fs.writeFileSync(env.listFile, JSON.stringify({ ...env.list, apps: [app] }));
+    assertBroken(call(env, hookInput(`${CANVA}search-designs`, {}, CANVA_SERVER)), label);
+  }
+  fs.writeFileSync(env.listFile, JSON.stringify({ ...env.list, apps: [canva, canva] }));
+  assertBroken(call(env, hookInput(`${CANVA}search-designs`, {}, CANVA_SERVER)), 'Canva twice');
+});

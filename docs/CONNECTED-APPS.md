@@ -59,7 +59,7 @@ through; the wrapper refuses an unlisted app.
 ```js
 const policy = require('./connector-policy');
 
-policy.APPS        // frozen array of app entries (below); today only Google Drive
+policy.APPS        // frozen array of app entries (below): Google Drive, then Canva
 policy.getApp(id)  // -> the entry, or null (never reads an object by a caller's key)
 
 policy.buildPaneList({ apps, driveFolderId, paneId, logFile })
@@ -88,6 +88,32 @@ The address, server name, prefix, tool names and the `parentId` argument name co
 pages, not from Blue's PC (not verified on a live connector). They live only in this one entry in
 `app/connector-policy.js`; Blue's main chat confirms the real names on his PC before first use, and
 a correction changes only that entry (and this table).
+
+Canva, the second app (D-172: "Google Drive first, then Canva, then Gmail"):
+
+| Field | Canva |
+|---|---|
+| `id` | `canva` |
+| `label` | `Canva` |
+| `serverUrl` | `https://mcp.canva.com/mcp` |
+| `serverName` | `claude.ai Canva` (the hook input's `mcp_server.name`) |
+| `source` | `claudeai` |
+| `toolPrefix` | `mcp__claude_ai_Canva__` |
+| `readTools` | `search-designs`, `get-design`, `get-design-pages`, `get-design-content`, `get-export-formats`, `list-folder-items`, `search-folders`, `list-comments`, `list-replies` |
+| `draftTools` | `generate-design`, `create-design-from-candidate` |
+| `argRules` | none |
+| never allowed | `export-design`, `comment-on-design`, `reply-to-comment`, `upload-asset-from-url`, `import-design-from-url`, `create-folder`, `move-item-to-folder`, `resize-design`, `start-editing-transaction`, `perform-editing-operations`, `commit-editing-transaction`, `cancel-editing-transaction`, and every tool not listed above |
+
+- **No folder rule.** A design made from a candidate goes into Blue's own Canva projects, which
+  only he sees until he shares it; `buildPaneList` asks no folder id for Canva. Sharing a design
+  and inviting people are not tools Mako allows.
+- **Never allowed, and why:** editing a design (the four editing-transaction tools), moving it,
+  resizing it (which copies it) and making folders change what Blue or others already see;
+  comments and replies are posts others read; exporting makes a download link that leaves Canva;
+  uploading or importing from an address brings outside content in.
+- The names come from public pages (Canva's own MCP server names its tools with hyphens), not
+  from Blue's PC (not verified on a live connector). As for Drive, Blue's main chat confirms them on
+  his PC before first use; a wrong name is refused, never widened.
 
 ## 3. `scripts/hooks/connector-guard.js`: the PreToolUse hook
 
