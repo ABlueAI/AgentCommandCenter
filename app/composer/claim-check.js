@@ -287,7 +287,8 @@ const MAX_HOOKS = 200;
 // 2 and 3: a commit, a fetch, `git push -u`, a stash, a lane started or removed). Kept: this
 // worktree's own HEAD file (a branch switch) and its branch's ref, every refs/replace/* ref (it
 // changes what git reads), the local config without other branches' branch.<name>.* keys,
-// config.worktree, info/exclude, info/attributes and each entry in the default hooks folder. Not
+// config.worktree, info/exclude, info/attributes, each entry in the default hooks folder, and the
+// absolute path git reads each of them from (#801: a worktree moved to another git folder). Not
 // covered: other branches, tags and the stash (shared with every lane; none runs code or hides a
 // file), and a folder the repository's config already names for core.hooksPath or include.path
 // (Mako's repository names neither; a change to the setting itself is caught).
@@ -316,8 +317,12 @@ async function gitDirState(run, dir, opts) {
   });
   // The default hooks folder, read from the common git folder: --git-path hooks would give the
   // hardened environment's own core.hooksPath (the null device).
+  // #801 (security, LOW): where git reads each part from counts too, so a worktree pointed at
+  // another git folder with the same content (its .git file rewritten) is caught.
+  const located = files.join('\0');
   const hooks = path.join(files.pop(), 'hooks');
   const h = crypto.createHash('sha256');
+  h.update(`where\0${located}\0\0`);
   h.update(`refs\0${keptRefs.join('\n')}\0config\0${keptConfig.join('\0')}\0\0`);
   for (const f of files) h.update(`${path.basename(f)}\0${fileToken(f)}\0`);
   let names = [];
