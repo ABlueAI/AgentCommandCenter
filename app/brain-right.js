@@ -14,7 +14,10 @@
 // This week's merges: app/merge-history.js's store (S62), kept beneath userData so a merge stays
 // listed after a restart. Two sources fill it, both readable with gh signed out:
 //   * git: this checkout's `origin/main` first-parent merge commits (no fetch, no network), at most
-//     once every GIT_EVERY_MS;
+//     once every GIT_EVERY_MS. The first read after a start takes the whole merge log, so a merge
+//     older than the week, or one made while Mako was closed, is still recorded once (issue #877);
+//     later reads take only the merges after the newest commit the last good read saw
+//     (`<commit>..origin/main`), so a merge fetched late is recorded too, whatever its date;
 //   * GitHub's public REST API with no token (commander-read.js getJson, as daily-notes.js reads it):
 //     one page of recently closed PRs, at most once every GITHUB_EVERY_MS, so the 60-an-hour
 //     unauthenticated limit is never near. A clone that hasn't fetched still sees the newest merges.
@@ -100,6 +103,9 @@ function createBrainRight(deps) {
     github: { ok: null, at: null, reason: null, lastTry: -Infinity },
   };
   let busy = null;
+  // The newest commit of the last git read that recorded everything it found; null until then, so
+  // the first read (and the next one after any failure) takes the whole merge log.
+  let gitSeen = null;
 
   // Each folder from the vault root down must be a real folder: lstat looks only at the last part.
   function linkFree(root, rel) {
@@ -157,10 +163,13 @@ function createBrainRight(deps) {
     return { state: 'none', days: BRIEF_DAYS };
   }
 
+  // -> null when every merge is recorded, else { reason, settled }. `settled` is true when every
+  // merge the store refused is a conflict (the same PR under another commit), which a retry can't
+  // change: the rest are recorded, so git's next read may start after them.
   function record(merges, source) {
     if (!merges.length) return null;
     let r;
-    try { r = d.store.recordMerges(merges); } catch (e) { return `${source}: store-failed (${errCode(e)})`; }
+    try { r = d.store.recordMerges(merges); } catch (e) { return { reason: `${source}: store-failed (${errCode(e)})`, settled: false }; }
     if (r && r.ok) return null;
     // One merge recorded under another commit refuses the whole batch: record the rest one by one,
     // and name how many were refused.
@@ -179,15 +188,19 @@ function createBrainRight(deps) {
       if (!reasons.size) return null;
       const refused = Array.from(reasons.values()).reduce((a, b) => a + b, 0);
       const list = Array.from(reasons, ([why, count]) => `${why} x${count}`).join(', ');
-      return `${source}: ${refused} merge${refused === 1 ? '' : 's'} not recorded (${list})`;
+      const settled = reasons.size === 1 && reasons.has('merge-history-conflicting-merge');
+      return { reason: `${source}: ${refused} merge${refused === 1 ? '' : 's'} not recorded (${list})`, settled };
     }
-    return `${source}: not recorded (${oneLine((r && r.reason) || 'store-failed', 60)})`;
+    return { reason: `${source}: not recorded (${oneLine((r && r.reason) || 'store-failed', 60)})`, settled: false };
   }
 
-  async function fromGit(since) {
+  async function fromGit() {
     let text;
+    const from = gitSeen;
+    // A failed read starts over from the whole log next time, so a merge is never skipped.
+    gitSeen = null;
     try {
-      text = await withLimit(GIT_TIMEOUT_MS, d.runGit(['log', '-z', '--first-parent', '--merges', `--since=${new Date(since).toISOString()}`, `--format=${GIT_LOG_FORMAT}`, 'origin/main']));
+      text = await withLimit(GIT_TIMEOUT_MS, d.runGit(['log', '-z', '--first-parent', '--merges', `--format=${GIT_LOG_FORMAT}`, from ? `${from}..origin/main` : 'origin/main']));
     } catch (e) {
       // git's own first line (main.js runHelper keeps it as stderrExcerpt) says why, such as no origin/main.
       const said = e && typeof e.stderrExcerpt === 'string' ? oneLine(e.stderrExcerpt.split(/\r?\n/).find((l) => l.trim()) || '', 120) : '';
@@ -196,7 +209,14 @@ function createBrainRight(deps) {
     const parsed = parseGitMergeLog(commander.REPO, String(text == null ? '' : text));
     if (!parsed.ok) return { ok: false, reason: oneLine(parsed.reason, 60) };
     const bad = record(parsed.merges.map((m) => Object.assign({}, m, { title: m.title === null ? null : oneLine(m.title, 512) || null })), 'git');
-    return bad ? { ok: false, reason: bad } : { ok: true };
+    // git log lists the newest first: its first commit is where the next read starts. A read that
+    // found nothing new keeps the commit it started from. A merge the store refused for a reason a
+    // retry might fix (a write that failed) keeps the next read on the whole log.
+    if (!bad || bad.settled) {
+      const newest = String(text == null ? '' : text).split('\0', 1)[0];
+      gitSeen = /^[0-9a-f]{40}$/.test(newest) ? newest : from;
+    }
+    return bad ? { ok: false, reason: bad.reason } : { ok: true };
   }
 
   async function fromGitHub(since) {
@@ -233,7 +253,7 @@ function createBrainRight(deps) {
       });
     }
     const bad = record(merges, 'GitHub');
-    if (bad) return { ok: false, reason: bad };
+    if (bad) return { ok: false, reason: bad.reason };
     // Merges found are kept, but an incomplete listing is never shown as a complete read.
     return reached ? { ok: true } : { ok: false, reason: `partial (the listing stopped after ${GITHUB_PAGES} pages; older merges may be missing)` };
   }

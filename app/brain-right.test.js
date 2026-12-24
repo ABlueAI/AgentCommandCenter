@@ -328,6 +328,87 @@ function make(over) {
     eq(m.gitCalls.length, 1, 'and run git once');
   }
 
+  section('every merge is recorded once, not only this week\'s (issue #877)');
+  {
+    // The first read after a start takes the whole merge log; later reads only what came after it.
+    const old = { sha: sha('0'), at: new Date(NOW - 40 * DAY).toISOString(), number: 120, branch: 'claude/s04-old', title: 'S04: an old merge' };
+    const recent = { sha: sha('1'), at: new Date(NOW - DAY).toISOString(), number: 760, branch: 'claude/s19', title: 'S19: recent' };
+    // Fetched late: merged 10 days ago, but reaches origin/main only after the first read.
+    const late = { sha: sha('2'), at: new Date(NOW - 10 * DAY).toISOString(), number: 765, branch: 'claude/late', title: 'S62: fetched late' };
+    const answers = [gitLog([recent, old]), gitLog([late]), ''];
+    const calls = [];
+    const runGit = async (args) => { calls.push(args); return answers.shift() || ''; };
+    const m = make({ deps: { runGit } });
+    const out = await m.r.read();
+    assert(!calls[0].some((a) => /^--since/.test(a)), 'the first read has no date limit');
+    eq(calls[0][calls[0].length - 1], 'origin/main', 'and reads the whole of origin/main');
+    eq(m.store.list().records.map((r) => r.number).sort(), [120, 760], 'a merge older than the week is recorded');
+    eq([out.merges.items.map((i) => i.number), out.merges.total], [[760], 1], 'while the panel still lists only the week');
+    m.advance(GIT_EVERY_MS);
+    await m.r.read();
+    eq(calls[1][calls[1].length - 1], `${sha('1')}..origin/main`, 'the next read starts after the newest commit the first one saw');
+    assert(!calls[1].some((a) => /^--since/.test(a)), 'with no date limit either');
+    eq(m.store.list().records.map((r) => r.number).sort(), [120, 760, 765], 'a merge fetched late is recorded, whatever its date');
+    m.advance(GIT_EVERY_MS);
+    await m.r.read();
+    eq(calls[2][calls[2].length - 1], `${sha('2')}..origin/main`, 'the read after moves on to the newest merge seen');
+    m.advance(GIT_EVERY_MS);
+    await m.r.read();
+    eq(calls[3][calls[3].length - 1], `${sha('2')}..origin/main`, 'a read that finds nothing new keeps where it started');
+
+    // A restart, or Mako closed for weeks, starts from the whole log again.
+    const restartCalls = [];
+    const again = make({ store: m.store, deps: { runGit: async (args) => { restartCalls.push(args); return gitLog([recent, late, old]); } } });
+    const after = await again.r.read();
+    eq(restartCalls[0][restartCalls[0].length - 1], 'origin/main', 'after a restart git reads the whole log again');
+    eq([after.merges.sources.git.ok, again.store.list().records.length], [true, 3], 'and records nothing twice');
+  }
+  {
+    // A failed read is never skipped past: the next read takes the whole log again.
+    const answers = [gitLog([{ sha: sha('3'), at: new Date(NOW - DAY).toISOString(), number: 770, branch: 'b', title: 'x' }]), null, ''];
+    const calls = [];
+    const runGit = async (args) => { calls.push(args); const a = answers.shift(); if (a === null) throw Object.assign(new Error('x'), { code: 128 }); return a; };
+    const m = make({ deps: { runGit } });
+    await m.r.read();
+    m.advance(GIT_EVERY_MS);
+    eq((await m.r.read()).merges.sources.git.ok, false, 'a git failure is named');
+    eq(calls[1][calls[1].length - 1], `${sha('3')}..origin/main`, 'it was a read after the last commit seen');
+    m.advance(GIT_EVERY_MS);
+    await m.r.read();
+    eq(calls[2][calls[2].length - 1], 'origin/main', 'the read after a failure takes the whole log');
+
+    // A store that can't be written keeps git on the whole log; a conflict, which a retry can't change, doesn't.
+    const merge = { sha: sha('4'), at: new Date(NOW - DAY).toISOString(), number: 771, branch: 'b', title: 'x' };
+    const full = { list: () => ({ ok: true, records: [] }), recordMerges: () => ({ ok: false, reason: 'merge-history-write-failed' }), recordMerge: () => ({ ok: false }) };
+    const fc = [];
+    const f = make({ store: full, deps: { runGit: async (args) => { fc.push(args); return gitLog([merge]); } } });
+    await f.r.read();
+    f.advance(GIT_EVERY_MS);
+    await f.r.read();
+    eq(fc[1][fc[1].length - 1], 'origin/main', 'a store that refused the write: the next read takes the whole log again');
+    const conflicted = { list: () => ({ ok: true, records: [] }), recordMerges: () => ({ ok: false, reason: 'merge-history-conflicting-merge' }), recordMerge: () => ({ ok: false, reason: 'merge-history-conflicting-merge' }) };
+    const cc = [];
+    const c = make({ store: conflicted, deps: { runGit: async (args) => { cc.push(args); return gitLog([merge]); } } });
+    eq((await c.r.read()).merges.sources.git.reason, 'git: 1 merge not recorded (merge-history-conflicting-merge x1)', 'a conflict is still named');
+    c.advance(GIT_EVERY_MS);
+    await c.r.read();
+    eq(cc[1][cc[1].length - 1], `${sha('4')}..origin/main`, 'but the next read moves on, since a retry would be refused the same way');
+  }
+  {
+    // Real size: more than 700 merges on main today (issue #877); 1,200 here, recorded in one read.
+    const many = Array.from({ length: 1200 }, (_, i) => ({
+      sha: (i.toString(16).padStart(8, '0') + 'c'.repeat(32)), at: new Date(NOW - i * 3600000).toISOString(),
+      number: 2000 - i, branch: `claude/s${(i % 90) + 10}-x`, title: `S${(i % 90) + 10}: merge ${i}`,
+    }));
+    const m = make({ gitText: gitLog(many) });
+    const t0 = Date.now();
+    const out = await m.r.read();
+    const ms = Date.now() - t0;
+    eq([out.merges.sources.git.ok, m.store.list().records.length], [true, 1200], '1,200 merges are all recorded');
+    eq(out.merges.total, 7 * 24 + 1, 'and the panel counts only the week\'s (one an hour, both ends counted)');
+    assert(ms < 5000, `in one read of ${ms} ms (under 5 s)`);
+  }
+
   section('time limits');
   {
     const { withLimit } = require('./brain-right');
