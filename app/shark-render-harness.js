@@ -197,10 +197,12 @@ async function main() {
   // Bad values: each refuses the whole call (the good `rim` beside it is not applied), with a reason.
   out.badValues = await run(`(() => {
     const before = JSON.stringify(window.__r.settings());
-    const bad = [{ water: 1.5 }, { rim: '2' }, { core: NaN }, { bloom: -1 }, { eye: 0 }, { hot: 'red' }, { path: 'zigzag' }, { show: { glow: 1 } }, { show: null }, { look: 'nope' }];
-    return bad.map((b) => { window.__h.logs.length = 0; const r = window.__r.setLook(Object.assign({ rim: 1.9 }, b)); return { r, same: JSON.stringify(window.__r.settings()) === before, logs: window.__h.logs.slice() }; });
+    const bad = [{ water: 1.5 }, { rim: '2' }, { core: NaN }, { bloom: -1 }, { eye: 0 }, { hot: 'red' }, { path: 'zigzag' }, { show: { glow: 1 } }, { show: null }, { look: 'nope' },
+      { look: 'forge', water: 9 }, { show: { shark: false, glow: 1 } }, { show: [] }, { pectoral: 0 }, { nebula: 2 }, { sparkles: 2 }];
+    const calls = bad.map((b) => Object.assign({ rim: 1.9 }, b)).concat([5], [[]]);
+    return calls.map((b) => { window.__h.logs.length = 0; const r = window.__r.setLook(b); return { r, same: JSON.stringify(window.__r.settings()) === before, logs: window.__h.logs.slice() }; });
   })()`);
-  out.goodLogs = await run(`(() => { window.__h.logs.length = 0; const r = window.__r.setLook({ core: 1.5, hot: '#FFB04a', water: 0, sparkles: 1 }); return { r, logs: window.__h.logs.slice() }; })()`);
+  out.goodLogs = await run(`(() => { window.__h.logs.length = 0; const next = { core: 4, rim: 0, hot: '#FFB04a', water: 0, nebula: 1, sparkles: 1, eye: 0.1, pectoral: 4 }; const r = window.__r.setLook(next); const s = window.__r.settings(); return { r, wrong: Object.keys(next).filter((k) => s[k] !== next[k]), logs: window.__h.logs.slice() }; })()`);
   await run(`window.__r.setLook({ look: 'dusk', water: 0.05, path: 'cruise', speed: 1, tail: 1, pectoral: 1, eye: 1 })`);
   const still = (cmd) => run(`(() => { ${cmd}; window.__r.draw({ state: 'idle', dt: 0, motion: false }); return window.__h.look(false); })()`);
   out.show = {
@@ -221,14 +223,21 @@ async function main() {
 
   // A redraw that throws during resize: reported once as draw-failed, and resize itself never throws.
   out.resizeThrows = await run(`(() => {
-    const errors = []; let threw = 0;
-    window.__h.make({ onError: (k) => errors.push(k) });
-    window.__r.draw({ state: 'idle', dt: 0, motion: false });
-    const gl = window.__r.canvas.getContext('webgl2');
-    for (const k of ['drawElements', 'drawArrays']) gl[k] = () => { throw new Error('planted'); };
-    for (let i = 0; i < 2; i++) try { window.__r.resize(); } catch { threw += 1; }
-    window.__r.dispose();
-    return { errors, threw };
+    const say = console.error, said = [];
+    // clockFirst: the clock's own draw fails (and reports itself) before the window is resized.
+    const go = (clockFirst) => {
+      const errors = []; let threw = 0, clockThrew = 0;
+      window.__h.make({ onError: (k) => errors.push(k) });
+      window.__r.draw({ state: 'idle', dt: 0, motion: false });
+      const gl = window.__r.canvas.getContext('webgl2');
+      for (const k of ['drawElements', 'drawArrays']) gl[k] = () => { throw new Error('planted'); };
+      if (clockFirst) try { window.__r.draw({ state: 'idle', dt: 0, motion: false }); } catch { clockThrew += 1; }
+      for (let i = 0; i < 2; i++) try { window.__r.resize(); } catch { threw += 1; }
+      window.__r.dispose();
+      return { errors, threw, clockThrew };
+    };
+    console.error = (...a) => said.push(a.join(' '));
+    try { return { resize: go(false), clock: go(true), said }; } finally { console.error = say; }
   })()`);
 
   // A create that fails after its canvas joined the page (no tap module) leaves no canvas behind.

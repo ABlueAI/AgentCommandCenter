@@ -6,7 +6,8 @@
 // It publishes `window.ccSharkRenderer.create(deps)` and fires `mako-shark-renderer-ready`.
 // create() returns { draw(frame), resize(), setLook(next), settings(), dispose(), canvas }; it
 // throws a refusal with a fixed `kind` (deps-missing, shape-not-checked, shape-unsupported,
-// webgl-unavailable, tap-missing), and reports webgl-context-lost and shader-failed through onError, all of which
+// webgl-unavailable, tap-missing), and reports webgl-context-lost, shader-failed and
+// draw-failed (a redraw in resize() that throws) through onError, all of which
 // the brain tab shows, never a blank box. shark-shape.js checks the shape file and runs the clock.
 import * as THREE from './vendor/three/three.module.min.js';
 import { EffectComposer } from './vendor/three/addons/postprocessing/EffectComposer.js';
@@ -63,6 +64,7 @@ const COLOUR_KEYS = ['shell', 'edge', 'hot', 'deep', 'mist'];
 const PATHS = ['cruise', 'loop', 'eight'];
 const RANGES = { water: [0, 1], nebula: [0, 1], sparkles: [0, 1], pectoral: [0.1, 4], eye: [0.1, 4] };
 function lookProblem(n) {
+  if (typeof n !== 'object' || Array.isArray(n)) return 'a look must be a name or an object of settings';
   if (n.look !== undefined && !Object.hasOwn(LOOKS, n.look)) return 'look is not one of the looks';
   for (const k of KEYS) {
     if (k === 'shape' || n[k] === undefined) continue;
@@ -72,7 +74,7 @@ function lookProblem(n) {
     if (!Number.isFinite(n[k]) || n[k] < lo || n[k] > hi) return `${k} must be a number from ${lo} to ${hi}`;
   }
   if (n.show !== undefined) {
-    if (n.show === null || typeof n.show !== 'object') return 'show must be an object of switches';
+    if (n.show === null || typeof n.show !== 'object' || Array.isArray(n.show)) return 'show must be an object of switches';
     for (const k of Object.keys(SHOW)) if (n.show[k] !== undefined && typeof n.show[k] !== 'boolean') return `show.${k} must be true or false`;
   }
   return null;
@@ -588,7 +590,8 @@ renderer.toneMapping = THREE.NoToneMapping;
 // glue: a shader the GPU won't compile does not throw from render(); report it, never a blank stage.
 // Setting the hook stops Three.js's own console.error, so the GPU's compile log goes there here.
 renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
-  try { console.error(`shark-renderer: shader-failed: ${gl.getProgramInfoLog(program) || ''} | vertex: ${gl.getShaderInfoLog(vertex) || 'ok'} | fragment: ${gl.getShaderInfoLog(fragment) || 'ok'}`); } catch { /* the kind below still reports it */ }
+  const one = (s) => `${gl.getShaderParameter(s, gl.COMPILE_STATUS) ? 'compiled' : 'did not compile'}, ${gl.getShaderInfoLog(s) || 'no log'}`;
+  try { console.error(`shark-renderer: shader-failed: ${gl.getProgramInfoLog(program) || 'no log'} | vertex: ${one(vertex)} | fragment: ${one(fragment)}`); } catch { /* the kind below still reports it */ }
   if (typeof d.onError === 'function') d.onError('shader-failed');
 };
 undo.release = () => { canvas.remove(); renderer.dispose(); };
@@ -668,7 +671,7 @@ buildShark();
 /* ---- approved, adapted: camera, drag, zoom, reset (source 852-878) ---- */
 const quality = 1;
 const cam = { yaw: 0, pitch: 0.10, zoom: 1, baseDist: 9 };
-let drawn = false, resizeFailed = false;
+let drawn = false, drawFailed = false;
 function resize() {
   const w = Math.max(1, d.host.clientWidth | 0), h = Math.max(1, d.host.clientHeight | 0);
   const pr = Math.min(window.devicePixelRatio || 1, quality);
@@ -683,11 +686,13 @@ function resize() {
   const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   cam.baseDist = Math.max(7.2, 2.9 / (half * camera.aspect));
   // setSize clears the canvas, so draw again. This runs outside the clock's own try, so a draw that
-  // throws here is reported the same way (once), never left as a blank stage.
-  if (drawn && !resizeFailed) {
+  // throws here is reported the same way, never left as a blank stage; after a draw that failed (here
+  // or in the clock, which reports its own) there is no redraw, so one failure is reported once.
+  if (drawn && !drawFailed) {
     try { placeCamera(); composer.render(0); } catch (e) {
-      resizeFailed = true;
+      drawFailed = true;
       if (typeof d.onError !== 'function') throw e;
+      console.error('shark-renderer: draw-failed in resize:', e);   // the app shows only the kind
       d.onError('draw-failed');
     }
   }
@@ -825,14 +830,14 @@ function draw(frame) {
   reduced = !f.motion;
   voiceTarget = state === 'speaking' ? Math.max(0, Math.min(1, f.voice || 0)) : 0;
   const dt = Math.min((f.dt || 0) / 1000, 0.1);
-  update(dt); placeCamera(); composer.render(dt);
+  try { update(dt); placeCamera(); composer.render(dt); } catch (e) { drawFailed = true; throw e; }
   drawn = true;
 }
 // next: a look id ('dusk'), or any of KEYS, plus show: { shark, glow, stars }. Unknown keys are ignored.
 // A value of the wrong kind or out of range refuses the whole call: nothing changes, it returns
 // false, and the reason goes to Logs.
 function setLook(next) {
-  const n = typeof next === 'string' ? { look: next } : (next || {});
+  const n = typeof next === 'string' ? { look: next } : (next ?? {});
   const problem = lookProblem(n);
   if (problem) { if (typeof d.log === 'function') d.log(`[shark] REFUSED: the look was not changed: ${problem}\n`); return false; }
   if (n.look !== undefined) { for (const k of LOOK_KEYS) S[k] = LOOKS[n.look][k]; S.name = LOOKS[n.look].name; }

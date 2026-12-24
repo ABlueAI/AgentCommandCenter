@@ -24,6 +24,7 @@ process.stdout.write('\nthe wiring (app.js and styles.css)\n');
   const start = appJs.indexOf('function startShark(');
   const body = appJs.slice(start, appJs.indexOf('\nfunction ', start + 10));
   assert(/onView: \(\) => \{ if \(sharkClock\) sharkClock\.start\(\); \}/.test(body), 'startShark passes onView, so a drag or zoom asks the clock for a frame');
+  assert(/onError: \(kind\) => \{ if \(sharkClock\) sharkClock\.fail\(kind\); else sharkFailed\(kind\); \}/.test(body) && /log: \(line\) => appendLog\(line\)/.test(body), 'startShark passes onError (the clock stops and the stage says why) and log (refused looks reach Logs)');
   assert(!/geo:/.test(body), 'startShark no longer passes the old mesh module (geo)');
   assert(/if \(res\.shape\) startShark\(res\.shape\)/.test(appJs), 'the renderer gets the loader\'s checked inner shape (res.shape), not the file');
   const css = fs.readFileSync(path.join(__dirname, 'renderer', 'styles.css'), 'utf8');
@@ -106,9 +107,11 @@ assert((o.lookResults || []).length === 15 && o.lookResults.every(([, ok, applie
 eq(o.unknownLook, { r: false, same: true }, 'an unknown look is refused and changes nothing');
 eq(o.everyKey, { ok: true, wrong: [], shapeKept: 'B3' }, 'every setting applies; the shape is not a setting');
 const REASONS = ['water must be a number from 0 to 1', 'rim must be a number from 0 to 4', 'core must be a number from 0 to 4', 'bloom must be a number from 0 to 4', 'eye must be a number from 0.1 to 4',
-  'hot must be a colour like #2a66ff', 'path must be one of cruise, loop, eight', 'show.glow must be true or false', 'show must be an object of switches', 'look is not one of the looks'];
+  'hot must be a colour like #2a66ff', 'path must be one of cruise, loop, eight', 'show.glow must be true or false', 'show must be an object of switches', 'look is not one of the looks',
+  'water must be a number from 0 to 1', 'show.glow must be true or false', 'show must be an object of switches', 'pectoral must be a number from 0.1 to 4', 'nebula must be a number from 0 to 1', 'sparkles must be a number from 0 to 1',
+  'a look must be a name or an object of settings', 'a look must be a name or an object of settings'];
 eq(o.badValues, REASONS.map((why) => ({ r: false, same: true, logs: [`[shark] REFUSED: the look was not changed: ${why}\n`] })), 'a value of the wrong kind or out of range changes nothing and says why in Logs');
-eq(o.goodLogs, { r: true, logs: [] }, 'values at the ends of their ranges apply, with no log line');
+eq(o.goodLogs, { r: true, wrong: [], logs: [] }, 'values at the ends of their ranges apply, with no log line');
 const sh = o.show || {};
 assert(sh.all && sh.all.orange > 0 && sh.noGlow && sh.noGlow.orange === 0 && sh.noGlow.litCount > 0.3 * sh.all.litCount, 'show.glow off hides the core and keeps the shark');
 assert(sh.none && sh.none.litCount < 0.01 * sh.all.litCount, 'show all off leaves only the water');
@@ -123,11 +126,14 @@ assert(facesRight(W), 'and faces right');
 eq(o.disposed, 0, 'dispose removes the canvas');
 
 process.stdout.write('\nfailures are reported and leave nothing behind\n');
-eq(o.resizeThrows, { errors: ['draw-failed'], threw: 0 }, 'a redraw that throws during resize is reported once as draw-failed');
+const rt = o.resizeThrows || {};
+eq(rt.resize, { errors: ['draw-failed'], threw: 0, clockThrew: 0 }, 'a redraw that throws during resize is reported once as draw-failed');
+eq(rt.clock, { errors: [], threw: 0, clockThrew: 1 }, 'after the clock\'s own draw failed (the clock reports it), a resize does not report it again');
+eq(rt.said, ['shark-renderer: draw-failed in resize: Error: planted'], 'and the console gets the cause');
 eq(o.lateFailure, { kind: 'tap-missing', during: 1, left: 0 }, 'a create that fails after adding its canvas takes the canvas out again');
 const sf = o.shaderFailure || {};
 assert((sf.errors || []).length > 0 && sf.errors.every((k) => k === 'shader-failed'), `a shader that won't compile is reported as shader-failed (got ${JSON.stringify(sf.errors)})`);
-assert((sf.said || []).some((l) => /shader-failed: .*\| vertex: ok \| fragment: .*planted_error/s.test(l)), `and the console gets that shader's own compile log (got ${JSON.stringify(sf.said).slice(0, 400)})`);
+assert((sf.said || []).some((l) => /shader-failed: .*\| vertex: compiled, .*\| fragment: did not compile, .*planted_error/s.test(l)), `and the console gets that shader's own compile log (got ${JSON.stringify(sf.said).slice(0, 400)})`);
 
 process.stdout.write(`\nshark-render: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);
