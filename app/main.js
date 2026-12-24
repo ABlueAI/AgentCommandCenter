@@ -799,6 +799,15 @@ function createWindow() {
     claudeScout.shutdown();
   });
   win.webContents.on('destroyed', () => { claudeScout.shutdown(); });
+  // Issue #906: a minimize on Windows leaves the page's document.hidden false, so the page can't
+  // tell it is out of sight. Main tells it on every minimize, restore, hide and show, and after each
+  // load, as one boolean (window-away: minimized or not visible), and the shark stops drawing.
+  const sendWindowAway = () => {
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+    win.webContents.send('window-away', win.isMinimized() || !win.isVisible());
+  };
+  for (const ev of ['minimize', 'restore', 'hide', 'show']) win.on(ev, sendWindowAway);
+  win.webContents.on('did-finish-load', sendWindowAway);
   // S96: real input in Mako's own window (delivered by the operating system, never by a page
   // script) is the only thing that lets the apps pane open or its choice change (app/apps-pane.js).
   win.webContents.on('input-event', (_event, input) => { appsPaneController().noteInput(input); });

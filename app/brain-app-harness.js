@@ -182,6 +182,17 @@ async function scenarioStage() {
     await run(`document.getElementById('makoTab-brain').click(); true`);
     await sleep(300);
     out.sharkRunningShown = await run(`sharkClock.state().running`);
+    // Issue #906: main says the window is minimized (the 'window-away' channel main.js sends on
+    // minimize, restore, hide and show), and the clock stops; it says restored, and it runs again.
+    win.webContents.send('window-away', true);
+    await sleep(300);
+    const a0 = await run(`sharkClock.state().frames`);
+    await sleep(700);
+    out.sharkFramesAway = (await run(`sharkClock.state().frames`)) - a0;
+    out.sharkRunningAway = await run(`sharkClock.state().running`);
+    win.webContents.send('window-away', false);
+    await sleep(300);
+    out.sharkRunningBack = await run(`sharkClock.state().running`);
     // The stage's Pause freezes the shark too.
     await run(`document.getElementById('makoStagePause').click(); true`);
     out.sharkPausedWithView = await run(`sharkClock.state().paused`);
