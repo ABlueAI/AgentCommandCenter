@@ -252,6 +252,9 @@ process.stdout.write('\nissue #873: every node is drawn inside the stage, and no
   // nodes at the same left (4 x 176 pixels on 526 used to give 0, 0, 166, 350).
   const spread = (n, w, W) => B.packRow(Array.from({ length: n }, (_, k) => { const f = k / (n - 1); return { c: (f < 0.5 ? 0.06 + f * 0.68 : 0.62 + (f - 0.5) * 0.64) * W, w }; }), W, G).map((x) => Math.round(x * 10) / 10);
   eq(spread(4, 176, 526), [0, 116.7, 233.3, 350], 'four 176-pixel nodes on 526: the overlap is spread evenly, each node inside');
+  const mixed = B.packRow([{ c: 31.6, w: 60 }, { c: 151, w: 220 }, { c: 382.4, w: 220 }, { c: 494.4, w: 220 }], 526, G);
+  assert(mixed.every((l, i) => l >= 0 && l + [60, 220, 220, 220][i] <= 526.01 && (!i || l > mixed[i - 1] + 0.01)), `mixed widths 60, 220, 220, 220 on 526: each left strictly greater than the one before, all inside (${mixed.map((x) => x.toFixed(1)).join(', ')})`);
+  assert(mixed[1] >= 60 * 0.4, 'and the narrow first node keeps part of itself uncovered');
   const eight = spread(8, 220, 526);
   assert(eight.every((l, i) => l >= 0 && l + 220 <= 526.01 && (!i || l > eight[i - 1])), `eight 220-pixel nodes on 526: each left strictly greater than the one before, all inside (${eight.join(', ')})`);
   const old = check((items) => items.map((it) => it.c - it.w / 2));
