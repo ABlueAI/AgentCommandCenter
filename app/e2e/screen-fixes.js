@@ -320,14 +320,19 @@ const SCENARIO = {
       // Reduced motion: a change still redraws once, then the picture holds still.
       await m.page.emulateMedia({ reducedMotion: 'reduce' });
       await m.page.selectOption('#makoStageLook', 'shark');
+      // An element screenshot captures whatever covers the canvas, and a focused box's words can
+      // change over it, so the pictures mask the boxes and the top bar (Playwright paints them one
+      // flat colour) and the pointer stays off the stage: what is compared is the canvas itself.
+      await m.page.mouse.move(1, 1);
       await new Promise((r) => setTimeout(r, 800));
+      const cover = { mask: [m.page.locator('#makoStageField .mk-node'), m.page.locator('#makoStage .mk-stage-top')], timeout: 10000 };
       const canvas = m.page.locator('.mk-shark-canvas');
-      const a = await canvas.screenshot({ timeout: 10000 });
+      const a = await canvas.screenshot(cover);
       await m.page.selectOption('#makoStageLook', 'stars');
       await new Promise((r) => setTimeout(r, 800));
-      const b = await canvas.screenshot({ timeout: 10000 });
+      const b = await canvas.screenshot(cover);
       await new Promise((r) => setTimeout(r, 1500));
-      const c = await canvas.screenshot({ timeout: 10000 });
+      const c = await canvas.screenshot(cover);
       ctx.check('5: under reduced motion a change of view still redraws', !a.equals(b));
       ctx.check('5: under reduced motion the stars-only picture holds still', b.equals(c));
       await m.page.emulateMedia({ reducedMotion: null });
