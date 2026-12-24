@@ -83,7 +83,8 @@ function section(title, fn) {
 function otherTables(text) {
   const rows = [];
   let cols = null;
-  const cells = (l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+  // A pipe escaped as "\|" (R2's `pack <row\|issue\|...>`) is text inside a cell, not a column edge.
+  const cells = (l) => l.trim().replace(/^\|/, '').replace(/(^|[^\\])\|$/, '$1').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
   for (const l of text.split(/\r?\n/)) {
     if (!/^\s*\|/.test(l)) { cols = null; continue; }
     const c = cells(l);
@@ -92,7 +93,9 @@ function otherTables(text) {
     if (!/^[SR]\d{1,3}$/.test(c[0])) continue;
     const get = (name) => c[cols.indexOf(name)] || '';
     const item = get('Item') || get('Session');
-    rows.push({ id: c[0], title: (/\*\*(.+?)\*\*/.exec(item) || [, item])[1].replace(/\.$/, ''), doneWhen: get('Done when'), statusText: get('Status') });
+    // The whole Item (or Session) cell and the Needs cell are kept, so a change to a row's scope or
+    // to what it waits for counts as a change, and its blockers are read.
+    rows.push({ id: c[0], title: (/\*\*(.+?)\*\*/.exec(item) || [, item])[1].replace(/\.$/, ''), session: item, doneWhen: get('Done when'), needs: get('Needs'), statusText: get('Status') });
   }
   return rows;
 }

@@ -203,6 +203,18 @@ function fakeGit(over = {}) {
     && rows[1].id === 'S77' && rows[1].doneWhen === 'Tested.', 'otherTables reads both table shapes with CRLF, skipping separators and non-rows');
   assert(facts.otherTables('| A | B |\n|---|---|\n| R1 | x |\n').length === 0, 'a table with no "Done when" column gives no rows');
 }
+{
+  // Codex's findings on #770 (ded3530): an escaped pipe stays inside its cell, and an R row keeps its
+  // whole Item cell and its Needs cell, so a scope or dependency change counts as a change.
+  const t = '| ID | Item | Done when | Sensitive | Needs | Status |\n|---|---|---|---|---|---|\n| R2 | **Diet.** `pack <row\\|issue\\|pr>` reads. | A test fails. | Yes | R1 | DONE (#672) |\n';
+  const [r] = facts.otherTables(t);
+  assert(r && r.doneWhen === 'A test fails.' && r.statusText === 'DONE (#672)' && r.needs === 'R1' && r.session.includes('`pack <row|issue|pr>` reads.'),
+    'escaped pipes stay inside the cell; the Item and Needs cells are kept');
+  const real = facts.otherTables(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'docs', 'PLAN-1.1.md'), 'utf8')).find((x) => x.id === 'R2');
+  assert(real && /^A CI test fails/.test(real.doneWhen) && /^DONE/.test(real.statusText) && real.needs === 'R1', 'the real R2 row parses into its own columns');
+  const scope = facts.otherTables(t.replace('reads.', 'reads more.'))[0];
+  assert(scope.session !== r.session && facts.otherTables(t.replace('| R1 |', '| R1, R6 |'))[0].needs === 'R1, R6', 'a change to scope or Needs alone shows in the parsed row');
+}
 
 {
   // Round 2 facts (PR #770's proof misses): rows the PR changes, what they wait for and the rows
