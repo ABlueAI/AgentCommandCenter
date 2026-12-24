@@ -1826,7 +1826,7 @@ function startShell(settings) {
     for (const a of ['data-mako-layout', 'data-mako-view', 'data-mako-tab', 'data-mako-quiet', 'data-mako-paused']) document.documentElement.removeAttribute(a);
     const shellHost = $('#makoShell'); if (shellHost) shellHost.hidden = true;
     const controlHost = $('#makoPanel-control'); if (controlHost) controlHost.hidden = false;
-    appendLog(`[shell] REFUSED: the three-tab shell did not start (${window.ccShellNav ? window.ccShellNav.reasonOf(e) : 'shell-module-missing'}${e && e.kind ? `, ${e.kind}` : ''}); the old layout stays\n`);
+    appendLog(`[shell] REFUSED: the tab shell did not start (${window.ccShellNav ? window.ccShellNav.reasonOf(e) : 'shell-module-missing'}${e && e.kind ? `, ${e.kind}` : ''}); the old layout stays\n`);
     const btn = $('#makoSettingsTopbar');
     if (btn) btn.onclick = () => { appendLog('[shell] Settings is unavailable: the shell did not start (see the line above)\n'); document.querySelector('.tab[data-tab="logs"]').click(); };
     return;
@@ -1852,7 +1852,9 @@ function startShell(settings) {
     appendLog('[shell] REFUSED: the repo emblem rail did not start (rail-start-failed); use the repo picker\n');
   }
   startBrainStage();
-  startAquarium();
+  // #728: the aquarium tab is hidden (D-163 moved it to 1.2), so its tank starts only when a hand
+  // edit of settings.json shows the tab again (shell-nav.js shownTabs). Hidden, nothing is logged.
+  if (shell && shell.tabs().includes('aquarium')) startAquarium();
   // Coming back to the control room: its terminals were display:none, so refit the classic grid
   // (docked panes refit through their own observers).
   window.addEventListener('mako-shell-change', (e) => {
