@@ -64,18 +64,18 @@ class AdapterError extends Error {
 
 // Issue #851: a failed PTY write on a pane this adapter started. If the pane has closed (status
 // answers nothing, or "gone"), the refusal stays unknown_pane, as before. If it is still open, the
-// write itself failed: write_failed, so Blue and the Composer never read a live lane as gone. A
-// status that can't be read is not taken as "closed": the refusal is write_failed and says so.
+// write itself failed: pty_write_failed, so Blue and the Composer never read a live lane as gone. A
+// status that can't be read is not taken as "closed": the refusal is pty_write_failed and says so.
 function writeFailure(deps, paneId, res) {
   const why = `the write failed: ${(res && res.reason) || 'no answer'}`;
   let live;
   try { live = deps.status(paneId); } catch (e) {
-    return new AdapterError('write_failed', `${why}; the pane's state could not be read either (${e && e.message ? e.message : String(e)})`);
+    return new AdapterError('pty_write_failed', `${why}; the pane's state could not be read either (${e && e.message ? e.message : String(e)})`);
   }
   if (live === null || live === undefined || (typeof live === 'object' && live.state === 'gone')) {
     return new AdapterError('unknown_pane', `${why}; the pane has closed`);
   }
-  return new AdapterError('write_failed', why);
+  return new AdapterError('pty_write_failed', why);
 }
 
 function need(deps, names) {

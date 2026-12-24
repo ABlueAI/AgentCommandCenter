@@ -476,16 +476,20 @@ async function main() {
     assert(refused(r, 'unknown_pane') && /refusal not recorded: disk full/.test(r.refusal.message), 'a refusal the event log could not record says so');
   }
   {
-    // Issue #851: a failed write to a pane that is still open is write_failed, never "no such pane".
+    // Issue #851: a failed write to a pane that is still open is pty_write_failed, never "no such pane".
     let failing = false;
     const { core, records, live } = rig({ writeFails: () => failing });
     const id = await plan(core, 'c1', [LANE()]);
     const p = (await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' })).ok.pane_id;
     failing = true;
     const r = await core.handle('c1', 'interrupt', { pane_id: p });
-    assert(refused(r, 'write_failed') && /the write failed: EPIPE/.test(r.refusal.message) && !/No pane with that id/.test(r.refusal.message),
-      `an interrupt whose write fails on a live pane is refused as write_failed (${r.refusal && r.refusal.code})`);
-    assert(records().some((x) => x.kind === 'refusal' && x.tool === 'interrupt' && x.code === 'write_failed'), 'the write_failed refusal is in the event log');
+    assert(refused(r, 'pty_write_failed') && /the write failed: EPIPE/.test(r.refusal.message) && !/No pane with that id/.test(r.refusal.message),
+      `an interrupt whose write fails on a live pane is refused as pty_write_failed (${r.refusal && r.refusal.code})`);
+    assert(records().some((x) => x.kind === 'refusal' && x.tool === 'interrupt' && x.code === 'pty_write_failed'), 'the pty_write_failed refusal is in the event log');
+    const b = await core.handle('c1', 'send_brief', { pane_id: p, ...BRIEF });
+    assert(refused(b, 'pty_write_failed') && /the write failed: EPIPE/.test(b.refusal.message),
+      `a brief whose paste fails on a live pane is refused as pty_write_failed, not thread_not_sendable (${b.refusal && b.refusal.code})`);
+    assert(records().some((x) => x.kind === 'refusal' && x.tool === 'send_brief' && x.code === 'pty_write_failed'), 'the brief\'s refusal is in the event log under pty_write_failed');
     live.delete(p);
     assert(refused(await core.handle('c1', 'interrupt', { pane_id: p }), 'unknown_pane'), 'once the pane has closed, the same failed write is unknown_pane');
   }

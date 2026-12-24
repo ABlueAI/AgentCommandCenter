@@ -137,11 +137,11 @@ async function main() {
     await a.start(SPEC);
     let e = null;
     try { await a.send('pane-1', 'hello'); } catch (x) { e = x; }
-    assert(e && e.code === 'write_failed' && /the write failed: EPIPE/.test(e.message) && !/No pane with that id/.test(e.message),
-      `send to a live pane whose write fails is write_failed, never "no such pane" (${e && e.code})`);
+    assert(e && e.code === 'pty_write_failed' && /the write failed: EPIPE/.test(e.message) && !/No pane with that id/.test(e.message),
+      `send to a live pane whose write fails is pty_write_failed, never "no such pane" (${e && e.code})`);
     e = null;
     try { await a.interrupt('pane-1'); } catch (x) { e = x; }
-    assert(e && e.code === 'write_failed' && /EPIPE/.test(e.message), `interrupt to a live pane whose write fails is write_failed (${e && e.code})`);
+    assert(e && e.code === 'pty_write_failed' && /EPIPE/.test(e.message), `interrupt to a live pane whose write fails is pty_write_failed (${e && e.code})`);
     live.set('pane-1', { ...live.get('pane-1'), state: 'gone', reason: 'exited' });
     e = null;
     try { await a.interrupt('pane-1'); } catch (x) { e = x; }
@@ -151,9 +151,9 @@ async function main() {
     await unreadable.start(SPEC);
     e = null;
     try { await unreadable.interrupt('pane-1'); } catch (x) { e = x; }
-    assert(e && e.code === 'write_failed' && /state could not be read either \(status store locked\)/.test(e.message),
-      `a status that can't be read is not taken as a closed pane: write_failed, saying so (${e && e.message})`);
-    assert('write_failed' in REFUSAL_CODES && !/No pane/.test(REFUSAL_CODES.write_failed), 'write_failed is a closed refusal code with its own message');
+    assert(e && e.code === 'pty_write_failed' && /state could not be read either \(status store locked\)/.test(e.message),
+      `a status that can't be read is not taken as a closed pane: pty_write_failed, saying so (${e && e.message})`);
+    assert('pty_write_failed' in REFUSAL_CODES && !/No pane/.test(REFUSAL_CODES.pty_write_failed), 'pty_write_failed is a closed refusal code with its own message');
   }
 
   process.stdout.write('\nReceipts\n');
