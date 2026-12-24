@@ -227,6 +227,9 @@ function createContext(id, root, opts) {
       if (lo.softwareGl) env.MAKO_E2E_SOFTWARE_GL = '1'; else delete env.MAKO_E2E_SOFTWARE_GL;
       if (lo.fakeMedia) env.MAKO_E2E_FAKE_MEDIA = '1'; else delete env.MAKO_E2E_FAKE_MEDIA;
       if (claudeLog) env.MAKO_E2E_CLAUDE_LOG = claudeLog; else delete env.MAKO_E2E_CLAUDE_LOG;
+      // A scenario may answer GitHub's closed-PR listing from its own fixture file (lo.githubPulls,
+      // isolated-profile.js); without it every api.github.com read is refused.
+      if (lo.githubPulls) env.MAKO_E2E_GITHUB_PULLS = lo.githubPulls; else delete env.MAKO_E2E_GITHUB_PULLS;
       const args = ['-r', PRELOAD, APP_DIR];
       if (instance === 'dev') args.push('--dev-instance');
       if (ctx.cancelled) throw new Error('the scenario timed out; no new launch');
