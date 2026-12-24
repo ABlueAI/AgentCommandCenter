@@ -6,13 +6,16 @@
 // refusal with hook input that names no permission mode. This file runs the same guard, as a real
 // child process the way Claude Code runs it, with the `permission_mode` field Claude Code puts in a
 // PreToolUse hook's input set to each mode a pane can be in (and to a missing, unknown or malformed
-// value), and shows that the guard's answer never changes with it: the same tools are allowed, the
-// same ones refused, and broken input, a changed list, an unwritable log, a stalled input and a
-// broken or missing script block the call in every mode.
+// value), and shows that, for the nine calls below, the guard's answer never changes with it: the
+// same calls are allowed and the same ones refused; broken input, a missing, damaged, widened or
+// changed list and an unwritable log exit 2 in every mode; a stalled input exits 2 in auto and bypass
+// mode; and a broken or missing script exits non-zero and prints no allow in every mode. A last check
+// fails if the guard's source names the mode field.
 //
-// What this can't show: that Claude Code itself honours a hook's "deny" and a hook's exit 2 in auto
-// and bypass mode. That is Claude Code's side (its hooks documentation says a PreToolUse deny holds
-// in every permission mode; not verified on Blue's PC for the apps pane).
+// What this can't show, all on Claude Code's side: that it honours a hook's "deny" and exit 2 in
+// auto and bypass mode, and that S96's onFailure "block" turns a missing or crashing script's exit 1
+// into a block in those modes (docs/CONNECTED-APPS.md says that was checked in print-mode sessions
+// only). Neither is verified on Blue's PC for the apps pane.
 
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
@@ -25,8 +28,9 @@ const { buildPaneList } = require('./connector-policy');
 
 let passed = 0;
 let failed = 0;
-function test(name, run) {
-  runTest(name, async (context) => {
+function test(name, options, run) {
+  if (typeof options === 'function') [run, options] = [options, {}];
+  runTest(name, options, async (context) => {
     try {
       await run(context);
       passed++;
@@ -63,8 +67,8 @@ function fingerprint(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
-function hookInput(tool, toolInput, mode) {
-  const input = { session_id: 's', hook_event_name: 'PreToolUse', tool_name: tool, tool_input: toolInput, mcp_server: SERVER };
+function hookInput(tool, toolInput, mode, server = SERVER) {
+  const input = { session_id: 's', hook_event_name: 'PreToolUse', tool_name: tool, tool_input: toolInput, mcp_server: server };
   if (mode !== ABSENT) input.permission_mode = mode;
   return input;
 }
@@ -75,6 +79,8 @@ function run(env, input, { listFile = env.listFile, script = GUARD, print } = {}
     encoding: 'utf8',
     timeout: 15000,
   });
+  // A run that hung past its timeout or never started fails here, named, never as a quiet exit.
+  if (result.error) throw new Error(`the guard did not run to the end (${result.error.code || result.error.message})`);
   let decision = null;
   if (result.status === 0) decision = JSON.parse(result.stdout).hookSpecificOutput;
   return { ...result, decision };
@@ -85,9 +91,12 @@ function logLines(env) {
   return fs.readFileSync(env.logFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
 }
 
-function assertBroken(result, what) {
+// `reason` is the guard's own sentence for that refusal, so a case that stops at an earlier check
+// fails here instead of passing for the wrong reason.
+function assertBroken(result, what, reason) {
   assert.equal(result.status, 2, `${what}: exit 2 blocks the call in Claude Code (${result.stderr})`);
   assert.doesNotMatch(result.stdout, /"allow"/, what);
+  assert.match(result.stderr, reason, `${what}: refused for its own reason`);
 }
 
 // Each call the guard answers, with the answer it must give whatever the mode.
@@ -99,13 +108,15 @@ const CALLS = [
   { what: 'a never-allowed trash tool', tool: `${DRIVE}trash_file`, input: { fileId: 'f' }, want: 'deny' },
   { what: 'an unlisted app', tool: 'mcp__claude_ai_Gmail__send_message', input: {}, want: 'deny' },
   { what: 'a look-alike tool name', tool: `${DRIVE}search_files_and_share`, input: {}, want: 'deny' },
+  { what: 'a listed tool from another source', tool: `${DRIVE}search_files`, input: { query: 'q' }, server: { name: SERVER.name, source: 'user' }, want: 'deny' },
+  { what: "a listed tool whose arguments aren't an object", tool: `${DRIVE}search_files`, input: 'x', want: 'deny' },
 ];
 
 test('every permission mode gets the same answer for each call, word for word', (t) => {
   const env = setup(t);
   for (const call of CALLS) {
     const answers = MODES.map((mode) => {
-      const result = run(env, hookInput(call.tool, call.input, mode));
+      const result = run(env, hookInput(call.tool, call.input, mode, call.server));
       assert.equal(result.status, 0, `${call.what}, ${label(mode)}: ${result.stderr}`);
       assert.equal(result.decision.permissionDecision, call.want, `${call.what}, ${label(mode)}`);
       return result.stdout;
@@ -131,12 +142,12 @@ test('broken input, and a missing, damaged, widened or changed list block the ca
   for (const mode of MODES) {
     const good = hookInput(`${DRIVE}search_files`, { query: 'q' }, mode);
     const m = label(mode);
-    assertBroken(run(env, `${JSON.stringify(good).slice(0, -1)}`), `${m}: input that isn't JSON`);
-    assertBroken(run(env, { ...good, tool_name: 7 }), `${m}: a tool name that isn't text`);
-    assertBroken(run(env, good, { listFile: path.join(env.dir, 'missing.json'), print: '0'.repeat(64) }), `${m}: a missing list`);
-    assertBroken(run(env, good, { listFile: damaged }), `${m}: a damaged list`);
-    assertBroken(run(env, good, { listFile: widened }), `${m}: a list widened past the ceiling`);
-    assertBroken(run(env, good, { print: '0'.repeat(64) }), `${m}: a list changed after the pane started`);
+    assertBroken(run(env, `${JSON.stringify(good).slice(0, -1)}`), `${m}: input that isn't JSON`, /got input it couldn't read/);
+    assertBroken(run(env, { ...good, tool_name: 7 }), `${m}: a tool name that isn't text`, /got input it couldn't read/);
+    assertBroken(run(env, good, { listFile: path.join(env.dir, 'missing.json'), print: '0'.repeat(64) }), `${m}: a missing list`, /couldn't read this pane's app list/);
+    assertBroken(run(env, good, { listFile: damaged }), `${m}: a damaged list`, /list is damaged/);
+    assertBroken(run(env, good, { listFile: widened }), `${m}: a list widened past the ceiling`, /names a tool Mako never allows/);
+    assertBroken(run(env, good, { print: '0'.repeat(64) }), `${m}: a list changed after the pane started`, /changed after the pane started/);
   }
   assert.deepEqual(logLines(env), [], 'no blocked call reached the log as allowed');
 });
@@ -148,14 +159,18 @@ test("a log the guard can't write blocks the call in every mode", (t) => {
   const listFile = path.join(env.dir, 'unwritable.json');
   fs.writeFileSync(listFile, JSON.stringify({ ...env.list, logFile: path.join(blocker, 'pane-1.log') }));
   for (const mode of MODES) {
-    assertBroken(run(env, hookInput(`${DRIVE}search_files`, { query: 'q' }, mode), { listFile }), `${label(mode)}: unwritable log`);
+    assertBroken(run(env, hookInput(`${DRIVE}search_files`, { query: 'q' }, mode), { listFile }), `${label(mode)}: unwritable log`, /couldn't write this pane's connected-apps log/);
   }
 });
 
+// A script that fails to load or is missing exits 1, not 2. Claude Code blocks the call on exit 1
+// only because the apps pane's hook entry sets onFailure to "block" (S96; pinned in
+// app/connector-launch.test.js). This case shows the guard itself never prints an allow.
 test('a broken or missing guard script never allows, in every mode', (t) => {
   const env = setup(t);
   const broken = path.join(env.dir, 'connector-guard.js');
-  fs.writeFileSync(broken, fs.readFileSync(GUARD, 'utf8').slice(0, 900));
+  // A fixed script that fails to load, so the case never depends on where a cut of the real guard falls.
+  fs.writeFileSync(broken, "'use strict';\nconst x = ;\n");
   for (const mode of MODES) {
     for (const script of [broken, path.join(env.dir, 'missing-guard.js')]) {
       const result = run(env, hookInput(`${DRIVE}search_files`, { query: 'q' }, mode), { script });
@@ -165,7 +180,7 @@ test('a broken or missing guard script never allows, in every mode', (t) => {
   }
 });
 
-test('a stalled input blocks within the timeout in auto and bypass mode', async (t) => {
+test('a stalled input blocks within the timeout in auto and bypass mode', { timeout: 30000 }, async (t) => {
   const env = setup(t);
   for (const mode of ['auto', 'bypassPermissions']) {
     const started = Date.now();
@@ -174,11 +189,15 @@ test('a stalled input blocks within the timeout in auto and bypass mode', async 
     // The mode arrives, the rest never does.
     child.stdin.write(`{"permission_mode":${JSON.stringify(mode)},"tool_name":`);
     let stdout = '';
+    let stderr = '';
     child.stdout.on('data', (chunk) => (stdout += chunk));
-    const code = await new Promise((resolve) => child.on('exit', resolve));
+    child.stderr.on('data', (chunk) => (stderr += chunk));
+    // 'close' waits for both streams to finish, so the whole stderr is read.
+    const code = await new Promise((resolve) => child.on('close', resolve));
     assert.equal(code, 2, `${mode}: exit 2`);
     assert.ok(Date.now() - started < 12000, `${mode}: it gave up on its own`);
     assert.doesNotMatch(stdout, /allow/, mode);
+    assert.match(stderr, /got no input in time/, `${mode}: refused for the timeout, not another reason`);
   }
 });
 
