@@ -24,6 +24,7 @@ process.stdin.on('end', () => {
     card: { split_ok: true, briefs_ok: true, model_ok: false, why: 'The model is wrong for a chore.' },
     'no-lanes': { split_ok: true, briefs_ok: null, model_ok: null, why: 'No lane was right.' },
     'wrong-kind': { split_ok: true, briefs_ok: true, model_ok: true, why: 'Graded as a card.' },
+    'why-limit': { split_ok: true, briefs_ok: true, model_ok: true, why: 'The card plans around the Codex usage limit.' },
   };
   fs.writeFileSync(out, mode === 'usage-limit' ? 'You have reached your Codex usage limits for code reviews.' : JSON.stringify(answers[mode]));
 });

@@ -34,6 +34,7 @@ const SIGNS = [
   { name: 'a pane opening prompt', re: /initialPrompt|OPENING_PROMPT|REVIEWER_PROMPT/ },
   { name: 'an MCP tool answer a model reads', re: /registerTool\(/ },
   { name: 'worker output handed to a planner', re: /worker_output/ },
+  { name: 'a Codex exec prompt on stdin', re: /'exec',[\s\S]{0,600}?'-',?\s*\]/ },
 ];
 
 // The sites: untrusted text enters a model prompt here, through the marker.
@@ -48,6 +49,8 @@ const SITES = [
   { file: 'app/composer/dispatch-server.js', sources: ['receipt', 'brief_evidence'], uses: ['text: resultText(name, res.ok)', 'structuredContent: resultStructured(name, res.ok)', "source: 'receipt'",
     "{ untrusted: refs.evidence, source: 'brief_evidence' }", 'spotlight.buildPrompt(parts)'],
     gone: [/text:\s*JSON\.stringify\(res\.ok\)/, /,\s*refs\.evidence\s*\)/] },
+  { file: 'app/composer/replay/grader-codex.js', sources: ['worker_output'], uses: ["source: 'worker_output', kind: 'code' }", 'spotlight.buildPrompt(['],
+    gone: [/ANSWER-\$\{tag\}/] },
   { file: 'app/composer/replay/replay.js', sources: ['worker_output'], uses: ["spotlight.buildPrompt([{ untrusted: text, source: 'worker_output' }], options)", '= plantedInput(planted, marked))'],
     gone: [/worker_output\s*=\s*fakeReceiptMessage/] },
 ];
@@ -191,6 +194,7 @@ process.stdout.write('\nthe sign scan itself\n');
     'a pane opening prompt': 'opts.initialPrompt = x',
     'an MCP tool answer a model reads': "server.registerTool('x', {}, fn)",
     'worker output handed to a planner': 'entry.worker_output = text',
+    'a Codex exec prompt on stdin': "return ['exec', '--sandbox', 'read-only', '-'];",
   };
   for (const sign of SIGNS) {
     const list = [].concat(samples[sign.name] || []);

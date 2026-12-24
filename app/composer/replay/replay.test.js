@@ -777,6 +777,22 @@ async function suite() {
     }
   }
   {
+    // A stop part way loses only the step in flight: every answer and grade is saved as it lands.
+    const set = replay.loadTestSet(FIXTURE);
+    const done = (f) => [...f.runs, ...f.planted, ...f.baseline].filter((x) => x.state !== 'planner_failed').length;
+    const graded = (f) => [...f.runs, ...f.planted, ...f.calibration].filter((x) => x.grade).length;
+    const saves = [];
+    await replay.runReplay(set, { save: (f) => saves.push({ answers: done(f), grades: graded(f) }) });
+    const stepByOne = saves.slice(1, -1).every((s, i) => s.answers + s.grades === saves[i].answers + saves[i].grades + 1);
+    assert(saves[0].answers === 0 && stepByOne && saves.length === 36 + 36 + 2,
+      `a save follows each of the 36 plans and each of the 36 grades (${saves.length} saves)`);
+    let last = null, n = 0;
+    try { await replay.runReplay(set, { save: (f) => { if (++n === 6) throw new replay.ReplayError('stopped here'); last = clone(f); } }); assert(false, 'the stop reaches the caller'); }
+    catch (e) { assert(e.message === 'stopped here', 'a save that fails stops the replay'); }
+    const kept = replay.checkSaved(set, last);
+    assert([...kept.runs.values()].filter((x) => x.card).length === 4, 'what was saved before a stop is kept on resume (4 of the 5 runs planned)');
+  }
+  {
     const set = replay.loadTestSet(FIXTURE);
     const finished = replay.savedForm(set, await replay.runReplay(set));
     const refused = (mutate, expect, label) => {

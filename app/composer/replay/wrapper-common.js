@@ -23,6 +23,7 @@ const replayCli = require('./replay-cli');
 
 const STDIN_MAX_BYTES = 1024 * 1024;
 const CHILD_OUTPUT_MAX_BYTES = 4 * 1024 * 1024;
+const STDERR_KEPT_CHARS = 16 * 1024;
 
 // The names a model CLI needs to find its own sign-in, its config folder and Windows itself. No
 // ANTHROPIC_* or OPENAI_* name is on it, so neither CLI can fall back to an API key, and no
@@ -41,7 +42,9 @@ function childEnv(base, extra = {}) {
 }
 
 // Strict flags: every flag takes one value, appears once (except the ones named repeatable), and an
-// unknown flag is refused rather than ignored, so a typo in a test set can't drop a check.
+// unknown flag is refused rather than ignored, so a typo in a test set can't drop a check. No value
+// may start with "-": a prefix goes in front of the wrapper's own arguments, so a flag there would
+// add to the lock-down or replace part of it.
 function parseFlags(argv, spec) {
   const out = {};
   for (const [name, s] of Object.entries(spec)) if (s.repeat) out[name] = [];
@@ -51,7 +54,7 @@ function parseFlags(argv, spec) {
     const s = name !== null && Object.hasOwn(spec, name) ? spec[name] : null;
     if (!s) throw new UsageError(`unknown argument: ${sliceWhole(String(flag), 80)}`);
     const value = argv[i + 1];
-    if (typeof value !== 'string' || value === '' || (value.startsWith('--') && !s.repeat)) throw new UsageError(`${flag} needs a value`);
+    if (typeof value !== 'string' || value === '' || value.startsWith('-')) throw new UsageError(`${flag} needs a value, and one that doesn't start with "-"`);
     i++;
     if (s.repeat) { out[name].push(value); continue; }
     if (Object.hasOwn(out, name)) throw new UsageError(`${flag} given twice`);
@@ -134,6 +137,7 @@ function runChild({ file, prefix = [], args, cwd, env, stdin = '', spawn = helpe
     const out = [];
     let outBytes = 0;
     let errTail = '';
+    let errHead = ''; // warnings come first, so the tail alone can lose them
     let overflow = false;
     let settled = false;
     const finish = (r) => { if (!settled) { settled = true; resolve(r); } };
@@ -146,7 +150,11 @@ function runChild({ file, prefix = [], args, cwd, env, stdin = '', spawn = helpe
       }
       out.push(b);
     });
-    child.stderr.on('data', (b) => { errTail = (errTail + b.toString('utf8')).slice(-800); });
+    child.stderr.on('data', (b) => {
+      const text = b.toString('utf8');
+      errTail = (errTail + text).slice(-800);
+      if (errHead.length < STDERR_KEPT_CHARS) errHead = sliceWhole(errHead + text, STDERR_KEPT_CHARS);
+    });
     child.on('error', (e) => finish({ ok: false, reason: `could not run ${path.basename(String(file))}: ${e.message}` }));
     child.on('close', (code, signal) => {
       if (overflow) return finish({ ok: false, reason: `output larger than ${CHILD_OUTPUT_MAX_BYTES} bytes` });
@@ -155,7 +163,7 @@ function runChild({ file, prefix = [], args, cwd, env, stdin = '', spawn = helpe
         const tail = errTail.trim().split(/\r?\n/).filter(Boolean).pop() || '';
         return finish({ ok: false, reason: `exit ${code === null ? `signal ${signal}` : code}${tail ? `: ${sliceWhole(tail, 300)}` : ''}`, stdout });
       }
-      finish({ ok: true, stdout, stderrTail: errTail });
+      finish({ ok: true, stdout, stderr: errHead, stderrTail: errTail });
     });
     child.stdin.on('error', () => { /* judged by the exit code */ });
     child.stdin.end(stdin);
@@ -170,7 +178,9 @@ function tempDir(prefix, parent = os.tmpdir()) {
 }
 
 function removeDir(dir) {
-  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* left behind: in the private log folder when there is one */ }
+  try { fs.rmSync(dir, { recursive: true, force: true }); }
+  // Said, not thrown: the run's answer stands, but a folder that may hold the role prompt is left.
+  catch (e) { process.stderr.write(`could not remove the temporary folder ${dir} (${e.code || e.message}); delete it by hand\n`); }
 }
 
 // The wrapper's main: one JSON object out on success (exit 0); the reason on stderr and exit 1 on

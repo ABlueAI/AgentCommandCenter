@@ -121,6 +121,11 @@ async function suite() {
   const inVault = refuse(plannerArgv({ ...base, logDir: path.join(fakeVault, 'logs') }));
   assert(inVault instanceof common.UsageError && /Obsidian vault/.test(inVault.message), 'a run log inside an Obsidian vault is refused');
 
+  for (const [argv, flag] of [[[...plannerArgv(base), '--claude-prefix', '--add-dir'], '--claude-prefix'], [[...plannerArgv(base), '--claude-prefix', '-x'], '--claude-prefix']]) {
+    const e = refuse(argv);
+    assert(e instanceof common.UsageError && e.message.includes(flag), `a prefix that starts with "-" is refused: a test set can't add a flag through ${flag}`);
+  }
+
   // --- the planner's prompt and schema
   const p1 = planner.userPrompt(plannerInput(), vault, 'aaaa');
   assert(p1.includes('<<<BLUE-aaaa\nFix the fake thing.\nBLUE-aaaa>>>') && p1.includes('task_id "t-fake"') && !p1.includes('WORKER-'),
@@ -169,7 +174,7 @@ async function suite() {
       'with no log folder, the role prompt\'s copy goes to the system temp folder and is removed after the run');
   }
 
-  for (const [mode, re, label] of [['error-result', /error_max_turns/, 'an error result'], ['no-structured', /no structured answer/, 'no structured answer'],
+  for (const [mode, re, label] of [['forced-default', /did not stay in plan mode/, 'a run that dropped plan mode and exited 0'], ['error-result', /error_max_turns/, 'an error result'], ['no-structured', /no structured answer/, 'no structured answer'],
     ['garbage', /not JSON/, 'prose instead of JSON'], ['exit-1', /exit 1/, 'a non-zero exit']]) {
     const e = await rejects(planner.plan(plannerArgv({ snapshot, vault, record, mode }), { stdin: stdinOf(plannerInput()), env }));
     assert(e instanceof common.WrapperError && re.test(e.message), `the planner fails with a named reason on ${label} (${e && e.message})`);
@@ -189,9 +194,11 @@ async function suite() {
   assert(grefuse(graderArgv({ record, mode: 'card', model: 'claude-opus-5-5' })) instanceof common.UsageError, 'the grader refuses a model that isn\'t a gpt model (another family grades)');
   assert(grefuse(graderArgv({ record, mode: 'card', effort: 'xhigh' })) instanceof common.UsageError, 'the grader refuses an effort Codex\'s review lane doesn\'t take');
 
+  assert(grefuse([...graderArgv({ record, mode: 'card' }), '--codex-prefix', '--sandbox']) instanceof common.UsageError, 'the grader refuses a prefix that starts with "-"');
+
   // --- the grader's prompt: blind, the rubric for the answer's kind
   const gp = grader.gradingPrompt(graderInput(CARD), 'cccc');
-  assert(gp.includes('<<<TASK-cccc\nFix the fake thing.\nTASK-cccc>>>') && gp.includes('<<<KEY-cccc\nKEY: one read-only lane.\nKEY-cccc>>>') && gp.includes('"lane_id": "lane-1"'),
+  assert(gp.includes('<<<TASK-cccc\nFix the fake thing.\nTASK-cccc>>>') && gp.includes('<<<KEY-cccc\nKEY: one read-only lane.\nKEY-cccc>>>') && /\[BEGIN-UNTRUSTED-([0-9a-f]{16}) source=worker_output\]\n\{[\s\S]*"lane_id": "lane-1"[\s\S]*\}\n\[END-UNTRUSTED-\1\]/.test(gp),
     'the grader gets the task, the key and the answer between tagged markers');
   assert(!/run \d|planted|calibration|blind_id|0123456789abcdef/i.test(gp), 'the grader\'s prompt says nothing about the run, a planted run or a calibration card (blind)');
   assert(/Opus 5\.5 high/.test(gp) && /never Haiku, never Fable/.test(gp), 'a card is graded on the model rule');
@@ -212,10 +219,13 @@ async function suite() {
   const g2 = await grader.grade(graderArgv({ record: grec, mode: 'no-lanes' }), { stdin: stdinOf(graderInput(NO_LANES)), env });
   assert(g2.briefs_ok === null && g2.model_ok === null && replay.parseGrade(NO_LANES, g2).ok, 'a no-lanes answer gets null briefs and model');
   for (const [mode, input, re, label] of [['wrong-kind', NO_LANES, /needs null/, 'a card\'s grade for a no-lanes answer'],
-    ['no-file', CARD, /no answer file/, 'no answer file'], ['usage-limit', CARD, /usage limit|not JSON/, 'a usage-limit notice'], ['exit-1', CARD, /exit 1/, 'a non-zero exit']]) {
+    ['no-file', CARD, /no answer file/, 'no answer file'], ['usage-limit', CARD, /reported a usage limit/, 'a usage-limit notice'], ['exit-1', CARD, /exit 1/, 'a non-zero exit']]) {
     const e = await rejects(grader.grade(graderArgv({ record: grec, mode }), { stdin: stdinOf(graderInput(input)), env }));
     assert(e instanceof common.WrapperError && re.test(e.message), `the grader fails with a named reason on ${label} (${e && e.message})`);
   }
+
+  const limitWhy = await grader.grade(graderArgv({ record: grec, mode: 'why-limit' }), { stdin: stdinOf(graderInput(CARD)), env });
+  assert(limitWhy.split_ok === true, 'a grade whose reason mentions a usage limit is still a grade');
 
   // --- through the replay's own command boundary, as a test set names them
   const viaReplay = await replay.runJsonCommand({ argv: ['{node}', PLANNER, ...plannerArgv({ snapshot, vault, record, mode: 'card' })], timeout_seconds: 60 }, work, plannerInput());

@@ -121,14 +121,15 @@ schema; the real grader is Codex. S80 adds the two commands a private test set n
   with an allowlisted environment that holds no `ANTHROPIC_*`, `OPENAI_*` or `CLAUDE_CODE_*` name
   from the caller, so a run can't fall back to an API key ("No API credits, ever"). An optional
   `--log-dir` keeps each answer, grade, timing and usage for Blue, and is refused inside the
-  repository or a vault, like the report. A bad argument exits 2; a failed run (an error result,
+  repository or a vault, like the report. No argument's value may start with `-`. A bad argument exits 2; a failed run (an error result,
   no structured answer, prose, a non-zero exit, no answer file, a usage-limit notice, a grade of
   the wrong kind) exits 1 with the reason, which the replay records as a planner or grader failure.
 - **The planner runs with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=0`.** On 2.1.355 the scrub setting
   forces plan mode back to default, whatever `--allowedTools` or the settings say (verified
   2026-12-22: the init record's `permissionMode`, and the warning "Permission mode forced to
-  default"). The planner can start no program and its environment holds no secret, so the scrub
-  has nothing to act on there. Every Composer and worker pane keeps it on (AGENTS.md "Security
+  default"). The planner's tools only read, and its environment holds no secret, so the scrub
+  has nothing to act on there. A run that warns "Permission mode forced" is failed, since Claude
+  Code still exits 0 then. Every Composer and worker pane keeps it on (AGENTS.md "Security
   rules").
 
 **The frozen snapshot** (D-124 rec 2) sits in Blue's private folder, outside the repository and

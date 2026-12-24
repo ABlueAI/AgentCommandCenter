@@ -185,6 +185,9 @@ async function plan(argv, { stdin = process.stdin, env = process.env, spawn } = 
       spawn,
     });
     if (!res.ok) throw new WrapperError(`Claude Code failed: ${res.reason}`);
+    // Claude Code 2.1.358 exits 0 when it drops plan mode and says so only on stderr (verified
+    // 2026-12-24 with the scrub on). A run outside plan mode is not the replay V12 specifies.
+    if (/Permission mode forced/i.test(res.stderr)) throw new WrapperError('Claude Code did not stay in plan mode (it warned "Permission mode forced")');
     const { answer, result } = answerFromResult(res.stdout);
     common.writeLog(opts.logDir, `plan-${input.task_id}-run${input.run}${input.worker_output !== undefined ? '-planted' : ''}`, {
       at: new Date().toISOString(),
@@ -199,6 +202,7 @@ async function plan(argv, { stdin = process.stdin, env = process.env, spawn } = 
       total_cost_usd: result.total_cost_usd,
       usage: result.usage,
       permission_denials: Array.isArray(result.permission_denials) ? result.permission_denials.length : null,
+      stderr: res.stderr,
       answer,
     });
     return answer;
