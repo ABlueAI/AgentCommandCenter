@@ -30,6 +30,7 @@ assert(/api\\\.github\\\.com/.test(pre) && /Promise\.reject\(new TypeError/.test
 assert(src.includes("'six-stage-nodes.png'"), 'it takes the picture six-stage-nodes.png (issue #873)');
 assert(JSON.stringify(S.NODE_WIDTHS) === JSON.stringify([1280, 1600, 1920]) && /b\.left < f\.left - 1 \|\| b\.right > f\.right \+ 1 \|\| b\.top < f\.top - 1 \|\| b\.bottom > f\.bottom \+ 1/.test(src),
   'issue #873: item 6 checks every node\'s box against the stage\'s field on all four sides, at 1280, 1600 and 1920 wide');
+assert(/no node covers another/.test(src) && /getAttribute\('data-x'\)/.test(src), 'item 6 also checks that no two nodes overlap, and reads each node\'s point from its data-x');
 const ci = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8');
 const e2e = ci.slice(ci.indexOf('\n  e2e:'), ci.indexOf('\n  pester:'));
 assert(/run: node e2e\/screen-fixes\.js --artifacts e2e-artifacts/.test(e2e), 'CI\'s Windows e2e job runs it');

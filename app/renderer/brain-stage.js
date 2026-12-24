@@ -410,19 +410,27 @@
   }
 
   /**
-   * Issue #873: where a node's own box sits on its point. A node centred on its point (the old
-   * translate(-50%, -50%)) reached past the stage's edge when the point was near it: at x 0.06 on
-   * a 500-pixel stage, a 220-pixel node started 80 pixels left of the frame and was cut off.
-   * Anchoring the box at the same fraction of its own size (x of its width, y of its height) keeps
-   * it inside the stage for any node size up to the stage's own, at any window width, with no
-   * measuring: its left edge is x * (stage - node) >= 0 and its right edge x * stage + (1 - x) *
-   * node <= stage. A node in the middle (0.5) stays centred, as before; the point is still on the
-   * node, so the shark's line still ends on it.
+   * Issue #873: where each node of one row sits, in pixels. Centred on its point, as the stage always
+   * drew it, a node near the stage's edge reached past the frame and was cut off (at x 0.06 on a
+   * 526-pixel stage, a 176-pixel node started 56 pixels left of it). packRow keeps the centred
+   * places and moves a node only as far as it must: a pass from the left pushes each node right of
+   * the edge and of its left neighbour (with a gap), and a pass from the right pulls each one left of
+   * the edge and of its right neighbour. Nodes that fitted apart stay apart, so no node covers
+   * another's label or catches its clicks (Codex on #883). Only a row whose nodes are wider than the
+   * stage altogether still overlaps, and even then every node stays inside the stage.
+   * items: [{ c, w }] in left-to-right order (centre and width, pixels). Returns each one's left.
    */
-  function nodeAnchor(x, y) {
-    const f = (v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5) * 100;
-    return `translate(-${f(x).toFixed(2)}%, -${f(y).toFixed(2)}%)`;
+  function packRow(items, width, gap) {
+    const list = Array.isArray(items) ? items : [];
+    const W = num(width) !== null && width > 0 ? width : 0;
+    const g = num(gap) !== null && gap > 0 ? gap : 0;
+    const w = list.map((it) => Math.min(W, Math.max(0, num(it && it.w) || 0)));
+    const left = list.map((it, i) => (num(it && it.c) !== null ? it.c : W / 2) - w[i] / 2);
+    for (let i = 0; i < left.length; i++) left[i] = Math.max(left[i], 0, i ? left[i - 1] + w[i - 1] + g : 0);
+    for (let i = left.length - 1; i >= 0; i--) left[i] = Math.min(left[i], W - w[i], i < left.length - 1 ? left[i + 1] - g - w[i] : Infinity);
+    return left.map((l, i) => Math.min(Math.max(0, l), W - w[i]));
   }
+  const NODE_GAP = 8;
 
   /**
    * Ctrl+F: tasks whose title or content matches every word of the query, title matches first.
@@ -597,6 +605,7 @@
     if (typeof d.onKeys !== 'function' || typeof d.onOpenPane !== 'function') throw refusal('pane-bridge-missing');
 
     const st = {
+      placed: [], // issue #873: the nodes drawn and their points, for fitNodes
       tasks: [], history: new Map(), mode: 'repo', expanded: null, focusId: null, paused: false,
       updatedAt: null, frozenAt: null, findQuery: '', findHits: [], notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
@@ -1048,6 +1057,36 @@
       try { draw(); } finally { restoreFocus(focused); }
     }
 
+    // Issue #873: once the nodes are drawn, each row is packed inside the stage (packRow) and
+    // each node held between the top and bottom edges, in pixels the browser measured, stored as
+    // percentages; each line from the shark then ends on its node's centre. Before the stage has a
+    // size (the brain tab hidden, or no layout, as in the unit tests) the CSS centring stands, and
+    // the ResizeObserver below packs again when the stage gets one or changes size.
+    function fitNodes() {
+      const W = field.clientWidth;
+      const H = field.clientHeight;
+      if (!(W > 0 && H > 0)) return;
+      const rows = new Map();
+      for (const p of st.placed) { if (!rows.has(p.y)) rows.set(p.y, []); rows.get(p.y).push(p); }
+      for (const row of rows.values()) {
+        row.sort((a, b) => a.x - b.x);
+        const sizes = row.map((p) => ({ w: p.b.offsetWidth || 0, h: p.b.offsetHeight || 0 }));
+        const lefts = packRow(row.map((p, i) => ({ c: p.x * W, w: sizes[i].w })), W, NODE_GAP);
+        row.forEach((p, i) => {
+          const { w, h } = sizes[i];
+          const top = Math.min(Math.max(0, p.y * H - h / 2), Math.max(0, H - h));
+          p.b.style.left = `${((lefts[i] / W) * 100).toFixed(2)}%`;
+          p.b.style.top = `${((top / H) * 100).toFixed(2)}%`;
+          p.b.style.transform = 'none';
+          if (p.line) {
+            p.line.setAttribute('x2', ((((lefts[i] + w / 2) / W) * 100).toFixed(2)));
+            p.line.setAttribute('y2', ((((top + h / 2) / H) * 100).toFixed(2)));
+          }
+        });
+      }
+    }
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => fitNodes()).observe(field);
+
     function draw() {
       const t = now();
       // Live line and counts
@@ -1064,6 +1103,7 @@
       // Nodes, and the lines from the shark to them (brief 4.2; pending Blue's visual check,
       // question 3): solid faint blue = tracking, dashed red = waiting on Blue, none = queued.
       for (const n of Array.from(field.querySelectorAll('.mk-node'))) n.remove();
+      st.placed = [];
       while (lines.firstChild) lines.removeChild(lines.firstChild);
       const items = stageItems(st.tasks, st.mode, st.expanded);
       if (items.length === 0) {
@@ -1072,16 +1112,19 @@
       }
       for (const placed of layoutItems(items)) {
         const lineState = placed.item.type === 'task' ? placed.item.task.state : placed.item.state;
+        let l = null;
         if (lineState !== 'idle') {
-          const l = svg('line', { x1: '50', y1: '45', x2: (placed.x * 100).toFixed(2), y2: (placed.y * 100).toFixed(2), class: lineState === 'needs' ? 'mk-line mk-line-waiting' : 'mk-line mk-line-tracking', 'data-line': lineState });
+          l = svg('line', { x1: '50', y1: '45', x2: (placed.x * 100).toFixed(2), y2: (placed.y * 100).toFixed(2), class: lineState === 'needs' ? 'mk-line mk-line-waiting' : 'mk-line mk-line-tracking', 'data-line': lineState });
           lines.appendChild(l);
         }
         const b = nodeButton(placed.item);
         b.style.left = `${(placed.x * 100).toFixed(2)}%`;
         b.style.top = `${(placed.y * 100).toFixed(2)}%`;
-        b.style.transform = nodeAnchor(placed.x, placed.y);
+        b.setAttribute('data-x', placed.x.toFixed(3)); // its point, which fitNodes may move it from
         field.appendChild(b);
+        st.placed.push({ b, x: placed.x, y: placed.y, line: l });
       }
+      fitNodes();
 
       // Cards: one per pane waiting on a prompt, most urgent first.
       while (cards.firstChild) cards.removeChild(cards.firstChild);
@@ -1219,7 +1262,7 @@
 
   return {
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
-    readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, nodeAnchor,
+    readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, NODE_GAP,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
   };
 });

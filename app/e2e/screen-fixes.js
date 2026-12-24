@@ -214,7 +214,7 @@ const SCENARIO = {
           const at = [];
           for (const n of nodes) {
             const b = n.getBoundingClientRect();
-            at.push({ x: parseFloat(n.style.left) / 100, w: Math.round(b.width), full: n.querySelector('.mk-node-label') ? n.querySelector('.mk-node-label').scrollWidth <= n.querySelector('.mk-node-label').clientWidth + 1 || Math.round(b.width) >= 219 : true });
+            at.push({ x: Number(n.getAttribute('data-x')), l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom), w: Math.round(b.width), full: n.querySelector('.mk-node-label') ? n.querySelector('.mk-node-label').scrollWidth <= n.querySelector('.mk-node-label').clientWidth + 1 || Math.round(b.width) >= 219 : true });
             if (b.left < f.left - 1 || b.right > f.right + 1 || b.top < f.top - 1 || b.bottom > f.bottom + 1) {
               out.push(`"${n.textContent.trim().slice(0, 40)}" ${Math.round(b.left)}..${Math.round(b.right)} x ${Math.round(b.top)}..${Math.round(b.bottom)}, field ${Math.round(f.left)}..${Math.round(f.right)} x ${Math.round(f.top)}..${Math.round(f.bottom)}`);
             }
@@ -226,6 +226,14 @@ const SCENARIO = {
         // placed near each edge (layoutItems puts two nodes in one row at 0.06 and 0.94).
         const xs = (r.at || []).map((a) => a.x);
         ctx.check(`6: at ${width} wide a node sits near each edge (x up to 0.1 and from 0.9), as in #873`, xs.some((x) => x <= 0.1) && xs.some((x) => x >= 0.9), JSON.stringify(r.at || r.error));
+        // And no node covers another (Codex on #883: the later one would paint over its label and
+        // take its clicks).
+        const at = r.at || [];
+        const overlaps = [];
+        for (let i = 0; i < at.length; i++) for (let j = i + 1; j < at.length; j++) {
+          if (at[i].l < at[j].r - 1 && at[j].l < at[i].r - 1 && at[i].t < at[j].b - 1 && at[j].t < at[i].b - 1) overlaps.push(`${i} and ${j}`);
+        }
+        ctx.check(`6: at ${width} wide no node covers another`, at.length >= 2 && overlaps.length === 0, `${overlaps.join(', ')} ${JSON.stringify(at)}`);
         // And a node near the right edge keeps its own width: its label is not squeezed short.
         ctx.check(`6: at ${width} wide no node's label is squeezed short by the edge`, (r.at || []).length >= 2 && r.at.every((a) => a.full), JSON.stringify(r.at || r.error));
         ctx.check(`6: at ${width} wide the right panel is open and the window doesn't scroll sideways`, !r.error && r.rightOpen && !r.sideways, JSON.stringify(r));
