@@ -453,7 +453,7 @@ function validateVideoUrl(url) {
 const SETTING_KEYS = new Set([
   'projectsRoot', 'selectedRepo', 'theme', 'ttsVoice', 'ttsSpeed', 'authority',
   'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince', 'uiSharkFrameRate', 'uiSharkView', 'agentGroupsOpen',
-  'railFavourites',
+  'railFavourites', 'uiSharkGlow',
 ]);
 // S73: which collapsed groups of the agent list are open (app/renderer/agent-list.js GROUP_ORDER).
 const AGENT_LIST_GROUPS = ['automatic', 'other', 'finished'];
@@ -467,6 +467,14 @@ function validRailFavourites(v) {
   return Array.isArray(v) && v.length <= 64
     && v.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 1024)
     && new Set(v).size === v.length;
+}
+// The shark's inner glow: its centre and edge colours and its strength, 0 to 200 percent of Dusk's
+// (the same shape as validSharkGlow in app/renderer/shell-nav.js).
+function validSharkGlow(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 3
+    && typeof v.hot === 'string' && /^#[0-9a-f]{6}$/.test(v.hot)
+    && typeof v.deep === 'string' && /^#[0-9a-f]{6}$/.test(v.deep)
+    && Number.isInteger(v.strength) && v.strength >= 0 && v.strength <= 200;
 }
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 const defaultSettings = () => ({ projectsRoot: DEFAULT_PROJECTS_ROOT, selectedRepo: '' });
@@ -498,6 +506,7 @@ function validSettingsShape(settings) {
     && (settings.selectedRepo === undefined || typeof settings.selectedRepo === 'string')
     && (settings.agentGroupsOpen === undefined || validAgentGroupsOpen(settings.agentGroupsOpen))
     && (settings.railFavourites === undefined || validRailFavourites(settings.railFavourites))
+    && (settings.uiSharkGlow === undefined || validSharkGlow(settings.uiSharkGlow))
     && (settings.vaultDir === undefined || typeof settings.vaultDir === 'string');
 }
 function loadSettings() { return readSettings(settingsPath()) ?? defaultSettings(); }

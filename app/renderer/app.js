@@ -1805,6 +1805,8 @@ function fillGeneralSettings() {
 }
 function startShell(settings) {
   storedSharkView = settings ? settings.uiSharkView : undefined;
+  // shell-nav.js reports a bad stored glow in Logs; here it only falls back to Dusk's.
+  storedSharkGlow = window.ccShellNav && typeof window.ccShellNav.normalizeSharkGlow === 'function' ? window.ccShellNav.normalizeSharkGlow(settings ? settings.uiSharkGlow : undefined).glow : null;
   try {
     shell = window.ccShellNav.createShell({
       doc: document, win: window, tokens: window.ccUiTokens,
@@ -1819,6 +1821,13 @@ function startShell(settings) {
       // S81: the Settings page's frame rate goes to the shark's clock; 'not-started' until it has
       // started (it reads the saved rate then), and the clock's own false when it refuses the rate.
       onSharkFrameRate: (rate) => (sharkClock ? sharkClock.setFrameRate(rate) : 'not-started'),
+      // The Settings page's inner glow (colours and strength, 0% hides it): drawn at once on a
+      // running shark; one not started yet takes it when it starts (startShark reads storedSharkGlow).
+      onSharkGlow: (glow) => {
+        storedSharkGlow = glow;
+        if (!sharkRenderer) return 'not-started';
+        return sharkRenderer.setLook(window.ccShellNav.sharkGlowLook(glow));
+      },
     });
   } catch (e) {
     shell = null;
@@ -2232,6 +2241,9 @@ let sharkRenderer = null;
 // The saved stage view (uiSharkView: the shark, stars and glow, or stars only), read in startShell;
 // brain-stage.js checks it and owns the picker.
 let storedSharkView;
+// The saved inner glow (uiSharkGlow, checked by shell-nav.js's normalizeSharkGlow), or null before
+// startShell has read it (the shark then draws Dusk's glow).
+let storedSharkGlow = null;
 // The shark renderer's show switches for a stage view, or null for a value not on the list.
 function sharkViewShow(view) {
   return window.ccBrainStage ? window.ccBrainStage.sharkViewShow(view) : null;
@@ -2250,7 +2262,11 @@ function startShark(shape) {
       sharkRenderer = window.ccSharkRenderer.create({
         host: brainStage.sharkHost, shape,
         // The stage view Blue picked (brain-stage.js SHARK_VIEWS): the shark, or only its stars and glow.
-        look: { show: sharkViewShow(brainStage.sharkView()) || { shark: true, glow: true, stars: true } },
+        // and the inner glow set on the Settings page.
+        look: {
+          ...(storedSharkGlow ? window.ccShellNav.sharkGlowLook(storedSharkGlow) : {}),
+          show: sharkViewShow(brainStage.sharkView()) || { shark: true, glow: true, stars: true },
+        },
         onError: (kind) => { if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); },
         onView: () => { if (sharkClock) sharkClock.start(); },
         // S82: a click on the shark's body opens "What Mako knows", through brain-stage.js's
