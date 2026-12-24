@@ -1518,7 +1518,12 @@ test('#808: folder links (junctions, so this runs on Windows too) are refused be
   assert.match(p.err, /Refused to pull: 1 incoming change\(s\) go through a link already in the vault folder on this PC \(Mako\/Projects\/P\/n\.md\)/);
   assert.doesNotMatch(p.err, /git rebase --autostash/);
   assert.deepEqual(fs.readdirSync(target), [], 'nothing was written through the link');
-  assert.equal(git(v.vault, 'rev-parse', 'HEAD'), before, 'nothing was pulled');
+  // Not "HEAD is unchanged": on Windows the sync may first commit a local change of its own (the
+  // seed file, seen as changed through CRLF) before the pull is refused (App tests (Windows) on
+  // 72dbf27). What matters is that nothing incoming reached HEAD.
+  assert.throws(() => git(v.vault, 'show', 'HEAD:Mako/Projects/P/n.md'), 'the incoming note was not pulled');
+  const incoming = git(v.bare, 'rev-parse', 'main');
+  assert.throws(() => git(v.vault, 'merge-base', '--is-ancestor', incoming, 'HEAD'), 'the incoming commit is not in HEAD');
   assert.equal(vm.linkOnPath(v.vault, 'Mako/Projects/P/n.md'), 'P');
 });
 
