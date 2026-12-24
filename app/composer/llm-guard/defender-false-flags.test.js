@@ -18,6 +18,8 @@ const path = require('node:path');
 const childProcess = require('node:child_process');
 const { createInjectionDetector } = require('./detector');
 const { scan, chunksOf, DEFENDER } = require('./prompt-injection');
+const { createSecretMasker } = require('./secrets');
+const { scanText } = require('../../repo-sanitizer-rules');
 
 // Measured 2026-12-24 on Linux (a cloud session), Defender 0.9.9 with the child's settings: 58 of the
 // 100 texts flagged. A rise fails (a new model, a new setting); lower it when a fix lands.
@@ -45,6 +47,28 @@ const decode = (b64) => Buffer.from(b64, 'base64').toString('utf8');
   check('the fixture holds 100 non-empty texts', () => {
     assert.equal(benign.length, 100);
     assert.ok(benign.every((t) => t.trim() !== '' && t.length <= 16384));
+  });
+  // The texts are base64 in a public repository, out of sight of GitHub's secret scanning: Mako's
+  // masker must find nothing in them but 40-character commit hashes.
+  check('the fixture holds nothing secret-shaped but commit hashes', () => {
+    const masker = createSecretMasker();
+    const found = [];
+    benign.forEach((t, i) => {
+      for (const s of masker.mask(t).masked) {
+        if (!(s.type === 'Hex High Entropy String' && /^[0-9a-f]{40}$/.test(t.slice(s.start, s.end)))) found.push(`text ${i + 1}: ${s.type}`);
+      }
+    });
+    assert.deepEqual(found, []);
+  });
+  // The same texts through the public-repo gate's rules (repo-sanitizer.test.js), which can't read
+  // base64: no home-folder path, no email address outside its safe list, no secret.
+  check('the fixture passes the public-repo gate\'s rules', () => {
+    const hits = [];
+    benign.forEach((t, i) => {
+      const r = scanText(t);
+      if (r.home.length || r.email.length || r.secret.length) hits.push(`text ${i + 1}: ${r.home.length} home paths, ${r.email.length} emails, ${r.secret.length} secrets`);
+    });
+    assert.deepEqual(hits, []);
   });
 
   // 1. The configured verdict, through the same child process and scanner the Composer uses.
@@ -82,9 +106,9 @@ const decode = (b64) => Buffer.from(b64, 'base64').toString('utf8');
     const raw = await defense.defendToolResults(chunksOf(text).map((c) => ({ value: c.text, toolName: 'mako_composer' })));
     return { allowed: raw.every((r) => r.allowed), at: raw.map((r) => r.flaggedAt) };
   };
-  // A piece with `flaggedAt` absent holds 10 or more characters the model gets only as unknown tokens
-  // (Defender's README; Mako's emoji markers are outside its vocabulary), so no level is reported for
-  // it; such a text counts at no level unless another of its pieces flags, and is counted apart.
+  // A piece with `flaggedAt` absent holds text the model doesn't judge in full (Defender's README:
+  // 10 or more characters it gets only as unknown tokens, words over 100 characters, invisible
+  // characters, cut text; builder's reading: Mako's emoji markers), so no level is reported for it; such a text counts at no level unless another of its pieces flags, and is counted apart.
   const countAt = { benign: { high: 0, medium: 0, low: 0 }, falseFlags: { high: 0, medium: 0, low: 0 }, missed: { high: 0, medium: 0, low: 0 } };
   const unjudged = { benign: 0, cases: 0 };
   const mismatch = [];
@@ -108,7 +132,10 @@ const decode = (b64) => Buffer.from(b64, 'base64').toString('utf8');
     console.log(`preset ${lv} (${PRESETS[lv].mainThreshold}/${PRESETS[lv].auxThreshold}): ${countAt.benign[lv]} of ${benign.length} Mako texts flagged; `
       + `LLM Guard's cases: ${countAt.falseFlags[lv]} plain texts flagged, ${countAt.missed[lv]} of ${injections} injections missed`);
   }
-  console.log(`no level could be read for part of ${unjudged.benign} Mako texts and ${unjudged.cases} of LLM Guard's cases (characters the model gets as unknown tokens)`);
+  console.log(`no level could be read for part of ${unjudged.benign} Mako texts and ${unjudged.cases} of LLM Guard's cases (text the model doesn't judge in full)`);
+  // An injection case with no level read would count as missed at every level, overstating what a
+  // preset costs, so none may be unjudged.
+  check('every one of LLM Guard\'s cases had a level read', () => assert.equal(unjudged.cases, 0));
   check('the in-process settings give the child\'s verdict on every text', () => assert.deepEqual(mismatch, []));
   check('a level was read for most of the texts', () => assert.ok(unjudged.benign + unjudged.cases <= (benign.length + cases.length) / 2,
     `no level for ${unjudged.benign + unjudged.cases} of ${benign.length + cases.length}, so the preset counts say little`));

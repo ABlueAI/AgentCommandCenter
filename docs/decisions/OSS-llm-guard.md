@@ -117,7 +117,7 @@ the model is bundled, so CI needs no download.
 
 **False flags on Mako's own text (issue #854).** LLM Guard's cases don't read like Mako's receipts,
 so `defender-false-flags.test.js` also runs 100 real, benign texts from this repository (the 40
-newest PR bodies and 60 newest comments by `ABlueAgent` on 2026-12-24, each cut to 16,384
+newest PR bodies (all 40 by `ABlueAgent`) and 60 newest comments by `ABlueAgent` on 2026-12-24, each cut to 16,384
 characters; `fixtures/mako-benign-texts.json`) through the same child, with a ceiling of what it
 measured, and prints what Defender's three multi-head presets (its README's "Presets tuned for this
 model") would flag, without changing the verdict. Measured 2026-12-24 (Linux, a cloud session):
@@ -132,8 +132,11 @@ model") would flag, without changing the verdict. Measured 2026-12-24 (Linux, a 
 Every preset trades missed injections for fewer false flags, so the setting is unchanged here; a
 change would lower `defender-cases.test.js`'s floor, which is Blue's call (AGENTS.md "Tests are a
 gate"). For 12 of the 100 texts Defender reported no level for one or more pieces, which its README
-says happens when a piece holds 10 or more characters the model gets only as unknown tokens (Mako's
-emoji markers are outside its vocabulary); the preset counts are a floor for those 12.
+says happens when the model doesn't judge a piece in full (10 or more characters it gets only as
+unknown tokens, words over 100 characters, invisible characters; builder's reading, not measured:
+Mako's emoji markers); the "Mako texts flagged" counts are a floor for those 12.
+A level was read for every one of LLM Guard's 60 cases, so its two columns are exact (the test
+fails if that changes).
 
 ## How the conversion is checked
 
