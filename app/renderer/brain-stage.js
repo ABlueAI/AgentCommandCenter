@@ -48,6 +48,7 @@
   const MAX_PROMPT_LINES = 40;
   const MAX_OPTIONS = 6; // the In-focus card shows 6 answers; a longer menu is answered in the pane
   const MAX_DESC_LINES = 2; // description lines Mako reads under one choice of a question menu
+  const MAX_DESC_CHARS = 400; // a longer description makes the menu one Mako doesn't read
 
   // Pane status (pane-status-protocol.js STATES) -> node state. `exited` leaves the stage (it stays
   // in the history and in Ctrl+F); `unknown` is shown as queued with its own word, never as working.
@@ -122,13 +123,19 @@
       if (tail.length < MAX_DESC_LINES && DESC.test(recent[i]) && indentOf(recent[i]) >= labelAt(recent[end])) tail.push(recent[i]);
       else break;
     }
+    // A third description line under the last choice is refused like one under any other choice.
+    const after = end + 1 + tail.length;
+    if (tail.length === MAX_DESC_LINES && after < recent.length && DESC.test(recent[after]) && indentOf(recent[after]) >= labelAt(recent[end])) return null;
     if (tail.length) descs.set(end, tail);
     const options = [];
     for (let i = start; i <= end; i++) {
       const m = OPTION.exec(recent[i]);
       if (!m) continue;
       const desc = (descs.get(i) || []).map((l) => l.replace(/^[\s│|]+|[\s│|]+$/g, '')).filter(Boolean).join(' ');
-      options.push(desc ? { n: Number(m[1]), label: str(m[2].trim(), 80), desc: str(desc, 160) } : { n: Number(m[1]), label: str(m[2].trim(), 80) });
+      // The approve and widen checks read the whole description, so a longer one than Mako keeps
+      // is refused (no menu) rather than cut before a word that would make it pane-only.
+      if (desc.length > MAX_DESC_CHARS) return null;
+      options.push(desc ? { n: Number(m[1]), label: str(m[2].trim(), 80), desc: str(desc, MAX_DESC_CHARS) } : { n: Number(m[1]), label: str(m[2].trim(), 80) });
     }
     // The menu must count 1, 2, 3 ... with no gaps, or it isn't a menu we can answer.
     if (options.length < 2 || options.length > MAX_OPTIONS) return null;
@@ -219,9 +226,9 @@
   // first, so they can't hide the word.
   function approves(label) { return APPROVING.test(String(label || '').replace(/^(?:\([^)]*\)|[^A-Za-z])+/, '')); }
   // A question line that asks for permission, however its choices are worded. "Do you want to"
-  // counts only at the start of the question, so "Which colour do you want to use?" stays a
+  // counts only at the start of the question or of a sentence in it, so "Which colour do you want to use?" stays a
   // question; a menu with an approving choice is a permission request whatever its question says.
-  const ASKS_PERMISSION = /^\W*do you want (?:me )?to\b|\b(?:allow|approve|permission|permit|trust)\b/i;
+  const ASKS_PERMISSION = /(?:^|[.!?:;]\s+)\W*do you want (?:me )?to\b|\b(?:allow|approve|permission|permit|trust)\b/i;
   // A choice the brain tab won't send: it widens what the agent may do, or approves something,
   // in its label or in its description line.
   function inPaneOnly(o) {
@@ -537,6 +544,7 @@
     'bad-answer': 'That isn\'t one of the choices on screen.',
     'unknown-action': 'Open the pane.',
     'not-blue': 'Only your own click answers a card (S81); click the answer yourself, or open the pane.',
+    'card-not-seen': 'Mako hasn\'t drawn this card yet; wait for the next refresh, or open the pane.',
     'too-soon': 'That card had only just changed, so the click was not sent; read the card, then click again.',
   });
   // A card that has just appeared or changed takes no click for this long, so a fast second click
@@ -767,7 +775,8 @@
       }
       let res = keysForAction(action, task, signature, answerId);
       const since = st.cardSince.get(id);
-      if (res.ok && (!since || now() - since.at < SETTLE_MS)) res = { ok: false, reason: 'too-soon' };
+      if (res.ok && !since) res = { ok: false, reason: 'card-not-seen' };
+      else if (res.ok && now() - since.at < SETTLE_MS) res = { ok: false, reason: 'too-soon' };
       // One answer per prompt: a second click on the same prompt, before the pane's status moves
       // on, is refused (it would answer a prompt Blue hasn't seen yet).
       const spent = st.spent.get(id);
@@ -1072,6 +1081,9 @@
 
     function draw() {
       const t = now();
+      // The settle time counts from when a card is drawn, not from when its data came in (a
+      // refresh can wait while the mouse button is down).
+      noteCards(t);
       // Live line and counts
       if (st.paused) liveLine.textContent = `Paused · last updated ${st.frozenAt ? clock(st.frozenAt) : 'never'}`;
       else liveLine.textContent = st.updatedAt === null ? 'Live · waiting for the first update' : `Live · updated ${Math.max(0, Math.round((t - st.updatedAt) / 1000))} seconds ago`;
@@ -1137,7 +1149,6 @@
       if (st.paused) return false;
       st.tasks = built.filter((b) => b.state !== 'exited');
       st.updatedAt = t;
-      noteCards(t);
       if (st.findQuery) st.findHits = findTasks(st.tasks, st.findQuery).map((x) => x.id);
       refresh();
       return true;
@@ -1148,7 +1159,7 @@
       const live = new Set();
       for (const task of st.tasks) {
         live.add(task.id);
-        const key = `${focusState(task)}|${promptSignature(task.prompt)}`;
+        const key = `${focusState(task)}|${task.since}|${promptSignature(task.prompt)}`;
         const was = st.cardSince.get(task.id);
         if (!was || was.key !== key) st.cardSince.set(task.id, { key, at: t });
       }

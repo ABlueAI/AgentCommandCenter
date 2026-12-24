@@ -362,6 +362,14 @@ process.stdout.write('\nprompt reader: a recorded question with description line
   const listAbove = B.readPrompt(['1. first point', '  Which one?', '❯ 1. A', '  2. B']);
   eq([listAbove.question, listAbove.options], ['Which one?', [{ n: 1, label: 'A' }, { n: 2, label: 'B' }]], 'a less indented line above the menu is its question, not a description');
   eq(B.readPrompt(['Pick', '  ❯ 1. A', '       one', '       two', '       three', '    2. B']), null, 'more than 2 description lines under a choice: not a menu Mako reads');
+  eq(B.readPrompt(['Pick', '  ❯ 1. A', '    2. B', '       one', '       two', '       for the rest of this session']), null, 'more than 2 under the last choice too');
+  eq(B.readPrompt(['Pick one', '  ❯ 1. Fast', '    2. Slow', '       Takes longer']).options[1], { n: 2, label: 'Slow', desc: 'Takes longer' }, 'a description under the last choice is kept');
+  eq(B.readPrompt(['Pick one', '  ❯ 1. Fast', '    2. Slow', '       Yes, run everything']).kind, 'permission', 'one under the last choice that approves makes it a permission request');
+  const wideLast = B.buildTask(pane('wl', 'attention', { lines: ['Pick one', '  ❯ 1. Fast', '    2. Slow', '       for this session'] }), NOW);
+  eq(B.focusTask(wideLast, NOW).answers.map((a) => a.id), ['opt-1'], 'one under the last choice that widens makes that choice pane-only');
+  eq(B.keysForAction('answer', wideLast, B.promptSignature(wideLast.prompt), 'opt-2'), { ok: false, reason: 'widening-option' }, 'and refused if sent');
+  eq(B.readPrompt(['Pick', '  ❯ 1. A', `       ${'x'.repeat(250)}`, `       ${'y'.repeat(150)} always`, '    2. B']), null, 'a description longer than Mako keeps: not read (never cut before a widening word)');
+  eq(B.readPrompt(['I found a fix. Do you want me to go ahead with it?', '❯ 1. Edit the files', '  2. Leave them']).kind, 'permission', '"Do you want me to" after a sentence break still asks for permission');
 }
 
 // ---- DOM ------------------------------------------------------------------------------------------
@@ -839,9 +847,11 @@ process.stdout.write('\nDOM: a card that just changed takes no click; a held key
   clock += 300;
   qCard().all((n) => n.attrs['data-answer'] === 'opt-2')[0].userClick();
   assert(/^Not sent: too-soon/.test(status()), 'a fast second click on the card that replaced it is refused');
-  clock += 300;
-  qCard().all((n) => n.attrs['data-answer'] === 'opt-2')[0].userClick();
   await_(() => {
+    eq(sent, [], 'and nothing reached the pane');
+    clock += 300;
+    qCard().all((n) => n.attrs['data-answer'] === 'opt-2')[0].userClick();
+  }, () => {
     eq(sent, [['q1', '2']], 'past the settle time Blue\'s click answers it');
     // A held Enter: its repeats never press a card's button.
     const btn = qCard().all((n) => n.attrs['data-answer'] === 'opt-1')[0];
@@ -849,6 +859,12 @@ process.stdout.write('\nDOM: a card that just changed takes no click; a held key
     const key = (repeat, k) => host.children[0].fire('keydown', { key: k || 'Enter', repeat, target: btn, preventDefault() { stopped += 1; } });
     key(false); key(true); key(true, ' ');
     eq(stopped, 2, 'a repeated Enter or Space on a button is stopped; the first press is not');
+    const findBox = byId(host, 'makoStageFind');
+    host.children[0].fire('keydown', { key: 'Enter', repeat: true, target: findBox, preventDefault() { stopped += 1; } });
+    eq(stopped, 2, 'a repeated Enter in the find box is left alone');
+    // A refresh with the card unchanged keeps its settle time.
+    stage.update(Object.values(live));
+    clock += 100;
     // (f) Interrupt on the In-focus card of a working pane acts only on Blue's own click.
     host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'w1')[0].click();
     const intr = byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'interrupt')[0];
@@ -980,6 +996,33 @@ function await_(...fns) { steps.push(...fns); }
     root.fire('pointerdown', { button: 2 });
     stage.update(Object.values(live));
     assert(byAttr(host, 'data-answer', 'opt-1')[0] !== r2, 'a right-button press holds nothing');
+  }
+  // The settle time counts from when a card is drawn: a card that changed while the button was held
+  // takes no click in its first half second after it appears.
+  {
+    const host = new Node('div');
+    let clock = NOW;
+    const sent = [];
+    const live = { q1: pane('q1', 'attention', { title: 'Pick a store', lines: QUESTION_LINES }) };
+    const stage = B.createBrainStage({ doc, host, now: () => clock, inFocus: F, readPane: (id) => live[id] || null, onKeys: (id, k) => { sent.push([id, k]); return Promise.resolve({ ok: true }); }, onOpenPane: () => {} });
+    const root = host.children[0];
+    stage.update(Object.values(live));
+    clock += 1000;
+    root.fire('pointerdown', { button: 0 });
+    live.q1 = pane('q1', 'attention', { title: 'Pick a store', lines: ['Which cache?', '❯ 1. Memory', '  2. Disk'] });
+    stage.update(Object.values(live));
+    clock += 1000;
+    root.fire('pointerup', {});
+    await new Promise((r) => setTimeout(r, 5));
+    clock += 200;
+    byAttr(host, 'data-answer', 'opt-2')[0].userClick();
+    await new Promise((r) => setImmediate(r));
+    eq(sent, [], 'a click 0.2 s after a held card is drawn is refused');
+    assert(/^Not sent: too-soon/.test(byId(host, 'makoStageFindStatus').textContent), 'as too-soon');
+    clock += 400;
+    byAttr(host, 'data-answer', 'opt-2')[0].userClick();
+    await new Promise((r) => setImmediate(r));
+    eq(sent, [['q1', '2']], 'and answered once it has been on screen half a second');
   }
   await new Promise((r) => setImmediate(r));
   process.stdout.write(`\nbrain-stage: ${passed} passed, ${failed} failed\n`);
