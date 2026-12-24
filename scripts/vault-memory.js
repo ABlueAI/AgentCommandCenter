@@ -183,6 +183,27 @@ function refuseLinkedPath(vault, rel) {
   }
 }
 
+// The first part of rel (a folder on the way, or the file itself) that is a link on this PC, or
+// null when there is none or the path isn't there yet.
+function linkOnPath(vault, rel) {
+  let at = vault;
+  for (const part of String(rel).split('/')) {
+    at = path.join(at, part);
+    let st;
+    try { st = fs.lstatSync(at); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e; }
+    if (st.isSymbolicLink()) return part;
+  }
+  return null;
+}
+
+// Read a vault file the scripts rely on (state, a report), refusing a link on the way as the
+// writes do: a link could have the tidy or the check read a file outside Mako/ (#808).
+function readVaultText(vault, rel) {
+  const part = linkOnPath(vault, rel);
+  if (part) throw Object.assign(new Error(`Refused to read ${rel}: it goes through a link (${part}), which vault memory never follows. Remove the link from the vault folder.`), { stage: 'link' });
+  return fs.readFileSync(path.join(vault, ...rel.split('/')), 'utf8');
+}
+
 function writeVaultFile(vault, rel, text) {
   const full = path.join(vault, ...rel.split('/'));
   refuseLinkedPath(vault, rel);
@@ -211,7 +232,10 @@ function readJsonl(vault, prefix, base = {}) {
   if (!fs.existsSync(dir)) return { entries, bad, counts };
   for (const name of fs.readdirSync(dir).sort()) {
     if (!name.startsWith(prefix) || !name.endsWith('.jsonl')) continue;
-    const lines = fs.readFileSync(path.join(dir, name), 'utf8').split(/\r?\n/);
+    let text;
+    try { text = readVaultText(vault, `${core.STATE_DIR}/${name}`); }
+    catch (e) { if (e.stage !== 'link') throw e; bad.push(`${core.STATE_DIR}/${name} goes through a link and was not read`); continue; }
+    const lines = text.split(/\r?\n/);
     if (lines.length && lines[lines.length - 1] === '') lines.pop();
     counts[name] = lines.length;
     const seen = Number.isInteger(base[name]) ? base[name] : 0;
@@ -319,10 +343,6 @@ function pullGuarded(vault) {
   if (leftIn.length) {
     throw Object.assign(new Error(`Refused to pull: ${leftIn.length} incoming change(s) are files the sync never carries (${leftIn.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}): not a note type, or in Mako/Briefs or Mako/Summaries, which each PC writes for itself. Nothing was pulled. Remove them from the vault repository (docs/VAULT-MEMORY.md, "Who reads what").`), { stage: 'guard' });
   }
-  const blocked = incoming.filter(core.isProtectedPath);
-  if (blocked.length) {
-    throw Object.assign(new Error(`Refused to pull: ${blocked.length} incoming change(s) touch files only Blue changes by hand (${blocked.slice(0, 5).join(', ')}). Nothing was pulled. Check those commits in the vault repository; if they are Blue's own, run "git pull --rebase --autostash" in the vault once by hand (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
-  }
   // A file the upstream tree still holds but this clone's HEAD doesn't (taken out here by hand with
   // "git rm --cached", or never committed here) and that is on this PC: the rebase checks out the
   // upstream copy over it (an ignored file is overwritten without a word), then replays the commit
@@ -336,7 +356,23 @@ function pullGuarded(vault) {
   if (atRisk.length) {
     throw Object.assign(new Error(`Refused to pull: ${atRisk.length} file(s) the vault repository still holds are only on this PC now (taken out of this clone, or never committed here), and pulling would overwrite this PC's copy and then delete it. Nothing was pulled or pushed. To see them, run "git diff --no-renames --name-only --diff-filter=D '@{u}' HEAD" in the vault. Move those files out of the vault folder, let one sync run, then move them back (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
   }
-  const rebase = git(vault, ['rebase', '--autostash', '--quiet', upstream]);
+  // An incoming path that goes through a link already on this PC (a folder Blue or an app linked
+  // by hand, never committed) would have the rebase write outside Mako/, so it is refused too.
+  const viaLink = incoming.filter((p) => linkOnPath(vault, p));
+  if (viaLink.length) {
+    throw Object.assign(new Error(`Refused to pull: ${viaLink.length} incoming change(s) go through a link already in the vault folder on this PC (${viaLink.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}), so pulling could write outside Mako/. Nothing was pulled. Remove the link from the vault folder (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
+  }
+  // Last, once every other guard has passed on exactly these commits: the files only Blue changes
+  // by hand. The way past it he is given rebases onto the commit checked here, never a new pull,
+  // so nothing that arrives later skips the guards above (#808).
+  const upstreamSha = git(vault, ['rev-parse', '--verify', '--quiet', upstream]);
+  if (upstreamSha.status !== 0) throw Object.assign(new Error(`git pull failed: the incoming commit could not be named: ${firstLine(upstreamSha.stderr)}`), { stage: 'pull' });
+  const checked = upstreamSha.stdout.trim();
+  const blocked = incoming.filter(core.isProtectedPath);
+  if (blocked.length) {
+    throw Object.assign(new Error(`Refused to pull: ${blocked.length} incoming change(s) touch files only Blue changes by hand (${blocked.slice(0, 5).join(', ')}). Nothing was pulled. Check those commits in the vault repository; if they are Blue's own, run "git rebase --autostash ${checked}" in the vault once by hand: it takes in exactly the commits every other guard just passed (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard', checked });
+  }
+  const rebase = git(vault, ['rebase', '--autostash', '--quiet', checked]);
   if (rebase.status !== 0) {
     const abort = git(vault, ['rebase', '--abort']);
     const left = abort.status === 0 ? '' : ` The rebase could not be aborted either (${firstLine(abort.stderr)}); run "git rebase --abort" in the vault.`;
@@ -428,6 +464,12 @@ function syncPaths(vault, rels, message) {
     if (gone.length * 2 > tracked) {
       throw Object.assign(new Error(`Refused to sync: it would remove ${gone.length} of the ${tracked} synced files (was the Mako folder renamed or moved?). Nothing was committed or pushed. If you meant to remove them, run "git add -A Mako; git commit -m 'Remove notes'" in the vault once, and the next sync pushes it (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
     }
+  }
+  // A link already in Mako/ (made by hand or by an app, never committed yet) is refused before
+  // anything is scanned or staged: git would commit it as a link, and the scan would follow it (#808).
+  const linked = keep.filter((rel) => linkOnPath(vault, rel));
+  if (linked.length) {
+    throw Object.assign(new Error(`Refused to sync: ${linked.length} changed file(s) are or go through a link (${linked.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}), which vault memory never carries. Nothing was committed or pushed. Remove the link from the vault folder (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
   }
   for (const rel of keep) {
     const full = path.join(vault, rel);
@@ -648,8 +690,10 @@ async function cmdTidy(opts, deps) {
     const stateFull = path.join(vault, ...core.TIDY_STATE_FILE.split('/'));
     let state = {};
     if (fs.existsSync(stateFull)) {
-      try { state = JSON.parse(fs.readFileSync(stateFull, 'utf8')); } catch { state = null; }
-      if (!isObject(state)) { state = {}; problem(`${core.TIDY_STATE_FILE} was unreadable and was reset.`); }
+      let linked = false;
+      try { state = JSON.parse(readVaultText(vault, core.TIDY_STATE_FILE)); }
+      catch (e) { if (e.stage === 'link') { linked = true; problem(e.message); } state = null; }
+      if (!isObject(state)) { state = {}; if (!linked) problem(`${core.TIDY_STATE_FILE} was unreadable and was reset.`); }
     }
     const local = readStatus(vault) || {};
     if (local.result === 'unreadable') problem(`This PC's tidy status file (${STATUS_NAME} in the vault's .git folder) was unreadable.`);
@@ -933,10 +977,11 @@ function cmdCheck(opts, deps) {
   if (opts.date && !core.isDate(opts.date)) throw new UsageError('--date is a date (YYYY-MM-DD).');
   const today = opts.date || core.localDate(deps.now());
   const problems = [];
-  const nightlyFile = path.join(vault, ...core.NIGHTLY_DIR.split('/'), `${today}.md`);
+  const nightlyRel = `${core.NIGHTLY_DIR}/${today}.md`;
+  const nightlyFile = path.join(vault, ...nightlyRel.split('/'));
   if (!fs.existsSync(nightlyFile)) problems.push(`no nightly report for ${today}: the tidy didn't run or didn't finish`);
   else {
-    const result = core.parseNote(fs.readFileSync(nightlyFile, 'utf8')).fields.result;
+    const result = core.parseNote(readVaultText(vault, nightlyRel)).fields.result;
     if (result !== 'ok') problems.push(`the ${today} nightly report says "${core.cleanLine(result || 'no result', 20)}"; read it in the vault`);
   }
   const local = readStatus(vault);
@@ -955,7 +1000,7 @@ function cmdRecall(opts, deps) {
   // An agent reads Mako/Shared and its own project's folder, and no other project's; Blue's
   // private notes outside Mako/ are never read (Blue, 2026-12-22, on PR #411; D-142).
   if (!opts.project) throw new UsageError('Give your project with --project <name>: recall reads Mako/Shared and that project\'s folder only.');
-  if (!core.isProject(opts.project)) throw new UsageError('A project name may use letters, digits, ".", "_" and "-" only (at most 64, no "..").');
+  if (!core.isProject(opts.project)) throw new UsageError('A project name may use letters, digits, ".", "_" and "-" only (at most 64, no "..", no "." at the end, and not a Windows device name such as CON or NUL).');
   const scope = [core.SHARED_DIR, core.projectDir(opts.project)];
   const files = scope.flatMap((d) => readNotes(vault, d));
   let r;
@@ -1007,7 +1052,7 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   }
 }
 
-module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, isSyncedFile: core.isSyncedFile, refuseLinkedPath, REPO_ROOT };
+module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, isSyncedFile: core.isSyncedFile, refuseLinkedPath, linkOnPath, readVaultText, REPO_ROOT };
 
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; });

@@ -52,7 +52,9 @@ everything else                              Blue's private notes: never committ
 ```
 
 A project's name is its folder name: letters, digits, `.`, `_` and `-`, at most 64, one path
-part. A note with a PR goes in the project named after the PR's repository (`AgentCommandCenter`),
+part, never ending in `.` and never a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to
+`COM9`, `LPT1` to `LPT9`, with or without an extension), since Windows would put such a folder
+somewhere else or nowhere. A note with a PR goes in the project named after the PR's repository (`AgentCommandCenter`),
 unless the config's `projects` map names another folder for that repository (for example
 `{"ABlueAI/AgentCommandCenter": "Mako"}`, in each PC's `vault-memory.json`, so set it the same on
 every PC), or the note gives `--project`. The tidy and an agent's note use the same rule. A note without a PR
@@ -198,9 +200,12 @@ Toasts carry fixed text only, never a path, a title or vault text.
   in. If any of it touches a Git file (`.gitignore`, `.gitattributes` or `.gitmodules`) under
   `Mako/`, or the vault's own top-level `AGENTS.md`, `CLAUDE.md` or `.gitignore`, nothing is
   pulled, the run fails and Blue is told. Only Blue changes those files, so a change to one
-  arriving from GitHub is checked by him first: if it is his own, he runs
-  `git pull --rebase --autostash` in the vault once by hand (BLUE-CHECKLIST.md step 56, "Refused
-  to pull"). That hand pull is only for those files.
+  arriving from GitHub is checked by him first: if it is his own, he runs the
+  `git rebase --autostash <commit>` the message gives, in the vault, once by hand
+  (BLUE-CHECKLIST.md step 56, "Refused to pull"). This check runs after every other guard on the
+  pull, and the message names the very commit they all passed, so the hand step takes in nothing
+  they haven't checked; a plain `git pull` would fetch again and skip them. It is only for those
+  files.
 - **Incoming files outside `Mako/`.** A pull that would bring in any file outside `Mako/` and the
   vault's own files (`.obsidian/`, where Obsidian runs community plug-ins, `.gitattributes` and
   `.gitmodules` included) is refused the same way, before anything is pulled. Blue's private
