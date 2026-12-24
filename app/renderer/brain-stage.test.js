@@ -511,6 +511,17 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     eq(!!nodeOf('pty2').focused, true, 'Enter moves keyboard focus to the match');
     findBox.fire('keydown', { key: 'Escape', preventDefault() {} });
     eq([findBox.value, status()], ['', ''], 'Escape in the box clears the search');
+    // #876: a word typed before the pane that prints it is read: the next read updates the find line.
+    eq(stage.find('harbour'), [], 'a word no pane shows yet finds nothing');
+    assert(/^No task matches/.test(status()), 'and the find line says so');
+    stage.update([live.pty1, Object.assign({}, live.pty2, { lines: ['Shopping at the harbour store'] }), live.pty3]);
+    eq(stage.state().findHits, ['pty2'], 'the next read marks the pane that now prints the word');
+    eq([status(), stage.state().focusId], ['1 found; showing Pick a store', 'pty2'], 'and the find line names it, with the node in focus');
+    stage.update([live.pty1, Object.assign({}, live.pty2, { lines: ['Shopping at the harbour store'] }), live.pty3]);
+    eq(status(), '1 found; showing Pick a store', 'a read with the same matches leaves the line as it is');
+    stage.update([live.pty1, live.pty2, live.pty3]);
+    assert(/^No task matches/.test(status()) && stage.state().findHits.length === 0, 'when the word goes away, the line says no match again');
+    stage.find('');
 
     // Pause freezes the view, not the agents, and its cards send nothing.
     byId(host, 'makoStagePause').click();
