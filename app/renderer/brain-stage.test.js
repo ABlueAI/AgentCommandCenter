@@ -237,6 +237,7 @@ process.stdout.write('\nissue #873: every node is drawn inside the stage, and no
               checked += 1;
               if (l < -0.01 || l + w > W + 0.01) bad.push(`${row.length} in a row, node ${i} of width ${w} on ${W}: ${l.toFixed(1)}..${(l + w).toFixed(1)}`);
               if (fits && i && l < lefts[i - 1] + w - 0.01) bad.push(`${row.length} in a row on ${W}, width ${w}: node ${i} overlaps node ${i - 1}`);
+              if (!fits && i && !(l > lefts[i - 1] + 0.01)) bad.push(`${row.length} in a row on ${W}, width ${w}: node ${i} lies wholly under node ${i - 1}`);
             });
           }
         }
@@ -246,7 +247,13 @@ process.stdout.write('\nissue #873: every node is drawn inside the stage, and no
   };
   const now = check((items, W) => B.packRow(items, W, G));
   eq(now.checked, 360, 'every node of every row was checked (30 tasks, 4 stage widths, 3 node widths)');
-  eq(now.bad, [], 'no node reaches past the stage, and none overlaps its neighbour in a row that fits');
+  eq(now.bad, [], 'no node reaches past the stage, none overlaps its neighbour in a row that fits, and in one that does not each starts right of the one before');
+  // Review run 3 on #883: a row wider than the stage spreads its overlap evenly, never stacking
+  // nodes at the same left (4 x 176 pixels on 526 used to give 0, 0, 166, 350).
+  const spread = (n, w, W) => B.packRow(Array.from({ length: n }, (_, k) => { const f = k / (n - 1); return { c: (f < 0.5 ? 0.06 + f * 0.68 : 0.62 + (f - 0.5) * 0.64) * W, w }; }), W, G).map((x) => Math.round(x * 10) / 10);
+  eq(spread(4, 176, 526), [0, 116.7, 233.3, 350], 'four 176-pixel nodes on 526: the overlap is spread evenly, each node inside');
+  const eight = spread(8, 220, 526);
+  assert(eight.every((l, i) => l >= 0 && l + 220 <= 526.01 && (!i || l > eight[i - 1])), `eight 220-pixel nodes on 526: each left strictly greater than the one before, all inside (${eight.join(', ')})`);
   const old = check((items) => items.map((it) => it.c - it.w / 2));
   assert(old.checked === 360 && old.bad.some((x) => /\.\.\d/.test(x) && !/overlaps/.test(x)), `the same check fails on the old centring (${old.bad.length} problems, e.g. ${old.bad[0]})`);
   const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');

@@ -417,14 +417,19 @@
    * the edge and of its left neighbour (with a gap), and a pass from the right pulls each one left of
    * the edge and of its right neighbour. Nodes that fitted apart stay apart, so no node covers
    * another's label or catches its clicks (Codex on #883). Only a row whose nodes are wider than the
-   * stage altogether still overlaps, and even then every node stays inside the stage.
+   * stage altogether still overlaps, spread evenly so each node shows part of itself, and even then
+   * every node stays inside the stage.
    * items: [{ c, w }] in left-to-right order (centre and width, pixels). Returns each one's left.
    */
   function packRow(items, width, gap) {
     const list = Array.isArray(items) ? items : [];
     const W = num(width) !== null && width > 0 ? width : 0;
-    const g = num(gap) !== null && gap > 0 ? gap : 0;
+    const g0 = num(gap) !== null && gap > 0 ? gap : 0;
     const w = list.map((it) => Math.min(W, Math.max(0, num(it && it.w) || 0)));
+    // A row wider than the stage: shrink the gap (below zero if it must) so the overlap is spread
+    // evenly and no node lies wholly under another (review run 3 on #883).
+    const total = w.reduce((a, b) => a + b, 0);
+    const g = list.length > 1 ? Math.min(g0, (W - total) / (list.length - 1)) : g0;
     const left = list.map((it, i) => (num(it && it.c) !== null ? it.c : W / 2) - w[i] / 2);
     for (let i = 0; i < left.length; i++) left[i] = Math.max(left[i], 0, i ? left[i - 1] + w[i - 1] + g : 0);
     for (let i = left.length - 1; i >= 0; i--) left[i] = Math.min(left[i], W - w[i], i < left.length - 1 ? left[i + 1] - g - w[i] : Infinity);
