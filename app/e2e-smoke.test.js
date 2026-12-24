@@ -182,9 +182,9 @@ process.stdout.write('\nthe brain tab (S85)\n');
   // word and Ctrl F; each must be seen to pass, so a check that never ran fails the run too.
   const s81 = Object.assign({}, wanted, { brainTabSelected: true, brainPanel: true, backToControl: true, s81Wanted: true });
   // S18 adds the right panel's three checks: the seeded brief's first line, its rest one click away,
-  // and "Merged this week" read.
-  const allPass = { convoDrawn: true, sharkThinking: true, ctrlFFind: true, rightBrief: true, rightBriefRest: true, rightMerges: true, rightFits: true };
-  assert(smoke.verdict(Object.assign({}, s81, allPass)).ok === true, 'S81 and S18: passes when all seven brain-tab checks pass');
+  // and "Merged this week" read. S81 adds the shark's Speaking on Mako's voice status.
+  const allPass = { convoDrawn: true, sharkThinking: true, sharkSpeaking: true, ctrlFFind: true, rightBrief: true, rightBriefRest: true, rightMerges: true, rightFits: true };
+  assert(smoke.verdict(Object.assign({}, s81, allPass)).ok === true, 'S81 and S18: passes when all eight brain-tab checks pass');
   for (const k of Object.keys(allPass)) {
     assert(!smoke.verdict(Object.assign({}, s81, allPass, { [k]: false })).ok, `fails when ${k} failed`);
     const missing = Object.assign({}, s81, allPass);

@@ -2054,29 +2054,45 @@ function brainMarksShow(conv, records) {
   if (!brainStage.setMarks(words)) appendLog('[brain] REFUSED: the node marks were malformed (marks-malformed)\n');
 }
 // S81 (S2): the shark's state is Mako's own, one of four: Listening while Blue holds Ctrl Space,
-// Thinking while Blue's newest message in the Composer log has no reply, else Idle. Speaking comes
-// with Mako's voice (the conductor, S51). The log part is kept from the last good read; a refused
-// read drops it, so a stale Thinking never stays.
+// Speaking while Mako's voice plays (tts.js reports 'speaking'), Thinking while Blue's newest
+// message in the Composer log has no reply, else Idle. The log part is kept from the last good
+// read; a refused read drops it, so a stale Thinking never stays.
 let sharkListening = false;
+let sharkSpeaking = false;
+// The glow's level while Mako speaks. tts.js plays through Audio elements and reports no loudness,
+// so the level is steady (the shark brightens, the glow doesn't follow each word yet).
+const SHARK_VOICE_LEVEL = 0.6;
 let sharkLogRecords = [];
 let sharkStateFailed = false;
 const SHARK_WORDS = { idle: 'Idle', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking' };
 function sharkStateApply() {
   const conv = window.ccBrainConversation;
-  let state = sharkListening ? 'listening' : 'idle';
+  const live = sharkListening ? 'listening' : (sharkSpeaking ? 'speaking' : 'idle');
+  let state = live;
   if (conv && typeof conv.sharkState === 'function') {
     try {
-      state = conv.sharkState(sharkLogRecords, { listening: sharkListening });
+      state = conv.sharkState(sharkLogRecords, { listening: sharkListening, speaking: sharkSpeaking });
       sharkStateFailed = false;
     } catch {
       // Logged once per failure run, not every 5-second refresh.
-      if (!sharkStateFailed) appendLog('[brain] REFUSED: the shark\'s state could not be read from the log (shark-state-failed); it shows Idle\n');
+      if (!sharkStateFailed) appendLog('[brain] REFUSED: the shark\'s state could not be read from the log (shark-state-failed); it shows Listening, Speaking or Idle, never Thinking\n');
       sharkStateFailed = true;
     }
   }
-  if (!Object.prototype.hasOwnProperty.call(SHARK_WORDS, state)) state = sharkListening ? 'listening' : 'idle';
-  if (sharkClock) sharkClock.setState(state);
+  if (!Object.prototype.hasOwnProperty.call(SHARK_WORDS, state)) state = live;
+  if (sharkClock) {
+    sharkClock.setState(state);
+    if (typeof sharkClock.setVoiceLevel === 'function') sharkClock.setVoiceLevel(state === 'speaking' ? SHARK_VOICE_LEVEL : 0);
+  }
   if (brainStage) brainStage.setShark({ state: SHARK_WORDS[state] });
+}
+// S81 (S2): Mako's voice status from tts.js. Only 'speaking' is Speaking; synthesizing, loading,
+// an error and idle are not, so a failed or stopped voice never leaves the shark Speaking.
+function sharkVoiceStatus(st) {
+  const now = st === 'speaking';
+  if (now === sharkSpeaking) return;
+  sharkSpeaking = now;
+  sharkStateApply();
 }
 function brainConvoRefused(reason) {
   if (brainStage && typeof brainStage.setMarks === 'function') brainStage.setMarks(new Map());
@@ -3126,6 +3142,7 @@ function setupTTSControls() {
     if (stopBtn) stopBtn.classList.toggle('hidden', st !== 'speaking' && st !== 'synthesizing' && st !== 'loading');
     if (st === 'error' && detail) appendLog('[tts] ' + detail + '\n');
     if (st === 'ready' && detail) appendLog('[tts] engine ready: ' + detail + '\n');
+    sharkVoiceStatus(st);
   });
 }
 
