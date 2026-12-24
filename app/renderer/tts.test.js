@@ -393,6 +393,67 @@ section('Latest request wins: stale or stopped generation cannot enqueue audio')
   }
 }
 
+// ══════════════════════════════════════════════════════════════════════════════
+section('#858: empty text while a read plays leaves it alone; a throwing listener is logged');
+// ══════════════════════════════════════════════════════════════════════════════
+
+{
+  const pending = [];
+  currentGenerate = (text) => new Promise((resolve) => pending.push({ text, resolve }));
+  const held = [];
+  playImpl = (el) => { held.push(el); return Promise.resolve(); }; // plays until the test ends it
+  const events = [];
+  window.ccTTS.onStatus((e) => events.push(e));
+  try {
+    const reading = window.ccTTS.speak('a long read.');
+    while (pending.length < 1) await tick();
+    // While it is still synthesizing, text that cleans to nothing changes nothing.
+    await window.ccTTS.speak('───── ⠋ ⠙');
+    assert(!events.some((e) => e.state === 'idle'), 'empty text while a read synthesizes sends no idle status');
+    pending[0].resolve({ audio: new Float32Array([0.1, -0.1]), sampling_rate: 24000 });
+    while (held.length < 1) await tick();
+    assert(window.ccTTS.isSpeaking() === true, 'the read is playing');
+    const before = events.length;
+    const pauses = held[0].pauseCalls;
+    await window.ccTTS.speak('╭──╮ ⠹');
+    assert(events.length === before, 'empty text while a read plays sends no status at all');
+    assert(window.ccTTS.isSpeaking() === true && held[0].pauseCalls === pauses, 'the playing read is neither stopped nor marked idle');
+    held[0].fire('ended');
+    await reading;
+    assert(events.at(-1)?.state === 'idle', 'the read reports idle itself once it has finished');
+    const after = events.length;
+    await window.ccTTS.speak('⠋⠙⠹');
+    assert(events.length === after + 1 && events.at(-1).state === 'idle' && events.at(-1).detail === 'nothing to speak',
+      'with nothing reading, empty text still says "nothing to speak"');
+    const stopped = window.ccTTS.speak('stopped read.');
+    while (pending.length < 2) await tick();
+    window.ccTTS.stop();
+    pending[1].resolve({ audio: new Float32Array([0.1, -0.1]), sampling_rate: 24000 });
+    await stopped;
+    const afterStop = events.length;
+    await window.ccTTS.speak('───');
+    assert(events.length === afterStop + 1 && events.at(-1).detail === 'nothing to speak', 'after Stop, empty text says "nothing to speak" again');
+  } finally {
+    currentGenerate = null;
+    playImpl = null;
+  }
+
+  const logged = [];
+  const realError = console.error;
+  console.error = (...args) => { logged.push(args.join(' ')); };
+  let threw = false;
+  try {
+    window.ccTTS.onStatus(() => { throw new Error('status line gone'); });
+    try { await window.ccTTS.speak(''); } catch { threw = true; }
+  } finally {
+    console.error = realError;
+    window.ccTTS.onStatus(() => {});
+  }
+  assert(!threw, 'a throwing status listener does not break speak()');
+  assert(logged.length === 1 && /\[tts\] status listener failed on "idle": status line gone/.test(logged[0]),
+    'a throwing status listener is named in the console, once');
+}
+
 // Results
 // ══════════════════════════════════════════════════════════════════════════════
 
