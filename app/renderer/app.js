@@ -2015,7 +2015,7 @@ function sharkStateApply() {
       sharkStateFailed = false;
     } catch {
       // Logged once per failure run, not every 5-second refresh.
-      if (!sharkStateFailed) appendLog('[brain] REFUSED: the shark\'s state could not be read from the log (shark-state-failed); it shows Idle\n');
+      if (!sharkStateFailed) appendLog('[brain] REFUSED: the shark\'s state could not be read from the log (shark-state-failed); it shows Listening, Speaking or Idle, never Thinking\n');
       sharkStateFailed = true;
     }
   }

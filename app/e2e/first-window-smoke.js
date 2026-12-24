@@ -133,6 +133,7 @@ function verdict(obs) {
       if (obs.backToControl !== true) failures.push('brain tab: the Control room tab was not selected again afterwards (the dev copy would reopen on Brain)');
       if (obs.s81Wanted && obs.convoDrawn !== true) failures.push(`brain tab (S81): the seeded event log's line from Blue was not drawn in the conversation (${obs.convoError || 'not found'})`);
       if (obs.s81Wanted && obs.sharkThinking !== true) failures.push(`brain tab (S81): the shark's state word is "${obs.sharkWord}", not Thinking, after a message from Blue`);
+      if (obs.s81Wanted && obs.sharkSpeaking !== true) failures.push(`brain tab (S81): the shark did not say Speaking while Mako's voice played, then Thinking after it (${obs.sharkSpeakingError || 'not checked'})`);
       if (obs.s81Wanted && obs.ctrlFFind !== true) failures.push(`brain tab (S81): Ctrl F did not put the keyboard in the stage's find box (${obs.ctrlFError || 'focus elsewhere'})`);
       if (obs.s81Wanted && obs.rightBrief !== true) failures.push(`brain tab (S18): the seeded brief's first line is not in the right panel (${obs.rightBriefError || 'not found'})`);
       if (obs.s81Wanted && obs.rightBriefRest !== true) failures.push(`brain tab (S18): one click did not show the rest of the brief (${obs.rightBriefRestError || 'not found'})`);
@@ -381,6 +382,17 @@ async function run(opts) {
           obs.sharkThinking = false;
           try { obs.sharkWord = await page.evaluate(() => { const n = document.getElementById('makoSharkState'); return n ? n.textContent : null; }); } catch { /* reported as not Thinking */ }
         }
+        // S81: Speaking on Mako's voice status (the status tts.js's listener passes on; real speech
+        // needs the voice model's first-run download, so the status is fed here), then back to
+        // Thinking once the voice ends.
+        try {
+          const fed = await page.evaluate(() => { if (typeof sharkVoiceStatus !== 'function') return false; sharkVoiceStatus('speaking'); return true; });
+          if (!fed) throw new Error('sharkVoiceStatus is not on the page');
+          await page.waitForFunction(() => { const n = document.getElementById('makoSharkState'); return !!n && n.textContent === 'Speaking'; }, null, { timeout: 5000 });
+          await page.evaluate(() => sharkVoiceStatus('idle'));
+          await page.waitForFunction(() => { const n = document.getElementById('makoSharkState'); return !!n && n.textContent === 'Thinking'; }, null, { timeout: 5000 });
+          obs.sharkSpeaking = true;
+        } catch (e) { obs.sharkSpeaking = false; obs.sharkSpeakingError = oneLine(e); }
         try {
           await page.locator('#makoPanel-brain').click({ position: { x: 5, y: 5 } });
           await page.keyboard.press('Control+F');

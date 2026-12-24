@@ -218,7 +218,10 @@ process.stdout.write('\nThe shark\'s state (S2)\n');
   const ctx = { window: { ccBrainConversation: C }, logs: [], clock: [], words: [] };
   ctx.appendLog = (l) => ctx.logs.push(l);
   ctx.voice = [];
-  ctx.sharkClock = { setState: (s) => ctx.clock.push(s), setVoiceLevel: (v) => ctx.voice.push(v) };
+  // As the real clock (shark-shape.js): a level counts only once the state is already 'speaking',
+  // so a swapped call order would push 0 and fail the Speaking check below.
+  let stubState = 'idle';
+  ctx.sharkClock = { setState: (s) => { stubState = s; ctx.clock.push(s); }, setVoiceLevel: (v) => ctx.voice.push(stubState === 'speaking' ? v : 0) };
   ctx.brainStage = { setShark: (i) => ctx.words.push(i.state) };
   vm.createContext(ctx);
   const api = vm.runInContext(`(function () { ${appSrc.slice(from, to)}
