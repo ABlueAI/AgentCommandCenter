@@ -448,6 +448,117 @@ const SCENARIOS = [
         && seeded.concat(fixture).every((s) => again.filter((x) => x.number === s.number).length === 1), `${keys2.length} records, ${new Set(keys2).size} distinct`);
     },
   },
+  // S74 (Blue, 2026-12-22, on #674: "build them in a new PR"; his most-clicked controls with no
+  // real-window test): Pause all and Resume all, clicked for real in the top bar and the banner.
+  // Pause all shows its banner and turns nothing new on: + Shell is refused before a pane is made,
+  // in the notice and in Logs. The pause is saved, so a restart opens paused, says it restored it,
+  // sends no Esc and still refuses + Shell. Resume all hides the banner, says so, and + Shell makes
+  // a pane again; the next start opens unpaused. The expected words are written out here, not read
+  // from pause-all.js or shell-nav.js, so a change there has to change this check too. Not covered:
+  // the one Esc a working Claude pane gets (it needs a real hook's `working` status; pause-all.test.js
+  // covers it with no window).
+  {
+    id: 'pause-all-and-resume',
+    steps: [],
+    rows: ['S74'],
+    title: 'Pause all by a real click: its banner, + Shell refused, held after a restart with no Esc sent, and Resume all lets a pane start again (S74)',
+    async run(ctx) {
+      const repo = ctx.repo('alpha');
+      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo });
+      const PAUSED_BANNER = /^Paused since \S/;
+      const PAUSED_NOTICE = 'Paused. Esc requested for 0 working pane(s); nothing was killed.';
+      const REFUSED_NOTICE = 'Pause all is on, so nothing new starts. Choose Resume all first.';
+      const RESUMED_NOTICE = 'Resumed. New panes can start again.';
+      const REFUSED_LOG = '[pause-all] refused to start a shell: Pause all is on (paused)';
+      const RESTORED_LOG = '[pause-all] paused state restored at startup; nothing sent';
+      const PAUSED_LOG = '[pause-all] paused: Esc requested for 0 working pane(s)';
+      const RESUMED_LOG = '[pause-all] resumed: nothing sent; panes go on when you type';
+      const count = (text, line) => text.split(line).length - 1;
+      let m = null;
+      const shown = () => m.page.evaluate(() => {
+        const b = document.getElementById('makoPauseAll');
+        const banner = document.getElementById('makoPausedBanner');
+        const notice = document.getElementById('makoNotice');
+        return {
+          root: document.documentElement.getAttribute('data-mako-paused'),
+          pressed: b ? b.getAttribute('aria-pressed') : null,
+          enabled: !!b && !b.disabled,
+          banner: !!banner && !banner.hidden,
+          bannerText: banner ? (banner.querySelector('.mk-banner-text') || {}).textContent || '' : '',
+          notice: notice && !notice.hidden ? notice.textContent : '',
+          empty: !!document.getElementById('termEmpty'),
+        };
+      });
+      const waitNotice = (want, label) => m.waitFor((w) => {
+        const n = document.getElementById('makoNotice');
+        return !!n && !n.hidden && n.textContent === w;
+      }, want, label).then(() => true, () => false);
+      // + Shell while paused: the notice says why, Logs gets one more refusal line, and no pane is made
+      // (#termEmpty, which the first pane removes, is still there).
+      const shellRefused = async (when) => {
+        const before = count(await m.log(), REFUSED_LOG);
+        await openView(m, 'terminals');
+        await m.page.evaluate(() => { const n = document.getElementById('makoNotice'); if (n) { n.hidden = true; n.textContent = ''; } });
+        await m.page.click('#newTermShell');
+        ctx.check(`${when}: + Shell shows "${REFUSED_NOTICE}"`, await waitNotice(REFUSED_NOTICE, 'the refusal notice'), (await shown()).notice);
+        const after = count(await m.log(), REFUSED_LOG);
+        ctx.check(`${when}: Logs says "${REFUSED_LOG}" once more`, after === before + 1, `${before} then ${after}`);
+        ctx.check(`${when}: no pane was made (the empty-terminals note is still there, and no terminal is drawn)`, (await shown()).empty && await m.page.locator('.xterm').count() === 0);
+      };
+
+      m = await ctx.launch();
+      const ready = await m.waitFor(() => { const b = document.getElementById('makoPauseAll'); return !!b && !b.disabled; }, null, 'Pause all enabled')
+        .then(() => true, () => false);
+      ctx.check('the top bar\'s Pause all is enabled once the app has started', ready);
+      const first = await shown();
+      ctx.check('it starts unpaused: no banner, Pause all not pressed', first.root === 'off' && first.pressed === 'false' && !first.banner, JSON.stringify(first));
+      await m.page.click('#makoPauseAll');
+      const on = await m.waitFor(() => { const b = document.getElementById('makoPausedBanner'); return !!b && !b.hidden; }, null, 'the paused banner')
+        .then(() => true, () => false);
+      const p1 = await shown();
+      ctx.check('clicking Pause all shows the "Paused since" banner and presses the button', on && p1.root === 'on' && p1.pressed === 'true' && PAUSED_BANNER.test(p1.bannerText), JSON.stringify(p1));
+      ctx.check(`it says "${PAUSED_NOTICE}"`, await waitNotice(PAUSED_NOTICE, 'the paused notice'), p1.notice);
+      ctx.check(`Logs says "${PAUSED_LOG}", once`, count(await m.log(), PAUSED_LOG) === 1);
+      await shellRefused('paused');
+      const bannerBefore = (await shown()).bannerText;
+      await m.close();
+      let stored = null;
+      try { stored = ctx.readSettings().uiPausedSince; } catch (e) { stored = `unreadable: ${e.message}`; }
+      ctx.check('settings.json holds the pause as the time it started', typeof stored === 'string' && !Number.isNaN(Date.parse(stored)), String(stored));
+
+      m = await ctx.launch();
+      const p2 = await m.waitFor(() => { const b = document.getElementById('makoPausedBanner'); return !!b && !b.hidden; }, null, 'the paused banner after a restart')
+        .then(() => shown(), () => shown());
+      ctx.check('after a restart it opens paused, with the same "Paused since" time', p2.root === 'on' && p2.pressed === 'true' && p2.banner && p2.bannerText === bannerBefore, JSON.stringify(p2));
+      const log2 = await m.log();
+      ctx.check(`after a restart Logs says "${RESTORED_LOG}"`, count(log2, RESTORED_LOG) === 1);
+      ctx.check('after a restart no Esc is requested again', count(log2, PAUSED_LOG) === 0);
+      await shellRefused('after a restart');
+
+      await m.page.click('#makoResumeAll');
+      const off = await m.waitFor(() => { const b = document.getElementById('makoPausedBanner'); return !!b && b.hidden; }, null, 'the banner gone')
+        .then(() => true, () => false);
+      const p3 = await shown();
+      ctx.check('clicking Resume all hides the banner and releases Pause all', off && p3.root === 'off' && p3.pressed === 'false', JSON.stringify(p3));
+      ctx.check(`it says "${RESUMED_NOTICE}"`, await waitNotice(RESUMED_NOTICE, 'the resumed notice'), p3.notice);
+      ctx.check(`Logs says "${RESUMED_LOG}", once`, count(await m.log(), RESUMED_LOG) === 1);
+      const refusals = count(await m.log(), REFUSED_LOG);
+      await m.page.click('#newTermShell');
+      const made = await m.waitFor(() => !document.getElementById('termEmpty'), null, 'a pane made').then(() => true, () => false);
+      ctx.check('after Resume all, + Shell makes a pane', made);
+      ctx.check('and Logs has no new refusal', count(await m.log(), REFUSED_LOG) === refusals);
+      ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
+      await m.close();
+      try { stored = ctx.readSettings().uiPausedSince; } catch (e) { stored = `unreadable: ${e.message}`; }
+      ctx.check('settings.json holds no pause after Resume all', stored === null || stored === undefined, String(stored));
+
+      m = await ctx.launch();
+      const p4 = await shown();
+      ctx.check('the next start opens unpaused', p4.root === 'off' && p4.pressed === 'false' && !p4.banner, JSON.stringify(p4));
+      const errs = await mainErrors(m);
+      ctx.check('no [main error] line in Logs (beyond the ones the harness expects)', errs.length === 0, errs.join(' | '));
+    },
+  },
   {
     id: 'quick-links-bundle',
     steps: [29],
