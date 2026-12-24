@@ -119,7 +119,7 @@ async function scenarioSharkView() {
   await run(`window.__t.waitFor(() => !document.getElementById('preferenceSaveErrors').classList.contains('hidden'), 5000)`);
   control.failSave = false;
   out.failBanner = await run(`(() => { const b = document.getElementById('preferenceSaveErrors'); return { hidden: b.classList.contains('hidden'), text: b.textContent }; })()`);
-  out.failLog = await run(`/could not save uiSharkView/.test(window.__t.log())`);
+  out.failLog = await run(`window.__t.waitFor(() => /could not save uiSharkView/.test(window.__t.log()), 5000)`);
   await park();
   return out;
 }
