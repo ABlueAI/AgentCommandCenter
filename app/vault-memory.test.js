@@ -984,6 +984,38 @@ test('check: a PC whose sync has not pulled the night\'s report reads it from th
   assert.match(gone.out, /no nightly report for \S+ on this PC, and the vault repository could not be fetched/);
 });
 
+test('check: a vault it cannot look in says why, never "the tidy didn\'t run"; a busy lock is waited for (#812)', async () => {
+  const v = makeVault();
+  const date = core.localDate(NOON);
+  git(v.vault, 'config', '--unset', 'branch.main.merge');
+  const noUp = await run(['check'], v);
+  assert.equal(noUp.code, 1);
+  assert.match(noUp.out, /could not be looked in: the vault's branch has no upstream branch/);
+  assert.doesNotMatch(noUp.out, /tidy didn't run/);
+  git(v.vault, 'config', 'branch.main.merge', 'refs/heads/main');
+  // A sync holding the lock: the check waits for it, then reads the report the repository has.
+  const pc2 = v.clone('pc2');
+  const cfg = path.join(v.root, 'pc2.json');
+  fs.writeFileSync(cfg, JSON.stringify({ vault: pc2, harvestRepos: [] }));
+  assert.equal((await run(['tidy'], v)).code, 0);
+  const lock = path.join(pc2, '.git', 'mako-vault-memory.lock');
+  fs.writeFileSync(lock, '{}');
+  let waited = 0;
+  const ok = await run(['check'], { config: cfg }, { deps: { sleep: async () => { waited++; fs.rmSync(lock, { force: true }); } } });
+  assert.equal(ok.code, 0, ok.out + ok.err);
+  assert.equal(waited, 1);
+  assert.match(ok.out, /read from the vault repository/);
+  // A lock that stays busy is reported as such.
+  fs.writeFileSync(lock, '{}');
+  const busy = await run(['check', '--date', date], { config: cfg });
+  fs.rmSync(lock, { force: true });
+  assert.equal(busy.code, 1);
+  assert.match(busy.out, /a vault sync was running/);
+  // A vault with no remote at all has nowhere else to look: the plain message stays.
+  git(pc2, 'remote', 'remove', 'origin');
+  assert.match((await run(['check'], { config: cfg })).out, /no nightly report for \S+: the tidy didn't run/);
+});
+
 test('every remote URL counts: a second remote or a push URL at the public repository is refused (#744)', async () => {
   const v = makeVault();
   git(v.vault, 'remote', 'add', 'backup', 'https://github.com/ABlueAI/AgentCommandCenter.git');
@@ -1026,17 +1058,37 @@ test('sync pushes only its own branch: no other branch or tag goes with it, what
   assert.equal(remoteHas('refs/heads/side'), sideOnRemote, 'the side branch did not move');
   assert.equal(remoteHas('refs/tags/kept-here'), '', 'the tag stayed on the PC');
   // A branch that tracks a branch on another remote, or a mirroring origin, is refused before any push.
-  git(v.vault, 'remote', 'add', 'other', path.join(v.root, 'other.git'));
+  const otherBare = path.join(v.root, 'other.git');
+  fs.mkdirSync(otherBare);
+  git(otherBare, 'init', '--bare', '--quiet');
+  git(v.vault, 'remote', 'add', 'other', otherBare);
+  git(v.vault, 'push', '--quiet', 'other', 'main');
+  git(v.vault, 'fetch', '--quiet', 'other');
   git(v.vault, 'config', 'branch.main.remote', 'other');
+  const mainOnRemote = remoteHas('refs/heads/main');
+  const headBefore = git(v.vault, 'rev-parse', 'HEAD');
   fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'main.md'), 'main note 2\n');
   const elsewhere = await run(['sync'], v);
   assert.equal(elsewhere.code, 1);
-  assert.match(elsewhere.err, /not a branch on "origin"|no upstream branch/);
+  assert.match(elsewhere.err, /not a branch on "origin"/);
+  assert.equal(git(v.vault, 'rev-parse', 'HEAD'), headBefore, 'refused before anything was committed or pulled');
+  assert.equal(remoteHas('refs/heads/main'), mainOnRemote, 'nothing reached the vault repository');
+  // The morning check refuses to read a report from a branch that isn't on origin, and says why.
+  const chk = await run(['check', '--date', '2030-01-01'], v);
+  assert.equal(chk.code, 1);
+  assert.match(chk.out, /could not be looked in: .*not a branch on "origin"/);
+  assert.doesNotMatch(chk.out, /tidy didn't run/);
   git(v.vault, 'config', 'branch.main.remote', 'origin');
-  git(v.vault, 'config', 'remote.origin.mirror', 'true');
-  const mirror = await run(['sync'], v);
-  assert.equal(mirror.code, 1);
-  assert.match(mirror.err, /remote\.origin\.mirror/);
+  for (const form of ['true', 'bare']) {
+    if (form === 'bare') {
+      // A "mirror" line with no value, which Git reads as true.
+      git(v.vault, 'config', '--unset', 'remote.origin.mirror');
+      fs.appendFileSync(path.join(v.vault, '.git', 'config'), '[remote "origin"]\n\tmirror\n');
+    } else git(v.vault, 'config', 'remote.origin.mirror', 'true');
+    const mirror = await run(['sync'], v);
+    assert.equal(mirror.code, 1, form);
+    assert.match(mirror.err, /remote\.origin\.mirror/, form);
+  }
   assert.equal(remoteHas('refs/heads/side'), sideOnRemote);
 });
 

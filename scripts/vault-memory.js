@@ -153,8 +153,10 @@ function pushTarget(vault) {
   if (remote !== 'origin' || !/^refs\/heads\/[^\s:]+$/.test(remoteRef)) {
     throw Object.assign(new Error(`git push refused: the vault's branch tracks "${core.cleanLine(`${remote} ${remoteRef}`, 120)}", not a branch on "origin". Run "git branch -u origin/main" in the vault.`), { stage: 'push' });
   }
-  const mirror = git(vault, ['config', '--get', 'remote.origin.mirror']);
-  if (mirror.status === 0 && /^(true|yes|on|1)$/i.test(mirror.stdout.trim())) {
+  // Read as Git reads it (--type=bool), so a bare "mirror" line with no value counts as true.
+  const mirror = git(vault, ['config', '--type=bool', '--get', 'remote.origin.mirror']);
+  if (mirror.status !== 0 && mirror.status !== 1) throw Object.assign(new Error(`git push refused: remote.origin.mirror could not be read: ${firstLine(mirror.stderr)}`), { stage: 'push' });
+  if (mirror.status === 0 && mirror.stdout.trim() === 'true') {
     throw Object.assign(new Error('git push refused: the vault\'s "origin" is set to mirror every branch and tag (remote.origin.mirror). Run "git config --unset remote.origin.mirror" in the vault.'), { stage: 'push' });
   }
   return remoteRef;
@@ -437,6 +439,9 @@ function syncPaths(vault, rels, message) {
   // A hand commit waiting to be pushed is refused before the sync commits anything of its own, so a
   // refusal leaves HEAD where it was (pullGuarded and the push check it again after the commit).
   refuseOutgoingUnsynced(vault);
+  // Where the push will go is checked before anything is committed or pulled, so a branch that
+  // tracks another remote, or a mirroring origin, leaves the vault exactly as it was.
+  pushTarget(vault);
   // No paths means nothing to commit (a bare "--" would mean the whole vault): only pull and push.
   const tokens = rels.length ? git(vault, ['status', '--porcelain', '-z', '-uall', '--', ...rels], { allowFail: false }).stdout.split('\0') : [];
   const changed = [];
@@ -964,18 +969,33 @@ function cmdScan(opts, deps) {
 // only (the working files and the branch stay as they are) and reads the upstream branch.
 // Returns { text } when found, { missing: true } when the repository doesn't have it either, or
 // { error } when it couldn't be looked for.
-async function upstreamNightly(vault, rel, deps) {
+async function upstreamNightly(vault, rel, deps, localFile) {
   const remotes = git(vault, ['remote']);
   if (remotes.status !== 0) return { error: `the vault's remotes could not be listed: ${firstLine(remotes.stderr)}` };
-  if (!remotes.stdout.split(/\r?\n/).map((n) => n.trim()).includes('origin')) return { missing: true };
-  const up = git(vault, ['rev-parse', '--verify', '--quiet', '--symbolic-full-name', '@{u}']);
-  if (up.status !== 0) return { missing: true };
-  return withLockAsync(vault, deps, async () => {
-    const fetched = git(vault, ['fetch', '--quiet', 'origin']);
-    if (fetched.status !== 0) return { error: `the vault repository could not be fetched to look for it: ${firstLine(fetched.stderr || fetched.stdout)}` };
-    const shown = git(vault, ['show', `${up.stdout.trim()}:${rel}`]);
-    return shown.status === 0 ? { text: shown.stdout } : { missing: true };
-  });
+  // A vault with no remote at all (H1 before step 56 links one) has nowhere else to look.
+  if (!remotes.stdout.trim()) return { missing: true };
+  let target;
+  try { target = pushTarget(vault); } catch (e) { return { error: `the vault repository could not be looked in: ${e.message.replace(/^git push refused: /, '')}` }; }
+  const upstream = `refs/remotes/origin/${target.slice('refs/heads/'.length)}`;
+  try {
+    return await withLockAsync(vault, deps, async () => {
+      // A sync that held the lock may have pulled the report meanwhile: no fetch needed then.
+      if (fs.existsSync(localFile)) return { local: true };
+      const fetched = git(vault, ['fetch', '--quiet', 'origin']);
+      if (fetched.status !== 0) return { error: `the vault repository could not be fetched to look for it: ${firstLine(fetched.stderr || fetched.stdout)}` };
+      const ref = git(vault, ['rev-parse', '--verify', '--quiet', `${upstream}^{commit}`]);
+      if (ref.status !== 0) return { error: `the fetch brought no ${upstream.slice('refs/remotes/'.length)} to read the report from` };
+      const tree = git(vault, ['ls-tree', '--name-only', upstream, '--', rel]);
+      if (tree.status !== 0) return { error: `the vault repository's branch could not be read: ${firstLine(tree.stderr)}` };
+      if (!tree.stdout.trim()) return { missing: true };
+      const shown = git(vault, ['show', `${upstream}:${rel}`]);
+      if (shown.status !== 0) return { error: `the report in the vault repository could not be read: ${firstLine(shown.stderr)}` };
+      return { text: shown.stdout };
+    });
+  } catch (e) {
+    if (e.stage !== 'lock') throw e;
+    return { error: 'a vault sync was running, so the vault repository could not be looked in; the next check, or the sync itself, brings the report' };
+  }
 }
 
 async function cmdCheck(opts, deps) {
@@ -991,8 +1011,10 @@ async function cmdCheck(opts, deps) {
   let fromRepo = false;
   if (fs.existsSync(nightlyFile)) text = fs.readFileSync(nightlyFile, 'utf8');
   else {
-    const remote = await upstreamNightly(vault, rel, deps);
-    if (remote.error) problems.push(`no nightly report for ${today} on this PC, and ${remote.error}`);
+    const remote = await upstreamNightly(vault, rel, deps, nightlyFile);
+    // The sync may have pulled it while the check waited for the lock.
+    if (fs.existsSync(nightlyFile)) text = fs.readFileSync(nightlyFile, 'utf8');
+    else if (remote.error) problems.push(`no nightly report for ${today} on this PC, and ${remote.error}`);
     else if (remote.missing) problems.push(`no nightly report for ${today}: the tidy didn't run or didn't finish`);
     else { text = remote.text; fromRepo = true; }
   }

@@ -224,7 +224,8 @@ Toasts carry fixed text only, never a path, a title or vault text.
   file itself, is a link, the write is refused and Blue is told. A link could otherwise send a
   note onto his private notes or anywhere on the PC. Remove the link from `mako-vault`.
 - **Where the vault can be.** The vault must be the top of a Git clone. The scripts refuse a
-  folder inside this public repository, and a clone with any remote URL (fetch or push, on any
+  folder inside this public repository, and a clone whose remote is this repository; every
+  `scripts/vault-memory.js` run also refuses a clone with any remote URL (fetch or push, on any
   remote) at this repository (issue #744).
 - **Pushes send one branch.** Every push names its target: `HEAD` to the current branch's upstream,
   which must be a branch on `origin`, with no tags and no submodules, so no `push.default`, push
