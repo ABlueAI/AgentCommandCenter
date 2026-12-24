@@ -105,7 +105,9 @@ Canva, the second app (D-172: "Google Drive first, then Canva, then Gmail"):
 | never allowed | `export-design`, `comment-on-design`, `reply-to-comment`, `upload-asset-from-url`, `import-design-from-url`, `create-folder`, `move-item-to-folder`, `resize-design`, `start-editing-transaction`, `perform-editing-operations`, `commit-editing-transaction`, `cancel-editing-transaction`, and every tool not listed above |
 
 - **No folder rule.** A design made from a candidate goes into Blue's own Canva projects, which
-  only he sees until he shares it; `buildPaneList` asks no folder id for Canva. Sharing a design
+  only he sees until he shares it (not verified: a Canva team account may set another default;
+  Blue's main chat checks it when it confirms the names); `buildPaneList` asks no folder id for
+  Canva. Sharing a design
   and inviting people are not tools Mako allows.
 - **Never allowed, and why:** editing a design (the four editing-transaction tools), moving it,
   resizing it (which copies it) and making folders change what Blue or others already see;

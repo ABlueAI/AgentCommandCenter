@@ -121,7 +121,8 @@ const GOOGLE_DRIVE = deepFreeze({
 // server names its tools with hyphens, and the claude.ai connector is assumed to be called
 // "Canva". Blue's main chat confirms them on his PC before first use; a wrong name only refuses.
 // Canva has no folder rule: a design made from a candidate goes into Blue's own Canva projects,
-// which only he sees until he shares it. Editing, moving, commenting, exporting and importing are
+// which only he sees until he shares it (not verified: a Canva team account may differ;
+// Blue's main chat checks it with the names). Editing, moving, commenting, exporting and importing are
 // never allowed: they change a design others may see, put a copy outside Canva or bring outside
 // content in.
 const CANVA = deepFreeze({

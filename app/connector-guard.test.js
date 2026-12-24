@@ -488,6 +488,7 @@ test('every never-allowed Canva tool, and every look-alike, is refused', (t) => 
   ].map((tool) => CANVA + tool);
   tools.push('mcp__claude_ai_canva__search-designs', `${DRIVE}search_files`, `${CANVA}search_files`);
   for (const tool of tools) assertDenied(call(env, hookInput(tool, {}, CANVA_SERVER)), JSON.stringify(tool));
+  assert.equal(logLines(env).length, tools.length, 'every refused call left a log line');
   assert.ok(logLines(env).every((line) => line.result === 'refused'));
 });
 
@@ -509,7 +510,11 @@ test('a Canva entry edited to widen it is refused as damaged', (t) => {
   const canva = env.list.apps[0];
   const edits = [
     ['a never-allowed Canva tool', { ...canva, tools: [...canva.tools, { name: `${CANVA}export-design`, action: 'read', args: [] }] }],
-    ['a Drive tool under Canva', { ...canva, tools: [...canva.tools, { name: `${DRIVE}share_file`, action: 'read', args: [] }] }],
+    ['a never-allowed Drive tool under Canva', { ...canva, tools: [...canva.tools, { name: `${DRIVE}share_file`, action: 'read', args: [] }] }],
+    // Each app is held to its own ceiling: a Drive tool Mako does allow, filed under Canva (which
+    // needs no argument rules), would be a Drive draft with no folder rule.
+    ['an allowed Drive draft under Canva, with no folder rule', { ...canva, tools: [...canva.tools, { name: `${DRIVE}create_file`, action: 'draft', args: [] }] }],
+    ['an allowed Drive read under Canva', { ...canva, tools: [{ name: `${DRIVE}search_files`, action: 'read', args: [] }] }],
     ['an argument rule Canva never has', { ...canva, tools: [{ ...canva.tools[0], args: [{ name: 'folderId', equals: 'x' }] }] }],
     ['the Drive server name', { ...canva, serverName: 'claude.ai Google Drive' }],
     ['another source', { ...canva, source: 'user' }],
@@ -520,4 +525,12 @@ test('a Canva entry edited to widen it is refused as damaged', (t) => {
   }
   fs.writeFileSync(env.listFile, JSON.stringify({ ...env.list, apps: [canva, canva] }));
   assertBroken(call(env, hookInput(`${CANVA}search-designs`, {}, CANVA_SERVER)), 'Canva twice');
+});
+
+test('a Canva tool filed under the Drive entry is refused as damaged', (t) => {
+  const env = setup(t, { apps: ['google-drive', 'canva'] });
+  const [drive, canva] = env.list.apps;
+  const moved = { ...drive, tools: [...drive.tools, { name: `${CANVA}search-designs`, action: 'read', args: [] }] };
+  fs.writeFileSync(env.listFile, JSON.stringify({ ...env.list, apps: [moved, canva] }));
+  assertBroken(call(env, hookInput(`${CANVA}search-designs`, {}, CANVA_SERVER)), 'Canva tool under Drive');
 });
