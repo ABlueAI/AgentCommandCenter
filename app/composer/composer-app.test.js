@@ -180,6 +180,26 @@ async function main() {
   const preloadSrc = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8').replace(/\r\n/g, '\n');
   assert(/composerDetectorRetry: \(\) => ipcRenderer\.invoke\('composer-detector-retry'\),/.test(preloadSrc), 'preload.js passes no argument to it');
 
+  process.stdout.write('Pane states reach the core (step 4c)\n');
+  const early = rig();
+  const ce = createComposerApp(early.deps);
+  assert((await ce.onPaneState('pty1', 'turn_ended')) === null && early.counts.guards === 0, 'before the build there is no core: a state is ignored and nothing is built');
+  const fedRig = rig();
+  const cf = createComposerApp(fedRig.deps);
+  assert((await cf.start()).ok === true, 'built for the pane-state case');
+  const seen = [];
+  const realOnPaneState = cf.core().onPaneState;
+  cf.core().onPaneState = (id, st) => { seen.push([id, st]); return realOnPaneState(id, st); };
+  assert((await cf.onPaneState('pty7', 'turn_ended')) === null && seen.length === 1 && seen[0][0] === 'pty7' && seen[0][1] === 'turn_ended', 'once built, the state goes to the core\'s onPaneState as given');
+  cf.core().onPaneState = () => { throw new Error('core broke'); };
+  assert((await cf.onPaneState('pty7', 'working')) === null && fedRig.logs.some((l) => l === '[composer] a pane state could not reach the dispatch core (core broke)'), 'a throw is named in Logs and never reaches the caller');
+  cf.core().onPaneState = () => Promise.reject(new Error('delivery broke'));
+  assert((await cf.onPaneState('pty7', 'turn_ended')) === null && fedRig.logs.some((l) => l.includes('(delivery broke)')), 'a rejected delivery is named in Logs too');
+  await cf.stop();
+  assert(/const laneChange = lanePaneCalls\.stateChange\(view\);\n\s+if \(laneChange\) composerApp\.onPaneState\(laneChange\.paneId, laneChange\.state\);/.test(mainSrc), 'main.js feeds pane-status\'s published views through stateChange');
+  const pub = mainSrc.indexOf('publishView: (view) => {');
+  assert(pub !== -1 && mainSrc.indexOf('lanePaneCalls.stateChange(view)', pub) < mainSrc.indexOf('return delivered;', pub), 'inside publishView, before it returns');
+
   process.stdout.write('The file\n');
   const src = fs.readFileSync(path.join(__dirname, 'composer-app.js'), 'utf8');
   assert(!/require\(\s*['"](?:node:)?net['"]\s*\)/.test(src), 'composer-app.js loads no network module (net is injected)');

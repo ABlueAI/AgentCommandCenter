@@ -969,6 +969,11 @@ app.whenReady().then(() => {
       const delivered = paneStatusPublishers.publishView(view);
       paneStatusNotifications.observe(view);
       needsYouTaskbar.observe(view);
+      // S80 part 2, step 4c: a Composer lane pane's new state goes to the dispatch core
+      // (composer/lane-pane-calls.js stateChange; composerApp ignores it until it is built and logs
+      // any failure itself). Every other pane answers null here.
+      const laneChange = lanePaneCalls.stateChange(view);
+      if (laneChange) composerApp.onPaneState(laneChange.paneId, laneChange.state);
       return delivered; // Keep renderer-delivery accounting independent of OS toast delivery.
     },
     publishSetupState: paneStatusPublishers.publishSetupState,

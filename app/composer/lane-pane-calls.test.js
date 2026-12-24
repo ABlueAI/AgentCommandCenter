@@ -143,6 +143,28 @@ function rig(o) {
     assert.equal((await adapter.status('pty9')).state, 'gone');
   });
 
+  await test('stateChange feeds each new state of a lane pane once, and nothing for any other pane', () => {
+    const r = rig();
+    assert.equal(r.calls.stateChange({ paneId: 'pty4', state: 'working', reason: null }), null, 'no lane started it');
+    r.calls.noteLanePane('pty4', FIELDS);
+    assert.deepEqual(r.calls.stateChange({ paneId: 'pty4', state: 'working', reason: null }), { paneId: 'pty4', state: 'working' });
+    assert.equal(r.calls.stateChange({ paneId: 'pty4', state: 'working', reason: null }), null, 'a repeated view is fed once');
+    assert.deepEqual(r.calls.stateChange({ paneId: 'pty4', state: 'turn ended', reason: null }), { paneId: 'pty4', state: 'turn_ended' });
+    assert.deepEqual(r.calls.stateChange({ paneId: 'pty4', state: 'failed', reason: null }), { paneId: 'pty4', state: 'stalled' });
+    assert.deepEqual(r.calls.stateChange({ paneId: 'pty4', state: 'unknown', reason: 'no-signal' }), { paneId: 'pty4', state: 'unknown' }, 'unknown stays the watch\'s own unknown, never stalled');
+    assert.deepEqual(r.calls.stateChange({ paneId: 'pty4', state: 'made-up', reason: null }), null, 'a state it doesn\'t know reads as unknown, already fed');
+    assert.deepEqual(r.calls.stateChange({ paneId: 'pty4', state: 'exited', reason: null }), { paneId: 'pty4', state: 'gone' });
+    for (const bad of [null, 'pty4', {}, { state: 'working' }, { paneId: 5, state: 'working' }]) assert.equal(r.calls.stateChange(bad), null, JSON.stringify(bad));
+  });
+
+  await test('a status() poll that sees the change first doesn\'t swallow the feed', () => {
+    const r = rig();
+    r.calls.noteLanePane('pty5', FIELDS);
+    r.views.set('pty5', { paneId: 'pty5', state: 'turn ended', reason: null });
+    assert.equal(r.calls.status('pty5').state, 'turn_ended');
+    assert.deepEqual(r.calls.stateChange(r.views.get('pty5')), { paneId: 'pty5', state: 'turn_ended' });
+  });
+
   // ---- the wiring in app/main.js --------------------------------------------------------------
   await test('main.js gives the Composer these calls, on its one write primitive and pane-status\'s view', () => {
     const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').split('\r\n').join('\n');

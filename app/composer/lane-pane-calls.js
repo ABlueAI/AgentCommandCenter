@@ -8,6 +8,8 @@
 //   calls.write(paneId, data)           { ok: true } or { ok: false, reason }
 //   calls.status(paneId)                the contract's PaneStatus, or null when no lane pane has it
 //   calls.isLanePane(paneId)
+//   calls.stateChange(view)             main.js's pane-status publishView: { paneId, state } when a lane
+//                                       pane's state changed since the last one fed, else null
 //
 // Only panes that lane-pty-start.js started for a Composer lane are reachable. A pane Blue opened
 // himself is never written to or read here, whatever id a call names: `write` refuses it as
@@ -29,6 +31,16 @@
 //                                step of part 2 (#839's TLDR), so for now it is held, not sent to
 //   unknown     -> stalled       no hook signal: a brief is never sent into a pane Mako can't read
 // A view the registry doesn't have (the pane was closed and released) is null, so "gone".
+//
+// stateChange (S80 part 2, step 4c): the feed of pane states into the dispatch core
+// (dispatch-server.js core.onPaneState), which delivers a queued brief once a lane's turn has ended
+// and keeps the lane watch's clock. It takes the view pane-status publishes, and answers only for a
+// lane pane whose state differs from the last one it answered, so a repeated view is fed once. It
+// keeps its own last state, apart from status()'s: a status() poll that saw the change first must
+// not swallow the feed. The state is status()'s, except pane-status's "unknown", which is fed as
+// lane-watch.js's own 'unknown' ("the status couldn't be read"), never as stalled: the watch keeps
+// a pane it can't read apart from one that is gone or stalled. A view that names no pane, or any
+// pane no lane started, answers null.
 //
 // Pure: no Electron, filesystem or process; main.js passes the pieces, the tests pass fakes.
 
@@ -63,7 +75,7 @@ function createLanePaneCalls(deps) {
   }
   const now = typeof d.now === 'function' ? d.now : () => Date.now();
   const iso = () => new Date(now()).toISOString().replace(/(\.\d{3})\d*Z$/, '$1Z');
-  // paneId -> { model, effort, tier, state, since }
+  // paneId -> { model, effort, tier, state, since, fed }
   const lanes = new Map();
 
   function noteLanePane(paneId, fields) {
@@ -73,7 +85,7 @@ function createLanePaneCalls(deps) {
     // The request was checked by lane-launch.js; checked again here so a status answer always fits.
     const ok = schemas.PaneStatus.pick({ model: true, effort: true, tier: true }).safeParse(picked);
     if (!ok.success) throw new TypeError('lane pane calls: the lane\'s model, effort or tier is malformed');
-    lanes.set(paneId, { ...ok.data, state: null, since: null });
+    lanes.set(paneId, { ...ok.data, state: null, since: null, fed: null });
   }
 
   function write(paneId, data) {
@@ -102,7 +114,18 @@ function createLanePaneCalls(deps) {
     return out;
   }
 
-  return Object.freeze({ noteLanePane, write, status, isLanePane: (id) => lanes.has(id) });
+  function stateChange(view) {
+    if (!view || typeof view !== 'object') return null;
+    const lane = typeof view.paneId === 'string' ? lanes.get(view.paneId) : undefined;
+    if (!lane) return null;
+    const raw = typeof view.state === 'string' && Object.prototype.hasOwnProperty.call(STATE_MAP, view.state) ? view.state : 'unknown';
+    const state = raw === 'unknown' ? 'unknown' : STATE_MAP[raw];
+    if (lane.fed === state) return null;
+    lane.fed = state;
+    return { paneId: view.paneId, state };
+  }
+
+  return Object.freeze({ noteLanePane, write, status, stateChange, isLanePane: (id) => lanes.has(id) });
 }
 
 module.exports = { createLanePaneCalls, STATE_MAP, REASON };

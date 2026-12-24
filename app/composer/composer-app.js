@@ -14,6 +14,9 @@
 //                        { ok: true, pipeName } or { ok: false, reason, detail }
 //   composer.openPane(id), closePane(id), mcpConfig(input)   the wiring's, once started
 //   composer.status()    { state, reason, wiring? } for the status line and the tests
+//   composer.onPaneState(paneId, state)   a lane pane's new state (lane-pane-calls.js stateChange), fed
+//                        to the core; before the build there is no core and no lane, so it is ignored.
+//                        A throw or a rejected delivery is named in the log, never thrown to the caller
 //   composer.retryDetector(), detectorStatus()   S93's "Try again" button (its own IPC, step 5); one
 //                        reload at a time, and a throw is answered { ok: false, reason }
 //
@@ -143,6 +146,16 @@ function createComposerApp(deps) {
     return retrying;
   }
 
+  // S80 part 2, step 4c: pane-status's state changes for lane panes reach the core, which delivers a
+  // queued brief once a lane's turn has ended. main.js calls it from pane-status's publishView, so a
+  // failure is logged here and never stops the view reaching the renderer.
+  function onPaneState(paneId, state) {
+    if (!built) return Promise.resolve(null);
+    let p;
+    try { p = Promise.resolve(built.composer.core.onPaneState(paneId, state)); } catch (e) { p = Promise.reject(e); }
+    return p.catch((e) => { log(`[composer] a pane state could not reach the dispatch core (${why(e)})`); return null; });
+  }
+
   const needBuilt = (name) => {
     if (!built) throw new Error(`composer app: ${name} before start() (${reason || 'not started'})`);
     return built.wiring;
@@ -156,6 +169,7 @@ function createComposerApp(deps) {
     stop: async () => { if (built) await built.wiring.stop(); },
     status: () => (built ? { state, reason, wiring: built.wiring.status() } : { state, reason }),
     core: () => (built ? built.composer.core : null),
+    onPaneState,
     retryDetector,
     detectorStatus: () => (built ? built.composer.detectorStatus() : { state: 'not_started', reason }),
   };
