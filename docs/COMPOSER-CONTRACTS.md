@@ -345,7 +345,14 @@ Built in `app/main.js` by S80 part 2a (PR #839), not started: `composer/composer
 listener, the pane's token (minted in memory, kept out of files and other panes' environments), its
 `--mcp-config`, the dispatch core with the Claude adapter on the launcher, Blue's approvals
 (`composer-approve`) and the pane states. Nothing calls its `start()` until the Composer pane's launch
-line (S80 part 1, PR #733). The workers' PreToolUse writes come with S80 part 2b.
+line (S80 part 1, PR #733). The workers' PreToolUse writes come with S80 part 2b: its first piece
+is `composer/write-hook.js`, a lane worker's PreToolUse hook for Write, Edit, MultiEdit and
+NotebookEdit. It sends only the written path, with the pane's own write token
+(`MAKO_WRITE_PIPE`, `MAKO_WRITE_REF`), over a named pipe to main, and allows the write only on
+main's `{"allowed":true}`. A refusal, and every case where no answer comes (no variables, no pipe,
+a closed or malformed answer, nothing within 4 seconds), blocks it with exit 2 and one reason line.
+Main's listener for it, which calls `onWorkerWrite`, and the hook's place in the lane's
+`--settings` are later steps; writes made through Bash aren't seen by it.
 
 A lane's pane (part 2a): the adapter's `launch` keeps the lane's fields in main under a single-use
 request id (`composer/lane-launch.js`) and sends the window only that id (`composer-lane-open`); the
