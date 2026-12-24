@@ -809,6 +809,8 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-knows-section { margin: 0 0 16px; }
 .mk-knows-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .mk-knows-list > li { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.mk-knows-list > li.mk-topic { flex-wrap: wrap; }
+.mk-topic-ledger { flex-basis: 100%; margin: 2px 0 0 12px; }
 .mk-knows-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mk-knows-unsure .mk-knows-text { font-style: italic; }
 .mk-knows-heading .mk-knows-text { font-weight: 600; margin-top: 6px; }
