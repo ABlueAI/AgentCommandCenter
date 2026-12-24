@@ -51,6 +51,7 @@ function rig(o) {
     log: (line) => logs.push(line),
     ...(opts.onStarted ? { onStarted: opts.onStarted } : {}),
     ...(opts.makeWorktree ? { makeWorktree: opts.makeWorktree } : {}),
+    ...('authorityLevel' in opts ? { authorityLevel: opts.authorityLevel } : {}),
   });
   return { lanes, handler, asked, starts, logs };
 }
@@ -270,6 +271,41 @@ function rig(o) {
     assert.deepEqual(await answer, { ok: false, reason: REASON.START_THREW });
   });
 
+  // ---- S80 part 2b: the lane's authority level, from main's own setting ------------------------
+  await test('a lane runs at the stored level, or medium when none is stored, as an ordinary pane would', async () => {
+    for (const [stored, want] of [['minimum', 'minimum'], ['medium', 'medium'], ['high', 'high'], [undefined, 'medium'], [null, 'medium']]) {
+      const r = rig({ authorityLevel: () => stored });
+      r.lanes.launch(req());
+      assert.equal(r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id).ok, true);
+      assert.equal(r.starts[0].opts.authority, want, String(stored));
+    }
+    const r = rig();
+    r.lanes.launch(req());
+    r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id);
+    assert.equal('authority' in r.starts[0].opts, false, 'without authorityLevel nothing is added');
+  });
+
+  await test('Maximum, an unknown level and an unreadable setting refuse the lane before any worktree is made', async () => {
+    const cases = [[() => 'maximum', REASON.AUTHORITY_MAXIMUM], [() => 'bypassPermissions', REASON.AUTHORITY_UNKNOWN],
+      [() => 7, REASON.AUTHORITY_UNKNOWN], [() => { throw new Error('settings'); }, REASON.AUTHORITY_UNREADABLE]];
+    for (const [authorityLevel, reason] of cases) {
+      let made = 0;
+      const r = rig({ authorityLevel, makeWorktree: async () => { made++; return { ok: true, dir: WT }; } });
+      const answer = r.lanes.launch(req());
+      assert.deepEqual(r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id), { ok: false, error: reason });
+      assert.equal(made, 0);
+      assert.equal(r.starts.length, 0);
+      assert.deepEqual(await answer, { ok: false, reason });
+    }
+    assert.throws(() => createLanePtyStart({ senderRefusal() {}, repoDir() {}, start() {}, validRoles: new Set(), fencedRoles: new Set(), lanes: rig().lanes, authorityLevel: 'high' }), /authorityLevel/);
+  });
+
+  await test('the renderer cannot set the lane\'s level', async () => {
+    const r = rig({ authorityLevel: () => 'minimum' });
+    r.lanes.launch(req());
+    assert.equal(r.handler.handle(TRUSTED, { authority: 'high' }, 'pty1', r.asked[0].request_id).error, REASON.RENDERER_FIELDS);
+  });
+
   // ---- the wiring in app/main.js --------------------------------------------------------------
   await test('main.js sends a pty-start naming a lane request here, and every other call to its ordinary path', () => {
     const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').split('\r\n').join('\n');
@@ -295,6 +331,7 @@ function rig(o) {
     // S80 part 2b: each lane's worktree is made by the New agent dialog's own path, and no lane is
     // ever started with worktrees switched off or in the shared checkout.
     assert.match(wiring, /makeWorktree: makeLaneWorktree/);
+    assert.match(wiring, /authorityLevel: \(\) => loadSettings\(\)\.authority,/, "the level is main's own stored setting");
     assert.doesNotMatch(wiring, /worktrees: false/);
     assert.match(main, /async function makeLaneWorktree\(repoDir, fields\) \{/);
     const laneFn = main.slice(main.indexOf('async function makeLaneWorktree('), main.indexOf('\n}\n', main.indexOf('async function makeLaneWorktree(')));

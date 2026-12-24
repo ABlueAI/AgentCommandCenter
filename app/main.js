@@ -3422,6 +3422,9 @@ const lanePtyStart = createLanePtyStart({
   start: startPtyPane,
   // S80 part 2b: each lane's pane starts in its own new worktree, never the shared checkout.
   makeWorktree: makeLaneWorktree,
+  // S80 part 2b: the lane runs at Blue's stored authority level (S10), read in main, never sent by
+  // the renderer; pty-start's applyAuthority turns it into the permission mode as for any pane.
+  authorityLevel: () => loadSettings().authority,
   log: (line) => tlog(line, 'error'),
 });
 // S80 part 2b: a Composer lane's own git worktree, made by the New agent dialog's path

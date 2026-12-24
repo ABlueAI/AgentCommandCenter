@@ -31,6 +31,13 @@
 // lane-worktree-failed, with nothing started. Without it, lane-pty-opts.js refuses every lane as
 // lane-worktree-not-wired.
 //
+// Its authority level (S80 part 2b, S10): with `authorityLevel()` given (main's own stored setting,
+// never the renderer's), the pane gets `opts.authority`, so pty-start's applyAuthority gives it the
+// same permission mode an ordinary pane at that level gets. No stored level is 'medium', the
+// renderer's own default (renderer/authority-choice.js); Maximum is refused (a lane never opens a
+// cloud session), and so is an unknown or unreadable value. It is read before the worktree is made,
+// so a refused level leaves nothing on disk.
+//
 // The lane's session id (minted by the Claude adapter, adapters.js) goes to `start` beside the
 // opts, never inside them, so pty-start's renderer-facing fields stay what they were. A lane's resume
 // is refused for now: pty-start's resume check reads only session memory's own offer, and a lane's
@@ -50,7 +57,12 @@ const REASON = Object.freeze({
   START_REFUSED: 'lane-start-refused',
   UNTRACKED: 'lane-pane-untracked',
   WORKTREE_FAILED: 'lane-worktree-failed',
+  AUTHORITY_MAXIMUM: 'lane-authority-maximum',
+  AUTHORITY_UNKNOWN: 'lane-authority-unknown',
+  AUTHORITY_UNREADABLE: 'lane-authority-unreadable',
 });
+const LOCAL_LEVELS = new Set(['minimum', 'medium', 'high']);
+const DEFAULT_LEVEL = 'medium';
 
 function isLaneDir(dir) {
   return typeof dir === 'string' && path.isAbsolute(dir) && !/[\x00-\x1f\x7f]/.test(dir);
@@ -68,6 +80,7 @@ function createLanePtyStart(deps) {
   const log = typeof d.log === 'function' ? d.log : () => {};
   if (d.onStarted !== undefined && typeof d.onStarted !== 'function') throw new TypeError('lane pty-start: onStarted must be a function');
   if (d.makeWorktree !== undefined && typeof d.makeWorktree !== 'function') throw new TypeError('lane pty-start: makeWorktree must be a function');
+  if (d.authorityLevel !== undefined && typeof d.authorityLevel !== 'function') throw new TypeError('lane pty-start: authorityLevel must be a function');
   const { lanes } = d;
 
   // Answers the lane once. A request that can't be answered any more (expired meanwhile) is logged,
@@ -103,6 +116,14 @@ function createLanePtyStart(deps) {
     const opts = { ...built.opts };
     if (rendererOpts.cols !== undefined) opts.cols = rendererOpts.cols;
     if (rendererOpts.rows !== undefined) opts.rows = rendererOpts.rows;
+    if (d.authorityLevel) {
+      let level;
+      try { level = d.authorityLevel(); } catch { return refuse(requestId, REASON.AUTHORITY_UNREADABLE, true); }
+      if (level === undefined || level === null) level = DEFAULT_LEVEL;
+      if (level === 'maximum') return refuse(requestId, REASON.AUTHORITY_MAXIMUM, true);
+      if (!LOCAL_LEVELS.has(level)) return refuse(requestId, REASON.AUTHORITY_UNKNOWN, true);
+      opts.authority = level;
+    }
     if (!d.makeWorktree) return startLane(event, opts, paneId, requestId, built, fields);
 
     let made;
