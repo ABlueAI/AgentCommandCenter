@@ -92,7 +92,8 @@ none." Do this first, before reading any other file.
       - it is a draft with CI green and the review loop not finished (no "Independent review (Opus)"
         comment since its head, or the newest one leaves a high or medium finding open. It leaves
         none open when it has a line saying none is open ("No high or medium finding is open", "No
-        high or medium is open on head …"); or every "Verdict:" line and every heading that gives
+        high or medium is open on head …") below the comment's last run heading and its last
+        count, so an earlier run's line never clears a later one; or every "Verdict:" line and every heading that gives
         a count says "no findings" or 0 critical, 0 high and 0 medium; or a "Builder's response"
         heading follows the last count and closes each counted critical, high or medium finding
         with "fixed" or "answered" (one line per finding, as many as the largest count, or one line

@@ -176,8 +176,9 @@ function facts(pr, now) {
 // have left off #699 and #748 on 2026-12-22, and both were ready."; their comments are fixtures in
 // app/test-fixtures/dispatch-pr699.json and dispatch-pr748.json):
 // 1. a line saying no high or medium is open ("No high or medium finding is open", "No high or
-//    medium is open on head `753093e`"), read only in the newest run's part: below the comment's
-//    last "run N" heading, after rule 4 has picked that run (Codex finding on c110057a);
+//    medium is open on head `753093e`"), read only in the newest run's part: after rule 4 has
+//    picked that run, below the comment's last "run N" heading and below its last count (rule 2's
+//    lines) (Codex finding on c110057a; review run 6 on a2d4e89);
 // 2. otherwise its counts: every "Verdict:" line, and every heading that gives a count ("### pr-reviewer
 //    run 4: no findings", "### security-reviewer (...): 2 findings (0 critical, 0 high, 2 medium)").
 //    Nothing is open when each says "no findings" or counts 0 critical, 0 high and 0 medium, all
@@ -195,7 +196,7 @@ const CLOSE_WORDS = /\b(?:fixed|answered|not a (?:bug|finding)|out of scope)\b/i
 //    later run's heading ("### Run 2, pr-reviewer (delta)", "### pr-reviewer, run 2") comes after the
 //    last "Builder's response" and names a higher run number than any heading above that response,
 //    that later run is the newest review, and only it is read (by rules 1 to 3).
-const RUN_HEADING = /^\s*#{2,6}\s.*\brun\s+(\d+)\b/i;
+const RUN_HEADING = /^\s*#{2,6}\s.*?\brun\s+(\d+)\b/i; // the first "run N": "run 5 (delta since run 4's input)" is run 5
 const BUILDER_RESPONSE = /^\s*#{2,6}\s*Builder['’]s response\b/i;
 function newestRun(lines) {
   let resp = -1;
@@ -261,15 +262,18 @@ function reviewLeavesNothingOpen(body) {
     return reviewLeavesNothingOpen(later.join('\n'));
   }
   const lines = text.split('\n');
-  // A "none open" line counts only below the comment's last run heading, the newest run's part
-  // (or anywhere, when the comment names no run): one above it belongs to an earlier run.
-  let lastRun = -1;
-  lines.forEach((line, i) => { if (RUN_HEADING.test(line) && !/Independent review/i.test(line)) lastRun = i; });
-  if (/^[\s*_-]*no (?:critical, )?high or medium(?: findings?)? (?:is |are )?(?:still )?open\b/im.test(lines.slice(Math.max(0, lastRun)).join('\n'))) return true;
   const counted = [];
   lines.forEach((line, i) => {
     if (/Verdict:/i.test(line) || (/^\s*#{2,6}\s/.test(line) && /\b(?:\d+|no) findings?\b/i.test(line))) counted.push({ i, line });
   });
+  // A "none open" line counts only below the comment's last run heading and below its last count
+  // (anywhere, when the comment has neither): one above them belongs to an earlier run, or to a
+  // response that a later section ("### Extra delta run", "### Final security check 4") follows
+  // (Codex finding on c110057a; review run 6 on a2d4e89).
+  let lastRun = -1;
+  lines.forEach((line, i) => { if (RUN_HEADING.test(line) && !/Independent review/i.test(line)) lastRun = i; });
+  const from = Math.max(0, lastRun, counted.length ? counted[counted.length - 1].i + 1 : 0);
+  if (/^[\s*_-]*no (?:critical, )?high or medium(?: findings?)? (?:is |are )?(?:still )?open\b/im.test(lines.slice(from).join('\n'))) return true;
   if (!counted.length) return false;
   const clean = (line) => {
     const v = /Verdict:/i.test(line) ? line.slice(line.search(/Verdict:/i) + 8) : line;

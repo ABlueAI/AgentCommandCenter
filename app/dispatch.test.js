@@ -157,6 +157,19 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     'nor does it clear run 2\'s MEDIUM when run 2 has its own response that leaves it open');
   assert(d.reviewLeavesNothingOpen(`${run1Clean}### pr-reviewer, run 2: 1 finding (0 critical, 0 high, 1 medium, 0 low)\n\n### Builder's response\n\nMEDIUM: fixed.\nNo high or medium finding is open.`),
     'run 2\'s own response saying none is open still counts');
+  // Review run 6 on a2d4e89: a later section with no run number ("### Extra delta run", a final
+  // security check) is not cleared by the response above it.
+  const extra = '### Run 2 (delta)\nVerdict: 1 finding (0 critical, 0 high, 1 medium, 0 low)\n\n### Builder\'s response\nMEDIUM: fixed.\nNo high or medium finding is open.\n\n';
+  assert(!d.reviewLeavesNothingOpen(`${extra}### Extra delta run ("One small last fix")\nVerdict: 1 finding (0 critical, 0 high, 1 medium, 0 low)`),
+    'a response\'s "none open" line does not clear a later extra delta run\'s MEDIUM (review run 6)');
+  assert(!d.reviewLeavesNothingOpen(`${extra}### Final security check 4 (fresh, whole diff)\nVerdict: 1 finding (0 critical, 0 high, 1 medium, 0 low)`),
+    'nor a later final security check\'s MEDIUM (review run 6)');
+  assert(!d.reviewLeavesNothingOpen(`${extra}### Final security check 4 (fresh, whole diff)\nVerdict: no findings`),
+    'a clean final security check below a response, with no response of its own, is read as open (fails closed: left off the Merge list, never listed wrongly)');
+  // A heading's run number is its first "run N" (review run 6 on a2d4e89): PR #674's own runs 4 and 5
+  // comment of 2026-12-24 heads run 5 "### pr-reviewer, run 5 (delta since run 4's input)".
+  const r674 = '## Independent review (Opus): runs 4 and 5\n\n### pr-reviewer, run 4 (delta)\nVerdict: 1 finding (0 critical, 0 high, 1 medium, 0 low)\nPrevious findings: 3 fixed, 1 medium still open\n\n### Builder\'s response\n- MEDIUM: fixed.\n\n### pr-reviewer, run 5 (delta since run 4\'s input)\nVerdict: 1 finding (0 critical, 0 high, 0 medium, 1 low)\nPrevious findings: 1 fixed, 0 still open\n\n### Builder\'s response\n- LOW: filed.\n\nNo high or medium is open on c110057a.';
+  assert(d.reviewLeavesNothingOpen(r674), 'run 5\'s heading naming "run 4\'s input" is still run 5, so run 4\'s "1 medium still open" is overridden (PR #674\'s real comment)');
   assert(d.reviewLeavesNothingOpen('Verdict: no findings\nPrevious findings: 4 fixed, 0 still open') && d.reviewLeavesNothingOpen('Verdict: no findings\nPrevious findings: 2 fixed, 1 open as expected (the TLDR, fixed in the body)'),
     'a "Previous findings" line with none open, or open "as expected", stays clean');
   assert(d.reviewLeavesNothingOpen('### pr-reviewer, run 1: 1 finding (0 critical, 0 high, 0 medium, 1 low)\nPrevious findings: 1 still open\n\n### pr-reviewer, run 2: no findings\nPrevious findings: 1 fixed, 0 still open'),
@@ -705,6 +718,8 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     assert(/in any comment form, no "Previous findings" line/.test(worker.replace(/\s+/g, ' ')) && /open LOW follow-ups don't count/.test(worker.replace(/\s+/g, ' '))
       && /a count above 0 with no severity given counts as open/.test(worker.replace(/\s+/g, ' ')),
       'docs/WORKER.md step 0 d reads "Previous findings" lines as the dispatcher does (PR #674 run 4)');
+    assert(/a line saying none is open \("No high or medium finding is open", "No high or medium is open on head …"\) below the comment's last run heading and its last count/.test(worker.replace(/\s+/g, ' ')),
+      'docs/WORKER.md step 0 d reads a "none open" line only below the last run heading and count (review run 6)');
     assert(/depth check as the TLDR's last part \(D-171/.test(worker) && !worker.includes('depth check at the top'), 'docs/WORKER.md: the depth check is the TLDR\'s last part (D-171)');
     assert(/stored prompt is this[\s\S]{0,200}"YOUR QUEUE" list exactly as it stands/.test(worker), 'docs/WORKER.md: the short stored prompt keeps each worker\'s YOUR QUEUE');
     const checklist = fs.readFileSync(path.join(__dirname, '..', 'BLUE-CHECKLIST.md'), 'utf8');
