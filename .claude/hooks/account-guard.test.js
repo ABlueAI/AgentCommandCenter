@@ -1807,6 +1807,17 @@ gh pr create #'`, 'gh pr create'],
     `git commit -m "\${MSG} (gh pr create later)"`,
     `echo "\${x#'"'}"`,
   ];
+  // The text scan also reads the words as bash does once it joins a line continuation and drops
+  // backslashes and quotes. Each form ends in an unclosed quote, which bash refuses to run.
+  const spelled = [
+    ['g\\h pr merge 5 "', 'gh pr merge'],
+    ['gh pr mer\\\nge 5 "', 'gh pr merge'],
+    ['g""h pr review 5 --approve \'', 'gh pr review'],
+    ['gi\'\'t pu' + 'sh origin HEAD "', 'git pu' + 'sh'],
+  ];
+  for (const [cmd, want] of spelled) {
+    assert(guard.findGuardedCommand(cmd) === want, `#840: the text scan reads ${JSON.stringify(cmd)} as ${want}`);
+  }
   // Each of the walk's conditions on its own.
   const holds = [
     [`\${x#'a}`, true], [`\${x#"a}`, true], ['${x#`a}', true], ['echo ${x', true],

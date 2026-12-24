@@ -1316,8 +1316,9 @@ function classifySimpleCommand(words, depth, mode, work) {
   return null;
 }
 
-// Plain text scan, used only when the parser met an unclosed quote, `$(` or backtick, or a heredoc
-// delimiter that never appears: it may
+// Plain text scan, used only when the parser met an unclosed quote, `$(` or backtick, a heredoc
+// delimiter that never appears, or a `${...}` holding a quote (bracedExpansionHoldsQuote); for Bash
+// it also reads the text with line continuations joined and backslashes and quotes dropped: it may
 // over-match, but never misses these spellings. A false hit on a login-dependent spelling (`git push`,
 // `gh pr create`, `gh pr ready`) costs one `gh` call and blocks only under ABlueAI. A false hit on a
 // review or merge spelling (`gh pr review`, `gh pr merge`, a `gh api` write to /reviews or /merge) blocks
@@ -1463,6 +1464,12 @@ function scanCommand(command, depth, mode, work) {
   // For PowerShell, a backtick line continuation is joined first (`git `<newline>`push`).
   if (ctx.unbalanced) {
     for (const hit of rawScanAll(mode === 'ps' ? script.replace(/`\n/g, ' ') : script, work)) hits.push(hit);
+    // Bash also joins a line continuation and drops the backslashes and quotes inside a word
+    // (`g\h`, `g""h`, `gi''t`, `mer\<newline>ge`), so the text is scanned once more without them.
+    if (mode !== 'ps') {
+      const joined = script.replace(/\\\r?\n/g, '').replace(/[\\'"]/g, '');
+      if (joined !== script) for (const hit of rawScanAll(joined, work)) hits.push(hit);
+    }
   }
   // PowerShell, fail-closed: the words of a guarded command anywhere in the script (psWordScan) get the
   // login check, after every hit above, so a review or merge command found above still wins.
