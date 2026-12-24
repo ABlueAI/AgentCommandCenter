@@ -228,7 +228,7 @@ const SCENARIOS = [
       try { stored = ctx.readSettings().uiLayout; } catch (e) { stored = `unreadable: ${e.message}`; }
       ctx.check('settings.json holds uiLayout "old"', stored === 'old', stored);
 
-      m = await ctx.launch({ githubPulls: pulls });
+      m = await ctx.launch();
       const after = await root();
       ctx.check('after a restart it opens in the old layout', after.layout === 'old', JSON.stringify(after));
       ctx.check('after a restart the tab bar is hidden', !(await m.page.locator('#makoTab-control').isVisible()));
