@@ -1768,6 +1768,15 @@ function fillSafePhraseSettings() {
   if (!body || !window.ccSafePhraseView) { appendLog('[safe-phrase] the Settings box could not be placed; Tier 3 stays refused until a phrase is set\n'); return; }
   window.ccSafePhraseView.mountSettingsBox(document, body, cc, appendLog);
 }
+// S95: the build mode switch in the top bar, next to Pause all (build-mode-switch.js). It names the
+// rail repository by its folder name, as main's build-mode channels take it.
+let buildModeSwitch = null;
+function buildModeRepo() { return state.repo ? String(state.repo).split(/[\\/]/).pop() : ''; }
+function mountBuildModeSwitch() {
+  const slot = $('#makoStatusSlot');
+  if (!slot || !window.ccBuildModeSwitch) { appendLog('[build-mode] the top-bar switch could not be placed; the mode in force still applies to every lane start\n'); return; }
+  buildModeSwitch = window.ccBuildModeSwitch.mount(document, slot, cc, buildModeRepo, appendLog);
+}
 function fillGeneralSettings() {
   const body = $('#makoSettings-general-body');
   const theme = $('#themeSelect');
@@ -1817,7 +1826,7 @@ function startShell(settings) {
     for (const a of ['data-mako-layout', 'data-mako-view', 'data-mako-tab', 'data-mako-quiet', 'data-mako-paused']) document.documentElement.removeAttribute(a);
     const shellHost = $('#makoShell'); if (shellHost) shellHost.hidden = true;
     const controlHost = $('#makoPanel-control'); if (controlHost) controlHost.hidden = false;
-    appendLog(`[shell] REFUSED: the three-tab shell did not start (${window.ccShellNav ? window.ccShellNav.reasonOf(e) : 'shell-module-missing'}${e && e.kind ? `, ${e.kind}` : ''}); the old layout stays\n`);
+    appendLog(`[shell] REFUSED: the tab shell did not start (${window.ccShellNav ? window.ccShellNav.reasonOf(e) : 'shell-module-missing'}${e && e.kind ? `, ${e.kind}` : ''}); the old layout stays\n`);
     const btn = $('#makoSettingsTopbar');
     if (btn) btn.onclick = () => { appendLog('[shell] Settings is unavailable: the shell did not start (see the line above)\n'); document.querySelector('.tab[data-tab="logs"]').click(); };
     return;
@@ -1826,6 +1835,7 @@ function startShell(settings) {
   if (settingsBtn) settingsBtn.onclick = () => shell.openSettings();
   fillGeneralSettings();
   fillSafePhraseSettings();
+  mountBuildModeSwitch();
   try {
     emblemRail = window.ccEmblemRail.createEmblemRail({
       doc: document, host: $('#makoRail'), log: (line) => appendLog(line),
@@ -1842,7 +1852,9 @@ function startShell(settings) {
     appendLog('[shell] REFUSED: the repo emblem rail did not start (rail-start-failed); use the repo picker\n');
   }
   startBrainStage();
-  startAquarium();
+  // #728: the aquarium tab is hidden (D-163 moved it to 1.2), so its tank starts only when a hand
+  // edit of settings.json shows the tab again (shell-nav.js shownTabs). Hidden, nothing is logged.
+  if (shell && shell.tabs().includes('aquarium')) startAquarium();
   // Coming back to the control room: its terminals were display:none, so refit the classic grid
   // (docked panes refit through their own observers).
   window.addEventListener('mako-shell-change', (e) => {
@@ -3085,6 +3097,7 @@ async function onRepoChange(repo) {
     renderAgents();
   }
   if (shell) shell.refreshScope();   // S66: the scope stripe names the repo in use
+  if (buildModeSwitch) buildModeSwitch.refresh(); // S95: the switch shows this repo's mode
   refreshEmblemRail();
   aquariumSync();                     // S20: the tank is named after the repo in use
   github.disabled = !state.githubUrl;

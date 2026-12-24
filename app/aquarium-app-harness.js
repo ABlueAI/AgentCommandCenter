@@ -157,7 +157,7 @@ async function scenarioTank() {
   }
 }
 async function tankSteps() {
-  await open('tank', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'aquarium' });
+  await open('tank', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'aquarium', uiShowAquarium: true });
   const out = {};
   out.reducedMotion = await run(`window.matchMedia('(prefers-reduced-motion: reduce)').matches`);
   out.mounted = await run(`!!document.getElementById('makoTank') && !!document.getElementById('makoCrewList')`);
@@ -323,7 +323,7 @@ async function tankSteps() {
 async function scenarioStatusOff() {
   control.setup = setupState('disabled');
   try {
-    await open('statusOff', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'aquarium' });
+    await open('statusOff', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'aquarium', uiShowAquarium: true });
     const out = {};
     out.toolbar = await run(`window.__t.waitFor(() => { const n = document.querySelector('[data-pane-status-setup]'); return n && n.getAttribute('data-pane-status-setup') === 'disabled'; })`);
     out.noteEmptyTank = await run(`window.__t.note()`);
@@ -359,7 +359,7 @@ async function scenarioReducedMotion() {
   dbg.attach('1.3');
   await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   try {
-    await open('reducedMotion', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'aquarium' });
+    await open('reducedMotion', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'aquarium', uiShowAquarium: true });
     const out = {};
     out.matches = await run(`window.matchMedia('(prefers-reduced-motion: reduce)').matches`);
     await run(`document.getElementById('makoTab-control').click(); true`);

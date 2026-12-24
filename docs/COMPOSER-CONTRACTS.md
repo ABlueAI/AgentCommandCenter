@@ -37,7 +37,9 @@ register these same schemas with the MCP SDK, so a tool can't drift from its con
 A **lane** (V3) is: `lane_id`, `does`, `provider` (`claude` or `codex`), `model`, `effort` (`low`,
 `medium`, `high`, `xhigh`, `max`), `model_reason`, up to 50 `files` it writes (none for a
 read-only lane, such as a review), `check`, `tier` (1, 2 or 3), `context`, and optional `after`
-(lanes it waits for). A file path is relative to the lane's repository: no leading slash or
+(lanes it waits for), `build_ahead_depth` (0 to 9: how many levels it builds ahead on unmerged
+work) and `issues` (up to 20 issue numbers it bundles); the build mode (S95) decides how far those
+two may go. A file path is relative to the lane's repository: no leading slash or
 backslash, no colon (so no drive letter or Windows alternate data stream), no `..`, no segment
 ending in a dot or a space (Windows trims those, so `.. ` could act as `..`), no control
 characters; either slash direction (Windows first). **This is a shape check only:** S77 must still
@@ -87,6 +89,8 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 | `untrusted_needs_blue` | (S92) untrusted data shaped the call: a lane of a plan proposed after untrusted input, a brief written after it at any tier, or an argument naming a stored untrusted value; it waits for Blue's "start" given after that input |
 | `trust_label_error` | (S92) a trust label couldn't be read or made, so the call stopped with the reason, never passed as trusted |
 | `not_built` | the stand-in server doesn't do this; S77 will |
+| `build_mode_limit` | (S95) the repository's build mode doesn't allow it: one lane more than its count (off 0, steady 2, full tilt 6, in that repository), a build-ahead deeper than it allows (0, 1, 2 levels), or a bundle (only full tilt, up to 5 issues) |
+| `build_mode_unreadable` | (S95) the build mode couldn't be read, so no new lane starts (never the last mode read) |
 | `lane_runs_once` | (S83, V6) a Codex review lane took its brief when it started and runs once: nothing is typed into it |
 | `facts_unreadable` | (S97) the worker's report didn't fit its fixed facts: the lane is held for Blue and its words were not passed on |
 | `words_not_stored` | (S97) the worker's words couldn't be stored: the lane is held for Blue and the words were not passed on |

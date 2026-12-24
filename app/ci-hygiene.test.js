@@ -166,6 +166,7 @@ const FLOORS = {
   undici: '7.29.1',     // fifteen advisories in 7.x: fixed in 7.29.1
   tar: '7.5.21',        // GHSA-r292-9mhp-454m: affects <= 7.5.20
   protobufjs: '7.6.5',  // GHSA-j3f2-48v5-ccww: affects 7.5.0 to 7.6.4
+  semver: '7.8.6',      // GHSA-rfgr-cjwv-66j6: affects 7.0.0 to 7.8.5 (issue #807)
 };
 for (const [name, floor] of Object.entries(FLOORS)) {
   const entry = lock.packages[`node_modules/${name}`];

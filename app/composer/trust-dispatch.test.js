@@ -80,6 +80,8 @@ function rig() {
   core = createDispatchCore({ unguardedAdaptersForTests: true,
     log, adapters: { claude: adapter }, repos: () => ['AgentCommandCenter'], sendPath,
     sleep: async (ms) => { clock.t += ms; }, now, randomId: () => `id${++ids}`, onEvent: (e) => events.push(e), worktreeOf: () => '/w/AgentCommandCenter', watch,
+    // S95: the core needs the build mode; full tilt here, so it never limits this suite's lanes.
+    buildMode: () => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, now()),
   });
   const endTurn = (id, message) => {
     fs.writeFileSync(path.join(receipts, `${id}.receipt.json`), JSON.stringify({ v: 1, at: now().toISOString(), state: 'text', message }));

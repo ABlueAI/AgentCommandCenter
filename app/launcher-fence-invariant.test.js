@@ -454,8 +454,16 @@ const REGIONS = [
     // units: the fenced-role cwd gate change above, the `let pageReaderConfig = null;` declaration, and
     // buildAgentCommand's new last argument, `pageReaderConfig`. Nothing else in the handler changed.
     // Previous pin retained: 20780 / 998e29a20205f52e30c693232c47ea8678117aeeb45f1b8340362b5698a77165
-    utf16Length: 21124,
-    sha: '58f4ebe5feb6f7a5f2bb1c271bae97a66cf86e2cef71010ab5a4fef4e6ed4ae1',
+    // Re-pinned for "Closing Mako with several agents open can crash it" (node-pty 1.2.0-beta.19),
+    // 21124 -> 21740 code units: onData sets `paneHasPrinted`, and onExit takes `exit` and, for a pane
+    // that never printed, logs paneExitBeforeOutputLine (app/pane-exit-note.js) and sends it on
+    // main-error, because beta.19 ends a failed ConPTY start as an exit where beta.12 threw to
+    // uncaughtException. That line comes after the explicit-close guard; the sender gate,
+    // classification, admission claim, command, ptyEnv block, spawn sink and failure cleanup are
+    // unchanged (app/pane-exit-note.test.js pins the new wiring).
+    // Previous pin retained: 21124 / 58f4ebe5feb6f7a5f2bb1c271bae97a66cf86e2cef71010ab5a4fef4e6ed4ae1
+    utf16Length: 21740,
+    sha: 'c6b85279fcf12c6f1cfabcb5b801335c901b242fee01befb098c1705f95412ea',
   },
 ];
 
@@ -658,7 +666,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
     'S09: a resumed record is reopened only after a successful spawn');
   assert(handler.indexOf('if (rec.ok || resumeSessionId) paneSessions.set(id, claudeSessionId);') > resumeAt,
     'S09: a resumed session counts as running even if its record could not be reopened');
-  assert(handler.indexOf('if (claudeSessionId) stopPaneSession(id, sessionMemoryMod.STOP_REASON.EXITED, claudeSessionId);') > handler.indexOf('p.onExit(() => {'),
+  assert(handler.indexOf('if (claudeSessionId) stopPaneSession(id, sessionMemoryMod.STOP_REASON.EXITED, claudeSessionId);') > handler.indexOf('p.onExit((exit) => {') && handler.indexOf('p.onExit((exit) => {') !== -1,
     'S08: the process exit closes only the session this launch started, as `exited`');
   // The three call sites outside pty-start. Each runs AFTER its kill, so recording can never block one.
   const kill = src.slice(mustFind(src, "ipcMain.on('pty-kill'", 'pty-kill'), src.indexOf('\n});', src.indexOf("ipcMain.on('pty-kill'")));
