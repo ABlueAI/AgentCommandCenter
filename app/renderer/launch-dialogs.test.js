@@ -827,3 +827,50 @@ test('S19: the Needs you jump keeps a maximize on the same pane, and nothing whe
   assert.deepEqual(JSON.parse(app.run('JSON.stringify(restores)')), [], 'nothing is restored');
   assert.deepEqual(JSON.parse(app.run('JSON.stringify(focused)')), ['pty2', 'pty1']);
 });
+
+// The first screen's "N panes to resume" button (#resumeBanner; Blue, 2026-12-23: "there is
+// nothing to resume"). Its click must focus a Resume button, never the offer's "Not now".
+function resumeApp() {
+  const app = renderer();
+  app.run('globalThis.logs = []; appendLog = (line) => logs.push(line);');
+  const tab = app.control('.tab[data-tab="terminals"]');
+  let clicks = 0;
+  tab.onclick = () => { clicks++; };
+  tab.click = () => tab.onclick();
+  const host = app.control('#resumeHost');
+  const selectors = new Map();
+  host.querySelector = (sel) => selectors.get(sel) || null;
+  return { app, host, selectors, clicks: () => clicks };
+}
+
+test('the resume banner is hidden at 0 and names the count otherwise', () => {
+  const { app } = resumeApp();
+  app.run('showResumeBanner(0)');
+  assert.equal(app.control('#resumeBanner').hidden, true);
+  assert.equal(app.control('#resumeBannerBtn').textContent, '');
+  app.run('showResumeBanner(1)');
+  assert.equal(app.control('#resumeBanner').hidden, false);
+  assert.equal(app.control('#resumeBannerBtn').textContent, '1 pane to resume');
+  app.run('showResumeBanner(3)');
+  assert.equal(app.control('#resumeBannerBtn').textContent, '3 panes to resume');
+});
+
+test('the resume banner opens Terminals and focuses the first enabled Resume button', () => {
+  const { app, selectors, clicks } = resumeApp();
+  const resume = new Element('button');
+  resume.scrollIntoView = noop;
+  selectors.set('.resume-row button.accent:not([disabled])', resume);
+  assert.equal(app.run('openResumeOffer()'), true);
+  assert.equal(clicks(), 1, 'the Terminals tab button is pressed');
+  assert.equal(resume.focused, true);
+});
+
+test('the resume banner says why when no Resume button can be pressed', () => {
+  const { app, selectors } = resumeApp();
+  selectors.set('.resume-row button.accent', new Element('button'));
+  assert.equal(app.run('openResumeOffer()'), false);
+  assert.match(app.run('logs.join("")'), /\[resume\] a pane is still starting/);
+  selectors.clear();
+  assert.equal(app.run('openResumeOffer()'), false);
+  assert.match(app.run('logs.join("")'), /\[resume\] nothing left to resume/);
+});

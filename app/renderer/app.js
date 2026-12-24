@@ -1629,9 +1629,34 @@ function buildDockviewHost(container) {
 // (app/session-resume.js) and checks every Resume again in pty-start, so a row here is only a
 // suggestion. Resume reopens the same role in the same folder with `claude --resume`; Start fresh
 // opens it with a new conversation; either way main stops offering that session.
+// The first screen's "N panes to resume" button (#resumeBanner). Mako opens on the Agents screen
+// (or the brain tab), while the offer lives on the Terminals screen, so Blue saw "nothing to resume"
+// (2026-12-23). The banner sits outside the top bar, which the three-tab layout hides off the control
+// room, so it shows on every tab. A click goes to the control room's Terminals screen and focuses the
+// offer's first button.
+function showResumeBanner(n) {
+  const banner = $('#resumeBanner');
+  const btn = $('#resumeBannerBtn');
+  if (!banner || !btn) return;
+  banner.hidden = !(n > 0);
+  btn.textContent = n > 0 ? window.ccSessionResumeView.countLabel(n) : '';
+}
+// It focuses the first Resume button that can be pressed, never the offer's "Not now" (which
+// would dismiss every pane on Enter), and says in Logs why when there is none.
+function openResumeOffer() {
+  if (!goToView('terminals', 'Terminals')) return false;
+  const host = $('#resumeHost');
+  const target = host && host.querySelector('.resume-row button.accent:not([disabled])');
+  if (target) { target.scrollIntoView({ block: 'nearest' }); target.focus(); return true; }
+  const waiting = host && host.querySelector('.resume-row button.accent');
+  appendLog(waiting ? '[resume] a pane is still starting\n' : '[resume] nothing left to resume\n');
+  return false;
+}
 async function offerResume() {
   const host = $('#resumeHost');
   if (!host || !window.ccSessionResumeView) return;
+  const bannerBtn = $('#resumeBannerBtn');
+  if (bannerBtn) bannerBtn.onclick = openResumeOffer;
   const dismiss = async (row) => {
     try {
       const result = await cc.sessionResumeDismiss(row.sessionId);
@@ -1678,6 +1703,7 @@ async function offerResume() {
     onFresh: (row) => launch(row, false),
     onDismiss: dismiss,
     onLaunchError: () => appendLog('[resume] could not start the pane\n'),
+    onCount: showResumeBanner,
   });
   let offer = null;
   try { offer = await cc.sessionResumeOffer(); } catch { offer = null; }
