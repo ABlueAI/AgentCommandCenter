@@ -86,7 +86,12 @@ async function openMap(m, { tasks = [], box = null } = {}) {
     const { mountBrainMap } = await import('./brain-map/map.js');
     window.brain = await mountBrainMap({ host, tasks: list, api: { data: window.cc.brainMapData, save: window.cc.brainMapSave, file: window.cc.brainMapFile, addFolder: window.cc.brainMapAddFolder } });
   }, [tasks, box]);
-  await m.waitFor(() => !!window.brain.page.body.dataset.ready, null, 'the nebula picture', STEP_MS);
+  // Asked by the clock, not by drawn frames: a window Windows calls hidden draws none, and the
+  // failure must say so instead of blaming the picture.
+  const state = () => m.page.evaluate(() => ({ ready: !!window.brain.page.body.dataset.ready, stop: window.brain.page.root.querySelector('#stop:not([hidden])')?.textContent || '', visible: document.visibilityState, fps: window.brain.page.body.dataset.fps || 'none yet' }));
+  let now = await state();
+  for (const end = Date.now() + STEP_MS; !now.ready && Date.now() < end; now = await state()) await new Promise((r) => setTimeout(r, 200));
+  if (!now.ready || now.stop) throw new Error(`the map did not open: ${JSON.stringify(now)}`);
 }
 const BOX = { left: '130px', top: '70px', width: '760px', height: '500px' };
 
@@ -313,27 +318,39 @@ async function edges(ctx) {
   const mount = (style, api) => page(async ([css, change]) => {
     const real = { data: window.cc.brainMapData, save: window.cc.brainMapSave, file: window.cc.brainMapFile, addFolder: window.cc.brainMapAddFolder };
     if (change === 'unsaved') real.save = async () => ({ ok: false, error: 'the disk is full' });
+    let reads = 0;
+    if (change === 'unread') real.data = async () => (reads++ ? { ok: false, error: 'the list is locked' } : window.cc.brainMapData());
     const { mountBrainMap } = await import('./brain-map/map.js');
     const host = document.getElementById('e2eMap'); Object.assign(host.style, css);
-    try { window.brain = await mountBrainMap({ host, api: real }); return 'opened'; } catch (e) { return e.message; }
+    try {
+      window.brain = await mountBrainMap({ host, api: real });
+      window.said = []; const box = window.brain.page.root.querySelector('#toast'); // every message, also one soon replaced
+      new MutationObserver(() => window.said.push(box.textContent)).observe(box, { childList: true, characterData: true, subtree: true });
+      return 'opened';
+    } catch (e) { return e.message; }
   }, [style, api]);
   // ---- closing
-  await k.esc(3); await k.hit('slot:head', 'right'); await k.click('#menu button', 'Take off the map').catch((e) => ctx.check('the menu', false, oneLine(e)));
-  const saved = await page(() => window.brain.dispose());
+  // The change and the closing in one go: the save waits a quarter of a second, so it is still waiting.
+  await k.esc(3); await k.hit('slot:head', 'right');
+  const saved = await page(async () => { [...window.brain.page.root.querySelectorAll('#menu button')].find((b) => b.textContent === 'Take off the map').click(); return window.brain.dispose(); });
   const state = JSON.parse(fs.readFileSync(k.stateFile, 'utf8'));
   ctx.check('closing the map right after a change still saves it', saved === true && state.slots.head === null, JSON.stringify([saved, state.slots]));
   await k.m.page.keyboard.press('/');
   ctx.check('a closed map leaves nothing behind', await page(() => document.getElementById('e2eMap').childElementCount === 0 && document.activeElement === document.body));
   ctx.check('a hidden box is refused, with nothing left in it', /hidden box/.test(await mount({ display: 'none' })) && await page(() => document.getElementById('e2eMap').childElementCount === 0));
   // ---- a save that fails
-  const o1 = await mount({ display: '' }, 'unsaved');
-  await k.click('#add'); await k.click('#menu button', 'Lighthouse'); await k.pause(150);
-  const said = await k.toast(), star = await page(() => { const s = window.brain.byId('slot:head'); return { error: s.error, empty: s.empty }; });
-  ctx.check('a project that could not be saved never says it is on the map, or empty', o1 === 'opened' && /Could not save this change \(the disk is full\)/.test(said) && !/is on the map/.test(said) && !!star.error && !star.empty, JSON.stringify([o1, said, star]));
+  for (const [how, reason, what] of [['unsaved', /Could not save this change \(the disk is full\)/, 'saved'], ['unread', /Could not read the projects again: the list is locked/, 'read']]) {
+    const opened = await mount({ display: '' }, how);
+    await k.click('#add'); await k.click('#menu button', 'Lighthouse'); await k.pause(700);
+    const said = await page(() => window.said), star = await page(() => { const s = window.brain.byId('slot:head'); return { error: s.error, empty: s.empty }; });
+    ctx.check(`a project that could not be ${what} never says it is on the map, or empty`, opened === 'opened' && said.some((t) => reason.test(t)) && !said.some((t) => /is on the map/.test(t)) && !!star.error && !star.empty, JSON.stringify([opened, said, star]));
+    if (how === 'unread') { await k.hit('slot:head', 'right'); await k.click('#menu button', 'Take off the map'); await k.pause(400); }
+  }
   // ---- a key file, at its star; a damaged settings file, on the screen
+  await page(() => { window.old = window.brain; });
   const o2 = await mount({}); await k.settled();
   await k.click('#add'); await k.click('#menu button', 'Lighthouse'); await k.until(() => !!window.brain.byId('lighthouse/app/config/.env'), undefined, 'the project');
-  ctx.check('opening it again replaces the old map', o2 === 'opened' && await page(() => document.getElementById('e2eMap').childElementCount === 1));
+  ctx.check('opening it again replaces the old map', o2 === 'opened' && await page(() => document.getElementById('e2eMap').childElementCount === 1 && window.old.page.closed() && window.old.page.root.querySelector('canvas') === null));
   await k.m.page.keyboard.press('/'); await k.m.page.keyboard.type('.env'); await k.m.page.keyboard.press('Enter');
   const kept = await k.until(() => /may hold a key or a password/.test(window.brain.page.root.querySelector('#file pre')?.textContent || ''), undefined, 'the refusal');
   ctx.check('a key file\'s star says why it does not open', kept, (await all('#file pre')).join());

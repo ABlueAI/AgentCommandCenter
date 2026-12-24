@@ -31,8 +31,8 @@ export async function openPage(host) {
   const close = () => {
     if (closed) return;
     closed = true;
-    for (const stop of stops) stop();
     frame.remove();
+    for (const stop of stops) stop();
     if (openIn.get(host) === close) openIn.delete(host);
   };
   openIn.set(host, close);
@@ -82,5 +82,5 @@ export async function openPage(host) {
     }, ms);
     stops.push(() => clearInterval(timer));
   }
-  return { root, body, box, size, shown, listen, every, close, closed: () => closed };
+  return { root, body, box, size, shown, listen, every, close, closed: () => closed, atClose: (fn) => { stops.push(fn); } };
 }

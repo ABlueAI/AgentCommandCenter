@@ -1,16 +1,18 @@
 'use strict';
 // Run: node app/brain-map-app.test.js
 //
-// S98: the brain map in the real Mako. Starts app/e2e/brain-map.js's five parts, two at a time, each a
-// real Mako (main, preload and page) with its own profile and made-up projects, and fails when any
-// check in any of them fails. What they check is listed in that file. Set MAKO_SHOT_DIR to a folder to
-// get its pictures.
+// S98: the brain map in the real Mako. Starts app/e2e/brain-map.js's five parts, each a real Mako
+// (main, preload and page) with its own profile and made-up projects, and fails when any check in any
+// of them fails. What they check is listed in that file. Set MAKO_SHOT_DIR to a folder to get its
+// pictures.
 
 const { spawn, execFileSync } = require('child_process');
 const path = require('path');
 
 const LIMIT_MS = 280000;
-const AT_ONCE = 2; // each draws in software, and GitHub's Windows machine has 4 cores
+// Each draws in software. On GitHub's Windows machine, two at once left one of them drawing nothing
+// for 30 seconds (CI of 8e02701), so there they take turns.
+const AT_ONCE = process.platform === 'win32' ? 1 : 2;
 const { taskkillArgs } = require('./process-tree.js');
 const PARTS = Object.keys(require('./e2e/brain-map.js').PARTS);
 
@@ -28,7 +30,7 @@ function runPart(name) {
     const t0 = Date.now();
     const args = [path.join(__dirname, 'e2e', 'brain-map.js'), '--only', name];
     if (process.env.MAKO_SHOT_DIR) args.push('--artifacts', process.env.MAKO_SHOT_DIR);
-    const child = spawn(process.execPath, args, { cwd: __dirname, windowsHide: true, env: { ...process.env, MAKO_E2E_SIDE_BY_SIDE: '1' } });
+    const child = spawn(process.execPath, args, { cwd: __dirname, windowsHide: true });
     let out = '';
     child.stdout.on('data', (c) => { out += c; });
     child.stderr.on('data', (c) => { out += c; });

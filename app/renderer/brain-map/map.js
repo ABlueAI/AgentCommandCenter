@@ -14,6 +14,7 @@ let toastT; const toast = (m, undo) => { $('toast').textContent = m; if (undo) $
 const fail = (m) => { $('stop').textContent = m; $('stop').hidden = false; };
 
 let data; try { data = await api.data(); if (data?.ok !== true) throw new Error(data?.error || 'Mako did not answer'); } catch (e) { fail('The map could not read its projects: ' + e.message); throw e; }
+if (page.closed()) throw new Error('the map was closed while it was opening');
 Object.assign(NAMES, data.state?.names);
 let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;
 const saveNow = async () => { clearTimeout(saveT); saveT = 0; try { const r = await api.save({ slots, places, names: { ...NAMES } }); if (r?.ok !== true) throw new Error(r?.error || 'Mako did not answer'); return true; } catch (e) { toast('Could not save this change (' + e.message + '). It will be gone after a restart.'); return false; } };
@@ -186,7 +187,8 @@ async function refresh() {
   if (at && !byId.get(at)) { go(outside ? 'shark' : null); return true; } focus = at ? byId.get(at) : null; chosen = open1 ? byId.get(open1) || null : null; if (!text) { showList(); $('file').scrollTop = top; } relight(); trail(); return true;
 }
 page.every(30000, refresh); if (!stars.length) toast('No projects yet. Press + to add one.');
-const brain = { sharkShown: () => scene.children.some((c) => c.type === "Group" && c.children.length > 5 && c.visible), get outside() { return outside; }, get stars() { return stars; }, get focus() { return focus; }, get slots() { return slots; }, places: () => places, go, open, where, cam, goal, byId: (id) => byId.get(id), still() { sway.t = 0; }, boxes: () => boxes, hitBody: (x, y) => { const p = page.box(); return engine.hitShark(x + p.left, y + p.top); }, refresh, page, dispose() { if (page.closed()) return Promise.resolve(true); const saved = saveT ? saveNow() : Promise.resolve(true); page.close(); clearTimeout(toastT); neb.U.map.value.dispose(); drawn.dispose(); engine.dispose(); return saved; } };
+const brain = { sharkShown: () => scene.children.some((c) => c.type === "Group" && c.children.length > 5 && c.visible), get outside() { return outside; }, get stars() { return stars; }, get focus() { return focus; }, get slots() { return slots; }, places: () => places, go, open, where, cam, goal, byId: (id) => byId.get(id), still() { sway.t = 0; }, boxes: () => boxes, hitBody: (x, y) => { const p = page.box(); return engine.hitShark(x + p.left, y + p.top); }, refresh, page, dispose() { page.close(); return left; } };
+let left = Promise.resolve(true); page.atClose(() => { if (saveT) left = saveNow(); clearTimeout(toastT); neb.U.map.value.dispose(); drawn.dispose(); engine.dispose(); });
 if (args.get('look') === 'in') go(null); else if (args.get('look')) { const s = byId.get(args.get('look')); if (s) go(s); }
 return brain;
 }

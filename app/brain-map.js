@@ -79,10 +79,13 @@ function isSecretName(rel) {
 }
 
 // Git's words without the folder paths in them: the page never gets one.
-function gitSaid(text) {
+function gitSaid(text, dir) {
   if (/not a git repository/i.test(text)) return 'it is not a git project';
   if (/dubious ownership/i.test(text)) return 'git does not trust it, because another Windows user owns the folder';
-  const said = text.replace(/'[^']*[\\/][^']*'|"[^"]*[\\/][^"]*"/g, '(a folder)').replace(/[A-Za-z]:[\\/].*|(^|\s)[\\/]\S.*/g, ' (a folder)');
+  // The folder itself first, whole, in both spellings: an apostrophe in it would end the quotes early.
+  let told = text;
+  for (const p of [dir, dir.replace(/\\/g, '/')]) told = told.split(p).join('(a folder)');
+  const said = told.replace(/'[^']*[\\/][^']*'|"[^"]*[\\/][^"]*"/g, '(a folder)').replace(/[A-Za-z]:[\\/].*|(^|\s)[\\/]\S.*/g, ' (a folder)').replace(/\s+/g, ' ');
   return sliceWhole(`git could not list it (${said.trim() || 'git gave no reason'})`, 300);
 }
 
@@ -193,7 +196,7 @@ function createBrainMap(deps) {
         if (!err) return resolve(String(stdout));
         if (err.killed) return reject(new Error('git took too long'));
         const said = String(stderr || '').trim().split(/\r?\n/)[0];
-        reject(new Error(gitSaid(said || (err.code === undefined || err.code === null ? 'git stopped' : `git stopped with ${err.code}`))));
+        reject(new Error(gitSaid(said || (err.code === undefined || err.code === null ? 'git stopped' : `git stopped with ${err.code}`), dir)));
       };
       try { d.execFile('git', ['-C', dir, ...LS_ARGS], { encoding: 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_BUFFER, windowsHide: true, env }, done); }
       catch (e) { reject(new Error(`git could not start (${why(e)})`)); }

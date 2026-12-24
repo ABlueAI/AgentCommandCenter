@@ -161,8 +161,16 @@ async function main() {
   seed(m, [{ id: 'plain', dir: plain, kind: 'git' }, { id: 'gone', dir: path.join(top, 'nowhere'), kind: 'git' }, { id: 'gonev', dir: path.join(top, 'nowhere'), kind: 'vault' }]);
   d = await m.data();
   assert(/not a git project/.test(d.roots[0].error) && /not there/.test(d.roots[1].error) && /not there/.test(d.roots[2].error) && d.files.length === 0, 'each project that cannot be read carries its reason', d.roots);
-  const failing = [[(f, a, o, cb) => cb(Object.assign(new Error('x'), { killed: true })), /too long/], [(f, a, o, cb) => cb(new Error('boom'), '', `fatal: detected dubious ownership in repository at '${light.replace(/\\/g, '/')}'`), /another Windows user owns/], [(f, a, o, cb) => cb(Object.assign(new Error(`Command failed: git -C ${light}`), { code: 128 }), '', `fatal: cannot change to '${light}': No such file`), /cannot change to \(a folder\): No such file/], [(f, a, o, cb) => cb(Object.assign(new Error('x'), { code: 128 }), '', `error: bad config line 1 in file ${light}`), /bad config line 1 in file \(a folder\)/], [(f, a, o, cb) => cb(new Error(`Command failed: git -C ${light}`), '', ''), /git stopped\)/], [() => { throw new Error('git is missing'); }, /could not start \(git is missing\)/], [(f, a, o, cb) => cb(null, 'nonsense'), /unfinished/]];
+  const failing = [[(f, a, o, cb) => cb(Object.assign(new Error('x'), { killed: true })), /too long/], [(f, a, o, cb) => cb(new Error('boom'), '', `fatal: detected dubious ownership in repository at '${light.replace(/\\/g, '/')}'`), /another Windows user owns/], [(f, a, o, cb) => cb(Object.assign(new Error(`Command failed: git -C ${light}`), { code: 128 }), '', `fatal: cannot change to '${light}': No such file`), /cannot change to '\(a folder\)': No such file/], [(f, a, o, cb) => cb(Object.assign(new Error('x'), { code: 128 }), '', `error: bad config line 1 in file ${light}`), /bad config line 1 in file \(a folder\)/], [(f, a, o, cb) => cb(new Error(`Command failed: git -C ${light}`), '', ''), /git stopped\)/], [() => { throw new Error('git is missing'); }, /could not start \(git is missing\)/], [(f, a, o, cb) => cb(null, 'nonsense'), /unfinished/]];
   for (const [execFile, re] of failing) { m = map({ deps: { execFile } }); seed(m, [{ id: 'lighthouse', dir: light, kind: 'git' }]); d = await m.data(); assert(re.test(d.roots[0].error) && d.files.length === 0 && !JSON.stringify(d.roots).includes('mako brain map'), `git failing is shown, with no path in it: ${re.source}`, d.roots); }
+
+  { // a folder with an apostrophe in its name: git's quotes end early at it
+    const odd = repo("o'brien", ['a.txt']);
+    for (const p of [odd, odd.replace(/\\/g, '/')]) {
+      m = map({ deps: { execFile: (f, a, o, cb) => cb(Object.assign(new Error('x'), { code: 128 }), '', `fatal: cannot change to '${p}': No such file`) } }); seed(m, [{ id: 'odd', dir: odd, kind: 'git' }]);
+      d = await m.data(); assert(/cannot change to '\(a folder\)': No such file/.test(d.roots[0].error) && !/brien/.test(JSON.stringify(d.roots)), 'nor when the folder name has an apostrophe', d.roots);
+    }
+  }
 
   // ---- the star cap
   const big = repo('big', [...Array.from({ length: 12 }, (_, i) => `sub/f${i}.txt`), 'top.txt', '.claude/agents/one.md']);

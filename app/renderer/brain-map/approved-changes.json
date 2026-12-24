@@ -68,8 +68,12 @@
      "const $ = (id) => document.getElementById(id), quiet = matchMedia('(prefers-reduced-motion: reduce)').matches, args = new URLSearchParams(location.search);"
     ],
     [
-     "let data; try { data = await api.data(); if (data?.ok !== true) throw new Error(data?.error || 'Mako did not answer'); } catch (e) { fail('The map could not read its projects: ' + e.message); throw e; }\nObject.assign(NAMES, data.state?.names);",
+     "let data; try { data = await api.data(); if (data?.ok !== true) throw new Error(data?.error || 'Mako did not answer'); } catch (e) { fail('The map could not read its projects: ' + e.message); throw e; }\nif (page.closed()) throw new Error('the map was closed while it was opening');\nObject.assign(NAMES, data.state?.names);",
      "let data; try { data = await (await fetch('/data')).json(); } catch { fail('The map\\'s small server is not answering. Close this page and open the map again.'); throw new Error('no data'); }"
+    ],
+    [
+     "let left = Promise.resolve(true); page.atClose(() => { if (saveT) left = saveNow(); clearTimeout(toastT); neb.U.map.value.dispose(); drawn.dispose(); engine.dispose(); });\nif (args.get('look') === 'in') go(null);",
+     "if (args.get('look') === 'in') go(null);"
     ],
     [
      "let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;\nconst saveNow = async () => { clearTimeout(saveT); saveT = 0; try { const r = await api.save({ slots, places, names: { ...NAMES } }); if (r?.ok !== true) throw new Error(r?.error || 'Mako did not answer'); return true; } catch (e) { toast('Could not save this change (' + e.message + '). It will be gone after a restart.'); return false; } };\nconst save = () => { clearTimeout(saveT); saveT = setTimeout(saveNow, 250); };\n// main reads only the projects on the map, so a change to them is saved first and then read again\nconst reread = async () => { if (!(await saveNow())) return false; try { const next = await api.data(); if (next?.ok !== true) throw new Error(next?.error || 'Mako did not answer'); data = next; return true; } catch (e) { toast('Could not read the projects again: ' + e.message); return false; } };",
@@ -200,7 +204,7 @@
      "requestAnimationFrame(tick);\nwindow.brain = {"
     ],
     [
-     "byId: (id) => byId.get(id), still() { sway.t = 0; }, boxes: () => boxes, hitBody: (x, y) => { const p = page.box(); return engine.hitShark(x + p.left, y + p.top); }, refresh, page, dispose() { if (page.closed()) return Promise.resolve(true); const saved = saveT ? saveNow() : Promise.resolve(true); page.close(); clearTimeout(toastT); neb.U.map.value.dispose(); drawn.dispose(); engine.dispose(); return saved; } };",
+     "byId: (id) => byId.get(id), still() { sway.t = 0; }, boxes: () => boxes, hitBody: (x, y) => { const p = page.box(); return engine.hitShark(x + p.left, y + p.top); }, refresh, page, dispose() { page.close(); return left; } };",
      "byId: (id) => byId.get(id), still() { sway.t = 0; }, boxes: () => boxes };"
     ],
     [

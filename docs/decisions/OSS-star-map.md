@@ -58,7 +58,8 @@ test puts the old text back and the result must have the approved checksum, so a
 even one letter fails. Two of the approved files named private folders. The list has a
 note in their place, and those two files are checked against their checksum with that note put in.
 The shark is checked twice: against Mako's own `shark-renderer.js`, and against what the approved
-page's `patch-shark.mjs` makes of it.
+page's `patch-shark.mjs` makes of it. The page's markup is checked against the
+body cut out of the approved `index.html`, not against that whole file.
 
 ## What was measured
 
