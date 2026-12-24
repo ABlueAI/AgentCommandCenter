@@ -1,7 +1,7 @@
 'use strict';
 // Run: node app/harness-report.test.js
 //
-// Issue #765, AGR-1 of docs/AUDIT-app-gate-reliability.md: when a harness wrote two JSON reports,
+// Issue #765, AGR-1 of docs/history/AUDIT-app-gate-reliability.md: when a harness wrote two JSON reports,
 // the Dockview tests sliced from the first '{' to the last '}', the slice wasn't JSON, and the
 // failure the harness had named (render-process-gone, launch-failed) was thrown away for a parser
 // complaint. These checks pin the reader that keeps it, and that both harness tests use it.
@@ -89,6 +89,17 @@ process.stdout.write('\nboth Dockview harness tests read reports this way, and t
     const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
     assert(/function emit\(payload, code\) \{\s*if \(emitted\) (return;|\{[\s\S]*?return;\s*\})\s*emitted = true;/.test(src),
       `${file}'s emit() writes at most one report`);
+  }
+}
+
+// The audit these files cite moved to docs/history/ (the A1 move); a comment that names a doc
+// keeps pointing at a file that exists.
+for (const file of ['harness-report.js', 'harness-report.test.js']) {
+  const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
+  const docs = src.match(/docs\/[\w./-]+\.md/g) || [];
+  assert(docs.length > 0, `${file} names the audit it closes`);
+  for (const doc of new Set(docs)) {
+    assert(fs.existsSync(path.join(__dirname, '..', doc)), `${file} names ${doc}, which exists`);
   }
 }
 
