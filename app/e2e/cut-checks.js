@@ -359,18 +359,6 @@ async function main() {
   const started = Date.now();
   const results = [];
   for (const s of chosen) results.push(await runScenario(s, opts));
-  // TEMPORARY DIAGNOSTIC (worker E, item 9; removed before review): on CI, run
-  // video-scout-close-cleans-up again on its own in a fresh process, as `--only` does, and print
-  // what it says, so the failure that shows only when it runs alone is seen on Windows CI.
-  if (!opts.only && process.env.GITHUB_ACTIONS === 'true') {
-    process.stdout.write('\n==== diagnostic: video-scout-close-cleans-up alone, in a fresh process ====\n');
-    const r = require('child_process').spawnSync(process.execPath, [__filename, '--only', 'video-scout-close-cleans-up'],
-      { encoding: 'utf8', timeout: 300000, windowsHide: true, cwd: process.cwd(), env: process.env });
-    process.stdout.write(String(r.stdout || ''));
-    process.stdout.write(String(r.stderr || ''));
-    process.stdout.write(`==== diagnostic end: exit ${r.status}${r.error ? `, ${oneLine(r.error)}` : ''} ====\n`);
-    results.push({ id: 'diagnostic-video-scout-alone', steps: [73], title: 'alone', checks: [{ label: 'passes alone', ok: r.status === 0, detail: `exit ${r.status}` }], error: null, skipped: null });
-  }
   const v = verdict(results, { ci: process.env.GITHUB_ACTIONS === 'true' });
   const secs = Math.round((Date.now() - started) / 1000);
   process.stdout.write(`\ncut checks: ${v.ok ? 'PASS' : 'FAIL'} in ${secs} s, ${results.length} scenario(s)\n`);
