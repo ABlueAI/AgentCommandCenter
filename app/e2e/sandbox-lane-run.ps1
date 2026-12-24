@@ -27,18 +27,20 @@
 param(
     [string]$RepoDir = 'C:\lane\repo',
     [string]$OutDir = 'C:\lane\out',
-    [string]$NodeDir = 'C:\lane\node',
-    [string]$GitDir = 'C:\lane\git',
+    [string]$NodeDir = 'C:\Program Files\nodejs',
+    [string]$GitDir = 'C:\Program Files\Git',
     [switch]$NoShutdown
 )
 
 $ErrorActionPreference = 'Stop'
 $steps = New-Object System.Collections.ArrayList
 $head = ''
+$headError = ''
 
 function Write-LaneReport {
     $report = [ordered]@{
         head = $head
+        headError = $headError
         user = $env:USERNAME
         finishedAt = (Get-Date).ToUniversalTime().ToString('o')
         steps = @($steps)
@@ -71,32 +73,51 @@ if (-not (Test-Path -LiteralPath $OutDir -PathType Container)) {
     exit 2
 }
 
-# 1. The throwaway user, or nothing runs.
-if ($env:USERNAME -ne 'WDAGUtilityAccount') {
+# 1. The throwaway user, or nothing runs. Both the environment's name and the process's own Windows
+# identity must be it: a parent process can set USERNAME, but not the token.
+$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+if ($env:USERNAME -ne 'WDAGUtilityAccount' -or $identity -notmatch '\\WDAGUtilityAccount$') {
     [void]$steps.Add([ordered]@{ id = 'sandbox-user'; exit = 3 })
     Write-LaneReport
-    [Console]::Error.WriteLine("lane-run: refused: this runs only inside Windows Sandbox as WDAGUtilityAccount, not as " + $env:USERNAME)
+    [Console]::Error.WriteLine("lane-run: refused: this runs only inside Windows Sandbox as WDAGUtilityAccount, not as " + $identity)
     exit 3
 }
 [void]$steps.Add([ordered]@{ id = 'sandbox-user'; exit = 0 })
 
 $env:PATH = "$NodeDir;$(Join-Path $GitDir 'cmd');$env:PATH"
+$headError = ''
 try {
-    # The checkout belongs to the host's user, so git needs safe.directory for it (command-line config).
-    $head = (& (Join-Path $GitDir 'cmd\git.exe') -c 'safe.directory=*' -C $RepoDir rev-parse HEAD 2>$null | Out-String).Trim()
-} catch { $head = '' }
+    # The checkout belongs to the host's user, so git needs safe.directory for it (command-line
+    # config). cmd /c keeps git's stderr away from PowerShell's error records; its output and exit
+    # code are kept in head.log, and a failure goes into the report as headError.
+    $headLog = Join-Path $OutDir 'head.log'
+    $gitExe = Join-Path $GitDir 'cmd\git.exe'
+    cmd /c "`"$gitExe`" -c safe.directory=* -C `"$RepoDir`" rev-parse HEAD > `"$headLog`" 2>&1"
+    $gitExit = $LASTEXITCODE
+    $gitOut = (Get-Content -LiteralPath $headLog -Raw -ErrorAction SilentlyContinue)
+    if ($null -eq $gitOut) { $gitOut = '' }
+    if ($gitExit -eq 0 -and $gitOut.Trim() -match '^[0-9a-f]{40}$') { $head = $gitOut.Trim() }
+    else { $headError = "git rev-parse HEAD exit $gitExit" + ': ' + ($gitOut.Trim() -split "`r?`n")[0] }
 
-$planted = Join-Path $OutDir 'planted'
-$smoke = Join-Path $OutDir 'smoke'
-New-Item -ItemType Directory -Force -Path $planted, $smoke | Out-Null
+    $planted = Join-Path $OutDir 'planted'
+    $smoke = Join-Path $OutDir 'smoke'
+    New-Item -ItemType Directory -Force -Path $planted, $smoke | Out-Null
 
-# 2. The planted failure: S72's never-boots fixture, without --expect-fail, must fail.
-Invoke-LaneStep 'planted-failure' @('e2e/first-window-smoke.js', '--app', 'e2e/fixtures/never-boots', '--artifacts', $planted)
-# 3. The first-window smoke on Mako.
-Invoke-LaneStep 'first-window-smoke' @('e2e/first-window-smoke.js', '--artifacts', $smoke)
-# 4. The cut-check scenarios; their report (cut-checks-report.json) lands in the out folder.
-Invoke-LaneStep 'cut-checks' @('e2e/cut-checks.js', '--artifacts', $OutDir)
-
-Write-LaneReport
-if (-not $NoShutdown) { shutdown.exe /s /t 0 }
+    # 2. The planted failure: S72's never-boots fixture, without --expect-fail, must fail its checks.
+    Invoke-LaneStep 'planted-failure' @('e2e/first-window-smoke.js', '--app', 'e2e/fixtures/never-boots', '--artifacts', $planted)
+    # 3. The first-window smoke on Mako.
+    Invoke-LaneStep 'first-window-smoke' @('e2e/first-window-smoke.js', '--artifacts', $smoke)
+    # 4. The cut-check scenarios; their report (cut-checks-report.json) lands in the out folder.
+    Invoke-LaneStep 'cut-checks' @('e2e/cut-checks.js', '--artifacts', $OutDir)
+} catch {
+    # Anything that ends the run early is written down; the report below then lacks the steps
+    # that never ran, and the host's report names each as "did not run".
+    Add-Content -LiteralPath (Join-Path $OutDir 'lane-run-error.log') -Value ("lane-run: " + $_.Exception.Message)
+    if (-not $headError -and -not $head) { $headError = 'lane-run stopped early: ' + $_.Exception.Message }
+} finally {
+    try { Write-LaneReport } catch {
+        Add-Content -LiteralPath (Join-Path $OutDir 'lane-run-error.log') -Value ("lane-run: could not write the report: " + $_.Exception.Message)
+    }
+    if (-not $NoShutdown) { shutdown.exe /s /t 0 }
+}
 exit 0

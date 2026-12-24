@@ -1,6 +1,6 @@
 'use strict';
 // Run (on the host, H1, never inside the sandbox):
-//   node app/e2e/sandbox-lane.js prepare --lane <empty dir> [--node <dir>] [--git <dir>]
+//   node app/e2e/sandbox-lane.js prepare --checkout <worktree to test> --lane <empty dir> [--node <dir>] [--git <dir>]
 //   node app/e2e/sandbox-lane.js report --lane <dir>
 //
 // S74 (b), part 1: the sandboxed test lane's runner (docs/PLAN-1.1.md, "S74 details"). For what
@@ -22,9 +22,15 @@
 //                    Windows account or any other real one.
 //   in\lane-input.json  what was asked: the commit, the branch it is on, and when.
 //   out\             empty; the sandbox writes lane-report.json and the E2E reports here.
-// It refuses code it can't trust: the checkout's `origin` must be this repository, the working tree
-// must be clean, and HEAD must be on one of origin's own branches (so a fork PR's head, which reaches
-// a clone only as refs/pull/N/head, is never run).
+// Host side and tested side are kept apart: `prepare` itself, the .wsb it writes and the copy of
+// lane-run.ps1 come from the copy of this file that runs, which must be a clean checkout of
+// origin/main; the commit under test is a separate checkout (`--checkout`, such as a worktree), so the
+// tested branch never chooses its own trust check, sandbox settings or logon script, and none of its
+// code runs on the host. It refuses code it can't trust: the tested checkout's `origin` must be this
+// repository, its working tree must be clean, HEAD must be on one of origin's own branches (so a fork
+// PR's head, which reaches a clone only as refs/pull/N/head, is never run), and its app/package.json
+// and app/package-lock.json must match origin/main's, because `npm ci` for it runs on the host (the
+// sandbox has no network) and so must install only what main already installs.
 //
 // Starting the sandbox (`WindowsSandbox.exe <lane>\mako-lane.wsb`) is left to whoever runs the lane
 // on H1: Windows Sandbox must be turned on there first, a step on Blue's PC, so `prepare` only prints
@@ -37,14 +43,17 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
+// Programs start through Mako's shared process boundary (absolute .exe, no shell), as the app's do.
+const helpers = require('../helper-programs.js');
 
 const REPO_SLUG = 'ABlueAI/AgentCommandCenter';
 // Paths inside the sandbox. Windows Sandbox maps each host folder to the SandboxFolder given.
 const SANDBOX = {
   repo: 'C:\\lane\\repo',
-  node: 'C:\\lane\\node',
-  git: 'C:\\lane\\git',
+  // Node and Git go where Mako's helper-programs.js looks for them (it never reads PATH), so Mako
+  // and the cut checks find them inside the sandbox as on a PC.
+  node: 'C:\\Program Files\\nodejs',
+  git: 'C:\\Program Files\\Git',
   input: 'C:\\lane\\in',
   output: 'C:\\lane\\out',
 };
@@ -53,10 +62,12 @@ const INPUT_FILE = 'lane-input.json';
 const REPORT_FILE = 'lane-report.json';
 const WSB_FILE = 'mako-lane.wsb';
 // The lane's steps, in the order lane-run.ps1 runs them. `expect` is the exit code that passes:
-// the planted failure must fail (it is S72's broken fixture app, run WITHOUT --expect-fail).
+// the planted failure must fail its checks (S72's broken fixture app, run WITHOUT --expect-fail):
+// exit 1, first-window-smoke's verdict code, with its own report saying not ok; a crash, a bad
+// argument (exit 2), a missing node (9009) or a step that threw (-1) proves nothing and fails.
 const STEPS = [
   { id: 'sandbox-user', expect: 'zero', what: 'the script runs as WDAGUtilityAccount, the sandbox\'s throwaway user' },
-  { id: 'planted-failure', expect: 'nonzero', what: 'the first-window smoke on the never-boots fixture fails, as planted' },
+  { id: 'planted-failure', expect: 'planted', what: 'the first-window smoke on the never-boots fixture fails its checks (exit 1 and its own report says so), as planted' },
   { id: 'first-window-smoke', expect: 'zero', what: 'the first-window smoke on Mako passes' },
   { id: 'cut-checks', expect: 'zero', what: 'the cut-check scenarios (S74 (a)) pass' },
 ];
@@ -71,7 +82,7 @@ function isWindowsAbsolute(p) {
 }
 
 // Lower-cased, no trailing backslash, for "is one folder inside another" checks.
-function norm(p) { return p.replace(/[\\/]+$/, '').toLowerCase(); }
+function norm(p) { return path.win32.normalize(p).replace(/[\\/]+$/, '').toLowerCase(); }
 function inside(child, parent) {
   const c = norm(child); const p = norm(parent);
   return c === p || c.startsWith(p + '\\');
@@ -136,17 +147,32 @@ function isThisRepo(url) {
   return !!m && m[1].toLowerCase() === REPO_SLUG.toLowerCase();
 }
 
-// Trust check on the checkout, through an injected git runner so the test needs no repository.
-// git(args) returns { status, stdout }. Returns { ok, problems, head, branch }.
+// One git call's failure, with git's own reason when it gave one.
+function gitFailure(args, r) {
+  const why = (r && r.error && r.error.message) || String((r && r.stderr) || '').split(/\r?\n/).find(Boolean) || '';
+  return `git ${args.join(' ')} failed (exit ${r ? r.status : 'none'})${why ? `: ${why.slice(0, 200)}` : ''}`;
+}
+
+// Trust check on the tested checkout, through an injected git runner so the test needs no repository.
+// git(args) returns { status, stdout, stderr, error }. Returns { ok, problems, head, branch }.
 function checkTrusted(git) {
   const problems = [];
   const run = (args) => {
     const r = git(args) || {};
-    if (r.status !== 0) { problems.push(`git ${args.join(' ')} failed (exit ${r.status})`); return null; }
+    if (r.status !== 0) { problems.push(gitFailure(args, r)); return null; }
     return String(r.stdout || '');
   };
   const url = run(['remote', 'get-url', 'origin']);
   if (url !== null && !isThisRepo(url)) problems.push(`origin is not ${REPO_SLUG} (${url.trim()})`);
+  // refs/remotes/origin/* must hold origin's branches only: a clone that also fetches PR heads
+  // (+refs/pull/*/head:refs/remotes/origin/pr/*) would make a fork PR's head look like a branch.
+  const fetch = run(['config', '--get-all', 'remote.origin.fetch']);
+  if (fetch !== null) {
+    const specs = fetch.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    if (specs.length !== 1 || specs[0] !== '+refs/heads/*:refs/remotes/origin/*') {
+      problems.push(`origin's fetch setting must be +refs/heads/*:refs/remotes/origin/* alone, not ${JSON.stringify(specs)}`);
+    }
+  }
   const dirty = run(['status', '--porcelain', '--untracked-files=normal']);
   if (dirty !== null && dirty.trim()) problems.push('the working tree has changes; the lane runs only committed code');
   const headOut = run(['rev-parse', 'HEAD']);
@@ -160,45 +186,84 @@ function checkTrusted(git) {
     if (!own.length) problems.push('HEAD is on none of origin\'s branches (a fork PR\'s head is never run)');
     else branch = (own.find((s) => s === 'refs/remotes/origin/main') || own[0]).replace('refs/remotes/origin/', '');
   }
+  // `npm ci` for the tested checkout runs on the host, so its dependencies must be main's.
+  const deps = git(['diff', '--quiet', 'origin/main', 'HEAD', '--', 'app/package.json', 'app/package-lock.json']) || {};
+  if (deps.status === 1) problems.push('app/package.json or app/package-lock.json differs from origin/main (its npm ci would run new install scripts on the host)');
+  else if (deps.status !== 0) problems.push(gitFailure(['diff', '--quiet', 'origin/main', 'HEAD', '--', 'app/package.json', 'app/package-lock.json'], deps));
   return { ok: problems.length === 0, problems, head, branch };
 }
 
+// The copy of this file that runs must be a clean checkout of origin/main: it chooses the trust
+// check, the .wsb and the logon script, so the branch under test never does.
+function checkRunner(git) {
+  const problems = [];
+  const one = (args) => {
+    const r = git(args) || {};
+    if (r.status !== 0) { problems.push(`runner: ${gitFailure(args, r)}`); return null; }
+    return String(r.stdout || '').trim();
+  };
+  const head = one(['rev-parse', 'HEAD']);
+  const main = one(['rev-parse', 'origin/main']);
+  if (head !== null && main !== null && head !== main) problems.push(`runner: this copy of sandbox-lane.js is at ${head}, not origin/main (${main}); run it from main's checkout`);
+  const dirty = one(['status', '--porcelain', '--untracked-files=normal']);
+  if (dirty) problems.push('runner: this copy of sandbox-lane.js has uncommitted changes');
+  return problems;
+}
+
+// Shown in a comment the agent account posts, so only plain, short text from the sandbox gets in:
+// no Markdown that breaks out of the line, no @-mention, no handle.
+function plain(v, max = 200) {
+  return String(v == null ? '' : v).replace(/[`@<>\[\]\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+const isSha = (v) => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
+
 // The lane's verdict from what the sandbox wrote. Pure.
-// laneReport: { head, steps: [{ id, exit }] } (lane-report.json); cutReport: cut-checks-report.json.
-function laneVerdict({ input, laneReport, cutReport }) {
+// laneReport: { head, headError, steps: [{ id, exit }] } (lane-report.json); cutReport:
+// cut-checks-report.json; plantedReport: the planted run's smoke-report.json; errors: read errors.
+function laneVerdict({ input, laneReport, cutReport, plantedReport, errors = {} }) {
   const failures = [];
-  if (!input || !input.head) failures.push(`${INPUT_FILE} is missing or has no commit`);
+  if (!input || !isSha(input.head)) failures.push(`${INPUT_FILE}: ${errors.input || 'has no commit'}`);
   if (!laneReport || !Array.isArray(laneReport.steps)) {
-    failures.push(`${REPORT_FILE} is missing or unreadable: the sandbox didn't finish`);
+    failures.push(`${REPORT_FILE}: ${errors.laneReport || 'has no steps'}; the sandbox didn't finish`);
     return { ok: false, failures };
   }
-  if (input && input.head && laneReport.head !== input.head) {
-    failures.push(`the sandbox ran ${laneReport.head || 'no commit'}, not the asked-for ${input.head}`);
+  if (!isSha(laneReport.head)) {
+    failures.push(`the sandbox could not read its commit${laneReport.headError ? ` (${plain(laneReport.headError)})` : ''}`);
+  } else if (input && isSha(input.head) && laneReport.head !== input.head) {
+    failures.push(`the sandbox ran ${laneReport.head}, not the asked-for ${input.head}`);
   }
   for (const step of STEPS) {
     const got = laneReport.steps.find((s) => s && s.id === step.id);
     if (!got || !Number.isInteger(got.exit)) { failures.push(`${step.id}: did not run`); continue; }
-    const pass = step.expect === 'zero' ? got.exit === 0 : got.exit !== 0;
-    if (!pass) failures.push(`${step.id}: exit ${got.exit}, but ${step.what}`);
+    if (step.expect === 'zero') { if (got.exit !== 0) failures.push(`${step.id}: exit ${got.exit}, but ${step.what}`); continue; }
+    // The planted failure: exit 1, the smoke's verdict code, and its own report on the fixture saying not ok.
+    if (got.exit !== 1) failures.push(`${step.id}: exit ${got.exit}, not 1, so it failed for some other reason than its checks; ${step.what}`);
+    else if (!plantedReport || plantedReport.ok !== false || !/never-boots$/.test(String(plantedReport.app || '').replace(/[\\/]+$/, ''))) {
+      failures.push(`${step.id}: exit 1, but its smoke-report.json ${errors.plantedReport || 'does not show the never-boots fixture failing'}`);
+    }
   }
   const unknown = laneReport.steps.filter((s) => !s || !STEPS.some((x) => x.id === s.id));
-  if (unknown.length) failures.push(`unknown step(s) in the report: ${unknown.map((s) => JSON.stringify(s && s.id)).join(', ')}`);
+  if (unknown.length) failures.push(`unknown step(s) in the report: ${unknown.map((s) => plain(s && s.id, 60)).join(', ')}`);
   // On a PC cut-checks.js lets a scenario skip; in the lane, as on CI, a skip is a failure.
-  if (!cutReport || !Array.isArray(cutReport.results)) failures.push('cut-checks-report.json is missing or unreadable');
+  if (!cutReport || !Array.isArray(cutReport.results)) failures.push(`cut-checks-report.json: ${errors.cutReport || 'has no results'}`);
   else {
     if (cutReport.results.length === 0) failures.push('cut-checks ran no scenario');
-    for (const r of cutReport.results) if (r && r.skipped) failures.push(`cut-checks: ${r.id} was skipped (${r.skipped})`);
+    for (const r of cutReport.results) if (r && r.skipped) failures.push(`cut-checks: ${plain(r.id, 60)} was skipped (${plain(r.skipped)})`);
   }
   return { ok: failures.length === 0, failures };
 }
 
-// The PR comment the agent account posts. Pure; it repeats only the lane's own outputs.
+// The PR comment the agent account posts. Pure; it repeats only the lane's own outputs, cleaned.
 function formatReport({ input, laneReport, cutReport }, v) {
   const lines = [];
   lines.push(`## Sandboxed test lane (S74 (b)): ${v.ok ? 'PASS' : 'FAIL'}`);
   lines.push('');
-  lines.push(`- Commit: \`${(input && input.head) || 'unknown'}\` on \`${(input && input.branch) || 'unknown'}\`, prepared ${(input && input.preparedAt) || 'unknown'}.`);
-  lines.push('- Where: Windows Sandbox, as `WDAGUtilityAccount`, no network, checkout read-only; discarded when it closed.');
+  const head = input && isSha(input.head) ? input.head : 'unknown';
+  lines.push(`- Commit: \`${head}\` on \`${plain(input && input.branch, 100) || 'unknown'}\`, prepared ${plain(input && input.preparedAt, 40) || 'unknown'}.`);
+  const userOk = laneReport && Array.isArray(laneReport.steps) && laneReport.steps.some((st) => st && st.id === 'sandbox-user' && st.exit === 0);
+  lines.push(userOk
+    ? '- Where: Windows Sandbox, as `WDAGUtilityAccount`, no network, checkout read-only; discarded when it closed.'
+    : '- Where: not confirmed: the script did not pass its sandbox-user check.');
   if (laneReport && Array.isArray(laneReport.steps)) {
     for (const step of STEPS) {
       const got = laneReport.steps.find((s) => s && s.id === step.id);
@@ -208,81 +273,109 @@ function formatReport({ input, laneReport, cutReport }, v) {
   if (cutReport && Array.isArray(cutReport.results)) {
     const n = cutReport.results.length;
     const failed = cutReport.results.filter((r) => r && (r.error || (r.checks || []).some((c) => !c.ok))).length;
-    lines.push(`- Cut-check scenarios: ${n} ran, ${failed} failed, in ${cutReport.seconds} s.`);
+    const secs = Number.isFinite(cutReport.seconds) ? `${cutReport.seconds} s` : 'an unknown time';
+    lines.push(`- Cut-check scenarios: ${n} ran, ${failed} failed, in ${secs}.`);
   }
   if (!v.ok) {
     lines.push('');
     lines.push('Failures:');
-    for (const f of v.failures) lines.push(`- ${f}`);
+    for (const f of v.failures) lines.push(`- ${plain(f, 400)}`);
   }
   return lines.join('\n') + '\n';
 }
 
+// { value, error }: a missing file and a broken one are told apart, never both read as "no report".
 function readJson(file) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
+    return { value: null, error: e && e.code === 'ENOENT' ? 'is missing' : `is unreadable: ${e.message}` };
+  }
+  try { return { value: JSON.parse(text.replace(/^\uFEFF/, '')), error: null }; } catch (e) {
+    return { value: null, error: `is not valid JSON: ${String(e.message).split('\n')[0].slice(0, 200)}` };
+  }
 }
 
 function parseArgs(argv) {
   const [cmd, ...rest] = argv;
   if (cmd !== 'prepare' && cmd !== 'report') throw new Error('first argument must be prepare or report');
-  const out = { cmd, lane: null, node: null, git: null };
+  const out = { cmd, lane: null, checkout: null, node: null, git: null };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     const v = rest[i + 1];
-    if (a === '--lane' || a === '--node' || a === '--git') {
+    if (a === '--lane' || a === '--checkout' || a === '--node' || a === '--git') {
       if (typeof v !== 'string' || !v || v.startsWith('--')) throw new Error(`${a} needs a value`);
       out[a.slice(2)] = v; i++;
     } else throw new Error(`unknown argument: ${a}`);
   }
   if (!out.lane) throw new Error('--lane is required');
-  if (cmd === 'report' && (out.node || out.git)) throw new Error('report takes only --lane');
+  if (cmd === 'prepare' && !out.checkout) throw new Error('prepare needs --checkout <the checkout to test>, separate from this main copy');
+  if (cmd === 'report' && (out.node || out.git || out.checkout)) throw new Error('report takes only --lane');
   return out;
 }
 
-// The folder holding a program found on PATH (node.exe's folder; Git's install root, above cmd\).
-function whereIs(exe) {
-  const r = spawnSync('where.exe', [exe], { encoding: 'utf8', windowsHide: true });
-  if (r.status !== 0 || !r.stdout) return null;
-  return r.stdout.split(/\r?\n/).map((s) => s.trim()).find(Boolean) || null;
+// Everything prepare checks before it writes a file. Pure apart from what it is given:
+// gitAt(dir) returns a git runner for that folder; exists(p) and isEmptyOrMissing(p) read the disk.
+function planPrepare({ runnerRoot, checkout, nodeDir, gitDir, laneDir, gitAt, exists, isEmptyOrMissing }) {
+  const problems = checkHostPaths({ checkout, nodeDir, gitDir, laneDir });
+  if (isWindowsAbsolute(runnerRoot) && isWindowsAbsolute(checkout) && (inside(checkout, runnerRoot) || inside(runnerRoot, checkout))) {
+    problems.push('checkout: must be a separate folder from this main copy (a worktree of the tested commit)');
+  }
+  if (problems.length) return { problems };
+  if (!exists(path.win32.join(nodeDir, 'node.exe'))) problems.push(`node: no node.exe in ${nodeDir}`);
+  if (!exists(path.win32.join(gitDir, 'cmd', 'git.exe'))) problems.push(`git: no cmd\\git.exe in ${gitDir}`);
+  if (!exists(path.win32.join(checkout, 'app', 'node_modules', 'electron'))) problems.push('checkout: no app\\node_modules (run npm ci in its app folder first; the sandbox has no network)');
+  if (!isEmptyOrMissing(laneDir)) problems.push(`lane: ${laneDir} is not empty (use a new folder per run)`);
+  problems.push(...checkRunner(gitAt(runnerRoot)));
+  const trust = checkTrusted(gitAt(checkout));
+  problems.push(...trust.problems);
+  return { problems, trust };
 }
 
-function prepare(opts, { repoRoot }) {
+function prepare(opts, { runnerRoot }) {
   if (process.platform !== 'win32') throw new Error('prepare runs on Windows only (the lane is Windows Sandbox)');
-  const nodeDir = opts.node || path.dirname(process.execPath);
-  let gitDir = opts.git;
+  const nodeDir = path.resolve(opts.node || path.dirname(process.execPath));
+  let gitDir = opts.git && path.resolve(opts.git);
   if (!gitDir) {
-    const gitExe = whereIs('git.exe');
-    if (!gitExe) throw new Error('git.exe is not on PATH; pass --git <Git for Windows folder>');
-    gitDir = path.resolve(path.dirname(gitExe), '..');
+    const found = helpers.resolve('git');
+    if (!found.ok) throw new Error(`Git for Windows was not found (${found.reason}); pass --git <its folder>`);
+    gitDir = path.resolve(path.dirname(found.exe), '..');
   }
   const laneDir = path.resolve(opts.lane);
-  const problems = checkHostPaths({ checkout: repoRoot, nodeDir, gitDir, laneDir });
-  if (!fs.existsSync(path.join(nodeDir, 'node.exe'))) problems.push(`node: no node.exe in ${nodeDir}`);
-  if (!fs.existsSync(path.join(gitDir, 'cmd', 'git.exe'))) problems.push(`git: no cmd\\git.exe in ${gitDir}`);
-  if (!fs.existsSync(path.join(repoRoot, 'app', 'node_modules', 'electron'))) problems.push('the checkout has no app\\node_modules (run npm ci in app first; the sandbox has no network)');
-  if (fs.existsSync(laneDir) && fs.readdirSync(laneDir).length) problems.push(`lane: ${laneDir} is not empty (use a new folder per run)`);
-  const git = (args) => spawnSync(path.join(gitDir, 'cmd', 'git.exe'), ['-C', repoRoot, ...args], { encoding: 'utf8', windowsHide: true });
-  const trust = checkTrusted(git);
-  problems.push(...trust.problems);
+  const checkout = path.resolve(opts.checkout);
+  const gitAt = (dir) => (args) => helpers.spawnSync(path.join(gitDir, 'cmd', 'git.exe'), ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true });
+  const isEmptyOrMissing = (p) => !fs.existsSync(p) || fs.readdirSync(p).length === 0;
+  const { problems, trust } = planPrepare({ runnerRoot, checkout, nodeDir, gitDir, laneDir, gitAt, exists: fs.existsSync, isEmptyOrMissing });
   if (problems.length) throw new Error(problems.join('\n  '));
 
   fs.mkdirSync(path.join(laneDir, 'in'), { recursive: true });
   fs.mkdirSync(path.join(laneDir, 'out'), { recursive: true });
+  // The logon script is this main copy's, never the tested checkout's.
   fs.copyFileSync(path.join(__dirname, 'sandbox-lane-run.ps1'), path.join(laneDir, 'in', RUN_SCRIPT));
   const input = { head: trust.head, branch: trust.branch, preparedAt: new Date().toISOString() };
   fs.writeFileSync(path.join(laneDir, 'in', INPUT_FILE), JSON.stringify(input, null, 2) + '\n');
   const wsb = path.join(laneDir, WSB_FILE);
-  fs.writeFileSync(wsb, buildWsb({ checkout: repoRoot, nodeDir, gitDir, laneDir }));
+  fs.writeFileSync(wsb, buildWsb({ checkout, nodeDir, gitDir, laneDir }));
   return { wsb, input };
 }
 
-function report(opts) {
-  const laneDir = path.resolve(opts.lane);
-  const parts = {
-    input: readJson(path.join(laneDir, 'in', INPUT_FILE)),
-    laneReport: readJson(path.join(laneDir, 'out', REPORT_FILE)),
-    cutReport: readJson(path.join(laneDir, 'out', 'cut-checks-report.json')),
+function readLane(laneDir) {
+  const files = {
+    input: path.join(laneDir, 'in', INPUT_FILE),
+    laneReport: path.join(laneDir, 'out', REPORT_FILE),
+    cutReport: path.join(laneDir, 'out', 'cut-checks-report.json'),
+    plantedReport: path.join(laneDir, 'out', 'planted', 'smoke-report.json'),
   };
+  const parts = { errors: {} };
+  for (const [k, f] of Object.entries(files)) {
+    const r = readJson(f);
+    parts[k] = r.value;
+    if (r.error) parts.errors[k] = r.error;
+  }
+  return parts;
+}
+
+function report(opts) {
+  const parts = readLane(path.resolve(opts.lane));
   const v = laneVerdict(parts);
   return { v, text: formatReport(parts, v) };
 }
@@ -292,7 +385,7 @@ function main(argv) {
   try { opts = parseArgs(argv); } catch (e) { process.stderr.write(`sandbox-lane: ${e.message}\n`); return 2; }
   try {
     if (opts.cmd === 'prepare') {
-      const { wsb, input } = prepare(opts, { repoRoot: path.resolve(__dirname, '..', '..') });
+      const { wsb, input } = prepare(opts, { runnerRoot: path.resolve(__dirname, '..', '..') });
       process.stdout.write(`sandbox-lane: prepared ${input.head} (${input.branch}).\n`);
       process.stdout.write(`Start it with: WindowsSandbox.exe "${wsb}"\n`);
       process.stdout.write(`When the sandbox has closed: node app/e2e/sandbox-lane.js report --lane "${path.dirname(wsb)}"\n`);
@@ -311,6 +404,6 @@ if (require.main === module) process.exit(main(process.argv.slice(2)));
 
 module.exports = {
   SANDBOX, STEPS, REPORT_FILE, INPUT_FILE, RUN_SCRIPT,
-  xmlEscape, isWindowsAbsolute, checkHostPaths, buildWsb, isThisRepo, checkTrusted,
-  laneVerdict, formatReport, parseArgs, main,
+  xmlEscape, isWindowsAbsolute, checkHostPaths, buildWsb, isThisRepo, checkTrusted, checkRunner,
+  planPrepare, plain, laneVerdict, formatReport, readJson, readLane, parseArgs, main,
 };
