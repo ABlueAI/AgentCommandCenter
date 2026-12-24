@@ -21,7 +21,9 @@
 //            (shown to Blue by the dispatch server's warning event); a check that can't run holds
 //            the receipt back as "unreadable" with why 'read_error' (Mako's own failure, so the lane
 //            watch tells Blue and doesn't charge the worker; contracts.js, lane-watch.js). An
-//            unreadable receipt's reason, which can quote worker text, is checked the same way.
+//            unreadable receipt's reason, which can quote worker text, is checked the same way, and
+//            so are a Codex review card's finding lines and reason (#771). A Codex review whose check
+//            can't run is held as read_error with a running card, read again at the next tick.
 //   start    a Codex review lane takes its whole brief at start (opts.brief, adapters.js), and resume
 //            re-runs the brief start recorded: that brief is masked the same way before the adapter
 //            sees it, and refused with llm_guard_refused (nothing launched) when masking can't run
@@ -300,13 +302,10 @@ function guardAdapter(adapter, guard, notify) {
     }
     const warnings = withNote(withNote([...(r.warnings || []), reason], note), downNote);
     // An unreadable receipt keeps its own state and cause; only its unchecked reason is replaced.
-    // Its card, if Codex's words were on it, becomes a failed card that holds only Mako's reason.
-    if (!whole) {
-      const failedCard = card
-        ? { review_card: reviewCard({ lane_id: r.review_card.lane_id, result: { receipt_state: 'unreadable', reason } }) }
-        : {};
-      return { ...r, ...(own !== null ? { reason } : {}), ...failedCard, warnings };
-    }
+    // A Codex review's card with Codex's words on it is held like an ok one below (running, with
+    // why 'read_error'), so the dispatch core reads it again at the next tick and shows the checked
+    // result once the check runs, rather than a final card that never comes back.
+    if (!whole && !card) return { ...r, reason, warnings };
     const { receipt, ...rest } = r; // eslint-disable-line no-unused-vars
     // A Codex review's card was built from the unchecked receipt (it may say "passed"): it goes back
     // to running, as for Mako's own read error, so Blue sees no result before the check succeeds.
