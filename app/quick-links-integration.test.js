@@ -177,9 +177,12 @@ assert(JSON.stringify(devWithoutNoUndef) === JSON.stringify({ ...basePkg.devDepe
 // hasInstallScript flag npm writes for the app's postinstall. Those four entries must match the
 // audited version, registry tarball and integrity below exactly; any other lockfile change still
 // fails here, and so does any later move of these four until this list is updated with it.
-// S36 advances Electron to 42.11.16 and pins its root manifest entry exactly.
+// S36 advances Electron to 42.11.16 and pins its root manifest entry exactly. Issue #807 adds semver,
+// moved to 7.8.6 inside its existing ranges (Dependabot's #794 bump; 7.8.5 has advisory GHSA-rfgr-cjwv-66j6,
+// moderate), recorded in docs/DEPENDENCY-ADVISORIES.md.
 const AUDIT_FIX = {
   'node_modules/electron': ['42.11.16', 'sha512-CHCEsZbWm9zspEnYsro+g8FFllh0e82A1Jtofi/XqPs/XqlrpDPdLP0OhzfhG/IkxNXQ8iHEoYms+wVepZNzZA=='],
+  'node_modules/semver': ['7.8.6', 'sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw=='],
   'node_modules/protobufjs': ['7.6.6', 'sha512-dYDWdjSl5RNb7SgPxGQcRU+GtvP7s2fpkrY0r432PcOIaZ0/rBcxEZnQN67iJhFuQiVw754JDoPruPCNdGsbjg=='],
   'node_modules/tar': ['7.5.22', 'sha512-MFO/QzvtAOmJbkhOaCTvbGcFN9L9b+JunIsDwaKljSOdcLMea3NJ1k9Usz/rjdfSXTq4dfzfeS7W4p4YOAAHeA=='],
   'node_modules/undici': ['7.30.1', 'sha512-03KrMbjIFDWQR5RNPrSw3bd1r12JpyFQl9/yxjUbJtqkjmllqC5lFjZh6ujeuJCKr8EOQvRW872Oy/az+nLYxg=='],
@@ -313,7 +316,7 @@ const withoutOwnVersion = (lockText) => {
   return JSON.stringify(lock);
 };
 assert(withoutOwnVersion(read('package-lock.json')) === withoutOwnVersion(fromBase('package-lock.json')),
-  'package-lock.json has no dependency delta from base beyond the S02 audit fix, S15\'s three entries, S36\'s Electron pin, #162\'s ipaddr.js, S72\'s playwright-core, S75\'s MCP SDK, S93\'s Defender and the no-undef test\'s ESLint');
+  'package-lock.json has no dependency delta from base beyond the S02 audit fix, #807\'s semver, S15\'s three entries, S36\'s Electron pin, #162\'s ipaddr.js, S72\'s playwright-core, S75\'s MCP SDK, S93\'s Defender and the no-undef test\'s ESLint');
 const requiredTests = [
   'quick-links-policy.test.js', 'quick-links-store.test.js', 'quick-links-ipc.test.js',
   'quick-links-integration.test.js', 'renderer/quick-links-view.test.js',

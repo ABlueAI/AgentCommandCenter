@@ -5,6 +5,31 @@ What `npm audit` reports for `app/package-lock.json`, and what was done about ea
 
 ## Result
 
+### Issue #807: semver 7.8.6 (2026-12-24)
+
+`semver` moved from 7.8.5 to 7.8.6 in `app/package-lock.json` only, inside the ranges its users
+(`sharp`, `global-agent`, `@electron/get`) already allow; `app/package.json` is unchanged. It is
+the semver half of Dependabot's #794, which the app tests refused because nothing set the move aside.
+Now `app/quick-links-integration.test.js` lists it with the audited ones below (exact version,
+registry tarball and integrity), and `app/ci-hygiene.test.js` holds it at 7.8.6 or newer.
+
+| | Before | After |
+|---|---|---|
+| `semver` | 7.8.5: GHSA-rfgr-cjwv-66j6 (moderate, ReDoS in range parsing; affects 7.0.0 to 7.8.5) | Fixed in 7.8.6 |
+| Release age | | 7.8.6 published 2026-11-02, 52 days before this change |
+| Install script | none | none (`npm view semver@7.8.6 scripts`: lint and test only) |
+| China-origin check | | pass: a version-string parser, not an AI model, calls none |
+
+Measured on 2026-12-24 with `npm audit --omit=dev --json` in `app/` and `npm view semver@7.8.6
+dist.integrity time license` against the public registry; the integrity in the lockfile is the
+registry's.
+
+`hono`, the other half of #794, is not moved yet: 4.13.28 was published 2026-12-22, inside the
+15-day release-age margin S75 resolved with (docs/decisions/OSS-composer.md), and the advisory
+`npm audit` reports for 4.13.19 (GHSA-fchq-xxfc-3c5m, low, the AWS Lambda adapters) doesn't reach
+Mako: the Composer loads only the MCP SDK's stdio modules, and `app/composer/stand-in-server.test.js`
+fails if hono is required. Issue #807 keeps the hono move, with its S75 pin, for 2027-01-06 or later.
+
 ### S36: Electron 42.11.16 (2026-11-17)
 
 Electron is pinned to exactly `42.11.16` in both the manifest and lockfile, up from the
