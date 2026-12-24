@@ -89,6 +89,9 @@ function repoReport(repo, stored, applied, now, known) {
   const line = bm.describe(eff);
   if (out.applied !== eff.mode) {
     out.notReady = true;
+    // A mode in force that isn't applied yet starts no new lane (AGENTS.md "Build modes"), even
+    // when that mode would allow lanes: the lanes and sweeper still run under the old mode.
+    out.newLanes = false;
     const why = eff.expired ? ` (${cut(eff.notice, 120)})` : '';
     const was = out.applied === null ? 'no mode reported as applied' : `${labelOf(out.applied)} applied`;
     out.mergeListLine = `NOT READY: build mode mismatch for ${repo}: ${line} in force${why}, ${was} to the sweeper and lanes; apply ${labelOf(eff.mode)}.`;

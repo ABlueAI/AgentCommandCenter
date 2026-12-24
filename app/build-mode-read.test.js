@@ -46,9 +46,13 @@ process.stdout.write('In force and applied\n');
     'a test clock crossing the end date: steady in force, expired, exit 1');
   assert(/^NOT READY: build mode mismatch for AgentCommandCenter: Steady in force \(Full tilt ended on 2026-12-16; the mode dropped to steady\.\), full tilt applied to the sweeper and lanes; apply steady\.$/.test(c.mergeListLine),
     'the drop shows as a NOT READY line naming the end, the mode applied and what to apply');
-  assert(c.newLanes === true, 'an expired mode is a real reading: lanes may start under steady');
+  assert(c.readable === true && c.newLanes === false && crossed.json.newLanes === false, 'an expired mode is a real reading, but until steady is applied no new lane starts (Codex P2 on 8b9397f)');
   const applied = run(['--file', file, '--repo', 'AgentCommandCenter', '--applied', 'AgentCommandCenter=steady'], AFTER_END);
   assert(applied.code === 0 && applied.json.repos[0].mergeListLine === 'Build mode AgentCommandCenter: Steady (applied: steady).', 'once steady is applied, the line is clean again');
+  assert(applied.json.repos[0].newLanes === true && applied.json.newLanes === true, 'and steady, applied, allows new lanes again');
+  const none = run(['--file', file, '--repo', 'AgentCommandCenter'], BEFORE_END);
+  assert(none.code === 1 && none.json.repos[0].inForce === 'full_tilt' && none.json.repos[0].newLanes === false && none.json.newLanes === false,
+    'full tilt in force with no mode reported as applied: NOT READY, and no new lane starts');
 }
 
 process.stdout.write('\nNothing applied, a name the file lacks, several repositories\n');
