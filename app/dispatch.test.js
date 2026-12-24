@@ -133,6 +133,26 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(d.reviewLeavesNothingOpen('Verdict: 2 findings (0 critical, 0 high, 0 medium, 2 low)') && !d.reviewLeavesNothingOpen('Verdict: 3 findings (0 critical, 0 high, 2 low)'), 'a verdict that does not state the medium count, and whose lows do not make up its total, is not read as clean');
   assert(d.reviewLeavesNothingOpen('Verdict: 2 findings (0 critical, 0 high, 2 low)') && d.reviewLeavesNothingOpen('### Run 2: 1 finding (0 medium, 1 low)'), 'a count whose lows make up its total is clean (#793\'s run 2 heading)');
   assert(!d.reviewLeavesNothingOpen('Verdict: 2 findings (1 high, 2 low)'), 'a count with a high above 0 is never clean, whatever its lows say');
+  // PR #674 run 3: a comment holding a single run reads its own "Previous findings" line too.
+  assert(!d.reviewLeavesNothingOpen('## Independent review (Opus): run 3 (delta)\n\nVerdict: no findings\nPrevious findings: 0 fixed, 1 still open'),
+    'a single-run comment whose "Previous findings" line counts one still open is not clean');
+  assert(!d.reviewLeavesNothingOpen('Verdict: 2 findings (0 critical, 0 high, 0 medium, 2 low)\nPrevious findings: 3 fixed, 2 open\n\n### Builder\'s response\n- LOWs: follow-ups.'),
+    'nor one whose count is clean but whose earlier findings stay open, even with a builder\'s response (no severity given: unreadable)');
+  // PR #674 run 4: an open LOW (a follow-up) doesn't keep a review open; an open MEDIUM does.
+  assert(d.reviewLeavesNothingOpen('Verdict: no findings\nPrevious findings: 3 fixed, 1 still open\n- [LOW] the wording: still open (a follow-up).'),
+    'a previous LOW still open, named in its section, leaves the review clean');
+  assert(d.reviewLeavesNothingOpen('Verdict: no findings\nPrevious findings: 2 fixed, 1 low still open'), 'and so does "1 low still open" on the line itself');
+  assert(!d.reviewLeavesNothingOpen('Verdict: no findings\nPrevious findings: 3 fixed, 1 still open\n- [MEDIUM] the reader: still open (partly fixed).'),
+    'a previous MEDIUM still open, named in its section, keeps it open');
+  assert(!d.reviewLeavesNothingOpen('Verdict: no findings\nPrevious findings: 2 fixed, 1 medium still open'), 'and so does "1 medium still open" on the line itself');
+  assert(!d.reviewLeavesNothingOpen('## Independent review (Opus)\n\nPrevious findings: 2 fixed, 1 medium still open\n\nVerdict: no findings'),
+    'a "Previous findings" line above the count is read too');
+  assert(!d.reviewLeavesNothingOpen('### pr-reviewer, run 2: no findings\nNo high or medium finding is open.\n\n### pr-reviewer, run 3: no findings\nPrevious findings: 1 fixed, 1 medium still open'),
+    'an earlier run\'s "none open" line does not clear a later run\'s open MEDIUM');
+  assert(d.reviewLeavesNothingOpen('Verdict: no findings\nPrevious findings: 4 fixed, 0 still open') && d.reviewLeavesNothingOpen('Verdict: no findings\nPrevious findings: 2 fixed, 1 open as expected (the TLDR, fixed in the body)'),
+    'a "Previous findings" line with none open, or open "as expected", stays clean');
+  assert(d.reviewLeavesNothingOpen('### pr-reviewer, run 1: 1 finding (0 critical, 0 high, 0 medium, 1 low)\nPrevious findings: 1 still open\n\n### pr-reviewer, run 2: no findings\nPrevious findings: 1 fixed, 0 still open'),
+    'only the last counted run\'s own "Previous findings" line is read, not an earlier run\'s');
   assert(steps(pr(1, { draft: true, labels: [{ name: 'builds-ahead' }] })).length === 0, 'a builds-ahead draft starts no review');
   assert(steps(pr(1, { draft: true, checks: [{ status: 'in_progress' }] })).length === 0, 'a draft with CI running waits');
   const waits = { labels: [{ name: 'waits-for-merge' }], draft: true, comments: [review(30)], body: '- **Ready to merge:** no (waits for #9; conflicts in a.js)' };
@@ -539,6 +559,12 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     assert(!d.reviewLeavesNothingOpen(r699.replace(/### Builder's response[\s\S]*/, '')), '#699 without its builder\'s response: the mediums stay open');
     assert(!d.reviewLeavesNothingOpen(r699.replace('fixed in b72eb4a (S96\'s row and its tests)', 'still open, fixing in the next push')), '#699 with one MEDIUM answered "still open": not clean');
     assert(d.reviewLeavesNothingOpen(r748), '#748: "No high or medium is open on head" (no word "finding") is read as clean');
+    // PR #674 run 4: #748's paired form (a delta run, then a final security check) with its delta
+    // run's "Previous findings" line counting one still open, and no "none open" line.
+    const prevAt = r748.search(/Previous findings: 4 of 4 fixed/);
+    assert(prevAt >= 0, '#748\'s newest review has a "Previous findings: 4 of 4 fixed" line');
+    const paired = r748.replace(/Previous findings: 4 of 4 fixed[^\n]*/, 'Previous findings: 3 fixed, 1 medium still open').replace(/No high or medium is open[^\n]*/, '');
+    assert(!d.reviewLeavesNothingOpen(paired), '#748 with its delta run counting a MEDIUM still open: not clean, though the security check\'s section below is');
     assert(d.reviewLeavesNothingOpen(r748.replace(/No high or medium is open[^\n]*/, '')), '#748 without that line: its heading counts ("no findings", "0 critical, 0 high, 0 medium") are clean');
     assert(!d.reviewLeavesNothingOpen(r748.replace('1 finding (0 critical, 0 high, 0 medium, 1 low)', '1 finding (0 critical, 1 high, 0 medium, 0 low)').replace(/No high or medium is open[^\n]*/, '')), '#748 with a heading counting a HIGH and no line saying none is open: not clean');
     assert(!d.reviewLeavesNothingOpen('## Independent review (Opus)\n\n### pr-reviewer: 2 findings (0 critical, 0 high, 2 medium)\n\n### Builder\'s response\n- MEDIUM 1: will fix in the next batch.'), 'a builder\'s response that leaves a MEDIUM to fix later does not close it');
@@ -668,6 +694,9 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     assert(worker.includes('At most 3 pushes in one run') && !worker.includes('At most 4 pushes in one run') && !worker.includes('At most 8 pushes') && worker.includes('none once the agent account has 20 pushes in the last hour'), 'docs/WORKER.md: at most 3 pushes a run, and none once the account has 20 pushes in the last hour');
     assert(worker.includes("A PR or row named in a worker's own stored queue is that worker's, whatever its title"), 'docs/WORKER.md: a PR in a worker\'s stored queue is that worker\'s (Mako main, 2026-12-23, #757)');
     assert(/an agent account pushed to or commented on in the last 20\s+minutes/.test(worker) && /A comment by `ABlueAI` is Blue's go-ahead, not a\s+reason to skip/.test(worker), 'docs/WORKER.md step 0 e: only agent activity skips a PR; Blue\'s comment is a go-ahead');
+    assert(/in any comment form, no "Previous findings" line/.test(worker.replace(/\s+/g, ' ')) && /open LOW follow-ups don't count/.test(worker.replace(/\s+/g, ' '))
+      && /a count above 0 with no severity given counts as open/.test(worker.replace(/\s+/g, ' ')),
+      'docs/WORKER.md step 0 d reads "Previous findings" lines as the dispatcher does (PR #674 run 4)');
     assert(/depth check as the TLDR's last part \(D-171/.test(worker) && !worker.includes('depth check at the top'), 'docs/WORKER.md: the depth check is the TLDR\'s last part (D-171)');
     assert(/stored prompt is this[\s\S]{0,200}"YOUR QUEUE" list exactly as it stands/.test(worker), 'docs/WORKER.md: the short stored prompt keeps each worker\'s YOUR QUEUE');
     const checklist = fs.readFileSync(path.join(__dirname, '..', 'BLUE-CHECKLIST.md'), 'utf8');

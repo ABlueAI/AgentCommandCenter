@@ -59,7 +59,8 @@ from the dispatcher; it is a hint, and docs/WORKER.md step 0 still decides. YOUR
 there is one, decides what this worker takes first.
 ```
 
-Changing a stored prompt is Blue's step (BLUE-CHECKLIST.md, the step R4 adds).
+Changing the text above in a stored prompt is Blue's step (BLUE-CHECKLIST.md, the step R4 adds);
+each worker's YOUR QUEUE list below it is set by Mako main, as the paragraph above says.
 
 ## Step 0: find work before reading anything
 
@@ -97,10 +98,13 @@ none." Do this first, before reading any other file.
         with "fixed" or "answered" (one line per finding, as many as the largest count, or one line
         saying how many: "×2", "both"), and no line of it names one without such a word or says
         one stays open; a count whose low findings make up its total counts as 0 critical, high
-        and medium; and a comment that holds several runs is read by its newest one alone, when a
-        run heading below the last "Builder's response" names a later run number than any above
-        it, and that run's "Previous findings" line counts none still open, unless it says they
-        are open "as expected"), unless its
+        and medium; a comment that holds several runs is read by its newest one alone, when a run
+        heading below the last "Builder's response" names a later run number than any above it;
+        and, in any comment form, no "Previous findings" line (apart from one in a run a later run
+        heading of the same comment overrides) counts a critical, high or medium finding still
+        open, by a severity on that line or on a "still open" line of its section; open LOW
+        follow-ups don't count, a line that says they are open "as expected" doesn't either, and
+        a count above 0 with no severity given counts as open), unless its
         TLDR's "Ready to merge" line says "review cap reached" (no more runs are allowed);
       - it carries `waits-for-merge` and either its blocker has merged or closed, or its TLDR names
         no blocker ("waits for #N").
@@ -109,8 +113,8 @@ none." Do this first, before reading any other file.
       reason to skip the PR.
    f. YOUR QUEUE, when the stored prompt has one, comes before a, b and c: the worker takes the
       first item in it that can move, and goes to these lists only when none can.
-3. If a, b and c are all empty, or nothing in them can move this run, go to item 4, reading nothing
-   else first.
+3. If YOUR QUEUE (when there is one), a, b and c are all empty, or nothing in them can move this
+   run, go to item 4, reading nothing else first.
 4. Who starts new work. The pause has ended (D-150), and every worker, A, B, C and any added later,
    starts new work once open PRs need none from it (Blue, 2026-12-22, on #674: "let workers B and
    C, and any new workers, also start new READY plan rows and issues when no open PR needs them,

@@ -205,18 +205,58 @@ function newestRun(lines) {
   const start = lines.findIndex((line, i) => i > resp && runOf(line) !== null && runOf(line) > before);
   return start < 0 || before === 0 ? null : lines.slice(start);
 }
+// "Previous findings" lines (PR #674 runs 3 and 4, and its final security check): every one in a
+// comment is read, apart from one in a section that a later section of the same comment overrides
+// with a higher "run N" heading (run 3's line after run 2's). A line keeps the review open when it
+// counts one above 0 still open and that finding is critical, high or medium: by a severity word on
+// the line ("1 medium still open", "2 still open (both LOW)"), or else on a line of the same
+// section that names a severity with "still open". Open ones that are all LOW (follow-ups) don't, and neither does a line that
+// says they are open "as expected" (#793's run 2). A count above 0 with no severity anywhere in its
+// section is unreadable, so it stays open.
+const PREV_OPEN = /\b(\d+)\s+(?:(critical|high|medium|low)s?\s+)?(?:still\s+)?open\b/gi;
+function previousStillOpen(lines) {
+  const heads = [];
+  lines.forEach((line, i) => { if (/^\s*#{2,6}\s/.test(line)) heads.push(i); });
+  const sectionOf = (i) => {
+    const from = Math.max(-1, ...heads.filter((h) => h <= i));
+    const next = heads.find((h) => h > i);
+    return { from: Math.max(0, from), to: next === undefined ? lines.length : next };
+  };
+  const runOf = (i) => { const m = i >= 0 ? RUN_HEADING.exec(lines[i]) : null; return m ? Number(m[1]) : null; };
+  return lines.some((line, i) => {
+    if (!/\bprevious\b/i.test(line) || /\bas expected\b/i.test(line)) return false;
+    const counts = [...line.matchAll(PREV_OPEN)].filter((m) => Number(m[1]) > 0);
+    if (!counts.length) return false;
+    const sec = sectionOf(i);
+    const own = runOf(heads.includes(sec.from) ? sec.from : -1);
+    if (own !== null && heads.some((h) => h > sec.from && runOf(h) !== null && runOf(h) > own)) return false;
+    // A count's severity: its own word ("1 medium still open"), or the words right after it, up
+    // to the next ";" or "." ("2 still open (both LOW)", #699's real heading).
+    const severityOf = (m) => {
+      if (m[2]) return [m[2]];
+      const after = line.slice(m.index + m[0].length).split(/[;.]/)[0];
+      return [...after.matchAll(/\b(critical|high|medium|low)s?\b/gi)].map((x) => x[1]);
+    };
+    const sevs = counts.map(severityOf);
+    if (sevs.some((list) => list.some((v) => /^(?:critical|high|medium)$/i.test(v)))) return true;
+    if (sevs.every((list) => list.length)) return false;   // every open one named, and all LOW
+    const body = lines.slice(sec.from, sec.to).filter((l, k) => sec.from + k !== i);
+    const stillOpen = body.filter((l) => /\bstill open\b/i.test(l));
+    if (stillOpen.some((l) => /\b(?:critical|high|medium)\b/i.test(l))) return true;
+    return !stillOpen.some((l) => /\blow\b/i.test(l));
+  });
+}
 function reviewLeavesNothingOpen(body) {
   const text = String(body || '');
+  // A "Previous findings" line that keeps a finding open wins over a "none open" line elsewhere in
+  // the comment, which may belong to an earlier run (PR #674's final security check).
+  if (previousStillOpen(text.split('\n'))) return false;
   if (/^[\s*_-]*no (?:critical, )?high or medium(?: findings?)? (?:is |are )?(?:still )?open\b/im.test(text)) return true;
   const later = newestRun(text.split('\n'));
   if (later) {
     // The later run's own count covers only new findings; earlier ones still open are on its
-    // "Previous findings" line ("0 fixed, 1 still open"). One above 0 keeps the review open, unless
-    // the reviewer says on that line that they are open "as expected" (#793's run 2: the TLDR fixed in
-    // the body with the comment, and LOWs), which is its call that nothing blocking stays open.
-    const previousOpen = later.some((line) => /\bprevious\b/i.test(line) && !/\bas expected\b/i.test(line)
-      && [...line.matchAll(/\b(\d+)\s+(?:still\s+)?open\b/gi)].some((m) => Number(m[1]) > 0));
-    return !previousOpen && reviewLeavesNothingOpen(later.join('\n'));
+    // "Previous findings" line ("0 fixed, 1 still open"), read by previousStillOpen.
+    return reviewLeavesNothingOpen(later.join('\n'));
   }
   const lines = text.split('\n');
   const counted = [];
