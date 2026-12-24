@@ -66,8 +66,17 @@ async function hardenedGitEnv(run, dir, env) {
   try {
     const names = await run('git', ['-C', dir, ...gitHardening.CONFIG_LIST_ARGS], gitOpts(gitHardening.gitEnv(env || process.env)));
     if (!gitHardening.commandScopeApplied(names)) return { reason: 'git ignored its command-line config; git 2.31 or later is needed' };
-    return { env: gitHardening.worktreeGitEnv(env || process.env, names) };
+    return { env: gitHardening.worktreeGitEnv(env || process.env, names), listing: names };
   } catch (e) { return { reason: `the config check failed (${errText(e)})` }; }
+}
+
+// Issue #809: after the hardened runs, the config is listed again; a program setting added while
+// they ran refuses their result. -> null, or the reason.
+async function configRecheck(run, dir, env, listing) {
+  try {
+    const again = await run('git', ['-C', dir, ...gitHardening.CONFIG_LIST_ARGS], gitOpts(gitHardening.gitEnv(env || process.env)));
+    return gitHardening.configAddedSince(listing, again);
+  } catch (e) { return `the second config check failed (${errText(e)})`; }
 }
 
 // run(cmd, args, opts) -> Promise<stdout string>, rejecting on a non-zero exit (main.js's
@@ -93,6 +102,8 @@ async function readGitChanges({ run, dir, base, env }) {
     untracked = await run('git', ['-C', dir, 'ls-files', '--others', '--exclude-standard', '-z'], gitOpts(gitEnv));
   } catch (e) { return fail(errText(e)); }
   if (typeof tracked !== 'string' || typeof untracked !== 'string') return fail('git gave no text');
+  const changed = await configRecheck(run, dir, env, hardened.listing);
+  if (changed) return fail(changed);
   const files = [...new Set([...tracked.split('\0'), ...untracked.split('\0')].filter(Boolean).map(normPath))];
   if (files.length > MAX_FILES) return fail(`git lists more than ${MAX_FILES} changed files`);
   return { state: 'ok', files: files.sort() };
@@ -160,6 +171,9 @@ async function readWorktreeState({ run, dir, env }) {
   let gitdir;
   try { gitdir = await gitDirState(run, dir, opts); } catch (e) { return fail(errText(e)); }
   if (gitdir.reason) return fail(gitdir.reason);
+  // #809: after the last hardened run (hash-object and gitDirState's included).
+  const changed = await configRecheck(run, dir, env, hardened.listing);
+  if (changed) return fail(changed);
   const h = crypto.createHash('sha256');
   h.update(`${head}\0${gitdir.digest}\0`);
   for (const k of Object.keys(paths).sort()) h.update(`${k}\0${paths[k]}\0`);

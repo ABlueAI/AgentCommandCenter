@@ -42,7 +42,11 @@ const LISTING = ['core.fsmonitor', 'core.hookspath', 'protocol.allow', 'diff.sub
 function fakeRun(answers, calls) {
   return async (cmd, args, opts) => {
     calls && calls.push({ cmd, args, opts });
-    if (args.includes('config')) { if (answers.config instanceof Error) throw answers.config; return answers.config === undefined ? LISTING : answers.config; }
+    if (args.includes('config')) {
+      // An array gives one answer per listing, in order (listed before and after the runs, #809).
+      const c = Array.isArray(answers.config) ? answers.config.shift() : answers.config;
+      if (c instanceof Error) throw c; return c === undefined ? LISTING : c;
+    }
     if (args.includes('diff')) { if (answers.diff instanceof Error) throw answers.diff; return answers.diff; }
     if (args.includes('ls-files')) { if (answers.untracked instanceof Error) throw answers.untracked; return answers.untracked; }
     if (args.includes('rev-parse') && args.includes('HEAD^{commit}')) { if (answers.head instanceof Error) throw answers.head; return answers.head; }
@@ -75,6 +79,18 @@ function fakeRun(answers, calls) {
     await bad({ run: fakeRun({ config: new Error('not a git repository') }), dir: DIR, base: 'main' }, /config check failed/, 'a failing config check is unreadable');
     const many = Array.from({ length: 5001 }, (_, i) => `f${i}`).join('\0');
     await bad({ run: fakeRun({ diff: many, untracked: '' }), dir: DIR, base: 'main' }, /more than 5000/, 'too many changed files is unreadable, never cut short');
+    // #809: the config is listed again after the runs; a program setting added meanwhile refuses them.
+    const relisted = [];
+    const again = await cc.readGitChanges({ run: fakeRun({ diff: 'app/a.js\0', untracked: '' }, relisted), dir: DIR, base: 'main' });
+    assert(again.state === 'ok' && relisted.filter((c) => c.args.includes('config')).length === 2 && relisted.at(-1).args.includes('config'),
+      'the config is listed before the runs and once more after them');
+    await bad({ run: fakeRun({ config: [LISTING, LISTING + 'local\0filter.planted.clean\0'], diff: 'app/a.js\0', untracked: '' }), dir: DIR, base: 'main' },
+      /changed during the run \(1 new program setting\)$/, 'a filter added while git ran: unreadable, never a file list');
+    await bad({ run: fakeRun({ config: [LISTING, new Error('fatal: bad config')], diff: '', untracked: '' }), dir: DIR, base: 'main' },
+      /second config check failed \(fatal: bad config\)/, 'a second listing that fails is unreadable');
+    const wsRuns = { head: `${HEAD}\n`, status: '', diff: '', untracked: '' };
+    const ignoredWs = await cc.readGitChanges({ run: fakeRun({ config: [LISTING, 'global\0user.name\0'], diff: '', untracked: '' }), dir: DIR, base: 'main' });
+    assert(ignoredWs.state === 'unreadable' && /second config check failed \(git ignored its command-line config/.test(ignoredWs.reason), 'a second listing that git ignored is a failed check');
     const sha = await cc.readGitChanges({ run: fakeRun({ diff: '', untracked: '' }), dir: DIR, base: HEAD });
     assert(sha.state === 'ok' && sha.files.length === 0, 'a commit id is a usable base, and no change is an empty list');
   }
@@ -468,6 +484,25 @@ function fakeRun(answers, calls) {
       commit('Base');
       const run = async (cmd, args, opts) => execFileSync(cmd, args, { env: opts.env, windowsHide: true, stdio: 'pipe' }).toString();
       const read = () => cc.readWorktreeState({ run, dir: repo, env: process.env });
+      {
+        // #809: a program setting written while the read runs refuses the fingerprint; the second
+        // listing comes after the last hardened run, and a failing one refuses too.
+        const seen = [];
+        let lists = 0;
+        const racing = async (cmd, args, opts) => {
+          seen.push(args);
+          if (args.includes('--show-scope') && ++lists === 2) git('config', 'filter.late.clean', 'cat');
+          return run(cmd, args, opts);
+        };
+        const raced = await cc.readWorktreeState({ run: racing, dir: repo, env: process.env });
+        git('config', '--unset', 'filter.late.clean');
+        assert(raced.state === 'unreadable' && /changed during the run \(1 new program setting\)/.test(raced.reason), `a filter written during the read refuses it (${raced.reason})`);
+        assert(lists === 2 && seen.at(-1).includes('--show-scope'), 'the config is listed again after the last hardened git run');
+        let n = 0;
+        const failing = async (cmd, args, opts) => { if (args.includes('--show-scope') && ++n === 2) throw new Error('fatal: bad config'); return run(cmd, args, opts); };
+        const f = await cc.readWorktreeState({ run: failing, dir: repo, env: process.env });
+        assert(f.state === 'unreadable' && /second config check failed \(fatal: bad config\)/.test(f.reason), 'a second listing that fails is unreadable');
+      }
       // A clean filter the repository's own config names must never run (hardened env, --no-filters).
       const mark = `echo ran > '${path.join(markers, 'filter').split(path.sep).join('/')}'; cat`;
       git('config', 'filter.evil.clean', mark);

@@ -173,7 +173,7 @@ async function main() {
     assert(res.length === paths.length, 'one answer per path');
     assert(res.map((r) => (r.ok ? r.head : r.error)).join(',') === ['REAL-ok1', 'not-authorized', ...oks.slice(1).map((p) => 'REAL-' + p)].join(','), 'answers keep the input order; git runs on the authorized real path');
     assert(!ran.includes('evil') && !ran.includes('REAL-evil'), 'a refused path never reaches git');
-    assert(listings === oks.length, `each authorized folder gets one config listing (${listings} of ${oks.length})`);
+    assert(listings === 2 * oks.length, `each authorized folder gets two config listings, before and after the status (#809) (${listings} of ${2 * oks.length})`);
     assert(peak === CONCURRENCY, `at most ${CONCURRENCY} git processes at once, listings included, and the cap is reached (peak ${peak})`);
   }
   {
@@ -224,9 +224,10 @@ async function main() {
       else cb(null, Z(...H('b')), '');
     } }, 'C:\\wt');
     assert(res.ok === true && res.head === 'b', 'the status is read');
-    assert(calls.length === 2 && isConfigList(calls[0].args) && calls[0].args[1] === 'C:\\wt', 'git lists the folder\'s config first, in that folder');
+    assert(calls.length === 3 && isConfigList(calls[0].args) && calls[0].args[1] === 'C:\\wt', 'git lists the folder\'s config first, in that folder');
+    assert(isConfigList(calls[2].args) && calls[2].args[1] === 'C:\\wt' && JSON.stringify(calls[2].env) === JSON.stringify(base), 'and lists it again after the status, with the same minimal environment (#809)');
     assert(JSON.stringify(calls[1].args) === JSON.stringify(['-C', 'C:\\wt', ...STATUS_ARGS]), 'then runs the status');
-    assert(calls.every((x) => x.opts.windowsHide === true && x.opts.timeout > 0 && x.opts.maxBuffer > 0 && x.opts.shell === undefined), 'both runs: windowsHide, a timeout, a buffer cap, no shell');
+    assert(calls.every((x) => x.opts.windowsHide === true && x.opts.timeout > 0 && x.opts.maxBuffer > 0 && x.opts.shell === undefined), 'every run: windowsHide, a timeout, a buffer cap, no shell');
     assert(JSON.stringify(calls[0].env) === JSON.stringify(base) && !('GH_TOKEN' in calls[0].env), 'the listing runs with the minimal environment and the base keys');
     const st = calls[1].env;
     const pairs = new Map();
@@ -236,6 +237,35 @@ async function main() {
     assert(pairs.get('filter.Odd.Name.smudge') === '', 'a subsection with dots and capitals is kept whole');
     assert(pairs.get('core.fsmonitor') === 'false' && pairs.get('protocol.allow') === 'never', 'the base keys stay at command scope');
     assert(!('GH_TOKEN' in st) && st.GIT_ALLOW_PROTOCOL === 'none', 'and the status still gets no token');
+  }
+  {
+    // #809: a program setting that appears in the config while the status runs refuses the status.
+    let listed = 0;
+    const r = await readBranchStatus({ execFile: (c, args, o, cb) => {
+      if (isConfigList(args)) { listed++; cb(null, CMD_LISTING(listed === 1 ? [] : [['local', 'filter.planted.clean']]), ''); }
+      else cb(null, Z(...H('b')), '');
+    } }, 'D:\\x');
+    assert(r.ok === false && r.error === REASON.CONFIG_CHANGED && /changed during the run \(1 new program setting\)/.test(r.detail) && !/planted/.test(r.detail),
+      'a filter added during the status: git-config-changed, never a status; the detail names no config text');
+    let n2 = 0;
+    const same = await readBranchStatus({ execFile: (c, args, o, cb) => {
+      if (isConfigList(args)) { n2++; cb(null, CMD_LISTING(n2 === 1 ? [['local', 'filter.lfs.clean']] : [['local', 'filter.lfs.clean'], ['global', 'user.name']]), ''); }
+      else cb(null, Z(...H('b')), '');
+    } }, 'D:\\x');
+    assert(same.ok === true, 'a new key that names no program, and a filter already listed, leave the status alone');
+    let n3 = 0;
+    const failed = await readBranchStatus({ execFile: (c, args, o, cb) => {
+      if (isConfigList(args) && ++n3 === 2) { const e = new Error('Command failed'); e.code = 128; cb(e, '', 'fatal: bad config line 3'); return; }
+      cb(null, isConfigList(args) ? CMD_LISTING() : Z(...H('b')), '');
+    } }, 'D:\\x');
+    assert(failed.ok === false && failed.error === REASON.CONFIG_CHECK_FAILED && failed.detail === 'fatal: bad config line 3',
+      'a second listing that fails: git-config-check-failed with git\'s first line, never a status');
+    let n4 = 0;
+    const ignored = await readBranchStatus({ execFile: (c, args, o, cb) => {
+      cb(null, isConfigList(args) ? (++n4 === 1 ? CMD_LISTING() : 'global\0user.name\0') : Z(...H('b')), '');
+    } }, 'D:\\x');
+    assert(ignored.ok === false && ignored.error === REASON.CONFIG_CHECK_FAILED && /ignored its command-line config/.test(ignored.detail),
+      'a second listing that git ignored: git-config-check-failed, not a change');
   }
   {
     const ran = [];
@@ -416,7 +446,7 @@ async function main() {
     assert(/step: 'settings', detail: sliceWhole\(/.test(handler) && !/\.slice\(0, \d+\)/.test(handler), 'the settings failure detail is cut with sliceWhole, never a fixed slice (#621)');
     assert(/const \{ sliceWhole \} = require\('\.\/slice-whole'\);/.test(mainSrc) && !/function sliceWhole\(/.test(mainSrc), 'main.js takes sliceWhole from slice-whole.js, no copy of its own (#621)');
     const moduleSrc = fs.readFileSync(path.join(__dirname, 'branch-status.js'), 'utf8');
-    assert(!/\.slice\(0, 300\)/.test(moduleSrc) && (moduleSrc.match(/sliceWhole\(/g) || []).length === 7, 'branch-status.js cuts each of its 7 failure details with sliceWhole (#621)');
+    assert(!/\.slice\(0, 300\)/.test(moduleSrc) && (moduleSrc.match(/sliceWhole\(/g) || []).length === 8, 'branch-status.js cuts each of its 8 failure details with sliceWhole (#621)');
   }
 
   section('readBranchStatus: real git');
