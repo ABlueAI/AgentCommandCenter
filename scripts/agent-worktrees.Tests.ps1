@@ -273,10 +273,20 @@ Describe 'PowerShell agent worktree commands' {
         $outer = Join-Path $worktree 'node_modules'
         [void](New-Item -ItemType Junction -Path $outer -Target $packages -ErrorAction Stop)
         $fixture.Tracked = @("100644 1111111111111111111111111111111111111111 0`t.gitmodules`0160000 3333333333333333333333333333333333333333 0`tlib`0")
+        # Checked out: the submodule's folder has its `.git` file.
+        [void](New-Item -ItemType Directory -Path (Join-Path $worktree 'lib') -ErrorAction Stop)
+        Set-Content -LiteralPath (Join-Path $worktree 'lib\.git') -Value 'gitdir: ../.git/modules/lib'
         & $removeAgent -Task 'sample-task' 2>$null 6>$null
         $LASTEXITCODE | Should Be 3
         Test-Path -LiteralPath $outer | Should Be $true
         ($fixture.Calls -join ', ') | Should Not Match 'worktree\|remove'
+    }
+
+    It 'removes a worktree whose submodule was never checked out, as Git does (review run 5 on PR #821)' {
+        [void](New-Item -ItemType Directory -Path (Join-Path $worktree 'lib') -ErrorAction Stop)
+        $fixture.Tracked = @("100644 1111111111111111111111111111111111111111 0`t.gitmodules`0160000 3333333333333333333333333333333333333333 0`tlib`0")
+        & $removeAgent -Task 'sample-task' 6>$null
+        ($fixture.Calls -join ', ') | Should Match 'worktree\|remove'
     }
 
     It 'refuses, cutting nothing, when the worktree''s Git folder keeps a modules folder (left by git submodule deinit)' {
@@ -515,6 +525,24 @@ Describe 'remove-agent.ps1 against real Git worktrees' {
         (Invoke-TestGit -C $worktree status --porcelain | Out-String).Trim() | Should Be ''
     }
 
+    It 'removes a worktree whose submodule was never checked out (review run 5 on PR #821)' {
+        $libRepo = Join-Path $TestDrive "$name-unpopulated-lib"
+        Invoke-TestGit init $libRepo | Out-Null
+        Set-Content -LiteralPath (Join-Path $libRepo 'lib.txt') -Value 'lib'
+        Invoke-TestGit -C $libRepo add lib.txt | Out-Null
+        Invoke-TestGit -C $libRepo commit -m 'lib' | Out-Null
+        $libHead = ([string](Invoke-TestGit -C $libRepo rev-parse HEAD)).Trim()
+        # A gitlink in the index with no checked-out folder, as a plain `git worktree add` leaves one.
+        Invoke-TestGit -C $worktree update-index --add --cacheinfo "160000,$libHead,lib" | Out-Null
+        Invoke-TestGit -C $worktree commit -m 'add an unpopulated lib' | Out-Null
+        # The empty folder a plain `git worktree add` makes for it (no folder at all reads as deleted).
+        [void](New-Item -ItemType Directory -Path (Join-Path $worktree 'lib') -ErrorAction Stop)
+        Invoke-TestGit -C $worktree push origin agent/sample-task | Out-Null
+        $r = Invoke-Remove
+        $r.Exit | Should Be 0
+        Test-Path -LiteralPath $worktree | Should Be $false
+    }
+
     It 'still refuses after git submodule deinit, and keeps an ignored junction (review run 4 on PR #821)' {
         $libRepo = Join-Path $TestDrive "$name-deinit-lib"
         Invoke-TestGit init $libRepo | Out-Null
@@ -533,7 +561,7 @@ Describe 'remove-agent.ps1 against real Git worktrees' {
         [void](New-Item -ItemType Junction -Path $junction -Target $packages -ErrorAction Stop)
         $r = Invoke-Remove
         $r.Exit | Should Be 3
-        $r.Text | Should Match 'Not removed: the worktree has Git submodules \(lib\)'
+        $r.Text | Should Match 'Not removed: the worktree has Git submodules, and Git'
         Test-Path -LiteralPath $junction | Should Be $true
         Test-Path -LiteralPath (Join-Path $packages 'keep.txt') | Should Be $true
         Test-Path -LiteralPath $worktree | Should Be $true

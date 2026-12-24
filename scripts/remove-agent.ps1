@@ -8,9 +8,11 @@
   Files Git ignores (build output, node_modules, a local .env) are not checked and are deleted with
   the folder, as Git's own `worktree remove` does. A link or junction inside the folder that Git
   doesn't track (such as a node_modules junction to the main copy) is cut first, on its own and
-  never followed, so the files it points at stay (issue #810). A folder inside it that holds its own
-  .git (a checked-out submodule, or another repository) is refused with code 3 before any link is
-  cut, and a folder that is itself a junction or link is refused before Git runs in it.
+  never followed, so the files it points at stay (issue #810). A worktree that Git itself won't
+  remove because of submodules (a checked-out submodule, or a `modules` folder that
+  `git submodule deinit` left in its Git folder) and a folder inside it that holds its own .git
+  (another repository) are refused with code 3 before any link is cut, and a folder that is itself
+  a junction or link is refused before Git runs in it.
   If either check finds work, or a check cannot run, nothing is removed: the script writes one
   plain-words reason to stderr, naming the counts, and exits with code 3 (a check that cannot run
   throws, exit code 1). There is no force option: Git's own `worktree remove` runs without its
@@ -108,11 +110,16 @@ foreach ($entry in (($trackedLines -join '') -split "`0")) {
     $tab = $entry.IndexOf("`t")
     if ($tab -lt 0) { throw "Could not read the worktree's tracked files, so nothing was removed: $worktreePath" }
     $entryPath = $entry.Substring($tab + 1)
-    if ($entry.StartsWith('160000 ')) { $gitlinks.Add($entryPath) }
+    # Only a checked-out submodule (its folder has a `.git`) counts, as in Git: an unpopulated
+    # gitlink, which a plain `git worktree add` leaves, doesn't stop Git's remove (review run 5).
+    if ($entry.StartsWith('160000 ')) {
+        $subGit = Join-Path (Join-Path $worktreePath ($entryPath -replace '/', '\')) '.git'
+        if ([System.IO.File]::Exists($subGit) -or [System.IO.Directory]::Exists($subGit)) { $gitlinks.Add($entryPath) }
+    }
     [void]$tracked.Add(($entryPath -replace '/', '\'))
 }
-# Git's own remove refuses a worktree that has submodules: a gitlink in its index, or a `modules`
-# folder in its Git directory, which `git submodule deinit` leaves behind (Git's
+# Git's own remove refuses a worktree that has submodules: a checked-out gitlink in its index, or a
+# `modules` folder in its Git directory, which `git submodule deinit` leaves behind (Git's
 # validate_no_submodules in builtin/worktree.c; review run 4 on PR #821). Refuse on the same
 # condition here, before any link is cut, so a refusal by Git never comes after the cut.
 $modulesDir = (& $GitExe -c core.fsmonitor=false -C $worktreePath rev-parse --path-format=absolute --git-path modules)
@@ -122,7 +129,8 @@ if ($gitlinks.Count -gt 0 -or [System.IO.Directory]::Exists(([string]$modulesDir
     # One line, path last, like the refusals above.
     [Console]::Error.WriteLine(
         "Not removed: the worktree has Git submodules$named, and Git doesn't remove a worktree with submodules, " +
-        "so nothing was removed or cut. Save any work in them, then remove the worktree folder yourself. Worktree: $worktreePath")
+        "so nothing was removed or cut. Save any work in them, cut any links in the folder first (cmd /c rmdir on each), " +
+        "then delete the folder and run git worktree prune. Worktree: $worktreePath")
     exit 3
 }
 $rootFull = [System.IO.Path]::GetFullPath($worktreePath).TrimEnd('\', '/')
