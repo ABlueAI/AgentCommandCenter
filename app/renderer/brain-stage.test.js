@@ -608,14 +608,17 @@ process.stdout.write('\nThe stage view: hide the shark, keep its stars and glow,
   eq(shark, 1, 'one click on it opens "What Mako knows"');
   // A pick app.js could not take is shown, never silent.
   const host3 = new Node('div');
+  const logs3 = [];
   const s3 = B.createBrainStage({
-    doc, host: host3, log: () => {}, now: () => NOW, inFocus: F,
+    doc, host: host3, log: (l) => logs3.push(l), now: () => NOW, inFocus: F,
     readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
     sharkView: 'hidden', onSharkView: () => { throw new Error('boom'); },
   });
   eq(byId(host3, 'makoStageLook').value, 'shark', 'an unknown saved value opens on the shark');
   eq(s3.setSharkView('stars'), false, 'a pick app.js throws on reports false');
   assert(/shark-view-failed/.test(byId(host3, 'makoStageFindStatus').textContent), 'and says so on the stage');
+  assert(logs3.some((l) => /REFUSED: the stage view did not change \(shark-view-failed\): boom/.test(l)), 'and Logs get the reason');
+  eq([byId(host3, 'makoStageLook').value, s3.sharkView(), byId(host3, 'makoBrain').getAttribute('data-shark-view')], ['shark', 'shark', 'shark'], 'the picker, the stage and its mark stay on the view in force');
   const logs4 = [];
   B.createBrainStage({ doc, host: new Node('div'), log: (l) => logs4.push(l), now: () => NOW, inFocus: F, readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {}, sharkView: 42 });
   assert(logs4.some((l) => /stored shark view not recognised; showing the shark/.test(l)), 'a bad saved value is logged');

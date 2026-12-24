@@ -3,7 +3,17 @@
 Drafted 2026-10-17 by Claude for Blue. Approved when the PR that adds it is merged. Changes only through
 `plan-change` PRs (rules below).
 
-**Latest change (2026-12-22; this PR, proposed, pending Blue):** 🔴 the aquarium leaves 1.1
+**Latest change (2026-12-24; PR "Brain tab: hide the shark", proposed, pending Blue):** 🔴 the
+stage view switch joins 1.1 inside row S18 (the brain tab): a picker on the brain tab that shows the
+shark with its stars and glow, the stars and glow alone, or the stars alone, remembered after a
+restart. Blue, 2026-12-19: "I would also like the ability to turn the shark invisible and just have
+it be the stars and glowing light, or just stars."; 2026-12-23: "i need the ability to hid the shark
+as i understand that is entirely cosmetic for the most part but i need to be able to see the brain and
+how it works", and, on adding the switch to the plan, "yes to Q38, Q39, Q40". The 1.2-queue item
+from PR #500's follow-ups keeps only the still shark while idle; its off switch is this one, on the
+brain tab rather than in Settings. Merging that PR approves it.
+
+**Earlier change (2026-12-22; proposed, pending Blue):** 🔴 the aquarium leaves 1.1
 (docs/DECISIONS.md, 2026-12-22, D-163; Blue, 2026-12-21: "for now, I don't see any reason we need to
 have it"). The aquarium part of row S20 moves to the 1.2 queue as "aquarium, with a purpose of its
 own"; S20 keeps only removing the old layout, which waits for S18, S19 and Blue's 2 working days on
@@ -1552,8 +1562,8 @@ the HighLevel pipeline. Not scheduled; a later plan change adds them when Blue s
 Claude Code's `PermissionRequest` hook, which hands Mako the request (the tool and its input; whether
 that input can be cut short is not verified, so check Claude Code's docs before building) instead of reading it from terminal output, showing the complete request on the card and
 making each approval good for one use only (issue #320, which records this route); and a shark that
-stays still while idle, with an off switch in Settings (it already honours reduced motion and
-Pause). S81 (PR #500, merged 2026-12-18) kept Deny only, as its row allowed, so Allow once is no
+stays still while idle (it already honours reduced motion and Pause; its off switch moved into 1.1
+as S18's stage view picker, 2026-12-24). S81 (PR #500, merged 2026-12-18) kept Deny only, as its row allowed, so Allow once is no
 longer in an open 1.1 row.
 
 Dropped and signed off by Blue on 2026-11-16 (docs/DECISIONS.md): claude-mem (telemetry on by

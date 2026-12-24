@@ -282,21 +282,23 @@ const SCENARIO = {
         await m.page.evaluate(() => document.getElementById('makoStageLook').scrollIntoView({ block: 'start' }));
         await new Promise((r) => setTimeout(r, 600));
         await shot(m, `five-${view}.png`);
-        if (view === 'shark') continue;
-        // The hidden shark's body takes no click: a click where it would be leaves the panel shut.
+        // The same scan of the canvas finds the body with the shark shown, and none with it hidden.
         const hit = await m.page.evaluate(() => {
           const r = document.querySelector('.mk-shark-canvas').getBoundingClientRect();
-          for (let y = r.top + 4; y < r.bottom - 4; y += 6) for (let x = r.left + 4; x < r.right - 4; x += 6) if (sharkRenderer.hitShark(x, y)) return true;
-          return false;
+          let tried = 0;
+          for (let y = r.top + 4; y < r.bottom - 4; y += 6) for (let x = r.left + 4; x < r.right - 4; x += 6) { tried += 1; if (sharkRenderer.hitShark(x, y)) return { found: true, tried }; }
+          return { found: false, tried };
         });
-        ctx.check(`5 (${view}): the hidden shark has no body to click`, hit === false);
+        if (view === 'shark') { ctx.check('5 (shark): the scan finds the shark\'s body to click', hit.found === true, JSON.stringify(hit)); continue; }
+        ctx.check(`5 (${view}): the hidden shark has no body to click`, hit.found === false && hit.tried > 1000, JSON.stringify(hit));
         // The Mako button: one visible click opens "What Mako knows", a second closes it.
         const visible = await m.page.isVisible('#makoShark');
         await m.page.click('#makoShark');
         const opened = await m.waitFor(() => document.getElementById('makoKnows').hidden === false, null, 'the panel', 5000).then(() => true, () => false);
         ctx.check(`5 (${view}): the Mako button shows and one click on it opens "What Mako knows"`, visible && opened);
         await m.page.click('#makoShark');
-        await m.waitFor(() => document.getElementById('makoKnows').hidden === true, null, 'the panel to close', 5000).catch(() => {});
+        const closed = await m.waitFor(() => document.getElementById('makoKnows').hidden === true, null, 'the panel to close', 5000).then(() => true, () => false);
+        ctx.check(`5 (${view}): a second click on the Mako button closes it`, closed);
         if (nodeUp) {
           // The box is on top where it is drawn (nothing covers it) and a click focuses it.
           const top = await m.page.evaluate(() => {
@@ -306,6 +308,10 @@ const SCENARIO = {
             return !!at && n.contains(at) && r.width > 40 && r.height > 16;
           });
           ctx.check(`5 (${view}): the pane's box is on top and readable`, top);
+          // Back to Right now first, so the click below is what brings the box into focus.
+          if (await m.page.$('[data-action="backToRightNow"]')) await m.page.click('[data-action="backToRightNow"]');
+          const unfocused = await m.waitFor(() => !document.querySelector('#makoStageField .mk-node-focus'), null, 'no box in focus', 5000).then(() => true, () => false);
+          ctx.check(`5 (${view}): before the click no box is in focus`, unfocused);
           await m.page.click('#makoStageField .mk-node[data-task]');
           const focused = await m.waitFor(() => !!document.querySelector('#makoStageField .mk-node-focus'), null, 'the box in focus', 5000).then(() => true, () => false);
           ctx.check(`5 (${view}): a click on the box brings it into focus`, focused);

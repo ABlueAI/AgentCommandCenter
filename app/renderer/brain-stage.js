@@ -1173,12 +1173,19 @@
         log('[brain] REFUSED: that is not one of the stage views (bad-shark-view)\n');
         return false;
       }
+      // app.js takes it first; only once it has does the stage show it, so a refused change leaves
+      // the picker, the stage and what a later renderer start reads on the view still in force.
+      if (typeof d.onSharkView === 'function') {
+        try { d.onSharkView(value); } catch (e) {
+          viewSel.value = st.sharkView;
+          log(`[brain] REFUSED: the stage view did not change (shark-view-failed): ${str((e && e.message) || String(e), 200)}\n`);
+          notice('The stage view did not change (shark-view-failed). Details in Logs.');
+          return false;
+        }
+      }
       st.sharkView = value;
       viewSel.value = value;
       root.setAttribute('data-shark-view', value);
-      if (typeof d.onSharkView === 'function') {
-        try { d.onSharkView(value); } catch { notice('The stage view did not change (shark-view-failed). Details in Logs.'); return false; }
-      }
       return true;
     }
     viewSel.addEventListener('change', () => setSharkView(viewSel.value));
