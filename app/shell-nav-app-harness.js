@@ -426,6 +426,7 @@ async function scenarioTopBar() {
   // Blue's own click on Resume all clears the banner.
   await trustedClick('#makoResumeAll');
   r.pausedAfterResume = await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000).then((ok) => !ok)`);
+  await run(`window.__t.sleep(50)`); // the save from that click reaches main before ipc.saves is read
   r.saves = ipc.saves.slice();
   await park();
   return r;
@@ -624,6 +625,22 @@ async function scenarioPauseAll() {
     await run(`window.__t.sleep(100)`);
     out.writesOnResume = ipc.writes.length;
     out.bannerAfterResume = await run(`window.__t.shown('#makoPausedBanner')`);
+    // #834: the keyboard still works. Enter on the focused Pause all, then on the banner's Resume all,
+    // gives a real click: the pause turns on and off, and no not-blue-click refusal is logged.
+    const refusalsBefore = await run(`window.__t.log().split('not-blue-click').length`);
+    const pressEnter = async (id) => {
+      win.focus();
+      win.webContents.focus();
+      await run(`document.getElementById(${JSON.stringify(id)}).focus()`);
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+      win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+    };
+    await pressEnter('makoPauseAll');
+    out.keyboardPaused = await run(`window.__t.waitFor(() => window.__t.shown('#makoPausedBanner'), 3000)`);
+    await pressEnter('makoResumeAll');
+    out.keyboardResumed = await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000)`);
+    out.keyboardRefusals = (await run(`window.__t.log().split('not-blue-click').length`)) - refusalsBefore;
     // S19: the stall watch paints the real pane header: five failed turns in a row read "stalled".
     for (let i = 0; i < 5; i += 1) {
       win.webContents.send('pane-status-view', { paneId: working, state: 'failed', reason: null });

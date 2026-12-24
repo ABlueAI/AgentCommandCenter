@@ -58,7 +58,7 @@ eq([N.isBlueClick({ isTrusted: true, type: 'click' }), N.isBlueClick({ isTrusted
   const src = require('fs').readFileSync(require('path').join(__dirname, 'shell-nav.js'), 'utf8');
   assert(/pauseButton\.addEventListener\('click', onBlueClick\('Pause all',/.test(src), 'the Pause all button goes through the real-click check');
   assert(/pausedResume\.addEventListener\('click', onBlueClick\('Resume all',/.test(src), 'the banner\'s Resume all goes through it too');
-  eq((src.match(/setPaused\(/g) || []).length, 3, 'setPaused is defined once and called only from those two buttons (plus the shell\'s own API for the app)');
+  eq((src.match(/setPaused\(/g) || []).length, 3, 'setPaused is defined once and called only from those two buttons (the API export at the return is not a call)');
 }
 
 process.stdout.write('\ntab keyboard (WAI-ARIA tabs pattern)\n');
