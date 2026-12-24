@@ -1014,7 +1014,10 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   }
 }
 
-module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, isSyncedFile: core.isSyncedFile, refuseLinkedPath, trackedFiles, REPO_ROOT };
+module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, isSyncedFile: core.isSyncedFile, refuseLinkedPath, REPO_ROOT };
+
+// Issue #913's listing, for the tests (a line of its own, so it merges beside other exports).
+module.exports.trackedFiles = trackedFiles;
 
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; });
