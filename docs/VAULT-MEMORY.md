@@ -52,8 +52,8 @@ everything else                              Blue's private notes: never committ
 ```
 
 A project's name is its folder name: letters, digits, `.`, `_` and `-`, at most 64, one path
-part, never ending in `.` and never a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to
-`COM9`, `LPT1` to `LPT9`, with or without an extension), since Windows would put such a folder
+part, never ending in `.` and never a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to
+`COM9`, `LPT0` to `LPT9`, with or without an extension), since Windows would put such a folder
 somewhere else or nowhere. A note with a PR goes in the project named after the PR's repository (`AgentCommandCenter`),
 unless the config's `projects` map names another folder for that repository (for example
 `{"ABlueAI/AgentCommandCenter": "Mako"}`, in each PC's `vault-memory.json`, so set it the same on
@@ -199,8 +199,10 @@ Toasts carry fixed text only, never a path, a title or vault text.
 - **Incoming changes to what runs.** Before any pull, the scripts fetch and list what would come
   in. If any of it touches a Git file (`.gitignore`, `.gitattributes` or `.gitmodules`) under
   `Mako/`, or the vault's own top-level `AGENTS.md`, `CLAUDE.md` or `.gitignore`, nothing is
-  pulled, the run fails and Blue is told. Only Blue changes those files, so a change to one
-  arriving from GitHub is checked by him first: if it is his own, he runs the
+  pulled, the run fails and Blue is told. A Git file under `Mako/` is also a file the sync never
+  carries ("File types" below), so it is refused as one first and is removed from `mako-vault`,
+  never pulled by hand. Only Blue changes the top-level files, so a change to one arriving from
+  GitHub is checked by him first: if it is his own, he runs the
   `git rebase --autostash <commit>` the message gives, in the vault, once by hand
   (BLUE-CHECKLIST.md step 56, "Refused to pull"). This check runs after every other guard on the
   pull, and the message names the very commit they all passed, so the hand step takes in nothing
@@ -227,7 +229,13 @@ Toasts carry fixed text only, never a path, a title or vault text.
 - **Links.** A pull that would bring in a symbolic link or a submodule is refused before anything
   is pulled, and every file the scripts write is checked first: if any folder on the way, or the
   file itself, is a link, the write is refused and Blue is told. A link could otherwise send a
-  note onto his private notes or anywhere on the PC. Remove the link from `mako-vault`.
+  note onto his private notes or anywhere on the PC. Remove the link from `mako-vault`. A link
+  already in the vault folder on a PC (one made by hand or by an app, never committed) is refused
+  too: the sync won't scan or stage a changed note that is or goes through one ("Refused to
+  sync: ... are or go through a link"), a pull won't bring a file in through one ("go through a
+  link already in the vault folder on this PC"), and the tidy won't read its state or logs
+  through one. Each run refuses again until Blue removes that link from the vault folder on that
+  PC; nothing in `mako-vault` needs changing.
 - **Where the vault can be.** The vault must be the top of a Git clone. The scripts refuse a
   folder inside this public repository, and a clone whose remote is this repository.
 - **Conflicts.** A conflicting pull is aborted (`git rebase --abort`); nothing is force-pushed.

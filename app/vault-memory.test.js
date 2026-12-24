@@ -1425,7 +1425,7 @@ test('#808: the hand-pull guard runs after every other pull guard, so its hand s
   assert.equal(read(w.vault, 'Mako/Shared/keep.md'), 'v1\n', 'this PC\'s copy is untouched');
 });
 
-test('#808: links already in the vault folder are refused before staging and before a pull writes through them', async () => {
+test('#808: a file link already in Mako/ is refused before the scan and before staging', async () => {
   if (process.platform === 'win32') return; // file symlinks need extra rights on Windows; Linux covers the logic
   const v = makeVault();
   const outsideDir = tempDir('outside808');
@@ -1439,23 +1439,6 @@ test('#808: links already in the vault folder are refused before staging and bef
   assert.equal(git(v.vault, 'rev-parse', 'HEAD'), before, 'nothing was committed');
   assert.equal(git(v.vault, 'diff', '--cached', '--name-only'), '', 'nothing was staged');
   fs.rmSync(path.join(v.vault, 'Mako', 'Shared', 'linked.md'));
-  // A folder linked on this PC, never committed, where an incoming note would land: refused before
-  // the pull, and nothing is written outside the vault.
-  const other = v.clone('other');
-  fs.mkdirSync(path.join(other, 'Mako', 'Projects', 'P'), { recursive: true });
-  fs.writeFileSync(path.join(other, 'Mako', 'Projects', 'P', 'n.md'), 'incoming\n');
-  git(other, 'add', '.');
-  git(other, 'commit', '--quiet', '-m', 'note');
-  git(other, 'push', '--quiet');
-  fs.mkdirSync(path.join(v.vault, 'Mako', 'Projects'), { recursive: true });
-  const target = tempDir('target808');
-  fs.symlinkSync(target, path.join(v.vault, 'Mako', 'Projects', 'P'));
-  const p = await run(['sync'], v);
-  assert.equal(p.code, 1);
-  assert.match(p.err, /Refused to pull: 1 incoming change\(s\) go through a link already in the vault folder on this PC \(Mako\/Projects\/P\/n\.md\)/);
-  assert.deepEqual(fs.readdirSync(target), [], 'nothing was written through the link');
-  assert.equal(git(v.vault, 'rev-parse', 'HEAD'), before, 'nothing was pulled');
-  assert.equal(vm.linkOnPath(v.vault, 'Mako/Projects/P/n.md'), 'P');
   assert.equal(vm.linkOnPath(v.vault, 'Mako/Shared/README.md'), null);
   assert.equal(vm.linkOnPath(v.vault, 'Mako/Shared/not/yet.md'), null);
 });
@@ -1469,8 +1452,7 @@ test('#808: the tidy refuses to read its state logs through a link; readVaultTex
   const nightlyDir = path.join(v.vault, ...core.NIGHTLY_DIR.split('/'));
   fs.mkdirSync(nightlyDir, { recursive: true });
   fs.symlinkSync(path.join(outsideDir, 'report.md'), path.join(nightlyDir, '2026-12-03.md'));
-  // (The morning check's own read of the report moves to readVaultText once #898, which rewrites
-  // that read, is on main: a follow-up of #808.)
+  // (One more read waits for #898, which rewrites it: a follow-up of #808.)
   assert.throws(() => vm.readVaultText(v.vault, `${core.NIGHTLY_DIR}/2026-12-03.md`), /goes through a link \(2026-12-03\.md\)/);
   assert.equal(vm.readVaultText(v.vault, 'Mako/Shared/README.md'), '# Shared notes\n');
   // A state log that is a link is reported as not read, never read.
@@ -1486,13 +1468,109 @@ test('#808: the tidy refuses to read its state logs through a link; readVaultTex
 });
 
 test('#808: project names Windows rewrites are refused', () => {
-  for (const bad of ['Mako.', 'a.b.', 'CON', 'con', 'Nul', 'aux.md', 'COM1', 'lpt9.x', 'PRN']) {
+  for (const bad of ['Mako.', 'a.b.', 'CON', 'con', 'Nul', 'aux.md', 'COM1', 'COM0', 'lpt0', 'lpt9.x', 'PRN']) {
     assert.equal(core.isProject(bad), false, bad);
   }
   for (const good of ['Mako', 'AgentCommandCenter', 'a.b', 'CONSOLE', 'com10', 'lpt', 'nul-x', 'Mako-Vault_2']) {
     assert.equal(core.isProject(good), true, good);
   }
   assert.throws(() => core.projectFor({ project: 'CON' }), /not a Windows device name/);
+});
+
+test('#808: folder links (junctions, so this runs on Windows too) are refused before staging, before a pull writes through them, and before the hand step', async () => {
+  const v = makeVault();
+  // A linked folder under Mako/Shared, never committed: the sync refuses its files before staging.
+  const linkedDir = tempDir('linked808');
+  fs.writeFileSync(path.join(linkedDir, 'a.md'), 'from outside\n');
+  // A link without a note's extension is never staged (it isn't a note type): left on this PC.
+  fs.symlinkSync(linkedDir, path.join(v.vault, 'Mako', 'Shared', 'L'), 'junction');
+  const s0 = await run(['sync'], v);
+  assert.equal(s0.code, 0, s0.err);
+  assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/L'), 'the link never reached the vault repository');
+  fs.rmSync(path.join(v.vault, 'Mako', 'Shared', 'L'), { force: true });
+  // One named like a note is refused before staging.
+  fs.symlinkSync(linkedDir, path.join(v.vault, 'Mako', 'Shared', 'L.md'), 'junction');
+  const before = git(v.vault, 'rev-parse', 'HEAD');
+  const s1 = await run(['sync'], v);
+  assert.equal(s1.code, 1);
+  assert.match(s1.err, /Refused to sync: \d+ changed file\(s\) are or go through a link/);
+  assert.equal(git(v.vault, 'rev-parse', 'HEAD'), before, 'nothing was committed');
+  assert.equal(git(v.vault, 'diff', '--cached', '--name-only'), '', 'nothing was staged');
+  fs.rmSync(path.join(v.vault, 'Mako', 'Shared', 'L.md'), { force: true });
+  // An incoming note, with a protected change in the same push, under a folder linked on this PC:
+  // the link guard speaks, the hand step is never offered, and nothing is written through the link.
+  const other = v.clone('other');
+  fs.mkdirSync(path.join(other, 'Mako', 'Projects', 'P'), { recursive: true });
+  fs.writeFileSync(path.join(other, 'Mako', 'Projects', 'P', 'n.md'), 'incoming\n');
+  fs.writeFileSync(path.join(other, 'AGENTS.md'), 'changed\n');
+  git(other, 'add', '.');
+  git(other, 'commit', '--quiet', '-m', 'note and rules');
+  git(other, 'push', '--quiet');
+  fs.mkdirSync(path.join(v.vault, 'Mako', 'Projects'), { recursive: true });
+  const target = tempDir('target808');
+  fs.symlinkSync(target, path.join(v.vault, 'Mako', 'Projects', 'P'), 'junction');
+  const p = await run(['sync'], v);
+  assert.equal(p.code, 1);
+  assert.match(p.err, /Refused to pull: 1 incoming change\(s\) go through a link already in the vault folder on this PC \(Mako\/Projects\/P\/n\.md\)/);
+  assert.doesNotMatch(p.err, /git rebase --autostash/);
+  assert.deepEqual(fs.readdirSync(target), [], 'nothing was written through the link');
+  assert.equal(git(v.vault, 'rev-parse', 'HEAD'), before, 'nothing was pulled');
+  assert.equal(vm.linkOnPath(v.vault, 'Mako/Projects/P/n.md'), 'P');
+});
+
+test('#808: a linked state folder is never listed, and a linked tidy state file stops the tidy before any work', async () => {
+  const v = makeVault();
+  const outsideDir = tempDir('state808');
+  fs.writeFileSync(path.join(outsideDir, 'note-failures-secretname.jsonl'), '{"at":"x","stage":"s","message":"outside text"}\n');
+  fs.mkdirSync(path.join(v.vault, 'Mako', 'System'), { recursive: true });
+  fs.symlinkSync(outsideDir, path.join(v.vault, ...core.STATE_DIR.split('/')), 'junction');
+  const t = await run(['tidy'], v, { fetch: fakeGitHub([]) });
+  assert.equal(t.code, 1);
+  assert.doesNotMatch(t.out + t.err, /secretname|outside text/, 'no name or text from outside the vault');
+  fs.rmSync(path.join(v.vault, ...core.STATE_DIR.split('/')), { force: true });
+  if (process.platform === 'win32') return; // a file symlink needs extra rights on Windows
+  // tidy.json itself a link: refused, the tidy stops, nothing is harvested or written, and this
+  // PC's status says failed.
+  fs.mkdirSync(path.join(v.vault, ...core.STATE_DIR.split('/')), { recursive: true });
+  fs.writeFileSync(path.join(outsideDir, 'tidy.json'), '{}\n');
+  fs.symlinkSync(path.join(outsideDir, 'tidy.json'), path.join(v.vault, ...core.TIDY_STATE_FILE.split('/')));
+  const gh = fakeGitHub([]);
+  const t2 = await run(['tidy'], v, { fetch: gh });
+  assert.equal(t2.code, 1);
+  assert.match(t2.err, /Refused to read Mako\/System\/state\/tidy\.json: it goes through a link/);
+  assert.doesNotMatch(t2.err + t2.out, /was unreadable and was reset/);
+  assert.equal(gh.calls.length, 0, 'nothing was harvested');
+  assert.equal(fs.readFileSync(path.join(outsideDir, 'tidy.json'), 'utf8'), '{}\n', 'nothing was written through the link');
+  const status = JSON.parse(fs.readFileSync(path.join(v.vault, '.git', 'mako-vault-memory-status.json'), 'utf8'));
+  assert.equal(status.result, 'failed');
+});
+
+test('#808: an incoming Git file under Mako/ is refused as a file the sync never carries, with no hand step', async () => {
+  const v = makeVault();
+  const other = v.clone('other');
+  fs.writeFileSync(path.join(other, 'Mako', '.gitignore'), '*.png\n');
+  git(other, 'add', '-f', 'Mako/.gitignore');
+  git(other, 'commit', '--quiet', '-m', 'ignore');
+  git(other, 'push', '--quiet');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /Refused to pull: 1 incoming change\(s\) are files the sync never carries \(Mako\/\.gitignore\)/);
+  assert.doesNotMatch(r.err, /git rebase --autostash/);
+});
+
+test('#808: a conflicting pull names the checked commit for the hand step, never a plain pull', async () => {
+  const v = makeVault();
+  const other = v.clone('other');
+  fs.writeFileSync(path.join(other, 'Mako', 'Shared', 'README.md'), 'theirs\n');
+  git(other, 'commit', '--quiet', '-am', 'theirs');
+  git(other, 'push', '--quiet');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'README.md'), 'mine\n');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 1);
+  const m = /run "git rebase --autostash ([0-9a-f]{40})" in the vault \(the commit every guard passed\)/.exec(r.err);
+  assert.ok(m, r.err);
+  assert.equal(m[1], git(v.bare, 'rev-parse', 'main'));
+  assert.doesNotMatch(r.err, /git pull --rebase/);
 });
 
 // ---------------------------------------------------------------- run

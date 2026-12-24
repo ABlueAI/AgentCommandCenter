@@ -230,11 +230,14 @@ function readJsonl(vault, prefix, base = {}) {
   const bad = [];
   const counts = {};
   if (!fs.existsSync(dir)) return { entries, bad, counts };
+  // A linked state folder is never listed: the names of files outside the vault would reach the
+  // nightly report, which the sync carries to the vault repository.
+  if (linkOnPath(vault, core.STATE_DIR)) { bad.push(`${core.STATE_DIR} goes through a link and was not read; remove the link from the vault folder`); return { entries, bad, counts }; }
   for (const name of fs.readdirSync(dir).sort()) {
     if (!name.startsWith(prefix) || !name.endsWith('.jsonl')) continue;
     let text;
     try { text = readVaultText(vault, `${core.STATE_DIR}/${name}`); }
-    catch (e) { if (e.stage !== 'link') throw e; bad.push(`${core.STATE_DIR}/${name} goes through a link and was not read`); continue; }
+    catch (e) { if (e.stage !== 'link') throw e; bad.push(`${core.STATE_DIR}/${name} goes through a link and was not read; remove the link from the vault folder`); continue; }
     const lines = text.split(/\r?\n/);
     if (lines.length && lines[lines.length - 1] === '') lines.pop();
     counts[name] = lines.length;
@@ -365,9 +368,7 @@ function pullGuarded(vault) {
   // Last, once every other guard has passed on exactly these commits: the files only Blue changes
   // by hand. The way past it he is given rebases onto the commit checked here, never a new pull,
   // so nothing that arrives later skips the guards above (#808).
-  const upstreamSha = git(vault, ['rev-parse', '--verify', '--quiet', upstream]);
-  if (upstreamSha.status !== 0) throw Object.assign(new Error(`git pull failed: the incoming commit could not be named: ${firstLine(upstreamSha.stderr)}`), { stage: 'pull' });
-  const checked = upstreamSha.stdout.trim();
+  const checked = upstream; // already a commit id (rev-parse of @{u} above), so later fetches don't move it
   const blocked = incoming.filter(core.isProtectedPath);
   if (blocked.length) {
     throw Object.assign(new Error(`Refused to pull: ${blocked.length} incoming change(s) touch files only Blue changes by hand (${blocked.slice(0, 5).join(', ')}). Nothing was pulled. Check those commits in the vault repository; if they are Blue's own, run "git rebase --autostash ${checked}" in the vault once by hand: it takes in exactly the commits every other guard just passed (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard', checked });
@@ -376,7 +377,8 @@ function pullGuarded(vault) {
   if (rebase.status !== 0) {
     const abort = git(vault, ['rebase', '--abort']);
     const left = abort.status === 0 ? '' : ` The rebase could not be aborted either (${firstLine(abort.stderr)}); run "git rebase --abort" in the vault.`;
-    throw Object.assign(new Error(`git pull failed (nothing was forced; the commit stays local): ${firstLine(rebase.stderr || rebase.stdout)}.${left}`), { stage: 'pull' });
+    // To resolve it by hand, Blue rebases onto the same checked commit, never a fresh pull (#808).
+    throw Object.assign(new Error(`git pull failed (nothing was forced; the commit stays local): ${firstLine(rebase.stderr || rebase.stdout)}.${left} To resolve it by hand, run "git rebase --autostash ${checked}" in the vault (the commit every guard passed), keep the right side and finish with "git rebase --continue".`), { stage: 'pull', checked });
   }
   refuseUnmerged(vault, 'Pulled, but putting back the uncommitted changes conflicted (Git keeps them in its stash)');
   return true;
@@ -690,10 +692,18 @@ async function cmdTidy(opts, deps) {
     const stateFull = path.join(vault, ...core.TIDY_STATE_FILE.split('/'));
     let state = {};
     if (fs.existsSync(stateFull)) {
-      let linked = false;
       try { state = JSON.parse(readVaultText(vault, core.TIDY_STATE_FILE)); }
-      catch (e) { if (e.stage === 'link') { linked = true; problem(e.message); } state = null; }
-      if (!isObject(state)) { state = {}; if (!linked) problem(`${core.TIDY_STATE_FILE} was unreadable and was reset.`); }
+      catch (e) {
+        // A linked state file stops the tidy here, before any harvest or write: its own write
+        // would be refused at the end anyway. This PC's status says so for the morning check.
+        if (e.stage === 'link') {
+          problem(e.message);
+          fs.writeFileSync(statusFile, JSON.stringify({ night: today, lastRunAt: now.toISOString(), result: 'failed', pushed: false, failures }, null, 2));
+          throw e;
+        }
+        state = null;
+      }
+      if (!isObject(state)) { state = {}; problem(`${core.TIDY_STATE_FILE} was unreadable and was reset.`); }
     }
     const local = readStatus(vault) || {};
     if (local.result === 'unreadable') problem(`This PC's tidy status file (${STATUS_NAME} in the vault's .git folder) was unreadable.`);

@@ -168,10 +168,10 @@ function isKey(key) {
 
 // A project's folder name: one path part, no "..", so a project folder is never inside another.
 // Windows rewrites some names (#808): a trailing dot is dropped ("Mako." is the folder "Mako"),
-// and the device names (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9), with or without an
+// and the device names (CON, PRN, AUX, NUL, COM0 to COM9, LPT0 to LPT9), with or without an
 // extension, name no folder at all. Such a project would land in another project's folder, or
 // nowhere, so it is refused on every PC.
-const WINDOWS_DEVICE_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+const WINDOWS_DEVICE_RE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
 
 function isProject(name) {
   const n = String(name);
