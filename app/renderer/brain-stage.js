@@ -866,7 +866,8 @@
           card = d.inFocus.buildInFocusCard(doc, focusTask(task, now()), {
             deny: (_t, _a, e) => (isBlueClick(e) ? act('deny', task.id, sig) : refuseNotBlue()),
             answer: (_t, answerId, e) => (isBlueClick(e) ? act('answer', task.id, sig, answerId) : refuseNotBlue()),
-            interrupt: () => act('interrupt', task.id, ''),
+            // #836: Interrupt sends Esc, so it takes Blue's own click too, like the control room's (#833).
+            interrupt: (_t, _a, e) => (isBlueClick(e) ? act('interrupt', task.id, '') : refuseNotBlue()),
             openPane: () => openPane(task.id),
             terminal: () => openPane(task.id),
             backToRightNow: () => { st.focusId = null; render(); },
