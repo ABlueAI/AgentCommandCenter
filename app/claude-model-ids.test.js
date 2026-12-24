@@ -31,6 +31,14 @@ const models = /const VALID_MODELS = new Set\(\[([^\]]+)\]\)/.exec(main);
 assert.ok(models, 'main declares VALID_MODELS');
 const VALID_MODELS = new Set([...models[1].matchAll(/'([^']+)'/g)].map((m) => m[1]));
 
+// The apps-off part of a Claude Code launch's definition, as main.js appsOffDefinition builds it
+// (S96, PR #750): buildAgentCommand refuses a Claude Code launch without it.
+const connectorLaunch = require('./connector-launch');
+function appsOffDefinition(roleArg = null) {
+  const off = connectorLaunch.appsOffLaunch({});
+  return { ok: true, roleArg, settingsArg: 'settings', appsOff: true, appsOffFlags: off.flags.slice() };
+}
+
 test('opus and sonnet map to their full 5.5 model IDs; haiku and fable stay short names', () => {
   assert.equal(modelArg('opus'), 'claude-opus-5-5');
   assert.equal(modelArg('sonnet'), 'claude-sonnet-5-5');
@@ -77,9 +85,12 @@ test('the launcher passes the mapped value: a role pane picked as opus starts cl
     webScoutFenceLogPrefix: () => '',
     openingPromptArg: require('./opening-prompt').openingPromptArg,
     claudeModelIds,
+    connectorLaunch,
+    ROLE_ARG_ENV: 'MAKO_LAUNCH_ROLE_ARG',
+    ROLE_SETTINGS_ENV: 'MAKO_LAUNCH_ROLE_SETTINGS',
   });
   const launch = { kind: 'role', role: 'builder', fenced: false };
-  const cmd = (model) => build({ role: 'builder', model, effort: 'high' }, launch);
+  const cmd = (model) => build({ role: 'builder', model, effort: 'high' }, launch, null, undefined, false, appsOffDefinition());
   assert.match(cmd('opus'), / --model claude-opus-5-5 --effort high/);
   assert.match(cmd('sonnet'), / --model claude-sonnet-5-5 --effort high/);
   assert.match(cmd('haiku'), / --model haiku /);
@@ -157,9 +168,10 @@ test('an ordinary role pane\'s command sends no --model, so the role definition 
     claudeModelIds,
     ROLE_ARG_ENV: 'MAKO_LAUNCH_ROLE_ARG',
     ROLE_SETTINGS_ENV: 'MAKO_LAUNCH_ROLE_SETTINGS',
+    connectorLaunch,
   });
   const launch = { kind: 'role', role: 'builder', fenced: false };
-  const cmd = build({ role: 'builder' }, launch, null, undefined, false, { settingsArg: null });
+  const cmd = build({ role: 'builder' }, launch, null, undefined, false, appsOffDefinition('role'));
   assert.ok(!cmd.includes('--model'), 'no --model on an ordinary role pane: ' + cmd);
   assert.ok(cmd.includes(' --agent builder') && cmd.includes(' --agents $env:MAKO_LAUNCH_ROLE_ARG'),
     'the pane gets its role definition (with its mapped model) through --agents');
