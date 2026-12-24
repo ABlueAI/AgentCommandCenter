@@ -85,6 +85,10 @@ contextBridge.exposeInMainWorld('cc', {
   ptyReserve: () => ipcRenderer.invoke('pty-reserve'),
   ptyRelease: (id) => ipcRenderer.send('pty-release', id),
   ptyStart: (id, opts) => ipcRenderer.invoke('pty-start', opts, id),
+  // S80 part 2: a Composer lane's pane. Main asks with only a request id (composer-lane-open); the
+  // pane names it back to pty-start with nothing but its size, and main builds the launch itself.
+  ptyStartLane: (id, requestId, size) => ipcRenderer.invoke('pty-start', { cols: size && size.cols, rows: size && size.rows }, id, requestId),
+  onComposerLaneOpen: (cb) => ipcRenderer.on('composer-lane-open', (_e, p) => cb(p)),
   claudeVideoScoutRun: (req) => ipcRenderer.invoke('claude-video-scout-run', req),
   claudeVideoScoutTranscript: (req) => ipcRenderer.invoke('claude-video-scout-transcript', req),
   claudeVideoScoutConfirm: (req) => ipcRenderer.invoke('claude-video-scout-confirm', req),

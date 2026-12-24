@@ -496,7 +496,9 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
     const openEnd = appJs.indexOf('// ---- Dockview layout engine scripts', openStart);
     assert(openStart >= 0 && openEnd > openStart, 'the real openInAppTerminal production function is pinned');
     const productionOpen = appJs.slice(openStart, openEnd);
-    const ptyStartAt = productionOpen.indexOf('const startResult = cc.ptyStart(');
+    // #839: a Composer lane's pane takes cc.ptyStartLane in the same statement; every other pane still
+    // takes cc.ptyStart there, so the proof starts at that statement.
+    const ptyStartAt = productionOpen.indexOf("const startResult = laneRequestId ? cc.ptyStartLane(id, laneRequestId, { cols: term.cols, rows: term.rows }) : cc.ptyStart(");
     const settlementAt = productionOpen.indexOf('Promise.resolve(startResult).then(');
     const successGate = "if (res?.ok !== true || res.id !== id) { onStartFailed('unexpected-response', true); return; }";
     const successGateAt = productionOpen.indexOf(successGate, settlementAt);
