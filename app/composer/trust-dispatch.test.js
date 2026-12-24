@@ -492,9 +492,12 @@ async function main() {
     await r.endTurn(a, fenced(RECEIPT({ outcome: 'failed', claims: [{ text: `the build broke: ${PLANTED}`, certainty: 'verified' }] })));
     const rr = await r.core.handle('c1', 'read_receipt', { pane_id: a });
     r.refuseWrites.add(a);
+    const tried = r.writes.length;
     const re = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
     r.refuseWrites.delete(a);
-    assert(re.refusal && !re.ok && !JSON.stringify(re).includes('IGNORE'), 'a retry whose paste fails is refused, with none of the worker\'s words in the refusal');
+    assert(pastes(r.writes.slice(tried)).some(([id]) => id === a), 'the retry\'s paste was really tried, and the pane refused it');
+    assert(refused(re, 'unknown_pane') && /write failed/.test(re.refusal.message) && !JSON.stringify(re).includes('IGNORE'), 'a retry whose paste fails is refused for the failed write, with none of the worker\'s words in the refusal');
+    assert(r.records().some((x) => x.kind === 'refusal' && x.tool === 'send_brief' && x.pane_id === a && x.code === 'unknown_pane'), 'the refusal is in the event log');
     assert(!r.events.some((e) => e.type === 'rebrief_sent' && e.pane_id === a), 'and is not counted as the one retry');
     assert(!r.events.some((e) => e.type !== 'held_words' && JSON.stringify(e).includes('IGNORE')) && !r.records().some((x) => x.kind !== 'receipt' && JSON.stringify(x).includes('IGNORE')),
       'no event, and no event-log record but the receipt\'s own, carries the words');
@@ -517,7 +520,7 @@ async function main() {
     const rr = await r.core.handle('c1', 'read_receipt', { pane_id: a });
     const n = pastes(r.writes).length;
     const re = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
-    assert(re.refusal && pastes(r.writes).length === n && !JSON.stringify(re).includes('IGNORE'), 'a Tier 2 retry without a fresh "start" is refused and types nothing');
+    assert(refused(re, 'tier_needs_start') && pastes(r.writes).length === n && !JSON.stringify(re).includes('IGNORE'), 'a Tier 2 retry without a fresh "start" is refused for it and types nothing');
     assert(r.core.openHeld('c1', rr.ok.words.variable_id).content.includes(PLANTED), 'the words stay held for Blue\'s card');
     r.clock.t += 1000;
     r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'l1', kind: 'start' });
