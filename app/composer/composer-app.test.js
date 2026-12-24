@@ -292,6 +292,28 @@ async function main() {
     assert(/watchTimer: \{\n\s+set: \(fn, ms\) => \{ const h = setInterval\(fn, ms\); if \(h && typeof h\.unref === 'function'\) h\.unref\(\); return h; \},\n\s+clear: \(h\) => clearInterval\(h\),\n\s+\},/.test(mainSrc), 'main.js passes an unref\'d interval as the watch timer');
   }
 
+  // Test review run 1 on #839: the Composer built with the pane calls main.js gives it (a real
+  // lane-pane-calls.js with readStore, so readReceipt and no lastMessage) starts, and the receipt read
+  // it hands the core is the lane pane calls' own.
+  process.stdout.write('Built as main.js builds it\n');
+  {
+    const { createLanePaneCalls } = require('./lane-pane-calls');
+    const reads = [];
+    const lpc = createLanePaneCalls({
+      writeDirect: () => ({ ok: true }),
+      viewFor: () => null,
+      readStore: (paneId, since) => { reads.push([paneId, since]); return { ok: false, reason: 'missing' }; },
+    });
+    assert(typeof lpc.readReceipt === 'function' && lpc.lastMessage === undefined, 'main.js\'s pane calls have readReceipt and no lastMessage');
+    const m = rig({ paneCalls: { write: lpc.write, status: lpc.status, readReceipt: lpc.readReceipt } });
+    const cm = createComposerApp(m.deps);
+    const rm = await cm.start();
+    assert(rm.ok === true, `start() succeeds with main.js's pane calls (${JSON.stringify(rm)})`);
+    assert(cm.core() !== null, 'and builds the core');
+    await cm.stop();
+    assert(/paneCalls: \{ write: lanePaneCalls\.write, status: lanePaneCalls\.status, readReceipt: lanePaneCalls\.readReceipt \},/.test(fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8')), 'main.js passes exactly that shape');
+  }
+
   process.stdout.write('The file\n');
   const src = fs.readFileSync(path.join(__dirname, 'composer-app.js'), 'utf8');
   assert(!/require\(\s*['"](?:node:)?net['"]\s*\)/.test(src), 'composer-app.js loads no network module (net is injected)');

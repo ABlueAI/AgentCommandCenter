@@ -562,7 +562,14 @@ function openComposerLane(msg) {
     return null;
   }
   const label = typeof msg.label === 'string' ? msg.label.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 80) : 'lane';
-  return openInAppTerminal({ cli: 'claude', title: `Composer · ${label}`, laneRequestId: msg.request_id });
+  const laneOpts = { cli: 'claude', title: `Composer · ${label}`, laneRequestId: msg.request_id };
+  // S10: at Maximum a Claude pane goes to a cloud session. A lane is the Composer's, not Blue's click,
+  // so no cloud session is opened for it: it is refused here (main refuses it first, by name).
+  if (window.ccAuthorityChoice.routeLaunch(laneOpts, state.authority) === 'cloud') {
+    appendLog('[composer] a lane pane was not started: Maximum runs no local Claude pane, and a lane opens no cloud session\n');
+    return null;
+  }
+  return openInAppTerminal(laneOpts);
 }
 
 async function openInAppTerminal(opts = {}) {

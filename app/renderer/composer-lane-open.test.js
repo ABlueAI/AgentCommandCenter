@@ -21,18 +21,27 @@ const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8').s
 const APP = read('renderer/app.js');
 const PRELOAD = read('preload.js');
 const ID = 'a'.repeat(32);
+const AUTHORITY = require('./authority-choice');
 // Objects made inside a vm context have that context's prototypes, so compare them as plain data.
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
-function laneOpener() {
+function laneOpener(level = 'high') {
   const start = APP.indexOf('const COMPOSER_LANE_REQUEST =');
   const end = APP.indexOf('async function openInAppTerminal(', start);
   assert.ok(start !== -1 && end > start, 'app.js defines openComposerLane before openInAppTerminal');
   const opened = [];
   const logs = [];
-  const ctx = { openInAppTerminal: (o) => { opened.push(o); return 'pane'; }, appendLog: (l) => logs.push(l) };
+  const external = [];
+  const ctx = {
+    openInAppTerminal: (o) => { opened.push(o); return 'pane'; },
+    appendLog: (l) => logs.push(l),
+    state: { authority: level },
+    // The real routing rule app.js calls (authority-choice.js): cloud only for a Claude pane at Maximum.
+    window: { ccAuthorityChoice: { routeLaunch: (o, l) => AUTHORITY.routeLaunch(plain(o), l) } },
+    cc: { openExternal: (u) => { external.push(u); return { ok: true }; } },
+  };
   vm.runInNewContext(`${APP.slice(start, end)}\nthis.openComposerLane = openComposerLane;`, ctx);
-  return { open: ctx.openComposerLane, opened, logs };
+  return { open: ctx.openComposerLane, opened, logs, external };
 }
 
 test('a lane request opens a plain Claude pane naming the request, with nothing that decides what runs', () => {
@@ -49,6 +58,23 @@ test('a label is shortened and loses control characters; a missing one says lane
   assert.ok(!/[\x00-\x1f]/.test(r.opened[0].title));
   r.open({ request_id: ID });
   assert.equal(r.opened[1].title, 'Composer · lane');
+});
+
+test('at Maximum a lane opens no pane and no cloud session, and says so in Logs', () => {
+  const r = laneOpener('maximum');
+  assert.equal(r.open({ request_id: ID, label: 'l1' }), null);
+  assert.equal(r.opened.length, 0);
+  assert.equal(r.external.length, 0);
+  assert.match(r.logs[0], /Maximum runs no local Claude pane/);
+});
+
+test('main refuses a lane at Maximum by name before asking the window', () => {
+  const MAIN = read('main.js');
+  const at = MAIN.indexOf('const lanes = createLaneLauncher({');
+  const block = MAIN.slice(at, MAIN.indexOf('});', at));
+  assert.match(block, /loadSettings\(\)\.authority/);
+  assert.match(block, /level === 'maximum'\) return \{ ok: false, reason: 'Maximum: no local Claude pane for a Composer lane' \}/);
+  assert.ok(block.indexOf("level === 'maximum'") < block.indexOf("webContents.send('composer-lane-open'"), 'refused before the window is asked');
 });
 
 test('a request without a valid id opens nothing and says so in Logs', () => {

@@ -9,8 +9,8 @@
 // `invalid-launch-model`, and it needs an absolute working folder. This module is the one place that
 // translates, and it refuses what it can't translate instead of guessing:
 //
-//   const r = lanePtyOpts(fields, { repoDir, validRoles, fencedRoles });
-//   r.ok  -> { opts, sessionId, resume }   opts: { agent: 'claude', role, model, effort, cwd }
+//   const r = lanePtyOpts(fields, { repoDir, validRoles, fencedRoles, worktrees });
+//   r.ok  -> { opts, sessionId, resume, tier }   opts: { agent: 'claude', role, model, effort, cwd }
 //   !r.ok -> { reason }                     a bounded constant, never a path or a request field
 //
 // `opts` holds only fields pty-start already accepts from a pane (PTY_LAUNCH_FIELDS in main.js), so
@@ -40,6 +40,8 @@ const REASON = Object.freeze({
   REPO: 'lane-repo-not-on-rail',
   REPO_LOOKUP: 'lane-repo-lookup-failed',
   SESSION: 'lane-session-malformed',
+  TIER: 'lane-tier-malformed',
+  WORKTREE: 'lane-worktree-not-wired',
 });
 
 function lanePtyOpts(fields, deps) {
@@ -69,12 +71,20 @@ function lanePtyOpts(fields, deps) {
   const sessionId = fields.session_id === undefined ? null : fields.session_id;
   if (sessionId !== null && !schemas.SessionId.safeParse(sessionId).success) return refuse(REASON.SESSION);
   if (resume && sessionId === null) return refuse(REASON.SESSION);
+  // The lane's tier picks the deny rules its worker's settings carry (dispatch-policy.js
+  // workerDenyRules), so a lane with no valid tier never starts.
+  if (fields.tier !== 1 && fields.tier !== 2 && fields.tier !== 3) return refuse(REASON.TIER);
+  // Each agent works in its own git worktree. Until main makes one per lane (S80 part 2b), main
+  // passes `worktrees: false` and every lane is refused here by name, never started in the
+  // repository's shared checkout, where one lane's checkout or reset could destroy another's work.
+  if (d.worktrees === false) return refuse(REASON.WORKTREE);
 
   return {
     ok: true,
     opts: { agent: 'claude', role, model: MODEL_TO_PTY[fields.model], effort: fields.effort, cwd },
     sessionId,
     resume,
+    tier: fields.tier,
   };
 }
 

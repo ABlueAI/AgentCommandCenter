@@ -72,7 +72,7 @@ function rig(o) {
     assert.deepEqual(r.starts[0].opts, { agent: 'claude', role: 'builder', model: 'opus', effort: 'high', cwd: ROOT, cols: 120, rows: 30 });
     assert.equal(r.starts[0].e, TRUSTED, 'the start path gets the same event, so its own sender check runs too');
     assert.equal(r.starts[0].id, 'pty7');
-    assert.deepEqual({ ...r.starts[0].lane }, { sessionId: SESSION });
+    assert.deepEqual({ ...r.starts[0].lane }, { sessionId: SESSION, tier: 1 });
     assert.ok(Object.isFrozen(r.starts[0].lane));
     assert.ok(!('sessionId' in r.starts[0].opts) && !('resumeSessionId' in r.starts[0].opts), 'the session id is never a launch field');
     assert.deepEqual(await answer, { ok: true, pane_id: 'pty7', session_id: SESSION });
@@ -191,12 +191,15 @@ function rig(o) {
     assert.equal(noted.length, 1);
   });
 
-  await test('an onStarted that throws is logged, and the adapter still hears the started pane', async () => {
+  // Silent-failure review run 1 on #839: a pane the Composer can't reach is a failed lane, said so.
+  await test('an onStarted that throws is logged with the pane id, and the adapter hears the lane failed (a pane may run)', async () => {
     const r = rig({ onStarted: () => { throw new TypeError('bad'); } });
     const answer = r.lanes.launch(req());
     assert.equal(r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id).ok, true);
-    assert.equal((await answer).ok, true);
-    assert.ok(r.logs.some((l) => /lane pane not noted \[TypeError\]/.test(l)), r.logs.join('|'));
+    const heard = await answer;
+    assert.equal(heard.ok, false);
+    assert.match(JSON.stringify(heard), /lane-pane-untracked/);
+    assert.ok(r.logs.some((l) => /lane pane pty1 started but not noted as a lane pane \[TypeError\]/.test(l)), r.logs.join('|'));
     assert.throws(() => createLanePtyStart({ senderRefusal() {}, repoDir() {}, start() {}, validRoles: new Set(), fencedRoles: new Set(), lanes: r.lanes, onStarted: 'x' }), /onStarted/);
   });
 
@@ -219,6 +222,7 @@ function rig(o) {
     assert.match(wiring, /validRoles: VALID_ROLES/);
     assert.match(wiring, /fencedRoles: FENCED_ROLES/);
     assert.match(wiring, /start: startPtyPane/);
+    assert.match(wiring, /log: \(line\) => tlog\(line, 'error'\)/, 'its refusals reach Logs as errors');
     assert.match(wiring, /onStarted: \(paneId, fields\) => lanePaneCalls\.noteLanePane\(paneId, fields\)/);
     assert.match(wiring, /railRepoNames\(\)\.includes\(name\)/, 'the folder is a repository on the rail, from main\'s own list');
     // The start path takes the lane's session id only for a role pane, and refuses one already running.

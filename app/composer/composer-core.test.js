@@ -195,8 +195,31 @@ async function propose(core, lane) {
     const built = createComposerCore(r.deps);
     assert.deepEqual(built.detectorStatus(), { down: false });
     await built.retryDetector();
-    assert.equal(typeof built.retryDetector, 'function');
+    assert.equal(r.detector.reloads, 1, 'the guard reloaded the detector');
   });
+
+  // Test review run 1 on #839: the send path and the adapter's resume read the core's pause check
+  // (composer-core.js isPaused), and count it as paused when it throws or answers anything but false,
+  // so an error never lets an Enter or a resume through. (A fresh start is held by the core's own
+  // Pause all state, tested above.)
+  for (const [name, broken] of [['throws', () => { throw new Error('pause state unreadable'); }], ['answers undefined', () => undefined]]) {
+    await test(`a pause check that ${name} counts as paused: no brief is typed and no lane is resumed`, async () => {
+      const r = rig();
+      const built = createComposerCore(r.deps);
+      const plan = await propose(built.core);
+      const s = await built.core.handle('c1', 'start_pane', { plan_id: plan, lane_id: 'l1' });
+      assert.ok(s.ok, JSON.stringify(s));
+      const typedBefore = r.writes.filter((w) => w[1].startsWith('\u001b[200~')).length;
+      const launchesBefore = r.launches.length;
+      built.core.isPaused = broken;
+      const out = await built.core.handle('c1', 'send_brief', { pane_id: s.ok.pane_id, ...BRIEF() });
+      assert.ok(!out.ok || out.ok.delivery !== 'delivered', JSON.stringify(out));
+      assert.equal(r.writes.filter((w) => w[1].startsWith('\u001b[200~')).length, typedBefore, 'nothing typed');
+      r.live.delete(s.ok.pane_id);
+      await assert.rejects(() => built.adapters.claude.resume({ task_id: 'task-a', lane_id: 'l1' }, { start: true }, true), /paus/i);
+      assert.equal(r.launches.length, launchesBefore, 'nothing launched');
+    });
+  }
 
   process.stdout.write(`\ncomposer-core.test.js: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exitCode = 1;

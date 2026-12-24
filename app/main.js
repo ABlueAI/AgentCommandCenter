@@ -212,7 +212,8 @@ const { createHelloVerifier } = require('./composer/windows-hello');
 const { createLaneLauncher } = require('./composer/lane-launch');
 const { createLanePtyStart } = require('./composer/lane-pty-start');
 const { createLanePaneCalls } = require('./composer/lane-pane-calls');
-const { laneReceiptLaunch, withStopHook, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
+const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
+const { workerDenyRules } = require('./composer/dispatch-policy');
 const { createReceiptStore } = require('./composer/receipt-store');
 const { createComposerApp } = require('./composer/composer-app');
 const { createInjectionDetector } = require('./composer/llm-guard/detector');
@@ -3381,6 +3382,11 @@ function refusePty(channel, reason) {
 const lanes = createLaneLauncher({
   requestPane: (msg) => {
     if (!win || win.isDestroyed()) return { ok: false, reason: 'no window to open it in' };
+    // S10: Maximum never runs a Claude agent on this PC (authority-level.js), so a lane is refused
+    // here at once by name, never sent to the window, which would route it to a cloud session.
+    let level = null;
+    try { level = loadSettings().authority; } catch { return { ok: false, reason: 'the authority level could not be read' }; }
+    if (level === 'maximum') return { ok: false, reason: 'Maximum: no local Claude pane for a Composer lane' };
     win.webContents.send('composer-lane-open', msg);
     return { ok: true };
   },
@@ -3406,7 +3412,9 @@ const lanePtyStart = createLanePtyStart({
   validRoles: VALID_ROLES,
   fencedRoles: FENCED_ROLES,
   start: startPtyPane,
-  log: (line) => tlog(line),
+  // Per-lane worktrees come with S80 part 2b; until then every lane is refused by name.
+  worktrees: false,
+  log: (line) => tlog(line, 'error'),
 });
 // S80 part 2, step 3c: the one Composer, built from the launcher above (composer/composer-app.js):
 // LLM Guard on the injection detector and the masker, the dispatch core with `launch: lanes.launch`,
@@ -3441,13 +3449,15 @@ function receiptHookPath() {
   receiptHookCopy = file;
   return file;
 }
-// startPtyPane's receipt part: for a lane's pane only (an unfenced role pane), the role definition
-// with the receipt Stop hook added to its one --settings (every hook already there kept) and the
+// startPtyPane's receipt part: for a lane's pane only (an unfenced role pane with a tier), the role
+// definition with the receipt Stop hook and the tier's worker deny rules added to its one --settings
+// (every hook and rule already there kept) and the
 // pane's MAKO_RECEIPT_FILE for buildPtyEnv. A record left from an earlier run under the same pane id
 // is removed first. Any other pane gets its definition back unchanged and no receipt file.
 function laneReceiptPart(lane, launch, id, definition) {
   if (!lane) return { ok: true, definition, env: undefined };
   if (launch.kind !== LAUNCH_KIND.ROLE || launch.fenced === true || launch.videoScout === true) return { ok: false, reason: 'lane-receipt-not-a-worker' };
+  if (lane.tier !== 1 && lane.tier !== 2 && lane.tier !== 3) return { ok: false, reason: 'lane-tier-missing' };
   try {
     const node = helpers.resolve('node');
     if (!node || node.ok !== true) throw new Error(`node was not found (${(node && node.reason) || 'no reason'})`);
@@ -3455,7 +3465,11 @@ function laneReceiptPart(lane, launch, id, definition) {
     fs.mkdirSync(dir, { recursive: true });
     const r = laneReceiptLaunch({ receiptsDir: dir, paneId: id, nodePath: node.exe, hookPath: receiptHookPath() });
     try { fs.unlinkSync(r.file); } catch (error) { if (!error || error.code !== 'ENOENT') throw error; }
-    const settings = withStopHook(definition && definition.settings ? definition.settings : undefined, r.settings);
+    // The lane's tier picks its worker's deny rules (dispatch-policy.js workerDenyRules): the
+    // safe-phrase file for every tier, and the sensitive paths for Tier 1 and 2.
+    const settings = withDenyRules(
+      withStopHook(definition && definition.settings ? definition.settings : undefined, r.settings),
+      workerDenyRules(lane.tier));
     return { ok: true, definition: { ...(definition || { ok: true, roleArg: null }), settings }, env: r.env };
   } catch (error) {
     tlog(`[composer] lane receipt refused: ${boundedDetail(`${(error && error.name) || 'Error'}: ${(error && error.message) || 'no message'}`)}`, 'error');

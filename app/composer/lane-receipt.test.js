@@ -8,7 +8,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { laneReceiptLaunch, withStopHook, receiptFileFor, RECEIPTS_FOLDER } = require('./lane-receipt');
+const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./lane-receipt');
+const { workerDenyRules } = require('./dispatch-policy');
 const { FILE_ENV, isReceiptFile, receiptHookSettings } = require('./receipt-hook');
 const { createReceiptStore } = require('./receipt-store');
 
@@ -113,6 +114,36 @@ test('the apps-off merge keeps the receipt Stop hook and the role\'s own hooks',
   assert.equal(off.settings.disableClaudeAiConnectors, true, 'and the apps stay off');
 });
 
+// Security review run 1 on #839 (HIGH): a lane's worker carries its tier's deny rules.
+test('withDenyRules adds a Tier 1 worker\'s deny rules and keeps every rule already there', () => {
+  const role = { permissions: { deny: ['Bash(rm:*)'], allow: ['Read'] }, hooks: { Stop: [] } };
+  const merged = withDenyRules(role, workerDenyRules(1));
+  assert.equal(merged.permissions.deny[0], 'Bash(rm:*)');
+  assert.deepEqual(merged.permissions.allow, ['Read']);
+  for (const rule of ['Edit(**/.claude/**)', 'Write(**/.github/**)', 'Edit(**/agent-roles/**)']) assert.ok(merged.permissions.deny.includes(rule), rule);
+  assert.deepEqual(role.permissions.deny, ['Bash(rm:*)'], 'the role\'s own settings are not changed');
+  assert.equal(new Set(withDenyRules(merged, workerDenyRules(1)).permissions.deny).size, merged.permissions.deny.length, 'a rule is listed once');
+  const t3 = withDenyRules(undefined, workerDenyRules(3));
+  assert.ok(!t3.permissions.deny.some((r) => /\.claude/.test(r)), 'Tier 3 gets only the safe-phrase rules');
+});
+
+test('withDenyRules refuses settings or rules it can\'t merge', () => {
+  assert.throws(() => withDenyRules([], ['Edit(x)']), TypeError);
+  assert.throws(() => withDenyRules({ permissions: [] }, ['Edit(x)']), TypeError);
+  assert.throws(() => withDenyRules({ permissions: { deny: 'x' } }, ['Edit(x)']), TypeError);
+  assert.throws(() => withDenyRules({}, []), TypeError);
+  assert.throws(() => withDenyRules({}, [''],), TypeError);
+});
+
+test('the apps-off merge keeps a lane worker\'s deny rules', () => {
+  const connectorLaunch = require('../connector-launch');
+  const hook = laneReceiptLaunch({ receiptsDir: WIN_DIR, paneId: 'pty3', nodePath: NODE, hookPath: HOOK }).settings;
+  const settings = withDenyRules(withStopHook(undefined, hook), workerDenyRules(2));
+  const off = connectorLaunch.appsOffLaunch({ settings, denyRules: [] });
+  for (const rule of workerDenyRules(2)) assert.ok(off.settings.permissions.deny.includes(rule), rule);
+  assert.deepEqual(off.settings.hooks.Stop, hook.hooks.Stop);
+});
+
 test('main.js gives a lane\'s pane, and only it, the receipt file and Stop hook', () => {
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').split('\r\n').join('\n');
   const start = main.indexOf('function startPtyPane(e, opts, id, lane) {');
@@ -129,6 +160,8 @@ test('main.js gives a lane\'s pane, and only it, the receipt file and Stop hook'
   assert.match(fn, /launch\.kind !== LAUNCH_KIND\.ROLE \|\| launch\.fenced === true \|\| launch\.videoScout === true\) return \{ ok: false/, 'a lane that isn\'t an unfenced role pane refuses');
   assert.match(fn, /laneReceiptLaunch\(\{ receiptsDir: dir, paneId: id, nodePath: node\.exe, hookPath: receiptHookPath\(\) \}\)/);
   assert.match(fn, /withStopHook\(/);
+  assert.match(fn, /withDenyRules\(\n\s+withStopHook\(definition && definition\.settings \? definition\.settings : undefined, r\.settings\),\n\s+workerDenyRules\(lane\.tier\)\)/, 'the tier\'s deny rules join the same settings');
+  assert.match(fn, /if \(lane\.tier !== 1 && lane\.tier !== 2 && lane\.tier !== 3\) return \{ ok: false, reason: 'lane-tier-missing' \};/, 'a lane with no tier refuses');
   assert.match(fn, /return \{ ok: false, reason: 'lane-receipt-failed' \};/, 'a failure refuses the launch, never a worker with no receipt');
   assert.match(main, /readStore: \(paneId, since\) => laneReceiptStore\(\)\.read\(paneId, since\),/, 'the pane calls read through the store');
   assert.match(main, /fileFor: \(paneId\) => \(lanePaneCalls\.isLanePane\(paneId\) \? receiptFileFor\(laneReceiptsDir\(\), paneId\) : null\),/, 'the store names a file only for a lane pane');

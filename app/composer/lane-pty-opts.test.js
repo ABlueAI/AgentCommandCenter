@@ -39,7 +39,7 @@ function deps(extra) {
 
 test('opus-5.5 and sonnet-5.5 become the launcher names pty-start accepts', () => {
   assert.deepEqual(lanePtyOpts(fields(), deps()), {
-    ok: true, opts: { agent: 'claude', role: 'builder', model: 'opus', effort: 'high', cwd: ROOT }, sessionId: SESSION, resume: false,
+    ok: true, opts: { agent: 'claude', role: 'builder', model: 'opus', effort: 'high', cwd: ROOT }, sessionId: SESSION, resume: false, tier: 1,
   });
   assert.equal(lanePtyOpts(fields({ model: 'sonnet-5.5', effort: 'medium' }), deps()).opts.model, 'sonnet');
 });
@@ -112,6 +112,27 @@ test('a refusal reason is a fixed constant, never a request value or a path', ()
     assert.equal(r.ok, false);
     assert.ok(values.has(r.reason));
   }
+});
+
+// Security review run 1 on #839: the tier goes with the opts, and no lane starts in the shared checkout.
+test('the lane\'s tier is kept beside the opts; a missing or unknown tier is refused', () => {
+  for (const tier of [1, 2, 3]) assert.equal(lanePtyOpts(fields({ tier }), deps()).tier, tier);
+  for (const tier of [undefined, null, 0, 4, '1', 1.5]) {
+    assert.deepEqual(lanePtyOpts(fields({ tier }), deps()), { ok: false, reason: REASON.TIER }, String(tier));
+  }
+  assert.ok(!('tier' in lanePtyOpts(fields(), deps()).opts), 'the tier is not a pty-start field');
+});
+
+test('worktrees: false refuses every lane by name, after the fields are checked', () => {
+  assert.deepEqual(lanePtyOpts(fields(), { ...deps(), worktrees: false }), { ok: false, reason: REASON.WORKTREE });
+  assert.deepEqual(lanePtyOpts(fields({ model: 'x' }), { ...deps(), worktrees: false }), { ok: false, reason: REASON.MODEL });
+  assert.equal(lanePtyOpts(fields(), { ...deps(), worktrees: true }).ok, true);
+});
+
+test('main.js refuses every lane until per-lane worktrees are wired', () => {
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').split('\r\n').join('\n');
+  const at = main.indexOf('const lanePtyStart = createLanePtyStart({');
+  assert.match(main.slice(at, main.indexOf('});', at)), /\n  worktrees: false,\n/);
 });
 
 test('missing dependencies are a programming error, refused loudly', () => {

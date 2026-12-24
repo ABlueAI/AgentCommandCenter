@@ -341,10 +341,21 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   `MAKO_DISPATCH_TOKEN` (and removes the token from its environment), relays stdio to the pipe, and
   exits non-zero with the reason if either is missing or the pipe closes on it.
 
-Not wired into `app/main.js` yet: the Composer pane is its only client and S80 starts that pane, so
-S80 (its row says so since PR #490) starts the listener, mints the pane's token (kept out of files
-and other panes' environments), writes its `--mcp-config`, wires the adapters to the launcher and
-feeds the core Blue's approvals, pane states and workers' PreToolUse writes.
+Built in `app/main.js` by S80 part 2a (PR #839), not started: `composer/composer-app.js` holds the
+listener, the pane's token (minted in memory, kept out of files and other panes' environments), its
+`--mcp-config`, the dispatch core with the Claude adapter on the launcher, Blue's approvals
+(`composer-approve`) and the pane states. Nothing calls its `start()` until the Composer pane's launch
+line (S80 part 1, PR #733). The workers' PreToolUse writes come with S80 part 2b.
+
+A lane's pane (part 2a): the adapter's `launch` keeps the lane's fields in main under a single-use
+request id (`composer/lane-launch.js`) and sends the window only that id (`composer-lane-open`); the
+renderer opens a plain Claude pane and calls `pty-start` with the terminal size and the id as its
+fourth argument (`laneRequestId`); main builds the launch from its own copy (`composer/lane-pty-opts.js`,
+`composer/lane-pty-start.js`). The lane's worker carries `workerDenyRules(tier)` and the receipt Stop
+hook in its `--settings`. Until main makes a git worktree per lane (part 2b), every lane is refused
+as `lane-worktree-not-wired`; at Maximum every lane is refused by name, and no cloud session is
+opened for it. The detector's Try again is its own fixed IPC call (`composer-detector-retry`, with
+`composer-detector-status`).
 
 ## Receipts, ask and the lane watch (S78)
 
@@ -423,10 +434,11 @@ planted instruction in a receipt starts nothing above Tier 1. Since S97 the Comp
 receipt's fixed facts and a reference to its held words, so the conversation stays trusted and
 Tier 1 work goes on by itself; a plan or brief that names the held words waits for Blue (S92).
 
-Not wired into `app/main.js` yet, as with S77: S80 sets `MAKO_RECEIPT_FILE` and the receipt hook
-in each worker's `--settings`, passes `readReceipt` to the Claude adapter, starts the workers'
-listener and mints their tokens (`receiptReader` builds the adapter's `readReceipt`), runs `tickWatch()` on a timer, and feeds `onToolResult` and
-`onUsageLimit`. Not verified: which hook reports a failed tool call (Claude Code's
+Wired in `app/main.js` by S80 part 2a (PR #839), not started (as above): each lane worker's
+`MAKO_RECEIPT_FILE` and receipt Stop hook in its `--settings`, `readReceipt` for the Claude adapter
+(through `composer/lane-pane-calls.js`, reading from the last write that went in, not through
+`receiptReader`), and `tickWatch()` every 5 s on main's timer. Still to wire (S80 part 2b): the
+workers' listener and their tokens, and the `onToolResult` and `onUsageLimit` feeds. Not verified: which hook reports a failed tool call (Claude Code's
 `PostToolUseFailure`, if it has one) and where a usage stop's reset time can be read; S80 checks
 both against the installed Claude Code before wiring them.
 

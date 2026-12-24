@@ -14,6 +14,8 @@
 //   withStopHook(settings, r.settings)  the launch's one --settings with the Stop hook added: every
 //                                       hook already there (the role's fence, the safe-phrase rules)
 //                                       is kept, and none is replaced
+//   withDenyRules(settings, rules)      the same settings with a worker's deny rules added to
+//                                       permissions.deny, every rule already there kept
 //   receiptFileFor(receiptsDir, paneId) the file alone, or null when either part can't make one
 //
 // Every input is main's own: the receipts folder in the app's user data, the pane id pty-reserve
@@ -74,4 +76,20 @@ function withStopHook(settings, hookSettings) {
   return merged;
 }
 
-module.exports = { laneReceiptLaunch, withStopHook, receiptFileFor, RECEIPTS_FOLDER };
+// The launch's one --settings with a worker's deny rules (dispatch-policy.js workerDenyRules(tier))
+// added to permissions.deny: every rule already there is kept, and a rule is listed once.
+function withDenyRules(settings, rules) {
+  if (settings !== undefined && settings !== null && !isPlainObject(settings)) throw new TypeError('lane receipt: the launch settings must be a plain object');
+  if (!Array.isArray(rules) || rules.length === 0 || rules.some((r) => typeof r !== 'string' || !r)) throw new TypeError('lane receipt: the worker deny rules must be a list of rules');
+  const merged = settings ? JSON.parse(JSON.stringify(settings)) : {};
+  if (merged.permissions !== undefined && !isPlainObject(merged.permissions)) throw new TypeError('lane receipt: the launch settings\' permissions must be a plain object');
+  const permissions = merged.permissions ? merged.permissions : {};
+  if (permissions.deny !== undefined && !Array.isArray(permissions.deny)) throw new TypeError('lane receipt: the launch settings\' deny rules must be a list');
+  const deny = [...(permissions.deny || [])];
+  for (const r of rules) if (!deny.includes(r)) deny.push(r);
+  permissions.deny = deny;
+  merged.permissions = permissions;
+  return merged;
+}
+
+module.exports = { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER };

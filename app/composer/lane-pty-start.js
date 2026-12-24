@@ -20,8 +20,8 @@
 //      the refusal's reason otherwise, so the adapter's launch never waits for the 60 s expiry.
 //      Before answering a started pane, it tells `onStarted(paneId, fields)` (optional; main.js
 //      passes lane-pane-calls.js noteLanePane), so the adapter's write and status reach that pane
-//      only. A throw there is logged and the pane stays unreachable to the Composer, never started
-//      twice.
+//      only. A throw there is logged with the pane id, and the lane is told it failed
+//      (lane-pane-untracked: a pane may be running that the Composer can't reach), never started twice.
 //
 // The lane's session id (minted by the Claude adapter, adapters.js) goes to `start` beside the
 // opts, never inside them, so pty-start's renderer-facing fields stay what they were. A lane's resume
@@ -29,6 +29,7 @@
 // record lives in the dispatch core (named in #839's TLDR as a later step).
 
 const { lanePtyOpts } = require('./lane-pty-opts');
+const { sliceWhole } = require('../slice-whole');
 
 const SIZE_FIELDS = new Set(['cols', 'rows']);
 
@@ -38,6 +39,7 @@ const REASON = Object.freeze({
   RESUME: 'lane-resume-not-wired',
   START_THREW: 'lane-start-threw',
   START_REFUSED: 'lane-start-refused',
+  UNTRACKED: 'lane-pane-untracked',
 });
 
 function createLanePtyStart(deps) {
@@ -79,7 +81,7 @@ function createLanePtyStart(deps) {
     try { fields = lanes.claim(requestId); } catch (err) {
       return refuse(requestId, `lane-request-${(err && err.code) || 'unreadable'}`, false);
     }
-    const built = lanePtyOpts(fields, { repoDir: d.repoDir, validRoles: d.validRoles, fencedRoles: d.fencedRoles });
+    const built = lanePtyOpts(fields, { repoDir: d.repoDir, validRoles: d.validRoles, fencedRoles: d.fencedRoles, worktrees: d.worktrees });
     if (!built.ok) return refuse(requestId, built.reason, true);
     if (built.resume) return refuse(requestId, REASON.RESUME, true);
     const opts = { ...built.opts };
@@ -87,17 +89,22 @@ function createLanePtyStart(deps) {
     if (rendererOpts.rows !== undefined) opts.rows = rendererOpts.rows;
 
     let res;
-    try { res = d.start(event, opts, paneId, Object.freeze({ sessionId: built.sessionId })); } catch (err) {
+    try { res = d.start(event, opts, paneId, Object.freeze({ sessionId: built.sessionId, tier: built.tier })); } catch (err) {
       answer(lanes.failed, requestId, REASON.START_THREW);
       throw err;
     }
     if (res && res.ok === true) {
+      // A pane that started but couldn't be noted as a lane pane can't be written to or read by the
+      // Composer, so the lane is told it failed, with a reason that says a pane may be running.
+      let noted = true;
       if (d.onStarted) {
         try { d.onStarted(res.id, fields); } catch (err) {
-          log(`[composer] lane pane not noted [${(err && err.name) || 'error'}]`);
+          noted = false;
+          log(`[composer] lane pane ${sliceWhole(String(res.id), 40)} started but not noted as a lane pane [${(err && err.name) || 'error'}]`);
         }
       }
-      answer(lanes.started, requestId, res.id);
+      if (noted) answer(lanes.started, requestId, res.id);
+      else answer(lanes.failed, requestId, REASON.UNTRACKED);
     } else {
       const why = res && typeof res.error === 'string' && res.error ? res.error : REASON.START_REFUSED;
       answer(lanes.failed, requestId, why);
