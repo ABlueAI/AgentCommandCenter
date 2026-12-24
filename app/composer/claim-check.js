@@ -115,7 +115,9 @@ async function readGitChanges({ run, dir, base, env }) {
 // HEAD`) and in the index (each staged path's blob id, `git diff --cached --raw`, so new staged
 // content under an unchanged working tree is caught: Codex's finding on #786),
 // the status of every path and every untracked file's content (`git hash-object --no-filters`,
-// which writes nothing; an untracked link by its target and a folder by its kind, #801), and the repository's git folder where a write could run code later or
+// which writes nothing; an untracked link by its target, #801; an untracked nested repository
+// refuses the read, since nothing inside it would be covered), and the repository's git folder
+// where a write could run code later or
 // hide a file from the check (#786 review run 1): HEAD's branch, refs, config, info/exclude,
 // info/attributes and the hooks folder, leaving out what other lanes' worktrees change in their
 // normal work (gitDirState below says exactly what). It also covers the index's per-file flags
@@ -183,9 +185,9 @@ async function readWorktreeState({ run, dir, env }) {
   if (flaggedIds.reason) return fail(flaggedIds.reason);
   flaggedFiles.forEach((f, k) => { paths[normPath(f)] += ` ${flaggedIds.ids[k]}`; });
   // #801: each untracked entry by lstat, as a flagged one: a plain file by its content id; a link
-  // by its target (never followed, so a dangling link no longer fails the read); a folder (a
-  // nested repository, listed as "sub/") or anything else by its kind; "gone" when it went away
-  // after git listed it.
+  // by its target (never followed, so a dangling link no longer fails the read); anything else
+  // but a folder as "other"; "gone" when it went away after git listed it. A folder (a nested
+  // repository, which git lists as "sub/") refuses the read, as before.
   const fresh = untracked.split('\0').filter(Boolean);
   if (fresh.length > MAX_FILES) return fail(`git lists more than ${MAX_FILES} untracked files`);
   const freshFiles = [];
@@ -193,6 +195,9 @@ async function readWorktreeState({ run, dir, env }) {
     const k = normPath(f);
     const token = entryToken(dir, f);
     if (token.reason) return fail(token.reason);
+    // Review run 1 (#832): a folder git lists by name is a nested repository; nothing inside it
+    // would be read, so a write there would go unseen. It still refuses, now naming the folder.
+    if (token.dir) return fail(`an untracked nested repository can't be checked (${oneLine(k, 120)})`);
     if (token.file) freshFiles.push(f);
     else paths[k] = `${paths[k] || '??'} ${token.token}`;
   }
@@ -213,7 +218,7 @@ async function readWorktreeState({ run, dir, env }) {
 }
 
 // #801: one entry of the worktree, read with lstat (a link is never followed).
-// -> { file: true } for a plain file (hashed by the caller), { token } for anything else ("gone"
+// -> { file: true } for a plain file (hashed by the caller), { token, dir } for anything else ("gone"
 //    when it or a folder above it is missing: ENOENT, or ENOTDIR, a folder now a file, as git reads
 //    it), or { reason } when it can't be read.
 function entryToken(dir, f) {
@@ -225,7 +230,7 @@ function entryToken(dir, f) {
   }
   if (st.isSymbolicLink()) { try { return { token: `link ${fs.readlinkSync(p)}` }; } catch (e) { return { reason: errText(e) }; } }
   if (st.isFile()) return { file: true };
-  return { token: st.isDirectory() ? 'dir' : 'other' };
+  return { token: 'other', dir: st.isDirectory() };
 }
 
 // #801: the paths for one `git hash-object` call, cut so no call passes Windows' command-line limit

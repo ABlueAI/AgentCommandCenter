@@ -690,6 +690,8 @@ function fakeRun(answers, calls) {
       await refuses('ls-files -v giving no text', (a) => (isFlags(a) ? null : undefined), /git gave no text/);
       const nd = await cc.readWorktreeState({ run: swap((a) => (isFlags(a) ? 'h a.txt/x\0' : undefined)), dir: repo, env: process.env });
       assert(nd.state === 'ok' && nd.paths['a.txt/x'] === '-- flag h gone', `a flagged path under a folder that is now a file is gone, as git reads it (${nd.reason || nd.paths['a.txt/x']})`);
+      const fd = await cc.readWorktreeState({ run: swap((a) => (isFlags(a) ? 'h sub dir\0' : undefined)), dir: repo, env: process.env });
+      assert(fd.state === 'ok' && fd.paths['sub dir'] === '-- flag h other', `a flagged path that is now a folder reads "other", as before (${fd.reason || fd.paths['sub dir']})`);
       await refuses('hash-object one id short for the flagged files', (a) => (isFlags(a) ? 'h a.txt\0' : (a.includes('hash-object') && a.includes('a.txt') ? '' : undefined)), /no id for every flagged file/);
       await refuses('hash-object giving a bad id for a flagged file', (a) => (isFlags(a) ? 'h a.txt\0' : (a.includes('hash-object') && a.includes('a.txt') ? 'zz\n' : undefined)), /no id for every flagged file/);
       // #801: untracked links, nested repositories and files gone after git listed them.
@@ -699,6 +701,7 @@ function fakeRun(answers, calls) {
         assert(u0.state === 'ok', `the #801 fixture starts readable (${u0.reason || 'ok'})`);
         let ulink = true;
         try { fs.symlinkSync('nowhere', path.join(repo, 'dangling')); } catch (e) { ulink = false; console.log(`  - skipped the untracked-link cases: no symbolic link here (${e.code})`); }
+        assert(ulink || process.platform === 'win32', 'the untracked-link cases run everywhere but on a Windows runner without link rights');
         if (ulink) {
           fs.symlinkSync('a.txt', path.join(repo, 'good-link'));
           const u1 = await read();
@@ -713,8 +716,7 @@ function fakeRun(answers, calls) {
         execFileSync('git', ['init', '-q', path.join(repo, 'nested')]);
         fs.writeFileSync(path.join(repo, 'nested', 'z.txt'), 'z\n');
         const u2 = await read();
-        assert(u2.state === 'ok' && u2.paths['nested/'] === '?? dir', `a nested repository is listed as a folder, not refused (${u2.reason || u2.paths['nested/']})`);
-        assert(/nested\//.test(cmp(u0, u2)), 'a nested repository that appears is caught');
+        assert(u2.state === 'unreadable' && /untracked nested repository can't be checked \(nested\/\)/.test(u2.reason), `an untracked nested repository refuses the read, naming it: nothing inside it would be covered (${u2.reason || 'ok'})`);
         fs.rmSync(path.join(repo, 'nested'), { recursive: true, force: true });
         const g = await cc.readWorktreeState({ run: swap((a) => (isOthers(a) ? '-n.txt\0went-away.txt\0' : undefined)), dir: repo, env: process.env });
         assert(g.state === 'ok' && g.paths['went-away.txt'] === '?? gone' && /^\?\? [0-9a-f]{40}$/.test(g.paths['-n.txt']), `an untracked file gone after git listed it is "gone", the rest still hashed (${g.reason || g.paths['went-away.txt']})`);
@@ -727,8 +729,10 @@ function fakeRun(answers, calls) {
         const hashCalls = [];
         const counting = async (cmd, args, opts) => { if (args.includes('hash-object')) hashCalls.push(args.slice(args.indexOf('--') + 1)); return run(cmd, args, opts); };
         const m = await cc.readWorktreeState({ run: counting, dir: repo, env: process.env });
-        const want = execFileSync('git', ['-C', repo, 'hash-object', '--no-filters', '--', 'many/f0.txt', 'many/f149.txt'], { stdio: 'pipe' }).toString().trim().split('\n');
-        assert(m.state === 'ok' && m.paths['many/f0.txt'] === `?? ${want[0]}` && m.paths['many/f149.txt'] === `?? ${want[1]}`, `150 untracked files each carry their own id (${m.reason || 'ok'})`);
+        const names = Array.from({ length: 150 }, (_, i) => `many/f${i}.txt`);
+        const want = execFileSync('git', ['-C', repo, 'hash-object', '--no-filters', '--', ...names], { stdio: 'pipe' }).toString().trim().split('\n');
+        const wrong = names.filter((f, i) => m.paths[f] !== `?? ${want[i]}`);
+        assert(m.state === 'ok' && wrong.length === 0, `150 untracked files each carry their own id, in both calls (${m.reason || wrong.slice(0, 3).join(', ') || 'ok'})`);
         const manyCalls = hashCalls.filter((c) => c.some((f) => f.startsWith('many/')));
         assert(manyCalls.length === 2 && manyCalls[0].length === 100, `they are hashed in two calls, the first of 100 (${manyCalls.map((c) => c.length).join(', ')})`);
         fs.rmSync(many, { recursive: true, force: true });
