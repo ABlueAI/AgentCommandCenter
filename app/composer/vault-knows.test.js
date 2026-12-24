@@ -36,16 +36,16 @@ const note = (fm, body) => `---\n${Object.entries(fm).map(([k, v]) => `${k}: ${v
 put('Mako index.md', '# Mako index\n');
 put(`Mako/Briefs/${TODAY}.md`, '# Morning brief\n\n- Two PRs merged overnight\n- S82 waits on Blue\n');
 put('Mako/Briefs/2026-12-08.md', '# Yesterday\n');
-put('Mako/Decisions.md', [
+put('Mako/Projects/AgentCommandCenter/Decisions.md', [
   '# Decisions', '',
-  '- 2026-12-07 · Vault syncs through Git · [[Mako/Tasks/2026-12/2026-12-07 AgentCommandCenter-411 S48 Vault memory|S48 Vault memory]]',
-  '- ~~2026-12-05 · Old choice~~ (replaced by [[x|y]]) · [[Mako/Tasks/2026-12/z|z]]',
+  '- 2026-12-07 · Vault syncs through Git · [[Mako/Projects/AgentCommandCenter/Tasks/2026-12/2026-12-07 AgentCommandCenter-411 S48 Vault memory|S48 Vault memory]]',
+  '- ~~2026-12-05 · Old choice~~ (replaced by [[x|y]]) · [[Mako/Projects/AgentCommandCenter/Tasks/2026-12/z|z]]',
   '- 2026-12-02 · Keep the sweeper hourly',
   'not a decision line',
 ].join('\n'));
-put('Mako/Tasks/2026-12/2026-12-07 AgentCommandCenter-411 S48 Vault memory.md', note({ 'mako-task': 'acc-411', date: '2026-12-07', title: 'S48 Vault memory', status: 'merged' }, '# S48\n\n## Outcome\nDone.\n\n## Unsure\n\n- Whether H1 keeps its deploy key\n- Second unsure line\n'));
-put('Mako/Tasks/2026-12/2026-12-08 AgentCommandCenter-499 S78 Receipts.md', note({ 'mako-task': 'acc-499', date: '2026-12-08', title: 'S78 Receipts\u0007 and ask', status: 'open' }, '# S78\n\nThe Stop hook timing is not verified on Windows.\n'));
-put('Mako/Tasks/2026-11/2026-11-30 AgentCommandCenter-300 Old.md', note({ date: '2026-11-30', title: 'Old task' }, 'Body.\n'));
+put('Mako/Projects/AgentCommandCenter/Tasks/2026-12/2026-12-07 AgentCommandCenter-411 S48 Vault memory.md', note({ 'mako-task': 'acc-411', date: '2026-12-07', title: 'S48 Vault memory', status: 'merged' }, '# S48\n\n## Outcome\nDone.\n\n## Unsure\n\n- Whether H1 keeps its deploy key\n- Second unsure line\n'));
+put('Mako/Projects/AgentCommandCenter/Tasks/2026-12/2026-12-08 AgentCommandCenter-499 S78 Receipts.md', note({ 'mako-task': 'acc-499', date: '2026-12-08', title: 'S78 Receipts\u0007 and ask', status: 'open' }, '# S78\n\nThe Stop hook timing is not verified on Windows.\n'));
+put('Mako/Projects/AgentCommandCenter/Tasks/2026-11/2026-11-30 AgentCommandCenter-300 Old.md', note({ date: '2026-11-30', title: 'Old task' }, 'Body.\n'));
 put('Mako/Topics/video-captions.md', note({ 'mako-topic': 'video-captions', name: 'Video captions', state: 'working' }, '## Unsure\n\n- Which caption format Blue wants\n'));
 put('Notes/Planted.md', '# A planted note\n\nThe heron-marmalade protocol lives here.\n');
 put('.obsidian/workspace.md', 'heron-marmalade in a dot folder\n');
@@ -104,12 +104,12 @@ const ov = k.overview();
     ['2026-12-06', 'Composer v1 scope signed (D-104)', 'repo'],
     ['2026-12-02', 'Keep the sweeper hourly', 'vault'],
   ], 'decisions from both logs, newest first, struck lines left out');
-  eq(ov.decisions[1].link, 'Mako/Tasks/2026-12/2026-12-07 AgentCommandCenter-411 S48 Vault memory.md', 'a vault decision links its task note');
-  eq(ov.decisions[3].link, 'Mako/Decisions.md', 'one with no note links the rollup');
+  eq(ov.decisions[1].link, 'Mako/Projects/AgentCommandCenter/Tasks/2026-12/2026-12-07 AgentCommandCenter-411 S48 Vault memory.md', 'a vault decision links its task note');
+  eq(ov.decisions[3].link, 'Mako/Projects/AgentCommandCenter/Decisions.md', 'one with no note links the rollup');
   eq(ov.decisions[0].link, 'repo:docs/DECISIONS.md', 'a repo decision links docs/DECISIONS.md');
   eq(ov.sessions.map((x) => x.title), ['S78 Receipts and ask', 'S48 Vault memory', 'Old task'], 'session notes newest first, control characters removed');
   eq(ov.sessions[1].status, 'merged', 'status from front matter');
-  eq(ov.sessions[0].link, 'Mako/Tasks/2026-12/2026-12-08 AgentCommandCenter-499 S78 Receipts.md', 'each note links its file');
+  eq(ov.sessions[0].link, 'Mako/Projects/AgentCommandCenter/Tasks/2026-12/2026-12-08 AgentCommandCenter-499 S78 Receipts.md', 'each note links its file');
   eq(ov.unsure.map((x) => x.text), [
     'The Stop hook timing is not verified on Windows.',
     'Whether H1 keeps its deploy key',
@@ -124,10 +124,10 @@ process.stdout.write('vault-knows: no brief yet, and a file that fails is named\
 {
   const later = make({ now: () => new Date(2026, 11, 10, 8, 0) }).overview();
   eq([later.brief.state, later.brief.date], ['none', '2026-12-10'], 'no brief file today: "none", not an error');
-  const target = path.join(fs.realpathSync(VAULT), 'Mako', 'Decisions.md');
+  const target = path.join(fs.realpathSync(VAULT), 'Mako', 'Projects', 'AgentCommandCenter', 'Decisions.md');
   const badFs = Object.assign(Object.create(fs), { readFileSync: (p, e) => { if (p === target) { const x = new Error('busy'); x.code = 'EBUSY'; throw x; } return fs.readFileSync(p, e); } });
   const r = make({ fs: badFs }).overview();
-  eq(r.problems, [{ file: 'Mako/Decisions.md', detail: 'EBUSY' }], 'an unreadable rollup is listed in problems');
+  eq(r.problems, [{ file: 'Mako/Projects/AgentCommandCenter/Decisions.md', detail: 'EBUSY' }], 'an unreadable rollup is listed in problems');
   eq(r.decisions.map((x) => x.source), ['repo', 'repo'], 'the repo decisions still show');
   const noRepo = make({ getRepoDecisionsFile: () => path.join(TMP, 'gone.md') }).overview();
   eq(noRepo.problems.map((p) => p.file), ['docs/DECISIONS.md'], 'a missing repo decisions log is named');
@@ -184,7 +184,7 @@ process.stdout.write('vault-knows: each limit holds, newest notes first, linked 
   const V2 = path.join(TMP, 'Limits-Vault');
   const put2 = (rel, text) => { const f = path.join(V2, ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return f; };
   const mk = (limits) => make({ getVaultDir: () => V2, limits });
-  for (let i = 0; i < 6; i += 1) put2(`Mako/Tasks/2026-${String(7 + i).padStart(2, '0')}/2026-${String(7 + i).padStart(2, '0')}-01 R-${i} Note ${i}.md`, note({ title: `Month ${7 + i}` }, 'otter-lantern\n'));
+  for (let i = 0; i < 6; i += 1) put2(`Mako/Projects/AgentCommandCenter/Tasks/2026-${String(7 + i).padStart(2, '0')}/2026-${String(7 + i).padStart(2, '0')}-01 R-${i} Note ${i}.md`, note({ title: `Month ${7 + i}` }, 'otter-lantern\n'));
   // Per-file size: a note over the cap is named, never searched.
   put2('Big/huge.md', `otter-lantern ${'x'.repeat(600)}\n`);
   let s = mk({ fileBytes: 500 }).search('otter-lantern');
@@ -205,22 +205,24 @@ process.stdout.write('vault-knows: each limit holds, newest notes first, linked 
   eq(capped.sessions.map((x) => x.title), ['Month 12', 'Month 11'], 'under the file-count cap the newest session notes are listed, not the oldest');
   assert(/file count limit/.test(capped.partial || ''), 'and the cap is named');
   eq(mk({}).overview().sessions.map((x) => x.title).slice(0, 2), ['Month 12', 'Month 11'], 'uncapped, newest first too');
-  // A linked Mako/Tasks (or Mako) is refused, never read through.
+  // A linked Mako/Projects/AgentCommandCenter/Tasks (or Mako) is refused, never read through.
   const OUT2 = path.join(TMP, 'outside-tasks');
   fs.mkdirSync(path.join(OUT2, '2026-12'), { recursive: true });
   fs.writeFileSync(path.join(OUT2, '2026-12', '2026-12-09 X-1 Outside.md'), note({ title: 'Outside note' }, '## Unsure\n\n- outside unsure line\n'));
   const V3 = path.join(TMP, 'Linked-Vault');
   fs.mkdirSync(path.join(V3, 'Mako', 'Briefs'), { recursive: true });
+  fs.mkdirSync(path.join(V3, 'Mako', 'Projects', 'AgentCommandCenter'), { recursive: true });
   let linked = true;
-  try { fs.symlinkSync(OUT2, path.join(V3, 'Mako', 'Tasks'), 'junction'); } catch { linked = false; }
+  try { fs.symlinkSync(OUT2, path.join(V3, 'Mako', 'Projects', 'AgentCommandCenter', 'Tasks'), 'junction'); } catch { linked = false; }
   if (linked) {
     const o = make({ getVaultDir: () => V3 }).overview();
-    eq([o.ok, o.sessions.length, o.unsure.length], [true, 0, 0], 'a linked Mako/Tasks is not read: no session notes or Unsure lines from outside');
-    assert(o.problems.some((p) => p.file === 'Mako/Tasks' && p.detail === 'a link, not followed'), 'and the link is named in problems');
+    eq([o.ok, o.sessions.length, o.unsure.length], [true, 0, 0], 'a linked Mako/Projects/AgentCommandCenter/Tasks is not read: no session notes or Unsure lines from outside');
+    assert(o.problems.some((p) => p.file === 'Mako/Projects/AgentCommandCenter/Tasks' && p.detail === 'a link, not followed'), 'and the link is named in problems');
     const OUT3 = path.join(TMP, 'outside-mako');
     fs.mkdirSync(path.join(OUT3, 'Briefs'), { recursive: true });
     fs.writeFileSync(path.join(OUT3, 'Briefs', `${TODAY}.md`), '- outside brief line\n');
-    fs.writeFileSync(path.join(OUT3, 'Decisions.md'), '- 2026-12-09 · outside decision\n');
+    fs.mkdirSync(path.join(OUT3, 'Projects', 'AgentCommandCenter'), { recursive: true });
+    fs.writeFileSync(path.join(OUT3, 'Projects', 'AgentCommandCenter', 'Decisions.md'), '- 2026-12-09 · outside decision\n');
     const V4 = path.join(TMP, 'Linked-Mako-Vault');
     fs.mkdirSync(V4, { recursive: true });
     fs.symlinkSync(OUT3, path.join(V4, 'Mako'), 'junction');
@@ -285,6 +287,70 @@ process.stdout.write('vault-knows: S84, the latest evening summary\n');
   fs.rmSync(path.join(root, 'Mako', 'Summaries'), { recursive: true });
   s = at(22, 1).overview().summary;
   eq([s.state, s.date], ['none', '2026-12-09'], 'no summary: none, with today\'s date');
+}
+
+process.stdout.write('vault-knows: issue #743, the panel reads this app\'s own project folder (D-169)\n');
+{
+  const root = path.join(TMP, 'projects-vault');
+  const putP = (rel, text) => { const f = path.join(root, ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+  putP('Mako/Projects/Mako/Decisions.md', '- 2026-12-09 · Mako project decision · [[Mako/Projects/Mako/Tasks/2026-12/2026-12-09 AgentCommandCenter-743 Fix|Fix]]\n');
+  putP('Mako/Projects/Mako/Tasks/2026-12/2026-12-09 AgentCommandCenter-743 Fix.md', note({ title: 'Mako project note', date: '2026-12-09' }, '## Unsure\n\n- Mako project unsure line\n'));
+  putP('Mako/Projects/client-site/Decisions.md', '- 2026-12-09 · Client decision\n');
+  putP('Mako/Projects/client-site/Tasks/2026-12/2026-12-09 client-site-1 Client.md', note({ title: 'Client note' }, '## Unsure\n\n- client unsure line\n'));
+  putP('Mako/Decisions.md', '- 2026-12-09 · Old-layout decision\n');
+  putP('Mako/Tasks/2026-12/2026-12-09 X-1 Old.md', note({ title: 'Old-layout note' }, '## Unsure\n\n- old-layout unsure line\n'));
+  const mk = (getProject) => V.createVaultKnows({ fs, now: () => NOW, getVaultDir: () => root, getRepoDecisionsFile: () => null, isWin: false, getProject });
+  const o = mk(() => ({ ok: true, name: 'Mako', from: 'config' })).overview();
+  eq(o.project, { name: 'Mako', state: 'ok', detail: '' }, 'the project the config names is read');
+  eq(o.decisions.map((x) => x.text), ['Mako project decision'], "its Decisions.md only: no other project's, not the old Mako/Decisions.md");
+  eq(o.decisions[0].link, 'Mako/Projects/Mako/Tasks/2026-12/2026-12-09 AgentCommandCenter-743 Fix.md', 'a decision links its task note in the project folder');
+  eq(o.sessions.map((x) => x.title), ['Mako project note'], "its Tasks only: no other project's notes, not the old Mako/Tasks");
+  eq(o.unsure.map((x) => x.text), ['Mako project unsure line'], "Unsure lines come from its notes only");
+  eq(o.problems, [], 'no problems');
+  const none = mk(() => ({ ok: true, name: 'AgentCommandCenter', from: 'default' })).overview();
+  eq([none.project.state, none.project.name, none.sessions.length, none.decisions.length, none.unsure.length], ['none', 'AgentCommandCenter', 0, 0, 0], 'a project folder not written yet: state "none", nothing read from elsewhere');
+  eq(none.problems, [], 'and it is not an error');
+  const dflt = V.createVaultKnows({ fs, now: () => NOW, getVaultDir: () => root, getRepoDecisionsFile: () => null, isWin: false }).overview();
+  eq(dflt.project.name, 'AgentCommandCenter', 'with no getProject, the project is the repository\'s name');
+  const bad = mk(() => ({ ok: false, detail: 'vault-memory.json: not valid JSON' })).overview();
+  eq([bad.project.state, bad.sessions.length, bad.decisions.length], ['error', 0, 0], 'a config that can\'t be read: state "error", no project read');
+  eq(bad.problems, [{ file: 'vault-memory.json', detail: 'vault-memory.json: not valid JSON' }], 'and it is named in problems');
+  const thrown = mk(() => { throw new Error('APPDATA is not set'); }).overview();
+  eq([thrown.project.state, thrown.problems.length], ['error', 1], 'a getProject that throws is named, never read as the default');
+  const traversal = mk(() => ({ ok: true, name: '..' })).overview();
+  eq(traversal.project.state, 'error', 'a project name that is not one folder name is refused');
+  fs.mkdirSync(path.join(root, 'Mako', 'Projects', 'odd'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'Mako', 'Projects', 'odd-file'), 'x');
+  const notDir = mk(() => ({ ok: true, name: 'odd-file' })).overview();
+  eq([notDir.project.state, notDir.project.detail], ['error', 'not a folder'], 'a project path that is a file is named');
+  if (symlinkOk) {
+    const out = path.join(TMP, 'outside-project');
+    fs.mkdirSync(path.join(out, 'Tasks', '2026-12'), { recursive: true });
+    fs.writeFileSync(path.join(out, 'Decisions.md'), '- 2026-12-09 · outside project decision\n');
+    fs.symlinkSync(out, path.join(root, 'Mako', 'Projects', 'Linked'), 'junction');
+    const l = mk(() => ({ ok: true, name: 'Linked' })).overview();
+    eq([l.project.state, l.project.detail, l.decisions.length], ['error', 'a link, not followed', 0], 'a linked project folder is not read, and is named');
+  } else {
+    assert(true, 'links can\'t be created here: the linked-project check runs on Windows CI');
+  }
+}
+
+process.stdout.write('vault-knows: projectFromConfig reads S48\'s projects map\n');
+{
+  const dir = path.join(TMP, 'config');
+  fs.mkdirSync(dir, { recursive: true });
+  const cfg = (text) => { const f = path.join(dir, `c${Math.random().toString(36).slice(2)}.json`); fs.writeFileSync(f, text); return f; };
+  eq(V.projectFromConfig(fs, path.join(dir, 'missing.json')), { ok: true, name: 'AgentCommandCenter', from: 'default' }, 'no config file: the repository\'s name');
+  eq(V.projectFromConfig(fs, null), { ok: true, name: 'AgentCommandCenter', from: 'default' }, 'no config path: the repository\'s name');
+  eq(V.projectFromConfig(fs, cfg('{"vault":"D:/v"}')), { ok: true, name: 'AgentCommandCenter', from: 'default' }, 'no projects map: the repository\'s name');
+  eq(V.projectFromConfig(fs, cfg('\ufeff{"projects":{"ABlueAI/AgentCommandCenter":"Mako"}}')), { ok: true, name: 'Mako', from: 'config' }, 'the map names this repository\'s folder (a byte-order mark is fine)');
+  eq(V.projectFromConfig(fs, cfg('{"projects":{"ABlueAI/Other":"Other"}}')).name, 'AgentCommandCenter', 'a map that names only other repositories: the default');
+  eq(V.projectFromConfig(fs, cfg('{"projects":{"ABlueAI/AgentCommandCenter":"../x"}}')).ok, false, 'a project that is not a folder name is refused');
+  eq(V.projectFromConfig(fs, cfg('{"projects":["Mako"]}')).ok, false, 'a projects list, not a map, is refused');
+  eq(V.projectFromConfig(fs, cfg('not json')), { ok: false, detail: 'vault-memory.json: not valid JSON' }, 'a damaged file is refused by name');
+  eq(V.projectFromConfig(fs, cfg('[1]')).ok, false, 'a file that is not a JSON object is refused');
+  const lockedFs = { readFileSync: () => { const e = new Error('locked'); e.code = 'EBUSY'; throw e; } };
+  eq(V.projectFromConfig(lockedFs, path.join(dir, 'x.json')), { ok: false, detail: 'vault-memory.json: EBUSY' }, 'a file that can\'t be read is refused, never read as the default');
 }
 
 fs.rmSync(TMP, { recursive: true, force: true });
