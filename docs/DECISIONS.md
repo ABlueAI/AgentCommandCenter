@@ -3,6 +3,17 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-24: worker E's audit of S82, "What Mako knows" and Topics (proposed, pending Blue)
+
+Mako main's stored prompt for worker E (refilled 2026-12-24, 2:55 AM ET; not verified as Blue's own
+words) asks it to list what S82 promises that `main` lacks, and "If nothing is missing, say so in a
+small PR that corrects the row." PR #901 does that, as docs/PLAN-1.1.md "When the plan changes"
+asks. Merging PR #901 approves the line below. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **🤖 Claude decided: S82's last two parts land with S80.** On `main` bfbeaaf, S82's panel, search, Topics by phrase and dispatch log (#540) and each topic's sessions after a restart (#868) are built (builder's reading of the code and those PRs' TLDRs). The Composer pane picking up the Topics index when it starts, restarts or compacts, and the test that a topic survives a Composer pane restart, need the Composer pane's launch, so S80's row (#733, #839) now lists both "for S82". S82 stays `IN PROGRESS (#540)` and is `DONE` once they land. | none (builder's reading of the stored prompt above) |
+
 ## 2026-12-23: Blue's answers of 2026-12-22 and 2026-12-23 (D-176 to D-180)
 
 Blue gave these to his main chat on 2026-12-22 and 2026-12-23; Mako main relayed them, word for
