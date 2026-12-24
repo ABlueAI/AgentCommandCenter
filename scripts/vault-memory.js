@@ -86,14 +86,24 @@ function samePathOrInside(child, parent, platform = process.platform) {
   return c === p || c.startsWith(p + sep);
 }
 
-function git(vault, args, { timeout = 120000, allowFail = true } = {}) {
+// The most of git's output one call reads. The listings the pull and push guards read grow with
+// the number of commits and files waiting, and Node's own limit (1 MB) gave a bare "spawnSync git
+// ENOBUFS" on a large range (issue #894). Past this limit the call still fails, with a reason that
+// says so; the guard that asked then refuses, as before.
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+
+function git(vault, args, { timeout = 120000, allowFail = true, maxBuffer = GIT_MAX_BUFFER } = {}) {
   const r = spawnSync('git', ['-C', vault, ...args], {
     encoding: 'utf8',
     timeout,
+    maxBuffer,
     windowsHide: true,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
   });
-  const out = { status: r.error ? -1 : r.status, stdout: r.stdout || '', stderr: r.stderr || (r.error ? r.error.message : '') };
+  const tooMuch = r.error && r.error.code === 'ENOBUFS'
+    ? `git ${args[0]} printed more than the ${Math.round(maxBuffer / (1024 * 1024))} MB vault memory reads (too many commits or files waiting to check at once), so it was not read (ENOBUFS)`
+    : null;
+  const out = { status: r.error ? -1 : r.status, stdout: r.stdout || '', stderr: tooMuch || r.stderr || (r.error ? r.error.message : '') };
   if (!allowFail && out.status !== 0) throw new Error(`git ${args[0]} failed: ${firstLine(out.stderr || out.stdout)}`);
   return out;
 }
@@ -1012,3 +1022,6 @@ module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, as
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; });
 }
+
+// Issue #894's git runner and its limit, for the tests (a line of their own, so it merges beside other exports).
+Object.assign(module.exports, { git, GIT_MAX_BUFFER });
