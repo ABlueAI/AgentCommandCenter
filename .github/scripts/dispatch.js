@@ -402,6 +402,7 @@ function mergeList({ open, now, conflicts = null, repo }) {
     else if (!f.reviewDone) why.push('the newest "Independent review (Opus)" comment leaves a high or medium finding open');
     const c = conflicts ? conflicts[pr.number] || [] : [];
     if (!conflicts) why.push('merge-order test-merge not run here (the read-only scan; the dispatch job on main runs it)');
+    else if (c.includes('moved')) why.push('its head moved after its CI and reviews were read (the next scan reads the new head)');
     else if (c.length) why.push(`conflicts with ${c.map((x) => (x === 'main' ? 'main' : `#${x}`)).join(', ')}`);
     if (why.length) leftOff.push({ n: pr.number, title: pr.title, why }); else ready.push(pr);
   }
@@ -526,12 +527,15 @@ function renderSummary({ work, ready, fireResult }) {
 // git: (args) => stdout string, throwing with .status on a non-zero exit. Fetches main and each PR
 // head (refs/pull/N/head, which works for this repository's branches without checking them out),
 // then for each candidate: test-merge with main alone, and with main plus each other open non-draft
-// PR. Returns { n: [conflicts] }, 'main' meaning a conflict with main alone. A PR that conflicts
-// with anything is left off the merge list (stricter than AGENTS.md, which orders two ready PRs that
-// conflict: the list only names what merges cleanly in any order).
+// PR. Returns { n: [conflicts] }, 'main' meaning a conflict with main alone, and 'moved' meaning the
+// fetched head is not the head whose CI, reviews and pusher enrich() read (a push in between). A PR
+// that conflicts with anything, or whose head moved, is left off the merge list (stricter than
+// AGENTS.md, which orders two ready PRs that conflict: the list only names what merges cleanly in
+// any order); the next scan reads the new head's facts (Codex finding on e1f5467).
 function gitConflicts({ candidates, others, git }) {
   const nums = [...new Set([...candidates, ...others].map((p) => p.number))];
   git(['fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/main:refs/dispatch/main', ...nums.map((n) => `+refs/pull/${n}/head:refs/dispatch/pr/${n}`)]);
+  const fetched = (n) => git(['rev-parse', '--verify', '--quiet', `refs/dispatch/pr/${n}^{commit}`]).trim();
   const tree = (a, b) => {
     try { return { ok: true, tree: git(['merge-tree', '--write-tree', '--name-only', '--no-messages', a, b]).split('\n')[0].trim() }; } catch (e) {
       if (e.status === 1) return { ok: false };
@@ -542,6 +546,8 @@ function gitConflicts({ candidates, others, git }) {
   for (const c of candidates) {
     const mine = `refs/dispatch/pr/${c.number}`;
     out[c.number] = [];
+    const want = c.head && c.head.sha;
+    if (!want || fetched(c.number) !== want) { out[c.number].push('moved'); continue; }
     if (!tree('refs/dispatch/main', mine).ok) { out[c.number].push('main'); continue; }
     for (const o of others) {
       if (o.number === c.number) continue;

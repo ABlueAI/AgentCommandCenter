@@ -335,12 +335,47 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
       return 'tree\n';
     }
     if (args.includes('commit-tree')) return args.includes('refs/dispatch/pr/52') ? 'C52\n' : 'C\n';
+    if (args[0] === 'rev-parse') { const m = /refs\/dispatch\/pr\/(\d+)/.exec(args.join(' ')); return `sha${m[1]}\n`; }
     return '';
   };
   const c = d.gitConflicts({ candidates: [pr(50), pr(51)], others: [pr(50), pr(51), pr(52)], git });
   assert(JSON.stringify(c) === '{"50":[52],"51":["main"]}', 'test-merge: a conflict with main alone, and with main plus another PR');
+  const moved = d.gitConflicts({ candidates: [pr(50, { head: { sha: 'reviewedA', repo: { full_name: REPO } } })], others: [], git });
+  assert(JSON.stringify(moved) === '{"50":["moved"]}', 'a candidate whose fetched head is not the head its facts were read for is never test-merged as clean (Codex finding on e1f5467)');
+  const movedList = d.mergeList({ open: [pr(50, { body: '- **Ready to merge:** READY TO MERGE' })], now: Date.now(), conflicts: moved, repo: REPO });
+  assert(!movedList.some((p) => p.number === 50) && movedList.leftOff.some((l) => l.n === 50 && /head moved/.test(l.why.join())), 'a moved head keeps the PR off the Merge list and says why');
   assert(calls[0].startsWith('fetch --quiet --no-tags origin +refs/heads/main:refs/dispatch/main') && calls[0].includes('+refs/pull/52/head:refs/dispatch/pr/52'), 'fetches main and each PR head without checking them out');
-  throws(() => d.gitConflicts({ candidates: [pr(50)], others: [], git: (a) => { if (a[0] === 'merge-tree') { const e = new Error('bad object'); e.status = 128; throw e; } return ''; } }), /bad object/, 'a git error that is not a conflict fails the run');
+  throws(() => d.gitConflicts({ candidates: [pr(50)], others: [], git: (a) => { if (a[0] === 'merge-tree') { const e = new Error('bad object'); e.status = 128; throw e; } return a[0] === 'rev-parse' ? 'sha50\n' : ''; } }), /bad object/, 'a git error that is not a conflict fails the run');
+
+  // The same check with real Git (Codex finding on e1f5467): the candidate's facts were read for
+  // commit A, then B was pushed to its PR ref before the fetch. B must not pass as clean.
+  {
+    const { execFileSync } = require('child_process');
+    const os = require('os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-moved-'));
+    try {
+      const run = (cwd, args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@invalid', '-c', 'init.defaultBranch=main', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      const work = path.join(tmp, 'work');
+      const scan = path.join(tmp, 'scan');
+      fs.mkdirSync(work); fs.mkdirSync(scan);
+      run(work, ['init', '-q']);
+      fs.writeFileSync(path.join(work, 'a.txt'), 'main\n'); run(work, ['add', '.']); run(work, ['commit', '-q', '-m', 'main']);
+      run(work, ['checkout', '-q', '--detach']);
+      fs.writeFileSync(path.join(work, 'b.txt'), 'A\n'); run(work, ['add', '.']); run(work, ['commit', '-q', '-m', 'A']);
+      const shaA = run(work, ['rev-parse', 'HEAD']).trim();
+      run(work, ['update-ref', 'refs/pull/50/head', shaA]);
+      run(scan, ['init', '-q']); run(scan, ['remote', 'add', 'origin', work]);
+      const realGit = (args) => run(scan, args);
+      const clean = d.gitConflicts({ candidates: [pr(50, { head: { sha: shaA, repo: { full_name: REPO } } })], others: [], git: realGit });
+      assert(JSON.stringify(clean) === '{"50":[]}', 'real Git: the head whose facts were read merges cleanly');
+      fs.writeFileSync(path.join(work, 'b.txt'), 'B, never reviewed\n'); run(work, ['commit', '-q', '-am', 'B']);
+      run(work, ['update-ref', 'refs/pull/50/head', run(work, ['rev-parse', 'HEAD']).trim()]);
+      const after = d.gitConflicts({ candidates: [pr(50, { head: { sha: shaA, repo: { full_name: REPO } } })], others: [], git: realGit });
+      assert(JSON.stringify(after) === '{"50":["moved"]}', 'real Git: a push between the facts read and the fetch keeps the PR off the list');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
 
   // ---------- run(): read-only on PR events, writes on main events ----------
   const fake = (over = {}) => {
