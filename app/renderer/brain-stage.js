@@ -583,7 +583,7 @@
 
     const st = {
       tasks: [], history: new Map(), mode: 'repo', expanded: null, focusId: null, paused: false,
-      updatedAt: null, frozenAt: null, findQuery: '', findHits: [], notice: '', spent: new Map(),
+      updatedAt: null, frozenAt: null, findQuery: '', findHits: [], findKey: '', notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
@@ -1102,9 +1102,11 @@
       st.updatedAt = t;
       // An active find is searched again on every read; when its matches change (a pane that
       // prints the word was read after Blue typed it), the find line says so too (#876).
+      // The comparison key holds each match's live state too, so a matching pane that closes
+      // changes the line from "showing <title>" even when the matches stay the same.
       if (st.findQuery) {
         const hits = findTasks(Array.from(st.history.values()), st.findQuery);
-        if (hits.map((x) => x.id).join('\n') !== st.findHits.join('\n')) {
+        if (findKey(hits) !== st.findKey) {
           const focusHit = hits.some((x) => x.id === st.focusId && st.tasks.some((t) => t.id === x.id));
           showFindHits(hits, !focusHit);
         }
@@ -1115,8 +1117,12 @@
 
     // The find line for an active find's hits, and (when moveFocus) the focus on the first live
     // match, with its folded group opened. Returns the live match shown, or null.
+    function findKey(hits) {
+      return hits.map((x) => `${x.id}:${st.tasks.some((t) => t.id === x.id) ? 'live' : 'gone'}`).join('\n');
+    }
     function showFindHits(hits, moveFocus) {
       st.findHits = hits.map((x) => x.id);
+      st.findKey = findKey(hits);
       const isLive = (x) => st.tasks.some((t) => t.id === x.id);
       let live = hits.find(isLive) || null;
       if (live && !moveFocus) live = hits.find((x) => x.id === st.focusId && isLive(x)) || live;
@@ -1141,7 +1147,7 @@
       st.findQuery = str(query, 120);
       const hits = findTasks(Array.from(st.history.values()), st.findQuery);
       st.findHits = hits.map((x) => x.id);
-      if (!st.findQuery) { findStatus.textContent = ''; render(); return []; }
+      if (!st.findQuery) { st.findKey = ''; findStatus.textContent = ''; render(); return []; }
       const live = showFindHits(hits, true);
       render();
       const node = live ? field.querySelector(`[data-task="${live.id.replace(/[^A-Za-z0-9_-]/g, '')}"]`) : null;

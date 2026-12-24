@@ -521,6 +521,28 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     eq(status(), '1 found; showing Pick a store', 'a read with the same matches leaves the line as it is');
     stage.update([live.pty1, live.pty2, live.pty3]);
     assert(/^No task matches/.test(status()) && stage.state().findHits.length === 0, 'when the word goes away, the line says no match again');
+    // #887 review run 1: the focus moves to a new match from another node, stays on a live match,
+    // a matching pane that closes changes the line, and a notice survives a read with the same matches.
+    const harbour = (p, text) => Object.assign({}, p, { lines: [text] });
+    stage.focusTask('pty3');
+    eq(stage.find('harbour'), [], 'with the focus on another node, the word finds nothing yet');
+    stage.update([live.pty1, harbour(live.pty2, 'Shopping at the harbour store'), live.pty3]);
+    eq([stage.state().findHits, stage.state().focusId], [['pty2'], 'pty2'], 'the next read moves the focus from the other node to the new match');
+    stage.update([live.pty1, harbour(live.pty2, 'Shopping at the harbour store'), harbour(live.pty3, 'Building the harbour page')]);
+    eq(stage.state().findHits.slice().sort(), ['pty2', 'pty3'], 'a second pane that prints the word joins the matches');
+    eq([stage.state().focusId, status()], ['pty2', '2 found; showing Pick a store'], 'and the focus stays on the live match it was on');
+    const permNow = cardOf('permission');
+    assert(permNow, 'a permission card is still on the stage for the notice check');
+    permNow.all((n) => n.attrs['data-action'] === 'deny')[0].click();
+    assert(/^Not sent: not-blue/.test(status()), 'a refused click puts its notice on the find line');
+    stage.update([live.pty1, harbour(live.pty2, 'Shopping at the harbour store'), harbour(live.pty3, 'Building the harbour page')]);
+    assert(/^Not sent: not-blue/.test(status()), 'a read with the same matches leaves the notice in place');
+    stage.update([live.pty1, harbour(live.pty3, 'Building the harbour page')]);
+    eq([stage.state().focusId, status()], ['pty3', '2 found; showing Build the stage'], 'when the shown match closes, the line and the focus move to the live one');
+    stage.update([live.pty1]);
+    eq(stage.state().findHits.slice().sort(), ['pty2', 'pty3'], 'closed panes stay found');
+    assert(/^2 found, all finished: /.test(status()), 'and with every match closed, the line says "all finished", not "showing"');
+    stage.update([live.pty1, live.pty2, live.pty3]);
     stage.find('');
 
     // Pause freezes the view, not the agents, and its cards send nothing.
