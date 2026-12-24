@@ -9,7 +9,8 @@
 //                              argument (every tool's input schema is strict, so a caller field is
 //                              refused before any handler runs)
 //   createDispatchCore(deps)   every check, blocking, before anything happens: pause, model rule,
-//                              injection guard, tier, lane check, the 3-agent count, the launcher's
+//                              injection guard, tier, lane check, the 3-agent count, the build
+//                              mode's limits (S95), the launcher's
 //                              guards (inside the adapter's launch), the checked send path
 //                              (send-path.js) and the write check that stops a lane
 //   createDispatchMcpServer(core, caller)  the eight tools, registered with the MCP SDK from the
@@ -23,6 +24,10 @@
 //   log                 the event log (event-log.js): { append }
 //   adapters            { claude, codex }: six-call adapters (adapters.js)
 //   repos()             the repository names on the rail; anything else is unknown_repo
+//   buildMode(repo)     S95: the repository's build mode in force, as build-mode.js effectiveMode()
+//                       returns it (the app reads its store and passes the clock). Read before every
+//                       start; if it throws or answers anything else, no lane starts
+//                       (build_mode_unreadable), never the last mode read.
 //   sendPath            createSendPath(...) (send-path.js)
 //   phraseGate(plan_id, lane_id)  optional, S79's: true when Blue typed the phrase for this lane,
 //                       'unavailable' or { unavailable: reason } when the check can't run; absent
@@ -73,6 +78,7 @@ const policy = require('./dispatch-policy');
 const { SendError } = require('./send-path');
 const { createLaneWatch } = require('./lane-watch');
 const spotlight = require('../spotlight');
+const buildModeLib = require('../build-mode');
 const labels = require('./trust-labels');
 const codexReview = require('./codex-review');
 const { receiptMark } = require('./claim-check');
@@ -175,6 +181,8 @@ function createDispatchCore(deps) {
   if (typeof d.phraseGate === 'function' && typeof d.phraseUsed !== 'function') throw new TypeError('dispatch core needs phraseUsed with phraseGate');
   // S78: a queued brief is delivered only under the V3a checks, so the core drives the queue.
   for (const n of ['deliverQueued', 'dropQueued', 'isQueued', 'queuedPanes']) if (typeof d.sendPath[n] !== 'function') throw new TypeError(`dispatch core needs the send path's ${n}`);
+  // S95: no core without the build mode, so no start can skip its limits.
+  if (typeof d.buildMode !== 'function') throw new TypeError('dispatch core needs buildMode');
   // S93: every provider adapter goes through LLM Guard (llm-guard/guard.js guardAdapter), so no
   // wiring can send a brief unmasked or hand the Composer a receipt unchecked. The tests of the
   // core itself pass fakes with unguardedAdaptersForTests; no app file may (guard-wiring.test.js).
@@ -337,6 +345,23 @@ function createDispatchCore(deps) {
     }
   }
 
+  // S95: the repository's build mode, read fresh before every start (an end date may have passed
+  // since the last one). A mode that can't be read starts nothing; a stored mode the store couldn't
+  // read or didn't know comes back as steady with a notice (build-mode.js), which Blue is shown.
+  function checkBuildMode(plan, lane, runningInRepo) {
+    let eff;
+    try { eff = d.buildMode(plan.repo); } catch (e) {
+      throw new Refused('build_mode_unreadable', `the build mode for ${plan.repo} could not be read: ${e && e.message ? sliceWhole(String(e.message), 200) : sliceWhole(String(e), 200)}`);
+    }
+    if (!eff || typeof eff !== 'object' || !buildModeLib.MODE_IDS.includes(eff.mode) || eff.limits !== buildModeLib.MODES[eff.mode]) {
+      throw new Refused('build_mode_unreadable', `the build mode for ${plan.repo} gave no mode Mako knows`);
+    }
+    if (eff.notice) onEvent({ type: 'warning', plan_id: plan.plan_id, lane_id: lane.lane_id, warnings: [sliceWhole(String(eff.notice), 300)] });
+    for (const r of [buildModeLib.laneLimit(eff, runningInRepo), buildModeLib.buildAheadLimit(eff, lane.build_ahead_depth), buildModeLib.bundleLimit(eff, lane.issues)]) {
+      if (r) throw new Refused('build_mode_limit', r.reason);
+    }
+  }
+
   async function startPane(caller, args) {
       const plan = callerState(caller).plans.get(args.plan_id);
       if (!plan) throw new Refused('unknown_plan');
@@ -365,6 +390,7 @@ function createDispatchCore(deps) {
       const running = await runningLanes((p) => p.repo === plan.repo);
       check(policy.runtimeLaneConflict(lane, running.map((p) => p.lane), unfinished));
       check(policy.agentCap(running.filter((p) => p.task_id === plan.task_id).length));
+      checkBuildMode(plan, lane, running.length);
       const adapter = adapterFor(lane.provider);
       // S83 (V6): a Codex lane is the read-only review lane. Its brief is built here from the lane as
       // Blue saw it on the plan card, and goes in when it starts; send_brief never reaches it.

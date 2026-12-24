@@ -27,7 +27,7 @@
 //   * the acceptance diagnostic is read-only and is never consumed as authority.
 
 const { spawnSync } = require('child_process');
-const { parseHarnessReports, describeReport } = require('./harness-report');
+const { parseHarnessReports, describeReport, laterReportLines } = require('./harness-report');
 const path = require('path');
 const fs = require('fs');
 
@@ -74,6 +74,9 @@ if (reports.length > 1) {
 if (report && report.ok !== true) {
   process.stderr.write(`  harness report: ${describeReport(report)}\n`);
 }
+// A later report the harness dropped (issue #790) is in its stderr, which is otherwise printed only
+// when no report was found: show each one here so a second failure path is never hidden in CI.
+for (const line of laterReportLines(run.stderr)) process.stderr.write(`  ${line}\n`);
 
 if (!report) {
   process.stderr.write(`  ✗ FAIL: the harness produced no parseable JSON report (${parseError || 'no output'})\n`);

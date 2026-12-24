@@ -20,6 +20,9 @@ const { createSendPath } = require('./send-path');
 const { createDispatchCore } = require('./dispatch-server');
 const { assertAdapter, REFUSAL_CODES } = require('./contracts');
 
+// #658: a worktree state as claim-check.js readWorktreeState gives it.
+const WT = (paths, head) => ({ state: 'ok', head: head || 'a'.repeat(40), fingerprint: JSON.stringify([head || 'a', paths || {}]), gitdir: 'g'.repeat(64), paths: paths || {} });
+
 let passed = 0, failed = 0;
 function assert(cond, label) {
   if (cond) { process.stdout.write('  ✓ ' + label + '\n'); passed++; }
@@ -221,6 +224,7 @@ async function main() {
         isPaused: () => false,
         review,
         codexVersion: opts.codexVersion || (() => '0.142.3'),
+        worktreeState: opts.worktreeState || (async () => WT()),
         now: () => new Date('2026-12-10T12:00:00Z'),
       };
       return { dir, log, live, calls, deps, records: () => createEventLog({ dir: path.join(dir, 'log') }).readBack().records };
@@ -295,7 +299,7 @@ async function main() {
     rec = await cRead.receipt('pane-c1');
     assert(rec.receipt_state === 'unreadable' && rec.why === 'read_error', 'a read error is Mako\'s (why: read_error), not a failed review');
     // Missing dependencies fail at creation.
-    for (const dep of ['review', 'codexVersion', 'write']) {
+    for (const dep of ['review', 'codexVersion', 'write', 'worktreeState']) {
       let t = null;
       try { createCodexAdapter({ ...rig().deps, [dep]: undefined }); } catch (e) { t = e; }
       assert(t && new RegExp(dep === 'review' ? 'review lane' : dep).test(t.message), `a Codex adapter with no ${dep} fails at creation`);
@@ -475,6 +479,139 @@ async function main() {
     await cc.start(SPEC, { brief: BRIEF });
     rc.live.delete('pane-c1');
     await rejects(cc.interrupt('pane-c1'), /unknown_pane.*write failed/, 'interrupt on a closed review pane is refused, not reported as sent');
+
+    // #658: a second guard on read-only. The worktree's state is read just before the review starts
+    // and again once it ends; any difference turns the card red, whatever Codex's receipt says.
+    {
+      const finish = (req) => { fs.writeFileSync(req.codex_review.output_file, GOOD_OUTPUT); fs.writeFileSync(req.codex_review.exit_file, '0'); };
+      let now = WT({ 'app/a.js': ' M' });
+      const seen = [];
+      const rw = rig({ worktreeState: async (repo) => { seen.push(repo); return now; } });
+      const cw = createCodexAdapter(rw.deps);
+      await cw.start(SPEC, { brief: BRIEF });
+      assert(seen.length === 1 && seen[0].repo === 'AgentCommandCenter' && seen[0].task_id === SPEC.task_id && seen[0].lane_id === SPEC.lane_id,
+        'the worktree is read once before the review starts, for the lane itself (repo, task and lane), not only its repository');
+      let wr = await cw.receipt('pane-c1');
+      assert(wr.receipt_state === 'none' && seen.length === 1, 'it is not read again while Codex runs');
+      finish(rw.calls.find((x) => x[0] === 'launch')[1]);
+      wr = await cw.receipt('pane-c1');
+      assert(wr.receipt_state === 'ok' && wr.review_card.state === 'passed' && seen.length === 2, 'an unchanged worktree: the review passes');
+      await cw.receipt('pane-c1');
+      assert(seen.length === 2, 'the worktree is compared once per run, not at every tick');
+
+      for (const [after, re, label] of [
+        [WT({ 'app/a.js': ' M', 'app/new.js': '?? 0123' }), /worktree changed during a read-only review: app\/new\.js/, 'a new file'],
+        [WT({ 'app/a.js': ' M' }, 'b'.repeat(40)), /HEAD moved from aaaaaaaaaaaa to bbbbbbbbbbbb/, 'a new commit'],
+        [{ ...WT({ 'app/a.js': ' M' }), fingerprint: 'other' }, /content of an already changed tracked file differs/, 'a changed file changed again'],
+        [WT({}), /worktree changed during a read-only review: app\/a\.js/, 'a change undone'],
+      ]) {
+        now = WT({ 'app/a.js': ' M' });
+        const rc2 = rig({ worktreeState: async () => now });
+        const c2w = createCodexAdapter(rc2.deps);
+        await c2w.start(SPEC, { brief: BRIEF });
+        finish(rc2.calls.find((x) => x[0] === 'launch')[1]);
+        now = after;
+        const got = await c2w.receipt('pane-c1');
+        assert(got.receipt_state === 'unreadable' && re.test(got.reason) && got.review_card.state === 'failed' && got.review_card.headline === cr.FAILED_HEADLINE,
+          `the card turns red "the worktree changed during a read-only review": ${label}, though Codex's receipt lists no file`);
+        assert(rc2.records().some((e) => e.kind === 'receipt' && e.receipt_state === 'unreadable' && /worktree changed/.test(e.reason)), `that failure is recorded: ${label}`);
+      }
+
+      // The worktree changed and Codex's own run failed too: both reasons stay on the card.
+      {
+        now = WT({ 'app/a.js': ' M' });
+        const rc3 = rig({ worktreeState: async () => now });
+        const c3w = createCodexAdapter(rc3.deps);
+        await c3w.start(SPEC, { brief: BRIEF });
+        const req3 = rc3.calls.find((x) => x[0] === 'launch')[1];
+        fs.writeFileSync(req3.codex_review.output_file, GOOD_OUTPUT); fs.writeFileSync(req3.codex_review.exit_file, '1');
+        now = WT({ 'app/a.js': ' M', 'app/new.js': '?? 0123' });
+        const both = await c3w.receipt('pane-c1');
+        assert(both.receipt_state === 'unreadable' && /worktree changed during a read-only review: app\/new\.js; Codex also failed: .*exited with code 1/.test(both.reason),
+          `the worktree's change comes first and Codex's own failure stays after it (${both.reason})`);
+      }
+
+      // A worktree that can't be read before the review refuses the start: nothing recorded or launched.
+      for (const [fn, label] of [[async () => ({ state: 'unreadable', reason: 'worktree unreadable: git not found' }), 'an unreadable answer'], [async () => { throw new Error('EACCES'); }, 'a reader that throws'], [async () => null, 'no answer']]) {
+        const ru = rig({ worktreeState: fn });
+        await rejects(createCodexAdapter(ru.deps).start(SPEC, { brief: BRIEF }), /launcher_guard_denied.*could not be read before the review/, `the start is refused: ${label}`);
+        assert(ru.records().length === 0 && ru.calls.length === 0, `nothing recorded or launched: ${label}`);
+      }
+      // After the review: Mako's own read error, never a pass and never charged to Codex; read again.
+      let fails = true;
+      const ra2 = rig({ worktreeState: async () => (seen.length && fails ? { state: 'unreadable', reason: 'worktree unreadable: EBUSY' } : WT()) });
+      seen.length = 0;
+      const ca2 = createCodexAdapter(ra2.deps);
+      await ca2.start(SPEC, { brief: BRIEF });
+      seen.push('started');
+      finish(ra2.calls.find((x) => x[0] === 'launch')[1]);
+      wr = await ca2.receipt('pane-c1');
+      assert(wr.receipt_state === 'unreadable' && wr.why === 'read_error' && /could not be read after the review/.test(wr.reason) && wr.review_card.state === 'running',
+        'a worktree that can\'t be read after the review is a read error: the card stays running, never passed');
+      fails = false;
+      wr = await ca2.receipt('pane-c1');
+      assert(wr.receipt_state === 'ok', 'the next read checks it again and the unchanged review passes');
+      // A failed review still gets the check, so a worktree change is named over Codex's own failure.
+      now = WT();
+      const rf = rig({ worktreeState: async () => now });
+      const cf = createCodexAdapter(rf.deps);
+      await cf.start(SPEC, { brief: BRIEF });
+      fs.writeFileSync(rf.calls.find((x) => x[0] === 'launch')[1].codex_review.exit_file, '1');
+      now = WT({ 'x.txt': '?? 01' });
+      assert(/worktree changed/.test((await cf.receipt('pane-c1')).reason), 'a review that exited non-zero and changed the worktree names the change');
+      // A restart takes a fresh state, and its own check.
+      now = WT();
+      const rr2 = rig({ worktreeState: async () => now });
+      const cr2 = createCodexAdapter(rr2.deps);
+      await cr2.start(SPEC, { brief: BRIEF });
+      finish(rr2.calls.find((x) => x[0] === 'launch')[1]);
+      now = WT({ 'x.txt': '?? 01' });
+      assert(/worktree changed/.test((await cr2.receipt('pane-c1')).reason), 'the first run changed the worktree');
+      rr2.live.delete('pane-c1');
+      const again2 = await cr2.resume({ task_id: 'task-a', lane_id: 'review' });
+      finish(rr2.calls.filter((x) => x[0] === 'launch')[1][1]);
+      assert((await cr2.receipt(again2.pane_id)).receipt_state === 'ok', 'a restart compares against the state when it started, not the first run\'s');
+      now = { state: 'unreadable', reason: 'worktree unreadable: gone' };
+      rr2.live.delete(again2.pane_id);
+      await rejects(cr2.resume({ task_id: 'task-a', lane_id: 'review' }), /could not be read before the review/, 'a restart whose worktree can\'t be read is refused');
+      assert(rr2.records().some((e) => e.kind === 'refusal' && /could not be read before the review/.test(e.message)), 'and that refusal is recorded');
+      // #786 (final security check run 2): a run whose receipt was never read is checked against its
+      // own baseline before a restart takes a new one.
+      now = WT();
+      const rn2 = rig({ worktreeState: async () => now });
+      const cn2 = createCodexAdapter(rn2.deps);
+      await cn2.start(SPEC, { brief: BRIEF });
+      finish(rn2.calls.find((x) => x[0] === 'launch')[1]);
+      now = WT({ 'x.txt': '?? 01' }); // the first run wrote a file; its receipt is never read
+      rn2.live.delete('pane-c1');
+      await rejects(cn2.resume({ task_id: 'task-a', lane_id: 'review' }), /launcher_guard_denied.*last review run's worktree check was never made, and the worktree changed during a read-only review: x\.txt/,
+        'a restart after a run that changed the worktree, its receipt never read, is refused');
+      assert(rn2.records().some((e) => e.kind === 'refusal' && /worktree check was never made/.test(e.message)), 'and that refusal is recorded');
+      assert(rn2.calls.filter((x) => x[0] === 'launch').length === 1, 'and nothing is launched');
+      now = WT();
+      const ok2 = await cn2.resume({ task_id: 'task-a', lane_id: 'review' });
+      assert(ok2.pane_id && !ok2.warnings, 'an unchecked run that left the worktree as it was restarts with no notice');
+      // Mako restarted since the last run: the baseline was only in memory, so the restart says it can't tell.
+      const rm = rig({ worktreeState: async () => WT() });
+      const cm = createCodexAdapter(rm.deps);
+      await cm.start(SPEC, { brief: BRIEF });
+      rm.live.delete('pane-c1');
+      const cm2 = createCodexAdapter({ ...rm.deps, records: rm.records() });
+      const back = await cm2.resume({ task_id: 'task-a', lane_id: 'review' });
+      assert(back.pane_id && Array.isArray(back.warnings) && back.warnings.some((w) => /can't tell whether the last review run left the worktree unchanged/.test(w)),
+        `after Mako restarted, a restart says visibly that Mako can't tell (${JSON.stringify(back.warnings)})`);
+
+      // compareWorktree itself.
+      assert(cr.compareWorktree(WT(), WT()) === null, 'equal states: no change');
+      assert(/could not tell/.test(cr.compareWorktree(WT(), undefined)), 'no state after: never read as unchanged');
+      assert(/could not tell/.test(cr.compareWorktree({ ...WT(), gitdir: undefined }, WT())), 'a state with no git-folder digest: never read as unchanged');
+      assert(/git folder changed/.test(cr.compareWorktree(WT(), { ...WT(), fingerprint: 'other', gitdir: 'h'.repeat(64) })), 'a changed git folder (refs, config, excludes, hooks) is named');
+      const proto = Object.create(null); proto.__proto__ = '?? 01';
+      assert(/: __proto__$/.test(cr.compareWorktree(WT(), { ...WT(), fingerprint: 'other', paths: proto })), 'a path named __proto__ is compared like any other');
+      assert(/could not tell/.test(cr.compareWorktree(undefined, WT())), 'no state before: never read as unchanged');
+      const many = {}; for (let i = 0; i < 8; i++) many[`f${i}`] = '??';
+      assert(/f0, f1, f2, f3, f4 and 3 more/.test(cr.compareWorktree(WT(), WT(many))), 'at most five paths are named; the rest are counted');
+    }
   }
 
   process.stdout.write('\nThe dispatch core\n');
@@ -497,6 +634,7 @@ async function main() {
         lastMessage: () => undefined,
         review: cr.createReviewFiles({ root: path.join(dir, 'review') }),
         codexVersion: () => '0.142.3',
+        worktreeState: opts.worktreeState || (async () => WT()),
       };
       if (opts.duringLaunch) { const real = deps.launch; deps.launch = async (req) => { await opts.duringLaunch(); return real(req); }; }
       if (opts.onRead) { const real = deps.review.read; deps.review = { ...deps.review, read: (f) => { opts.onRead(f); return real(f); } }; }
@@ -508,7 +646,9 @@ async function main() {
       let core;
       const sendPath = createSendPath({ write: deps.write, sleep: async () => {}, log, confirmMs: 500, pollMs: 250, onNotDelivered: (i) => events.push({ type: 'not_delivered', ...i }), isPaused: () => core.isPaused() });
       core = createDispatchCore({ unguardedAdaptersForTests: true, log, adapters: { claude, codex }, repos: () => ['AgentCommandCenter'], sendPath,
-        sleep: async (ms) => { clock += ms; }, now: () => new Date(clock), randomId: () => 'id1', onEvent: (e) => events.push(e) });
+        sleep: async (ms) => { clock += ms; }, now: () => new Date(clock), randomId: () => 'id1', onEvent: (e) => events.push(e),
+        // S95: the core needs the build mode; full tilt here, so it never limits this suite's lanes.
+        buildMode: () => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, new Date(clock)) });
       return { core, codex, live, launches, writes, events, records: () => createEventLog({ dir: path.join(dir, 'log') }).readBack().records, advance: (ms) => { clock += ms; } };
     }
     const PLAN = (lanes) => ({ task_id: 'task-a', title: 'Second review', repo: 'AgentCommandCenter', lanes });

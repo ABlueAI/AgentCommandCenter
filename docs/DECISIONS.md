@@ -16,6 +16,19 @@ builder's, not Blue's.
 | **Already decided (2026-11-16):** "pause all" is in 1.1 with a matching phrase. docs/COMPOSER-V1.md "V10" (signed 2026-12-06, D-104) specifies the button "and the phrase "pause all"", and "Resume all (button or phrase)". This entry changes neither. | The 2026-11-16 decision sheet's line "A "pause all" button in the control room in 1.1, with a matching phrase": "Yes (no words relayed)." |
 | **🤖 Claude decided: the phrases go into row S81, in the brain tab's talk-or-type box.** S19 (the control room, `DONE`, PR #741) shipped the button only, and docs/CONTROL-ROOM.md says "spoken phrases come with the Composer". S81 builds the box where Blue's typed or spoken words arrive, and it is still `IN PROGRESS`, so its builder adds them. A message that is only the phrase does what the button does, handled by the app, not by the Composer's model; capital letters, spaces around it and one final full stop still count, since dictation adds them; the phrase in a longer message, or in text from a pane, a receipt or the Composer, pauses nothing; a pause or resume that fails shows the failure naming the phrase and keeps the text; the cheat sheet lists both phrases. | Builder's reading of issue #768's suggested home and of V10; not in 1.1's scope as a new item, since Blue put it there on 2026-11-16. |
 
+## 2026-12-23: full tilt for the scheduled workers, until 2026-12-30 1 PM Eastern (D-174, D-175)
+
+Blue said these in his main Mako chat on 2026-12-22 and 2026-12-23. They reached PR #667 (S95, the
+build mode switch) through the stored prompt of the scheduled cloud worker F, which quotes them
+(not verified as typed in this session). Merging PR #667 records them; the scheduled workers
+already run this way. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-174: full tilt is back on, with six scheduled workers.** The scheduled cloud workers build and fix at the same time, as many as the plan allows; Blue said yes to six workers. | "we need to be in full tilt running as hard as we can"; "run 8 lanes for all i care, we need to maximize this moment in time"; and yes to six workers (2026-12-22, main chat; relayed). "get the lanes moving again as well. we build and fix at the same time" (2026-12-22; relayed). |
+| **D-175: full tilt ends Wednesday 2026-12-30 at 1:00 PM Eastern.** After it the scheduled cloud workers run in the mode their stored prompt names, else steady. | "we run full tilt till wednesday 12/30 at 1pm EST" (2026-12-23, main chat; relayed) |
+| **🤖 Claude decided: the 1 PM end is applied by hand.** The top-bar switch keeps whole days only (a mode holds through its end day, Eastern), so it can't hold a 1 PM end. Mako main ends full tilt by hand at that time; PR #667 adds no time to the switch. | Builder's reading of D-175 and S95's whole-day end dates. |
+
 ## 2026-12-22: worker E's plan-row audit (proposed, pending Blue)
 
 Blue, 2026-12-22, on PR #674 (a comment by `ABlueAI`): "Treat a plan row marked IN PROGRESS whose PR
@@ -129,6 +142,7 @@ Blue's.
 | **🤖 Claude decided: the star cap's number is chosen in S98's own PR.** Blue said to limit the stars per project without giving a number; the row requires a cap and a visible note when stars are left out, and leaves the number to S98's builder, who measures it against the 30 fps check. | Builder's reading of "limit the stars per project". |
 | **🤖 Claude decided: S98's Needs, lane and tests.** S98 needs S18 (it replaces S18's task nodes around the shark), S80 (Blue's word, 2026-12-23) and S82 (it reads the vault as S82 does), runs in lane B after S82, and its done-when lists model-free tests for each part of Blue's design. Its PR updates docs/DESIGN-BRIEF-1.1.md's "Not in 1.1" line on zooming into a star. | Builder's reading of D-166. |
 | **🤖 Claude decided: the Brain day (checklist step 104) no longer waits for S20.** Its condition "S20 (the aquarium) merged" was met by PR #322 on 2026-12-03; after D-163 it waits for S18 and S19 only, and is a day of real work in the new tabs. It never waited for the old layout's removal, which itself needs Blue's working days on the new layout. | Builder's reading of D-163 against step 104. |
+| **🤖 Claude decided (issue #728, 2026-12-23): the aquarium tab is hidden, not removed.** Issue #728's recommended option, built under default go (D-085) with Blue's merge as his answer: the tab bar and Ctrl K show only the brain tab and the control room; the aquarium's code and tests stay, and a hand-set `"uiShowAquarium": true` in settings.json (a key the app can't write) brings it back. Checklist step 55 is closed as not needed for 1.1. | Builder's reading of D-163 ("for now, I don't see any reason we need to have it"; "Maybe in a future, we'll add it back"). |
 | **🤖 Claude decided: checklist step 55 (the aquarium trial on H1) is left as it is in this PR.** It asks for nothing until a PR asks for it, and the follow-up issue on removing or hiding the tab decides whether it is closed. | Builder's reading; the hand-off listed the files to change. |
 
 ## 2026-12-19: the approved shark's own code goes into Mako (D-162)

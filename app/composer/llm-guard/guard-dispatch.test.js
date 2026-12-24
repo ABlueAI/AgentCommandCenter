@@ -89,6 +89,8 @@ function rig(o = {}) {
     log, adapters: { claude: adapter }, repos: () => ['AgentCommandCenter'], sendPath,
     sleep: async (ms) => { clock += ms; }, now: () => new Date(clock), randomId: () => `id${++ids}`,
     onEvent: (e) => events.push(e), worktreeOf: () => '/w/AgentCommandCenter',
+    // S95: the core needs the build mode; full tilt here, so it never limits this suite's lanes.
+    buildMode: () => require('../../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, new Date(clock)),
   });
   return { core, live, writes, events, notes, records: () => createEventLog({ dir }).readBack().records };
 }
