@@ -22,6 +22,19 @@ it.
 | **D-179: CI keeps pictures only for failed runs.** The e2e job keeps its pictures and reports only when a check fails. PR #798 built it (merged 2026-12-23, verified: GitHub's REST API). | "yes, only save failures" (2026-12-23; verified as quoted in PR #798's TLDR) |
 | **D-180: connected apps use a separate Google account.** Connected apps sign in with a Google account made only for the agents, not Blue's own. | "Separate account" |
 
+## 2026-12-23: full tilt for the scheduled workers, until 2026-12-30 1 PM Eastern (D-174, D-175)
+
+Blue said these in his main Mako chat on 2026-12-22 and 2026-12-23. They reached PR #667 (S95, the
+build mode switch) through the stored prompt of the scheduled cloud worker F, which quotes them
+(not verified as typed in this session). Merging PR #667 records them; the scheduled workers
+already run this way. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-174: full tilt is back on, with six scheduled workers.** The scheduled cloud workers build and fix at the same time, as many as the plan allows; Blue said yes to six workers. | "we need to be in full tilt running as hard as we can"; "run 8 lanes for all i care, we need to maximize this moment in time"; and yes to six workers (2026-12-22, main chat; relayed). "get the lanes moving again as well. we build and fix at the same time" (2026-12-22; relayed). |
+| **D-175: full tilt ends Wednesday 2026-12-30 at 1:00 PM Eastern.** After it the scheduled cloud workers run in the mode their stored prompt names, else steady. | "we run full tilt till wednesday 12/30 at 1pm EST" (2026-12-23, main chat; relayed) |
+| **🤖 Claude decided: the 1 PM end is applied by hand.** The top-bar switch keeps whole days only (a mode holds through its end day, Eastern), so it can't hold a 1 PM end. Mako main ends full tilt by hand at that time; PR #667 adds no time to the switch. | Builder's reading of D-175 and S95's whole-day end dates. |
+
 ## 2026-12-22: worker E's plan-row audit (proposed, pending Blue)
 
 Blue, 2026-12-22, on PR #674 (a comment by `ABlueAI`): "Treat a plan row marked IN PROGRESS whose PR
@@ -135,6 +148,7 @@ Blue's.
 | **🤖 Claude decided: the star cap's number is chosen in S98's own PR.** Blue said to limit the stars per project without giving a number; the row requires a cap and a visible note when stars are left out, and leaves the number to S98's builder, who measures it against the 30 fps check. | Builder's reading of "limit the stars per project". |
 | **🤖 Claude decided: S98's Needs, lane and tests.** S98 needs S18 (it replaces S18's task nodes around the shark), S80 (Blue's word, 2026-12-23) and S82 (it reads the vault as S82 does), runs in lane B after S82, and its done-when lists model-free tests for each part of Blue's design. Its PR updates docs/DESIGN-BRIEF-1.1.md's "Not in 1.1" line on zooming into a star. | Builder's reading of D-166. |
 | **🤖 Claude decided: the Brain day (checklist step 104) no longer waits for S20.** Its condition "S20 (the aquarium) merged" was met by PR #322 on 2026-12-03; after D-163 it waits for S18 and S19 only, and is a day of real work in the new tabs. It never waited for the old layout's removal, which itself needs Blue's working days on the new layout. | Builder's reading of D-163 against step 104. |
+| **🤖 Claude decided (issue #728, 2026-12-23): the aquarium tab is hidden, not removed.** Issue #728's recommended option, built under default go (D-085) with Blue's merge as his answer: the tab bar and Ctrl K show only the brain tab and the control room; the aquarium's code and tests stay, and a hand-set `"uiShowAquarium": true` in settings.json (a key the app can't write) brings it back. Checklist step 55 is closed as not needed for 1.1. | Builder's reading of D-163 ("for now, I don't see any reason we need to have it"; "Maybe in a future, we'll add it back"). |
 | **🤖 Claude decided: checklist step 55 (the aquarium trial on H1) is left as it is in this PR.** It asks for nothing until a PR asks for it, and the follow-up issue on removing or hiding the tab decides whether it is closed. | Builder's reading; the hand-off listed the files to change. |
 
 ## 2026-12-19: the approved shark's own code goes into Mako (D-162)

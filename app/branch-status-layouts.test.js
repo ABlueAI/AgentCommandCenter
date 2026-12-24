@@ -218,7 +218,7 @@ async function main() {
     assert([...own].every((sc) => ours.has(sc)), `scopes the user's git reads (${[...own].join(', ') || 'none'}) are all read by branch status (${[...ours].join(', ') || 'none'})`);
     if (process.platform === 'win32') assert(own.has('system'), 'Git for Windows has a system config here, so the check above is a real one');
 
-    section('21 agents: how long one refresh takes (issue #366: two git runs per folder)');
+    section('21 agents: how long one refresh takes (issues #366 and #809: three git runs per folder)');
     // Blue's laptop held 21 agent folders on 2026-12-23, read in about a second with #760. Each
     // folder now costs a config listing and then the status, so this times the real handler on 21
     // folders against a control that runs only the status (one git run per folder, at the
