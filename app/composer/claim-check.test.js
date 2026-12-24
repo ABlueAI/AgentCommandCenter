@@ -579,6 +579,33 @@ function fakeRun(answers, calls) {
       git('reset', '-q');
       fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\n');
       assert(cmp(a2, await read()) === null, 'and undone, it is the same again');
+      // #813: the index's per-file flags. A path marked assume-unchanged or skip-worktree drops out
+      // of git status and git diff, so a change to it would be silent without its flag in the state.
+      const gi = path.join(repo, '.gitignore');
+      const giWas = fs.readFileSync(gi);
+      git('update-index', '--assume-unchanged', '.gitignore');
+      const au = await read();
+      assert(au.state === 'ok' && /^-- flag h [0-9a-f]{40}$/.test(au.paths['.gitignore']), `an assume-unchanged path carries its flag and content id (${au.paths['.gitignore']})`);
+      assert(/: \.gitignore$/.test(cmp(a2, au)), 'marking a path assume-unchanged is caught');
+      fs.appendFileSync(gi, '# hidden\n');
+      assert(git('status', '--porcelain', '--', '.gitignore').trim() === '', 'the fixture is armed: plain git status hides the changed assume-unchanged file');
+      assert(/: \.gitignore$/.test(cmp(au, await read())), 'a change to an assume-unchanged file is caught');
+      fs.writeFileSync(gi, giWas);
+      git('update-index', '--no-assume-unchanged', '.gitignore');
+      assert(cmp(a2, await read()) === null, 'and undone, it is the same again');
+      git('update-index', '--skip-worktree', '.gitignore');
+      const sw = await read();
+      assert(/^-- flag S [0-9a-f]{40}$/.test(sw.paths['.gitignore']) && /: \.gitignore$/.test(cmp(a2, sw)), `marking a path skip-worktree is caught (${sw.paths['.gitignore']})`);
+      fs.appendFileSync(gi, '# hidden\n');
+      assert(git('diff', 'HEAD', '--name-only', '--', '.gitignore').trim() === '', 'the fixture is armed: plain git diff hides the changed skip-worktree file');
+      assert(/: \.gitignore$/.test(cmp(sw, await read())), 'a change to a skip-worktree file is caught');
+      fs.rmSync(gi);
+      const gone = await read();
+      assert(gone.paths['.gitignore'] === '-- flag S gone' && /: \.gitignore$/.test(cmp(sw, gone)), 'a skip-worktree file removed is caught');
+      assert(cmp(gone, await read()) === null, 'a worktree with a flagged path reads the same twice');
+      fs.writeFileSync(gi, giWas);
+      git('update-index', '--no-skip-worktree', '.gitignore');
+      assert(cmp(a2, await read()) === null, 'and undone, it is the same again');
       git('add', 'a.txt');
       commit('Moved');
       assert(/HEAD moved/.test(cmp(a2, await read())), 'a commit is caught');

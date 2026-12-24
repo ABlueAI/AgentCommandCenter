@@ -107,7 +107,10 @@ async function readGitChanges({ run, dir, base, env }) {
 // which writes nothing), and the repository's git folder where a write could run code later or
 // hide a file from the check (#786 review run 1): HEAD's branch, refs, config, info/exclude,
 // info/attributes and the hooks folder, leaving out what other lanes' worktrees change in their
-// normal work (gitDirState below says exactly what). Ignored files, the contents of a submodule's own working tree
+// normal work (gitDirState below says exactly what). It also covers the index's per-file flags
+// (#813): a path marked assume-unchanged or skip-worktree drops out of `git status` and `git diff`,
+// so each such path carries its flag (`git ls-files -v`) and its working-tree content, read here
+// whatever git says of it; setting a flag, or changing a flagged file, is caught. Ignored files, the contents of a submodule's own working tree
 // (--ignore-submodules=dirty) and anything else outside the worktree are not covered.
 // Hardened git runs, as above. -> { state: 'ok', head, fingerprint, gitdir, paths: { path: token } }
 //    or { state: 'unreadable', reason }
@@ -118,15 +121,16 @@ async function readWorktreeState({ run, dir, env }) {
   const hardened = await hardenedGitEnv(run, dir, env);
   if (hardened.reason) return fail(hardened.reason);
   const opts = gitOpts(hardened.env);
-  let head, status, diff, staged, untracked;
+  let head, status, diff, staged, untracked, flags;
   try {
     head = await run('git', ['-C', dir, 'rev-parse', '--verify', '--end-of-options', 'HEAD^{commit}'], opts);
     status = await run('git', ['-C', dir, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=dirty'], opts);
     diff = await run('git', ['-C', dir, 'diff', '--binary', '--no-renames', ...gitHardening.DIFF_SAFETY_ARGS, '--end-of-options', 'HEAD', '--'], opts);
     staged = await run('git', ['-C', dir, 'diff', '--cached', '--raw', '-z', '--no-abbrev', '--no-renames', ...gitHardening.DIFF_SAFETY_ARGS, '--end-of-options', 'HEAD', '--'], opts);
     untracked = await run('git', ['-C', dir, 'ls-files', '--others', '--exclude-standard', '-z'], opts);
+    flags = await run('git', ['-C', dir, 'ls-files', '-v', '-z'], opts);
   } catch (e) { return fail(errText(e)); }
-  if ([head, status, diff, staged, untracked].some((x) => typeof x !== 'string')) return fail('git gave no text');
+  if ([head, status, diff, staged, untracked, flags].some((x) => typeof x !== 'string')) return fail('git gave no text');
   head = head.trim();
   if (!/^[0-9a-f]{40}$/.test(head)) return fail('git gave no head commit id');
   // A null-prototype object: an untracked file named __proto__ must stay a key like any other.
@@ -146,6 +150,36 @@ async function readWorktreeState({ run, dir, env }) {
     const k = normPath(raw[i + 1]);
     paths[k] = `${paths[k] || '--'} index ${m[1]} ${m[2]}`;
   }
+  // #813: every tracked path whose index entry isn't a plain one ("H"): lower case is
+  // assume-unchanged, "S" skip-worktree, "M" unmerged. Its flag, then its working-tree content,
+  // read with lstat and `git hash-object --no-filters` (a link is never followed).
+  const flagged = new Map();
+  for (const entry of flags.split('\0').filter(Boolean)) {
+    if (entry.length < 3 || entry[1] !== ' ' || !/^[A-Za-z?]$/.test(entry[0])) return fail('git ls-files -v gave an entry Mako cannot read');
+    if (entry[0] !== 'H') flagged.set(entry.slice(2), entry[0]);
+  }
+  if (flagged.size > MAX_FILES) return fail(`git lists more than ${MAX_FILES} flagged index entries`);
+  const flaggedFiles = [];
+  for (const [f, tag] of flagged) {
+    const k = normPath(f);
+    let st = null;
+    try { st = fs.lstatSync(path.join(dir, f)); } catch (e) { if (!e || e.code !== 'ENOENT') return fail(errText(e)); }
+    let token;
+    if (!st) token = 'gone';
+    else if (st.isSymbolicLink()) { try { token = `link ${fs.readlinkSync(path.join(dir, f))}`; } catch (e) { return fail(errText(e)); } }
+    else if (st.isFile()) { token = null; flaggedFiles.push(f); }
+    else token = 'other';
+    paths[k] = `${paths[k] || '--'} flag ${tag}${token === null ? '' : ` ${token}`}`;
+  }
+  try {
+    for (let i = 0; i < flaggedFiles.length; i += 100) {
+      const part = flaggedFiles.slice(i, i + 100);
+      const out = await run('git', ['-C', dir, 'hash-object', '--no-filters', '--', ...part], opts);
+      const ids = typeof out === 'string' ? out.split(/\r?\n/).filter(Boolean) : [];
+      if (ids.length !== part.length || !ids.every((x) => /^[0-9a-f]{40,64}$/.test(x))) return fail('git hash-object gave no id for every flagged file');
+      part.forEach((f, k) => { paths[normPath(f)] += ` ${ids[k]}`; });
+    }
+  } catch (e) { return fail(errText(e)); }
   const fresh = untracked.split('\0').filter(Boolean);
   if (fresh.length > MAX_FILES) return fail(`git lists more than ${MAX_FILES} untracked files`);
   try {
