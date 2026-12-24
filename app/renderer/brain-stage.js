@@ -254,7 +254,12 @@
     const p = input || {};
     if (typeof p.id !== 'string' || !p.id) return null;
     const t = num(now) || Date.now();
-    const mapped = FROM_PANE_STATUS[p.status] || 'idle';
+    // A status that only aged out of working (no hook event for about 2 minutes on a long command)
+    // keeps its last trusted state, as the control room does (control-focus.js noteView): the node
+    // says Working and its Interrupt sends Esc, never "Status unknown" and "That pane isn't working".
+    const staleWorking = p.status === 'unknown' && p.staleFrom === 'working';
+    const status = staleWorking ? 'working' : p.status;
+    const mapped = FROM_PANE_STATUS[status] || 'idle';
     const since = num(p.statusSince);
     const task = {
       id: p.id,
@@ -266,7 +271,7 @@
       model: str(p.model, 40),
       authority: str(p.authority, 20),
       kind: str(p.role, 40) || 'shell',
-      status: typeof p.status === 'string' ? p.status : 'unknown',
+      status: typeof status === 'string' ? status : 'unknown',
       since,
       waitingMin: since === null ? 0 : minutes(t - since),
       state: mapped,
@@ -276,7 +281,7 @@
       latest: '',
     };
     if (mapped === 'exited') { task.word = 'Exited'; return task; }
-    if (p.status === 'unknown' || !Object.prototype.hasOwnProperty.call(FROM_PANE_STATUS, p.status)) task.word = 'Status unknown';
+    if (status === 'unknown' || !Object.prototype.hasOwnProperty.call(FROM_PANE_STATUS, status)) task.word = 'Status unknown';
     if (p.status === 'failed') task.word = 'Failed';
     if (p.held === true && mapped !== 'needs') { task.state = 'held'; task.word = STATE_INFO.held.word; }
     const lines = Array.isArray(p.lines) ? p.lines : [];
@@ -286,7 +291,7 @@
     // failed, or still working until the new turn has clearly worked), or 20 minutes of silence.
     const reset = num(p.usageResetAt);
     const tries = num(p.failedTries) || 0;
-    const workingNow = task.state === 'working' || (p.status === 'unknown' && p.staleFrom === 'working');
+    const workingNow = task.state === 'working' || staleWorking;
     if (reset !== null && reset > t) {
       task.word = `Waiting for reset at ${clock(reset)}`;
     } else if (tries >= STALL_FAILED_TRIES && ((workingNow && p.recovered !== true) || p.status === 'failed')) {
