@@ -116,6 +116,22 @@ source, its licence and what Mako changed. Details and file hashes:
 | `.claude/agents/agent-evaluator.md` | ECC `agents/agent-evaluator.md` (v2.2.3) | MIT ([text](LICENSES/MIT-ECC.txt)) | Copyright (c) 2026 Affaan Mustafa | [affaan-m/ECC@d2ef268](https://github.com/affaan-m/ECC/tree/d2ef2680594f9a17526a6e1a2e18b3d242c5d17b) |
 | `docs/HARNESS-CHANGES.md` | The method of ECC `agents/harness-optimizer.md` (v2.2.3), rewritten as text | MIT ([text](LICENSES/MIT-ECC.txt)) | Copyright (c) 2026 Affaan Mustafa | [affaan-m/ECC@d2ef268](https://github.com/affaan-m/ECC/tree/d2ef2680594f9a17526a6e1a2e18b3d242c5d17b) |
 
+## Adopted skill (`.claude/skills/`)
+
+UI UX Pro Max's core skill folder (issue #734, the S14 follow-up; Blue's decision sheet of
+2026-11-16: "the core skill folder only, pinned at `4f2dbb6`"), copied from upstream's
+`.claude/skills/ui-ux-pro-max/`. Every file is upstream's at the pin except one line form in
+`SKILL.md`: its search command is rooted at the repository instead of `${CLAUDE_PLUGIN_ROOT}`,
+which only a plugin install sets. Upstream's plugin, command-line tool and `stack` folder are not
+installed. `app/ui-ux-pro-max-pin.test.js` checks each file's git blob hash against
+`app/ui-ux-pro-max-pin.json`, read from upstream's tree at the pin. The search command works from
+the repository or worktree root. The verdict, the pin-and-scan and the scanner's results are in
+[docs/decisions/OSS-ui-ux-pro-max.md](docs/decisions/OSS-ui-ux-pro-max.md).
+
+| File | Upstream file | Licence | Copyright | Source (pinned) |
+|---|---|---|---|---|
+| `.claude/skills/ui-ux-pro-max/` | `.claude/skills/ui-ux-pro-max/` (the whole folder) | MIT ([text](LICENSES/MIT-ui-ux-pro-max.txt)) | Copyright (c) 2024 Next Level Builder | [nextlevelbuilder/ui-ux-pro-max-skill@4f2dbb67e64969a9a30ab00742f2d55d66ddec2b](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/tree/4f2dbb67e64969a9a30ab00742f2d55d66ddec2b/.claude/skills/ui-ux-pro-max) |
+
 ## What is inside `kokoro.web.js`
 
 `app/renderer/vendor/kokoro.web.js` is byte-for-byte the `dist/kokoro.web.js` file of the npm package
@@ -253,6 +269,7 @@ The test treats CRLF as LF for JavaScript, CSS and plain text; it hashes binary 
 | `LICENSES/MIT-kokoro-bundle.txt` | `01fa396390f296fc111c9c6d4e88b0719d6fe0cbeaa3bb1dc276d49feba9e64e` |
 | `LICENSES/MIT-llm-guard.txt` | `31dcbe8e380febbbe677c74631d0d84108bb48fc9de5f8ac2cac5c9862741822` |
 | `LICENSES/MIT-pixel-agents.txt` | `20729e3cb9d06d64cdf78d43070ead3eae96e67a5b35b1aa35b5520906cb8ab5` |
+| `LICENSES/MIT-ui-ux-pro-max.txt` | `738f69dfa83db5c347c678fb9d90e560877059f0de93a327c39001bff92dc014` |
 | `LICENSES/MIT-three.js.txt` | `852e0e8699169bf9f6fdc6bda3e682d078dcbc738b5d33e74df594721bff271d` |
 | `LICENSES/MIT-xterm.js.txt` | `647680a4785240f888d42260bf7b7b6c121fca920712ca84d5d80e698d806e7a` |
 | `LICENSES/OFL-1.1-CascadiaCode.txt` | `82c05d6c53dfa0c9025985c19e371810020b74ed2c61d51d370f2a8ab2506d52` |
