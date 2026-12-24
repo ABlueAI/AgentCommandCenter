@@ -27,8 +27,9 @@
 // the folder that Git doesn't track is unlinked on its own, never followed (some agents'
 // node_modules is a junction to the main copy), and Git's own
 // `git worktree remove` runs without its force flag, so Git refuses too if the folder changed
-// after the checks. If Git fails, the links are put back when Git kept the folder's record, and
-// what is really left is said: "Partly removed" with the folder's path when Git dropped its record
+// after the checks. If Git fails, the links are put back when Git kept the folder's record, each
+// with its own target and kind (folder or file) and read again after, and one that can't be put
+// back exactly stays unlinked and is named as such (issue #818); what is really left is said: "Partly removed" with the folder's path when Git dropped its record
 // or some of the files. The note is cleared at the end unless the folder was left part removed; a
 // note found on a later click means a remove was interrupted (Mako closed, the PC restarted). The
 // checks still run when Git still has the folder, and any refusal says the counts may include files
@@ -191,6 +192,14 @@ async function findLinks(dir, { fsImpl = nodeFs, pathImpl = nodePath, maxEntries
 }
 
 /**
+ * What a link or junction points at, read before it is cut, so it can be put back exactly:
+ * 'dir', 'file', or null when the target can't be read (a dangling link). Issue #818.
+ */
+function linkKind(abs, { fsImpl = nodeFs } = {}) {
+  try { return fsImpl.statSync(abs).isDirectory() ? 'dir' : 'file'; } catch { return null; }
+}
+
+/**
  * Unlink one link or junction itself; the folder it points to is never touched. Returns what it
  * pointed at, so it can be put back if Git's remove fails.
  */
@@ -208,16 +217,50 @@ function unlinkOnly(abs, { fsImpl = nodeFs, platform = process.platform } = {}) 
   return target;
 }
 
-/** Put back links unlinked before a Git remove that failed; returns the ones that could not be. */
-function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath } = {}) {
+/**
+ * The link type to put a link back with (issue #818): a link to a file comes back as a file link;
+ * a link to a folder as a junction on Windows only when its target is a full path (Node would
+ * resolve a relative junction target against Mako's own working folder, not the link's), else as
+ * a folder link. null when the kind was never read: Mako won't guess.
+ */
+function restoreType(target, kind, { pathImpl = nodePath, platform = process.platform } = {}) {
+  if (kind === 'file') return 'file';
+  if (kind !== 'dir') return null;
+  return platform === 'win32' && pathImpl.isAbsolute(target) ? 'junction' : 'dir';
+}
+
+/** Whether a put-back link points where the original did (Windows paths compared as Windows does). */
+function sameTarget(now, target, { pathImpl = nodePath, platform = process.platform } = {}) {
+  if (now === target) return true;
+  if (platform !== 'win32' || !pathImpl.isAbsolute(now) || !pathImpl.isAbsolute(target)) return false;
+  const norm = (p) => pathImpl.resolve(p).replace(/[\\/]+$/, '').toLowerCase();
+  return norm(now) === norm(target);
+}
+
+/**
+ * Put back links unlinked before a Git remove that failed; returns the ones that could not be put
+ * back exactly. Each one put back is read again: it must be a link, point at the same target and
+ * lead to the same kind of thing (folder or file) as before; one that doesn't is unlinked again
+ * (never followed) and counted as not put back, so the refusal never says a wrong link is the old one.
+ */
+function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath, platform = process.platform } = {}) {
   const failed = [];
-  for (const { rel, target } of unlinked) {
+  for (const { rel, target, kind } of unlinked) {
     const abs = pathImpl.join(worktree, ...rel.split('/'));
-    // 'junction' is what Mako's agents use on Windows, and is ignored elsewhere.
+    let made = false;
     try {
       if (typeof target !== 'string' || !target) throw new Error('target unknown');
-      fsImpl.symlinkSync(target, abs, 'junction');
-    } catch { failed.push(rel); }
+      const type = restoreType(target, kind, { pathImpl, platform });
+      if (!type) throw new Error('kind unknown');
+      fsImpl.symlinkSync(target, abs, type);
+      made = true;
+      if (!fsImpl.lstatSync(abs).isSymbolicLink()) throw new Error('not a link');
+      if (!sameTarget(fsImpl.readlinkSync(abs), target, { pathImpl, platform })) throw new Error('other target');
+      if (linkKind(abs, { fsImpl }) !== kind) throw new Error('other kind');
+    } catch {
+      if (made) { try { unlinkOnly(abs, { fsImpl, platform }); } catch { /* named below as not put back */ } }
+      failed.push(rel);
+    }
   }
   return failed;
 }
@@ -501,8 +544,10 @@ async function run({
   async function cutAndRemove() {
     for (const rel of links) {
       if (tracked.has(rel)) continue;   // off Windows only: Git made it, and Git removes it as a link
-      const target = unlinkOnly(pathImpl.join(worktree, ...rel.split('/')), { fsImpl, platform });
-      progress.unlinked.push({ rel, target });
+      const abs = pathImpl.join(worktree, ...rel.split('/'));
+      const kind = linkKind(abs, { fsImpl });   // before the cut: what it leads to, to put it back exactly
+      const target = unlinkOnly(abs, { fsImpl, platform });
+      progress.unlinked.push({ rel, target, kind });
     }
     try {
       await git(['-c', 'core.fsmonitor=false', 'worktree', 'remove', worktree], repoDir);
@@ -512,7 +557,7 @@ async function run({
       const said = errorText(e);
       if (left.registered === true && left.exists) {
         // Git kept the folder's record: put the links back, so the folder is as it was.
-        const notBack = restoreLinks(worktree, progress.unlinked, { fsImpl, pathImpl });
+        const notBack = restoreLinks(worktree, progress.unlinked, { fsImpl, pathImpl, platform });
         const back = progress.unlinked.filter((u) => !notBack.includes(u.rel)).map((u) => u.rel);
         progress.unlinked = progress.unlinked.filter((u) => notBack.includes(u.rel));
         refuse(`Not removed: ${said}${back.length ? ` Mako put back the links it had unlinked (${listed(back)}).` : ''}`);
@@ -533,3 +578,5 @@ module.exports = {
   removeRecordedAgent, findLinks, isStrictlyInside, checkNoLinkBetween, unlinkOnly, restoreLinks,
   checkNotHeld, isDisposableIgnored, lockedWorktrees, byHandSteps,
 };
+// Issue #818's put-back helpers, for the tests.
+Object.assign(module.exports, { linkKind, restoreType, sameTarget });

@@ -213,6 +213,23 @@ function deps(record, over = {}) {
       }
       assert((await rm.removeRecordedAgent(deps(a))).ok === true && fs.existsSync(sentinel), 'and a later Remove works');
     }
+    // Issue #818: a link that can't be put back is named in the refusal, never left out.
+    {
+      const a = makeAgent();
+      const failing = async (args, cwd, env) => {
+        if (args.includes('worktree') && args.includes('remove')) {
+          throw Object.assign(new Error('Command failed: git worktree remove'), { code: 128, stderrExcerpt: "fatal: cannot remove: Permission denied\n" });
+        }
+        return git(args, cwd, env);
+      };
+      const noLinks = Object.assign(Object.create(fs), { symlinkSync: () => { throw Object.assign(new Error('perm'), { code: 'EPERM' }); } });
+      const res = await rm.removeRecordedAgent(deps(a, { git: failing, fsImpl: noLinks }));
+      assert(res.ok === false && /already unlinked these links in the folder \(their targets untouched\): node_modules\./.test(res.error)
+        && !/put back the links it had unlinked/.test(res.error) && fs.existsSync(sentinel),
+        `a link not put back is named, its target untouched (got ${res.error})`);
+      junction(mainCopy, path.join(a.worktree, 'node_modules'));
+      assert((await rm.removeRecordedAgent(deps(a))).ok === true, 'and a later Remove works');
+    }
 
     // A locked worktree is refused before any link is touched (item d).
     {
@@ -606,6 +623,78 @@ function deps(record, over = {}) {
         const off = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head] }));
         assert(off.ok === true && fs.existsSync(path.join(target, 'keep.txt')), 'off Windows Git removes a tracked link as a link');
       }
+    }
+
+    // Issue #818: a link is put back exactly as it was (same target, same kind), or named as not put back.
+    {
+      const d = path.join(top, 'putback');
+      fs.mkdirSync(path.join(d, 'sub'), { recursive: true });
+      const dirTarget = path.join(top, 'putback-dir');
+      fs.mkdirSync(dirTarget); fs.writeFileSync(path.join(dirTarget, 'in.txt'), 'x');
+      const fileTarget = path.join(top, 'putback-file.txt');
+      fs.writeFileSync(fileTarget, 'y');
+      const cut = (rel) => {
+        const abs = path.join(d, ...rel.split('/'));
+        const kind = rm.linkKind(abs);
+        return { rel, kind, target: rm.unlinkOnly(abs) };
+      };
+      // The junction Mako's agents use (a plain directory symlink off Windows), with a full path.
+      junction(dirTarget, path.join(d, 'abs-dir'));
+      const items = [cut('abs-dir')];
+      if (process.platform !== 'win32') {
+        // Relative targets and a link to a file: before #818 these came back resolved against
+        // Mako's own working folder, and a file link came back as a junction.
+        fs.symlinkSync(path.relative(path.join(d, 'sub'), dirTarget), path.join(d, 'sub', 'rel-dir'));
+        fs.symlinkSync(path.relative(path.join(d, 'sub'), fileTarget), path.join(d, 'sub', 'rel-file'));
+        items.push(cut('sub/rel-dir'), cut('sub/rel-file'));
+        const cwd = process.cwd();
+        process.chdir(os.tmpdir());   // a working folder where the relative targets lead nowhere
+        let notBack;
+        try { notBack = rm.restoreLinks(d, items); } finally { process.chdir(cwd); }
+        assert(notBack.length === 0, `every link is put back (not back: ${notBack.join(', ')})`);
+        assert(fs.readlinkSync(path.join(d, 'sub', 'rel-dir')) === items[1].target
+          && fs.existsSync(path.join(d, 'sub', 'rel-dir', 'in.txt')), 'a relative folder link comes back with its own relative target');
+        assert(fs.readlinkSync(path.join(d, 'sub', 'rel-file')) === items[2].target
+          && fs.statSync(path.join(d, 'sub', 'rel-file')).isFile(), 'a link to a file comes back as a link to that file');
+      } else {
+        const notBack = rm.restoreLinks(d, items);
+        assert(notBack.length === 0, `the junction is put back (not back: ${notBack.join(', ')})`);
+      }
+      assert(fs.lstatSync(path.join(d, 'abs-dir')).isSymbolicLink() && fs.existsSync(path.join(d, 'abs-dir', 'in.txt')),
+        'the full-path folder link is a link to the same folder again');
+      // A kind that changed meanwhile (the folder replaced by a file) is not put back as if it were the old link.
+      rm.unlinkOnly(path.join(d, 'abs-dir'));   // the link only, never what it points at
+      const late = { rel: 'abs-dir', target: items[0].target, kind: 'file' };
+      const notBack = rm.restoreLinks(d, [late]);
+      assert(notBack.join() === 'abs-dir' && !fs.existsSync(path.join(d, 'abs-dir')),
+        'a link that would lead to another kind of thing is unlinked again and named as not put back');
+      assert(rm.restoreLinks(d, [{ rel: 'never', target: dirTarget, kind: null }]).join() === 'never'
+        && !fs.existsSync(path.join(d, 'never')), 'a link whose kind was never read is not guessed');
+    }
+    // Which type each link comes back with on Windows, and how Windows targets are compared.
+    {
+      const w = path.win32;
+      assert(rm.restoreType('C:\\main\\node_modules', 'dir', { pathImpl: w, platform: 'win32' }) === 'junction'
+        && rm.restoreType('..\\main', 'dir', { pathImpl: w, platform: 'win32' }) === 'dir'
+        && rm.restoreType('C:\\main\\x.txt', 'file', { pathImpl: w, platform: 'win32' }) === 'file'
+        && rm.restoreType('C:\\main', null, { pathImpl: w, platform: 'win32' }) === null,
+        'on Windows: a full-path folder link is a junction, a relative one a folder link, a file link a file link, an unknown kind none');
+      assert(rm.sameTarget('C:\\Main\\node_modules\\', 'c:\\main\\node_modules', { pathImpl: w, platform: 'win32' })
+        && !rm.sameTarget('C:\\other', 'C:\\main', { pathImpl: w, platform: 'win32' })
+        && !rm.sameTarget('/a/B', '/a/b', { pathImpl: path.posix, platform: 'linux' }),
+        'targets compare as Windows does on Windows, exactly elsewhere');
+      const calls = [];
+      const fakeFs = {
+        symlinkSync: (t, p, type) => { calls.push(`symlink ${type}`); },
+        lstatSync: () => ({ isSymbolicLink: () => true }),
+        readlinkSync: () => 'D:\\elsewhere',
+        statSync: () => ({ isDirectory: () => true }),
+        unlinkSync: () => { calls.push('unlink'); },
+      };
+      const nb = rm.restoreLinks('C:\\wt', [{ rel: 'node_modules', target: 'C:\\main\\node_modules', kind: 'dir' }],
+        { fsImpl: fakeFs, pathImpl: w, platform: 'win32' });
+      assert(nb.join() === 'node_modules' && calls.join(',') === 'symlink junction,unlink',
+        'a put-back link that reads back with another target is unlinked again and named');
     }
 
     // The walk stops at its limit.
