@@ -3206,6 +3206,11 @@ const composerApp = createComposerApp({
   onEvent: (event) => tlog(`[composer] event: ${composerEventKind(event)}`),
   onNotDelivered: () => tlog('[composer] a brief was not delivered (the event log has the details)', 'error'),
 });
+// S80 part 2, step 5: LLM Guard's "Try again" button and the warning's state, each on its own fixed
+// IPC call (never the name a warning's action carries: guard.js DETECTOR_DOWN_ACTION's `call` is a
+// label, not a channel). Neither takes an argument from the renderer.
+handleTrustedIpc('composer-detector-retry', () => composerApp.retryDetector());
+handleTrustedIpc('composer-detector-status', () => composerApp.detectorStatus());
 ipcMain.handle('pty-reserve', (e) => {
   if (ipcSenderRefusal('pty-reserve', e)) return { ok: false, error: 'untrusted-sender' };
   if (ptyRendererUnavailable) return refusePty('pty-reserve', 'renderer-navigating');

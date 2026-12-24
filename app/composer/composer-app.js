@@ -14,7 +14,8 @@
 //                        { ok: true, pipeName } or { ok: false, reason, detail }
 //   composer.openPane(id), closePane(id), mcpConfig(input)   the wiring's, once started
 //   composer.status()    { state, reason, wiring? } for the status line and the tests
-//   composer.retryDetector(), detectorStatus()   S93's "Try again" button (its own IPC, step 5)
+//   composer.retryDetector(), detectorStatus()   S93's "Try again" button (its own IPC, step 5); one
+//                        reload at a time, and a throw is answered { ok: false, reason }
 //
 // Nothing here runs at Mako's start-up: main.js calls start() only when the Composer pane is about to
 // start, which waits for #733's launch line (#839's TLDR). A build that fails is named in status() and
@@ -127,6 +128,21 @@ function createComposerApp(deps) {
     return built.wiring.start();
   }
 
+  // S80 part 2, step 5: the warning's "Try again" button (main.js's composer-detector-retry, its own
+  // fixed IPC call). Clicks while a reload runs share it, so a held or repeated click starts one
+  // reload, never a queue of them; the next click after it ends starts a new one.
+  let retrying = null;
+  function retryDetector() {
+    if (!built) return Promise.resolve({ ok: false, reason: reason || 'the Composer is not started' });
+    if (!retrying) {
+      retrying = Promise.resolve()
+        .then(() => built.composer.retryDetector())
+        .catch((e) => ({ ok: false, reason: why(e) }))
+        .finally(() => { retrying = null; });
+    }
+    return retrying;
+  }
+
   const needBuilt = (name) => {
     if (!built) throw new Error(`composer app: ${name} before start() (${reason || 'not started'})`);
     return built.wiring;
@@ -140,7 +156,7 @@ function createComposerApp(deps) {
     stop: async () => { if (built) await built.wiring.stop(); },
     status: () => (built ? { state, reason, wiring: built.wiring.status() } : { state, reason }),
     core: () => (built ? built.composer.core : null),
-    retryDetector: () => (built ? built.composer.retryDetector() : Promise.resolve({ ok: false, reason: reason || 'the Composer is not started' })),
+    retryDetector,
     detectorStatus: () => (built ? built.composer.detectorStatus() : { state: 'not_started', reason }),
   };
 }

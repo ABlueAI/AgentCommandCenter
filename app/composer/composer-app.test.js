@@ -154,6 +154,32 @@ async function main() {
   await c.stop();
   assert(c.status().wiring.state === 'stopped', 'stop() closes the listener');
 
+  process.stdout.write('Try again: one reload at a time\n');
+  let reloads = 0;
+  let release = null;
+  let failNext = false;
+  const slow = fakeDetector();
+  slow.reload = () => { reloads++; if (failNext) return Promise.reject(new Error('the model file is missing')); return new Promise((resolve) => { release = resolve; }); };
+  const retryRig = rig({ makeGuard: () => createLlmGuard({ detector: slow, masker: createSecretMasker() }) });
+  const cr = createComposerApp(retryRig.deps);
+  assert((await cr.start()).ok === true, 'built for the Try again case');
+  const p1 = cr.retryDetector();
+  const p2 = cr.retryDetector();
+  await new Promise((r) => setImmediate(r));
+  assert(reloads === 1, 'two clicks while a reload runs start one reload');
+  release();
+  const [a1, a2] = await Promise.all([p1, p2]);
+  assert(a1.ok === true && a2.ok === true, 'both clicks hear the one answer');
+  failNext = true;
+  const a3 = await cr.retryDetector();
+  assert(reloads === 2 && a3.ok === false && /the model file is missing/.test(a3.reason), 'the next click after it ends reloads again, and a failed reload names why');
+  await cr.stop();
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
+  assert(/\nhandleTrustedIpc\('composer-detector-retry', \(\) => composerApp\.retryDetector\(\)\);\n/.test(mainSrc), 'main.js: Try again is its own fixed, sender-checked IPC call, with no argument');
+  assert(/\nhandleTrustedIpc\('composer-detector-status', \(\) => composerApp\.detectorStatus\(\)\);\n/.test(mainSrc), 'main.js: the warning\'s state too');
+  const preloadSrc = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8').replace(/\r\n/g, '\n');
+  assert(/composerDetectorRetry: \(\) => ipcRenderer\.invoke\('composer-detector-retry'\),/.test(preloadSrc), 'preload.js passes no argument to it');
+
   process.stdout.write('The file\n');
   const src = fs.readFileSync(path.join(__dirname, 'composer-app.js'), 'utf8');
   assert(!/require\(\s*['"](?:node:)?net['"]\s*\)/.test(src), 'composer-app.js loads no network module (net is injected)');

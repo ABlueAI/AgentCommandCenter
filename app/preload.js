@@ -89,6 +89,9 @@ contextBridge.exposeInMainWorld('cc', {
   // pane names it back to pty-start with nothing but its size, and main builds the launch itself.
   ptyStartLane: (id, requestId, size) => ipcRenderer.invoke('pty-start', { cols: size && size.cols, rows: size && size.rows }, id, requestId),
   onComposerLaneOpen: (cb) => ipcRenderer.on('composer-lane-open', (_e, p) => cb(p)),
+  // S80 part 2, step 5: LLM Guard's "Try again" button and its warning's state; no arguments.
+  composerDetectorRetry: () => ipcRenderer.invoke('composer-detector-retry'),
+  composerDetectorStatus: () => ipcRenderer.invoke('composer-detector-status'),
   claudeVideoScoutRun: (req) => ipcRenderer.invoke('claude-video-scout-run', req),
   claudeVideoScoutTranscript: (req) => ipcRenderer.invoke('claude-video-scout-transcript', req),
   claudeVideoScoutConfirm: (req) => ipcRenderer.invoke('claude-video-scout-confirm', req),
