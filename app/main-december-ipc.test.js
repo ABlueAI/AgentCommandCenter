@@ -54,7 +54,8 @@ function reviewDiff({ failAt, code, stdout = {}, writeError, env = {} } = {}) {
     isLaunchRequest: () => true,
     validBranchName: () => true,
     helperError: (error) => error.code,
-    helperDetail: () => '',
+    helperDetail: (error) => (error && error.stderrExcerpt ? ': ' + error.stderrExcerpt : ''),
+    boundedDetail: (text) => String(text || '').split('\n')[0].slice(0, 200),
     refuseLaunch: (_label, error, detail) => ({ ok: false, error, detail }),
     gitHardening: require('./git-hardening'),
     spotlight: require('./spotlight'),
@@ -67,6 +68,7 @@ function reviewDiff({ failAt, code, stdout = {}, writeError, env = {} } = {}) {
       if (operation === failAt) throw Object.assign(new Error('fixture Git error'), { code });
       // An array gives one answer per run, in order (the config is listed before and after, #809).
       const answer = Array.isArray(stdout[operation]) ? stdout[operation].shift() : stdout[operation];
+      if (answer instanceof Error) throw answer;
       return answer ?? (operation === 'config' ? BASE_LISTING : '');
     },
     fs: { writeFileSync(file, text, encoding) {
@@ -163,13 +165,21 @@ test('review-diff refuses a diff when a program setting appeared in the config w
   const ignored = reviewDiff({ stdout: { config: [before, before.replace(/command/g, 'local')], diff: 'diff --git a/f b/f\n' } });
   const r = await ignored.run();
   assert.equal(r.ok, false);
-  assert.equal(r.error, 'git-config-changed');
+  assert.equal(r.error, 'git-config-check-failed', 'git ignoring the command-scope config is a failed check, not a change');
   assert.deepEqual(ignored.writes, []);
   const broken = reviewDiff({ stdout: { config: [before, 'command\0core.fsmonitor'], diff: 'diff --git a/f b/f\n' } });
   const b = await broken.run();
   assert.equal(b.ok, false);
   assert.equal(b.error, 'git-config-check-failed', 'a second listing that is not scope and name pairs');
   assert.deepEqual(broken.writes, []);
+  // git itself failing on the second listing: refused with git's code and words, nothing written.
+  const gitFail = Object.assign(new Error('Command failed'), { code: 128, stderrExcerpt: 'fatal: bad config line 3' });
+  const failed = reviewDiff({ stdout: { config: [before, gitFail], diff: 'diff --git a/f b/f\n' } });
+  const f = await failed.run();
+  assert.equal(f.ok, false);
+  assert.equal(f.error, 'git-config-check-failed');
+  assert.match(f.detail, /fatal: bad config line 3/);
+  assert.deepEqual(failed.writes, []);
 });
 
 test('review-diff reports a write error instead of claiming the file was saved', async () => {

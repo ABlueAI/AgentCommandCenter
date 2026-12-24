@@ -114,9 +114,10 @@ function configOverrides(listing) {
 // the caller lists the config again (with gitEnv's environment, as before): this returns null when
 // the second listing still shows the base keys at command scope and every override it calls for was
 // already in the first listing's, or else the reason the run's result is refused. Throws, as
-// listedEntries does, on a listing that isn't scope and name pairs.
+// listedEntries does, on a listing that isn't scope and name pairs, and on one that shows git ignored
+// its command-scope config: both are a failed check, not a change.
 function configAddedSince(before, after) {
-  if (!commandScopeApplied(after)) return 'git ignored its command-line config on the second listing';
+  if (!commandScopeApplied(after)) throw new Error('git ignored its command-line config on the second listing');
   const had = new Set(configOverrides(before).map(([name]) => name));
   const added = configOverrides(after).map(([name]) => name).filter((name) => !had.has(name));
   if (!added.length) return null;

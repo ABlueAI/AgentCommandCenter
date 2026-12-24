@@ -20,7 +20,7 @@ const ERROR_WORDS = Object.freeze({
   'git-status-too-large': 'too many changed files to count',
   'git-status-timed-out': 'git status took too long',
   'git-status-unparseable': 'git status gave output Mako could not read',
-  'git-config-check-failed': 'Mako could not check the folder’s git settings first, so it did not read it',
+  'git-config-check-failed': 'Mako could not check the folder’s git settings, so it did not show the result',
   'git-config-changed': 'the folder’s git settings changed while Mako read it, so it did not show the result; it reads it again on the next refresh',
   'branch-status-invalid-input': 'bad request',
   'not-authorized': 'not in Mako’s list of repos and worktrees under your projects folder',

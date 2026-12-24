@@ -53,8 +53,8 @@ test('configAddedSince: a program setting the first listing lacked refuses the r
   assert.match(gitHardening.configAddedSince(before, before + scoped(['filter.a.clean', 'filter.b.clean'])), /\(2 new program settings\)/);
   assert.equal(gitHardening.configAddedSince(before, before + scoped(['core.fsmonitor'])), null,
     'core.fsmonitor is always set to false at command scope, so a later one adds nothing');
-  assert.match(gitHardening.configAddedSince(before, before.replace(/command/g, 'local')), /ignored its command-line config/,
-    'a second listing without the base keys at command scope refuses');
+  assert.throws(() => gitHardening.configAddedSince(before, before.replace(/command/g, 'local')), /ignored its command-line config/,
+    'a second listing without the base keys at command scope throws: a failed check, not a change');
   assert.throws(() => gitHardening.configAddedSince(before, 'command\0core.fsmonitor'), TypeError, 'a broken listing throws, never "nothing added"');
 });
 

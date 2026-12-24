@@ -227,7 +227,7 @@ async function main() {
     assert(calls.length === 3 && isConfigList(calls[0].args) && calls[0].args[1] === 'C:\\wt', 'git lists the folder\'s config first, in that folder');
     assert(isConfigList(calls[2].args) && calls[2].args[1] === 'C:\\wt' && JSON.stringify(calls[2].env) === JSON.stringify(base), 'and lists it again after the status, with the same minimal environment (#809)');
     assert(JSON.stringify(calls[1].args) === JSON.stringify(['-C', 'C:\\wt', ...STATUS_ARGS]), 'then runs the status');
-    assert(calls.every((x) => x.opts.windowsHide === true && x.opts.timeout > 0 && x.opts.maxBuffer > 0 && x.opts.shell === undefined), 'both runs: windowsHide, a timeout, a buffer cap, no shell');
+    assert(calls.every((x) => x.opts.windowsHide === true && x.opts.timeout > 0 && x.opts.maxBuffer > 0 && x.opts.shell === undefined), 'every run: windowsHide, a timeout, a buffer cap, no shell');
     assert(JSON.stringify(calls[0].env) === JSON.stringify(base) && !('GH_TOKEN' in calls[0].env), 'the listing runs with the minimal environment and the base keys');
     const st = calls[1].env;
     const pairs = new Map();
@@ -260,6 +260,12 @@ async function main() {
     } }, 'D:\\x');
     assert(failed.ok === false && failed.error === REASON.CONFIG_CHECK_FAILED && failed.detail === 'fatal: bad config line 3',
       'a second listing that fails: git-config-check-failed with git\'s first line, never a status');
+    let n4 = 0;
+    const ignored = await readBranchStatus({ execFile: (c, args, o, cb) => {
+      cb(null, isConfigList(args) ? (++n4 === 1 ? CMD_LISTING() : 'global\0user.name\0') : Z(...H('b')), '');
+    } }, 'D:\\x');
+    assert(ignored.ok === false && ignored.error === REASON.CONFIG_CHECK_FAILED && /ignored its command-line config/.test(ignored.detail),
+      'a second listing that git ignored: git-config-check-failed, not a change');
   }
   {
     const ran = [];

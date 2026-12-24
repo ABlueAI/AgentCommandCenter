@@ -2393,7 +2393,9 @@ ipcMain.handle('review-diff', async (e, req) => {
     const changed = gitHardening.configAddedSince(names, again);
     if (changed) return refuse('git-config-changed', changed);
   } catch (error) {
-    return refuse('git-config-check-failed', helperError(error) + helperDetail(error));
+    // A git failure has a code and stderr; a listing configAddedSince can't read has only a message.
+    const detail = helperDetail(error) || (error && error.code === undefined && error.message ? `: ${boundedDetail(error.message)}` : '');
+    return refuse('git-config-check-failed', helperError(error) + detail);
   }
   const file = path.join(dir.dir, fileName);
   if (!diff.trim()) return { ok: true, empty: true, fileName };

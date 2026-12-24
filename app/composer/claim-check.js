@@ -138,8 +138,6 @@ async function readWorktreeState({ run, dir, env }) {
     untracked = await run('git', ['-C', dir, 'ls-files', '--others', '--exclude-standard', '-z'], opts);
   } catch (e) { return fail(errText(e)); }
   if ([head, status, diff, staged, untracked].some((x) => typeof x !== 'string')) return fail('git gave no text');
-  const changed = await configRecheck(run, dir, env, hardened.listing);
-  if (changed) return fail(changed);
   head = head.trim();
   if (!/^[0-9a-f]{40}$/.test(head)) return fail('git gave no head commit id');
   // A null-prototype object: an untracked file named __proto__ must stay a key like any other.
@@ -173,6 +171,9 @@ async function readWorktreeState({ run, dir, env }) {
   let gitdir;
   try { gitdir = await gitDirState(run, dir, opts); } catch (e) { return fail(errText(e)); }
   if (gitdir.reason) return fail(gitdir.reason);
+  // #809: after the last hardened run (hash-object and gitDirState's included).
+  const changed = await configRecheck(run, dir, env, hardened.listing);
+  if (changed) return fail(changed);
   const h = crypto.createHash('sha256');
   h.update(`${head}\0${gitdir.digest}\0`);
   for (const k of Object.keys(paths).sort()) h.update(`${k}\0${paths[k]}\0`);

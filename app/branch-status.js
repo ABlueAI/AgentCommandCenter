@@ -177,11 +177,11 @@ async function readBranchStatus(deps, dir) {
 
 // Read several worktrees for one renderer call. deps.authorize(path) -> { ok, dir } | { ok, reason }
 // is the main-owned membership check; a path it refuses is never handed to git. Results keep the
-// input order. At most CONCURRENCY folders are read at once (each a config listing, then the
-// status: issue #366), so a repo with many agents doesn't
+// input order. At most CONCURRENCY folders are read at once (each a config listing, the status and
+// the listing again: issues #366 and #809), so a repo with many agents doesn't
 // start a burst of them every poll.
 const MAX_PATHS = 64;
-// 8, not 4, since each folder takes two git runs: Windows CI read 21 folders in 1008 ms at 4 against
+// 8, not 4, since each folder takes several git runs (two then; three since #809): Windows CI read 21 folders in 1008 ms at 4 against
 // 473 ms for the status alone (#784, 2026-12-23).
 const CONCURRENCY = 8;
 // The `git worktree list` of each repo under projectsRoot is one git run, so it keeps #760's cap.
