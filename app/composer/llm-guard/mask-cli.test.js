@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { run, EXIT } = require('./mask-cli');
 const { MaskerError, MAX_MASK_CHARS } = require('./secrets');
 
@@ -22,7 +22,7 @@ function test(name, fn) {
 }
 
 // Drives run() with in-memory input; returns { code, out, err }.
-function drive(argv, { stdin, files = {}, tty = false, masker } = {}) {
+function drive(argv, { stdin, files = {}, tty = false, masker, makeMasker } = {}) {
   let out = '';
   let err = '';
   const code = run(argv, {
@@ -34,7 +34,7 @@ function drive(argv, { stdin, files = {}, tty = false, masker } = {}) {
     stdinIsTTY: tty,
     out: (s) => { out += s; },
     err: (s) => { err += s; },
-    masker,
+    makeMasker: makeMasker || (masker ? () => masker : undefined),
   });
   return { code, out, err };
 }
@@ -65,11 +65,33 @@ test('clean text passes through byte for byte and says clean', () => {
   assert.equal(r.err, 'mask-cli: clean\n');
 });
 
-test('empty input is clean and prints nothing', () => {
-  const r = drive([], { stdin: '' });
-  assert.equal(r.code, EXIT.OK);
+test('empty or whitespace-only input is clean, prints itself, and says empty input', () => {
+  for (const body of ['', '  \n\t\n']) {
+    const r = drive([], { stdin: body });
+    assert.equal(r.code, EXIT.OK);
+    assert.equal(r.out, body);
+    assert.equal(r.err, 'mask-cli: clean (empty input)\n');
+  }
+});
+
+test('CRLF line ends and a leading UTF-8 BOM pass through unchanged', () => {
+  const crlf = 'line one\r\nline two\r\n';
+  const r1 = drive([], { stdin: crlf });
+  assert.equal(r1.out, crlf);
+  assert.equal(r1.err, 'mask-cli: clean\n');
+  const bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('hello\r\n')]);
+  const r2 = drive([], { stdin: bom });
+  assert.equal(r2.code, EXIT.OK);
+  assert.ok(Buffer.from(r2.out, 'utf8').equals(bom), JSON.stringify(r2.out));
+  const r3 = drive([], { stdin: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(`k ${fakeGh()}\r\n`)]) });
+  assert.ok(r3.out.startsWith('\ufeffk [secret masked: ') && r3.out.endsWith('\r\n') && !r3.out.includes(fakeGh()), r3.out);
+});
+
+test('a masker that fails while it is built refuses with exit 2 and its reason', () => {
+  const r = drive([], { stdin: `key ${fakeGh()}`, makeMasker: () => { throw new MaskerError('a pattern failed to compile'); } });
+  assert.equal(r.code, EXIT.REFUSED);
   assert.equal(r.out, '');
-  assert.equal(r.err, 'mask-cli: clean\n');
+  assert.equal(r.err, 'mask-cli: refused (secret masking refused: a pattern failed to compile)\n');
 });
 
 test('a file argument is read instead of stdin', () => {
@@ -157,18 +179,58 @@ test('the real command reads a file argument, and refuses a missing one with exi
   }
 });
 
-test('the command loads with no npm packages: it requires only Node\'s own modules and repo files', () => {
-  // A cloud routine runs it from a fresh clone, with no `npm install`.
-  const files = ['mask-cli.js', 'secrets.js', 'secret-patterns.js', '../../spotlight.js', '../../hidden-ascii-scanner.js'];
-  for (const f of files) {
-    const src = fs.readFileSync(path.join(__dirname, f), 'utf8');
+test('the command loads with no npm packages: its whole require graph is Node\'s own modules and repo files', () => {
+  // A cloud routine runs it from a fresh clone, with no `npm install`. Walks every require from
+  // mask-cli.js, resolving relative ones from the requiring file.
+  const { builtinModules } = require('node:module');
+  const seen = new Set();
+  let requires = 0;
+  const walk = (file) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const src = fs.readFileSync(file, 'utf8');
+    assert.ok(!/^\s*import\s/m.test(src) && !/require\(\s*[^'"\s)]/.test(src), `${file} loads a module some other way`);
     for (const m of src.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+      requires++;
       const spec = m[1];
-      const builtin = spec.startsWith('node:') || require('node:module').builtinModules.includes(spec);
-      assert.ok(builtin || spec.startsWith('.'), `${f} requires the package ${spec}`);
+      if (spec.startsWith('node:') || builtinModules.includes(spec)) continue;
+      assert.ok(spec.startsWith('.'), `${path.relative(__dirname, file)} requires the package ${spec}`);
+      walk(require.resolve(spec, { paths: [path.dirname(file)] }));
     }
-  }
+  };
+  walk(CLI);
+  assert.ok(seen.size >= 5 && requires >= 7, `the walk reached ${seen.size} files and ${requires} requires`);
+  for (const f of ['secrets.js', 'secret-patterns.js']) assert.ok(seen.has(path.join(__dirname, f)), f);
 });
 
-console.log(`mask-cli: ${passed} passed, ${failed} failed`);
-if (failed) process.exitCode = 1;
+// The real command, fed a large body in pauses as a slow producer writes it (the case where a plain
+// readFileSync(0) fails with EAGAIN on Linux).
+function chunkedRun() {
+  return new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, [CLI], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    p.stdout.on('data', (d) => { out += d; });
+    p.stderr.on('data', (d) => { err += d; });
+    p.on('error', reject);
+    const line = `${'word '.repeat(2000)}\n`; // 10,001 characters
+    let i = 0;
+    const t = setInterval(() => {
+      p.stdin.write(i === 10 ? `token ${fakeGh()}\n` : line);
+      if (++i >= 20) { clearInterval(t); p.stdin.end(); }
+    }, 25);
+    p.on('close', (code) => resolve({ code, out, err }));
+  });
+}
+
+chunkedRun().then((r) => {
+  test('the real command reads a large body written in pauses, to the end, and masks it', () => {
+    assert.equal(r.code, 0, r.err);
+    assert.ok(!r.out.includes(fakeGh()), 'the token is masked');
+    assert.equal(r.out.split('\n').length, 21, 'every line arrived');
+    assert.match(r.err, /^mask-cli: masked 1 secret/);
+  });
+}, (e) => test('the chunked spawn starts', () => { throw e; })).then(() => {
+  console.log(`mask-cli: ${passed} passed, ${failed} failed`);
+  if (failed) process.exitCode = 1;
+});
