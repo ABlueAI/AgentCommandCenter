@@ -43,9 +43,9 @@ function createAppsPane(deps) {
   const liveDir = path.join(root, 'live'); // pane lists and guard copies, removed when a pane closes
   const roomsDir = path.join(root, 'rooms'); // each apps pane's own empty working folder
   const logsDir = path.join(root, 'logs'); // the guard's log lines, kept
-  const open = new Map(); // pane key -> { files: [], dir }
+  const open = new Map(); // pane key -> { created, project, profile, apps, closing }
   let lastInput = null;
-  // Per project (folded path): how many saves have begun or ended, and how many are still running.
+  // Per saved choice (profileKey below): how many saves have begun or ended, and how many are still running.
   // A pane that starts while a save runs, or across one, refuses: it may have read the old choice,
   // and the save's close pass can't see a pane that isn't in `open` yet (final security check on
   // PR #750, 5f6e0658: an app unticked while its apps pane was still starting stayed on).
@@ -110,6 +110,18 @@ function createAppsPane(deps) {
     refuse('The apps pane opens only for the project selected in Mako.');
   }
 
+  // The key of the saved choice a project folder reads: S99 keys it by the repository's main working
+  // tree, so every worktree of one repository shares one choice. Closing panes and the save race are
+  // matched on this key, not on the folder, so unticking an app in one worktree also ends the apps
+  // panes open in its sibling worktrees (Codex's P2 on PR #750, 681ce33). Fails closed: a folder
+  // whose repository git can't name gets no pane and no save.
+  function profileKey(project) {
+    let dir;
+    try { dir = profiles.getProjectDir(project); } catch { dir = null; }
+    if (typeof dir !== 'string' || !dir) refuse("Mako couldn't tell which repository this project is in, so nothing changed.");
+    return fold(path.resolve(dir));
+  }
+
   function knownApps(ticked) {
     return policy.APPS.map((app) => ({ id: app.id, label: app.label, ticked: ticked.includes(app.id) }));
   }
@@ -126,7 +138,11 @@ function createAppsPane(deps) {
         driveFolderId: profile.driveFolderId,
         // Whether an apps pane of this project is still open in main, so a reloaded window, which
         // has lost its tiles, doesn't say no pane is open (review run 9 on PR #750).
-        paneOpen: [...open.values()].some((e) => !e.closing && e.project === fold(project)),
+        paneOpen: (() => {
+          let key = null;
+          try { key = profileKey(project); } catch { key = null; }
+          return [...open.values()].some((e) => !e.closing && (e.project === fold(project) || (key !== null && e.profile === key)));
+        })(),
       };
     } catch (error) {
       return { ok: false, error: plain(error) };
@@ -149,7 +165,7 @@ function createAppsPane(deps) {
         if (!driveFolderId) refuse("That isn't a Google Drive folder link. Paste the link of the folder drafts go to.");
       }
       if (apps.includes('google-drive') && !driveFolderId) refuse('Google Drive needs the link of the folder drafts go to.');
-      const key = fold(project);
+      const key = profileKey(project);
       bump(saveCount, key, 1);
       bump(savesRunning, key, 1);
       try {
@@ -162,12 +178,13 @@ function createAppsPane(deps) {
       // unticked). Every open apps pane of this project that has an app the new choice leaves out is
       // named here; main closes each (its list goes first, so the guard refuses at once, then its
       // process), and the screen says so. No pop-up question.
+      // That includes the panes of the project's other worktrees, which read the same choice.
       const closePanes = [];
-      for (const [key, entry] of open) {
-        if (entry.closing || entry.project !== fold(project)) continue;
+      for (const [paneKey, entry] of open) {
+        if (entry.closing || entry.profile !== key) continue;
         if (!entry.apps.some((id) => !apps.includes(id))) continue;
         entry.closing = true;
-        closePanes.push(key);
+        closePanes.push(paneKey);
       }
       return { ok: true, apps: knownApps(apps), driveFolderId, closePanes };
     } catch (error) {
@@ -215,8 +232,9 @@ function createAppsPane(deps) {
       checkRequest(req);
       const project = checkRepo(req.repo);
       const changed = "The project's apps changed while the apps pane was starting, so it stays closed. Click Open apps pane again.";
-      if (savesRunning.get(fold(project))) refuse(changed);
-      const savesAtStart = saveCount.get(fold(project)) || 0;
+      const choiceKey = profileKey(project);
+      if (savesRunning.get(choiceKey)) refuse(changed);
+      const savesAtStart = saveCount.get(choiceKey) || 0;
       const profile = await profiles.loadProfile({ storeDir, projectPath: project });
       if (profile.state === 'none') refuse('No app is ticked for this project. Tick one and try again.');
       if (profile.state !== 'ok') refuse(profile.notice || 'The saved choice of apps could not be read, so the apps pane stays closed.');
@@ -262,8 +280,8 @@ function createAppsPane(deps) {
         guard: { nodeExe: node.exe, guardScript: guardFile, listFile, paneId: paneKey, listSha256: sha256(listBytes) },
       });
       // The last check before the pane counts as open: no await follows here or in main's start.
-      if (savesRunning.get(fold(project)) || (saveCount.get(fold(project)) || 0) !== savesAtStart) refuse(changed);
-      open.set(paneKey, { created, project: fold(project), apps: apps.map((a) => a.id), closing: false });
+      if (savesRunning.get(choiceKey) || (saveCount.get(choiceKey) || 0) !== savesAtStart) refuse(changed);
+      open.set(paneKey, { created, project: fold(project), profile: choiceKey, apps: apps.map((a) => a.id), closing: false });
       return {
         ok: true,
         exe: claude.exe,

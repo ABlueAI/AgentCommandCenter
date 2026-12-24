@@ -301,6 +301,51 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     assert(rel.ok && !t.pane.isOpen('apps-pty50'), 'off: main\'s release then removes it');
   }
 
+  // ---- worktrees share one choice, so unticking in one closes its siblings' panes (Codex P2, 681ce33)
+  {
+    const main = path.join(projectsRoot, 'shared');
+    const sibling = path.join(projectsRoot, 'shared-wt');
+    execFileSync('git', ['init', '-q', main]);
+    execFileSync('git', ['-C', main, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-q', '--allow-empty', '-m', 'init']);
+    execFileSync('git', ['-C', main, 'worktree', 'add', '-q', '-b', 'wt', sibling]);
+    const t = make();
+    t.state.selected = main;
+    t.click();
+    assert((await t.pane.saveChoice({ repo: main, apps: ['google-drive'], driveFolderLink: FOLDER })).ok, 'worktrees: Drive is ticked in the main worktree');
+    t.state.selected = sibling;
+    const b = await t.pane.prepare({ repo: sibling, cols: 80, rows: 24 }, 'apps-pty55');
+    assert(b.ok, 'worktrees: the sibling worktree reads the same choice and opens a pane with Drive');
+    const seen = await t.pane.getChoice(main);
+    assert(seen.ok && seen.paneOpen === true, 'worktrees: getChoice on the main worktree sees the sibling\'s open pane');
+    t.state.selected = main;
+    t.tick(GESTURE_MS + 1); t.click();
+    const off = await t.pane.saveChoice({ repo: main, apps: [], driveFolderLink: '' });
+    assert(off.ok && JSON.stringify(off.closePanes) === JSON.stringify(['apps-pty55']), 'worktrees: unticking Drive in the main worktree names the sibling worktree\'s pane to close');
+    assert(t.pane.release('apps-pty55').ok, 'worktrees: main\'s release then removes it');
+
+    let letGo; let reached;
+    const atSave = new Promise((r) => { reached = r; });
+    const gate = new Promise((r) => { letGo = r; });
+    const slow = { ...profiles, saveProfile: async (a) => { reached(); await gate; return profiles.saveProfile(a); } };
+    const s2 = make({ profiles: slow });
+    s2.state.selected = main;
+    s2.click();
+    const saving = s2.pane.saveChoice({ repo: main, apps: [], driveFolderLink: '' });
+    await atSave;
+    s2.state.selected = sibling;
+    const res = await s2.pane.prepare({ repo: sibling, cols: 80, rows: 24 }, 'apps-pty56');
+    assert(!res.ok && /changed while the apps pane was starting/.test(res.error), 'worktrees: a sibling\'s pane that starts while the main worktree saves refuses');
+    letGo();
+    assert((await saving).ok, 'worktrees: the running save itself completes');
+
+    const broken = make({ profiles: { ...profiles, getProjectDir: () => { throw new Error('git failed'); } } });
+    broken.click();
+    const noKey = await broken.pane.saveChoice({ repo, apps: [], driveFolderLink: '' });
+    assert(!noKey.ok && /which repository/.test(noKey.error), 'worktrees: a save whose repository git can\'t name refuses, in one plain sentence');
+    const noKeyOpen = await broken.pane.prepare(req(), 'apps-pty57');
+    assert(!noKeyOpen.ok && /which repository/.test(noKeyOpen.error), 'worktrees: so does a pane');
+  }
+
   // ---- a pane still starting when its app is unticked (final security check on 5f6e0658) --------
   {
     let letGo; let reached;
