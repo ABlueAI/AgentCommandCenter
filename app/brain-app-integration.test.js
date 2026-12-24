@@ -196,5 +196,17 @@ process.stdout.write('\nnothing reached the network, and no renderer errors\n');
 eq(report.remote, [], 'no remote request');
 eq(report.consoleErrors, [], 'no console errors');
 
+process.stdout.write('\nthe stage view: hide the shark (the saved view, a pick, a failed save)\n');
+{
+  const V = (report.scenarios || {}).sharkView || {};
+  assert(V.started === true, 'the shark renderer started with uiSharkView saved');
+  eq(V.pickerAtStart, 'stars', 'the brain tab opens the picker on the saved view');
+  eq(V.showAtStart, { shark: false, glow: false, stars: true }, 'and the drawing starts with the shark and the glow hidden');
+  eq(V.showAfterPick, { shark: false, glow: true, stars: true }, 'a pick reaches the drawing at once');
+  eq(V.savesAfterPick, [{ uiSharkView: 'glow' }], 'and is saved as uiSharkView');
+  assert(V.failBanner && V.failBanner.hidden === false && /Could not save the stage view/.test(V.failBanner.text), `a failed save shows the save-error banner (got ${JSON.stringify(V.failBanner)})`);
+  eq(V.failLog, true, 'and Logs say which setting failed');
+}
+
 process.stdout.write(`\nbrain-app-integration: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);
