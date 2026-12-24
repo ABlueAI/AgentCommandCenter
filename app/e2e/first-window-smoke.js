@@ -24,8 +24,9 @@
 // Playwright marks its Electron support experimental. So every failure, Playwright's own included,
 // fails the run visibly with the step that failed; nothing is retried or skipped. A hard timer
 // kills Electron and fails the run if anything hangs. With --artifacts, a screenshot (when a window
-// exists) and a JSON report are written to that folder on the machine that ran it; CI doesn't upload
-// them yet (an S72 follow-up), so in CI the log's failure lines are the record.
+// exists) and a JSON report are written to that folder on the machine that ran it. CI's e2e job
+// uploads that folder as the e2e-artifacts artifact only when one of its steps failed; after a pass
+// the log is the record.
 //
 // `--brain-tab` (S85, the brain tab's Playwright set-up for S81 and S82 to build on) also opens the
 // Brain tab from the shared navigation (S66) after boot and checks that it is selected and its panel

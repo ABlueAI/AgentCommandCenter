@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createLlmGuard, guardAdapter, isGuarded, receiptText } = require('./guard');
+const { createLlmGuard, guardAdapter, isGuarded, receiptText, DETECTOR_DOWN_ACTION, detectorDownWarning } = require('./guard');
 const { createSecretMasker } = require('./secrets');
 const { DetectorError } = require('./prompt-injection');
 const { createEventLog } = require('../event-log');
@@ -29,6 +29,9 @@ const FAKE_GH = `ghp_${'A'.repeat(36)}`; // plainly fake: repeated characters
 function fakeDetector(o = {}) {
   return {
     loads: 0,
+    reloads: 0,
+    status() { return { state: o.loadFails ? 'failed' : 'ready', reason: o.loadFails || null }; },
+    async reload() { this.reloads++; return this.load(); },
     async load() { this.loads++; if (o.loadFails) throw new DetectorError('detector_not_loaded', o.loadFails); },
     async classify(inputs) {
       if (o.classifyFails) throw new DetectorError('detector_failed', o.classifyFails);
@@ -84,8 +87,11 @@ function receiptMessage(claimText) {
     assert.equal(f.flagged.length, 1);
     assert.equal(f.source, 'receipt from pane-1');
     const noLoad = createLlmGuard({ detector: fakeDetector({ loadFails: 'the detector model did not load: fetch failed' }), masker: createSecretMasker() });
-    assert.deepEqual(await noLoad.checkIncoming('anything', { source: 's' }), { state: 'refused', source: 's', reason: 'the detector model did not load: fetch failed' });
-    const broken = createLlmGuard({ detector: { load: async () => {}, classify: async () => { throw new TypeError('boom'); } }, masker: createSecretMasker() });
+    assert.deepEqual(await noLoad.checkIncoming('anything', { source: 's' }), {
+      state: 'refused', source: 's', reason: 'the detector model did not load: fetch failed; one automatic retry also failed, so the check stays off until Try again',
+      detector_down: true, outage_id: 1, warning: detectorDownWarning('the detector model did not load: fetch failed'), action: DETECTOR_DOWN_ACTION,
+    });
+    const broken = createLlmGuard({ detector: { load: async () => {}, reload: async () => {}, status: () => ({ state: 'ready' }), classify: async () => { throw new TypeError('boom'); } }, masker: createSecretMasker() });
     assert.match((await broken.checkIncoming('anything', {})).reason, /the detector failed \(boom\)/);
 
     assert.deepEqual(guard.maskOutgoing('plain brief', { destination: 'd' }), { state: 'clean', destination: 'd', text: 'plain brief', masked: [] });
@@ -173,7 +179,179 @@ function receiptMessage(claimText) {
     assert.match(r.reason, /^LLM Guard could not check this receipt, so it is held back: .*fetch failed/);
     assert.ok(r.reason.length <= 300);
     assert.match(r.warnings.join(), /held back/);
+    const down = notes.pop();
+    assert.equal(down.kind, 'detector_down', 'after its one automatic retry failed, Blue gets one warning with a button');
+    assert.deepEqual(down.action, { label: 'Try again', call: 'retryDetector' });
+    assert.match(down.warning, /^The injection check is off: .*fetch failed\. Mako tried once more and it failed again\./);
     assert.equal(notes.pop().kind, 'refused');
+    // A second receipt while it is still down: held back again, but the warning is not repeated.
+    setMessage(receiptMessage('All tests pass.'));
+    const again = await guarded.receipt('pane-1');
+    assert.equal(again.receipt_state, 'unreadable');
+    assert.equal(notes.filter((x) => x.kind === 'detector_down').length, 0, 'one warning per outage');
+  });
+
+  // A detector like detector.js: once failed it stays failed until reload(). `plan` lists what each
+  // load does in turn: 'ok' or a failure reason.
+  function stickyDetector(plan) {
+    let state = 'idle';
+    let reason = null;
+    const det = {
+      loads: 0, reloads: 0, classifies: 0, crashTimes: 0,
+      status: () => ({ state, reason }),
+      async load() {
+        if (state === 'ready') return;
+        if (state === 'failed') throw new DetectorError('detector_not_loaded', reason);
+        det.loads++;
+        const step = plan.length ? plan.shift() : 'ok';
+        if (step === 'ok') { state = 'ready'; return; }
+        state = 'failed'; reason = step;
+        throw new DetectorError('detector_not_loaded', step);
+      },
+      async reload() { det.reloads++; if (state === 'failed') { state = 'idle'; reason = null; } return det.load(); },
+      async classify(inputs) {
+        det.classifies++;
+        if (det.crashNext || det.crashTimes > 0) { if (det.crashTimes > 0) det.crashTimes--; else det.crashNext = false; state = 'failed'; reason = 'the detector stopped (exit 1)'; throw new DetectorError('detector_failed', reason); }
+        if (state !== 'ready') throw new DetectorError('detector_not_loaded', reason || 'not loaded');
+        if (det.errorNext) { det.errorNext = false; throw new DetectorError('detector_failed', 'one request failed'); }
+        return inputs.map(() => ({ allowed: true, riskLevel: 'low', tier2Score: 0.001, tier2Available: true, tier2SkipReason: null, coverageDegraded: false }));
+      },
+    };
+    return det;
+  }
+
+  await test('the detector gets one automatic retry: a failed load that loads on the retry checks the same text', async () => {
+    const det = stickyDetector(['the detector model did not load: fetch failed', 'ok']);
+    const guard = createLlmGuard({ detector: det, masker: createSecretMasker() });
+    const r = await guard.checkIncoming('The tests pass.', { source: 's' });
+    assert.equal(r.state, 'clean', 'the retry checked the text, so nothing is held back');
+    assert.equal(det.reloads, 1);
+    assert.deepEqual(guard.detectorStatus(), { down: false });
+  });
+
+  await test('a detector that crashes after working gets its retry too, and a later outage gets its own', async () => {
+    const det = stickyDetector([]);
+    const guard = createLlmGuard({ detector: det, masker: createSecretMasker() });
+    assert.equal((await guard.checkIncoming('a', {})).state, 'clean');
+    det.crashNext = true;
+    assert.equal((await guard.checkIncoming('b', {})).state, 'clean', 'reloaded once, then checked');
+    assert.equal(det.reloads, 1);
+    det.crashNext = true;
+    assert.equal((await guard.checkIncoming('c', {})).state, 'clean', 'the first outage ended, so the second has its own retry');
+    assert.equal(det.reloads, 2);
+  });
+
+  await test('a retry that fails too: down, no further restarts, until Try again', async () => {
+    const det = stickyDetector(['first failure', 'second failure', 'third failure', 'ok']);
+    const guard = createLlmGuard({ detector: det, masker: createSecretMasker() });
+    const r = await guard.checkIncoming('x', { source: 's' });
+    assert.equal(r.state, 'refused');
+    assert.equal(r.detector_down, true);
+    assert.match(r.reason, /^second failure; one automatic retry also failed/);
+    assert.deepEqual(r.action, DETECTOR_DOWN_ACTION);
+    for (let i = 0; i < 5; i++) assert.equal((await guard.checkIncoming('y', {})).detector_down, true);
+    assert.equal(det.loads, 2, 'only one automatic retry: no restart loop');
+    assert.deepEqual(guard.detectorStatus(), { down: true, reason: 'second failure' });
+    const bad = await guard.retryDetector();
+    assert.equal(bad.ok, false);
+    assert.equal(bad.reason, 'third failure');
+    assert.match(bad.warning, /third failure/);
+    const still = await guard.checkIncoming('z', {});
+    assert.equal(still.detector_down, true, 'a failed Try again keeps it down');
+    assert.match(still.reason, /^third failure; Try again also failed/, 'the reason says Try again failed, not the automatic retry');
+    assert.equal(still.outage_id, r.outage_id, 'a failed Try again keeps the same outage');
+    assert.deepEqual(await guard.retryDetector(), { ok: true });
+    assert.deepEqual(guard.detectorStatus(), { down: false });
+    assert.equal((await guard.checkIncoming('z', {})).state, 'clean', 'Try again that works turns the check back on');
+  });
+
+  await test('checks that arrive during the retry share it: one reload, never two', async () => {
+    const det = stickyDetector(['first failure', 'ok']);
+    const guard = createLlmGuard({ detector: det, masker: createSecretMasker() });
+    const rs = await Promise.all([guard.checkIncoming('a', {}), guard.checkIncoming('b', {}), guard.checkIncoming('c', {})]);
+    assert.deepEqual(rs.map((x) => x.state), ['clean', 'clean', 'clean']);
+    assert.equal(det.reloads, 1);
+    assert.equal(det.loads, 2);
+  });
+
+  // #793 review run 1's fixes.
+  await test('checks that arrive during a retry that fails: all down, one reload', async () => {
+    const det = stickyDetector(['first failure', 'second failure']);
+    const guard = createLlmGuard({ detector: det, masker: createSecretMasker() });
+    const rs = await Promise.all([guard.checkIncoming('a', {}), guard.checkIncoming('b', {}), guard.checkIncoming('c', {})]);
+    assert.deepEqual(rs.map((x) => x.detector_down), [true, true, true]);
+    assert.equal(det.reloads, 1);
+    assert.equal(new Set(rs.map((x) => x.outage_id)).size, 1, 'one outage');
+  });
+
+  await test('a reload that works but whose re-check crashes again: down, and no further reload', async () => {
+    const det = stickyDetector([]);
+    const guard = createLlmGuard({ detector: det, masker: createSecretMasker() });
+    assert.equal((await guard.checkIncoming('a', {})).state, 'clean');
+    det.crashTimes = 2;
+    const r = await guard.checkIncoming('b', {});
+    assert.equal(r.detector_down, true);
+    assert.equal(det.reloads, 1);
+    assert.equal(guard.detectorStatus().down, true);
+    assert.equal((await guard.checkIncoming('c', {})).detector_down, true);
+    assert.equal(det.reloads, 1, 'no restart loop');
+  });
+
+  await test('a reload that works and a re-check refused by one failed request ends the outage', async () => {
+    const det = stickyDetector([]);
+    const guard = createLlmGuard({ detector: det, masker: createSecretMasker() });
+    await guard.checkIncoming('a', {});
+    det.crashNext = true; det.errorNext = true;
+    const r = await guard.checkIncoming('b', {});
+    assert.equal(r.state, 'refused');
+    assert.equal(r.detector_down, undefined);
+    assert.deepEqual(guard.detectorStatus(), { down: false });
+    det.crashNext = true;
+    assert.equal((await guard.checkIncoming('c', {})).state, 'clean', 'the next failure gets its own automatic retry');
+    assert.equal(det.reloads, 2);
+  });
+
+  await test('a status() that throws counts as failed, and its error is named', async () => {
+    const det = stickyDetector(['first failure', 'second failure']);
+    det.status = () => { throw new Error('status gone'); };
+    const guard = createLlmGuard({ detector: det, masker: createSecretMasker() });
+    const r = await guard.checkIncoming('a', {});
+    assert.equal(r.state, 'refused');
+    assert.equal(det.reloads, 1, 'treated as failed: the one automatic retry ran');
+    assert.match(guard.detectorStatus().reason || r.reason, /second failure|status could not be read: status gone/);
+  });
+
+  await test('after Try again works, a new outage gets its own warning (one per outage)', async () => {
+    const plan = ['first failure', 'second failure', 'ok'];
+    const det = stickyDetector(plan);
+    const { guarded, guard, notes, setMessage, start } = rig({ detector: det });
+    await start();
+    setMessage(receiptMessage('All tests pass.'));
+    await guarded.receipt('pane-1');
+    assert.equal(notes.filter((x) => x.kind === 'detector_down').length, 1);
+    assert.deepEqual(await guard.retryDetector(), { ok: true });
+    plan.push('third failure', 'fourth failure');
+    det.crashNext = true;
+    const r = await guarded.receipt('pane-1');
+    assert.equal(r.receipt_state, 'unreadable');
+    assert.equal(notes.filter((x) => x.kind === 'detector_down').length, 2, 'the second outage is told too');
+    await guarded.receipt('pane-1');
+    assert.equal(notes.filter((x) => x.kind === 'detector_down').length, 2, 'but only once');
+  });
+
+  await test('one failed request on a working detector is not an outage: refused, no reload', async () => {
+    const det = stickyDetector([]);
+    const guard = createLlmGuard({ detector: det, masker: createSecretMasker() });
+    await guard.checkIncoming('a', {});
+    det.errorNext = true;
+    const r = await guard.checkIncoming('b', {});
+    assert.equal(r.state, 'refused');
+    assert.equal(r.detector_down, undefined);
+    assert.equal(det.reloads, 0);
+  });
+
+  await test('the guard refuses a detector with no reload() or status()', () => {
+    assert.throws(() => createLlmGuard({ detector: { load: async () => {}, classify: async () => [] }, masker: createSecretMasker() }), /reload\(\) and status\(\)/);
   });
 
   await test('receiptText covers every free-text field of a receipt', () => {
