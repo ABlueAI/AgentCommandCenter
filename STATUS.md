@@ -22,7 +22,10 @@ history below stays the record. The Log below is the coverage record Job D reads
 - **Asks for Blue (verified: their latest "@ABlueAI needs Blue:" comments):** #733 (S80) asks
   which Codex version to pin, no reply. Blue answered #674 (R4) at 23:42 UTC with 3 more pushes,
   review runs and final security checks; this fire removed its `needs-blue` label, and its
-  builder makes the fix. #800 (Fix #734) has Blue's reply and a live session on it. Older asks
+  builder makes the fix. #800 (Fix #734) has Blue's reply and a live session on it. #764 (Fix
+  #405) and #750 (S96) each ask for one more run (22:40 and 23:04 UTC) with no reply on the PR,
+  but neither carries `needs-blue` now and both builders pushed since (not verified how they were
+  answered: check each PR's TLDR). #770 no longer says it is held on its proof. Older asks
   stay open on #632, #545, #544, #342, #226, #170, #169 and #134; #676 (R6) stays parked (D-158).
 - **In progress (drafts):** #816 (Fix #779 and #780), #815 (node-pty close crash), #764 (Fix
   #405, Remove), #757 (S47 part 2, after #750), #750 (S96, apps off), #733 (S80 part 1), #674
