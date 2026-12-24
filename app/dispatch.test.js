@@ -149,6 +149,14 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     'a "Previous findings" line above the count is read too');
   assert(!d.reviewLeavesNothingOpen('### pr-reviewer, run 2: no findings\nNo high or medium finding is open.\n\n### pr-reviewer, run 3: no findings\nPrevious findings: 1 fixed, 1 medium still open'),
     'an earlier run\'s "none open" line does not clear a later run\'s open MEDIUM');
+  // Codex finding on c110057a: the newest run is chosen before a "none open" line is read.
+  const run1Clean = '## Independent review (Opus)\n\n### pr-reviewer, run 1: 1 finding (0 critical, 1 high, 0 medium, 0 low)\n\n### Builder\'s response\n\nHIGH: fixed.\nNo high or medium finding is open.\n\n';
+  assert(!d.reviewLeavesNothingOpen(`${run1Clean}### pr-reviewer, run 2: 1 finding (0 critical, 0 high, 1 medium, 0 low)\n\n- MEDIUM: a new one.`),
+    'run 1\'s response saying none is open does not clear run 2\'s unanswered MEDIUM (Codex\'s fixture)');
+  assert(!d.reviewLeavesNothingOpen(`${run1Clean}### pr-reviewer, run 2: 1 finding (0 critical, 0 high, 1 medium, 0 low)\n\n### Builder's response\n\nMEDIUM: will fix in the next push.`),
+    'nor does it clear run 2\'s MEDIUM when run 2 has its own response that leaves it open');
+  assert(d.reviewLeavesNothingOpen(`${run1Clean}### pr-reviewer, run 2: 1 finding (0 critical, 0 high, 1 medium, 0 low)\n\n### Builder's response\n\nMEDIUM: fixed.\nNo high or medium finding is open.`),
+    'run 2\'s own response saying none is open still counts');
   assert(d.reviewLeavesNothingOpen('Verdict: no findings\nPrevious findings: 4 fixed, 0 still open') && d.reviewLeavesNothingOpen('Verdict: no findings\nPrevious findings: 2 fixed, 1 open as expected (the TLDR, fixed in the body)'),
     'a "Previous findings" line with none open, or open "as expected", stays clean');
   assert(d.reviewLeavesNothingOpen('### pr-reviewer, run 1: 1 finding (0 critical, 0 high, 0 medium, 1 low)\nPrevious findings: 1 still open\n\n### pr-reviewer, run 2: no findings\nPrevious findings: 1 fixed, 0 still open'),

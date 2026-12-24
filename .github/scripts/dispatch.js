@@ -176,7 +176,8 @@ function facts(pr, now) {
 // have left off #699 and #748 on 2026-12-22, and both were ready."; their comments are fixtures in
 // app/test-fixtures/dispatch-pr699.json and dispatch-pr748.json):
 // 1. a line saying no high or medium is open ("No high or medium finding is open", "No high or
-//    medium is open on head `753093e`");
+//    medium is open on head `753093e`"), read only in the newest run's part: below the comment's
+//    last "run N" heading, after rule 4 has picked that run (Codex finding on c110057a);
 // 2. otherwise its counts: every "Verdict:" line, and every heading that gives a count ("### pr-reviewer
 //    run 4: no findings", "### security-reviewer (...): 2 findings (0 critical, 0 high, 2 medium)").
 //    Nothing is open when each says "no findings" or counts 0 critical, 0 high and 0 medium, all
@@ -251,7 +252,8 @@ function reviewLeavesNothingOpen(body) {
   // A "Previous findings" line that keeps a finding open wins over a "none open" line elsewhere in
   // the comment, which may belong to an earlier run (PR #674's final security check).
   if (previousStillOpen(text.split('\n'))) return false;
-  if (/^[\s*_-]*no (?:critical, )?high or medium(?: findings?)? (?:is |are )?(?:still )?open\b/im.test(text)) return true;
+  // The newest run is chosen before any "none open" line is read, so an earlier run's builder
+  // response can't clear a later run's findings (Codex finding on c110057a).
   const later = newestRun(text.split('\n'));
   if (later) {
     // The later run's own count covers only new findings; earlier ones still open are on its
@@ -259,6 +261,11 @@ function reviewLeavesNothingOpen(body) {
     return reviewLeavesNothingOpen(later.join('\n'));
   }
   const lines = text.split('\n');
+  // A "none open" line counts only below the comment's last run heading, the newest run's part
+  // (or anywhere, when the comment names no run): one above it belongs to an earlier run.
+  let lastRun = -1;
+  lines.forEach((line, i) => { if (RUN_HEADING.test(line) && !/Independent review/i.test(line)) lastRun = i; });
+  if (/^[\s*_-]*no (?:critical, )?high or medium(?: findings?)? (?:is |are )?(?:still )?open\b/im.test(lines.slice(Math.max(0, lastRun)).join('\n'))) return true;
   const counted = [];
   lines.forEach((line, i) => {
     if (/Verdict:/i.test(line) || (/^\s*#{2,6}\s/.test(line) && /\b(?:\d+|no) findings?\b/i.test(line))) counted.push({ i, line });
