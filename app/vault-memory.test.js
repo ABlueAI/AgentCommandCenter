@@ -1234,6 +1234,51 @@ test('sync: a picture an older version pushed can be taken out of the vault repo
   assert.ok(exists(pc2, 'Mako/Shared/photo.png'), 'the pull removed nothing on that PC');
 });
 
+test('sync: a pushed private note taken out by hand keeps its newer copy when the remote moved first', async () => {
+  const v = makeVault();
+  // As step 56 sets it up: the private note becomes an ignored file once it is untracked, and a
+  // rebase's checkout overwrites an ignored file without a word.
+  fs.writeFileSync(path.join(v.vault, '.gitignore'), '/*\n!/Mako/\n!/.gitignore\n');
+  fs.mkdirSync(path.join(v.vault, 'Notes'));
+  const p = path.join(v.vault, 'Notes', 'p.md');
+  fs.writeFileSync(p, 'v1\n');
+  git(v.vault, 'add', '.gitignore');
+  git(v.vault, 'add', '-f', 'Notes/p.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'pushed by hand, or by an older version');
+  git(v.vault, 'push', '--quiet');
+  assert.equal((await run(['sync'], v)).code, 1, 'refused while it is tracked');
+  // The refusal's own advice for a pushed file, then newer edits on this PC.
+  git(v.vault, 'rm', '--cached', '--quiet', 'Notes/p.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'untrack');
+  fs.writeFileSync(p, 'v2, newer edits\n');
+  // Meanwhile something other than these scripts moves the remote while it still holds the note.
+  const other = v.clone('other');
+  fs.writeFileSync(path.join(other, 'Mako', 'Shared', 'n.md'), 'n\n');
+  git(other, 'add', 'Mako/Shared/n.md');
+  git(other, 'commit', '--quiet', '-m', 'new upstream');
+  git(other, 'push', '--quiet');
+  for (const args of [['sync'], ['note', '--task', 't', '--project', 'Mako', '--title', 'T', '--outcome', 'o'], ['tidy']]) {
+    const upstream = git(v.bare, 'rev-parse', 'main');
+    const r = await run(args, v);
+    assert.notEqual(r.code, 0, args[0]);
+    assert.match(r.err + r.out, /Refused to pull: \d+ file\(s\) the vault repository still holds are only on this PC now/, args[0]);
+    assert.doesNotMatch(r.err + r.out, /Notes\/p/, `${args[0]}: the refusal names no private file`);
+    assert.equal(read(v.vault, 'Notes/p.md'), 'v2, newer edits\n', `${args[0]}: the PC's newer copy is untouched`);
+    assert.equal(git(v.bare, 'rev-parse', 'main'), upstream, `${args[0]}: nothing was pushed`);
+  }
+  // The message's own fix: move the note out for one sync, then back. The removal goes up, and
+  // the note stays on this PC with its newer edits.
+  const aside = path.join(v.root, 'aside.md');
+  fs.renameSync(p, aside);
+  const ok = await run(['sync'], v);
+  assert.equal(ok.code, 0, ok.err);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.renameSync(aside, p);
+  assert.throws(() => git(v.bare, 'show', 'main:Notes/p.md'), 'gone from the vault repository');
+  assert.equal(read(v.vault, 'Notes/p.md'), 'v2, newer edits\n');
+  assert.equal(git(v.bare, 'show', 'main:Mako/Shared/n.md'), 'n', 'the other clone\'s work came through');
+});
+
 test('sync: a commit made by hand is scanned for credentials and links before it is pushed', async () => {
   const v = makeVault();
   const before = git(v.bare, 'rev-parse', 'main');

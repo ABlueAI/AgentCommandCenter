@@ -323,6 +323,19 @@ function pullGuarded(vault) {
   if (blocked.length) {
     throw Object.assign(new Error(`Refused to pull: ${blocked.length} incoming change(s) touch files only Blue changes by hand (${blocked.slice(0, 5).join(', ')}). Nothing was pulled. Check those commits in the vault repository; if they are Blue's own, run "git pull --rebase --autostash" in the vault once by hand (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
   }
+  // A file the upstream tree still holds but this clone's HEAD doesn't (taken out here by hand with
+  // "git rm --cached", or never committed here) and that is on this PC: the rebase checks out the
+  // upstream copy over it (an ignored file is overwritten without a word), then replays the commit
+  // that took it out and deletes it. The PC's newer copy would be lost (final security check on
+  // d7319d5), so the pull is refused. The message names no file: it may be a private note.
+  const onlyUp = git(vault, ['diff', '--no-renames', '--name-only', '--diff-filter=D', '-z', upstream, 'HEAD']);
+  if (onlyUp.status !== 0) throw Object.assign(new Error(`git pull failed: the files this clone took out could not be listed: ${firstLine(onlyUp.stderr)}`), { stage: 'pull' });
+  const atRisk = onlyUp.stdout.split('\0').filter(Boolean).filter((f) => {
+    try { fs.lstatSync(path.join(vault, ...f.split('/'))); return true; } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return false; throw e; }
+  });
+  if (atRisk.length) {
+    throw Object.assign(new Error(`Refused to pull: ${atRisk.length} file(s) the vault repository still holds are only on this PC now (taken out of this clone, or never committed here), and pulling would overwrite this PC's copy and then delete it. Nothing was pulled or pushed. To see them, run "git diff --name-only --diff-filter=D @{u} HEAD" in the vault. Move those files out of the vault folder, let one sync run, then move them back (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
+  }
   const rebase = git(vault, ['rebase', '--autostash', '--quiet', upstream]);
   if (rebase.status !== 0) {
     const abort = git(vault, ['rebase', '--abort']);
