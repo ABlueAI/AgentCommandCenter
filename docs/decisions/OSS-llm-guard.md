@@ -115,6 +115,26 @@ same cases in CI on every push, with a floor of 53 agreeing and at most 2 plain 
 later version or setting that does worse fails. That replaces the PC check (step 114 is dropped):
 the model is bundled, so CI needs no download.
 
+**False flags on Mako's own text (issue #854).** LLM Guard's cases don't read like Mako's receipts,
+so `defender-false-flags.test.js` also runs 100 real, benign texts from this repository (the 40
+newest PR bodies and 60 newest comments by `ABlueAgent` on 2026-12-24, each cut to 16,384
+characters; `fixtures/mako-benign-texts.json`) through the same child, with a ceiling of what it
+measured, and prints what Defender's three multi-head presets (its README's "Presets tuned for this
+model") would flag, without changing the verdict. Measured 2026-12-24 (Linux, a cloud session):
+
+| Setting | Mako texts flagged (of 100) | LLM Guard plain texts flagged (of 11) | LLM Guard injections missed (of 49) |
+|---|---|---|---|
+| Today's (single head, Defender's calibrated 0.52) | 58 | 2 | 5 |
+| Multi-head, High preset (0.77 / 0.325) | 21 | 0 | 8 |
+| Multi-head, Medium preset (0.88 / 0.325) | 17 | 0 | 9 |
+| Multi-head, Low preset (0.94 / 0.30) | 9 | 0 | 12 |
+
+Every preset trades missed injections for fewer false flags, so the setting is unchanged here; a
+change would lower `defender-cases.test.js`'s floor, which is Blue's call (AGENTS.md "Tests are a
+gate"). For 12 of the 100 texts Defender reported no level for one or more pieces, which its README
+says happens when a piece holds 10 or more characters the model gets only as unknown tokens (Mako's
+emoji markers are outside its vocabulary); the preset counts are a floor for those 12.
+
 ## How the conversion is checked
 
 `scripts/llm-guard/convert-secret-plugins.py` reads the pinned files with Python's `ast` (nothing
