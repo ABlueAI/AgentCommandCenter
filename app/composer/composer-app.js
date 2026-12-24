@@ -19,6 +19,9 @@
 //                        A throw or a rejected delivery is named in the log, never thrown to the caller
 //   composer.retryDetector(), detectorStatus()   S93's "Try again" button (its own IPC, step 5); one
 //                        reload at a time, and a throw is answered { ok: false, reason }
+//   composer.approve(input)   Blue's own click on the plan card (main.js's composer-approve, its own
+//                        fixed IPC call): { caller_id, plan_id, lane_id, kind } checked here, then the
+//                        core's approve; answers { ok: true } or { ok: false, code, reason }, never throws
 //
 // Nothing here runs at Mako's start-up: main.js calls start() only when the Composer pane is about to
 // start, which waits for #733's launch line (#839's TLDR). A build that fails is named in status() and
@@ -41,6 +44,7 @@ const { createComposerCore } = require('./composer-core');
 const { createComposerWiring } = require('./composer-wiring');
 const { createDispatchMcpServer } = require('./dispatch-server');
 const { sliceWhole } = require('../slice-whole');
+const { schemas: { Id } } = require('./contracts');
 
 const REQUIRED = ['log', 'makeGuard', 'getEventLog', 'getSafePhrase', 'launch', 'mintSessionId', 'repos', 'buildMode', 'sleep', 'notify', 'onEvent', 'onNotDelivered'];
 const REASONS = Object.freeze({
@@ -156,6 +160,34 @@ function createComposerApp(deps) {
     return p.catch((e) => { log(`[composer] a pane state could not reach the dispatch core (${why(e)})`); return null; });
   }
 
+  // S80 part 2: Blue's approval from the plan card ("Start" for one lane or the whole plan, or Opus 5.5
+  // at max for one lane). The renderer is the trusted window (main.js checks the sender first), but its
+  // input is still checked field by field before the core sees it. Opus 5.5 at max needs a lane:
+  // Blue approves it one lane at a time, never for a whole plan at once. A refusal is answered and
+  // named in Logs by its code only (a plan's text can quote a worker), never thrown to the renderer.
+  const APPROVE_KEYS = ['caller_id', 'plan_id', 'lane_id', 'kind'];
+  function approve(input) {
+    const no = (code, why2) => {
+      log(`[composer] an approval was refused (${code})`);
+      return { ok: false, code, reason: why2 };
+    };
+    if (!built) return no('not_started', reason || 'the Composer is not started');
+    const a = input && typeof input === 'object' && !Array.isArray(input) ? input : null;
+    if (!a || Object.keys(a).some((k) => !APPROVE_KEYS.includes(k))) return no('bad_approval', 'an approval takes caller_id, plan_id, lane_id and kind only');
+    if (!Id.safeParse(a.caller_id).success) return no('bad_approval', 'the approval names no Composer pane');
+    if (!Id.safeParse(a.plan_id).success) return no('bad_approval', 'the approval names no plan');
+    const laneId = a.lane_id === undefined ? null : a.lane_id;
+    if (laneId !== null && !Id.safeParse(laneId).success) return no('bad_approval', 'the approval\'s lane is not a lane id');
+    if (a.kind !== 'start' && a.kind !== 'max') return no('bad_approval', 'an approval is start or max');
+    if (a.kind === 'max' && laneId === null) return no('bad_approval', 'Opus 5.5 at max is approved for one lane at a time');
+    try {
+      built.composer.core.approve({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: laneId, kind: a.kind });
+    } catch (e) {
+      return no(typeof (e && e.code) === 'string' ? sliceWhole(e.code, 40) : 'approve_failed', why(e));
+    }
+    return { ok: true };
+  }
+
   const needBuilt = (name) => {
     if (!built) throw new Error(`composer app: ${name} before start() (${reason || 'not started'})`);
     return built.wiring;
@@ -170,6 +202,7 @@ function createComposerApp(deps) {
     status: () => (built ? { state, reason, wiring: built.wiring.status() } : { state, reason }),
     core: () => (built ? built.composer.core : null),
     onPaneState,
+    approve,
     retryDetector,
     detectorStatus: () => (built ? built.composer.detectorStatus() : { state: 'not_started', reason }),
   };

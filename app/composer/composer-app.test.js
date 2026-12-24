@@ -200,6 +200,39 @@ async function main() {
   const pub = mainSrc.indexOf('publishView: (view) => {');
   assert(pub !== -1 && mainSrc.indexOf('lanePaneCalls.stateChange(view)', pub) < mainSrc.indexOf('return delivered;', pub), 'inside publishView, before it returns');
 
+  process.stdout.write('Blue\'s approval from the plan card (composer-approve)\n');
+  const earlyA = rig();
+  const ca0 = createComposerApp(earlyA.deps);
+  const a0 = ca0.approve({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'start' });
+  assert(a0.ok === false && a0.code === 'not_started' && earlyA.counts.guards === 0, 'before the build an approval is refused and nothing is built');
+  const apRig = rig();
+  const ca = createComposerApp(apRig.deps);
+  assert((await ca.start()).ok === true, 'built for the approval case');
+  const unknown = ca.approve({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: null, kind: 'start' });
+  assert(unknown.ok === false && unknown.code === 'unknown_plan' && apRig.logs.includes('[composer] an approval was refused (unknown_plan)'), 'the real core refuses a plan it never proposed, answered and named in Logs by its code');
+  const calls = [];
+  ca.core().approve = (x) => { calls.push(x); };
+  assert(ca.approve({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'max' }).ok === true
+    && calls.length === 1 && JSON.stringify(calls[0]) === JSON.stringify({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'max' }), 'a checked approval reaches the core\'s approve as given');
+  assert(ca.approve({ caller_id: 'pty1', plan_id: 'plan-abc', kind: 'start' }).ok === true && calls[1].lane_id === null, 'no lane means the whole plan (lane_id null)');
+  const bad = [
+    [null, 'no input'], [[], 'an array'], [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: null, kind: 'start', tier: 3 }, 'an extra field'],
+    [{ plan_id: 'plan-abc', lane_id: null, kind: 'start' }, 'no Composer pane'], [{ caller_id: 'PTY 1', plan_id: 'plan-abc', lane_id: null, kind: 'start' }, 'a pane id that is not an id'],
+    [{ caller_id: 'pty1', plan_id: '../x', lane_id: null, kind: 'start' }, 'a plan id that is not an id'], [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 7, kind: 'start' }, 'a lane that is not an id'],
+    [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'resume' }, 'a kind other than start or max'],
+    [{ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: null, kind: 'max' }, 'Opus 5.5 at max for a whole plan'],
+  ];
+  for (const [input, what] of bad) {
+    const r = ca.approve(input);
+    assert(r.ok === false && r.code === 'bad_approval' && typeof r.reason === 'string' && calls.length === 2, `refused before the core: ${what}`);
+  }
+  ca.core().approve = () => { throw new Error('core broke'); };
+  const broke = ca.approve({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'start' });
+  assert(broke.ok === false && broke.code === 'approve_failed' && broke.reason === 'core broke', 'a throw from the core is answered, never thrown to the renderer');
+  await ca.stop();
+  assert(/\nhandleTrustedIpc\('composer-approve', \(input\) => composerApp\.approve\(input\)\);\n/.test(mainSrc), 'main.js: the approval is its own fixed, sender-checked IPC call');
+  assert(/composerApprove: \(a\) => ipcRenderer\.invoke\('composer-approve', \{\n\s+caller_id: a && a\.caller_id, plan_id: a && a\.plan_id, lane_id: a && a\.lane_id, kind: a && a\.kind,\n\s+\}\),/.test(preloadSrc), 'preload.js sends only the four fields');
+
   process.stdout.write('The file\n');
   const src = fs.readFileSync(path.join(__dirname, 'composer-app.js'), 'utf8');
   assert(!/require\(\s*['"](?:node:)?net['"]\s*\)/.test(src), 'composer-app.js loads no network module (net is injected)');
