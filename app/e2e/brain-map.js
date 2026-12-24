@@ -80,7 +80,9 @@ async function openMap(m, { tasks = [], box = null } = {}) {
     if (window.brain) window.brain.dispose();
     document.getElementById('e2eMap')?.remove();
     const host = Object.assign(document.createElement('div'), { id: 'e2eMap' });
-    Object.assign(host.style, { position: 'fixed', zIndex: '99999' }, at || { inset: '0' });
+    // Never past the window's edge: GitHub's Windows machine has a small screen, and a button outside
+    // the window can't be clicked. (The box starts 130 from the left and 70 from the top.)
+    Object.assign(host.style, { position: 'fixed', zIndex: '99999' }, at ? { ...at, maxWidth: 'calc(100vw - 140px)', maxHeight: 'calc(100vh - 80px)' } : { inset: '0' });
     document.body.append(host);
     if (document.activeElement) document.activeElement.blur();
     const { mountBrainMap } = await import('./brain-map/map.js');
@@ -118,10 +120,14 @@ function kit(ctx) {
   k.trail = async () => (await k.all('#trail button')).join(' > ');
   k.toast = async () => (await k.all('#toast')).join('');
   k.until = (fn, arg, what) => k.m.waitFor(fn, arg === undefined ? null : arg, what, STEP_MS).then(() => true, () => false);
+  k.inWindow = async ([x, y], what) => {
+    const [w, h] = await k.page(() => [innerWidth, innerHeight]);
+    if (x < 0 || y < 0 || x >= w || y >= h) throw new Error(`${what} is outside the window: at ${Math.round(x)}, ${Math.round(y)} of ${w} by ${h}`);
+  };
   k.click = async (sel, text) => {
     const p = await k.page(([s, t]) => { const n = [...window.brain.page.root.querySelectorAll(s)].find((x) => x.getClientRects().length && (!t || x.textContent === t)); if (!n) return null; const r = n.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, [sel, text || '']);
     if (!p) throw new Error(`nothing to click: ${sel} ${text || ''}`);
-    await k.m.page.mouse.click(...p); await k.pause(250);
+    await k.inWindow(p, `${sel} ${text || ''}`); await k.m.page.mouse.click(...p); await k.pause(250);
   };
   // The camera has settled. A flight takes many frames and a software-drawn window makes few a second,
   // so only the first flight is watched all the way (`fly`); the others are put at their end.
@@ -134,7 +140,7 @@ function kit(ctx) {
     const [x, y] = await k.page((i) => { const p = window.brain.page.box(), w = window.brain.where(window.brain.byId(i)); return [w[0] + p.left, w[1] + p.top]; }, id);
     const covered = await k.page(([a, b]) => { const n = window.brain.page.root.elementFromPoint(a, b); return n && n.tagName !== 'CANVAS' && !n.closest('.name') ? n.outerHTML.slice(0, 80) : ''; }, [x, y]);
     if (covered) throw new Error(`the star ${id} is behind ${covered}`);
-    await k.m.page.mouse.click(x, y, button ? { button } : {}); await k.pause(200);
+    await k.inWindow([x, y], `the star ${id}`); await k.m.page.mouse.click(x, y, button ? { button } : {}); await k.pause(200);
   };
   k.pick = (dir) => k.m.app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = async () => (d ? { canceled: false, filePaths: [d] } : { canceled: true, filePaths: [] }); }, dir);
   k.choose = async (dir) => { await k.pick(dir); await k.click('#add'); await k.click('#menu button', 'Choose a folder…'); };
