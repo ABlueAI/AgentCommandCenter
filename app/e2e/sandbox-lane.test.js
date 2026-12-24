@@ -24,7 +24,7 @@ const lane = require('./sandbox-lane');
 const readScript = () => fs.readFileSync(path.join(__dirname, 'sandbox-lane-run.ps1'), 'utf8').replace(/\r\n/g, '\n');
 
 const HOST = {
-  checkout: 'D:\\mako\\AgentCommandCenter',
+  modulesDir: 'D:\\mako\\AgentCommandCenter\\app\\node_modules',
   nodeDir: 'C:\\Program Files\\nodejs',
   gitDir: 'C:\\Program Files\\Git',
   laneDir: 'D:\\mako-lane\\run-1',
@@ -38,15 +38,16 @@ function mappings(xml) {
   return out;
 }
 
-test('the .wsb maps the checkout, Node, Git and the lane input read-only, and only out writable', () => {
+test('the .wsb maps main\'s modules, Node, Git and the lane input read-only, and only out writable', () => {
   const xml = lane.buildWsb(HOST);
   const maps = mappings(xml);
   assert.equal(maps.length, 5, xml);
   const writable = maps.filter((m) => !m.readOnly);
   assert.deepEqual(writable, [{ host: 'D:\\mako-lane\\run-1\\out', sandbox: lane.SANDBOX.output, readOnly: false }]);
   const byHost = Object.fromEntries(maps.map((m) => [m.host, m]));
-  assert.equal(byHost[HOST.checkout].sandbox, lane.SANDBOX.repo);
-  assert.equal(byHost[HOST.checkout].readOnly, true);
+  assert.equal(byHost[HOST.modulesDir].sandbox, lane.SANDBOX.modules);
+  assert.equal(byHost[HOST.modulesDir].readOnly, true);
+  assert.ok(!maps.some((m) => m.sandbox === lane.SANDBOX.repo), 'no host checkout is mapped: the commit arrives as a bundle');
   assert.equal(byHost[HOST.nodeDir].readOnly, true);
   assert.equal(byHost[HOST.gitDir].readOnly, true);
   assert.equal(byHost['D:\\mako-lane\\run-1\\in'].readOnly, true);
@@ -68,31 +69,31 @@ test('the logon command runs only the lane script from the read-only input folde
 });
 
 test('host paths are XML-escaped, so a folder name cannot add a mapping or a command', () => {
-  const xml = lane.buildWsb({ ...HOST, checkout: 'D:\\a&b<\\c>"\'' });
+  const xml = lane.buildWsb({ ...HOST, modulesDir: 'D:\\a&b<\\c>"\'' });
   assert.ok(xml.includes('<HostFolder>D:\\a&amp;b&lt;\\c&gt;&quot;&apos;</HostFolder>'), xml);
   assert.equal(mappings(xml).length, 5);
-  const injected = lane.buildWsb({ ...HOST, checkout: 'D:\\x</HostFolder><ReadOnly>false</ReadOnly></MappedFolder><MappedFolder><HostFolder>C:\\' });
+  const injected = lane.buildWsb({ ...HOST, modulesDir: 'D:\\x</HostFolder><ReadOnly>false</ReadOnly></MappedFolder><MappedFolder><HostFolder>C:\\' });
   assert.equal(mappings(injected).filter((m) => !m.readOnly).length, 1, 'still only out is writable');
 });
 
 test('relative, Unix or multi-line paths are refused before a .wsb is written', () => {
   for (const bad of ['relative\\dir', '/home/x', '\\\\server\\share', 'D:\\ok\nC:\\evil', '', null]) {
-    assert.throws(() => lane.buildWsb({ ...HOST, checkout: bad }), /checkout: needs an absolute Windows path/, String(bad));
+    assert.throws(() => lane.buildWsb({ ...HOST, modulesDir: bad }), /modules: needs an absolute Windows path/, String(bad));
   }
 });
 
 test('the writable lane folder may not overlap a read-only one', () => {
-  const inCheckout = lane.checkHostPaths({ ...HOST, laneDir: 'D:\\mako\\AgentCommandCenter\\lane' });
-  assert.match(inCheckout.join('; '), /lane: must not be inside, or contain, the checkout folder/);
+  const inCheckout = lane.checkHostPaths({ ...HOST, laneDir: 'D:\\mako\\AgentCommandCenter\\app\\node_modules\\lane' });
+  assert.match(inCheckout.join('; '), /lane: must not be inside, or contain, the modules folder/);
   const dotted = lane.checkHostPaths({ ...HOST, nodeDir: 'D:\\mako-lane\\run-1\\x\\..\\out' });
   assert.match(dotted.join('; '), /the node folder/, '.. is resolved before the overlap check');
   const containsNode = lane.checkHostPaths({ ...HOST, laneDir: 'C:\\Program Files' });
   assert.match(containsNode.join('; '), /the node folder/);
   assert.match(containsNode.join('; '), /the git folder/);
-  const sameCase = lane.checkHostPaths({ ...HOST, laneDir: 'd:\\MAKO\\agentcommandcenter' });
-  assert.match(sameCase.join('; '), /checkout folder/, 'Windows paths compare without case');
+  const sameCase = lane.checkHostPaths({ ...HOST, laneDir: 'd:\\MAKO\\agentcommandcenter\\APP\\node_modules' });
+  assert.match(sameCase.join('; '), /modules folder/, 'Windows paths compare without case');
   assert.deepEqual(lane.checkHostPaths(HOST), []);
-  assert.deepEqual(lane.checkHostPaths({ ...HOST, laneDir: 'D:\\mako\\AgentCommandCenterLane' }), [], 'a sibling with the same prefix is fine');
+  assert.deepEqual(lane.checkHostPaths({ ...HOST, laneDir: 'D:\\mako\\AgentCommandCenter\\app\\node_modulesLane' }), [], 'a sibling with the same prefix is fine');
 });
 
 test('origin must be this repository', () => {
@@ -107,85 +108,89 @@ test('origin must be this repository', () => {
 });
 
 const SHA = 'a'.repeat(40);
+const DIFF = `diff --quiet origin/main ${SHA} -- app/package.json app/package-lock.json`;
+// One fake git for this main clone: the runner's own state and the commit to test.
 function fakeGit(over = {}) {
   const answers = {
     'remote get-url origin': { status: 0, stdout: 'https://github.com/ABlueAI/AgentCommandCenter.git\n' },
-    'status --porcelain --untracked-files=normal': { status: 0, stdout: '' },
-    'rev-parse HEAD': { status: 0, stdout: SHA + '\n' },
-    'branch -r --contains HEAD --format=%(refname)': { status: 0, stdout: 'refs/remotes/origin/HEAD\nrefs/remotes/origin/claude/x\nrefs/remotes/origin/main\n' },
     'config --get-all remote.origin.fetch': { status: 0, stdout: '+refs/heads/*:refs/remotes/origin/*\n' },
-    'diff --quiet origin/main HEAD -- app/package.json app/package-lock.json': { status: 0, stdout: '' },
-    ...over,
-  };
-  return (args) => answers[args.join(' ')] || { status: 128, stdout: '' };
-}
-
-test('a clean checkout of a commit on one of origin\'s branches is trusted, main preferred', () => {
-  const t = lane.checkTrusted(fakeGit());
-  assert.deepEqual(t, { ok: true, problems: [], head: SHA, branch: 'main' });
-  const pr = lane.checkTrusted(fakeGit({ 'branch -r --contains HEAD --format=%(refname)': { status: 0, stdout: 'refs/remotes/origin/claude/x\n' } }));
-  assert.equal(pr.branch, 'claude/x');
-});
-
-test('a fork PR\'s head, a dirty tree, another origin or a failing git call is refused', () => {
-  const fork = lane.checkTrusted(fakeGit({ 'branch -r --contains HEAD --format=%(refname)': { status: 0, stdout: 'refs/remotes/origin/HEAD\n' } }));
-  assert.equal(fork.ok, false);
-  assert.match(fork.problems.join(), /none of origin's branches/);
-  const dirty = lane.checkTrusted(fakeGit({ 'status --porcelain --untracked-files=normal': { status: 0, stdout: ' M app/main.js\n' } }));
-  assert.match(dirty.problems.join(), /working tree has changes/);
-  const other = lane.checkTrusted(fakeGit({ 'remote get-url origin': { status: 0, stdout: 'https://github.com/other/AgentCommandCenter\n' } }));
-  assert.match(other.problems.join(), /origin is not ABlueAI\/AgentCommandCenter/);
-  const broken = lane.checkTrusted(fakeGit({ 'rev-parse HEAD': { status: 128, stdout: '', stderr: 'fatal: detected dubious ownership\n' } }));
-  assert.equal(broken.ok, false);
-  assert.match(broken.problems.join(), /git rev-parse HEAD failed \(exit 128\): fatal: detected dubious ownership/, 'git\'s own reason is kept');
-});
-
-test('a clone that fetches PR heads into origin\'s refs is refused, so a fork head cannot pass as a branch', () => {
-  const prRefs = lane.checkTrusted(fakeGit({
-    'config --get-all remote.origin.fetch': { status: 0, stdout: '+refs/heads/*:refs/remotes/origin/*\n+refs/pull/*/head:refs/remotes/origin/pr/*\n' },
-    'branch -r --contains HEAD --format=%(refname)': { status: 0, stdout: 'refs/remotes/origin/pr/1\n' },
-  }));
-  assert.equal(prRefs.ok, false);
-  assert.match(prRefs.problems.join(), /fetch setting must be \+refs\/heads\/\*:refs\/remotes\/origin\/\* alone/);
-});
-
-test('a tested commit whose dependencies differ from main is refused, because its npm ci runs on the host', () => {
-  const deps = lane.checkTrusted(fakeGit({ 'diff --quiet origin/main HEAD -- app/package.json app/package-lock.json': { status: 1, stdout: '' } }));
-  assert.equal(deps.ok, false);
-  assert.match(deps.problems.join(), /differs from origin\/main/);
-  const gone = lane.checkTrusted(fakeGit({ 'diff --quiet origin/main HEAD -- app/package.json app/package-lock.json': { status: 128, stdout: '' } }));
-  assert.match(gone.problems.join(), /git diff --quiet origin\/main HEAD/, 'a failing diff refuses too');
-});
-
-test('prepare\'s own copy must be a clean origin/main, separate from the tested checkout', () => {
-  const runnerGit = (over = {}) => (args) => ({
+    'rev-parse --verify --end-of-options refs/remotes/origin/claude/x^{commit}': { status: 0, stdout: SHA + '\n' },
+    [`rev-parse --verify --end-of-options ${SHA}^{commit}`]: { status: 0, stdout: SHA + '\n' },
+    [`branch -r --contains ${SHA} --format=%(refname)`]: { status: 0, stdout: 'refs/remotes/origin/HEAD\nrefs/remotes/origin/claude/x\nrefs/remotes/origin/main\n' },
+    [DIFF]: { status: 0, stdout: '' },
     'rev-parse HEAD': { status: 0, stdout: SHA + '\n' },
     'rev-parse origin/main': { status: 0, stdout: SHA + '\n' },
     'status --porcelain --untracked-files=normal': { status: 0, stdout: '' },
     ...over,
-  })[args.join(' ')] || { status: 128 };
-  assert.deepEqual(lane.checkRunner(runnerGit()), []);
-  assert.match(lane.checkRunner(runnerGit({ 'rev-parse HEAD': { status: 0, stdout: 'b'.repeat(40) } })).join(), /not origin\/main/);
-  assert.match(lane.checkRunner(runnerGit({ 'status --porcelain --untracked-files=normal': { status: 0, stdout: ' M x' } })).join(), /uncommitted changes/);
+  };
+  return (args) => answers[args.join(' ')] || { status: 128, stdout: '' };
+}
+const BRANCHES = `branch -r --contains ${SHA} --format=%(refname)`;
 
-  const RUNNER = 'D:\\mako\\main';
+test('a commit on one of origin\'s branches is trusted; a named branch is the one bundled', () => {
+  const named = lane.checkCommit(fakeGit(), 'claude/x');
+  assert.deepEqual(named, { ok: true, problems: [], head: SHA, branch: 'claude/x', bundleRef: 'refs/remotes/origin/claude/x' });
+  const bySha = lane.checkCommit(fakeGit(), SHA);
+  assert.equal(bySha.branch, 'main', 'a bare commit prefers main');
+  assert.equal(bySha.bundleRef, 'refs/remotes/origin/main');
+});
+
+test('a fork PR\'s head, another origin, a bad ref or a failing git call is refused', () => {
+  const fork = lane.checkCommit(fakeGit({ [BRANCHES]: { status: 0, stdout: 'refs/remotes/origin/HEAD\n' } }), SHA);
+  assert.equal(fork.ok, false);
+  assert.match(fork.problems.join(), /none of origin's branches/);
+  const other = lane.checkCommit(fakeGit({ 'remote get-url origin': { status: 0, stdout: 'https://github.com/other/AgentCommandCenter\n' } }), SHA);
+  assert.match(other.problems.join(), /origin is not ABlueAI\/AgentCommandCenter/);
+  for (const bad of ['-x', '--upload-pack=evil', 'a..b', 'x/', 'a b', '', null, 'abc123']) {
+    const r = lane.checkCommit(fakeGit(), bad);
+    assert.equal(r.ok, false, String(bad));
+    if (bad !== 'abc123') assert.match(r.problems.join(), /ref: give an origin branch name or a 40-character commit/, String(bad));
+  }
+  const broken = lane.checkCommit(fakeGit({ [`rev-parse --verify --end-of-options ${SHA}^{commit}`]: { status: 128, stdout: '', stderr: 'fatal: Needed a single revision\n' } }), SHA);
+  assert.equal(broken.ok, false);
+  assert.match(broken.problems.join(), /failed \(exit 128\): fatal: Needed a single revision/, 'git\'s own reason is kept');
+});
+
+test('a clone that fetches PR heads into origin\'s refs is refused, so a fork head cannot pass as a branch', () => {
+  const prRefs = lane.checkCommit(fakeGit({
+    'config --get-all remote.origin.fetch': { status: 0, stdout: '+refs/heads/*:refs/remotes/origin/*\n+refs/pull/*/head:refs/remotes/origin/pr/*\n' },
+    [BRANCHES]: { status: 0, stdout: 'refs/remotes/origin/pr/1\n' },
+  }), SHA);
+  assert.equal(prRefs.ok, false);
+  assert.match(prRefs.problems.join(), /fetch setting must be \+refs\/heads\/\*:refs\/remotes\/origin\/\* alone/);
+});
+
+test('a commit whose dependencies differ from main is refused, since the sandbox uses main\'s installed modules', () => {
+  const deps = lane.checkCommit(fakeGit({ [DIFF]: { status: 1, stdout: '' } }), SHA);
+  assert.equal(deps.ok, false);
+  assert.match(deps.problems.join(), /differs from origin\/main, so main's installed modules can't test it/);
+  const gone = lane.checkCommit(fakeGit({ [DIFF]: { status: 128, stdout: '' } }), SHA);
+  assert.match(gone.problems.join(), /git diff --quiet origin\/main/, 'a failing diff refuses too');
+});
+
+test('prepare runs only from a clean origin/main clone, with main\'s modules installed', () => {
+  assert.deepEqual(lane.checkRunner(fakeGit()), []);
+  assert.match(lane.checkRunner(fakeGit({ 'rev-parse HEAD': { status: 0, stdout: 'b'.repeat(40) } })).join(), /not origin\/main/);
+  assert.match(lane.checkRunner(fakeGit({ 'status --porcelain --untracked-files=normal': { status: 0, stdout: ' M x' } })).join(), /uncommitted changes/);
+
   const base = {
-    runnerRoot: RUNNER, checkout: 'D:\\mako\\wt\\pr-849', nodeDir: HOST.nodeDir, gitDir: HOST.gitDir, laneDir: HOST.laneDir,
-    gitAt: (dir) => (dir === RUNNER ? runnerGit() : fakeGit()), exists: () => true, isEmptyOrMissing: () => true,
+    runnerRoot: 'D:\\mako\\main', ref: 'claude/x', nodeDir: HOST.nodeDir, gitDir: HOST.gitDir, laneDir: HOST.laneDir,
+    git: fakeGit(), exists: () => true, isEmptyOrMissing: () => true,
   };
   const ok = lane.planPrepare(base);
   assert.deepEqual(ok.problems, []);
   assert.equal(ok.trust.head, SHA);
-  const same = lane.planPrepare({ ...base, checkout: RUNNER });
-  assert.match(same.problems.join(), /separate folder from this main copy/);
+  assert.equal(ok.modulesDir, 'D:\\mako\\main\\app\\node_modules', 'the sandbox gets main\'s own modules');
   const full = lane.planPrepare({ ...base, isEmptyOrMissing: () => false });
   assert.match(full.problems.join(), /is not empty/);
   const noDeps = lane.planPrepare({ ...base, exists: (p) => !/node_modules/.test(p) });
-  assert.match(noDeps.problems.join(), /no app\\node_modules/);
-  const fork = lane.planPrepare({ ...base, gitAt: (dir) => (dir === RUNNER ? runnerGit() : fakeGit({ 'branch -r --contains HEAD --format=%(refname)': { status: 0, stdout: '' } })) });
+  assert.match(noDeps.problems.join(), /this main clone has no app\\node_modules/);
+  const fork = lane.planPrepare({ ...base, git: fakeGit({ [BRANCHES]: { status: 0, stdout: '' } }) });
   assert.match(fork.problems.join(), /none of origin's branches/, 'the fork-head refusal reaches prepare');
-  const badRunner = lane.planPrepare({ ...base, gitAt: (dir) => (dir === RUNNER ? runnerGit({ 'rev-parse HEAD': { status: 0, stdout: 'c'.repeat(40) } }) : fakeGit()) });
+  const badRunner = lane.planPrepare({ ...base, git: fakeGit({ 'rev-parse HEAD': { status: 0, stdout: 'c'.repeat(40) } }) });
   assert.match(badRunner.problems.join(), /runner: this copy/);
+  const inside = lane.planPrepare({ ...base, laneDir: 'D:\\mako\\main\\app\\node_modules\\lane' });
+  assert.match(inside.problems.join(), /the modules folder/);
 });
 
 const INPUT = { head: SHA, branch: 'main', preparedAt: '2026-12-24T09:00:00.000Z' };
@@ -254,13 +259,13 @@ test('the PR comment names the verdict, the commit, each step and every failure'
 });
 
 test('the command line takes prepare or report, and refuses anything else', () => {
-  assert.deepEqual(lane.parseArgs(['prepare', '--checkout', 'D:\\wt', '--lane', 'D:\\l']), { cmd: 'prepare', lane: 'D:\\l', checkout: 'D:\\wt', node: null, git: null });
-  assert.throws(() => lane.parseArgs(['prepare', '--lane', 'D:\\l']), /prepare needs --checkout/);
+  assert.deepEqual(lane.parseArgs(['prepare', '--ref', 'claude/x', '--lane', 'D:\\l']), { cmd: 'prepare', lane: 'D:\\l', ref: 'claude/x', node: null, git: null });
+  assert.throws(() => lane.parseArgs(['prepare', '--lane', 'D:\\l']), /prepare needs --ref/);
   assert.equal(lane.parseArgs(['report', '--lane', 'D:\\l']).cmd, 'report');
   assert.throws(() => lane.parseArgs(['run', '--lane', 'x']), /prepare or report/);
   assert.throws(() => lane.parseArgs(['prepare']), /--lane is required/);
   assert.throws(() => lane.parseArgs(['prepare', '--lane']), /--lane needs a value/);
-  assert.throws(() => lane.parseArgs(['prepare', '--checkout', 'y', '--lane', 'x', '--start']), /unknown argument: --start/);
+  assert.throws(() => lane.parseArgs(['prepare', '--ref', 'y', '--lane', 'x', '--start']), /unknown argument: --start/);
   assert.throws(() => lane.parseArgs(['report', '--lane', 'x', '--node', 'y']), /report takes only --lane/);
 });
 
@@ -274,7 +279,7 @@ test('prepare refuses off Windows, and report on an empty lane folder fails visi
   let reportCode; let prepCode;
   try {
     reportCode = lane.main(['report', '--lane', dir]);
-    if (process.platform !== 'win32') prepCode = lane.main(['prepare', '--checkout', dir, '--lane', path.join(dir, 'new')]);
+    if (process.platform !== 'win32') prepCode = lane.main(['prepare', '--ref', 'main', '--lane', path.join(dir, 'new')]);
   } finally { process.stdout.write = origOut; process.stderr.write = origErr; fs.rmSync(dir, { recursive: true, force: true }); }
   assert.equal(reportCode, 1);
   assert.match(writes.join(''), /: FAIL/);
@@ -321,6 +326,14 @@ test('the script\'s defaults are the folders the .wsb maps, and it writes the re
   assert.equal(def('OutDir'), lane.SANDBOX.output);
   assert.equal(def('NodeDir'), lane.SANDBOX.node);
   assert.equal(def('GitDir'), lane.SANDBOX.git);
+  assert.equal(def('InDir'), lane.SANDBOX.input);
+  assert.equal(def('ModulesDir'), lane.SANDBOX.modules);
+  assert.ok(ps.includes(`Join-Path $InDir '${lane.BUNDLE_FILE}'`), 'the script fetches the bundle prepare writes');
+  assert.match(ps, /fetch -q `"\$bundle`" `"\$\{bundleRef\}:refs\/lane\/tested`"/);
+  assert.match(ps, /checkout -q --detach \$wanted/);
+  assert.match(ps, /mklink \/J/, 'main\'s modules are linked, never installed');
+  assert.doesNotMatch(ps, /npm (ci|install)/);
+  assert.doesNotMatch(ps, /\$input/, '$input is a PowerShell automatic variable');
   assert.ok(ps.includes(`(Join-Path $OutDir '${lane.REPORT_FILE}')`), 'the report file name matches');
   assert.ok(lane.buildWsb(HOST).includes(`${lane.SANDBOX.input}\\${lane.RUN_SCRIPT}`), 'the logon command runs the copied script');
 });

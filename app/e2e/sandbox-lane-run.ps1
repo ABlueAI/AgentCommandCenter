@@ -11,14 +11,15 @@
        failure, which must fail;
     3. runs the first-window smoke on Mako;
     4. runs S74 (a)'s cut-check scenarios;
-  and writes each step's exit code to lane-report.json in the out folder, the only folder the
-  sandbox may write to. Then it shuts the sandbox down, which discards it. `sandbox-lane.js report`
+  and writes each step's exit code to lane-report.json in the out folder, the only host folder the
+  sandbox may write to. Before the steps it fetches the commit under test from in\repo.bundle into
+  a new repository on the sandbox's own disk and links main's read-only node_modules into it. Then it shuts the sandbox down, which discards it. `sandbox-lane.js report`
   reads the results on the host.
 
   Every step runs even when an earlier one fails, so the report shows all of them; a step that
   throws is recorded with exit code -1, never skipped silently.
 .PARAMETER RepoDir
-  The read-only checkout inside the sandbox.
+  Where the commit under test is checked out, on the sandbox's own disk.
 .PARAMETER OutDir
   The writable results folder.
 .PARAMETER NoShutdown
@@ -27,6 +28,8 @@
 param(
     [string]$RepoDir = 'C:\lane\repo',
     [string]$OutDir = 'C:\lane\out',
+    [string]$InDir = 'C:\lane\in',
+    [string]$ModulesDir = 'C:\lane\modules',
     [string]$NodeDir = 'C:\Program Files\nodejs',
     [string]$GitDir = 'C:\Program Files\Git',
     [switch]$NoShutdown
@@ -87,17 +90,38 @@ if ($env:USERNAME -ne 'WDAGUtilityAccount' -or $identity -notmatch '\\WDAGUtilit
 $env:PATH = "$NodeDir;$(Join-Path $GitDir 'cmd');$env:PATH"
 $headError = ''
 try {
-    # The checkout belongs to the host's user, so git needs safe.directory for it (command-line
-    # config). cmd /c keeps git's stderr away from PowerShell's error records; its output and exit
-    # code are kept in head.log, and a failure goes into the report as headError.
-    $headLog = Join-Path $OutDir 'head.log'
+    # The commit under test arrives as in\repo.bundle. It is fetched into a new repository on the
+    # sandbox's own disk and checked out there, so git itself confirms the commit (a commit's name is
+    # the hash of its content). Each git call runs through cmd /c, which keeps git's stderr away from
+    # PowerShell's error records; output and exit codes go to repo.log, and a failure is reported as
+    # headError and stops the run before any step.
+    $laneInput = Get-Content -LiteralPath (Join-Path $InDir 'lane-input.json') -Raw | ConvertFrom-Json
+    $wanted = [string]$laneInput.head
+    $bundleRef = [string]$laneInput.bundleRef
+    if ($wanted -notmatch '^[0-9a-f]{40}$' -or $bundleRef -notmatch '^refs/remotes/origin/[A-Za-z0-9._/-]+$') {
+        throw 'lane-input.json has no valid commit or bundle ref'
+    }
+    $repoLog = Join-Path $OutDir 'repo.log'
     $gitExe = Join-Path $GitDir 'cmd\git.exe'
-    cmd /c "`"$gitExe`" -c safe.directory=* -C `"$RepoDir`" rev-parse HEAD > `"$headLog`" 2>&1"
+    $bundle = Join-Path $InDir 'repo.bundle'
+    $gitSteps = @(
+        "init -q `"$RepoDir`"",
+        "-C `"$RepoDir`" fetch -q `"$bundle`" `"${bundleRef}:refs/lane/tested`"",
+        "-C `"$RepoDir`" -c advice.detachedHead=false checkout -q --detach $wanted"
+    )
+    foreach ($g in $gitSteps) {
+        cmd /c "`"$gitExe`" $g >> `"$repoLog`" 2>&1"
+        if ($LASTEXITCODE -ne 0) { throw "git $g failed (exit $LASTEXITCODE; see repo.log)" }
+    }
+    cmd /c "`"$gitExe`" -C `"$RepoDir`" rev-parse HEAD > `"$repoLog.head`" 2>&1"
     $gitExit = $LASTEXITCODE
-    $gitOut = (Get-Content -LiteralPath $headLog -Raw -ErrorAction SilentlyContinue)
+    $gitOut = (Get-Content -LiteralPath "$repoLog.head" -Raw -ErrorAction SilentlyContinue)
     if ($null -eq $gitOut) { $gitOut = '' }
     if ($gitExit -eq 0 -and $gitOut.Trim() -match '^[0-9a-f]{40}$') { $head = $gitOut.Trim() }
-    else { $headError = "git rev-parse HEAD exit $gitExit" + ': ' + ($gitOut.Trim() -split "`r?`n")[0] }
+    else { throw ("git rev-parse HEAD exit $gitExit" + ': ' + ($gitOut.Trim() -split "`r?`n")[0]) }
+    # main's installed modules, read-only, under the tested app folder (a junction; npm never runs here).
+    cmd /c "mklink /J `"$(Join-Path $RepoDir 'app\node_modules')`" `"$ModulesDir`" >> `"$repoLog`" 2>&1"
+    if ($LASTEXITCODE -ne 0) { throw "linking node_modules failed (exit $LASTEXITCODE; see repo.log)" }
 
     $planted = Join-Path $OutDir 'planted'
     $smoke = Join-Path $OutDir 'smoke'
@@ -113,7 +137,7 @@ try {
     # Anything that ends the run early is written down; the report below then lacks the steps
     # that never ran, and the host's report names each as "did not run".
     Add-Content -LiteralPath (Join-Path $OutDir 'lane-run-error.log') -Value ("lane-run: " + $_.Exception.Message)
-    if (-not $headError -and -not $head) { $headError = 'lane-run stopped early: ' + $_.Exception.Message }
+    if (-not $head) { $headError = 'lane-run stopped before the steps: ' + $_.Exception.Message }
 } finally {
     try { Write-LaneReport } catch {
         Add-Content -LiteralPath (Join-Path $OutDir 'lane-run-error.log') -Value ("lane-run: could not write the report: " + $_.Exception.Message)
