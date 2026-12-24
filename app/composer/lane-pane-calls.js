@@ -38,8 +38,9 @@
 // (dispatch-server.js core.onPaneState), which delivers a queued brief once a lane's turn has ended
 // and keeps the lane watch's clock. It takes the view pane-status publishes, and answers only for a
 // lane pane whose state differs from the last one it answered, so a repeated view is fed once. It
-// keeps its own last state, apart from status()'s: a status() poll that saw the change first must
-// not swallow the feed. The state is status()'s, except pane-status's "unknown", which is fed as
+// keeps its own last fed state, apart from status()'s: a status() poll that saw the change first must
+// not swallow the feed. Each published change also updates status()'s state and `since`, so a turn
+// that starts and ends between two status() polls still answers with a new `since`. The state is status()'s, except pane-status's "unknown", which is fed as
 // lane-watch.js's own 'unknown' ("the status couldn't be read"), never as stalled: the watch keeps
 // a pane it can't read apart from one that is gone or stalled. A view that names no pane, or any
 // pane no lane started, answers null.
@@ -131,6 +132,9 @@ function createLanePaneCalls(deps) {
     const lane = typeof view.paneId === 'string' ? lanes.get(view.paneId) : undefined;
     if (!lane) return null;
     const raw = typeof view.state === 'string' && Object.prototype.hasOwnProperty.call(STATE_MAP, view.state) ? view.state : 'unknown';
+    // A published change also moves status()'s own state and `since`, so a turn that starts and ends
+    // between two of send-path.js's polls still shows a `since` later than the send (Codex, #839).
+    if (lane.state !== STATE_MAP[raw]) { lane.state = STATE_MAP[raw]; lane.since = iso(); }
     const state = raw === 'unknown' ? 'unknown' : STATE_MAP[raw];
     if (lane.fed === state) return null;
     lane.fed = state;

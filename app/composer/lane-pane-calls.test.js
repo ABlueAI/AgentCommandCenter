@@ -165,6 +165,23 @@ function rig(o) {
     assert.deepEqual(r.calls.stateChange(r.views.get('pty5')), { paneId: 'pty5', state: 'turn_ended' });
   });
 
+  await test('a turn that starts and ends between two status() polls still shows a later since (Codex, #839)', () => {
+    const r = rig();
+    r.calls.noteLanePane('pty6', FIELDS);
+    r.views.set('pty6', { paneId: 'pty6', state: 'turn ended', reason: null });
+    const before = r.calls.status('pty6');
+    assert.equal(before.state, 'turn_ended');
+    r.tick(100);
+    r.calls.stateChange({ paneId: 'pty6', state: 'working', reason: null });
+    r.tick(100);
+    r.calls.stateChange({ paneId: 'pty6', state: 'turn ended', reason: null });
+    const after = r.calls.status('pty6');
+    assert.equal(after.state, 'turn_ended');
+    assert(Date.parse(after.since) > Date.parse(before.since), `since moved on: ${before.since} -> ${after.since}`);
+    r.tick(100);
+    assert.equal(r.calls.status('pty6').since, after.since, 'a poll of the same state keeps its since');
+  });
+
   // ---- readReceipt (step 4b) ------------------------------------------------------------------
   await test('readReceipt exists only with a readStore, and a bad one is refused at build', () => {
     assert.equal(rig().calls.readReceipt, undefined, 'no store: no readReceipt, so composer-app refuses pane_calls_not_wired');
