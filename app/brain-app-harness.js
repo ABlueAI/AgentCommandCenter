@@ -113,6 +113,12 @@ async function scenarioSharkView() {
   out.glowSetRunning = await run(`shell ? shell.setSharkGlow({ strength: 150 }) : 'no-shell'`);
   out.glowAfterSet = out.started ? await run(`(() => { const s = sharkRenderer.settings(); return { hot: s.hot, deep: s.deep, core: s.core }; })()`) : null;
   out.glowStatusRunning = await run(`document.getElementById('makoSharkGlowStatus').textContent`);
+  // S81: a look picked on the Settings page reaches the running drawing with its own glow.
+  out.lookSetRunning = await run(`shell ? shell.setSharkLook('rosette') : 'no-shell'`);
+  out.lookAfterSet = out.started ? await run(`(() => { const s = sharkRenderer.settings(); return { name: s.name, shell: s.shell, hot: s.hot, deep: s.deep, core: s.core }; })()`) : null;
+  out.lookStatusRunning = await run(`document.getElementById('makoSharkLookStatus').textContent`);
+  out.lookGlowRunning = await run(`shell ? shell.setSharkGlow({ strength: 50 }) : 'no-shell'`);
+  out.lookGlowAfter = out.started ? await run(`(() => { const s = sharkRenderer.settings(); return { name: s.name, core: s.core }; })()`) : null;
   out.pickerAtStart = await run(`document.getElementById('makoStageLook').value`);
   out.showAtStart = out.started ? await run(`sharkRenderer.settings().show`) : null;
   control.saves = [];

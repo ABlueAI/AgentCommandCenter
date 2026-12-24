@@ -207,6 +207,11 @@ process.stdout.write('\nthe stage view: hide the shark (the saved view, a pick, 
   eq(V.glowSetRunning, true, 'a glow set on the Settings page is taken');
   eq(V.glowAfterSet, { hot: '#40a8ff', deep: '#7a3cff', core: 1.13 }, 'and reaches the running drawing at once (150% of Dusk\'s 0.75)');
   eq(V.glowStatusRunning, '', 'with no "next starts it" note, since the shark is running');
+  eq(V.lookSetRunning, true, 'S81: a look picked on the Settings page is taken');
+  eq(V.lookAfterSet, { name: 'Rosette', shell: '#4a2fc8', hot: '#ffd6a0', deep: '#ff4f7a', core: 0.9 }, 'and the running drawing switches to Rosette with Rosette\'s own glow at once');
+  eq(V.lookStatusRunning, '', 'with no "next starts it" note');
+  eq(V.lookGlowRunning, true, 'a glow change after it is taken');
+  eq(V.lookGlowAfter, { name: 'Rosette', core: 0.45 }, 'and keeps the look: 50% of Rosette\'s 0.9');
   eq(V.savesAfterPick, [{ uiSharkView: 'glow' }], 'and is saved as uiSharkView');
   assert(V.failBanner && V.failBanner.hidden === false && /Could not save the stage view/.test(V.failBanner.text), `a failed save shows the save-error banner (got ${JSON.stringify(V.failBanner)})`);
   eq(V.failLog, true, 'and Logs say which setting failed');

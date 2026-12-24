@@ -505,7 +505,7 @@ function validateVideoUrl(url) {
 const SETTING_KEYS = new Set([
   'projectsRoot', 'selectedRepo', 'theme', 'ttsVoice', 'ttsSpeed', 'authority',
   'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince', 'uiSharkFrameRate', 'uiSharkView', 'agentGroupsOpen',
-  'railFavourites', 'uiSharkGlow',
+  'railFavourites', 'uiSharkGlow', 'uiSharkLook',
 ]);
 // S73: which collapsed groups of the agent list are open (app/renderer/agent-list.js GROUP_ORDER).
 const AGENT_LIST_GROUPS = ['automatic', 'other', 'finished'];
@@ -530,6 +530,10 @@ function validSharkGlow(v) {
     && typeof v.deep === 'string' && /^#[0-9a-f]{6}$/.test(v.deep)
     && Number.isInteger(v.strength) && v.strength >= 0 && v.strength <= 200;
 }
+// S81: the shark's look, one of the colour family's ids (app/renderer/shell-nav.js SHARK_LOOKS; a
+// test keeps the two lists the same). Checked when it is saved, like uiSharkGlow; a bad hand edit
+// falls back to Dusk in the renderer.
+const SHARK_LOOK_IDS = ['dusk', 'duskneb', 'orion', 'carina', 'helix', 'veil', 'pillars', 'rosette'];
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 const defaultSettings = () => ({ projectsRoot: DEFAULT_PROJECTS_ROOT, selectedRepo: '' });
 function settingsError(message) {
@@ -1489,6 +1493,9 @@ handleTrustedIpc('save-settings', async (partial) => {
     throw new Error(reportIpcRefusal('save-settings', `unknown-setting ${name}${suffix}`));
   }
   if (Object.hasOwn(partial, 'uiSharkGlow') && !validSharkGlow(partial.uiSharkGlow)) {
+    throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
+  }
+  if (Object.hasOwn(partial, 'uiSharkLook') && !SHARK_LOOK_IDS.includes(partial.uiSharkLook)) {
     throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
   }
   const file = settingsPath();
