@@ -8,7 +8,7 @@ Since 2026-11-23 the PR sweeper (docs/SWEEPER.md) clears conflicts and `waits-fo
 
 Since 2026-11-27 (Blue, D-091 and D-092; docs/DECISIONS.md), two more rules win over the prompts
 below: while Codex's code-review quota is exhausted, a PR is `READY TO MERGE` on Claude's Opus
-review alone, and no line says "waiting for Codex's pass" (AGENTS.md "How work flows" step 3,
+review and a second, fresh one (D-182), and no line says "waiting for Codex's pass" (AGENTS.md "How work flows" step 3,
 "Codex's quota"); and Claude fixes every Codex PR's findings and conflicts itself, so no prompt
 below posts fix requests or conflict comments for Codex, or leaves fixes to Codex
 (docs/CODEX-BUILDER-LANE.md item 6; docs/SWEEPER.md, "CODEX PRS: CLAUDE FIXES"). The stored and
@@ -497,7 +497,7 @@ issue #313 tracks aligning them):
   recently pushed `claude/` drafts as live units, which the settings' lock count does not.
 - **Override 6**'s "NOT READY: waiting for Codex's pass" no longer applies while Codex's
   code-review quota is exhausted (D-091, Blue, 2026-11-27; AGENTS.md "Hard rules" item 9 and "How
-  work flows" step 3, "Codex's quota"): such a PR is `READY TO MERGE` on Claude's pass alone. The
+  work flows" step 3, "Codex's quota"): such a PR is `READY TO MERGE` on Claude's pass and its second, fresh review (D-182). The
   wrapper puts AGENTS.md over the overrides, so AGENTS.md wins.
 - **Override 6** states Codex's pass more loosely than AGENTS.md "Hard rules" item 9: it doesn't
   say the +1 must come after the latest head was pushed, or that a comment must be by

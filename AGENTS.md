@@ -39,9 +39,10 @@ judgment only where it leaves room, and record each such assumption in the PR.
    `chatgpt-codex-connector[bot]` on the PR, or a comment by that bot, edited by no one else, on the
    latest head saying it found no major issues; a comment by any other account never counts).
    Codex's own inline findings are fixed, or answered with evidence if wrong, never parked as low
-   ("How work flows" steps 3 and 5). One exception (D-091, Blue, 2026-11-27): while Codex's
-   code-review quota is exhausted, as "How work flows" step 3 ("Codex's quota") defines it, Claude's
-   pass alone is enough; Codex's pass is required again once its quota returns.
+   ("How work flows" steps 3 and 5). One exception (D-091, Blue, 2026-11-27; D-182, 2026-12-24): while
+   Codex's code-review quota is exhausted, as "How work flows" step 3 ("Codex's quota") defines it,
+   Claude's pass and a second, fresh Claude review of the whole change are enough; Codex's pass is
+   required again once its quota returns.
 
 ## The shared brain: read first, update always
 
@@ -221,7 +222,7 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      A Dependabot PR is `NOT READY` until that review is posted, CI is green, every high and
      medium finding is answered and it has Codex's pass ("Hard rules" item 9); if Codex doesn't
      review it, it is `NOT READY: no Codex pass` and Blue decides (while Codex's quota is
-     exhausted, Claude's review alone is enough: "Codex's quota" below). No agent pushes to a
+     exhausted, Claude's two reviews are enough: "Codex's quota" below). No agent pushes to a
      Dependabot branch or changes its draft state: a finding that needs a change goes in a comment
      and becomes an issue, and Blue decides whether to merge or close the PR. The runner never
      builds on one; the routine that does PR upkeep (docs/RUNNER.md) reviews it. In the merge-order
@@ -289,10 +290,18 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      bot has posted no review, no comment with findings or a pass, and no 👍 (+1) reaction, on any
      PR in this repository (check the bot's issue comments, PR reviews and reactions). If the bot
      posted nothing at all on the PR, D-091 doesn't apply: the Codex-pass gap above does. While
-     D-091 applies, a PR is `READY TO MERGE` on Claude's pass alone: CI green on the latest head,
-     the Opus review loop done with no high or medium finding open, author and latest pusher not
-     `ABlueAI`, the merge-order check clean, and every other step 5 condition met. Its TLDR carries
-     a 🟡 line "Claude's review alone (D-091: Codex's review quota exhausted, <link to that PR's
+     D-091 applies, a PR is `READY TO MERGE` on Claude's two reviews: CI green on the latest head,
+     the Opus review loop done with no high or medium finding open, the second review passed,
+     author and latest pusher not `ABlueAI`, the merge-order check clean, and every other step 5
+     condition met. **The second review** (D-182; Blue, 2026-12-24: "Yes, all three") is a new
+     `pr-reviewer` run given only the PR number, the TLDR and the whole diff against `main` on the
+     latest head, never what earlier runs found. It doesn't count toward the run cap; the delta
+     runs for its fixes do. Its high and medium findings are fixed as Codex's are (as a draft
+     again), and it runs again on the new head, at most twice per PR; whatever stands after the
+     second keeps the PR `NOT READY: second review` for Blue. A later commit that only merges
+     `main` without a conflict keeps it. A PR marked ready under D-091 without it is `NOT READY:
+     second review` until a Claude session runs it on its latest head. Its TLDR carries
+     a 🟡 line "Claude's two reviews (D-091: Codex's review quota exhausted, <link to that PR's
      notice and its time>)", and nobody writes "waiting for Codex's pass" or `NOT READY: no Codex
      pass` for it. Codex's inline findings already posted are still fixed or answered. The quota
      has returned once that bot posts any review, pass, finding or 👍 reaction after its newest
@@ -330,7 +339,7 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
    - Every session-end message and phone notification about a PR starts with `READY TO MERGE` (CI
      green, independent review done and every high and medium finding fixed or answered, low ones
      listed as follow-ups, Codex's pass on the latest head with its findings fixed or answered
-     (step 3; not needed while Codex's quota is exhausted, D-091), on a sensitive PR the final
+     (step 3; while Codex's quota is exhausted, D-091, the second review instead), on a sensitive PR the final
      security check (step 3), PR marked ready) or
      `NOT READY: <reason>`. A summary covering
      several PRs starts each PR's line that way; a session-end message or phone notification about no

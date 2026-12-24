@@ -327,14 +327,17 @@ if (sharedBlocks.length > 0) {
     "step 3 requires Codex's pass and re-triggers it through draft and ready");
   assert(rules.includes("Codex's pass on the latest head with its findings fixed or answered"),
     "step 5's READY TO MERGE definition includes Codex's pass");
-  // D-091 (Blue, 2026-11-27): Claude's pass alone while Codex's review quota is exhausted, and only then.
+  // D-091 (Blue, 2026-11-27), changed by D-182 (2026-12-24): Claude's pass and a second, fresh Claude
+  // review while Codex's review quota is exhausted, and only then.
   const flat = rules.replace(/\s+/g, ' ');
   const hardFlat = hard.replace(/\s+/g, ' ');
-  assert(hardFlat.includes("One exception (D-091, Blue, 2026-11-27): while Codex's code-review quota is exhausted") &&
+  assert(hardFlat.includes("One exception (D-091, Blue, 2026-11-27; D-182, 2026-12-24): while Codex's code-review quota is exhausted") &&
+    hardFlat.includes("Claude's pass and a second, fresh Claude review of the whole change are enough") && !hardFlat.includes("pass alone is enough") &&
     hardFlat.includes("Codex's pass is required again once its quota returns"),
     'hard rule 9 carries the D-091 quota exception and its end');
   assert(flat.includes("**Codex's quota** (D-091") && flat.includes('You have reached your Codex usage limits for code reviews') &&
-    flat.includes("is `READY TO MERGE` on Claude's pass alone") && flat.includes('author and latest pusher not `ABlueAI`, the merge-order check clean') &&
+    flat.includes("is `READY TO MERGE` on Claude's two reviews") && !flat.includes("is `READY TO MERGE` on Claude's pass alone") &&
+    flat.includes('the second review passed, author and latest pusher not `ABlueAI`, the merge-order check clean') &&
     flat.includes('The quota has returned once that bot posts any review, pass, finding or 👍 reaction after its newest notice'),
     'step 3 defines what READY TO MERGE needs while the quota is out, and when it returns');
   assert(flat.includes("counts as exhausted for a PR only when `chatgpt-codex-connector[bot]` answered that PR's latest review trigger") &&
@@ -343,8 +346,17 @@ if (sharedBlocks.length > 0) {
     flat.includes("If the bot posted nothing at all on the PR, D-091 doesn't apply"),
     'the D-091 trigger is per PR, fresh, unedited, ended by a reaction, and never covers a silent bot');
   assert(flat.includes('`main` into each conflicting `claude/` and `codex/` PR') && !flat.includes("Codex's other PRs keep the rule above") &&
-    flat.includes('(step 3; not needed while Codex\'s quota is exhausted, D-091)') && flat.includes("Claude's review alone (D-091: Codex's review quota exhausted"),
+    flat.includes('(step 3; while Codex\'s quota is exhausted, D-091, the second review instead)') && flat.includes("Claude's two reviews (D-091: Codex's review quota exhausted"),
     'the sweeper bullet covers codex/ PRs, and step 5 and the 🟡 line name D-091');
+  // D-182 (Blue, 2026-12-24): the second review is fresh, whole-diff, outside the cap, at most twice.
+  assert(flat.includes("**The second review** (D-182; Blue, 2026-12-24: \"Yes, all three\")") &&
+    flat.includes('given only the PR number, the TLDR and the whole diff against `main` on the latest head, never what earlier runs found') &&
+    flat.includes("It doesn't count toward the run cap; the delta runs for its fixes do.") &&
+    flat.includes('at most twice per PR') && flat.includes('`NOT READY: second review`') &&
+    flat.includes('A PR marked ready under D-091 without it is `NOT READY: second review` until a Claude session runs it on its latest head'),
+    'D-182: the second review is fresh, gets the whole diff, sits outside the cap, runs at most twice, and covers PRs already ready');
+  assert(flat.includes('(while Codex\'s quota is exhausted, Claude\'s two reviews are enough: "Codex\'s quota" below)'),
+    'the Dependabot bullet follows D-182');
   const pacing = (rules.match(/### Agent-account pacing\r?\n([\s\S]*?)\r?\n## /) || [])[1] || '';
   assert(pacing.includes('at most 24 pushes and at most 120 GitHub writes') && pacing.includes('never retry in a loop'),
     'the pacing section has 24 pushes, 120 writes and no retry loop');

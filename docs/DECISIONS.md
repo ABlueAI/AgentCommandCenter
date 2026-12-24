@@ -3,6 +3,24 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-24: a second, fresh Claude review while Codex's quota is out (D-182)
+
+Blue said these to his main chat; Mako main relayed them, word for word, in the stored prompt of the
+scheduled cloud worker E (refilled 2026-12-24, 2:10 AM Eastern), so they are quoted as relayed (not
+verified as typed in this session). The three points his "Yes, all three" answered are given only
+as the main chat summed them up in that prompt (not verified). AGENTS.md (hard rule 9 and "How work
+flows" step 3, "Codex's quota"), docs/SWEEPER.md, docs/RUNNER.md and docs/CODEX-BUILDER-LANE.md carry
+it; merging this PR approves that wording and the readings below. 🤖 marks lines that are the
+builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-182: while Codex's review quota is exhausted, a second, fresh Claude review of the whole change is required before a PR is `READY TO MERGE`.** It changes D-091 (2026-11-27), which made Claude's pass alone enough; D-091's test for when the quota is exhausted and when it returns is unchanged. | "any way we can review them twice? and opt out of codex pass to merge? i just dont trust 1 pass to merge" (2026-12-10); "Yes, all three" (2026-12-24) |
+| **🤖 Claude decided: what "fresh" means.** The second review is a new `pr-reviewer` run given only the PR number, the TLDR and the whole diff against `main` on the latest head, never what earlier runs found. It runs once the review loop is otherwise done. | Builder's reading of "a second, fresh Claude review of the whole change", from worker E's prompt. |
+| **🤖 Claude decided: how it counts and ends.** It doesn't count toward the run cap; the delta runs for its fixes do. Its high and medium findings are fixed as Codex's are (as a draft again), and it runs again on the new head, at most twice per PR, as the final security check does (D-156); whatever stands after the second keeps the PR `NOT READY: second review` for Blue. A later commit that only merges `main` without a conflict keeps it. | Builder's reading. |
+| **🤖 Claude decided: a PR already marked ready.** A PR marked ready under D-091 without the second review is `NOT READY: second review` until a Claude session runs it on its latest head; it stays marked ready unless a finding needs a fix push. Its TLDR's 🟡 line becomes "Claude's two reviews (D-091: Codex's review quota exhausted, ...)", which the sweeper's change-check still finds by "D-091: Codex". | Builder's reading. |
+| **Not changed here:** the gap when Codex doesn't review at all (no usage-limit notice), which still goes on "with Claude's review alone" and a `NOT READY: no Codex pass` line for Blue (AGENTS.md step 3, D-090). Blue's other question, opting out of Codex's pass, is not decided here. | Builder's reading of the scope worker E's prompt gave ("Change every other line that repeats the old rule ... and nothing else"). |
+
 ## 2026-12-23: full tilt for the scheduled workers, until 2026-12-30 1 PM Eastern (D-174, D-175)
 
 Blue said these in his main Mako chat on 2026-12-22 and 2026-12-23. They reached PR #667 (S95, the
