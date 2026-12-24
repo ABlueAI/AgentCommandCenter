@@ -3,6 +3,38 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-23: Blue's answers of 2026-12-22 and 2026-12-23 (D-176 to D-180)
+
+Blue gave these to his main chat on 2026-12-22 and 2026-12-23; Mako main relayed them, word for
+word, in worker E's stored prompt of 2026-12-23 (not verified as typed in this session: it can't see
+that chat, and the prompt doesn't say which of the two days each was given, apart from D-179). The
+end of full tilt on 2026-12-30 at 1 PM Eastern, given with them, is not repeated here: open PR #667
+records it as D-175, with those words (verified: #667's diff to docs/DECISIONS.md, read through
+GitHub's REST API on 2026-12-24 about 03:55 UTC). If #667 closes unmerged, a later `Decisions:` PR
+records it. This entry records his answers only and adds no rule. Merging this PR approves
+it.
+
+| Decision | Blue's words |
+|---|---|
+| **D-176: the star map's real stars are bright and coloured.** On S98's star map, the stars that stand for real notes, folders and files are bright and coloured, as S98's row already reads (bright and tinted in their project's colour). | "Bright and colored" |
+| **D-177: the Composer reads the whole vault for now.** The Composer pane reads Blue's whole vault for now; in the long term he wants it to read only the Mako folder. | "The whole vault" for now; "long term i would like it to only be the Mako folder" |
+| **D-178: agents add files only to a private "Agent drafts" folder.** In connected apps, agents add files only to one private folder named "Agent drafts" (builder's reading: the one private Drive folder of D-172's fourth recommendation). | a private "Agent drafts" folder (relayed by Mako main; his exact words beyond the folder's name were not relayed) |
+| **D-179: CI keeps pictures only for failed runs.** The e2e job keeps its pictures and reports only when a check fails. PR #798 built it (merged 2026-12-23, verified: GitHub's REST API). | "yes, only save failures" (2026-12-23; verified as quoted in PR #798's TLDR) |
+| **D-180: connected apps use a separate Google account.** Connected apps sign in with a Google account made only for the agents, not Blue's own. | "Separate account" |
+
+## 2026-12-23: full tilt for the scheduled workers, until 2026-12-30 1 PM Eastern (D-174, D-175)
+
+Blue said these in his main Mako chat on 2026-12-22 and 2026-12-23. They reached PR #667 (S95, the
+build mode switch) through the stored prompt of the scheduled cloud worker F, which quotes them
+(not verified as typed in this session). Merging PR #667 records them; the scheduled workers
+already run this way. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-174: full tilt is back on, with six scheduled workers.** The scheduled cloud workers build and fix at the same time, as many as the plan allows; Blue said yes to six workers. | "we need to be in full tilt running as hard as we can"; "run 8 lanes for all i care, we need to maximize this moment in time"; and yes to six workers (2026-12-22, main chat; relayed). "get the lanes moving again as well. we build and fix at the same time" (2026-12-22; relayed). |
+| **D-175: full tilt ends Wednesday 2026-12-30 at 1:00 PM Eastern.** After it the scheduled cloud workers run in the mode their stored prompt names, else steady. | "we run full tilt till wednesday 12/30 at 1pm EST" (2026-12-23, main chat; relayed) |
+| **🤖 Claude decided: the 1 PM end is applied by hand.** The top-bar switch keeps whole days only (a mode holds through its end day, Eastern), so it can't hold a 1 PM end. Mako main ends full tilt by hand at that time; PR #667 adds no time to the switch. | Builder's reading of D-175 and S95's whole-day end dates. |
+
 ## 2026-12-22: worker E's plan-row audit (proposed, pending Blue)
 
 Blue, 2026-12-22, on PR #674 (a comment by `ABlueAI`): "Treat a plan row marked IN PROGRESS whose PR
@@ -31,6 +63,22 @@ and `.github/pull_request_template.md`. 🤖 marks lines that are the builder's,
 |---|---|
 | **D-171: the depth check counts in reviews.** Which PRs need a depth check is unchanged. Every PR's TLDR now ends with a "Depth check" part: the four answers for a plan or a new build, or one line, "Depth check: not needed (<fix, record, review, research or small edit>)". `pr-reviewer` gets it with the TLDR. `pr-reviewer` and Codex check that each thing the depth check says will be built or proved is in the diff, or that the TLDR says why not and where it went; a promise missing without a word, a missing "Depth check" part, or "not needed" on a PR that needs one, is a MEDIUM. | On PR #649's depth check: "i see there is a depth check. that is good. is that only for my reference or are codex and claude taking that into account when making their decisions. it needs to impact your decision making as it has a great impact"; asked whether reviewers should have to check every PR against its depth check: "id like to make that a rule but it doesnt appear that it runs consistently. i saw it on the one but not on the other 3 i merged. maybe because of what the PRs do." |
 | **🤖 Claude decided: the depth check is the TLDR's last part.** AGENTS.md said to put the answers "at the top of the draft PR", where the TLDR now is. As the TLDR's last part, it reaches every reviewer that docs/RUNNER.md and docs/SWEEPER.md already hand "the TLDR", with no change to those prompts. A record PR, the one-line form's "record", still needs the answers when it adds or changes a rule. | Builder's reading. |
+
+## 2026-12-22: S48's vault layout, one folder per project (D-169)
+
+Blue said this on 2026-12-22 in a comment on PR #411 (verified: by `ABlueAI`, not edited), answering
+the hold the PR had been under since 2026-12-17. PR #411 (S48, vault memory) carries it: the code,
+docs/VAULT-MEMORY.md, docs/decisions/OSS-memory.md and BLUE-CHECKLIST.md step 56. Merging it
+approves this entry and the readings below. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-169: the vault layout.** Every project gets its own folder, `Mako/Projects/<project>/`, for projects inside and outside Mako. Shared notes go in `Mako/Shared/`, next to Projects. An agent reads `Mako/Shared/` plus its own project's folder, and no other project's. Blue's private notes stay outside `Mako/`. The note layout follows basic-memory (D-125), and S48 is finished within the review runs he already gave (two left of the three he allowed on 2026-12-17). | "Layout approved. Every project gets its own folder, Mako/Projects/<project>/, for projects inside and outside Mako. Shared notes go in Mako/Shared/, next to Projects, because basic-memory refuses a project folder inside another project's folder. An agent reads Mako/Shared plus its own project's folder, and no other project's. My private notes stay outside Mako/. Make the note layout follow basic-memory (D-125), then finish it within the review runs I already gave." |
+| **🤖 Claude decided: the vault repository holds only `Mako/` and the vault's own files.** Cloud agents can read `mako-vault` (step 56 part D), so his private notes are never committed: `sync` commits only `Mako/`, `AGENTS.md`, `CLAUDE.md` and `.gitignore` (S13's `Mako index.md` stays local, since it links private notes), step 56's `.gitignore` keeps the rest out, every sync and nightly tidy fails visibly while the repository tracks anything else, and a pull that would bring in a file outside them is refused, since it could overwrite a private note git ignores. His private notes then don't sync between his PCs through `mako-vault`. | Builder's reading of "My private notes stay outside Mako/" with D-142 ("ever", 2026-12-17). |
+| **🤖 Claude decided: the tidy's own files move to `Mako/System/`**, which no agent reads, because the nightly report and the logs name tasks from every project. Each project gets its own `Memory.md`, `Decisions.md` and `Handoff.md`, built from its own notes. | Builder's reading of "no other project's". |
+| **🤖 Claude decided: how a note finds its project.** A note with a PR goes in the project named after its repository, unless the config's `projects` map (in each PC's config file) names another folder or the note gives `--project`, for the tidy and for an agent's note alike; a `--task` note always gives `--project`. `recall` refuses without `--project`. | Builder's reading. |
+| **🤖 Claude decided: how far "no other project's" is enforced.** On Blue's PCs `recall` reads only the two folders; a cloud session clones only them (a sparse checkout), but the GitHub App's read access covers the whole repository, so there it is a rule, not a technical limit. A repository per project would make it one; that is a follow-up for Blue. | Builder's reading. |
+| **🤖 Claude decided: basic-memory's format, not its code.** Notes use its front matter and `- [category] content` observations, pinned at `51c2f26`; it is AGPL-3.0, so nothing is copied or installed (S90 installs its server). D-125's measured test compares the scoped recall with the whole-vault baseline (docs/decisions/OSS-memory.md). | Builder's reading of D-125 and D-126. |
 
 ## 2026-12-22: S93's injection detector becomes StackOne's Defender (D-170)
 
@@ -116,6 +164,7 @@ Blue's.
 | **🤖 Claude decided: the star cap's number is chosen in S98's own PR.** Blue said to limit the stars per project without giving a number; the row requires a cap and a visible note when stars are left out, and leaves the number to S98's builder, who measures it against the 30 fps check. | Builder's reading of "limit the stars per project". |
 | **🤖 Claude decided: S98's Needs, lane and tests.** S98 needs S18 (it replaces S18's task nodes around the shark), S80 (Blue's word, 2026-12-23) and S82 (it reads the vault as S82 does), runs in lane B after S82, and its done-when lists model-free tests for each part of Blue's design. Its PR updates docs/DESIGN-BRIEF-1.1.md's "Not in 1.1" line on zooming into a star. | Builder's reading of D-166. |
 | **🤖 Claude decided: the Brain day (checklist step 104) no longer waits for S20.** Its condition "S20 (the aquarium) merged" was met by PR #322 on 2026-12-03; after D-163 it waits for S18 and S19 only, and is a day of real work in the new tabs. It never waited for the old layout's removal, which itself needs Blue's working days on the new layout. | Builder's reading of D-163 against step 104. |
+| **🤖 Claude decided (issue #728, 2026-12-23): the aquarium tab is hidden, not removed.** Issue #728's recommended option, built under default go (D-085) with Blue's merge as his answer: the tab bar and Ctrl K show only the brain tab and the control room; the aquarium's code and tests stay, and a hand-set `"uiShowAquarium": true` in settings.json (a key the app can't write) brings it back. Checklist step 55 is closed as not needed for 1.1. | Builder's reading of D-163 ("for now, I don't see any reason we need to have it"; "Maybe in a future, we'll add it back"). |
 | **🤖 Claude decided: checklist step 55 (the aquarium trial on H1) is left as it is in this PR.** It asks for nothing until a PR asks for it, and the follow-up issue on removing or hiding the tab decides whether it is closed. | Builder's reading; the hand-off listed the files to change. |
 
 ## 2026-12-19: the approved shark's own code goes into Mako (D-162)
@@ -560,6 +609,22 @@ lines that are the builder's, not Blue's.
 | **X (Twitter) video posts are in 1.1**, added to Video Scout in PR #419 itself: `x.com`, `www.x.com`, `twitter.com`, `www.twitter.com` and `mobile.twitter.com` join `VIDEO_HOSTS` in `app/main.js` and the launch dialog's copy. They take the existing non-YouTube route (yt-dlp download, then the Gemini CLI attach, or the Claude Code route); time ranges and slices stay YouTube-only. A post that needs a signed-in account is refused visibly; Video Scout never passes cookies or credentials. | "Add it in 1.1" |
 | **🤖 Claude decided: no other X hosts.** Only the five hosts above; `mobile.x.com`, `t.co` short links and `video.twimg.com` media links stay refused (yt-dlp reads more). The five are the ones the hand-off from the Mako main chat listed; Blue's quoted words name no hosts (builder's reading). | — |
 | **🤖 Claude decided: no new plan row.** The work is in PR #419, so docs/PLAN-1.1.md records it in "Mako 1.1 scope" and its change log rather than as a session row. | — |
+
+## 2026-12-03: S48 (vault memory) is built now, and the vault syncs through Git
+
+Blue said these on 2026-12-03 in his main chat (Mako main); his words are quoted as the hand-off
+for PR #411 relayed them (not verified here: this cloud session can't see that chat). 🤖 marks
+lines that are the builder's, not Blue's; PR #411's merge approves them.
+
+| Decision | Blue's words |
+|---|---|
+| **Build S48 now, before the H1 setup day.** The code, tests and set-up steps go in PR #411; only S48's done-when (3 unattended nights on H1, a cloud agent reading the vault) waits for steps 54 and 56. | "yes, lets start building" |
+| **The vault syncs through Git:** his private `mako-vault` repository, not OneDrive. That is what lets a cloud agent read it. | "Git, 100%" |
+| **🤖 Claude decided: what a "finished task" is.** A task note is written by the agent that finished the task (`node scripts/vault-memory.js note`). The nightly tidy on H1 also writes one for every merged PR that has none, read from GitHub's public API with no token, so cloud-built work, which can't write to the vault, gets its note too. One key per task (its PR, or a task id), so one note per task. | Builder's reading of the S48 row ("each finished task writes one vault note"). |
+| **🤖 Claude decided: no Obsidian sync plug-in.** Obsidian Git 2.44.0 was pinned and scanned (China-origin check passed). But it opens a local HTTP listener and runs as a community plug-in with full vault access, and S48 needs a tested Git sync anyway. So the PC Blue edits on runs Mako's own sync every 15 minutes. The pinned plug-in stays an option (docs/decisions/OSS-memory.md). | Builder's default (D-090). |
+| **🤖 Claude decided: the Open Second Brain prototype falls back to pattern-mining.** The dream pass's import closure is 529 files and 155,821 lines, including the AI-provider stack, so it can't be isolated. The OSS record's PROTOTYPE row says to fall back to its formats in that case. | Builder's reading of Blue's verdict of 2026-11-24 ("sounds correct, go with that"). |
+| **🤖 Claude decided: how Blue is told of a failure.** A Windows toast with fixed text (a failed note, tidy or sync, a missing or failed night, Node missing). The nightly report lists every problem. A 07:43 check catches a night that never ran. Not built: a line in the commander's evening list, which is S67's prompt (follow-up). | Builder's reading of OSS-memory.md ("Blue must be visibly notified…"). |
+| **🤖 Claude decided: access.** One deploy key per PC with write access to `mako-vault` only, its passphrase held by Windows' ssh-agent service (H1 keeps no GitHub login, docs/COMMANDER.md). Cloud agents read through the Claude GitHub App only, never by adding `ABlueAgent` as a collaborator (that gives write access on a personal repository). Read-only is a rule, not a technical limit, so every pull refuses incoming changes to `.obsidian/`, Git's own files and the vault's `AGENTS.md` and `CLAUDE.md` until Blue pulls them by hand, and `.obsidian/` isn't committed. Creating keys and granting access stay Blue's step 56. | Builder's default (D-090), after review run 1 of PR #411. |
 
 ## 2026-12-03: the agent-list redesign joins 1.1; phone access goes to 1.2
 

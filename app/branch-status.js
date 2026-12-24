@@ -62,6 +62,7 @@ const REASON = Object.freeze({
   TIMED_OUT: 'git-status-timed-out',
   UNPARSEABLE: 'git-status-unparseable',
   CONFIG_CHECK_FAILED: 'git-config-check-failed',
+  CONFIG_CHANGED: 'git-config-changed',
 });
 
 // Parse porcelain v2 output (with --branch and -z) into counts. Returns null when the text isn't
@@ -150,8 +151,8 @@ async function readBranchStatus(deps, dir) {
     { encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env: gitHardening.gitEnv(baseEnv) });
   if (listed.err) return failureOf(listed, REASON.CONFIG_CHECK_FAILED);
   let env;
+  const listing = String(listed.stdout == null ? '' : listed.stdout);
   try {
-    const listing = String(listed.stdout == null ? '' : listed.stdout);
     if (!gitHardening.commandScopeApplied(listing)) {
       return { ok: false, error: REASON.CONFIG_CHECK_FAILED, detail: 'git ignored its command-line config; git 2.31 or later is needed' };
     }
@@ -162,17 +163,25 @@ async function readBranchStatus(deps, dir) {
   const r = await runGit(execFile, ['-C', dir, ...STATUS_ARGS],
     { encoding: 'utf8', timeout, maxBuffer: MAX_BUFFER, windowsHide: true, env });
   if (r.err) return failureOf(r, REASON.GIT_FAILED);
+  // Issue #809: list the config again, so a program setting added while the status ran refuses it.
+  const again = await runGit(execFile, ['-C', dir, ...gitHardening.CONFIG_LIST_ARGS],
+    { encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env: gitHardening.gitEnv(baseEnv) });
+  if (again.err) return failureOf(again, REASON.CONFIG_CHECK_FAILED);
+  let changed;
+  try { changed = gitHardening.configAddedSince(listing, String(again.stdout == null ? '' : again.stdout)); }
+  catch (e) { return { ok: false, error: REASON.CONFIG_CHECK_FAILED, detail: sliceWhole(String((e && e.message) || e), 300) }; }
+  if (changed) return { ok: false, error: REASON.CONFIG_CHANGED, detail: changed };
   const st = parseStatusV2(String(r.stdout == null ? '' : r.stdout));
   return st ? Object.assign({ ok: true }, st) : { ok: false, error: REASON.UNPARSEABLE };
 }
 
 // Read several worktrees for one renderer call. deps.authorize(path) -> { ok, dir } | { ok, reason }
 // is the main-owned membership check; a path it refuses is never handed to git. Results keep the
-// input order. At most CONCURRENCY folders are read at once (each a config listing, then the
-// status: issue #366), so a repo with many agents doesn't
+// input order. At most CONCURRENCY folders are read at once (each a config listing, the status and
+// the listing again: issues #366 and #809), so a repo with many agents doesn't
 // start a burst of them every poll.
 const MAX_PATHS = 64;
-// 8, not 4, since each folder takes two git runs: Windows CI read 21 folders in 1008 ms at 4 against
+// 8, not 4, since each folder takes several git runs (two then; three since #809): Windows CI read 21 folders in 1008 ms at 4 against
 // 473 ms for the status alone (#784, 2026-12-23).
 const CONCURRENCY = 8;
 // The `git worktree list` of each repo under projectsRoot is one git run, so it keeps #760's cap.

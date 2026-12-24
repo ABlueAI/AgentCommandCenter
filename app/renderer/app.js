@@ -46,6 +46,25 @@ async function savePreference(key, value, label) {
 }
 
 const audioModules = window.ccAudioModuleHealth.createAudioModuleHealth();
+// S96: the Connected apps screen (apps-view.js) and its one button.
+function openAppsPane(repo) {
+  return new Promise((resolve) => {
+    const name = String(repo).split(/[\\/]/).pop();
+    Promise.resolve(openInAppTerminal({ appsPane: { repo }, title: `Apps pane · ${name}`, onStarted: (res) => resolve(res) }))
+      .then((id) => { if (id === null || id === undefined) resolve({ ok: false, error: 'No pane was made (see Logs).' }); },
+        () => resolve({ ok: false, error: 'No pane was made (see Logs).' }));
+  });
+}
+const appsView = window.ccAppsView.createAppsView({
+  document,
+  api: { get: (repo) => cc.appsChoiceGet(repo), save: (req) => cc.appsChoiceSave(req) },
+  getRepo: () => state.repo,
+  openPane: (repo) => openAppsPane(repo),
+  // Main has already closed these apps panes (an app they had was unticked): their tiles go too.
+  closePanes: (ids) => { for (const id of ids) { const t = terms.get(id); if (t && typeof t.closePane === 'function') t.closePane(); } },
+  openLink: (url) => cc.openExternal(url),
+  log: (line) => appendLog(line),
+});
 const quickLinksView = window.ccQuickLinksView.createQuickLinksView({
   document,
   api: {
@@ -537,12 +556,15 @@ async function openInAppTerminal(opts = {}) {
   // Every launch and resume path funnels through here (New agent, Resume and Start fresh, the
   // Agents list, + Shell, the Dockview prototype's new pane, the Reviewer and Video Scout). Refused
   // before a pane id is reserved, so it returns null: no pane was made and no PTY was requested.
-  const pauseLabel = opts.role ? (ROLES[opts.role] ? ROLES[opts.role].label : 'an agent') : 'a shell';
+  // S96: the apps pane (only from the Connected apps button, apps-view.js). Main opens it, from the
+  // repository alone, and refuses anything that isn't Blue's own click.
+  const appsPane = opts.appsPane && typeof opts.appsPane.repo === 'string' ? { repo: opts.appsPane.repo } : null;
+  const pauseLabel = appsPane ? 'the apps pane' : opts.role ? (ROLES[opts.role] ? ROLES[opts.role].label : 'an agent') : 'a shell';
   if (pauseAll && pauseAll.refuseStart(pauseLabel)) return null;
   // S10: Maximum never runs a Claude agent on this PC (authority-choice.js). No pane is created and
   // no PTY is requested: the task goes to a cloud session instead, through the vetted open-external
   // path. Main refuses a Claude pane at Maximum as well (app/authority-level.js).
-  if (window.ccAuthorityChoice.routeLaunch(opts, state.authority) === 'cloud') {
+  if (!appsPane && window.ccAuthorityChoice.routeLaunch(opts, state.authority) === 'cloud') {
     appendLog('[authority] Maximum: no local Claude pane started; opening a cloud session (claude.ai/code). Start the task there.\n');
     Promise.resolve(cc.openExternal(window.ccAuthorityChoice.CLOUD_SESSION_URL))
       .then((r) => { if (!r || r.ok !== true) appendLog(`[authority] could not open claude.ai/code: ${(r && r.reason) || 'unknown'}\n`); })
@@ -550,8 +572,8 @@ async function openInAppTerminal(opts = {}) {
     return;
   }
   const { worktree, title, claudeVideoScout } = opts;
-  const cli = opts.cli || opts.agent || null;
-  const role = (opts.role && ROLES[opts.role]) ? opts.role : null;
+  const cli = appsPane ? 'claude' : (opts.cli || opts.agent || null);
+  const role = !appsPane && (opts.role && ROLES[opts.role]) ? opts.role : null;
   // The return value is the pane id (or null when no pane was made), which the Dockview host needs.
   // A caller that must know whether main started the PTY (session recovery) passes `onStarted`: it
   // is called exactly once for every returned id, with main's acknowledgement (`{ ok: true, id }`)
@@ -598,9 +620,16 @@ async function openInAppTerminal(opts = {}) {
   if (window.ccPaneHeader) {
     const wt = worktree ? state.worktrees.find((w) => w.path === worktree) : null;
     const headerOpts = { cli, readOnly: role ? ROLES[role].readOnly === true : false, fenced: role ? ROLES[role].fenced === true : false, authority: state.authority, branch: wt && wt.branch ? wt.branch : '' };
-    window.ccPaneHeader.mountTags(document, pane.querySelector('.term-head'), window.ccPaneHeader.describeTags(headerOpts));
+    // S96: the apps pane names its apps; a pane that starts Claude Code says "apps off". The apps pane has no
+    // authority level (its own tool list is its fence), so it shows only its apps.
+    // Only where it is true: no "apps off" on a shell, Codex or Gemini pane (pane-header.js).
+    const appsTag = window.ccPaneHeader.describeAppsTag({ appsPane: appsPane !== null,
+      startsClaude: window.ccPaneHeader.startsClaude({ cli, role, videoScout: opts.videoScout === true, claudeVideoScout: !!claudeVideoScout }) });
+    window.ccPaneHeader.mountTags(document, pane.querySelector('.term-head'),
+      appsPane ? [appsTag] : [...window.ccPaneHeader.describeTags(headerOpts), ...(appsTag ? [appsTag] : [])]);
     // #503: a High launch says in the Logs tab that Claude Code starts it in default mode.
     authorityNotice = window.ccPaneHeader.launchNotice(headerOpts);
+    if (appsPane) authorityNotice = null; // the apps pane has no authority level
   } else {
     appendLog('[pane-header] pane-header.js is missing; the header shows no branch or authority\n');
   }
@@ -930,6 +959,7 @@ async function openInAppTerminal(opts = {}) {
     }
     else cancelPty();
     if (modeSwitch) modeSwitch.noteExit('the pane closed');
+    if (appsPane) appsView.paneClosed(id); // S96: the Connected apps screen says its apps are off
     term.dispose(); pane.remove(); terms.delete(id);
     agentPaneStatus.delete(id);
     if (needsYouStrip) needsYouStrip.remove(id);
@@ -1049,7 +1079,9 @@ async function openInAppTerminal(opts = {}) {
   // Exactly one ptyStart for shell or agent launches, after the pane is visible and owned.
   // S09: `resumeSessionId` comes only from main's own offer (offerResume, above boot); main checks it again.
   ptyRequested = true;
-  const startResult = cc.ptyStart(id, { cwd: worktree, cli, role, authority: state.authority, resumeSessionId: opts.resumeSessionId, model: opts.model, effort: opts.effort, initialPrompt: opts.initialPrompt, videoScout: opts.videoScout, videoUrl: opts.videoUrl, videoModel: opts.videoModel, mediaResolution: opts.mediaResolution, analysisMode: opts.analysisMode, startOffset: opts.startOffset, endOffset: opts.endOffset, sliceRanges: opts.sliceRanges, analysisFocus: opts.analysisFocus, cols: term.cols, rows: term.rows });
+  const startResult = appsPane
+    ? cc.appsPaneOpen(id, { repo: appsPane.repo, cols: term.cols, rows: term.rows })
+    : cc.ptyStart(id, { cwd: worktree, cli, role, authority: state.authority, resumeSessionId: opts.resumeSessionId, model: opts.model, effort: opts.effort, initialPrompt: opts.initialPrompt, videoScout: opts.videoScout, videoUrl: opts.videoUrl, videoModel: opts.videoModel, mediaResolution: opts.mediaResolution, analysisMode: opts.analysisMode, startOffset: opts.startOffset, endOffset: opts.endOffset, sliceRanges: opts.sliceRanges, analysisFocus: opts.analysisFocus, cols: term.cols, rows: term.rows });
   // A refused or rejected start must not leave a Dockview panel behind: the panel would be a ghost
   // host for a terminal that never ran, and a later Save would persist it. Convergence goes through
   // the SAME idempotent close path the ✕ uses, so the panel, the observer, the xterm and the map
@@ -1076,6 +1108,7 @@ async function openInAppTerminal(opts = {}) {
       if (res?.ok !== true || res.id !== id) { onStartFailed('unexpected-response', true); return; }
       acknowledgeStart({ ok: true, id });
       if (authorityNotice) appendLog(authorityNotice);
+      if (appsPane && window.ccPaneHeader) window.ccPaneHeader.markApps(pane.querySelector('.term-head'), res.apps);
       if (!terms.has(id)) return;
       if (paneData.ptyState !== 'exited') {
         paneData.ptyState = 'running';
@@ -1596,9 +1629,34 @@ function buildDockviewHost(container) {
 // (app/session-resume.js) and checks every Resume again in pty-start, so a row here is only a
 // suggestion. Resume reopens the same role in the same folder with `claude --resume`; Start fresh
 // opens it with a new conversation; either way main stops offering that session.
+// The first screen's "N panes to resume" button (#resumeBanner). Mako opens on the Agents screen
+// (or the brain tab), while the offer lives on the Terminals screen, so Blue saw "nothing to resume"
+// (2026-12-23). The banner sits outside the top bar, which the three-tab layout hides off the control
+// room, so it shows on every tab. A click goes to the control room's Terminals screen and focuses the
+// offer's first button.
+function showResumeBanner(n) {
+  const banner = $('#resumeBanner');
+  const btn = $('#resumeBannerBtn');
+  if (!banner || !btn) return;
+  banner.hidden = !(n > 0);
+  btn.textContent = n > 0 ? window.ccSessionResumeView.countLabel(n) : '';
+}
+// It focuses the first Resume button that can be pressed, never the offer's "Not now" (which
+// would dismiss every pane on Enter), and says in Logs why when there is none.
+function openResumeOffer() {
+  if (!goToView('terminals', 'Terminals')) return false;
+  const host = $('#resumeHost');
+  const target = host && host.querySelector('.resume-row button.accent:not([disabled])');
+  if (target) { target.scrollIntoView({ block: 'nearest' }); target.focus(); return true; }
+  const waiting = host && host.querySelector('.resume-row button.accent');
+  appendLog(waiting ? '[resume] a pane is still starting\n' : '[resume] nothing left to resume\n');
+  return false;
+}
 async function offerResume() {
   const host = $('#resumeHost');
   if (!host || !window.ccSessionResumeView) return;
+  const bannerBtn = $('#resumeBannerBtn');
+  if (bannerBtn) bannerBtn.onclick = openResumeOffer;
   const dismiss = async (row) => {
     try {
       const result = await cc.sessionResumeDismiss(row.sessionId);
@@ -1645,6 +1703,7 @@ async function offerResume() {
     onFresh: (row) => launch(row, false),
     onDismiss: dismiss,
     onLaunchError: () => appendLog('[resume] could not start the pane\n'),
+    onCount: showResumeBanner,
   });
   let offer = null;
   try { offer = await cc.sessionResumeOffer(); } catch { offer = null; }
@@ -1768,6 +1827,15 @@ function fillSafePhraseSettings() {
   if (!body || !window.ccSafePhraseView) { appendLog('[safe-phrase] the Settings box could not be placed; Tier 3 stays refused until a phrase is set\n'); return; }
   window.ccSafePhraseView.mountSettingsBox(document, body, cc, appendLog);
 }
+// S95: the build mode switch in the top bar, next to Pause all (build-mode-switch.js). It names the
+// rail repository by its folder name, as main's build-mode channels take it.
+let buildModeSwitch = null;
+function buildModeRepo() { return state.repo ? String(state.repo).split(/[\\/]/).pop() : ''; }
+function mountBuildModeSwitch() {
+  const slot = $('#makoStatusSlot');
+  if (!slot || !window.ccBuildModeSwitch) { appendLog('[build-mode] the top-bar switch could not be placed; the mode in force still applies to every lane start\n'); return; }
+  buildModeSwitch = window.ccBuildModeSwitch.mount(document, slot, cc, buildModeRepo, appendLog);
+}
 function fillGeneralSettings() {
   const body = $('#makoSettings-general-body');
   const theme = $('#themeSelect');
@@ -1795,6 +1863,7 @@ function fillGeneralSettings() {
   window.addEventListener('mako-shell-change', () => { pick.value = theme.value; });
 }
 function startShell(settings) {
+  storedSharkView = settings ? settings.uiSharkView : undefined;
   try {
     shell = window.ccShellNav.createShell({
       doc: document, win: window, tokens: window.ccUiTokens,
@@ -1817,7 +1886,7 @@ function startShell(settings) {
     for (const a of ['data-mako-layout', 'data-mako-view', 'data-mako-tab', 'data-mako-quiet', 'data-mako-paused']) document.documentElement.removeAttribute(a);
     const shellHost = $('#makoShell'); if (shellHost) shellHost.hidden = true;
     const controlHost = $('#makoPanel-control'); if (controlHost) controlHost.hidden = false;
-    appendLog(`[shell] REFUSED: the three-tab shell did not start (${window.ccShellNav ? window.ccShellNav.reasonOf(e) : 'shell-module-missing'}${e && e.kind ? `, ${e.kind}` : ''}); the old layout stays\n`);
+    appendLog(`[shell] REFUSED: the tab shell did not start (${window.ccShellNav ? window.ccShellNav.reasonOf(e) : 'shell-module-missing'}${e && e.kind ? `, ${e.kind}` : ''}); the old layout stays\n`);
     const btn = $('#makoSettingsTopbar');
     if (btn) btn.onclick = () => { appendLog('[shell] Settings is unavailable: the shell did not start (see the line above)\n'); document.querySelector('.tab[data-tab="logs"]').click(); };
     return;
@@ -1826,6 +1895,7 @@ function startShell(settings) {
   if (settingsBtn) settingsBtn.onclick = () => shell.openSettings();
   fillGeneralSettings();
   fillSafePhraseSettings();
+  mountBuildModeSwitch();
   try {
     emblemRail = window.ccEmblemRail.createEmblemRail({
       doc: document, host: $('#makoRail'), log: (line) => appendLog(line),
@@ -1842,7 +1912,9 @@ function startShell(settings) {
     appendLog('[shell] REFUSED: the repo emblem rail did not start (rail-start-failed); use the repo picker\n');
   }
   startBrainStage();
-  startAquarium();
+  // #728: the aquarium tab is hidden (D-163 moved it to 1.2), so its tank starts only when a hand
+  // edit of settings.json shows the tab again (shell-nav.js shownTabs). Hidden, nothing is logged.
+  if (shell && shell.tabs().includes('aquarium')) startAquarium();
   // Coming back to the control room: its terminals were display:none, so refit the classic grid
   // (docked panes refit through their own observers).
   window.addEventListener('mako-shell-change', (e) => {
@@ -1982,29 +2054,45 @@ function brainMarksShow(conv, records) {
   if (!brainStage.setMarks(words)) appendLog('[brain] REFUSED: the node marks were malformed (marks-malformed)\n');
 }
 // S81 (S2): the shark's state is Mako's own, one of four: Listening while Blue holds Ctrl Space,
-// Thinking while Blue's newest message in the Composer log has no reply, else Idle. Speaking comes
-// with Mako's voice (the conductor, S51). The log part is kept from the last good read; a refused
-// read drops it, so a stale Thinking never stays.
+// Speaking while Mako's voice plays (tts.js reports 'speaking'), Thinking while Blue's newest
+// message in the Composer log has no reply, else Idle. The log part is kept from the last good
+// read; a refused read drops it, so a stale Thinking never stays.
 let sharkListening = false;
+let sharkSpeaking = false;
+// The glow's level while Mako speaks. tts.js plays through Audio elements and reports no loudness,
+// so the level is steady (the shark brightens, the glow doesn't follow each word yet).
+const SHARK_VOICE_LEVEL = 0.6;
 let sharkLogRecords = [];
 let sharkStateFailed = false;
 const SHARK_WORDS = { idle: 'Idle', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking' };
 function sharkStateApply() {
   const conv = window.ccBrainConversation;
-  let state = sharkListening ? 'listening' : 'idle';
+  const live = sharkListening ? 'listening' : (sharkSpeaking ? 'speaking' : 'idle');
+  let state = live;
   if (conv && typeof conv.sharkState === 'function') {
     try {
-      state = conv.sharkState(sharkLogRecords, { listening: sharkListening });
+      state = conv.sharkState(sharkLogRecords, { listening: sharkListening, speaking: sharkSpeaking });
       sharkStateFailed = false;
     } catch {
       // Logged once per failure run, not every 5-second refresh.
-      if (!sharkStateFailed) appendLog('[brain] REFUSED: the shark\'s state could not be read from the log (shark-state-failed); it shows Idle\n');
+      if (!sharkStateFailed) appendLog('[brain] REFUSED: the shark\'s state could not be read from the log (shark-state-failed); it shows Listening, Speaking or Idle, never Thinking\n');
       sharkStateFailed = true;
     }
   }
-  if (!Object.prototype.hasOwnProperty.call(SHARK_WORDS, state)) state = sharkListening ? 'listening' : 'idle';
-  if (sharkClock) sharkClock.setState(state);
+  if (!Object.prototype.hasOwnProperty.call(SHARK_WORDS, state)) state = live;
+  if (sharkClock) {
+    sharkClock.setState(state);
+    if (typeof sharkClock.setVoiceLevel === 'function') sharkClock.setVoiceLevel(state === 'speaking' ? SHARK_VOICE_LEVEL : 0);
+  }
   if (brainStage) brainStage.setShark({ state: SHARK_WORDS[state] });
+}
+// S81 (S2): Mako's voice status from tts.js. Only 'speaking' is Speaking; synthesizing, loading,
+// an error and idle are not, so a failed or stopped voice never leaves the shark Speaking.
+function sharkVoiceStatus(st) {
+  const now = st === 'speaking';
+  if (now === sharkSpeaking) return;
+  sharkSpeaking = now;
+  sharkStateApply();
 }
 function brainConvoRefused(reason) {
   if (brainStage && typeof brainStage.setMarks === 'function') brainStage.setMarks(new Map());
@@ -2216,6 +2304,13 @@ function refusalKind(e, fallback) {
 }
 let sharkClock = null;
 let sharkRenderer = null;
+// The saved stage view (uiSharkView: the shark, stars and glow, or stars only), read in startShell;
+// brain-stage.js checks it and owns the picker.
+let storedSharkView;
+// The shark renderer's show switches for a stage view, or null for a value not on the list.
+function sharkViewShow(view) {
+  return window.ccBrainStage ? window.ccBrainStage.sharkViewShow(view) : null;
+}
 function startShark(shape) {
   const begin = () => {
     if (sharkRenderer || !brainStage) return;
@@ -2229,6 +2324,8 @@ function startShark(shape) {
       // frame for it (under reduced motion it has stopped after its still frame).
       sharkRenderer = window.ccSharkRenderer.create({
         host: brainStage.sharkHost, shape,
+        // The stage view Blue picked (brain-stage.js SHARK_VIEWS): the shark, or only its stars and glow.
+        look: { show: sharkViewShow(brainStage.sharkView()) || { shark: true, glow: true, stars: true } },
         onError: (kind) => { if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); },
         onView: () => { if (sharkClock) sharkClock.start(); },
         // S82: a click on the shark's body opens "What Mako knows", through brain-stage.js's
@@ -2308,6 +2405,16 @@ function startBrainStage() {
       onOpenPane: (id) => aquariumRevealPane(id, 'brain-open'),
       // S82: the shark opens "What Mako knows" (V9); brain-stage.js calls this on Blue's click only.
       onShark: () => knowsToggle(),
+      // The stage view picker (the shark, stars and glow, or stars only): redraw a running shark at
+      // once (the renderer asks the clock for a frame, so it shows under reduced motion too), and
+      // save it. A shark not started yet takes it when it starts (startShark).
+      sharkView: storedSharkView,
+      onSharkView: (view) => {
+        const show = sharkViewShow(view);
+        if (!show) throw new Error('bad-shark-view');
+        if (sharkRenderer && !sharkRenderer.setLook({ show })) appendLog('[shark] REFUSED: the renderer did not take the stage view\n');
+        savePreference('uiSharkView', view, 'the stage view');
+      },
     });
   } catch (e) {
     brainStage = null;
@@ -2616,6 +2723,7 @@ async function boot() {
   agentTokenStatusCheck.read(cc.getAgentTokenStatus);
   await refreshRepos();
   cc.onPtyExit(async ({ id, closed }) => {
+    appsView.paneClosed(id); // S96: an apps pane that exited has its apps off (main removed its list)
     const t = terms.get(id);
     if (t && !closed) {
       t.ptyState = 'exited';
@@ -3034,6 +3142,7 @@ function setupTTSControls() {
     if (stopBtn) stopBtn.classList.toggle('hidden', st !== 'speaking' && st !== 'synthesizing' && st !== 'loading');
     if (st === 'error' && detail) appendLog('[tts] ' + detail + '\n');
     if (st === 'ready' && detail) appendLog('[tts] engine ready: ' + detail + '\n');
+    sharkVoiceStatus(st);
   });
 }
 
@@ -3085,6 +3194,8 @@ async function onRepoChange(repo) {
     renderAgents();
   }
   if (shell) shell.refreshScope();   // S66: the scope stripe names the repo in use
+  void appsView.refresh();            // S96: the Connected apps screen follows the selected project
+  if (buildModeSwitch) buildModeSwitch.refresh(); // S95: the switch shows this repo's mode
   refreshEmblemRail();
   aquariumSync();                     // S20: the tank is named after the repo in use
   github.disabled = !state.githubUrl;
@@ -3326,20 +3437,29 @@ function agentRefreshFailedNote(className) {
   return note;
 }
 
+// Issue #405: what Remove sends for a worktree, or null when Mako can't remove it. An agent Mako
+// created in its own worktree folder is named by its record's id (main finds the folder itself);
+// an older <repo>-<task> sibling by its task name.
+function removeTargetOf(wt) {
+  if (wt.record && typeof wt.record.id === 'string' && wt.record.id) return { id: wt.record.id };
+  const task = taskOf(wt);
+  return task ? { task } : null;
+}
+
 // S73: live rows by status ("Needs you", "Working", "Idle"), at most MAX_VISIBLE_LIVE showing and the
 // rest scrolling inside the list; then the collapsed groups ("Automatic", "Other apps", "Finished"),
 // whose open state is remembered. A closed group renders no rows.
 function agentRowFor(item) {
   const wt = item.wt;
-  const task = taskOf(wt);
+  const target = removeTargetOf(wt);
   // wt.branch / wt.path / the label are git- or user-derived — built with safe DOM APIs, never
-  // innerHTML (finding #1). removable=false (a folder that isn't a <repo>-<task> sibling, including
-  // Mako's own worktree folder) disables Remove rather than sending an unvalidatable name (finding M1).
+  // innerHTML (finding #1). removable=false (a folder Mako did not create: no record and not a
+  // <repo>-<task> sibling) disables Remove rather than sending an unvalidatable name (finding M1).
   const row = agentDom.buildAgentRow(document, {
     status: item.status, colorClass: 'idle', label: item.label, name: item.label.text, path: wt.path,
-    provider: item.provider, removable: !!task,
+    provider: item.provider, removable: !!target,
   });
-  if (task) row.querySelector('.x').onclick = () => removeAgent(task);
+  if (target) { const x = row.querySelector('.x'); x.onclick = () => removeAgent(target, x); }
   trackBranchStatusNode(wt.path, row);
   // Issue #479: kept by worktree path, so focus on its Remove button survives a rebuild.
   if (!agentRows.has(wt.path)) agentRows.set(wt.path, row);
@@ -3446,12 +3566,12 @@ function toggleAgentGroup(id) {
 // are in view; the rest scroll inside the grid.
 function agentCardFor(item, group) {
   const wt = item.wt;
-  const task = taskOf(wt);
+  const target = removeTargetOf(wt);
   // wt.branch / wt.path are git-derived — build with safe DOM APIs, never innerHTML (finding #1).
-  // removable=false disables the card's Remove button for non-<repo>-<task> folders (finding M1).
+  // removable=false disables the card's Remove button for a folder Mako did not create (finding M1).
   const card = agentDom.buildAgentCard(document, {
     status: item.status, colorClass: 'idle', label: item.label, branchText: item.label.text, path: wt.path,
-    provider: item.provider, removable: !!task,
+    provider: item.provider, removable: !!target,
   });
   if (group) card.setAttribute('data-group', group);
   card.querySelectorAll('[data-act]').forEach((b) => {
@@ -3463,7 +3583,7 @@ function agentCardFor(item, group) {
       else if (act === 'scout') openInAppTerminal({ worktree: wt.path, role: 'codebase-scout', cli: 'claude' });
       else if (act === 'code') cc.openVscode(wt.path);
       else if (act === 'term') cc.openTerminal(wt.path);
-      else if (act === 'rm') { if (task) removeAgent(task); } // disabled button won't fire; guard anyway
+      else if (act === 'rm') { if (target) removeAgent(target, b); } // disabled button won't fire; guard anyway
     };
   });
   agentCards.set(wt.path, card);
@@ -3516,11 +3636,26 @@ const agentCards = new Map();
 // The sidebar rows on screen by worktree path (issue #479), rebuilt by every renderAgentList.
 const agentRows = new Map();
 
-async function removeAgent(task) {
+// Issue #405: the agents whose Remove is running, so a second click starts nothing.
+const removingAgents = new Set();
+
+async function removeAgent(target, button) {
   // Normalized contract: remove-agent returns { ok, error? }. On refusal (e.g. a bypassed renderer
   // sent an invalid name), surface it the same way worktreeOk() does on the create side — log +
-  // alert — instead of silently swallowing it (finding L3).
-  const res = await cc.removeAgent({ repo: state.repo, task });
+  // alert — instead of silently swallowing it (finding L3). target is { id } or { task }
+  // (removeTargetOf). The clicked button is disabled while it runs (main refuses a second request
+  // for the same id too).
+  const key = target.id ? `id:${target.id}` : `task:${target.task}`;
+  if (removingAgents.has(key)) return;
+  removingAgents.add(key);
+  if (button) button.setAttribute('disabled', '');
+  let res;
+  try { res = await cc.removeAgent(Object.assign({ repo: state.repo }, target)); }
+  catch (error) { res = { ok: false, error: (error && error.message) || String(error) }; }
+  finally {
+    removingAgents.delete(key);
+    if (button) button.removeAttribute('disabled');
+  }
   if (res && res.ok === false) {
     appendLog(`[agent] remove refused: ${res.error || 'unknown error'}\n`);
     alert(`Could not remove the worktree:\n\n${res.error || 'unknown error'}`);
@@ -3683,6 +3818,7 @@ function wireUi() {
   });
   setupLibrary();   // V5b2: wire the Library controls (refresh / filters / sort / copy / maximize)
   quickLinksView.mount();
+  appsView.mount();
   usageView.mount();
   // Builds the controlled-run bar into #admissionHost. With no run configured `admissionView` is null
   // and this line does nothing at all — no element, no handler, no listener.

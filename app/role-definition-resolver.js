@@ -165,10 +165,13 @@ function createRoleDefinitionResolver(deps) {
     const singlePreToolUse = events.length === 1 && pre?.length === 1 && pre[0].hooks.length === 1;
     // Use Claude's session settings for the checked fence hook. CLI agents keep
     // the role definition and its tool list, and the settings flag owns the hook.
-    const settingsArg = events.length ? encodeRoleArg({ disableAllHooks: false, hooks: parsed.events }) : null;
+    // S96: `settings` keeps the same object unencoded, so main can merge the apps-off switches into
+    // the launch's one `--settings` (app/connector-launch.js) and encode the result once.
+    const settings = events.length ? { disableAllHooks: false, hooks: parsed.events } : null;
+    const settingsArg = settings ? encodeRoleArg(settings) : null;
     if (roleArg.length + (settingsArg?.length || 0) > MAX_ROLE_ARG_LENGTH) return refuse(REASON.ROLE_ARG_TOO_LONG);
     // `tools` lets main compare a read-only role's deployed list with the expected one (#524).
-    return { ok: true, text, path: file, scope: 'user', roleArg, settingsArg, singlePreToolUse, tools: parsed.tools.slice() };
+    return { ok: true, text, path: file, scope: 'user', roleArg, settingsArg, settings, singlePreToolUse, tools: parsed.tools.slice() };
   }
 
   return { resolve, assertNoManagedScope };
@@ -191,4 +194,5 @@ module.exports = {
   ROLE_ARG_ENV,
   ROLE_SETTINGS_ENV,
   createRoleDefinitionResolver,
+  encodeRoleArg,
 };

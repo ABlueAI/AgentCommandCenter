@@ -159,7 +159,7 @@ const SCENARIOS = [
   {
     id: 'three-tab-shell',
     steps: [81],
-    title: 'the three tabs, Ctrl K to Logs, Esc, a repo emblem, and the old-layout setting held after a restart',
+    title: 'the two tabs (the aquarium hidden, #728), Ctrl K to Logs, Esc, a repo emblem, and the old-layout setting held after a restart',
     async run(ctx) {
       const alpha = ctx.repo('alpha');
       const beta = ctx.repo('beta');
@@ -170,8 +170,11 @@ const SCENARIOS = [
         tab: document.documentElement.getAttribute('data-mako-tab'),
         selected: (document.querySelector('[role=tab][aria-selected=true]') || {}).id || null,
       }));
-      ctx.check('it opens in the three-tab layout on the control room', JSON.stringify(await root()) === JSON.stringify({ layout: 'tabs', tab: 'control', selected: 'makoTab-control' }), JSON.stringify(await root()));
-      for (const t of ['brain', 'aquarium', 'control']) {
+      ctx.check('it opens in the tab layout on the control room', JSON.stringify(await root()) === JSON.stringify({ layout: 'tabs', tab: 'control', selected: 'makoTab-control' }), JSON.stringify(await root()));
+      // #728: the aquarium tab is hidden by default (D-163), so only two tabs are there.
+      const tabIds = await m.page.evaluate(() => Array.from(document.querySelectorAll('[role=tab]')).map((b) => b.getAttribute('data-mako-tab')));
+      ctx.check('the tab bar holds the brain tab and the control room, with no aquarium', JSON.stringify(tabIds) === JSON.stringify(['brain', 'control']), JSON.stringify(tabIds));
+      for (const t of ['brain', 'control']) {
         await m.page.click(`#makoTab-${t}`);
         const r = await root();
         const panelShown = await m.page.locator(`[role=tabpanel][aria-labelledby="makoTab-${t}"]`).first().isVisible();
@@ -614,7 +617,41 @@ const SCENARIOS = [
         JSON.stringify(leftOpen.map((r) => r.stopReason)));
 
       m = await ctx.launch();
-      await openView(m, 'terminals');
+      // The first screen, before any click, shows "2 panes to resume" (Blue, 2026-12-23: "there is
+      // nothing to resume", when the offer was only on the Terminals screen). Its click opens the offer.
+      const bannerUp = await m.waitFor(() => {
+        const b = document.getElementById('resumeBanner');
+        const btn = document.getElementById('resumeBannerBtn');
+        return !!b && !b.hidden && b.offsetParent !== null && !!btn && btn.textContent === '2 panes to resume';
+      }, null, 'the first screen\'s resume button').then(() => true, () => false);
+      ctx.check('the first screen shows "2 panes to resume" before any click', bannerUp,
+        await m.page.evaluate(() => { const b = document.getElementById('resumeBanner'); return b ? `hidden=${b.hidden} text=${b.textContent.trim()}` : 'no #resumeBanner'; }));
+      // Its click works from the brain tab and from Settings, and focuses a Resume button, never the
+      // offer's "Not now" (Enter there would dismiss both panes for good).
+      const where = () => m.page.evaluate(() => {
+        const t = document.querySelector('.tab.active');
+        const f = document.activeElement;
+        return `tab=${document.documentElement.getAttribute('data-mako-tab')} view=${document.documentElement.getAttribute('data-mako-view')} screen=${t ? t.dataset.tab : 'none'} focus=${f ? f.textContent : 'none'}`;
+      });
+      const landed = () => m.waitFor(() => {
+        const root = document.documentElement;
+        const t = document.querySelector('.tab[data-tab="terminals"]');
+        const f = document.activeElement;
+        return root.getAttribute('data-mako-view') !== 'settings' && root.getAttribute('data-mako-tab') !== 'brain'
+          && !!t && t.classList.contains('active') && !!f && f.textContent === 'Resume' && !!f.closest('#resumeHost .resume-row');
+      }, null, 'the offer after the button').then(() => true, () => false);
+      const bannerShown = () => m.waitFor(() => {
+        const b = document.getElementById('resumeBanner');
+        return !!b && !b.hidden && b.offsetParent !== null;
+      }, null, 'the resume button').then(() => true, () => false);
+      await m.page.click('#makoTab-brain');
+      ctx.check('on the brain tab the resume button still shows', await bannerShown(), await where());
+      await m.page.click('#resumeBannerBtn');
+      ctx.check('clicking it from the brain tab opens Terminals with a Resume button focused, not "Not now"', await landed(), await where());
+      await m.page.click('#makoSettingsOpen');
+      ctx.check('with Settings open the resume button still shows', await bannerShown(), await where());
+      await m.page.click('#resumeBannerBtn');
+      ctx.check('clicking it from Settings closes Settings and opens Terminals with a Resume button focused', await landed(), await where());
       const rowsUp = await m.waitFor(() => document.querySelectorAll('#resumeHost button').length >= 4, null, 'the offer')
         .then(() => true, () => false);
       ctx.check('after a restart the offer lists both panes', rowsUp, JSON.stringify(await m.page.$$eval('#resumeHost button', (ns) => ns.map((n) => n.textContent))));
@@ -635,6 +672,10 @@ const SCENARIOS = [
       const otherId = ids.find((x) => x !== resumedId);
       ctx.check('Start fresh opens the other one with a new --session-id and no --resume',
         !!fresh && UUID.test(freshId || '') && !ids.includes(freshId) && argAfter(fresh.argv, '--resume') === undefined, fresh ? fresh.argv.join(' ') : 'no call');
+      const bannerGone = await m.waitFor(() => document.getElementById('resumeBanner').hidden === true, null, 'the resume button going away')
+        .then(() => true, () => false);
+      ctx.check('once both are answered the first screen\'s resume button is gone', bannerGone,
+        await m.page.evaluate(() => document.getElementById('resumeBannerBtn').textContent));
       const answered = await waitRecord((r) => r.sessionId === otherId && r.offered === true);
       ctx.check('Start fresh stops offering the old session', !!answered, JSON.stringify(records().find((r) => r.sessionId === otherId)));
       const reopened = await waitRecord((r) => r.sessionId === resumedId && r.stoppedAt === null);

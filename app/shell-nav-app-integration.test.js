@@ -3,7 +3,7 @@
 //
 // S66's end-to-end gate (docs/DESIGN-BRIEF-1.1.md section 9, "S66"), measured in a REAL Electron
 // renderer running the real index.html, preload.js, app.js and shell-nav.js
-// (shell-nav-app-harness.js; only main is stubbed). It checks: the three tabs switch by click and
+// (shell-nav-app-harness.js; only main is stubbed). It checks: the tabs switch by click and
 // by keyboard; each tab sets its colour set on the app root; Ctrl K opens the palette and Esc closes
 // it; the Settings page opens; "Use the old layout" applies at once and comes back after a restart;
 // a shell that can't start refuses visibly and leaves the old layout usable; and no PTY starts and
@@ -93,8 +93,8 @@ eq(f.initialSelected, 'control', 'first run selects the control room');
 eq(f.initial && f.initial.surface, '#0a0a0b', 'the control room\'s surface colour is on the app root');
 assert(f.headerShown === true && f.controlShown === true && f.topbarShown === true, 'tab bar, today\'s layout and its top bar are visible on the control room');
 assert(f.brainShown === false, 'the brain frame is hidden while on the control room');
-eq(f.tabCount, 3, 'three tabs');
-eq(f.tabIndexes, ['-1', '0', '-1'], 'only the selected tab is in the Tab order (roving tabindex)');
+eq(f.tabCount, 2, 'two tabs: the aquarium is hidden by default (#728, D-163)');
+eq(f.tabIndexes, ['-1', '0'], 'only the selected tab is in the Tab order (roving tabindex)');
 assert(/^No repo selected · Control room · /.test(f.stripeNoRepo || ''), 'with no repo, the scope stripe says so');
 
 process.stdout.write('\ntabs switch by click and keyboard, and each sets its colours\n');
@@ -107,17 +107,20 @@ eq(f.pttNoticeAfterRelease, f.pttNotice, 'letting go keeps the refusal (no false
 assert(f.rightPrevented === true, 'Right arrow is handled by the tablist');
 eq(f.afterRight, 'control', 'Right moves to the control room');
 eq(f.focusAfterRight, 'makoTab-control', 'focus follows the selected tab');
-eq(f.afterEnd, 'aquarium', 'End selects the last tab');
-eq(f.afterEndRoot && f.afterEndRoot.surface, '#05191a', 'the aquarium\'s surface colour is applied');
-assert(f.aquariumShown === true, 'the aquarium frame shows');
+eq(f.afterEnd, 'control', 'End selects the last tab, the control room');
+eq(f.afterEndRoot && f.afterEndRoot.surface, '#0a0a0b', 'the control room\'s surface colour is applied');
+assert(f.aquariumGone === true, '#728: no aquarium tab, frame or tank is in the page by default');
 eq(f.afterHome, 'brain', 'Home selects the first tab');
-eq(f.afterLeftWrap, 'aquarium', 'Left from the first tab wraps to the last');
-assert((f.saves || []).some((s) => s.uiTab === 'aquarium'), 'the selected tab is saved with the settings');
+eq(f.afterLeftWrap, 'control', 'Left from the first tab wraps to the last');
+assert((f.saves || []).some((s) => s.uiTab === 'brain'), 'the selected tab is saved with the settings');
+eq(f.paletteTabCommands, ['Go to Brain', 'Go to Control room'], '#728: Ctrl K offers only the two shown tabs');
+eq(f.aquariumLog, [], '#728: the hidden aquarium does not start, so nothing of it is in Logs');
+eq(f.falseFlagLogged, false, '#728: a hand-set "uiShowAquarium": false hides the tab with no "not recognised" line');
 eq(f.fontsLoaded, [1, 1], 'Inter and Cascadia Code load from the app (shipped, not fetched)');
 assert(/^"?Mako Inter"?/.test(f.bodyFont || ''), 'the three-tab layout uses Inter');
 assert(f.permissionBorder === true, 'the shared In-focus card renders a permission prompt as a red card');
 assert(f.permissionAllowDisabled === true, 'an unwired card action is disabled in the real page');
-eq(f.focusRing, { id: 'makoTab-aquarium', style: 'solid', width: '2px', color: 'rgb(159, 230, 255)' }, 'a real arrow key moves to the next tab, which shows the 2 px focus ring in its tab\'s focus colour');
+eq(f.focusRing, { id: 'makoTab-brain', style: 'solid', width: '2px', color: 'rgb(169, 188, 255)' }, 'a real arrow key moves on (from the control room it wraps to the brain tab), which shows the 2 px focus ring in its tab\'s focus colour');
 eq(f.ptyStart, 0, 'no PTY started');
 
 process.stdout.write('\nCtrl K palette\n');
@@ -162,6 +165,11 @@ eq(p.ptyStart, 0, 'no PTY started');
 
 process.stdout.write('\nSettings page and the old layout\n');
 const s = S.settings || {};
+eq(s.parkedTab, 'control', '#728: a remembered aquarium tab opens the control room while the tab is hidden');
+assert(s.parkedLogged === true, 'and Logs says the aquarium tab is hidden until 1.2');
+assert(s.parkedRefusalLogged === true, 'and a refused setTab says the tab is hidden, not unknown');
+assert(s.badFlagLogged === true, 'a stored uiShowAquarium that is not true is reported, and the tab stays hidden');
+eq(s.parkedSetTab, false, 'and the aquarium tab can\'t be selected');
 assert(s.view === 'settings' && s.settingsShown === true && s.controlShownInSettings === false, 'the Settings page opens in place of the tab');
 eq(s.focusInSettings, 'makoSettingsTitle', 'focus moves to the Settings title');
 eq(s.sections, ['Layout', 'Today\'s settings', 'Shortcuts', 'Shark', 'Quiet hours', 'Repos and emblems', 'Voice', 'Keys', 'Safe phrase'], 'the Settings page has its sections');
@@ -191,6 +199,22 @@ assert(r.headerShown === false && r.controlShown === true && r.brainShown === fa
 assert(r.paletteShown === true && r.offersTabs === true, 'Ctrl K still works and offers the three-tab layout');
 assert(r.settingsFromTopbar === true && r.boxChecked === true, 'the top bar\'s Settings button opens the page, with the switch on');
 
+process.stdout.write('\ntop bar: the build mode button at 1280, 1306 and 1600 wide, usage at 95%\n');
+{
+  const sizes = (S.buildModeWidth && S.buildModeWidth.sizes) || [];
+  eq(sizes.map((x) => `${x.width}:${x.mode}`), ['1280:full_tilt', '1280:off', '1306:full_tilt', '1306:off', '1600:full_tilt', '1600:off'], 'each width is checked with full tilt and off');
+  for (const x of sizes) {
+    const at = `${x.width} wide (inner ${x.innerWidth}), ${x.mode}`;
+    assert(x.innerWidth === x.width, `${at}: the window is that wide inside`);
+    assert(x.textOk === true && x.warnOk === true, `${at}: the button reads "${x.text}" and the usage chip shows its 90% warning`);
+    assert(x.lines === 1 && x.clipped === false, `${at}: the label stays on one line, uncut (lines ${x.lines}, height ${x.height})`);
+    assert(x.inside === true, `${at}: the button stays inside the top bar, top, bottom and right`);
+  }
+  const d = (S.buildModeWidth && S.buildModeWidth.dialog) || {};
+  assert(d.steadyEnds === false && d.fullEnds === true, `the date box hides for steady and shows for full tilt (steady ${d.steadyEnds}, full tilt ${d.fullEnds})`);
+  assert(d.byHandShown === true && d.byHand === 'Mako main applies this by hand for now; the cloud workers keep running until it does.', 'the dialog says Mako main applies the mode by hand for now');
+}
+
 process.stdout.write('\ntop bar: usage chip, quiet hours and Pause all\n');
 const b = S.topBar || {};
 assert(b.pausedRestored === true && /^Paused since .+\.Resume all$/.test(b.pausedText || ''), 'a saved Pause all comes back after a restart, with Resume all');
@@ -206,12 +230,13 @@ assert(b.enableUnknown === false && b.enableQuiet === true, 'only known switches
 assert(b.quietAfterToggle === null && b.quietPressed === 'true', 'an enabled switch toggles by click (on to off, then on again)');
 assert(b.pausedInOld === true && b.quietInOld === true, 'both banners show in the old layout too');
 assert(b.usageInOldTopbar === true && b.usageBeforeTheme === 'theme-picker', 'the usage chip goes back to its old place in the old top bar');
-assert(b.quietAfterEnd === false && b.pausedAfterResume === false, 'End now and Resume all clear the banners');
+assert(b.pausedAfterSyntheticResume === true && b.syntheticResumeLogged === true, '#834: Resume all from page code (el.click()) is refused, logged, and the pause stays (got ' + JSON.stringify([b.pausedAfterSyntheticResume, b.syntheticResumeLogged]) + ')');
+assert(b.quietAfterEnd === false && b.pausedAfterResume === false, 'End now and Blue\'s own click on Resume all clear the banners');
 assert((b.saves || []).some((x) => x.uiQuietSince === null) && (b.saves || []).some((x) => x.uiPausedSince === null), 'both states are saved with the settings');
 
 process.stdout.write('\na shell that can\'t start refuses visibly and leaves the old layout untouched\n');
 const X = S.refusal || {};
-for (const [k, why] of [['mount', 'mount-missing'], ['tokens', 'tokens-missing'], ['control', 'control-panel-missing'], ['render', 'render-failed']]) {
+for (const [k, why] of [['mount', 'mount-missing'], ['tokens', 'tokens-missing'], ['control', 'control-panel-missing'], ['render', 'render-failed'], ['renderHidden', 'render-failed']]) {
   const x = X[k] || {};
   assert((x.line || '').includes(`(${why}`) && /the old layout stays$/.test(x.line || ''), `${k}: the Logs tab says "${why}" and that the old layout stays`);
   assert(x.headerShown === false && x.controlShown === true && x.topbarShown === true && x.railShown === false, `${k}: today's app with its top bar; no tab bar, no rail`);
@@ -253,10 +278,11 @@ process.stdout.write('\nS19: what Pause all does to the panes (counted at the IP
 const pa = S.pauseAll || {};
 assert(pa.pauseEnabled === true, 'the Pause all button is enabled');
 eq(pa.started, 2, 'two panes started');
-eq(pa.headerTags, [], 'S19: a plain shell pane carries no branch or authority tag');
+eq(pa.headerTags, [], 'S19: a plain shell pane carries no branch or authority tag; S96: and no apps tag (Mako turns nothing off in a shell)');
 eq(pa.escWrites, [[pa.working, '\u001b']], 'Pause all sends exactly one Esc, to the working pane only');
 eq(pa.otherWrites, 0, 'and writes nothing else');
 eq(pa.kills, [], 'nothing is killed');
+eq([pa.syntheticPauseWrites, pa.syntheticPauseBanner, pa.syntheticPauseLogged], [0, false, true], '#834: Pause all from page code (el.click()) sends no Esc, does not pause, and logs its refusal');
 assert(pa.banner === true, 'the "Paused since" banner shows');
 assert(pa.logged === true, 'Logs says what was sent and that nothing was killed');
 eq(pa.startedWhilePaused, 0, 'no new pane starts while paused');
@@ -264,9 +290,12 @@ eq(pa.reservedWhilePaused, 0, 'and no pane id is reserved: the refusal comes bef
 assert(pa.refusalLogged === true, 'and the refusal is in Logs');
 eq(pa.writesOnResume, 0, 'Resume all sends nothing');
 assert(pa.bannerAfterResume === false, 'and the banner goes');
+eq([pa.keyboardPaused, pa.keyboardResumed, pa.keyboardRefusals], [true, true, 0], '#834: Enter on the focused Pause all, then on Resume all, still pauses and resumes, with no refusal');
 eq([pa.panel && pa.panel.state, pa.panel && pa.panel.hasInterrupt], ['working', true], 'S19: selecting a working pane puts its In-focus card in the right panel');
 assert(pa.panel && pa.panel.shown === pa.panel.wide, `the panel shows on a window at least 1280 px wide, and is hidden on a narrower one (wide: ${pa.panel && pa.panel.wide}, shown: ${pa.panel && pa.panel.shown})`);
-eq(pa.interruptWrites, [[pa.working, '\u001b']], 'Interrupt sends exactly one Esc, to that pane');
+eq(pa.interruptSyntheticWrites, [], 'a click from page code (isTrusted false) sends no Esc (#827 item 6)');
+assert(pa.interruptSyntheticLogged === true, 'and its refusal (not-blue-click) is in Logs');
+eq(pa.interruptWrites, [[pa.working, '\u001b']], 'Blue\'s own click on Interrupt sends exactly one Esc, to that pane');
 eq(pa.interruptKills, [], 'and kills nothing');
 eq(pa.stallTag, ['stalled · 5 failed tries|status'], 'S19: five failed turns put "stalled" in that pane\'s real header');
 

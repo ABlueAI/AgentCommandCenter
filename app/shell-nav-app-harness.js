@@ -18,7 +18,7 @@ const PRELOAD_FILE = path.join(__dirname, 'preload.js');
 const STEP_TIMEOUT_MS = 30000;
 
 const ipc = { saves: [], ptyStart: 0, reserves: 0, ptyIds: [], writes: [], kills: [], dismissed: [], terminals: [] };
-const control = { settings: {}, gate: null, release: () => {}, repos: [], saveFail: false, worktrees: [], ptyOk: false, resumeRows: null, savePreference: null };
+const control = { settings: {}, gate: null, release: () => {}, repos: [], saveFail: false, worktrees: [], ptyOk: false, resumeRows: null, savePreference: null, usage: null, buildMode: null };
 const remote = [];
 const consoleErrors = [];
 let win = null;
@@ -30,6 +30,16 @@ function withTimeout(p, ms, label) {
 }
 function progress(line) { process.stderr.write(`[shell-harness] ${line}\n`); }
 function run(source) { return withTimeout(win.webContents.executeJavaScript(source, true), STEP_TIMEOUT_MS, 'page step'); }
+// Blue's own click: a real mouse event through Electron's input pipeline (isTrusted in the page),
+// unlike el.click() from executeJavaScript, which Interrupt must refuse (#827 item 6). The same
+// helper as brain-app-harness.js realClick.
+async function realClick(selector) {
+  const at = await run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center', inline: 'center' }); const b = el.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+  if (!at) throw new Error(`realClick: nothing matches ${selector}`);
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+  win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+  win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+}
 
 // Page-side helpers, installed before boot continues past `await cc.getSettings()`.
 const PRELUDE = `(() => {
@@ -64,7 +74,8 @@ async function park() {
 }
 
 async function scenarioFirstRun() {
-  await open('firstRun', { theme: 'obsidian', projectsRoot: 'D:\\Workspace' });
+  // #728: "uiShowAquarium": false (turned back off by hand) acts like no key, with no Logs line.
+  await open('firstRun', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiShowAquarium: false });
   const booted = await run(`window.__t.waitFor(() => document.documentElement.getAttribute('data-mako-layout') === 'tabs')`);
   const r = await run(`(async () => {
     const t = window.__t;
@@ -107,7 +118,8 @@ async function scenarioFirstRun() {
     t.key('End');
     out.afterEnd = t.selectedTab();
     out.afterEndRoot = t.root();
-    out.aquariumShown = t.shown('#makoPanel-aquarium');
+    // #728: by default the aquarium tab is hidden: no tab, no frame and no tank in the page.
+    out.aquariumGone = !document.getElementById('makoTab-aquarium') && !document.getElementById('makoPanel-aquarium') && !document.getElementById('makoAquarium');
     t.key('Home');
     out.afterHome = t.selectedTab();
     t.key('ArrowLeft');
@@ -120,10 +132,18 @@ async function scenarioFirstRun() {
     out.bodyFont = getComputedStyle(document.body).fontFamily;
     // The shared In-focus card renders with the tab's tokens: a permission card is always red.
     const card = window.ccInFocusCard.buildInFocusCard(document, { state: 'permission', title: 'Allow git push?' }, {});
-    document.getElementById('makoPanel-aquarium').appendChild(card);
+    document.getElementById('makoPanel-control').appendChild(card);
     const toRgb = (hex) => 'rgb(' + [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ') + ')';
     out.permissionBorder = getComputedStyle(card).borderTopColor === toRgb('#f2606b');
     out.permissionAllowDisabled = card.querySelector('[data-action=allowOnce]').disabled;
+    card.remove();
+    // #728: the hidden aquarium never starts, so it writes nothing to Logs.
+    out.aquariumLog = t.log().split('\\n').filter((l) => l.startsWith('[aquarium]'));
+    out.falseFlagLogged = t.log().includes('stored uiShowAquarium');
+    // #728: Ctrl K offers only the two shown tabs.
+    t.key('k', { ctrlKey: true });
+    out.paletteTabCommands = Array.from(document.querySelectorAll('#makoPaletteList .mk-palette-label')).map((n) => n.textContent).filter((l) => l.startsWith('Go to '));
+    t.key('Escape');
     await t.sleep(50);
     return out;
   })()`);
@@ -133,7 +153,7 @@ async function scenarioFirstRun() {
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Right' });
   win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Right' });
   r.focusRing = await run(`(async () => {
-    await window.__t.waitFor(() => document.activeElement && document.activeElement.id === 'makoTab-aquarium', 3000);
+    await window.__t.waitFor(() => document.activeElement && document.activeElement.id === 'makoTab-brain', 3000);
     const el = document.activeElement;
     const cs = getComputedStyle(el);
     return { id: el.id, style: cs.outlineStyle, width: cs.outlineWidth, color: cs.outlineColor };
@@ -146,7 +166,9 @@ async function scenarioFirstRun() {
 }
 
 async function scenarioPalette() {
-  await open('palette', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain' }, null, ['D:\\Workspace\\AgentCommandCenter', 'D:\\Workspace\\<img src=x onerror=window.__pwned=1>']);
+  // #728: this scenario shows the aquarium tab by hand ("uiShowAquarium": true), so the three-tab
+  // keyboard, palette and sidebar paths stay covered for when 1.2 brings it back.
+  await open('palette', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain', uiShowAquarium: true }, null, ['D:\\Workspace\\AgentCommandCenter', 'D:\\Workspace\\<img src=x onerror=window.__pwned=1>']);
   await run(`window.__t.waitFor(() => document.documentElement.getAttribute('data-mako-layout') === 'tabs')`);
   const r = await run(`(async () => {
     const t = window.__t;
@@ -265,11 +287,17 @@ async function scenarioPalette() {
 }
 
 async function scenarioSettingsAndOldLayout() {
-  await open('settings', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'control' });
+  // #728: a remembered aquarium tab, with the tab hidden, opens the control room and says why.
+  await open('settings', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'aquarium', uiShowAquarium: 'true' });
   await run(`window.__t.waitFor(() => document.documentElement.getAttribute('data-mako-layout') === 'tabs')`);
   const r = await run(`(async () => {
     const t = window.__t;
     const out = {};
+    out.parkedTab = t.selectedTab();
+    out.parkedLogged = await t.waitFor(() => t.log().includes('the aquarium tab is hidden until 1.2; opening the control room'), 3000);
+    out.parkedSetTab = shell.setTab('aquarium');
+    out.parkedRefusalLogged = await t.waitFor(() => t.log().includes('refused tab "aquarium": it is hidden until 1.2'), 3000);
+    out.badFlagLogged = await t.waitFor(() => t.log().includes('stored uiShowAquarium not recognised (only true shows the aquarium tab); the tab stays hidden'), 3000);
     document.getElementById('makoSettingsOpen').click();
     out.view = t.root().view;
     out.settingsShown = t.shown('#makoSettings');
@@ -327,7 +355,7 @@ async function scenarioRestartOld() {
     out.terminalsTabShown = t.shown('.tab[data-tab=terminals]');
     t.key('k', { ctrlKey: true });
     out.paletteShown = t.shown('#makoPalette');
-    out.offersTabs = Array.from(document.querySelectorAll('#makoPaletteList [role=option] .mk-palette-label')).map((n) => n.textContent).includes('Use the three-tab layout');
+    out.offersTabs = Array.from(document.querySelectorAll('#makoPaletteList [role=option] .mk-palette-label')).map((n) => n.textContent).includes('Use the tab layout');
     t.key('Escape');
     document.getElementById('makoSettingsTopbar').click();
     out.settingsFromTopbar = t.shown('#makoSettings');
@@ -340,10 +368,21 @@ async function scenarioRestartOld() {
   return r;
 }
 
+// #834: Blue's own click on a top-bar button, a real mouse event through Electron's input pipeline
+// (isTrusted in the page), unlike el.click() from executeJavaScript, which Pause all and Resume all
+// refuse. The same method as brain-app-harness.js realClick.
+async function trustedClick(selector) {
+  const at = await run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el || el.getClientRects().length === 0) return null; el.scrollIntoView({ block: 'center', inline: 'center' }); const b = el.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+  if (!at) throw new Error(`trustedClick: nothing shown matches ${selector}`);
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+  win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+  win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+}
+
 async function scenarioTopBar() {
   // The usage chip on every tab, the two switches (shown, disabled until S18 and S19), and the
   // banners on every tab and in the old layout, restored after a restart.
-  await open('topBar', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'brain', uiPausedSince: '2026-11-24T19:05:00.000Z', uiQuietSince: 'not-a-time' });
+  await open('topBar', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'brain', uiShowAquarium: true, uiPausedSince: '2026-11-24T19:05:00.000Z', uiQuietSince: 'not-a-time' });
   await run(`window.__t.waitFor(() => document.documentElement.getAttribute('data-mako-layout') === 'tabs')`);
   const r = await run(`(async () => {
     const t = window.__t;
@@ -385,17 +424,88 @@ async function scenarioTopBar() {
     out.quietInOld = t.shown('#makoQuietBanner');
     out.usageInOldTopbar = t.shown('#usagePanel') && document.getElementById('usagePanel').parentNode.classList.contains('topbar');
     out.usageBeforeTheme = document.getElementById('usagePanel').nextElementSibling && document.getElementById('usagePanel').nextElementSibling.className;
-    // End now and Resume all clear them.
+    // End now clears quiet hours. Resume all from page code (el.click()) is refused (#834).
     document.getElementById('makoQuietEnd').click();
     document.getElementById('makoResumeAll').click();
     out.quietAfterEnd = t.shown('#makoQuietBanner');
-    out.pausedAfterResume = t.shown('#makoPausedBanner');
+    out.pausedAfterSyntheticResume = t.shown('#makoPausedBanner');
+    out.syntheticResumeLogged = await t.waitFor(() => t.log().includes('[shell] REFUSED: Resume all acts only on your own click (not-blue-click)'), 3000);
     await t.sleep(50);
     return out;
   })()`);
+  // Blue's own click on Resume all clears the banner.
+  await trustedClick('#makoResumeAll');
+  r.pausedAfterResume = await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000).then((ok) => !ok)`);
+  await run(`window.__t.sleep(50)`); // the save from that click reaches main before ipc.saves is read
   r.saves = ipc.saves.slice();
   await park();
   return r;
+}
+
+// S95: the build mode button stays on one line and inside the top bar at the sizes Mako opens
+// (1280 and 1306 wide inside) and at 1600, with usage at 95% (its warning makes the usage chip
+// wider), for full tilt and off with an end date. Before the short label, "Full tilt until
+// 2026-12-30" wrapped onto four lines and ran out of the bar, top and bottom.
+async function scenarioBuildModeWidth() {
+  const nowS = Math.floor(Date.now() / 1000);
+  control.usage = { ok: true, state: 'ok', capturedAt: Date.now(), fiveHour: { usedPercentage: 95, resetsAt: nowS + 7200 }, sevenDay: { usedPercentage: 95, resetsAt: nowS + 3 * 86400 } };
+  const modes = {
+    full_tilt: { ok: true, mode: 'full_tilt', label: 'Full tilt', ends: '2026-12-30', line: 'Full tilt until 2026-12-30', notice: null, lanes: 6 },
+    off: { ok: true, mode: 'off', label: 'Off', ends: '2026-12-26', line: 'Off until 2026-12-26', notice: null, lanes: 0 },
+  };
+  control.buildMode = modes.full_tilt;
+  await open('buildModeWidth', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'control' }, null, ['D:\\Workspace\\AgentCommandCenter']);
+  await run(`window.__t.waitFor(() => document.documentElement.getAttribute('data-mako-layout') === 'tabs')`);
+  const out = { sizes: [] };
+  for (const width of [1280, 1306, 1600]) {
+    win.setContentSize(width, 900);
+    for (const mode of ['full_tilt', 'off']) {
+      control.buildMode = modes[mode];
+      const m = await run(`(async () => {
+        const t = window.__t;
+        window.dispatchEvent(new Event('focus'));
+        const want = ${JSON.stringify(mode === 'full_tilt' ? 'Full tilt to Dec 30' : 'Off to Dec 26')};
+        const btn = () => document.getElementById('makoBuildMode');
+        const textOk = await t.waitFor(() => btn() && btn().textContent === want, 5000);
+        const warnOk = await t.waitFor(() => document.getElementById('usagePanel').classList.contains('usage-warn'), 5000);
+        await t.sleep(50);
+        const b = btn();
+        const bar = b.closest('#makoShell') || b.parentNode;
+        const r = b.getBoundingClientRect();
+        const br = bar.getBoundingClientRect();
+        const lh = parseFloat(getComputedStyle(b).lineHeight) || 20;
+        // One line: the text's own line boxes all share one top edge.
+        const range = document.createRange(); range.selectNodeContents(b);
+        const tops = new Set(Array.from(range.getClientRects()).map((x) => Math.round(x.top)));
+        return {
+          innerWidth: window.innerWidth, text: b.textContent, textOk, warnOk, lines: tops.size,
+          inside: r.left >= br.left - 0.5 && r.right <= br.right + 0.5 && r.top >= br.top - 0.5 && r.bottom <= br.bottom + 0.5 && r.right <= window.innerWidth + 0.5,
+          clipped: b.scrollWidth > b.clientWidth + 1, height: Math.round(r.height), lineHeight: lh,
+        };
+      })()`);
+      out.sizes.push({ width, mode, ...m });
+    }
+  }
+  // The dialog: the date box hides for steady and shows for full tilt (the hidden attribute must win
+  // over .mk-check's display), and the line that says Mako main applies the mode by hand.
+  out.dialog = await run(`(async () => {
+    const t = window.__t;
+    document.getElementById('makoBuildMode').click();
+    const sel = document.getElementById('makoBuildModeSelect');
+    const shownEnds = () => t.shown('label[for=makoBuildModeEnds]');
+    sel.value = 'steady'; sel.dispatchEvent(new Event('change'));
+    const steadyEnds = shownEnds();
+    sel.value = 'full_tilt'; sel.dispatchEvent(new Event('change'));
+    const fullEnds = shownEnds();
+    const byHand = document.getElementById('makoBuildModeByHand');
+    const out = { steadyEnds, fullEnds, byHand: byHand ? byHand.textContent : null, byHandShown: t.shown('#makoBuildModeByHand') };
+    document.getElementById('makoBuildModeCancel').click();
+    return out;
+  })()`);
+  control.usage = null; control.buildMode = null;
+  win.setContentSize(1440, 900);
+  await park();
+  return out;
 }
 
 async function scenarioNeedsYou() {
@@ -496,8 +606,16 @@ async function scenarioPauseAll() {
       win.webContents.send('pane-status-view', { paneId: waiting, state: 'attention', reason: null });
       if (await run(`window.__t.waitFor(() => window.__t.log().includes(${JSON.stringify(waiting + ' -> needs you')}), 250)`)) break;
     }
+    // #834: Pause all from page code (el.click(), isTrusted false) sends nothing and stays off.
     ipc.writes = [];
     await run(`document.getElementById('makoPauseAll').click()`);
+    await run(`window.__t.sleep(100)`);
+    out.syntheticPauseWrites = ipc.writes.length;
+    out.syntheticPauseBanner = await run(`window.__t.shown('#makoPausedBanner')`);
+    out.syntheticPauseLogged = await run(`window.__t.log().includes('[shell] REFUSED: Pause all acts only on your own click (not-blue-click)')`);
+    ipc.writes = [];
+    await trustedClick('#makoPauseAll');
+    await run(`window.__t.waitFor(() => window.__t.shown('#makoPausedBanner'), 3000)`);
     await run(`window.__t.sleep(100)`);
     out.escWrites = ipc.writes.filter((w) => w[1] === '\u001b');
     out.otherWrites = ipc.writes.filter((w) => w[1] !== '\u001b').length;
@@ -512,10 +630,27 @@ async function scenarioPauseAll() {
     out.reservedWhilePaused = ipc.reserves - reservesBefore;
     out.refusalLogged = await run(`window.__t.log().includes('refused to start a shell: Pause all is on')`);
     ipc.writes = [];
-    await run(`document.getElementById('makoResumeAll').click()`);
+    await trustedClick('#makoResumeAll');
+    await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000)`);
     await run(`window.__t.sleep(100)`);
     out.writesOnResume = ipc.writes.length;
     out.bannerAfterResume = await run(`window.__t.shown('#makoPausedBanner')`);
+    // #834: the keyboard still works. Enter on the focused Pause all, then on the banner's Resume all,
+    // gives a real click: the pause turns on and off, and no not-blue-click refusal is logged.
+    const refusalsBefore = await run(`window.__t.log().split('not-blue-click').length`);
+    const pressEnter = async (id) => {
+      win.focus();
+      win.webContents.focus();
+      await run(`document.getElementById(${JSON.stringify(id)}).focus()`);
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+      win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+    };
+    await pressEnter('makoPauseAll');
+    out.keyboardPaused = await run(`window.__t.waitFor(() => window.__t.shown('#makoPausedBanner'), 3000)`);
+    await pressEnter('makoResumeAll');
+    out.keyboardResumed = await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000)`);
+    out.keyboardRefusals = (await run(`window.__t.log().split('not-blue-click').length`)) - refusalsBefore;
     // S19: the stall watch paints the real pane header: five failed turns in a row read "stalled".
     for (let i = 0; i < 5; i += 1) {
       win.webContents.send('pane-status-view', { paneId: working, state: 'failed', reason: null });
@@ -528,8 +663,14 @@ async function scenarioPauseAll() {
     // its In-focus card; Interrupt sends exactly one Esc to that pane, counted at the boundary.
     await run(`terms.get(${JSON.stringify(working)}).pane.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
     out.panel = await run(`(() => { const p = document.getElementById('controlFocus'); const c = p.querySelector('[data-state]'); return { state: c ? c.getAttribute('data-state') : null, shown: window.__t.shown('#controlFocus'), wide: window.innerWidth >= 1280, hasInterrupt: !!p.querySelector('[data-action="interrupt"]') }; })()`);
+    // A click from page code (el.click(), isTrusted false) is refused; only a real click sends Esc.
     ipc.writes = [];
     await run(`(() => { const b = document.querySelector('#controlFocus [data-action="interrupt"]'); if (b) b.click(); })()`);
+    await run(`window.__t.sleep(100)`);
+    out.interruptSyntheticWrites = ipc.writes.slice();
+    out.interruptSyntheticLogged = await run(`window.__t.log().includes('not-blue-click')`);
+    ipc.writes = [];
+    await realClick('#controlFocus [data-action="interrupt"]');
     await run(`window.__t.sleep(100)`);
     out.interruptWrites = ipc.writes.slice();
     out.interruptKills = ipc.kills.slice();
@@ -581,8 +722,8 @@ async function scenarioPausedResume() {
   return out;
 }
 
-async function refusalCase(name, beforeBoot) {
-  await open(name, { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'brain' }, beforeBoot);
+async function refusalCase(name, beforeBoot, extraSettings) {
+  await open(name, Object.assign({ theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'brain' }, extraSettings || {}), beforeBoot);
   await run(`window.__t.waitFor(() => window.__t.log().includes('[shell] REFUSED'))`);
   await run(`window.__t.waitFor(() => typeof document.getElementById('makoSettingsTopbar').onclick === 'function')`);
   await run(`window.__t.waitFor(() => typeof document.querySelector('.tab[data-tab=logs]').onclick === 'function')`);
@@ -614,7 +755,9 @@ async function scenarioRefusal() {
     mount: await refusalCase('refusalMount', `document.getElementById('makoViews').remove();`),
     tokens: await refusalCase('refusalTokens', `delete window.ccUiTokens;`),
     control: await refusalCase('refusalControl', `document.getElementById('makoPanel-control').removeAttribute('id');`),
-    render: await refusalCase('refusalRender', `window.ccUiTokens = Object.assign({}, window.ccUiTokens, { applyTabTokens: () => { throw new TypeError('planted'); } }); true;`),
+    render: await refusalCase('refusalRender', `window.ccUiTokens = Object.assign({}, window.ccUiTokens, { applyTabTokens: () => { throw new TypeError('planted'); } }); true;`, { uiShowAquarium: true }),
+    // #728: the same rollback with the aquarium hidden (no aquarium frame to take back).
+    renderHidden: await refusalCase('refusalRenderHidden', `window.ccUiTokens = Object.assign({}, window.ccUiTokens, { applyTabTokens: () => { throw new TypeError('planted'); } }); true;`),
   };
 }
 
@@ -777,6 +920,9 @@ app.whenReady().then(async () => {
   ipcMain.on('library-accept-list', (e, generation) => {
     e.returnValue = { ok: typeof generation === 'string' && generation === libraryGeneration };
   });
+  // Usage and the build mode answer only in the scenario that sets them; otherwise unhandled, as before.
+  ipcMain.handle('usage-read', () => (control.usage ? control.usage : Promise.reject(new Error('harness: no usage'))));
+  ipcMain.handle('build-mode-get', () => (control.buildMode ? control.buildMode : Promise.reject(new Error('harness: no build mode'))));
   ipcMain.handle('clipboard-read', () => ({ ok: true, text: '' }));
   ipcMain.handle('clipboard-write', () => ({ ok: true }));
   ipcMain.handle('open-external', () => ({ ok: true }));
@@ -798,7 +944,7 @@ app.whenReady().then(async () => {
   }, 4 * 60 * 1000);
   for (const [name, fn] of [
     ['firstRun', scenarioFirstRun], ['palette', scenarioPalette], ['settings', scenarioSettingsAndOldLayout],
-    ['restartOld', scenarioRestartOld], ['topBar', scenarioTopBar], ['needsYou', scenarioNeedsYou], ['pauseAll', scenarioPauseAll],
+    ['restartOld', scenarioRestartOld], ['topBar', scenarioTopBar], ['buildModeWidth', scenarioBuildModeWidth], ['needsYou', scenarioNeedsYou], ['pauseAll', scenarioPauseAll],
     ['pausedResume', scenarioPausedResume], ['refusal', scenarioRefusal], ['saveFails', scenarioSaveFails],
     ['startupSaveFails', scenarioStartupSaveFails], ['preferenceSaves', scenarioPreferenceSaves], ['primaryCheckout', scenarioPrimaryCheckout],
   ]) {

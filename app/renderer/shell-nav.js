@@ -2,13 +2,15 @@
 // S66: the shared navigation shell for the 1.1 UI (docs/DESIGN-BRIEF-1.1.md sections 1, 3 and 8).
 //
 // What this module owns:
-//   * the layout choice: the three-tab layout (default) or the old layout, from the one switch
+//   * the layout choice: the tab layout (default; brain and control room, the aquarium hidden by #728) or the old layout, from the one switch
 //     "Use the old layout" on the Settings page (brief question 13). It is saved with the app's
 //     settings (`uiLayout`) and applies at once and after a restart. The `--classic-layout`
 //     recovery flag is separate and untouched;
-//   * the tablist (Brain, Control room, Aquarium) with the WAI-ARIA tabs keyboard pattern: arrow
-//     keys move and select, Home and End jump. Each tab sets its colour set on the app root
-//     (ui-tokens.js);
+//   * the tablist (Brain, Control room) with the WAI-ARIA tabs keyboard pattern: arrow keys move
+//     and select, Home and End jump. Each tab sets its colour set on the app root (ui-tokens.js).
+//     The aquarium tab is hidden (#728, after D-163 moved it to the 1.2 queue): its code and tests
+//     stay, and it shows again only when settings.json holds `"uiShowAquarium": true`, a key the
+//     app never writes (main's save-settings refuses it), so only a hand edit brings it back;
 //   * the Ctrl K command palette, a dialog holding a combobox (WAI-ARIA combobox pattern): type to
 //     filter, arrows to move, Enter runs, Esc closes and gives focus back;
 //   * the one Settings page with sections;
@@ -31,6 +33,13 @@
     Object.freeze({ id: 'aquarium', label: 'Aquarium', hint: 'One creature per live pane' }),
   ]);
   const TAB_IDS = TABS.map((t) => t.id);
+  // #728: tabs hidden unless the stored settings ask for them by hand (D-163: the aquarium is 1.2).
+  const PARKED_TABS = Object.freeze(['aquarium']);
+  // The tabs this run shows, in order. Only the literal `true` brings a parked tab back.
+  function shownTabs(settings) {
+    const showAquarium = !!settings && settings.uiShowAquarium === true;
+    return TABS.filter((t) => !PARKED_TABS.includes(t.id) || (t.id === 'aquarium' && showAquarium));
+  }
   const LAYOUTS = Object.freeze(['tabs', 'old']);
   const DEFAULT_LAYOUT = 'tabs';
   // Builder's reading: until S18 fills the brain tab, Mako opens on the control room, where today's
@@ -107,12 +116,19 @@
   function pausedBannerText(since) {
     return `Paused since ${clockTime(since)}.`;
   }
+  // Pause all sends Esc to every working pane, and Resume all lets new panes start again (S19,
+  // process control), so their buttons act only on Blue's own click: a real input event (isTrusted)
+  // of type "click". A mouse click, Enter or Space on the focused button, and Windows' accessibility
+  // tools all give one; el.click() or dispatchEvent from page code does not (issue #834; the same
+  // check as brain-stage.js isBlueClick and the control room's Interrupt, #833).
+  function isBlueClick(e) { return !!e && e.isTrusted === true && e.type === 'click'; }
 
   function normalizeLayout(value) {
     return LAYOUTS.includes(value) ? { layout: value, fellBack: false } : { layout: DEFAULT_LAYOUT, fellBack: value !== undefined && value !== null };
   }
-  function normalizeTab(value) {
-    return TAB_IDS.includes(value) ? { tab: value, fellBack: false } : { tab: DEFAULT_TAB, fellBack: value !== undefined && value !== null };
+  // ids: the tabs this run shows (shownTabs); a parked or unknown tab falls back to the default.
+  function normalizeTab(value, ids = TAB_IDS) {
+    return ids.includes(value) ? { tab: value, fellBack: false } : { tab: DEFAULT_TAB, fellBack: value !== undefined && value !== null };
   }
 
   // WAI-ARIA tabs: Left and Right wrap around, Home and End jump. Anything else is not ours (null).
@@ -275,9 +291,14 @@
 
     const stored = deps.settings || {};
     const layoutChoice = normalizeLayout(stored.uiLayout);
-    if (layoutChoice.fellBack) log('[shell] stored layout not recognised; using the three-tab layout\n');
-    const tabChoice = normalizeTab(stored.uiTab);
-    if (tabChoice.fellBack) log('[shell] stored tab not recognised; opening the control room\n');
+    if (layoutChoice.fellBack) log('[shell] stored layout not recognised; using the tab layout\n');
+    const tabs = shownTabs(stored);
+    const tabIds = tabs.map((t) => t.id);
+    const tabChoice = normalizeTab(stored.uiTab, tabIds);
+    if (tabChoice.fellBack && PARKED_TABS.includes(stored.uiTab)) log(`[shell] the ${stored.uiTab} tab is hidden until 1.2; opening the control room\n`);
+    else if (tabChoice.fellBack) log('[shell] stored tab not recognised; opening the control room\n');
+    // false is the plain way to turn it back off, so only other values are reported.
+    if (stored.uiShowAquarium !== undefined && stored.uiShowAquarium !== true && stored.uiShowAquarium !== false) log('[shell] stored uiShowAquarium not recognised (only true shows the aquarium tab); the tab stays hidden\n');
 
     const quietChoice = normalizeSince(stored.uiQuietSince);
     if (quietChoice.fellBack) log('[shell] stored quiet-hours state not recognised; quiet hours off\n');
@@ -308,7 +329,7 @@
     stripe.appendChild(stripeText);
 
     const tablist = h(doc, 'div', { className: 'mk-tablist', attrs: { role: 'tablist', 'aria-label': 'Mako tabs' } });
-    const tabButtons = TABS.map((t) => h(doc, 'button', {
+    const tabButtons = tabs.map((t) => h(doc, 'button', {
       className: 'mk-tab', text: t.label,
       attrs: { type: 'button', role: 'tab', id: `makoTab-${t.id}`, 'aria-controls': `makoPanel-${t.id}`, 'data-mako-tab': t.id, title: t.hint },
     }));
@@ -395,15 +416,18 @@
       }
     }
     const brainPanel = framePanel('brain', 'Brain', 'The Composer\'s stage (the shark, live task nodes and the conversation) is built by S18 on this frame. Your agents are in the control room tab.');
-    const aquariumPanel = framePanel('aquarium', 'Aquarium', 'The aquarium (one creature per live pane) is built by S20 on this frame. Your agents are in the control room tab.');
+    // #728: no aquarium frame while its tab is hidden, so nothing of it is in the page.
+    const aquariumPanel = tabIds.includes('aquarium')
+      ? framePanel('aquarium', 'Aquarium', 'The aquarium (one creature per live pane) is built by S20 on this frame. Your agents are in the control room tab.')
+      : null;
     views.appendChild(brainPanel);
-    views.appendChild(aquariumPanel);
+    if (aquariumPanel) views.appendChild(aquariumPanel);
     const controlPanel = deps.controlPanel;
     if (!controlPanel) throw refusal('control-panel-missing');
     controlPanel.setAttribute('id', controlPanel.getAttribute('id') || 'makoPanel-control');
     controlPanel.setAttribute('role', 'tabpanel');
     controlPanel.setAttribute('aria-labelledby', 'makoTab-control');
-    tabButtons[1].setAttribute('aria-controls', controlPanel.getAttribute('id'));
+    tabButtons[tabIds.indexOf('control')].setAttribute('aria-controls', controlPanel.getAttribute('id'));
 
     // -- Settings page ------------------------------------------------------------------------------
     const settingsPage = h(doc, 'section', { className: 'mk-settings', attrs: { id: 'makoSettings', role: 'region', 'aria-labelledby': 'makoSettingsTitle', hidden: '' } });
@@ -431,7 +455,7 @@
         label.appendChild(oldLayoutBox);
         label.appendChild(doc.createTextNode(' Use the old layout'));
         sec.appendChild(label);
-        sec.appendChild(h(doc, 'p', { className: 'mk-meta', text: 'The old single-screen layout, with no tabs. It stays until the aquarium tab (S20) is done. Ctrl K and this page still work there.' }));
+        sec.appendChild(h(doc, 'p', { className: 'mk-meta', text: 'The old single-screen layout, with no tabs. It stays until the brain tab and the control room are finished and you have had 2 working days on the new layout. Ctrl K and this page still work there.' }));
         sec.appendChild(layoutStatus);
       } else if (section.id === 'general') {
         // app.js fills this with today's settings (theme, projects root); until it does, it says where they are.
@@ -487,21 +511,21 @@
       else { root.removeAttribute('data-mako-tab'); tokens.clearTabTokens(root); }
       header.hidden = state.layout !== 'tabs';
       tabButtons.forEach((b, i) => {
-        const selected = TABS[i].id === state.tab;
+        const selected = tabs[i].id === state.tab;
         b.setAttribute('aria-selected', selected ? 'true' : 'false');
         b.setAttribute('tabindex', selected ? '0' : '-1');
       });
       const tabsLayout = state.layout === 'tabs';
       const onTab = state.view === 'tab';
       brainPanel.hidden = !(tabsLayout && onTab && state.tab === 'brain');
-      aquariumPanel.hidden = !(tabsLayout && onTab && state.tab === 'aquarium');
+      if (aquariumPanel) aquariumPanel.hidden = !(tabsLayout && onTab && state.tab === 'aquarium');
       // The shared sidebar moves into whichever frame is showing.
-      const framed = !brainPanel.hidden ? brainPanel : !aquariumPanel.hidden ? aquariumPanel : null;
+      const framed = !brainPanel.hidden ? brainPanel : aquariumPanel && !aquariumPanel.hidden ? aquariumPanel : null;
       if (framed && sidebar.parentNode !== framed) framed.insertBefore(sidebar, framed.firstChild);
       // Today's layout is the control room in the tab layout, and the whole app in the old one.
       controlPanel.hidden = !(onTab && (!tabsLayout || state.tab === 'control'));
       settingsPage.hidden = state.view !== 'settings';
-      const tabInfo = TABS.find((t) => t.id === state.tab);
+      const tabInfo = tabs.find((t) => t.id === state.tab);
       // The stripe names the current scope: the repo in use, then where you are.
       let scope = '';
       try { scope = typeof deps.currentScope === 'function' ? String(deps.currentScope() || '') : ''; }
@@ -535,12 +559,13 @@
     }
 
     function setTab(tab, opts) {
-      const n = normalizeTab(tab);
+      const n = normalizeTab(tab, tabIds);
+      if (n.fellBack && PARKED_TABS.includes(tab)) { log(`[shell] refused tab "${tab}": it is hidden until 1.2\n`); return false; }
       if (n.fellBack) { log(`[shell] refused unknown tab "${String(tab).slice(0, 40)}"\n`); return false; }
       state.tab = n.tab;
       state.view = 'tab';
       render();
-      if (opts && opts.focus) tabButtons[TAB_IDS.indexOf(n.tab)].focus();
+      if (opts && opts.focus) tabButtons[tabIds.indexOf(n.tab)].focus();
       save({ uiTab: n.tab });
       emitChange();
       return true;
@@ -551,7 +576,7 @@
       if (n.fellBack) { log(`[shell] refused unknown layout "${String(layout).slice(0, 40)}"\n`); return false; }
       state.layout = n.layout;
       render();
-      const label = n.layout === 'old' ? 'Old layout on.' : 'Three-tab layout on.';
+      const label = n.layout === 'old' ? 'Old layout on.' : 'Tab layout on.';
       layoutStatus.textContent = `${label} Saving…`;
       const token = {};
       state.layoutSave = token;
@@ -642,16 +667,16 @@
       state.view = 'tab';
       render();
       emitChange();
-      if (state.layout === 'tabs') tabButtons[TAB_IDS.indexOf(state.tab)].focus();
+      if (state.layout === 'tabs') tabButtons[tabIds.indexOf(state.tab)].focus();
     }
 
     function commands() {
       const own = [];
-      for (const t of TABS) own.push({ id: `tab:${t.id}`, label: `Go to ${t.label}`, group: 'Tabs', run: () => { if (state.layout !== 'tabs') setLayout('tabs'); setTab(t.id, { focus: true }); } });
+      for (const t of tabs) own.push({ id: `tab:${t.id}`, label: `Go to ${t.label}`, group: 'Tabs', run: () => { if (state.layout !== 'tabs') setLayout('tabs'); setTab(t.id, { focus: true }); } });
       own.push({ id: 'settings', label: 'Open Settings', group: 'Mako', run: openSettings });
       own.push(state.layout === 'tabs'
         ? { id: 'layout:old', label: 'Use the old layout', group: 'Mako', run: () => setLayout('old') }
-        : { id: 'layout:tabs', label: 'Use the three-tab layout', group: 'Mako', run: () => setLayout('tabs') });
+        : { id: 'layout:tabs', label: 'Use the tab layout', group: 'Mako', run: () => setLayout('tabs') });
       let extra = [];
       try { extra = typeof deps.extraCommands === 'function' ? deps.extraCommands() || [] : []; }
       catch (e) { log(`[shell] could not list app commands: commands-failed (${errorKind(e)})\n`); }
@@ -707,22 +732,27 @@
 
     // Tablist keyboard (automatic activation).
     tablist.addEventListener('keydown', (e) => {
-      const i = TAB_IDS.indexOf(state.tab);
-      const next = nextTabIndex(e.key, i, TABS.length);
+      const i = tabIds.indexOf(state.tab);
+      const next = nextTabIndex(e.key, i, tabs.length);
       if (next === null) return;
       e.preventDefault();
-      setTab(TAB_IDS[next], { focus: true });
+      setTab(tabIds[next], { focus: true });
     });
-    tabButtons.forEach((b, i) => b.addEventListener('click', () => setTab(TAB_IDS[i])));
+    tabButtons.forEach((b, i) => b.addEventListener('click', () => setTab(tabIds[i])));
     paletteButton.addEventListener('click', openPalette);
     settingsButton.addEventListener('click', openSettings);
     settingsClose.addEventListener('click', closeSettings);
     oldLayoutBox.addEventListener('change', () => setLayout(oldLayoutBox.checked ? 'old' : 'tabs'));
     sharkRateSel.addEventListener('change', () => setSharkFrameRate(sharkRateSel.value));
     quietButton.addEventListener('click', () => setQuiet(!state.quietSince));
-    pauseButton.addEventListener('click', () => setPaused(!state.pausedSince));
+    // #834: a click from page code is refused and logged; the state stays as it was.
+    const onBlueClick = (what, act) => (e) => {
+      if (!isBlueClick(e)) { log(`[shell] REFUSED: ${what} acts only on your own click (not-blue-click)\n`); return; }
+      act();
+    };
+    pauseButton.addEventListener('click', onBlueClick('Pause all', () => setPaused(!state.pausedSince)));
     quietEnd.addEventListener('click', () => setQuiet(false));
-    pausedResume.addEventListener('click', () => setPaused(false));
+    pausedResume.addEventListener('click', onBlueClick('Resume all', () => setPaused(false)));
     paletteBackdrop.addEventListener('mousedown', (e) => { if (e.target === paletteBackdrop) closePalette(); });
 
     paletteInput.addEventListener('input', () => { state.activeIndex = 0; renderList(); });
@@ -752,7 +782,7 @@
       render();
     } catch (e) {
       for (const n of [stripe, bar, brainPanel, aquariumPanel, settingsPage, quietBanner, pausedBanner, noticeBanner, paletteBackdrop]) {
-        if (n.parentNode) n.parentNode.removeChild(n);
+        if (n && n.parentNode) n.parentNode.removeChild(n);
       }
       if (usagePanel && usageHome && usagePanel.parentNode !== usageHome.parent) {
         if (usageHome.next && usageHome.next.parentNode === usageHome.parent) usageHome.parent.insertBefore(usagePanel, usageHome.next);
@@ -789,6 +819,7 @@
       setQuiet, setPaused, enableSwitch, refreshScope: render, showNotice, setSidebarSection, setSharkFrameRate,
       getState: () => ({ layout: state.layout, tab: state.tab, view: state.view, paletteOpen: state.paletteOpen, quietSince: state.quietSince, pausedSince: state.pausedSince, sharkFrameRate: state.sharkFrameRate }),
       visibleCommands: () => state.shown.map((c) => c.label),
+      tabs: () => tabIds.slice(),
     };
   }
 
@@ -803,8 +834,8 @@
   }
 
   return {
-    TABS, TAB_IDS, LAYOUTS, DEFAULT_LAYOUT, DEFAULT_TAB, SHORTCUTS, SETTINGS_SECTIONS,
+    TABS, TAB_IDS, PARKED_TABS, shownTabs, LAYOUTS, DEFAULT_LAYOUT, DEFAULT_TAB, SHORTCUTS, SETTINGS_SECTIONS,
     SHARK_FRAME_RATES, DEFAULT_SHARK_FRAME_RATE, SHARK_COLOURS, normalizeSharkFrameRate,
-    normalizeLayout, normalizeTab, normalizeSince, quietBannerText, pausedBannerText, nextTabIndex, isPaletteChord, isPushToTalkChord, createPushToTalk, errorKind, rankCommands, createShell, reasonOf,
+    normalizeLayout, normalizeTab, normalizeSince, quietBannerText, pausedBannerText, isBlueClick, nextTabIndex, isPaletteChord, isPushToTalkChord, createPushToTalk, errorKind, rankCommands, createShell, reasonOf,
   };
 });

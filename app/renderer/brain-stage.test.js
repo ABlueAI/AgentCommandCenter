@@ -278,6 +278,15 @@ process.stdout.write('\ncard keys: only a digit the menu offered, or Esc\n');
   eq(['Yes', 'yes.', 'Allow once', 'Proceed', 'Run it', '  Approve', '✔ Allow', '(Recommended) Allow', '"Yes"', '[ok]'].map(B.approves), [true, true, true, true, true, true, true, true, true, true], 'approves() reads the choice\'s first word');
   eq(['No', 'No, and tell Claude', 'Adapter', 'Port', 'Something else', 'Plan', 'Cancel', 'Yesterday\'s log', 'Runtime only'].map(B.approves), [false, false, false, false, false, false, false, false, false], 'and a refusal or a plain choice doesn\'t approve');
   eq(B.readPrompt(QUESTION_LINES).kind, 'question', 'a plain choice menu is still a question with its answer buttons');
+  // #780: a tag in square, curly or angle brackets, or a leading "Word:" or "Word -", can't hide the word.
+  eq(['[Recommended] Allow', '[default] Yes', '{recommended} Proceed', '<b>Yes</b>', '<Recommended> Run it', 'Recommended: Yes', 'Default - Allow once', 'Safe \u2014 Continue', '[1] [Recommended] Approve'].map(B.approves), [true, true, true, true, true, true, true, true, true], '#780: tagged approving choices are read as approving');
+  eq(['[Recommended] No', '<b>No</b>', 'No - don\'t proceed', 'Note: none', '[a] Adapter', 'Option A uses a port'].map(B.approves), [false, false, false, false, false, false], '#780: and tagged refusals or plain choices still don\'t approve');
+  eq(['Re-run the tests', 'Dry-run only', 'Re-apply later', 'Pre-commit hook'].map(B.approves), [false, false, false, false], '#780: a hyphenated first word stays one word, not a "Word -" tag');
+  {
+    const t = B.buildTask(pane('tag', 'attention', { lines: ['Pick one', '❯ 1. [Recommended] Allow', '  2. No'] }), NOW);
+    eq(t.prompt && t.prompt.kind, 'permission', '#780: a menu whose only approving choice is tagged is a permission');
+    if (t.prompt) eq(B.keysForAction('answer', t, B.promptSignature(t.prompt), 'opt-1'), { ok: false, reason: 'allow-in-pane' }, '#780: and the tagged choice is never sent from a card');
+  }
   const w = B.buildTask(pane('w1', 'working'), NOW);
   eq(B.keysForAction('interrupt', w, ''), { ok: true, keys: '\u001b' }, 'Interrupt sends Esc to a working pane');
   eq(B.keysForAction('interrupt', perm, ''), { ok: false, reason: 'not-working' }, 'Interrupt never on a waiting pane');
@@ -562,6 +571,59 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
   eq(threw, 'brain-stage: in-focus-card-missing', 'no In-focus card module: refuses to mount');
 }
 
+process.stdout.write('\nThe stage view: hide the shark, keep its stars and glow, or only its stars (Blue, 2026-12-19 and 2026-12-23)\n');
+{
+  eq(B.SHARK_VIEWS.map((v) => [v.value, v.label]), [['shark', 'Shark, stars and glow'], ['glow', 'Stars and glow'], ['stars', 'Stars only']], 'three choices, in plain words');
+  eq(B.sharkViewShow('shark'), { shark: true, glow: true, stars: true }, 'the shark: every layer');
+  eq(B.sharkViewShow('glow'), { shark: false, glow: true, stars: true }, 'stars and glow: the shark hidden');
+  eq(B.sharkViewShow('stars'), { shark: false, glow: false, stars: true }, 'stars only: the shark and the glow hidden');
+  eq(B.sharkViewShow('none'), null, 'anything else has no switches');
+  eq(B.normalizeSharkView(undefined), { view: 'shark', fellBack: false }, 'nothing saved: the shark, with no complaint');
+  eq(B.normalizeSharkView('stars'), { view: 'stars', fellBack: false }, 'a saved choice is kept');
+  eq(B.normalizeSharkView('hidden'), { view: 'shark', fellBack: true }, 'an unknown saved value falls back to the shark, and says so');
+  const host = new Node('div');
+  const logs = [];
+  const picked = [];
+  let shark = 0;
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+    onShark: () => { shark += 1; },
+    sharkView: 'stars', onSharkView: (v) => picked.push(v),
+  });
+  const sel = byId(host, 'makoStageLook');
+  assert(sel && sel.tagName === 'SELECT' && sel.getAttribute('aria-label') === 'What the stage shows', 'the brain tab\'s top bar has the picker, with a name');
+  eq(sel.value, 'stars', 'it opens on the saved choice');
+  eq(byId(host, 'makoBrain').getAttribute('data-shark-view'), 'stars', 'and the stage is marked with it');
+  sel.value = 'glow'; sel.fire('change');
+  eq(picked, ['glow'], 'a pick goes to app.js (which redraws the shark and saves it)');
+  eq([stage.sharkView(), byId(host, 'makoBrain').getAttribute('data-shark-view')], ['glow', 'glow'], 'and the stage takes it');
+  eq(stage.setSharkView('none'), false, 'a value not on the list is refused');
+  eq([sel.value, stage.sharkView(), picked.length], ['glow', 'glow', 1], 'the picker goes back and nothing is sent');
+  assert(logs.some((l) => /REFUSED: that is not one of the stage views \(bad-shark-view\)/.test(l)), 'the refusal is logged');
+  // With the shark hidden, "What Mako knows" still opens with one visible click: the Mako button.
+  const mako = byId(host, 'makoShark');
+  assert(mako && mako.disabled === false, 'the Mako button stays on with the shark hidden');
+  mako.userClick();
+  eq(shark, 1, 'one click on it opens "What Mako knows"');
+  // A pick app.js could not take is shown, never silent.
+  const host3 = new Node('div');
+  const logs3 = [];
+  const s3 = B.createBrainStage({
+    doc, host: host3, log: (l) => logs3.push(l), now: () => NOW, inFocus: F,
+    readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+    sharkView: 'hidden', onSharkView: () => { throw new Error('boom'); },
+  });
+  eq(byId(host3, 'makoStageLook').value, 'shark', 'an unknown saved value opens on the shark');
+  eq(s3.setSharkView('stars'), false, 'a pick app.js throws on reports false');
+  assert(/shark-view-failed/.test(byId(host3, 'makoStageFindStatus').textContent), 'and says so on the stage');
+  assert(logs3.some((l) => /REFUSED: the stage view did not change \(shark-view-failed\): boom/.test(l)), 'and Logs get the reason');
+  eq([byId(host3, 'makoStageLook').value, s3.sharkView(), byId(host3, 'makoBrain').getAttribute('data-shark-view')], ['shark', 'shark', 'shark'], 'the picker, the stage and its mark stay on the view in force');
+  const logs4 = [];
+  B.createBrainStage({ doc, host: new Node('div'), log: (l) => logs4.push(l), now: () => NOW, inFocus: F, readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {}, sharkView: 42 });
+  assert(logs4.some((l) => /stored shark view not recognised; showing the shark/.test(l)), 'a bad saved value is logged');
+}
+
 process.stdout.write('\nS81 node marks: setMarks shows the Composer log\'s words on nodes (V4a, V4d)\n');
 {
   const host = new Node('div');
@@ -780,6 +842,21 @@ function await_(...fns) { steps.push(...fns); }
       assert(opened === 1, 'a release that is not a click event does not open it');
       sB.sharkClicked({ isTrusted: true, type: 'click' });
       assert(opened === 2, 'Blue\'s click on the body opens it');
+    }
+    // #779: a refused shark click says so and is logged, like the cards' refusals.
+    {
+      const hostD = new Node('div');
+      const loggedD = [];
+      let openedD = 0;
+      const sD = B.createBrainStage({ doc, host: hostD, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {}, log: (l) => loggedD.push(l), onShark: () => { openedD += 1; } });
+      byId(hostD, 'makoShark').click();
+      assert(openedD === 0 && loggedD.some((l) => /REFUSED: "What Mako knows" opens only on Blue's own click \(not-blue\)/.test(l)), '#779: a shark click from code is refused and logged');
+      assert(/did not open \(not-blue\)/.test(byId(hostD, 'makoStageFindStatus').textContent), '#779: and the stage shows why');
+      const before = loggedD.length;
+      sD.sharkClicked({ isTrusted: true, type: 'pointerup' });
+      assert(openedD === 0 && loggedD.length > before, '#779: a body release that is not a click is refused and logged too');
+      sD.sharkClicked({ isTrusted: true, type: 'click' });
+      assert(openedD === 1, '#779: Blue\'s own click still opens it');
     }
     const hostC = new Node('div');
     const logged = [];
