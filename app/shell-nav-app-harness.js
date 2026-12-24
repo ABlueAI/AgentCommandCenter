@@ -30,6 +30,16 @@ function withTimeout(p, ms, label) {
 }
 function progress(line) { process.stderr.write(`[shell-harness] ${line}\n`); }
 function run(source) { return withTimeout(win.webContents.executeJavaScript(source, true), STEP_TIMEOUT_MS, 'page step'); }
+// Blue's own click: a real mouse event through Electron's input pipeline (isTrusted in the page),
+// unlike el.click() from executeJavaScript, which Interrupt must refuse (#827 item 6). The same
+// helper as brain-app-harness.js realClick.
+async function realClick(selector) {
+  const at = await run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center', inline: 'center' }); const b = el.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+  if (!at) throw new Error(`realClick: nothing matches ${selector}`);
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+  win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+  win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+}
 
 // Page-side helpers, installed before boot continues past `await cc.getSettings()`.
 const PRELUDE = `(() => {
@@ -612,8 +622,14 @@ async function scenarioPauseAll() {
     // its In-focus card; Interrupt sends exactly one Esc to that pane, counted at the boundary.
     await run(`terms.get(${JSON.stringify(working)}).pane.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
     out.panel = await run(`(() => { const p = document.getElementById('controlFocus'); const c = p.querySelector('[data-state]'); return { state: c ? c.getAttribute('data-state') : null, shown: window.__t.shown('#controlFocus'), wide: window.innerWidth >= 1280, hasInterrupt: !!p.querySelector('[data-action="interrupt"]') }; })()`);
+    // A click from page code (el.click(), isTrusted false) is refused; only a real click sends Esc.
     ipc.writes = [];
     await run(`(() => { const b = document.querySelector('#controlFocus [data-action="interrupt"]'); if (b) b.click(); })()`);
+    await run(`window.__t.sleep(100)`);
+    out.interruptSyntheticWrites = ipc.writes.slice();
+    out.interruptSyntheticLogged = await run(`window.__t.log().includes('not-blue-click')`);
+    ipc.writes = [];
+    await realClick('#controlFocus [data-action="interrupt"]');
     await run(`window.__t.sleep(100)`);
     out.interruptWrites = ipc.writes.slice();
     out.interruptKills = ipc.kills.slice();
