@@ -13,18 +13,21 @@
 // MultiEdit, `notebook_path` for NotebookEdit. Nothing else in the payload (the new text, the
 // transcript path, the prompt) is read, kept or sent.
 //
-// WHERE IT ASKS: the app's write route, a named pipe main listens on (a later step builds the
-// listener; until then no lane starts with this hook). Two variables in the pane's environment name
-// it, both set by main for this pane alone:
-//   MAKO_WRITE_PIPE   the pipe name: \\.\pipe\mako-write-<hex> on Windows, a Unix socket path ending
-//                     in mako-write-<hex>.sock elsewhere (the tests). Never a TCP port.
+// WHERE IT ASKS: the app's write route (write-route.js), served by its own instance of the
+// Composer's named-pipe listener (dispatch-pipe.js: the token handshake, the connection caps and
+// the rate limits), with its own token registry, so a worker's write token reaches nothing but the
+// write check. Two variables in the pane's environment name it, both set by main for this pane alone:
+//   MAKO_WRITE_PIPE   the pipe name: \\.\pipe\mako-dispatch-<hex> on Windows, a Unix socket path
+//                     ending in mako-dispatch-<hex>.sock elsewhere (the tests); dispatch-pipe.js's own
+//                     names (a test checks they agree). Never a TCP port.
 //   MAKO_WRITE_REF    this pane's write token, 64 hex characters (named without "TOKEN" so Claude
 //                     Code's subprocess scrub, on for every pane, doesn't strip it before the hook
 //                     runs; the pane-status reporter and the Composer's MAKO_DISPATCH_PANE_REF do the
 //                     same). The token names the pane: the request carries no pane id, so a worker
 //                     can only ever ask about its own writes.
-// The hook sends one line, {"token":"<64 hex>"}, then one line, {"write":"<path>"}, and reads one
-// line back: {"allowed":true}, or {"allowed":false,"code":"<code>","reason":"<text>"}.
+// The hook sends the handshake line {"token":"<64 hex>"}, then one JSON-RPC call,
+// {"jsonrpc":"2.0","id":1,"method":"mako/write_check","params":{"file":"<path>"}}, and reads one
+// line back: a result of {"allowed":true}, or {"allowed":false,"code":"<code>","reason":"<text>"}.
 //
 // THE ANSWER: allowed exits 0 (Claude Code goes on with its own permission rules, the lane's deny
 // rules included). Everything else BLOCKS the write: exit 2 with one reason line on stderr, which
@@ -48,7 +51,7 @@ const WRITE_TOOLS = Object.freeze({ Write: 'file_path', Edit: 'file_path', Multi
 const MATCHER = Object.keys(WRITE_TOOLS).join('|');
 const STDIN_LIMIT_BYTES = 4 * 1024 * 1024; // a Write's whole new file rides in the payload
 const PATH_MAX = 1000;
-const ANSWER_MAX_BYTES = 2048;
+const ANSWER_MAX_BYTES = 2048; // one answer line: a result of a code and a 300-character reason
 const REASON_MAX = 300;
 const CODE_RE = /^[a-z][a-z0-9_]{0,63}$/;
 // The whole ask, connect to answer. Claude Code's own timeout for the hook (writeHookSettings) is
@@ -56,8 +59,12 @@ const CODE_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const ANSWER_BUDGET_MS = 4000;
 const HOOK_TIMEOUT_S = 10;
 
-const WIN_PIPE_RE = /^\\\\\.\\pipe\\mako-write-[0-9a-f]{16,64}$/;
-const SOCK_RE = /[\\/]mako-write-[0-9a-f]{16,64}\.sock$/;
+// dispatch-pipe.js's names, kept here as literals so the hook loads nothing but node's own modules (it
+// runs before every file write); a test checks they match isPipeName.
+const WIN_PIPE_RE = /^\\\\\.\\pipe\\mako-dispatch-[0-9a-f]{16,64}$/;
+const SOCK_RE = /[\\/]mako-dispatch-[0-9a-f]{16,64}\.sock$/;
+const METHOD = 'mako/write_check';
+const REQUEST_ID = 1;
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 
 function isWritePipeName(name) {
@@ -91,13 +98,22 @@ function readWrite(payloadText) {
 }
 
 /**
- * parseAnswer(line) -> { allowed: true } or { allowed: false, code, reason }; anything else is a
- * refusal named 'write_route_bad_answer'. Never throws.
+ * parseAnswer(line) -> { allowed: true } or { allowed: false, code, reason }, from the JSON-RPC
+ * answer to the hook's one call. An error answer is a refusal named 'write_route_error'; anything
+ * else is a refusal named 'write_route_bad_answer'. Never throws.
  */
 function parseAnswer(line) {
   const bad = { allowed: false, code: 'write_route_bad_answer', reason: 'Mako answered the write check in a form it never sends' };
-  let a;
-  try { a = JSON.parse(line); } catch { return bad; }
+  let m;
+  try { m = JSON.parse(line); } catch { return bad; }
+  if (!m || typeof m !== 'object' || Array.isArray(m) || m.jsonrpc !== '2.0' || m.id !== REQUEST_ID) return bad;
+  const mk = Object.keys(m).sort().join(',');
+  if (mk === 'error,id,jsonrpc') {
+    const msg = m.error && typeof m.error.message === 'string' && m.error.message ? oneLine(m.error.message, REASON_MAX) : 'no reason given';
+    return { allowed: false, code: 'write_route_error', reason: `Mako refused the write check: ${msg}` };
+  }
+  if (mk !== 'id,jsonrpc,result') return bad;
+  const a = m.result;
   if (!a || typeof a !== 'object' || Array.isArray(a)) return bad;
   const keys = Object.keys(a).sort().join(',');
   if (a.allowed === true && keys === 'allowed') return { allowed: true };
@@ -156,7 +172,7 @@ function ask(o) {
     });
     socket.once('connect', () => {
       try {
-        socket.write(`${JSON.stringify({ token })}\n${JSON.stringify({ write: o.file })}\n`);
+        socket.write(`${JSON.stringify({ token })}\n${JSON.stringify({ jsonrpc: '2.0', id: REQUEST_ID, method: METHOD, params: { file: o.file } })}\n`);
       } catch (e) {
         finish(refuse('write_route_unreachable', `the write check could not be sent (${(e && e.code) || 'error'})`));
       }
@@ -217,6 +233,6 @@ function main() {
 if (require.main === module) main();
 
 module.exports = {
-  PIPE_ENV, REF_ENV, HOOK_EVENT, WRITE_TOOLS, MATCHER, STDIN_LIMIT_BYTES, ANSWER_BUDGET_MS, ANSWER_MAX_BYTES, HOOK_TIMEOUT_S,
+  PIPE_ENV, REF_ENV, HOOK_EVENT, METHOD, REQUEST_ID, WRITE_TOOLS, MATCHER, STDIN_LIMIT_BYTES, ANSWER_BUDGET_MS, ANSWER_MAX_BYTES, HOOK_TIMEOUT_S,
   isWritePipeName, readWrite, parseAnswer, ask, writeHookSettings, run,
 };

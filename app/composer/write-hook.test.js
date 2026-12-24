@@ -20,13 +20,15 @@ function test(name, fn) { queue.push([name, fn]); }
 
 const TOKEN = 'ab'.repeat(32);
 const HOOK_FILE = path.join(__dirname, 'write-hook.js');
+const res = (result) => `${JSON.stringify({ jsonrpc: '2.0', id: 1, result })}\n`;
+const call = (file) => ({ jsonrpc: '2.0', id: 1, method: 'mako/write_check', params: { file } });
 const payload = (tool, input, event = 'PreToolUse') => JSON.stringify({ hook_event_name: event, tool_name: tool, tool_input: input, session_id: 's', transcript_path: '/t/x.jsonl', cwd: '/w' });
 
 // A real Unix socket in a temp folder, answering each connection with `answer(lines)` once it has
 // the two request lines (or never, when answer returns undefined). Records what each caller sent.
 function startRoute(answer) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-write-test-'));
-  const pipe = path.join(dir, `mako-write-${'0f'.repeat(8)}.sock`);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-wh-test-'));
+  const pipe = path.join(dir, `mako-dispatch-${'0f'.repeat(8)}.sock`);
   const seen = [];
   const server = net.createServer((s) => {
     let buf = '';
@@ -89,60 +91,72 @@ test('readWrite refuses a payload it cannot read, never skips it', () => {
   }
 });
 
-test('parseAnswer takes exactly the two shapes; anything else is a refusal', () => {
-  assert.deepEqual(wh.parseAnswer('{"allowed":true}'), { allowed: true });
-  assert.deepEqual(wh.parseAnswer('{"allowed":false,"code":"write_outside_lane","reason":"x.js is not declared"}'),
+test('parseAnswer takes exactly the two results of call 1; an error answer refuses; anything else is a bad answer', () => {
+  const j = (m) => JSON.stringify(m);
+  assert.deepEqual(wh.parseAnswer(res({ allowed: true }).trim()), { allowed: true });
+  assert.deepEqual(wh.parseAnswer(res({ allowed: false, code: 'write_outside_lane', reason: 'x.js is not declared' }).trim()),
     { allowed: false, code: 'write_outside_lane', reason: 'x.js is not declared' });
+  const err = wh.parseAnswer(j({ jsonrpc: '2.0', id: 1, error: { code: -32602, message: 'the params are exactly { file }' } }));
+  assert.deepEqual([err.allowed, err.code], [false, 'write_route_error']);
+  assert.match(err.reason, /the params are exactly/);
   for (const bad of [
-    '', 'yes', 'true', '{}', '[]', '{"allowed":"true"}', '{"allowed":1}', '{"allowed":true,"extra":1}',
-    '{"allowed":false}', '{"allowed":false,"code":"x"}', '{"allowed":false,"code":"Bad Code","reason":"r"}',
-    '{"allowed":false,"code":"x","reason":""}', '{"allowed":false,"code":"x","reason":"r","allowed2":true}',
+    '', 'yes', 'true', '{}', '[]', '{"allowed":true}',
+    j({ jsonrpc: '2.0', id: 2, result: { allowed: true } }), j({ jsonrpc: '1.0', id: 1, result: { allowed: true } }),
+    j({ jsonrpc: '2.0', id: '1', result: { allowed: true } }), j({ jsonrpc: '2.0', id: 1, result: { allowed: true }, extra: 1 }),
+    j({ jsonrpc: '2.0', id: 1 }), j({ jsonrpc: '2.0', id: 1, result: null }),
+    res({ allowed: 'true' }), res({ allowed: 1 }), res({ allowed: true, extra: 1 }), res({ allowed: false }),
+    res({ allowed: false, code: 'x' }), res({ allowed: false, code: 'Bad Code', reason: 'r' }),
+    res({ allowed: false, code: 'x', reason: '' }), res({ allowed: false, code: 'x', reason: 'r', allowed2: true }),
   ]) {
-    const a = wh.parseAnswer(bad);
+    const a = wh.parseAnswer(String(bad).trim());
     assert.equal(a.allowed, false, bad);
     assert.equal(a.code, 'write_route_bad_answer', bad);
   }
-  const long = wh.parseAnswer(JSON.stringify({ allowed: false, code: 'x', reason: `a\u001b[31m${'b'.repeat(500)}` }));
+  const long = wh.parseAnswer(res({ allowed: false, code: 'x', reason: `a\u001b[31m${'b'.repeat(500)}` }).trim());
   assert.ok(long.reason.length <= 300 && !/[\u0000-\u001F]/.test(long.reason), 'the reason is one plain line, capped');
 });
 
-test('isWritePipeName accepts only Mako write pipes', () => {
-  assert.ok(wh.isWritePipeName(`\\\\.\\pipe\\mako-write-${'a1'.repeat(8)}`));
-  assert.ok(wh.isWritePipeName(`/tmp/x/mako-write-${'a1'.repeat(8)}.sock`));
-  for (const bad of [undefined, '', 'mako-write-a1a1a1a1a1a1a1a1.sock', `\\\\.\\pipe\\mako-dispatch-${'a1'.repeat(8)}`,
-    `\\\\server\\pipe\\mako-write-${'a1'.repeat(8)}`, `\\\\.\\pipe\\mako-write-${'A1'.repeat(8)}`, '127.0.0.1:8080', 8080]) {
-    assert.equal(wh.isWritePipeName(bad), false, String(bad));
-  }
+test('isWritePipeName accepts exactly dispatch-pipe.js\'s pipe names', () => {
+  const { isPipeName, buildPipeName } = require('./dispatch-pipe');
+  const hex = 'a1'.repeat(8);
+  const good = [buildPipeName(hex, { platform: 'win32' }), buildPipeName(hex, { platform: 'linux', socketDir: '/tmp/x' }), `\\\\.\\pipe\\mako-dispatch-${'0f'.repeat(32)}`];
+  const bad = [undefined, '', 'mako-dispatch-a1a1a1a1a1a1a1a1.sock', `\\\\.\\pipe\\mako-write-${hex}`,
+    `\\\\server\\pipe\\mako-dispatch-${hex}`, `\\\\.\\pipe\\mako-dispatch-${'A1'.repeat(8)}`, `\\\\.\\pipe\\mako-dispatch-abc`, '127.0.0.1:8080', 8080];
+  for (const n of good) assert.deepEqual([wh.isWritePipeName(n), isPipeName(n)], [true, true], n);
+  for (const n of bad) assert.deepEqual([wh.isWritePipeName(n), isPipeName(n)], [false, false], String(n));
 });
 
 test('ask: no variables, a bad pipe name or a bad token refuses without connecting', async () => {
   const fakeNet = { connect() { throw new Error('must not connect'); } };
-  for (const env of [{}, envFor('/tmp/nope.sock'), envFor(`/tmp/mako-write-${'0f'.repeat(8)}.sock`, 'short'), envFor(`/tmp/mako-write-${'0f'.repeat(8)}.sock`, TOKEN.toUpperCase())]) {
+  for (const env of [{}, envFor('/tmp/nope.sock'), envFor(`/tmp/mako-dispatch-${'0f'.repeat(8)}.sock`, 'short'), envFor(`/tmp/mako-dispatch-${'0f'.repeat(8)}.sock`, TOKEN.toUpperCase())]) {
     const a = await wh.ask({ net: fakeNet, env, file: 'a.js' });
     assert.deepEqual([a.allowed, a.code], [false, 'write_route_missing'], JSON.stringify(env));
   }
 });
 
 test('ask sends the token, then the path, and takes the app\'s answer', async () => {
-  const r = await startRoute(([hello, req]) => (hello.token === TOKEN && req.write === 'src/a.js' ? '{"allowed":true}\n' : '{"allowed":false,"code":"x","reason":"no"}\n'));
+  const r = await startRoute(([hello, req]) => (hello.token === TOKEN && req.params.file === 'src/a.js' ? res({ allowed: true }) : res({ allowed: false, code: 'x', reason: 'no' })));
   try {
     assert.deepEqual(await wh.ask({ net, env: envFor(r.pipe), file: 'src/a.js' }), { allowed: true });
-    assert.deepEqual(r.seen[0], [{ token: TOKEN }, { write: 'src/a.js' }], 'exactly the two lines, nothing else from the payload');
+    assert.deepEqual(r.seen[0], [{ token: TOKEN }, call('src/a.js')], 'exactly the two lines, nothing else from the payload');
     const no = await wh.ask({ net, env: envFor(r.pipe), file: 'other.js' });
     assert.deepEqual(no, { allowed: false, code: 'x', reason: 'no' });
   } finally { await r.stop(); }
 });
 
 test('ask blocks when the pipe is absent, closes, answers badly, too long, or not in time', async () => {
-  const gone = await wh.ask({ net, env: envFor(path.join(os.tmpdir(), `mako-write-${'ee'.repeat(8)}.sock`)), file: 'a.js' });
+  const gone = await wh.ask({ net, env: envFor(path.join(os.tmpdir(), `mako-dispatch-${'ee'.repeat(8)}.sock`)), file: 'a.js' });
   assert.deepEqual([gone.allowed, gone.code], [false, 'write_route_unreachable']);
   const cases = [
     ['close', 'write_route_closed'],
-    ['{"allowed":"yes"}\n', 'write_route_bad_answer'],
+    [res({ allowed: 'yes' }), 'write_route_bad_answer'],
+    ['{"allowed":true}\n', 'write_route_bad_answer'], // not a JSON-RPC answer
+    [`${JSON.stringify({ jsonrpc: '2.0', id: 2, result: { allowed: true } })}\n`, 'write_route_bad_answer'], // another call's id
+    [`${JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32602, message: 'bad params' } })}\n`, 'write_route_error'],
     [`${'x'.repeat(3000)}`, 'write_route_bad_answer'],
-    [`{"allowed":true,"pad":"${'x'.repeat(3000)}"}\n`, 'write_route_bad_answer'],
+    [res({ allowed: true, pad: 'x'.repeat(3000) }), 'write_route_bad_answer'],
     [undefined, 'write_route_timeout'],
-    ['{"allowed":true}', 'write_route_timeout'], // no end of line: never taken as an answer
+    [res({ allowed: true }).trim(), 'write_route_timeout'], // no end of line: never taken as an answer
   ];
   for (const [answer, code] of cases) {
     const r = await startRoute(() => answer);
@@ -155,7 +169,7 @@ test('ask blocks when the pipe is absent, closes, answers badly, too long, or no
 
 test('ask never rejects when connect throws', async () => {
   const fakeNet = { connect() { const e = new Error('x'); e.code = 'EACCES'; throw e; } };
-  const a = await wh.ask({ net: fakeNet, env: envFor(`/tmp/mako-write-${'0f'.repeat(8)}.sock`), file: 'a.js' });
+  const a = await wh.ask({ net: fakeNet, env: envFor(`/tmp/mako-dispatch-${'0f'.repeat(8)}.sock`), file: 'a.js' });
   assert.deepEqual([a.allowed, a.code], [false, 'write_route_unreachable']);
 });
 
@@ -178,7 +192,7 @@ test('run: a skipped tool exits 0 without asking; a refusal exits 2 with one std
 });
 
 test('the real hook file: allowed exits 0 silently; refused, absent or slow blocks with exit 2', async () => {
-  const r = await startRoute(([, req]) => (req.write === 'ok.js' ? '{"allowed":true}\n' : '{"allowed":false,"code":"write_outside_lane","reason":"bad.js is not one of lane L1\'s declared files"}\n'));
+  const r = await startRoute(([, req]) => (req.params.file === 'ok.js' ? res({ allowed: true }) : res({ allowed: false, code: 'write_outside_lane', reason: 'bad.js is not one of lane L1\'s declared files' })));
   try {
     const ok = await runHook(payload('Write', { file_path: 'ok.js', content: 'secret text' }), envFor(r.pipe));
     assert.deepEqual(ok, { code: 0, out: '', err: '' });
@@ -186,7 +200,7 @@ test('the real hook file: allowed exits 0 silently; refused, absent or slow bloc
     assert.equal(no.code, 2);
     assert.equal(no.out, '');
     assert.equal(no.err, 'Mako blocked this write: bad.js is not one of lane L1\'s declared files [write_outside_lane]\n');
-    assert.ok(r.seen.every(([, req]) => Object.keys(req).join() === 'write'), 'the new text never leaves the hook');
+    assert.ok(r.seen.every(([, req]) => JSON.stringify(Object.keys(req.params)) === '["file"]'), 'the new text never leaves the hook');
     const skip = await runHook(payload('Read', { file_path: 'x' }), envFor(r.pipe));
     assert.deepEqual(skip, { code: 0, out: '', err: '' });
     assert.equal(r.seen.length, 2, 'a Read is never asked about');
@@ -194,7 +208,7 @@ test('the real hook file: allowed exits 0 silently; refused, absent or slow bloc
   const none = await runHook(payload('Write', { file_path: 'ok.js', content: '' }), {});
   assert.equal(none.code, 2);
   assert.match(none.err, /MAKO_WRITE_PIPE is missing.*\[write_route_missing\]/);
-  const gone = await runHook(payload('Write', { file_path: 'ok.js', content: '' }), envFor(path.join(os.tmpdir(), `mako-write-${'dd'.repeat(8)}.sock`)));
+  const gone = await runHook(payload('Write', { file_path: 'ok.js', content: '' }), envFor(path.join(os.tmpdir(), `mako-dispatch-${'dd'.repeat(8)}.sock`)));
   assert.equal(gone.code, 2);
   assert.match(gone.err, /\[write_route_unreachable\]/);
   const slow = await startRoute(() => undefined);
@@ -209,7 +223,7 @@ test('the real hook file: allowed exits 0 silently; refused, absent or slow bloc
 
 test('the real hook file blocks a payload over its stdin cap', async () => {
   const big = payload('Write', { file_path: 'a.js', content: 'x'.repeat(wh.STDIN_LIMIT_BYTES + 10) });
-  const r = await runHook(big, envFor(`/tmp/mako-write-${'0f'.repeat(8)}.sock`));
+  const r = await runHook(big, envFor(`/tmp/mako-dispatch-${'0f'.repeat(8)}.sock`));
   assert.equal(r.code, 2);
   assert.match(r.err, /larger than/);
 });
