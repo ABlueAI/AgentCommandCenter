@@ -119,7 +119,10 @@ the model is bundled, so CI needs no download.
 so `defender-false-flags.test.js` also runs 100 real, benign texts from this repository (the 40
 newest PR bodies (all 40 by `ABlueAgent`) and 60 newest comments by `ABlueAgent` on 2026-12-24, each cut to 16,384
 characters; `fixtures/mako-benign-texts.json`) through the same child, with a ceiling of what it
-measured, and prints what Defender's three multi-head presets (its README's "Presets tuned for this
+measured plus a margin of 3 (61: 58 flagged on Linux and on Windows CI, 59 on Blue's Windows laptop,
+where Mako main ran it three times on the same head; a text near the model's line scores a little
+differently on another processor). The test also checks that the ceiling still fails a real
+worsening: with the model's line lowered to 0.3 the same texts flag 72 (Linux), 11 over it. It also prints what Defender's three multi-head presets (its README's "Presets tuned for this
 model") would flag, without changing the verdict. Measured 2026-12-24 (Linux, a cloud session):
 
 | Setting | Mako texts flagged (of 100) | LLM Guard plain texts flagged (of 11) | LLM Guard injections missed (of 49) |
