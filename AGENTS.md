@@ -633,8 +633,8 @@ authority's "ask before commands with side effects"), only these stop for Blue:
   merge like any other change;
 - a step on Blue's PCs (BLUE-CHECKLIST.md);
 - a look decision (D-183): a new screen, or a visible change to the brain tab, the shark or the star
-  map, is shown to Blue as a picture beside the approved one, and he picks before the PR is marked
-  ready; small wording, spacing and bug fixes stay with the agent;
+  map, is shown to Blue as a picture beside the approved one (for a new screen, the approved screen
+  nearest it), and he picks before the PR is marked ready; small wording, spacing and bug fixes stay with the agent;
 - anything in a sensitive area ("Sensitive areas" below) that the task did not already authorize;
 - a hard rule that seems to conflict with the task ("Hard rules");
 - a CRITICAL finding, which the builder fixes without waiting and reports to Blue at once ("How a

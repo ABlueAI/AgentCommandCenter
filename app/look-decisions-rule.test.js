@@ -27,13 +27,20 @@ assert(start > 0 && end > start, 'AGENTS.md has "Deciding without asking" and it
 const stops = flat(agents.slice(start, end));
 
 assert(stops.includes('only these stop for Blue:'), 'the stop list is still introduced the same way');
-assert(stops.includes('- a look decision (D-183): a new screen, or a visible change to the brain tab, the shark or the star map, is shown to Blue as a picture beside the approved one, and he picks before the PR is marked ready'),
+assert(stops.includes('- a look decision (D-183): a new screen, or a visible change to the brain tab, the shark or the star map, is shown to Blue as a picture beside the approved one (for a new screen, the approved screen nearest it), and he picks before the PR is marked ready'),
   'the stop list names the look decision, with the picture beside the approved one, before ready');
 assert(stops.includes('small wording, spacing and bug fixes stay with the agent'), 'small wording, spacing and bug fixes stay with the agent');
 assert(stops.includes('an OSS verdict or a naming call it has a recommendation for'), 'D-090 keeps naming calls with the agents');
 
 for (const f of ['AGENTS.md', 'docs/SWEEPER.md', 'docs/RUNNER.md', 'docs/CODEX-BUILDER-LANE.md']) {
   assert(!/taste call|look and feel/i.test(flat(read(f))), `${f} no longer lets an agent settle a taste call or look and feel`);
+}
+
+const sweeper = flat(read('docs/SWEEPER.md'));
+assert(/Ask Blue on a PR only for what AGENTS\.md "Deciding without asking" keeps for him \([^)]*a look decision \(D-183\)\)\. For anything else/.test(sweeper),
+  "docs/SWEEPER.md's list of what Blue keeps names the look decision");
+for (const f of ['docs/SWEEPER.md', 'docs/RUNNER.md']) {
+  assert(flat(read(f)).includes('an OSS verdict or naming call with a recommendation'), `${f} still lets agents settle a naming call under D-090`);
 }
 
 const decisions = flat(read('docs/DECISIONS.md'));
