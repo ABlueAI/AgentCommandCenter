@@ -3,6 +3,25 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-24: the star map splits in two, with a trial first and Blue's finish line (D-181)
+
+Blue gave these to his main chat on 2026-12-23 and 2026-12-24, answering its questions Q38 to Q41;
+Mako main relayed them, word for word, in the stored prompt of the scheduled cloud worker E
+(refilled 2026-12-24, 12:25 AM Eastern), so they are quoted as relayed (not verified as typed in
+this session). The plan's side is row S98 in docs/PLAN-1.1.md, so this is a `plan-change` PR.
+Merging it approves them and the readings below. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-181: S98 starts with a trial map outside the app (Q38).** S98 splits in two. Part 1 needs nothing from S80: a trial page outside the app, the folder and note reader, the map drawing in new files and the read-only viewer. Part 2 wires the map into the brain tab after S80's three PRs and S82. | "yes to Q38, Q39, Q40" (2026-12-23); "Go on the 3 listed" (by 2026-12-24) |
+| **D-181, the shark switch is in the plan (Q39).** The switch that hides the shark is built in PR #837, inside row S18 (the brain tab), which carries its own plan line. | "yes to Q38, Q39, Q40" (2026-12-23) |
+| **D-181, regions (Q40).** A region of the map may hold any folder or vault topic, not only a code project; a region with nothing in it stays white; Blue can add and drop projects. | "Q40: leave empty projects white. ability to add and drop projects., but yes to Q38, Q39, Q40" (2026-12-23) |
+| **D-181, the engine and the look.** The engine is picked by a measured trial of Galaxy Nodes against 3d-force-graph, and the builder goes on with the winner; Blue picks the nebula look himself from options on the trial page. No winner is named before the trial. | "check to see what is the best option that fits and lets move with it already" (by 2026-12-24) |
+| **D-181, S98's finish line (Q41).** Every review stays. Blue picks the look on the trial page, and that same code moves into Mako, not a redrawn version. S98 is finished only when the built map is shown beside the approved one in the same view and Blue says it matches. One worker stays on S98 until he merges it. This replaces the lighter reviews Q41 first proposed, which Blue refused. | "light reviews is how we got ourselves twisted around in the first place"; then, to the three points above, "Yes, all three" (2026-12-24) |
+| **🤖 Claude decided: S98 stays one row with two parts.** Row IDs have two digits (`scripts/brain.js` reads `S\d{2}`) and S99 is taken, so the split is written as part 1 and part 2 inside S98, as S80's three PRs are, instead of a new row. | Builder's reading. |
+| **🤖 Claude decided: part 1 reads git-tracked files and vault notes only, and sits outside the lanes.** Mako main relayed that Blue's Mako folder holds about 76,000 other files, most of them private (not verified); part 1's reader lists git-tracked files and vault notes only. Part 1 is new files only, so it takes no place in lane B; part 2 keeps S98's place after S82. | Builder's reading of the relayed queue and D-166. |
+| **🤖 Claude decided: the engine trial is recorded as an OSS record.** The trial's measurements and the pin-and-scan step, the China-origin check included, go in `docs/decisions/OSS-star-map.md`, as AGENTS.md's OSS-first rule asks before a new subsystem. Which project "Galaxy Nodes" names is not verified here; part 1's builder pins it. | Builder's reading of AGENTS.md "Engineering rules". |
+
 ## 2026-12-23: full tilt for the scheduled workers, until 2026-12-30 1 PM Eastern (D-174, D-175)
 
 Blue said these in his main Mako chat on 2026-12-22 and 2026-12-23. They reached PR #667 (S95, the
