@@ -12,7 +12,7 @@
 //      closed one, marked finished (nothing disappears).
 // With --artifacts it takes one picture of the stage after the find (brain-tab-find.png).
 // Every check fails the run visibly; nothing is skipped. What it doesn't cover: a Claude pane's
-// hook status (the shell panes report none, so both nodes read "Queued") and a card answer, which
+// hook status (the shell panes report none, so both nodes read "Status unknown") and a card answer, which
 // needs a pane that asks; both are named in the PR.
 
 const fs = require('fs');
@@ -91,6 +91,12 @@ const SCENARIO = {
     const afterFind = await nodes();
     const hits = afterFind.filter((n) => n.hit);
     ctx.check('2: exactly one node is marked as found', found && hits.length === 1 && afterFind.length === 2, `${await status()} ${JSON.stringify(afterFind)}`);
+    // The find line is written only when the find box changes (brain-stage.js find), not when a
+    // later read of the pane brings the match: so the word is typed again, as Blue would, and the
+    // line is waited for.
+    await m.page.fill('#makoStageFind', FIND_WORD);
+    await m.waitFor(() => /^1 found; showing \S/.test((document.getElementById('makoStageFindStatus') || {}).textContent || ''), null, 'the find line', 5000)
+      .then(() => true, () => false);
     const said = await status();
     ctx.check('2: the find line says one task was found and shows it', /^1 found; showing \S/.test(said), said);
     const hitId = hits.length === 1 ? hits[0].id : null;
@@ -105,9 +111,13 @@ const SCENARIO = {
     // Blue's own close: the ✕ of the pane that printed the word, still in front in the control room.
     await m.page.click('#makoTab-control');
     await m.page.click('.tab[data-tab="terminals"]');
+    // Each pane has a tab in the control room's dock, in front or not: one tab less is a real close.
+    const TABS = '.dv-tab';
+    const tabsBefore = await m.page.evaluate((sel) => document.querySelectorAll(sel).length, TABS);
     await front.locator('.term-head .x').click();
-    const closed = await m.waitFor((sel) => !document.querySelector(sel) || document.querySelectorAll(sel).length === 1, PANE, 'the pane to close', STEP_MS).then(() => true, () => false);
-    ctx.check('3: the pane closed from its ✕', closed);
+    const closed = tabsBefore === 2 && await m.waitFor((sel) => document.querySelectorAll(sel).length === 1, TABS, 'the pane to close', STEP_MS).then(() => true, () => false);
+    ctx.check('3: the pane closed from its ✕ (its dock tab is gone)', closed,
+      `${tabsBefore} tab(s) before, ${await m.page.evaluate((sel) => document.querySelectorAll(sel).length, TABS)} after`);
     await m.page.click('#makoTab-brain');
     const gone = await m.waitFor(([sel, a, b]) => !!a && !!b && !document.querySelector(`${sel}[data-task="${a}"]`) && !!document.querySelector(`${sel}[data-task="${b}"]`),
       [NODES, hitId, otherId], 'the closed node to leave', STAGE_MS).then(() => true, () => false);

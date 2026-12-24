@@ -27,9 +27,10 @@ for (const label of ['1: each of the two shell panes has its own node on the sta
 assert(src.includes("'brain-tab-find.png'"), 'it takes the picture brain-tab-find.png');
 assert(/process\.platform !== 'win32'/.test(src) && /powershell\.exe/.test(src), 'the stand-in shell is used off Windows only');
 const ci = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8');
+assert(ci.indexOf('\n  e2e:') >= 0 && ci.indexOf('\n  pester:') > ci.indexOf('\n  e2e:'), 'ci.yml has its e2e job, then its pester job');
 const e2e = ci.slice(ci.indexOf('\n  e2e:'), ci.indexOf('\n  pester:'));
 assert(/run: node e2e\/brain-tab\.js --artifacts e2e-artifacts/.test(e2e), 'CI\'s Windows e2e job runs it');
-assert(e2e.indexOf('e2e/brain-tab.js') > e2e.indexOf('e2e/first-window-smoke.js --artifacts'), 'it runs after the first-window smoke');
+assert(e2e.indexOf('e2e/first-window-smoke.js --artifacts') >= 0 && e2e.indexOf('e2e/brain-tab.js') > e2e.indexOf('e2e/first-window-smoke.js --artifacts'), 'it runs after the first-window smoke');
 
 process.stdout.write(`\ne2e-brain-tab: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);
