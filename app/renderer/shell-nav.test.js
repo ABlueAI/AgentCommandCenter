@@ -23,6 +23,25 @@ eq(N.normalizeTab('aquarium'), { tab: 'aquarium', fellBack: false }, 'a remember
 eq(N.normalizeTab(undefined), { tab: 'control', fellBack: false }, 'first run opens the control room');
 eq(N.normalizeTab('board'), { tab: 'control', fellBack: true }, 'an unknown stored tab falls back and says so');
 
+process.stdout.write('\n#728: the aquarium tab is hidden unless settings.json asks for it by hand\n');
+const ids = (settings) => N.shownTabs(settings).map((t) => t.id);
+eq(N.PARKED_TABS, ['aquarium'], 'the aquarium is the one parked tab (D-163)');
+eq(ids({}), ['brain', 'control'], 'by default only the brain tab and the control room show');
+eq(ids(undefined), ['brain', 'control'], 'no settings at all: the same two tabs');
+eq(ids({ uiShowAquarium: true }), ['brain', 'control', 'aquarium'], 'a hand-set "uiShowAquarium": true brings the aquarium back, last');
+for (const v of ['true', 1, 'yes', {}, null, false]) {
+  eq(ids({ uiShowAquarium: v }), ['brain', 'control'], `only the literal true shows it (${JSON.stringify(v)} does not)`);
+}
+eq(N.normalizeTab('aquarium', ids({})), { tab: 'control', fellBack: true }, 'a remembered aquarium tab opens the control room while it is hidden');
+eq(N.normalizeTab('aquarium', ids({ uiShowAquarium: true })), { tab: 'aquarium', fellBack: false }, 'and is kept while it shows');
+eq(N.normalizeTab('brain', ids({})), { tab: 'brain', fellBack: false }, 'a remembered brain tab is kept');
+{
+  // The app never writes the key: main's save-settings refuses any key not in SETTING_KEYS.
+  const mainSrc = require('fs').readFileSync(require('path').join(__dirname, '..', 'main.js'), 'utf8');
+  const keys = /const SETTING_KEYS = new Set\(\[([\s\S]*?)\]\)/.exec(mainSrc);
+  assert(!!keys && /'uiTab'/.test(keys[1]) && !/uiShowAquarium/.test(keys[1]), 'main\'s SETTING_KEYS holds uiTab but not uiShowAquarium, so only a hand edit of settings.json shows the aquarium');
+}
+
 process.stdout.write('\nquiet hours and Pause all state\n');
 eq(N.normalizeSince(null), { since: null, fellBack: false }, 'off is null');
 eq(N.normalizeSince(undefined), { since: null, fellBack: false }, 'never set is off, silently');

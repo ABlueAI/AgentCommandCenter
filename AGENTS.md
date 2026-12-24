@@ -782,7 +782,7 @@ Adopted 2026-11-23 (docs/DECISIONS.md; a hard rule).
   The H1 commander ("Mako command", row S67) is dropped: the scheduled workers build (D-129).
 - **Build lanes** (D-116; Blue, 2026-12-08: "yes to all"). The main build lanes run as cloud
   sessions that the daily main chat starts and restarts, with Mako panes as extra capacity; the
-  main chat may start lanes without asking until each 5-hour window is about 95% used. A lane works
+  main chat may start lanes without asking within the build mode ("Build modes" below). A lane works
   as the agent account under every rule in this file. The main chat starts no lane while the
   work routines are paused (the full stop in "Deciding without asking"), and tells its running lanes
   to stop when they are; a lane ends its turn when Blue or the main chat tells it to stop or,
@@ -805,6 +805,18 @@ Adopted 2026-11-23 (docs/DECISIONS.md; a hard rule).
   draft PR (step 1). An item that needs Blue ("Deciding without asking") is asked on its PR, or on
   the issue if it has no PR, and skipped, never waited on. An item it can't finish in scope gets
   one comment on it saying why, a line in its session-end message, and is skipped.
+- **Build modes** (S95; D-117, Blue, 2026-12-08: "make it a mode with a guaranteed end"). Blue sets
+  each repository's mode with the switch in Mako's top bar. **Off**: no lane, build-ahead or bundle;
+  open PRs wait. **Steady**, the default: up to 2 lanes; own PRs, then `READY` rows; build-ahead one
+  level; no bundles; usage under about 50% of each 5-hour window. **Full tilt**: up to 6 lanes; the
+  full lane queue; build-ahead two levels; bundles of up to 5 issues; usage about 95%. Off and full
+  tilt end on a set day, then drop to steady. The PR sweeper runs hourly in full tilt, else every 6
+  hours (docs/SWEEPER.md "Schedule"). The mode in force caps every lane count, build-ahead level
+  and bundle size in this file. The daily main chat applies it: it reads it with
+  `app/build-mode-read.js` (its header says how) and puts its line in the evening merge list; a mode
+  it can't read, or hasn't applied, is a `NOT READY` line and starts no new lane. The scheduled cloud
+  workers run in full tilt until Wednesday 2026-12-30, 1:00 PM Eastern (D-174, D-175), then in the
+  mode their stored prompt names, else steady.
 - **Claude Code**: primary builder, and the builder of the UI sessions (S66 and S18 to S20; Blue,
   2026-11-16 and 2026-11-21). Model rule (Blue, 2026-11-16): Opus 5.5 for building and planning,
   and for the reviewer subagents; Sonnet 5.5 for triage, chores and summaries; never Haiku unless

@@ -242,7 +242,10 @@ function common(deps, provider) {
     if (typeof relaunch === 'function') {
       const run = await relaunch(t);
       Object.assign(next, run.fields || {});
-      return launchAndRecord(next, run.req, run.accept);
+      const res = await launchAndRecord(next, run.req, run.accept);
+      // A notice relaunch gives (the Codex lane's "can't tell" about its last run) goes with the answer.
+      if (Array.isArray(run.warnings) && run.warnings.length) res.warnings = [...run.warnings, ...(res.warnings || [])];
+      return res;
     }
     return launchAndRecord(next, { provider, repo: t.repo, model: t.model, effort: t.effort,
       tier: t.tier, role: t.role, task_id: t.task_id, lane_id: t.lane_id, session_id: t.session_id || null, resume: resumeIt });
@@ -366,12 +369,15 @@ function createClaudeAdapter(deps) {
 //                          be read once and cached); the lane is pinned to it
 //   launch(req)            as for Claude, and for a review lane it must run req.codex_review.command
 //                          and answer codex_review: true; any other answer is refused (fail closed)
+//   worktreeState(lane)    #658: the lane's worktree state, claim-check.js readWorktreeState() for
+//                          the folder of { repo, task_id, lane_id } (the same identifiers the launch
+//                          request carries: a repo name alone can't pick one task's worktree)
 //   now()                  optional clock
 // `status(pane_id)` here only says whether the pane is still open (null when it is gone): Codex has
 // no pane-status hooks, so the state comes from the exit file the launch line writes.
 function createCodexAdapter(deps) {
   const c = common(deps, 'codex');
-  need(deps, ['write', 'codexVersion']);
+  need(deps, ['write', 'codexVersion', 'worktreeState']);
   const rv = deps.review;
   if (!rv || typeof rv.prepare !== 'function' || typeof rv.ended !== 'function' || typeof rv.read !== 'function'
     || typeof rv.lastBrief !== 'function') {
@@ -397,13 +403,13 @@ function createCodexAdapter(deps) {
   const err = (e) => sliceWhole(e && e.message ? e.message : String(e), 200);
   // A fresh run of the review: its own run folder with the brief, the launch line, and the check
   // that the launcher ran it. Called after the intent is written; refusals are recorded.
-  function reviewRun(s, brief) {
+  function reviewRun(s, brief, before) {
     let files;
     let line;
     try { files = rv.prepare({ task_id: s.task_id, lane_id: s.lane_id, brief }); } catch (e) { refuseStart(`the review brief could not be written: ${err(e)}`); }
     try { line = codexReview.reviewCommand({ model: s.model, effort: s.effort, briefFile: files.brief_file, outputFile: files.output_file, exitFile: files.exit_file }); } catch (e) { refuseStart(`the review lane's launch line was refused: ${err(e)}`); }
     return {
-      fields: { review: files },
+      fields: { review: files, worktree_before: before, worktree_check: undefined },
       req: { provider: 'codex', repo: s.repo, model: s.model, effort: s.effort, tier: s.tier, role: s.role || null, task_id: s.task_id, lane_id: s.lane_id,
         session_id: null, resume: false, codex_review: { command: line.command, brief_file: files.brief_file, output_file: files.output_file, exit_file: files.exit_file } },
       accept: (res) => (res.codex_review === true ? null : 'the launcher did not confirm it ran the review lane\'s command'),
@@ -415,6 +421,19 @@ function createCodexAdapter(deps) {
     const pin = codexReview.checkPin(version);
     if (pin) throw new AdapterError('launcher_guard_denied', pin);
   }
+  // #658: the worktree's state (claim-check.js readWorktreeState, through deps.worktreeState({ repo,
+  // task_id, lane_id }), which the app wires to that lane's own worktree folder) just before the
+  // review starts, so receipt() can check that a read-only review left it unchanged. A state that
+  // can't be read refuses the start.
+  async function worktreeNow(x) {
+    let st;
+    try { st = await deps.worktreeState({ repo: x.repo, task_id: x.task_id, lane_id: x.lane_id }); } catch (e) { return { reason: err(e) }; }
+    if (!st || st.state !== 'ok' || typeof st.fingerprint !== 'string' || typeof st.gitdir !== 'string' || !st.paths || typeof st.paths !== 'object') {
+      return { reason: sliceWhole((st && st.reason) || 'no answer', 200) };
+    }
+    return { state: st };
+  }
+  const BEFORE_UNREADABLE = 'the worktree\'s state could not be read before the review, so Mako could not check afterwards that the read-only review left it unchanged';
   // The pane is closed: no answer, or a status that says gone.
   const isGone = (live) => live === null || live === undefined || (typeof live === 'object' && live.state === 'gone');
 
@@ -433,7 +452,9 @@ function createCodexAdapter(deps) {
       // run before anything is recorded or written.
       return c.once(s, async () => {
         await pinned();
-        // The version lookup may wait: Pause all pressed meanwhile stops the start before anything is
+        const before = await worktreeNow(s);
+        if (before.reason) throw new AdapterError('launcher_guard_denied', `${BEFORE_UNREADABLE}: ${before.reason}`);
+        // The version lookup and the worktree read may wait: Pause all pressed meanwhile stops the start before anything is
         // recorded or launched (the dispatch core checked it before this call; its pane isn't known yet,
         // so Pause all couldn't reach it). A check that throws or gives no clear answer holds it.
         let paused;
@@ -441,8 +462,8 @@ function createCodexAdapter(deps) {
         if (paused) throw new AdapterError('paused', 'Pause all is on: the Codex review lane was not started');
         c.logOrRefuse({ kind: 'intent', action: 'start', task_id: s.task_id, lane_id: s.lane_id, provider: 'codex',
           model: s.model, effort: s.effort, tier: s.tier, repo: s.repo, ...(s.role ? { role: s.role } : {}) });
-        const run = reviewRun(s, brief);
-        const t = { ...s, pane_id: null, session_id: null, last_state: null, ever_ran: false, review: run.fields.review, since: iso() };
+        const run = reviewRun(s, brief, before.state);
+        const t = { ...s, pane_id: null, session_id: null, last_state: null, ever_ran: false, review: run.fields.review, worktree_before: before.state, since: iso() };
         c.book.put(t);
         return c.launchAndRecord(t, run.req, run.accept);
       });
@@ -507,6 +528,24 @@ function createCodexAdapter(deps) {
             review_card: codexReview.reviewCard({ lane_id: t.lane_id, result: r }) };
         }
         r = codexReview.reviewResult(read, { paneGone: isGone(live) });
+        // #658: once the review has ended, the worktree must be as it was when it started. Checked
+        // once per run; a worktree Mako can't read now is its own read error, read again next tick.
+        if (r.receipt_state !== 'none' && r.why !== 'read_error') {
+          if (t.worktree_check === undefined) {
+            const after = await worktreeNow(t);
+            if (after.reason) {
+              const reason = `the worktree's state could not be read after the review: ${after.reason}`;
+              return { pane_id: paneId, receipt_state: 'unreadable', reason, why: 'read_error',
+                review_card: codexReview.reviewCard({ lane_id: t.lane_id, result: { receipt_state: 'unreadable', reason, why: 'read_error' } }) };
+            }
+            t.worktree_check = codexReview.compareWorktree(t.worktree_before, after.state);
+          }
+          if (t.worktree_check) {
+            // Codex's own failure, if it failed too, stays on the card after the worktree's.
+            const reason = r.receipt_state === 'unreadable' && r.reason ? sliceWhole(`${t.worktree_check}; Codex also failed: ${r.reason}`, 300) : t.worktree_check;
+            r = { receipt_state: 'unreadable', reason, ...(r.text !== undefined ? { text: r.text } : {}) };
+          }
+        }
       }
       const event = { kind: 'receipt', pane_id: paneId, receipt_state: r.receipt_state,
         ...(r.receipt_state === 'ok' ? { receipt: r.receipt } : {}), ...(r.receipt_state === 'unreadable' ? { reason: r.reason } : {}) };
@@ -533,6 +572,22 @@ function createCodexAdapter(deps) {
       // can't both launch while one waits on the version lookup (Codex's finding on #646).
       return c.resume(target, approval, async (task) => {
         try { await pinned(); } catch (e) { refuseStart(e && e.message ? e.message : String(e)); }
+        const before = await worktreeNow(task);
+        if (before.reason) refuseStart(`${BEFORE_UNREADABLE}: ${before.reason}`);
+        // #786 (final security check run 2): a run whose check was never made (its receipt never
+        // read, or Mako closed first) is checked now, against its own baseline, before the restart
+        // takes a new one; a change refuses the restart, recorded. With no baseline on record (Mako
+        // restarted since: the baseline lives only in memory), the restart goes on and says visibly
+        // that Mako can't tell.
+        const warnings = [];
+        if (task.ever_ran === true && task.worktree_check === undefined) {
+          if (task.worktree_before) {
+            const prior = codexReview.compareWorktree(task.worktree_before, before.state);
+            if (prior) refuseStart(`the last review run's worktree check was never made, and ${prior}; check the worktree, then Drop the lane and start a new review from the plan card`);
+          } else {
+            warnings.push('Mako can\'t tell whether the last review run left the worktree unchanged: its state before that run is not on record (Mako was restarted since)');
+          }
+        }
         // The version lookup may wait: Pause all pressed meanwhile stops the restart, as it stops a
         // start (the shared gate read Pause all before the wait; the new pane isn't known yet, so
         // Pause all couldn't reach it). A check that throws or gives no clear answer holds it.
@@ -548,7 +603,7 @@ function createCodexAdapter(deps) {
         let brief;
         try { brief = rv.lastBrief({ task_id: task.task_id, lane_id: task.lane_id }); } catch (e) { refuseStart(`the review's brief could not be read back: ${err(e)}; Drop it and start a new review from the plan card`); }
         if (brief === null) refuseStart('no review brief on record for this lane; Drop it and start a new review from the plan card');
-        return reviewRun(task, brief);
+        return { ...reviewRun(task, brief, before.state), warnings };
       }, (task) => {
         // Before Blue's typed safe phrase is used: a lane with no brief to re-run is refused here, so
         // the phrase stays unused. The brief is read again inside the lock, after the pin.
