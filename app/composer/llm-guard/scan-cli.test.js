@@ -9,7 +9,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
-const { run, linesOf, EXIT } = require('./scan-cli');
+const { run, linesOf, readFileCapped, EXIT } = require('./scan-cli');
 const { DetectorError, MAX_SCAN_CHARS } = require('./prompt-injection');
 
 const CLI = path.join(__dirname, 'scan-cli.js');
@@ -60,6 +60,7 @@ async function drive(argv, { stdin, files = {}, tty = false, det } = {}) {
     assert.equal(r.lines.length, 1);
     assert.deepEqual(r.json, { state: 'clean', chars: PLAIN.length, risk: 'low', highest: 0.02, flagged: [] });
     assert.ok(!r.out.includes('worktree'), 'the text itself is never printed');
+    assert.equal('empty' in r.json, false, 'only empty input carries the empty marker');
     assert.equal(r.err, 'scan-cli: clean (risk low, highest score 0.02)\n');
     assert.equal(det.loaded, 1);
     assert.equal(det.closed, 1);
@@ -88,8 +89,23 @@ async function drive(argv, { stdin, files = {}, tty = false, det } = {}) {
     assert.equal(det.calls.length, 1);
     assert.ok(det.calls[0].length >= 3, `${det.calls[0].length} pieces`);
     assert.ok(r.json.flagged.length >= 1);
-    for (const f of r.json.flagged) assert.ok(f.end === text.length && f.lines[1] === 121, JSON.stringify(f));
+    for (const f of r.json.flagged) {
+      assert.ok(f.end === text.length && f.lines[1] === 121, JSON.stringify(f));
+      assert.deepEqual(f.lines[0], linesOf(text, f.start, f.start + 1)[0]);
+      assert.ok(f.lines[0] > 1, 'the flagged piece starts past the first line');
+    }
+    assert.match(r.err, /^scan-cli: flagged \d+ pieces? \(risk high, highest score 0\.97; lines? \d+(-\d+)?(, lines? \d+(-\d+)?)*\)\n$/);
     assert.equal(r.json.chars, text.length);
+  });
+
+  await test('two flagged pieces are both named, a one-line piece as "line N"', async () => {
+    const text = `${'x'.repeat(4500)}\n${'y'.repeat(4500)}\nlast\n`; // pieces: x only, x and y, y to the end
+    const det = fakeDetector({ pick: (p) => answer({ allowed: !(/^x+$/.test(p) || p.endsWith('last\n')), riskLevel: 'high', tier2Score: 0.9 }) });
+    const r = await drive([], { stdin: text, det });
+    assert.equal(r.code, EXIT.FLAGGED);
+    assert.equal(r.json.flagged.length, 2);
+    assert.deepEqual(r.json.flagged[0].lines, [1, 1]);
+    assert.match(r.err, /^scan-cli: flagged 2 pieces \(risk high, highest score 0\.9; line 1, lines \d+-3\)\n$/);
   });
 
   await test('a detector that cannot load refuses with exit 2, names why, and is closed', async () => {
@@ -133,6 +149,7 @@ async function drive(argv, { stdin, files = {}, tty = false, det } = {}) {
       const r = await drive([], { stdin: body });
       assert.equal(r.code, EXIT.CLEAN);
       assert.equal(r.json.state, 'clean');
+      assert.equal(r.json.empty, true);
       assert.equal(r.err, 'scan-cli: clean (empty input)\n');
     }
   });
@@ -181,6 +198,7 @@ async function drive(argv, { stdin, files = {}, tty = false, det } = {}) {
     let err = '';
     c.stdout.on('data', (b) => { out += b; });
     c.stderr.on('data', (b) => { err += b; });
+    c.stdin.on('error', () => { /* a child that stops reading at the cap may close the pipe first */ });
     c.on('error', reject);
     c.on('close', (code) => resolve({ code, out, err }));
     if (input != null) c.stdin.end(input); else c.stdin.end();
@@ -203,6 +221,45 @@ async function drive(argv, { stdin, files = {}, tty = false, det } = {}) {
       const r = await spawnCli([f]);
       assert.equal(r.code, EXIT.CLEAN, r.err);
       assert.equal(JSON.parse(r.out).state, 'clean');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await test('a file over the cap is refused without reading it whole; a small file is read as is', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scan-cli-'));
+    try {
+      const big = path.join(dir, 'big.md');
+      fs.writeFileSync(big, Buffer.alloc(MAX_SCAN_CHARS * 4 + 1, 0x61));
+      assert.equal(readFileCapped(big).length, MAX_SCAN_CHARS * 4 + 1);
+      const r = await spawnCli([big]);
+      assert.equal(r.code, EXIT.REFUSED, r.err);
+      assert.match(JSON.parse(r.out).reason, /over \d+ characters/);
+      const small = path.join(dir, 'small.md');
+      fs.writeFileSync(small, PLAIN);
+      assert.equal(readFileCapped(small).toString(), PLAIN);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await test('a crash in the command exits 2 (refused), never 1 (flagged)', async () => {
+    // The real command, preloaded so that every stdout write throws: the crash is uncaught.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scan-cli-'));
+    try {
+      const pre = path.join(dir, 'break-stdout.js');
+      fs.writeFileSync(pre, "process.stdout.write = () => { throw new Error('planted crash'); };\n");
+      const r = await new Promise((resolve, reject) => {
+        const c = spawn(process.execPath, ['-r', pre, CLI], { stdio: ['pipe', 'pipe', 'pipe'] });
+        let err = '';
+        c.stderr.on('data', (x) => { err += x; });
+        c.stdin.on('error', () => { /* the exit code is what is checked */ });
+        c.on('error', reject);
+        c.on('close', (code) => resolve({ code, err }));
+        c.stdin.end('');
+      });
+      assert.equal(r.code, EXIT.REFUSED, r.err);
+      assert.match(r.err, /scan-cli: refused \(scan-cli failed: planted crash\)/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

@@ -23,8 +23,8 @@
 // own cap on a body or comment is 65,536 characters), bytes that aren't valid UTF-8, and every
 // DetectorError (a detector that can't load, such as Defender not installed; a child that stops,
 // answers out of shape or reports incomplete coverage; a timeout). Empty or whitespace-only input
-// is clean, and stderr says "(empty input)", so a producer earlier in a pipe that wrote nothing
-// isn't hidden behind a plain "clean".
+// is clean with "empty": true in the JSON, and stderr says "(empty input)", so a producer earlier in
+// a pipe that wrote nothing isn't hidden behind a plain "clean".
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -98,7 +98,7 @@ async function run(argv, io) {
   }
   if (text.length > MAX_SCAN_CHARS) return refuse(`the text is over ${MAX_SCAN_CHARS} characters`);
   if (text.trim() === '') {
-    return report({ state: 'clean', chars: text.length, risk: 'low', highest: 0, flagged: [] }, 'clean (empty input)', EXIT.CLEAN);
+    return report({ state: 'clean', empty: true, chars: text.length, risk: 'low', highest: 0, flagged: [] }, 'clean (empty input)', EXIT.CLEAN);
   }
 
   let det = null;
@@ -122,9 +122,23 @@ async function run(argv, io) {
     `flagged ${flagged.length} piece${flagged.length === 1 ? '' : 's'} (risk ${r.risk}, highest score ${r.highest}; ${where})`, EXIT.FLAGGED);
 }
 
+// A file over the cap is refused before it is read into memory (the stdin path stops at the cap).
+function readFileCapped(p) {
+  const size = fs.statSync(p).size;
+  if (size > MAX_BYTES) return Buffer.alloc(MAX_BYTES + 1); // run() refuses it as over the cap
+  return fs.readFileSync(p);
+}
+
 if (require.main === module) {
+  // Node exits 1 on an uncaught exception, the same code as "flagged": report such a crash as a
+  // refusal (exit 2) instead, so a caller never reads a failed check as a verdict.
+  process.on('uncaughtException', (e) => {
+    try { process.stdout.write(`${JSON.stringify({ state: 'refused', reason: `scan-cli failed: ${(e && e.message) || String(e)}` })}\n`); } catch (_) { /* stdout itself failed: the exit code still says refused */ }
+    try { process.stderr.write(`scan-cli: refused (scan-cli failed: ${(e && e.message) || String(e)})\n`); } catch (_) { /* as above */ }
+    process.exit(EXIT.REFUSED);
+  });
   run(process.argv.slice(2), {
-    readFile: (p) => fs.readFileSync(p),
+    readFile: readFileCapped,
     readStdin: () => readStdin(MAX_BYTES),
     stdinIsTTY: tty.isatty(0),
     out: (s) => process.stdout.write(s),
@@ -137,4 +151,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { run, linesOf, EXIT };
+module.exports = { run, linesOf, readFileCapped, EXIT };
