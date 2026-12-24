@@ -227,7 +227,9 @@ const stepTimeouts = [...job.matchAll(/^        timeout-minutes: (\d+)$/gm)];
 const cutRuns = runs.filter((r) => r.includes('e2e/cut-checks.js'));
 // Fix four adds its screen-fixes step (app/e2e-screen-fixes.test.js pins it); it has its own timeout too.
 const screenRuns = runs.filter((r) => r.includes('e2e/screen-fixes.js'));
-assert(stepTimeouts.length === smokeRuns.length + cutRuns.length + screenRuns.length, 'every smoke step has its own timeout');
+// S18 adds its brain-tab step (app/e2e-brain-tab.test.js pins it); it has its own timeout too.
+const brainRuns = runs.filter((r) => r.includes('e2e/brain-tab.js'));
+assert(stepTimeouts.length === smokeRuns.length + cutRuns.length + screenRuns.length + brainRuns.length, 'every smoke step has its own timeout');
 
 process.stdout.write('\nthe Playwright pin\n');
 const pkg = JSON.parse(read('app', 'package.json'));
