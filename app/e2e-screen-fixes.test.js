@@ -21,14 +21,15 @@ assert(body.length === S.SUMMARY_LINES && S.SUMMARY_LINES === 45, 'the made-up s
 assert(body[body.length - 1] === `- ${S.LAST_LINE}` && body.indexOf('## Still blocked') > 14, 'its last line is in "Still blocked", past the old 14-line cut');
 assert(S.SCENARIO.id === 'four-screen-fixes' && typeof S.SCENARIO.run === 'function', 'the scenario is defined');
 const src = fs.readFileSync(path.join(__dirname, 'e2e', 'screen-fixes.js'), 'utf8');
-for (const shot of ['four-1-whole-summary.png', 'four-2-shark-click.png', 'four-3-finished.png', 'four-4-crew-task.png', 'four-5-stage-nodes.png']) {
+for (const shot of ['four-1-whole-summary.png', 'four-2-shark-click.png', 'four-3-finished.png', 'four-4-crew-task.png']) {
   assert(src.includes(`'${shot}'`), `it takes the picture ${shot}`);
 }
 assert(/page\.mouse\.click\(again\.x, again\.y\)/.test(src), 'the shark is opened by a real mouse click, not by code');
-assert(JSON.stringify(S.NODE_WIDTHS) === JSON.stringify([1280, 1600, 1920]) && /b\.left < f\.left - 1 \|\| b\.right > f\.right \+ 1 \|\| b\.top < f\.top - 1 \|\| b\.bottom > f\.bottom \+ 1/.test(src),
-  'issue #873: item 5 checks every node\'s box against the stage\'s field on all four sides, at 1280, 1600 and 1920 wide');
 const pre = fs.readFileSync(path.join(__dirname, 'e2e', 'isolated-profile.js'), 'utf8');
 assert(/api\\\.github\\\.com/.test(pre) && /Promise\.reject\(new TypeError/.test(pre), 'the e2e preload keeps main off the real GitHub API');
+assert(src.includes("'six-stage-nodes.png'"), 'it takes the picture six-stage-nodes.png (issue #873)');
+assert(JSON.stringify(S.NODE_WIDTHS) === JSON.stringify([1280, 1600, 1920]) && /b\.left < f\.left - 1 \|\| b\.right > f\.right \+ 1 \|\| b\.top < f\.top - 1 \|\| b\.bottom > f\.bottom \+ 1/.test(src),
+  'issue #873: item 6 checks every node\'s box against the stage\'s field on all four sides, at 1280, 1600 and 1920 wide');
 const ci = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8');
 const e2e = ci.slice(ci.indexOf('\n  e2e:'), ci.indexOf('\n  pester:'));
 assert(/run: node e2e\/screen-fixes\.js --artifacts e2e-artifacts/.test(e2e), 'CI\'s Windows e2e job runs it');

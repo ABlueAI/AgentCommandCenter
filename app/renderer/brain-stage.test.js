@@ -219,10 +219,13 @@ process.stdout.write('\nissue #873: every node is drawn inside the stage, whatev
   const parse = (t) => { const m = /^translate\(-([\d.]+)%, -([\d.]+)%\)$/.exec(t); return [Number(m[1]) / 100, Number(m[2]) / 100]; };
   const mk = (n, state) => Array.from({ length: n }, (_, i) => B.buildTask(pane(`n${state}${i}`, state), NOW));
   const sets = [mk(2, 'working'), mk(1, 'attention'), [...mk(4, 'working'), ...mk(4, 'attention')], [...mk(3, 'idle'), ...mk(2, 'turn ended'), ...mk(3, 'working')]];
+  const boxes = (anchor) => {
   const bad = [];
+  let checked = 0;
   for (const tasks of sets) {
     for (const p of B.layoutItems(B.stageItems(tasks, 'repo', null))) {
-      const [ax, ay] = parse(B.nodeAnchor(p.x, p.y));
+      checked += 1;
+      const [ax, ay] = anchor(p);
       for (const [W, H] of [[300, 360], [500, 404], [800, 470], [1100, 620]]) {
         for (const [w, h] of [[60, 28], [220, 44], [220, 80]]) {
           const left = p.x * W - ax * w; const top = p.y * H - ay * h;
@@ -233,9 +236,16 @@ process.stdout.write('\nissue #873: every node is drawn inside the stage, whatev
       if (!(ax >= 0 && ax <= 1 && ay >= 0 && ay <= 1)) bad.push(`${p.item.task.id}: the point is off its node`);
     }
   }
+  return { bad, checked };
+  };
+  const now = boxes((p) => parse(B.nodeAnchor(p.x, p.y)));
+  eq(now.checked, 19, 'every task of the four sets was placed and checked (2 + 1 + 8 + 8)');
+  const bad = now.bad;
+  const old = boxes(() => [0.5, 0.5]);
+  assert(old.checked === 19 && old.bad.length > 0, `the same check fails on the old centring (${old.bad.length} boxes past the edge, e.g. ${old.bad[0]})`);
   eq(bad, [], 'no node box reaches past the stage at any of those sizes (the old centring put a 220-pixel node at x 0.06 on a 500-pixel stage 80 pixels past the left edge)');
-  const oldLeft = 0.06 * 500 - 0.5 * 220;
-  assert(oldLeft < 0, `the old centring was off the stage there (${oldLeft} pixels), so this check would have caught #873`);
+  const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
+  assert(/\.mk-node \{[^}]*width: max-content; max-width: 220px;/.test(css), 'a node is as wide as its label (up to 220 pixels), not squeezed by its place near the right edge');
 }
 
 process.stdout.write('\nmore than 8 tasks: groups, fan out, no grouping\n');
