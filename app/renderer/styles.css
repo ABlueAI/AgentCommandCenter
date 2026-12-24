@@ -71,7 +71,7 @@ code { font-family: var(--mono); color: var(--accent-2); }
   display: flex; flex-direction: column; padding: 12px; gap: 16px; overflow-y: auto;
 }
 .group { display: flex; flex-direction: column; gap: 6px; }
-.group.grow { flex: 1; min-height: 0; }
+.group.grow { flex: 1; min-height: 220px; }
 .group-title {
   display: flex; align-items: center; justify-content: space-between;
   text-transform: uppercase; font-size: 10.5px; letter-spacing: .8px;
@@ -177,6 +177,23 @@ select {
 .quick-links-actions { display: flex; justify-content: flex-end; gap: 5px; }
 .quick-links-status { min-height: 15px; color: var(--muted); font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }
 .quick-links-status.ql-error { color: var(--danger); }
+
+/* ---- S96: Connected apps (sidebar) ---- */
+.connected-apps { display: flex; flex-direction: column; gap: 5px; }
+.apps-project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apps-list { display: flex; flex-direction: column; gap: 3px; }
+.apps-row { display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+.apps-row input { margin: 0; accent-color: var(--accent); }
+.apps-folder { color: var(--muted); font-size: 10.5px; }
+.apps-link { width: 100%; min-width: 0; box-sizing: border-box; }
+.apps-status { min-height: 15px; color: var(--muted); font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.apps-status-ok { color: var(--accent); }
+.apps-status-warn { color: var(--mk-composer-ink, #f0c060); }
+.apps-status-error { color: var(--danger); }
+.apps-status-hint { color: var(--fg, inherit); }
+.apps-note { margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; user-select: text; }
+.apps-note-warn { color: var(--mk-composer-ink, #f0c060); }
+.apps-link-button { padding: 0; border: 0; background: none; color: var(--accent-2); font: inherit; text-decoration: underline; cursor: pointer; }
 
 /* ---- controlled-run turn admission bar (Terminals tab) ----
    The host is EMPTY unless a controlled run is configured, and an empty flex/blank div occupies no
@@ -655,6 +672,9 @@ input:focus { outline: none; border-color: var(--accent); }
 .auth-unknown { color: var(--mk-status-needs, #ff6b6b); }
 /* #510: Mako couldn't switch a High pane to auto mode. */
 .auth-unconfirmed { color: var(--mk-status-needs, #ff6b6b); border-color: currentColor; }
+/* S96: the apps tag. Off is quiet; on is loud, so an apps pane is never mistaken for another. */
+.apps-off { opacity: 0.75; }
+.apps-on { color: var(--mk-composer-ink, #f0c060); border-color: currentColor; font-weight: 600; max-width: 32ch; }
 
 /* S19: the panes and the right panel. The panel shows only in the three-tab layout's control room,
    on a window at least 1280 px wide. */
@@ -743,8 +763,8 @@ input:focus { outline: none; border-color: var(--accent); }
 #makoRightNowDaily { display: block; list-style: none; padding: 0; }
 .mk-right-merged { color: var(--mk-ink-muted, var(--muted)); font-style: italic; }
 .mk-stage { border: 1px solid var(--mk-line); border-radius: 12px; padding: 12px; background: var(--mk-surface-sunken); }
-.mk-stage-top { display: flex; align-items: center; gap: 8px; }
-.mk-stage-live { flex: 1; }
+.mk-stage-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mk-stage-live { flex: 1 1 12em; }
 .mk-input, .mk-select, .mk-message-input { background: var(--mk-surface-sunken); color: var(--mk-ink); border: 1px solid var(--mk-line-strong); border-radius: 7px; padding: 4px 8px; font: 500 13.5px/20px var(--mk-sans); }
 .mk-input:focus-visible, .mk-select:focus-visible, .mk-message-input:focus-visible, .mk-node:focus-visible, .mk-shark-slot:focus-visible { outline: 2px solid var(--mk-focus); outline-offset: 2px; }
 /* The shark's canvas fills the stage, behind the lines, the nodes and the "Mako" label: the host is
@@ -789,6 +809,8 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-knows-section { margin: 0 0 16px; }
 .mk-knows-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .mk-knows-list > li { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.mk-knows-list > li.mk-topic { flex-wrap: wrap; }
+.mk-topic-ledger { flex-basis: 100%; margin: 2px 0 0 12px; }
 .mk-knows-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mk-knows-unsure .mk-knows-text { font-style: italic; }
 .mk-knows-heading .mk-knows-text { font-weight: 600; margin-top: 6px; }
