@@ -33,6 +33,9 @@
 //          a `gh api graphql` call that names a review or merge mutation. A read of those
 //          endpoints is not matched here (.claude/settings.json denies `gh api` to them whatever
 //          the method, which is stricter).
+//      In Bash it reads ANSI-C `$'...'` quoting, decoded as bash decodes it, `$"..."` strings, and
+//      assignment prefixes other than `X=v` (`X+=v`, `a[0]=v`), so none of them hides the program
+//      (issue #683, cases 2 and 3).
 //      Anything else exits 0 straight away, without starting `gh` or touching the network; the
 //      one process it may start is a local `git config --get alias.NAME` for a git subcommand that
 //      isn't one of git's built-ins (the git-alias notes below), charged to the work budget.
@@ -516,6 +519,49 @@ function matchParen(s, open, ctx) {
   return s.length;
 }
 
+// Bash's ANSI-C quoting (`$'...'`, bash(1) "QUOTING"), read from just after `$'`. Returns the
+// decoded text and the index of the closing quote (-1 if there is none). Escapes: \a \b \e \E \f
+// \n \r \t \v \\ \' \" \?, \nnn (one to three octal digits), \xHH (one or two hex digits),
+// \uHHHH (one to four), \UHHHHHHHH (one to eight) and \cx (a control character). Any other
+// backslash is kept with the character after it, as bash keeps it. A decoded NUL ends the quoted part
+// (`$'gh\0x'y` is the word ghy), as bash's C strings do.
+const ANSI_C_SIMPLE = { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?' };
+function readAnsiC(s, start) {
+  let text = '';
+  for (let j = start; j < s.length; j++) {
+    const c = s[j];
+    if (c === "'") return { text: text.split('\0')[0], end: j }; // bash ends the quoted part at a NUL
+    if (c !== '\\' || j + 1 >= s.length) { text += c; continue; }
+    const e = s[j + 1];
+    if (Object.hasOwn(ANSI_C_SIMPLE, e)) { text += ANSI_C_SIMPLE[e]; j++; continue; }
+    const digits = (re, max, from) => { let k = from; while (k < s.length && k - from < max && re.test(s[k])) k++; return k; };
+    if (/[0-7]/.test(e)) {
+      const k = digits(/[0-7]/, 3, j + 1);
+      text += String.fromCharCode(parseInt(s.slice(j + 1, k), 8) & 0xff);
+      j = k - 1;
+      continue;
+    }
+    const hex = { x: 2, u: 4, U: 8 }[e];
+    if (hex) {
+      const k = digits(/[0-9A-Fa-f]/, hex, j + 2);
+      if (k === j + 2) { text += `\\${e}`; j++; continue; } // no digits: bash keeps it as written
+      const code = parseInt(s.slice(j + 2, k), 16);
+      text += code <= 0x10ffff ? String.fromCodePoint(code) : '';
+      j = k - 1;
+      continue;
+    }
+    if (e === 'c' && j + 2 < s.length) {
+      const x = s[j + 2];
+      text += x === '?' ? '\x7f' : String.fromCharCode(x.toUpperCase().charCodeAt(0) & 0x1f);
+      j += 2;
+      continue;
+    }
+    text += `\\${e}`;
+    j++;
+  }
+  return { text, end: -1 };
+}
+
 // Split a shell command line into simple commands (arrays of words). Quote-aware, so text inside
 // quotes (a commit message, an echo) is never mistaken for a command; command substitutions
 // (`$(...)`, backticks) are split out as commands of their own, since the shell runs them.
@@ -569,6 +615,16 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
       i++;
       continue;
     }
+    // `$'...'` is bash's ANSI-C quoting: its escapes are decoded, so `$'\x67h'` is the word gh
+    // (issue #683, case 2). `$"..."` is a locale-translated string, which bash reads as "...".
+    if (c === '$' && s[i + 1] === "'") {
+      const q = readAnsiC(s, i + 2);
+      if (q.end === -1) ctx.unbalanced = true;
+      word = (word || '') + q.text;
+      i = q.end === -1 ? s.length : q.end;
+      continue;
+    }
+    if (c === '$' && s[i + 1] === '"') continue; // the `"` that follows is read as a double quote
     if (c === "'") {
       const end = s.indexOf("'", i + 1);
       if (end === -1) ctx.unbalanced = true;
@@ -1187,6 +1243,8 @@ function wrappedCommand(words, start, valueOptions, onValue) {
   return i;
 }
 
+const ASSIGN_PREFIX = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\+?=/;
+const OPEN_SUBSCRIPT = /^[A-Za-z_][A-Za-z0-9_]*\[[^\]]*$/;
 function classifySimpleCommand(words, depth, mode, work) {
   if (depth > MAX_DEPTH) throw new ScanLimit('the command exceeded the supported shell nesting depth');
   charge(work, words.length + 1);
@@ -1201,7 +1259,20 @@ function classifySimpleCommand(words, depth, mode, work) {
   for (;;) {
     if (i >= words.length) return null;
     const w = words[i];
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { assigned.push(w.slice(0, w.indexOf('='))); i++; continue; }
+    // An assignment prefix: `X=v`, `X+=v`, `a[0]=v` or `a[0]+=v` (issue #683, case 3). Bash runs the
+    // command after a subscripted one too, with a warning. A subscript with a space in it (`a[x y]=v`)
+    // is one word to bash but two to the splitter, so the words up to the one that closes it are read
+    // as the assignment.
+    const name = ASSIGN_PREFIX.exec(w);
+    if (name) { assigned.push(name[1]); i++; continue; }
+    if (OPEN_SUBSCRIPT.test(w)) {
+      const k = words.findIndex((x, n) => n > i && /\](?:\+)?=/.test(x));
+      if (k !== -1 && !words.slice(i + 1, k).some((x) => x.includes(']'))) {
+        assigned.push(w.slice(0, w.indexOf('[')));
+        i = k + 1;
+        continue;
+      }
+    }
     if (PREFIX_WORDS.has(w)) { i++; continue; }
     const prog = programName(w);
     if (prog === 'env' || prog === 'xargs') {
@@ -1656,7 +1727,7 @@ const UNREAD_PUSH = 'the command names git push in a form the guard cannot read 
 
 // An environment assignment anywhere in the command that could change which repository, config or
 // remote git reads (`export GIT_DIR=...`, `$env:GIT_CONFIG_GLOBAL = ...`, `set HOME=...`).
-const PUSH_ENV_TEXT = /(?:^|[^A-Za-z0-9_$])(?:GIT_(?:DIR|WORK_TREE|CONFIG\w*|NAMESPACE|COMMON_DIR|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM|EXEC_PATH)|XDG_CONFIG_HOME|HOME|USERPROFILE)['"]?\s*[=,]|env:(?:GIT_|XDG_CONFIG_HOME|HOME|USERPROFILE)/i;
+const PUSH_ENV_TEXT = /(?:^|[^A-Za-z0-9_$])(?:GIT_(?:DIR|WORK_TREE|CONFIG\w*|NAMESPACE|COMMON_DIR|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM|EXEC_PATH)|XDG_CONFIG_HOME|HOME|USERPROFILE)['"]?(?:\[[^\]]*\])?\s*\+?[=,]|env:(?:GIT_|XDG_CONFIG_HOME|HOME|USERPROFILE)/i;
 
 // The tools whose commands are checked, and the shell each one runs them in. Both tools carry the
 // script in tool_input.command (https://code.claude.com/docs/en/hooks, read 2026-11-23).

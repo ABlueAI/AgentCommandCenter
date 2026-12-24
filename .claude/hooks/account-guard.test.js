@@ -157,6 +157,24 @@ const GUARDED = [
   ["git push && echo 'unclosed && gh api repos/o/r/pulls/5/merge -X PUT", 'gh api merge'],
   ["gh api graphql -f query='mutation { mergeBranch(input: {}) { clientMutationId } }'", 'gh api merge'],
   ["gh api graphql -f query='mutation { enqueuePullRequest(input: {}) { clientMutationId } }'", 'gh api merge'],
+  // Issue #683, case 3: assignment prefixes other than a plain `X=value` (bash runs the command after
+  // each of these; a subscripted one with a "not a valid identifier" warning; verified with bash 5.2).
+  ['X+=1 gh pr merge 5', 'gh pr merge'],
+  ['a[0]=1 gh pr merge 5', 'gh pr merge'],
+  ['a[0]+=1 gh pr create', 'gh pr create'],
+  ['a[x y]=1 gh pr merge 5', 'gh pr merge'],
+  ['X=1 Y+=2 a[1]=3 git push origin topic', 'git push'],
+  // Issue #683, case 2: ANSI-C quoting is decoded, and `$"..."` reads as "...".
+  ["$'gh' pr merge 5", 'gh pr merge'],
+  ["$'\\x67h' pr merge 5", 'gh pr merge'],
+  ["$'\\147\\150' pr create", 'gh pr create'],
+  ["gh pr $'\\155erge' 5", 'gh pr merge'],
+  ["gh $'p\\u0072' $'re\\U00000076iew' 5", 'gh pr review'],
+  ["git $'\\x70ush' origin topic", 'git push'],
+  ["g$'i't push", 'git push'],
+  ["$'gh\\0zz' pr merge 5", 'gh pr merge'],
+  ['$"gh" pr merge 5', 'gh pr merge'],
+  ['bash -c $\'gh pr merge 5\'', 'gh pr merge'],
 ];
 // The other direction: a review or merge command first, then a login-dependent one, is still a merge.
 assert(guard.findGuardedCommand('gh pr merge 5 && git push') === 'gh pr merge', 'a review or merge command before a push is still reported');
@@ -219,10 +237,36 @@ const NOT_GUARDED = [
   'cat <<\\EOF\n$(git push)\nEOF',
   // In an unquoted body, an escaped substitution is text too, and other substitutions are fine.
   'cat <<EOF\n\\$(git push) costs $(date)\nEOF',
+  // Issue #683: the new readings leave ordinary commands alone.
+  'X+=1 npm test',
+  'a[0]=1 ls',
+  "echo $'gh pr merge 5'",
+  'echo $"git push"',
+  "printf '%s\\n' $'a\\tb'",
+  "echo \"$'gh' pr merge\"",
   '',
 ];
 for (const cmd of NOT_GUARDED) {
   assert(guard.findGuardedCommand(cmd) === null, `${JSON.stringify(cmd)} -> not guarded`);
+}
+
+process.stdout.write('\nANSI-C quoting is decoded as bash 5.2 decodes it (issue #683, case 2)\n');
+// Each expected word is bash 5.2's own output (`printf %s $'...'`, read 2026-12-24), kept as a table
+// so the test needs no bash on Windows CI.
+for (const [body, want] of [
+  ['\\x67h', 'gh'], ['\\147h', 'gh'], ['\\u0067h', 'gh'], ['\\U00000067h', 'gh'], ['g\\u68', 'gh'],
+  ['a\\tb', 'a\tb'], ["it\\'s", "it's"], ['\\"q\\"', '"q"'], ['\\\\x67h', '\\x67h'],
+  ['\\q', '\\q'], ['\\x', '\\x'], ['\\xzz', '\\xzz'], ['\\x6g', '\x06g'], ['\\1010', 'A0'],
+  ['\\cA', '\x01'], ['\\c?', '\x7f'], ['\\e[', '\x1b['], ['gh\\0x', 'gh'], ['\\x00zz', ''],
+]) {
+  const [words] = guard.splitCommands(`x $'${body}'`);
+  assert(words && words[1] === want, `$'${body}' -> ${JSON.stringify(want)} (got ${JSON.stringify(words && words[1])})`);
+}
+{
+  const [words] = guard.splitCommands("$'gh\\0x'y pr");
+  assert(JSON.stringify(words) === JSON.stringify(['ghy', 'pr']), 'a NUL ends only the quoted part: $\'gh\\0x\'y is the word ghy, as in bash');
+  const c2 = guard.splitCommands("echo $'unclosed");
+  assert(Array.isArray(c2) && c2.length === 1, 'an unclosed $\' quote still yields the command (and marks the scan unbalanced)');
 }
 
 // ---------------------------------------------------------------------------------------------
