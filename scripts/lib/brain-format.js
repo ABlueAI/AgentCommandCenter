@@ -102,7 +102,7 @@ function checkNote(rel, text, readFailure) {
   const out = { rel, status: 'unfiled', reason: null, facts: 0, factProblems: [], bytes: 0, tier: null };
   if (typeof text !== 'string') { out.reason = READ_FAILURES.includes(readFailure) ? readFailure : 'unreadable'; return out; }
   out.bytes = Buffer.byteLength(text, 'utf8');
-  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+  const lines = text.replace(/^\uFEFF/, '').split(/\r*\n/);
   const fm = frontMatter(lines);
   if (!fm.ok) { out.reason = fm.reason; return out; }
   const f = fm.fields;

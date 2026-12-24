@@ -74,9 +74,14 @@ try {
   assert(ob.code === 1 && ob.out.includes('fact: no-date  Archive/Kitchen/Kitchen facts.md:'), 'one undated fact alone makes it exit 1, with that fact\'s line');
   // Windows line ends read the same.
   const crlf = copyBrain();
-  for (const rel of F.listNotes(crlf)) { const f = path.join(crlf, ...rel.split('/')); fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(/\n/g, '\r\n')); }
+  for (const rel of F.listNotes(crlf)) { const f = path.join(crlf, ...rel.split('/')); fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(/\r?\n/g, '\r\n')); }
   const rc = F.checkBrain(crlf);
   assert(rc.filed === 5 && rc.facts === 26 && rc.incompleteFacts === 0, 'notes with Windows line ends are read the same');
+  // A stray carriage return (\r\r\n, as a double conversion leaves) doesn't unfile a note.
+  const crcrlf = copyBrain();
+  for (const rel of F.listNotes(crcrlf)) { const f = path.join(crcrlf, ...rel.split('/')); fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(/\r?\n/g, '\r\r\n')); }
+  const rcc = F.checkBrain(crcrlf);
+  assert(rcc.filed === 5 && rcc.facts === 26 && rcc.incompleteFacts === 0, 'notes with a stray carriage return before each line end are read the same');
 
   process.stdout.write('\nthe checker on broken notes (nothing is dropped)\n');
   const b = copyBrain();
