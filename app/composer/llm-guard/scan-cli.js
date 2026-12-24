@@ -29,7 +29,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const tty = require('node:tty');
-const childProcess = require('node:child_process');
 const { createInjectionDetector } = require('./detector');
 const { scan, DetectorError, MAX_SCAN_CHARS } = require('./prompt-injection');
 
@@ -66,7 +65,9 @@ function readStdin(maxBytes) {
 
 function defaultDetector() {
   return createInjectionDetector({
-    scriptPath: path.join(__dirname, 'detector-child.js'), execPath: process.execPath, spawnImpl: childProcess.spawn,
+    // spawnImpl left out: detector.js then starts the child through helper-programs' shared spawn,
+    // the one process boundary every app launch uses (helper-programs.test.js).
+    scriptPath: path.join(__dirname, 'detector-child.js'), execPath: process.execPath,
   });
 }
 
