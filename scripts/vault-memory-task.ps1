@@ -82,6 +82,9 @@ function Invoke-MvVaultTask {
     $marker = Join-Path (Split-Path -Parent $LogPath) 'vault-sync-failing'
     if ($code -ne 0) {
         $kind = @{ Tidy = 'tidy-failed'; Check = 'check-failed'; Sync = 'sync-failed' }[$Mode]
+        # Exit 4 from the check: the vault repository couldn't be reached for about 2 minutes (a PC
+        # that woke before its network), so nothing is known about the night: its own toast.
+        if ($Mode -eq 'Check' -and $code -eq 4) { $kind = 'check-unreachable' }
         if ($Mode -eq 'Sync' -and (Test-Path -LiteralPath $marker)) {
             $lines += '    sync still failing (toast already shown)'
         }

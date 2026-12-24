@@ -977,11 +977,30 @@ test('check: a PC whose sync has not pulled the night\'s report reads it from th
   const bad = await run(['check'], { config: cfg });
   assert.equal(bad.code, 1);
   assert.match(bad.out, /nightly report says "failed"/);
-  // A fetch that fails says so, never "the tidy didn't run".
+  // A fetch that keeps failing (no network yet) is tried again, then says "couldn't check" (exit 4),
+  // never "the tidy didn't run" or NOT OK.
   git(pc2, 'remote', 'set-url', 'origin', path.join(v.root, 'gone.git'));
-  const gone = await run(['check'], { config: cfg });
-  assert.equal(gone.code, 1);
-  assert.match(gone.out, /no nightly report for \S+ on this PC, and the vault repository could not be fetched/);
+  const slept = [];
+  const gone = await run(['check'], { config: cfg }, { deps: { sleep: async (ms) => { slept.push(ms); } } });
+  assert.equal(gone.code, 4, gone.out + gone.err);
+  assert.match(gone.out, /COULDN'T CHECK: the \S+ report isn't on this PC, and the vault repository could not be fetched/);
+  assert.match(gone.out, /tried 9 times over about 2 minutes/);
+  assert.doesNotMatch(gone.out, /NOT OK|tidy didn't run/);
+  assert.deepEqual(slept, Array(8).fill(15000), '9 tries, 15 seconds apart: about 2 minutes');
+  // The network comes up on the third try: the report is read from the repository.
+  const realOrigin = v.bare;
+  let tries = 0;
+  const late = await run(['check'], { config: cfg }, { deps: { sleep: async () => { tries++; if (tries === 2) git(pc2, 'remote', 'set-url', 'origin', realOrigin); } } });
+  assert.equal(late.code, 1, late.out);
+  assert.match(late.out, /nightly report says "failed"/, 'the third try reads the failed night from the repository');
+  assert.equal(tries, 2);
+  // A couldn't-check together with a real problem (this PC's push failed) is NOT OK (exit 1).
+  git(pc2, 'remote', 'set-url', 'origin', path.join(v.root, 'gone.git'));
+  const statusFile = path.join(pc2, '.git', 'mako-vault-memory-status.json');
+  fs.writeFileSync(statusFile, JSON.stringify({ night: core.localDate(NOON), pushed: false }));
+  const both = await run(['check'], { config: cfg });
+  assert.equal(both.code, 1, both.out);
+  assert.match(both.out, /NOT OK: .*could not push.*could not be fetched/);
 });
 
 test('check: a vault it cannot look in says why, never "the tidy didn\'t run"; a busy lock is waited for (#812)', async () => {

@@ -262,6 +262,23 @@ Describe 'vault-memory-task: the scheduled task wrapper' {
         finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
     }
 
+    It 'toasts "couldn''t check", not "missing or failed", when the check exits 4 (no network)' {
+        $root = New-MvTestRoot
+        try {
+            $log = Join-Path $root 'task.log'
+            $script:notified = @()
+            $unreachable = { param($n, $s, $c) @{ Code = 4; Output = @("Vault memory check: COULDN'T CHECK: x") } }
+            $notify = { param($k) $script:notified += $k; 0 }
+            (Invoke-MvVaultTask -Mode Check -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $unreachable -Notify $notify) | Should Be 4
+            ($script:notified -join ',') | Should Be 'check-unreachable'
+            # Exit 4 means "couldn't check" only for the check: a tidy or sync exiting 4 keeps its own toast.
+            (Invoke-MvVaultTask -Mode Tidy -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $unreachable -Notify $notify) | Should Be 4
+            ($script:notified -join ',') | Should Be 'check-unreachable,tidy-failed'
+            (Get-Content -LiteralPath $log -Raw) | Should Match 'toast check-unreachable exit 0'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
     It 'toasts for the sync only when it starts failing, and again after it has worked' {
         $root = New-MvTestRoot
         try {
@@ -350,7 +367,7 @@ Describe 'vault-memory-task: the scheduled task wrapper' {
 
 Describe 'vault-memory-toast: fixed text only' {
     It 'has a title and a line for each kind, with no path or placeholder in them' {
-        foreach ($k in @('tidy-failed', 'check-failed', 'sync-failed', 'note-failed', 'node-missing')) {
+        foreach ($k in @('tidy-failed', 'check-failed', 'check-unreachable', 'sync-failed', 'note-failed', 'node-missing')) {
             $t = @(Get-MvToastText -Kind $k)
             $t.Count | Should Be 2
             ($t -join ' ') | Should Match '^Mako vault memory'
