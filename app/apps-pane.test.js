@@ -33,7 +33,7 @@ const GUARD = Buffer.from('// stand-in guard\n');
 
 function make(over = {}) {
   let clock = 1000000;
-  const state = { selected: repo, version: '2.1.355 (Claude Code)\n', trusted: [] };
+  const state = { selected: repo, version: '2.1.357 (Claude Code)\n', trusted: [] };
   const pane = createAppsPane({
     userDataDir: userData,
     profiles, policy, connectorLaunch,
@@ -201,7 +201,7 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
       ['no guard', { guardSource: null }, /guard is missing/],
       ['no node', { resolveNode: () => ({ ok: false, reason: 'node-not-found' }) }, /find Node/],
       ['no Claude Code', { resolveClaude: () => ({ ok: false }) }, /find Claude Code/],
-      ['an old Claude Code', { readClaudeVersion: async () => '2.1.351 (Claude Code)' }, /older than 2\.1\.352/],
+      ['an old Claude Code', { readClaudeVersion: async () => '2.1.356 (Claude Code)' }, /older than 2\.1\.357/],
       ['an unreadable version', { readClaudeVersion: async () => { throw new Error('timeout'); } }, /couldn't read/],
       ['a garbled version', { readClaudeVersion: async () => 'claude, probably' }, /couldn't read/],
       ['no trust writer', { trustFolder: undefined }, /trusted in Claude Code/],
@@ -299,6 +299,53 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     assert(again.ok && again.closePanes.length === 0, 'off: a pane already being closed is named once');
     const rel = t.pane.release('apps-pty50');
     assert(rel.ok && !t.pane.isOpen('apps-pty50'), 'off: main\'s release then removes it');
+  }
+
+  // ---- a pane still starting when its app is unticked (final security check on 5f6e0658) --------
+  {
+    let letGo; let reached;
+    const atVersion = new Promise((r) => { reached = r; });
+    const gate = new Promise((r) => { letGo = r; });
+    const t = make({ readClaudeVersion: async () => { reached(); await gate; return '2.1.357 (Claude Code)'; } });
+    t.click();
+    await t.pane.saveChoice({ repo, apps: ['google-drive'], driveFolderLink: FOLDER });
+    const starting = t.pane.prepare(req(), 'apps-pty60');
+    await atVersion; // the pane has read the choice with Drive and waits on `claude --version`
+    t.tick(GESTURE_MS + 1); t.click();
+    const off = await t.pane.saveChoice({ repo, apps: [], driveFolderLink: '' });
+    assert(off.ok && off.closePanes.length === 0, 'starting: the save cannot see a pane not yet open');
+    letGo();
+    const res = await starting;
+    assert(!res.ok && /changed while the apps pane was starting/.test(res.error), 'starting: a pane whose app was unticked while it started refuses, in one plain sentence');
+    assert(!t.pane.isOpen('apps-pty60'), 'starting: the refused pane is not open');
+    assert(fs.readdirSync(t.pane.dirs.liveDir).length === 0 && fs.readdirSync(t.pane.dirs.roomsDir).length === 0, 'starting: the refused pane leaves no list or folder');
+  }
+  {
+    let letGo; let reached;
+    const atSave = new Promise((r) => { reached = r; });
+    const gate = new Promise((r) => { letGo = r; });
+    const slow = { ...profiles, saveProfile: async (a) => { reached(); await gate; return profiles.saveProfile(a); } };
+    const t = make({ profiles: slow });
+    t.click();
+    const saving = t.pane.saveChoice({ repo, apps: [], driveFolderLink: '' });
+    await atSave;
+    const res = await t.pane.prepare(req(), 'apps-pty61');
+    assert(!res.ok && /changed while the apps pane was starting/.test(res.error), 'starting: a pane that starts while a save is still running refuses');
+    letGo();
+    assert((await saving).ok, 'starting: the running save itself completes');
+  }
+  {
+    const t = make();
+    t.click();
+    await t.pane.saveChoice({ repo, apps: ['google-drive'], driveFolderLink: FOLDER });
+    const a = await t.pane.prepare(req(), 'apps-pty62');
+    assert(a.ok, 'starting: a pane opens when no save crosses its start');
+    const seen = await t.pane.getChoice(repo);
+    assert(seen.ok && seen.paneOpen === true, 'getChoice: says an apps pane of the project is open in main (a reloaded window has lost its tile)');
+    const elsewhere = await t.pane.getChoice(other);
+    assert(elsewhere.ok && elsewhere.paneOpen === false, 'getChoice: another project has no open apps pane');
+    t.pane.release('apps-pty62');
+    assert((await t.pane.getChoice(repo)).paneOpen === false, 'getChoice: after the release, no apps pane is open');
   }
 
   // ---- start-up and quit: nothing is remembered as on -------------------------------------------

@@ -28,9 +28,11 @@ const OFF_SETTINGS = Object.freeze({ disableClaudeAiConnectors: true, syncClaude
 const STRICT_FLAG = '--strict-mcp-config';
 const OFF_FLAGS = Object.freeze([STRICT_FLAG]);
 
-// The oldest Claude Code whose switches were checked (Blue's PC, 2026-12-22: 2.1.355 honoured them;
-// the main chat's design names 2.1.352 as the floor). An older or unreadable version refuses.
-const MIN_CLAUDE_VERSION = '2.1.352';
+// The oldest Claude Code the apps pane runs on. Blue's PC, 2026-12-22: 2.1.355 honoured the switches;
+// the main chat's design named 2.1.352. It is 2.1.357 because the deny list below drops four tool
+// names on the word of Mako main's test on 2.1.357 alone (final security check on PR #750, 5f6e0658):
+// an older Claude Code might still have one of them. An older or unreadable version refuses.
+const MIN_CLAUDE_VERSION = '2.1.357';
 
 // The apps pane's only built-in tool (`--tools`), and the bare-name deny rules that keep every other
 // tool off even if `--tools` were ever ignored: file-read, shell, web, browser, publishing,

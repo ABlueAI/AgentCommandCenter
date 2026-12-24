@@ -16,6 +16,9 @@
   const CONNECTORS_URL = 'https://claude.ai/customize/connectors';
   const NO_PANE = 'No apps pane is open, so no pane has these apps. Click Open apps pane to use them.';
   const PANE_CLOSED = 'The apps pane is closed, so its apps are off.';
+  const PANE_OPEN = 'Apps pane open; its header names the apps that are on. Close it to turn them off.';
+  // After a window reload main still runs the apps pane, but this window has no tile for it.
+  const PANE_RUNNING = 'An apps pane of this project is still running in Mako. Untick its apps to close it.';
 
   function clean(text, max) {
     const s = typeof text === 'string' ? text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() : '';
@@ -112,7 +115,8 @@
       // apps pane is closed, the screen says no pane has them (Mako main's test, 2026-12-23).
       if (res.state === 'ok' || res.state === 'none') {
         if (!saved.apps.length) status('Apps are off. Tick an app, paste the Drive folder link and click Open apps pane, in any order.');
-        else status(openFor(repo) ? 'Apps pane open; its header names the apps that are on. Close it to turn them off.' : NO_PANE);
+        else if (openFor(repo)) status(PANE_OPEN);
+        else status(res.paneOpen === true ? PANE_RUNNING : NO_PANE);
       }
       else status(res.notice || 'The saved choice could not be read; tick the apps again.', 'warn');
     }
@@ -190,7 +194,7 @@
       } else if (closed.length) {
         status(`Saved. ${closed.length === 1 ? 'The open apps pane had' : 'The open apps panes had'} an app you unticked, so Mako closed ${closed.length === 1 ? 'it' : 'them'}. Open a new one to use the rest.`, 'ok');
       } else {
-        status(openFor(repo) ? 'Saved. The open apps pane keeps the apps it started with; open a new one for the added apps.' : 'Saved. Open an apps pane to use them.', 'ok');
+        status(openFor(repo) ? 'Saved. The open apps pane keeps the apps and Drive folder it started with; open a new one to use the change.' : 'Saved. Open an apps pane to use them.', 'ok');
       }
       return true;
     }
@@ -207,7 +211,7 @@
       try { res = await deps.openPane(repo); } catch { res = { ok: false, error: 'The apps pane did not open.' }; }
       if (res && res.ok === true) {
         if (typeof res.id === 'string') openPanes.set(res.id, repo);
-        if (repo === loadedFor) status('Apps pane open; its header names the apps that are on. Close it to turn them off.', 'ok');
+        if (repo === loadedFor) status(PANE_OPEN, 'ok');
       }
       else status((res && res.error) || 'The apps pane did not open.', 'error');
     }
@@ -244,7 +248,7 @@
     return { mount, refresh, save, open, ticked, onTick, paneClosed };
   }
 
-  const api = { CONNECTORS_URL, DRIVE_APP, DRIVE_FOLDER_URL, NEXT_LINK, NO_PANE, PANE_CLOSED, createAppsView };
+  const api = { CONNECTORS_URL, DRIVE_APP, DRIVE_FOLDER_URL, NEXT_LINK, NO_PANE, PANE_CLOSED, PANE_OPEN, PANE_RUNNING, createAppsView };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccAppsView = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

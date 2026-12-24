@@ -3,7 +3,7 @@
 //
 // A stand-in Claude Code (app/e2e/stubs/claude-apps-stub.js) takes the real one's place: main's
 // helper lookup is pointed at it for `claude` only, through electronApp.evaluate, as the cut checks
-// stub shell.openExternal, and its `--version` answer is a fixed 2.1.355. Nothing in Mako's own
+// stub shell.openExternal, and its `--version` answer is a fixed 2.1.357. Nothing in Mako's own
 // code changes. The stand-in records what it was started with (its arguments, folder and the
 // environment names that matter) and stays running like an interactive session. No real connector,
 // no network, no Claude sign-in.
@@ -23,7 +23,7 @@ const helpers = require('../helper-programs.js');
 
 const FOLDER_ID = '1MakoSmokeDriveFolder0001';
 const DRIVE_URL = 'https://drivemcp.googleapis.com/mcp/v1';
-const STUB_VERSION = '2.1.355 (Claude Code)';
+const STUB_VERSION = '2.1.357 (Claude Code)';
 const STEP_MS = 15000;
 
 function oneLine(e) { return String((e && e.message) || e).split(/\r?\n/)[0].slice(0, 300); }
@@ -94,7 +94,9 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
   const notes = await page.evaluate(() => ['appsDriveFirst', 'appsDriveAccount'].map((id) => {
     const n = document.getElementById(id); return n && n.offsetParent !== null ? n.textContent : null;
   }));
-  if (notes[0] !== 'First link Google Drive in your Claude account: https://claude.ai/customize/connectors') fail(`the screen does not say to link Google Drive in Claude first (${notes[0]})`);
+  // The address is a button that opens the browser (Mako main's test, 2026-12-23: it couldn't be clicked).
+  if (notes[0] !== 'First link Google Drive in your Claude account: claude.ai/customize/connectors') fail(`the screen does not say to link Google Drive in Claude first (${notes[0]})`);
+  if (!(await page.locator('#appsConnectorsLink').isVisible())) fail('the connectors address is not a visible button');
   if (notes[1] !== "Link the agents' own Google account there, not yours: the pane can read everything in the linked account.") fail(`the screen does not say to link the agents' own Google account (${notes[1]})`);
 
   // 2. A script's click is not Blue's: no save. (The link is filled first, so the tick is sent.)
@@ -191,9 +193,31 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
     if (!cwdKey.startsWith(`${roomsKey}/`) && !fs.realpathSync.native(call.cwd).replace(/\\/g, '/').startsWith(`${realKey}/`)) fail('the pane\'s folder is not inside the trusted rooms folder');
   } catch (e) { fail(`the trust entry: ${oneLine(e)}`); }
 
-  // 6. Closing ends it.
+  // 5b. Off means off (Mako main's test, 2026-12-23): unticking Drive, with a real click, while the
+  // apps pane is open closes that pane, its list and its folder, and the screen says so. Then it is
+  // ticked and opened again for step 6.
   const live = path.join(userData, 'connected-apps', 'live');
   if (!fs.existsSync(live) || fs.readdirSync(live).length !== 2) fail('the open pane has no list and guard copy in user data');
+  const appsTiles = () => page.evaluate(() => document.querySelectorAll('.term-pane:has(.apps-tag.apps-on)').length);
+  try {
+    await box.click();
+    await waitStatus(/^Saved\. Apps are off for this project, and its open apps pane was closed\.$/, 'unticking Drive with the pane open did not say the pane was closed');
+    const endOff = Date.now() + STEP_MS;
+    while (Date.now() < endOff && (fs.readdirSync(live).length || fs.readdirSync(rooms).length)) await new Promise((r) => setTimeout(r, 100));
+    if (fs.readdirSync(live).length || fs.readdirSync(rooms).length) fail('unticking Drive left the open pane\'s list or folder');
+    try { await page.waitForFunction(() => document.querySelectorAll('.term-pane:has(.apps-tag.apps-on)').length === 0, null, { timeout: STEP_MS }); }
+    catch { fail(`unticking Drive left the apps pane's tile (${await appsTiles()})`); }
+    await shot('apps-step-4-unticked.png');
+    await box.click();
+    await waitStatus(/^Saved\. Open an apps pane to use them\.$/, 'ticking Drive again was not saved');
+    await page.locator('#appsPaneOpen').click();
+    await page.waitForFunction(() => [...document.querySelectorAll('.apps-tag.apps-on')].some((n) => n.textContent === 'apps: Google Drive (if linked)'), null, { timeout: STEP_MS });
+    const endOn = Date.now() + STEP_MS;
+    while (Date.now() < endOn && fs.readdirSync(live).length !== 2) await new Promise((r) => setTimeout(r, 100));
+  } catch (e) { fail(`unticking Drive with the pane open: ${oneLine(e)}`); }
+
+  // 6. Closing ends it.
+  if (!fs.existsSync(live) || fs.readdirSync(live).length !== 2) fail('the reopened pane has no list and guard copy in user data');
   try {
     await page.locator('.term-pane:has(.apps-tag.apps-on) .x').first().click();
     const endClose = Date.now() + STEP_MS;

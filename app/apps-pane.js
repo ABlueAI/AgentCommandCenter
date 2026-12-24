@@ -45,6 +45,13 @@ function createAppsPane(deps) {
   const logsDir = path.join(root, 'logs'); // the guard's log lines, kept
   const open = new Map(); // pane key -> { files: [], dir }
   let lastInput = null;
+  // Per project (folded path): how many saves have begun or ended, and how many are still running.
+  // A pane that starts while a save runs, or across one, refuses: it may have read the old choice,
+  // and the save's close pass can't see a pane that isn't in `open` yet (final security check on
+  // PR #750, 5f6e0658: an app unticked while its apps pane was still starting stayed on).
+  const saveCount = new Map();
+  const savesRunning = new Map();
+  const bump = (m, k, by) => { const n = (m.get(k) || 0) + by; if (n) m.set(k, n); else m.delete(k); };
 
   function within(child, parent) {
     const c = fold(path.resolve(child));
@@ -117,6 +124,9 @@ function createAppsPane(deps) {
         notice: profile.notice,
         apps: knownApps(profile.apps),
         driveFolderId: profile.driveFolderId,
+        // Whether an apps pane of this project is still open in main, so a reloaded window, which
+        // has lost its tiles, doesn't say no pane is open (review run 9 on PR #750).
+        paneOpen: [...open.values()].some((e) => !e.closing && e.project === fold(project)),
       };
     } catch (error) {
       return { ok: false, error: plain(error) };
@@ -139,7 +149,15 @@ function createAppsPane(deps) {
         if (!driveFolderId) refuse("That isn't a Google Drive folder link. Paste the link of the folder drafts go to.");
       }
       if (apps.includes('google-drive') && !driveFolderId) refuse('Google Drive needs the link of the folder drafts go to.');
-      await profiles.saveProfile({ storeDir, projectPath: project, apps, driveFolderId });
+      const key = fold(project);
+      bump(saveCount, key, 1);
+      bump(savesRunning, key, 1);
+      try {
+        await profiles.saveProfile({ storeDir, projectPath: project, apps, driveFolderId });
+      } finally {
+        bump(savesRunning, key, -1);
+        bump(saveCount, key, 1);
+      }
       // Off means off (Mako main's test, 2026-12-23: an open apps pane kept Drive after its box was
       // unticked). Every open apps pane of this project that has an app the new choice leaves out is
       // named here; main closes each (its list goes first, so the guard refuses at once, then its
@@ -196,6 +214,9 @@ function createAppsPane(deps) {
       if (open.has(paneKey)) refuse('That apps pane is already open.');
       checkRequest(req);
       const project = checkRepo(req.repo);
+      const changed = "The project's apps changed while the apps pane was starting, so it stays closed. Click Open apps pane again.";
+      if (savesRunning.get(fold(project))) refuse(changed);
+      const savesAtStart = saveCount.get(fold(project)) || 0;
       const profile = await profiles.loadProfile({ storeDir, projectPath: project });
       if (profile.state === 'none') refuse('No app is ticked for this project. Tick one and try again.');
       if (profile.state !== 'ok') refuse(profile.notice || 'The saved choice of apps could not be read, so the apps pane stays closed.');
@@ -240,6 +261,8 @@ function createAppsPane(deps) {
         neverDenyRules: policy.neverToolDenyRules(),
         guard: { nodeExe: node.exe, guardScript: guardFile, listFile, paneId: paneKey, listSha256: sha256(listBytes) },
       });
+      // The last check before the pane counts as open: no await follows here or in main's start.
+      if (savesRunning.get(fold(project)) || (saveCount.get(fold(project)) || 0) !== savesAtStart) refuse(changed);
       open.set(paneKey, { created, project: fold(project), apps: apps.map((a) => a.id), closing: false });
       return {
         ok: true,

@@ -97,9 +97,10 @@ function throws(fn, re) {
 {
   assert(cl.parseClaudeVersion('2.1.355 (Claude Code)\n') === '2.1.355' && cl.parseClaudeVersion('2.1.352') === '2.1.352', 'version: read from claude --version');
   assert(cl.parseClaudeVersion('garbage') === null && cl.parseClaudeVersion('') === null && cl.parseClaudeVersion(null) === null, 'version: anything else is unreadable');
-  assert(cl.checkClaudeVersion('2.1.352').ok && cl.checkClaudeVersion('2.1.355').ok && cl.checkClaudeVersion('3.0.0').ok, 'version: 2.1.352 and newer pass');
-  const old = cl.checkClaudeVersion('2.1.351');
-  assert(!old.ok && /older than 2\.1\.352/.test(old.reason), 'version: older refuses, in plain words');
+  assert(cl.checkClaudeVersion('2.1.357').ok && cl.checkClaudeVersion('2.1.360').ok && cl.checkClaudeVersion('3.0.0').ok, 'version: 2.1.357 and newer pass');
+  const old = cl.checkClaudeVersion('2.1.356');
+  assert(!old.ok && /older than 2\.1\.357/.test(old.reason), 'version: older refuses, in plain words (2.1.356 too: the deny list was checked on 2.1.357)');
+  assert(!cl.checkClaudeVersion('2.1.352').ok, 'version: the old floor 2.1.352 now refuses');
   assert(!cl.checkClaudeVersion(null).ok && !cl.checkClaudeVersion('2.1').ok, 'version: an unreadable version refuses');
 }
 

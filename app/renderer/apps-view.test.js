@@ -5,7 +5,7 @@
 // fake DOM and a fake main. The window sends only the repository to open a pane; labels from main
 // reach the DOM only as text.
 
-const { createAppsView, DRIVE_FOLDER_URL, CONNECTORS_URL, NO_PANE, PANE_CLOSED } = require('./apps-view');
+const { createAppsView, DRIVE_FOLDER_URL, CONNECTORS_URL, NO_PANE, PANE_CLOSED, PANE_RUNNING } = require('./apps-view');
 const H = require('./pane-header');
 
 let passed = 0, failed = 0;
@@ -102,10 +102,10 @@ function harness(over = {}) {
     assert(t.calls.save.length === 1 && t.calls.open.length === 2, 'open: an edited link is saved, then the pane opens');
 
     // A refusal from main is shown in plain words.
-    t.main.openResult = { ok: false, error: 'Claude Code 2.1.300 is older than 2.1.352. Update Claude Code to open the apps pane.' };
+    t.main.openResult = { ok: false, error: 'Claude Code 2.1.300 is older than 2.1.357. Update Claude Code to open the apps pane.' };
     t.document.ids.appsPaneOpen.fire('click');
     await settle(); await settle();
-    assert(/older than 2\.1\.352/.test(t.document.ids.appsStatus.textContent) && /error/.test(t.document.ids.appsStatus.className), 'open: main\'s refusal is shown');
+    assert(/older than 2\.1\.357/.test(t.document.ids.appsStatus.textContent) && /error/.test(t.document.ids.appsStatus.className), 'open: main\'s refusal is shown');
 
     // Unticking saves.
     boxes[0].checked = false;
@@ -278,6 +278,22 @@ function harness(over = {}) {
     assert(t.view.paneClosed('pty6') && t.document.ids.appsStatus.textContent === `${PANE_CLOSED} ${NO_PANE}`,
       'screen: closing the last apps pane says its apps are off, never "Apps pane open"');
     assert(!t.view.paneClosed('pty6') && !t.view.paneClosed('pty99'), 'screen: a pane closed twice, or never an apps pane, changes nothing');
+  }
+  {
+    // Review run 9's lows: a reloaded window has lost the tile of a pane main still runs, and a
+    // link-only save with a pane open says the open pane keeps what it started with.
+    const t = harness();
+    t.main.choice = { ...t.main.choice, paneOpen: true };
+    await t.view.refresh();
+    assert(t.document.ids.appsStatus.textContent === PANE_RUNNING, 'screen: after a reload, a pane main still runs is named, never "no apps pane is open"');
+    t.main.choice = { ...t.main.choice, paneOpen: false };
+    t.main.openResult = { ok: true, id: 'pty7', apps: ['Google Drive'] };
+    await t.view.open();
+    t.main.saveResult = { ok: true, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: true }], driveFolderId: 'ZyXwVuTsRqPoNmLkJiHg', closedPanes: [] };
+    t.document.ids.appsDriveLink.value = `${DRIVE_FOLDER_URL}ZyXwVuTsRqPoNmLkJiHg`;
+    await t.view.save();
+    assert(t.document.ids.appsStatus.textContent === 'Saved. The open apps pane keeps the apps and Drive folder it started with; open a new one to use the change.',
+      'screen: a save that changes only the folder link, with a pane open, says the pane keeps the folder it started with');
   }
   {
     const opened = [];
