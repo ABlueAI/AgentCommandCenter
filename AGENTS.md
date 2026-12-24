@@ -494,8 +494,8 @@ any order.
   `waits-for-merge` label. It never does so while Blue has asked for the PR to stay a draft (in a
   comment by `ABlueAI` that no one else has edited, or in the session), or while a verdict of his on
   it is pending (a "@ABlueAI needs Blue:" comment from an agent login with no later reply from
-  `ABlueAI` that no one else has edited, or for a look decision no relayed pick as "Deciding
-  without asking" says; check the edit history, and if you can't, the reply doesn't count). Marking it ready starts Codex's review, which gives its pass (step 3). Once CI is green
+  `ABlueAI` that no one else has edited; check the edit history, and if you can't, the reply doesn't
+  count). Marking it ready starts Codex's review, which gives its pass (step 3). Once CI is green
   and Claude's pass holds on the latest head, it may also convert the PR to draft and back to ready
   to re-trigger Codex's review (step 3), at most once per head and never while any hold, pending
   verdict or label above applies. Claude pushes to a Codex PR only as "Who does what" allows. A
@@ -637,12 +637,10 @@ authority's "ask before commands with side effects"), only these stop for Blue:
   nearest it), and he picks before the PR is marked ready; small wording, spacing and bug fixes stay with the agent.
   A look he has already approved doesn't stop again: a build that copies an approved picture faithfully
   shows the two side by side and still waits as a draft with `needs-blue`, but he only confirms that
-  they match. A pick or confirmation he gives in the main chat counts as his answer once the main chat
-  posts it on the PR word for word with its date, marked as relayed, in a comment by an agent login
-  that no one else has edited, with a "Run by:" line linking the main-chat session (for a look
-  decision only, an exception to "only a comment by `ABlueAI`" below); the PR's builder, or the PR
-  sweeper's needs-blue check, then removes `needs-blue` and goes on. A relayed pick only lets the PR
-  be marked ready: Blue's merge, with both pictures in its TLDR, still approves the look;
+  they match. A pick or confirmation he gives in the main chat reaches the PR as a comment by the main
+  chat that quotes his words word for word with their date, marked as relayed, so the PR's builder
+  builds the look he picked at once instead of waiting; the relay is not his answer (an agent can
+  write one), so the stop clears only with his own answer as below, which can be one line;
 - anything in a sensitive area ("Sensitive areas" below) that the task did not already authorize;
 - a hard rule that seems to conflict with the task ("Hard rules");
 - a CRITICAL finding, which the builder fixes without waiting and reports to Blue at once ("How a
