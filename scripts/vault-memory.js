@@ -390,6 +390,9 @@ function refuseOutgoingUnsynced(vault) {
 function syncPaths(vault, rels, message) {
   refuseUnmerged(vault, 'Refused to sync');
   refuseTrackedUnsynced(vault);
+  // A hand commit waiting to be pushed is refused before the sync commits anything of its own, so a
+  // refusal leaves HEAD where it was (pullGuarded and the push check it again after the commit).
+  refuseOutgoingUnsynced(vault);
   // No paths means nothing to commit (a bare "--" would mean the whole vault): only pull and push.
   const tokens = rels.length ? git(vault, ['status', '--porcelain', '-z', '-uall', '--', ...rels], { allowFail: false }).stdout.split('\0') : [];
   const changed = [];
