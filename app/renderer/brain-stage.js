@@ -430,12 +430,16 @@
     const total = w.reduce((a, b) => a + b, 0);
     // Nodes wider than the stage altogether (review runs 3 and 4 on #883): each step to the next
     // node is its own width scaled down by one factor, so every step is above zero whatever the
-    // widths, the last node ends at the stage's right edge, and no node lies wholly under another.
+    // widths, every node stays inside the stage, and no node lies wholly under another.
     const head = total - (n ? w[n - 1] : 0);
     if (n > 1 && total > W && head > 0) {
-      const scale = (W - w[n - 1]) / head;
+      // The factor is the smallest that keeps every node's right edge inside the stage, so no clamp
+      // ever moves a node back over the one before it (review run 5 on #883).
+      let scale = Infinity;
+      let prefix = 0;
+      for (let i = 1; i < n; i++) { prefix += w[i - 1]; if (prefix > 0) scale = Math.min(scale, (W - w[i]) / prefix); }
       let at = 0;
-      return w.map((wi) => { const l = at; at += wi * scale; return Math.min(Math.max(0, l), W - wi); });
+      return w.map((wi) => { const l = at; at += wi * scale; return Math.max(0, l); });
     }
     // Nodes that fit only with a smaller gap: shrink it (never below zero here).
     const g = n > 1 ? Math.min(g0, Math.max(0, (W - total) / (n - 1))) : g0;

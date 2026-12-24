@@ -255,6 +255,18 @@ process.stdout.write('\nissue #873: every node is drawn inside the stage, and no
   const mixed = B.packRow([{ c: 31.6, w: 60 }, { c: 151, w: 220 }, { c: 382.4, w: 220 }, { c: 494.4, w: 220 }], 526, G);
   assert(mixed.every((l, i) => l >= 0 && l + [60, 220, 220, 220][i] <= 526.01 && (!i || l > mixed[i - 1] + 0.01)), `mixed widths 60, 220, 220, 220 on 526: each left strictly greater than the one before, all inside (${mixed.map((x) => x.toFixed(1)).join(', ')})`);
   assert(mixed[1] >= 60 * 0.4, 'and the narrow first node keeps part of itself uncovered');
+  // Review run 5 on #883: any widths from 60 to 220 pixels, 2 to 8 nodes, on 300 to 1100 pixels
+  // (a fixed seed, so the check is the same every run).
+  let seed = 873;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const rows = [[[220, 220, 220, 60, 220, 60], 526]];
+  for (let k = 0; k < 400; k++) { const m = 2 + Math.floor(rnd() * 7); rows.push([Array.from({ length: m }, () => 60 + Math.floor(rnd() * 161)), 300 + Math.floor(rnd() * 801)]); }
+  const badRows = [];
+  for (const [ws, W] of rows) {
+    const ls = B.packRow(ws.map((wi, i) => ({ c: ((i + 0.5) / ws.length) * W, w: wi })), W, G);
+    if (!ls.every((l, i) => l >= -0.01 && l + ws[i] <= W + 0.01 && (!i || l > ls[i - 1] + 0.01))) badRows.push(`${ws.join('/')} on ${W}: ${ls.map((x) => x.toFixed(1)).join(', ')}`);
+  }
+  eq(badRows, [], 'any widths (401 rows, 6 x 220/220/220/60/220/60 on 526 included): each left strictly greater than the one before, every node inside the stage');
   const eight = spread(8, 220, 526);
   assert(eight.every((l, i) => l >= 0 && l + 220 <= 526.01 && (!i || l > eight[i - 1])), `eight 220-pixel nodes on 526: each left strictly greater than the one before, all inside (${eight.join(', ')})`);
   const old = check((items) => items.map((it) => it.c - it.w / 2));
