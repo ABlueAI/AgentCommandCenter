@@ -152,7 +152,8 @@ async function readWorktreeState({ run, dir, env }) {
   }
   // #813: every tracked path whose index entry isn't a plain one ("H"): lower case is
   // assume-unchanged, "S" skip-worktree, "M" unmerged. Its flag, then its working-tree content,
-  // read with lstat and `git hash-object --no-filters` (a link is never followed).
+  // "gone" when it or a folder above it is missing (ENOENT, or ENOTDIR: a folder now a file, as git
+  // reads it), read with lstat and `git hash-object --no-filters` (a link is never followed).
   const flagged = new Map();
   for (const entry of flags.split('\0').filter(Boolean)) {
     if (entry.length < 3 || entry[1] !== ' ' || !/^[A-Za-z?]$/.test(entry[0])) return fail('git ls-files -v gave an entry Mako cannot read');
@@ -163,7 +164,7 @@ async function readWorktreeState({ run, dir, env }) {
   for (const [f, tag] of flagged) {
     const k = normPath(f);
     let st = null;
-    try { st = fs.lstatSync(path.join(dir, f)); } catch (e) { if (!e || e.code !== 'ENOENT') return fail(errText(e)); }
+    try { st = fs.lstatSync(path.join(dir, f)); } catch (e) { if (!e || (e.code !== 'ENOENT' && e.code !== 'ENOTDIR')) return fail(errText(e)); }
     let token;
     if (!st) token = 'gone';
     else if (st.isSymbolicLink()) { try { token = `link ${fs.readlinkSync(path.join(dir, f))}`; } catch (e) { return fail(errText(e)); } }
