@@ -71,8 +71,9 @@
    * Claude Code draws a permission request as a question line ("Do you want to proceed?") over a
    * numbered menu ("❯ 1. Yes", "2. Yes, and don't ask again ...", "3. No, and tell Claude ...").
    * The last numbered menu that counts up from 1 wins. Returns null when there is none.
-   * kind is 'permission' for ANY menu whose first option starts with "Yes", whatever the question
-   * says (so the brain tab never answers it "Yes"); anything else with a menu is a 'question'.
+   * kind is 'permission' for ANY menu with an approving choice ("Yes", "Allow", "Proceed" ...;
+   * approves()) or a question asking for permission, whatever its wording (so the brain tab never
+   * approves anything, #410); anything else with a menu is a 'question'.
    */
   function readPrompt(lines, opts) {
     if (!Array.isArray(lines) || lines.length === 0) return null;
@@ -126,9 +127,11 @@
     for (let k = 0; k < block.length; k++) if (TOOL_HEADER.test(block[k])) { top = k; break; }
     const complete = top >= 0 && !truncated;
     const detail = (top >= 0 ? block.slice(top) : block.slice(-12)).map((t) => str(t, 200));
-    // Any menu that opens with "Yes" is treated as a permission request, whatever the line above it
-    // says (a wrapped question can hide "Do you want to"), so the brain tab never answers it "Yes".
-    const permission = /^Yes\b/i.test(options[0].label);
+    // Any menu that offers an approving choice ("Yes", "Allow", "Approve", "Proceed" ...) anywhere,
+    // or asks "Do you want to ...", is treated as a permission request, whatever else the line above
+    // it says (a wrapped question can hide "Do you want to"), so the brain tab never approves
+    // anything (#410: an approval menu not worded "Yes" was a question with answer buttons).
+    const permission = options.some((o) => approves(o.label)) || ASKS_PERMISSION.test(question);
     return { kind: permission ? 'permission' : 'question', question, detail, complete, options };
   }
 
@@ -176,6 +179,24 @@
   // offers one as a button; Blue picks it in the pane if he wants it.
   const WIDENING = /don'?t ask|always|\ball\b|session|auto-?accept|bypass/i;
   function widens(label) { return WIDENING.test(String(label || '')); }
+  // A choice that approves or goes ahead with something, whatever its wording (#410). The brain tab
+  // never sends one; Blue picks it in the pane. Its first word decides, so "No, don't proceed"
+  // stays a choice a card may send.
+  const APPROVING = /^(?:yes|y|yeah|yep|sure|ok(?:ay)?|allow|approve|accept|agree|proceed|continue|go(?:\s+ahead)?|run|execute|apply|confirm|trust|grant|permit|enable|install|overwrite|replace|delete|remove|commit|push|merge|deploy|send|submit)\b/i;
+  // Leading symbols, brackets and quotes ("✔ Allow", "(Recommended) Allow", "\"Yes\"") are skipped
+  // first, so they can't hide the word. A label is read twice and approves if either reading does
+  // (#780): once skipping only symbols and round brackets (so "[ok]" still reads "ok"), and once
+  // also skipping tags in square, curly or angle brackets and a leading "Word:" or "Word -"
+  // ("[Recommended] Allow", "{default} Yes", "<b>Yes</b>", "Recommended: Proceed"). A dash counts
+  // only after a space, so a hyphenated first word ("Re-run the tests") stays one word.
+  const LEAD_SYMBOLS = /^(?:\([^)]*\)|[^A-Za-z])+/;
+  const LEAD_TAGS = /^(?:\([^)]*\)|\[[^\]]*\]|\{[^}]*\}|<[^>]*>|[A-Za-z]+(?:\s*:|\s+[\-\u2013\u2014])|[^A-Za-z])+/;
+  function approves(label) {
+    const s = String(label || '');
+    return APPROVING.test(s.replace(LEAD_SYMBOLS, '')) || APPROVING.test(s.replace(LEAD_TAGS, ''));
+  }
+  // A question line that asks for permission, however its choices are worded.
+  const ASKS_PERMISSION = /\bdo you want (?:me )?to\b|\b(?:allow|approve|permission|permit|trust)\b/i;
   // Kept for the follow-up that brings Allow once back (nothing calls it in this PR): it allows
   // only when the whole request is shown (header to question) and the menu has a plain "Yes".
   function allowOnceOption(prompt) {
@@ -212,7 +233,7 @@
       const n = Number(m[1]);
       const opt = task.prompt.options.find((o) => o.n === n);
       if (!opt) return { ok: false, reason: 'bad-answer' };
-      if (task.prompt.kind === 'permission' || /^Yes\b/i.test(opt.label)) return { ok: false, reason: 'allow-in-pane' };
+      if (task.prompt.kind === 'permission' || approves(opt.label)) return { ok: false, reason: 'allow-in-pane' };
       if (widens(opt.label)) return { ok: false, reason: 'widening-option' };
       return { ok: true, keys: String(n) };
     }
@@ -437,7 +458,7 @@
       state: focusState(task),
       title: task.title,
       // No answer is marked recommended: the pane's own order is not Mako's advice.
-      answers: task.prompt && task.prompt.kind === 'question' ? task.prompt.options.filter((o) => !widens(o.label) && !/^Yes\b/i.test(o.label)).map((o) => ({ id: `opt-${o.n}`, label: o.label })) : [],
+      answers: task.prompt && task.prompt.kind === 'question' ? task.prompt.options.filter((o) => !widens(o.label) && !approves(o.label)).map((o) => ({ id: `opt-${o.n}`, label: o.label })) : [],
       heldBy: task.holder, repo: task.repo, role: task.role, model: task.model, authority: task.authority, branch: task.branch,
       elapsed: task.since === null ? '' : `${minutes(t - task.since)} min`,
       latest: task.prompt && task.prompt.detail && task.prompt.detail.length ? task.prompt.detail.join(' · ') : task.latest,
@@ -466,10 +487,31 @@
    * deps: { doc, host (the frame's main area), log(line), now(), inFocus (ccInFocusCard),
    *         onKeys(paneId, keys) -> Promise<{ok, reason?}> (the only path to a pane),
    *         readPane(paneId) -> the pane's input for buildTask now (checked at every click),
-   *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows") }
+   *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows"),
+   *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one) }
    * Returns { update(inputs), find(query), focusFind(), focusTask(id), state() }.
    */
   function refusal(kind) { const e = new Error(`brain-stage: ${kind}`); e.kind = kind; return e; }
+
+  // What the stage behind the nodes shows (Blue, 2026-12-19 and 2026-12-23: "i need the ability to
+  // hid the shark"): the shark with its stars and glow, the stars and glow alone, or the stars alone.
+  // Each is shark-renderer.js's setLook({ show }) switch set; saved as uiSharkView.
+  const SHARK_VIEWS = Object.freeze([
+    Object.freeze({ value: 'shark', label: 'Shark, stars and glow', show: Object.freeze({ shark: true, glow: true, stars: true }) }),
+    Object.freeze({ value: 'glow', label: 'Stars and glow', show: Object.freeze({ shark: false, glow: true, stars: true }) }),
+    Object.freeze({ value: 'stars', label: 'Stars only', show: Object.freeze({ shark: false, glow: false, stars: true }) }),
+  ]);
+  const DEFAULT_SHARK_VIEW = 'shark';
+  // A stored value, checked: anything not on the list falls back to the shark, and says so.
+  function normalizeSharkView(value) {
+    if (value === undefined || value === null) return { view: DEFAULT_SHARK_VIEW, fellBack: false };
+    if (SHARK_VIEWS.some((v) => v.value === value)) return { view: value, fellBack: false };
+    return { view: DEFAULT_SHARK_VIEW, fellBack: true };
+  }
+  function sharkViewShow(view) {
+    const v = SHARK_VIEWS.find((x) => x.value === view);
+    return v ? { ...v.show } : null;
+  }
 
   // What each refusal means, in words.
   const REFUSAL_TEXT = Object.freeze({
@@ -483,13 +525,14 @@
     'widening-option': 'That choice widens what the agent may do; pick it in the pane if you want it.',
     'bad-answer': 'That isn\'t one of the choices on screen.',
     'unknown-action': 'Open the pane.',
-    'not-blue': 'Only your own click answers a permission request (S81); click Deny yourself, or open the pane.',
+    'not-blue': 'Only your own click answers a card (S81); click the answer yourself, or open the pane.',
   });
 
-  /** S81: only Blue's own click (a real input event, isTrusted) answers a permission card; a
-   *  synthetic event or a call from code never does. Same check as brain-conversation.js isBlueClick. */
+  /** S81: only Blue's own click (a real input event, isTrusted, of type "click") answers a card,
+   *  permission or question (#716); a synthetic event, an event with no type (#714) or a call from
+   *  code never does. Same check as brain-conversation.js isBlueClick. */
   function isBlueClick(e) {
-    return !!e && e.isTrusted === true && (e.type === undefined || e.type === 'click');
+    return !!e && e.isTrusted === true && e.type === 'click';
   }
 
   // S18: the right panel's helpers.
@@ -582,9 +625,18 @@
       const o = h(doc, 'option', null, label); o.value = v; groupSel.appendChild(o);
     }
     const findBox = h(doc, 'input', 'mk-input mk-stage-find', null, { id: 'makoStageFind', type: 'search', placeholder: 'Find a task (Ctrl F)', 'aria-label': 'Find a task', 'aria-keyshortcuts': 'Control+F' });
+    // What the stage shows behind the nodes: the shark, or only its stars and glow (SHARK_VIEWS).
+    const viewChoice = normalizeSharkView(d.sharkView);
+    if (viewChoice.fellBack) log('[brain] stored shark view not recognised; showing the shark\n');
+    const viewSel = h(doc, 'select', 'mk-select', null, { id: 'makoStageLook', 'aria-label': 'What the stage shows', title: 'Hide the shark and keep its stars and glow, or only its stars. Remembered after a restart.' });
+    for (const v of SHARK_VIEWS) { const o = h(doc, 'option', null, v.label); o.value = v.value; viewSel.appendChild(o); }
+    viewSel.value = viewChoice.view;
+    st.sharkView = viewChoice.view;
+    root.setAttribute('data-shark-view', viewChoice.view);
     stageTop.appendChild(liveLine);
     stageTop.appendChild(findBox);
     stageTop.appendChild(groupSel);
+    stageTop.appendChild(viewSel);
     stageTop.appendChild(pauseBtn);
     const field = h(doc, 'div', 'mk-stage-field', null, { id: 'makoStageField', role: 'group', 'aria-label': 'Task nodes, most urgent at the top' });
     // The lines from the shark to the nodes, in the stage's own 0..100 coordinates.
@@ -609,8 +661,15 @@
     // S82: with an onShark handler, the shark opens "What Mako knows" (V9), on Blue's own click only:
     // the Mako button (the keyboard way) and a click on the shark's body in the canvas, which
     // shark-renderer.js hands to sharkClicked below. Both go through the same isBlueClick check.
+    // A refused click (one from code, or an event that isn't a click) says so and is logged, like
+    // the cards' refusals (#779), instead of doing nothing silently.
     const sharkClicked = (e) => {
-      if (typeof d.onShark !== 'function' || !isBlueClick(e)) return false;
+      if (typeof d.onShark !== 'function') return false;
+      if (!isBlueClick(e)) {
+        notice('"What Mako knows" did not open (not-blue): only your own click opens it.');
+        log('[brain] REFUSED: "What Mako knows" opens only on Blue\'s own click (not-blue)\n');
+        return false;
+      }
       try { d.onShark(e); } catch { log('[brain] REFUSED: "What Mako knows" did not open (knows-open-failed)\n'); return false; }
       return true;
     };
@@ -690,7 +749,7 @@
     // and nothing is sent while the view is paused (its cards may be out of date).
     function refuseNotBlue() {
       notice(`Not sent: not-blue. ${REFUSAL_TEXT['not-blue']}`);
-      log('[brain] REFUSED: a permission answer that was not Blue\'s own click (not-blue)\n');
+      log('[brain] REFUSED: a card answer that was not Blue\'s own click (not-blue)\n');
       return Promise.resolve({ ok: false, reason: 'not-blue' });
     }
 
@@ -778,8 +837,8 @@
         actions.appendChild(h(doc, 'span', 'mk-meta', 'To allow it, open the pane.', { 'data-allow': 'in-pane' }));
       } else {
         for (const o of t.prompt.options) {
-          if (widens(o.label) || /^Yes\b/i.test(o.label)) { actions.appendChild(h(doc, 'span', 'mk-meta', `${o.n}. ${o.label} (in the pane only)`, { 'data-widening': `opt-${o.n}` })); continue; }
-          btn(o.label, false, () => act('answer', t.id, sig, `opt-${o.n}`), { 'data-action': 'answer', 'data-answer': `opt-${o.n}` });
+          if (widens(o.label) || approves(o.label)) { actions.appendChild(h(doc, 'span', 'mk-meta', `${o.n}. ${o.label} (in the pane only)`, { 'data-widening': `opt-${o.n}` })); continue; }
+          btn(o.label, false, (e) => (isBlueClick(e) ? act('answer', t.id, sig, `opt-${o.n}`) : refuseNotBlue()), { 'data-action': 'answer', 'data-answer': `opt-${o.n}` });
         }
       }
       btn('Open pane', false, () => openPane(t.id), { 'data-action': 'openPane' });
@@ -806,7 +865,7 @@
         try {
           card = d.inFocus.buildInFocusCard(doc, focusTask(task, now()), {
             deny: (_t, _a, e) => (isBlueClick(e) ? act('deny', task.id, sig) : refuseNotBlue()),
-            answer: (_t, answerId) => act('answer', task.id, sig, answerId),
+            answer: (_t, answerId, e) => (isBlueClick(e) ? act('answer', task.id, sig, answerId) : refuseNotBlue()),
             interrupt: () => act('interrupt', task.id, ''),
             openPane: () => openPane(task.id),
             terminal: () => openPane(task.id),
@@ -1105,6 +1164,31 @@
       if (e.key === 'Escape') { findBox.value = ''; find(''); }
       else if (e.key === 'Enter') { e.preventDefault(); find(findBox.value, { focusNode: true }); }
     });
+    // Another view: the stage marks it (data-shark-view, for the styles and tests) and hands it to
+    // app.js, which redraws the shark and saves it. A value not on the list is refused and the
+    // select goes back.
+    function setSharkView(value) {
+      if (!SHARK_VIEWS.some((v) => v.value === value)) {
+        viewSel.value = st.sharkView;
+        log('[brain] REFUSED: that is not one of the stage views (bad-shark-view)\n');
+        return false;
+      }
+      // app.js takes it first; only once it has does the stage show it, so a refused change leaves
+      // the picker, the stage and what a later renderer start reads on the view still in force.
+      if (typeof d.onSharkView === 'function') {
+        try { d.onSharkView(value); } catch (e) {
+          viewSel.value = st.sharkView;
+          log(`[brain] REFUSED: the stage view did not change (shark-view-failed): ${str((e && e.message) || String(e), 200)}\n`);
+          notice('The stage view did not change (shark-view-failed). Details in Logs.');
+          return false;
+        }
+      }
+      st.sharkView = value;
+      viewSel.value = value;
+      root.setAttribute('data-shark-view', value);
+      return true;
+    }
+    viewSel.addEventListener('change', () => setSharkView(viewSel.value));
     groupSel.addEventListener('change', () => { st.mode = GROUP_MODES.includes(groupSel.value) ? groupSel.value : 'repo'; st.expanded = null; render(); });
     pauseBtn.addEventListener('click', () => {
       st.paused = !st.paused;
@@ -1116,7 +1200,8 @@
 
     render();
     return {
-      update, find,
+      update, find, setSharkView,
+      sharkView: () => st.sharkView,
       focusFind: () => { findBox.focus(); if (typeof findBox.select === 'function') findBox.select(); },
       focusTask: (id) => { st.focusId = id; render(); },
       // The shark slot's words: Mako's own state (never a task's) and the shape file's load
@@ -1174,7 +1259,8 @@
 
   return {
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
-    readPrompt, screenLines, promptSignature, allowOnceOption, widens, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems,
+    readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
+    SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow,
   };
 });

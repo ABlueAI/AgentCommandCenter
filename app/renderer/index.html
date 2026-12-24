@@ -21,6 +21,13 @@
   <nav id="makoRail" class="mk-rail"></nav>
   <!-- S66: the quiet-hours and Pause all banners, shown in both layouts and on every tab. -->
   <div id="makoBanners" class="mk-banners"></div>
+  <!-- S09 on the first screen: "N panes to resume", on every tab and in both layouts, while the Resume
+       or Start fresh offer (#resumeHost, on the Terminals screen) holds a pane that can be resumed. A
+       click opens that offer. Hidden when there is nothing to resume. -->
+  <div id="resumeBanner" class="mk-banner mk-banner-notice" hidden>
+    <span>Mako closed with Claude panes open.</span>
+    <button id="resumeBannerBtn" class="mk-banner-btn mini accent" type="button" title="Open the Resume or Start fresh offer on the Terminals screen"></button>
+  </div>
   <div id="preferenceSaveErrors" class="key-banner hidden" role="alert"></div>
   <!-- Top bar: brand + active repo selector + global refresh -->
   <header class="topbar">
@@ -126,6 +133,25 @@
         <div id="agentList" class="agent-list">
           <div class="empty">No agents yet. Click <b>+ New</b>.</div>
         </div>
+      </div>
+
+      <!-- S96: connected apps. Every pane is apps off; this button alone opens an apps pane. Below the
+           Agents block, so "+ New" and the agent list stay where they were (Mako main's test,
+           2026-12-23: above them, at 824 high with nine quick links, it pushed "+ New" off the screen). -->
+      <div class="group connected-apps" aria-labelledby="appsTitle">
+        <div class="group-title" id="appsTitle">Connected apps</div>
+        <div id="appsProject" class="apps-project muted small">Select a project first.</div>
+        <!-- Blue's first use, 2026-12-22: without a linked Drive the pane opened with no Drive tools and
+             said nothing. He decided on 2026-12-23: "Separate account" (D-142: agents never get his
+             personal files). Mako can't see which Google account is linked, so this says what to do
+             and never that Mako checks it. -->
+        <p id="appsDriveFirst" class="apps-note small">First link Google Drive in your Claude account: <button id="appsConnectorsLink" class="apps-link-button" type="button" title="Opens in your browser">claude.ai/customize/connectors</button></p>
+        <p id="appsDriveAccount" class="apps-note apps-note-warn small">Link the agents' own Google account there, not yours: the pane can read everything in the linked account.</p>
+        <div id="appsList" class="apps-list"></div>
+        <label class="apps-folder" for="appsDriveLink">Drive folder for drafts</label>
+        <input id="appsDriveLink" class="apps-link" type="text" placeholder="Paste the Drive folder link" autocomplete="off" spellcheck="false" disabled />
+        <button id="appsPaneOpen" class="action" type="button" disabled>🔌 Open apps pane</button>
+        <div id="appsStatus" class="apps-status" role="status" aria-live="polite"></div>
       </div>
     </aside>
 
@@ -439,11 +465,14 @@
   <script src="term-keys.js"></script>
   <script src="agent-token-view.js"></script>
   <script src="safe-phrase-view.js"></script>
+  <!-- S95: the build mode switch in the top bar (build-mode-switch.js); app.js mounts it. -->
+  <script src="build-mode-switch.js"></script>
   <script src="pane-maximize.js"></script>
   <script src="clipboard-consumer.js"></script>
   <script src="library-view.js"></script>
   <script src="report-followup.js"></script>
   <script src="quick-links-view.js"></script>
+  <script src="apps-view.js"></script>
   <script src="usage-view.js"></script>
   <!-- MAIN-OWNED TURN ADMISSION BUDGET view. Loading it is inert: it only publishes a factory. app.js
        calls that factory ONLY when `window.ccAdmission` exists, so with no controlled run configured

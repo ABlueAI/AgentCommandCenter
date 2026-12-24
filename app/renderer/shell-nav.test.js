@@ -23,6 +23,25 @@ eq(N.normalizeTab('aquarium'), { tab: 'aquarium', fellBack: false }, 'a remember
 eq(N.normalizeTab(undefined), { tab: 'control', fellBack: false }, 'first run opens the control room');
 eq(N.normalizeTab('board'), { tab: 'control', fellBack: true }, 'an unknown stored tab falls back and says so');
 
+process.stdout.write('\n#728: the aquarium tab is hidden unless settings.json asks for it by hand\n');
+const ids = (settings) => N.shownTabs(settings).map((t) => t.id);
+eq(N.PARKED_TABS, ['aquarium'], 'the aquarium is the one parked tab (D-163)');
+eq(ids({}), ['brain', 'control'], 'by default only the brain tab and the control room show');
+eq(ids(undefined), ['brain', 'control'], 'no settings at all: the same two tabs');
+eq(ids({ uiShowAquarium: true }), ['brain', 'control', 'aquarium'], 'a hand-set "uiShowAquarium": true brings the aquarium back, last');
+for (const v of ['true', 1, 'yes', {}, null, false]) {
+  eq(ids({ uiShowAquarium: v }), ['brain', 'control'], `only the literal true shows it (${JSON.stringify(v)} does not)`);
+}
+eq(N.normalizeTab('aquarium', ids({})), { tab: 'control', fellBack: true }, 'a remembered aquarium tab opens the control room while it is hidden');
+eq(N.normalizeTab('aquarium', ids({ uiShowAquarium: true })), { tab: 'aquarium', fellBack: false }, 'and is kept while it shows');
+eq(N.normalizeTab('brain', ids({})), { tab: 'brain', fellBack: false }, 'a remembered brain tab is kept');
+{
+  // The app never writes the key: main's save-settings refuses any key not in SETTING_KEYS.
+  const mainSrc = require('fs').readFileSync(require('path').join(__dirname, '..', 'main.js'), 'utf8');
+  const keys = /const SETTING_KEYS = new Set\(\[([\s\S]*?)\]\)/.exec(mainSrc);
+  assert(!!keys && /'uiTab'/.test(keys[1]) && !/uiShowAquarium/.test(keys[1]), 'main\'s SETTING_KEYS holds uiTab but not uiShowAquarium, so only a hand edit of settings.json shows the aquarium');
+}
+
 process.stdout.write('\nquiet hours and Pause all state\n');
 eq(N.normalizeSince(null), { since: null, fellBack: false }, 'off is null');
 eq(N.normalizeSince(undefined), { since: null, fellBack: false }, 'never set is off, silently');
@@ -32,6 +51,15 @@ eq(N.normalizeSince('2026-13-45T99:99Z'), { since: null, fellBack: true }, 'an i
 eq(N.normalizeSince(1732475100000), { since: null, fellBack: true }, 'a number is off and reported');
 assert(/^Quiet hours since .+\. Agents keep working\.$/.test(N.quietBannerText('2026-11-24T19:05:00.000Z')), 'the quiet banner says since when, and that agents keep working');
 assert(/^Paused since .+\.$/.test(N.pausedBannerText('2026-11-24T19:05:00.000Z')), 'the paused banner says since when');
+
+process.stdout.write('\n#834: Pause all and Resume all act only on Blue\'s own click\n');
+eq([N.isBlueClick({ isTrusted: true, type: 'click' }), N.isBlueClick({ isTrusted: false, type: 'click' }), N.isBlueClick({ isTrusted: true }), N.isBlueClick({ isTrusted: true, type: 'keydown' }), N.isBlueClick(undefined), N.isBlueClick(null), N.isBlueClick({ isTrusted: 'true', type: 'click' })], [true, false, false, false, false, false, false], 'a real click counts; synthetic, typeless, other-type, missing and look-alike events do not');
+{
+  const src = require('fs').readFileSync(require('path').join(__dirname, 'shell-nav.js'), 'utf8');
+  assert(/pauseButton\.addEventListener\('click', onBlueClick\('Pause all',/.test(src), 'the Pause all button goes through the real-click check');
+  assert(/pausedResume\.addEventListener\('click', onBlueClick\('Resume all',/.test(src), 'the banner\'s Resume all goes through it too');
+  eq((src.match(/setPaused\(/g) || []).length, 3, 'setPaused is defined once and called only from those two buttons (the API export at the return is not a call)');
+}
 
 process.stdout.write('\ntab keyboard (WAI-ARIA tabs pattern)\n');
 eq(N.nextTabIndex('ArrowRight', 0, 3), 1, 'Right moves on');

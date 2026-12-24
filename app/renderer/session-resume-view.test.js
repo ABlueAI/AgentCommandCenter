@@ -166,6 +166,36 @@ async function testChoices() {
     assert(wv.rows().length === 0, 'the pending Resume still completes');
   }
 
+  // The first screen's "N panes to resume" button follows the offer: its count after every change,
+  // with a row whose folder is gone not counted (it can only be dismissed).
+  {
+    assert(view.countLabel(1) === '1 pane to resume' && view.countLabel(3) === '3 panes to resume', 'the button reads "1 pane to resume" or "N panes to resume"');
+    assert(view.resumableCount(null) === 0 && view.resumableCount([row({ worktreeMissing: true })]) === 0, 'nothing resumable counts zero');
+    const countHost = new Stub('div');
+    const counts = [];
+    const cv = view.create({
+      document: doc, host: countHost, roleLabel,
+      onResume: async () => true, onFresh: async () => true, onDismiss: () => {},
+      onCount: (n) => counts.push(n),
+    });
+    cv.render([row({ sessionId: 'c1' }), row({ sessionId: 'c2' }), row({ sessionId: 'gone', worktreeMissing: true })]);
+    assert(counts[counts.length - 1] === 2, 'two resumable rows and one with no folder count 2');
+    const cbtn = (label) => countHost.all('BUTTON').find((b) => b.textContent === label);
+    await cbtn('Resume').onclick();
+    assert(counts[counts.length - 1] === 1, 'after one Resume the count is 1');
+    cbtn('Not now').onclick();
+    assert(counts[counts.length - 1] === 0, '"Not now" clears the count to 0');
+    const failHost = new Stub('div');
+    const fv = view.create({
+      document: doc, host: failHost, roleLabel,
+      onResume: async () => false, onFresh: async () => true, onDismiss: () => {},
+      onCount: (n) => counts.push(n),
+    });
+    fv.render([row({ sessionId: 'f1' })]);
+    await failHost.all('BUTTON').find((b) => b.textContent === 'Resume').onclick();
+    assert(counts[counts.length - 1] === 1, 'a Resume that fails to start keeps the row counted');
+  }
+
   process.stdout.write(`\nsession-resume-view: ${passed} passed, ${failed} failed\n`);
   process.exitCode = failed ? 1 : 0;
 })().catch((err) => { console.error(err); process.exitCode = 1; });

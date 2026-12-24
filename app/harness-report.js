@@ -1,6 +1,6 @@
 'use strict';
 // Reads the JSON report an Electron test harness writes to stdout (issue #765, AGR-1 of
-// docs/AUDIT-app-gate-reliability.md).
+// docs/history/AUDIT-app-gate-reliability.md).
 //
 // A harness writes one pretty-printed JSON document and exits. If a second failure path fires
 // before the process is gone (render-process-gone, then the pending loadFile rejecting), a second
@@ -79,4 +79,26 @@ function describeReport(report) {
   return `ok=${JSON.stringify(report.ok)} stage=${JSON.stringify(stage)} error=${JSON.stringify(error)}`;
 }
 
-module.exports = { parseHarnessReports, describeReport, objectEnd };
+// Issue #790: a harness writes at most one report (its emit() is single-shot), and a later one it
+// drops goes to stderr as this one line, so the tests can show it even when a first report exists.
+const LATER_REPORT_PREFIX = '[harness] later report not written:';
+
+function laterReportLine(payload) {
+  const stage = payload && typeof payload === 'object' ? payload.stage : undefined;
+  // The app harness puts its failure in `fatal: { scenario, error }`, not in `error`, so fall
+  // back to it as describeReport does (review run 1 on #806).
+  const error = payload && typeof payload === 'object'
+    ? (payload.error !== undefined ? payload.error : payload.fatal)
+    : undefined;
+  return `${LATER_REPORT_PREFIX} stage=${JSON.stringify(stage === undefined ? null : stage)} error=${JSON.stringify(error === undefined ? null : error)}`;
+}
+
+// Every dropped-report line in a harness's stderr, in order (trailing \r trimmed for Windows).
+function laterReportLines(stderr) {
+  return String(stderr == null ? '' : stderr)
+    .split('\n')
+    .map((line) => line.replace(/\r$/, ''))
+    .filter((line) => line.startsWith(LATER_REPORT_PREFIX));
+}
+
+module.exports = { parseHarnessReports, describeReport, objectEnd, laterReportLine, laterReportLines, LATER_REPORT_PREFIX };

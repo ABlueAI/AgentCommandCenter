@@ -217,17 +217,49 @@ process.stdout.write('\nThe shark\'s state (S2)\n');
   assert(from > 0 && to > from, 'app.js has sharkStateApply before brainConvoRefused');
   const ctx = { window: { ccBrainConversation: C }, logs: [], clock: [], words: [] };
   ctx.appendLog = (l) => ctx.logs.push(l);
-  ctx.sharkClock = { setState: (s) => ctx.clock.push(s) };
+  ctx.voice = [];
+  // As the real clock (shark-shape.js): a level counts only once the state is already 'speaking',
+  // so a swapped call order would push 0 and fail the Speaking check below.
+  let stubState = 'idle';
+  ctx.sharkClock = { setState: (s) => { stubState = s; ctx.clock.push(s); }, setVoiceLevel: (v) => ctx.voice.push(stubState === 'speaking' ? v : 0) };
   ctx.brainStage = { setShark: (i) => ctx.words.push(i.state) };
   vm.createContext(ctx);
   const api = vm.runInContext(`(function () { ${appSrc.slice(from, to)}
-    return { apply: sharkStateApply, set: (l, r) => { sharkListening = l; sharkLogRecords = r; } }; })()`, ctx);
+    return { apply: sharkStateApply, voiceStatus: sharkVoiceStatus, set: (l, r) => { sharkListening = l; sharkLogRecords = r; } }; })()`, ctx);
   api.set(false, log); api.apply();
   eq([ctx.clock.pop(), ctx.words.pop()], ['thinking', 'Thinking'], 'Blue\'s message with no reply: the shark and its words say Thinking');
   api.set(true, log); api.apply();
   eq([ctx.clock.pop(), ctx.words.pop()], ['listening', 'Listening'], 'Ctrl Space held: Listening wins');
   api.set(false, []); api.apply();
   eq([ctx.clock.pop(), ctx.words.pop()], ['idle', 'Idle'], 'no log (a refused read): Idle, never a stale Thinking');
+  // Mako's voice (tts.js's status): Speaking only while it plays, with a glow level; every other
+  // status, a failure included, ends it.
+  api.set(false, log);
+  api.voiceStatus('loading');
+  eq(ctx.clock.length, 0, 'loading the voice model changes nothing (no apply)');
+  api.voiceStatus('synthesizing');
+  eq(ctx.clock.length, 0, 'synthesizing changes nothing either');
+  api.voiceStatus('speaking');
+  eq([ctx.clock.pop(), ctx.words.pop(), ctx.voice.pop()], ['speaking', 'Speaking', 0.6], 'the voice plays: the shark and its words say Speaking, with a glow level');
+  api.voiceStatus('speaking');
+  eq(ctx.clock.length, 0, 'a repeated speaking status does not re-apply');
+  api.set(true, log); api.apply();
+  eq([ctx.clock.pop(), ctx.voice.pop()], ['listening', 0], 'Ctrl Space held while it speaks: Listening wins, no glow level');
+  api.set(false, log); api.apply();
+  eq(ctx.clock.pop(), 'speaking', 'Ctrl Space let go while it still speaks: back to Speaking');
+  for (const end of ['idle', 'error']) {
+    api.voiceStatus('speaking'); ctx.clock.length = 0; ctx.voice.length = 0; ctx.words.length = 0;
+    api.voiceStatus(end);
+    eq([ctx.clock.pop(), ctx.words.pop(), ctx.voice.pop()], ['thinking', 'Thinking', 0], `the voice ends (${end}): back to the log's state, glow level 0`);
+    api.voiceStatus('speaking');
+  }
+  api.voiceStatus('idle'); ctx.clock.length = 0; ctx.voice.length = 0; ctx.words.length = 0;
+  ctx.window.ccBrainConversation = undefined;
+  api.voiceStatus('speaking');
+  eq(ctx.clock.pop(), 'speaking', 'no conversation module: the voice still shows Speaking');
+  api.voiceStatus('idle'); ctx.clock.length = 0; ctx.voice.length = 0; ctx.words.length = 0;
+  ctx.window.ccBrainConversation = C;
+
   ctx.window.ccBrainConversation = { sharkState: () => { throw new Error('boom'); } };
   api.set(false, log); api.apply(); api.apply();
   eq([ctx.clock.pop(), ctx.words.pop()], ['idle', 'Idle'], 'a model that throws: Idle');
@@ -243,6 +275,9 @@ process.stdout.write('\nThe shark\'s state (S2)\n');
   // Wiring: the dictation status sets Listening through it; each good read feeds it before the
   // unchanged-log early return; a refused read clears it.
   assert(/sharkListening = st === 'recording';\s*sharkStateApply\(\);/.test(appSrc), 'the dictation status sets Listening through sharkStateApply');
+  const ttsHandler = appSrc.slice(appSrc.indexOf('tts.onStatus('), appSrc.indexOf('tts.onStatus(') + 900);
+  assert(/sharkVoiceStatus\(st\);\s*\}\);/.test(ttsHandler), 'Mako\'s voice status sets Speaking through sharkVoiceStatus, last in tts.onStatus');
+  eq((appSrc.match(/tts\.onStatus\(/g) || []).length, 1, 'tts.js keeps one status listener (it holds only one), so nothing else replaces this one');
   const refresh = appSrc.slice(appSrc.indexOf('function brainConvoRefresh('));
   const feedAt = refresh.indexOf('sharkLogRecords = records;');
   assert(feedAt > 0 && feedAt < refresh.indexOf('if (key === brainConvoKey) {'), 'each good log read feeds the shark before the unchanged-log early return');
@@ -252,7 +287,7 @@ process.stdout.write('\nThe shark\'s state (S2)\n');
 
 process.stdout.write('\nOnly Blue\'s own click\n');
 {
-  eq([C.isBlueClick({ isTrusted: true, type: 'click' }), C.isBlueClick({ isTrusted: false, type: 'click' }), C.isBlueClick({ type: 'click' }), C.isBlueClick(undefined), C.isBlueClick({ isTrusted: true, type: 'keydown' })], [true, false, false, false, false], 'a trusted click counts; synthetic events, code and keys don\'t');
+  eq([C.isBlueClick({ isTrusted: true, type: 'click' }), C.isBlueClick({ isTrusted: false, type: 'click' }), C.isBlueClick({ type: 'click' }), C.isBlueClick(undefined), C.isBlueClick({ isTrusted: true, type: 'keydown' }), C.isBlueClick({ isTrusted: true })], [true, false, false, false, false, false], 'a trusted click counts; synthetic events, code, keys and an event with no type (#714) don\'t');
 }
 
 // ---- DOM ------------------------------------------------------------------------------------------

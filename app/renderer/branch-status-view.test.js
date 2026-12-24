@@ -52,6 +52,7 @@ for (const [label, res, reason] of [
   ['not authorized', { ok: false, error: 'not-authorized' }, /not in Mako’s list of repos and worktrees/],
   ['a launcher-check reason', { ok: false, error: 'forbidden-char' }, /a character Mako refuses/],
   ['listing failed', { ok: false, error: 'enumeration-failed', detail: 'git-worktree-list C:\\r: fatal' }, /could not list the repos[^\n]*\ngit-worktree-list/],
+  ['a folder Mako is removing', { ok: false, error: 'agent-being-removed' }, /Mako is removing this agent/],
   ['unknown reason', { ok: false, error: 'something-new' }, /something-new/],
   ['no answer', undefined, /no answer/],
   ['ok but a count missing', { ok: true, head: 'b', staged: 0 }, /could not read/],
@@ -71,6 +72,11 @@ for (const [label, res, reason] of [
   assert(v.title.includes(evil), 'a hostile branch name stays literal text in the view (agent-dom places it with textContent)');
 }
 
+{
+  // Issue #366: every reason branch-status.js can give has plain words, the config check included.
+  const { REASON } = require('../branch-status');
+  for (const r of Object.values(REASON)) assert(typeof ERROR_WORDS[r] === 'string' && !ERROR_WORDS[r].includes(r), `branch-status's ${r} has plain words`);
+}
 for (const r of ['not-a-string', 'blank', 'too-long', 'control-char', 'forbidden-char', 'not-absolute', 'traversal']) {
   assert(typeof ERROR_WORDS[r] === 'string' && !ERROR_WORDS[r].includes(r), `the launcher check's ${r} has plain words`);
 }

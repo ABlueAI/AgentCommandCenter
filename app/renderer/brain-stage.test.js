@@ -255,6 +255,38 @@ process.stdout.write('\ncard keys: only a digit the menu offered, or Esc\n');
   const wrapped = B.buildTask(pane('wr', 'attention', { lines: ['Edit file', 'Do you want to make this edit to', 'src/some/very/long/path.js?', '❯ 1. Yes', '  2. Yes, allow all edits during this session', '  3. No, and tell Claude what to do differently'] }), NOW);
   eq(wrapped.prompt.kind, 'permission', 'a menu that opens with "Yes" is a permission even when its question line wrapped');
   eq(B.keysForAction('answer', wrapped, B.promptSignature(wrapped.prompt), 'opt-1'), { ok: false, reason: 'allow-in-pane' }, 'and its "Yes" is never sent as an answer');
+  // #410: an approval menu not worded "Yes" is a permission too, so its approving choice is never sent.
+  const notYes = [
+    ['Allow this tool to run?', '❯ 1. Allow', '  2. Deny'],
+    ['Apply the patch?', '❯ 1. Approve', '  2. Reject'],
+    ['Next step', '❯ 1. Proceed', '  2. Cancel'],
+    ['Next step', '❯ 1. No, stop here', '  2. Run it'],
+    ['Do you want to make this change?', '❯ 1. Go for it', '  2. Not now'],
+    ['Trust the files in this folder?', '❯ 1. Trust folder', '  2. Exit'],
+    ['Which one?', '❯ 1. Ok', '  2. Later'],
+    // The question line alone makes it a permission, whatever the choices say.
+    ['Do you want to make this edit?', '❯ 1. Make the edit', '  2. Not now'],
+    ['Grant permission to read the notes folder?', '❯ 1. Read it', '  2. Skip'],
+  ];
+  for (const lines of notYes) {
+    const t = B.buildTask(pane('ny', 'attention', { lines }), NOW);
+    const ts = B.promptSignature(t.prompt);
+    eq(t.prompt.kind, 'permission', `"${lines.slice(1).map((l) => l.trim()).join(' / ')}" is a permission, not a question`);
+    for (const o of t.prompt.options) eq(B.keysForAction('answer', t, ts, `opt-${o.n}`), { ok: false, reason: 'allow-in-pane' }, `  and "${o.label}" is never sent as an answer`);
+    eq(B.keysForAction('deny', t, ts), { ok: true, keys: '\u001b' }, '  Deny still sends Esc');
+  }
+  eq(['Yes', 'yes.', 'Allow once', 'Proceed', 'Run it', '  Approve', '✔ Allow', '(Recommended) Allow', '"Yes"', '[ok]'].map(B.approves), [true, true, true, true, true, true, true, true, true, true], 'approves() reads the choice\'s first word');
+  eq(['No', 'No, and tell Claude', 'Adapter', 'Port', 'Something else', 'Plan', 'Cancel', 'Yesterday\'s log', 'Runtime only'].map(B.approves), [false, false, false, false, false, false, false, false, false], 'and a refusal or a plain choice doesn\'t approve');
+  eq(B.readPrompt(QUESTION_LINES).kind, 'question', 'a plain choice menu is still a question with its answer buttons');
+  // #780: a tag in square, curly or angle brackets, or a leading "Word:" or "Word -", can't hide the word.
+  eq(['[Recommended] Allow', '[default] Yes', '{recommended} Proceed', '<b>Yes</b>', '<Recommended> Run it', 'Recommended: Yes', 'Default - Allow once', 'Safe \u2014 Continue', '[1] [Recommended] Approve'].map(B.approves), [true, true, true, true, true, true, true, true, true], '#780: tagged approving choices are read as approving');
+  eq(['[Recommended] No', '<b>No</b>', 'No - don\'t proceed', 'Note: none', '[a] Adapter', 'Option A uses a port'].map(B.approves), [false, false, false, false, false, false], '#780: and tagged refusals or plain choices still don\'t approve');
+  eq(['Re-run the tests', 'Dry-run only', 'Re-apply later', 'Pre-commit hook'].map(B.approves), [false, false, false, false], '#780: a hyphenated first word stays one word, not a "Word -" tag');
+  {
+    const t = B.buildTask(pane('tag', 'attention', { lines: ['Pick one', '❯ 1. [Recommended] Allow', '  2. No'] }), NOW);
+    eq(t.prompt && t.prompt.kind, 'permission', '#780: a menu whose only approving choice is tagged is a permission');
+    if (t.prompt) eq(B.keysForAction('answer', t, B.promptSignature(t.prompt), 'opt-1'), { ok: false, reason: 'allow-in-pane' }, '#780: and the tagged choice is never sent from a card');
+  }
   const w = B.buildTask(pane('w1', 'working'), NOW);
   eq(B.keysForAction('interrupt', w, ''), { ok: true, keys: '\u001b' }, 'Interrupt sends Esc to a working pane');
   eq(B.keysForAction('interrupt', perm, ''), { ok: false, reason: 'not-working' }, 'Interrupt never on a waiting pane');
@@ -364,8 +396,19 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     assert(/^Not sent: already-answered/.test(status()), 'and says it was already answered');
     const qCard = cardOf('question');
     assert(qCard.all((n) => n.attrs['data-answer']).every((b) => !/mk-btn-primary/.test(b.className)), 'no question answer is styled as Mako\'s recommendation');
-    qCard.all((n) => n.attrs['data-answer'] === 'opt-2')[0].click();
+    // #716: a question card's answer also acts only on Blue's own click.
+    const opt2 = qCard.all((n) => n.attrs['data-answer'] === 'opt-2')[0];
+    opt2.click();
+    opt2.fire('click', { isTrusted: false, type: 'click' });
+    opt2.fire('click', { isTrusted: true }); // #714: a trusted event with no type is not a click
+    opt2.fire('click', { isTrusted: true, type: 'keydown' });
+    assert(/^Not sent: not-blue/.test(status()), 'and says why, never silent');
   }, () => {
+    // Checked a step later: a click that got through would reach onKeys only after a microtask.
+    eq(sent.length, 1, 'a synthetic, untyped or non-click answer on a question card sends nothing');
+    cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-2')[0].userClick();
+  }, () => {
+    assert(!/already-answered/.test(status()), 'Blue\'s own click is the one that answers (nothing was spent before it)');
     eq(sent[1], ['pty2', '2'], 'a question card answer reaches the pane as its digit');
     cardOf('question').all((n) => n.attrs['data-action'] === 'openPane')[0].click();
     eq(opened, ['pty2'], 'Open pane opens that pane');
@@ -472,7 +515,7 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     // Pause freezes the view, not the agents, and its cards send nothing.
     byId(host, 'makoStagePause').click();
     live.pty2 = pane('pty2', 'attention', { title: 'Pick a store', lines: QUESTION_LINES, statusSince: NOW - MIN });
-    cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-1')[0].click();
+    cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-1')[0].userClick();
   }, () => {
     eq(sent.length, 3, 'paused: a card click sends nothing');
     assert(/^Not sent: view-paused/.test(status()), 'and says the view is paused');
@@ -526,6 +569,59 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
   threw = '';
   try { B.createBrainStage({ doc, host, onKeys: () => {}, onOpenPane: () => {} }); } catch (e) { threw = e.message; }
   eq(threw, 'brain-stage: in-focus-card-missing', 'no In-focus card module: refuses to mount');
+}
+
+process.stdout.write('\nThe stage view: hide the shark, keep its stars and glow, or only its stars (Blue, 2026-12-19 and 2026-12-23)\n');
+{
+  eq(B.SHARK_VIEWS.map((v) => [v.value, v.label]), [['shark', 'Shark, stars and glow'], ['glow', 'Stars and glow'], ['stars', 'Stars only']], 'three choices, in plain words');
+  eq(B.sharkViewShow('shark'), { shark: true, glow: true, stars: true }, 'the shark: every layer');
+  eq(B.sharkViewShow('glow'), { shark: false, glow: true, stars: true }, 'stars and glow: the shark hidden');
+  eq(B.sharkViewShow('stars'), { shark: false, glow: false, stars: true }, 'stars only: the shark and the glow hidden');
+  eq(B.sharkViewShow('none'), null, 'anything else has no switches');
+  eq(B.normalizeSharkView(undefined), { view: 'shark', fellBack: false }, 'nothing saved: the shark, with no complaint');
+  eq(B.normalizeSharkView('stars'), { view: 'stars', fellBack: false }, 'a saved choice is kept');
+  eq(B.normalizeSharkView('hidden'), { view: 'shark', fellBack: true }, 'an unknown saved value falls back to the shark, and says so');
+  const host = new Node('div');
+  const logs = [];
+  const picked = [];
+  let shark = 0;
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+    onShark: () => { shark += 1; },
+    sharkView: 'stars', onSharkView: (v) => picked.push(v),
+  });
+  const sel = byId(host, 'makoStageLook');
+  assert(sel && sel.tagName === 'SELECT' && sel.getAttribute('aria-label') === 'What the stage shows', 'the brain tab\'s top bar has the picker, with a name');
+  eq(sel.value, 'stars', 'it opens on the saved choice');
+  eq(byId(host, 'makoBrain').getAttribute('data-shark-view'), 'stars', 'and the stage is marked with it');
+  sel.value = 'glow'; sel.fire('change');
+  eq(picked, ['glow'], 'a pick goes to app.js (which redraws the shark and saves it)');
+  eq([stage.sharkView(), byId(host, 'makoBrain').getAttribute('data-shark-view')], ['glow', 'glow'], 'and the stage takes it');
+  eq(stage.setSharkView('none'), false, 'a value not on the list is refused');
+  eq([sel.value, stage.sharkView(), picked.length], ['glow', 'glow', 1], 'the picker goes back and nothing is sent');
+  assert(logs.some((l) => /REFUSED: that is not one of the stage views \(bad-shark-view\)/.test(l)), 'the refusal is logged');
+  // With the shark hidden, "What Mako knows" still opens with one visible click: the Mako button.
+  const mako = byId(host, 'makoShark');
+  assert(mako && mako.disabled === false, 'the Mako button stays on with the shark hidden');
+  mako.userClick();
+  eq(shark, 1, 'one click on it opens "What Mako knows"');
+  // A pick app.js could not take is shown, never silent.
+  const host3 = new Node('div');
+  const logs3 = [];
+  const s3 = B.createBrainStage({
+    doc, host: host3, log: (l) => logs3.push(l), now: () => NOW, inFocus: F,
+    readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+    sharkView: 'hidden', onSharkView: () => { throw new Error('boom'); },
+  });
+  eq(byId(host3, 'makoStageLook').value, 'shark', 'an unknown saved value opens on the shark');
+  eq(s3.setSharkView('stars'), false, 'a pick app.js throws on reports false');
+  assert(/shark-view-failed/.test(byId(host3, 'makoStageFindStatus').textContent), 'and says so on the stage');
+  assert(logs3.some((l) => /REFUSED: the stage view did not change \(shark-view-failed\): boom/.test(l)), 'and Logs get the reason');
+  eq([byId(host3, 'makoStageLook').value, s3.sharkView(), byId(host3, 'makoBrain').getAttribute('data-shark-view')], ['shark', 'shark', 'shark'], 'the picker, the stage and its mark stay on the view in force');
+  const logs4 = [];
+  B.createBrainStage({ doc, host: new Node('div'), log: (l) => logs4.push(l), now: () => NOW, inFocus: F, readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {}, sharkView: 42 });
+  assert(logs4.some((l) => /stored shark view not recognised; showing the shark/.test(l)), 'a bad saved value is logged');
 }
 
 process.stdout.write('\nS81 node marks: setMarks shows the Composer log\'s words on nodes (V4a, V4d)\n');
@@ -688,6 +784,33 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
   eq(logs.filter((l) => /REFUSED/.test(l)), [], 'and nothing is refused along the way');
 }
 
+process.stdout.write('\nDOM: an In-focus answer acts only on Blue\'s own click (#716, #714)\n');
+{
+  const host = new Node('div');
+  const sent = [];
+  const logs = [];
+  const live = { q1: pane('q1', 'attention', { title: 'Pick a store', lines: QUESTION_LINES }) };
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: (id, keys) => { sent.push([id, keys]); return Promise.resolve({ ok: true }); },
+    onOpenPane: () => {},
+  });
+  stage.update(Object.values(live));
+  host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'q1')[0].click();
+  const ans = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'answer');
+  eq(ans().length, 3, 'the In-focus card shows the question\'s answers');
+  ans()[0].click();
+  ans()[0].fire('click', { isTrusted: false, type: 'click' });
+  ans()[0].fire('click', { isTrusted: true });
+  assert(/^Not sent: not-blue/.test(byId(host, 'makoStageFindStatus').textContent), 'and says why');
+  assert(logs.some((l) => /REFUSED: a card answer .*not-blue/.test(l)), 'and logs the refusal');
+  await_(() => {
+    eq(sent, [], 'a synthetic or untyped In-focus answer sends nothing');
+    ans()[1].userClick();
+  }, () => { eq(sent, [['q1', '2']], 'Blue\'s own click on an In-focus answer reaches the pane as its digit'); });
+}
+
 // Small sequential runner for the promise-based clicks.
 function await_(...fns) { steps.push(...fns); }
 (async () => {
@@ -719,6 +842,21 @@ function await_(...fns) { steps.push(...fns); }
       assert(opened === 1, 'a release that is not a click event does not open it');
       sB.sharkClicked({ isTrusted: true, type: 'click' });
       assert(opened === 2, 'Blue\'s click on the body opens it');
+    }
+    // #779: a refused shark click says so and is logged, like the cards' refusals.
+    {
+      const hostD = new Node('div');
+      const loggedD = [];
+      let openedD = 0;
+      const sD = B.createBrainStage({ doc, host: hostD, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {}, log: (l) => loggedD.push(l), onShark: () => { openedD += 1; } });
+      byId(hostD, 'makoShark').click();
+      assert(openedD === 0 && loggedD.some((l) => /REFUSED: "What Mako knows" opens only on Blue's own click \(not-blue\)/.test(l)), '#779: a shark click from code is refused and logged');
+      assert(/did not open \(not-blue\)/.test(byId(hostD, 'makoStageFindStatus').textContent), '#779: and the stage shows why');
+      const before = loggedD.length;
+      sD.sharkClicked({ isTrusted: true, type: 'pointerup' });
+      assert(openedD === 0 && loggedD.length > before, '#779: a body release that is not a click is refused and logged too');
+      sD.sharkClicked({ isTrusted: true, type: 'click' });
+      assert(openedD === 1, '#779: Blue\'s own click still opens it');
     }
     const hostC = new Node('div');
     const logged = [];

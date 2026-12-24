@@ -14,18 +14,22 @@
 //   fsmonitor is a command git would start), `--ignore-submodules=all` (no git run inside a
 //   submodule with its own config), and a minimal environment (gitEnv, app/git-hardening.js: no
 //   tokens or keys from main's environment, no inherited GIT_* variable, GIT_ALLOW_PROTOCOL=none).
-//   That environment also carries git-hardening's command-scope keys (core.hooksPath, protocol.allow);
-//   branch status doesn't check that git applied them (commandScopeApplied), so it doesn't count on
-//   them: `git status` starts no hook or transport, and `-c core.fsmonitor=false` works on any git.
+// - Before the status, git lists the folder's config (app/git-hardening.js, CONFIG_LIST_ARGS, issue
+//   #366's branch-status half): the status then runs with worktreeGitEnv, the environment the
+//   Reviewer's diff uses, so every filter program the folder's config names is emptied (a `git
+//   status` runs a clean filter on a file whose timestamps moved) along with its fsmonitor, hooks and
+//   protocols. The listing must show git-hardening's base keys back at command scope
+//   (commandScopeApplied), or the read refuses (`git-config-check-failed`): a git older than 2.31
+//   ignores that config without a word. A filter that is emptied can make a file it would have
+//   cleaned (Git LFS's, for one) count as changed until the agent's own git refreshes the index.
 // - The system config is read, as every other git run Mako makes reads it (S19, 2026-12-22). An
 //   earlier GIT_CONFIG_NOSYSTEM=1 dropped it, so a folder whose safe.directory exception is set at
 //   system scope would get "detected dubious ownership" here while Mako's agent list (main's git())
 //   read it fine, and Git for Windows' core.autocrlf was dropped, so this read could count files the
 //   agent's git calls clean. That was not the cause on Blue's PC (no safe.directory set there): main's
 //   handler named an undefined `execFile`, so git never started (fixed in main.js, 2026-12-23). Reading it trusts it no more than the global config (~/.gitconfig), which was
-//   always read: the safety here comes from the arguments above and the minimal environment, not
-//   from which config files git reads. Still open: issue #366's branch-status half (its details are
-//   in Blue's private notes on #366, AGENTS.md hard rule 6).
+//   always read: the safety here comes from the arguments above, the emptied programs and the
+//   minimal environment, not from which config files git reads.
 //
 // Failures refuse visibly (AGENTS.md "Security rules"): a failed or unreadable status returns
 // { ok: false, error } with a fixed reason; it never comes back as "clean".
@@ -57,6 +61,8 @@ const REASON = Object.freeze({
   TOO_LARGE: 'git-status-too-large',
   TIMED_OUT: 'git-status-timed-out',
   UNPARSEABLE: 'git-status-unparseable',
+  CONFIG_CHECK_FAILED: 'git-config-check-failed',
+  CONFIG_CHANGED: 'git-config-changed',
 });
 
 // Parse porcelain v2 output (with --branch and -z) into counts. Returns null when the text isn't
@@ -106,46 +112,80 @@ function parseStatusV2(text) {
   return sawOid ? st : null;
 }
 
-// Run git status in `dir` (already authorized by the caller) and parse it.
+// One git run in `dir`: resolves { err, stdout, stderr }, a throw from execFile included as err.
+function runGit(execFile, args, opts) {
+  return new Promise((resolve) => {
+    try { execFile('git', args, opts, (err, stdout, stderr) => resolve({ err, stdout, stderr })); }
+    catch (e) { resolve({ err: e, stdout: '', stderr: '' }); }
+  });
+}
+
+// A failed run as { ok: false, error, detail }: a status run that hit the buffer cap or the timeout
+// says so in its error; the config listing's failures are all `git-config-check-failed`, and one that
+// hit the cap or the timeout says so in its detail instead of git's command line.
+function failureOf(r, error) {
+  const err = r.err;
+  const tooLarge = err && err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
+  const timedOut = !tooLarge && err && err.killed && err.signal;
+  if (error === REASON.GIT_FAILED && tooLarge) error = REASON.TOO_LARGE;
+  else if (error === REASON.GIT_FAILED && timedOut) error = REASON.TIMED_OUT;
+  if (error === REASON.CONFIG_CHECK_FAILED && (tooLarge || timedOut)) {
+    return { ok: false, error, detail: tooLarge ? 'the config listing was larger than its 4 MB cap' : 'the config listing timed out' };
+  }
+  const detail = sliceWhole(String(r.stderr || (err && err.message) || err || '').trim().split(/\r?\n/)[0], 300);
+  return { ok: false, error, detail };
+}
+
+// Run git status in `dir` (already authorized by the caller) and parse it. First git lists the
+// folder's config, so the status runs with every program that config names emptied (issue #366).
 // deps.execFile has node's child_process.execFile signature; injected so tests drive it.
-function readBranchStatus(deps, dir) {
+async function readBranchStatus(deps, dir) {
   const execFile = deps && deps.execFile;
-  if (typeof execFile !== 'function') return Promise.resolve({ ok: false, error: REASON.INVALID_INPUT });
+  if (typeof execFile !== 'function') return { ok: false, error: REASON.INVALID_INPUT };
   if (typeof dir !== 'string' || dir.length === 0 || dir.includes('\0')) {
-    return Promise.resolve({ ok: false, error: REASON.INVALID_INPUT });
+    return { ok: false, error: REASON.INVALID_INPUT };
   }
   const timeout = (deps && Number.isInteger(deps.timeoutMs) && deps.timeoutMs > 0) ? deps.timeoutMs : DEFAULT_TIMEOUT_MS;
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = (r) => { if (!settled) { settled = true; resolve(r); } };
-    try {
-      const opts = { encoding: 'utf8', timeout, maxBuffer: MAX_BUFFER, windowsHide: true };
-      if (deps.env) opts.env = deps.env;
-      execFile('git', ['-C', dir, ...STATUS_ARGS], opts,
-        (err, stdout, stderr) => {
-          if (err) {
-            let error = REASON.GIT_FAILED;
-            if (err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') error = REASON.TOO_LARGE;
-            else if (err.killed && err.signal) error = REASON.TIMED_OUT;
-            const detail = sliceWhole(String(stderr || err.message || '').trim().split(/\r?\n/)[0], 300);
-            done({ ok: false, error, detail });
-            return;
-          }
-          const st = parseStatusV2(String(stdout == null ? '' : stdout));
-          done(st ? Object.assign({ ok: true }, st) : { ok: false, error: REASON.UNPARSEABLE });
-        });
-    } catch (e) {
-      done({ ok: false, error: REASON.GIT_FAILED, detail: sliceWhole(String((e && e.message) || e), 300) });
+  const baseEnv = deps.env || process.env;
+  const listed = await runGit(execFile, ['-C', dir, ...gitHardening.CONFIG_LIST_ARGS],
+    { encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env: gitHardening.gitEnv(baseEnv) });
+  if (listed.err) return failureOf(listed, REASON.CONFIG_CHECK_FAILED);
+  let env;
+  const listing = String(listed.stdout == null ? '' : listed.stdout);
+  try {
+    if (!gitHardening.commandScopeApplied(listing)) {
+      return { ok: false, error: REASON.CONFIG_CHECK_FAILED, detail: 'git ignored its command-line config; git 2.31 or later is needed' };
     }
-  });
+    env = gitHardening.worktreeGitEnv(baseEnv, listing);
+  } catch (e) {
+    return { ok: false, error: REASON.CONFIG_CHECK_FAILED, detail: sliceWhole(String((e && e.message) || e), 300) };
+  }
+  const r = await runGit(execFile, ['-C', dir, ...STATUS_ARGS],
+    { encoding: 'utf8', timeout, maxBuffer: MAX_BUFFER, windowsHide: true, env });
+  if (r.err) return failureOf(r, REASON.GIT_FAILED);
+  // Issue #809: list the config again, so a program setting added while the status ran refuses it.
+  const again = await runGit(execFile, ['-C', dir, ...gitHardening.CONFIG_LIST_ARGS],
+    { encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env: gitHardening.gitEnv(baseEnv) });
+  if (again.err) return failureOf(again, REASON.CONFIG_CHECK_FAILED);
+  let changed;
+  try { changed = gitHardening.configAddedSince(listing, String(again.stdout == null ? '' : again.stdout)); }
+  catch (e) { return { ok: false, error: REASON.CONFIG_CHECK_FAILED, detail: sliceWhole(String((e && e.message) || e), 300) }; }
+  if (changed) return { ok: false, error: REASON.CONFIG_CHANGED, detail: changed };
+  const st = parseStatusV2(String(r.stdout == null ? '' : r.stdout));
+  return st ? Object.assign({ ok: true }, st) : { ok: false, error: REASON.UNPARSEABLE };
 }
 
 // Read several worktrees for one renderer call. deps.authorize(path) -> { ok, dir } | { ok, reason }
 // is the main-owned membership check; a path it refuses is never handed to git. Results keep the
-// input order. At most CONCURRENCY git processes run at once, so a repo with many agents doesn't
+// input order. At most CONCURRENCY folders are read at once (each a config listing, the status and
+// the listing again: issues #366 and #809), so a repo with many agents doesn't
 // start a burst of them every poll.
 const MAX_PATHS = 64;
-const CONCURRENCY = 4;
+// 8, not 4, since each folder takes several git runs (two then; three since #809): Windows CI read 21 folders in 1008 ms at 4 against
+// 473 ms for the status alone (#784, 2026-12-23).
+const CONCURRENCY = 8;
+// The `git worktree list` of each repo under projectsRoot is one git run, so it keeps #760's cap.
+const LIST_CONCURRENCY = 4;
 async function readBranchStatuses(deps, paths) {
   if (!Array.isArray(paths) || paths.length > MAX_PATHS) throw new Error(REASON.INVALID_INPUT);
   const authorize = deps && deps.authorize;
@@ -214,7 +254,7 @@ async function listAuthorizedDirs(deps) {
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, repos.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(LIST_CONCURRENCY, repos.length) }, worker));
   return { dirs, failures };
 }
 
@@ -246,5 +286,5 @@ async function answerBranchStatus(deps, paths) {
 
 module.exports = {
   parseStatusV2, readBranchStatus, readBranchStatuses, listAuthorizedDirs, answerBranchStatus, gitEnv,
-  STATUS_ARGS, LIST_WORKTREES_ARGS, REASON, MAX_BUFFER, DEFAULT_TIMEOUT_MS, MAX_PATHS, CONCURRENCY,
+  STATUS_ARGS, LIST_WORKTREES_ARGS, REASON, MAX_BUFFER, DEFAULT_TIMEOUT_MS, MAX_PATHS, CONCURRENCY, LIST_CONCURRENCY,
 };

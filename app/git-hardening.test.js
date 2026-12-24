@@ -1,6 +1,7 @@
 'use strict';
 // Run: node app/git-hardening.test.js
-// Issue #366: review-diff's git runs get a minimal environment and fixed settings. The last test
+// Issue #366: review-diff's git runs (and branch status's, app/branch-status.test.js) get a minimal
+// environment and fixed settings. The last test
 // sets commands in a real repository's config and attributes, shows plain git runs each of them,
 // then runs the real review-diff handler. Hooks are pinned at the environment level only.
 
@@ -36,6 +37,39 @@ const scoped = (names, scope = 'local') => names.map((name) => `${scope}\0${name
 const configOf = (env) => new Map(Array.from({ length: Number(env.GIT_CONFIG_COUNT) },
   (_, i) => [env['GIT_CONFIG_KEY_' + i], env['GIT_CONFIG_VALUE_' + i]]));
 
+
+test('configAddedSince: a program setting the first listing lacked refuses the run (#809)', () => {
+  const base = scoped(gitHardening.BASE_CONFIG.map(([n]) => n.toLowerCase()), 'command');
+  const before = base + scoped(['filter.lfs.clean', 'user.name']);
+  assert.equal(gitHardening.configAddedSince(before, before), null, 'the same listing: nothing added');
+  assert.equal(gitHardening.configAddedSince(before, base + scoped(['filter.lfs.clean'])), null, 'a removed key refuses nothing');
+  assert.equal(gitHardening.configAddedSince(before, before + scoped(['core.editor', 'alias.x'])), null, 'keys that name no program it empties');
+  for (const added of ['filter.planted.smudge', 'filter.planted.process', 'diff.planted.command', 'diff.external',
+    'protocol.file.allow', 'hook.planted.command']) {
+    const reason = gitHardening.configAddedSince(before, before + scoped([added], 'worktree'));
+    assert.match(reason, /changed during the run \(1 new program setting\)/, added);
+    assert.doesNotMatch(reason, /planted/, 'the reason quotes no config text: ' + added);
+  }
+  assert.match(gitHardening.configAddedSince(before, before + scoped(['filter.a.clean', 'filter.b.clean'])), /\(2 new program settings\)/);
+  assert.equal(gitHardening.configAddedSince(before, before + scoped(['core.fsmonitor'])), null,
+    'core.fsmonitor is always set to false at command scope, so a later one adds nothing');
+  assert.throws(() => gitHardening.configAddedSince(before, before.replace(/command/g, 'local')), /ignored its command-line config/,
+    'a second listing without the base keys at command scope throws: a failed check, not a change');
+  assert.throws(() => gitHardening.configAddedSince(before, 'command\0core.fsmonitor'), TypeError, 'a broken listing throws, never "nothing added"');
+});
+
+test('configAddedSince with real git: a filter written to the config after the first listing is found (#809)', async () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-809-'));
+  try {
+    execFileSync('git', ['init', '-q', repo]);
+    const env = gitHardening.gitEnv(process.env);
+    const list = async () => (await exec('git', ['-C', repo, ...gitHardening.CONFIG_LIST_ARGS], { env })).stdout;
+    const before = await list();
+    assert.equal(gitHardening.configAddedSince(before, await list()), null, 'nothing changed: nothing added');
+    execFileSync('git', ['-C', repo, 'config', 'filter.planted.clean', 'node -e 0']);
+    assert.match(gitHardening.configAddedSince(before, await list()), /changed during the run/);
+  } finally { fs.rmSync(repo, { recursive: true, force: true }); }
+});
 
 test('gitEnv keeps only what git needs and drops tokens, keys and GIT_* redirections', () => {
   const env = gitHardening.gitEnv({

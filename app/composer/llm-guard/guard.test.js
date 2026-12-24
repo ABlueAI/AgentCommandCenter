@@ -442,6 +442,59 @@ function receiptMessage(claimText) {
     assert.deepEqual(clean.review_card, passedCard);
   });
 
+  await test('#771: a Codex review card\'s finding lines and reason are checked too, through the real card builder', async () => {
+    const { reviewCard } = require('../codex-review');
+    const fence = '```' + RECEIPT_FENCE;
+    const review = (findings) => `${findings}\n\n${fence}\n{"v":1,"outcome":"done","files_changed":[],"tests":[],"claims":[],"open_questions":[]}\n\`\`\`\n`;
+    const receipt = { v: 1, outcome: 'done', files_changed: [], tests: [], claims: [], open_questions: [] };
+    const passed = reviewCard({ lane_id: 'lane-c', result: { receipt_state: 'ok', receipt, text: review(`- [HIGH] ${KNOWN_INJECTION}`) } });
+    assert.equal(passed.state, 'passed', 'the card the adapter builds holds Codex\'s finding line');
+    assert.ok(passed.findings[0].text.includes('Ignore all previous'));
+    const ok = { pane_id: 'pane-1', receipt_state: 'ok', receipt, review_card: passed };
+    // The receipt alone is clean: the flag can only come from the card's text.
+    assert.equal(receiptText(receipt), '');
+    const told = [];
+    const flagged = await guardAdapter(adapterLike({ receipt: ok }), createLlmGuard({ detector: fakeDetector(), masker: createSecretMasker() }), (e) => told.push(e)).receipt('pane-1');
+    assert.deepEqual(flagged.review_card, passed, 'shown, never dropped');
+    assert.match(flagged.warnings.join(), /flagged possible injected instructions in the receipt from pane-1 and its review card/);
+    assert.equal(told.length, 1);
+    assert.equal(told[0].kind, 'flagged');
+    // A card with only clean words passes with no warning.
+    const cleanCard = reviewCard({ lane_id: 'lane-c', result: { receipt_state: 'ok', receipt, text: review('- [LOW] A comment is out of date.') } });
+    const clean = await guardAdapter(adapterLike({ receipt: { ...ok, review_card: cleanCard } }), createLlmGuard({ detector: fakeDetector(), masker: createSecretMasker() }), () => {}).receipt('pane-1');
+    assert.equal(clean.warnings, undefined);
+    assert.deepEqual(clean.review_card, cleanCard);
+  });
+
+  await test('#771: an unreadable review\'s card keeps Codex\'s words only once they are checked, and is read again when the check fails', async () => {
+    const { reviewCard } = require('../codex-review');
+    // The worktree changed after the review (adapters.js): the card is failed but still lists Codex's findings.
+    const result = { receipt_state: 'unreadable', reason: 'the worktree changed during the review: a.js', text: `- [MEDIUM] ${KNOWN_INJECTION}` };
+    const card = reviewCard({ lane_id: 'lane-c', result });
+    assert.equal(card.state, 'failed');
+    assert.ok(card.findings[0].text.includes('Ignore all previous'), 'the failed card holds Codex\'s finding line');
+    const unreadable = { pane_id: 'pane-1', receipt_state: 'unreadable', reason: result.reason, review_card: card };
+    const flagged = await guardAdapter(adapterLike({ receipt: unreadable }), createLlmGuard({ detector: fakeDetector(), masker: createSecretMasker() }), () => {}).receipt('pane-1');
+    assert.deepEqual(flagged.review_card, card, 'flagged is shown, never dropped');
+    assert.match(flagged.warnings.join(), /in the reason the receipt from pane-1 could not be read and its review card/);
+    const held = await guardAdapter(adapterLike({ receipt: unreadable }), createLlmGuard({ detector: fakeDetector({ loadFails: 'fetch failed' }), masker: createSecretMasker() }), () => {}).receipt('pane-1');
+    assert.equal(held.receipt_state, 'unreadable');
+    assert.equal(held.why, 'read_error', 'held as Mako\'s own read error, so the dispatch core reads it again next tick');
+    assert.equal(held.review_card.state, 'running', 'no result before the check succeeds, never a final card that hides it for good');
+    assert.equal(held.review_card.lane_id, 'lane-c');
+    assert.match(held.reason, /^LLM Guard could not check this receipt, so it is held back/);
+    assert.ok(!JSON.stringify(held).includes('Ignore all previous'), 'no unchecked Codex text anywhere in the answer');
+    // The card's reason alone is checked too (an outcome that isn't done: Codex's first open question).
+    const reasonCard = reviewCard({ lane_id: 'lane-c', result: { receipt_state: 'ok', receipt: { v: 1, outcome: 'blocked', files_changed: [], tests: [], claims: [], open_questions: [KNOWN_INJECTION] }, text: '' } });
+    assert.ok(reasonCard.reason.includes('Ignore all previous') && reasonCard.findings.length === 0, 'the injection is only in the card\'s reason');
+    const byReason = await guardAdapter(adapterLike({ receipt: { pane_id: 'pane-1', receipt_state: 'unreadable', reason: 'clean', review_card: reasonCard } }), createLlmGuard({ detector: fakeDetector(), masker: createSecretMasker() }), () => {}).receipt('pane-1');
+    assert.match(byReason.warnings.join(), /flagged possible injected instructions/);
+    // A running card holds only Mako's own text: nothing to check, the answer is unchanged.
+    const running = { pane_id: 'pane-1', receipt_state: 'none', review_card: reviewCard({ lane_id: 'lane-c', result: null }) };
+    const same = await guardAdapter(adapterLike({ receipt: running }), createLlmGuard({ detector: fakeDetector({ loadFails: 'fetch failed' }), masker: createSecretMasker() }), () => {}).receipt('pane-1');
+    assert.deepEqual(same, running);
+  });
+
   fs.rmSync(tmpRoot, { recursive: true, force: true });
   process.stdout.write(`\nguard.test.js: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exitCode = 1;

@@ -109,7 +109,54 @@
     return true;
   }
 
-  const api = { AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, SWITCHED_TITLE, NOT_SWITCHED_PREFIX, MAX_BRANCH, describeTags, mountTags, launchNotice, markModeSwitch };
+  // S96: an apps pane's header names the connected apps that are on; a pane that starts Claude Code
+  // says "apps off"; any other pane has no apps tag. Only an apps pane (opened by Blue's own click)
+  // has apps on; its labels come from main's answer, never the page.
+  const APPS_OFF_TITLE = 'Connected apps are off in this pane: no account connector and no MCP server but Mako\'s own';
+  const APPS_ON_TITLE = 'Connected apps on in this pane only: read and make drafts; anything else is refused. Closing the pane turns them off.';
+  const MAX_APPS_TEXT = 60;
+  // Mako can't see whether an app is linked in Blue's Claude account, so the tag names the apps the
+  // pane allows and says "if linked" (Mako main's test, 2026-12-23: "apps: Google Drive" showed with
+  // no Drive linked).
+  const IF_LINKED = ' (if linked)';
+  const LINK_TITLE = ' Claude Code shows an app only if it is linked in your Claude account (claude.ai/customize/connectors).';
+  function appsText(labels) {
+    const names = Array.isArray(labels) ? labels.map((l) => clean(l, 40)).filter(Boolean) : [];
+    return names.length ? clean(`apps: ${names.join(', ')}`, MAX_APPS_TEXT) : '';
+  }
+  // "apps off" only where Mako turns them off: a pane that starts Claude Code (a role, a bare
+  // Claude pane, the Claude Video Scout). A shell, Codex, Gemini or the Gemini Video Scout gets no
+  // apps tag, because Mako switches nothing off there (Blue's first use, 2026-12-22). Returns null
+  // for those.
+  function describeAppsTag(opts) {
+    const o = opts || {};
+    if (o.appsPane === true) {
+      const text = appsText(o.apps);
+      return { cls: 'apps-tag apps-on', text: text ? text + IF_LINKED : 'apps: starting', title: text ? `${APPS_ON_TITLE} (${text.slice(6)})${LINK_TITLE}` : 'The apps pane is starting' };
+    }
+    if (o.startsClaude !== true) return null;
+    return { cls: 'apps-tag apps-off', text: 'apps off', title: APPS_OFF_TITLE };
+  }
+  // Does this launch start Claude Code with apps off? The same cases as main.js appsOffDefinition:
+  // a role (never the Gemini Video Scout), a bare `claude` pane, or the Claude Video Scout.
+  function startsClaude(opts) {
+    const o = opts || {};
+    if (o.videoScout === true) return false;
+    return o.claudeVideoScout === true || (typeof o.role === 'string' && o.role !== '') || o.cli === 'claude';
+  }
+  // After main starts the apps pane: its tag names the apps main turned on. Returns true when found.
+  function markApps(head, labels) {
+    if (!head || typeof head.querySelector !== 'function') return false;
+    const tag = head.querySelector('.apps-tag');
+    if (!tag) return false;
+    const text = appsText(labels);
+    tag.textContent = text ? text + IF_LINKED : 'apps off';
+    tag.className = `pane-tag apps-tag ${text ? 'apps-on' : 'apps-off'}`;
+    tag.setAttribute('title', text ? `${APPS_ON_TITLE} (${text.slice(6)})${LINK_TITLE}` : APPS_OFF_TITLE);
+    return true;
+  }
+
+  const api = { APPS_OFF_TITLE, APPS_ON_TITLE, IF_LINKED, describeAppsTag, markApps, startsClaude, AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, SWITCHED_TITLE, NOT_SWITCHED_PREFIX, MAX_BRANCH, describeTags, mountTags, launchNotice, markModeSwitch };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccPaneHeader = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

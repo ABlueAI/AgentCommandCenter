@@ -152,6 +152,24 @@ const covered = new Set(SCENARIOS.flatMap((s) => s.steps));
 // Issue #388: every "Yes" and "Mostly" row (74 is a CI step, pinned below), and the "Part" or
 // "Little" rows S74 took on, plus the step-89 candidate.
 for (const step of [97, 81, 83, 76, 29, 15, 38, 39, 40, 41, 44, 89]) assert(covered.has(step), `step ${step} has a scenario`);
+// Issue #388's last automatable part: step 73's "close its pane while it is downloading".
+assert(covered.has(73), 'step 73 has a scenario');
+{
+  const scout = SCENARIOS.find((s) => s.id === 'video-scout-close-cleans-up');
+  const stub = read('app/e2e/stubs/video-tools-stub.cs');
+  assert(scout && scout.steps.join() === '73' && typeof scout.skipReason === 'function', 'step 73 is its own Windows-only scenario');
+  assert(stub.includes('\\"authMethod\\":\\"claude.ai\\"') && stub.includes('\\"subscriptionType\\":\\"max\\"'),
+    'the stub claude reports a Claude.ai subscription, as Video Scout requires');
+  const runner = read('app/e2e/cut-checks.js');
+  assert(runner.includes("Object.assign(env, { ProgramW6432: lo.programRoot, ProgramFiles: lo.programRoot, 'ProgramFiles(x86)': real });"),
+    'ctx.launch puts a scenario\'s programRoot first among the Program Files roots and keeps the real one third');
+  assert(scout.run.toString().includes("ctx.check('Mako still finds the real Git, outside the scenario folder'"),
+    'step 73 checks before launching that the real Git is still found');
+  assert(/ctx\.launch\(\{ tempDir: temp, programRoot \}\)/.test(scout.run.toString())
+    && scout.run.toString().includes("ctx.check('Mako finds the stub copy of each Video Scout tool first'"),
+    'step 73 launches with its own programRoot and checks each tool resolves to its stub before launching');
+  assert(/Thread\.Sleep\(Timeout\.Infinite\)/.test(stub) && stub.includes('Array.IndexOf(args, "--simulate") >= 0'), 'the stub yt-dlp answers the lookup and then never finishes its download');
+}
 const onlyWindows = SCENARIOS.filter((s) => typeof s.skipReason === 'function');
 assert(onlyWindows.every((s) => s.skipReason.length === 0), 'a skip depends on the platform only, never on an argument');
 const checklist = read('BLUE-CHECKLIST.md');
@@ -163,7 +181,7 @@ function checklistStep(step) {
   const end = rest.indexOf('\n\n');
   return end < 0 ? rest : rest.slice(0, end);
 }
-for (const step of [97, 15, 81, 83, 44, 29, 41, 38, 76, 39, 40, 74, 45]) {
+for (const step of [97, 15, 81, 83, 44, 29, 41, 38, 76, 39, 40, 74, 45, 73]) {
   const block = checklistStep(step);
   assert(/Cut by Blue, 2026-12-01 \(D-095\)/.test(block) && /stays cut and closed \(D-095\)/.test(block),
     `BLUE-CHECKLIST.md step ${step} stays cut and closed beside its CI note`);
@@ -221,6 +239,30 @@ process.stdout.write('\nthe stub claude\n');
   try { line = JSON.parse(fs.readFileSync(log, 'utf8').trim()); } catch { /* reported below */ }
   assert(line && line.argv.join(' ') === '--permission-mode plan --session-id abc', 'it records its arguments as one JSON line');
   assert(line && fs.realpathSync(line.cwd) === fs.realpathSync(tmp), 'it records the folder it was started in');
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+process.stdout.write('\na scenario that runs first sees the runner\'s exports (--only)\n');
+{
+  // A scenario's run starts before main()'s first await, so the first scenario (video-scout-close-cleans-up
+  // alone, with --only) runs while cut-checks.js is still loading. Started the way CI starts it, the
+  // runner must already export programFiles64 when main() loads the scenarios. Checked from a preload
+  // that looks at the runner's exports at that moment, then lets --list finish.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-cut-exports-'));
+  const hook = path.join(tmp, 'hook.js');
+  const runnerFile = path.join(__dirname, 'e2e', 'cut-checks.js');
+  fs.writeFileSync(hook, `const Module = require('module');
+const load = Module._load;
+Module._load = function (request, parent, isMain) {
+  if (/cut-check-scenarios\\.js$/.test(request) && parent && /[\\\\/]e2e[\\\\/]cut-checks\\.js$/.test(parent.filename || '')) {
+    process.stderr.write('EXPORTS-AT-SCENARIO-LOAD ' + typeof (parent.exports && parent.exports.programFiles64) + '\\n');
+  }
+  return load.apply(this, arguments);
+};
+`);
+  const r = spawnSync(process.execPath, ['-r', hook, runnerFile, '--list'], { encoding: 'utf8', timeout: 60000, cwd: __dirname });
+  assert(r.status === 0 && /EXPORTS-AT-SCENARIO-LOAD function/.test(r.stderr || ''),
+    `cut-checks.js exports programFiles64 before main() loads the scenarios (exit ${r.status}; ${String(r.stderr || '').trim().slice(0, 200)})`);
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 

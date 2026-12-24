@@ -496,7 +496,10 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
     const openEnd = appJs.indexOf('// ---- Dockview layout engine scripts', openStart);
     assert(openStart >= 0 && openEnd > openStart, 'the real openInAppTerminal production function is pinned');
     const productionOpen = appJs.slice(openStart, openEnd);
-    const ptyStartAt = productionOpen.indexOf('const startResult = cc.ptyStart(');
+    // S96: the apps pane takes main's apps-pane-open instead; every other launch still calls ptyStart.
+    const ptyStartAt = productionOpen.indexOf(': cc.ptyStart(id, {');
+    assert(/const startResult = appsPane\r?\n    \? cc\.appsPaneOpen\(id, \{ repo: appsPane\.repo, cols: term\.cols, rows: term\.rows \}\)\r?\n    : cc\.ptyStart\(id, \{/.test(productionOpen),
+      'S96: the one start call is the apps pane\'s open or the ordinary ptyStart, never both');
     const settlementAt = productionOpen.indexOf('Promise.resolve(startResult).then(');
     const successGate = "if (res?.ok !== true || res.id !== id) { onStartFailed('unexpected-response', true); return; }";
     const successGateAt = productionOpen.indexOf(successGate, settlementAt);
@@ -521,7 +524,7 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
     const appJs = fs.readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
     const mainJs = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace(/\r\n/g, '\n');
     const rendererExit = appJs.match(/^  cc\.onPtyExit\([\s\S]*?^  \}\);/m)[0];
-    const mainExit = mainJs.match(/^  p\.onExit\(\(\) => \{[\s\S]*?^  \}\);/m)[0];
+    const mainExit = mainJs.match(/^  p\.onExit\(\(exit\) => \{[\s\S]*?^  \}\);/m)[0];
     const mainClose = mainJs.match(/^ipcMain\.on\('pty-kill',[\s\S]*?^\}\);/m)[0];
     const mainRetire = mainJs.match(/^function retirePtyPane\([\s\S]*?^\}/m)[0];
     const STOP_REASON = require('./session-memory').STOP_REASON;
@@ -539,6 +542,7 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
       vm.runInNewContext(rendererExit, {
         cc: { onPtyExit: (cb) => { rendererListener = cb; } }, terms, admissionView: s.view,
         scheduleAgentRender() {}, // S73: an exited pane re-renders the agent list (not under test here)
+        appsView: { paneClosed() {} }, // S96: an exited apps pane's screen line (not under test here)
       });
       const runMain = (code, extra) => vm.runInNewContext(code, {
         id: 'pty1', ptys: s.panes, admissionEnabled: true, admissionBudget: s.budget,
@@ -553,13 +557,15 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
         // PR #325: the exit handler acts only for the process main still owns under this pane id.
         const p = { onExit: (cb) => cb() };
         s.panes.set('pty1', p);
-        runMain(mainExit, { p, claudeSessionId: null });
+        // #815: a pane that printed, so the exit handler's "ended before it printed" line stays off.
+        runMain(mainExit, { p, claudeSessionId: null, paneHasPrinted: true });
       } else {
         terms.delete('pty1');
         // PR #325 moved the close work into retirePtyPane, which pty-kill calls for a started pane.
         runMain(`${mainRetire}\n${mainClose}`, {
           ipcMain: { on: (_channel, cb) => cb(null, 'pty1') }, processTree: { killTree() {} },
           videoScoutRunIds: { remove() {} }, stopPaneSession() {}, sessionMemoryMod: { STOP_REASON },
+          releaseAppsPane() {}, // S96: an apps pane's files go on close (not under test here)
           ipcSenderRefusal: () => false, refusePty() { throw new Error('the close was refused'); },
           startedPaneIds: new Set(['pty1']), pendingPaneIds: new Set(),
         });

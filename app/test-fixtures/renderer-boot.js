@@ -96,6 +96,8 @@ async function bootRenderer({ cc, admission }) {
       createShell: () => ({
         refreshScope: noop, enableSwitch: noop, showNotice: noop, setTab: noop, openSettings: noop, closeSettings: noop,
         getState: () => ({ layout: 'tabs', tab: 'control', pausedSince: null, quietSince: null }),
+        // #728: the tabs this run shows (the aquarium is hidden by default).
+        tabs: () => ['brain', 'control'],
       }),
       createPushToTalk: () => ({}),
     },

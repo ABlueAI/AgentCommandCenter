@@ -40,6 +40,10 @@ contextBridge.exposeInMainWorld('cc', {
   safePhraseSet: (phrase, confirm) => ipcRenderer.invoke('safe-phrase-set', phrase, confirm),
   safePhraseReset: (phrase, confirm) => ipcRenderer.invoke('safe-phrase-reset', phrase, confirm),
   safePhraseApprove: (scope, phrase) => ipcRenderer.invoke('safe-phrase-approve', scope, phrase),
+  // S95: the build mode switch. The mode in force for one rail repository, and Blue's switch
+  // ({ repo, mode, ends }; off and full tilt need an end date).
+  buildModeGet: (repo) => ipcRenderer.invoke('build-mode-get', repo),
+  buildModeSet: (payload) => ipcRenderer.invoke('build-mode-set', payload),
 
   // one-click launchers
   openVscode: (p) => ipcRenderer.invoke('open-vscode', p),
@@ -81,6 +85,10 @@ contextBridge.exposeInMainWorld('cc', {
   ptyReserve: () => ipcRenderer.invoke('pty-reserve'),
   ptyRelease: (id) => ipcRenderer.send('pty-release', id),
   ptyStart: (id, opts) => ipcRenderer.invoke('pty-start', opts, id),
+  // S96: connected apps. Main checks every call; the open needs Blue's own click in this window.
+  appsChoiceGet: (repo) => ipcRenderer.invoke('apps-choice-get', repo),
+  appsChoiceSave: (req) => ipcRenderer.invoke('apps-choice-save', req),
+  appsPaneOpen: (id, req) => ipcRenderer.invoke('apps-pane-open', id, req),
   claudeVideoScoutRun: (req) => ipcRenderer.invoke('claude-video-scout-run', req),
   claudeVideoScoutTranscript: (req) => ipcRenderer.invoke('claude-video-scout-transcript', req),
   claudeVideoScoutConfirm: (req) => ipcRenderer.invoke('claude-video-scout-confirm', req),

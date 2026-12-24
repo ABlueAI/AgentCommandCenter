@@ -79,6 +79,8 @@ function rig() {
   core = createDispatchCore({ unguardedAdaptersForTests: true,
     log, adapters: { claude: adapter }, repos: () => ['AgentCommandCenter'], sendPath,
     sleep: async (ms) => { clock.t += ms; }, now, randomId: () => `id${++ids}`, onEvent: (e) => events.push(e), worktreeOf: () => '/w/AgentCommandCenter', watch,
+    // S95: the core needs the build mode; full tilt here, so it never limits this suite's lanes.
+    buildMode: () => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, now()),
   });
   const endTurn = (id, message) => {
     fs.writeFileSync(path.join(receipts, `${id}.receipt.json`), JSON.stringify({ v: 1, at: now().toISOString(), state: 'text', message }));
@@ -86,7 +88,9 @@ function rig() {
     return core.onPaneState(id, 'turn_ended');
   };
   const records = () => createEventLog({ dir }).readBack().records;
-  return { core, launches, writes, events, endTurn, clock, records, adapter };
+  // S95: a finished worker's pane is closed, so it no longer counts toward the build mode's lanes.
+  const close = (id) => { live.get(id).state = 'gone'; };
+  return { core, launches, writes, events, endTurn, close, clock, records, adapter };
 }
 
 
@@ -118,6 +122,7 @@ async function script(wordsInContext) {
     await onPane(pa, 'read_receipt', () => readReceipt(pa));
     if (pb) await finish(pb, RECEIPT());
     await onPane(pb, 'read_receipt', () => readReceipt(pb));
+    if (pb) r.close(pb); // S95: seven panes would pass full tilt's six lanes; the script measures stops, not lanes
     // the next step: a re-brief after a failure, or a follow-up brief on a lane that finished
     await onPane(pa, 'send_brief', () => act('send_brief', () => r.core.handle('c1', 'send_brief', { pane_id: pa, ...BRIEF })));
   }
