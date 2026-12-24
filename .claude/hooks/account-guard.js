@@ -516,8 +516,8 @@ function matchParen(s, open, ctx) {
   return s.length;
 }
 
-// True when a `${...}` in the text holds a quote or a backtick before its closing `}`, or never
-// closes (issue #840). Bash reads the quotes inside a `${...}` by rules of their own (within double
+// True when a `${...}` in the text holds a quote, a backtick, a `$(` or a `$[` before its closing
+// `}`, or never closes (issue #840). Bash reads the quotes inside a `${...}` by rules of their own (within double
 // quotes they pair up inside the braces, and some operators take single quotes as quotes), which
 // the splitter below doesn't follow, so it could end a string where bash doesn't. Such a script
 // gets the text scan too (scanCommand marks it unbalanced). The walk is one linear pass over the
@@ -532,6 +532,9 @@ function bracedExpansionHoldsQuote(s) {
     if (depth === 0) continue;
     if (c === '}') depth--;
     else if (c === '"' || c === "'" || c === '`') return true;
+    // Bash reads a `$(...)` or `$[...]` inside the braces as a nested unit, so a `}` in it doesn't
+    // close them; rather than follow that, such a `${...}` is flagged too.
+    else if (c === '$' && (s[i + 1] === '(' || s[i + 1] === '[')) return true;
   }
   return depth > 0;
 }
@@ -540,7 +543,7 @@ function bracedExpansionHoldsQuote(s) {
 // quotes (a commit message, an echo) is never mistaken for a command; command substitutions
 // (`$(...)`, backticks) are split out as commands of their own, since the shell runs them.
 // ctx.unbalanced is set when a quote, `$(` or backtick never closes, or a heredoc delimiter never
-// appears; the caller then falls back to a plain text scan, so a parsing gap can't hide a guarded
+// appears (scanCommand also sets it for a `${...}` that holds a quote, bracedExpansionHoldsQuote); the caller then falls back to a plain text scan, so a parsing gap can't hide a guarded
 // command.
 function splitCommands(input, depth = 0, ctx = scanContext()) {
   const commands = [];
@@ -1444,7 +1447,9 @@ function scanCommand(command, depth, mode, work) {
   // Every script scanned, a nested `bash -c` or `eval` text included (issue #840).
   if (mode !== 'ps') {
     charge(work, script.length);
-    if (bracedExpansionHoldsQuote(script)) ctx.unbalanced = true;
+    // Bash drops a backslash-newline before it reads `${`, so the walk also reads the joined text;
+    // the text as given is read too, since joining can hide an escaped backslash's own `${`.
+    if (bracedExpansionHoldsQuote(script) || bracedExpansionHoldsQuote(script.replace(/\\\r?\n/g, ''))) ctx.unbalanced = true;
   }
   const hits = [];
   const split = mode === 'ps' ? splitPowerShell : splitCommands;
@@ -1453,7 +1458,7 @@ function scanCommand(command, depth, mode, work) {
     if (hit) hits.push(hit);
     if (ALWAYS_BLOCKED.has(hit)) return hit;
   }
-  // When the parser met an unclosed quote the text scan also runs, even if the parse found a
+  // When the parser met an unclosed quote (or a `${...}` holding one) the text scan also runs, even if the parse found a
   // login-dependent command, because a review or merge command may be hiding behind the quote.
   // For PowerShell, a backtick line continuation is joined first (`git `<newline>`push`).
   if (ctx.unbalanced) {
@@ -1908,7 +1913,7 @@ if (require.main === module) {
 }
 
 module.exports = {
-  splitCommands, splitPowerShell, findGuardedCommand, rawScan, psWordScan, resolveGh, decide, verdictFor, readGhLogin, readGitAlias,
+  splitCommands, splitPowerShell, findGuardedCommand, bracedExpansionHoldsQuote, rawScan, psWordScan, resolveGh, decide, verdictFor, readGhLogin, readGitAlias,
   GIT_COMMANDS, GIT_ALIAS_NOTE,
   BLOCKED_LOGIN, BLOCK_MESSAGE, NEVER_MESSAGE, ALWAYS_BLOCKED, PS_WORDS_NOTE,
 };

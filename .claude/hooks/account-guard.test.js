@@ -1794,16 +1794,29 @@ assert(fs.existsSync(path.join(REPO_ROOT, '.claude', 'hooks', 'account-guard.js'
 gh pr create #'`, 'gh pr create'],
     [`bash -c 'echo "\${x#'"'"'"'"'"'}"; gh pr create #'"'"''`, 'gh pr create'],
     [`echo "\${x:-\${y#'"'}}"; gh pr create #'`, 'gh pr create'],
+    [`eval 'echo "\${x#'"'"'"'"'"'}"; gh pr create #'"'"''`, 'gh pr create'],
+    ['echo ${x gh pr merge 5', 'gh pr merge'],
   ];
   for (const [cmd, want] of hidden) {
     assert(guard.findGuardedCommand(cmd) === want, `#840: ${JSON.stringify(cmd)} -> ${want}`);
   }
-  // Plain `${...}` with no quote inside keeps the parse alone (no text scan, so text in quotes stays text).
+  // A plain `${...}` with no quote inside keeps the parse alone (no text scan, so text in quotes
+  // stays text); a flagged one with no guarded command anywhere still finds nothing.
   const plain = [
     `echo "\${HOME}/a" 'gh pr merge 5' && ls`,
     `git commit -m "\${MSG} (gh pr create later)"`,
     `echo "\${x#'"'}"`,
   ];
+  // Each of the walk's conditions on its own.
+  const holds = [
+    [`\${x#'a}`, true], [`\${x#"a}`, true], ['${x#`a}', true], ['echo ${x', true],
+    ['${x#$(:)}', true], ['${x#$[1]}', true], [`\\\${x'`, false], [`\${x}'`, false], ['${HOME}/a', false],
+  ];
+  // A line continuation between `$` and `{` is joined first, as bash does: the text scan runs.
+  assert(guard.findGuardedCommand('echo "$\\\n{x\'}" \'gh pr merge 5\'') === 'gh pr merge', '#840: a `$`, a line continuation and `{` count as a `${`');
+  for (const [text, want] of holds) {
+    assert(guard.bracedExpansionHoldsQuote(text) === want, `#840: bracedExpansionHoldsQuote(${JSON.stringify(text)}) is ${want}`);
+  }
   for (const cmd of plain) {
     assert(guard.findGuardedCommand(cmd) === null, `#840: ${JSON.stringify(cmd)} -> not guarded`);
   }
@@ -1813,9 +1826,11 @@ gh pr create #'`, 'gh pr create'],
   if (bash && bash.status === 0) {
     const stub = 'gh(){ echo "RAN gh $*"; }; git(){ echo "RAN git $*"; }; ';
     for (const [cmd, want] of hidden) {
-      if (cmd.startsWith('bash -c')) continue; // the inner bash has no stub functions
-      const out = spawnSync('bash', ['-c', stub + cmd], { encoding: 'utf8' }).stdout || '';
-      assert(out.includes(`RAN ${want}`), `#840: bash runs ${want} in ${JSON.stringify(cmd)}`);
+      // The inner bash of `bash -c` has no stub functions; an unclosed `${` is a bash syntax error.
+      if (cmd.startsWith('bash -c') || cmd === 'echo ${x gh pr merge 5') continue;
+      const r = spawnSync('bash', ['-c', stub + cmd], { encoding: 'utf8', timeout: 10000 });
+      assert((r.stdout || '').includes(`RAN ${want}`),
+        `#840: bash runs ${want} in ${JSON.stringify(cmd)} (status ${r.status}${r.error ? `, ${r.error.message}` : ''}${r.stderr ? `, stderr: ${r.stderr.trim()}` : ''})`);
     }
   } else {
     process.stdout.write('  - #840: no bash on PATH (or Windows), the bash cross-check is skipped\n');
