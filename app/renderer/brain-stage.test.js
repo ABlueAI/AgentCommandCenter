@@ -319,6 +319,8 @@ process.stdout.write('\nIn-focus mapping\n');
   eq([unk.state, unk.queued, unk.word], ['working', true, 'Status unknown'], 'a status-unknown pane: chip "Status unknown"');
   const odd = B.focusTask(B.buildTask(pane('u2', 'weird-state'), NOW), NOW);
   eq([odd.queued, odd.word], [true, 'Status unknown'], 'an unrecognised status: chip "Status unknown"');
+  const reset = B.focusTask(B.buildTask(pane('r1', 'idle', { usageResetAt: NOW + 30 * MIN }), NOW), NOW);
+  assert(reset.queued === true && /^Waiting for reset at /.test(reset.word), 'a queued pane waiting for its usage reset: chip "Waiting for reset at ..."');
   const work = B.focusTask(B.buildTask(pane('w2', 'working'), NOW), NOW);
   eq([work.state, work.queued, work.word], ['working', false, ''], 'a working pane still says Working');
   eq([B.focusTask(perm, NOW).queued, B.focusTask(B.buildTask(pane('e2', 'turn ended'), NOW), NOW).queued], [false, false], 'needs-you and finished tasks are never queued');
