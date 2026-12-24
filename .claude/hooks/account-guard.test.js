@@ -188,6 +188,19 @@ const GUARDED = [
   ['a[x #]=1 gh pr merge 5', 'gh pr merge'],
   ['a[x y]+=1 gh pr merge 5', 'gh pr merge'],
   ['a[b[0]]=1 gh pr create', 'gh pr create'],
+  // Review run 2 on #838 (each checked with bash 5.2): bash reads a separator, a quote or a backslash
+  // inside a subscript as text, so the call goes to the text scan.
+  ['a[x;y]=1 gh pr merge 5', 'gh pr merge'],
+  ['a[x|y]=1 gh pr merge 5', 'gh pr merge'],
+  ['a[x\ny]=1 gh pr merge 5', 'gh pr merge'],
+  ['a["]"]=1 gh pr merge 5', 'gh pr merge'],
+  ['a[\\]]=1 gh pr merge 5', 'gh pr merge'],
+  ['a[x>y]=1 git push origin topic', 'git push'],
+  ['a[x)]=1 gh pr create', 'gh pr create'],
+  // Bash runs neither of these (an unclosed `[`, or `a[x y]` as a program), but they hold an open
+  // subscript, so the text scan sees the words and refuses them: stricter than bash, never looser.
+  ['a[x gh pr merge 5', 'gh pr merge'],
+  ['a[x y] gh pr merge 5 z]=1', 'gh pr merge'],
   // A git alias's value built with `+=` is read as bash builds it, left to right.
   ["GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0='!echo' GIT_CONFIG_VALUE_0+='; git push origin topic' git p", 'git push'],
   ['GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=ali GIT_CONFIG_KEY_0+=as.p GIT_CONFIG_VALUE_0=push git p origin topic', 'git push'],
@@ -261,11 +274,11 @@ const NOT_GUARDED = [
   "printf '%s\\n' $'a\\tb'",
   "echo \"$'gh' pr merge\"",
   "echo $$'x'",
-  // A subscript the splitter cut at a space is read as an assignment only up to a word that closes it.
-  'a[x gh pr merge 5',
+  // A subscript with nothing special inside it stays a plain word.
+  'echo arr[@] arr[0] "${a[1]}"',
+  'ls a[x]',
   'a[b[0]]=1 ls',
   "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0='st' GIT_CONFIG_VALUE_0+='atus' git p",
-  'a[x y] gh pr merge 5 z]=1',
   "echo $'\\c\\'' gh pr merge",
   '',
 ];

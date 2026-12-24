@@ -249,9 +249,6 @@ function scriptAliasNames(text) {
   return names;
 }
 
-// The alias names that git's options before the subcommand (`-c`, `--config-env`) and the
-// assignments before `git` (GIT_CONFIG_KEY_n, GIT_CONFIG_PARAMETERS) define. git hands these to the
-// programs a shell alias starts, so they stay known inside one.
 // The environment that the assignment words before `git` give it, applied left to right as bash
 // applies them: `X=v` sets, `X+=v` appends (issue #683, case 3; review run 1 on #838). A git config
 // variable whose value can't be known from the command (an append to a value set outside it, or a
@@ -272,6 +269,9 @@ function prefixEnv(assigns) {
   return { env, unknown };
 }
 
+// The alias names that git's options before the subcommand (`-c`, `--config-env`) and the
+// assignments before `git` (GIT_CONFIG_KEY_n, GIT_CONFIG_PARAMETERS) define. git hands these to the
+// programs a shell alias starts, so they stay known inside one.
 function definedAliasNames(gitOpts, assigns) {
   const names = new Set();
   const add = (v) => {
@@ -730,11 +730,26 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
     }
     if (SEPARATORS.has(c)) { endCommand(); continue; }
     if (c === ' ' || c === '\t') { endWord(); continue; }
+    // A subscript (`a[...]`): in an assignment bash reads it as one bracketed unit, so a separator,
+    // quote, backslash, `#` or space inside it is text to bash but not to this splitter
+    // (`a[x;y]=1 cmd`). If one appears before the matching `]`, the call goes to the text scan
+    // (review run 2 on #838). The split itself is unchanged, so nothing it found is lost.
+    if (c === '[' && word !== null && /^[A-Za-z_][A-Za-z0-9_]*$/.test(word) && !ctx.unbalanced) {
+      let depth = 0;
+      let k = i;
+      for (; k < s.length; k++) {
+        if (s[k] === '[') depth++;
+        else if (s[k] === ']' && --depth === 0) break;
+        else if (SUBSCRIPT_SPECIAL.has(s[k])) { ctx.unbalanced = true; break; }
+      }
+      charge(ctx.work, k - i + 1);
+    }
     word = (word || '') + c;
   }
   endCommand();
   return commands;
 }
+const SUBSCRIPT_SPECIAL = new Set([' ', '\t', '\n', '\r', ';', '&', '|', '(', ')', '<', '>', "'", '"', '\\', '#', '$', '`']);
 
 // ---------------------------------------------------------------------------------------------
 // PowerShell (Claude Code's PowerShell tool, and `pwsh -Command` scripts)
