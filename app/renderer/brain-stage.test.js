@@ -832,7 +832,8 @@ process.stdout.write('\nDOM: the In-focus Interrupt sends Esc only on Blue\'s ow
   intr().fire('click', { isTrusted: true });
   intr().fire('click', { isTrusted: true, type: 'keydown' });
   assert(/^Not sent: not-blue/.test(byId(host, 'makoStageFindStatus').textContent), 'a click from code says why, never silent');
-  eq(logs.filter((l) => /REFUSED: .*not-blue/.test(l)).length, 4, 'and each of the four is logged');
+  assert(/Interrupt \(Esc\)/.test(byId(host, 'makoStageFindStatus').textContent), 'and names Interrupt, not a card answer');
+  eq(logs.filter((l) => /REFUSED: an Interrupt that was not Blue's own click \(not-blue\)/.test(l)).length, 4, 'and each of the four is logged as an Interrupt');
   await_(() => {
     eq(sent, [], 'a synthetic, untyped or keydown Interrupt sends no Esc');
     intr().userClick();
