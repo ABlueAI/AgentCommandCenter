@@ -2813,6 +2813,15 @@ const knowsIpc = createKnowsIpc({
   knows: vaultKnows,
   topics: vaultTopics,
   daily: dailyNotes,
+  // S82: each topic's sessions with their true state after a restart, from S76's recovery card as
+  // the start-up read it. A card built from an unreadable log is named, not shown as empty.
+  ledger: () => {
+    const card = composerRecovery && composerRecovery.card;
+    if (!card || !card.log || card.log.state !== 'ok') {
+      return { ok: false, reason: (composerRecovery && composerRecovery.readBack && composerRecovery.readBack.reason) || 'the event log is not open' };
+    }
+    return { ok: true, tasks: card.tasks };
+  },
   // Policy-checked in knows-ipc.js (isKnowsUrl): an obsidian://open?path= link to a served note, or
   // the fixed docs/DECISIONS.md URL; nothing else reaches the OS.
   openExternal: (url) => shell.openExternal(url),

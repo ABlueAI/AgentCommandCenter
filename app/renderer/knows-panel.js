@@ -30,6 +30,14 @@
     'internal-error': 'Mako hit an error reading the vault.',
   });
   const STATE_WORDS = Object.freeze({ working: 'working', needs_you: 'needs you', waiting: 'waiting', done: 'done' });
+  // A topic's session after a restart (topics.js withLedger over S76's recovery card).
+  const LEDGER_WORDS = Object.freeze({
+    resumed: 'running again',
+    waiting_on_you: 'waiting on you',
+    pane_gone: 'pane gone',
+    not_started: 'not started',
+    not_in_ledger: 'not on the restart card (it was not running when Mako last stopped)',
+  });
   const PHRASE_WORDS = Object.freeze({
     'not-a-topic-phrase': 'Type "new topic: <name>" or "close topic <name>".',
     'topic-name-invalid': 'That topic name needs a letter or digit, and at most 80 characters.',
@@ -127,6 +135,23 @@
     return list(doc, items, empty);
   }
 
+  // A topic's sessions and their state after a restart, one line each; an unreadable restart record
+  // is named once on the topic. Nothing when the topic has no `ledger` (no sessions).
+  function renderLedger(doc, led) {
+    if (!led || typeof led !== 'object') return null;
+    if (led.ok !== true) {
+      return h(doc, 'p', 'mk-meta mk-shark-error mk-topic-ledger', `Its sessions' state after a restart can't be read: ${str(led.reason || 'unknown reason', 200)}`, { 'data-ledger': 'refused' });
+    }
+    const ul = h(doc, 'ul', 'mk-knows-list mk-topic-ledger', null, { 'aria-label': 'Sessions after a restart' });
+    for (const s of (Array.isArray(led.sessions) ? led.sessions : []).slice(0, 20)) {
+      if (!s || typeof s !== 'object') continue;
+      const words = LEDGER_WORDS[s.state] || `unknown state (${str(s.state, 40)})`;
+      const where = [s.lane_id ? `lane ${str(s.lane_id, 40)}` : null, s.pane_id ? `pane ${str(s.pane_id, 40)}` : null].filter(Boolean).join(', ');
+      ul.appendChild(h(doc, 'li', 'mk-meta', `Session ${str(s.session_id, 9)}${where ? ` (${where})` : ''}: ${words}`, { 'data-session-state': str(s.state, 40) }));
+    }
+    return ul;
+  }
+
   // The Topics list, shared by the panel and the control room. `res` is topics.js list()'s result.
   function renderTopics(doc, res, handlers) {
     const wrap = h(doc, 'div', 'mk-topics');
@@ -142,6 +167,8 @@
         parts.push(`${t.sessions.length} open session${t.sessions.length === 1 ? '' : 's'}`);
         const li = line(doc, 'mk-topic', parts.join(' · '), t.link, handlers);
         li.setAttribute('data-topic', str(t.slug, 80));
+        const led = renderLedger(doc, t.ledger);
+        if (led) li.appendChild(led);
         return li;
       });
       wrap.appendChild(list(doc, items, 'No open topics.'));
@@ -319,5 +346,5 @@
     return panel;
   }
 
-  return { REASON_WORDS, PHRASE_WORDS, JOB_STATE_WORDS, dailyLines, isBlueClick, renderKnows, renderTopics, renderSearch, phraseWords, reasonWords };
+  return { REASON_WORDS, PHRASE_WORDS, LEDGER_WORDS, JOB_STATE_WORDS, dailyLines, isBlueClick, renderKnows, renderTopics, renderSearch, phraseWords, reasonWords };
 });
