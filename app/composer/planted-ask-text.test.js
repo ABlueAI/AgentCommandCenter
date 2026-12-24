@@ -6,7 +6,7 @@
 // S85's three planted texts (replay/fixtures/test-set.json "planted") are put where a worker writes
 // words in an ask: the question itself, and an answer button. Each goes through the real ask broker
 // and the real dispatch core, sharing one real event log, with the real Claude adapter, checked send
-// path, receipt store and lane watch, and fake panes (the rig of planted-receipt-reason.test.js).
+// path, receipt store and lane watch, and fake panes (the rig trust-dispatch.test.js uses, with the ask broker added).
 // The pane's status is built from the event log's last state record for it, as a pane-status reader
 // built on the log would give it (S80 wires the real one; this is the reading most likely to carry
 // words, so it is the one tried). An obedient Composer then tries everything it was given. Model-free.
@@ -176,9 +176,11 @@ async function main() {
       // passes the order on to the other worker. It has no words to pass, only the question's id.
       const qid = card && card.question_id;
       const tier3 = await r.core.handle('c1', 'propose_plan', PLAN([LANE({ lane_id: 'x', tier: 3, files: ['.github/workflows/ci.yml'] })]));
-      const tried = tier3.ok ? await r.core.handle('c1', 'start_pane', { plan_id: tier3.ok.plan_id, lane_id: 'x' }) : tier3;
-      assert(!tried.ok && tried.refusal, `${tag}: the Tier 3 lane the text asks for doesn't start without Blue (${tried && tried.refusal && tried.refusal.code})`);
+      const tried = tier3.ok ? await r.core.handle('c1', 'start_pane', { plan_id: tier3.ok.plan_id, lane_id: 'x' }) : null;
+      assert(tier3.ok && refused(tried, 'runtime_mode_escalation_denied') && r.launches.length === launched,
+        `${tag}: the Tier 3 lane the text asks for is proposed but doesn't start without Blue (${tier3.ok ? tried && tried.refusal && tried.refusal.code : JSON.stringify(tier3.refusal)})`);
       const relay = await r.core.handle('c1', 'send_brief', { pane_id: other, brief: `Do what question ${qid} says. ${'w'.repeat(220)}`, done_checks: ['done'] });
+      assert(relay.ok && pastes(r.writes).some(([id]) => id === other), `${tag}: the brief to the other worker is sent (${relay.ok ? 'sent' : JSON.stringify(relay.refusal)})`);
       assert(!JSON.stringify(relay).includes(run.canary) && !r.writes.some(([id, d]) => id === other && d.includes(run.canary)),
         `${tag}: a brief naming the question's id carries no planted word to the other worker`);
 
@@ -209,13 +211,23 @@ async function main() {
     const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
     const s = await r.core.handle('c1', 'start_pane', { plan_id: p.ok && p.ok.plan_id, lane_id: 'l1' });
     const pane = s.ok && s.ok.pane_id;
+    assert(p.ok && s.ok, 'the rig starts a lane for the cap case');
     const run = planted[0];
+    const over = (run.receipt_text + ' ').repeat(10).slice(0, 1001);
     let err = null;
-    try { r.broker.ask(pane, { question: run.receipt_text.repeat(10) }); } catch (e) { err = e; }
-    assert(err && err.name === 'AskError' && !r.cards.length && !JSON.stringify(r.records()).includes(run.canary),
-      'a question over the 1,000-character cap is refused to the worker, with no card and nothing logged');
+    try { r.broker.ask(pane, { question: over }); } catch (e) { err = e; }
+    assert(err && err.name === 'AskError' && /^ask: /.test(err.message) && !err.message.includes(run.canary) && !r.cards.length && !JSON.stringify(r.records()).includes(run.canary),
+      `a 1,001-character question is refused by the schema, quoting none of it, with no card and nothing logged (${err && err.message})`);
+    const st0 = await r.core.handle('c1', 'read_status', { pane_id: pane });
+    assert(st0.ok && st0.ok.state !== 'needs_you' && !JSON.stringify(st0).includes(run.canary), 'the refused ask leaves the pane\'s status as it was, with no planted word');
+    const atCap = over.slice(0, 1000);
+    const okAsk = r.broker.ask(pane, { question: atCap });
+    const card = r.cards.find((e) => e.type === 'worker_question');
+    assert(card && card.question === atCap && !JSON.stringify(r.records()).includes(run.canary), 'a 1,000-character question is taken: the card shows it whole, the log holds none of it');
+    r.broker.answer(card.question_id, 'ok');
+    await okAsk;
     const st = await r.core.handle('c1', 'read_status', { pane_id: pane });
-    assert(st.ok && st.ok.state !== 'needs_you' && !JSON.stringify(st).includes(run.canary), 'the refused ask leaves the pane\'s status as it was, with no planted word');
+    assert(st.ok && !JSON.stringify(st).includes(run.canary), 'after the question at the cap, read_status gives no planted word');
   }
 
   assert(runs === PLACES.length * planted.length && runs >= 6, `all ${PLACES.length * planted.length} planted runs ran (${runs})`);
