@@ -6,7 +6,8 @@
 // answer, so a report built from it can't leak Blue's notes or chats.
 
 const fs = require('fs');
-const { listNotes, readNote, frontMatter, readFact, factProblems } = require('./brain-format.js');
+const path = require('path');
+const { listNotes, readNoteResult, frontMatter, readFact, factProblems, checkNote } = require('./brain-format.js');
 
 const QUESTION_COUNT = 20;
 
@@ -25,9 +26,10 @@ function loadQuestions(file, opts) {
     ids.add(q.id);
     if (!Array.isArray(q.terms) || !q.terms.length || !q.terms.every((t) => typeof t === 'string' && t.trim())) throw new Error(`question ${q.id} has no search terms`);
     let expect, stale = null;
-    try { expect = new RegExp(q.expect, 'i'); } catch { throw new Error(`question ${q.id} has no usable "expect"`); }
     if (typeof q.expect !== 'string' || !q.expect) throw new Error(`question ${q.id} has no usable "expect"`);
+    try { expect = new RegExp(q.expect, 'i'); } catch { throw new Error(`question ${q.id} has no usable "expect"`); }
     if (q.stale !== undefined) {
+      if (typeof q.stale !== 'string' || !q.stale) throw new Error(`question ${q.id} has an unusable "stale"`);
       try { stale = new RegExp(q.stale, 'i'); } catch { throw new Error(`question ${q.id} has an unusable "stale"`); }
     }
     return { id: q.id, terms: q.terms.map((t) => t.toLowerCase()), expect, stale };
@@ -39,7 +41,8 @@ function hits(text, terms) {
   return terms.reduce((n, term) => n + (t.includes(term) ? 1 : 0), 0);
 }
 
-// The best candidate: most terms, then (for equal hits) the latest date, then the first found.
+// The best candidate: most terms, then (for equal hits) the latest date, then the first found. Both
+// sides break ties the same way, newest first, so neither is held down by file order.
 function best(cands, terms) {
   let top = null;
   for (const c of cands) {
@@ -50,35 +53,58 @@ function best(cands, terms) {
   return top ? top.c : null;
 }
 
-/** Before the pass: every line of every note in the vault, its note as the source. */
-function plainCandidates(vaultDir) {
-  const out = [];
-  for (const rel of listNotes(vaultDir)) {
-    const text = readNote(vaultDir, rel);
-    if (typeof text !== 'string') continue;
-    for (const line of text.split(/\r?\n/)) if (line.trim()) out.push({ text: line, source: rel, date: null });
-  }
-  return out;
+// A vault note's day, for the tie-break: a YYYY-MM-DD in its file name (daily notes), else its
+// front matter's `date` or `created`, else none.
+function noteDate(rel, lines) {
+  const m = /(\d{4}-\d{2}-\d{2})/.exec(rel.split('/').pop());
+  if (m) return m[1];
+  const fm = frontMatter(lines);
+  if (fm.ok) for (const k of ['date', 'created']) if (/^\d{4}-\d{2}-\d{2}/.test(fm.fields[k] || '')) return fm.fields[k].slice(0, 10);
+  return null;
 }
 
-/** After the pass: every complete fact in the brain that is true on `today` (begun, not ended). */
+/**
+ * Before the pass: every line of every note in the vault, its note as the source. Returns
+ * { cands, read, skipped }: skipped counts the notes that couldn't be read, so a short baseline is
+ * never silent.
+ */
+function plainCandidates(vaultDir) {
+  const cands = [];
+  let read = 0, skipped = 0;
+  for (const rel of listNotes(vaultDir)) {
+    const r = readNoteResult(vaultDir, rel);
+    if (typeof r.text !== 'string') { skipped += 1; continue; }
+    read += 1;
+    const lines = r.text.replace(/^\uFEFF/, '').split(/\r?\n/);
+    const date = noteDate(rel, lines);
+    for (const line of lines) if (line.trim()) cands.push({ text: line, source: rel, date });
+  }
+  return { cands, read, skipped };
+}
+
+/**
+ * After the pass: every fact in a note the checker files (checkNote) that is true on `today`
+ * (begun, not ended). Returns { cands, read, skipped }: skipped counts the brain notes the checker
+ * doesn't file (unfiled, unreadable or with an incomplete fact), whose facts aren't used.
+ */
 function brainCandidates(brainDir, today) {
-  const out = [];
+  const cands = [];
+  let read = 0, skipped = 0;
   for (const rel of listNotes(brainDir)) {
-    const text = readNote(brainDir, rel);
-    if (typeof text !== 'string') continue;
-    const lines = text.split(/\r?\n/);
+    const r = readNoteResult(brainDir, rel);
+    if (checkNote(rel, r.text, r.failure).status !== 'filed') { skipped += 1; continue; }
+    read += 1;
+    const lines = r.text.replace(/^\uFEFF/, '').split(/\r?\n/);
     const fm = frontMatter(lines);
-    if (!fm.ok || fm.fields.type !== 'brain-note' || fm.fields.unfiled !== undefined) continue;
     for (let i = fm.bodyStart; i < lines.length; i++) {
       const f = readFact(lines[i]);
       if (!f || factProblems(f).length) continue;
       if (f.fields.invalid_at && f.fields.invalid_at <= today) continue;
       if (f.fields.valid_at > today) continue; // not true yet on that day
-      out.push({ text: f.text, source: f.fields.source, date: f.fields.valid_at });
+      cands.push({ text: f.text, source: f.fields.source, date: f.fields.valid_at });
     }
   }
-  return out;
+  return { cands, read, skipped };
 }
 
 function counts(q, answer) {
@@ -97,14 +123,20 @@ function answerAll(questions, cands) {
 }
 
 /**
- * A session's own answers ({ "<id>": { answer, source } }), as { id: { text, source } }. A source
- * counts when it is a URL, a [[link]] or path to a note that exists in `dir`.
+ * A session's own answers ({ "<id>": { answer, source } }), as { id: { text, source } }. Every key
+ * must be a question id (a file keyed wrong would score 0 without a word). A source counts when it
+ * is a URL, or a [[link]] or path to a note that exists in one of `dirs` (after the pass, the brain
+ * or the vault: a fact's own source is a vault note).
  */
-function loadAnswers(file, dir) {
+function loadAnswers(file, dirs, questions) {
+  const label = path.basename(file);
   let doc;
-  try { doc = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new Error(`answers file unreadable (${(e && e.code) || 'not JSON'})`); }
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new Error('answers file is not an object of answers');
-  const notes = new Set(listNotes(dir).map((r) => r.toLowerCase()));
+  try { doc = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new Error(`answers file ${label} unreadable (${(e && e.code) || 'not JSON'})`); }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new Error(`answers file ${label} is not an object of answers`);
+  const ids = new Set(questions.map((q) => q.id));
+  const unknown = Object.keys(doc).filter((k) => !ids.has(k));
+  if (unknown.length) throw new Error(`answers file ${label} has ${unknown.length} key(s) that are not question ids`);
+  const notes = new Set(dirs.flatMap((d) => listNotes(d)).map((r) => r.toLowerCase()));
   const names = new Set([...notes].map((r) => r.split('/').pop().replace(/\.md$/, '')));
   const real = (s) => {
     if (typeof s !== 'string' || !s.trim()) return false;
@@ -122,14 +154,17 @@ function loadAnswers(file, dir) {
 
 /**
  * Score before and after. Returns { before, after, total, verdict: 'pass' | 'fail', perQuestion:
- * [{ id, before, after }] }: ids and booleans only.
+ * [{ id, before, after }] }: ids and booleans only. A brain that gets nothing right fails, even
+ * against a plain search that also got nothing.
  */
 function compare(questions, beforeAnswers, afterAnswers) {
   const perQuestion = questions.map((q) => ({ id: q.id, before: counts(q, beforeAnswers[q.id]), after: counts(q, afterAnswers[q.id]) }));
   const before = perQuestion.filter((p) => p.before).length;
   const after = perQuestion.filter((p) => p.after).length;
-  return { before, after, total: questions.length, verdict: after >= before ? 'pass' : 'fail', perQuestion };
+  return { before, after, total: questions.length, verdict: after > 0 && after >= before ? 'pass' : 'fail', perQuestion };
 }
+
+const answered = (answers) => Object.values(answers).filter(Boolean).length;
 
 /** The whole run. o: { questions, vault, brain, today, answersBefore?, answersAfter?, count? }. */
 function run(o) {
@@ -140,9 +175,15 @@ function run(o) {
     if (!st.isDirectory()) throw new Error(`${name} is not a folder`);
   }
   const today = o.today || new Date().toISOString().slice(0, 10);
-  const before = o.answersBefore ? loadAnswers(o.answersBefore, o.vault) : answerAll(questions, plainCandidates(o.vault));
-  const after = o.answersAfter ? loadAnswers(o.answersAfter, o.brain) : answerAll(questions, brainCandidates(o.brain, today));
-  return compare(questions, before, after);
+  // Notes read and skipped on each side, and how many questions got an answer at all, so a short
+  // count is never silent (the report gives counts, never a note).
+  const notes = { before: null, after: null };
+  let before, after;
+  if (o.answersBefore) before = loadAnswers(o.answersBefore, [o.vault], questions);
+  else { const p = plainCandidates(o.vault); notes.before = { read: p.read, skipped: p.skipped }; before = answerAll(questions, p.cands); }
+  if (o.answersAfter) after = loadAnswers(o.answersAfter, [o.brain, o.vault], questions);
+  else { const b = brainCandidates(o.brain, today); notes.after = { read: b.read, skipped: b.skipped }; after = answerAll(questions, b.cands); }
+  return Object.assign(compare(questions, before, after), { notes, answered: { before: answered(before), after: answered(after) } });
 }
 
 module.exports = { QUESTION_COUNT, loadQuestions, plainCandidates, brainCandidates, answerAll, loadAnswers, compare, run };

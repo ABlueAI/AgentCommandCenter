@@ -28,7 +28,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-structure-'));
 const copyBrain = () => { const d = fs.mkdtempSync(path.join(tmp, 'brain-')); fs.cpSync(BRAIN, d, { recursive: true }); return d; };
 const write = (dir, rel, text) => { const f = path.join(dir, ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
 const note = (fm, body) => `---\n${Object.entries(fm).map(([k, v]) => `${k}: "${v}"`).join('\n')}\n---\n\n# Note\n\n${body}\n`;
-// Every fact text and note title in the made-up brain, to prove no report prints one.
+// Every fact's text in the made-up brain, to prove no report prints one.
 const secrets = [];
 for (const rel of F.listNotes(BRAIN)) {
   for (const line of fs.readFileSync(path.join(BRAIN, ...rel.split('/')), 'utf8').split('\n')) {
@@ -63,6 +63,20 @@ try {
   assert(json.read === 6 && json.unfiledNotes.length === 1 && json.unfiledNotes[0].reason === 'no-date', '--json gives the same counts and list');
   assert(secrets.length === 26 && secrets.every((s) => !text.out.includes(s) && !JSON.stringify(json).includes(s)), 'no report prints a fact');
   assert(cli(check.main, [path.join(tmp, 'missing')]).code === 2 && cli(check.main, []).code === 2, 'a missing folder or no folder exits 2');
+  const clean = copyBrain();
+  fs.rmSync(path.join(clean, 'Unfiled'), { recursive: true });
+  assert(cli(check.main, [clean]).code === 0, 'a brain with every note filed exits 0');
+  const oneBad = copyBrain();
+  fs.rmSync(path.join(oneBad, 'Unfiled'), { recursive: true });
+  const kf = path.join(oneBad, 'Archive', 'Kitchen', 'Kitchen facts.md');
+  fs.writeFileSync(kf, fs.readFileSync(kf, 'utf8').replace('valid_at: 2026-10-05; ', ''));
+  const ob = cli(check.main, [oneBad]);
+  assert(ob.code === 1 && ob.out.includes('fact: no-date  Archive/Kitchen/Kitchen facts.md:'), 'one undated fact alone makes it exit 1, with that fact\'s line');
+  // Windows line ends read the same.
+  const crlf = copyBrain();
+  for (const rel of F.listNotes(crlf)) { const f = path.join(crlf, ...rel.split('/')); fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(/\n/g, '\r\n')); }
+  const rc = F.checkBrain(crlf);
+  assert(rc.filed === 5 && rc.facts === 26 && rc.incompleteFacts === 0, 'notes with Windows line ends are read the same');
 
   process.stdout.write('\nthe checker on broken notes (nothing is dropped)\n');
   const b = copyBrain();
@@ -87,7 +101,28 @@ try {
   assert(half.factProblems.length === 1 && half.factProblems[0].problems.join() === 'no-date' && half.factProblems[0].line === 10, 'the undated fact is listed by its line, with its problem');
   assert(reason('Archive/Boat/Plain.md') === 'no-front-matter' && reason('Loose at the top.md') === 'wrong-folder', 'a plain page and a note outside the folders are listed');
   assert(reason('Unfiled/Odd reason.md') === 'other', 'an unknown unfiled reason is listed as "other"');
-  assert(reason('Archive/Boat/Binary.md') === 'unreadable', 'a note that isn\'t text is listed as unreadable');
+  assert(reason('Archive/Boat/Binary.md') === 'not-utf8', 'a note that isn\'t UTF-8 text is listed as not-utf8');
+  // A note over the size limit and a link named .md are listed with their own reason, never read.
+  const big = copyBrain();
+  write(big, 'Archive/Boat/Huge.md', 'x'.repeat(F.MAX_NOTE_BYTES + 1));
+  let linked = false;
+  try { fs.symlinkSync(path.join(BRAIN, 'Core', 'Who Blue is.md'), path.join(big, 'Archive', 'Boat', 'Link.md')); linked = true; } catch { /* no symlink right (Windows without developer mode) */ }
+  const rbig = F.checkBrain(big);
+  const bigReason = (rel) => (rbig.notes.find((n) => n.rel === rel) || {}).reason;
+  assert(bigReason('Archive/Boat/Huge.md') === 'too-large', 'a note over 1 MB is listed as too-large');
+  if (linked) assert(bigReason('Archive/Boat/Link.md') === 'is-a-link' && rbig.read === 8, 'a link named .md is counted and listed as is-a-link, not followed');
+  else process.stdout.write('  - skipped: links can\'t be made here\n');
+  // A note in Unfiled/ without an unfiled reason, and a pass note outside Unfiled/, are listed.
+  write(b, 'Unfiled/No reason.md', note({ type: 'brain-note', tier: 'archive', topic: 'Boat' }, fact));
+  write(b, 'Archive/Boat/Unfiled here.md', note({ type: 'brain-note', unfiled: 'no-date' }, ''));
+  write(b, 'Archive/Boat/No tier.md', note({ type: 'brain-note', topic: 'Boat' }, fact));
+  write(b, 'Archive/Boat/Not ours.md', note({ type: 'page' }, fact));
+  write(b, 'Archive/Boat/Open.md', '---\ntype: "brain-note"\n\n- [fact] never closed\n');
+  write(b, 'Archive/Bad!topic/Bad topic.md', note({ type: 'brain-note', tier: 'archive', topic: 'Bad!topic' }, fact));
+  const rb2 = F.checkBrain(b);
+  const reason2 = (rel) => (rb2.notes.find((n) => n.rel === rel) || {}).reason;
+  assert(reason2('Unfiled/No reason.md') === 'other' && reason2('Archive/Boat/Unfiled here.md') === 'wrong-folder', 'Unfiled/ holds only the pass\'s unfiled notes, and those only there');
+  assert(reason2('Archive/Boat/No tier.md') === 'no-tier' && reason2('Archive/Boat/Not ours.md') === 'not-a-brain-note' && reason2('Archive/Boat/Open.md') === 'front-matter-not-closed' && reason2('Archive/Bad!topic/Bad topic.md') === 'no-topic', 'no tier, another note type, open front matter and a bad topic name each have their reason');
   const bout = cli(check.main, [b]).out;
   assert(bout.includes('fact: no-date  Archive/Boat/Half sourced.md:10') && !bout.includes('Secret-free undated line'), 'the report gives the path and line of an incomplete fact, not its text');
 
@@ -95,9 +130,21 @@ try {
   const qs = R.loadQuestions(QUESTIONS);
   assert(qs.length === 20, 'the made-up questions file has 20 questions');
   const res = R.run({ questions: QUESTIONS, vault: VAULT, brain: BRAIN, today: TODAY });
-  assert(res.before === 15 && res.after === 20 && res.verdict === 'pass', `plain search 15, the brain 20: pass (got ${res.before}, ${res.after}, ${res.verdict})`);
+  assert(res.before === 17 && res.after === 20 && res.verdict === 'pass', `plain search 17, the brain 20: pass (got ${res.before}, ${res.after}, ${res.verdict})`);
   const changed = res.perQuestion.filter((x) => !x.before && x.after).map((x) => x.id).join();
-  assert(changed === 'q02,q06,q11,q15,q18', 'the five facts that changed are the ones plain search gets wrong (it finds the old answer)');
+  assert(changed === 'q02,q11,q18', 'plain search goes wrong only where a newer note mentions the old answer in passing');
+  // Plain search breaks ties newest first, as the brain does: q06 and q15 changed too, and plain search gets them right.
+  assert(['q06', 'q15'].every((id) => res.perQuestion.find((x) => x.id === id).before), 'plain search takes the newest of equal lines, so a changed fact alone doesn\'t hold it down');
+  assert(res.notes.before.read === 29 && res.notes.before.skipped === 0 && res.notes.after.read === 5 && res.notes.after.skipped === 1, `the notes read and skipped are counted on each side (got ${JSON.stringify(res.notes)})`);
+  // A vault note that can't be read is counted as skipped, not passed over in silence.
+  const v2 = fs.mkdtempSync(path.join(tmp, 'vault-'));
+  fs.cpSync(VAULT, v2, { recursive: true });
+  fs.writeFileSync(path.join(v2, 'Daily', 'Broken.md'), Buffer.from([0xff, 0xfe, 0x00]));
+  const rv2 = R.run({ questions: QUESTIONS, vault: v2, brain: BRAIN, today: TODAY });
+  assert(rv2.notes.before.skipped === 1 && rv2.notes.before.read === 29, 'an unreadable vault note is counted as skipped');
+  // The day a fact begins counts; the day it ends doesn't.
+  assert(R.run({ questions: QUESTIONS, vault: VAULT, brain: BRAIN, today: '2026-11-20' }).perQuestion.find((x) => x.id === 'q02').after === true, 'on the day a fact begins, it is the answer');
+  assert(R.run({ questions: QUESTIONS, vault: VAULT, brain: BRAIN, today: '2026-11-19' }).perQuestion.find((x) => x.id === 'q02').after === false, 'the day before, the old fact is still the answer');
   // A brain whose facts lost their sources answers nothing that counts: the verdict fails.
   const nb = copyBrain();
   for (const rel of F.listNotes(nb)) {
@@ -110,7 +157,7 @@ try {
   const early = R.run({ questions: QUESTIONS, vault: VAULT, brain: BRAIN, today: '2026-10-01' });
   assert(early.perQuestion.find((x) => x.id === 'q02').after === false, 'on a day before the change, the brain gives the old fact (which the key marks stale)');
   const out = cli(recall.main, ['--questions', QUESTIONS, '--vault', VAULT, '--brain', BRAIN, '--today', TODAY]);
-  assert(out.code === 0 && out.out.includes('before (plain search): 15 of 20') && out.out.includes('verdict: pass'), 'the command prints both counts and the verdict, and exits 0 on pass');
+  assert(out.code === 0 && out.out.includes('before (plain search): 17 of 20 right and sourced; 29 notes read, 0 skipped; 20 of 20 answered') && out.out.includes('1 brain notes are not filed') && out.out.includes('verdict: pass'), 'the command prints both counts and the verdict, and exits 0 on pass');
   const allText = JSON.stringify(JSON.parse(fs.readFileSync(QUESTIONS, 'utf8')).questions.map((q) => q.expect.replace(/\\/g, '')));
   assert(secrets.every((s) => !out.out.includes(s)) && JSON.parse(allText).every((e) => !out.out.includes(e)), 'it prints no answer and no answer key');
   const failed1 = cli(recall.main, ['--questions', QUESTIONS, '--vault', VAULT, '--brain', nb, '--today', TODAY]);
@@ -123,6 +170,19 @@ try {
   fs.writeFileSync(aAfter, JSON.stringify({ q01: { answer: 'every 100 hours', source: '[[Boat facts]]' }, q02: { answer: 'Pier 7', source: 'https://example.invalid/receipt' } }));
   const ses = R.run({ questions: QUESTIONS, vault: VAULT, brain: BRAIN, answersBefore: aBefore, answersAfter: aAfter, today: TODAY });
   assert(ses.before === 1 && ses.after === 2 && ses.verdict === 'pass', `a source that names no note doesn't count; a real note or a URL does (got ${ses.before}, ${ses.after})`);
+  assert(ses.answered.before === 2 && ses.notes.before === null, 'with answers files, it counts the questions answered');
+  // After the pass, a fact's own source is a vault note: it counts.
+  fs.writeFileSync(aAfter, JSON.stringify({ q02: { answer: 'Pier 7', source: '[[2026-11-20]]' } }));
+  assert(R.run({ questions: QUESTIONS, vault: VAULT, brain: BRAIN, answersBefore: aBefore, answersAfter: aAfter, today: TODAY }).after === 1, 'an after answer citing the vault note its fact came from counts');
+  // A file keyed wrong is refused, not scored 0.
+  const wrong = path.join(tmp, 'wrong.json');
+  fs.writeFileSync(wrong, JSON.stringify({ 'question-1': { answer: 'Pier 7', source: '[[2026-11-20]]' } }));
+  const wr = cli(recall.main, ['--questions', QUESTIONS, '--vault', VAULT, '--brain', BRAIN, '--answers-after', wrong]);
+  assert(wr.code === 2 && wr.err.includes('wrong.json') && wr.err.includes('not question ids'), 'an answers file with keys that are not question ids exits 2 and names the file');
+  // Nothing right on either side is a fail, not a pass.
+  fs.writeFileSync(aBefore, '{}');
+  fs.writeFileSync(aAfter, '{}');
+  assert(R.run({ questions: QUESTIONS, vault: VAULT, brain: BRAIN, answersBefore: aBefore, answersAfter: aAfter }).verdict === 'fail', '0 against 0 is a fail');
 
   process.stdout.write('\nthe questions file is checked\n');
   const qBad = (doc) => { const f = path.join(tmp, `q-${Math.random().toString(36).slice(2)}.json`); fs.writeFileSync(f, typeof doc === 'string' ? doc : JSON.stringify(doc)); try { R.loadQuestions(f); return null; } catch (e) { return e.message; } };
@@ -131,12 +191,19 @@ try {
   assert(/used twice/.test(qBad({ questions: twenty.map((q, i) => Object.assign({}, q, { id: i < 2 ? 'same' : q.id })) })), 'two questions with one id are refused');
   assert(/no search terms/.test(qBad({ questions: twenty.map((q, i) => Object.assign({}, q, i === 0 ? { terms: [] } : {})) })), 'a question with no terms is refused');
   assert(/unreadable/.test(qBad('not json')), 'a file that isn\'t JSON is refused');
+  assert(/unusable "stale"/.test(qBad({ questions: twenty.map((q, i) => Object.assign({}, q, i === 0 ? { stale: '' } : {})) })) && /unusable "stale"/.test(qBad({ questions: twenty.map((q, i) => Object.assign({}, q, i === 0 ? { stale: null } : {})) })), 'an empty or non-text "stale" is refused');
+  assert(/usable "expect"/.test(qBad({ questions: twenty.map((q, i) => Object.assign({}, q, i === 0 ? { expect: 7 } : {})) })), 'a non-text "expect" is refused');
+  assert(cli(recall.main, ['--questions', QUESTIONS, '--vault', VAULT, '--brain', BRAIN, '--today', '2026-13-45']).code === 2, 'an impossible --today exits 2');
+  assert(cli(recall.main, ['--questions', QUESTIONS, '--vault', VAULT, '--brain', BRAIN, '--bogus', 'x']).code === 2 && cli(recall.main, ['--questions']).code === 2, 'an unknown or empty argument exits 2');
+  const js = cli(recall.main, ['--questions', QUESTIONS, '--vault', VAULT, '--brain', BRAIN, '--today', TODAY, '--json']);
+  const jr = JSON.parse(js.out);
+  assert(js.code === 0 && jr.before === 17 && jr.after === 20 && jr.perQuestion.length === 20 && secrets.every((x) => !js.out.includes(x)), '--json gives the counts and ids, and no answer');
   assert(cli(recall.main, ['--questions', QUESTIONS, '--vault', VAULT]).code === 2, 'a run without the brain folder exits 2');
   assert(cli(recall.main, ['--questions', QUESTIONS, '--vault', VAULT, '--brain', path.join(tmp, 'none')]).code === 2, 'a brain folder that doesn\'t exist exits 2');
 
   process.stdout.write('\nthe format note\n');
   const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'BRAIN-FORMAT.md'), 'utf8');
-  for (const word of [...F.TRUST_TIERS, ...F.UNFILED_REASONS, 'valid_at', 'invalid_at', 'Brain/Core/', 'Brain/Archive/<topic>/', 'Brain/Unfiled/']) {
+  for (const word of [...F.TRUST_TIERS, ...F.UNFILED_REASONS, ...F.READ_FAILURES, 'valid_at', 'invalid_at', 'Brain/Core/', 'Brain/Archive/<topic>/', 'Brain/Unfiled/']) {
     assert(doc.includes(word), `docs/BRAIN-FORMAT.md names ${word}`);
   }
 } finally {

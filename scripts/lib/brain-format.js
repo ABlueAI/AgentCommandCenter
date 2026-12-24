@@ -9,6 +9,9 @@ const path = require('path');
 
 const TRUST_TIERS = Object.freeze(['confirmed', 'notes', 'tool', 'untrusted']);
 const UNFILED_REASONS = Object.freeze(['no-date', 'no-source', 'unreadable', 'no-topic', 'other']);
+// Why a note couldn't be read, as fixed words: a read error, over the size limit, not UTF-8 text,
+// or a link (a linked note is listed, never followed, so the brain folder can't reach outside itself).
+const READ_FAILURES = Object.freeze(['unreadable', 'too-large', 'not-utf8', 'is-a-link']);
 const TIERS = Object.freeze(['core', 'archive']);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TOPIC = /^[A-Za-z0-9 ._-]{1,64}$/;
@@ -67,7 +70,7 @@ function readFact(line) {
   return { text, fields };
 }
 
-/** What is wrong with one fact, as fixed words (empty when it is complete). today: 'YYYY-MM-DD'. */
+/** What is wrong with one fact, as fixed words (empty when it is complete). */
 function factProblems(f) {
   const p = [];
   if (!f.text) p.push('no-text');
@@ -92,12 +95,12 @@ function placeOf(rel) {
 
 /**
  * Check one note. rel: its path inside the brain folder, with '/'. text: its content, or null when
- * it couldn't be read. Returns { rel, status: 'filed' | 'unfiled', reason, facts, factProblems:
- * [{ line, problems }], bytes, tier }. Nothing of the note's text is in the result.
+ * it couldn't be read (readFailure: why, one of READ_FAILURES). Returns { rel, status: 'filed' |
+ * 'unfiled', reason, facts, factProblems: [{ line, problems }], bytes, tier }. Nothing of the note's text is in the result.
  */
-function checkNote(rel, text) {
+function checkNote(rel, text, readFailure) {
   const out = { rel, status: 'unfiled', reason: null, facts: 0, factProblems: [], bytes: 0, tier: null };
-  if (typeof text !== 'string') { out.reason = 'unreadable'; return out; }
+  if (typeof text !== 'string') { out.reason = READ_FAILURES.includes(readFailure) ? readFailure : 'unreadable'; return out; }
   out.bytes = Buffer.byteLength(text, 'utf8');
   const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
   const fm = frontMatter(lines);
@@ -132,7 +135,11 @@ function checkNote(rel, text) {
   return out;
 }
 
-/** Every .md file under dir, as '/'-joined relative paths, sorted. Hidden folders are skipped. */
+/**
+ * Every .md file under dir, as '/'-joined relative paths, sorted. Files and folders whose name starts
+ * with '.' (Obsidian's own `.obsidian/`, `.trash/`) are skipped. A link named *.md is listed (and
+ * read as `is-a-link`); a linked folder is not walked.
+ */
 function listNotes(dir) {
   const found = [];
   (function walk(abs, rel) {
@@ -140,23 +147,29 @@ function listNotes(dir) {
       if (e.name.startsWith('.')) continue;
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) walk(path.join(abs, e.name), r);
-      else if (e.isFile() && e.name.toLowerCase().endsWith('.md')) found.push(r);
+      else if ((e.isFile() || e.isSymbolicLink()) && e.name.toLowerCase().endsWith('.md')) found.push(r);
     }
   })(dir, '');
   return found.sort();
 }
 
+/** Read one note: { text } or { text: null, failure } with failure one of READ_FAILURES. */
+function readNoteResult(dir, rel) {
+  let st;
+  const abs = path.join(dir, ...rel.split('/'));
+  try { st = fs.lstatSync(abs); } catch { return { text: null, failure: 'unreadable' }; }
+  if (st.isSymbolicLink()) return { text: null, failure: 'is-a-link' };
+  if (st.size > MAX_NOTE_BYTES) return { text: null, failure: 'too-large' };
+  let text;
+  try { text = fs.readFileSync(abs).toString('utf8'); } catch { return { text: null, failure: 'unreadable' }; }
+  // A file that isn't UTF-8 text decodes with replacement characters.
+  if (text.includes('\uFFFD')) return { text: null, failure: 'not-utf8' };
+  return { text };
+}
+
+/** The note's text, or null when it can't be read (readNoteResult says why). */
 function readNote(dir, rel) {
-  try {
-    const abs = path.join(dir, ...rel.split('/'));
-    if (fs.statSync(abs).size > MAX_NOTE_BYTES) return null;
-    const buf = fs.readFileSync(abs);
-    const text = buf.toString('utf8');
-    // A file that isn't UTF-8 text decodes with replacement characters; count it as unreadable.
-    return text.includes('\uFFFD') ? null : text;
-  } catch {
-    return null;
-  }
+  return readNoteResult(dir, rel).text;
 }
 
 /**
@@ -166,7 +179,7 @@ function readNote(dir, rel) {
 function checkBrain(dir) {
   const st = fs.statSync(dir);
   if (!st.isDirectory()) throw new Error('not a folder');
-  const notes = listNotes(dir).map((rel) => checkNote(rel, readNote(dir, rel)));
+  const notes = listNotes(dir).map((rel) => { const r = readNoteResult(dir, rel); return checkNote(rel, r.text, r.failure); });
   const sum = (fn) => notes.reduce((n, x) => n + fn(x), 0);
   return {
     read: notes.length,
@@ -180,6 +193,6 @@ function checkBrain(dir) {
 }
 
 module.exports = {
-  TRUST_TIERS, UNFILED_REASONS, TIERS, isRealDate, frontMatter, readFact, factProblems, placeOf,
-  checkNote, listNotes, readNote, checkBrain,
+  TRUST_TIERS, UNFILED_REASONS, READ_FAILURES, TIERS, MAX_NOTE_BYTES, isRealDate, frontMatter,
+  readFact, factProblems, placeOf, checkNote, listNotes, readNote, readNoteResult, checkBrain,
 };

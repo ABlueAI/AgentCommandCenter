@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
-// S89: check a brain folder against docs/BRAIN-FORMAT.md.
+// S89: check a brain folder (Blue's sorted notes, docs/BRAIN-FORMAT.md) against its format. Not the
+// shared brain of the four masters (scripts/brain.js): that one is the project's records.
 //   node scripts/brain-check.js <brain folder> [--counts] [--json]
 // Prints the counts read, filed and unfiled, each unfiled note as "unfiled: <reason>" with its path,
 // each incomplete fact with its path and line, and the core's size; never a note's text or a fact.

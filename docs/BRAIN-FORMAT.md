@@ -16,7 +16,10 @@ step 56 are done. It is not built here.
 - **Listed part, Graphiti's fact fields** (`EntityEdge` at `736cc2a`): each fact carries its source
   (Graphiti's `episodes`), `valid_at` (when it became true) and `invalid_at` (when it stopped).
   Why: a fact that knows when it was true is ended, never deleted, and a superseded answer is not
-  given as today's.
+  given as today's. Left out for now: `expired_at` and `created_at` (when the brain learned or
+  dropped the fact, not when it was true; the note's `created` covers the first), and one note per
+  fact (Graphiti's edges are separate records; here a topic note holds many facts, as basic-memory's
+  observations do). S90 can add them if its search needs them.
 - **Listed part, Letta's core and archive split** (`8816d3a`): a small core that every session
   loads, kept apart from the archive, which is searched. Why: what every session reads stays small
   and never changes by accident.
@@ -88,9 +91,17 @@ unfiled: "no-date"
 The pass writes such a note to `Unfiled/` instead of dropping it, and the checker lists it as
 "unfiled: <reason>".
 
+The checker also lists, with their own reason, every note it can't file for another cause: it
+can't read it (`unreadable`), it is over 1 MB (`too-large`), it isn't UTF-8 text (`not-utf8`), it is
+a link (`is-a-link`: listed, never followed), it has no front matter or no closing `---`, it isn't a
+`brain-note`, it has no `tier`, it sits in the wrong folder (`wrong-folder`), its topic name isn't
+allowed (`no-topic`), it has no fact (`no-facts`), or a fact in it is incomplete
+(`incomplete-facts`).
+
 ## The checker
 
-`node scripts/brain-check.js <brain folder>` reads every `.md` file under the folder and prints
+`node scripts/brain-check.js <brain folder>` reads every `.md` file under the folder (names that
+start with `.`, such as Obsidian's `.obsidian/`, are skipped) and prints
 the counts (read, filed, unfiled), each unfiled note as `unfiled: <reason>` with its path, each fact
 without a source, a date or a trust tier with its path and line, and the core's size. It never
 prints a note's text or a fact. `--counts` prints only the counts, which is what S89's PR gives;
@@ -110,16 +121,21 @@ gives at least as many answers that are right and cite a source.
   right answer, and the optional `stale` matches an answer that was true once and no longer is. On
   Blue's PC the file stays in his private vault, never in this repository.
 - **Before (plain search):** every line of every note in the vault that holds a search term is a
-  candidate, ranked by how many terms it holds; the best line is the answer and its note is the
-  source.
-- **After (the brain):** every complete fact true on the run's day (`valid_at` on or before it,
-  and no `invalid_at`, or one after it; `--today` sets the day) is a candidate, ranked the same way; the best fact is the answer and its own `source` is the source.
+  candidate, ranked by how many terms it holds, then newest first (the day in the note's file
+  name, else its `date` or `created`); the best line is the answer and its note is the source.
+- **After (the brain):** every fact in a note the checker files, true on the run's day
+  (`valid_at` on or before it, and no `invalid_at`, or one after it; `--today` sets the day), is a
+  candidate, ranked the same way; the best fact is the answer and its own `source` is the source.
+  Notes the checker doesn't file are not used, and their count is printed.
 - An answer counts when it matches `expect`, doesn't match `stale`, and has a source.
 - `--answers-before <file> --answers-after <file>` scores answers a Claude session wrote instead
   (`{ "<id>": { "answer", "source" } }`), so the real run can use a session that reads the search
-  results; a source counts when it is a URL or names a file that exists in that vault or brain.
-- It prints only question ids, the two counts and the verdict (`pass` when after is at least
-  before), never a question or an answer, and exits 1 on `fail`.
+  results. Every key must be a question id, or the run stops (exit 2). A source counts when it is
+  a URL or names a note that exists in the vault (before), or in the brain or the vault (after: a
+  fact's own source is a vault note).
+- It prints only question ids, the counts (right and sourced, notes read and skipped, questions
+  answered) and the verdict (`pass` when after is at least before and above 0), never a question
+  or an answer, and exits 1 on `fail`.
 
 The deterministic answerer is a stand-in for a reader: it shows the tools work and makes the
 before-and-after comparison repeatable. Whether a session that reads the results does better is
