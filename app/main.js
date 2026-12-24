@@ -802,11 +802,16 @@ function createWindow() {
   // Issue #906: a minimize on Windows leaves the page's document.hidden false, so the page can't
   // tell it is out of sight. Main tells it on every minimize, restore, hide and show, and after each
   // load, as one boolean (window-away: minimized or not visible), and the shark stops drawing.
+  // Measured on Blue's Windows laptop, 2026-12-24, in a real Electron window: restoring after a
+  // minimize from full screen (F11) sends enter-full-screen and focus but no restore, and from
+  // maximized it sends restore and maximize. So main also sends on the full-screen, maximize and
+  // focus events, or the shark would stay frozen after F11.
+  const WINDOW_AWAY_EVENTS = ['minimize', 'restore', 'hide', 'show', 'enter-full-screen', 'leave-full-screen', 'maximize', 'unmaximize', 'focus'];
   const sendWindowAway = () => {
     if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
     win.webContents.send('window-away', win.isMinimized() || !win.isVisible());
   };
-  for (const ev of ['minimize', 'restore', 'hide', 'show']) win.on(ev, sendWindowAway);
+  for (const ev of WINDOW_AWAY_EVENTS) win.on(ev, sendWindowAway);
   win.webContents.on('did-finish-load', sendWindowAway);
   // S96: real input in Mako's own window (delivered by the operating system, never by a page
   // script) is the only thing that lets the apps pane open or its choice change (app/apps-pane.js).
