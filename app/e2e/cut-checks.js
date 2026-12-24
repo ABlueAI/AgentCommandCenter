@@ -64,6 +64,15 @@ function parseArgs(argv) {
   return out;
 }
 
+// What a scenario covers: the cut checklist steps it stands in for, or the plan rows whose "Done
+// when" it checks in the running app (S62, D-168's audit).
+function coverage(s) {
+  const parts = [];
+  if (s.steps.length) parts.push(`checklist step${s.steps.length > 1 ? 's' : ''} ${s.steps.join(', ')}`);
+  if (Array.isArray(s.rows) && s.rows.length) parts.push(`plan row${s.rows.length > 1 ? 's' : ''} ${s.rows.join(', ')}`);
+  return parts.join('; ');
+}
+
 // The run's verdict from the scenario results; pure, so app/e2e-cut-checks.test.js checks it.
 // results: [{ id, checks: [{ label, ok, detail }], error, skipped }]
 function verdict(results, { ci }) {
@@ -303,7 +312,7 @@ function createContext(id, root, opts) {
 
 async function runScenario(s, opts) {
   const result = { id: s.id, steps: s.steps, title: s.title, checks: [], error: null, skipped: null };
-  process.stdout.write(`\n${s.id}: ${s.title} (checklist step${s.steps.length > 1 ? 's' : ''} ${s.steps.join(', ')})\n`);
+  process.stdout.write(`\n${s.id}: ${s.title} (${coverage(s)})\n`);
   const skip = typeof s.skipReason === 'function' ? s.skipReason() : null;
   if (skip) { result.skipped = skip; process.stdout.write(`    - skipped: ${skip}\n`); return result; }
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-e2e-'));
@@ -347,7 +356,7 @@ async function main() {
   catch (e) { process.stderr.write(`cut-checks: ${e.message}\n`); process.exit(2); }
   const { SCENARIOS } = require('./cut-check-scenarios.js');
   if (opts.list) {
-    for (const s of SCENARIOS) process.stdout.write(`${s.id}\tsteps ${s.steps.join(', ')}\t${s.title}\n`);
+    for (const s of SCENARIOS) process.stdout.write(`${s.id}\t${coverage(s)}\t${s.title}\n`);
     return 0;
   }
   let chosen = SCENARIOS;

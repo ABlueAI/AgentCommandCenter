@@ -112,8 +112,24 @@ process.stdout.write('\nthe isolated profile\n');
 process.stdout.write('\nthe scenarios\n');
 const ids = SCENARIOS.map((s) => s.id);
 assert(new Set(ids).size === ids.length, 'scenario ids are unique');
-assert(SCENARIOS.every((s) => typeof s.run === 'function' && Array.isArray(s.steps) && s.steps.length > 0 && typeof s.title === 'string'),
-  'every scenario has a title, its checklist steps and a run function');
+assert(SCENARIOS.every((s) => typeof s.run === 'function' && Array.isArray(s.steps) && typeof s.title === 'string'
+  && (s.steps.length > 0 || (Array.isArray(s.rows) && s.rows.length > 0))),
+  'every scenario has a title, its checklist steps (or, for a plan row\'s running-app check, its rows) and a run function');
+// S62 (D-168's audit; worker E's line approved with #738): a scenario that names plan rows instead of
+// checklist steps checks a row's "Done when" in the running app. Each row it names is in
+// docs/PLAN-1.1.md, and that row's line names the scenario, so the row's DONE mark can't lose it quietly.
+{
+  const plan = read('docs/PLAN-1.1.md');
+  const rowScenarios = SCENARIOS.filter((s) => Array.isArray(s.rows) && s.rows.length > 0);
+  assert(rowScenarios.some((s) => s.id === 'merge-history-after-restart' && s.rows.join() === 'S62'),
+    'S62 has its running-app scenario, merge-history-after-restart');
+  for (const s of rowScenarios) {
+    for (const row of s.rows) {
+      const line = plan.split('\n').find((l) => l.startsWith(`| ${row} |`)) || '';
+      assert(line.includes(`\`${s.id}\``), `docs/PLAN-1.1.md row ${row} names the \`${s.id}\` scenario`);
+    }
+  }
+}
 {
   const excused = (l) => EXPECTED_MAIN_ERRORS.some((re) => re.test(l));
   assert(excused('[main error] [audio-permission] denied check: untrusted-document (audio)')
