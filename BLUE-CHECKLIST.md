@@ -2275,6 +2275,22 @@ refusal until it is done.
   - *Done when:* you tell any agent "step 120 done" with whether the clone test worked. It ticks
     this with the date.
 
+## From S74 (b), the sandboxed test lane (PR #849)
+
+- [ ] **121. Turn on Windows Sandbox on H1.** **About 10 minutes, with one restart** (builder's
+  estimate), at H1, any time after PR #849 ("S74: the sandboxed test lane's runner") merges. S74
+  (b) runs the checks CI can't run inside Windows Sandbox, a throwaway Windows that is thrown away
+  when it closes, never on your own Windows account (docs/PLAN-1.1.md, "S74 details"). Windows
+  can't turn it on without you.
+  - Check the edition first: Settings > System > About, "Edition". Windows Sandbox needs Windows 11
+    Pro or Enterprise (Microsoft's documentation; not verified on H1). If H1 runs Home, stop and
+    tell an agent: the lane then needs a Hyper-V machine or a cloud machine, which is your call.
+  - Turn it on: Start, type "Turn Windows features on or off", tick "Windows Sandbox", OK, and
+    restart when asked.
+  - Nothing else: the lane holds none of your keys or sign-ins, and this step starts no run.
+  - This is a set-up step, not a PC check (D-095).
+  - *Done when:* you tell any agent "step 121 done" with H1's edition. It ticks this with the date.
+
 ## Coming up this month (the runner will ask when it gets there)
 
 You can start on the first one now, which saves time later.
