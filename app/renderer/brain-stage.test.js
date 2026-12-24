@@ -527,7 +527,22 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     stage.focusTask('pty3');
     eq(stage.find('harbour'), [], 'with the focus on another node, the word finds nothing yet');
     stage.update([live.pty1, harbour(live.pty2, 'Shopping at the harbour store'), live.pty3]);
-    eq([stage.state().findHits, stage.state().focusId], [['pty2'], 'pty2'], 'the next read moves the focus from the other node to the new match');
+    eq([stage.state().findHits, stage.state().focusId], [['pty2'], 'pty3'], 'a read marks the new match but leaves the focus on the node Blue clicked');
+    eq(status(), '1 found: Pick a store; press Enter in the box to show it', 'and the find line names the match without saying it is shown');
+    findBox.value = 'harbour';
+    findBox.fire('keydown', { key: 'Enter', preventDefault() {} });
+    eq(stage.state().focusId, 'pty2', 'Enter in the box still moves the focus to the match');
+    stage.focusTask('pty1');
+    findBox.fire('input');
+    eq(stage.state().focusId, 'pty2', 'typing in the box still moves the focus to the match');
+    findBox.value = '';
+    // With nothing in focus, a read may put the first live match in focus.
+    stage.find('');
+    stage.update([live.pty1, live.pty2, live.pty3]);
+    stage.focusTask(null);
+    eq(stage.find('harbour'), [], 'with nothing in focus, the word finds nothing yet');
+    stage.update([live.pty1, harbour(live.pty2, 'Shopping at the harbour store'), live.pty3]);
+    eq([stage.state().focusId, status()], ['pty2', '1 found; showing Pick a store'], 'with nothing in focus, the read puts the new match in focus');
     stage.update([live.pty1, harbour(live.pty2, 'Shopping at the harbour store'), harbour(live.pty3, 'Building the harbour page')]);
     eq(stage.state().findHits.slice().sort(), ['pty2', 'pty3'], 'a second pane that prints the word joins the matches');
     eq([stage.state().focusId, status()], ['pty2', '2 found; showing Pick a store'], 'and the focus stays on the live match it was on');

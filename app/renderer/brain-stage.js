@@ -1136,9 +1136,13 @@
       // changes the line from "showing <title>" even when the matches stay the same.
       if (st.findQuery) {
         const hits = findTasks(Array.from(st.history.values()), st.findQuery);
+        // A read refreshes the line and the hits, but moves the In-focus card only when nothing
+        // is in focus or the pane in focus has closed: a pane that prints the word never takes
+        // the focus from a node Blue clicked, so Interrupt or an answer can't reach the wrong
+        // agent. Typing in the box and Enter still move it (find()).
         if (findKey(hits) !== st.findKey) {
-          const focusHit = hits.some((x) => x.id === st.focusId && st.tasks.some((t) => t.id === x.id));
-          showFindHits(hits, !focusHit);
+          const focusOpen = !!st.focusId && st.tasks.some((t) => t.id === st.focusId);
+          showFindHits(hits, !focusOpen);
         }
       }
       render();
@@ -1155,7 +1159,15 @@
       st.findKey = findKey(hits);
       const isLive = (x) => st.tasks.some((t) => t.id === x.id);
       let live = hits.find(isLive) || null;
-      if (live && !moveFocus) live = hits.find((x) => x.id === st.focusId && isLive(x)) || live;
+      if (live && !moveFocus) {
+        const onFocus = hits.find((x) => x.id === st.focusId && isLive(x));
+        if (!onFocus) {
+          // The focus stays where Blue put it, so the line names the match without "showing".
+          findStatus.textContent = `${hits.length} found: ${live.title}; press Enter in the box to show it`;
+          return live;
+        }
+        live = onFocus;
+      }
       if (live) {
         if (moveFocus) {
           st.focusId = live.id;
