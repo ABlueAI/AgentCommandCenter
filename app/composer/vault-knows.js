@@ -79,6 +79,7 @@ const TOPICS_DIR = 'Mako/Topics';
 const APP_REPO = 'ABlueAI/AgentCommandCenter';
 const DEFAULT_PROJECT = APP_REPO.split('/')[1];
 const PROJECT_CONFIG = 'vault-memory.json';
+const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/; // scripts/vault-memory.js REPO_RE
 
 // eslint-disable-next-line no-control-regex
 const INVISIBLE = [[0x200b, 0x200f], [0x202a, 0x202e], [0x2066, 0x2069], [0xfeff, 0xfeff]]
@@ -157,10 +158,23 @@ function projectFromConfig(fs, file, repo = APP_REPO) {
   if (config.projects === undefined) return { ok: true, name: fallback, from: 'default' };
   const projects = config.projects;
   if (!projects || typeof projects !== 'object' || Array.isArray(projects)) return { ok: false, detail: `${PROJECT_CONFIG}: "projects" is not a map` };
+  // S48's loadConfig refuses the whole file when any entry is bad (and then writes no notes), so the
+  // panel does too, rather than saying "no vault notes yet" for a config S48 won't use.
+  if (!Object.entries(projects).every(([r, n]) => REPO_RE.test(r) && typeof n === 'string' && vaultCore.isProject(n))) {
+    return { ok: false, detail: `${PROJECT_CONFIG}: "projects" must map owner/name repositories to project folder names` };
+  }
   if (!Object.prototype.hasOwnProperty.call(projects, repo)) return { ok: true, name: fallback, from: 'default' };
   const name = projects[repo];
   if (typeof name !== 'string' || !vaultCore.isProject(name)) return { ok: false, detail: `${PROJECT_CONFIG}: the project for ${repo} is not a folder name` };
   return { ok: true, name, from: 'config' };
+}
+
+// What main.js passes as getProject: S48's own config file (scripts/vault-memory.js
+// defaultConfigPath: MAKO_VAULT_MEMORY_CONFIG, else %APPDATA%\\command-center\\vault-memory.json).
+// Throws when that path can't be found (APPDATA unset); overview() names that as an error.
+function projectFromDefaultConfig(fs, env = process.env, platform = process.platform) {
+  const { defaultConfigPath } = require('../../scripts/vault-memory');
+  return projectFromConfig(fs, defaultConfigPath(env, platform));
 }
 
 function createVaultKnows(deps) {
@@ -425,8 +439,10 @@ function createVaultKnows(deps) {
     let p;
     try { p = getProject(); } catch (e) { p = { ok: false, detail: `${PROJECT_CONFIG}: ${errCode(e)}` }; }
     if (!p || p.ok !== true || typeof p.name !== 'string' || !vaultCore.isProject(p.name)) {
-      const detail = clean((p && p.detail) || 'no project name', 160);
-      problems.push({ file: PROJECT_CONFIG, detail });
+      const named = p && p.ok === true && typeof p.name === 'string' && p.name;
+      const detail = clean(named ? 'the project name is not one folder name' : ((p && p.detail) || 'no project name'), 160);
+      // The panel prints a problem as "Couldn't read <file>: <detail>", so the file isn't named twice.
+      problems.push({ file: PROJECT_CONFIG, detail: detail.startsWith(`${PROJECT_CONFIG}: `) ? detail.slice(PROJECT_CONFIG.length + 2) : detail });
       return { name: '', state: 'error', detail };
     }
     const dir = vaultCore.projectDir(p.name);
@@ -563,5 +579,5 @@ function obsidianUri(file) {
 module.exports = {
   REASON, BRIEFS_DIR, SUMMARIES_DIR, TOPICS_DIR, APP_REPO, DEFAULT_PROJECT,
   MAX_RESULTS, MAX_QUERY, MAX_WALK_FILES, MAX_FILE_BYTES, SEARCH_BUDGET_MS, OVERVIEW_BUDGET_MS, RECENT_NOTES,
-  createVaultKnows, projectFromConfig, obsidianUri, frontMatter, clean, plainLinks, localDate,
+  createVaultKnows, projectFromConfig, projectFromDefaultConfig, obsidianUri, frontMatter, clean, plainLinks, localDate,
 };

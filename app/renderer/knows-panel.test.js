@@ -176,6 +176,9 @@ process.stdout.write('knows-panel: issue #743, a project folder not written yet 
   eq(errs.length, 2, 'an unreadable project: an error in both sections');
   assert(errs[0].textContent === "This project's vault notes can't be read (vault-memory.json: not valid JSON).", 'with the reason');
   assert(/mk-shark-error/.test(errs[0].className || errs[0].getAttribute('class') || ''), 'shown as an error');
+  const linkRead = { ...READ, knows: { ...base, project: { name: 'Mako', state: 'error', detail: 'a link, not followed' }, decisions: [], sessions: [] } };
+  const linkErrs = P.renderKnows(doc, linkRead, handlers()).all((n) => n.getAttribute && n.getAttribute('data-knows-project') === 'error');
+  eq(linkErrs.map((n) => n.textContent), ["The vault notes for Mako can't be read (a link, not followed).", "The vault notes for Mako can't be read (a link, not followed)."], 'a named project that can\'t be read: its name and the reason');
 }
 
 process.stdout.write('knows-panel: a refused vault is named, never an empty panel\n');

@@ -314,11 +314,11 @@ process.stdout.write('vault-knows: issue #743, the panel reads this app\'s own p
   eq(dflt.project.name, 'AgentCommandCenter', 'with no getProject, the project is the repository\'s name');
   const bad = mk(() => ({ ok: false, detail: 'vault-memory.json: not valid JSON' })).overview();
   eq([bad.project.state, bad.sessions.length, bad.decisions.length], ['error', 0, 0], 'a config that can\'t be read: state "error", no project read');
-  eq(bad.problems, [{ file: 'vault-memory.json', detail: 'vault-memory.json: not valid JSON' }], 'and it is named in problems');
+  eq(bad.problems, [{ file: 'vault-memory.json', detail: 'not valid JSON' }], 'and it is named in problems, the file named once');
   const thrown = mk(() => { throw new Error('APPDATA is not set'); }).overview();
   eq([thrown.project.state, thrown.problems.length], ['error', 1], 'a getProject that throws is named, never read as the default');
   const traversal = mk(() => ({ ok: true, name: '..' })).overview();
-  eq(traversal.project.state, 'error', 'a project name that is not one folder name is refused');
+  eq([traversal.project.state, traversal.project.detail], ['error', 'the project name is not one folder name'], 'a project name that is not one folder name is refused, with that reason');
   fs.mkdirSync(path.join(root, 'Mako', 'Projects', 'odd'), { recursive: true });
   fs.writeFileSync(path.join(root, 'Mako', 'Projects', 'odd-file'), 'x');
   const notDir = mk(() => ({ ok: true, name: 'odd-file' })).overview();
@@ -330,9 +330,49 @@ process.stdout.write('vault-knows: issue #743, the panel reads this app\'s own p
     fs.symlinkSync(out, path.join(root, 'Mako', 'Projects', 'Linked'), 'junction');
     const l = mk(() => ({ ok: true, name: 'Linked' })).overview();
     eq([l.project.state, l.project.detail, l.decisions.length], ['error', 'a link, not followed', 0], 'a linked project folder is not read, and is named');
+    assert(l.problems.some((p) => p.file === 'Mako/Projects/Linked' && p.detail === 'a link, not followed'), 'and the link is listed in problems');
+    const root2 = path.join(TMP, 'linked-projects-vault');
+    fs.mkdirSync(path.join(root2, 'Mako'), { recursive: true });
+    fs.symlinkSync(path.join(root, 'Mako', 'Projects'), path.join(root2, 'Mako', 'Projects'), 'junction');
+    const lp = V.createVaultKnows({ fs, now: () => NOW, getVaultDir: () => root2, getRepoDecisionsFile: () => null, isWin: false, getProject: () => ({ ok: true, name: 'Mako' }) }).overview();
+    eq([lp.project.state, lp.project.detail, lp.sessions.length], ['error', 'Mako/Projects: a link, not followed', 0], 'a linked Mako/Projects is not read: the folder above the project is named');
+    assert(lp.problems.some((p) => p.file === 'Mako/Projects'), 'and listed in problems');
   } else {
     assert(true, 'links can\'t be created here: the linked-project check runs on Windows CI');
   }
+}
+
+process.stdout.write('vault-knows: issue #743, what S48 writes is what the panel reads\n');
+{
+  const core = require('../../scripts/lib/vault-memory-core');
+  const root = path.join(TMP, 's48-written-vault');
+  const notePathRel = `${core.tasksDir('AgentCommandCenter')}/2026-12/2026-12-09 AgentCommandCenter-743 Fix 743.md`;
+  const idx = { notes: [{ key: 'pr:ABlueAI/AgentCommandCenter#743', date: '2026-12-09', path: notePathRel, title: 'Fix 743', decisions: ['Read the project folder'], supersedes: [] }], supersededBy: new Map() };
+  const putS = (rel, text) => { const f = path.join(root, ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+  putS(core.decisionsFile('AgentCommandCenter'), core.renderDecisions(idx, 'AgentCommandCenter'));
+  putS(notePathRel, note({ title: 'Fix 743', date: '2026-12-09' }, 'Body.\n'));
+  const o = V.createVaultKnows({ fs, now: () => NOW, getVaultDir: () => root, getRepoDecisionsFile: () => null, isWin: false }).overview();
+  eq(o.decisions.map((x) => [x.date, x.text, x.link]), [['2026-12-09', 'Read the project folder', notePathRel]], "a rollup made by S48's own renderDecisions is listed, linked to its task note");
+  eq(o.sessions.map((x) => x.link), [notePathRel], "a note at S48's own tasksDir path is listed");
+}
+
+process.stdout.write('vault-knows: projectFromDefaultConfig, the line main.js runs\n');
+{
+  const dir = path.join(TMP, 'default-config');
+  fs.mkdirSync(dir, { recursive: true });
+  const f = path.join(dir, 'vault-memory.json');
+  fs.writeFileSync(f, '{"projects":{"ABlueAI/AgentCommandCenter":"Mako"}}');
+  eq(V.projectFromDefaultConfig(fs, { MAKO_VAULT_MEMORY_CONFIG: f }, 'linux'), { ok: true, name: 'Mako', from: 'config' }, "it reads the file S48's defaultConfigPath gives");
+  fs.mkdirSync(path.join(dir, 'appdata', 'command-center'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'appdata', 'command-center', 'vault-memory.json'), '{"projects":{"ABlueAI/AgentCommandCenter":"FromAppData"}}');
+  eq(V.projectFromDefaultConfig(fs, { APPDATA: path.join(dir, 'appdata') }, 'win32').name, 'FromAppData', 'on Windows: %APPDATA%\\command-center\\vault-memory.json');
+  let threw = false;
+  try { V.projectFromDefaultConfig(fs, {}, 'win32'); } catch { threw = true; }
+  assert(threw, 'on Windows with APPDATA unset it throws');
+  const o = V.createVaultKnows({ fs, now: () => NOW, getVaultDir: () => VAULT, getRepoDecisionsFile: () => null, isWin: false, getProject: () => V.projectFromDefaultConfig(fs, {}, 'win32') }).overview();
+  eq([o.ok, o.project.state, o.problems.length], [true, 'error', 1], 'and the panel names that as an error, never as the default');
+  const mainJs = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  assert(/getProject: \(\) => vaultProjectFromDefaultConfig\(fs\)/.test(mainJs) && /projectFromDefaultConfig: vaultProjectFromDefaultConfig \} = require\('\.\/composer\/vault-knows'\)/.test(mainJs), "main.js passes getProject from S48's config to the panel");
 }
 
 process.stdout.write('vault-knows: projectFromConfig reads S48\'s projects map\n');
@@ -349,6 +389,8 @@ process.stdout.write('vault-knows: projectFromConfig reads S48\'s projects map\n
   eq(V.projectFromConfig(fs, cfg('{"projects":["Mako"]}')).ok, false, 'a projects list, not a map, is refused');
   eq(V.projectFromConfig(fs, cfg('not json')), { ok: false, detail: 'vault-memory.json: not valid JSON' }, 'a damaged file is refused by name');
   eq(V.projectFromConfig(fs, cfg('[1]')).ok, false, 'a file that is not a JSON object is refused');
+  eq(V.projectFromConfig(fs, cfg('{"projects":{"ABlueAI/AgentCommandCenter":"Mako","ABlueAI/Other":"../y"}}')).ok, false, "a bad entry for another repository is refused too, as S48's loadConfig refuses the whole file");
+  eq(V.projectFromConfig(fs, cfg('{"projects":{"not a repo":"Mako"}}')).ok, false, 'a key that is not owner/name is refused');
   const lockedFs = { readFileSync: () => { const e = new Error('locked'); e.code = 'EBUSY'; throw e; } };
   eq(V.projectFromConfig(lockedFs, path.join(dir, 'x.json')), { ok: false, detail: 'vault-memory.json: EBUSY' }, 'a file that can\'t be read is refused, never read as the default');
 }
