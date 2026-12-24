@@ -121,12 +121,43 @@ function assertVault(vault, { needRemote }) {
   if (process.platform === 'win32' ? topReal.toLowerCase() !== real.toLowerCase() : topReal !== real) {
     throw new Error('The vault folder must be the top of its Git clone, not a folder inside one.');
   }
-  const remote = git(real, ['remote', 'get-url', 'origin']);
-  if (remote.status === 0 && /agentcommandcenter/i.test(remote.stdout)) {
-    throw new Error('Refused: the vault\'s remote is the public Mako repository. The vault syncs only with the private vault repository.');
+  // Every URL of every remote, fetch and push, counts (issue #744): a second remote, a second URL
+  // or a push URL set apart from the fetch URL can point at the public repository too.
+  const remotes = git(real, ['remote']);
+  if (remotes.status !== 0) throw new Error(`The vault clone's remotes could not be listed: ${firstLine(remotes.stderr)}`);
+  const names = remotes.stdout.split(/\r?\n/).map((n) => n.trim()).filter(Boolean);
+  for (const name of names) {
+    for (const extra of [[], ['--push']]) {
+      const urls = git(real, ['remote', 'get-url', ...extra, '--all', name]);
+      if (urls.status !== 0) throw new Error(`The URLs of the vault clone's remote "${core.cleanLine(name, 64)}" could not be read: ${firstLine(urls.stderr)}`);
+      if (/agentcommandcenter/i.test(urls.stdout)) {
+        throw new Error(`Refused: the vault's remote is the public Mako repository (remote "${core.cleanLine(name, 64)}"${extra.length ? ', its push URL' : ''}). The vault syncs only with the private vault repository; remove that remote or URL in the vault ("git remote -v" lists them).`);
+      }
+    }
   }
-  if (needRemote && remote.status !== 0) throw new Error('The vault clone has no "origin" remote to sync with (BLUE-CHECKLIST.md step 56).');
+  if (needRemote && !names.includes('origin')) throw new Error('The vault clone has no "origin" remote to sync with (BLUE-CHECKLIST.md step 56).');
   return real;
+}
+
+// The one branch a push may update: the current branch's upstream, which must be a branch on
+// "origin" (issues #744 and #823). The push names it, so no push.default, push refspec or tag
+// setting in the vault's own Git config can send another branch or tag with it.
+function pushTarget(vault) {
+  const head = git(vault, ['symbolic-ref', '--quiet', 'HEAD']);
+  if (head.status !== 0) throw Object.assign(new Error('git push refused: the vault is not on a branch. Run "git switch main" in the vault.'), { stage: 'push' });
+  const ref = head.stdout.trim();
+  const up = git(vault, ['for-each-ref', '--format=%(upstream:remotename)%00%(upstream:remoteref)', ref]);
+  if (up.status !== 0) throw Object.assign(new Error(`git push refused: the branch's upstream could not be read: ${firstLine(up.stderr)}`), { stage: 'push' });
+  const [remote, remoteRef] = up.stdout.replace(/\r?\n$/, '').split('\0');
+  if (!remoteRef) throw Object.assign(new Error('git push refused: the vault\'s branch has no upstream branch. Run "git push -u origin main" in the vault once (BLUE-CHECKLIST.md step 56).'), { stage: 'push' });
+  if (remote !== 'origin' || !/^refs\/heads\/[^\s:]+$/.test(remoteRef)) {
+    throw Object.assign(new Error(`git push refused: the vault's branch tracks "${core.cleanLine(`${remote} ${remoteRef}`, 120)}", not a branch on "origin". Run "git branch -u origin/main" in the vault.`), { stage: 'push' });
+  }
+  const mirror = git(vault, ['config', '--get', 'remote.origin.mirror']);
+  if (mirror.status === 0 && /^(true|yes|on|1)$/i.test(mirror.stdout.trim())) {
+    throw Object.assign(new Error('git push refused: the vault\'s "origin" is set to mirror every branch and tag (remote.origin.mirror). Run "git config --unset remote.origin.mirror" in the vault.'), { stage: 'push' });
+  }
+  return remoteRef;
 }
 
 function gitDir(vault) {
@@ -452,7 +483,9 @@ function syncPaths(vault, rels, message) {
   }
   result.pulled = pullGuarded(vault);
   refuseOutgoingUnsynced(vault);
-  const push = git(vault, ['push', '--quiet']);
+  // Only HEAD, to its upstream branch on origin: exactly the commits the checks above read.
+  const target = pushTarget(vault);
+  const push = git(vault, ['-c', 'push.followTags=false', '-c', 'push.recurseSubmodules=no', 'push', '--quiet', '--no-follow-tags', '--recurse-submodules=no', 'origin', `HEAD:${target}`]);
   if (push.status !== 0) throw Object.assign(new Error(`git push failed (the commit stays local until the next sync): ${firstLine(push.stderr || push.stdout)}`), { stage: 'push' });
   result.pushed = true;
   return result;
@@ -926,23 +959,51 @@ function cmdScan(opts, deps) {
   return 0;
 }
 
-function cmdCheck(opts, deps) {
+// The night's report as the vault repository holds it, for a PC whose sync hasn't pulled it yet
+// (issue #812: after a night asleep, the check and the sync start together on waking). Fetches
+// only (the working files and the branch stay as they are) and reads the upstream branch.
+// Returns { text } when found, { missing: true } when the repository doesn't have it either, or
+// { error } when it couldn't be looked for.
+async function upstreamNightly(vault, rel, deps) {
+  const remotes = git(vault, ['remote']);
+  if (remotes.status !== 0) return { error: `the vault's remotes could not be listed: ${firstLine(remotes.stderr)}` };
+  if (!remotes.stdout.split(/\r?\n/).map((n) => n.trim()).includes('origin')) return { missing: true };
+  const up = git(vault, ['rev-parse', '--verify', '--quiet', '--symbolic-full-name', '@{u}']);
+  if (up.status !== 0) return { missing: true };
+  return withLockAsync(vault, deps, async () => {
+    const fetched = git(vault, ['fetch', '--quiet', 'origin']);
+    if (fetched.status !== 0) return { error: `the vault repository could not be fetched to look for it: ${firstLine(fetched.stderr || fetched.stdout)}` };
+    const shown = git(vault, ['show', `${up.stdout.trim()}:${rel}`]);
+    return shown.status === 0 ? { text: shown.stdout } : { missing: true };
+  });
+}
+
+async function cmdCheck(opts, deps) {
   const config = loadConfig(opts, deps.env);
   const vault = assertVault(config.vault, { needRemote: false });
   // --date names the night to check, for a PC (or a cloud session) whose calendar differs from H1's.
   if (opts.date && !core.isDate(opts.date)) throw new UsageError('--date is a date (YYYY-MM-DD).');
   const today = opts.date || core.localDate(deps.now());
   const problems = [];
+  const rel = `${core.NIGHTLY_DIR}/${today}.md`;
   const nightlyFile = path.join(vault, ...core.NIGHTLY_DIR.split('/'), `${today}.md`);
-  if (!fs.existsSync(nightlyFile)) problems.push(`no nightly report for ${today}: the tidy didn't run or didn't finish`);
+  let text = null;
+  let fromRepo = false;
+  if (fs.existsSync(nightlyFile)) text = fs.readFileSync(nightlyFile, 'utf8');
   else {
-    const result = core.parseNote(fs.readFileSync(nightlyFile, 'utf8')).fields.result;
+    const remote = await upstreamNightly(vault, rel, deps);
+    if (remote.error) problems.push(`no nightly report for ${today} on this PC, and ${remote.error}`);
+    else if (remote.missing) problems.push(`no nightly report for ${today}: the tidy didn't run or didn't finish`);
+    else { text = remote.text; fromRepo = true; }
+  }
+  if (text !== null) {
+    const result = core.parseNote(text).fields.result;
     if (result !== 'ok') problems.push(`the ${today} nightly report says "${core.cleanLine(result || 'no result', 20)}"; read it in the vault`);
   }
   const local = readStatus(vault);
   if (local && local.night === today && local.pushed === false) problems.push(`the ${today} tidy could not push to the vault repository`);
   if (problems.length) { deps.out(`Vault memory check ${today}: NOT OK: ${problems.join('; ')}.\n`); return 1; }
-  deps.out(`Vault memory check ${today}: ok.\n`);
+  deps.out(`Vault memory check ${today}: ok${fromRepo ? ' (read from the vault repository; the next sync brings the report to this PC)' : ''}.\n`);
   return 0;
 }
 

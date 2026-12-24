@@ -951,6 +951,95 @@ test('check: ok after a passing night; not ok when the night has no report', asy
   assert.match(ok.out, /: ok\./);
 });
 
+test('check: a PC whose sync has not pulled the night\'s report reads it from the vault repository (#812)', async () => {
+  const v = makeVault();
+  const pc2 = v.clone('pc2');
+  const cfg = path.join(v.root, 'pc2.json');
+  fs.writeFileSync(cfg, JSON.stringify({ vault: pc2, harvestRepos: [] }));
+  const before = await run(['check'], { config: cfg });
+  assert.equal(before.code, 1, 'no tidy yet: not in the repository either');
+  assert.match(before.out, /no nightly report/);
+  assert.equal((await run(['tidy'], v)).code, 0);
+  const rel = `Mako/System/Nightly/${core.localDate(NOON)}.md`;
+  assert.equal(fs.existsSync(path.join(pc2, ...rel.split('/'))), false, 'pc2 has not pulled it');
+  const head = git(pc2, 'rev-parse', 'HEAD');
+  const ok = await run(['check'], { config: cfg });
+  assert.equal(ok.code, 0, ok.out);
+  assert.match(ok.out, /: ok \(read from the vault repository/);
+  assert.equal(git(pc2, 'rev-parse', 'HEAD'), head, 'the check only fetches: the branch stays where it was');
+  assert.equal(fs.existsSync(path.join(pc2, ...rel.split('/'))), false, 'and no working file changes');
+  // A failed night in the repository is reported from there too.
+  const failedNight = read(v.vault, rel).replace(/^result: *"?ok"? *\r?$/m, 'result: failed');
+  assert.notEqual(failedNight, read(v.vault, rel), 'the report has a "result: ok" line to change');
+  fs.writeFileSync(path.join(v.vault, ...rel.split('/')), failedNight);
+  git(v.vault, 'commit', '--quiet', '-am', 'failed night');
+  git(v.vault, 'push', '--quiet');
+  const bad = await run(['check'], { config: cfg });
+  assert.equal(bad.code, 1);
+  assert.match(bad.out, /nightly report says "failed"/);
+  // A fetch that fails says so, never "the tidy didn't run".
+  git(pc2, 'remote', 'set-url', 'origin', path.join(v.root, 'gone.git'));
+  const gone = await run(['check'], { config: cfg });
+  assert.equal(gone.code, 1);
+  assert.match(gone.out, /no nightly report for \S+ on this PC, and the vault repository could not be fetched/);
+});
+
+test('every remote URL counts: a second remote or a push URL at the public repository is refused (#744)', async () => {
+  const v = makeVault();
+  git(v.vault, 'remote', 'add', 'backup', 'https://github.com/ABlueAI/AgentCommandCenter.git');
+  const second = await run(['sync'], v);
+  assert.equal(second.code, 1);
+  assert.match(second.err, /remote is the public Mako repository \(remote "backup"\)/);
+  git(v.vault, 'remote', 'remove', 'backup');
+  git(v.vault, 'remote', 'set-url', '--push', 'origin', 'git@github.com:ABlueAI/AgentCommandCenter.git');
+  const pushUrl = await run(['sync'], v);
+  assert.equal(pushUrl.code, 1);
+  assert.match(pushUrl.err, /remote "origin", its push URL/);
+  assert.match((await run(['check'], v)).err, /its push URL/, 'the check refuses it too');
+  git(v.vault, 'config', '--unset', 'remote.origin.pushurl');
+  git(v.vault, 'remote', 'set-url', '--add', 'origin', 'https://github.com/ablueai/agentcommandcenter');
+  assert.match((await run(['sync'], v)).err, /remote is the public Mako repository \(remote "origin"\)/, 'a second URL on origin');
+});
+
+test('sync pushes only its own branch: no other branch or tag goes with it, whatever the vault\'s Git config says (#823)', async () => {
+  const v = makeVault();
+  const remoteHas = (ref) => spawnSync('git', ['-C', v.bare, 'rev-parse', '--verify', '--quiet', ref], { encoding: 'utf8' }).stdout.trim();
+  // A side branch that the remote already has, then moved on locally; matching pushes would send it.
+  git(v.vault, 'switch', '--quiet', '-c', 'side');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'side.md'), 'side one\n');
+  git(v.vault, 'add', '.');
+  git(v.vault, 'commit', '--quiet', '-m', 'side 1');
+  git(v.vault, 'push', '--quiet', 'origin', 'side');
+  const sideOnRemote = remoteHas('refs/heads/side');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'side.md'), 'side two\n');
+  git(v.vault, 'commit', '--quiet', '-am', 'side 2');
+  git(v.vault, 'tag', '-a', '-m', 'private tag', 'kept-here');
+  git(v.vault, 'switch', '--quiet', 'main');
+  git(v.vault, 'config', 'push.default', 'matching');
+  git(v.vault, 'config', 'push.followTags', 'true');
+  git(v.vault, 'config', '--add', 'remote.origin.push', 'refs/heads/*:refs/heads/*');
+  git(v.vault, 'config', '--add', 'remote.origin.push', 'refs/tags/*:refs/tags/*');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'main.md'), 'main note\n');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(remoteHas('refs/heads/main'), git(v.vault, 'rev-parse', 'HEAD'), 'main went');
+  assert.equal(remoteHas('refs/heads/side'), sideOnRemote, 'the side branch did not move');
+  assert.equal(remoteHas('refs/tags/kept-here'), '', 'the tag stayed on the PC');
+  // A branch that tracks a branch on another remote, or a mirroring origin, is refused before any push.
+  git(v.vault, 'remote', 'add', 'other', path.join(v.root, 'other.git'));
+  git(v.vault, 'config', 'branch.main.remote', 'other');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'main.md'), 'main note 2\n');
+  const elsewhere = await run(['sync'], v);
+  assert.equal(elsewhere.code, 1);
+  assert.match(elsewhere.err, /not a branch on "origin"|no upstream branch/);
+  git(v.vault, 'config', 'branch.main.remote', 'origin');
+  git(v.vault, 'config', 'remote.origin.mirror', 'true');
+  const mirror = await run(['sync'], v);
+  assert.equal(mirror.code, 1);
+  assert.match(mirror.err, /remote\.origin\.mirror/);
+  assert.equal(remoteHas('refs/heads/side'), sideOnRemote);
+});
+
 test('recall: finds notes by keyword and prints the privacy warning; --no-log logs nothing', async () => {
   const v = makeVault();
   await run(['note', '--title', 'Deploy keys', '--task', 'k', '--project', 'Mako', '--outcome', 'One deploy key per PC.', '--no-sync'], v);
