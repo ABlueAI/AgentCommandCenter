@@ -190,7 +190,10 @@ function facts(pr, now) {
 //    line naming its severity with "fixed" or "answered" (as many as the largest count, or one line
 //    that says how many: "×2", "both"), and no response line names a counted severity without a
 //    closing word. #699's newest review is this form.
-const OPEN_WORDS = /\b(?:still|left|stays?|remains?|kept) open\b|\bnot (?:yet )?(?:fixed|answered)\b|\bunfixed\b|\bwill fix\b|\bto (?:be )?fix(?:ed)?\b|\bfixing\b|\bnext (?:batch|push|run)\b|\bopen:/i;
+// A promise is not a fix: a line that names a critical, high or medium one with a future or planned
+// fix ("will be fixed in a follow-up push", "to be answered", "planned", "deferred") keeps it open,
+// whatever closing word it also holds (Codex finding on e16c5ddd).
+const OPEN_WORDS = /\b(?:still|left|stays?|remains?|kept) open\b|\bnot (?:yet )?(?:fixed|answered)\b|\bunfixed\b|\b(?:will|shall|going to|plan(?:s|ned)? to|to) (?:be )?(?:fix(?:ed)?|answer(?:ed)?|address(?:ed)?|handled?)\b|\bfixing\b|\b(?:next|follow-?up|later|future|separate|another) (?:batch|push|commit|run|round|PR)\b|\b(?:deferred|pending|planned|postponed)\b|\bopen:/i;
 const CLOSE_WORDS = /\b(?:fixed|answered|not a (?:bug|finding)|out of scope)\b/i;
 // 4. Each review run is read on its own (Mako main, 2026-12-23: #793 and #798 were left off): when a
 //    later run's heading ("### Run 2, pr-reviewer (delta)", "### pr-reviewer, run 2") comes after the

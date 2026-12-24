@@ -589,6 +589,15 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     assert(d.reviewLeavesNothingOpen(r748.replace(/No high or medium is open[^\n]*/, '')), '#748 without that line: its heading counts ("no findings", "0 critical, 0 high, 0 medium") are clean');
     assert(!d.reviewLeavesNothingOpen(r748.replace('1 finding (0 critical, 0 high, 0 medium, 1 low)', '1 finding (0 critical, 1 high, 0 medium, 0 low)').replace(/No high or medium is open[^\n]*/, '')), '#748 with a heading counting a HIGH and no line saying none is open: not clean');
     assert(!d.reviewLeavesNothingOpen('## Independent review (Opus)\n\n### pr-reviewer: 2 findings (0 critical, 0 high, 2 medium)\n\n### Builder\'s response\n- MEDIUM 1: will fix in the next batch.'), 'a builder\'s response that leaves a MEDIUM to fix later does not close it');
+    // Codex finding on e16c5ddd: a promise of a later fix is not a fix, even when it holds "fixed".
+    const med = 'Verdict: 1 finding (0 critical, 0 high, 1 medium, 0 low)\n\n### Builder\'s response\n';
+    for (const promise of ['MEDIUM: will be fixed in a follow-up push.', 'MEDIUM: to be fixed later.', 'MEDIUM: going to be answered in the PR.', 'MEDIUM: planned to be fixed.', 'MEDIUM: fixed in the next push.', 'MEDIUM: deferred, will be addressed.', 'MEDIUM: fix pending.', 'MEDIUM: will be answered after CI.']) {
+      assert(!d.reviewLeavesNothingOpen(med + promise), `a future-tense promise does not close a MEDIUM: "${promise}"`);
+    }
+    for (const done of ['MEDIUM: fixed in abc1234.', 'MEDIUM: answered (not a bug: the path is checked first).', 'MEDIUM: fixed; a test now covers it.']) {
+      assert(d.reviewLeavesNothingOpen(med + done), `a completed fix closes a MEDIUM: "${done}"`);
+    }
+    assert(d.reviewLeavesNothingOpen('Verdict: 2 findings (0 critical, 0 high, 1 medium, 1 low)\n\n### Builder\'s response\n- MEDIUM: fixed.\n- LOW: deferred to a follow-up PR.'), 'a LOW left for a later PR does not keep the review open');
     // Run on 71ef701 (pr-reviewer LOW, security-reviewer LOW): a response must name each counted severity.
     const hi = 'Verdict: 1 finding (0 critical, 1 high, 0 medium, 0 low)\n\n### Builder\'s response\n';
     assert(!d.reviewLeavesNothingOpen(hi), 'an empty builder\'s response after "1 high" leaves it open');
