@@ -139,6 +139,7 @@ const Refusal = z.strictObject({
 
 const MAX_LANES = 8; // lanes run at most 3 at a time (the agent count, S77); more can queue
 const MAX_FILES_PER_LANE = 50;
+const MAX_ASSUMPTIONS = 10; // the plan card's assumptions list (S80, D-161)
 
 const Lane = z.strictObject({
   lane_id: Id,
@@ -165,6 +166,9 @@ const ProposePlanInput = z.strictObject({
   repo: RepoName,
   lanes: z.array(Lane).min(1).max(MAX_LANES),
   why: Text(1000).optional(), // the split's reason, shown by "Why?"
+  // S80 (D-161): what the plan takes for granted, one line each, shown on the plan card. Optional,
+  // so a plan with none is still valid; the card then says "No assumptions given".
+  assumptions: z.array(Text(300)).max(MAX_ASSUMPTIONS).optional(),
 });
 
 const LaneConflict = z.strictObject({
@@ -595,6 +599,7 @@ module.exports = {
   RECEIPT_MAX_BYTES,
   RECEIPT_FENCE,
   MAX_LANES,
+  MAX_ASSUMPTIONS,
   WAIT_MAX_SECONDS,
   schemas: {
     Id, SessionId, RepoName, RepoPath, Tier, Provider, Model, Effort, Certainty, PaneState,

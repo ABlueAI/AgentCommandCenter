@@ -25,7 +25,7 @@ register these same schemas with the MCP SDK, so a tool can't drift from its con
 
 | Tool | Takes | Returns |
 |---|---|---|
-| `propose_plan` | `task_id`, `title`, `repo`, 1 to 8 `lanes`, optional `why` | `plan_id`, `task_id`, `state: "proposed"`, `lane_check` (`ok`, `conflicts`), `agent_count` |
+| `propose_plan` | `task_id`, `title`, `repo`, 1 to 8 `lanes`, optional `why`, optional `assumptions` (up to 10 lines of up to 300 characters, shown on the plan card; none shows "No assumptions given") | `plan_id`, `task_id`, `state: "proposed"`, `lane_check` (`ok`, `conflicts`), `agent_count` |
 | `start_pane` | `plan_id`, `lane_id` | `pane_id`, `lane_id`, `state`, `model`, `effort`, `tier` |
 | `send_brief` | `pane_id`, `brief` (200 to 600 characters), 1 to 3 `done_checks`, optional `blue_words` (1,000) and `evidence` (2,000) | `pane_id`, `delivery`: `delivered` or `queued_waiting_on_you` |
 | `read_status` | `pane_id` | one pane status |
