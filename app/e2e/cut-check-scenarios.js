@@ -623,6 +623,129 @@ const SCENARIOS = [
       ctx.check('no pane opened', panes === 0, `${panes} pane(s)`);
     },
   },
+  // S74 (worker B's queue, 2026-12-24, under D-168): opening a new agent, what Blue clicks most, by
+  // real clicks. New agent > Builder with a typed name and task, then Create & Launch: main runs
+  // scripts/new-agent.ps1, so a worktree on its own agent/<id> branch appears in Mako's own worktrees
+  // folder (S73), its record keeps the name and task exactly as typed, the stub `claude` starts in
+  // that worktree as the builder role, and the Agents list shows the name in quotation marks. After
+  // a restart on the same settings folder the agent is still listed, once. First, a name one
+  // character too long is refused by main with its reason, and nothing is made: that proves the
+  // worktree, record and pane checks below read the real disk and the real pane, not a guess.
+  {
+    id: 'open-agent-from-dialog',
+    steps: [],
+    rows: ['S74'],
+    title: 'New agent > Builder by real clicks: the worktree, its record, the pane and the list row, a too-long name refused, the agent still listed after a restart',
+    skipReason: () => (process.platform === 'win32' ? null : 'needs Windows PowerShell, which runs scripts/new-agent.ps1'),
+    async run(ctx) {
+      const helpers = require('../helper-programs.js');
+      const agentStorage = require('../agent-storage.js');
+      const git = (args, cwd) => String(helpers.execFileSync(helpers.path('git'), args,
+        { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })).trim();
+      const NAME = 'Search bar';
+      const TASK = 'Add a search bar to the Library';
+      const calls = ctx.installClaudeStub();
+      const repo = fs.realpathSync.native(ctx.repo('alpha'));
+      // The Builder pane runs the deployed builder role, as on Blue's PC (screen-fixes.js does the same).
+      const sync = helpers.spawnSync(helpers.path('powershell'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+        path.join(__dirname, '..', '..', 'scripts', 'sync-roles.ps1')],
+      { encoding: 'utf8', timeout: 60000, windowsHide: true, env: Object.assign({}, process.env, { USERPROFILE: ctx.paths.home }) });
+      ctx.check('sync-roles.ps1 deployed the builder role into the scenario profile',
+        sync.status === 0 && fs.existsSync(path.join(ctx.paths.home, '.claude', 'agents', 'builder.md')),
+        `exit ${sync.status}: ${String(sync.stderr || sync.stdout || (sync.error && sync.error.message) || '').slice(0, 300)}`);
+      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo, authority: 'medium' });
+      // Mako's own worktrees folder, worked out as main does (agent-storage.js), with the scenario's
+      // own temp folder, so main doesn't refuse it as inside the temp folder (remove-agent.js does the same).
+      const tempDir = path.join(ctx.paths.root, 'tmp');
+      fs.mkdirSync(tempDir, { recursive: true });
+      const rootRes = agentStorage.resolveWorktreeRoot({
+        platform: process.platform, env: { LOCALAPPDATA: ctx.paths.local }, userDataDir: ctx.userData(),
+        tmpDir: tempDir, extraTempDirs: [tempDir], projectsRoot: ctx.paths.projects, appDirName: 'Mako-dev',
+      });
+      if (!rootRes.ok) throw new Error(`the worktrees folder was refused: ${rootRes.reason}`);
+      const recordsFile = path.join(ctx.userData(), 'agent-records.json');
+      const records = () => (fs.existsSync(recordsFile) ? (ctx.readJson(recordsFile).records || []) : []);
+      // Every worktree Git lists for the repository other than the repository itself, as [{ dir, branch }].
+      const worktrees = () => git(['worktree', 'list', '--porcelain'], repo).split(/\r?\n\r?\n/).map((b) => {
+        const lines = b.split(/\r?\n/);
+        const w = lines.find((l) => l.startsWith('worktree '));
+        const br = lines.find((l) => l.startsWith('branch '));
+        return { dir: w ? w.slice(9) : '', branch: br ? br.slice(7) : null };
+      }).filter((w) => w.dir && !samePath(w.dir, repo));
+      const panesNow = (m) => m.page.$$eval('#terminalGrid .term-pane, #terminalDock .term-pane', (ns) => ns.length);
+      const listText = (m) => m.page.evaluate(() => (document.getElementById('agentList') || {}).textContent || '');
+      const create = async (m, name) => {
+        await m.page.click('#newAgent');
+        await m.waitFor(() => { const d = document.getElementById('modal'); return !!d && !d.classList.contains('hidden'); }, null, 'the New Agent dialog');
+        const role = await m.page.evaluate(() => { const b = document.querySelector('.role-choices .choice.active'); return b ? b.getAttribute('data-role') : null; });
+        ctx.check(`the dialog opens on Builder (for "${name.slice(0, 20)}…")`, role === 'builder', role);
+        await m.page.fill('#taskName', name);
+        await m.page.fill('#agentTaskText', TASK);
+        await m.page.click('#modalCreate');
+      };
+
+      let m = await ctx.launch({ tempDir });
+      await openView(m, 'agents');
+      await m.waitFor(() => typeof document.getElementById('newAgent').onclick === 'function', null, 'New agent');
+      ctx.check('before: Git lists no agent worktree', worktrees().length === 0, JSON.stringify(worktrees()));
+      ctx.check(`before: the Agents list doesn't show \u201c${NAME}\u201d`, !(await listText(m)).includes(`\u201c${NAME}\u201d`), await listText(m));
+
+      // 1. A name one character over main's limit (80, app/task-name.js): main refuses it and makes nothing.
+      const tooLong = 'x'.repeat(81);
+      const n = m.dialogs.length;
+      await create(m, tooLong);
+      const end = Date.now() + STEP_MS;
+      while (m.dialogs.length === n && Date.now() < end) await new Promise((res) => setTimeout(res, 100));
+      const d = (m.dialogs.length > n && m.dialogs.splice(n, 1)[0]) || { message: '(no dialog)' };
+      ctx.check('a too-long name is refused with main\'s reason ("Name is too long (max 80 characters, got 81).")',
+        /Could not create the worktree/.test(d.message) && /Name is too long \(max 80 characters, got 81\)/.test(d.message), d.message);
+      ctx.check('the refused name made no worktree', worktrees().length === 0, JSON.stringify(worktrees()));
+      ctx.check('the refused name left no record', records().length === 0, JSON.stringify(records()));
+      ctx.check('the refused name started no claude and opened no pane', calls().length === 0 && (await panesNow(m)) === 0,
+        `${calls().length} call(s), ${await panesNow(m)} pane(s)`);
+
+      // 2. The same dialog with a real name: the agent is made and its Builder pane starts.
+      await create(m, NAME);
+      const callEnd = Date.now() + STEP_MS * 2;
+      while (calls().length < 1 && Date.now() < callEnd) await new Promise((res) => setTimeout(res, 200));
+      const call = calls()[0];
+      const made = worktrees();
+      const tree = made.length === 1 ? made[0] : null;
+      ctx.check('Git lists exactly one new worktree, on its own agent/<id> branch', !!tree && /^refs\/heads\/agent\/[a-z0-9]+$/.test(tree.branch || ''),
+        JSON.stringify(made));
+      const inRoot = !!tree && (() => { const rel = path.relative(fs.realpathSync.native(rootRes.root), fs.realpathSync.native(tree.dir)); return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel); })();
+      ctx.check('the worktree is in Mako\'s own worktrees folder, not beside the repository (S73)', inRoot, `${tree && tree.dir} vs ${rootRes.root}`);
+      const rec = records();
+      ctx.check('agent-records.json holds one record with the name and task exactly as typed, in that worktree',
+        rec.length === 1 && rec[0].name === NAME && rec[0].taskText === TASK && !!tree && samePath(rec[0].worktree, tree.dir) && samePath(rec[0].repo, repo),
+        JSON.stringify(rec));
+      ctx.check('the stub claude started once, in the new worktree', calls().length === 1 && !!call && !!tree && samePath(call.cwd, tree.dir),
+        JSON.stringify(calls()));
+      const argAfter = (argv, flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
+      ctx.check('it started as the builder role (--agent builder)', !!call && argAfter(call.argv, '--agent') === 'builder', call ? call.argv.join(' ') : 'no call');
+      ctx.check('one pane is open', (await panesNow(m)) === 1, `${await panesNow(m)} pane(s)`);
+      await openView(m, 'agents');
+      const shown = await m.waitFor((t) => ((document.getElementById('agentList') || {}).textContent || '').includes(t), `\u201c${NAME}\u201d`, 'the agent\'s row')
+        .then(() => true, () => false);
+      ctx.check(`the Agents list shows the agent as \u201c${NAME}\u201d`, shown, await listText(m));
+      if (ctx.opts.artifactsDir) {
+        fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'open-agent-from-dialog.png'), timeout: 10000 });
+      }
+      await m.close();
+
+      // 3. After a restart on the same settings folder: still listed, once, and nothing new made.
+      m = await ctx.launch({ tempDir });
+      await openView(m, 'agents');
+      const again = await m.waitFor((t) => ((document.getElementById('agentList') || {}).textContent || '').includes(t), `\u201c${NAME}\u201d`, 'the agent\'s row after a restart')
+        .then(() => true, () => false);
+      const text = await listText(m);
+      ctx.check(`after a restart the Agents list still shows \u201c${NAME}\u201d, once`, again && text.split(`\u201c${NAME}\u201d`).length === 2, text);
+      ctx.check('after a restart Git still lists that one worktree and the record is unchanged',
+        worktrees().length === 1 && records().length === 1 && records()[0].name === NAME, `${JSON.stringify(worktrees())} ${JSON.stringify(records())}`);
+      ctx.check('a restart starts no claude by itself', calls().length === 1, `${calls().length} call(s)`);
+    },
+  },
   {
     id: 'claude-panes-stub',
     steps: [39, 40, 44],
