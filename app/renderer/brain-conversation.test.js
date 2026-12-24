@@ -252,7 +252,7 @@ process.stdout.write('\nThe shark\'s state (S2)\n');
 
 process.stdout.write('\nOnly Blue\'s own click\n');
 {
-  eq([C.isBlueClick({ isTrusted: true, type: 'click' }), C.isBlueClick({ isTrusted: false, type: 'click' }), C.isBlueClick({ type: 'click' }), C.isBlueClick(undefined), C.isBlueClick({ isTrusted: true, type: 'keydown' })], [true, false, false, false, false], 'a trusted click counts; synthetic events, code and keys don\'t');
+  eq([C.isBlueClick({ isTrusted: true, type: 'click' }), C.isBlueClick({ isTrusted: false, type: 'click' }), C.isBlueClick({ type: 'click' }), C.isBlueClick(undefined), C.isBlueClick({ isTrusted: true, type: 'keydown' }), C.isBlueClick({ isTrusted: true })], [true, false, false, false, false, false], 'a trusted click counts; synthetic events, code, keys and an event with no type (#714) don\'t');
 }
 
 // ---- DOM ------------------------------------------------------------------------------------------

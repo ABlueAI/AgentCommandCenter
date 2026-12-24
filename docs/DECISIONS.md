@@ -3,6 +3,35 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-22: worker E's plan-row audit (proposed, pending Blue)
+
+Blue, 2026-12-22, on PR #674 (a comment by `ABlueAI`): "Treat a plan row marked IN PROGRESS whose PR
+has merged or closed, with no open PR, as ready for its unfinished Done-when parts: build them in a
+new PR, or mark the row DONE with evidence." PR #738 (worker E) applies it to S18, S20, S47, S62,
+S69 and S74; its PR body has the evidence table. Merging PR #738 approves the lines below. 🤖
+marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **🤖 Claude decided: S69 is DONE with four checks.** S69's "Done when" asks for a check for each of five Trail of Bits ideas; check E (fp-check) was removed by PR #586 (merged 2026-12-10) after it lost the measured test D-125 requires (issue #552). The row is `DONE (#302)` and check E is not rebuilt. | none (builder's reading; D-125 is "Yes, add the rule", 2026-12-07) |
+| **🤖 Claude decided: S62 and S18 are left as they are on `main`** (corrected 2026-12-23, twice; the PR first proposed S62 `DONE` and S18 `NEEDS BLUE`). When this audit ran, S62's unit test passed (`app/merge-history.test.js`) but no app file loaded `app/merge-history.js`, and S18's brain tab still said the brief and the merged-PR history were to come. #769 (S18, merged 2026-12-23) has since wired both: `app/main.js` now loads S62's store and the brain tab shows the brief and this week's merges. This PR changes neither row's status (S18 `IN PROGRESS (#769)`, S62 `IN PROGRESS (#288)` on `main`); a later audit judges them against their "Done when" in the running app, not only by a passing test. | Blue's main chat, checking PR #738 on 2026-12-22, relayed in worker E's prompt (not verified as Blue's own words): S62 is not done because "no file in the app loads app/merge-history.js"; worker E's prompt, 2026-12-23: "Keep S62 and S18 IN PROGRESS until #769, which loads app/merge-history.js, has merged." |
+| **🤖 Claude decided: S98's Needs and region count.** S98 (the star map on the shark) waits for all three S80 PRs (the Composer pane; #733 is part 1 of 3, then the wiring and the app's PR steps), not only #733. Its 8 to 16 regions may include empty ones: Blue need not have a project for every region, and a region with no project shows empty, not refused. | worker E's prompt, 2026-12-23 (not verified as Blue's own words): "S98's Needs say that it waits for all three S80 PRs, not only #733, and its region count allows empty regions." |
+
+## 2026-12-22: every PR shows its depth check, and every reviewer checks it (D-171)
+
+Blue typed these on 2026-12-22 to his main chat, relayed by his main chat to the one-off cloud
+session that wrote this PR (not verified as typed here: this session can't see that chat). The other
+three PRs he named, #732, #736 and #739, only changed records (verified: their file lists on GitHub,
+read 2026-12-22; #732 also added two test markers), so the rule then asked for no depth check on
+them. Which files change came from the one-off routine's stored prompt (builder's reading: written
+by his main chat from his words). Merging this PR approves the wording in AGENTS.md, `.claude/agents/pr-reviewer.md`
+and `.github/pull_request_template.md`. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-171: the depth check counts in reviews.** Which PRs need a depth check is unchanged. Every PR's TLDR now ends with a "Depth check" part: the four answers for a plan or a new build, or one line, "Depth check: not needed (<fix, record, review, research or small edit>)". `pr-reviewer` gets it with the TLDR. `pr-reviewer` and Codex check that each thing the depth check says will be built or proved is in the diff, or that the TLDR says why not and where it went; a promise missing without a word, a missing "Depth check" part, or "not needed" on a PR that needs one, is a MEDIUM. | On PR #649's depth check: "i see there is a depth check. that is good. is that only for my reference or are codex and claude taking that into account when making their decisions. it needs to impact your decision making as it has a great impact"; asked whether reviewers should have to check every PR against its depth check: "id like to make that a rule but it doesnt appear that it runs consistently. i saw it on the one but not on the other 3 i merged. maybe because of what the PRs do." |
+| **🤖 Claude decided: the depth check is the TLDR's last part.** AGENTS.md said to put the answers "at the top of the draft PR", where the TLDR now is. As the TLDR's last part, it reaches every reviewer that docs/RUNNER.md and docs/SWEEPER.md already hand "the TLDR", with no change to those prompts. A record PR, the one-line form's "record", still needs the answers when it adds or changes a rule. | Builder's reading. |
+
 ## 2026-12-22: S93's injection detector becomes StackOne's Defender (D-170)
 
 Blue wrote this on PR #652 (S93, LLM Guard) on 2026-12-22 at 17:53 UTC, answering the
@@ -17,6 +46,20 @@ builder's, not Blue's.
 | **D-170: S93's injection detector is `@stackone/defender`, adopted whole and pinned (0.9.9), in place of the port of LLM Guard's archived PromptInjection scanner and its downloaded model.** The secret masking stays the FORK it was built as. PR #652 may have up to 3 more review runs for it. | "S93: swap the detector to Defender, up to 3 more runs. Merge main first and keep both sides, as recommended." |
 | **🤖 Claude decided: the measured test runs in CI, and BLUE-CHECKLIST step 114 is dropped.** Defender's model is bundled in the package, so LLM Guard's 60 test cases run against the real model on every CI run (`defender-cases.test.js`, floor: 53 of 60 agree, at most 2 plain texts flagged, the result Defender 0.9.9 measured on 2026-12-22). Step 114, the PC check that downloaded the old model, was added by PR #652 and never merged, so nothing on `main` is removed. | Builder's reading of D-095 ("PC checks": only when no automatic test can cover it). |
 | **🤖 Claude decided: text is split into 4,000-character pieces before Defender reads it.** Its model reads at most 10,000 characters of a value without reporting the cut (measured on 0.9.9), so every piece is read whole, and an answer that reports incomplete coverage refuses the text. | Builder's reading of S93's "refuses visibly" (S51 details). |
+
+## 2026-12-22: Worker D's plan-row audit (D-168)
+
+Blue wrote this on 2026-12-22 in a comment on PR #674 (verified: comment 7961487137 by `ABlueAI`,
+created 17:48 UTC and never edited, read through the GitHub API). Worker D is a scheduled cloud
+routine ("Mako worker D") whose stored prompt lists the rows S03, S04, S05, S06, S13, S14, S31, S34
+and S40 as its own (not verified as Blue's words; Blue's own words here are only the #674
+comment). The verdicts below are proposed, pending Blue (PR #735); merging that PR approves
+them. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-168: an IN PROGRESS row whose PR merged or closed, with no open PR, is ready for its unfinished "Done when" parts.** A worker builds them in a new PR, or marks the row DONE with evidence. | "Treat a plan row marked IN PROGRESS whose PR has merged or closed, with no open PR, as ready for its unfinished Done-when parts: build them in a new PR, or mark the row DONE with evidence." |
+| **🤖 Claude decided: Worker D's verdicts.** S14 and S40 are `DONE`, and S34 is `DONE` once PR #736 (merged 2026-12-22) recorded Blue's verdict and ticked checklist step 22. S03, S05, S06, S13 and S31 are `DONE` as well (corrected 2026-12-23): Blue did their checklist steps weeks ago, but the results stayed on his PC and never reached BLUE-CHECKLIST.md, so the first audit read them as open. Mako main relayed them on 2026-12-23 from his words and a check on his PC: step 23 (S05) passed 2026-11-08 on a build that contains #152; step 31 (S13) passed by 2026-11-03; step 25 (S03) was Blue's part done 2026-11-02, and worker D verified the board's sync in the Plan sync run of 2026-12-23 17:13 UTC (verified: its log and result, Actions run 51391480048); step 35 (S06): the token and identity checks passed 2026-10-29, and its draft-PR test, leftover-process check and link click need no PC check under D-095 (the passed identity checks, `gh api user` and `git credential fill` showing `ABlueAgent`, cover the credential the draft-PR test would check; CI runs the process-tree and link tests); step 24 is optional and doesn't hold S31. S04 stays `IN PROGRESS`. S14's UI UX Pro Max install, which isn't in its "Done when", stays 1.1 work as issue #734. | Builder's reading of D-168. |
 
 ## 2026-12-22: worker F's rows audited against their "Done when" (D-167)
 

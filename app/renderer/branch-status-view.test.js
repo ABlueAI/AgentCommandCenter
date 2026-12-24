@@ -71,6 +71,11 @@ for (const [label, res, reason] of [
   assert(v.title.includes(evil), 'a hostile branch name stays literal text in the view (agent-dom places it with textContent)');
 }
 
+{
+  // Issue #366: every reason branch-status.js can give has plain words, the config check included.
+  const { REASON } = require('../branch-status');
+  for (const r of Object.values(REASON)) assert(typeof ERROR_WORDS[r] === 'string' && !ERROR_WORDS[r].includes(r), `branch-status's ${r} has plain words`);
+}
 for (const r of ['not-a-string', 'blank', 'too-long', 'control-char', 'forbidden-char', 'not-absolute', 'traversal']) {
   assert(typeof ERROR_WORDS[r] === 'string' && !ERROR_WORDS[r].includes(r), `the launcher check's ${r} has plain words`);
 }

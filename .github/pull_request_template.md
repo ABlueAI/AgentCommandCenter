@@ -42,6 +42,21 @@ a 🔴 🤖 item short: trim 🟢 lines instead. On a Codex PR, write "Codex dec
 - **Follow-ups:** none / (low and out-of-scope review findings; real work becomes a plan row or an issue, AGENTS.md "The review loop")
 - **Where I stopped / what's next:** (last step done, and the next step for whoever picks this up)
 
+### Depth check
+
+<!-- AGENTS.md "Depth check before plans and new builds" decides which PRs need one. If this PR
+needs one: the four answers and every question for Blue, and delete the "not needed" line. If not:
+keep only that line, naming which kind it is. pr-reviewer and Codex check each promise against the
+diff. -->
+
+- What a top professional would add:
+- Raw material:
+- Methods and tools:
+- Outside evidence that proves it right:
+- Questions for Blue: none /
+
+Depth check: not needed (fix / record / review / research / small edit)
+
 ## Details
 
 **Changes**
