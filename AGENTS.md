@@ -617,7 +617,7 @@ plan row needs no separate go from Blue: a row whose only blocker is his go is `
 Default go adds no new stops and removes only the wait for Blue's go. **Procedural asks are the
 agents' job** (Blue, 2026-11-25; docs/DECISIONS.md, D-090): an agent never asks Blue on a PR for
 something it can decide, such as whether one more push or review run may go in, how to finish after
-the run cap, an OSS verdict or a taste call (look and feel, naming) it has a recommendation for, a
+the run cap, an OSS verdict or a naming call it has a recommendation for, a
 gap in Codex's pass, or what to do after 3 failed attempts at a blocker. It takes its recommended
 default, records it in the TLDR as a `🤖 Claude decided:` line, and goes on; Blue's merge approves
 it, or he says otherwise on the PR. Every such line, the D-090 ones below and those docs/RUNNER.md
@@ -632,6 +632,9 @@ authority's "ask before commands with side effects"), only these stop for Blue:
   issues, releases, data, files on Blue's PCs, accounts); a file the PR removes is approved by the
   merge like any other change;
 - a step on Blue's PCs (BLUE-CHECKLIST.md);
+- a look decision (D-183): a new screen, or a visible change to the brain tab, the shark or the star
+  map, is shown to Blue as a picture beside the approved one, and he picks before the PR is marked
+  ready; small wording, spacing and bug fixes stay with the agent;
 - anything in a sensitive area ("Sensitive areas" below) that the task did not already authorize;
 - a hard rule that seems to conflict with the task ("Hard rules");
 - a CRITICAL finding, which the builder fixes without waiting and reports to Blue at once ("How a

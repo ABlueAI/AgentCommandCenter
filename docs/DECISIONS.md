@@ -16,6 +16,20 @@ already run this way. 🤖 marks lines that are the builder's, not Blue's.
 | **D-175: full tilt ends Wednesday 2026-12-30 at 1:00 PM Eastern.** After it the scheduled cloud workers run in the mode their stored prompt names, else steady. | "we run full tilt till wednesday 12/30 at 1pm EST" (2026-12-23, main chat; relayed) |
 | **🤖 Claude decided: the 1 PM end is applied by hand.** The top-bar switch keeps whole days only (a mode holds through its end day, Eastern), so it can't hold a 1 PM end. Mako main ends full tilt by hand at that time; PR #667 adds no time to the switch. | Builder's reading of D-175 and S95's whole-day end dates. |
 
+## 2026-12-24: Blue picks the look of a new screen and of the brain tab (D-183; proposed, pending Blue)
+
+Mako main's proposal, written into worker E's stored prompt on 2026-12-24 from Blue's words of
+2026-12-19 in his main chat (relayed, not verified as typed in this session). AGENTS.md "Deciding
+without asking" carries it, and docs/SWEEPER.md and docs/RUNNER.md drop "taste call" from the asks
+they settle under D-090. Merging this PR approves it. This entry sits below the 2026-12-23 entry,
+not at the top, so it merges alongside the open PRs that add D-176 to D-182 there. 🤖 marks lines
+that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-183: look decisions go to Blue.** A new screen, or a visible change to the brain tab, the shark or the star map, is shown to Blue as a picture beside the approved one, and he picks before the PR is marked ready. Small wording, spacing and bug fixes stay with the agent. This replaces D-090's "a taste call (look and feel, naming)" for looks; naming calls stay with the agents. | "It looks like a lot of weird decisions were made without me. Without my input, which we'll need to fix that." (2026-12-19; relayed by Mako main) |
+| **🤖 Claude decided: it joins the stop list.** The look decision is one more bullet in "only these stop for Blue", so it works as those do: the question and the pictures go on the PR with `needs-blue`, only that PR waits, and only his answer counts. | Builder's reading of the proposal. |
+
 ## 2026-12-22: worker E's plan-row audit (proposed, pending Blue)
 
 Blue, 2026-12-22, on PR #674 (a comment by `ABlueAI`): "Treat a plan row marked IN PROGRESS whose PR
