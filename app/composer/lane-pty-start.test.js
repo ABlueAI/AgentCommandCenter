@@ -50,6 +50,7 @@ function rig(o) {
     start,
     log: (line) => logs.push(line),
     ...(opts.onStarted ? { onStarted: opts.onStarted } : {}),
+    ...(opts.makeWorktree ? { makeWorktree: opts.makeWorktree } : {}),
   });
   return { lanes, handler, asked, starts, logs };
 }
@@ -203,6 +204,72 @@ function rig(o) {
     assert.throws(() => createLanePtyStart({ senderRefusal() {}, repoDir() {}, start() {}, validRoles: new Set(), fencedRoles: new Set(), lanes: r.lanes, onStarted: 'x' }), /onStarted/);
   });
 
+  // ---- S80 part 2b: each lane in its own git worktree ------------------------------------------
+  const WT = process.platform === 'win32' ? 'D:\\Mako\\worktrees\\AgentCommandCenter-a1b2c3' : '/srv/mako/worktrees/AgentCommandCenter-a1b2c3';
+
+  await test('without makeWorktree every lane is still refused by name, never started in the shared checkout', async () => {
+    const r = rig();
+    const handler = createLanePtyStart({ lanes: r.lanes, senderRefusal: () => null, repoDir: () => ROOT, validRoles: VALID_ROLES, fencedRoles: FENCED_ROLES, start: () => { throw new Error('started'); }, worktrees: false });
+    const answer = r.lanes.launch(req());
+    assert.deepEqual(handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id), { ok: false, error: 'lane-worktree-not-wired' });
+    assert.deepEqual(await answer, { ok: false, reason: 'lane-worktree-not-wired' });
+  });
+
+  await test('with makeWorktree the pane starts in the new worktree, made from the rail repository, with the request\'s own fields', async () => {
+    const made = [];
+    const r = rig({ makeWorktree: async (repo, f) => { made.push({ repo, lane: f.lane_id, starts: r.starts.length }); return { ok: true, dir: WT }; } });
+    const answer = r.lanes.launch(req());
+    const res = await r.handler.handle(TRUSTED, { cols: 100 }, 'pty3', r.asked[0].request_id);
+    assert.equal(res.ok, true);
+    assert.deepEqual(made, [{ repo: ROOT, lane: 'l1', starts: 0 }], 'the worktree is made before any start, from the repository folder main looked up');
+    assert.equal(r.starts.length, 1);
+    assert.equal(r.starts[0].opts.cwd, WT, 'never the shared checkout');
+    assert.equal(r.starts[0].opts.cols, 100);
+    assert.equal(r.starts[0].lane.sessionId, SESSION);
+    assert.equal((await answer).pane_id, 'pty3');
+  });
+
+  await test('a worktree that is refused, malformed, rejected or thrown refuses the lane, starts nothing and says so in Logs', async () => {
+    const cases = [
+      [() => ({ ok: false, reason: 'worktree-creation-failed\nsecond line' }), /lane worktree not made \[worktree-creation-failed second line\]/],
+      [() => ({ ok: true, dir: 'relative/dir' }), /lane worktree not made \[no folder\]/],
+      [() => ({ ok: true, dir: `${WT}\n` }), /lane worktree not made \[no folder\]/],
+      [() => ({ ok: true }), /lane worktree not made/],
+      [() => null, /lane worktree not made/],
+      [async () => { throw Object.assign(new Error('x'), { code: 'EACCES' }); }, /lane worktree threw \[EACCES\]/],
+      [() => { throw new TypeError('sync'); }, /lane worktree threw \[TypeError\]/],
+    ];
+    for (const [makeWorktree, logged] of cases) {
+      const r = rig({ makeWorktree });
+      const answer = r.lanes.launch(req());
+      assert.deepEqual(await r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id), { ok: false, error: REASON.WORKTREE_FAILED });
+      assert.equal(r.starts.length, 0);
+      assert.deepEqual(await answer, { ok: false, reason: REASON.WORKTREE_FAILED });
+      assert.ok(r.logs.some((l) => logged.test(l)), r.logs.join('|'));
+    }
+  });
+
+  await test('a refusal before the worktree (sender, fields, role, resume) makes no worktree', async () => {
+    let made = 0;
+    const r = rig({ makeWorktree: async () => { made++; return { ok: true, dir: WT }; } });
+    r.lanes.launch(req({ role: 'web-scout' }));
+    assert.equal(r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id).error, 'lane-role-fenced');
+    r.lanes.launch(req({ resume: true }));
+    assert.equal(r.handler.handle(TRUSTED, {}, 'pty1', r.asked[1].request_id).error, REASON.RESUME);
+    r.lanes.launch(req());
+    assert.equal(r.handler.handle(UNTRUSTED, {}, 'pty1', r.asked[2].request_id).error, REASON.SENDER);
+    assert.equal(r.handler.handle(TRUSTED, { cwd: '/x' }, 'pty1', r.asked[2].request_id).error, REASON.RENDERER_FIELDS);
+    assert.equal(made, 0);
+    assert.throws(() => createLanePtyStart({ senderRefusal() {}, repoDir() {}, start() {}, validRoles: new Set(), fencedRoles: new Set(), lanes: r.lanes, makeWorktree: 'x' }), /makeWorktree/);
+  });
+
+  await test('a start that throws after the worktree answers the adapter and rejects, never a silent success', async () => {
+    const r = rig({ makeWorktree: async () => ({ ok: true, dir: WT }), start: () => { throw new Error('boom'); } });
+    const answer = r.lanes.launch(req());
+    await assert.rejects(r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id), /boom/);
+    assert.deepEqual(await answer, { ok: false, reason: REASON.START_THREW });
+  });
+
   // ---- the wiring in app/main.js --------------------------------------------------------------
   await test('main.js sends a pty-start naming a lane request here, and every other call to its ordinary path', () => {
     const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').split('\r\n').join('\n');
@@ -225,6 +292,17 @@ function rig(o) {
     assert.match(wiring, /log: \(line\) => tlog\(line, 'error'\)/, 'its refusals reach Logs as errors');
     assert.match(wiring, /onStarted: \(paneId, fields\) => lanePaneCalls\.noteLanePane\(paneId, fields\)/);
     assert.match(wiring, /railRepoNames\(\)\.includes\(name\)/, 'the folder is a repository on the rail, from main\'s own list');
+    // S80 part 2b: each lane's worktree is made by the New agent dialog's own path, and no lane is
+    // ever started with worktrees switched off or in the shared checkout.
+    assert.match(wiring, /makeWorktree: makeLaneWorktree/);
+    assert.doesNotMatch(wiring, /worktrees: false/);
+    assert.match(main, /async function makeLaneWorktree\(repoDir, fields\) \{/);
+    const laneFn = main.slice(main.indexOf('async function makeLaneWorktree('), main.indexOf('\n}\n', main.indexOf('async function makeLaneWorktree(')));
+    assert.match(laneFn, /knownRepo\(repoDir\)/);
+    assert.match(laneFn, /launcherAuthorizer\.authorize\(known\.repo, \{ repoRootsOnly: true \}\)/);
+    assert.match(laneFn, /makeAgentWorktree\(/);
+    const newAgent = main.slice(main.indexOf("ipcMain.handle('new-agent',"), main.indexOf('\n});', main.indexOf("ipcMain.handle('new-agent',")));
+    assert.match(newAgent, /return makeAgentWorktree\(repo, \{ name, taskText, provider \}, refuse\);/, 'the New agent dialog and a lane share one creation path');
     // The start path takes the lane's session id only for a role pane, and refuses one already running.
     const fn = main.slice(main.indexOf('function startPtyPane(e, opts, id, lane) {'), main.indexOf("ipcMain.on('pty-write'"));
     assert.match(fn, /const laneSessionId = lane && launch\.kind === LAUNCH_KIND\.ROLE \? lane\.sessionId : null;/);

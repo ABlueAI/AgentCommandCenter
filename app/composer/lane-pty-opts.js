@@ -74,9 +74,10 @@ function lanePtyOpts(fields, deps) {
   // The lane's tier picks the deny rules its worker's settings carry (dispatch-policy.js
   // workerDenyRules), so a lane with no valid tier never starts.
   if (fields.tier !== 1 && fields.tier !== 2 && fields.tier !== 3) return refuse(REASON.TIER);
-  // Each agent works in its own git worktree. Until main makes one per lane (S80 part 2b), main
-  // passes `worktrees: false` and every lane is refused here by name, never started in the
-  // repository's shared checkout, where one lane's checkout or reset could destroy another's work.
+  // Each agent works in its own git worktree. A caller that can't make one per lane passes
+  // `worktrees: false`, and every lane is refused here by name, never started in the repository's
+  // shared checkout, where one lane's checkout or reset could destroy another's work. main.js makes
+  // one (S80 part 2b): lane-pty-start.js then replaces `cwd` with the lane's new worktree.
   if (d.worktrees === false) return refuse(REASON.WORKTREE);
 
   return {

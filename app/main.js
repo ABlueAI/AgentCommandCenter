@@ -1993,15 +1993,23 @@ ipcMain.handle('new-agent', async (e, req) => {
     if (!agentRecordsMod.PROVIDERS.includes(req.provider)) return refuse('unknown agent CLI.');
     provider = req.provider;
   }
-  const id = agentStorage.makeAgentId();
-  const taskCheck = validateTask(id);
-  if (!taskCheck.ok || !agentStorage.isAgentId(id)) return refuse(`internal error: generated id refused (${taskCheck.error || 'bad id'}).`);
   // S73's own message for each reason a repository is not known (settings, projects folder, not a
   // repository), then #330's canonical repository-root authorization, whose real path is used.
   const known = knownRepo(req.repo);
   if (!known.ok) return refuse(known.error);
   const repo = launcherAuthorizer.authorize(known.repo, { repoRootsOnly: true });
   if (!repo.ok) return refuse(repo.reason);
+  return makeAgentWorktree(repo, { name, taskText, provider }, refuse);
+});
+
+// The one path that makes an agent's worktree (#330, S73): the New agent dialog's handler above, and
+// a Composer lane's pane (S80 part 2b, makeLaneWorktree below), so both get the same generated id,
+// Mako's own worktree folder, new-agent.ps1, the check against `git worktree list` and a record.
+// `repo` is launcherAuthorizer's answer for a repository root; `refuse(reason, detail)` answers.
+async function makeAgentWorktree(repo, { name, taskText, provider }, refuse) {
+  const id = agentStorage.makeAgentId();
+  const taskCheck = validateTask(id);
+  if (!taskCheck.ok || !agentStorage.isAgentId(id)) return refuse(`internal error: generated id refused (${taskCheck.error || 'bad id'}).`);
   let settings;
   try { settings = loadSettings(); } catch (error) { return refuse((error && error.message) || 'settings unreadable.'); }
   const rootRes = agentWorktreeRoot(settings);
@@ -2056,7 +2064,7 @@ ipcMain.handle('new-agent', async (e, req) => {
   }
   tlog('new-agent: END ok');
   return warning ? { ok: true, worktree: tree, branch, id, warning } : { ok: true, worktree: tree, branch, id };
-});
+}
 
 // Tear down an agent's worktree (branch is preserved by the script).
 handleTrustedIpc('remove-agent', async (req) => {
@@ -3412,10 +3420,25 @@ const lanePtyStart = createLanePtyStart({
   validRoles: VALID_ROLES,
   fencedRoles: FENCED_ROLES,
   start: startPtyPane,
-  // Per-lane worktrees come with S80 part 2b; until then every lane is refused by name.
-  worktrees: false,
+  // S80 part 2b: each lane's pane starts in its own new worktree, never the shared checkout.
+  makeWorktree: makeLaneWorktree,
   log: (line) => tlog(line, 'error'),
 });
+// S80 part 2b: a Composer lane's own git worktree, made by the New agent dialog's path
+// (makeAgentWorktree), so it shows in the agent list with its name, and Remove takes it away as it
+// does any agent Mako made (issue #405). `repoDir` is the rail repository's folder from main's own
+// lookup (lane-pty-opts.js); it is checked again as a known repository and authorized as a root.
+// The answer is { ok: true, dir } or { ok: false, reason }, whose reason lane-pty-start.js logs.
+async function makeLaneWorktree(repoDir, fields) {
+  const known = knownRepo(repoDir);
+  if (!known.ok) return { ok: false, reason: known.code || 'unknown-repo' };
+  const repo = launcherAuthorizer.authorize(known.repo, { repoRootsOnly: true });
+  if (!repo.ok) return { ok: false, reason: repo.reason };
+  const label = validateDisplayName(`Composer lane ${fields && typeof fields.lane_id === 'string' ? fields.lane_id : ''}`.trim());
+  const made = await makeAgentWorktree(repo, { name: label.ok ? label.name : null, taskText: null, provider: 'claude' },
+    (reason, detail) => refuseLaunch('Composer lane worktree', reason, detail));
+  return made && made.ok ? { ok: true, dir: made.worktree } : { ok: false, reason: (made && made.error) || 'worktree-creation-failed' };
+}
 // S80 part 2, step 3c: the one Composer, built from the launcher above (composer/composer-app.js):
 // LLM Guard on the injection detector and the masker, the dispatch core with `launch: lanes.launch`,
 // and the dispatch pipe serving only that core. Nothing builds or starts it at Mako's start-up:
