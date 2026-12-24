@@ -241,7 +241,13 @@ async function scenarioStage() {
   out.syntheticDenyNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
   await realClick('#makoConvoCards article[data-kind=permission] [data-action=deny]');
   await sleep(150);
+  // #716: a synthetic click never answers a question card either; Blue's own click does.
+  const wq = ipc.ptyWrite.length;
   await run(`document.querySelector('#makoConvoCards article[data-kind=question] [data-answer="opt-2"]').click(); true`);
+  await sleep(150);
+  out.syntheticQuestionWrites = ipc.ptyWrite.slice(wq);
+  out.syntheticQuestionNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
+  await realClick('#makoConvoCards article[data-kind=question] [data-answer="opt-2"]');
   await sleep(150);
   out.writes = ipc.ptyWrite.slice(w0);
 

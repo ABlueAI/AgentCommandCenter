@@ -1,6 +1,7 @@
 'use strict';
 // Issue #366 (security, MEDIUM): hardening for the git runs Mako's main process makes in a
-// folder an agent can write to (today the Reviewer's review diff). Every such run:
+// folder an agent can write to (the Reviewer's review diff and the agents' branch status,
+// app/branch-status.js). Every such run:
 //
 // - gets a minimal environment (gitEnv): only what git needs to find itself, the user's and the
 //   system's config and a temp folder; no token or key from main's environment and no inherited

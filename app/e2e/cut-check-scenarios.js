@@ -82,6 +82,13 @@ async function mainErrors(m, alsoExpected) {
   });
 }
 
+// Two paths name the same folder. .native expands Windows 8.3 short names (the runner's temp
+// folder has one).
+function samePath(a, b) {
+  const f = (p) => { try { p = fs.realpathSync.native(p); } catch { /* compare as given */ } return process.platform === 'win32' ? p.toLowerCase() : p; };
+  return typeof a === 'string' && typeof b === 'string' && f(a) === f(b);
+}
+
 function sessionRecord(sessionId, worktree, ageMs, extra) {
   const at = new Date(Date.now() - ageMs).toISOString();
   return Object.assign({
@@ -152,7 +159,7 @@ const SCENARIOS = [
   {
     id: 'three-tab-shell',
     steps: [81],
-    title: 'the three tabs, Ctrl K to Logs, Esc, a repo emblem, and the old-layout setting held after a restart',
+    title: 'the two tabs (the aquarium hidden, #728), Ctrl K to Logs, Esc, a repo emblem, and the old-layout setting held after a restart',
     async run(ctx) {
       const alpha = ctx.repo('alpha');
       const beta = ctx.repo('beta');
@@ -163,8 +170,11 @@ const SCENARIOS = [
         tab: document.documentElement.getAttribute('data-mako-tab'),
         selected: (document.querySelector('[role=tab][aria-selected=true]') || {}).id || null,
       }));
-      ctx.check('it opens in the three-tab layout on the control room', JSON.stringify(await root()) === JSON.stringify({ layout: 'tabs', tab: 'control', selected: 'makoTab-control' }), JSON.stringify(await root()));
-      for (const t of ['brain', 'aquarium', 'control']) {
+      ctx.check('it opens in the tab layout on the control room', JSON.stringify(await root()) === JSON.stringify({ layout: 'tabs', tab: 'control', selected: 'makoTab-control' }), JSON.stringify(await root()));
+      // #728: the aquarium tab is hidden by default (D-163), so only two tabs are there.
+      const tabIds = await m.page.evaluate(() => Array.from(document.querySelectorAll('[role=tab]')).map((b) => b.getAttribute('data-mako-tab')));
+      ctx.check('the tab bar holds the brain tab and the control room, with no aquarium', JSON.stringify(tabIds) === JSON.stringify(['brain', 'control']), JSON.stringify(tabIds));
+      for (const t of ['brain', 'control']) {
         await m.page.click(`#makoTab-${t}`);
         const r = await root();
         const panelShown = await m.page.locator(`[role=tabpanel][aria-labelledby="makoTab-${t}"]`).first().isVisible();
@@ -497,11 +507,6 @@ const SCENARIOS = [
       const repo = ctx.agentWorktree(main, 'e2e-task');
       const memory = path.join(ctx.userData(), 'session-memory.json');
       const records = () => (fs.existsSync(memory) ? ctx.readJson(memory).records : []);
-      const samePath = (a, b) => {
-        // .native expands Windows 8.3 short names (the runner's temp folder has one).
-        const f = (p) => { try { p = fs.realpathSync.native(p); } catch { /* compare as given */ } return process.platform === 'win32' ? p.toLowerCase() : p; };
-        return typeof a === 'string' && typeof b === 'string' && f(a) === f(b);
-      };
       const argAfter = (argv, flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
       const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
       const waitCalls = async (n) => {
@@ -637,12 +642,250 @@ const SCENARIOS = [
       ctx.check('Start fresh stops offering the old session', !!answered, JSON.stringify(records().find((r) => r.sessionId === otherId)));
       const reopened = await waitRecord((r) => r.sessionId === resumedId && r.stoppedAt === null);
       ctx.check('the resumed session\'s record is open again', !!reopened, JSON.stringify(records().find((r) => r.sessionId === resumedId)));
+      // S19 (2026-12-23): after the restart, both panes are open in the real window and the agent card
+      // still shows a real branch status. Each pane's status badge is checked in the stable copy below:
+      // the dev copy's pane-status controller is a stub that sends no view (app/instance-profile.js).
+      // Pictures of each view go to --artifacts, pass or fail.
+      // Panes are Dockview tabs, and Dockview keeps only the shown tab's content in the page, so each
+      // pane is read by clicking its tab. A tab whose content is not a Claude pane (the Library) is skipped.
+      const PANES = '#terminalGrid .term-pane, #terminalDock .term-pane';
+      const readPanes = async () => {
+        const out = [];
+        const tabs = await m.page.$$('.dv-tab');
+        // The old grid layout has no tabs: every pane is in the page, so one read takes them all.
+        for (const tab of (tabs.length ? tabs : [null])) {
+          if (tab) { await tab.click(); await new Promise((r) => setTimeout(r, 300)); }
+          const shown = await m.page.$$eval('.term-pane', (ps) => ps.filter((p) => p.offsetParent !== null).map((p) => {
+            const b = p.querySelector('.pane-status-badge');
+            return { name: ((p.querySelector('.name') || {}).textContent || ''),
+              badge: b ? { state: b.getAttribute('data-pane-status'), title: b.getAttribute('title') } : null };
+          }));
+          out.push(...shown.filter((x) => /^claude · /.test(x.name)));
+        }
+        return { tabs: tabs.length, panes: out };
+      };
+      const paneFacts = async () => ({
+        anywhere: await m.page.$$eval('.term-pane', (ns) => ns.map((n) => `${(n.querySelector('.name') || {}).textContent || '?'}@${(n.parentElement || {}).id || (n.parentElement || {}).className || '?'}`)),
+        stubCalls: calls().length,
+        log: ((await m.log()).match(/^\[(pty|resume|pane-status)[^\n]*/gm) || []).slice(-12),
+      });
+      await openView(m, 'terminals');
+      await m.waitFor((sel) => document.querySelectorAll(sel).length >= 1, PANES, 'a pane after the restart').catch(() => {});
+      const devPanes = await readPanes();
+      if (ctx.opts.artifactsDir) {
+        fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-after-restart-panes.png'), timeout: 10000 });
+      }
+      ctx.check('after the restart both panes are open, each in its own tab (the resumed one and the fresh one)', devPanes.panes.length === 2,
+        JSON.stringify({ devPanes, facts: await paneFacts() }));
+      await openView(m, 'agents');
+      const branchAgain = await m.waitFor(() => {
+        const nodes = [...document.querySelectorAll('#agentGrid .branch-status')];
+        return nodes.length > 0 && nodes.every((n) => !['loading', 'error'].includes(n.getAttribute('data-state')));
+      }, null, 'the agent\'s branch status after the restart').then(() => true, () => false);
+      const branchAfter = await m.page.$$eval('#agentGrid .branch-status', (ns) => ns.map((n) => ({ state: n.getAttribute('data-state'), text: n.textContent, title: n.getAttribute('title') })));
+      if (ctx.opts.artifactsDir) {
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-after-restart-agents.png'), timeout: 10000 });
+      }
+      ctx.check('after the restart the agent card still shows a real branch status, not "status unavailable"', branchAgain
+        && branchAfter.length > 0 && branchAfter.every((n) => n.state !== 'error' && !/status unavailable/.test(n.text)), JSON.stringify(branchAfter));
+      ctx.check('after the restart it still counts the agent\'s one changed file', branchAfter.some((n) => /1 changed/.test(n.text)), JSON.stringify(branchAfter));
       // A test profile holds no ABlueAgent token, and Mako says so once on an agent pane (S06).
       const NO_TOKEN = /^\[main error\] Agent pane started WITHOUT the ABlueAgent token: /;
       ctx.check('Logs warn once that the agent pane has no ABlueAgent token (none in a test profile)',
         ((await m.log()).match(/Agent pane started WITHOUT the ABlueAgent token/g) || []).length === 1);
       const errs = await mainErrors(m, [NO_TOKEN]);
       ctx.check('no other [main error] line in Logs', errs.length === 0, errs.join(' | '));
+      await m.close();
+
+      // S19 (2026-12-23): the same restart in the stable copy, the one Blue runs, whose real
+      // pane-status controller gives every pane a view. With the hooks not set up in this profile,
+      // the true state of each resumed or restarted pane is `unknown`, because it was opened without
+      // them (pane-status-controller.js refuseEnrollment). A pane with no badge, or with a state
+      // carried over from before the restart, fails here.
+      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: main, authority: 'medium' }, 'stable');
+      const stableMemory = path.join(ctx.userData('stable'), 'session-memory.json');
+      const stableRecords = () => (fs.existsSync(stableMemory) ? ctx.readJson(stableMemory).records : []);
+      m = await ctx.launch({ instance: 'stable' });
+      await setLevel('medium');
+      const sBase = calls().length;
+      await openClaude();
+      await waitCalls(sBase + 1);
+      await openClaude();
+      const sTwo = (await waitCalls(sBase + 2)).slice(sBase);
+      const sIds = sTwo.map((c) => argAfter(c.argv, '--session-id'));
+      ctx.check('stable: two Claude panes are open', sTwo.length === 2 && sIds.every((x) => UUID.test(x || '')), JSON.stringify(sIds));
+      await m.close();
+      ctx.check('stable: closing Mako with them open records "mako-closed"',
+        stableRecords().filter((r) => sIds.includes(r.sessionId) && r.stopReason === 'mako-closed').length === 2, JSON.stringify(stableRecords().map((r) => r.stopReason)));
+      m = await ctx.launch({ instance: 'stable' });
+      await openView(m, 'terminals');
+      const sOffer = await m.waitFor(() => document.querySelectorAll('#resumeHost button').length >= 4, null, 'the stable offer')
+        .then(() => true, () => false);
+      ctx.check('stable: after a restart the offer lists both panes', sOffer, JSON.stringify(await m.page.$$eval('#resumeHost button', (ns) => ns.map((n) => n.textContent))));
+      if (sOffer) {
+        const sAfter = calls().length;
+        await m.page.locator('#resumeHost button:text-is("Resume")').first().click();
+        await waitCalls(sAfter + 1);
+        await m.page.locator('#resumeHost button:text-is("Start fresh")').first().click();
+        await waitCalls(sAfter + 2);
+      }
+      await m.waitFor((sel) => document.querySelectorAll(sel).length >= 1, PANES, 'a stable pane after the restart').catch(() => {});
+      const stablePanes = await readPanes();
+      const badges = stablePanes.panes.map((x) => x.badge);
+      if (ctx.opts.artifactsDir) {
+        fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-stable-after-restart.png'), timeout: 10000 });
+      }
+      ctx.check('stable: after the restart each of the two panes shows its own status badge', badges.length === 2 && badges.every(Boolean),
+        JSON.stringify({ stablePanes, facts: await paneFacts() }));
+      ctx.check('stable: each badge says what is true: unknown, because the pane was opened without the hooks',
+        badges.length === 2 && badges.every((b) => b && b.state === 'unknown' && /opened while pane status was not on/.test(b.title || '')), JSON.stringify(badges));
+      const sErrs = await mainErrors(m, [NO_TOKEN]);
+      ctx.check('stable: no [main error] line in Logs beyond the token warning', sErrs.length === 0, sErrs.join(' | '));
+    },
+  },
+  {
+    // Issue #388: the one part of cut step 73 a runner can do. Step 73 asked Blue to "close its pane
+    // while it is downloading" and check "that no mako-claude-video- folder is left in %TEMP%". The
+    // real chain runs here: the pane's ✕, the cancel IPC, main's abort, taskkill on the downloader's
+    // tree and the folder's removal. Only the helper programs are stubs (stubs/video-tools-stub.cs).
+    id: 'video-scout-close-cleans-up',
+    steps: [73],
+    title: 'closing a Claude Video Scout pane while it downloads stops the downloader and leaves no mako-claude-video- folder',
+    skipReason: () => (process.platform === 'win32' ? null : 'needs Windows: Video Scout finds its tools only at fixed .exe paths, and the stub is compiled with Windows PowerShell'),
+    async run(ctx) {
+      const helpers = require('../helper-programs.js');
+      const build = path.join(ctx.paths.root, 'stub-build');
+      fs.mkdirSync(build, { recursive: true });
+      const exe = path.join(build, 'video-tools-stub.exe');
+      const source = path.join(__dirname, 'stubs', 'video-tools-stub.cs');
+      // Single quotes in PowerShell take the paths literally; a quote inside one is doubled.
+      const q = (p) => `'${p.replace(/'/g, "''")}'`;
+      const r = helpers.spawnSync(helpers.path('powershell'), ['-NoProfile', '-NonInteractive', '-Command',
+        `$ErrorActionPreference = 'Stop'; Add-Type -Path ${q(source)} -OutputAssembly ${q(exe)} -OutputType ConsoleApplication`],
+      { encoding: 'utf8', timeout: 120000, windowsHide: true });
+      if (!ctx.check('Windows PowerShell compiled the stub helper program', r.status === 0 && fs.existsSync(exe),
+        `exit ${r.status}: ${String(r.stderr || r.stdout || (r.error && r.error.message) || '').slice(0, 300)}`)) return;
+      // The first fixed paths app/helper-programs.js looks at: claude under the scenario's own
+      // USERPROFILE (ctx.launch points it there), the others under the scenario's own first Program
+      // Files root (programRoot below), so a yt-dlp or FFmpeg installed on the PC is never run.
+      // FFmpeg is only looked up, never run: the run is closed during the download.
+      const programRoot = path.join(ctx.paths.root, 'program-files');
+      const claudeDir = path.join(ctx.paths.home, '.local', 'bin');
+      const ytDir = path.join(programRoot, 'yt-dlp');
+      const ffDir = path.join(programRoot, 'FFmpeg', 'bin');
+      const stubs = [[claudeDir, 'claude'], [ytDir, 'yt-dlp'], [ffDir, 'ffprobe'], [ffDir, 'ffmpeg']];
+      for (const [dir, name] of stubs) {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.copyFileSync(exe, path.join(dir, `${name}.exe`));
+      }
+      // The same lookup main makes, with the folders ctx.launch gives it (cut-checks.js, programRoot):
+      // each tool must be a stub, and Git must still be found outside the scenario's folder.
+      const env = Object.fromEntries(Object.entries(process.env)
+        .filter(([k]) => !/^(ProgramW6432|ProgramFiles|ProgramFiles\(x86\))$/i.test(k)));
+      Object.assign(env, { USERPROFILE: ctx.paths.home, LOCALAPPDATA: ctx.paths.local, APPDATA: ctx.paths.appData,
+        ProgramW6432: programRoot, ProgramFiles: programRoot, 'ProgramFiles(x86)': require('./cut-checks.js').programFiles64() });
+      const lookup = helpers.createHelperPrograms({ env });
+      const found = stubs.map(([dir, name]) => [name, path.join(dir, `${name}.exe`), lookup.path(name)]);
+      if (!ctx.check('Mako finds the stub copy of each Video Scout tool first', found.every(([, want, got]) => samePath(want, got)),
+        JSON.stringify(found))) return;
+      const git = lookup.resolve('git');
+      if (!ctx.check('Mako still finds the real Git, outside the scenario folder', git.ok && !samePath(path.dirname(path.dirname(path.dirname(git.exe))), programRoot),
+        JSON.stringify(git))) return;
+      const stubCalls = () => [claudeDir, ytDir, ffDir].flatMap((dir) => {
+        const file = path.join(dir, 'video-stub.log');
+        if (!fs.existsSync(file)) return [];
+        // Only whole lines: a stub may be half-way through writing the last one.
+        const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+        lines.pop();
+        return lines.filter(Boolean).map((l) => {
+          const [name, pid, cwd, args] = l.split('\t');
+          return { name, pid: Number(pid), cwd, args: args || '' };
+        });
+      });
+      const temp = path.join(ctx.paths.root, 'temp');
+      fs.mkdirSync(temp, { recursive: true });
+      const runFolders = () => fs.readdirSync(temp).filter((n) => n.startsWith('mako-claude-video-'));
+
+      const repo = ctx.repo('alpha');
+      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo });
+      const m = await ctx.launch({ tempDir: temp, programRoot });
+      // os.tmpdir() reads TEMP and TMP, as app.getPath('temp') does; require isn't a global there.
+      const tmpdir = await m.app.evaluate(({ app }) => app.getPath('temp'));
+      ctx.check('the copy uses the scenario\'s own temporary folder', samePath(tmpdir, temp), tmpdir);
+      await m.waitFor(() => typeof document.getElementById('newAgent').onclick === 'function', null, 'New agent');
+      await m.page.click('#newAgent');
+      await m.page.click('.role-choices .choice[data-role="video-scout"]');
+      await m.page.selectOption('#videoProviderSelect', 'claude');
+      await m.page.fill('#taskName', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ');
+      await m.page.click('#modalCreate');
+
+      // Wait for the stub downloader's line in the log (the download has `-o`; the lookup has --simulate).
+      let download = null;
+      for (const until = Date.now() + STEP_MS; !download && Date.now() < until;) {
+        download = stubCalls().find((c) => c.name === 'yt-dlp' && !/--simulate/.test(c.args) && / -o /.test(` ${c.args} `)) || null;
+        if (!download) await new Promise((res) => setTimeout(res, 200));
+      }
+      const paneText = () => m.page.evaluate(() => Array.from(document.querySelectorAll('.term-pane'))
+        .map((p) => p.textContent).join(' | ').slice(-600));
+      if (!ctx.check('the run reached the download (the stub yt-dlp was started without --simulate)', !!download,
+        `stub calls ${JSON.stringify(stubCalls())}; panes: ${await paneText()}`)) return;
+      const calls = stubCalls();
+      ctx.check('Video Scout checked the Claude sign-in first (claude auth status --json)',
+        calls.some((c) => c.name === 'claude' && /\bauth status --json\b/.test(c.args)), JSON.stringify(calls));
+      const folders = runFolders();
+      ctx.check('one mako-claude-video- folder exists while it downloads', folders.length === 1, JSON.stringify(folders));
+      ctx.check('the downloader works inside it', folders.length === 1 && samePath(download.cwd, path.join(temp, folders[0], 'download')), download.cwd);
+
+      // Only a downloader still running proves the close stops it, so check that first. ESRCH alone
+      // means gone; any other error (a bad process ID) fails the check instead of passing it.
+      const alive = (pid) => {
+        try { process.kill(pid, 0); return true; } catch (e) {
+          if (e.code === 'EPERM') return true;
+          if (e.code === 'ESRCH') return false;
+          throw e;
+        }
+      };
+      if (!ctx.check('the stub downloader is still running before the close', Number.isInteger(download.pid) && download.pid > 0 && alive(download.pid),
+        JSON.stringify(download))) return;
+      let partial = false;
+      for (const until = Date.now() + STEP_MS; !partial && Date.now() < until;) {
+        partial = fs.existsSync(path.join(download.cwd, 'video.mp4.part'));
+        if (!partial) await new Promise((res) => setTimeout(res, 200));
+      }
+      if (!ctx.check('its partial download is in the run folder', partial, download.cwd)) return;
+
+      // What Blue would do: open the Terminals view and click the Video Scout pane's ✕.
+      await openView(m, 'terminals');
+      const scoutPanes = m.page.locator('.term-pane', { has: m.page.locator('.term-head', { hasText: 'Video Scout' }) });
+      if (!ctx.check('one Video Scout pane is open', (await scoutPanes.count()) === 1, await paneText())) return;
+      await scoutPanes.first().locator('.term-head .x').first().click();
+      let state = null;
+      for (const until = Date.now() + STEP_MS; Date.now() < until;) {
+        state = { folders: runFolders(), downloaderAlive: alive(download.pid) };
+        if (state.folders.length === 0 && !state.downloaderAlive) break;
+        await new Promise((res) => setTimeout(res, 200));
+      }
+      ctx.check('closing the pane stops the stub downloader (its process is gone)', state && !state.downloaderAlive, JSON.stringify(state));
+      ctx.check('no mako-claude-video- folder is left in the temporary folder', state && state.folders.length === 0, JSON.stringify(state));
+      const panes = await scoutPanes.count();
+      ctx.check('the pane is gone', panes === 0, `${panes} pane(s)`);
+      ctx.check('nothing was sent to Claude (claude ran only for its sign-in check)',
+        stubCalls().filter((c) => c.name === 'claude').every((c) => /\bauth status --json\b/.test(c.args)), JSON.stringify(stubCalls()));
+      // One line says the downloader's tree was stopped. On main today it is a [main error] line,
+      // because "killed" is one of Logs' error words; #792 (issue #776) makes it a routine [main] line
+      // that names Video Scout. Either form, exactly once, so this check holds whichever merges
+      // first. Only that line is excused from the [main error] check below; nothing else is.
+      const KILLED = /^\[main error\] \[TIMING \+\d+ms\] \[process-tree\] pane close: tree killed for 1 pane\(s\)$/;
+      const STOPPED = /^\[main\] \[TIMING \+\d+ms\] \[process-tree\] Video Scout: process tree stopped for 1 process$/;
+      const log = await m.log();
+      const killLines = log.split(/\r?\n/).filter((l) => KILLED.test(l) || STOPPED.test(l));
+      ctx.check('Logs say the downloader\'s process tree was stopped, once ("[process-tree] pane close: tree killed for 1 pane(s)", or after #776 "[process-tree] Video Scout: process tree stopped for 1 process")',
+        killLines.length === 1, log.slice(-400));
+      const errs = await mainErrors(m, [KILLED]);
+      ctx.check('no other [main error] line in Logs (a cancel by the user is not an error)', errs.length === 0, errs.join(' | '));
+      ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
     },
   },
 ];

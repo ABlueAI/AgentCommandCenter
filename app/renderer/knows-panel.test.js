@@ -79,6 +79,10 @@ process.stdout.write('knows-panel: the sections, from a fixture vault\n');
   assert(opens.every((n) => n.textContent === 'Open'), 'labelled Open');
   opens[0].fire('click', code('click'));
   eq(hd.calls, [], 'a click from code opens nothing');
+  opens[0].fire('click', { isTrusted: true, preventDefault() {} });
+  eq(hd.calls, [], '#779: a trusted event with no type opens nothing');
+  opens[0].fire('click', blue('mousedown'));
+  eq(hd.calls, [], '#779: a trusted event that is not a click opens nothing');
   opens[0].fire('click', blue('click'));
   eq(hd.calls, [['open', opens[0].getAttribute('data-link')]], "Blue's click opens the line's link");
 }
@@ -127,6 +131,8 @@ process.stdout.write('knows-panel: search finds a planted note; the topic box by
   input.value = 'narwhal';
   form.fire('submit', code('submit'));
   eq(hd.calls, [], 'a submit from code searches nothing');
+  form.fire('submit', blue('click'));
+  eq(hd.calls, [], '#779: a trusted event that is not a submit searches nothing');
   form.fire('submit', blue('submit'));
   const results = panel.all((n) => n.className === 'mk-knows-results-host')[0];
   assert(results.textContent.includes('Notes/Planted: the narwhal index'), 'the planted note is found and shown');
@@ -139,6 +145,8 @@ process.stdout.write('knows-panel: search finds a planted note; the topic box by
   tInput.value = 'new topic: Narwhal index';
   tForm.fire('submit', code('submit'));
   eq(hd.calls.filter((c) => c[0] === 'phrase'), [], 'a phrase submitted by code does nothing');
+  tForm.fire('submit', blue('click'));
+  eq(hd.calls.filter((c) => c[0] === 'phrase'), [], '#779: a trusted event that is not a submit sends no phrase');
   tForm.fire('submit', blue('submit'));
   eq([note.textContent, tInput.value], ['New topic "Narwhal index".', ''], '"new topic" works, and the box clears');
   tInput.value = 'new topic: Narwhal index';
@@ -166,6 +174,8 @@ process.stdout.write('knows-panel: a refused vault is named, never an empty pane
   const choose = box.all((n) => n.textContent === 'Choose vault folder')[0];
   choose.fire('click', code('click'));
   eq(hd.calls, [], 'choose-vault from code does nothing');
+  choose.fire('click', blue('mousedown'));
+  eq(hd.calls, [], '#779: a trusted event that is not a click chooses no vault');
   choose.fire('click', blue('click'));
   eq(hd.calls, [['choose']], "Blue's click opens the folder picker");
   const notSet = P.renderKnows(doc, { ok: false, reason: 'vault-not-set', path: '', detail: 'no vault folder chosen yet' }, hd);

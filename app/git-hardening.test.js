@@ -1,6 +1,7 @@
 'use strict';
 // Run: node app/git-hardening.test.js
-// Issue #366: review-diff's git runs get a minimal environment and fixed settings. The last test
+// Issue #366: review-diff's git runs (and branch status's, app/branch-status.test.js) get a minimal
+// environment and fixed settings. The last test
 // sets commands in a real repository's config and attributes, shows plain git runs each of them,
 // then runs the real review-diff handler. Hooks are pinned at the environment level only.
 

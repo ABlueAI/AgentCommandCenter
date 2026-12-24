@@ -354,7 +354,7 @@ assert(!rulesFlat.includes('(one level only)'), 'AGENTS.md no longer limits buil
 const lanes = [
   ['A PR may bundle up to 5 closely related issues, or one plan row plus its direct follow-ups, when its one "What and why" line states that bundle as its scope (D-116;', 'one scope per PR allows a bundle of up to 5 issues or a row plus its follow-ups'],
   ['a bundle is one scope for this loop, and the run caps below are unchanged.', 'a bundle keeps the review loop and its run caps'],
-  ['**Build lanes** (D-116; Blue, 2026-12-08: "yes to all"). The main build lanes run as cloud sessions that the daily main chat starts and restarts, with Mako panes as extra capacity; the main chat may start lanes without asking until each 5-hour window is about 95% used.', 'lanes are cloud sessions the main chat starts, up to about 95% of each window'],
+  ['**Build lanes** (D-116; Blue, 2026-12-08: "yes to all"). The main build lanes run as cloud sessions that the daily main chat starts and restarts, with Mako panes as extra capacity; the main chat may start lanes without asking within the build mode ("Build modes" below).', 'lanes are cloud sessions the main chat starts, within the build mode (S95)'],
   ['A lane works as the agent account under every rule in this file. The main chat starts no lane while the all-day runner routine is paused, and tells its running lanes to stop when it is; a lane ends its turn when Blue or the main chat tells it to stop', 'a lane keeps every rule and stops with the runner routine'],
   ['a lane never ends its turn while an item in its queue is actionable.', 'a lane never ends its turn with work left'],
   ['A full stop is both routines paused; build lanes stop with them ("Who does what", "Build lanes"; a lane that can\'t read the routines stops when the main chat or Blue tells it to).', 'a full stop still stops the lanes, those that can\'t read the routines included'],
@@ -368,6 +368,29 @@ const lanes = [
   ['A build lane ("Who does what", D-116) may do the same remaining builder steps on a `claude/` or `codex/` PR from a branch in this repository, opened by an agent login, whose builder has ended (no push or comment on it for 2 hours), within the same guards, apart from the per-fire limit; never on a fork PR.', 'Who waits: a lane may finish an ended builder\'s PR within Job E\'s guards, never a fork'],
 ];
 for (const [text, label] of lanes) assert(rulesFlat.includes(text), `AGENTS.md lanes: ${label}`);
+// S95 (D-117): build modes cap lanes, build-ahead depth and bundles, and set the sweeper's schedule.
+const modes = [
+  ['**Build modes** (S95; D-117, Blue, 2026-12-08: "make it a mode with a guaranteed end").', 'names the rule and its decision'],
+  ['**Off**: no lane, build-ahead or bundle; open PRs wait.', 'off: no lane, no build-ahead, no bundles'],
+  ['**Steady**, the default: up to 2 lanes; own PRs, then `READY` rows; build-ahead one level; no bundles; usage under about 50% of each 5-hour window.', 'steady is the default, with its limits'],
+  ['**Full tilt**: up to 6 lanes; the full lane queue; build-ahead two levels; bundles of up to 5 issues; usage about 95%.', 'full tilt, with its limits'],
+  ['Off and full tilt end on a set day, then drop to steady.', 'off and full tilt end and drop to steady'],
+  ['The PR sweeper runs hourly in full tilt, else every 6 hours (docs/SWEEPER.md "Schedule").', 'the sweeper\'s schedule follows the mode'],
+  ['The mode in force caps every lane count, build-ahead level and bundle size in this file.', 'the mode caps every other number'],
+  ['a mode it can\'t read, or hasn\'t applied, is a `NOT READY` line and starts no new lane.', 'an unreadable or unapplied mode is a NOT READY line and starts no lane'],
+  ['The scheduled cloud workers run in full tilt until Wednesday 2026-12-30, 1:00 PM Eastern (D-174, D-175), then in the mode their stored prompt names, else steady.', 'the scheduled workers run in full tilt until 2026-12-30 1 PM, then their prompt\'s mode, else steady'],
+  ['main chat may start lanes without asking within the build mode ("Build modes" below).', 'the lane count follows the mode'],
+];
+for (const [text, label] of modes) assert(rulesFlat.includes(text), `AGENTS.md build modes: ${label}`);
+assert(rulesFlat.includes('`app/build-mode-read.js` (its header says how)') && fs.existsSync(path.join(__dirname, 'build-mode-read.js'))
+  && /node app\/build-mode-read\.js --file <build-modes\.json> --repo <name> --applied <name>=<mode it applied>/.test(read('app', 'build-mode-read.js'))
+  && read('app', 'build-mode-read.js').includes('%APPDATA%\\command-center\\build-modes.json'),
+'AGENTS.md names the mode reader; its header gives the command line and the file path');
+const decisionsModes = read('docs', 'DECISIONS.md');
+assert(decisionsModes.includes('"we run full tilt till wednesday 12/30 at 1pm EST"') && decisionsModes.includes('"we need to be in full tilt running as hard as we can"'),
+  'docs/DECISIONS.md records D-174 and D-175 in Blue\'s words');
+assert(read('docs', 'SWEEPER.md').replace(/\s+/g, ' ').includes('**Build modes (S95; AGENTS.md "Build modes").** Once S95 is merged, this schedule follows the build mode of this repository: hourly at :37 Eastern in full tilt, the default above in off and steady.'),
+  'docs/SWEEPER.md "Schedule" follows the build mode');
 const decisionsText = read('docs', 'DECISIONS.md');
 assert(decisionsText.includes('**D-116: self-running lanes.**') && decisionsText.includes('This replaces D-115\'s "One level only".'),
   'docs/DECISIONS.md has the D-116 entry AGENTS.md cites, replacing D-115\'s one level');
@@ -499,6 +522,15 @@ for (const [block, text, label] of usageMustHave) assert(block.includes(text), `
     && rule.includes('in its "Decisions Blue must make" line with the recommendation "tell the main chat to set the sweeper back to its default schedule"')
     && rule.includes('that is an edit to its body, not a push'),
     'sweeper schedule check (#522, review run 1): the notice also reaches Blue through the status PR he reads, not only the fire\'s report');
+  assert(rule.includes('unless the build mode is full tilt: the latest read-back under "Build modes" in docs/SWEEPER.md "Schedule" names full tilt with an end date the kept date hasn\'t passed, on `main` or in an open PR from a branch in this repository, opened by an agent login, that adds that read-back')
+    && rule.includes('unless the build mode is full tilt or this fire was started by hand, an hourly schedule was never set back'),
+    'sweeper schedule check (S95): an hourly fire in a recorded full tilt, merged or in an open read-back PR, is no false alarm');
+  {
+    const schedAt2 = sweeper.indexOf('## Schedule (');
+    const sched2 = schedAt2 === -1 ? '' : sweeper.slice(schedAt2, sweeper.indexOf('\n## ', schedAt2 + 1));
+    assert(sched2.includes('A\n  main chat that can\'t read the mode sets the schedule back to the 6-hour default (never carrying\n  on hourly in the last mode it read)'),
+      'sweeper "Schedule" (S95): a main chat that can\'t read the mode sets the 6-hour default');
+  }
   assert(rule.includes('every job runs as usual') && rule.includes('never reads this file, so it can\'t add the line')
     && rule.includes('a stretch with no changes shows nothing'),
     'sweeper schedule check (#522): it skips no job, and it states the idle-fire gap');

@@ -3,6 +3,33 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-23: full tilt for the scheduled workers, until 2026-12-30 1 PM Eastern (D-174, D-175)
+
+Blue said these in his main Mako chat on 2026-12-22 and 2026-12-23. They reached PR #667 (S95, the
+build mode switch) through the stored prompt of the scheduled cloud worker F, which quotes them
+(not verified as typed in this session). Merging PR #667 records them; the scheduled workers
+already run this way. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-174: full tilt is back on, with six scheduled workers.** The scheduled cloud workers build and fix at the same time, as many as the plan allows; Blue said yes to six workers. | "we need to be in full tilt running as hard as we can"; "run 8 lanes for all i care, we need to maximize this moment in time"; and yes to six workers (2026-12-22, main chat; relayed). "get the lanes moving again as well. we build and fix at the same time" (2026-12-22; relayed). |
+| **D-175: full tilt ends Wednesday 2026-12-30 at 1:00 PM Eastern.** After it the scheduled cloud workers run in the mode their stored prompt names, else steady. | "we run full tilt till wednesday 12/30 at 1pm EST" (2026-12-23, main chat; relayed) |
+| **🤖 Claude decided: the 1 PM end is applied by hand.** The top-bar switch keeps whole days only (a mode holds through its end day, Eastern), so it can't hold a 1 PM end. Mako main ends full tilt by hand at that time; PR #667 adds no time to the switch. | Builder's reading of D-175 and S95's whole-day end dates. |
+
+## 2026-12-22: worker E's plan-row audit (proposed, pending Blue)
+
+Blue, 2026-12-22, on PR #674 (a comment by `ABlueAI`): "Treat a plan row marked IN PROGRESS whose PR
+has merged or closed, with no open PR, as ready for its unfinished Done-when parts: build them in a
+new PR, or mark the row DONE with evidence." PR #738 (worker E) applies it to S18, S20, S47, S62,
+S69 and S74; its PR body has the evidence table. Merging PR #738 approves the lines below. 🤖
+marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **🤖 Claude decided: S69 is DONE with four checks.** S69's "Done when" asks for a check for each of five Trail of Bits ideas; check E (fp-check) was removed by PR #586 (merged 2026-12-10) after it lost the measured test D-125 requires (issue #552). The row is `DONE (#302)` and check E is not rebuilt. | none (builder's reading; D-125 is "Yes, add the rule", 2026-12-07) |
+| **🤖 Claude decided: S62 and S18 are left as they are on `main`** (corrected 2026-12-23, twice; the PR first proposed S62 `DONE` and S18 `NEEDS BLUE`). When this audit ran, S62's unit test passed (`app/merge-history.test.js`) but no app file loaded `app/merge-history.js`, and S18's brain tab still said the brief and the merged-PR history were to come. #769 (S18, merged 2026-12-23) has since wired both: `app/main.js` now loads S62's store and the brain tab shows the brief and this week's merges. This PR changes neither row's status (S18 `IN PROGRESS (#769)`, S62 `IN PROGRESS (#288)` on `main`); a later audit judges them against their "Done when" in the running app, not only by a passing test. | Blue's main chat, checking PR #738 on 2026-12-22, relayed in worker E's prompt (not verified as Blue's own words): S62 is not done because "no file in the app loads app/merge-history.js"; worker E's prompt, 2026-12-23: "Keep S62 and S18 IN PROGRESS until #769, which loads app/merge-history.js, has merged." |
+| **🤖 Claude decided: S98's Needs and region count.** S98 (the star map on the shark) waits for all three S80 PRs (the Composer pane; #733 is part 1 of 3, then the wiring and the app's PR steps), not only #733. Its 8 to 16 regions may include empty ones: Blue need not have a project for every region, and a region with no project shows empty, not refused. | worker E's prompt, 2026-12-23 (not verified as Blue's own words): "S98's Needs say that it waits for all three S80 PRs, not only #733, and its region count allows empty regions." |
+
 ## 2026-12-22: every PR shows its depth check, and every reviewer checks it (D-171)
 
 Blue typed these on 2026-12-22 to his main chat, relayed by his main chat to the one-off cloud
@@ -102,6 +129,7 @@ Blue's.
 | **🤖 Claude decided: the star cap's number is chosen in S98's own PR.** Blue said to limit the stars per project without giving a number; the row requires a cap and a visible note when stars are left out, and leaves the number to S98's builder, who measures it against the 30 fps check. | Builder's reading of "limit the stars per project". |
 | **🤖 Claude decided: S98's Needs, lane and tests.** S98 needs S18 (it replaces S18's task nodes around the shark), S80 (Blue's word, 2026-12-23) and S82 (it reads the vault as S82 does), runs in lane B after S82, and its done-when lists model-free tests for each part of Blue's design. Its PR updates docs/DESIGN-BRIEF-1.1.md's "Not in 1.1" line on zooming into a star. | Builder's reading of D-166. |
 | **🤖 Claude decided: the Brain day (checklist step 104) no longer waits for S20.** Its condition "S20 (the aquarium) merged" was met by PR #322 on 2026-12-03; after D-163 it waits for S18 and S19 only, and is a day of real work in the new tabs. It never waited for the old layout's removal, which itself needs Blue's working days on the new layout. | Builder's reading of D-163 against step 104. |
+| **🤖 Claude decided (issue #728, 2026-12-23): the aquarium tab is hidden, not removed.** Issue #728's recommended option, built under default go (D-085) with Blue's merge as his answer: the tab bar and Ctrl K show only the brain tab and the control room; the aquarium's code and tests stay, and a hand-set `"uiShowAquarium": true` in settings.json (a key the app can't write) brings it back. Checklist step 55 is closed as not needed for 1.1. | Builder's reading of D-163 ("for now, I don't see any reason we need to have it"; "Maybe in a future, we'll add it back"). |
 | **🤖 Claude decided: checklist step 55 (the aquarium trial on H1) is left as it is in this PR.** It asks for nothing until a PR asks for it, and the follow-up issue on removing or hiding the tab decides whether it is closed. | Builder's reading; the hand-off listed the files to change. |
 
 ## 2026-12-19: the approved shark's own code goes into Mako (D-162)

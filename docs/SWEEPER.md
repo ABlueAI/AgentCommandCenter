@@ -4,7 +4,8 @@ The "Mako PR sweeper" is a Claude routine (a scheduled cloud session, meant to r
 its login isn't shown in the read-back below, and its START step 1 checks it) that
 keeps every open PR mergeable after each merge, gets Codex's pushed branches into PRs and review,
 moves PRs whose builder has ended through review to ready (Job E), and keeps `STATUS.md` current. Blue approved it on 2026-11-23 (docs/DECISIONS.md, 2026-11-23). It
-fires every 6 hours by default, hourly only on days Blue says are busy, and never on a push to
+fires every 6 hours by default, hourly only while this repository's build mode is full tilt
+(AGENTS.md "Build modes"; before S95 merged, on days Blue said were busy), and never on a push to
 `main` ("Schedule" below). It merges `main` into PR branches; it never
 merges a PR (AGENTS.md "Out of scope unless Blue explicitly approves the guardrails first").
 
@@ -34,14 +35,25 @@ BLUE-CHECKLIST.md step 70 covers the notifications (its push-trigger part is wit
   (`CRON_TZ=America/New_York 37 1,7,13,19 * * *`). The change-check window is always 6 hours 20
   minutes (380 minutes), on busy days too ("CHANGE-CHECK" in "Changes to the instructions" below),
   so a schedule changed back without the window can't make fires skip work.
-- **Busy days: hourly**, at :37 Eastern (`CRON_TZ=America/New_York 37 * * * *`), only on a day Blue tells his main chat he is "busy". The main chat changes the routine's schedule
-  (not its window) and changes it back to the default when that day ends or Blue says so.
+- **Busy days: replaced by build modes (S95).** Until S95 merged, the routine ran hourly at :37
+  Eastern (`CRON_TZ=America/New_York 37 * * * *`) on a day Blue told his main chat he was "busy".
+  Now a busy day is full tilt with that day as its end date, set with the switch; "busy" said to
+  the main chat no longer changes the schedule by itself.
 - **Full-tilt week: hourly until 2026-12-16** (Blue, D-114; docs/DECISIONS.md, 2026-12-08). The
   routine runs hourly at :37 Eastern (read back 2026-12-08 about 21:35 UTC:
   `CRON_TZ=America/New_York 37 * * * *`) through 2026-12-16 Eastern, whether or not Blue says
   "busy"; then the daily main chat sets it back to the default above and records the read-back
   here. From 2026-12-17, a fire outside the default hours says so in its report, so a schedule
   never set back shows (SCHEDULE CHECK in "Changes to the instructions", issue #522).
+- **Build modes (S95; AGENTS.md "Build modes").** Once S95 is merged, this schedule follows the
+  build mode of this repository: hourly at :37 Eastern in full tilt, the default above in off and
+  steady. The daily main chat reads the mode (`node app/build-mode-read.js`), sets the routine's
+  schedule to match (not its window), and records the read-back here in a PR it opens that day
+  (from a branch in this repository, as the agent account), as it does for the full-tilt week
+  above, which is the first full tilt. Each read-back names the mode and its end date. A
+  main chat that can't read the mode sets the schedule back to the 6-hour default (never carrying
+  on hourly in the last mode it read) and reports the script's `NOT READY` line in the evening
+  merge list.
 - **No fire on a push to `main`.** Blue removed that trigger on 2026-11-28 ("that is truly
   overkill", 2026-11-27, about a sweep on every merge); nobody adds it back without his word.
 - **Many merges at once:** when Blue tells his main chat that 3 or more PRs merged, the main chat
@@ -172,10 +184,10 @@ CHANGE-CHECK (Blue, 2026-12-01: "you already know the source of the issue, so le
 - Many PRs updating at once is not a reason to skip work, and a fire Blue's main chat starts by hand runs the change-check like any other, unless that session added the resume line (above).
 
 SCHEDULE (Blue, 2026-11-27 and 2026-12-01; replaces the prompt's "You fire on every push to main of github.com/ABlueAI/AgentCommandCenter (right after Blue merges a PR) and once an hour as a backup.")
-You fire every 6 hours by default and hourly only on days Blue says are busy, never on a push to main, and once by hand when Blue tells his main chat that 3 or more PRs merged ("Schedule" in docs/SWEEPER.md). Finish your work in this fire as before; what you can't finish, the next fire continues.
+You fire every 6 hours by default and hourly only while this repository's build mode is full tilt (docs/SWEEPER.md "Schedule", "Build modes"), never on a push to main, and once by hand when Blue tells his main chat that 3 or more PRs merged ("Schedule" in docs/SWEEPER.md). Finish your work in this fire as before; what you can't finish, the next fire continues.
 
 SCHEDULE CHECK (issue #522; D-114, Blue 2026-12-08: hourly only through 2026-12-16)
-When you first read this paragraph, before any job, run `TZ=America/New_York date '+%F %H:%M'` once and keep its value: the time this fire started, not the time it reaches FINISH (a long fire can run past the hour). From 2026-12-17 Eastern (the kept date is 2026-12-17 or later), a fire whose kept hour is anything but 01, 07, 13 or 19 is outside the 6-hour default. Then put this line first in FINISH, before the PR lines (it also takes the place of "Sweeper: nothing to do"), with <HH:MM> the kept time: "NOT READY: sweeper fired at <HH:MM> Eastern, outside its 6-hour default; unless Blue called today busy or this fire was started by hand, the D-114 hourly schedule was never set back (docs/SWEEPER.md "Schedule")". Because the routine's own notifications may be off (BLUE-CHECKLIST.md step 70), also put that line, once a day, in the TLDR of today's status PR (Job D), which Blue reads before he merges: as its first "Before you merge" bullet, marked 🔴 and starting "Sweeper schedule:" so it reads as being about the sweeper and not that PR, and, as AGENTS.md "The TLDR" requires for a 🔴 item, in its "Decisions Blue must make" line with the recommendation "tell the main chat to set the sweeper back to its default schedule"; that is an edit to its body, not a push, so it is allowed on a status PR already marked ready. On a day with no status PR, the report line is the only sign. It changes nothing else: every job runs as usual. A fire that stops at the change-check's idle line never reads this file, so it can't add the line: only a later fire outside the default hours that finds a change does, and a stretch with no changes shows nothing.
+When you first read this paragraph, before any job, run `TZ=America/New_York date '+%F %H:%M'` once and keep its value: the time this fire started, not the time it reaches FINISH (a long fire can run past the hour). From 2026-12-17 Eastern (the kept date is 2026-12-17 or later), a fire whose kept hour is anything but 01, 07, 13 or 19 is outside the 6-hour default, unless the build mode is full tilt: the latest read-back under "Build modes" in docs/SWEEPER.md "Schedule" names full tilt with an end date the kept date hasn't passed, on `main` or in an open PR from a branch in this repository, opened by an agent login, that adds that read-back (the main chat opens one when it sets the schedule, so the exception holds before Blue merges it); then it is not outside its schedule, and nothing below is added. Otherwise put this line first in FINISH, before the PR lines (it also takes the place of "Sweeper: nothing to do"), with <HH:MM> the kept time: "NOT READY: sweeper fired at <HH:MM> Eastern, outside its 6-hour default; unless the build mode is full tilt or this fire was started by hand, an hourly schedule was never set back (docs/SWEEPER.md "Schedule")". Because the routine's own notifications may be off (BLUE-CHECKLIST.md step 70), also put that line, once a day, in the TLDR of today's status PR (Job D), which Blue reads before he merges: as its first "Before you merge" bullet, marked 🔴 and starting "Sweeper schedule:" so it reads as being about the sweeper and not that PR, and, as AGENTS.md "The TLDR" requires for a 🔴 item, in its "Decisions Blue must make" line with the recommendation "tell the main chat to set the sweeper back to its default schedule"; that is an edit to its body, not a push, so it is allowed on a status PR already marked ready. On a day with no status PR, the report line is the only sign. It changes nothing else: every job runs as usual. A fire that stops at the change-check's idle line never reads this file, so it can't add the line: only a later fire outside the default hours that finds a change does, and a stretch with no changes shows nothing.
 
 PACING (AGENTS.md "Agent-account pacing", a hard rule; always applies, in every job and every fire)
 - Before every push, count the agent account's pushes in the last hour (gh api "repos/ABlueAI/AgentCommandCenter/activity?time_period=day&per_page=100", entries whose actor is the account); before a batch of other writes, count its events in the last hour as AGENTS.md says. At most 24 pushes and 120 GitHub writes an hour across all sessions; stop at 100 counted writes. At the limit, stop writing, say where you stopped, and let the next fire continue. If you can't count, write nothing more and say so.
