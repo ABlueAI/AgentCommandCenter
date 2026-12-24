@@ -187,9 +187,10 @@
   // first, so they can't hide the word. A label is read twice and approves if either reading does
   // (#780): once skipping only symbols and round brackets (so "[ok]" still reads "ok"), and once
   // also skipping tags in square, curly or angle brackets and a leading "Word:" or "Word -"
-  // ("[Recommended] Allow", "{default} Yes", "<b>Yes</b>", "Recommended: Proceed").
+  // ("[Recommended] Allow", "{default} Yes", "<b>Yes</b>", "Recommended: Proceed"). A dash counts
+  // only after a space, so a hyphenated first word ("Re-run the tests") stays one word.
   const LEAD_SYMBOLS = /^(?:\([^)]*\)|[^A-Za-z])+/;
-  const LEAD_TAGS = /^(?:\([^)]*\)|\[[^\]]*\]|\{[^}]*\}|<[^>]*>|[A-Za-z]+\s*[:\-\u2013\u2014]|[^A-Za-z])+/;
+  const LEAD_TAGS = /^(?:\([^)]*\)|\[[^\]]*\]|\{[^}]*\}|<[^>]*>|[A-Za-z]+(?:\s*:|\s+[\-\u2013\u2014])|[^A-Za-z])+/;
   function approves(label) {
     const s = String(label || '');
     return APPROVING.test(s.replace(LEAD_SYMBOLS, '')) || APPROVING.test(s.replace(LEAD_TAGS, ''));

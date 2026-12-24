@@ -281,6 +281,7 @@ process.stdout.write('\ncard keys: only a digit the menu offered, or Esc\n');
   // #780: a tag in square, curly or angle brackets, or a leading "Word:" or "Word -", can't hide the word.
   eq(['[Recommended] Allow', '[default] Yes', '{recommended} Proceed', '<b>Yes</b>', '<Recommended> Run it', 'Recommended: Yes', 'Default - Allow once', 'Safe \u2014 Continue', '[1] [Recommended] Approve'].map(B.approves), [true, true, true, true, true, true, true, true, true], '#780: tagged approving choices are read as approving');
   eq(['[Recommended] No', '<b>No</b>', 'No - don\'t proceed', 'Note: none', '[a] Adapter', 'Option A uses a port'].map(B.approves), [false, false, false, false, false, false], '#780: and tagged refusals or plain choices still don\'t approve');
+  eq(['Re-run the tests', 'Dry-run only', 'Re-apply later', 'Pre-commit hook'].map(B.approves), [false, false, false, false], '#780: a hyphenated first word stays one word, not a "Word -" tag');
   {
     const t = B.buildTask(pane('tag', 'attention', { lines: ['Pick one', '❯ 1. [Recommended] Allow', '  2. No'] }), NOW);
     eq(t.prompt && t.prompt.kind, 'permission', '#780: a menu whose only approving choice is tagged is a permission');

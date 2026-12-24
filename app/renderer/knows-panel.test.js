@@ -145,6 +145,8 @@ process.stdout.write('knows-panel: search finds a planted note; the topic box by
   tInput.value = 'new topic: Narwhal index';
   tForm.fire('submit', code('submit'));
   eq(hd.calls.filter((c) => c[0] === 'phrase'), [], 'a phrase submitted by code does nothing');
+  tForm.fire('submit', blue('click'));
+  eq(hd.calls.filter((c) => c[0] === 'phrase'), [], '#779: a trusted event that is not a submit sends no phrase');
   tForm.fire('submit', blue('submit'));
   eq([note.textContent, tInput.value], ['New topic "Narwhal index".', ''], '"new topic" works, and the box clears');
   tInput.value = 'new topic: Narwhal index';
@@ -172,6 +174,8 @@ process.stdout.write('knows-panel: a refused vault is named, never an empty pane
   const choose = box.all((n) => n.textContent === 'Choose vault folder')[0];
   choose.fire('click', code('click'));
   eq(hd.calls, [], 'choose-vault from code does nothing');
+  choose.fire('click', blue('mousedown'));
+  eq(hd.calls, [], '#779: a trusted event that is not a click chooses no vault');
   choose.fire('click', blue('click'));
   eq(hd.calls, [['choose']], "Blue's click opens the folder picker");
   const notSet = P.renderKnows(doc, { ok: false, reason: 'vault-not-set', path: '', detail: 'no vault folder chosen yet' }, hd);
