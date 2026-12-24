@@ -85,8 +85,9 @@ if ($dirtyCount -gt 0 -or $unpushedCount -gt 0) {
 
 # Links inside the folder that Git doesn't track (a packages junction such as node_modules pointing
 # at the main copy, or a symbolic link an agent made): each is cut on its own, never followed, before
-# Git's remove (issue #810). Git for Windows 2.54 no longer follows a junction when it deletes a work
-# tree, but an older Git may follow one and delete the files it points at. The walk never goes
+# Git's remove (issue #810). By issue #810's reading of Git for Windows 2.54's notes (not verified
+# here), 2.54 no longer follows a junction when it deletes a work tree; an older Git may follow one
+# and delete the files it points at. The walk never goes
 # inside a link. A link Git tracks is left to Git, which removes the link itself. Any link the dirty
 # check above would have counted (untracked, not ignored) has already stopped the remove, so every
 # link cut here is one Git ignores.

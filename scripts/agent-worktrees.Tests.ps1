@@ -201,18 +201,39 @@ Describe 'PowerShell agent worktree commands' {
         [void](New-Item -ItemType Directory -Path $nested -ErrorAction Stop)
         $fixture.Link = Join-Path $nested 'node_modules'
         [void](New-Item -ItemType Junction -Path $fixture.Link -Target $packages -ErrorAction Stop)
+        # A junction inside the target: the walk must never go through the link and cut it.
+        $deeper = Join-Path $TestDrive 'main-copy-deeper'
+        [void](New-Item -ItemType Directory -Path $deeper -ErrorAction Stop)
+        $inner = Join-Path $packages 'inner-link'
+        [void](New-Item -ItemType Junction -Path $inner -Target $deeper -ErrorAction Stop)
         & $removeAgent -Task 'sample-task' 6>$null
         $fixture.LinkAtRemove | Should Be $false
         Test-Path -LiteralPath (Join-Path $packages 'keep.txt') | Should Be $true
+        Test-Path -LiteralPath $inner | Should Be $true
+    }
+
+    It 'names the links it already cut when Git''s remove then fails' {
+        $packages = Join-Path $TestDrive 'main-copy-packages'
+        [void](New-Item -ItemType Directory -Path $packages -ErrorAction Stop)
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.Link = Join-Path $worktree 'node_modules'
+        [void](New-Item -ItemType Junction -Path $fixture.Link -Target $packages -ErrorAction Stop)
+        $fixture.WorktreeExit = 42
+        $message = $null
+        try { & $removeAgent -Task 'sample-task' 6>$null } catch { $message = $_.Exception.Message }
+        $message | Should Match 'Could not remove the worktree\. Its links were already cut'
+        $message.Contains($fixture.Link) | Should Be $true
     }
 
     It 'leaves a link Git tracks to Git''s own remove' {
         $target = Join-Path $TestDrive 'tracked-target'
         [void](New-Item -ItemType Directory -Path $target -ErrorAction Stop)
         [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
-        $fixture.Link = Join-Path $worktree 'docs-link'
+        # In a subfolder, so Git's forward slashes must match the folder's backslashes.
+        [void](New-Item -ItemType Directory -Path (Join-Path $worktree 'docs') -ErrorAction Stop)
+        $fixture.Link = Join-Path $worktree 'docs\link'
         [void](New-Item -ItemType Junction -Path $fixture.Link -Target $target -ErrorAction Stop)
-        $fixture.Tracked = @("README.md`0docs-link`0")
+        $fixture.Tracked = @("README.md`0docs/link`0")
         & $removeAgent -Task 'sample-task' 6>$null
         $fixture.LinkAtRemove | Should Be $true
     }
