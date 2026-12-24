@@ -97,8 +97,8 @@ none." Do this first, before reading any other file.
         a count says "no findings" or 0 critical, 0 high and 0 medium; or a "Builder's response"
         heading follows the last count and closes each counted critical, high or medium finding
         with "fixed" or "answered" (one line per finding, as many as the largest count, or one line
-        saying how many: "×2", "both"), and no line of it names one without such a word or says
-        one stays open; a count whose low findings make up its total counts as 0 critical, high
+        saying how many: "×2", "both"), and no line of it names one without such a word, says
+        one stays open or promises a later fix ("will be fixed", "fixed later", "fix pending"); a count whose low findings make up its total counts as 0 critical, high
         and medium; a comment that holds several runs is read by its newest one alone, when a run
         heading below the last "Builder's response" names a later run number than any above it;
         and, in any comment form, no "Previous findings" line (apart from one in a run a later run
