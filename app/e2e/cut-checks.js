@@ -5,7 +5,8 @@
 // them (issue #388). Each scenario starts the REAL Mako (app/main.js through the pinned Electron,
 // as S72's first-window smoke does) as the dev copy, drives its real window with Playwright's
 // `_electron.launch`, and checks what Blue would have looked at. The scenarios are in
-// cut-check-scenarios.js; each names the checklist steps it covers.
+// cut-check-scenarios.js; each names the checklist steps it covers, or the plan rows whose "Done
+// when" it checks in the running app.
 //
 // Isolation. Every scenario gets a fresh `mako-e2e-*` temporary folder. isolated-profile.js (loaded
 // with `-r` before main.js) points Electron's appData and home into it, and the child's USERPROFILE,

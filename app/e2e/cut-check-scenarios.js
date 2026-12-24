@@ -1,7 +1,8 @@
 'use strict';
 // S74 (a): the cut-check scenarios run by app/e2e/cut-checks.js. Each names the BLUE-CHECKLIST.md
 // steps it covers (the 16 PC checks Blue cut on 2026-12-01, D-095; issue #388's table) and checks
-// what Blue would have looked at, as far as a GitHub Windows runner can. What a runner can't do (a
+// what Blue would have looked at, as far as a GitHub Windows runner can; a few instead name the plan
+// rows whose "Done when" they check in the running app (`rows`, such as S62's restart check). What a runner can't do (a
 // real microphone, Claude sign-in, real hooks) stays in the PR's "not covered" line and in S74 (b).
 //
 // Every scenario gets `ctx` from cut-checks.js: its own temporary folders (ctx.paths), seeds
@@ -326,6 +327,10 @@ const SCENARIOS = [
   // so only the store can list them. Mako starts, fills the store from git and GitHub as it does on
   // Blue's PC, and the brain tab lists every merge once; after a restart on the same settings folder,
   // the same merges are listed, each still once, and the file holds each seeded merge once.
+  // Each start must also have read a real source (git or GitHub), and the file must then hold real
+  // merges beside the seeded ones, so the app's own recording, and its re-recording of the same
+  // merges on the second start, is what the "once" checks see (review run 2 on #856). A run where
+  // neither source can be read fails visibly: it would prove only that Mako shows a file.
   {
     id: 'merge-history-after-restart',
     steps: [],
@@ -355,10 +360,14 @@ const SCENARIOS = [
         const answered = await m.waitFor(() => {
           const n = document.getElementById('makoRightMerges');
           return !!n && n.textContent.length > 0 && !n.textContent.includes('not read yet');
-        }, null, `the merge list ${when}`, 60000).then(() => true, () => false);
+        // brain-right.js answers once git (at most GIT_TIMEOUT_MS) and GitHub (GITHUB_PAGES pages,
+        // each at most 20 s) were tried: about 90 s at worst, so wait longer than that.
+        }, null, `the merge list ${when}`, 100000).then(() => true, () => false);
         const text = await m.page.evaluate(() => (document.getElementById('makoRightMerges') || {}).textContent || '');
         ctx.check(`${when}, the brain tab's "Merged this week" has an answer`, answered, text.slice(0, 200));
         ctx.check(`${when}, the store itself was read (no "could not be listed")`, !/could not be listed/.test(text), text.slice(0, 200));
+        const read = await m.page.$$eval('#makoRightMerges [data-source]', (ns) => ns.map((n) => n.textContent));
+        ctx.check(`${when}, Mako read a real source of merges (git or GitHub says "read")`, read.some((t) => /: read /.test(t)), JSON.stringify(read));
         const more = m.page.locator('#makoMergesMore');
         if (await more.count() && (await more.getAttribute('aria-expanded')) === 'false') {
           await more.click();
@@ -389,13 +398,18 @@ const SCENARIOS = [
         const r = recs.filter((x) => x.number === s.number);
         ctx.check(`merge-history.json holds #${s.number} once, with its merge commit`, r.length === 1 && r[0].mergeSha === s.mergeSha, JSON.stringify(r).slice(0, 200));
       }
+      const real = recs.filter((x) => !seeded.some((s) => s.number === x.number));
+      ctx.check('merge-history.json holds real merges the app recorded beside the seeded ones', real.length > 0, `${recs.length} records`);
       const keys = recs.map((x) => `${String(x.repo).toLowerCase()}#${x.number}`);
       ctx.check('merge-history.json holds no merge twice', new Set(keys).size === keys.length, `${keys.length} records, ${new Set(keys).size} distinct`);
 
       m = await ctx.launch();
       const after = await listed(m, 'after a restart');
-      const missing = before.filter((b) => !after.some((a) => a.pr === b.pr)).map((b) => `#${b.pr}`);
-      ctx.check('after a restart every merge listed before is still listed', missing.length === 0, missing.join(', '));
+      // Only merges well inside the 7-day window: one near its edge may rightly drop off between
+      // the two reads, which recompute the window each time.
+      const inside = new Set(recs.filter((x) => Date.parse(x.mergedAt) > Date.now() - 6 * 24 * hour).map((x) => x.number));
+      const missing = before.filter((b) => inside.has(b.pr) && !after.some((a) => a.pr === b.pr)).map((b) => `#${b.pr}`);
+      ctx.check('after a restart every merge listed before (and under 6 days old) is still listed', missing.length === 0, missing.join(', '));
       for (const s of seeded) {
         const rows = after.filter((it) => it.pr === s.number);
         ctx.check(`after a restart #${s.number} (seeded) is listed once`, rows.length === 1 && rows[0].text.includes(s.title), JSON.stringify(rows));
