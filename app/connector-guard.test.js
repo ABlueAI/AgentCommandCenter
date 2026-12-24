@@ -534,3 +534,78 @@ test('a Canva tool filed under the Drive entry is refused as damaged', (t) => {
   fs.writeFileSync(env.listFile, JSON.stringify({ ...env.list, apps: [moved, canva] }));
   assertBroken(call(env, hookInput(`${CANVA}search-designs`, {}, CANVA_SERVER)), 'Canva tool under Drive');
 });
+
+// ---- Google Calendar (S99's fourth app, read only) ---------------------------------------------
+
+const CAL = 'mcp__claude_ai_Google_Calendar__';
+const CAL_SERVER = { name: 'claude.ai Google Calendar', source: 'claudeai' };
+
+test('a listed Calendar read tool from the claude.ai Google Calendar connector is allowed and logged', (t) => {
+  const env = setup(t, { apps: ['google-calendar'] });
+  const tools = ['list_calendars', 'list_events', 'search_events', 'get_event', 'suggest_time'];
+  for (const tool of tools) {
+    assertAllowed(call(env, hookInput(CAL + tool, { calendarId: 'primary', q: 'dentist-words', attendees: ['ana@example.com'] }, CAL_SERVER)));
+  }
+  const lines = logLines(env);
+  assert.equal(lines.length, tools.length);
+  assert.ok(lines.every((line) => line.app === 'google-calendar' && line.result === 'allowed'));
+  assert.deepEqual(lines.map((line) => line.action), tools);
+  const raw = fs.readFileSync(env.logFile, 'utf8');
+  assert.doesNotMatch(raw, /dentist-words|ana@example\.com/, 'no arguments in the log beyond the name');
+});
+
+test('every Calendar tool that makes, changes, deletes or answers an event, and every look-alike, is refused', (t) => {
+  const env = setup(t, { apps: ['google-calendar'] });
+  const tools = [
+    'create_event',
+    'update_event',
+    'delete_event',
+    'respond_to_event',
+    'quick_add_event',
+    'move_event',
+    'list-events',
+    'List_Events',
+    'list_еvents', // Cyrillic e
+    '__proto__',
+  ].map((tool) => CAL + tool);
+  tools.push('mcp__claude_ai_google_calendar__list_events', `${DRIVE}list_events`, `${CAL}search_files`, `${CANVA}list_events`);
+  for (const tool of tools) {
+    assertDenied(call(env, hookInput(tool, { summary: 'Lunch', attendees: ['ana@example.com'] }, CAL_SERVER)), JSON.stringify(tool));
+  }
+  assert.equal(logLines(env).length, tools.length, 'every refused call left a log line');
+  assert.ok(logLines(env).every((line) => line.result === 'refused'));
+});
+
+test('a Calendar tool from another connector or source, or another app\'s tool from Calendar, is refused', (t) => {
+  const env = setup(t, { apps: ['google-drive', 'canva', 'google-calendar'] });
+  assertAllowed(call(env, hookInput(`${CAL}list_events`, {}, CAL_SERVER)));
+  assertDenied(call(env, hookInput(`${CAL}list_events`, {}, SERVER)), 'Calendar tool, Drive server');
+  assertDenied(call(env, hookInput(`${CAL}list_events`, {}, CANVA_SERVER)), 'Calendar tool, Canva server');
+  assertDenied(call(env, hookInput(`${DRIVE}search_files`, {}, CAL_SERVER)), 'Drive tool, Calendar server');
+  assertDenied(call(env, hookInput(`${CANVA}search-designs`, {}, CAL_SERVER)), 'Canva tool, Calendar server');
+  assertDenied(call(env, hookInput(`${CAL}list_events`, {}, { name: 'claude.ai Google Calendar', source: 'user' })), 'user source');
+  assertDenied(call(env, hookInput(`${CAL}list_events`, {}, { name: 'Google Calendar', source: 'claudeai' })), 'bare name');
+  assertDenied(call(env, hookInput(`${CAL}list_events`, {}, NO_SERVER)), 'no server');
+  // Drive's folder rule still holds beside Calendar.
+  assertDenied(call(env, hookInput(`${DRIVE}create_file`, { parentId: 'root' }, SERVER)), 'Drive draft outside the folder');
+});
+
+test('a Calendar entry edited to widen it is refused as damaged', (t) => {
+  const env = setup(t, { apps: ['google-calendar'] });
+  const cal = env.list.apps[0];
+  const edits = [
+    ['an event-making tool', { ...cal, tools: [...cal.tools, { name: `${CAL}create_event`, action: 'draft', args: [] }] }],
+    ['an event-answering tool', { ...cal, tools: [...cal.tools, { name: `${CAL}respond_to_event`, action: 'read', args: [] }] }],
+    ['an allowed Drive draft under Calendar, with no folder rule', { ...cal, tools: [...cal.tools, { name: `${DRIVE}create_file`, action: 'draft', args: [] }] }],
+    ['an allowed Canva draft under Calendar', { ...cal, tools: [{ name: `${CANVA}generate-design`, action: 'draft', args: [] }] }],
+    ['an argument rule Calendar never has', { ...cal, tools: [{ ...cal.tools[0], args: [{ name: 'calendarId', equals: 'primary' }] }] }],
+    ['the Drive server name', { ...cal, serverName: 'claude.ai Google Drive' }],
+    ['another source', { ...cal, source: 'user' }],
+  ];
+  for (const [label, app] of edits) {
+    fs.writeFileSync(env.listFile, JSON.stringify({ ...env.list, apps: [app] }));
+    assertBroken(call(env, hookInput(`${CAL}list_events`, {}, CAL_SERVER)), label);
+  }
+  fs.writeFileSync(env.listFile, JSON.stringify({ ...env.list, apps: [cal, cal] }));
+  assertBroken(call(env, hookInput(`${CAL}list_events`, {}, CAL_SERVER)), 'Calendar twice');
+});
