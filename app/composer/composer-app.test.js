@@ -1,0 +1,167 @@
+'use strict';
+// Run: node app/composer/composer-app.test.js
+//
+// S80 part 2, step 3c: createComposerApp (composer-app.js), the one Composer main.js holds. Its
+// refusals before anything is built, a build that runs once, and, end to end, the real shim reaching
+// the real dispatch core through the real pipe: the Composer pane's pause_all pauses that core.
+// The real event log, LLM Guard (with a fake detector, no model), core and wiring; fake panes.
+
+const fs = require('fs');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
+const contracts = require('./contracts');
+const { SERVER_NAME } = require('./dispatch-server');
+const { createComposerApp, REASONS } = require('./composer-app');
+const { createLlmGuard } = require('./llm-guard/guard');
+const { createSecretMasker } = require('./llm-guard/secrets');
+const { createEventLog } = require('./event-log');
+const buildMode = require('../build-mode');
+
+let passed = 0, failed = 0;
+function assert(cond, label) {
+  if (cond) { process.stdout.write('  ✓ ' + label + '\n'); passed++; }
+  else { process.stderr.write('  x FAIL: ' + label + '\n'); failed++; }
+}
+function throws(fn) { try { fn(); return false; } catch { return true; } }
+function withTimeout(promise, ms, what) {
+  let timer;
+  return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms} ms`)), ms); })])
+    .finally(() => clearTimeout(timer));
+}
+
+const SHIM = path.join(__dirname, 'dispatch-shim.js');
+const NODE = process.platform === 'win32' ? 'C:\\Program Files\\nodejs\\node.exe' : '/usr/bin/node';
+const PLATFORM = process.platform === 'win32' ? 'win32' : 'linux';
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-composer-app-'));
+let cases = 0;
+
+function fakeDetector() {
+  return {
+    status() { return { state: 'ready', reason: null }; },
+    async reload() {},
+    async load() {},
+    async classify(inputs) {
+      return inputs.map(() => ({ allowed: true, riskLevel: 'low', tier2Score: 0.001, tier2Available: true, tier2SkipReason: null, coverageDegraded: false }));
+    },
+  };
+}
+
+function rig(o = {}) {
+  const dir = path.join(tmp, `case-${++cases}`);
+  const log = createEventLog({ dir });
+  const logs = [];
+  const counts = { guards: 0, eventLogReads: 0 };
+  const deps = {
+    net, platform: PLATFORM, socketDir: dir,
+    log: (l) => logs.push(l),
+    makeGuard: () => { counts.guards++; return createLlmGuard({ detector: fakeDetector(), masker: createSecretMasker() }); },
+    getEventLog: () => { counts.eventLogReads++; return { log, records: log.readBack().records }; },
+    getSafePhrase: () => null,
+    paneCalls: { write: () => ({ ok: true }), status: () => null, lastMessage: () => undefined },
+    launch: async () => ({ ok: false, reason: 'no panes in this test' }),
+    mintSessionId: () => '00000000-0000-4000-8000-000000000001',
+    fencedRoles: new Set(['web-scout']),
+    repos: () => ['AgentCommandCenter'],
+    buildMode: () => buildMode.effectiveMode({ mode: 'steady' }, new Date('2026-12-24T12:00:00Z')),
+    sleep: async () => {},
+    notify: () => {},
+    onEvent: () => {},
+    onNotDelivered: () => {},
+    ...o,
+  };
+  for (const k of Object.keys(o)) if (o[k] === undefined) delete deps[k];
+  return { deps, logs, counts };
+}
+
+async function main() {
+  process.stdout.write('What it needs\n');
+  for (const n of ['log', 'makeGuard', 'getEventLog', 'getSafePhrase', 'launch', 'mintSessionId', 'repos', 'buildMode', 'sleep', 'notify', 'onEvent', 'onNotDelivered', 'net']) {
+    assert(throws(() => createComposerApp(rig({ [n]: undefined }).deps)), `no Composer without ${n}`);
+  }
+  assert(throws(() => createComposerApp(rig({ paneCalls: 'write' }).deps)), 'paneCalls must be an object or null');
+  const quiet = rig();
+  createComposerApp(quiet.deps);
+  assert(quiet.counts.guards === 0 && quiet.counts.eventLogReads === 0, 'making it builds nothing and reads nothing (nothing runs at Mako\'s start-up)');
+
+  process.stdout.write('Refusals before anything is built\n');
+  const noPanes = rig({ paneCalls: null });
+  const c1 = createComposerApp(noPanes.deps);
+  const r1 = await c1.start();
+  assert(r1.ok === false && r1.reason === 'pane_calls_not_wired' && r1.detail === REASONS.pane_calls_not_wired, 'without the pane calls it refuses with its reason');
+  assert(noPanes.counts.guards === 0, 'and builds no guard');
+  assert(noPanes.logs.some((l) => l.startsWith('[composer] not started: ') && l.includes(REASONS.pane_calls_not_wired)), 'the refusal is in Logs');
+  assert(c1.status().state === 'refused' && c1.core() === null, 'status says refused, and there is no core');
+  const o1 = c1.openPane('composer-1');
+  assert(o1.ok === false && o1.reason === 'dispatch_not_listening', 'no pane token before start()');
+  assert(throws(() => c1.mcpConfig({ nodePath: NODE, shimPath: SHIM })), 'no --mcp-config before start()');
+  const rd = await c1.retryDetector();
+  assert(rd.ok === false, 'Try again before start() answers that the Composer is not started');
+  assert(rig({ paneCalls: { write: () => {}, status: () => null } }) && (await createComposerApp(rig({ paneCalls: { write: () => {}, status: () => null } }).deps).start()).reason === 'pane_calls_not_wired',
+    'pane calls with no receipt read are not wired either');
+
+  const noLog = rig({ getEventLog: () => null });
+  const r2 = await createComposerApp(noLog.deps).start();
+  assert(r2.ok === false && r2.reason === 'event_log_not_open', 'an event log that is not open refuses');
+  const throwLog = rig({ getEventLog: () => { throw new Error('lease held by another Mako'); } });
+  const r3 = await createComposerApp(throwLog.deps).start();
+  assert(r3.ok === false && r3.reason === 'event_log_not_open' && /lease held by another Mako/.test(r3.detail), 'an event log that throws refuses, naming why');
+
+  const badGuard = rig({ makeGuard: () => { throw new Error('the detector script is missing'); } });
+  const c4 = createComposerApp(badGuard.deps);
+  const r4 = await c4.start();
+  assert(r4.ok === false && r4.reason === 'build_failed' && /the detector script is missing/.test(r4.detail), 'a guard that can\'t be made refuses, naming why');
+  const r4b = await c4.start();
+  assert(r4b.ok === false && badGuard.logs.filter((l) => l.includes('not started')).length === 2, 'the next start() tries the build again, once, with no loop of its own');
+
+  const phraseThrows = rig({ getSafePhrase: () => { throw new Error('the safe phrase could not be opened'); } });
+  const c5 = createComposerApp(phraseThrows.deps);
+  const r5 = await c5.start();
+  assert(r5.ok === true, 'a safe phrase that can\'t be read doesn\'t stop the Composer');
+  assert(phraseThrows.logs.some((l) => /safe phrase could not be read.*Tier 3 is refused/.test(l)), 'and Logs say Tier 3 is refused');
+  await c5.stop();
+
+  process.stdout.write('Built once, end to end through the pipe\n');
+  const live = rig();
+  const c = createComposerApp(live.deps);
+  const [s1, s2] = await Promise.all([c.start(), c.start()]);
+  assert(s1.ok && s2.ok && s1.pipeName === s2.pipeName, 'start() twice opens one listener');
+  assert(live.counts.guards === 1, 'LLM Guard is made once');
+  assert(c.status().state === 'built' && c.status().wiring.state === 'listening', 'status says built and listening');
+  assert(c.core() && typeof c.core().handle === 'function' && c.core().isPaused() === false, 'the core exists and is not paused');
+  const pane = c.openPane('composer-1');
+  assert(pane.ok === true && /^[0-9a-f]{64}$/.test(pane.env.MAKO_DISPATCH_PANE_REF), 'the Composer pane gets its token');
+  assert(!live.logs.some((l) => l.includes(pane.env.MAKO_DISPATCH_PANE_REF)) && !JSON.stringify(c.status()).includes(pane.env.MAKO_DISPATCH_PANE_REF), 'the token is in no log line and not in status');
+  const config = c.mcpConfig({ nodePath: NODE, shimPath: SHIM });
+  const srv = config.mcpServers[SERVER_NAME];
+  const env = { PATH: process.env.PATH || '' };
+  for (const [k, v] of Object.entries(srv.env)) env[k] = String(v).replace(/\$\{MAKO_DISPATCH_PANE_REF\}/g, pane.env.MAKO_DISPATCH_PANE_REF);
+  const transport = new StdioClientTransport({ command: process.execPath, args: srv.args, env, stderr: 'pipe' });
+  const client = new Client({ name: 'composer-app-test', version: '1' });
+  try {
+    await withTimeout(client.connect(transport), 8000, 'connect');
+    const listed = await client.listTools();
+    assert(JSON.stringify(listed.tools.map((t) => t.name)) === JSON.stringify(contracts.TOOL_NAMES), 'the pane sees the eight dispatch tools');
+    const res = await withTimeout(client.callTool({ name: 'pause_all', arguments: {} }), 8000, 'pause_all');
+    assert(!res.isError, 'pause_all is answered');
+    assert(c.core().isPaused() === true, 'the Composer\'s pause_all paused this app\'s own core (the pipe serves the real core)');
+  } finally {
+    try { await client.close(); } catch { /* already closed */ }
+  }
+  assert(c.closePane('composer-1') === true && c.openPane('composer-1').ok === true, 'a closed pane can be opened again with a new token');
+  await c.stop();
+  assert(c.status().wiring.state === 'stopped', 'stop() closes the listener');
+
+  process.stdout.write('The file\n');
+  const src = fs.readFileSync(path.join(__dirname, 'composer-app.js'), 'utf8');
+  assert(!/require\(\s*['"](?:node:)?net['"]\s*\)/.test(src), 'composer-app.js loads no network module (net is injected)');
+  assert(!/\bsetInterval\b|\bsetTimeout\b/.test(src), 'it has no timer of its own (no retry loop)');
+}
+
+main().catch((e) => { failed++; console.error(e); }).finally(() => {
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* temp */ }
+  process.stdout.write(`\ncomposer-app: ${passed} passed, ${failed} failed\n`);
+  process.exit(failed ? 1 : 0);
+});

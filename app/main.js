@@ -11,6 +11,9 @@ const helpers = require('./helper-programs');
 const gitHardening = require('./git-hardening');
 const ghHardening = require('./gh-hardening');
 const crypto = require('crypto');
+// The one load of `net` (app/no-network-listener.test.js): injected into the pane-status pipe and the
+// Composer's dispatch pipe, both named pipes, never a TCP port.
+const nodeNet = require('net');
 const os = require('os');
 const pty = require('@lydell/node-pty'); // prebuilt ConPTY — powers in-app terminals
 // Video-scout's Gemini model/media-resolution options are untrusted IPC input, same posture as
@@ -194,6 +197,10 @@ const safePhraseMod = require('./composer/safe-phrase');
 const { createHelloVerifier } = require('./composer/windows-hello');
 const { createLaneLauncher } = require('./composer/lane-launch');
 const { createLanePtyStart } = require('./composer/lane-pty-start');
+const { createComposerApp } = require('./composer/composer-app');
+const { createInjectionDetector } = require('./composer/llm-guard/detector');
+const { createSecretMasker } = require('./composer/llm-guard/secrets');
+const { createLlmGuard } = require('./composer/llm-guard/guard');
 const { createSafePhraseIpc } = require('./safe-phrase-ipc');
 // S95: the build mode switch (per-repository mode, its store and its two IPC channels).
 const { createBuildModeStore } = require('./build-mode-store');
@@ -920,7 +927,7 @@ app.whenReady().then(() => {
     cmdExe: paneStatusShim.resolveCmdExe(process.env),
     reporterPath: path.join(__dirname, 'pane-status', 'pane-status-reporter.js'),
     currentRuntimePath: process.execPath,
-    net: require('net'),
+    net: nodeNet,
     crypto,
     randomToken: () => crypto.randomBytes(32).toString('hex'),
     // Dependency A. Probe the provider inside a system PowerShell with the pane's flags and
@@ -3132,7 +3139,7 @@ function refusePty(channel, reason) {
 // pty-start naming it, with nothing but the terminal size. lane-pty-start.js checks the sender,
 // claims the request once, builds the opts in main (lane-pty-opts.js) and starts the pane through
 // startPtyPane below, so every check an ordinary pane passes runs on those opts too. The core that
-// calls lanes.launch is built in a later step (#839's TLDR); until then no request is ever made.
+// calls lanes.launch is composerApp below, which nothing starts yet (#839's TLDR), so no request is made.
 const lanes = createLaneLauncher({
   requestPane: (msg) => {
     if (!win || win.isDestroyed()) return { ok: false, reason: 'no window to open it in' };
@@ -3148,6 +3155,41 @@ const lanePtyStart = createLanePtyStart({
   fencedRoles: FENCED_ROLES,
   start: startPtyPane,
   log: (line) => tlog(line),
+});
+// S80 part 2, step 3c: the one Composer, built from the launcher above (composer/composer-app.js):
+// LLM Guard on the injection detector and the masker, the dispatch core with `launch: lanes.launch`,
+// and the dispatch pipe serving only that core. Nothing builds or starts it at Mako's start-up:
+// composerApp.start() is called only when the Composer pane is about to start, which waits for
+// #733's launch line. Until step 4 wires the calls on a running pane (paneCalls: the write path, the
+// pane's state and its receipt), start() refuses with pane_calls_not_wired and says so in Logs.
+function composerEventKind(event) {
+  const k = event && (event.kind || event.type);
+  return typeof k === 'string' && /^[a-z][a-z0-9_.-]{0,39}$/.test(k) ? k : 'unnamed';
+}
+const composerApp = createComposerApp({
+  net: nodeNet,
+  platform: process.platform,
+  log: (line) => tlog(line, 'error'),
+  makeGuard: () => createLlmGuard({
+    detector: createInjectionDetector({ spawnImpl: helpers.spawn, scriptPath: path.join(__dirname, 'composer', 'llm-guard', 'detector-child.js') }),
+    masker: createSecretMasker(),
+  }),
+  getEventLog: () => (composerRecovery && composerRecovery.log
+    ? { log: composerRecovery.log, records: (composerRecovery.readBack && composerRecovery.readBack.records) || [] }
+    : null),
+  getSafePhrase,
+  paneCalls: null,
+  launch: (req) => lanes.launch(req),
+  mintSessionId: () => crypto.randomUUID(),
+  fencedRoles: FENCED_ROLES,
+  repos: railRepoNames,
+  buildMode: (repo) => getBuildModeStore().effective(repo),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  // Until S81 draws them in the brain tab, Logs name each warning and event by its kind only: their
+  // text can quote a worker, so it stays in the Composer's event log, never in Logs.
+  notify: (event) => tlog(`[composer] LLM Guard: ${composerEventKind(event)}`, 'error'),
+  onEvent: (event) => tlog(`[composer] event: ${composerEventKind(event)}`),
+  onNotDelivered: () => tlog('[composer] a brief was not delivered (the event log has the details)', 'error'),
 });
 ipcMain.handle('pty-reserve', (e) => {
   if (ipcSenderRefusal('pty-reserve', e)) return { ok: false, error: 'untrusted-sender' };

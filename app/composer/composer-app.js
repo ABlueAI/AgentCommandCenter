@@ -1,0 +1,148 @@
+'use strict';
+
+// S80 part 2, step 3c: the one Composer that main.js holds. It joins, once and in this order, the
+// pieces earlier steps built, and adds no check of its own:
+//   1. LLM Guard (llm-guard/guard.js createLlmGuard), from the injection detector and the masker the
+//      app makes (makeGuard);
+//   2. the dispatch core (composer-core.js createComposerCore) on the app's launcher: `launch` is
+//      lane-launch.js's launch, so a lane's pane is started by pty-start from main's own request;
+//   3. the dispatch connection (composer-wiring.js createComposerWiring), whose pipe serves only
+//      createDispatchMcpServer(core, caller).
+//
+//   const composer = createComposerApp(deps);
+//   composer.start()     builds 1 to 3 the first time, then starts the pipe; resolves
+//                        { ok: true, pipeName } or { ok: false, reason, detail }
+//   composer.openPane(id), closePane(id), mcpConfig(input)   the wiring's, once started
+//   composer.status()    { state, reason, wiring? } for the status line and the tests
+//   composer.retryDetector(), detectorStatus()   S93's "Try again" button (its own IPC, step 5)
+//
+// Nothing here runs at Mako's start-up: main.js calls start() only when the Composer pane is about to
+// start, which waits for #733's launch line (#839's TLDR). A build that fails is named in status() and
+// in the log, and the next start() tries the build again; there is no retry loop of its own.
+//
+// deps (each the app's; the tests pass fakes):
+//   net, platform, socketDir, randomBytes, now   for the wiring (net is injected: main.js is the one
+//                                                file that loads it, app/no-network-listener.test.js)
+//   log(line)            Logs; every failure is named there
+//   makeGuard()          returns createLlmGuard(...) for the app's detector and masker
+//   getEventLog()        { log, records } of the Composer's event log, or null while it isn't open
+//   getSafePhrase()      the app's safe phrase, or null; a throw means it couldn't be opened, so
+//                        Tier 3 is refused (no phrase gate) and the reason is logged
+//   paneCalls            { write, status, readReceipt | lastMessage }, the calls on a running pane
+//                        (adapters.js); null until part 2's step 4, so start() refuses until then
+//   launch, mintSessionId, fencedRoles, repos, buildMode, sleep, notify, onEvent, onNotDelivered,
+//   worktreeOf           as createComposerCore takes them
+
+const { createComposerCore } = require('./composer-core');
+const { createComposerWiring } = require('./composer-wiring');
+const { createDispatchMcpServer } = require('./dispatch-server');
+const { sliceWhole } = require('../slice-whole');
+
+const REQUIRED = ['log', 'makeGuard', 'getEventLog', 'getSafePhrase', 'launch', 'mintSessionId', 'repos', 'buildMode', 'sleep', 'notify', 'onEvent', 'onNotDelivered'];
+const REASONS = Object.freeze({
+  pane_calls_not_wired: 'the calls on a running pane (write, status, receipt) are not wired yet',
+  event_log_not_open: 'the Composer\'s event log is not open',
+  build_failed: 'the Composer could not be built',
+});
+
+const why = (e) => sliceWhole(String((e && e.message) || e || 'error'), 200);
+
+function createComposerApp(deps) {
+  const d = deps || {};
+  const missing = REQUIRED.filter((n) => typeof d[n] !== 'function');
+  if (missing.length) throw new TypeError(`composer app needs ${missing.join(', ')}`);
+  if (!d.net || typeof d.net !== 'object') throw new TypeError('composer app needs net');
+  if (d.paneCalls !== null && d.paneCalls !== undefined && typeof d.paneCalls !== 'object') throw new TypeError('composer app: paneCalls must be an object or null');
+  const log = (line) => { try { d.log(line); } catch { /* status() still names it */ } };
+
+  let built = null; // { guard, composer, wiring } once the build has passed
+  let state = 'not_started'; // not_started | refused | built
+  let reason = null;
+
+  function refuse(code, detail) {
+    state = 'refused';
+    reason = detail ? `${REASONS[code]}: ${detail}` : REASONS[code];
+    log(`[composer] not started: ${reason}`);
+    return { ok: false, reason: code, detail: reason };
+  }
+
+  function build() {
+    const pc = d.paneCalls;
+    if (!pc || typeof pc.write !== 'function' || typeof pc.status !== 'function'
+      || (typeof pc.readReceipt !== 'function' && typeof pc.lastMessage !== 'function')) {
+      return refuse('pane_calls_not_wired');
+    }
+    let ev;
+    try { ev = d.getEventLog(); } catch (e) { return refuse('event_log_not_open', why(e)); }
+    if (!ev || !ev.log || typeof ev.log.append !== 'function') return refuse('event_log_not_open');
+    let safePhrase = null;
+    try { safePhrase = d.getSafePhrase() || null; } catch (e) {
+      log(`[composer] the safe phrase could not be read (${why(e)}), so Tier 3 is refused`);
+    }
+    try {
+      const guard = d.makeGuard();
+      const coreDeps = {
+        log: ev.log,
+        records: Array.isArray(ev.records) ? ev.records : [],
+        guard,
+        notify: d.notify,
+        launch: d.launch,
+        write: pc.write,
+        status: pc.status,
+        mintSessionId: d.mintSessionId,
+        fencedRoles: d.fencedRoles,
+        repos: d.repos,
+        buildMode: d.buildMode,
+        sleep: d.sleep,
+        onEvent: d.onEvent,
+        onNotDelivered: d.onNotDelivered,
+      };
+      if (typeof pc.readReceipt === 'function') coreDeps.readReceipt = pc.readReceipt;
+      else coreDeps.lastMessage = pc.lastMessage;
+      if (safePhrase) coreDeps.safePhrase = safePhrase;
+      for (const n of ['worktreeOf', 'now']) if (typeof d[n] === 'function') coreDeps[n] = d[n];
+      const composer = createComposerCore(coreDeps);
+      const wiring = createComposerWiring({
+        net: d.net,
+        serve: (caller) => createDispatchMcpServer(composer.core, caller),
+        log,
+        platform: d.platform,
+        socketDir: d.socketDir,
+        randomBytes: d.randomBytes,
+      });
+      built = { guard, composer, wiring };
+      state = 'built';
+      reason = null;
+      return null;
+    } catch (e) {
+      return refuse('build_failed', why(e));
+    }
+  }
+
+  async function start() {
+    if (!built) {
+      const refused = build();
+      if (refused) return refused;
+    }
+    return built.wiring.start();
+  }
+
+  const needBuilt = (name) => {
+    if (!built) throw new Error(`composer app: ${name} before start() (${reason || 'not started'})`);
+    return built.wiring;
+  };
+
+  return {
+    start,
+    openPane: (id) => (built ? built.wiring.openPane(id) : { ok: false, reason: 'dispatch_not_listening', detail: reason || 'the Composer is not started' }),
+    closePane: (id) => (built ? built.wiring.closePane(id) : false),
+    mcpConfig: (input) => needBuilt('mcpConfig').mcpConfig(input),
+    stop: async () => { if (built) await built.wiring.stop(); },
+    status: () => (built ? { state, reason, wiring: built.wiring.status() } : { state, reason }),
+    core: () => (built ? built.composer.core : null),
+    retryDetector: () => (built ? built.composer.retryDetector() : Promise.resolve({ ok: false, reason: reason || 'the Composer is not started' })),
+    detectorStatus: () => (built ? built.composer.detectorStatus() : { state: 'not_started', reason }),
+  };
+}
+
+module.exports = { createComposerApp, REASONS };
