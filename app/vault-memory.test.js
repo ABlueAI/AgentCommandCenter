@@ -1482,11 +1482,15 @@ test('#808: folder links (junctions, so this runs on Windows too) are refused be
   // A linked folder under Mako/Shared, never committed: the sync refuses its files before staging.
   const linkedDir = tempDir('linked808');
   fs.writeFileSync(path.join(linkedDir, 'a.md'), 'from outside\n');
-  // A link without a note's extension is never staged (it isn't a note type): left on this PC.
+  // A link without a note's extension: Git on Linux sees the link itself (not a note type, so it
+  // is left on this PC); Git for Windows walks into the junction and lists Mako/Shared/L/a.md,
+  // which the link guard refuses (App tests (Windows) on 8ed5322). Either way nothing reaches the
+  // vault repository.
   fs.symlinkSync(linkedDir, path.join(v.vault, 'Mako', 'Shared', 'L'), 'junction');
   const s0 = await run(['sync'], v);
-  assert.equal(s0.code, 0, s0.err);
+  if (s0.code !== 0) assert.match(s0.err, /Refused to sync: 1 changed file\(s\) are or go through a link \(Mako\/Shared\/L\/a\.md\)/);
   assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/L'), 'the link never reached the vault repository');
+  assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/L/a.md'), 'nothing inside it did either');
   fs.rmSync(path.join(v.vault, 'Mako', 'Shared', 'L'), { force: true });
   // One named like a note is refused before staging.
   fs.symlinkSync(linkedDir, path.join(v.vault, 'Mako', 'Shared', 'L.md'), 'junction');
