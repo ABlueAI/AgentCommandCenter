@@ -54,7 +54,8 @@ function reviewDiff({ failAt, code, stdout = {}, writeError, env = {} } = {}) {
     isLaunchRequest: () => true,
     validBranchName: () => true,
     helperError: (error) => error.code,
-    helperDetail: () => '',
+    helperDetail: (error) => (error && error.stderrExcerpt ? ': ' + error.stderrExcerpt : ''),
+    boundedDetail: (text) => String(text || '').split('\n')[0].slice(0, 200),
     refuseLaunch: (_label, error, detail) => ({ ok: false, error, detail }),
     gitHardening: require('./git-hardening'),
     spotlight: require('./spotlight'),
@@ -65,7 +66,10 @@ function reviewDiff({ failAt, code, stdout = {}, writeError, env = {} } = {}) {
       commands.push(operation);
       runs.push({ operation, args, env: options.env });
       if (operation === failAt) throw Object.assign(new Error('fixture Git error'), { code });
-      return stdout[operation] ?? (operation === 'config' ? BASE_LISTING : '');
+      // An array gives one answer per run, in order (the config is listed before and after, #809).
+      const answer = Array.isArray(stdout[operation]) ? stdout[operation].shift() : stdout[operation];
+      if (answer instanceof Error) throw answer;
+      return answer ?? (operation === 'config' ? BASE_LISTING : '');
     },
     fs: { writeFileSync(file, text, encoding) {
       writes.push({ file, text, encoding });
@@ -98,7 +102,7 @@ test('review-diff ignores its own artifact and writes nothing for an empty diff'
   assert.equal(result.ok, true);
   assert.equal(result.empty, true);
   assert.equal(result.fileName, '.agent-review.diff');
-  assert.deepEqual(rig.commands, ['check-ref-format', 'config', 'ls-files', 'diff']);
+  assert.deepEqual(rig.commands, ['check-ref-format', 'config', 'ls-files', 'diff', 'config']);
   assert.deepEqual(rig.writes, []);
 });
 
@@ -121,7 +125,7 @@ test('review-diff runs every git with a minimal environment and the worktree dri
   });
   const result = await rig.run();
   assert.equal(result.ok, true);
-  assert.deepEqual(rig.runs.map((r) => r.operation), ['check-ref-format', 'config', 'ls-files', 'diff']);
+  assert.deepEqual(rig.runs.map((r) => r.operation), ['check-ref-format', 'config', 'ls-files', 'diff', 'config']);
   for (const { operation, env } of rig.runs) {
     assert.ok(env, operation + ' gets an explicit environment');
     assert.equal(env.Path, 'C:\\fixture\\bin', operation + ' keeps the path git needs');
@@ -137,11 +141,45 @@ test('review-diff runs every git with a minimal environment and the worktree dri
     assert.equal(config.get('diff.word.textconv'), emptied ? '' : undefined, operation + ': the listed textconv');
     assert.equal(config.has('user.name'), false, operation + ' leaves other config alone');
   }
-  const diffArgs = rig.runs.at(-1).args;
+  const diffArgs = rig.runs.find((r) => r.operation === 'diff').args;
   for (const flag of ['--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty', '--submodule=short']) {
     assert.ok(diffArgs.indexOf(flag) > 2 && diffArgs.indexOf(flag) < diffArgs.indexOf('--end-of-options'),
       'diff passes ' + flag + ' before the end of options');
   }
+});
+
+test('review-diff refuses a diff when a program setting appeared in the config while it ran (#809)', async () => {
+  const before = BASE_LISTING + 'local\0filter.lfs.clean\0';
+  for (const added of ['local\0filter.planted.clean\0', 'worktree\0diff.planted.textconv\0', 'local\0diff.external\0']) {
+    const rig = reviewDiff({ stdout: { config: [before, before + added], diff: 'diff --git a/f b/f\n' } });
+    const result = await rig.run();
+    assert.equal(result.ok, false, added);
+    assert.equal(result.error, 'git-config-changed', added);
+    assert.deepEqual(rig.commands, ['check-ref-format', 'config', 'ls-files', 'diff', 'config']);
+    assert.deepEqual(rig.writes, [], 'no review file is written from that diff');
+  }
+  // A key that names no program, or one the first listing already had, changes nothing.
+  const same = reviewDiff({ stdout: { config: [before, before + 'local\0user.name\0'], diff: 'diff --git a/f b/f\n' } });
+  assert.equal((await same.run()).ok, true, 'a new user.name is not a program setting');
+  // The second listing failing, or showing git ignored the command-scope config, refuses too.
+  const ignored = reviewDiff({ stdout: { config: [before, before.replace(/command/g, 'local')], diff: 'diff --git a/f b/f\n' } });
+  const r = await ignored.run();
+  assert.equal(r.ok, false);
+  assert.equal(r.error, 'git-config-check-failed', 'git ignoring the command-scope config is a failed check, not a change');
+  assert.deepEqual(ignored.writes, []);
+  const broken = reviewDiff({ stdout: { config: [before, 'command\0core.fsmonitor'], diff: 'diff --git a/f b/f\n' } });
+  const b = await broken.run();
+  assert.equal(b.ok, false);
+  assert.equal(b.error, 'git-config-check-failed', 'a second listing that is not scope and name pairs');
+  assert.deepEqual(broken.writes, []);
+  // git itself failing on the second listing: refused with git's code and words, nothing written.
+  const gitFail = Object.assign(new Error('Command failed'), { code: 128, stderrExcerpt: 'fatal: bad config line 3' });
+  const failed = reviewDiff({ stdout: { config: [before, gitFail], diff: 'diff --git a/f b/f\n' } });
+  const f = await failed.run();
+  assert.equal(f.ok, false);
+  assert.equal(f.error, 'git-config-check-failed');
+  assert.match(f.detail, /fatal: bad config line 3/);
+  assert.deepEqual(failed.writes, []);
 });
 
 test('review-diff reports a write error instead of claiming the file was saved', async () => {
@@ -195,6 +233,7 @@ function terminals({ trusted = true, write, resize, kill } = {}) {
     processTree: { killTree: (pid, done) => treeKills.push({ pid, done }) },
     videoScoutRunIds: { remove() {} },
     paneStatus: { releasePane() {} },
+    releaseAppsPane() {}, // S96: an apps pane's files go on close (not under test here)
     admissionEnabled: false,
     admissionIpc: null,
     stopPaneSession: (...args) => retired.push(args),
@@ -306,6 +345,7 @@ test('PTY spawn failure releases status enrollment, closes the failed launch, an
     prepareAdmissionPaneLaunch: () => admissionLaunch,
     controlledWebFetchLaunch: () => ({}),
     buildAgentCommand: () => '',
+    appsOffDefinition: (_launch, definition) => definition || { ok: true },
     paneStatus: {
       enrollPane(id) { operations.push(['enroll', id]); return { ok: true, env: {} }; },
       releasePane(id) { operations.push(['release', id]); },
@@ -370,6 +410,7 @@ test('#341: a command-builder refusal hands back the admission claim and refuses
       controlledWebFetchLaunch: () => ({}),
       crypto: { randomUUID: () => '00000000-0000-4000-8000-000000000000' },
       buildAgentCommand: () => { throw thrown; },
+      appsOffDefinition: (_launch, definition) => definition || { ok: true },
       paneStatus: {
         enrollPane(paneId) { operations.push(['enroll', paneId]); return { ok: true, env: {} }; },
         releasePane(paneId) { operations.push(['release', paneId]); },

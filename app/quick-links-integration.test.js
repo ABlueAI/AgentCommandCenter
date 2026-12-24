@@ -179,13 +179,16 @@ assert(JSON.stringify(devWithoutNoUndef) === JSON.stringify({ ...basePkg.devDepe
 // Compared as JSON with the app's OWN version fields set aside: the 1.0.0 release bump (2026-10-16)
 // changes those two fields and nothing else, and the point here is that no dependency changed.
 // Also set aside: the 1.1 S02 `npm audit fix` (docs/DEPENDENCY-ADVISORIES.md), which moved exactly
-// these four packages to patched versions inside their existing ranges, and the root
-// hasInstallScript flag npm writes for the app's postinstall. Those four entries must match the
-// audited version, registry tarball and integrity below exactly; any other lockfile change still
-// fails here, and so does any later move of these four until this list is updated with it.
-// S36 advances Electron to 42.11.16 and pins its root manifest entry exactly.
+// four packages to patched versions inside their existing ranges, and the root hasInstallScript
+// flag npm writes for the app's postinstall. Every entry in AUDIT_FIX below must match its audited
+// version, registry tarball and integrity exactly; any other lockfile change still fails here, and
+// so does any later move of one of them until this list is updated with it.
+// S36 advances Electron to 42.11.16 and pins its root manifest entry exactly. Issue #807 adds semver,
+// moved to 7.8.6 inside its existing ranges (Dependabot's #794 bump; 7.8.5 has advisory GHSA-rfgr-cjwv-66j6,
+// moderate), recorded in docs/DEPENDENCY-ADVISORIES.md.
 const AUDIT_FIX = {
   'node_modules/electron': ['42.11.16', 'sha512-CHCEsZbWm9zspEnYsro+g8FFllh0e82A1Jtofi/XqPs/XqlrpDPdLP0OhzfhG/IkxNXQ8iHEoYms+wVepZNzZA=='],
+  'node_modules/semver': ['7.8.6', 'sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw=='],
   'node_modules/protobufjs': ['7.6.6', 'sha512-dYDWdjSl5RNb7SgPxGQcRU+GtvP7s2fpkrY0r432PcOIaZ0/rBcxEZnQN67iJhFuQiVw754JDoPruPCNdGsbjg=='],
   'node_modules/tar': ['7.5.22', 'sha512-MFO/QzvtAOmJbkhOaCTvbGcFN9L9b+JunIsDwaKljSOdcLMea3NJ1k9Usz/rjdfSXTq4dfzfeS7W4p4YOAAHeA=='],
   'node_modules/undici': ['7.30.1', 'sha512-03KrMbjIFDWQR5RNPrSw3bd1r12JpyFQl9/yxjUbJtqkjmllqC5lFjZh6ujeuJCKr8EOQvRW872Oy/az+nLYxg=='],
