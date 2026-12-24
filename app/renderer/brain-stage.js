@@ -451,6 +451,17 @@
   const NODE_GAP = 8;
 
   /**
+   * Issue #873: the widest each of n nodes may be so that the row, gaps included, fits a stage W
+   * pixels wide (whole pixels, rounded down; never below zero).
+   */
+  function fitWidth(n, width, gap) {
+    const k = Math.max(1, Math.floor(num(n) || 1));
+    const W = num(width) !== null && width > 0 ? width : 0;
+    const g = num(gap) !== null && gap > 0 ? gap : 0;
+    return Math.max(0, Math.floor((W - (k - 1) * g) / k));
+  }
+
+  /**
    * Ctrl+F: tasks whose title or content matches every word of the query, title matches first.
    * Content is the repo, branch, holder, latest line and the prompt's question. Exited tasks are
    * found too (nothing disappears).
@@ -1118,7 +1129,18 @@
       for (const p of st.placed) { if (!rows.has(p.y)) rows.set(p.y, []); rows.get(p.y).push(p); }
       for (const row of rows.values()) {
         row.sort((a, b) => a.x - b.x);
-        const sizes = row.map((p) => ({ w: p.b.offsetWidth || 0, h: p.b.offsetHeight || 0 }));
+        // Issue #873 (the E2E check on #883): a row wider than the stage never overlaps. Each of its
+        // nodes is narrowed to an equal share of the stage (fitWidth; the label is cut with an
+        // ellipsis and the full title stays in the tooltip), so each node's centre is its own and a
+        // click there reaches it. The narrowing is undone first, so a wider stage gets it back.
+        for (const p of row) p.b.style.maxWidth = '';
+        const measure = () => row.map((p) => ({ w: p.b.offsetWidth || 0, h: p.b.offsetHeight || 0 }));
+        let sizes = measure();
+        if (sizes.reduce((a, z) => a + z.w, 0) + (row.length - 1) * NODE_GAP > W) {
+          const fit = fitWidth(row.length, W, NODE_GAP);
+          for (const p of row) p.b.style.maxWidth = `${fit}px`;
+          sizes = measure();
+        }
         const lefts = packRow(row.map((p, i) => ({ c: p.x * W, w: sizes[i].w })), W, NODE_GAP);
         row.forEach((p, i) => {
           const { w, h } = sizes[i];
@@ -1336,7 +1358,7 @@
 
   return {
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
-    readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, NODE_GAP,
+    readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow,
   };

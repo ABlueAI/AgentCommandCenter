@@ -271,7 +271,20 @@ process.stdout.write('\nissue #873: every node is drawn inside the stage, and no
   assert(eight.every((l, i) => l >= 0 && l + 220 <= 526.01 && (!i || l > eight[i - 1])), `eight 220-pixel nodes on 526: each left strictly greater than the one before, all inside (${eight.join(', ')})`);
   const old = check((items) => items.map((it) => it.c - it.w / 2));
   assert(old.checked === 360 && old.bad.some((x) => /\.\.\d/.test(x) && !/overlaps/.test(x)), `the same check fails on the old centring (${old.bad.length} problems, e.g. ${old.bad[0]})`);
+  // The E2E check on #883: a row too wide for the stage narrows its nodes to an equal share instead
+  // of overlapping them, so each node's centre is its own.
+  eq(B.fitWidth(3, 526, G), 170, 'three nodes on 526 pixels: 170 each ((526 - 2 x 8) / 3)');
+  eq(B.fitWidth(4, 526, G), 125, 'four on 526: 125 each, rounded down (125.5)');
+  eq(B.fitWidth(1, 300, G), 300, 'one node: the whole stage');
+  eq(B.fitWidth(0, 300, G), 300, 'no count reads as one, never a division by zero');
+  eq(B.fitWidth(50, 100, G), 0, 'never below zero');
+  for (const [n, W] of [[2, 300], [3, 526], [4, 526], [8, 1100], [6, 800]]) {
+    const fw = B.fitWidth(n, W, G);
+    const ls = B.packRow(Array.from({ length: n }, (_, i) => ({ c: ((i + 0.5) / n) * W, w: fw })), W, G);
+    assert(ls.every((l, i) => l >= 0 && l + fw <= W + 0.01 && (!i || l >= ls[i - 1] + fw + G - 0.01)), `${n} nodes narrowed to ${fw} on ${W}: inside the stage and apart (${ls.map((x) => x.toFixed(1)).join(', ')})`);
+  }
   const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
+  assert(/\.mk-node \{[^}]*max-width: 220px; overflow: hidden;/.test(css) && /\.mk-node > \* \{ min-width: 0; \}/.test(css), 'a narrowed node clips its own text (no line spills onto a neighbour or catches its clicks)');
   assert(/\.mk-node \{[^}]*width: max-content; max-width: 220px;/.test(css), 'a node is as wide as its label (up to 220 pixels), not squeezed by its place near the right edge');
   assert(/\.mk-node \{[^}]*transition-property: background-color, color, border-color;/.test(css), 'a node never slides when it is packed: only its colours transition, not left or transform (the global button transition would)');
 }
@@ -1011,6 +1024,33 @@ function await_(...fns) { steps.push(...fns); }
       const lines = byId(host, 'makoStageLines').children;
       assert(lines.length === 3 && nodes.every((n) => lines.some((l) => Math.abs((parseFloat(l.attrs.x2) / 100) * 526 - (n.l + 80)) < 0.1 && Math.abs((parseFloat(l.attrs.y2) / 100) * 404 - (n.t + 22)) < 0.1)),
         `each line from the shark ends on its node's centre (${lines.map((l) => `${l.attrs.x2},${l.attrs.y2}`).join(' ')})`);
+    } finally {
+      for (const k of Object.keys(sizes)) delete Node.prototype[k];
+    }
+  }
+  process.stdout.write('\nissue #873: a row too wide for the stage narrows its nodes, so none covers another (E2E item 5)\n');
+  {
+    // 200-pixel nodes, three in a row on 526 pixels (616 with gaps): each is narrowed to 170, and a
+    // node's measured width follows its max-width, as the browser's would.
+    const width = (n) => { const m = parseFloat(n.style && n.style.maxWidth); return Number.isFinite(m) ? Math.min(200, m) : 200; };
+    const sizes = { clientWidth: (n) => (n.className === 'mk-stage-field' ? 526 : 0), clientHeight: (n) => (n.className === 'mk-stage-field' ? 404 : 0),
+      offsetWidth: (n) => (n.className.split(' ')[0] === 'mk-node' ? width(n) : 0), offsetHeight: (n) => (n.className.split(' ')[0] === 'mk-node' ? 44 : 0) };
+    for (const [k, f] of Object.entries(sizes)) Object.defineProperty(Node.prototype, k, { configurable: true, get() { return f(this); } });
+    try {
+      const host = new Node('div');
+      const live = { w1: pane('w1', 'working', { title: 'One' }), w2: pane('w2', 'working', { title: 'Two' }), w3: pane('w3', 'working', { title: 'Three' }) };
+      const stage = B.createBrainStage({ doc, host, now: () => NOW, inFocus: F, readPane: (id) => live[id] || null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+      stage.update(Object.values(live));
+      const nodes = host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'])
+        .map((n) => ({ mw: n.style.maxWidth, w: width(n), l: (parseFloat(n.style.left) / 100) * 526 }))
+        .sort((a, b) => a.l - b.l);
+      const box = JSON.stringify(nodes.map((n) => [Math.round(n.l), Math.round(n.l + n.w)]));
+      eq(nodes.map((n) => n.mw), ['170px', '170px', '170px'], 'each node of the overflowing row is narrowed to 170 pixels');
+      assert(nodes.every((n, i) => n.l >= -0.1 && n.l + n.w <= 526.1 && (!i || n.l >= nodes[i - 1].l + nodes[i - 1].w + B.NODE_GAP - 0.1)), `inside the stage and none covers its neighbour, so each centre is its own node's (${box})`);
+      // Fewer panes later: the narrowing is undone, so the nodes get their own width back.
+      stage.update([live.w1]);
+      const one = host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task']);
+      eq(one.map((n) => n.style.maxWidth), [''], 'a row that fits again is not narrowed');
     } finally {
       for (const k of Object.keys(sizes)) delete Node.prototype[k];
     }
