@@ -213,7 +213,8 @@ Describe 'PowerShell agent worktree commands' {
     }
 
     It 'names the links it already cut when Git''s remove then fails' {
-        $packages = Join-Path $TestDrive 'main-copy-packages'
+        # Its own name: Pester 3 keeps TestDrive's files for the whole Describe.
+        $packages = Join-Path $TestDrive 'cut-then-fail-packages'
         [void](New-Item -ItemType Directory -Path $packages -ErrorAction Stop)
         [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
         $fixture.Link = Join-Path $worktree 'node_modules'
