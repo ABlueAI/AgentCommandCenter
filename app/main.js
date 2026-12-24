@@ -130,6 +130,8 @@ const {
 const { prepareAdmissionPaneLaunch, closeAfterFailedSpawn } = require('./admission-pane-launch');
 // #341: one opening-prompt rule for pty-start's check and the command builder's own splice.
 const { isSafeOpeningPrompt, openingPromptArg, INVALID_OPENING_PROMPT } = require('./opening-prompt');
+// #737: `opus` and `sonnet` launch as their full 5.5 model IDs (the model rule in AGENTS.md).
+const claudeModelIds = require('./claude-model-ids');
 // K8 media-permission boundary: both session permission handlers come from this pure,
 // dependency-free, unit-tested module (media-permission-policy.test.js). A grant requires
 // the trusted window's main frame + the exact entry document + audio-only proof; every
@@ -386,7 +388,7 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     if (launch && launch.fenced === true && webFetch && typeof webFetch.allowedToolsRule === 'string') {
       cmd += " --allowedTools '" + webFetch.allowedToolsRule + "'";
     }
-    if (VALID_MODELS.has(model)) cmd += ' --model ' + model;
+    if (VALID_MODELS.has(model)) cmd += ' --model ' + claudeModelIds.modelArg(model);
     if (VALID_EFFORTS.has(effort)) cmd += ' --effort ' + effort;
     // S10: the authority level's permission mode, a main-owned constant chosen in the classify step
     // (authority-level.js). Never set for a fenced role; permissionModeArg re-checks both. S31: with
