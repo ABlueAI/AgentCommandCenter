@@ -79,6 +79,10 @@ process.stdout.write('knows-panel: the sections, from a fixture vault\n');
   assert(opens.every((n) => n.textContent === 'Open'), 'labelled Open');
   opens[0].fire('click', code('click'));
   eq(hd.calls, [], 'a click from code opens nothing');
+  opens[0].fire('click', { isTrusted: true, preventDefault() {} });
+  eq(hd.calls, [], '#779: a trusted event with no type opens nothing');
+  opens[0].fire('click', blue('mousedown'));
+  eq(hd.calls, [], '#779: a trusted event that is not a click opens nothing');
   opens[0].fire('click', blue('click'));
   eq(hd.calls, [['open', opens[0].getAttribute('data-link')]], "Blue's click opens the line's link");
 }
@@ -127,6 +131,8 @@ process.stdout.write('knows-panel: search finds a planted note; the topic box by
   input.value = 'narwhal';
   form.fire('submit', code('submit'));
   eq(hd.calls, [], 'a submit from code searches nothing');
+  form.fire('submit', blue('click'));
+  eq(hd.calls, [], '#779: a trusted event that is not a submit searches nothing');
   form.fire('submit', blue('submit'));
   const results = panel.all((n) => n.className === 'mk-knows-results-host')[0];
   assert(results.textContent.includes('Notes/Planted: the narwhal index'), 'the planted note is found and shown');

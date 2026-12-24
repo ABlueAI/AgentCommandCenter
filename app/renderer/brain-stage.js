@@ -184,8 +184,16 @@
   // stays a choice a card may send.
   const APPROVING = /^(?:yes|y|yeah|yep|sure|ok(?:ay)?|allow|approve|accept|agree|proceed|continue|go(?:\s+ahead)?|run|execute|apply|confirm|trust|grant|permit|enable|install|overwrite|replace|delete|remove|commit|push|merge|deploy|send|submit)\b/i;
   // Leading symbols, brackets and quotes ("✔ Allow", "(Recommended) Allow", "\"Yes\"") are skipped
-  // first, so they can't hide the word.
-  function approves(label) { return APPROVING.test(String(label || '').replace(/^(?:\([^)]*\)|[^A-Za-z])+/, '')); }
+  // first, so they can't hide the word. A label is read twice and approves if either reading does
+  // (#780): once skipping only symbols and round brackets (so "[ok]" still reads "ok"), and once
+  // also skipping tags in square, curly or angle brackets and a leading "Word:" or "Word -"
+  // ("[Recommended] Allow", "{default} Yes", "<b>Yes</b>", "Recommended: Proceed").
+  const LEAD_SYMBOLS = /^(?:\([^)]*\)|[^A-Za-z])+/;
+  const LEAD_TAGS = /^(?:\([^)]*\)|\[[^\]]*\]|\{[^}]*\}|<[^>]*>|[A-Za-z]+\s*[:\-\u2013\u2014]|[^A-Za-z])+/;
+  function approves(label) {
+    const s = String(label || '');
+    return APPROVING.test(s.replace(LEAD_SYMBOLS, '')) || APPROVING.test(s.replace(LEAD_TAGS, ''));
+  }
   // A question line that asks for permission, however its choices are worded.
   const ASKS_PERMISSION = /\bdo you want (?:me )?to\b|\b(?:allow|approve|permission|permit|trust)\b/i;
   // Kept for the follow-up that brings Allow once back (nothing calls it in this PR): it allows
@@ -622,8 +630,15 @@
     // S82: with an onShark handler, the shark opens "What Mako knows" (V9), on Blue's own click only:
     // the Mako button (the keyboard way) and a click on the shark's body in the canvas, which
     // shark-renderer.js hands to sharkClicked below. Both go through the same isBlueClick check.
+    // A refused click (one from code, or an event that isn't a click) says so and is logged, like
+    // the cards' refusals (#779), instead of doing nothing silently.
     const sharkClicked = (e) => {
-      if (typeof d.onShark !== 'function' || !isBlueClick(e)) return false;
+      if (typeof d.onShark !== 'function') return false;
+      if (!isBlueClick(e)) {
+        notice('"What Mako knows" did not open (not-blue): only your own click opens it.');
+        log('[brain] REFUSED: "What Mako knows" opens only on Blue\'s own click (not-blue)\n');
+        return false;
+      }
       try { d.onShark(e); } catch { log('[brain] REFUSED: "What Mako knows" did not open (knows-open-failed)\n'); return false; }
       return true;
     };

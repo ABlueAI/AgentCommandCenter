@@ -41,8 +41,11 @@
     'too-many-topics': 'There are too many topics; close some first.',
   });
 
-  function isBlueClick(e) {
-    return !!e && e.isTrusted === true;
+  // Blue's own input: a real event (isTrusted) of the type the control listens for, "click" for a
+  // button and "submit" for a form, so an event with no type or another type never counts (#779,
+  // like #714 on the cards).
+  function isBlueClick(e, type = 'click') {
+    return !!e && e.isTrusted === true && e.type === type;
   }
 
   function str(v, max) {
@@ -156,7 +159,7 @@
     form.appendChild(note);
     form.addEventListener('submit', (e) => {
       if (e && typeof e.preventDefault === 'function') e.preventDefault();
-      if (!isBlueClick(e) || !handlers || typeof handlers.onPhrase !== 'function') return;
+      if (!isBlueClick(e, 'submit') || !handlers || typeof handlers.onPhrase !== 'function') return;
       handlers.onPhrase(String(input.value || ''), e, (r) => { note.textContent = phraseWords(r); if (r && r.ok) input.value = ''; });
     });
     wrap.appendChild(form);
@@ -298,7 +301,7 @@
     const results = h(doc, 'div', 'mk-knows-results-host', null, { 'aria-live': 'polite' });
     form.addEventListener('submit', (e) => {
       if (e && typeof e.preventDefault === 'function') e.preventDefault();
-      if (!isBlueClick(e) || !handlers || typeof handlers.onSearch !== 'function') return;
+      if (!isBlueClick(e, 'submit') || !handlers || typeof handlers.onSearch !== 'function') return;
       handlers.onSearch(String(input.value || ''), e, (r) => { results.replaceChildren(renderSearch(doc, r, handlers)); });
     });
     srch.appendChild(form);

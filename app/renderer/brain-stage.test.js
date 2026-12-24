@@ -278,6 +278,14 @@ process.stdout.write('\ncard keys: only a digit the menu offered, or Esc\n');
   eq(['Yes', 'yes.', 'Allow once', 'Proceed', 'Run it', '  Approve', '✔ Allow', '(Recommended) Allow', '"Yes"', '[ok]'].map(B.approves), [true, true, true, true, true, true, true, true, true, true], 'approves() reads the choice\'s first word');
   eq(['No', 'No, and tell Claude', 'Adapter', 'Port', 'Something else', 'Plan', 'Cancel', 'Yesterday\'s log', 'Runtime only'].map(B.approves), [false, false, false, false, false, false, false, false, false], 'and a refusal or a plain choice doesn\'t approve');
   eq(B.readPrompt(QUESTION_LINES).kind, 'question', 'a plain choice menu is still a question with its answer buttons');
+  // #780: a tag in square, curly or angle brackets, or a leading "Word:" or "Word -", can't hide the word.
+  eq(['[Recommended] Allow', '[default] Yes', '{recommended} Proceed', '<b>Yes</b>', '<Recommended> Run it', 'Recommended: Yes', 'Default - Allow once', 'Safe \u2014 Continue', '[1] [Recommended] Approve'].map(B.approves), [true, true, true, true, true, true, true, true, true], '#780: tagged approving choices are read as approving');
+  eq(['[Recommended] No', '<b>No</b>', 'No - don\'t proceed', 'Note: none', '[a] Adapter', 'Option A uses a port'].map(B.approves), [false, false, false, false, false, false], '#780: and tagged refusals or plain choices still don\'t approve');
+  {
+    const t = B.buildTask(pane('tag', 'attention', { lines: ['Pick one', '❯ 1. [Recommended] Allow', '  2. No'] }), NOW);
+    eq(t.prompt && t.prompt.kind, 'permission', '#780: a menu whose only approving choice is tagged is a permission');
+    if (t.prompt) eq(B.keysForAction('answer', t, B.promptSignature(t.prompt), 'opt-1'), { ok: false, reason: 'allow-in-pane' }, '#780: and the tagged choice is never sent from a card');
+  }
   const w = B.buildTask(pane('w1', 'working'), NOW);
   eq(B.keysForAction('interrupt', w, ''), { ok: true, keys: '\u001b' }, 'Interrupt sends Esc to a working pane');
   eq(B.keysForAction('interrupt', perm, ''), { ok: false, reason: 'not-working' }, 'Interrupt never on a waiting pane');
@@ -780,6 +788,21 @@ function await_(...fns) { steps.push(...fns); }
       assert(opened === 1, 'a release that is not a click event does not open it');
       sB.sharkClicked({ isTrusted: true, type: 'click' });
       assert(opened === 2, 'Blue\'s click on the body opens it');
+    }
+    // #779: a refused shark click says so and is logged, like the cards' refusals.
+    {
+      const hostD = new Node('div');
+      const loggedD = [];
+      let openedD = 0;
+      const sD = B.createBrainStage({ doc, host: hostD, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {}, log: (l) => loggedD.push(l), onShark: () => { openedD += 1; } });
+      byId(hostD, 'makoShark').click();
+      assert(openedD === 0 && loggedD.some((l) => /REFUSED: "What Mako knows" opens only on Blue's own click \(not-blue\)/.test(l)), '#779: a shark click from code is refused and logged');
+      assert(/did not open \(not-blue\)/.test(byId(hostD, 'makoStageFindStatus').textContent), '#779: and the stage shows why');
+      const before = loggedD.length;
+      sD.sharkClicked({ isTrusted: true, type: 'pointerup' });
+      assert(openedD === 0 && loggedD.length > before, '#779: a body release that is not a click is refused and logged too');
+      sD.sharkClicked({ isTrusted: true, type: 'click' });
+      assert(openedD === 1, '#779: Blue\'s own click still opens it');
     }
     const hostC = new Node('div');
     const logged = [];
