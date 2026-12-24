@@ -614,9 +614,71 @@ function fakeRun(answers, calls) {
       git('reset', '-q');
       fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\n');
       assert(cmp(a2, await read()) === null, 'and undone, it is the same again');
+      // #813: the index's per-file flags. A path marked assume-unchanged or skip-worktree drops out
+      // of git status and git diff, so a change to it would be silent without its flag in the state.
+      const gi = path.join(repo, '.gitignore');
+      const giWas = fs.readFileSync(gi);
+      git('update-index', '--assume-unchanged', '.gitignore');
+      const au = await read();
+      assert(au.state === 'ok' && /^-- flag h [0-9a-f]{40}$/.test(au.paths['.gitignore']), `an assume-unchanged path carries its flag and content id (${au.paths['.gitignore']})`);
+      assert(/: \.gitignore$/.test(cmp(a2, au)), 'marking a path assume-unchanged is caught');
+      fs.appendFileSync(gi, '# hidden\n');
+      assert(git('status', '--porcelain', '--', '.gitignore').trim() === '', 'the fixture is armed: plain git status hides the changed assume-unchanged file');
+      assert(/: \.gitignore$/.test(cmp(au, await read())), 'a change to an assume-unchanged file is caught');
+      fs.writeFileSync(gi, giWas);
+      git('update-index', '--no-assume-unchanged', '.gitignore');
+      assert(cmp(a2, await read()) === null, 'and undone, it is the same again');
+      git('update-index', '--skip-worktree', '.gitignore');
+      const sw = await read();
+      assert(/^-- flag S [0-9a-f]{40}$/.test(sw.paths['.gitignore']) && /: \.gitignore$/.test(cmp(a2, sw)), `marking a path skip-worktree is caught (${sw.paths['.gitignore']})`);
+      fs.appendFileSync(gi, '# hidden\n');
+      assert(git('diff', 'HEAD', '--name-only', '--', '.gitignore').trim() === '', 'the fixture is armed: plain git diff hides the changed skip-worktree file');
+      assert(/: \.gitignore$/.test(cmp(sw, await read())), 'a change to a skip-worktree file is caught');
+      fs.rmSync(gi);
+      const gone = await read();
+      assert(gone.paths['.gitignore'] === '-- flag S gone' && /: \.gitignore$/.test(cmp(sw, gone)), 'a skip-worktree file removed is caught');
+      assert(cmp(gone, await read()) === null, 'a worktree with a flagged path reads the same twice');
+      fs.writeFileSync(gi, giWas);
+      git('update-index', '--no-skip-worktree', '.gitignore');
+      assert(cmp(a2, await read()) === null, 'and undone, it is the same again');
       git('add', 'a.txt');
       commit('Moved');
       assert(/HEAD moved/.test(cmp(a2, await read())), 'a commit is caught');
+      // #813 review run 1: a flagged file in a folder with a space, and a flagged link (never followed).
+      fs.mkdirSync(path.join(repo, 'sub dir'));
+      fs.writeFileSync(path.join(repo, 'sub dir', 'x.txt'), 'x\n');
+      let linked = true;
+      try { fs.symlinkSync('a.txt', path.join(repo, 'ln')); } catch (e) { linked = false; console.log(`  - skipped the flagged-link case: no symbolic link here (${e.code})`); }
+      git('add', '--', 'sub dir/x.txt', ...(linked ? ['ln'] : []));
+      commit('Flag fixture');
+      const f0 = await read();
+      git('update-index', '--skip-worktree', '--', 'sub dir/x.txt', ...(linked ? ['ln'] : []));
+      const f1 = await read();
+      assert(/^-- flag S [0-9a-f]{40}$/.test(f1.paths['sub dir/x.txt']) && /\bsub dir\/x\.txt\b/.test(cmp(f0, f1)), `a flagged file in a folder with a space is keyed and caught (${f1.paths['sub dir/x.txt']})`);
+      fs.writeFileSync(path.join(repo, 'sub dir', 'x.txt'), 'y\n');
+      assert(/: sub dir\/x\.txt$/.test(cmp(f1, await read())), 'a change to it is caught');
+      if (linked) {
+        assert(f1.paths.ln === '-- flag S link a.txt', `a flagged link carries its target, never its target's content (${f1.paths.ln})`);
+        fs.rmSync(path.join(repo, 'ln'));
+        fs.symlinkSync('-n.txt', path.join(repo, 'ln'));
+        assert(/\bln\b/.test(cmp(f1, await read())), 'a flagged link pointed elsewhere is caught');
+      }
+      // The refusals: git's answers swapped, one at a time, for ones Mako must refuse.
+      const swap = (fn) => async (cmd, args, opts) => { const r = fn(args); return r === undefined ? run(cmd, args, opts) : (r instanceof Error ? Promise.reject(r) : r); };
+      const isFlags = (args) => args.includes('ls-files') && args.includes('-v');
+      const refuses = async (label, fn, re) => {
+        const x = await cc.readWorktreeState({ run: swap(fn), dir: repo, env: process.env });
+        assert(x.state === 'unreadable' && re.test(x.reason), `${label} refuses the read (${x.reason})`);
+      };
+      await refuses('an ls-files -v entry Mako cannot read', (a) => (isFlags(a) ? 'xx\0' : undefined), /ls-files -v gave an entry/);
+      await refuses('an ls-files -v tag that is no letter', (a) => (isFlags(a) ? '! a.txt\0' : undefined), /ls-files -v gave an entry/);
+      await refuses('more than 5000 flagged entries', (a) => (isFlags(a) ? Array.from({ length: 5001 }, (_, i) => `h f${i}\0`).join('') : undefined), /more than 5000 flagged index entries/);
+      await refuses('ls-files -v failing', (a) => (isFlags(a) ? new Error('boom') : undefined), /boom/);
+      await refuses('ls-files -v giving no text', (a) => (isFlags(a) ? null : undefined), /git gave no text/);
+      const nd = await cc.readWorktreeState({ run: swap((a) => (isFlags(a) ? 'h a.txt/x\0' : undefined)), dir: repo, env: process.env });
+      assert(nd.state === 'ok' && nd.paths['a.txt/x'] === '-- flag h gone', `a flagged path under a folder that is now a file is gone, as git reads it (${nd.reason || nd.paths['a.txt/x']})`);
+      await refuses('hash-object one id short for the flagged files', (a) => (isFlags(a) ? 'h a.txt\0' : (a.includes('hash-object') && a.includes('a.txt') ? '' : undefined)), /no id for every flagged file/);
+      await refuses('hash-object giving a bad id for a flagged file', (a) => (isFlags(a) ? 'h a.txt\0' : (a.includes('hash-object') && a.includes('a.txt') ? 'zz\n' : undefined)), /no id for every flagged file/);
       const notAbs = await cc.readWorktreeState({ run, dir: 'repo' });
       assert(notAbs.state === 'unreadable' && /^worktree unreadable: .*absolute/.test(notAbs.reason), 'a relative folder is refused');
       const noRepo = await cc.readWorktreeState({ run, dir: path.join(root, 'markers') });
