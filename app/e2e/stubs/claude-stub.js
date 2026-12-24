@@ -15,11 +15,11 @@
 //     it waits for an answer (Mako then reads the pane as "needs you"). Every key the pane receives
 //     after that is appended to `<log>.keys.jsonl` as { key, at } and echoed into the pane. What
 //     happened with the hook goes to `<log>.events.jsonl`, so the scenario can say why a card never
-//     came. It reads only those files and the profile's Claude settings file.
+//     came. It reads only those files and the profile's Claude settings file, and starts the hook
+//     through app/helper-programs.js, so it runs hooks only from its place in the repository.
 
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
 
 const args = process.argv.slice(2);
 if (args.length === 1 && args[0] === '--version') {
@@ -56,18 +56,23 @@ function hooksFor(settingsFile, eventName) {
 }
 
 // Run one hook as Claude Code does: the event's payload on stdin, the pane's environment inherited.
-// Pane status's entry is cmd.exe with arguments already written for cmd's own parser, so they are
-// passed verbatim on Windows.
+// It goes through Mako's own process boundary (app/helper-programs.js: an absolute program, no
+// shell), which app/helper-programs.test.js requires of every app file. That module is found beside
+// this file, so question mode works only from app/e2e/stubs (brain-card-answer.js points claude.cmd
+// here); a copy elsewhere reports that it can't run hooks instead.
 function runHook(h, payload) {
   return new Promise((resolve) => {
+    let helpers;
+    try { helpers = require(path.join(__dirname, '..', '..', 'helper-programs.js')); } catch (e) { resolve({ ok: false, reason: `no helper-programs.js beside the stub: ${(e && e.code) || 'error'}` }); return; }
+    if (!Array.isArray(h.args)) { resolve({ ok: false, reason: 'not an exec-form hook (command and args)' }); return; }
     let child;
     try {
-      child = Array.isArray(h.args)
-        ? spawn(h.command, h.args, { stdio: ['pipe', 'ignore', 'ignore'], windowsVerbatimArguments: true, windowsHide: true })
-        : spawn(h.command, { shell: true, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
-    } catch (e) { resolve({ ok: false, reason: `spawn threw: ${(e && e.code) || 'error'}` }); return; }
-    const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } resolve({ ok: false, reason: 'hook timed out' }); }, 10000);
+      child = helpers.spawn(h.command, h.args, { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+    } catch (e) { resolve({ ok: false, reason: `spawn refused: ${(e && (e.code || e.message)) || 'error'}` }); return; }
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* already gone */ } resolve({ ok: false, reason: 'hook timed out' }); }, 10000);
     child.on('error', (e) => { clearTimeout(timer); resolve({ ok: false, reason: `spawn failed: ${(e && e.code) || 'error'}` }); });
+    // The exit code says only that the hook's program ended with 0: pane status's cmd.exe entry ends
+    // in `exit /b 0` whatever its reporter did, so the scenario checks the card, not this code.
     child.on('exit', (code) => { clearTimeout(timer); resolve({ ok: code === 0, code }); });
     child.stdin.on('error', () => { /* a hook may exit before reading; its exit code still counts */ });
     child.stdin.end(JSON.stringify(payload));

@@ -49,6 +49,9 @@ const SCENARIO = {
       await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, name), timeout: 10000 });
     };
     const calls = ctx.installClaudeStub();
+    // The stub runs the hook through app/helper-programs.js, found beside it, so claude.cmd starts the
+    // stub where it is in the repository instead of the harness's copy.
+    fs.writeFileSync(path.join(ctx.paths.bin, 'claude.cmd'), `@node "${path.join(__dirname, 'stubs', 'claude-stub.js')}" %*\r\n`);
     const stubLog = path.join(ctx.paths.root, 'claude-stub.log');
     fs.writeFileSync(`${stubLog}.menu.json`, JSON.stringify({ question: QUESTION, options: OPTIONS }));
     const keys = () => readLines(`${stubLog}.keys.jsonl`);
@@ -89,13 +92,17 @@ const SCENARIO = {
         answers: c ? [...c.querySelectorAll('button[data-action="answer"]')].map((b) => [b.getAttribute('data-answer'), b.textContent]) : [],
       };
     }, CARD);
-    ctx.check('2: the brain tab shows one question card for the pane', cardUp && card.count === 1, `${JSON.stringify(card)} / hook: ${JSON.stringify(events())}`);
+    const paneStatusLog = async () => (await m.log()).split(/\r?\n/).filter((l) => /pane-status/.test(l)).slice(-4).join(' / ');
+    ctx.check('2: the brain tab shows one question card for the pane', cardUp && card.count === 1, `${JSON.stringify(card)} / hook: ${JSON.stringify(events())} / ${await paneStatusLog()}`);
     if (!cardUp) { await m.close(); return; }
     ctx.check('2: the card shows the pane\'s question', card.question === QUESTION, card.question);
     ctx.check('2: one answer button per choice, in the menu\'s order', JSON.stringify(card.answers) === JSON.stringify(OPTIONS.map((o, i) => [`opt-${i + 1}`, o])), JSON.stringify(card.answers));
     const node = await m.page.evaluate(([sel, id]) => { const n = document.querySelector(`${sel}[data-task="${id}"]`); return n ? n.getAttribute('data-state') : null; }, [NODES, card.task]);
     ctx.check('2: the pane\'s node reads "needs you"', node === 'needs', String(node));
-    ctx.check('2: the hook ran without an error', events().filter((e) => e.step === 'hook').length > 0 && events().every((e) => e.ok !== false), JSON.stringify(events()));
+    // cmd.exe's exit code can't say the reporter ran (pane status's entry ends in `exit /b 0`); the
+    // card above, which needs the pane's "attention" status, is the proof that it did.
+    ctx.check('2: the stub started the Notification hook and cmd.exe exited 0', events().filter((e) => e.step === 'hook').length > 0 && events().every((e) => e.ok !== false), JSON.stringify(events()));
+    ctx.check('2: no logged call to the stub was the version probe', calls().every((c) => !(c.argv.length === 1 && c.argv[0] === '--version')), JSON.stringify(calls()));
     await shot(m, 'brain-card-answer.png');
 
     // ---- 3. a click the page makes itself is refused and sends nothing ----

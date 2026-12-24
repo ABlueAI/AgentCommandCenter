@@ -22,16 +22,19 @@ function assert(condition, label) {
 const STUB = path.join(__dirname, 'e2e', 'stubs', 'claude-stub.js');
 const lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 
-async function runQuestionMode(home, log) {
+async function runQuestionMode(home, log, stub) {
   // A pipe, not a terminal, stands in for the pane here: the stub says so in its events, and the
   // drawing and the hook are what this checks (the key path runs in the e2e, in a real pane).
   const env = Object.assign({}, process.env, { MAKO_E2E_CLAUDE_LOG: log, HOME: home, USERPROFILE: home });
-  const child = spawn(process.execPath, [STUB, '--session-id', 'abc'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [stub || STUB, '--session-id', 'abc'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   let out = '';
+  let err = '';
   child.stdout.on('data', (d) => { out += d; });
+  child.stderr.on('data', (d) => { err += d; });
   const end = Date.now() + 8000;
   while (Date.now() < end && !lines(`${log}.events.jsonl`).some((e) => e.step === 'hook')) await new Promise((r) => setTimeout(r, 100));
   child.kill();
+  if (err.trim()) process.stderr.write(`  (the stub's stderr: ${err.trim().slice(0, 300)})\n`);
   return out;
 }
 
@@ -46,7 +49,7 @@ async function runQuestionMode(home, log) {
   assert(/await m\.page\.click\(BUTTON\);/.test(src), 'then a real mouse click on the answer');
   for (const label of ['2: the card shows the pane\'s question', '2: the pane\'s node reads "needs you"',
     '3: and no key reached the pane', '4: Blue\'s click on "Blue" sent exactly the key "2" to the pane']) {
-    assert(src.includes(`'${label.replace(/'/g, "\\'")}'`), `it checks "${label}"`);
+    assert(src.includes(`'${label.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`), `it checks "${label}"`);
   }
   assert(src.includes("'brain-card-answer.png'"), 'it takes the picture brain-card-answer.png');
   // The menu the stub draws is one the brain tab's own prompt reader turns into a question card with
@@ -63,6 +66,12 @@ async function runQuestionMode(home, log) {
     assert(r.status === 0, 'it exits 0, even with no log set (the probe runs outside any pane)');
     const v = parseVersion(r.stdout.trim());
     assert(v === '2.1.330' && isVersionSupported(v), 'its line parses as a version pane status supports');
+    // In the e2e the probe runs with the log set; it must not add a call the scenario counts.
+    const vt = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-e2e-'));
+    const vlog = path.join(vt, 'claude.log');
+    spawnSync(process.execPath, [STUB, '--version'], { env: Object.assign({}, env, { MAKO_E2E_CLAUDE_LOG: vlog }), encoding: 'utf8', timeout: 10000 });
+    assert(!fs.existsSync(vlog), 'with the log set, --version still writes no log line');
+    fs.rmSync(vt, { recursive: true, force: true });
   }
 
   process.stdout.write('\nthe stub claude: question mode\n');
@@ -74,14 +83,15 @@ async function runQuestionMode(home, log) {
     const seen = path.join(tmp, 'hook-stdin.txt');
     const hookJs = path.join(tmp, 'hook.js');
     fs.writeFileSync(hookJs, `require('fs').writeFileSync(${JSON.stringify(seen)}, require('fs').readFileSync(0, 'utf8'));\n`);
-    const q = (p) => (process.platform === 'win32' ? `"${p}"` : p);
     fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({
-      hooks: { Notification: [{ matcher: '', hooks: [{ type: 'command', command: process.execPath, args: [q(hookJs)], timeout: 10 }] }] },
+      hooks: { Notification: [{ matcher: '', hooks: [{ type: 'command', command: process.execPath, args: [hookJs], timeout: 10 }] }] },
     }));
     const log = path.join(tmp, 'claude.log');
     fs.writeFileSync(`${log}.menu.json`, JSON.stringify({ question: B.QUESTION, options: B.OPTIONS }));
     const out = await runQuestionMode(home, log);
     assert(out.includes(B.QUESTION) && out.includes(`❯ 1. ${B.OPTIONS[0]}`) && out.includes(`  2. ${B.OPTIONS[1]}`), 'it draws the question over a numbered menu with the cursor on 1');
+    const fromStub = readPrompt(out.split(/\r?\n/).filter((l) => !/^mako-e2e claude stub/.test(l)));
+    assert(fromStub && fromStub.kind === 'question' && fromStub.question === B.QUESTION && JSON.stringify(fromStub.options.map((o) => o.label)) === JSON.stringify(B.OPTIONS), 'what the stub really prints reads as the same question card');
     let payload = null;
     try { payload = JSON.parse(fs.readFileSync(seen, 'utf8')); } catch { /* reported below */ }
     assert(payload && payload.hook_event_name === 'Notification', 'it runs the Notification hook with the event on its stdin');
@@ -101,7 +111,33 @@ async function runQuestionMode(home, log) {
     // Without a menu file the stub behaves as before: no question, no hook, no events.
     const log3 = path.join(tmp, 'claude3.log');
     const r3 = spawnSync(process.execPath, [STUB, '--x'], { env: Object.assign({}, process.env, { MAKO_E2E_CLAUDE_LOG: log3, HOME: home, USERPROFILE: home }), encoding: 'utf8', timeout: 2000 });
-    assert(!String(r3.stdout).includes(B.QUESTION) && !fs.existsSync(`${log3}.events.jsonl`), 'with no menu file it draws nothing and runs no hook');
+    assert(lines(log3).length === 1 && !String(r3.stdout).includes(B.QUESTION) && !fs.existsSync(`${log3}.events.jsonl`), 'with no menu file it runs, logs once, draws nothing and runs no hook');
+
+    // A copy of the stub away from the repository can't reach app/helper-programs.js: it says so.
+    const away = path.join(tmp, 'away');
+    fs.mkdirSync(away);
+    fs.copyFileSync(STUB, path.join(away, 'claude-stub.js'));
+    const log4 = path.join(tmp, 'claude4.log');
+    fs.writeFileSync(`${log4}.menu.json`, JSON.stringify({ question: B.QUESTION, options: B.OPTIONS }));
+    await runQuestionMode(home, log4, path.join(away, 'claude-stub.js'));
+    assert(lines(`${log4}.events.jsonl`).some((e) => e.step === 'hook' && e.ok === false && /no helper-programs\.js/.test(e.reason)), 'a copy away from the repository reports that it can\'t run hooks');
+
+    // A hook that exits non-zero is recorded with its code.
+    const failJs = path.join(tmp, 'fail.js');
+    fs.writeFileSync(failJs, 'process.exit(4);\n');
+    const home5 = path.join(tmp, 'home5');
+    fs.mkdirSync(path.join(home5, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(home5, '.claude', 'settings.json'), JSON.stringify({ hooks: { Notification: [{ matcher: '', hooks: [{ type: 'command', command: process.execPath, args: [failJs] }] }] } }));
+    const log5 = path.join(tmp, 'claude5.log');
+    fs.writeFileSync(`${log5}.menu.json`, JSON.stringify({ question: B.QUESTION, options: B.OPTIONS }));
+    await runQuestionMode(home5, log5);
+    assert(lines(`${log5}.events.jsonl`).some((e) => e.step === 'hook' && e.ok === false && e.code === 4), 'a hook that exits 4 is recorded as failed, with its code');
+
+    // A menu file that isn't JSON is reported, not ignored.
+    const log6 = path.join(tmp, 'claude6.log');
+    fs.writeFileSync(`${log6}.menu.json`, 'not json');
+    spawnSync(process.execPath, [STUB, '--x'], { env: Object.assign({}, process.env, { MAKO_E2E_CLAUDE_LOG: log6, HOME: home, USERPROFILE: home }), encoding: 'utf8', timeout: 2000 });
+    assert(lines(`${log6}.events.jsonl`).some((e) => e.step === 'menu' && /menu unreadable/.test(e.reason)), 'a menu file that isn\'t JSON is reported');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

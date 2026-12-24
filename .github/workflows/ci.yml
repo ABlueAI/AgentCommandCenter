@@ -122,18 +122,18 @@ jobs:
         working-directory: app
         timeout-minutes: 6
         run: node e2e/screen-fixes.js --artifacts e2e-artifacts
-      # S18: pane status set up from its button, a stub Claude pane asks a question, and Blue's click
-      # on the brain tab's card sends that one key to the pane (app/e2e/brain-card-answer.js).
-      - name: Brain tab card answer (S18)
-        working-directory: app
-        timeout-minutes: 5
-        run: node e2e/brain-card-answer.js --artifacts e2e-artifacts
       # S74: the PC checks Blue cut on 2026-12-01 (D-095), as far as a runner can (issue #388). Each
       # scenario starts the real Mako dev copy in its own temporary profile; a skipped scenario fails here.
       - name: Cut PC checks (S74)
         working-directory: app
         timeout-minutes: 12
         run: node e2e/cut-checks.js --artifacts e2e-artifacts
+      # S18: pane status set up from its button, a stub Claude pane asks a question, and Blue's click
+      # on the brain tab's card sends that one key to the pane (app/e2e/brain-card-answer.js).
+      - name: Brain tab card answer (S18)
+        working-directory: app
+        timeout-minutes: 5
+        run: node e2e/brain-card-answer.js --artifacts e2e-artifacts
       # The e2e screenshots and reports, kept 14 days, only when an earlier step of this job failed
       # (Blue, 2026-12-23: "yes, only save failures"); after a pass nothing is uploaded. Anyone can
       # open them (a public repository): they show only each run's temporary profile and made-up test
