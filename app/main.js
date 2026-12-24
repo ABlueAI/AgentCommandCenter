@@ -197,6 +197,7 @@ const safePhraseMod = require('./composer/safe-phrase');
 const { createHelloVerifier } = require('./composer/windows-hello');
 const { createLaneLauncher } = require('./composer/lane-launch');
 const { createLanePtyStart } = require('./composer/lane-pty-start');
+const { createLanePaneCalls } = require('./composer/lane-pane-calls');
 const { createComposerApp } = require('./composer/composer-app');
 const { createInjectionDetector } = require('./composer/llm-guard/detector');
 const { createSecretMasker } = require('./composer/llm-guard/secrets');
@@ -3147,8 +3148,21 @@ const lanes = createLaneLauncher({
     return { ok: true };
   },
 });
+// S80 part 2, step 4a: the adapter's write and status on a lane's pane, and only on panes
+// lane-pty-start.js started for a lane (composer/lane-pane-calls.js). The write goes through the
+// one production PTY write primitive, so the admission budget's direct-input block holds; the status
+// is pane-status's own view, mapped onto the dispatch contract's states.
+const lanePaneCalls = createLanePaneCalls({
+  writeDirect: (paneId, data) => {
+    const res = admissionPtyBoundary.writeDirect(paneId, data);
+    if (res && res.ok) touchPaneSession(paneId);
+    return res;
+  },
+  viewFor: (paneId) => (paneStatus.registry ? paneStatus.registry.viewFor(paneId) : null),
+});
 const lanePtyStart = createLanePtyStart({
   lanes,
+  onStarted: (paneId, fields) => lanePaneCalls.noteLanePane(paneId, fields),
   senderRefusal: (e) => ipcSenderRefusal('pty-start', e),
   repoDir: (name) => (railRepoNames().includes(name) ? path.join(loadSettings().projectsRoot, name) : null),
   validRoles: VALID_ROLES,
@@ -3160,8 +3174,9 @@ const lanePtyStart = createLanePtyStart({
 // LLM Guard on the injection detector and the masker, the dispatch core with `launch: lanes.launch`,
 // and the dispatch pipe serving only that core. Nothing builds or starts it at Mako's start-up:
 // composerApp.start() is called only when the Composer pane is about to start, which waits for
-// #733's launch line. Until step 4 wires the calls on a running pane (paneCalls: the write path, the
-// pane's state and its receipt), start() refuses with pane_calls_not_wired and says so in Logs.
+// #733's launch line. Step 4a wires the write path and the pane's state (lanePaneCalls above); until
+// step 4b adds the receipt call (each worker's MAKO_RECEIPT_FILE and its receipt Stop hook),
+// start() refuses with pane_calls_not_wired and says so in Logs.
 function composerEventKind(event) {
   const k = event && (event.kind || event.type);
   return typeof k === 'string' && /^[a-z][a-z0-9_.-]{0,39}$/.test(k) ? k : 'unnamed';
@@ -3178,7 +3193,7 @@ const composerApp = createComposerApp({
     ? { log: composerRecovery.log, records: (composerRecovery.readBack && composerRecovery.readBack.records) || [] }
     : null),
   getSafePhrase,
-  paneCalls: null,
+  paneCalls: { write: lanePaneCalls.write, status: lanePaneCalls.status },
   launch: (req) => lanes.launch(req),
   mintSessionId: () => crypto.randomUUID(),
   fencedRoles: FENCED_ROLES,

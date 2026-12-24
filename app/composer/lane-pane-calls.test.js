@@ -1,0 +1,161 @@
+'use strict';
+
+// S80 part 2, step 4a: createLanePaneCalls (lane-pane-calls.js), the adapter's write and status on a
+// Composer lane's pane. Fakes stand in for main's write primitive and the pane-status registry; the
+// real Claude adapter (adapters.js) is driven through them once, so the answers fit its contract.
+// The wiring in app/main.js is read from its source at the end.
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createLanePaneCalls, STATE_MAP, REASON } = require('./lane-pane-calls');
+const { schemas } = require('./contracts');
+
+let passed = 0;
+let failed = 0;
+async function test(name, fn) {
+  try { await fn(); passed++; } catch (e) { failed++; console.error(`FAIL ${name}`); console.error(e); }
+}
+
+const FIELDS = Object.freeze({ provider: 'claude', repo: 'AgentCommandCenter', model: 'opus-5.5', effort: 'high', tier: 1, role: 'builder', task_id: 't1', lane_id: 'l1' });
+
+function rig(o) {
+  const opts = o || {};
+  const writes = [];
+  const views = new Map();
+  let t = Date.parse('2026-12-24T12:00:00.000Z');
+  const calls = createLanePaneCalls({
+    writeDirect: opts.writeDirect || ((id, data) => { writes.push({ id, data }); return { ok: true }; }),
+    viewFor: (id) => (views.has(id) ? views.get(id) : null),
+    now: () => t,
+  });
+  return { calls, writes, views, tick: (ms) => { t += ms; } };
+}
+
+(async () => {
+  await test('needs writeDirect and viewFor', () => {
+    assert.throws(() => createLanePaneCalls({}), /writeDirect/);
+    assert.throws(() => createLanePaneCalls({ writeDirect() {} }), /viewFor/);
+  });
+
+  await test('a pane no lane started is never written to or read, whatever its id', () => {
+    const r = rig();
+    r.views.set('pty1', { paneId: 'pty1', state: 'working', reason: null });
+    assert.deepEqual(r.calls.write('pty1', 'hello'), { ok: false, reason: REASON.NOT_LANE });
+    assert.equal(r.writes.length, 0);
+    assert.equal(r.calls.status('pty1'), null, 'Blue\'s own pane reads as no lane pane (the adapter says gone)');
+    assert.equal(r.calls.isLanePane('pty1'), false);
+  });
+
+  await test('a lane pane is written through writeDirect, and its refusal comes back with its reason', () => {
+    const r = rig();
+    r.calls.noteLanePane('pty2', FIELDS);
+    assert.deepEqual(r.calls.write('pty2', '\u001b[200~brief\u001b[201~\r'), { ok: true });
+    assert.deepEqual(r.writes, [{ id: 'pty2', data: '\u001b[200~brief\u001b[201~\r' }]);
+    assert.deepEqual(r.calls.write('pty2', ''), { ok: false, reason: REASON.NOT_TEXT });
+    assert.deepEqual(r.calls.write('pty2', 5), { ok: false, reason: REASON.NOT_TEXT });
+    const blocked = rig({ writeDirect: () => ({ ok: false, reason: 'direct-input-blocked' }) });
+    blocked.calls.noteLanePane('pty2', FIELDS);
+    assert.deepEqual(blocked.calls.write('pty2', 'x'), { ok: false, reason: 'direct-input-blocked' }, 'the admission block holds for a lane pane');
+    const threw = rig({ writeDirect: () => { throw new Error('EPIPE /secret/path'); } });
+    threw.calls.noteLanePane('pty2', FIELDS);
+    assert.deepEqual(threw.calls.write('pty2', 'x'), { ok: false, reason: REASON.WRITE_THREW }, 'a throw is named, never its text');
+    const silent = rig({ writeDirect: () => undefined });
+    silent.calls.noteLanePane('pty2', FIELDS);
+    assert.deepEqual(silent.calls.write('pty2', 'x'), { ok: false, reason: REASON.NO_ANSWER });
+  });
+
+  await test('every pane-status state maps onto a contract state, with the lane\'s own model, effort and tier', () => {
+    const r = rig();
+    r.calls.noteLanePane('pty3', { ...FIELDS, model: 'sonnet-5.5', effort: 'medium', tier: 2 });
+    const want = { idle: 'starting', working: 'working', attention: 'needs_you', 'turn ended': 'turn_ended', exited: 'gone', failed: 'stalled', unknown: 'stalled' };
+    assert.deepEqual({ ...STATE_MAP }, want);
+    for (const [from, to] of Object.entries(want)) {
+      r.views.set('pty3', { paneId: 'pty3', state: from, reason: from === 'unknown' ? 'no-signal' : null });
+      const st = r.calls.status('pty3');
+      assert.ok(schemas.PaneStatus.safeParse(st).success, `${from}: ${JSON.stringify(st)}`);
+      assert.equal(st.state, to, from);
+      assert.equal(st.model, 'sonnet-5.5');
+      assert.equal(st.effort, 'medium');
+      assert.equal(st.tier, 2);
+      if (from === 'failed') assert.match(st.reason, /failed/);
+      else if (from === 'unknown') assert.match(st.reason, /unknown .*\[no-signal\]$/);
+      else assert.equal(st.reason, undefined);
+    }
+    r.views.set('pty3', { paneId: 'pty3', state: 'something-new', reason: 'Bad Reason With Spaces' });
+    const odd = r.calls.status('pty3');
+    assert.equal(odd.state, 'stalled', 'a state this module doesn\'t know is held, never sent to');
+    assert.doesNotMatch(odd.reason, /Bad Reason/, 'a reason outside the bounded form is left out');
+    r.views.delete('pty3');
+    assert.equal(r.calls.status('pty3'), null, 'a released pane is gone');
+  });
+
+  await test('since moves only when the mapped state changes', () => {
+    const r = rig();
+    r.calls.noteLanePane('pty4', FIELDS);
+    r.views.set('pty4', { paneId: 'pty4', state: 'idle', reason: null });
+    const a = r.calls.status('pty4');
+    r.tick(5000);
+    assert.equal(r.calls.status('pty4').since, a.since);
+    r.views.set('pty4', { paneId: 'pty4', state: 'working', reason: null });
+    const b = r.calls.status('pty4');
+    assert.notEqual(b.since, a.since);
+    assert.equal(Date.parse(b.since) - Date.parse(a.since), 5000);
+  });
+
+  await test('a lane with a malformed model, effort, tier or pane id is refused when noted', () => {
+    const r = rig();
+    assert.throws(() => r.calls.noteLanePane('pty5', { ...FIELDS, model: 'Opus 5.5' }), /malformed/);
+    assert.throws(() => r.calls.noteLanePane('pty5', { ...FIELDS, tier: 4 }), /malformed/);
+    assert.throws(() => r.calls.noteLanePane('pty5', { ...FIELDS, effort: 'huge' }), /malformed/);
+    assert.throws(() => r.calls.noteLanePane('PTY 5', FIELDS), /pane id/);
+    assert.equal(r.calls.isLanePane('pty5'), false);
+  });
+
+  await test('the real Claude adapter reads these answers as its contract says', async () => {
+    const { createClaudeAdapter } = require('./adapters');
+    const r = rig();
+    const appended = [];
+    const adapter = createClaudeAdapter({
+      log: { append: (rec) => { appended.push(rec); return { ok: true }; } },
+      records: [],
+      launch: async () => { r.calls.noteLanePane('pty9', FIELDS); return { ok: true, pane_id: 'pty9', session_id: '0f8fad5b-d9cb-469f-a165-70867728950e' }; },
+      write: r.calls.write,
+      status: r.calls.status,
+      lastMessage: () => undefined,
+      mintSessionId: () => '0f8fad5b-d9cb-469f-a165-70867728950e',
+      fencedRoles: new Set(),
+      isPaused: () => false,
+    });
+    const started = await adapter.start({ task_id: 't1', lane_id: 'l1', repo: 'AgentCommandCenter', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1, role: 'builder' });
+    assert.equal(started.pane_id, 'pty9');
+    r.views.set('pty9', { paneId: 'pty9', state: 'idle', reason: null });
+    assert.equal((await adapter.status('pty9')).state, 'starting');
+    r.views.set('pty9', { paneId: 'pty9', state: 'turn ended', reason: null });
+    const st = await adapter.status('pty9');
+    assert.equal(st.state, 'turn_ended');
+    assert.equal(st.model, 'opus-5.5');
+    await adapter.send('pty9', 'the next brief');
+    assert.equal(r.writes.length, 1);
+    assert.equal(r.writes[0].id, 'pty9');
+    assert.match(r.writes[0].data, /the next brief/);
+    r.views.delete('pty9');
+    assert.equal((await adapter.status('pty9')).state, 'gone');
+  });
+
+  // ---- the wiring in app/main.js --------------------------------------------------------------
+  await test('main.js gives the Composer these calls, on its one write primitive and pane-status\'s view', () => {
+    const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').split('\r\n').join('\n');
+    const at = main.indexOf('const lanePaneCalls = createLanePaneCalls({');
+    assert.ok(at !== -1);
+    const block = main.slice(at, main.indexOf('\n});', at));
+    assert.match(block, /admissionPtyBoundary\.writeDirect\(paneId, data\)/, 'the one production write primitive');
+    assert.match(block, /paneStatus\.registry \? paneStatus\.registry\.viewFor\(paneId\) : null/);
+    assert.doesNotMatch(block, /ptys\.get|\.write\(/, 'no PTY handle is written here directly');
+    assert.match(main, /paneCalls: \{ write: lanePaneCalls\.write, status: lanePaneCalls\.status \}/);
+    assert.ok(at < main.indexOf('const lanePtyStart = createLanePtyStart({'));
+  });
+
+  console.log(`lane-pane-calls: ${passed} passed, ${failed} failed`);
+  if (failed) process.exitCode = 1;
+})();

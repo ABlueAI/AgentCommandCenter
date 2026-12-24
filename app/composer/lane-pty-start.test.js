@@ -49,6 +49,7 @@ function rig(o) {
     fencedRoles: FENCED_ROLES,
     start,
     log: (line) => logs.push(line),
+    ...(opts.onStarted ? { onStarted: opts.onStarted } : {}),
   });
   return { lanes, handler, asked, starts, logs };
 }
@@ -175,6 +176,30 @@ function rig(o) {
     assert.match(a.reason, /a pane may be running/);
   });
 
+  await test('onStarted hears a started pane with the request\'s own fields, before the adapter is answered', async () => {
+    const noted = [];
+    let answered = false;
+    const r = rig({ onStarted: (id, f) => noted.push({ id, model: f.model, effort: f.effort, tier: f.tier, answeredYet: answered }) });
+    const answer = r.lanes.launch(req()).then((a) => { answered = true; return a; });
+    assert.equal(r.handler.handle(TRUSTED, {}, 'pty7', r.asked[0].request_id).ok, true);
+    assert.deepEqual(noted, [{ id: 'pty7', model: 'opus-5.5', effort: 'high', tier: 1, answeredYet: false }]);
+    assert.equal((await answer).pane_id, 'pty7');
+    // A refused start is never noted.
+    const r2 = rig({ start: () => ({ ok: false, error: 'cwd-not-authorized' }), onStarted: () => noted.push('refused') });
+    r2.lanes.launch(req());
+    r2.handler.handle(TRUSTED, {}, 'pty1', r2.asked[0].request_id);
+    assert.equal(noted.length, 1);
+  });
+
+  await test('an onStarted that throws is logged, and the adapter still hears the started pane', async () => {
+    const r = rig({ onStarted: () => { throw new TypeError('bad'); } });
+    const answer = r.lanes.launch(req());
+    assert.equal(r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id).ok, true);
+    assert.equal((await answer).ok, true);
+    assert.ok(r.logs.some((l) => /lane pane not noted \[TypeError\]/.test(l)), r.logs.join('|'));
+    assert.throws(() => createLanePtyStart({ senderRefusal() {}, repoDir() {}, start() {}, validRoles: new Set(), fencedRoles: new Set(), lanes: r.lanes, onStarted: 'x' }), /onStarted/);
+  });
+
   // ---- the wiring in app/main.js --------------------------------------------------------------
   await test('main.js sends a pty-start naming a lane request here, and every other call to its ordinary path', () => {
     const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').split('\r\n').join('\n');
@@ -194,6 +219,7 @@ function rig(o) {
     assert.match(wiring, /validRoles: VALID_ROLES/);
     assert.match(wiring, /fencedRoles: FENCED_ROLES/);
     assert.match(wiring, /start: startPtyPane/);
+    assert.match(wiring, /onStarted: \(paneId, fields\) => lanePaneCalls\.noteLanePane\(paneId, fields\)/);
     assert.match(wiring, /railRepoNames\(\)\.includes\(name\)/, 'the folder is a repository on the rail, from main\'s own list');
     // The start path takes the lane's session id only for a role pane, and refuses one already running.
     const fn = main.slice(main.indexOf('function startPtyPane(e, opts, id, lane) {'), main.indexOf("ipcMain.on('pty-write'"));

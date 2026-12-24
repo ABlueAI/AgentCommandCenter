@@ -1,0 +1,108 @@
+'use strict';
+
+// S80 part 2, step 4a: the calls the Composer's Claude adapter makes on a lane's running pane
+// (adapters.js `write(pane_id, data)` and `status(pane_id)`), on main's own pieces.
+//
+//   const calls = createLanePaneCalls({ writeDirect, viewFor, now });
+//   calls.noteLanePane(paneId, fields)  lane-pty-start.js's onStarted: the pane runs for a lane
+//   calls.write(paneId, data)           { ok: true } or { ok: false, reason }
+//   calls.status(paneId)                the contract's PaneStatus, or null when no lane pane has it
+//   calls.isLanePane(paneId)
+//
+// Only panes that lane-pty-start.js started for a Composer lane are reachable. A pane Blue opened
+// himself is never written to or read here, whatever id a call names: `write` refuses it as
+// 'not-a-lane-pane' and `status` answers null, which the adapter reports as "gone".
+//
+// write: through the one production PTY write primitive, admission-pty-boundary.js writeDirect (main
+// passes it in), so the turn admission budget's direct-input block holds for a lane's pane exactly
+// as for Blue's typing. Nothing here writes to a PTY handle itself.
+//
+// status: the pane-status registry's view (viewFor), mapped onto the dispatch contract's states, plus
+// the model, effort and tier the lane was started with (the request's own words, such as
+// "opus-5.5", never the launcher's "opus"). `since` is when this module first saw the mapped state.
+//   idle        -> starting      the session is up and no turn has run yet (send-path.js sends)
+//   working     -> working
+//   attention   -> needs_you     a permission prompt or a question
+//   turn ended  -> turn_ended
+//   exited      -> gone
+//   failed      -> stalled       the turn failed (StopFailure); its own "Failed" state is a later
+//                                step of part 2 (#839's TLDR), so for now it is held, not sent to
+//   unknown     -> stalled       no hook signal: a brief is never sent into a pane Mako can't read
+// A view the registry doesn't have (the pane was closed and released) is null, so "gone".
+//
+// Pure: no Electron, filesystem or process; main.js passes the pieces, the tests pass fakes.
+
+const { schemas } = require('./contracts');
+const { sliceWhole } = require('../slice-whole');
+
+const STATE_MAP = Object.freeze({
+  idle: 'starting',
+  working: 'working',
+  attention: 'needs_you',
+  'turn ended': 'turn_ended',
+  exited: 'gone',
+  failed: 'stalled',
+  unknown: 'stalled',
+});
+const STATE_REASON = Object.freeze({
+  failed: 'the pane\'s turn failed (pane-status: failed)',
+  unknown: 'the pane\'s state is unknown (pane-status has no signal)',
+});
+
+const REASON = Object.freeze({
+  NOT_LANE: 'not-a-lane-pane',
+  NOT_TEXT: 'lane-write-not-text',
+  WRITE_THREW: 'lane-write-failed',
+  NO_ANSWER: 'lane-write-no-answer',
+});
+
+function createLanePaneCalls(deps) {
+  const d = deps || {};
+  for (const name of ['writeDirect', 'viewFor']) {
+    if (typeof d[name] !== 'function') throw new TypeError(`lane pane calls need ${name}`);
+  }
+  const now = typeof d.now === 'function' ? d.now : () => Date.now();
+  const iso = () => new Date(now()).toISOString().replace(/(\.\d{3})\d*Z$/, '$1Z');
+  // paneId -> { model, effort, tier, state, since }
+  const lanes = new Map();
+
+  function noteLanePane(paneId, fields) {
+    if (!schemas.Id.safeParse(paneId).success) throw new TypeError('lane pane calls: a lane pane needs a pane id');
+    const f = fields || {};
+    const picked = { model: f.model, effort: f.effort, tier: f.tier };
+    // The request was checked by lane-launch.js; checked again here so a status answer always fits.
+    const ok = schemas.PaneStatus.pick({ model: true, effort: true, tier: true }).safeParse(picked);
+    if (!ok.success) throw new TypeError('lane pane calls: the lane\'s model, effort or tier is malformed');
+    lanes.set(paneId, { ...ok.data, state: null, since: null });
+  }
+
+  function write(paneId, data) {
+    if (!lanes.has(paneId)) return { ok: false, reason: REASON.NOT_LANE };
+    if (typeof data !== 'string' || data.length === 0) return { ok: false, reason: REASON.NOT_TEXT };
+    let res;
+    try { res = d.writeDirect(paneId, data); } catch { return { ok: false, reason: REASON.WRITE_THREW }; }
+    if (!res || typeof res !== 'object') return { ok: false, reason: REASON.NO_ANSWER };
+    if (res.ok === true) return { ok: true };
+    return { ok: false, reason: typeof res.reason === 'string' && res.reason ? sliceWhole(res.reason, 100) : REASON.NO_ANSWER };
+  }
+
+  function status(paneId) {
+    const lane = lanes.get(paneId);
+    if (!lane) return null;
+    const view = d.viewFor(paneId);
+    if (!view || typeof view !== 'object') return null;
+    const raw = typeof view.state === 'string' && Object.prototype.hasOwnProperty.call(STATE_MAP, view.state) ? view.state : 'unknown';
+    const state = STATE_MAP[raw];
+    if (lane.state !== state) { lane.state = state; lane.since = iso(); }
+    const out = { pane_id: paneId, state, since: lane.since, model: lane.model, effort: lane.effort, tier: lane.tier };
+    if (STATE_REASON[raw]) {
+      const detail = raw === 'unknown' && typeof view.reason === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(view.reason) ? ` [${view.reason}]` : '';
+      out.reason = STATE_REASON[raw] + detail;
+    }
+    return out;
+  }
+
+  return Object.freeze({ noteLanePane, write, status, isLanePane: (id) => lanes.has(id) });
+}
+
+module.exports = { createLanePaneCalls, STATE_MAP, REASON };

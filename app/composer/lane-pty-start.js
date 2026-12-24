@@ -18,6 +18,10 @@
 //      definition, the admission claim and the environment scrub;
 //   5. answers the lane: lanes.started(requestId, paneId) when the pane runs, lanes.failed(...) with
 //      the refusal's reason otherwise, so the adapter's launch never waits for the 60 s expiry.
+//      Before answering a started pane, it tells `onStarted(paneId, fields)` (optional; main.js
+//      passes lane-pane-calls.js noteLanePane), so the adapter's write and status reach that pane
+//      only. A throw there is logged and the pane stays unreachable to the Composer, never started
+//      twice.
 //
 // The lane's session id (minted by the Claude adapter, adapters.js) goes to `start` beside the
 // opts, never inside them, so pty-start's renderer-facing fields stay what they were. A lane's resume
@@ -46,6 +50,7 @@ function createLanePtyStart(deps) {
   }
   if (!(d.validRoles instanceof Set) || !(d.fencedRoles instanceof Set)) throw new TypeError('lane pty-start needs validRoles and fencedRoles');
   const log = typeof d.log === 'function' ? d.log : () => {};
+  if (d.onStarted !== undefined && typeof d.onStarted !== 'function') throw new TypeError('lane pty-start: onStarted must be a function');
   const { lanes } = d;
 
   // Answers the lane once. A request that can't be answered any more (expired meanwhile) is logged,
@@ -87,6 +92,11 @@ function createLanePtyStart(deps) {
       throw err;
     }
     if (res && res.ok === true) {
+      if (d.onStarted) {
+        try { d.onStarted(res.id, fields); } catch (err) {
+          log(`[composer] lane pane not noted [${(err && err.name) || 'error'}]`);
+        }
+      }
       answer(lanes.started, requestId, res.id);
     } else {
       const why = res && typeof res.error === 'string' && res.error ? res.error : REASON.START_REFUSED;
