@@ -94,6 +94,8 @@ const REFUSAL_CODES = {
   invalid_arguments: 'The call did not match its schema.',
   unknown_repo: 'The repository is not on the rail.',
   unknown_pane: 'No pane with that id belongs to this Composer.',
+  // Issue #851: the pane is still open, but typing into it failed (never reported as a missing pane).
+  write_failed: 'Mako could not type into the pane, which has not been seen to close; nothing was sent.',
   unknown_plan: 'No plan or lane with that id.',
   thread_not_sendable: 'The pane is waiting on Blue; nothing is typed into it.',
   submit_not_confirmed: 'The brief was pasted but its submit was not confirmed after the retries.',

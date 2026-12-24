@@ -478,7 +478,12 @@ async function main() {
     const cc = createCodexAdapter(rc.deps);
     await cc.start(SPEC, { brief: BRIEF });
     rc.live.delete('pane-c1');
-    await rejects(cc.interrupt('pane-c1'), /unknown_pane.*write failed/, 'interrupt on a closed review pane is refused, not reported as sent');
+    await rejects(cc.interrupt('pane-c1'), /unknown_pane.*write failed.*has closed/, 'interrupt on a closed review pane is refused, not reported as sent');
+    // Issue #851: a review pane that is still open but whose write fails is write_failed, not a missing pane.
+    const rw = rig({});
+    const cw = createCodexAdapter({ ...rw.deps, write: () => ({ ok: false, reason: 'EPIPE' }) });
+    await cw.start(SPEC, { brief: BRIEF });
+    await rejects(cw.interrupt('pane-c1'), /write failed: EPIPE \[write_failed/, 'interrupt on an open review pane whose write fails is write_failed');
 
     // #658: a second guard on read-only. The worktree's state is read just before the review starts
     // and again once it ends; any difference turns the card red, whatever Codex's receipt says.

@@ -72,6 +72,7 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 |---|---|
 | `invalid_arguments` | the call did not match its schema |
 | `unknown_repo`, `unknown_pane`, `unknown_plan` | the id names nothing this Composer has |
+| `write_failed` | (#851) the pane is still open, but typing into it failed, so nothing was sent; a write to a pane that has closed stays `unknown_pane` |
 | `thread_not_sendable` | the pane is waiting on Blue; nothing is typed into it |
 | `submit_not_confirmed` | the brief was pasted but the submit wasn't confirmed after the retries |
 | `runtime_mode_escalation_denied` | the injection guard: the turn's newest input came from a worker, a receipt or a web page |
