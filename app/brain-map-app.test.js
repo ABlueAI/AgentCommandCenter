@@ -1,0 +1,45 @@
+'use strict';
+// Run: node app/brain-map-app.test.js
+//
+// S98: the brain map in the real Mako. Starts app/e2e/brain-map.js's four parts side by side, each a
+// real Mako (main, preload and page) with its own profile and made-up projects, and fails when any
+// check in any of them fails. What they check is listed in that file. Set MAKO_SHOT_DIR to a folder to
+// get its pictures.
+
+const { spawn } = require('child_process');
+const path = require('path');
+
+const LIMIT_MS = 280000;
+const PARTS = Object.keys(require('./e2e/brain-map.js').PARTS);
+
+function runPart(name) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const args = [path.join(__dirname, 'e2e', 'brain-map.js'), '--only', name];
+    if (process.env.MAKO_SHOT_DIR) args.push('--artifacts', process.env.MAKO_SHOT_DIR);
+    const child = spawn(process.execPath, args, { cwd: __dirname, windowsHide: true });
+    let out = '';
+    child.stdout.on('data', (c) => { out += c; });
+    child.stderr.on('data', (c) => { out += c; });
+    const timer = setTimeout(() => { out += `\n  x ${name}: stopped after ${LIMIT_MS / 1000} s\n`; child.kill(); }, LIMIT_MS);
+    child.on('error', (e) => { out += `\n  x ${name}: did not start (${e.message})\n`; });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ name, code, out, secs: Math.round((Date.now() - t0) / 1000) }); });
+  });
+}
+
+(async () => {
+  const started = Date.now();
+  const results = await Promise.all(PARTS.map(runPart));
+  let passed = 0, failed = 0;
+  for (const r of results) {
+    process.stdout.write(`${r.out.trimEnd()}\n`);
+    const checks = (r.out.match(/^ {4}✓ /gm) || []).length;
+    // A part that says nothing, or stops early, is a failure too, never a pass with no checks.
+    process.stdout.write(`  (${r.name}: ${checks} checks in ${r.secs} s)\n\n`);
+    if (r.code === 0 && checks >= 8 && /^brain map: PASS/m.test(r.out)) passed += checks;
+    else { passed += checks; failed++; process.stderr.write(`  ✗ FAIL: ${r.name} (exit ${r.code}, ${checks} checks passed)\n`); }
+  }
+  process.stdout.write(`  (all ${PARTS.length} parts: ${Math.round((Date.now() - started) / 1000)} s)\n`);
+  process.stdout.write(`\nbrain-map-app: ${passed} passed, ${failed} failed\n`);
+  process.exit(failed ? 1 : 0);
+})();

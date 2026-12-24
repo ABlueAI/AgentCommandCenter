@@ -1,0 +1,317 @@
+'use strict';
+// Run: node app/e2e/brain-map.js [--only look|views|files|restart] [--artifacts <dir>] [--keep]
+//
+// S98: the brain map in the real Mako. It starts the dev copy in a fresh `mako-e2e-*` profile
+// through cut-checks.js's harness, with made-up projects on disk, draws the map in Mako's own window
+// and works it with a real mouse and keyboard, as Blue would. Mako's own main process answers every
+// call, behind its own sender gate; only the folder window's answer is given by the test.
+//
+// It takes over the approved trial's own checks (its check.mjs) wherever they still apply, and adds
+// Mako's: which files are listed, what is refused, and that nothing is lost by a restart. With
+// --artifacts it writes the pictures map-1 to map-7. Every name in them is made up.
+//
+// Four parts, each with its own Mako and its own folders, so app/brain-map-app.test.js runs them side
+// by side: `look` (flying around by mouse), `views` (wheel, Find, tasks, the shark switch), `files`
+// (what is listed, what is refused, new files) and `restart` (add, drop, undo, a restart, a lost
+// folder, damaged settings). They draw the map in a small box away from the window's corner, as the
+// brain tab will; with --artifacts, the first two fill the window for their pictures.
+//
+// Nothing in Mako opens the map yet (S98's second PR puts it in the brain tab), so the test opens it
+// over the window itself, the way that PR will: import mountBrainMap and give it a box.
+
+const fs = require('fs');
+const path = require('path');
+const { runScenario, verdict, oneLine } = require('./cut-checks.js');
+
+const STEP_MS = 30000;
+const TASKS = [['Fix login page', 'needs you', '#ff5b5b', 'lighthouse/app'], ['Update the plan', 'working', '#ffb340', 'lighthouse/docs'], ['New website text', 'done', '#4fe08a', 'paper-boat/pages']];
+const SECRET = 'made-up-secret-0001';
+
+function write(root, files) {
+  for (const [rel, text] of Object.entries(files)) {
+    const f = path.join(root, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, text);
+  }
+}
+const many = (dir, n, ext, word) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${dir}/${word}-${String(i + 1).padStart(2, '0')}.${ext}`, `${word} ${i + 1}\n`]));
+
+// Made-up projects: a git project with agents, folders and things the map must leave out; a second
+// git project; a vault; a folder that is neither.
+function makeProjects(at, git) {
+  const light = path.join(at, 'lighthouse');
+  write(light, {
+    'README.md': '# Lighthouse\n\nA made-up project for a test.\n',
+    'app/run-me.js': `require('fs').writeFileSync(require('path').join(__dirname, 'IT-RAN'), 'x');\n// ${'keep the lamp lit. '.repeat(20)}\n`,
+    'app/lamp.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 1]),
+    'app/long.txt': 'a line of a long file\n'.repeat(20000),
+    'app/config/.env': `KEY=${SECRET}\n`,
+    'app/node_modules/thing/index.js': 'tracked by mistake\n',
+    '.gitignore': 'ignored.txt\n',
+    'ignored.txt': 'ignored\n',
+    '.claude/agents/keeper.md': '# Keeper\n', '.claude/agents/painter.md': '# Painter\n', '.claude/agents/night-watch.md': '# Night watch\n', '.claude/agents/README.md': 'not an agent\n',
+    ...many('app/lamp', 14, 'js', 'beam'), ...many('app/stairs', 11, 'js', 'step'), ...many('app', 12, 'js', 'part'),
+    ...many('docs', 16, 'md', 'page'), ...many('docs/plans', 10, 'md', 'plan'), ...many('scripts', 6, 'ps1', 'job'), ...many('tests', 22, 'js', 'check'), ...many('assets', 8, 'svg', 'shape'),
+  });
+  const outside = path.join(at, 'outside');
+  write(outside, { 'private.txt': SECRET });
+  const boat = path.join(at, 'paper-boat');
+  write(boat, { 'README.md': '# Paper boat\n', '.claude/agents/sailor.md': '# Sailor\n', ...many('pages', 13, 'html', 'page'), ...many('pictures', 9, 'svg', 'fold'), ...many('words', 12, 'md', 'draft') });
+  for (const repo of [light, boat]) {
+    git(['init', '-q', '-b', 'main'], repo);
+    git(['add', '-A', '-f', ...(repo === light ? ['--', ':!ignored.txt'] : [])], repo);
+    git(['commit', '-q', '-m', 'made up'], repo);
+  }
+  write(light, { 'untracked.txt': 'not tracked\n' });
+  const vault = path.join(at, 'garden');
+  write(vault, { '.obsidian/app.json': '{}', 'Hello.md': '# Garden\n', 'photo.jpg': 'not a note', ...many('Roses', 18, 'md', 'rose'), ...many('Herbs', 12, 'md', 'herb'), ...many('Tools', 9, 'md', 'tool') });
+  const plain = path.join(at, 'just-a-folder');
+  write(plain, { 'a.txt': 'a' });
+  const empty = path.join(at, 'blank-page');
+  fs.mkdirSync(empty);
+  git(['init', '-q', '-b', 'main'], empty);
+  return { light, boat, vault, plain, empty, outside };
+}
+
+// Opens the map over Mako's window, as `window.brain`. box: where in the window, or all of it.
+async function openMap(m, { tasks = [], box = null } = {}) {
+  await m.page.evaluate(async ([list, at]) => {
+    if (window.brain) window.brain.dispose();
+    document.getElementById('e2eMap')?.remove();
+    const host = Object.assign(document.createElement('div'), { id: 'e2eMap' });
+    Object.assign(host.style, { position: 'fixed', zIndex: '99999' }, at || { inset: '0' });
+    document.body.append(host);
+    if (document.activeElement) document.activeElement.blur();
+    const { mountBrainMap } = await import('./brain-map/map.js');
+    window.brain = await mountBrainMap({ host, tasks: list, api: { data: window.cc.brainMapData, save: window.cc.brainMapSave, file: window.cc.brainMapFile, addFolder: window.cc.brainMapAddFolder } });
+  }, [tasks, box]);
+  await m.waitFor(() => !!window.brain.page.body.dataset.ready, null, 'the nebula picture', STEP_MS);
+}
+const BOX = { left: '130px', top: '70px', width: '760px', height: '500px' };
+
+// What every part needs: the projects on disk, Mako, and hands and eyes for the map.
+function kit(ctx) {
+  const helpers = require('../helper-programs.js');
+  const git = (args, cwd) => String(helpers.execFileSync(helpers.path('git'), ['-c', 'user.name=mako-e2e', '-c', 'user.email=mako-e2e@invalid', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })).trim();
+  const at = makeProjects(fs.realpathSync(ctx.paths.projects), git);
+  const k = { git, at, m: null, asked: [], stateFile: path.join(ctx.userData(), 'brain-map.json') };
+  ctx.writeSettings({ projectsRoot: ctx.paths.projects, authority: 'medium' });
+  k.launch = async () => {
+    k.m = await ctx.launch({ tempDir: path.join(ctx.paths.root, 'tmp'), softwareGl: true });
+    k.m.page.on('request', (q) => { if (!/^(file|data|blob|devtools):/.test(q.url())) k.asked.push(q.url()); });
+  };
+  // Puts the made-up projects on the map before Mako starts.
+  k.seed = () => ctx.writeJson(k.stateFile, { version: 1,
+    roots: [{ id: 'lighthouse', dir: at.light, kind: 'git' }, { id: 'paper-boat', dir: at.boat, kind: 'git' }, { id: 'garden', dir: at.vault, kind: 'vault' }, { id: 'blank-page', dir: at.empty, kind: 'git' }],
+    slots: { head: { root: 'lighthouse' }, top: { root: 'paper-boat' }, heart: { root: 'garden' }, fin: { name: 'Summer trip' }, tail: { root: 'blank-page' } },
+    places: {}, names: { lighthouse: 'Lighthouse', 'paper-boat': 'Paper boat', garden: 'Garden notes', 'blank-page': 'Blank page' } });
+  k.open = (o) => openMap(k.m, o);
+  k.pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  k.page = (fn, arg) => k.m.page.evaluate(fn, arg);
+  k.all = (sel) => k.page((s) => [...window.brain.page.root.querySelectorAll(s)].filter((n) => n.getClientRects().length).map((n) => n.textContent), sel);
+  k.trail = async () => (await k.all('#trail button')).join(' > ');
+  k.toast = async () => (await k.all('#toast')).join('');
+  k.until = (fn, arg, what) => k.m.waitFor(fn, arg === undefined ? null : arg, what, STEP_MS).then(() => true, () => false);
+  k.click = async (sel, text) => {
+    const p = await k.page(([s, t]) => { const n = [...window.brain.page.root.querySelectorAll(s)].find((x) => x.getClientRects().length && (!t || x.textContent === t)); if (!n) return null; const r = n.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, [sel, text || '']);
+    if (!p) throw new Error(`nothing to click: ${sel} ${text || ''}`);
+    await k.m.page.mouse.click(...p); await k.pause(250);
+  };
+  // The camera has settled. A flight takes many frames and a software-drawn window makes few a second,
+  // so only the first flight is watched all the way (`fly`); the others are put at their end.
+  k.settled = async (fly) => {
+    if (!fly) await k.page(() => { const { cam, goal } = window.brain; cam.t.copy(goal.t); cam.d = goal.d; cam.yaw = goal.yaw; cam.pitch = goal.pitch; });
+    await k.until(() => { const { cam, goal } = window.brain; return Math.abs(cam.d / goal.d - 1) < 0.02 && cam.t.distanceTo(goal.t) < 0.04; }, undefined, 'the camera to settle');
+    await k.page(() => new Promise((done) => { let n = 0; const f = () => (++n > 3 ? done() : requestAnimationFrame(f)); requestAnimationFrame(f); }));
+  };
+  k.hit = async (id, button) => {
+    const [x, y] = await k.page((i) => { const p = window.brain.page.box(), w = window.brain.where(window.brain.byId(i)); return [w[0] + p.left, w[1] + p.top]; }, id);
+    const covered = await k.page(([a, b]) => { const n = window.brain.page.root.elementFromPoint(a, b); return n && n.tagName !== 'CANVAS' && !n.closest('.name') ? n.outerHTML.slice(0, 80) : ''; }, [x, y]);
+    if (covered) throw new Error(`the star ${id} is behind ${covered}`);
+    await k.m.page.mouse.click(x, y, button ? { button } : {}); await k.pause(200);
+  };
+  k.pick = (dir) => k.m.app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = async () => (d ? { canceled: false, filePaths: [d] } : { canceled: true, filePaths: [] }); }, dir);
+  k.choose = async (dir) => { await k.pick(dir); await k.click('#add'); await k.click('#menu button', 'Choose a folder…'); };
+  k.add = async (dir, name) => {
+    await k.choose(dir);
+    if (!(await k.until(() => !!window.brain.page.root.querySelector('#menu input'), undefined, 'the name box'))) throw new Error(`no name box: ${await k.toast()}`);
+    if (name) await k.m.page.keyboard.type(name);
+    await k.m.page.keyboard.press('Enter');
+    await k.until((n) => window.brain.stars.some((s) => s.kind === 'project' && s.name === n), name || path.basename(dir), 'the new star'); await k.pause(200);
+  };
+  k.shot = async (name) => { if (!ctx.opts.artifactsDir) return; fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true }); await k.m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, name), timeout: 20000 }); };
+  k.file = (id) => k.page((i) => window.cc.brainMapFile(i), id);
+  k.esc = async (n = 1) => { for (let i = 0; i < n; i++) { await k.m.page.keyboard.press('Escape'); await k.pause(150); } await k.settled(); };
+  k.places = () => k.page(() => JSON.stringify(window.brain.stars.map((s) => [s.id, s.p])));
+  k.count = () => k.page(() => window.brain.stars.length);
+  k.quiet = () => {
+    ctx.check('no request left this PC', k.asked.length === 0, k.asked.slice(0, 3).join(' '));
+    ctx.check('no error in the page', k.m.pageErrors.length === 0, k.m.pageErrors.join(' | '));
+  };
+  return k;
+}
+
+async function look(ctx) {
+  const k = kit(ctx), { page, trail, all } = k;
+  k.seed(); await k.launch(); await k.open({ box: ctx.opts.artifactsDir ? null : { ...BOX, width: '1000px', height: '620px' } }); // the whole window only for the pictures
+  ctx.check('it opens on the whole shark', (await trail()) === 'Shark' && await page(() => window.brain.outside && window.brain.sharkShown()), await trail());
+  await page(() => { window.brain.still(); }); await k.settled(); await k.pause(3000); await k.shot('map-1-shark.png');
+  ctx.check('project names stand on the first view', (await all('.name.show.project')).length === 5, (await all('.name.show.project')).join(' | '));
+  await k.hit('slot:head'); await k.settled(true);
+  ctx.check('a click on a bright star flies to it, and the shark is gone', (await trail()) === 'Shark > Nebula > Lighthouse' && !(await page(() => window.brain.sharkShown())), await trail());
+  await k.shot('map-3-project.png');
+  await k.hit('lighthouse/docs'); await k.settled();
+  ctx.check('a click on a folder flies into it', (await trail()) === 'Shark > Nebula > Lighthouse > docs', await trail());
+  await k.click('.row.file span', 'page-03.md'); await k.until(() => /page 3/.test(window.brain.page.root.querySelector('#file pre')?.textContent || ''), undefined, 'the file');
+  ctx.check('a file opens as plain text, to read only', await page(() => { const f = window.brain.page.root.querySelector('#file'); return f.querySelector('pre').children.length === 0 && !f.querySelector('textarea, input, [contenteditable]') && /Read only/.test(f.textContent) && /Lighthouse\/docs\/page-03\.md/.test(f.textContent); }));
+  await k.shot('map-4-file.png');
+  await k.esc(4);
+  ctx.check('Esc goes back out to the shark', (await trail()) === 'Shark', await trail());
+  const body = await page(() => { const b = window.brain, p = b.page.box(); for (let y = 0.45; y < 0.6; y += 0.02) for (let x = 0.4; x < 0.6; x += 0.01) { const X = p.width * x, Y = p.height * y; if (b.hitBody(X, Y) && !b.boxes().some(([q]) => X > q[0] && X < q[2] && Y > q[1] && Y < q[3]) && b.stars.every((s) => s.kind !== 'project' || Math.hypot(b.where(s)[0] - X, b.where(s)[1] - Y) > 45)) return [X + p.left, Y + p.top]; } return null; });
+  if (body) await k.m.page.mouse.click(...body); await k.settled();
+  ctx.check('a click on the shark\'s body goes into the nebula', !!body && (await trail()) === 'Shark > Nebula' && !(await page(() => window.brain.sharkShown())), await trail());
+  await k.shot('map-2-nebula.png');
+  k.quiet(); await k.m.close();
+}
+
+async function views(ctx) {
+  const k = kit(ctx), { page, all } = k;
+  k.seed(); await k.launch(); await k.open({ tasks: TASKS, box: ctx.opts.artifactsDir ? null : BOX });
+  await k.m.page.mouse.move(520, 300); for (let i = 0; i < 6 && await page(() => window.brain.outside); i++) { await k.m.page.mouse.wheel(0, -200); await k.pause(150); }
+  ctx.check('the wheel goes in', !(await page(() => window.brain.outside)));
+  for (let i = 0; i < 12 && !(await page(() => window.brain.outside)); i++) { await k.m.page.mouse.wheel(0, 200); await k.pause(150); }
+  ctx.check('and comes back out', await page(() => window.brain.outside));
+  await k.m.page.keyboard.press('/'); await k.m.page.keyboard.type('night'); await k.m.page.keyboard.press('Enter'); await k.until(() => /Night watch/.test(window.brain.page.root.querySelector('#file pre')?.textContent || ''), undefined, 'the agent');
+  ctx.check('Find reaches an agent', (await all('#file h2')).join() === 'night-watch', (await all('#file h2')).join());
+  await k.esc(4);
+  ctx.check('a key typed in one of Mako\'s own boxes is not the map\'s', await page(() => { const b = document.createElement('textarea'); document.body.append(b); b.focus(); const e = new KeyboardEvent('keydown', { key: '/', cancelable: true, bubbles: true }); b.dispatchEvent(e); const free = !e.defaultPrevented && document.activeElement === b; b.remove(); return free; }));
+  ctx.check('no task shows until asked', (await all('.task')).length === 0);
+  await k.click('#view'); await k.click('#tasks'); await k.pause(300);
+  ctx.check('tasks show when asked, at their own stars', (await all('.task')).length === 3, (await all('.task')).join());
+  await k.esc(); await k.shot('map-6-tasks.png');
+  await k.click('#view'); await k.click('#shark'); await k.settled(); await k.until(() => !window.brain.sharkShown(), undefined, 'the shark to fade');
+  ctx.check('the shark switch takes the whole shark away and leaves the stars', !(await page(() => window.brain.sharkShown())) && (await k.count()) > 150);
+  await k.esc(); await k.shot('map-7-no-shark.png');
+  ctx.check('the photo credit is on the page', (await all('#credit')).join() === 'Nebula photo: ESO/G. Beccari, CC BY 4.0. Stars removed, recoloured, with AI help.');
+  k.quiet(); await k.m.close();
+}
+
+async function files(ctx) {
+  const k = kit(ctx), { page, trail, all, at, git } = k;
+  let linked = false;
+  try { fs.symlinkSync(at.outside, path.join(at.light, 'app', 'lamp-link'), 'junction'); linked = true; } catch (e) { ctx.check('a folder link could be made for the test', false, oneLine(e)); }
+  await k.launch(); await k.open({ box: BOX });
+  // ---- a new map, and its projects
+  ctx.check('a new map has no projects and says how to add one', (await k.count()) === 0 && /Press \+/.test(await k.toast()), await k.toast());
+  await k.choose(null);
+  ctx.check('closing the folder window adds nothing', (await k.count()) === 0);
+  await k.choose(at.plain); await k.until(() => /not a git project/.test(window.brain.page.root.querySelector('#toast').textContent), undefined, 'the refusal');
+  ctx.check('a folder that is no git project and no vault is refused, with the reason', /not a git project/.test(await k.toast()), await k.toast());
+  await k.add(at.light, 'Lighthouse'); await k.add(at.boat, 'Paper boat'); await k.add(at.vault, 'Garden notes');
+  await k.click('#add'); await k.click('#menu button', 'New empty project'); await k.m.page.keyboard.type('<b>Trip</b>'); await k.m.page.keyboard.press('Enter'); await k.pause(300);
+  await k.add(at.empty);
+  const names = (await page(() => window.brain.stars.filter((s) => s.kind === 'project').map((s) => s.name))).join(', ');
+  ctx.check('the projects are on the map, and a name is plain text', names === 'Lighthouse, Paper boat, Garden notes, <b>Trip</b>, blank-page', names);
+  ctx.check('a project with nothing in it is white, a linked empty one too', await page(() => ['slot:fin', 'slot:tail'].every((id) => { const s = window.brain.byId(id); return s.empty && !s.error && s.tint === '#ffffff'; }) && window.brain.byId('slot:head').tint !== '#ffffff'));
+  const kinds = await page(() => { const c = {}; for (const s of window.brain.stars) c[s.kind] = (c[s.kind] || 0) + 1; return c; });
+  ctx.check('agents, folders and files are stars', kinds.agent === 4 && kinds.folder >= 12 && kinds.file > 150, JSON.stringify(kinds));
+  // ---- which files are listed
+  const ids = await page(() => window.brain.stars.filter((s) => s.kind === 'file' || s.kind === 'agent').map((s) => s.id));
+  const wrong = ids.filter((i) => /untracked|ignored|node_modules|lamp-link|private|photo|obsidian/.test(i));
+  ctx.check('git\'s tracked files and the vault\'s notes are listed', ['lighthouse/app/run-me.js', 'paper-boat/README.md', 'garden/Roses/rose-01.md'].every((i) => ids.includes(i)));
+  ctx.check('untracked and ignored files, node_modules, links and a vault\'s other files are not', wrong.length === 0, wrong.join(' '));
+  // ---- the reader's limits
+  const js = await k.file('lighthouse/app/run-me.js');
+  ctx.check('a script is shown as text and never run', js.ok && /writeFileSync/.test(js.text) && !fs.existsSync(path.join(at.light, 'app', 'IT-RAN')));
+  const refused = async (label, id, re) => { const r = await k.file(id); ctx.check(label, r.ok === false && re.test(r.error) && !JSON.stringify(r).includes(SECRET), JSON.stringify(r).slice(0, 200)); };
+  await refused('refuses an untracked file', 'lighthouse/untracked.txt', /not on the map/);
+  await refused('refuses a path that climbs out', 'lighthouse/../outside/private.txt', /not on the map/);
+  await refused('refuses a whole path', path.join(at.outside, 'private.txt'), /not on the map/);
+  await refused('refuses a file whose name says it holds a key', 'lighthouse/app/config/.env', /key or a password/);
+  await refused('refuses a file that is not text', 'lighthouse/app/lamp.png', /not a text file/);
+  const long = await k.file('lighthouse/app/long.txt');
+  ctx.check('shows only the first part of a long file, and says so', long.ok && long.text.length < 310 * 1024 && /Only the first part is shown/.test(long.text));
+  if (linked) { // the tracked file stays listed while its folder turns into a link to somewhere else
+    const lamp = path.join(at.light, 'app', 'lamp');
+    write(at.outside, { 'beam-01.js': SECRET });
+    fs.renameSync(lamp, `${lamp}-moved`); fs.symlinkSync(at.outside, lamp, 'junction');
+    await refused('refuses a file reached through a folder link', 'lighthouse/app/lamp/beam-01.js', /link to another place/);
+    fs.unlinkSync(lamp); fs.renameSync(`${lamp}-moved`, lamp);
+  }
+  const bad = await page(async () => [await window.cc.brainMapSave({ slots: { head: { root: 'C:/Windows' } }, places: {}, names: {} }), await window.cc.brainMapSave({ slots: 1 }), await window.cc.brainMapSave(null)]);
+  ctx.check('refuses a save that names a folder nobody chose, or a broken one', bad.every((r) => r.ok === false), JSON.stringify(bad));
+  const sent = await page(async () => JSON.stringify(await window.cc.brainMapData()));
+  ctx.check('the page is never given a folder\'s path', !sent.includes(JSON.stringify(at.light).slice(1, -1)) && JSON.parse(fs.readFileSync(k.stateFile, 'utf8')).roots.length === 4);
+  // ---- the list stays fresh, with nobody pressing anything
+  await k.hit('slot:head'); await k.settled();
+  write(at.light, { 'docs/brand-new.md': 'new\n' }); git(['add', 'docs/brand-new.md'], at.light);
+  const seen = await k.m.waitFor(() => !!window.brain.byId('lighthouse/docs/brand-new.md'), null, 'the new file', 75000).then(() => true, () => false);
+  ctx.check('a file added while Mako runs becomes a star by itself, and you stay where you are', seen && (await trail()) === 'Shark > Nebula > Lighthouse' && /Lighthouse/.test((await all('#file h2')).join()), await trail());
+  k.quiet(); await k.m.close();
+}
+
+async function restart(ctx) {
+  const k = kit(ctx), { page, all, at, git } = k;
+  k.seed(); await k.launch(); await k.open({ box: BOX }); await k.settled();
+  ctx.check('no Drop button stands on the page', !(await all('button')).some((t) => /drop|take off/i.test(t)));
+  const n0 = await k.count(), before = await k.places();
+  await k.hit('slot:head', 'right'); await k.shot('map-5-menu.png'); await k.click('#menu button', 'Take off the map'); await k.pause(500);
+  const n1 = await k.count();
+  ctx.check('a dropped project\'s files can no longer be read', (await k.file('lighthouse/README.md')).ok === false);
+  await k.click('#toast button', 'Undo'); await k.until((n) => window.brain.stars.length === n, n0, 'the project to come back');
+  ctx.check('Undo brings it back to the same places', n1 < n0 && (await k.places()) === before, `${n0}, ${n1}, ${await k.count()}`);
+  const dirty = git(['status', '--porcelain'], at.light);
+  ctx.check('dropping touched no file', dirty === '?? untracked.txt', dirty);
+  await k.hit('slot:top', 'right'); await k.click('#menu button', 'Take off the map'); await k.pause(1000);
+  const gone = await k.count();
+  await k.m.close();
+  // One project's folder goes away while Mako is closed.
+  fs.renameSync(at.vault, `${at.vault}-away`);
+  await k.launch(); await k.open({ box: BOX }); await k.settled();
+  const same = (root) => page(([b, r]) => { const old = new Map(JSON.parse(b)); const mine = window.brain.stars.filter((s) => s.root === r); return mine.length > 30 && mine.every((s) => JSON.stringify(old.get(s.id)) === JSON.stringify(s.p)); }, [before, root]);
+  ctx.check('after a restart the dropped project stays off and the others are in their places', !(await page(() => window.brain.byId('slot:top'))) && await same('lighthouse'), `${gone} before, ${await k.count()} after`);
+  const lost = await page(() => { const s = window.brain.byId('slot:heart'); return { error: s.error, empty: s.empty, tint: s.tint }; });
+  ctx.check('a project that cannot be read says so at its star, and is never white and empty', /not there/.test(lost.error) && !lost.empty && lost.tint !== '#ffffff' && (await all('.name.show.project')).some((t) => /Garden notesCannot be read/.test(t)), JSON.stringify([lost, await all('.name.show.project')]));
+  await k.hit('slot:heart'); await k.settled();
+  ctx.check('and gives the reason in its list', /could not read this project: its folder is not there/.test((await all('#file')).join()), (await all('#file')).join());
+  await k.esc();
+  await k.click('#add'); await k.click('#menu button', 'Paper boat'); await k.until(() => !!window.brain.byId('slot:top')?.kids.length, undefined, 'the project');
+  ctx.check('adding it again gives the same places', await same('paper-boat'));
+  // ---- the settings file
+  await k.pause(600); await page(() => { window.brain.dispose(); window.brain = null; });
+  fs.writeFileSync(k.stateFile, '{ damaged');
+  const broken = await page(() => window.cc.brainMapData());
+  const kept = await page(() => window.cc.brainMapSave({ slots: {}, places: {}, names: {} }));
+  ctx.check('a damaged settings file is named and never written over', broken.ok === false && /damaged/.test(broken.error) && kept.ok === false && fs.readFileSync(k.stateFile, 'utf8') === '{ damaged', JSON.stringify([broken, kept]));
+  k.quiet(); await k.m.close();
+}
+
+const PARTS = { look, views, files, restart };
+const scenario = (name) => ({ id: `brain-map-${name}`, steps: [], title: `S98: the approved brain map in the real Mako, with made-up projects (${name})`, run: PARTS[name] });
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const opts = { artifactsDir: null, keep: false };
+  let parts = Object.keys(PARTS);
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--artifacts' && argv[i + 1] && !argv[i + 1].startsWith('--')) { opts.artifactsDir = path.resolve(argv[i + 1]); i++; }
+    else if (argv[i] === '--keep') opts.keep = true;
+    else if (argv[i] === '--only' && Object.hasOwn(PARTS, argv[i + 1] || '')) { parts = [argv[i + 1]]; i++; }
+    else { process.stderr.write(`brain-map: unknown argument: ${argv[i]}\n`); return 2; }
+  }
+  const results = [];
+  for (const name of parts) results.push(await runScenario(scenario(name), opts));
+  const v = verdict(results, { ci: process.env.GITHUB_ACTIONS === 'true' });
+  process.stdout.write(`\nbrain map: ${v.ok ? 'PASS' : 'FAIL'} (${results.reduce((n, r) => n + r.checks.length, 0)} checks)\n`);
+  for (const f of v.failures) process.stdout.write(`  - ${f}\n`);
+  return v.ok ? 0 : 1;
+}
+
+if (require.main === module) {
+  main().then((code) => process.exit(code), (e) => {
+    process.stderr.write(`brain-map crashed: ${oneLine(e)}\n${(e && e.stack) || ''}\n`);
+    process.exit(1);
+  });
+}
+
+module.exports = { PARTS };

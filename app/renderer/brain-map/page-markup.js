@@ -1,0 +1,6 @@
+// The approved page's own markup (its <body>, without the script tag). A fixed text: nothing is ever added into it.
+export const MARKUP = `<div id="sky" aria-label="Star map of your projects"></div><div id="names" aria-hidden="true"></div>
+<header id="top"><div id="find"><input id="q" type="search" placeholder="Find a project, agent or file" aria-label="Find a project, agent or file" autocomplete="off" spellcheck="false"><ul id="hits" role="listbox" hidden></ul></div><nav id="trail" aria-label="Where you are"></nav><span class="push"></span><button id="add" class="quiet" aria-label="Add a project" title="Add a project" aria-haspopup="menu" aria-expanded="false">+</button><button id="view" class="quiet" aria-haspopup="menu" aria-expanded="false">View</button></header>
+<div id="viewmenu" class="menu" hidden><button id="shark">Shark</button><button id="names-on">Names</button><button id="tasks">Tasks</button></div><div id="menu" class="menu" role="menu" hidden></div>
+<aside id="file" class="panel" hidden aria-label="What is here"></aside>
+<footer id="credit">Nebula photo: ESO/G. Beccari, CC BY 4.0. Stars removed, recoloured, with AI help.</footer><div id="toast" role="status" hidden></div><div id="stop" role="alert" hidden></div>`;

@@ -120,6 +120,9 @@ assert(spdx('GPL-3.0-only').ok && !spdx('GPL-3.0-only').permissive, 'spdx: a pla
 assert(spdx('OFL-1.1').ok && spdx('OFL-1.1').permissive, 'spdx: OFL-1.1 (the two fonts, S66) is permissive');
 assert(!spdx('OFL-1.0').permissive && !spdx('OFL-1.1-RFN').permissive && !spdx('OFL-1.1-no-RFN').permissive,
   'spdx: only OFL-1.1 itself joined; look-alike OFL ids stay off the list');
+assert(spdx('CC-BY-4.0').ok && spdx('CC-BY-4.0').permissive, 'spdx: CC-BY-4.0 (the nebula photo, S98) is permissive');
+assert(['CC-BY-3.0', 'CC-BY-NC-4.0', 'CC-BY-ND-4.0', 'CC-BY-SA-4.0', 'CC-BY-NC-SA-4.0'].every((id) => !spdx(id).permissive),
+  'spdx: only CC-BY-4.0 itself joined; the no-business, no-changes and share-alike kinds stay off the list');
 assert(!spdx('GPL-3.0-or-later').permissive && !spdx('AGPL-3.0').permissive && !spdx('LGPL-2.1+').permissive,
   'spdx: GPL-3.0-or-later, AGPL-3.0 and LGPL-2.1+ fail');
 assert(spdx('(MIT OR CC0-1.0)').permissive && spdx('MIT OR GPL-3.0-only').permissive,

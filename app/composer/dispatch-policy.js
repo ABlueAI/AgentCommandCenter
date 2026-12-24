@@ -129,6 +129,9 @@ const SENSITIVE_NAMES = [
   [/^(credentials|secrets?|tokens?)(\.[a-z0-9]+)?$/, ['**/credentials', '**/credentials.*', '**/secret', '**/secret.*', '**/secrets', '**/secrets.*', '**/token', '**/token.*', '**/tokens', '**/tokens.*']],
   [/^\.(npmrc|pypirc|netrc|git-credentials)$/, ['**/.npmrc', '**/.pypirc', '**/.netrc', '**/.git-credentials']],
 ];
+// The names above that hold a key or a password. The brain map's reader (app/brain-map.js) refuses
+// to open these too, so a name added to the list is refused there as well.
+const SECRET_NAMES = SENSITIVE_NAMES.slice(1).map(([re]) => re); // all but the agent-instruction files
 // An NTFS 8.3 short name ("GITHUB~1") can name a sensitive folder under another spelling, so a
 // segment that looks like one is treated as sensitive (not verified whether 8.3 names are on for
 // Blue's volumes; refusing them costs nothing). Check-only: it has no deny rule, because Claude
@@ -270,6 +273,7 @@ module.exports = {
   injectionGuard,
   normPath,
   isSensitivePath,
+  SECRET_NAMES,
   sensitivePathTier,
   codexLane,
   CODEX_LANE_EFFORTS,
