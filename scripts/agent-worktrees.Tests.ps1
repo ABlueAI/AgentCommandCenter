@@ -239,6 +239,40 @@ Describe 'PowerShell agent worktree commands' {
         $fixture.LinkAtRemove | Should Be $true
     }
 
+    It 'refuses, cutting nothing, when a folder inside the worktree has its own .git (Codex P2 on 8dcbc61)' {
+        $packages = Join-Path $TestDrive 'submodule-packages'
+        [void](New-Item -ItemType Directory -Path $packages -ErrorAction Stop)
+        $sub = Join-Path $worktree 'vendor\lib'
+        [void](New-Item -ItemType Directory -Path $sub -ErrorAction Stop)
+        Set-Content -LiteralPath (Join-Path $sub '.git') -Value 'gitdir: ../../.git/modules/lib'
+        # A link inside the submodule, which the parent's ls-files doesn't list.
+        $inner = Join-Path $sub 'linked'
+        [void](New-Item -ItemType Junction -Path $inner -Target $packages -ErrorAction Stop)
+        # And an untracked link outside it, so the refusal is shown to come before any cut.
+        $outer = Join-Path $worktree 'node_modules'
+        [void](New-Item -ItemType Junction -Path $outer -Target $packages -ErrorAction Stop)
+        & $removeAgent -Task 'sample-task' 2>$null 6>$null
+        $LASTEXITCODE | Should Be 3
+        Test-Path -LiteralPath $inner | Should Be $true
+        Test-Path -LiteralPath $outer | Should Be $true
+        ($fixture.Calls -join ', ') | Should Not Match 'worktree\|remove'
+    }
+
+    It 'refuses, running no Git in it, when the agent folder is itself a junction' {
+        $elsewhere = Join-Path $TestDrive 'folder-link-target'
+        [void](New-Item -ItemType Directory -Path $elsewhere -ErrorAction Stop)
+        Set-Content -LiteralPath (Join-Path $elsewhere 'keep.txt') -Value 'not the worktree'
+        [void](New-Item -ItemType Junction -Path $worktree -Target $elsewhere -ErrorAction Stop)
+        try {
+            { & $removeAgent -Task 'sample-task' 6>$null } | Should Throw 'is itself a junction or link'
+            ($fixture.Calls -join ', ') | Should Be 'rev-parse|--show-toplevel'
+            Test-Path -LiteralPath (Join-Path $elsewhere 'keep.txt') | Should Be $true
+        } finally {
+            # The junction alone, never its target, so later tests can make the folder again.
+            [System.IO.Directory]::Delete($worktree, $false)
+        }
+    }
+
     It 'refuses, removing nothing, when the tracked files cannot be listed' {
         [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
         $fixture.LsFilesExit = 128
@@ -420,6 +454,22 @@ Describe 'remove-agent.ps1 against real Git worktrees' {
         $r.Out | Should Match 'Cut the link .*cache'
         Test-Path -LiteralPath (Join-Path $packages 'keep.txt') | Should Be $true
         Test-Path -LiteralPath (Join-Path $cache 'keep.txt') | Should Be $true
+    }
+
+    It 'refuses a worktree with a checked-out submodule, and changes nothing in it (Codex P2 on 8dcbc61)' {
+        $libRepo = Join-Path $TestDrive "$name-lib"
+        Invoke-TestGit init $libRepo | Out-Null
+        Set-Content -LiteralPath (Join-Path $libRepo 'lib.txt') -Value 'lib'
+        Invoke-TestGit -C $libRepo add lib.txt | Out-Null
+        Invoke-TestGit -C $libRepo commit -m 'lib' | Out-Null
+        Invoke-TestGit -C $worktree -c protocol.file.allow=always submodule add ($libRepo -replace '\\', '/') lib | Out-Null
+        Invoke-TestGit -C $worktree commit -m 'add lib' | Out-Null
+        Invoke-TestGit -C $worktree push origin agent/sample-task | Out-Null
+        $r = Invoke-Remove
+        $r.Exit | Should Be 3
+        $r.Text | Should Match 'Not removed: the worktree has a submodule or another repository inside it \(lib\)'
+        Test-Path -LiteralPath (Join-Path $worktree 'lib\lib.txt') | Should Be $true
+        (Invoke-TestGit -C $worktree status --porcelain | Out-String).Trim() | Should Be ''
     }
 
     It 'never runs a file-system monitor hook configured for the repository' {

@@ -8,7 +8,9 @@
   Files Git ignores (build output, node_modules, a local .env) are not checked and are deleted with
   the folder, as Git's own `worktree remove` does. A link or junction inside the folder that Git
   doesn't track (such as a node_modules junction to the main copy) is cut first, on its own and
-  never followed, so the files it points at stay (issue #810).
+  never followed, so the files it points at stay (issue #810). A folder inside it that holds its own
+  .git (a checked-out submodule, or another repository) is refused with code 3 before any link is
+  cut, and a folder that is itself a junction or link is refused before Git runs in it.
   If either check finds work, or a check cannot run, nothing is removed: the script writes one
   plain-words reason to stderr, naming the counts, and exits with code 3 (a check that cannot run
   throws, exit code 1). There is no force option: Git's own `worktree remove` runs without its
@@ -40,6 +42,11 @@ $repoName     = Split-Path $repoRoot -Leaf
 $worktreePath = Join-Path (Split-Path $repoRoot -Parent) "$repoName-$Task"
 
 if (-not (Test-Path $worktreePath)) { throw "No worktree found at: $worktreePath" }
+# The agent's folder itself must be a real folder, not a junction or link: Git and the link walk below
+# would otherwise act on whatever it points at.
+if (((Get-Item -LiteralPath $worktreePath -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+    throw "Not removed: $worktreePath is itself a junction or link, not a worktree folder, so nothing was removed. Remove the link itself with: cmd /c rmdir `"$worktreePath`""
+}
 
 # The worktree's files are written by an agent, so Git must not be steered from inside it. Two guards:
 #  1. The worktree must belong to THIS repository: its common Git directory must be the repository's
@@ -99,6 +106,7 @@ foreach ($entry in (($trackedLines -join '') -split "`0")) {
 }
 $rootFull = [System.IO.Path]::GetFullPath($worktreePath).TrimEnd('\', '/')
 $links = New-Object 'System.Collections.Generic.List[System.IO.FileSystemInfo]'
+$nestedRepos = New-Object 'System.Collections.Generic.List[string]'
 try {
     $pending = New-Object 'System.Collections.Generic.Stack[System.IO.DirectoryInfo]'
     $pending.Push((New-Object System.IO.DirectoryInfo $rootFull))
@@ -108,12 +116,25 @@ try {
             if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
                 if (-not $tracked.Contains($relative)) { $links.Add($item) }
             } elseif ($item -is [System.IO.DirectoryInfo] -and $relative -ne '.git') {
-                $pending.Push($item)
+                # A folder with its own `.git` is a submodule Git checked out, or another repository.
+                # The parent's ls-files lists none of its files, so its tracked links would look
+                # untracked here: refuse below, before anything is cut (Codex's P2 on 8dcbc61).
+                $innerGit = Join-Path $item.FullName '.git'
+                if ([System.IO.File]::Exists($innerGit) -or [System.IO.Directory]::Exists($innerGit)) { $nestedRepos.Add($relative) }
+                else { $pending.Push($item) }
             }
         }
     }
 } catch {
     throw "Could not check the worktree for links, so nothing was removed: $worktreePath ($($_.Exception.Message))"
+}
+if ($nestedRepos.Count -gt 0) {
+    # One line, path last, like the refusal above. Git's own remove refuses a worktree with a
+    # checked-out submodule as well; this refuses before any link is cut, so nothing changes.
+    [Console]::Error.WriteLine(
+        "Not removed: the worktree has a submodule or another repository inside it ($($nestedRepos -join ', ')), " +
+        "so nothing was removed. Remove it with Git first (git submodule deinit), then remove the worktree again. Worktree: $worktreePath")
+    exit 3
 }
 $cut = New-Object 'System.Collections.Generic.List[string]'
 foreach ($link in $links) {
