@@ -1565,7 +1565,9 @@ const LEDGER = 'admission-ledger.json';
       && scriptCalls().length === scriptsBefore && fs.existsSync(path.join(sibling10, '.env')),
       `the old path refuses an ignored .env by name, and the script never runs (got ${JSON.stringify(envRefused)})`);
     try { git10(['worktree', 'remove', '--force', sibling10], repo10); } catch { /* removed with the folder below */ }
-    fs.rmSync(top10, { recursive: true, force: true });
+    // Only the projects folder goes: on Windows the booted main still holds userdata's
+    // session-memory-lock.sqlite (EBUSY), so userdata is left like bootMain's own temp folders.
+    fs.rmSync(projects10, { recursive: true, force: true });
   }
 
   process.stdout.write('\nadmission-main-startup: ' + passed + ' passed, ' + failed + ' failed\n');
