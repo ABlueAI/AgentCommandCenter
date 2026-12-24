@@ -59,10 +59,13 @@ function makeAgent({ commit = false, nested = false } = {}) {
   }
   return { id, worktree: realpath(worktree), repo, branch: `agent/${id}` };
 }
+// Main's store of removes in progress (a file in userData there), in memory here.
+const notes = new Set();
+const inProgress = { has: (k) => notes.has(k), mark: (k) => { notes.add(k); }, clear: (k) => { notes.delete(k); } };
 function deps(record, over = {}) {
   return Object.assign({
     id: record.id, repoDir: repo, records: [record], root, git, listWorktrees, mergedHeads: [], folderKey, realpath,
-    paneInFolder: () => false,
+    paneInFolder: () => false, inProgress,
   }, over);
 }
 
@@ -72,7 +75,8 @@ function deps(record, over = {}) {
     runGit(['init', '-q', '-b', 'main', repo], top);
     runGit(['config', 'user.email', 'test@invalid'], repo);
     runGit(['config', 'user.name', 'test'], repo);
-    fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules\n.env\n*.log\ndist/\n.claude/worktrees/\nmedia/\n');
+    // dist/, build/ and out/ as in Mako's own root .gitignore.
+    fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules\n.env\n*.log\ndist/\nbuild/\nout/\n.claude/worktrees/\nmedia/\n.cache/\n');
     runGit(['add', '.'], repo);
     runGit(['commit', '-q', '-m', 'init'], repo);
     runGit(['remote', 'add', 'origin', origin], repo);
@@ -184,6 +188,8 @@ function deps(record, over = {}) {
       assert(res.ok === false && /has a submodule \(vendor\/sub\)/.test(res.error) && fs.existsSync(sub),
         `a worktree with a submodule is refused and its folder kept (got ${res.error})`);
       assert(!statusRan, 'and no git status ran before the refusal');
+      assert(res.error.includes(`cmd /c rmdir "${path.join(a.worktree, 'node_modules')}"`) && /git worktree prune/.test(res.error),
+        'its "by hand" steps name the node_modules link to remove first');
       const statusCall = gitCalls.find((c) => c.args.includes('status'));
       assert(statusCall && statusCall.args.includes('--ignore-submodules=all'), 'every status call ignores submodules');
     }
@@ -219,12 +225,12 @@ function deps(record, over = {}) {
       assert((await rm.removeRecordedAgent(deps(a))).ok === true, 'once unlocked it is removed');
     }
 
-    // Files Git ignores: packages, logs and build output may go; anything else is refused by name (item e).
+    // Files Git ignores: packages, caches and log files may go; anything else is refused by name (item e).
     {
       const a = makeAgent();
       fs.writeFileSync(path.join(a.worktree, 'run.log'), 'log');
-      fs.mkdirSync(path.join(a.worktree, 'dist'));
-      fs.writeFileSync(path.join(a.worktree, 'dist', 'out.js'), 'x');
+      fs.mkdirSync(path.join(a.worktree, '.cache'));
+      fs.writeFileSync(path.join(a.worktree, '.cache', 'x.bin'), 'x');
       fs.writeFileSync(path.join(a.worktree, '.env'), 'SECRET=1');
       fs.mkdirSync(path.join(a.worktree, '.claude', 'worktrees', 'nested'), { recursive: true });
       fs.writeFileSync(path.join(a.worktree, '.claude', 'worktrees', 'nested', 'work.txt'), 'w');
@@ -234,19 +240,175 @@ function deps(record, over = {}) {
       assert(res.ok === false && /files Git ignores that Remove would delete: /.test(res.error)
         && /\.env/.test(res.error) && /\.claude\/worktrees\//.test(res.error) && /media\//.test(res.error),
         `a .env, a nested worktree and media/ are refused by name (got ${res.error})`);
-      assert(!/run\.log|dist\/|node_modules/.test(res.error), 'logs, build output and packages are not named');
+      assert(!/run\.log|\.cache\/|node_modules/.test(res.error), 'log files, caches and packages are not named');
       assert(fs.existsSync(path.join(a.worktree, '.env')) && fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink(), 'nothing is removed');
       fs.rmSync(path.join(a.worktree, '.env'));
       fs.rmSync(path.join(a.worktree, '.claude'), { recursive: true });
       fs.rmSync(path.join(a.worktree, 'media'), { recursive: true });
       const ok = await rm.removeRecordedAgent(deps(a));
-      assert(ok.ok === true && !fs.existsSync(a.worktree) && fs.existsSync(sentinel), `with only logs, build output and packages left it is removed (got ${JSON.stringify(ok)})`);
-      assert(rm.isDisposableIgnored('app/node_modules/') && rm.isDisposableIgnored('x/y.log') && rm.isDisposableIgnored('build/')
+      assert(ok.ok === true && !fs.existsSync(a.worktree) && fs.existsSync(sentinel), `with only log files, caches and packages left it is removed (got ${JSON.stringify(ok)})`);
+      assert(notes.size === 0, 'and its in-progress note is cleared');
+      assert(rm.isDisposableIgnored('app/node_modules/') && rm.isDisposableIgnored('x/y.log') && rm.isDisposableIgnored('.cache/')
+        && !rm.isDisposableIgnored('build/') && !rm.isDisposableIgnored('dist/') && !rm.isDisposableIgnored('out/')
+        && !rm.isDisposableIgnored('logs/') && !rm.isDisposableIgnored('coverage/')
         && !rm.isDisposableIgnored('.env') && !rm.isDisposableIgnored('outputs/') && !rm.isDisposableIgnored('.blue/')
         && !rm.isDisposableIgnored('settings.local') && !rm.isDisposableIgnored(''), 'isDisposableIgnored keeps .env, outputs/, .blue/ and *.local');
-      assert(!rm.isDisposableIgnored('tools/out/.env') && !rm.isDisposableIgnored('logs/key.pem') && !rm.isDisposableIgnored('dist/media/')
-        && rm.isDisposableIgnored('tools/out/') && rm.isDisposableIgnored('node_modules'),
-        'it decides by the entry itself: an ignored .env inside a plain out/ folder is kept');
+      assert(!rm.isDisposableIgnored('tools/out/') && !rm.isDisposableIgnored('logs/key.pem') && rm.isDisposableIgnored('node_modules'),
+        'an ignored out/ folder is never disposable: Git names it once and what is inside is never seen');
+    }
+
+    // Item a (PR #764): an ignored out/, dist/ or build/ folder holding a .env and a report is
+    // refused by name, with real Git (which prints only "!! out/", never the files inside it).
+    {
+      const a = makeAgent();
+      for (const d of ['out', 'dist', 'build']) {
+        fs.mkdirSync(path.join(a.worktree, d, 'sub'), { recursive: true });
+        fs.writeFileSync(path.join(a.worktree, d, '.env'), 'SECRET=1');
+        fs.writeFileSync(path.join(a.worktree, d, 'sub', 'report.pdf'), 'report');
+      }
+      const status = runGit(['status', '--porcelain=v1', '--ignored=matching', '--untracked-files=all'], a.worktree);
+      assert(/^!! out\/$/m.test(status) && !/out\/\.env|report\.pdf/.test(status), `Git names the ignored out/ once and nothing inside it (got ${JSON.stringify(status)})`);
+      const res = await rm.removeRecordedAgent(deps(a));
+      assert(res.ok === false && /files Git ignores that Remove would delete: /.test(res.error) && /out\//.test(res.error)
+        && /dist\//.test(res.error) && /build\//.test(res.error), `out/, dist/ and build/ are refused by name (got ${res.error})`);
+      assert(fs.readFileSync(path.join(a.worktree, 'out', '.env'), 'utf8') === 'SECRET=1' && fs.existsSync(path.join(a.worktree, 'out', 'sub', 'report.pdf')),
+        'and the .env and the report are kept');
+      for (const d of ['out', 'dist', 'build']) fs.rmSync(path.join(a.worktree, d), { recursive: true });
+      assert((await rm.removeRecordedAgent(deps(a))).ok === true, 'once they are moved away it is removed');
+    }
+
+    // Item b: a file saved while the first link walk runs is caught by the second status check,
+    // before any link is cut.
+    {
+      const a = makeAgent();
+      let walks = 0;
+      const slowFs = Object.assign({}, fs, { promises: Object.assign({}, fs.promises, {
+        readdir: async (p, o) => {
+          if (p === a.worktree) {
+            walks += 1;
+            if (walks === 1) { fs.mkdirSync(path.join(a.worktree, 'out')); fs.writeFileSync(path.join(a.worktree, 'out', '.env'), 'late'); }
+          }
+          return fs.promises.readdir(p, o);
+        },
+      }) });
+      const res = await rm.removeRecordedAgent(deps(a, { fsImpl: slowFs }));
+      assert(res.ok === false && /files Git ignores that Remove would delete: out\//.test(res.error) && walks === 2,
+        `an .env saved during the first walk is refused by the second check (got ${res.error}; walks ${walks})`);
+      assert(fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink() && fs.existsSync(path.join(a.worktree, 'out', '.env'))
+        && notes.size === 0, 'no link is cut, the file is kept, and no in-progress note is left');
+      fs.rmSync(path.join(a.worktree, 'out'), { recursive: true });
+      walks = 0;
+      const tracked = await rm.removeRecordedAgent(deps(a, { fsImpl: Object.assign({}, fs, { promises: Object.assign({}, fs.promises, {
+        readdir: async (p, o) => { if (p === a.worktree && ++walks === 1) fs.writeFileSync(path.join(a.worktree, 'late.txt'), 'late'); return fs.promises.readdir(p, o); },
+      }) }) }));
+      assert(tracked.ok === false && /1 uncommitted or untracked file, saved while Mako checked it/.test(tracked.error), `an untracked file saved meanwhile is refused too (got ${tracked.error})`);
+      fs.rmSync(path.join(a.worktree, 'late.txt'));
+      assert((await rm.removeRecordedAgent(deps(a))).ok === true, 'once it is gone it is removed');
+    }
+
+    // Item c: a remove that never ended (Mako closed, the PC restarted), noted in main's own store.
+    {
+      // Git's link to the folder is gone: half deleted, with the steps to finish by hand.
+      const a = makeAgent({ nested: true });
+      notes.add(folderKey(a.worktree));
+      fs.rmSync(path.join(a.worktree, '.git'));
+      const res = await rm.removeRecordedAgent(deps(a));
+      assert(res.ok === false && /a remove was interrupted; this folder is half deleted: /.test(res.error) && res.error.includes(a.worktree)
+        && !/not a worktree|uncommitted/.test(res.error), `an interrupted remove says so, not "not a worktree" (got ${res.error})`);
+      assert(/cmd \/c rmdir "/.test(res.error) && res.error.includes(path.join(a.worktree, 'app', 'node_modules')) && /git worktree prune/.test(res.error),
+        'it names the links to remove first with cmd /c rmdir, then the prune');
+      assert(fs.existsSync(sentinel) && fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink(), 'and it touches nothing');
+      fs.rmSync(path.join(a.worktree, 'node_modules')); fs.rmSync(path.join(a.worktree, 'app', 'node_modules')); fs.rmSync(path.join(a.worktree, 'app', 'deep', 'node_modules'));
+      fs.rmSync(a.worktree, { recursive: true }); runGit(['worktree', 'prune'], repo);
+      const done = await rm.removeRecordedAgent(deps(a));
+      assert(done.ok === false && /nothing left to remove/.test(done.error) && !notes.has(folderKey(a.worktree)), `once finished by hand, the next click clears the note (got ${done.error})`);
+      const gone = await rm.removeRecordedAgent(deps(a));
+      assert(gone.ok === false && /no longer exists/.test(gone.error) && !/interrupted/.test(gone.error), 'and after that it no longer speaks of it');
+
+      // Git still has the folder: every check runs, and the refusal says the count may include
+      // files the interrupted remove deleted.
+      const c = makeAgent();
+      notes.add(folderKey(c.worktree));
+      fs.writeFileSync(path.join(c.worktree, 'kept.txt'), 'work');
+      const still = await rm.removeRecordedAgent(deps(c));
+      assert(still.ok === false && /1 uncommitted or untracked file/.test(still.error) && still.error.includes(rm.INTERRUPTED_NOTE.trim()),
+        `the checks still run, and the refusal says a remove was interrupted (got ${still.error})`);
+      fs.rmSync(path.join(c.worktree, 'kept.txt'));
+      assert((await rm.removeRecordedAgent(deps(c))).ok === true && !notes.has(folderKey(c.worktree)), 'with nothing at risk it is removed and the note cleared');
+
+      // A file an agent plants beside a folder (the old marker's name) changes nothing.
+      const d = makeAgent();
+      fs.writeFileSync(`${d.worktree}.mako-remove-interrupted`, 'planted');
+      fs.writeFileSync(path.join(d.worktree, 'work.txt'), 'work');
+      const planted = await rm.removeRecordedAgent(deps(d));
+      assert(planted.ok === false && /1 uncommitted or untracked file/.test(planted.error) && !/interrupted/.test(planted.error),
+        `a planted file beside the folder skips no check (got ${planted.error})`);
+      fs.rmSync(path.join(d.worktree, 'work.txt'));
+      assert((await rm.removeRecordedAgent(deps(d))).ok === true, 'and the agent is removed normally');
+
+      // No store, or one that can't be read: refused, visibly.
+      const e = makeAgent();
+      const noStore = await rm.removeRecordedAgent(deps(e, { inProgress: undefined }));
+      assert(noStore.ok === false && /could not check whether an earlier remove/.test(noStore.error), 'without the store nothing is removed');
+      const bad = await rm.removeRecordedAgent(deps(e, { inProgress: Object.assign({}, inProgress, { has: () => { throw new Error('bad json'); } }) }));
+      assert(bad.ok === false && /record of removes in progress could not be read \(bad json\)/.test(bad.error) && fs.existsSync(e.worktree), 'an unreadable store refuses, saying why');
+      assert((await rm.removeRecordedAgent(deps(e))).ok === true, 'with the store it is removed');
+
+      // A Git failure part way keeps the note, so a later click says the folder is half deleted.
+      const b = makeAgent();
+      const failing = async (args, cwd, env) => {
+        if (args.includes('remove')) {
+          fs.rmSync(path.join(b.worktree, '.git'));
+          runGit(['worktree', 'prune'], repo);
+          throw Object.assign(new Error('git failed'), { code: 1, stderrExcerpt: 'error: failed to delete' });
+        }
+        return git(args, cwd, env);
+      };
+      const partly = await rm.removeRecordedAgent(deps(b, { git: failing }));
+      assert(partly.ok === false && partly.partly === true && notes.has(folderKey(b.worktree)), `a part removal keeps the note (got ${partly.error})`);
+      const later = await rm.removeRecordedAgent(deps(b));
+      assert(later.ok === false && /a remove was interrupted; this folder is half deleted/.test(later.error), 'and a later click says the folder is half deleted');
+      fs.rmSync(b.worktree, { recursive: true, force: true }); notes.clear();
+    }
+
+    // Local edits Git hides from status (skip-worktree, assume-unchanged) are refused by name.
+    {
+      const a = makeAgent({ commit: true });
+      const head = runGit(['rev-parse', 'HEAD'], a.worktree).trim();
+      const file = `${a.id}.txt`;
+      runGit(['update-index', '--skip-worktree', file], a.worktree);
+      fs.writeFileSync(path.join(a.worktree, file), 'hidden edit');
+      const res = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head] }));
+      assert(res.ok === false && /skip-worktree or assume-unchanged/.test(res.error) && res.error.includes(file), `a skip-worktree edit is refused by name (got ${res.error})`);
+      runGit(['update-index', '--no-skip-worktree', file], a.worktree);
+      runGit(['checkout', '--', file], a.worktree);
+      runGit(['update-index', '--assume-unchanged', file], a.worktree);
+      const au = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head] }));
+      assert(au.ok === false && /skip-worktree or assume-unchanged/.test(au.error), 'and so is an assume-unchanged file');
+      runGit(['update-index', '--no-assume-unchanged', file], a.worktree);
+      assert((await rm.removeRecordedAgent(deps(a, { mergedHeads: [head] }))).ok === true, 'once Git looks at them again it is removed');
+    }
+
+    // Item e: "by hand" names each link and the cmd /c rmdir to remove it first.
+    {
+      const steps = rm.byHandSteps('C:\\w\\a', ['app/node_modules', 'node_modules'], path.win32);
+      assert(steps.startsWith('check it holds nothing you need, then remove each link in it first, on its own, with cmd /c rmdir')
+        && steps.includes('cmd /c rmdir "C:\\w\\a\\app\\node_modules"') && steps.includes('cmd /c rmdir "C:\\w\\a\\node_modules"')
+        && /main checkout's packages/.test(steps) && /then delete the folder C:\\w\\a and run "git worktree prune"/.test(steps)
+        && steps.indexOf('git worktree prune') < steps.indexOf('Its links:'), `the by-hand steps come first and name each link last (got ${steps})`);
+      assert(/^it has no link or junction: check it holds nothing you need, delete the folder/.test(rm.byHandSteps('/w/a', [])), 'with no link it says so');
+      // Main cuts a remove-by-id refusal at 1200 characters (REMOVE_RECORDED_REASON_MAX): with a real
+      // Windows worktree path and three links, the folder, the prune and the first link all fit.
+      const wt = 'D:\\Profiles-of-a-long-user-name\\AppData\\Local\\Mako\\worktrees\\AgentCommandCenter-1a2b3c4d\\abcdefgh';
+      const win = rm.byHandSteps(wt, ['app/node_modules', 'node_modules', 'tools/node_modules', 'x/node_modules'], path.win32);
+      const shown = `Not removed: a remove was interrupted; this folder is half deleted: ${wt}. Git's link to it is gone, so Mako can't check it again. Once it is finished by hand, press Remove once more to clear Mako's note. To finish by hand, ${win}`;
+      const mainSrc = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+      const cap = Number((/const REMOVE_RECORDED_REASON_MAX = (\d+);/.exec(mainSrc) || [])[1]);
+      assert(cap === 1200 && /sliceWhole\(cleanLogLine\(res\.error\), REMOVE_RECORDED_REASON_MAX\)/.test(mainSrc), 'main cuts a remove-by-id refusal at REMOVE_RECORDED_REASON_MAX, 1200');
+      assert(shown.length <= cap && shown.slice(0, cap).includes('git worktree prune') && shown.slice(0, cap).includes(`cmd /c rmdir "${wt}\\app\\node_modules"`),
+        `the interrupted refusal for a real Windows path keeps every step within main's cut (${shown.length} characters)`);
+    }
+    {
       assert(rm.isDisposableIgnored('.agent-review.diff') && rm.isDisposableIgnored('.agent-review-delta.diff')
         && rm.isDisposableIgnored('.claude/ralph-loop.local.md') && !rm.isDisposableIgnored('sub/.agent-review.diff'),
         'the files Mako itself writes in an agent\'s folder (the Review diff, a goal loop\'s state) may go');
@@ -269,24 +431,33 @@ function deps(record, over = {}) {
       const err = (code) => Object.assign(new Error(code), { code });
       const base = { lstatSync: () => { throw err('ENOENT'); } };
       let msg = '';
-      try { rm.checkNotHeld('C:\\w\\a', { platform: 'win32', fsImpl: Object.assign({}, base, { renameSync: () => { throw err('EBUSY'); } }) }); } catch (e) { msg = e.message; }
-      assert(/another program has the folder or a file in it open \(Windows said EBUSY\)/.test(msg), `a held folder is refused (got ${msg})`);
+      let tries = 0;
+      const sleeps = [];
+      try { await rm.checkNotHeld('C:\\w\\a', { platform: 'win32', retryMs: 40, stepMs: 10, sleep: async (ms) => { sleeps.push(ms); await new Promise((r) => setTimeout(r, ms)); }, fsImpl: Object.assign({}, base, { renameSync: () => { tries += 1; throw err('EBUSY'); } }) }); } catch (e) { msg = e.message; }
+      assert(/another program has the folder or a file in it open \(Windows said EBUSY\)/.test(msg) && tries > 1 && sleeps.length === tries - 1,
+        `a held folder is tried again for a while, then refused (got ${msg}; ${tries} tries)`);
+      tries = 0;
+      const moved = [];
+      await rm.checkNotHeld('C:\\w\\a', { platform: 'win32', sleep: async () => {}, fsImpl: Object.assign({}, base, {
+        renameSync: (f, t) => { tries += 1; if (tries <= 2) throw err('EBUSY'); moved.push([f, t]); },
+      }) });
+      assert(tries === 4 && moved.length === 2, 'a folder Mako\'s own Git call held a moment ago passes once it is free');
       const moves = [];
       msg = '';
       try {
-        rm.checkNotHeld('C:\\w\\a', { platform: 'win32', fsImpl: Object.assign({}, base, {
+        await rm.checkNotHeld('C:\\w\\a', { platform: 'win32', fsImpl: Object.assign({}, base, {
           renameSync: (from, to) => { moves.push([from, to]); if (moves.length === 2) throw err('EPERM'); },
         }) });
       } catch (e) { msg = e.message; }
       assert(/could not name it back/.test(msg) && /Rename it back to C:\\w\\a by hand/.test(msg), `a failed rename back says where the folder is (got ${msg})`);
       moves.length = 0;
-      rm.checkNotHeld('C:\\w\\a', { platform: 'win32', fsImpl: Object.assign({}, base, { renameSync: (f, t) => moves.push([f, t]) }) });
+      await rm.checkNotHeld('C:\\w\\a', { platform: 'win32', fsImpl: Object.assign({}, base, { renameSync: (f, t) => moves.push([f, t]) }) });
       assert(JSON.stringify(moves) === JSON.stringify([['C:\\w\\a', 'C:\\w\\a.mako-remove-check'], ['C:\\w\\a.mako-remove-check', 'C:\\w\\a']]), 'a free folder is renamed aside and back');
       msg = '';
-      try { rm.checkNotHeld('C:\\w\\a', { platform: 'win32', fsImpl: { lstatSync: () => ({}), renameSync: () => moves.push('x') } }); } catch (e) { msg = e.message; }
+      try { await rm.checkNotHeld('C:\\w\\a', { platform: 'win32', fsImpl: { lstatSync: () => ({}), renameSync: () => moves.push('x') } }); } catch (e) { msg = e.message; }
       assert(/in the way of Mako's check/.test(msg), 'a leftover folder in the way is refused, not overwritten');
       moves.length = 0;
-      rm.checkNotHeld('/w/a', { platform: 'linux', fsImpl: { renameSync: () => moves.push('x') } });
+      await rm.checkNotHeld('/w/a', { platform: 'linux', fsImpl: { renameSync: () => moves.push('x') } });
       assert(moves.length === 0, 'off Windows nothing is renamed');
     }
 

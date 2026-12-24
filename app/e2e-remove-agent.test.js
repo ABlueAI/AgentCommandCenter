@@ -2,7 +2,7 @@
 // Run: node app/e2e-remove-agent.test.js
 // Issue #405: the e2e script that presses Remove in the real Mako (app/e2e/remove-agent.js) is well
 // formed and runs in CI. The script itself starts Electron, so it runs in CI's Windows e2e job, not
-// here: this checks its five cases and the CI step.
+// here: this checks its nine cases, main's side of it and the CI step.
 
 const fs = require('fs');
 const path = require('path');
@@ -17,10 +17,22 @@ function assert(condition, label) {
 assert(R.SCENARIO.id === 'remove-agent-on-disk' && typeof R.SCENARIO.run === 'function', 'the scenario is defined');
 assert(JSON.stringify(R.CASES.map((c) => [c.id, c.want])) === JSON.stringify([
   ['cleanagt', 'removed'], ['paneagnt', 'refused'], ['lockagnt', 'refused'], ['envagent', 'refused'], ['asaragnt', 'removed'],
-]), 'its five cases: a clean agent and one holding a .asar are removed; an open pane, a lock and a .env are refused');
+  ['outagent', 'refused'], ['rowagnta', 'removed'], ['rowagntb', 'removed'], ['rowagntc', 'removed'],
+]), 'its nine cases: a merged agent, one holding a .asar and three in a row are removed; an open pane, a lock, a .env and an ignored out/ are refused');
 assert(R.CASES.every((c) => /^[a-z][a-z2-7]{7}$/.test(c.id)), 'each case id is a valid agent id');
 const src = fs.readFileSync(path.join(__dirname, 'e2e', 'remove-agent.js'), 'utf8');
-assert(/symlinkSync\(dummy, path\.join\(folders\.cleanagt, 'node_modules'\), 'junction'\)/.test(src), 'case 1 plants a node_modules junction to a dummy folder');
+assert(/symlinkSync\(dummy, path\.join\(folders\.cleanagt, 'app', 'node_modules'\), 'junction'\)/.test(src), 'case 1 plants an app/node_modules junction to a dummy folder');
+assert(/git\(\['merge', '-q', '--no-ff'[^\n]*'agent\/cleanagt'\]/.test(src) && /git\(\['commit', '-q', '-m', 'cleanagt work'\]/.test(src), 'case 1 is a merged agent: a commit of its own, merged into the default branch');
+assert(/sameText\(l\.slice\(9\), dir\)/.test(src) && !/real\(l\.slice\(9\)\)/.test(src), '"Git no longer lists it" compares the path text, never a realpath that throws once the folder is gone');
+assert(/folders\.outagent, 'out', '\.env'/.test(src) && /\\nout\/\\n'/.test(src), 'case 6 holds an .env in an ignored out/ folder');
+// Main's side of PR #764 items c and d, which only the Windows e2e run presses for real.
+const mainSrc = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+assert(/app\.on\('before-quit', \(e\) => \{\n  if \(!runningRemoves\.size\) return;\n  e\.preventDefault\(\);/.test(mainSrc)
+  && /Promise\.allSettled\(\[\.\.\.runningRemoves\]\)\.finally\(\(\) => \{ waitingForRemoves = false; app\.quit\(\); \}\)/.test(mainSrc),
+  'quitting waits for a running remove, then quits');
+assert(/folderBeingRemoved\(p\) \? \{ ok: false, reason: 'agent-being-removed' \} : inner\.authorize\(p\)/.test(mainSrc) && /onWorktree,\n    inProgress: removesInProgressStore\(\),\n  \}\);/.test(mainSrc),
+  'branch status leaves out a folder Remove is working on, and main keeps the in-progress note in its own store');
+assert(/path\.join\(app\.getPath\('userData'\), REMOVES_IN_PROGRESS_FILE\)/.test(mainSrc), 'the in-progress note lives in userData, not beside the agent\'s folder');
 assert(/default_app\.asar/.test(src) && /copyFileSync\(asarSource/.test(src), 'case 5 holds a real Electron .asar file');
 assert(/\[data-act="\$\{a\}"\]/.test(src) && /clickIn\(c\.id, 'rm'\)/.test(src), 'Remove is clicked in the Agents view, not called from code');
 const ci = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8');

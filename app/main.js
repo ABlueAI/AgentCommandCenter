@@ -1293,6 +1293,9 @@ function helperDetail(error) {
 // Any other failure keeps the usual code-plus-detail form.
 const REMOVE_AGENT_WORK_AT_RISK_EXIT = 3;
 const REMOVE_AGENT_REASON_MAX = 400;   // the reason ends with the worktree path, which can be long
+// A remove by id (issue #405) can give steps to finish by hand, each naming a long path: room for
+// them, so the alert and Logs keep the folder, the prune and the links (PR #764 review run 7).
+const REMOVE_RECORDED_REASON_MAX = 1200;
 function removeAgentRefusalReason(error) {
   if (error?.code === REMOVE_AGENT_WORK_AT_RISK_EXIT) {
     // A Git warning printed before the reason is skipped.
@@ -1998,6 +2001,44 @@ handleTrustedIpc('remove-agent', async (req) => {
 // merged PR holds. Never forced; the branch is kept.
 // The ids whose Remove is running now: a second request for the same id is refused, not queued.
 const removingAgentIds = new Set();
+// The folders (folderKey of the real path) being removed now: the 20-second branch-status read
+// leaves them out, so its own `git status` never holds a folder Remove is renaming (PR #764, item d).
+const removingWorktreeKeys = new Set();
+// The removes running now: quitting waits for them, so a remove is never cut off half way (item c).
+const runningRemoves = new Set();
+// Removes in progress, kept in main's own file in userData (never beside the agent's folder, where
+// an agent could plant one): a note found on a later click means that remove was interrupted.
+// Read and written whole and synchronously; a read or write failure refuses the remove, visibly.
+const REMOVES_IN_PROGRESS_FILE = 'agent-removes-in-progress.json';
+function removesInProgressStore() {
+  const file = path.join(app.getPath('userData'), REMOVES_IN_PROGRESS_FILE);
+  const read = () => {
+    let text;
+    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e && e.code === 'ENOENT') return []; throw e; }
+    const data = JSON.parse(text);
+    if (!data || data.version !== 1 || !Array.isArray(data.folders) || !data.folders.every((f) => typeof f === 'string')) {
+      throw new Error(`${REMOVES_IN_PROGRESS_FILE} is not in the expected form`);
+    }
+    return data.folders;
+  };
+  const write = (folders) => {
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, folders }, null, 2));
+    fs.renameSync(tmp, file);
+  };
+  return {
+    has: (key) => read().includes(key),
+    mark: (key) => { const f = read(); if (!f.includes(key)) write([...f, key]); },
+    clear: (key) => { const f = read(); if (f.includes(key)) write(f.filter((k) => k !== key)); },
+  };
+}
+function folderBeingRemoved(p) {
+  if (!removingWorktreeKeys.size || typeof p !== 'string') return false;
+  let key;
+  try { key = folderKey(fs.realpathSync.native(p)); } catch { key = folderKey(p); }
+  for (const k of removingWorktreeKeys) if (k === key || agentRemove.isStrictlyInside(k, key, path)) return true;
+  return false;
+}
 
 // True when a live Mako pane started in `worktree` or a folder inside it (issue #405, item a).
 function paneInFolder(worktree) {
@@ -2021,11 +2062,34 @@ async function removeRecordedAgentIpc(req) {
   if (!isLaunchRequest(req, ['repo', 'id']) || !agentStorage.isAgentId(req.id)) return refuse('invalid-request');
   if (removingAgentIds.has(req.id)) return refuse(`Not removed: Mako is already removing agent ${req.id}.`);
   removingAgentIds.add(req.id);
-  try { return await removeRecordedAgentChecked(req, refuse); }
-  finally { removingAgentIds.delete(req.id); }
+  const keys = [];
+  const running = removeRecordedAgentChecked(req, refuse, (worktree) => {
+    const k = folderKey(worktree);
+    keys.push(k);
+    removingWorktreeKeys.add(k);
+  });
+  runningRemoves.add(running);
+  try { return await running; }
+  finally {
+    runningRemoves.delete(running);
+    for (const k of keys) removingWorktreeKeys.delete(k);
+    removingAgentIds.delete(req.id);
+  }
 }
 
-async function removeRecordedAgentChecked(req, refuse) {
+// Quitting waits for a running remove (item c): a remove cut off part way leaves a folder half
+// deleted. If one is still cut off (the PC restarts), its marker makes the next click say so.
+let waitingForRemoves = false;
+app.on('before-quit', (e) => {
+  if (!runningRemoves.size) return;
+  e.preventDefault();
+  if (waitingForRemoves) return;
+  waitingForRemoves = true;
+  tlog(`quit waits for ${runningRemoves.size} agent remove(s) to finish`);
+  Promise.allSettled([...runningRemoves]).finally(() => { waitingForRemoves = false; app.quit(); });
+});
+
+async function removeRecordedAgentChecked(req, refuse, onWorktree) {
   const known = knownRepo(req.repo);
   if (!known.ok) return refuse(known.error);
   const repo = launcherAuthorizer.authorize(known.repo, { repoRootsOnly: true });
@@ -2061,9 +2125,11 @@ async function removeRecordedAgentChecked(req, refuse) {
     folderKey,
     realpath: (p) => fs.realpathSync.native(p),
     paneInFolder,
+    onWorktree,
+    inProgress: removesInProgressStore(),
   });
-  if (!res.ok) return refuse(sliceWhole(cleanLogLine(res.error), REMOVE_AGENT_REASON_MAX));
-  tlog(`remove-agent: removed ${req.id}`);
+  if (!res.ok) return refuse(sliceWhole(cleanLogLine(res.error), REMOVE_RECORDED_REASON_MAX));
+  tlog(`remove-agent: removed ${req.id}${res.note ? ` (${cleanLogLine(res.note)})` : ''}`, res.note ? 'error' : undefined);
   return { ok: true };
 }
 
@@ -2417,11 +2483,13 @@ handleTrustedIpc('worktree-branch-status', async (worktrees) => {
     },
     createAuthorizer: (listFn) => {
       const real = new Map();
-      return createLauncherAuthorizer({
+      const inner = createLauncherAuthorizer({
         realpath: (p) => { if (!real.has(p)) { try { real.set(p, fs.realpathSync.native(p)); } catch (e) { real.set(p, e); } } const r = real.get(p); if (r instanceof Error) throw r; return r; },
         isDirectory: (p) => fs.statSync(p).isDirectory(),
         listAuthorizedDirs: listFn,
       });
+      // A folder Remove is working on gets no Git call (PR #764, item d); its card says why.
+      return { authorize: (p) => (folderBeingRemoved(p) ? { ok: false, reason: 'agent-being-removed' } : inner.authorize(p)) };
     },
     execFile: branchStatusExecFile,
     env,
