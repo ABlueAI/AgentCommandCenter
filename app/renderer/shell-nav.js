@@ -529,7 +529,7 @@
         strengthLabel.appendChild(glowStrengthInput);
         sec.appendChild(strengthLabel);
         sec.appendChild(glowStrengthText);
-        sec.appendChild(h(doc, 'p', { className: 'mk-meta', text: 'The glow inside the shark. 0% hides it completely; 100% is Dusk\'s. Reset the glow puts back Dusk\'s colours and strength.' }));
+        sec.appendChild(h(doc, 'p', { className: 'mk-meta', text: 'The glow inside the shark. 0% hides it (the thinking band, which shows Mako is thinking, stays); 100% is Dusk\'s. Reset the glow puts back Dusk\'s colours and strength.' }));
         sec.appendChild(glowReset);
         sec.appendChild(glowStatus);
       } else {
@@ -725,7 +725,8 @@
       const later = opts && opts.save === false ? 'The shark takes it when the brain tab next starts it.' : 'Saved. The shark takes it when the brain tab next starts it.';
       glowStatus.textContent = outcome === 'applied' ? ''
         : outcome === 'not-started' ? later
-          : 'Saved, but not applied: the shark did not take it. Details in Logs.';
+          : opts && opts.save === false ? 'Not applied: the shark did not take it. Details in Logs.'
+            : 'Saved, but not applied: the shark did not take it. Details in Logs.';
       if (opts && opts.save === false) return true;
       save({ uiSharkGlow: Object.assign({}, glow) }).then((ok) => { if (!ok) glowStatus.textContent = 'Not saved: the settings file could not be written. Details in Logs.'; });
       return true;

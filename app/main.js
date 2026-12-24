@@ -521,7 +521,9 @@ function validRailFavourites(v) {
     && new Set(v).size === v.length;
 }
 // The shark's inner glow: its centre and edge colours and its strength, 0 to 200 percent of Dusk's
-// (the same shape as validSharkGlow in app/renderer/shell-nav.js).
+// (the same shape as validSharkGlow in app/renderer/shell-nav.js). Checked when it is saved, not
+// when settings.json is read: like the shark's other look keys, a bad hand edit there falls back
+// to Dusk's glow in the renderer with a Logs line, and never stops the rest of Mako reading the file.
 function validSharkGlow(v) {
   return !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 3
     && typeof v.hot === 'string' && /^#[0-9a-f]{6}$/.test(v.hot)
@@ -558,7 +560,6 @@ function validSettingsShape(settings) {
     && (settings.selectedRepo === undefined || typeof settings.selectedRepo === 'string')
     && (settings.agentGroupsOpen === undefined || validAgentGroupsOpen(settings.agentGroupsOpen))
     && (settings.railFavourites === undefined || validRailFavourites(settings.railFavourites))
-    && (settings.uiSharkGlow === undefined || validSharkGlow(settings.uiSharkGlow))
     && (settings.vaultDir === undefined || typeof settings.vaultDir === 'string');
 }
 function loadSettings() { return readSettings(settingsPath()) ?? defaultSettings(); }
@@ -1486,6 +1487,9 @@ handleTrustedIpc('save-settings', async (partial) => {
       (char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
     const suffix = unknownKey.length > 80 ? ' (truncated)' : '';
     throw new Error(reportIpcRefusal('save-settings', `unknown-setting ${name}${suffix}`));
+  }
+  if (Object.hasOwn(partial, 'uiSharkGlow') && !validSharkGlow(partial.uiSharkGlow)) {
+    throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
   }
   const file = settingsPath();
   const current = readSettings(file);

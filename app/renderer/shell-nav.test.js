@@ -295,15 +295,20 @@ const sharkGlowChecks = sharkRateChecks.then(async () => {
     eq(N.normalizeSharkGlow(bad), { glow: N.DEFAULT_SHARK_GLOW, fellBack: true }, `${JSON.stringify(bad)}: Dusk's glow, reported`);
   }
   eq([N.sharkGlowStrengthText(0), N.sharkGlowStrengthText(55)], ['0% (hidden)', '55%'], 'the strength reads as a percent, 0 as hidden');
-  // main.js checks the same shape when it saves or reads settings.json.
+  const navSrc = fs.readFileSync(pathMod.join(__dirname, 'shell-nav.js'), 'utf8');
+  assert(/0% hides it \(the thinking band, which shows Mako is thinking, stays\)/.test(navSrc) && !/hides it completely/.test(navSrc), 'the Settings text says the thinking band stays at 0% (the shader draws it at 0.35 of its strength when the core is 0)');
+  // main.js checks the same shape when it saves settings.json (not on read: a bad hand edit falls back here).
   const mainSrc = fs.readFileSync(pathMod.join(__dirname, '..', 'main.js'), 'utf8');
   const mainFn = /function validSharkGlow\(v\) \{[\s\S]*?\n\}/.exec(mainSrc);
   assert(!!mainFn, 'main.js has validSharkGlow');
   const mainValid = vm.runInNewContext(`(${mainFn[0]})`, { Number, Object, Array });
-  for (const v of [undefined, { hot: '#000000', deep: '#ffffff', strength: 0 }, { hot: '#FFB04A', deep: '#ff5a6a', strength: 100 }, { hot: '#ffb04a', deep: '#ff5a6a', strength: 201 }, { hot: '#ffb04a', deep: '#ff5a6a', strength: 100, extra: 1 }]) {
+  for (const v of [undefined, null, { hot: '#000000', deep: '#ffffff', strength: 0 }, {}, [], 'x', { hot: '#ffb04a', deep: '#ff5a6a' },
+    { hot: '#FFB04A', deep: '#ff5a6a', strength: 100 }, { hot: '#ffb04a', deep: 'red', strength: 100 }, { hot: '#ffb04a', deep: '#FF5A6A', strength: 100 },
+    { hot: '#ffb04a', deep: '#ff5a6a', strength: 201 }, { hot: '#ffb04a', deep: '#ff5a6a', strength: -5 }, { hot: '#ffb04a', deep: '#ff5a6a', strength: 2.5 },
+    { hot: '#ffb04a', deep: '#ff5a6a', strength: '100' }, { hot: '#ffb04a', deep: '#ff5a6a', strength: 100, extra: 1 }]) {
     eq(mainValid(v), N.validSharkGlow(v), `main and the renderer agree on ${JSON.stringify(v)}`);
   }
-  assert(/settings\.uiSharkGlow === undefined \|\| validSharkGlow\(settings\.uiSharkGlow\)/.test(mainSrc) && /'uiSharkGlow'/.test(/const SETTING_KEYS = new Set\(\[([\s\S]*?)\]\)/.exec(mainSrc)[1]), 'main accepts uiSharkGlow and checks its shape');
+  assert(/Object\.hasOwn\(partial, 'uiSharkGlow'\) && !validSharkGlow\(partial\.uiSharkGlow\)/.test(mainSrc) && !/validSharkGlow\(settings\.uiSharkGlow\)/.test(mainSrc) && /'uiSharkGlow'/.test(/const SETTING_KEYS = new Set\(\[([\s\S]*?)\]\)/.exec(mainSrc)[1]), 'main accepts uiSharkGlow, checks its shape on save and not on read');
 
   const consts = slice('  const DEFAULT_SHARK_GLOW = Object.freeze(', '  function normalizeSharkGlow(value) {');
   const kind = slice('  function errorKind(e) {', '  function h(doc, tag, opts, children) {');
@@ -341,6 +346,9 @@ const sharkGlowChecks = sharkRateChecks.then(async () => {
   refused.set({ strength: 50 }); await settle();
   assert(/not applied/.test(refused.glowStatus.textContent), 'a running shark that refuses: "not applied"');
   assert(refused.logs.some((l) => /REFUSED: the running shark refused the new glow/.test(l)), 'and Logs says so');
+  const refusedDrag = make(() => false);
+  refusedDrag.set({ strength: 50 }, { save: false }); await settle();
+  assert(/^Not applied/.test(refusedDrag.glowStatus.textContent) && refusedDrag.saved.length === 0, 'a refused drag step says "Not applied", never "Saved"');
 
   const thrower = make(() => { throw new TypeError('C:\\Users\\blue\\x'); });
   thrower.set({ strength: 50 }); await settle();
@@ -368,4 +376,4 @@ const sharkGlowChecks = sharkRateChecks.then(async () => {
 sharkGlowChecks.then(() => {
   process.stdout.write(`\nshell-nav: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);
-}, (e) => { process.stdout.write(`\nshell-nav: the frame-rate checks threw: ${e && e.message}\n`); process.exit(1); });
+}, (e) => { process.stdout.write(`\nshell-nav: the shark frame-rate or glow checks threw: ${e && e.message}\n`); process.exit(1); });

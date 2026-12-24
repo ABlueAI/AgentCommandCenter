@@ -1403,6 +1403,29 @@ const LEDGER = 'admission-ledger.json';
         assert(readErr && /Invalid settings\.json/.test(readErr.message), 'a stored bad railFavourites is refused like any other invalid setting');
         fs.writeFileSync(settingsPath, savedText);
       }
+      {
+        // The shark's inner glow: checked on save; a stored bad one is left to the renderer's fallback.
+        const savedText = fs.readFileSync(settingsPath, 'utf8');
+        const g = { hot: '#ffb04a', deep: '#ff5a6a', strength: 100 };
+        for (const [value, what] of [[{ ...g, hot: '#FFB04A' }, 'an upper-case colour'], [{ ...g, deep: 'red' }, 'a colour name'],
+          [{ ...g, strength: 201 }, 'a strength over 200'], [{ ...g, strength: -5 }, 'a negative strength'], [{ ...g, strength: 2.5 }, 'a fractional strength'],
+          [{ ...g, strength: '100' }, 'a strength as text'], [{ ...g, extra: 1 }, 'an extra key'], [[], 'a list'], [null, 'null']]) {
+          let err;
+          try { await saveSettings(trusted, { uiSharkGlow: value }); } catch (e) { err = e; }
+          assert(err && /invalid-setting-value/.test(err.message) && fs.readFileSync(settingsPath, 'utf8') === savedText,
+            `uiSharkGlow: ${what} is refused with invalid-setting-value and nothing is written`);
+        }
+        const okGlow = await saveSettings(trusted, { uiSharkGlow: { hot: '#000000', deep: '#ffffff', strength: 0 } });
+        assert(JSON.stringify(okGlow.uiSharkGlow) === '{"hot":"#000000","deep":"#ffffff","strength":0}', 'a valid glow saves');
+        const okOther = await saveSettings(trusted, { theme: 'obsidian' });
+        assert(okOther.theme === 'obsidian', 'a later save of another key keeps working with a glow stored');
+        fs.writeFileSync(settingsPath, JSON.stringify(Object.assign(JSON.parse(savedText), { uiSharkGlow: { ...g, hot: '#FFB04A' } })));
+        const readBack = await r.record.handled.get('get-settings')(trusted);
+        assert(readBack && readBack.uiSharkGlow && readBack.uiSharkGlow.hot === '#FFB04A', 'a stored bad uiSharkGlow does not stop settings.json being read (the renderer falls back to Dusk\'s glow)');
+        const otherSave = await saveSettings(trusted, { theme: 'obsidian' });
+        assert(otherSave.theme === 'obsidian', 'and saving another key still works');
+        fs.writeFileSync(settingsPath, savedText);
+      }
 
       allowReviewGit = true;
       const reviewDiff = r.record.handled.get('review-diff');
