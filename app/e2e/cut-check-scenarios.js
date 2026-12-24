@@ -962,8 +962,13 @@ const SCENARIOS = [
       const closed = await until(async () => records().find((r) => r.sessionId === sid && r.stoppedAt !== null));
       ctx.check('session-memory.json records the Claude pane as closed', !!closed && closed.stopReason === 'closed', JSON.stringify(closed || records()));
       ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
-      const errs = await mainErrors(m);
-      ctx.check('no [main error] line in Logs (beyond the ones the harness expects)', errs.length === 0, errs.join(' | '));
+      // A test profile holds no ABlueAgent token, so the agent's Claude pane warns once, as in
+      // claude-panes-stub; that one line is expected, and any other [main error] line fails.
+      const NO_TOKEN = /^\[main error\] Agent pane started WITHOUT the ABlueAgent token: /;
+      ctx.check('Logs warn once that the agent pane has no ABlueAgent token (none in a test profile)',
+        ((await m.log()).match(/Agent pane started WITHOUT the ABlueAgent token/g) || []).length === 1);
+      const errs = await mainErrors(m, [NO_TOKEN]);
+      ctx.check('no other [main error] line in Logs (beyond the ones the harness expects)', errs.length === 0, errs.join(' | '));
     },
   },
   {
