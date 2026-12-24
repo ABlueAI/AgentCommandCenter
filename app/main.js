@@ -116,6 +116,8 @@ const { buildPtyEnv } = require('./pty-env');
 const { isAgentToken, isAgentPane, normalizeAgentToken } = require('./agent-git-env');
 // S06: kill a pane's whole process tree (taskkill /T) before pty.kill(); see process-tree.js.
 const { createProcessTreeKiller } = require('./process-tree');
+// node-pty beta.19 ends a failed ConPTY start as an exit: name it (app/pane-exit-note.js).
+const { paneExitBeforeOutputLine } = require('./pane-exit-note');
 const processTree = createProcessTreeKiller({
   platform: process.platform, resolveTaskkill: () => helpers.path('taskkill'),
   execFile: helpers.execFile, execFileSync: helpers.execFileSync,
@@ -191,6 +193,9 @@ const { createGeminiKeyIpc } = require('./gemini-key-ipc');
 const safePhraseMod = require('./composer/safe-phrase');
 const { createHelloVerifier } = require('./composer/windows-hello');
 const { createSafePhraseIpc } = require('./safe-phrase-ipc');
+// S95: the build mode switch (per-repository mode, its store and its two IPC channels).
+const { createBuildModeStore } = require('./build-mode-store');
+const { createBuildModeIpcHandlers } = require('./build-mode-ipc');
 // S07: which copy this process is (stable or dev), decided once from argv (instance-profile.js).
 const { resolveInstanceProfile, createDevPaneStatusController, DEV_REFUSAL } = require('./instance-profile');
 
@@ -1511,6 +1516,43 @@ ipcMain.handle('safe-phrase-set', (e, phrase, confirm) => safePhraseIpc.handleSe
 ipcMain.handle('safe-phrase-reset', (e, phrase, confirm) => safePhraseIpc.handleReset(e, phrase, confirm));
 ipcMain.handle('safe-phrase-approve', (e, scope, phrase) => safePhraseIpc.handleApprove(e, scope, phrase));
 
+// ---- S95: the build mode switch -----------------------------------------------------------------
+// Each repository's mode (off, steady, full tilt) lives in userData/build-modes.json, its own file so
+// a damaged one never blocks settings.json (build-mode-store.js). The store opens on first use,
+// after app ready. The top bar reads and sets it through two trusted-window channels
+// (build-mode-ipc.js); a repository must be on the rail (a git folder under projectsRoot).
+// S80 builds the dispatch core with buildMode: (repo) => getBuildModeStore().effective(repo), so
+// every lane start checks the mode in force (composer/dispatch-server.js).
+let buildModeStore = null;
+function getBuildModeStore() {
+  if (!buildModeStore) {
+    buildModeStore = createBuildModeStore({
+      file: path.join(app.getPath('userData'), 'build-modes.json'),
+    });
+  }
+  return buildModeStore;
+}
+function railRepoNames() {
+  const root = loadSettings().projectsRoot;
+  try {
+    return fs.readdirSync(root, { withFileTypes: true })
+      .filter(d => d.isDirectory() && fs.existsSync(path.join(root, d.name, '.git')))
+      .map(d => d.name);
+  } catch (error) {
+    tlog(`[build-mode] the projects folder could not be read (${helperError(error)}: ${boundedLogText(root)}), so no repository is on the rail`, 'error');
+    throw error;
+  }
+}
+const buildModeIpc = createBuildModeIpcHandlers({
+  store: { effective: (repo) => getBuildModeStore().effective(repo), set: (repo, req) => getBuildModeStore().set(repo, req) },
+  repos: railRepoNames,
+  entryUrl: ENTRY_URL,
+  getTrustedWindow: () => win,
+  log: (line) => tlog(line, line.startsWith('[build-mode] refused') ? 'error' : 'routine'),
+});
+ipcMain.handle('build-mode-get', (e, repo) => buildModeIpc.handleGet(e, repo));
+ipcMain.handle('build-mode-set', (e, payload) => buildModeIpc.handleSet(e, payload));
+
 ipcMain.handle('get-gemini-key-status', (e) => geminiKeyIpc.handleStatus(e));
 ipcMain.handle('set-gemini-key', (e, key) => geminiKeyIpc.handleSet(e, key));
 ipcMain.handle('clear-gemini-key', (e) => geminiKeyIpc.handleClear(e));
@@ -2291,7 +2333,8 @@ ipcMain.handle('verify-fence', async (e, req) => {
 // worktrees under projectsRoot, the rule the one-click launchers use (launcher-authz.js), so the
 // renderer can't point git at an arbitrary folder. The set is listed asynchronously, once per call
 // (this runs on a 20-second poll, so it never blocks main), and each folder's real path is resolved
-// once per call. git runs with a minimal environment and no fsmonitor (branch-status.js). Every
+// once per call. git runs the hardened way of issue #366 (git-hardening.js: a minimal environment,
+// and every program the folder's config names emptied; branch-status.js). Every
 // refusal and failure comes back as { ok: false, error, detail? } in that path's slot and the card
 // says "status unavailable"; none is reported as clean.
 // branch-status.js names the program 'git', as child_process.execFile would; main starts every helper
@@ -2350,9 +2393,9 @@ ipcMain.handle('review-diff', async (e, req) => {
   const dir = launcherAuthorizer.authorize(req.worktree);
   if (!dir.ok) return refuse(dir.reason);
   // The worktree's filter and diff drivers, so each one's command can be emptied for the runs below.
-  let gitEnv;
+  let gitEnv, names;
   try {
-    const names = await runHelper('git', ['-C', dir.dir, ...gitHardening.CONFIG_LIST_ARGS],
+    names = await runHelper('git', ['-C', dir.dir, ...gitHardening.CONFIG_LIST_ARGS],
       { env: baseGitEnv, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
     // A git older than 2.31 ignores the command-scope config without a word: refuse instead.
     if (!gitHardening.commandScopeApplied(names)) {
@@ -2384,6 +2427,17 @@ ipcMain.handle('review-diff', async (e, req) => {
       `refs/heads/${base}`, '--'], { env: gitEnv, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
   } catch (error) {
     return refuse('git-diff-failed', helperError(error));
+  }
+  // Issue #809: list the config again; a program setting added while the diff ran refuses it.
+  try {
+    const again = await runHelper('git', ['-C', dir.dir, ...gitHardening.CONFIG_LIST_ARGS],
+      { env: baseGitEnv, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+    const changed = gitHardening.configAddedSince(names, again);
+    if (changed) return refuse('git-config-changed', changed);
+  } catch (error) {
+    // A git failure has a code and stderr; a listing configAddedSince can't read has only a message.
+    const detail = helperDetail(error) || (error && error.code === undefined && error.message ? `: ${boundedDetail(error.message)}` : '');
+    return refuse('git-config-check-failed', helperError(error) + detail);
   }
   const file = path.join(dir.dir, fileName);
   if (!diff.trim()) return { ok: true, empty: true, fileName };
@@ -3379,7 +3433,9 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   // returned to the renderer). It intentionally OUTLIVES p.onExit below -- a finished run's report
   // stays openable until the pane is explicitly closed (pty-kill) or the window shuts down.
   if (acceptedRunId) { videoScoutRunIds.set(id, acceptedRunId); tlog(`pty-start: registered video-scout runId for pane ${id}`); }
+  let paneHasPrinted = false;
   p.onData((data) => {
+    paneHasPrinted = true;
     if (ptys.get(id) === p && win && !win.isDestroyed()) win.webContents.send('pty-data', { id, data });
   });
   // NOTE: onExit removes the PTY handle but deliberately does NOT remove the run-ID mapping (V5b1).
@@ -3396,11 +3452,20 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   //
   // So pane status is notified HERE (finding 6 / Work Order 1 § F.7: PTY exit is authoritative and does
   // not wait for a SessionEnd hook that may never fire), while the run-ID mapping is deliberately not.
-  p.onExit(() => {
+  p.onExit((exit) => {
     // The process is gone, so a pending tree cleanup must never close it or target its PID.
     pendingPaneKills.delete(p);
     if (ptys.get(id) !== p) return; // an explicit close already handled it
     ptys.delete(id);
+    // node-pty 1.2.0-beta.19 ends a pane whose ConPTY start failed (connect refused, or its output
+    // worker never ready within 5 s) as an exit, where beta.12 threw to uncaughtException. A pane
+    // that ends before printing anything is that case, or a shell that died at once: say so, with
+    // its exit code, rather than only "[process exited]".
+    if (!paneHasPrinted) {
+      const line = paneExitBeforeOutputLine(id, launch.role, exit);
+      tlog(line);
+      if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
+    }
     if (claudeSessionId) stopPaneSession(id, sessionMemoryMod.STOP_REASON.EXITED, claudeSessionId);
     // PANE STATUS: publish `exited` first, while the pane is still addressable, then revoke its token.
     paneStatus.notePaneExit(id);

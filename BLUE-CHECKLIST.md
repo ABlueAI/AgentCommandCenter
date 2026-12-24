@@ -143,8 +143,8 @@ push" or "one more review run", so those are not listed here.
 - [Step 105](#from-your-decisions-of-2026-12-06-pr-439), a separate Windows user for agents and
   locked `D:\` folders: done (your word, 2026-12-17); only its proof check is left, listed under
   "PC-check evenings".
-- [Step 55](#from-the-mako-11-decision-sheet-2026-11-16) when S20's PR asks, and
-  [step 56](#from-the-mako-11-decision-sheet-2026-11-16) once S48's PR (#411) merges.
+- [Step 56](#from-the-mako-11-decision-sheet-2026-11-16) once S48's PR (#411) merges (step 55 was
+  closed as not needed for 1.1 by the PR for issue #728).
 
 **Business, spending and credentials, when you start that work:**
 
@@ -213,8 +213,8 @@ step 115 turns the commander off.
 5. **Step 35, then step 49**, after PR #170 (the account fix follows it): the agent token in Mako,
    then removing the `ABlueAI` command-line login from every PC Claude runs on. If PR #218 is
    merged by then, do step 69 (3 minutes) before step 49. *Step 49 done (your word, 2026-12-17); only its proof check is left.*
-6. **Step 56**, memory setup (about an hour over 2 days), once S48's PR (#411) merges, and
-   **step 55**, H1 trial part 2, the aquarium (15 to 20 minutes), when S20's PR asks for it.
+6. **Step 56**, memory setup (about an hour over 2 days), once S48's PR (#411) merges.
+   ~~Step 55, H1 trial part 2, the aquarium.~~ Closed as not needed for 1.1 by the PR for issue #728.
 7. ~~Your Composer scope sign-off unblocks S51.~~ Signed 2026-12-06; S51 is split into S75 to S86
    (PR #424).
 8. **Step 57** (the "Mako" Firefox profile's preset URLs, 10 minutes), **step 58** (the lessons-learned
@@ -1357,8 +1357,11 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
   - *Done when:* you tell an agent H1 is set up and what the two folded-in checks showed. It checks
     what it can from a pane on H1 (`gh api user --jq .login` gives an agent login, Mako's build
     label matches `main`), ticks this with the date.
-- [ ] **55. H1 trial part 2: the aquarium.** **15 to 20 minutes**, on H1, when S20's PR asks for it
-  (after step 54).
+- **55. ~~H1 trial part 2: the aquarium.~~ Not needed for 1.1.** *Closed by the PR for issue #728
+  (2026-12-23): D-163 moved the aquarium to the 1.2 queue, and that PR hides its tab, so there is
+  nothing to try in 1.1. Not a passed check: no agent asks Blue for it in 1.1. If 1.2 brings the
+  aquarium back, its PR asks for a new step.* Was: **15 to 20 minutes**, on H1, when S20's PR asks
+  for it (after step 54).
   - First check the control room toolbar says "Claude status: on"; if not, set it up, then open
     fresh panes. (Panes opened while it was off never report; their creatures say so.)
   - With a few live panes open, look at the aquarium tab: one creature per live pane, in the right
@@ -1709,6 +1712,7 @@ Step 72 comes from PR #227 (docs/DECISIONS.md, 2026-11-23). Step numbers 69 to 7
     the requests, the approximate tokens and whether the report matched the video, and how long each
     run took, so it can tick the step with the date and those numbers. Keep the transcripts and
     account details out of GitHub.
+  - *Covered in CI by S74's cut checks (issue #388): `video-scout-close-cleans-up` opens Agents → + New → Video with Claude Code, lets the run reach the download (stub `claude` and `yt-dlp` programs, no network), closes the pane with its ✕, and checks that the downloader is stopped, that no `mako-claude-video-` folder is left in the temporary folder and that nothing was sent to Claude. Not covered: real videos, the estimate, Whisper and the report (a Claude sign-in, real downloads and the Whisper model). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 ### From PR #319 (Video Scout hardening)
 
@@ -1841,7 +1845,7 @@ Step 81 comes from PR #283.
      greyed-out switches, **Quiet hours** and **Pause all**, which S18 and S19 turn on.
   - *Done when:* you tell any agent "S66 PC check: OK" or what looked wrong; the agent ticks this
     with the date and your words, and anything wrong becomes a fix PR.
-  - *Covered in CI by S74 (PR #423): `three-tab-shell` clicks the three tabs, opens Ctrl K, types "logs" and lands on Logs with Enter, closes it with Esc, switches repo from an emblem, and ticks "Use the old layout", which applies at once and holds after a restart. Not covered: Ctrl Space dictation on a real microphone, and whether it feels cramped. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
+  - *Covered in CI by S74 (PR #423): `three-tab-shell` clicks the tabs (two since #728 hid the aquarium), opens Ctrl K, types "logs" and lands on Logs with Enter, closes it with Esc, switches repo from an emblem, and ticks "Use the old layout", which applies at once and holds after a restart. Not covered: Ctrl Space dictation on a real microphone, and whether it feels cramped. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 - [ ] **86. PC check of the brain tab's permission card (S18).** **About 5 minutes**, at the first
   Tuesday or Friday PC-check evening after the S18 PR (#311) merges. Pull `main` and fully restart
   Mako, then:

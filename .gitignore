@@ -43,3 +43,6 @@ quick-links-presets.json
 
 # S47 goal loops: a pane's loop state (app/goal-loop/goal-state.js) and its temp files.
 .claude/ralph-loop.local.md*
+
+# Python caches (the UI UX Pro Max skill writes them when its search runs).
+__pycache__/

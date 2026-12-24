@@ -136,7 +136,7 @@ checklist stays the source of truth for each step's instructions.
 | 2026-11-23 | answer this file's open decisions; 64: hand over the schedule | done (decisions 6 and 7 still open) |
 | 2026-11-24 | 60: Composer prototype day (replaced by S86, step 103, on 2026-12-06; PR #424) | a working day + 45 to 90 |
 | 2026-11-25 | finish the Composer v1 scope (signed 2026-12-06; docs/COMPOSER-V1.md) | 60 to 150 |
-| 2026-11-27, earlier if ahead | 55: aquarium trial part 2; the design visuals (step 55 as written needs S20's PR, which the lane plan puts after 12-06; which trial this date is for is to confirm). From 2026-12-21 the aquarium is not in 1.1 (D-163): step 55 waits for the follow-up issue on removing or hiding the tab | 35 to 80 |
+| 2026-11-27, earlier if ahead | 55: aquarium trial part 2; the design visuals (step 55 as written needs S20's PR, which the lane plan puts after 12-06; which trial this date is for is to confirm). From 2026-12-21 the aquarium is not in 1.1 (D-163): step 55 was closed as not needed for 1.1 by the PR for issue #728, which hides the tab | 35 to 80 |
 | 2026-11-27, before it if ahead | 58: lessons review; 68: verdict on S48's OSS record | 45 to 55 |
 | 2026-11-30, then weekly to 12-28 | 63: Codex check-in | 5 to 10 each |
 | 2026-12-01 | scope freeze; 56: memory setup | 50 to 70 |
