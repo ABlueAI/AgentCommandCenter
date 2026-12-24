@@ -165,6 +165,87 @@ function rig(o) {
     assert.deepEqual(r.calls.stateChange(r.views.get('pty5')), { paneId: 'pty5', state: 'turn_ended' });
   });
 
+  // ---- readReceipt (step 4b) ------------------------------------------------------------------
+  await test('readReceipt exists only with a readStore, and a bad one is refused at build', () => {
+    assert.equal(rig().calls.readReceipt, undefined, 'no store: no readReceipt, so composer-app refuses pane_calls_not_wired');
+    assert.throws(() => createLanePaneCalls({ writeDirect() {}, viewFor() {}, readStore: 'x' }), /readStore/);
+  });
+
+  function storeRig(answer) {
+    const reads = [];
+    let t = Date.parse('2026-12-24T12:00:00.000Z');
+    const calls = createLanePaneCalls({
+      writeDirect: () => ({ ok: true }), viewFor: () => null, now: () => t,
+      readStore: (id, since) => { reads.push({ id, since }); if (answer instanceof Error) throw answer; return answer; },
+    });
+    return { calls, reads, tick: (ms) => { t += ms; } };
+  }
+
+  await test('readReceipt reads this turn only: since is the last write that went in', () => {
+    const r = storeRig({ state: 'none', why: 'not_received' });
+    r.calls.noteLanePane('pty6', FIELDS);
+    assert.deepEqual(r.calls.readReceipt('pty6'), { state: 'none', why: 'not_received' });
+    assert.deepEqual(r.reads[0], { id: 'pty6', since: undefined }, 'nothing written yet: no turn, the store answers no_turn');
+    r.calls.write('pty6', 'brief');
+    r.tick(5000);
+    r.calls.write('pty6', '\r');
+    r.calls.readReceipt('pty6');
+    assert.deepEqual(r.reads[1], { id: 'pty6', since: '2026-12-24T12:00:05.000Z' });
+  });
+
+  await test('a refused write doesn\'t move since', () => {
+    let ok = true;
+    const reads = [];
+    let t = Date.parse('2026-12-24T12:00:00.000Z');
+    const calls = createLanePaneCalls({
+      writeDirect: () => (ok ? { ok: true } : { ok: false, reason: 'blocked' }), viewFor: () => null, now: () => t,
+      readStore: (id, since) => { reads.push(since); return { state: 'none', why: 'not_received' }; },
+    });
+    calls.noteLanePane('pty7', FIELDS);
+    calls.write('pty7', 'brief');
+    ok = false; t += 9000;
+    assert.equal(calls.write('pty7', 'again').ok, false);
+    calls.readReceipt('pty7');
+    assert.equal(reads[0], '2026-12-24T12:00:00.000Z');
+  });
+
+  await test('readReceipt never reads a pane no lane started', () => {
+    const r = storeRig({ state: 'ok', receipt: {} });
+    assert.deepEqual(r.calls.readReceipt('pty99'), { state: 'none', why: 'no_receipt_file' });
+    assert.equal(r.reads.length, 0);
+  });
+
+  await test('a store that throws or gives no answer is a read error, never "none"', () => {
+    const a = storeRig(new Error('EBUSY'));
+    a.calls.noteLanePane('pty8', FIELDS);
+    const x = a.calls.readReceipt('pty8');
+    assert.equal(x.state, 'unreadable'); assert.equal(x.why, 'read_error'); assert.match(x.reason, /EBUSY/);
+    const b = storeRig(null);
+    b.calls.noteLanePane('pty8', FIELDS);
+    assert.deepEqual(b.calls.readReceipt('pty8'), { state: 'unreadable', reason: 'the receipt store gave no answer', why: 'read_error' });
+  });
+
+  await test('the real receipt store and adapter: a worker\'s record from this turn arrives, an older one doesn\'t', async () => {
+    const os = require('node:os');
+    const { createReceiptStore } = require('./receipt-store');
+    const { receiptFileFor } = require('./lane-receipt');
+    const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lane-receipt-')), 'mako-receipts');
+    fs.mkdirSync(dir);
+    try {
+      const store = createReceiptStore({ fs, fileFor: (id) => receiptFileFor(dir, id) });
+      let t = Date.parse('2026-12-24T12:00:00.000Z');
+      const calls = createLanePaneCalls({ writeDirect: () => ({ ok: true }), viewFor: () => null, now: () => t, readStore: store.read });
+      calls.noteLanePane('pty9', FIELDS);
+      calls.write('pty9', 'brief');
+      const file = receiptFileFor(dir, 'pty9');
+      fs.writeFileSync(file, JSON.stringify({ v: 1, at: '2026-12-24T11:59:00.000Z', state: 'missing' }));
+      assert.equal(calls.readReceipt('pty9').state, 'none', 'a record from before the brief is an earlier turn\'s');
+      fs.writeFileSync(file, JSON.stringify({ v: 1, at: '2026-12-24T12:01:00.000Z', state: 'oversize', bytes: 99999 }));
+      const r = calls.readReceipt('pty9');
+      assert.equal(r.state, 'unreadable', 'this turn\'s record is read and checked');
+    } finally { fs.rmSync(path.dirname(dir), { recursive: true, force: true }); }
+  });
+
   // ---- the wiring in app/main.js --------------------------------------------------------------
   await test('main.js gives the Composer these calls, on its one write primitive and pane-status\'s view', () => {
     const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').split('\r\n').join('\n');

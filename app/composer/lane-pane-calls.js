@@ -10,6 +10,8 @@
 //   calls.isLanePane(paneId)
 //   calls.stateChange(view)             main.js's pane-status publishView: { paneId, state } when a lane
 //                                       pane's state changed since the last one fed, else null
+//   calls.readReceipt(paneId)           only when `readStore` is given: the lane pane's receipt
+//                                       (receipt-store.js read), for this turn only
 //
 // Only panes that lane-pty-start.js started for a Composer lane are reachable. A pane Blue opened
 // himself is never written to or read here, whatever id a call names: `write` refuses it as
@@ -41,6 +43,15 @@
 // lane-watch.js's own 'unknown' ("the status couldn't be read"), never as stalled: the watch keeps
 // a pane it can't read apart from one that is gone or stalled. A view that names no pane, or any
 // pane no lane started, answers null.
+//
+// readReceipt (S80 part 2, step 4b): the adapter's `readReceipt(pane_id)` (adapters.js), through
+// receipt-store.js's read(paneId, since), which main passes in as `readStore`. `since` is when this
+// module last wrote to that pane with an { ok: true } answer, so a receipt from an earlier turn never
+// counts as this one's; a pane nothing was written to yet answers the store's own "none, no_turn". A
+// pane no lane started answers "none, no_receipt_file", never another pane's receipt. A store that
+// throws or answers something that isn't an object is a read error ("unreadable", why 'read_error'),
+// which the lane watch doesn't charge to the worker. Without `readStore` there is no readReceipt, and
+// composer-app.js refuses to start with pane_calls_not_wired, as it does today.
 //
 // Pure: no Electron, filesystem or process; main.js passes the pieces, the tests pass fakes.
 
@@ -75,7 +86,8 @@ function createLanePaneCalls(deps) {
   }
   const now = typeof d.now === 'function' ? d.now : () => Date.now();
   const iso = () => new Date(now()).toISOString().replace(/(\.\d{3})\d*Z$/, '$1Z');
-  // paneId -> { model, effort, tier, state, since, fed }
+  if (d.readStore !== undefined && typeof d.readStore !== 'function') throw new TypeError('lane pane calls: readStore must be a function');
+  // paneId -> { model, effort, tier, state, since, fed, wroteAt }
   const lanes = new Map();
 
   function noteLanePane(paneId, fields) {
@@ -85,7 +97,7 @@ function createLanePaneCalls(deps) {
     // The request was checked by lane-launch.js; checked again here so a status answer always fits.
     const ok = schemas.PaneStatus.pick({ model: true, effort: true, tier: true }).safeParse(picked);
     if (!ok.success) throw new TypeError('lane pane calls: the lane\'s model, effort or tier is malformed');
-    lanes.set(paneId, { ...ok.data, state: null, since: null, fed: null });
+    lanes.set(paneId, { ...ok.data, state: null, since: null, fed: null, wroteAt: null });
   }
 
   function write(paneId, data) {
@@ -94,7 +106,7 @@ function createLanePaneCalls(deps) {
     let res;
     try { res = d.writeDirect(paneId, data); } catch { return { ok: false, reason: REASON.WRITE_THREW }; }
     if (!res || typeof res !== 'object') return { ok: false, reason: REASON.NO_ANSWER };
-    if (res.ok === true) return { ok: true };
+    if (res.ok === true) { lanes.get(paneId).wroteAt = iso(); return { ok: true }; }
     return { ok: false, reason: typeof res.reason === 'string' && res.reason ? sliceWhole(res.reason, 100) : REASON.NO_ANSWER };
   }
 
@@ -125,7 +137,20 @@ function createLanePaneCalls(deps) {
     return { paneId: view.paneId, state };
   }
 
-  return Object.freeze({ noteLanePane, write, status, stateChange, isLanePane: (id) => lanes.has(id) });
+  function readReceipt(paneId) {
+    const lane = lanes.get(paneId);
+    if (!lane) return { state: 'none', why: 'no_receipt_file' };
+    let r;
+    try { r = d.readStore(paneId, lane.wroteAt === null ? undefined : lane.wroteAt); } catch (e) {
+      return { state: 'unreadable', reason: sliceWhole(`the receipt couldn't be read (${(e && e.message) || 'error'})`, 300), why: 'read_error' };
+    }
+    if (!r || typeof r !== 'object') return { state: 'unreadable', reason: 'the receipt store gave no answer', why: 'read_error' };
+    return r;
+  }
+
+  const api = { noteLanePane, write, status, stateChange, isLanePane: (id) => lanes.has(id) };
+  if (typeof d.readStore === 'function') api.readReceipt = readReceipt;
+  return Object.freeze(api);
 }
 
 module.exports = { createLanePaneCalls, STATE_MAP, REASON };
