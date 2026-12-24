@@ -106,6 +106,8 @@ function createBrainRight(deps) {
   // The newest commit of the last git read that recorded everything it found; null until then, so
   // the first read (and the next one after any failure) takes the whole merge log.
   let gitSeen = null;
+  // The last conflict git's reads found (a PR kept under another commit), named until a whole-log read.
+  let gitConflict = null;
 
   // Each folder from the vault root down must be a real folder: lstat looks only at the last part.
   function linkFree(root, rel) {
@@ -171,19 +173,41 @@ function createBrainRight(deps) {
     let r;
     try { r = d.store.recordMerges(merges); } catch (e) { return { reason: `${source}: store-failed (${errCode(e)})`, settled: false }; }
     if (r && r.ok) return null;
-    // One merge recorded under another commit refuses the whole batch: record the rest one by one,
-    // and name how many were refused.
+    // One merge recorded under another commit refuses the whole batch: record the rest, and name
+    // how many were refused.
     if (r && r.reason === 'merge-history-conflicting-merge') {
       // Each refusal is counted under its own reason, so a store that can't be written is never
       // reported as a commit mismatch.
       const reasons = new Map();
+      const count = (why) => reasons.set(why, (reasons.get(why) || 0) + 1);
+      // The store's own list sorts the batch first: a merge already kept under the same commit is
+      // left out, one kept under another commit is counted as a conflict, and the rest (none of
+      // which can conflict) go in as one batch, one read and one write, so a lasting conflict
+      // doesn't cost one store write per merge in the whole log. A list that can't be read leaves
+      // every merge to the one-by-one path below, which names the store's reason.
+      const kept = new Map();
+      try {
+        const cur = d.store.list();
+        if (cur && cur.ok === true) for (const x of cur.records) kept.set(`${x.repo.toLowerCase()}#${x.number}`, x);
+      } catch (e) { log(`[brain] the merge store's list could not be read (${errCode(e)}); recording one by one`); }
+      const rest = [];
       for (const m of merges) {
+        const had = kept.get(`${String(m.repo).toLowerCase()}#${m.number}`);
+        if (had && had.mergeSha !== m.mergeSha) count('merge-history-conflicting-merge');
+        else if (!had || (had.title === null && m.title !== null)) rest.push(m);
+      }
+      let batch = null;
+      if (rest.length && rest.length < merges.length) {
+        try { batch = d.store.recordMerges(rest); } catch (e) { batch = null; }
+      }
+      const oneByOne = rest.length && !(batch && batch.ok) ? rest : [];
+      for (const m of oneByOne) {
         let why = null;
         try {
           const one = d.store.recordMerge(m);
           if (!one || !one.ok) why = oneLine((one && one.reason) || 'store-failed', 60);
         } catch (e) { why = `store-failed (${errCode(e)})`; }
-        if (why) reasons.set(why, (reasons.get(why) || 0) + 1);
+        if (why) count(why);
       }
       if (!reasons.size) return null;
       const refused = Array.from(reasons.values()).reduce((a, b) => a + b, 0);
@@ -199,6 +223,8 @@ function createBrainRight(deps) {
     const from = gitSeen;
     // A failed read starts over from the whole log next time, so a merge is never skipped.
     gitSeen = null;
+    // A whole-log read finds any conflict again, so only a range read carries the last one on.
+    if (!from) gitConflict = null;
     try {
       text = await withLimit(GIT_TIMEOUT_MS, d.runGit(['log', '-z', '--first-parent', '--merges', `--format=${GIT_LOG_FORMAT}`, from ? `${from}..origin/main` : 'origin/main']));
     } catch (e) {
@@ -216,7 +242,11 @@ function createBrainRight(deps) {
       const newest = String(text == null ? '' : text).split('\0', 1)[0];
       gitSeen = /^[0-9a-f]{40}$/.test(newest) ? newest : from;
     }
-    return bad ? { ok: false, reason: bad.reason } : { ok: true };
+    // A conflict stays named on every later read, though the range has moved past it, until a
+    // whole-log read (the next start) finds it again or finds it gone.
+    if (bad && bad.settled) gitConflict = bad.reason;
+    if (bad) return { ok: false, reason: bad.reason };
+    return gitConflict ? { ok: false, reason: gitConflict } : { ok: true };
   }
 
   async function fromGitHub(since) {

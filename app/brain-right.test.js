@@ -316,6 +316,12 @@ function make(over) {
     eq((await make({ vault: v }).r.read()).brief.head, ['First thing.'], 'a CRLF note shows its first content line');
   }
   {
+    // The whole-log read needs more than execFile's 1 MiB default (review run 1 on #879).
+    const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+    const line = main.split(/\r?\n/).find((l) => /^\s*runGit: async \(args\) => \(await runHelper\('git'/.test(l)) || '';
+    assert(/maxBuffer: 32 \* 1024 \* 1024/.test(line), 'main.js gives the brain tab\'s git reads a 32 MiB output buffer');
+  }
+  {
     // The page's bridge sends no arguments.
     const pre = fs.readFileSync(path.join(__dirname, 'preload.js'), 'utf8');
     assert(pre.includes("brainRightRead: () => ipcRenderer.invoke('brain-right-read'),"), 'preload exposes brain-right-read with no argument');
@@ -393,6 +399,74 @@ function make(over) {
     c.advance(GIT_EVERY_MS);
     await c.r.read();
     eq(cc[1][cc[1].length - 1], `${sha('4')}..origin/main`, 'but the next read moves on, since a retry would be refused the same way');
+  }
+  {
+    // Every refusal a retry might fix keeps the next read on the whole log (review run 1).
+    const merge = { sha: sha('5'), at: new Date(NOW - DAY).toISOString(), number: 772, branch: 'b', title: 'x' };
+    const cases = [
+      ['a conflict, then a write error for one merge', { list: () => ({ ok: true, records: [] }), recordMerges: () => ({ ok: false, reason: 'merge-history-conflicting-merge' }), recordMerge: () => { throw Object.assign(new Error('x'), { code: 'EACCES' }); } }, gitLog([merge])],
+      ['a store that throws on the batch', { list: () => ({ ok: true, records: [] }), recordMerges: () => { throw Object.assign(new Error('x'), { code: 'EBUSY' }); }, recordMerge: () => ({ ok: true }) }, gitLog([merge])],
+      ['git output that does not parse', undefined, 'not a log'],
+    ];
+    for (const [label, store, text] of cases) {
+      const calls = [];
+      const m = make({ store, deps: { runGit: async (args) => { calls.push(args); return text; } } });
+      eq((await m.r.read()).merges.sources.git.ok, false, `${label}: named as a failure`);
+      m.advance(GIT_EVERY_MS);
+      await m.r.read();
+      eq(calls[1][calls[1].length - 1], 'origin/main', `${label}: the next read takes the whole log again`);
+    }
+  }
+  {
+    // A conflict mixed with a write error is not settled: the next read takes the whole log again.
+    const kept = { repo: REPO, number: 741, mergeSha: sha('a'), mergedAt: new Date(NOW - DAY).toISOString(), title: 'kept', branch: null, session: null, recordedAt: new Date(NOW).toISOString() };
+    const mixed = {
+      list: () => ({ ok: true, records: [kept] }),
+      recordMerges: () => ({ ok: false, reason: 'merge-history-conflicting-merge' }),
+      recordMerge: () => ({ ok: false, reason: 'merge-history-write-failed' }),
+    };
+    const calls = [];
+    const text = gitLog([
+      { sha: sha('6'), at: new Date(NOW - 3600000).toISOString(), number: 780, branch: 'b', title: 'new' },
+      { sha: sha('9'), at: new Date(NOW - DAY).toISOString(), number: 741, branch: 'b', title: 'other commit' },
+    ]);
+    const m = make({ store: mixed, deps: { runGit: async (args) => { calls.push(args); return text; } } });
+    eq((await m.r.read()).merges.sources.git.reason, 'git: 2 merges not recorded (merge-history-conflicting-merge x1, merge-history-write-failed x1)', 'a conflict and a write error are both named');
+    m.advance(GIT_EVERY_MS);
+    await m.r.read();
+    eq(calls[1][calls[1].length - 1], 'origin/main', 'and the next read takes the whole log, so the unwritten merge is tried again');
+  }
+  {
+    // A lasting conflict: the other merges go in as one batch, and the conflict stays named (review run 1).
+    const store = createMergeHistoryStore({ userDataDir: freshDir() });
+    store.recordMerges([{ repo: REPO, number: 741, mergeSha: sha('a'), mergedAt: new Date(NOW - DAY).toISOString(), title: 'S19: kept', branch: null }]);
+    const counted = { batches: 0, singles: 0 };
+    const wrapped = {
+      list: () => store.list(),
+      recordMerges: (b) => { counted.batches += 1; return store.recordMerges(b); },
+      recordMerge: (one) => { counted.singles += 1; return store.recordMerge(one); },
+    };
+    const log = gitLog([
+      { sha: sha('6'), at: new Date(NOW - 3600000).toISOString(), number: 780, branch: 'b', title: 'new 1' },
+      { sha: sha('7'), at: new Date(NOW - 7200000).toISOString(), number: 779, branch: 'b', title: 'new 2' },
+      { sha: sha('9'), at: new Date(NOW - DAY).toISOString(), number: 741, branch: 'b', title: 'S19: under another commit' },
+      { sha: sha('8'), at: new Date(NOW - 20 * DAY).toISOString(), number: 600, branch: 'b', title: 'old' },
+    ]);
+    const answers = [log, ''];
+    const calls = [];
+    const m = make({ store: wrapped, deps: { runGit: async (args) => { calls.push(args); return answers.shift() || ''; } } });
+    const out = await m.r.read();
+    const reason = 'git: 1 merge not recorded (merge-history-conflicting-merge x1)';
+    eq(out.merges.sources.git.reason, reason, 'the conflict is named');
+    eq(store.list().records.map((r) => r.number).sort(), [600, 741, 779, 780], 'every other merge is recorded');
+    eq(store.list().records.find((r) => r.number === 741).mergeSha, sha('a'), 'and the kept merge is never overwritten');
+    eq([counted.batches, counted.singles], [2, 0], 'in one more batch, never one store write per merge');
+    m.advance(GIT_EVERY_MS);
+    const next = await m.r.read();
+    eq(calls[1][calls[1].length - 1], `${sha('6')}..origin/main`, 'the next read moves on past it');
+    eq([next.merges.sources.git.ok, next.merges.sources.git.reason], [false, reason], 'and still names the conflict, so it never turns green unseen');
+    const restart = make({ store: wrapped, deps: { runGit: async () => log } });
+    eq((await restart.r.read()).merges.sources.git.reason, reason, 'a restart finds it again in the whole log');
   }
   {
     // Real size: more than 700 merges on main today (issue #877); 1,200 here, recorded in one read.
