@@ -78,7 +78,9 @@ assert(s80.includes('`renderPlanCard`') && s80.includes("the plan's assumptions"
 assert(s80.includes('plain "Failed" state'), 'S80 shows a failed task as "Failed"');
 const queue = flat((planText.split('## Month two and later')[1] || '').split('\n## ')[0]);
 assert(queue.includes('`PermissionRequest` hook') && queue.includes('issue #320'), 'the 1.2 queue has Allow once through the PermissionRequest hook (issue #320)');
-assert(queue.includes('a shark that stays still while idle, with an off switch'), 'the 1.2 queue has the still shark and its off switch');
+assert(queue.includes('a shark that stays still while idle'), 'the 1.2 queue has the still shark');
+// 2026-12-24 (PR "Brain tab: hide the shark"): its off switch moved into 1.1 as S18's stage view picker.
+assert(queue.includes("its off switch moved into 1.1 as S18's stage view picker"), 'and says its off switch moved into 1.1 as S18\'s stage view picker');
 
 process.stdout.write(`\nplan-s97-2026-12-18: ${passed} passed, ${failed} failed\n`);
 if (failed > 0) process.exit(1);
