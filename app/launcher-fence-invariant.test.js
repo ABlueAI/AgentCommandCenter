@@ -476,8 +476,20 @@ const REGIONS = [
     // gate, resume check, admission claim, WebFetch decision, command, ptyEnv block, spawn sink, failure
     // cleanup and exit path are unchanged; app/composer/lane-pty-start.test.js pins the new wiring.
     // Previous pin retained: 21740 / c6b85279fcf12c6f1cfabcb5b801335c901b242fee01befb098c1705f95412ea
-    utf16Length: 22820,
-    sha: 'dd443864b8bae8bec94b89b04290c7b1c407353c66febd1eb553c635f9ba1bec',
+    // Previous pin retained: 22820 / dd443864b8bae8bec94b89b04290c7b1c407353c66febd1eb553c635f9ba1bec (#839 before main's S96 merge)
+    // Re-pinned for S96 (connected apps off at every launch), 21740 -> 21945 code units: one comment
+    // line and two statements just before the admission claim, `definition = appsOffDefinition(launch,
+    // definition);` and its visible refusal. appsOffDefinition (outside this region) merges the
+    // apps-off switches into the launch's one --settings (app/connector-launch.js). Nothing else in
+    // the handler changed; the S96 assertions at the end of this file pin the new wiring.
+    // Previous pin retained: 21740 / c6b85279fcf12c6f1cfabcb5b801335c901b242fee01befb098c1705f95412ea (main after #815; S96's 205 code units added on top)
+    // Previous pin retained: 21945 / 59253cc8183abc4eea3d4941d08a0d59ad5a2b094c5c64c2a80ad344f5477842 (main after #750)
+    // Re-pinned for #839's merge of main after #750 (S96), 22820 -> 23025 code units: both changes
+    // above together and nothing else. The handler is #839's startPtyPane with S96's two statements
+    // (`definition = appsOffDefinition(launch, definition);` and its visible refusal) just before the
+    // admission claim, so a Composer lane's pane gets the apps-off settings like any other launch.
+    utf16Length: 23025,
+    sha: '512a097d892a09d7b45aad684448eeae8bc8fe1852b6afc996d448faff157af3',
   },
 ];
 
@@ -724,6 +736,22 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   const promptAt = builder.indexOf('cmd += openingPromptArg(initialPrompt);');
   assert(builder.indexOf('const authority = authorityArgs(launch, safePhraseMod.PHRASE_DENY_RULES);') !== -1 && builder.indexOf('cmd += authority;') !== -1 && builder.indexOf('cmd += authority;') < promptAt,
     'S10/S31: in a role command the mode and tool lists come before the opening prompt');
+}
+
+// S96 APPS OFF wiring. Exactly one apps-off call, after the role definition is final and before the
+// admission claim, the command and the environment; a refusal returns before anything is claimed.
+{
+  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {", 'pty-start handler');
+  const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
+  const offAt = handler.indexOf('definition = appsOffDefinition(launch, definition);');
+  assert((handler.match(/appsOffDefinition\(/g) || []).length === 1 && offAt !== -1
+    && offAt > handler.indexOf('definition = ptyStartAuthority.authorizeRole({ role: launch.role }, false);')
+    && offAt < handler.indexOf('const admissionLaunch = prepareAdmissionPaneLaunch({')
+    && offAt < handler.indexOf('buildAgentCommand(opts, launch')
+    && offAt < handler.indexOf('const ptyEnv = buildPtyEnv({'),
+  'S96: one appsOffDefinition call, after the role definition and before the claim, command and environment');
+  assert(handler.indexOf('if (!definition.ok) return refuse(definition.reason);', offAt) === offAt + 'definition = appsOffDefinition(launch, definition);'.length + 3,
+    'S96: an apps-off refusal returns at once, visibly');
 }
 
 process.stdout.write(`\nlauncher-fence-invariant: ${passed} passed, ${failed} failed\n`);

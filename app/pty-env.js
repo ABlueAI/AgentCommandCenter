@@ -17,6 +17,11 @@ const { ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver'
 const { POLICY_ENV_KEY } = require('./page-reader');
 // S06: the ABlueAgent GitHub identity for unfenced agent panes (agent-git-env.js).
 const { AGENT_GIT_ENV_KEYS, buildAgentGitEnv } = require('./agent-git-env');
+// S96: connected apps off. ENABLE_CLAUDEAI_MCP_SERVERS=false is set for EVERY pane (a shell pane
+// too, so a Claude Code Blue starts there by hand gets no account connector) and reserved, so no
+// ambient spelling can turn it back on. The apps pane alone leaves it unset (still reserved) and gets
+// its own entries instead (app/connector-launch.js).
+const { OFF_ENV, OFF_ENV_KEY, APPS_PANE_ENV } = require('./connector-launch');
 
 // Blue-approved Tier 1 allowlist, 2026-08-25. Matching is ASCII-case-insensitive because every
 // approved name is ASCII and Unicode case folding would admit non-Windows-equivalent aliases. A
@@ -132,8 +137,11 @@ function omitReservedWindowsEnv(baseEnv, reservedNames) {
  * safeStorage supplies no valid key, preventing ambient fallback in both absent-value cases. The
  * controlled-WebFetch mode and page-reader policy names are owned for every pane, emitted or not.
  */
-function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch }) {
+function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane }) {
   const mainIssued = { [SUBPROCESS_SCRUB_ENV_KEY]: '1' };
+  // S96: apps off, unless this is the apps pane (strictly true, from main's own launch only).
+  if (appsPane === true) Object.assign(mainIssued, APPS_PANE_ENV);
+  else Object.assign(mainIssued, OFF_ENV);
   // S06: an agent pane (main decides, from the classified launch) owns every GitHub/git identity name,
   // emitted or not, so an ambient GH_TOKEN or GIT_CONFIG_* can never stand in for the agent's own.
   // Never for a fenced role or Video Scout, whatever the caller passes.
@@ -157,9 +165,10 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
   }
   if (typeof roleDefinition?.roleArg === 'string' && roleDefinition.roleArg) {
     mainIssued[ROLE_ARG_ENV] = roleDefinition.roleArg;
-    if (typeof roleDefinition.settingsArg === 'string' && roleDefinition.settingsArg) {
-      mainIssued[ROLE_SETTINGS_ENV] = roleDefinition.settingsArg;
-    }
+  }
+  // S96: a bare Claude Code pane has no role text but still one `--settings` (the apps-off switches).
+  if (typeof roleDefinition?.settingsArg === 'string' && roleDefinition.settingsArg) {
+    mainIssued[ROLE_SETTINGS_ENV] = roleDefinition.settingsArg;
   }
   // Only the one token-shaped value, only for an unfenced pane that isn't Video Scout.
   const composerRef = composerDispatch && typeof composerDispatch === 'object' ? composerDispatch[COMPOSER_PANE_REF_ENV_KEY] : undefined;
@@ -175,6 +184,8 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
     POLICY_ENV_KEY,
     ROLE_ARG_ENV, ROLE_SETTINGS_ENV,
     ...COMPOSER_DISPATCH_ENV_KEYS,
+    OFF_ENV_KEY,
+    ...(appsPane === true ? Object.keys(APPS_PANE_ENV) : []),
   ])];
   return { mainIssued, reservedNames };
 }
@@ -185,12 +196,14 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
  * `fencedRole` is computed in main from the standing predicate:
  *   !opts.videoScout && opts.role && FENCED_ROLES.has(opts.role)
  */
-function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch }) {
+function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane }) {
   const source = baseEnv && typeof baseEnv === 'object' ? baseEnv : {};
   const { mainIssued, reservedNames } = buildMainIssuedEnv({
-    videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch,
+    videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane,
   });
-  const ambientBase = fencedRole
+  // S96: the apps pane starts from the same Tier 1 allowlist as a fenced role (no tokens, no git
+  // identity, nothing ambient beyond what Windows and Claude Code need).
+  const ambientBase = (fencedRole || appsPane === true)
     ? copyAllowedWindowsEnv(source, FENCED_ENV_ALLOWLIST)
     : stripAdmissionEnv(source);
   const ambient = omitReservedWindowsEnv(ambientBase, reservedNames);

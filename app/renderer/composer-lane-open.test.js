@@ -63,7 +63,8 @@ test('a request without a valid id opens nothing and says so in Logs', () => {
 test('openInAppTerminal sends a lane pane only its size and the request id, and every other pane as before', () => {
   const body = APP.slice(APP.indexOf('async function openInAppTerminal('));
   assert.match(body, /const laneRequestId = typeof opts\.laneRequestId === 'string' \? opts\.laneRequestId : null;/);
-  assert.match(body, /const startResult = laneRequestId \? cc\.ptyStartLane\(id, laneRequestId, \{ cols: term\.cols, rows: term\.rows \}\) : cc\.ptyStart\(id, \{ cwd: worktree,/);
+  // After #750 (S96) the apps pane's open comes first; a lane pane is the second branch.
+  assert.match(body, /const startResult = appsPane\r?\n    \? cc\.appsPaneOpen\(id, \{ repo: appsPane\.repo, cols: term\.cols, rows: term\.rows \}\)\r?\n    : laneRequestId \? cc\.ptyStartLane\(id, laneRequestId, \{ cols: term\.cols, rows: term\.rows \}\)\r?\n    : cc\.ptyStart\(id, \{ cwd: worktree,/);
   assert.match(APP, /if \(typeof cc\.onComposerLaneOpen === 'function'\) cc\.onComposerLaneOpen\(openComposerLane\);\n\s+else appendLog\(/,
     'the listener is wired, and a missing bridge is said in Logs');
 });
