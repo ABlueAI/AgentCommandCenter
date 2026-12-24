@@ -2351,9 +2351,9 @@ ipcMain.handle('review-diff', async (e, req) => {
   const dir = launcherAuthorizer.authorize(req.worktree);
   if (!dir.ok) return refuse(dir.reason);
   // The worktree's filter and diff drivers, so each one's command can be emptied for the runs below.
-  let gitEnv;
+  let gitEnv, names;
   try {
-    const names = await runHelper('git', ['-C', dir.dir, ...gitHardening.CONFIG_LIST_ARGS],
+    names = await runHelper('git', ['-C', dir.dir, ...gitHardening.CONFIG_LIST_ARGS],
       { env: baseGitEnv, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
     // A git older than 2.31 ignores the command-scope config without a word: refuse instead.
     if (!gitHardening.commandScopeApplied(names)) {
@@ -2385,6 +2385,15 @@ ipcMain.handle('review-diff', async (e, req) => {
       `refs/heads/${base}`, '--'], { env: gitEnv, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
   } catch (error) {
     return refuse('git-diff-failed', helperError(error));
+  }
+  // Issue #809: list the config again; a program setting added while the diff ran refuses it.
+  try {
+    const again = await runHelper('git', ['-C', dir.dir, ...gitHardening.CONFIG_LIST_ARGS],
+      { env: baseGitEnv, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+    const changed = gitHardening.configAddedSince(names, again);
+    if (changed) return refuse('git-config-changed', changed);
+  } catch (error) {
+    return refuse('git-config-check-failed', helperError(error) + helperDetail(error));
   }
   const file = path.join(dir.dir, fileName);
   if (!diff.trim()) return { ok: true, empty: true, fileName };

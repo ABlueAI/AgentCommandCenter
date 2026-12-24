@@ -19,7 +19,11 @@
 //   2.31 ignores them silently (and one older than 2.26 fails the listing, so it is refused too);
 // - for the diff, also --no-ext-diff, --no-textconv, --ignore-submodules=dirty and --submodule=short.
 //
-// Its remaining limits are in Blue's private notes on #366 (AGENTS.md hard rule 6).
+// - is checked once more afterwards (issue #809): the caller lists the config again after its git
+//   runs and refuses their result when that listing names a program-naming key the first one didn't
+//   (configAddedSince), since the overrides cover only the names listed before the run.
+//
+// Its remaining limits are in Blue's private notes on #366 and #809 (AGENTS.md hard rule 6).
 
 const os = require('node:os');
 
@@ -106,6 +110,19 @@ function configOverrides(listing) {
   return out;
 }
 
+// Issue #809: the config can change between the listing and the git run it hardens. After the run,
+// the caller lists the config again (with gitEnv's environment, as before): this returns null when
+// the second listing still shows the base keys at command scope and every override it calls for was
+// already in the first listing's, or else the reason the run's result is refused. Throws, as
+// listedEntries does, on a listing that isn't scope and name pairs.
+function configAddedSince(before, after) {
+  if (!commandScopeApplied(after)) return 'git ignored its command-line config on the second listing';
+  const had = new Set(configOverrides(before).map(([name]) => name));
+  const added = configOverrides(after).map(([name]) => name).filter((name) => !had.has(name));
+  if (!added.length) return null;
+  return `the folder's git config changed during the run (${added.length} new program setting${added.length === 1 ? '' : 's'})`;
+}
+
 // main's environment cut down to what git needs, plus the base config above.
 function gitEnv(env) {
   return withConfig(baseEnv(env), []);
@@ -144,6 +161,7 @@ module.exports = {
   CONFIG_LIST_ARGS,
   DIFF_SAFETY_ARGS,
   commandScopeApplied,
+  configAddedSince,
   configOverrides,
   gitEnv,
   worktreeGitEnv,
