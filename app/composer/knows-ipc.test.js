@@ -182,8 +182,9 @@ const OTHER = { trusted: false };
     let quiet = 0;
     const fresh = fs.mkdtempSync(path.join(TMP, 'v-'));
     const q = rig({ vault: fresh, ledger: () => { quiet++; return { ok: true, tasks: card }; } });
-    q.ipc.handlePhrase(BLUE, 'new topic: Empty one');
-    q.ipc.handleRead(BLUE); q.ipc.handleRead(BLUE, 'topics');
+    eq(q.ipc.handlePhrase(BLUE, 'new topic: Empty one').ok, true, 'an open topic with no sessions');
+    eq(q.ipc.handleRead(BLUE, 'topics').topics.topics.map((t) => [t.name, t.sessions.length]), [['Empty one', 0]], 'the read lists it');
+    q.ipc.handleRead(BLUE);
     eq(quiet, 0, 'with no open topic that lists sessions, the recovery card is not read');
 
     // A readable card with damaged lines passes their count, so the panel can say so.
@@ -204,14 +205,15 @@ const OTHER = { trusted: false };
     eq(otter(odd.ipc.handleRead(BLUE)).ledger.ok, false, 'a card with no task list is refused, not read as empty');
 
     // main.js passes the start-up's recovery card, and names an unreadable one.
-    const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+    // CRLF on a Windows checkout (.gitattributes text=auto), so the block is matched on LF.
+    const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
     const wire = /\n  ledger: \(\) => \{[\s\S]*?\n  \},\n/.exec(main);
     assert(!!wire, 'main.js wires ledger into createKnowsIpc');
     const { runInNewContext } = require('vm');
     const call = (composerRecovery) => runInNewContext(`(${wire[0].trim().replace(/^ledger: /, '').replace(/,$/, '')})()`, { composerRecovery });
     eq(call({ card: { log: { state: 'ok', problems: [] }, tasks: card } }), { ok: true, tasks: card, problems: 0 }, 'main: a readable card gives its rows');
     eq(call({ card: { log: { state: 'ok', problems: [{ kind: 'torn' }, { kind: 'corrupt' }] }, tasks: [] } }).problems, 2, 'main: and the count of its damaged lines');
-    // The real start-up card (startup.js has no live panes then): only "pane gone" or "not started".
+    // An empty log's card (as startup.js builds it, with no live panes) gives no rows.
     const { recoveryCard } = require('./recovery');
     const rows = recoveryCard({ state: 'ok', records: [], problems: [] }, new Map(), {}).tasks;
     eq(call({ card: { log: { state: 'ok', problems: [] }, tasks: rows } }), { ok: true, tasks: [], problems: 0 }, 'main: an empty log gives no rows');
