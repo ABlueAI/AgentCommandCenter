@@ -230,7 +230,8 @@ assert(b.enableUnknown === false && b.enableQuiet === true, 'only known switches
 assert(b.quietAfterToggle === null && b.quietPressed === 'true', 'an enabled switch toggles by click (on to off, then on again)');
 assert(b.pausedInOld === true && b.quietInOld === true, 'both banners show in the old layout too');
 assert(b.usageInOldTopbar === true && b.usageBeforeTheme === 'theme-picker', 'the usage chip goes back to its old place in the old top bar');
-assert(b.quietAfterEnd === false && b.pausedAfterResume === false, 'End now and Resume all clear the banners');
+assert(b.pausedAfterSyntheticResume === true && b.syntheticResumeLogged === true, '#834: Resume all from page code (el.click()) is refused, logged, and the pause stays (got ' + JSON.stringify([b.pausedAfterSyntheticResume, b.syntheticResumeLogged]) + ')');
+assert(b.quietAfterEnd === false && b.pausedAfterResume === false, 'End now and Blue\'s own click on Resume all clear the banners');
 assert((b.saves || []).some((x) => x.uiQuietSince === null) && (b.saves || []).some((x) => x.uiPausedSince === null), 'both states are saved with the settings');
 
 process.stdout.write('\na shell that can\'t start refuses visibly and leaves the old layout untouched\n');
@@ -281,6 +282,7 @@ eq(pa.headerTags, [], 'S19: a plain shell pane carries no branch or authority ta
 eq(pa.escWrites, [[pa.working, '\u001b']], 'Pause all sends exactly one Esc, to the working pane only');
 eq(pa.otherWrites, 0, 'and writes nothing else');
 eq(pa.kills, [], 'nothing is killed');
+eq([pa.syntheticPauseWrites, pa.syntheticPauseBanner, pa.syntheticPauseLogged], [0, false, true], '#834: Pause all from page code (el.click()) sends no Esc, does not pause, and logs its refusal');
 assert(pa.banner === true, 'the "Paused since" banner shows');
 assert(pa.logged === true, 'Logs says what was sent and that nothing was killed');
 eq(pa.startedWhilePaused, 0, 'no new pane starts while paused');
@@ -288,6 +290,7 @@ eq(pa.reservedWhilePaused, 0, 'and no pane id is reserved: the refusal comes bef
 assert(pa.refusalLogged === true, 'and the refusal is in Logs');
 eq(pa.writesOnResume, 0, 'Resume all sends nothing');
 assert(pa.bannerAfterResume === false, 'and the banner goes');
+eq([pa.keyboardPaused, pa.keyboardResumed, pa.keyboardRefusals], [true, true, 0], '#834: Enter on the focused Pause all, then on Resume all, still pauses and resumes, with no refusal');
 eq([pa.panel && pa.panel.state, pa.panel && pa.panel.hasInterrupt], ['working', true], 'S19: selecting a working pane puts its In-focus card in the right panel');
 assert(pa.panel && pa.panel.shown === pa.panel.wide, `the panel shows on a window at least 1280 px wide, and is hidden on a narrower one (wide: ${pa.panel && pa.panel.wide}, shown: ${pa.panel && pa.panel.shown})`);
 eq(pa.interruptSyntheticWrites, [], 'a click from page code (isTrusted false) sends no Esc (#827 item 6)');
