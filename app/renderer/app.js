@@ -1608,17 +1608,16 @@ function showResumeBanner(n) {
   banner.hidden = !(n > 0);
   btn.textContent = n > 0 ? window.ccSessionResumeView.countLabel(n) : '';
 }
+// It focuses the first Resume button that can be pressed, never the offer's "Not now" (which
+// would dismiss every pane on Enter), and says in Logs why when there is none.
 function openResumeOffer() {
-  if (shell) {
-    const s = shell.getState();
-    if (s.view === 'settings') shell.closeSettings();
-    if (s.layout === 'tabs' && s.tab !== 'control') shell.setTab('control');
-  }
-  switchTab('terminals');
+  if (!goToView('terminals', 'Terminals')) return false;
   const host = $('#resumeHost');
-  const first = host && host.querySelector('button');
-  if (first) { first.scrollIntoView({ block: 'nearest' }); first.focus(); }
-  else appendLog('[resume] the offer has nothing left to show\n');
+  const target = host && host.querySelector('.resume-row button.accent:not([disabled])');
+  if (target) { target.scrollIntoView({ block: 'nearest' }); target.focus(); return true; }
+  const waiting = host && host.querySelector('.resume-row button.accent');
+  appendLog(waiting ? '[resume] a pane is still starting\n' : '[resume] nothing left to resume\n');
+  return false;
 }
 async function offerResume() {
   const host = $('#resumeHost');

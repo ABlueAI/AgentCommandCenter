@@ -623,14 +623,32 @@ const SCENARIOS = [
       }, null, 'the first screen\'s resume button').then(() => true, () => false);
       ctx.check('the first screen shows "2 panes to resume" before any click', bannerUp,
         await m.page.evaluate(() => { const b = document.getElementById('resumeBanner'); return b ? `hidden=${b.hidden} text=${b.textContent.trim()}` : 'no #resumeBanner'; }));
-      await m.page.click('#resumeBannerBtn');
-      const onTerminals = await m.waitFor(() => {
+      // Its click works from the brain tab and from Settings, and focuses a Resume button, never the
+      // offer's "Not now" (Enter there would dismiss both panes for good).
+      const where = () => m.page.evaluate(() => {
+        const t = document.querySelector('.tab.active');
+        const f = document.activeElement;
+        return `tab=${document.documentElement.getAttribute('data-mako-tab')} view=${document.documentElement.getAttribute('data-mako-view')} screen=${t ? t.dataset.tab : 'none'} focus=${f ? f.textContent : 'none'}`;
+      });
+      const landed = () => m.waitFor(() => {
+        const root = document.documentElement;
         const t = document.querySelector('.tab[data-tab="terminals"]');
-        const first = document.querySelector('#resumeHost button');
-        return !!t && t.classList.contains('active') && !!first && document.activeElement === first;
+        const f = document.activeElement;
+        return root.getAttribute('data-mako-view') !== 'settings' && root.getAttribute('data-mako-tab') !== 'brain'
+          && !!t && t.classList.contains('active') && !!f && f.textContent === 'Resume' && !!f.closest('#resumeHost .resume-row');
       }, null, 'the offer after the button').then(() => true, () => false);
-      ctx.check('clicking it opens the Terminals screen with the offer\'s first button focused', onTerminals,
-        await m.page.evaluate(() => `active=${(document.querySelector('.tab.active') || {}).dataset ? document.querySelector('.tab.active').dataset.tab : 'none'} focus=${document.activeElement ? document.activeElement.textContent : 'none'}`));
+      const bannerShown = () => m.waitFor(() => {
+        const b = document.getElementById('resumeBanner');
+        return !!b && !b.hidden && b.offsetParent !== null;
+      }, null, 'the resume button').then(() => true, () => false);
+      await m.page.click('#makoTab-brain');
+      ctx.check('on the brain tab the resume button still shows', await bannerShown(), await where());
+      await m.page.click('#resumeBannerBtn');
+      ctx.check('clicking it from the brain tab opens Terminals with a Resume button focused, not "Not now"', await landed(), await where());
+      await m.page.click('#makoSettingsOpen');
+      ctx.check('with Settings open the resume button still shows', await bannerShown(), await where());
+      await m.page.click('#resumeBannerBtn');
+      ctx.check('clicking it from Settings closes Settings and opens Terminals with a Resume button focused', await landed(), await where());
       const rowsUp = await m.waitFor(() => document.querySelectorAll('#resumeHost button').length >= 4, null, 'the offer')
         .then(() => true, () => false);
       ctx.check('after a restart the offer lists both panes', rowsUp, JSON.stringify(await m.page.$$eval('#resumeHost button', (ns) => ns.map((n) => n.textContent))));
