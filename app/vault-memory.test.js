@@ -1385,7 +1385,7 @@ test('sync: removing more than half of the synced files at once (a renamed Mako 
 });
 
 // Issue #913: a failed listing of the tracked files keeps git's reason, so the refusals that read it
-// (the sync's two guards and the morning check) say why, and the rename guard never counts a failed
+// (the sync's two guards and the nightly tidy's report) say why, and the rename guard never counts a failed
 // listing as 0 synced files.
 test('sync: a tracked-files listing that fails gives git\'s reason, never an empty list', () => {
   const notRepo = tempDir('not-a-repo');
@@ -1399,7 +1399,9 @@ test('sync: a tracked-files listing that fails gives git\'s reason, never an emp
   assert.equal(ok.reason, undefined);
   // Each reader of the listing names the reason, and none turns a failure into [] or 0.
   const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'vault-memory.js'), 'utf8');
-  assert.doesNotMatch(src, /trackedFiles\(vault\)\s*\|\|/);
+  assert.doesNotMatch(src, /(trackedFiles\([^)]*\)|trackedOutside\([^)]*\)|\.files)\s*\|\|/);
+  // The reason never falls back to stdout, the file list (D-142: a note's name is private).
+  assert.match(src, /reason: firstLine\(r\.stderr\) \}/);
   assert.equal((src.match(/could not be listed \(\$\{(reason|listing\.reason|outsideReason)\}\)/g) || []).length, 3);
 });
 

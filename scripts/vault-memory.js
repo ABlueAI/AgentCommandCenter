@@ -868,7 +868,8 @@ function syncedPaths(vault) {
 // missing git and a listing too large to read all read the same without it).
 function trackedFiles(vault) {
   const r = git(vault, ['ls-files', '-z']);
-  if (r.status !== 0) return { files: null, reason: firstLine(r.stderr || r.stdout) };
+  // stderr only: stdout is the NUL-joined file list, and a file's name is itself private (D-142).
+  if (r.status !== 0) return { files: null, reason: firstLine(r.stderr) };
   return { files: r.stdout.split('\0').filter(Boolean) };
 }
 
