@@ -294,8 +294,11 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      the Opus review loop done with no high or medium finding open, the second review passed,
      author and latest pusher not `ABlueAI`, the merge-order check clean, and every other step 5
      condition met. **The second review** (D-182; Blue, 2026-12-24: "Yes, all three") is a new
-     `pr-reviewer` run given only the PR number, the TLDR and the whole diff against `main` on the
-     latest head, never what earlier runs found. It doesn't count toward the run cap; the delta
+     `pr-reviewer` run, once the loop is otherwise done, given only the PR number, the TLDR without
+     its review and follow-ups lines, and the whole diff against `main` on the latest head, never
+     what earlier runs found, and posted as a PR comment headed "Independent
+     review (Opus), second review N of 2 (D-182)" naming that head, the only record that counts.
+     It doesn't count toward the run cap; the delta
      runs for its fixes do. Its high and medium findings are fixed as Codex's are (as a draft
      again), and it runs again on the new head, at most twice per PR; whatever stands after the
      second keeps the PR `NOT READY: second review` for Blue. A later commit that only merges
@@ -334,7 +337,7 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      "NOT READY: PR sweeper not running", clears the wait itself as docs/SWEEPER.md Job B says if
      the PR is its own, and lists any other such PR in its session-end message.
    - After the PR is marked ready, nobody pushes to it except to fix a CI failure, resolve a merge
-     conflict, fix Codex's or the final security check's findings (as a draft again, step 3), or do what Blue asks. A push dismisses Blue's approval, so the TLDR says why any such
+     conflict, fix Codex's, the final security check's or the second review's findings (as a draft again, step 3), or do what Blue asks. A push dismisses Blue's approval, so the TLDR says why any such
      push happened.
    - Every session-end message and phone notification about a PR starts with `READY TO MERGE` (CI
      green, independent review done and every high and medium finding fixed or answered, low ones
@@ -428,7 +431,7 @@ mostly low, findings. Every PR follows it, including the builder's own fixes.
 - **Later runs check only the fixes.** Each later run gets the PR number, the TLDR, the delta since
   the last run and the previous findings, and checks only those, not the whole PR again.
 - **At most 5 runs per PR, 2 on a docs-only PR** (Blue, 2026-11-16), for any reason, including
-  re-runs after merging `main`, apart from the one extra run in "One small last fix" below. A docs-only PR changes only Markdown (`.md`) files and touches no
+  re-runs after merging `main`, apart from the one extra run in "One small last fix" below and the second review (D-182, step 3, "Codex's quota"). A docs-only PR changes only Markdown (`.md`) files and touches no
   sensitive area ("Sensitive areas" below), so a change to this file, `CLAUDE.md`, `.claude/` or
   `.github/` gets 5. If high or medium findings are still open after the last run allowed (run 2 or
   run 5), the builder doesn't ask Blue how to proceed (Blue, 2026-11-25; docs/DECISIONS.md, D-090):
