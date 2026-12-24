@@ -14,6 +14,10 @@ Describe 'PowerShell agent worktree commands' {
             Status = @()
             StatusExit = 0
             Unpushed = '0'
+            Tracked = @()
+            LsFilesExit = 0
+            Link = $null
+            LinkAtRemove = $null
             WorktreeCommon = $null
             Listing = @()
             ListExit = 0
@@ -34,7 +38,11 @@ Describe 'PowerShell agent worktree commands' {
                 '-C|*|worktree|list|--porcelain' { $global:LASTEXITCODE = $fixture.ListExit; return $fixture.Listing }
                 'worktree|add|*' { $global:LASTEXITCODE = $fixture.WorktreeExit }
                 'worktree|remove|*' { $global:LASTEXITCODE = $fixture.WorktreeExit }
-                '-c|core.fsmonitor=false|worktree|remove|*' { $global:LASTEXITCODE = $fixture.WorktreeExit }
+                '-c|core.fsmonitor=false|worktree|remove|*' {
+                    # Whether a planted link was still there when Git's remove ran (issue #810).
+                    if ($fixture.Link) { $fixture.LinkAtRemove = Test-Path -LiteralPath $fixture.Link }
+                    $global:LASTEXITCODE = $fixture.WorktreeExit
+                }
                 '-C|*|rev-parse|--path-format=absolute|--git-common-dir' { return (Join-Path $fixture.Root '.git') }
                 '-c|core.fsmonitor=false|-C|*|rev-parse|--path-format=absolute|--git-common-dir' {
                     if ($fixture.WorktreeCommon) { return $fixture.WorktreeCommon }
@@ -45,6 +53,7 @@ Describe 'PowerShell agent worktree commands' {
                     return $fixture.Status
                 }
                 '-c|core.fsmonitor=false|-C|*|rev-list|--count|HEAD|--not|--remotes' { return $fixture.Unpushed }
+                '-c|core.fsmonitor=false|-C|*|ls-files|-z' { $global:LASTEXITCODE = $fixture.LsFilesExit; return $fixture.Tracked }
                 default { throw "Unexpected git call: $command" }
             }
         }
@@ -180,7 +189,39 @@ Describe 'PowerShell agent worktree commands' {
             "-C|$($fixture.Root)|rev-parse|--path-format=absolute|--git-common-dir, " +
             "$noMonitor|-C|${worktree}|rev-parse|--path-format=absolute|--git-common-dir, " +
             "$noMonitor|-C|${worktree}|status|--porcelain=v1|--untracked-files=all, " +
-            "$noMonitor|-C|${worktree}|rev-list|--count|HEAD|--not|--remotes, $noMonitor|worktree|remove|${worktree}")
+            "$noMonitor|-C|${worktree}|rev-list|--count|HEAD|--not|--remotes, " +
+            "$noMonitor|-C|${worktree}|ls-files|-z, $noMonitor|worktree|remove|${worktree}")
+    }
+
+    It 'cuts an untracked junction inside the worktree before Git''s remove, and leaves its target alone (issue #810)' {
+        $packages = Join-Path $TestDrive 'main-copy-packages'
+        [void](New-Item -ItemType Directory -Path $packages -ErrorAction Stop)
+        Set-Content -LiteralPath (Join-Path $packages 'keep.txt') -Value 'main copy'
+        $nested = Join-Path $worktree 'app'
+        [void](New-Item -ItemType Directory -Path $nested -ErrorAction Stop)
+        $fixture.Link = Join-Path $nested 'node_modules'
+        [void](New-Item -ItemType Junction -Path $fixture.Link -Target $packages -ErrorAction Stop)
+        & $removeAgent -Task 'sample-task' 6>$null
+        $fixture.LinkAtRemove | Should Be $false
+        Test-Path -LiteralPath (Join-Path $packages 'keep.txt') | Should Be $true
+    }
+
+    It 'leaves a link Git tracks to Git''s own remove' {
+        $target = Join-Path $TestDrive 'tracked-target'
+        [void](New-Item -ItemType Directory -Path $target -ErrorAction Stop)
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.Link = Join-Path $worktree 'docs-link'
+        [void](New-Item -ItemType Junction -Path $fixture.Link -Target $target -ErrorAction Stop)
+        $fixture.Tracked = @("README.md`0docs-link`0")
+        & $removeAgent -Task 'sample-task' 6>$null
+        $fixture.LinkAtRemove | Should Be $true
+    }
+
+    It 'refuses, removing nothing, when the tracked files cannot be listed' {
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.LsFilesExit = 128
+        { & $removeAgent -Task 'sample-task' 6>$null } | Should Throw 'nothing was removed'
+        ($fixture.Calls -join ', ') | Should Not Match 'worktree\|remove'
     }
 
     It 'remove-agent has no force switch' {
@@ -276,7 +317,8 @@ Describe 'remove-agent.ps1 against real Git worktrees' {
             $p = Start-Process -FilePath $psExe -ArgumentList $argLine -WorkingDirectory $repo -NoNewWindow -Wait -PassThru `
                 -RedirectStandardError $errFile -RedirectStandardOutput $outFile
             $text = if (Test-Path -LiteralPath $errFile) { [string](Get-Content -Raw -LiteralPath $errFile) } else { '' }
-            return @{ Exit = $p.ExitCode; Text = ($text -replace '\s+', ' ') }
+            $outText = if (Test-Path -LiteralPath $outFile) { [string](Get-Content -Raw -LiteralPath $outFile) } else { '' }
+            return @{ Exit = $p.ExitCode; Text = ($text -replace '\s+', ' '); Out = ($outText -replace '\s+', ' ') }
         }
 
         $name = 'real-repo-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
@@ -335,6 +377,27 @@ Describe 'remove-agent.ps1 against real Git worktrees' {
         $r.Exit | Should Be 3
         $r.Text | Should Match 'and 1 commit not on any remote branch'
         Test-Path -LiteralPath $worktree | Should Be $true
+    }
+
+    It 'cuts ignored junctions inside the worktree, nested ones too, and keeps the files they lead to (issue #810)' {
+        # Ignored for every worktree of the repository, as a packages junction is in Mako's agents.
+        Add-Content -LiteralPath (Join-Path $repo '.git\info\exclude') -Value "node_modules`nbuild/"
+        $packages = Join-Path $TestDrive "$name-packages"
+        $cache = Join-Path $TestDrive "$name-cache"
+        foreach ($dir in @($packages, $cache)) {
+            [void](New-Item -ItemType Directory -Path $dir -ErrorAction Stop)
+            Set-Content -LiteralPath (Join-Path $dir 'keep.txt') -Value 'main copy'
+        }
+        [void](New-Item -ItemType Junction -Path (Join-Path $worktree 'node_modules') -Target $packages -ErrorAction Stop)
+        [void](New-Item -ItemType Directory -Path (Join-Path $worktree 'build') -ErrorAction Stop)
+        [void](New-Item -ItemType Junction -Path (Join-Path $worktree 'build\cache') -Target $cache -ErrorAction Stop)
+        $r = Invoke-Remove
+        $r.Exit | Should Be 0
+        Test-Path -LiteralPath $worktree | Should Be $false
+        $r.Out | Should Match 'Cut the link .*node_modules'
+        $r.Out | Should Match 'Cut the link .*cache'
+        Test-Path -LiteralPath (Join-Path $packages 'keep.txt') | Should Be $true
+        Test-Path -LiteralPath (Join-Path $cache 'keep.txt') | Should Be $true
     }
 
     It 'never runs a file-system monitor hook configured for the repository' {

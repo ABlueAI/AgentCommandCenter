@@ -6,7 +6,9 @@
     - the worktree has no uncommitted changes and no untracked files, and
     - every commit in it is on a remote branch.
   Files Git ignores (build output, node_modules, a local .env) are not checked and are deleted with
-  the folder, as Git's own `worktree remove` does.
+  the folder, as Git's own `worktree remove` does. A link or junction inside the folder that Git
+  doesn't track (such as a node_modules junction to the main copy) is cut first, on its own and
+  never followed, so the files it points at stay (issue #810).
   If either check finds work, or a check cannot run, nothing is removed: the script writes one
   plain-words reason to stderr, naming the counts, and exits with code 3 (a check that cannot run
   throws, exit code 1). There is no force option: Git's own `worktree remove` runs without its
@@ -81,8 +83,59 @@ if ($dirtyCount -gt 0 -or $unpushedCount -gt 0) {
     exit 3
 }
 
+# Links inside the folder that Git doesn't track (a packages junction such as node_modules pointing
+# at the main copy, or a symbolic link an agent made): each is cut on its own, never followed, before
+# Git's remove (issue #810). Git for Windows 2.54 no longer follows a junction when it deletes a work
+# tree, but an older Git may follow one and delete the files it points at. The walk never goes
+# inside a link. A link Git tracks is left to Git, which removes the link itself. Any link the dirty
+# check above would have counted (untracked, not ignored) has already stopped the remove, so every
+# link cut here is one Git ignores.
+$trackedLines = @(& $GitExe -c core.fsmonitor=false -C $worktreePath ls-files -z)
+if ($LASTEXITCODE -ne 0) { throw "Could not list the worktree's tracked files, so nothing was removed: $worktreePath" }
+$tracked = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($entry in (($trackedLines -join '') -split "`0")) {
+    if ($entry -ne '') { [void]$tracked.Add(($entry -replace '/', '\')) }
+}
+$rootFull = [System.IO.Path]::GetFullPath($worktreePath).TrimEnd('\', '/')
+$links = New-Object 'System.Collections.Generic.List[System.IO.FileSystemInfo]'
+try {
+    $pending = New-Object 'System.Collections.Generic.Stack[System.IO.DirectoryInfo]'
+    $pending.Push((New-Object System.IO.DirectoryInfo $rootFull))
+    while ($pending.Count -gt 0) {
+        foreach ($item in $pending.Pop().GetFileSystemInfos()) {
+            $relative = $item.FullName.Substring($rootFull.Length).TrimStart('\', '/')
+            if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                if (-not $tracked.Contains($relative)) { $links.Add($item) }
+            } elseif ($item -is [System.IO.DirectoryInfo] -and $relative -ne '.git') {
+                $pending.Push($item)
+            }
+        }
+    }
+} catch {
+    throw "Could not check the worktree for links, so nothing was removed: $worktreePath ($($_.Exception.Message))"
+}
+$cut = New-Object 'System.Collections.Generic.List[string]'
+foreach ($link in $links) {
+    try {
+        # Deleting a link deletes the link alone: a directory link with a non-recursive delete (Windows
+        # RemoveDirectory on the link), a file link with a file delete. Neither reads the target.
+        if ($link -is [System.IO.DirectoryInfo]) { [System.IO.Directory]::Delete($link.FullName, $false) }
+        else { [System.IO.File]::Delete($link.FullName) }
+    } catch {
+        $done = if ($cut.Count -gt 0) { " These links were already cut: $($cut -join ', ')." } else { '' }
+        throw ("Could not cut the link $($link.FullName), so Git's remove did not run.$done " +
+            "Remove that link with: cmd /c rmdir `"$($link.FullName)`" (or del for a file link), then run this again. " +
+            "($($_.Exception.Message))")
+    }
+    $cut.Add($link.FullName)
+}
+
 & $GitExe -c core.fsmonitor=false worktree remove $worktreePath
-if ($LASTEXITCODE -ne 0) { throw "Could not remove the worktree." }
+if ($LASTEXITCODE -ne 0) {
+    $done = if ($cut.Count -gt 0) { " Its links were already cut, so recreate any you still need: $($cut -join ', ')." } else { '' }
+    throw "Could not remove the worktree.$done"
+}
+foreach ($path in $cut) { Write-Host "Cut the link $path (its target was left alone)" }
 
 Write-Host "Removed worktree: $worktreePath (files Git ignores, such as build output, were deleted with it)" -ForegroundColor Green
 Write-Host "Branch agent/$Task still exists. When you're sure it's merged, delete it with:" -ForegroundColor Yellow
