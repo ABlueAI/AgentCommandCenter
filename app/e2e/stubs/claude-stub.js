@@ -3,7 +3,9 @@
 // scenario can open Claude panes on a runner with no Claude sign-in and see exactly what Mako asked
 // for. It appends one JSON line (its arguments and folder) to $MAKO_E2E_CLAUDE_LOG, prints a marker
 // line into the pane, and stays running like an interactive session until the pane closes it.
-// It reads nothing else and talks to no network. Only the scenarios put it on PATH.
+// Each line typed into its pane is appended, as one JSON line, to $MAKO_E2E_CLAUDE_LOG.typed and
+// echoed back into the pane, so a scenario can see that typing reached the agent. It reads nothing
+// else and talks to no network. Only the scenarios put it on PATH.
 
 const fs = require('fs');
 
@@ -19,4 +21,19 @@ process.stdout.write('mako-e2e claude stub ready\r\n');
 const args = process.argv.slice(2);
 const opening = args.find((a, i) => !a.startsWith('-') && (i === 0 || !args[i - 1].startsWith('-')));
 if (opening) process.stdout.write(`mako-e2e claude stub: opening message "${opening.slice(0, 200)}"\r\n`);
+// What is typed into the pane: one JSON line per line typed, kept apart from the start log so a
+// scenario counting starts never counts a typed line.
+let typed = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  typed += chunk;
+  let i;
+  while ((i = typed.search(/\r?\n|\r/)) >= 0) {
+    const text = typed.slice(0, i);
+    typed = typed.slice(typed[i] === '\r' && typed[i + 1] === '\n' ? i + 2 : i + 1);
+    fs.appendFileSync(`${log}.typed`, JSON.stringify({ text, at: new Date().toISOString() }) + '\n');
+    process.stdout.write(`mako-e2e claude stub got "${text.slice(0, 200)}"\r\n`);
+  }
+});
+// Stays running like an interactive session, also once its input closes.
 setInterval(() => {}, 60000);
