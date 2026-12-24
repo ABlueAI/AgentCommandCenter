@@ -161,7 +161,32 @@ const CANVA = deepFreeze({
   ],
 });
 
-const APPS = Object.freeze([GOOGLE_DRIVE, CANVA]);
+// Gmail (S99's third app; D-172 "Google Drive first, then Canva, then Gmail"). Its sign-in also
+// allows sending, so Gmail came with its own test first (app/connector-gmail.test.js). The names
+// come from Google's public reference for its Gmail MCP server (gmailmcp.googleapis.com), read
+// through a web search's summary: the page itself could not be opened from the cloud session that
+// wrote this, and the claude.ai connector is assumed to be called "Gmail" (not verified on a live
+// connector). Blue's main chat confirms them on his PC before first use; a wrong name only refuses.
+// Google lists no send tool; any tool named here or later that sends, or isn't listed, is refused.
+// create_draft is the only tool that names a recipient: the guard checks each address is a plain
+// one, at most MAX_DRAFT_RECIPIENTS in all, and its answer and log line show Blue every recipient.
+// Labelling and unlabelling are never allowed: they move or hide mail in Blue's own inbox.
+const GMAIL = deepFreeze({
+  id: 'gmail',
+  label: 'Gmail',
+  serverUrl: 'https://gmailmcp.googleapis.com/mcp/v1',
+  serverName: 'claude.ai Gmail',
+  source: 'claudeai',
+  toolPrefix: 'mcp__claude_ai_Gmail__',
+  readTools: ['search_threads', 'get_thread', 'list_drafts', 'list_labels'],
+  draftTools: ['create_draft'],
+  argRules: [],
+  // The draft tools whose recipient arguments the guard checks and shows Blue.
+  recipientTools: [{ tool: 'create_draft', args: ['to', 'cc', 'bcc'] }],
+  neverTools: ['label_message', 'label_thread', 'unlabel_message', 'unlabel_thread'],
+});
+
+const APPS = Object.freeze([GOOGLE_DRIVE, CANVA, GMAIL]);
 
 const PANE_LIST_VERSION = 1;
 const PANE_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;

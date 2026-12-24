@@ -160,11 +160,11 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     const again = await t.pane.prepare(req(), 'apps-pty7');
     assert(!again.ok && /already open/.test(again.error), 'open: one pane id opens once');
 
-    // A changed choice file turns nothing on: an edited profile is damaged, so nothing opens.
+    // A changed choice file turns nothing on: a profile edited to name an app Mako doesn't know opens nothing.
     const [pf] = fs.readdirSync(path.join(userData, 'connected-apps')).filter((f) => f.startsWith('profile-'));
     const pfPath = path.join(userData, 'connected-apps', pf);
     const goodProfile = fs.readFileSync(pfPath);
-    const edited = JSON.parse(goodProfile); edited.apps = ['google-drive', 'gmail']; edited.extra = 1;
+    const edited = JSON.parse(goodProfile); edited.apps = ['google-drive', 'dropbox']; edited.extra = 1;
     fs.writeFileSync(pfPath, JSON.stringify(edited));
     const tampered = await t.pane.prepare(req(), 'apps-pty8');
     assert(!tampered.ok && typeof tampered.error === 'string' && tampered.error.length > 5, `open: a changed choice file refuses (${tampered.error})`);

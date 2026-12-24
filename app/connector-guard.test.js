@@ -340,7 +340,7 @@ test('an edited list can only narrow what Mako allows, never widen it', (t) => {
     ['an empty folder value', { ...drive, tools: [{ name: `${DRIVE}create_file`, action: 'draft', args: [{ name: 'parentId', equals: '' }] }] }],
     ['another server name', { ...drive, serverName: 'claude.ai Gmail' }],
     ['another source', { ...drive, source: 'user' }],
-    ['an unknown app', { ...drive, id: 'gmail' }],
+    ['an unknown app', { ...drive, id: 'dropbox' }],
     ['a prototype app id', { ...drive, id: '__proto__' }],
   ];
   for (const [label, app] of edits) {
