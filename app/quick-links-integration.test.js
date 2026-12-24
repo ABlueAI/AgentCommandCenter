@@ -173,10 +173,10 @@ assert(JSON.stringify(devWithoutNoUndef) === JSON.stringify({ ...basePkg.devDepe
 // Compared as JSON with the app's OWN version fields set aside: the 1.0.0 release bump (2026-10-16)
 // changes those two fields and nothing else, and the point here is that no dependency changed.
 // Also set aside: the 1.1 S02 `npm audit fix` (docs/DEPENDENCY-ADVISORIES.md), which moved exactly
-// these four packages to patched versions inside their existing ranges, and the root
-// hasInstallScript flag npm writes for the app's postinstall. Those four entries must match the
-// audited version, registry tarball and integrity below exactly; any other lockfile change still
-// fails here, and so does any later move of these four until this list is updated with it.
+// four packages to patched versions inside their existing ranges, and the root hasInstallScript
+// flag npm writes for the app's postinstall. Every entry in AUDIT_FIX below must match its audited
+// version, registry tarball and integrity exactly; any other lockfile change still fails here, and
+// so does any later move of one of them until this list is updated with it.
 // S36 advances Electron to 42.11.16 and pins its root manifest entry exactly. Issue #807 adds semver,
 // moved to 7.8.6 inside its existing ranges (Dependabot's #794 bump; 7.8.5 has advisory GHSA-rfgr-cjwv-66j6,
 // moderate), recorded in docs/DEPENDENCY-ADVISORIES.md.

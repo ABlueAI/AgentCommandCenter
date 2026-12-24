@@ -24,7 +24,7 @@ Measured on 2026-12-24 with `npm audit --omit=dev --json` in `app/` and `npm vie
 dist.integrity time license` against the public registry; the integrity in the lockfile is the
 registry's.
 
-`hono`, the other half of #794, is not moved yet: 4.13.28 was published 2026-12-22, inside the
+`hono`, the other half of #794, is not moved yet: 4.13.28 was published 2026-12-22 (verified 2026-12-24: `npm view hono time`), inside the
 15-day release-age margin S75 resolved with (docs/decisions/OSS-composer.md), and the advisory
 `npm audit` reports for 4.13.19 (GHSA-fchq-xxfc-3c5m, low, the AWS Lambda adapters) doesn't reach
 Mako: the Composer loads only the MCP SDK's stdio modules, and `app/composer/stand-in-server.test.js`
@@ -87,8 +87,8 @@ only the lockfile moved. `app/ci-hygiene.test.js` fails if any of them drops bel
 
 ## S02 remaining findings and exposure
 
-This section records S02's findings. For the current audit result, see S36 above: only `sharp`
-and its two dependents remain reported; the four moderate findings below are historical.
+This section records S02's findings. For the current audit result, see the newest section under
+"Result" above; the four moderate findings below are historical.
 
 `npm audit` offers no fix for these. Its only route is `@huggingface/transformers` 4.x. That is a
 major upgrade of the dictation engine, and `kokoro-js` 1.2.1 (the latest) still requires
