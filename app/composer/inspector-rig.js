@@ -37,6 +37,7 @@ const { buildPipeName, createDispatchPipe } = require('./dispatch-pipe');
 const { createLlmGuard, guardAdapter } = require('./llm-guard/guard');
 const { createSecretMasker } = require('./llm-guard/secrets');
 const { effectiveMode } = require('../build-mode');
+const { sliceWhole } = require('../slice-whole');
 
 const REPO = 'AgentCommandCenter';
 
@@ -80,7 +81,7 @@ async function buildRig(o, dir) {
       const p = live.get(id);
       if (!p) return { ok: false, reason: 'pty-missing' };
       if (data.startsWith('\u001b[200~')) p.state = 'working';
-      say(`[rig] stand-in write to ${id}: ${JSON.stringify(data.slice(0, 40))}${data.length > 40 ? '...' : ''}`);
+      say(`[rig] stand-in write to ${id}: ${JSON.stringify(sliceWhole(data, 40))}${data.length > 40 ? '...' : ''}`);
       return { ok: true };
     },
     status: (id) => live.get(id) || null,
