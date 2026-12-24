@@ -334,7 +334,7 @@ function pullGuarded(vault) {
     try { fs.lstatSync(path.join(vault, ...f.split('/'))); return true; } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return false; throw e; }
   });
   if (atRisk.length) {
-    throw Object.assign(new Error(`Refused to pull: ${atRisk.length} file(s) the vault repository still holds are only on this PC now (taken out of this clone, or never committed here), and pulling would overwrite this PC's copy and then delete it. Nothing was pulled or pushed. To see them, run "git diff --name-only --diff-filter=D @{u} HEAD" in the vault. Move those files out of the vault folder, let one sync run, then move them back (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
+    throw Object.assign(new Error(`Refused to pull: ${atRisk.length} file(s) the vault repository still holds are only on this PC now (taken out of this clone, or never committed here), and pulling would overwrite this PC's copy and then delete it. Nothing was pulled or pushed. To see them, run "git diff --no-renames --name-only --diff-filter=D '@{u}' HEAD" in the vault. Move those files out of the vault folder, let one sync run, then move them back (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
   }
   const rebase = git(vault, ['rebase', '--autostash', '--quiet', upstream]);
   if (rebase.status !== 0) {
