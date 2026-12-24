@@ -410,6 +410,21 @@
   }
 
   /**
+   * Issue #873: where a node's own box sits on its point. A node centred on its point (the old
+   * translate(-50%, -50%)) reached past the stage's edge when the point was near it: at x 0.06 on
+   * a 500-pixel stage, a 220-pixel node started 80 pixels left of the frame and was cut off.
+   * Anchoring the box at the same fraction of its own size (x of its width, y of its height) keeps
+   * it inside the stage for any node size up to the stage's own, at any window width, with no
+   * measuring: its left edge is x * (stage - node) >= 0 and its right edge x * stage + (1 - x) *
+   * node <= stage. A node in the middle (0.5) stays centred, as before; the point is still on the
+   * node, so the shark's line still ends on it.
+   */
+  function nodeAnchor(x, y) {
+    const f = (v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5) * 100;
+    return `translate(-${f(x).toFixed(2)}%, -${f(y).toFixed(2)}%)`;
+  }
+
+  /**
    * Ctrl+F: tasks whose title or content matches every word of the query, title matches first.
    * Content is the repo, branch, holder, latest line and the prompt's question. Exited tasks are
    * found too (nothing disappears).
@@ -1064,6 +1079,7 @@
         const b = nodeButton(placed.item);
         b.style.left = `${(placed.x * 100).toFixed(2)}%`;
         b.style.top = `${(placed.y * 100).toFixed(2)}%`;
+        b.style.transform = nodeAnchor(placed.x, placed.y);
         field.appendChild(b);
       }
 
@@ -1203,7 +1219,7 @@
 
   return {
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
-    readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems,
+    readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, nodeAnchor,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
   };
 });

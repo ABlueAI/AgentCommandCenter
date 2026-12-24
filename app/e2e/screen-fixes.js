@@ -13,6 +13,8 @@
 //                                commit alone, and the one plain line saying GitHub could not be read;
 //   4. four-4-crew-task.png      a crew's Builder pane, whose stub `claude` prints the opening message
 //                                it was started with: the crew's task.
+//   5. four-5-stage-nodes.png    issue #873: the crew's two panes as nodes on the brain tab's stage,
+//                                each drawn inside it at 1280, 1600 and 1920 wide (picture at 1280).
 // Every check fails the run visibly; nothing is skipped. CI runs it on Windows (the e2e job).
 
 const fs = require('fs');
@@ -23,6 +25,11 @@ const SUMMARY_LINES = 45;
 const LAST_LINE = 'S99 waits for Blue on the apps guard';
 const CREW_TASK = "Write the tests for the lead builder's change";
 const STEP_MS = 20000;
+// Item 5 (issue #873): the window widths the nodes must fit at, written out here, as the S18 smoke
+// writes its right panel's widths; and how long the stage may take to draw a new pane (it redraws
+// on a pane's status and every 5 s while the brain tab shows, renderer/app.js).
+const NODE_WIDTHS = Object.freeze([1280, 1600, 1920]);
+const STAGE_MS = 15000;
 
 function localDate(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -182,6 +189,42 @@ const SCENARIO = {
     await m.page.click('#makoShark');
     await m.waitFor(() => document.getElementById('makoKnows').hidden === true, null, 'the panel to close', STEP_MS);
 
+    // ---- 5. issue #873: every node inside the stage ----
+    // Item 4's crew gives the stage its two live nodes (both in one row, so one sits at each edge,
+    // as in the picture #873 was filed from). At 1280, 1600 and 1920 wide, with the right panel
+    // open, every node's box must be inside the stage's field, and nothing may scroll sideways.
+    if (process.platform !== 'win32') {
+      process.stdout.write('    - 5: skipped off Windows (its panes come from item 4\'s crew); CI runs it on Windows\n');
+    } else {
+      const NODES = '#makoStageField .mk-node[data-task]';
+      const nodesUp = await m.waitFor((sel) => document.querySelectorAll(sel).length >= 2, NODES, 'two nodes on the stage', STAGE_MS).then(() => true, () => false);
+      ctx.check('5: the crew\'s two panes are nodes on the brain tab\'s stage', nodesUp,
+        await m.page.evaluate((sel) => `${document.querySelectorAll(sel).length} node(s)`, NODES));
+      const size = await m.page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+      for (const width of NODE_WIDTHS) {
+        await m.page.setViewportSize({ width, height: 860 });
+        const r = await m.page.evaluate((sel) => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => {
+          const field = document.getElementById('makoStageField');
+          const right = document.getElementById('makoBrainRight');
+          if (!field) { resolve({ error: 'no #makoStageField' }); return; }
+          const f = field.getBoundingClientRect();
+          const out = [];
+          const nodes = [...document.querySelectorAll(sel)];
+          for (const n of nodes) {
+            const b = n.getBoundingClientRect();
+            if (b.left < f.left - 1 || b.right > f.right + 1 || b.top < f.top - 1 || b.bottom > f.bottom + 1) {
+              out.push(`"${n.textContent.trim().slice(0, 40)}" ${Math.round(b.left)}..${Math.round(b.right)} x ${Math.round(b.top)}..${Math.round(b.bottom)}, field ${Math.round(f.left)}..${Math.round(f.right)} x ${Math.round(f.top)}..${Math.round(f.bottom)}`);
+            }
+          }
+          resolve({ nodes: nodes.length, out, rightOpen: !!right && !right.hidden && right.getBoundingClientRect().width > 0, sideways: document.documentElement.scrollWidth > window.innerWidth + 1 });
+        }))), NODES);
+        ctx.check(`5: at ${width} wide every node is drawn inside the stage (${r.nodes || 0} nodes)`, !r.error && r.nodes >= 2 && r.out.length === 0, r.error || r.out.join(' | '));
+        ctx.check(`5: at ${width} wide the right panel is open and the window doesn't scroll sideways`, !r.error && r.rightOpen && !r.sideways, JSON.stringify(r));
+        if (width === NODE_WIDTHS[0]) await shot(m, 'four-5-stage-nodes.png');
+      }
+      await m.page.setViewportSize(size);
+    }
+
     // ---- 2. a click on the shark's body ----
     const drawn = await m.waitFor(() => typeof sharkRenderer !== 'undefined' && !!sharkRenderer, null, 'the shark renderer', STEP_MS).then(() => true, () => false);
     ctx.check('2: the shark renderer started (WebGL is available)', drawn,
@@ -273,4 +316,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { SCENARIO, SUMMARY_LINES, LAST_LINE, CREW_TASK, summaryNote };
+module.exports = { SCENARIO, SUMMARY_LINES, LAST_LINE, CREW_TASK, NODE_WIDTHS, summaryNote };

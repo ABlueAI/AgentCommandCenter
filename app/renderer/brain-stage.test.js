@@ -206,6 +206,38 @@ process.stdout.write('\nurgency order and layout: higher = more urgent\n');
   assert(placed.every((p) => p.x < 0.4 || p.x > 0.6), 'the middle stays clear for the shark');
 }
 
+process.stdout.write('\nissue #873: every node is drawn inside the stage, whatever its size\n');
+{
+  eq(B.nodeAnchor(0.5, 0.5), 'translate(-50.00%, -50.00%)', 'a node in the middle stays centred on its point, as before');
+  eq(B.nodeAnchor(0.06, 0.12), 'translate(-6.00%, -12.00%)', 'a node near the left and top edges is anchored at the same fraction of its own size');
+  eq(B.nodeAnchor(0.94, 0.88), 'translate(-94.00%, -88.00%)', 'and near the right and bottom edges');
+  eq(B.nodeAnchor(-1, 2), 'translate(-0.00%, -100.00%)', 'a point outside 0..1 is held to the stage');
+  eq(B.nodeAnchor(NaN, undefined), 'translate(-50.00%, -50.00%)', 'no point: centred, never NaN in the style');
+  // The box each layout point gives, in pixels, for the stage widths Blue's window gives the brain
+  // tab (with the right panel open at 1280 wide the stage is about 500 pixels) and the node sizes
+  // the CSS allows (max-width 220 pixels; a marked node is taller).
+  const parse = (t) => { const m = /^translate\(-([\d.]+)%, -([\d.]+)%\)$/.exec(t); return [Number(m[1]) / 100, Number(m[2]) / 100]; };
+  const mk = (n, state) => Array.from({ length: n }, (_, i) => B.buildTask(pane(`n${state}${i}`, state), NOW));
+  const sets = [mk(2, 'working'), mk(1, 'attention'), [...mk(4, 'working'), ...mk(4, 'attention')], [...mk(3, 'idle'), ...mk(2, 'turn ended'), ...mk(3, 'working')]];
+  const bad = [];
+  for (const tasks of sets) {
+    for (const p of B.layoutItems(B.stageItems(tasks, 'repo', null))) {
+      const [ax, ay] = parse(B.nodeAnchor(p.x, p.y));
+      for (const [W, H] of [[300, 360], [500, 404], [800, 470], [1100, 620]]) {
+        for (const [w, h] of [[60, 28], [220, 44], [220, 80]]) {
+          const left = p.x * W - ax * w; const top = p.y * H - ay * h;
+          if (left < -0.01 || left + w > W + 0.01 || top < -0.01 || top + h > H + 0.01) bad.push(`${p.item.task.id} at (${p.x}, ${p.y}) on ${W}x${H}, node ${w}x${h}: ${left.toFixed(1)}..${(left + w).toFixed(1)}, ${top.toFixed(1)}..${(top + h).toFixed(1)}`);
+        }
+      }
+      // The point itself stays on the node, so the shark's line still ends on it.
+      if (!(ax >= 0 && ax <= 1 && ay >= 0 && ay <= 1)) bad.push(`${p.item.task.id}: the point is off its node`);
+    }
+  }
+  eq(bad, [], 'no node box reaches past the stage at any of those sizes (the old centring put a 220-pixel node at x 0.06 on a 500-pixel stage 80 pixels past the left edge)');
+  const oldLeft = 0.06 * 500 - 0.5 * 220;
+  assert(oldLeft < 0, `the old centring was off the stage there (${oldLeft} pixels), so this check would have caught #873`);
+}
+
 process.stdout.write('\nmore than 8 tasks: groups, fan out, no grouping\n');
 {
   const many = [];
@@ -369,6 +401,13 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
 
   push();
   eq(byAttr(host, 'data-task', 'pty3').filter((n) => n.className.includes('mk-node')).length, 1, 'one node per live pane');
+  {
+    const drawn = host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task']);
+    assert(drawn.length > 0 && drawn.every((n) => {
+      const x = parseFloat(n.style.left) / 100; const y = parseFloat(n.style.top) / 100;
+      return n.style.transform === B.nodeAnchor(x, y);
+    }), `issue #873: every drawn node is anchored at its own point's fraction (${drawn.map((n) => `${n.style.left} ${n.style.top} ${n.style.transform}`).join('; ')})`);
+  }
   eq(byId(host, 'makoStageCounts').textContent, 'Waiting on you 2 · On agents 1 · Ready 0', 'the counts line');
   const lineKinds = byId(host, 'makoStageLines').children.map((l) => l.attrs['data-line']).sort();
   eq(lineKinds, ['needs', 'needs', 'working'], 'a line from the shark to every node that isn\'t queued');
