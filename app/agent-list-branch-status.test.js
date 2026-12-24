@@ -69,6 +69,7 @@ function makeApp(worktreesByRepo) {
     repoChangeGeneration: 0, worktreeRefreshGeneration: 0, agentRefreshFailedFor: '',
     shell: null, refreshEmblemRail() {}, aquariumSync() {}, savePreference: async () => {},
     appsView: { refresh: async () => {} }, // S96: the Connected apps screen follows the project (not under test here)
+    buildModeSwitch: null, // S95: app.js refreshes the top-bar switch on a repository change; not mounted here
     appendLog() {},
     $: (sel) => { if (!elements.has(sel)) elements.set(sel, fakeElement()); return elements.get(sel); },
     document: { createElement: () => fakeElement() },
