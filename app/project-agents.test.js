@@ -357,7 +357,7 @@ if (sharedBlocks.length > 0) {
     flat.includes("It doesn't count toward the run cap; the delta runs for its fixes do.") &&
     flat.includes('and the second review (D-182, step 3, "Codex\'s quota")') && flat.includes("fix Codex's, the final security check's or the second review's findings") &&
     flat.includes('at most twice per PR') && flat.includes('`NOT READY: second review`') &&
-    flat.includes('posted as a PR comment headed "Independent review (Opus), second review N of 2 (D-182)" naming that head, the only record that counts') &&
+    flat.includes('posted as a PR comment headed "Independent review (Opus), second review N of 2 (D-182)" naming that head, the only record that counts (only by an agent login and edited by no one else; if its edit history can\'t be checked, it doesn\'t count)') &&
     flat.includes('A PR marked ready under D-091 without it is `NOT READY: second review` until a Claude session runs it on its latest head'),
     'D-182: the second review is fresh, gets the whole diff, sits outside the cap, runs at most twice, and covers PRs already ready');
   assert(flat.includes('(while Codex\'s quota is exhausted, Claude\'s two reviews are enough: "Codex\'s quota" below)'),
@@ -473,7 +473,7 @@ if (sharedBlocks.length > 0) {
   assert(flat.includes('apart from the one extra run in "One small last fix" below'),
     'the run cap names its one exception');
   const reviewer = fs.readFileSync(path.join(agentsDir, 'pr-reviewer.md'), 'utf8').replace(/\s+/g, ' ');
-  assert(reviewer.includes('Two runs are not counted: a single extra delta run on one small last fix')
+  assert(reviewer.includes('Two kinds of run are not counted: a single extra delta run on one small last fix')
     && reviewer.includes('and a second review (D-182, AGENTS.md "Codex\'s quota")'),
     'pr-reviewer.md knows the two uncounted runs: the one extra run and the second review (D-182)');
 

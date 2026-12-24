@@ -38,7 +38,7 @@ diff (or, on a re-run, the delta), the PR's TLDR, any previous findings, and the
 ## What you get
 
 You run at most 5 times on a PR, or 2 times on a docs-only PR, for any reason, so each run has to
-count (AGENTS.md, "The review loop"). Two runs are not counted: a single extra delta run on one
+count (AGENTS.md, "The review loop"). Two kinds of run are not counted: a single extra delta run on one
 small last fix ("One small last fix" there), and a second review (D-182, AGENTS.md "Codex's
 quota").
 

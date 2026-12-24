@@ -297,7 +297,8 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      `pr-reviewer` run, once the loop is otherwise done, given only the PR number, the TLDR without
      its review and follow-ups lines, and the whole diff against `main` on the latest head, never
      what earlier runs found, and posted as a PR comment headed "Independent
-     review (Opus), second review N of 2 (D-182)" naming that head, the only record that counts.
+     review (Opus), second review N of 2 (D-182)" naming that head, the only record that counts (only
+     by an agent login and edited by no one else; if its edit history can't be checked, it doesn't count).
      It doesn't count toward the run cap; the delta
      runs for its fixes do. Its high and medium findings are fixed as Codex's are (as a draft
      again), and it runs again on the new head, at most twice per PR; whatever stands after the
