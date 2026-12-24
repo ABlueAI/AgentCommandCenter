@@ -3,6 +3,19 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-23: full tilt for the scheduled workers, until 2026-12-30 1 PM Eastern (D-174, D-175)
+
+Blue said these in his main Mako chat on 2026-12-22 and 2026-12-23. They reached PR #667 (S95, the
+build mode switch) through the stored prompt of the scheduled cloud worker F, which quotes them
+(not verified as typed in this session). Merging PR #667 records them; the scheduled workers
+already run this way. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-174: full tilt is back on, with six scheduled workers.** The scheduled cloud workers build and fix at the same time, as many as the plan allows; Blue said yes to six workers. | "we need to be in full tilt running as hard as we can"; "run 8 lanes for all i care, we need to maximize this moment in time"; and yes to six workers (2026-12-22, main chat; relayed). "get the lanes moving again as well. we build and fix at the same time" (2026-12-22; relayed). |
+| **D-175: full tilt ends Wednesday 2026-12-30 at 1:00 PM Eastern.** After it the scheduled cloud workers run in the mode their stored prompt names, else steady. | "we run full tilt till wednesday 12/30 at 1pm EST" (2026-12-23, main chat; relayed) |
+| **🤖 Claude decided: the 1 PM end is applied by hand.** The top-bar switch keeps whole days only (a mode holds through its end day, Eastern), so it can't hold a 1 PM end. Mako main ends full tilt by hand at that time; PR #667 adds no time to the switch. | Builder's reading of D-175 and S95's whole-day end dates. |
+
 ## 2026-12-22: worker E's plan-row audit (proposed, pending Blue)
 
 Blue, 2026-12-22, on PR #674 (a comment by `ABlueAI`): "Treat a plan row marked IN PROGRESS whose PR
