@@ -249,7 +249,7 @@ function deps(record, over = {}) {
         rmdirSync: (p) => { if (madeBack) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); fs.rmdirSync(p); },
       });
       const res = await rm.removeRecordedAgent(deps(a, { git: failing, fsImpl: wrongFs }));
-      assert(res.ok === false && /did not match the old one and could not unlink it again, so check it by hand: node_modules \(other target; unlinking it again failed: EBUSY\)\./.test(res.error)
+      assert(res.ok === false && /did not match the old ones and Mako could not undo it, so check them by hand: node_modules \(other target; unlinking it again failed: EBUSY\)\./.test(res.error)
         && !/already unlinked/.test(res.error) && !/put back the links it had unlinked/.test(res.error) && fs.existsSync(sentinel),
         `a wrong link left in place is named for a check by hand (got ${res.error})`);
       rm.unlinkOnly(path.join(a.worktree, 'node_modules'));
@@ -676,14 +676,14 @@ function deps(record, over = {}) {
         const cwd = process.cwd();
         process.chdir(os.tmpdir());   // a working folder where the relative targets lead nowhere
         let notBack;
-        try { notBack = rm.restoreLinks(d, items); } finally { process.chdir(cwd); }
+        try { notBack = rm.restoreLinks(d, items, { stuck: [] }); } finally { process.chdir(cwd); }
         assert(notBack.length === 0, `every link is put back (not back: ${notBack.join(', ')})`);
         assert(fs.readlinkSync(path.join(d, 'sub', 'rel-dir')) === items[1].target
           && fs.existsSync(path.join(d, 'sub', 'rel-dir', 'in.txt')), 'a relative folder link comes back with its own relative target');
         assert(fs.readlinkSync(path.join(d, 'sub', 'rel-file')) === items[2].target
           && fs.statSync(path.join(d, 'sub', 'rel-file')).isFile(), 'a link to a file comes back as a link to that file');
       } else {
-        const notBack = rm.restoreLinks(d, items);
+        const notBack = rm.restoreLinks(d, items, { stuck: [] });
         assert(notBack.length === 0, `the junction is put back (not back: ${notBack.join(', ')})`);
       }
       assert(fs.lstatSync(path.join(d, 'abs-dir')).isSymbolicLink() && fs.existsSync(path.join(d, 'abs-dir', 'in.txt')),
@@ -692,16 +692,16 @@ function deps(record, over = {}) {
       // put back as if it were the old link.
       rm.unlinkOnly(path.join(d, 'abs-dir'));   // the link only, never what it points at
       const late = { rel: 'abs-dir', target: items[0].target, kind: 'file' };
-      const notBack = rm.restoreLinks(d, [late]);
+      const notBack = rm.restoreLinks(d, [late], { stuck: [] });
       assert(notBack.join() === 'abs-dir' && !fs.existsSync(path.join(d, 'abs-dir')),
         'a link that would lead to another kind of thing is unlinked again and named as not put back');
       if (process.platform === 'win32') {
-        assert(rm.restoreLinks(d, [{ rel: 'never', target: dirTarget, kind: null }]).join() === 'never'
+        assert(rm.restoreLinks(d, [{ rel: 'never', target: dirTarget, kind: null }], { stuck: [] }).join() === 'never'
           && !fs.existsSync(path.join(d, 'never')), 'on Windows a link whose kind was never read is not guessed');
       } else {
         fs.symlinkSync(path.join(top, 'putback-gone'), path.join(d, 'dangling'));
         const dangling = cut('dangling');
-        assert(dangling.kind === null && rm.restoreLinks(d, [dangling]).length === 0
+        assert(dangling.kind === null && rm.restoreLinks(d, [dangling], { stuck: [] }).length === 0
           && fs.readlinkSync(path.join(d, 'dangling')) === dangling.target, 'off Windows a dangling link comes back as it was');
       }
     }
@@ -726,18 +726,27 @@ function deps(record, over = {}) {
         unlinkSync: () => { calls.push('unlink'); },
       };
       const nb = rm.restoreLinks('C:\\wt', [{ rel: 'node_modules', target: 'C:\\main\\node_modules', kind: 'dir' }],
-        { fsImpl: fakeFs, pathImpl: w, platform: 'win32' });
+        { fsImpl: fakeFs, pathImpl: w, platform: 'win32', stuck: [] });
       assert(nb.join() === 'node_modules' && calls.join(',') === 'symlink junction,unlink',
         'a put-back link that reads back with another target is unlinked again and named');
       const fake = (over) => Object.assign({}, fakeFs, { readlinkSync: () => 'C:\\main\\node_modules' }, over);
       const one = [{ rel: 'node_modules', target: 'C:\\main\\node_modules', kind: 'dir' }];
-      const opts = (f, stuck) => ({ fsImpl: f, pathImpl: w, platform: 'win32', stuck });
+      const opts = (f, stuck = []) => ({ fsImpl: f, pathImpl: w, platform: 'win32', stuck });
       calls.length = 0;
       assert(rm.restoreLinks('C:\\wt', one, opts(fake({ statSync: () => ({ isDirectory: () => false }) }))).join() === 'node_modules'
         && calls.join(',') === 'symlink junction,unlink', 'a put-back link that leads to a file where a folder was is unlinked again and named');
-      let lstats = 0;
-      const notLink = fake({ lstatSync: () => ({ isSymbolicLink: () => (lstats++ > 0) }) });
-      assert(rm.restoreLinks('C:\\wt', one, opts(notLink)).join() === 'node_modules', 'a put-back that does not read back as a link is named');
+      const notLink = fake({ lstatSync: () => ({ isSymbolicLink: () => false }) });
+      const notLinkStuck = [];
+      assert(rm.restoreLinks('C:\\wt', one, opts(notLink, notLinkStuck)).length === 0 && notLinkStuck.length === 1
+        && /not a link; what is there now is not a link Mako can unlink, so Mako left it alone/.test(notLinkStuck[0].why)
+        && !/Not removed/.test(notLinkStuck[0].why), 'a put-back that does not read back as a link is reported for a check by hand, in plain words');
+      let threw = '';
+      try { rm.restoreLinks('C:\\wt', one, { fsImpl: fake({}), pathImpl: w, platform: 'win32' }); } catch (e) { threw = e.message; }
+      assert(/needs a stuck list/.test(threw), 'restoreLinks refuses to run without a stuck list');
+      const unc = Object.assign({}, fakeFs, { readlinkSync: () => '\\\\host\\share', statSync: () => { throw new Error('followed'); } });
+      assert(rm.linkKind('C:\\wt\\x', { fsImpl: unc }) === null, 'a link to a network path is never followed to read its kind');
+      const uncSlash = Object.assign({}, fakeFs, { readlinkSync: () => '//host/share', statSync: () => { throw new Error('followed'); } });
+      assert(rm.linkKind('/wt/x', { fsImpl: uncSlash }) === null, 'nor one written with forward slashes');
       const stuck = [];
       const cannotCut = fake({
         statSync: () => ({ isDirectory: () => false }),

@@ -27,7 +27,8 @@
 // the folder that Git doesn't track is unlinked on its own, never followed (some agents'
 // node_modules is a junction to the main copy), and Git's own
 // `git worktree remove` runs without its force flag, so Git refuses too if the folder changed
-// after the checks. If Git fails, the links are put back when Git kept the folder's record, each
+// after the checks (each link's own target is read before its cut, and followed only to see whether
+// it leads to a folder or a file, never when it names a network path). If Git fails, the links are put back when Git kept the folder's record, each
 // with its own target and kind (folder or file) and read again after, and one that can't be put
 // back exactly stays unlinked and is named as such (issue #818); what is really left is said: "Partly removed" with the folder's path when Git dropped its record
 // or some of the files. The note is cleared at the end unless the folder was left part removed; a
@@ -197,6 +198,9 @@ async function findLinks(dir, { fsImpl = nodeFs, pathImpl = nodePath, maxEntries
  * Issue #818.
  */
 function linkKind(abs, { fsImpl = nodeFs } = {}) {
+  // A link to a network or device path (\\host\share, //host, \\?\UNC\...) is never followed: on
+  // Windows that would make Mako connect to the host. Its kind stays unknown.
+  try { if (/^[\\/]{2}/.test(String(fsImpl.readlinkSync(abs)))) return null; } catch { return null; }
   try { return fsImpl.statSync(abs).isDirectory() ? 'dir' : 'file'; } catch { return null; }
 }
 
@@ -250,7 +254,9 @@ function sameTarget(now, target, { pathImpl = nodePath, platform = process.platf
  * is unlinked again (never followed) and counted as not put back. One that can't be unlinked again
  * goes into `stuck` (with why) instead, so the refusal never calls a wrong link unlinked or the old one.
  */
-function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath, platform = process.platform, stuck = [] } = {}) {
+function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath, platform = process.platform, stuck } = {}) {
+  // Required: without it a wrong link left in place could not be reported at all.
+  if (!Array.isArray(stuck)) throw new TypeError('restoreLinks needs a stuck list');
   const failed = [];
   for (const { rel, target, kind } of unlinked) {
     const abs = pathImpl.join(worktree, ...rel.split('/'));
@@ -266,6 +272,12 @@ function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath
       if (linkKind(abs, { fsImpl }) !== kind) throw new Error('other kind');
     } catch (e) {
       if (made) {
+        let stillLink = false;
+        try { stillLink = fsImpl.lstatSync(abs).isSymbolicLink(); } catch (e3) { if (e3 && e3.code === 'ENOENT') { failed.push(rel); continue; } }
+        if (!stillLink) {
+          stuck.push({ rel, why: `${(e && e.message) || 'mismatch'}; what is there now is not a link Mako can unlink, so Mako left it alone` });
+          continue;
+        }
         try { unlinkOnly(abs, { fsImpl, platform }); }
         catch (e2) {
           stuck.push({ rel, why: `${(e && e.message) || 'mismatch'}; unlinking it again failed: ${(e2 && (e2.code || e2.message)) || 'error'}` });
@@ -575,7 +587,7 @@ async function run({
         const stuckRels = stuck.map((x) => x.rel);
         const back = progress.unlinked.filter((u) => !notBack.includes(u.rel) && !stuckRels.includes(u.rel)).map((u) => u.rel);
         progress.unlinked = progress.unlinked.filter((u) => notBack.includes(u.rel));
-        const wrong = stuck.length ? ` Mako put back a link that did not match the old one and could not unlink it again, so check it by hand: ${stuck.map((x) => `${x.rel} (${x.why})`).join('; ')}.` : '';
+        const wrong = stuck.length ? ` Mako's put-back of these links did not match the old ones and Mako could not undo it, so check them by hand: ${stuck.map((x) => `${x.rel} (${x.why})`).join('; ')}.` : '';
         refuse(`Not removed: ${said}${back.length ? ` Mako put back the links it had unlinked (${listed(back)}).` : ''}${wrong}`);
       }
       // The path first: main cuts a long reason at 400 characters, and Git's own words go last.
