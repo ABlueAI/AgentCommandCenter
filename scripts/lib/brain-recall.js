@@ -7,7 +7,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { listNotes, readNoteResult, frontMatter, readFact, factProblems, checkNote } = require('./brain-format.js');
+const { listNotes, readNoteResult, frontMatter, readFact, factProblems, checkNote, splitLines } = require('./brain-format.js');
 
 const QUESTION_COUNT = 20;
 
@@ -75,7 +75,7 @@ function plainCandidates(vaultDir) {
     const r = readNoteResult(vaultDir, rel);
     if (typeof r.text !== 'string') { skipped += 1; continue; }
     read += 1;
-    const lines = r.text.replace(/^\uFEFF/, '').split(/\r*\n/);
+    const lines = splitLines(r.text);
     const date = noteDate(rel, lines);
     for (const line of lines) if (line.trim()) cands.push({ text: line, source: rel, date });
   }
@@ -94,7 +94,7 @@ function brainCandidates(brainDir, today) {
     const r = readNoteResult(brainDir, rel);
     if (checkNote(rel, r.text, r.failure).status !== 'filed') { skipped += 1; continue; }
     read += 1;
-    const lines = r.text.replace(/^\uFEFF/, '').split(/\r*\n/);
+    const lines = splitLines(r.text);
     const fm = frontMatter(lines);
     for (let i = fm.bodyStart; i < lines.length; i++) {
       const f = readFact(lines[i]);

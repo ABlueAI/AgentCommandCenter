@@ -94,6 +94,19 @@ function placeOf(rel) {
 }
 
 /**
+ * Splits note text into lines, dropping every carriage return before each line end (CRLF, or a
+ * stray CR left by a double conversion). Linear time: a regex such as /\r*\n/ backtracks over a
+ * long run of CRs with no LF after it, and a 1 MB note of them stalled the checker for minutes.
+ */
+function splitLines(text) {
+  return text.replace(/^\uFEFF/, '').split('\n').map((l) => {
+    let end = l.length;
+    while (end > 0 && l.charCodeAt(end - 1) === 13) end -= 1;
+    return end === l.length ? l : l.slice(0, end);
+  });
+}
+
+/**
  * Check one note. rel: its path inside the brain folder, with '/'. text: its content, or null when
  * it couldn't be read (readFailure: why, one of READ_FAILURES). Returns { rel, status: 'filed' |
  * 'unfiled', reason, facts, factProblems: [{ line, problems }], bytes, tier }. Nothing of the note's text is in the result.
@@ -102,7 +115,7 @@ function checkNote(rel, text, readFailure) {
   const out = { rel, status: 'unfiled', reason: null, facts: 0, factProblems: [], bytes: 0, tier: null };
   if (typeof text !== 'string') { out.reason = READ_FAILURES.includes(readFailure) ? readFailure : 'unreadable'; return out; }
   out.bytes = Buffer.byteLength(text, 'utf8');
-  const lines = text.replace(/^\uFEFF/, '').split(/\r*\n/);
+  const lines = splitLines(text);
   const fm = frontMatter(lines);
   if (!fm.ok) { out.reason = fm.reason; return out; }
   const f = fm.fields;
@@ -193,6 +206,7 @@ function checkBrain(dir) {
 }
 
 module.exports = {
+  splitLines,
   TRUST_TIERS, UNFILED_REASONS, READ_FAILURES, TIERS, MAX_NOTE_BYTES, isRealDate, frontMatter,
   readFact, factProblems, placeOf, checkNote, listNotes, readNote, readNoteResult, checkBrain,
 };

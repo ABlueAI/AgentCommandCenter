@@ -82,6 +82,11 @@ try {
   for (const rel of F.listNotes(crcrlf)) { const f = path.join(crcrlf, ...rel.split('/')); fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(/\r?\n/g, '\r\r\n')); }
   const rcc = F.checkBrain(crcrlf);
   assert(rcc.filed === 5 && rcc.facts === 26 && rcc.incompleteFacts === 0, 'notes with a stray carriage return before each line end are read the same');
+  // A long run of carriage returns with no line feed is read in linear time, not stalled on.
+  const crStart = Date.now();
+  const crLines = F.splitLines('\r'.repeat(1e6) + 'x');
+  assert(crLines.length === 1 && Date.now() - crStart < 5000, 'a 1 MB run of carriage returns splits in linear time');
+  assert(F.splitLines('a\r\r\nb\nc\r').join('|') === 'a|b|c', 'splitLines drops every carriage return before a line end');
 
   process.stdout.write('\nthe checker on broken notes (nothing is dropped)\n');
   const b = copyBrain();
