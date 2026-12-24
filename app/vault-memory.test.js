@@ -1347,16 +1347,73 @@ test('sync: outgoingBlobs reads every added or changed blob once, skips submodul
   assert.deepEqual(blobs, [{ blob: a, file: 'Mako/Shared/x.md' }, { blob: b, file: 'Mako/Shared/x.md' }]);
   assert.deepEqual([...paths].sort(), ['Mako/Shared/copy.md', 'Mako/Shared/x.md', 'Mako/sub']);
   assert.deepEqual(vm.outgoingBlobs('').blobs, [], 'no commits, no blobs');
+  // An entry whose blob doesn't parse (a short id, a missing field) is never dropped quietly.
+  const bad = [`:000000 100644 ${z} abc123 A`, 'Mako/Shared/short.md', `:000000 100644`, 'Mako/Shared/cut.md', ''].join('\0');
+  assert.deepEqual(vm.outgoingBlobs(bad).malformed, ['Mako/Shared/short.md', 'Mako/Shared/cut.md']);
+  assert.deepEqual(vm.unscannedFiles(['Mako/Shared/short.md', 'Mako/Shared/cut.md'], bad).sort(), ['Mako/Shared/cut.md', 'Mako/Shared/short.md'], 'a malformed entry is unscanned even though its path is listed');
+  // A file the --name-only listing names that the --raw listing doesn't is unscanned too.
+  assert.deepEqual(vm.unscannedFiles(['Mako/Shared/x.md', 'Mako/Shared/missing.md'], out), ['Mako/Shared/missing.md']);
+  assert.deepEqual(vm.unscannedFiles(['Mako/Shared/x.md', 'Mako/Shared/copy.md', 'Mako/sub'], out), [], 'every file parsed: nothing unscanned');
+});
+
+test('sync: readBlobs reads every blob through one batch run and refuses one it can\'t give whole', () => {
+  const v = makeVault();
+  const ids = ['one\n', 'two\n\nwith a blank line', Buffer.from([0, 0x0a, 0xff, 0x0a])].map((c, n) => {
+    const f = path.join(v.root, `b${n}`);
+    fs.writeFileSync(f, c);
+    return { blob: git(v.vault, 'hash-object', '-w', f), file: `Mako/Shared/b${n}.md`, want: Buffer.from(c) };
+  });
+  const got = vm.readBlobs(v.vault, ids);
+  assert.equal(got.length, 3);
+  got.forEach((g, n) => { assert.equal(g.file, ids[n].file); assert.ok(g.data.equals(ids[n].want), `blob ${n} read byte for byte`); });
+  assert.deepEqual(vm.readBlobs(v.vault, []), []);
+  assert.throws(() => vm.readBlobs(v.vault, [...ids, { blob: 'f'.repeat(40), file: 'Mako/Shared/gone.md' }]), /could not be read for the credential scan \(Mako\/Shared\/gone\.md: .*missing.*\)\. Nothing was pushed\./);
+});
+
+test('sync: 60 unpushed commits (an offline PC\'s own syncs) are scanned and pushed in one run', async () => {
+  const v = makeVault();
+  const f = path.join(v.vault, 'Mako', 'Shared', 'daily.md');
+  for (let n = 0; n < 60; n++) {
+    fs.writeFileSync(f, `version ${n}\n`);
+    git(v.vault, 'add', 'Mako/Shared/daily.md');
+    git(v.vault, 'commit', '--quiet', '-m', `offline ${n}`);
+  }
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(git(v.bare, 'show', 'main:Mako/Shared/daily.md'), 'version 59');
+});
+
+test('sync: a credential that only a merge commit added, cleaned by a later commit, is refused (#814)', async () => {
+  const v = makeVault();
+  const before = git(v.bare, 'rev-parse', 'main');
+  git(v.vault, 'checkout', '--quiet', '-b', 'side');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'side.md'), 'side\n');
+  git(v.vault, 'add', 'Mako/Shared/side.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'side');
+  git(v.vault, 'checkout', '--quiet', 'main');
+  git(v.vault, 'merge', '--quiet', '--no-ff', '--no-commit', 'side');
+  const f = path.join(v.vault, 'Mako', 'Shared', 'merged.md');
+  fs.writeFileSync(f, 'ghp_' + 'm'.repeat(36) + '\n');
+  git(v.vault, 'add', 'Mako/Shared/merged.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'merge, with a key only in the merge');
+  fs.writeFileSync(f, 'cleaned\n');
+  git(v.vault, 'commit', '--quiet', '-am', 'cleaned');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.err, /Refused to push Mako\/Shared\/merged\.md: a commit waiting to go to the vault repository holds what looks like a credential \(.+\), even if a later commit removed it/);
+  assert.equal(git(v.bare, 'rev-parse', 'main'), before, 'nothing was pushed');
 });
 
 test('sync and note: with no upstream branch the message says nothing was pulled or pushed, whichever step finds it (#814)', async () => {
   const v = makeVault();
   git(v.vault, 'branch', '--quiet', '--unset-upstream');
-  for (const args of [['sync'], ['note', '--task', 't', '--project', 'Mako', '--title', 'T', '--outcome', 'o']]) {
+  for (const args of [['sync'], ['note', '--task', 't', '--project', 'Mako', '--title', 'T', '--outcome', 'o'], ['tidy']]) {
     const r = await run(args, v);
     assert.notEqual(r.code, 0, args[0]);
     assert.match(r.err + r.out, /Nothing was pulled or pushed: the vault's branch has no upstream branch\. Run "git push -u origin main"/, args[0]);
     assert.doesNotMatch(r.err + r.out, /git push refused: the vault's branch|git pull failed: the vault's branch/, args[0]);
+    // The note's failure is logged with the same message (the sync's first check found it).
+    if (args[0] === 'note') assert.match(read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl'), /"stage":"push"[^\n]*Nothing was pulled or pushed: the vault's branch has no upstream branch/);
   }
 });
 

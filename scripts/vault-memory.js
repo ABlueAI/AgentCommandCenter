@@ -366,7 +366,7 @@ function refuseOutgoingUnsynced(vault, stage = 'push') {
   const range = `${upstream}..HEAD`;
   // Deletions don't count: removing a file the sync never carries (the fix the messages give) must
   // be pushable, and a file added and removed again is still caught by the commit that added it.
-  const r = git(vault, ['log', '--format=', '--name-only', '--no-renames', '--diff-filter=d', '--diff-merges=first-parent', '-z', range]);
+  const r = git(vault, ['log', '--root', '--format=', '--name-only', '--no-renames', '--diff-filter=d', '--diff-merges=first-parent', '-z', range]);
   if (r.status !== 0) throw Object.assign(new Error(`git push refused: the commits to push could not be listed: ${firstLine(r.stderr)}`), { stage: 'push' });
   const files = [...new Set(r.stdout.split(/[\0\n]/).filter(Boolean))];
   const bad = files.filter((f) => !core.isSyncedFile(f));
@@ -385,36 +385,72 @@ function refuseOutgoingUnsynced(vault, stage = 'push') {
   // Every version of a file that an outgoing commit adds or changes is scanned, not only the file as
   // it stands at HEAD: a credential one commit added and a later one cleaned would still be pushed
   // in the earlier commit (issue #814). Each blob is read once, whichever commits hold it.
-  const log = git(vault, ['log', '--format=', '--raw', '--no-abbrev', '--no-renames', '--diff-filter=d', '--diff-merges=first-parent', '-z', range]);
+  const log = git(vault, ['log', '--root', '--format=', '--raw', '--no-abbrev', '--no-renames', '--diff-filter=d', '--diff-merges=first-parent', '-z', range]);
   if (log.status !== 0) throw Object.assign(new Error(`git push refused: the commits to push could not be listed for the credential scan: ${firstLine(log.stderr)}`), { stage: 'push' });
-  const { blobs, paths } = outgoingBlobs(log.stdout);
-  // Every file the commits touch must have come through the parse, or the scan would pass unread.
-  const unread = files.filter((f) => !paths.has(f));
-  if (unread.length) throw Object.assign(new Error(`git push refused: ${unread.length} file(s) in the commits to push could not be read for the credential scan (${unread.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}). Nothing was pushed.`), { stage: 'push' });
-  for (const { blob, file } of blobs) {
-    const got = spawnSync('git', ['-C', vault, 'cat-file', 'blob', blob], { windowsHide: true, timeout: 120000, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
-    if (got.status !== 0) throw Object.assign(new Error(`git push refused: ${file} could not be read for the credential scan: ${firstLine(String(got.stderr || got.error || ''))}`), { stage: 'push' });
-    const hits = core.findSecretsInBuffer(got.stdout);
+  const { blobs } = outgoingBlobs(log.stdout);
+  // Every file the commits touch, and every entry the listing gives, must have come through the
+  // parse, or the scan would pass a version unread.
+  const unread = unscannedFiles(files, log.stdout);
+  if (unread.length) throw Object.assign(new Error(`git push refused: ${unread.length} file(s) in the commits to push could not be read for the credential scan (${unread.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}). Nothing was pushed. Undo those commits with "git reset --soft @{u}" in the vault (the files stay on this PC) and let the next sync commit the notes again (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'push' });
+  // One "git cat-file --batch" reads every blob, however many unpushed commits there are (an
+  // offline PC's own sync commits pile up in the range too).
+  for (const { file, data } of readBlobs(vault, blobs)) {
+    const hits = core.findSecretsInBuffer(data);
     if (hits.length) throw Object.assign(new Error(`Refused to push ${file}: a commit waiting to go to the vault repository holds what looks like a credential (${hits.join(', ')}), even if a later commit removed it. Nothing was pushed. First undo the commits with "git reset --soft @{u}" in the vault (the file stays on this PC), then remove the credential from the file if it is still there.`), { stage: 'secret' });
   }
 }
 
 // The blobs that "git log --raw -z" lists as added or changed, each once, with the first path that
-// holds it, and every path the listing names. A submodule entry (mode 160000) names a commit, not a blob, and is refused above anyway.
+// holds it; every path whose entry parsed (a blob, or a submodule, mode 160000, which names a commit,
+// not a blob, and is refused above anyway); and the paths of entries that didn't parse.
 function outgoingBlobs(stdout) {
   const parts = stdout.split('\0');
   const seen = new Map();
   const paths = new Set();
+  const malformed = [];
   for (let i = 0; i < parts.length; i++) {
     const meta = parts[i].replace(/^\s+/, '');
     if (!meta.startsWith(':')) continue;
     const file = parts[++i] || '';
-    paths.add(file);
     const [, mode, , blob] = meta.slice(1).split(' ');
-    if (mode === '160000' || !/^[0-9a-f]{40,64}$/.test(blob || '') || /^0+$/.test(blob)) continue;
+    if (mode === '160000') { paths.add(file); continue; }
+    if (!file || !/^[0-9a-f]{40,64}$/.test(blob || '') || /^0+$/.test(blob)) { malformed.push(file || meta); continue; }
+    paths.add(file);
     if (!seen.has(blob)) seen.set(blob, file);
   }
-  return { blobs: [...seen].map(([blob, file]) => ({ blob, file })), paths };
+  return { blobs: [...seen].map(([blob, file]) => ({ blob, file })), paths, malformed };
+}
+
+// Every blob's bytes through one "git cat-file --batch" run. Any blob it can't give whole (missing,
+// not a blob, cut short, or past the 512 MB the run may return) refuses the push.
+function readBlobs(vault, blobs) {
+  if (!blobs.length) return [];
+  const got = spawnSync('git', ['-C', vault, 'cat-file', '--batch'], { input: blobs.map((b) => b.blob).join('\n') + '\n', windowsHide: true, timeout: 300000, maxBuffer: 512 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  const refuse = (why) => Object.assign(new Error(`git push refused: the commits to push could not be read for the credential scan (${why}). Nothing was pushed.`), { stage: 'push' });
+  if (got.status !== 0 || !Buffer.isBuffer(got.stdout)) throw refuse(firstLine(String(got.stderr || got.error || `git exited ${got.status}`)));
+  const out = got.stdout;
+  const read = [];
+  let pos = 0;
+  for (const { blob, file } of blobs) {
+    const nl = out.indexOf(0x0a, pos);
+    if (nl < 0) throw refuse(`${core.cleanLine(file, 80)}: no answer`);
+    const head = out.subarray(pos, nl).toString('latin1');
+    const m = /^([0-9a-f]{40,64}) blob (\d+)$/.exec(head);
+    if (!m || m[1] !== blob) throw refuse(`${core.cleanLine(file, 80)}: ${core.cleanLine(head, 80)}`);
+    const size = Number(m[2]);
+    const start = nl + 1;
+    if (start + size + 1 > out.length || out[start + size] !== 0x0a) throw refuse(`${core.cleanLine(file, 80)}: cut short`);
+    read.push({ file, data: out.subarray(start, start + size) });
+    pos = start + size + 1;
+  }
+  return read;
+}
+
+// The files the credential scan would leave unread: an entry the listing gives that didn't parse, or
+// a file the --name-only listing names that the --raw listing doesn't.
+function unscannedFiles(files, rawLog) {
+  const { paths, malformed } = outgoingBlobs(rawLog);
+  return [...new Set([...malformed, ...files.filter((f) => !paths.has(f))])];
 }
 
 // The upstream branch's commit. With none, nothing is pulled or pushed, and the message says so the
@@ -1035,7 +1071,7 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   }
 }
 
-module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, isSyncedFile: core.isSyncedFile, refuseLinkedPath, outgoingBlobs, REPO_ROOT };
+module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, isSyncedFile: core.isSyncedFile, refuseLinkedPath, outgoingBlobs, unscannedFiles, readBlobs, REPO_ROOT };
 
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; });
