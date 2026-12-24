@@ -480,11 +480,17 @@ function deps(record, over = {}) {
       runGit(['add', '.'], a.worktree);
       runGit(['-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'held'], a.worktree);
       const head = runGit(['rev-parse', 'HEAD'], a.worktree).trim();
+      // The files were committed this same second, so Git can't trust their saved times and would
+      // read held.txt again (Windows CI on 84373222), which the holder forbids: a second later, the
+      // index is written again, so Git trusts them and reads only the times.
+      await new Promise((r) => setTimeout(r, 1500));
+      runGit(['update-index', '--really-refresh'], a.worktree);
       const holder = await hold(path.join(a.worktree, 'sub', 'held.txt'));
       try {
         const refused = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head] }));
+        const seen = () => { try { return JSON.stringify(runGit(['status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching'], a.worktree)); } catch (e) { return `status failed: ${e.message}`; } };
         assert(refused.ok === false && /another program has the folder or a file in it open/.test(refused.error),
-          `with a file held open, Remove refuses before cutting a link (got ${refused.error})`);
+          `with a file held open, Remove refuses before cutting a link (got ${refused.error}; Git's status: ${seen()})`);
         assert(fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink() && listWorktrees(repo).some((w) => folderKey(w.path) === folderKey(a.worktree)),
           'and the link and Git\'s record are kept');
         // The same, with the rename check skipped (platform "linux"), so Git meets the held file.

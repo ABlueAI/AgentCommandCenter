@@ -26,7 +26,8 @@ assert(/git\(\['merge', '-q', '--no-ff'[^\n]*'agent\/cleanagt'\]/.test(src) && /
 assert(/sameText\(l\.slice\(9\), dir\)/.test(src) && !/real\(l\.slice\(9\)\)/.test(src), '"Git no longer lists it" compares the path text, never a realpath that throws once the folder is gone');
 assert(/folders\.outagent, 'out', '\.env'/.test(src) && /\\nout\/\\n'/.test(src), 'case 6 holds an .env in an ignored out/ folder');
 // Main's side of PR #764 items c and d, which only the Windows e2e run presses for real.
-const mainSrc = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+// CRLF on a Windows checkout: compared with plain newlines.
+const mainSrc = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace(/\r\n/g, '\n');
 assert(/app\.on\('before-quit', \(e\) => \{\n  if \(!runningRemoves\.size\) return;\n  e\.preventDefault\(\);/.test(mainSrc)
   && /Promise\.allSettled\(\[\.\.\.runningRemoves\]\)\.finally\(\(\) => \{ waitingForRemoves = false; app\.quit\(\); \}\)/.test(mainSrc),
   'quitting waits for a running remove, then quits');
