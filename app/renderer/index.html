@@ -127,6 +127,25 @@
           <div class="empty">No agents yet. Click <b>+ New</b>.</div>
         </div>
       </div>
+
+      <!-- S96: connected apps. Every pane is apps off; this button alone opens an apps pane. Below the
+           Agents block, so "+ New" and the agent list stay where they were (Mako main's test,
+           2026-12-23: above them, at 824 high with nine quick links, it pushed "+ New" off the screen). -->
+      <div class="group connected-apps" aria-labelledby="appsTitle">
+        <div class="group-title" id="appsTitle">Connected apps</div>
+        <div id="appsProject" class="apps-project muted small">Select a project first.</div>
+        <!-- Blue's first use, 2026-12-22: without a linked Drive the pane opened with no Drive tools and
+             said nothing. He decided on 2026-12-23: "Separate account" (D-142: agents never get his
+             personal files). Mako can't see which Google account is linked, so this says what to do
+             and never that Mako checks it. -->
+        <p id="appsDriveFirst" class="apps-note small">First link Google Drive in your Claude account: <button id="appsConnectorsLink" class="apps-link-button" type="button" title="Opens in your browser">claude.ai/customize/connectors</button></p>
+        <p id="appsDriveAccount" class="apps-note apps-note-warn small">Link the agents' own Google account there, not yours: the pane can read everything in the linked account.</p>
+        <div id="appsList" class="apps-list"></div>
+        <label class="apps-folder" for="appsDriveLink">Drive folder for drafts</label>
+        <input id="appsDriveLink" class="apps-link" type="text" placeholder="Paste the Drive folder link" autocomplete="off" spellcheck="false" disabled />
+        <button id="appsPaneOpen" class="action" type="button" disabled>🔌 Open apps pane</button>
+        <div id="appsStatus" class="apps-status" role="status" aria-live="polite"></div>
+      </div>
     </aside>
 
     <!-- Main: tabbed surface (Agents / Terminals / Library / Logs) -->
@@ -446,6 +465,7 @@
   <script src="library-view.js"></script>
   <script src="report-followup.js"></script>
   <script src="quick-links-view.js"></script>
+  <script src="apps-view.js"></script>
   <script src="usage-view.js"></script>
   <!-- MAIN-OWNED TURN ADMISSION BUDGET view. Loading it is inert: it only publishes a factory. app.js
        calls that factory ONLY when `window.ccAdmission` exists, so with no controlled run configured

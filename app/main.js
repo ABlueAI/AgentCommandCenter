@@ -67,7 +67,9 @@ const { classifyPtyLaunch, KIND: LAUNCH_KIND } = require('./pty-launch-classify'
 // S10: the authority level Blue picks maps to a main-owned Claude permission mode (authority-level.js).
 const { applyAuthority, authorityArgs, modeToSwitchTo } = require('./authority-level');
 const { channelFor, safePhraseKind } = require('./main-log-level');
-const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
+const { createRoleDefinitionResolver, encodeRoleArg, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
+// S96: connected apps off at every launch, and the apps pane (app/connector-launch.js).
+const connectorLaunch = require('./connector-launch');
 const { assertFencedRoleDefinition, CLI_DENIED_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
 const { openFenceRefusalLog } = require('./fence-refusal-log');
 const { createPtyStartAuthority } = require('./pty-start-authority');
@@ -337,6 +339,28 @@ function webScoutFenceLogPrefix() {
   }
 }
 
+// S96: CONNECTED APPS OFF for every Claude Code a pane starts (app/connector-launch.js). Returns the
+// definition the command and the environment read: the role's own (its `--agents` text), with ONE
+// `--settings` that merges the role's fence hook, the safe-phrase deny rules and the off switches,
+// and `appsOff: true`. A launch that starts no Claude Code (a shell, Codex, Gemini, the Gemini Video
+// Scout) gets its definition back unchanged ({ ok: true } when it has none). A failure refuses.
+function appsOffDefinition(launch, definition) {
+  const claude = launch.videoScout !== true && (launch.kind === LAUNCH_KIND.ROLE
+    || (launch.kind === LAUNCH_KIND.CLI && launch.cli === 'claude'));
+  if (!claude) return definition || { ok: true };
+  try {
+    const off = connectorLaunch.appsOffLaunch({
+      settings: definition && definition.settings ? definition.settings : undefined,
+      denyRules: safePhraseMod.PHRASE_DENY_RULES,
+    });
+    const settingsArg = encodeRoleArg(off.settings);
+    if (settingsArg.length + ((definition && definition.roleArg) || '').length > 24000) return { ok: false, reason: 'apps-off-settings-too-long' };
+    return { ...(definition || { ok: true, roleArg: null }), settingsArg, appsOff: true, appsOffFlags: off.flags.slice() };
+  } catch (error) {
+    tlog(`pty-start: apps-off settings refused (${boundedDetail((error && error.message) || 'no message')})`);
+    return { ok: false, reason: 'apps-off-settings-refused' };
+  }
+}
 // Resolve a launch spec to the command run inside the PTY. Three cases:
 //   role set    -> `claude --agent <role> [--model x] [--effort y] [--permission-mode m]` (roles are a Claude feature)
 //   cli only    -> bare CLI (claude/codex/gemini); `claude` may carry `--permission-mode m`
@@ -400,20 +424,36 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     // #341: the builder guards its own splice. openingPromptArg applies pty-start's allowlist again
     // and throws on anything else, so no caller can put a quote, `$` or backtick into -Command.
     cmd += openingPromptArg(initialPrompt);
-    if (definition) {
-      cmd += ' --agents $env:' + ROLE_ARG_ENV;
-      if (definition.settingsArg) cmd += ' --settings $env:' + ROLE_SETTINGS_ENV;
-    }
+    // S96: apps off (appsOffDefinition): `--strict-mcp-config` unless the page reader's own pinned
+    // config already carries it, and the one `--settings` with the off switches. A role launch without
+    // them refuses (command-build-failed), never starts with apps on.
+    cmd += appsOffArgs(launch, definition, pageArgs);
+    if (definition && definition.roleArg) cmd += ' --agents $env:' + ROLE_ARG_ENV;
+    if (definition && definition.settingsArg) cmd += ' --settings $env:' + ROLE_SETTINGS_ENV;
     const prefix = launch?.fenced === true && launch.role === 'web-scout' ? webScoutFenceLogPrefix() : '';
     return prefix + cmd + sessionArg;
   }
   // S10: a bare `claude` pane carries the authority level's permission mode too; S08's session ID goes last.
   // S79: with the safe-phrase rules in its one deny list (the authority level's, or its own).
+  // S96: with apps off, and its one `--settings` (the off switches and the safe-phrase rules).
   if (launch && launch.kind === 'cli' && launch.cli === 'claude') {
-    return AGENT_CMD.claude + (authorityArgs(launch, safePhraseMod.PHRASE_DENY_RULES) || ' --disallowedTools ' + safePhraseMod.phraseDenyList()) + sessionArg;
+    return AGENT_CMD.claude + (authorityArgs(launch, safePhraseMod.PHRASE_DENY_RULES) || ' --disallowedTools ' + safePhraseMod.phraseDenyList())
+      + appsOffArgs(launch, definition, null) + ' --settings $env:' + ROLE_SETTINGS_ENV + sessionArg;
   }
   const bare = AGENT_CMD[launch ? launch.cli : (cli || agent)]; // undefined when unknown/falsy -> plain shell
-  return bare === AGENT_CMD.claude ? bare + ' --disallowedTools ' + safePhraseMod.phraseDenyList() + sessionArg : bare;
+  return bare === AGENT_CMD.claude ? bare + ' --disallowedTools ' + safePhraseMod.phraseDenyList() + appsOffArgs(null) + sessionArg : bare;
+}
+
+// The flag part of apps off for one command. Throws when the launch has no apps-off definition, so
+// the builder's caller refuses visibly. The page reader's own options already hold the strict flag.
+function appsOffArgs(launch, definition, pageArgs) {
+  if (!launch) return ' ' + connectorLaunch.STRICT_FLAG;
+  if (!definition || definition.appsOff !== true || !Array.isArray(definition.appsOffFlags)
+    || typeof definition.settingsArg !== 'string' || !definition.settingsArg) {
+    throw new Error('apps-off settings missing for a Claude Code launch');
+  }
+  const flags = definition.appsOffFlags.filter((flag) => !(pageArgs && pageArgs.options.includes(' ' + flag)));
+  return flags.map((flag) => ' ' + flag).join('');
 }
 
 // Video-scout: download a video and analyze it with Gemini (visual + spoken) via feed-gemini.ps1.
@@ -747,6 +787,9 @@ function createWindow() {
     claudeScout.shutdown();
   });
   win.webContents.on('destroyed', () => { claudeScout.shutdown(); });
+  // S96: real input in Mako's own window (delivered by the operating system, never by a page
+  // script) is the only thing that lets the apps pane open or its choice change (app/apps-pane.js).
+  win.webContents.on('input-event', (_event, input) => { appsPaneController().noteInput(input); });
   // A main-document reload replaces the renderer. A scout run left going could send its estimate
   // or audio request to a page that no longer shows its pane, so cancel it.
   win.webContents.on('did-start-navigation', (details, url, isInPlace, isMainFrame) => {
@@ -794,6 +837,9 @@ function createWindow() {
 
 app.whenReady().then(() => {
   loadStoredCredentials(); // decrypt stored credentials before any PTY can launch
+  // S96: nothing is remembered as on: files a crashed run left for an apps pane are removed.
+  // Start-up runs before the window exists, so the line is queued for main-error (noteCredential).
+  { const cleared = appsPaneController().clearLive(); if (!cleared.ok) noteCredential(`apps pane: ${cleared.error}`); }
   // S84: the morning brief and evening summary check (start-up, then every minute).
   stopDailyNotes = dailyNotes.start();
   // S79: the safe phrase reads its hash and checks it against the digest on record. A problem is
@@ -1228,6 +1274,11 @@ function killPaneTreesOnShutdown() {
 // A quit started by app.quit() (e.g. the default menu's Exit) never emits window-all-closed.
 // Listeners run in registration order, so the tree kill runs before the controlled-run closure.
 app.on('before-quit', () => { killPaneTreesOnShutdown(); });
+// S96: nothing is remembered as on. An apps pane's list, guard copy and folder go with Mako.
+app.on('before-quit', () => {
+  const cleared = appsPaneController().clearLive();
+  if (!cleared.ok) tlog(`apps pane: ${cleared.error}`, 'error');
+});
 app.on('before-quit', () => { closeControlledRunOnShutdown(); });
 app.on('will-quit', () => {
   paneStatusNotifications.dispose();
@@ -3125,6 +3176,170 @@ function refusePty(channel, reason) {
   return { ok: false, error: reason };
 }
 
+// ---- S96: THE APPS PANE ----------------------------------------------------------------------
+// Claude Code in a Mako-owned folder with only the apps ticked for the selected project, their read
+// and draft tools, and S99's guard on every `mcp__` call (app/apps-pane.js, app/connector-launch.js,
+// docs/CONNECTED-APPS.md). Only Blue's own click opens it; the window sends the repository alone and
+// main reads the saved choice itself. It runs Claude Code directly (no PowerShell): it has no shell.
+const { createAppsPane } = require('./apps-pane');
+const connectorProfiles = require('./connector-profiles');
+const connectorPolicy = require('./connector-policy');
+const CONNECTOR_GUARD = path.join(SCRIPTS_DIR, 'hooks', 'connector-guard.js');
+// Read once at startup and run from a per-pane copy in user data, so an edit to the tracked file
+// while Mako runs can't change the guard a pane uses. Missing: every apps pane refuses visibly.
+let connectorGuardSource = null;
+try { connectorGuardSource = fs.readFileSync(CONNECTOR_GUARD); }
+catch { noteCredential('apps pane: the connected-apps guard (scripts/hooks/connector-guard.js) is missing'); }
+// Claude Code's folder trust for the apps pane's `rooms` folder (app/claude-trust.js): the same
+// lock, read inside it, and unique temp file then rename as ensure-output-dir's sandbox entry, so
+// parallel launches never drop each other's entries. Unreadable JSON refuses (code UNPARSEABLE).
+const claudeTrust = require('./claude-trust');
+async function pretrustFolder(dir) {
+  const claudeJsonPath = path.join(process.env.USERPROFILE || app.getPath('home'), '.claude.json');
+  let release;
+  const prev = claudeJsonLock;
+  claudeJsonLock = new Promise((res) => { release = res; });
+  let tmp;
+  try {
+    await prev;
+    let real = dir;
+    try { real = fs.realpathSync.native(dir); } catch { real = dir; }
+    const raw = fs.existsSync(claudeJsonPath) ? fs.readFileSync(claudeJsonPath, 'utf8') : null;
+    const text = claudeTrust.withTrust(raw, [dir, real]);
+    tmp = `${claudeJsonPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, text, 'utf8');
+    fs.renameSync(tmp, claudeJsonPath);
+    tmp = null;
+  } catch (error) {
+    if (tmp) { try { fs.rmSync(tmp, { force: true }); } catch { tlog('apps pane: could not remove a temporary trust file', 'error'); } }
+    throw error;
+  } finally {
+    release();
+  }
+}
+let appsPaneInstance = null;
+function appsPaneController() {
+  appsPaneInstance ??= createAppsPane({
+    userDataDir: app.getPath('userData'),
+    profiles: connectorProfiles,
+    policy: connectorPolicy,
+    connectorLaunch,
+    fsx: fs,
+    sha256: (bytes) => crypto.createHash('sha256').update(bytes).digest('hex'),
+    randomHex: () => crypto.randomBytes(8).toString('hex'),
+    guardSource: connectorGuardSource,
+    resolveNode: () => helpers.resolve('node'),
+    resolveClaude: () => helpers.resolve('claude'),
+    readClaudeVersion: (exe) => new Promise((resolve, reject) => {
+      helpers.execFile(exe, ['--version'], {
+        timeout: 15000, windowsHide: true, maxBuffer: 4096,
+        env: { ...buildPtyEnv({ baseEnv: process.env, fencedRole: true, videoScout: false, paneStatusEnv: {} }) },
+      }, (error, stdout) => (error ? reject(error) : resolve(String(stdout))));
+    }),
+    trustFolder: (dir) => pretrustFolder(dir),
+    selectedRepo: () => loadSettings().selectedRepo || '',
+    projectsRoot: () => loadSettings().projectsRoot || '',
+  });
+  return appsPaneInstance;
+}
+// Apps panes by Mako pane id, for the close path.
+const appsPaneIds = new Map();
+function refuseAppsPane(id, message) {
+  pendingPaneIds.delete(id);
+  const line = `Apps pane refused: ${message}`;
+  tlog(line);
+  if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
+  return { ok: false, error: message };
+}
+// `final` is the process exit: Windows keeps the pane's folder busy until its process is gone, so
+// the close (before the kill) removes the list and guard copy at once, and the exit finishes the rest.
+function releaseAppsPane(id, final = false) {
+  const key = appsPaneIds.get(id);
+  if (!key) return;
+  const released = appsPaneController().release(key, { retry: final });
+  if (released.ok || final) appsPaneIds.delete(id);
+  if (!released.ok && final) {
+    tlog(`apps pane: ${released.error}`, 'error');
+    if (win && !win.isDestroyed()) win.webContents.send('main-error', `Apps pane: ${released.error}`);
+  }
+}
+// The two late refusals release a pane that never started; a removal that fails is said, not dropped.
+function releaseUnstarted(key) {
+  const released = appsPaneController().release(key);
+  if (released.ok) return;
+  tlog(`apps pane: ${released.error}`, 'error');
+  if (win && !win.isDestroyed()) win.webContents.send('main-error', `Apps pane: ${released.error}`);
+}
+// Closing ends its apps: the list and folder go whichever way the process ended.
+function onAppsPaneExit(id, p) {
+  pendingPaneKills.delete(p);
+  releaseAppsPane(id, true);
+  if (ptys.get(id) !== p) return;
+  ptys.delete(id);
+  if (win && !win.isDestroyed()) win.webContents.send('pty-exit', { id });
+}
+handleTrustedIpc('apps-choice-get', (repo) => appsPaneController().getChoice(repo));
+// Off means off: a save that leaves out an app an open apps pane of that project has closes that
+// pane here, in main, whatever the window does next. Its list goes first (releaseAppsPane), so the
+// guard refuses every call at once; then its process tree is killed. The window gets the pane ids
+// and closes their tiles through the usual close path (pty-kill finds the pane still known).
+function closeAppsPanesFromMain(keys) {
+  const closed = [];
+  for (const [id, key] of [...appsPaneIds]) {
+    if (!keys.includes(key)) continue;
+    const p = ptys.get(id);
+    releaseAppsPane(id);
+    if (p && !pendingPaneKills.has(p)) {
+      pendingPaneKills.add(p);
+      processTree.killTree(p.pid, () => finishPendingPaneKill(p));
+    }
+    tlog(`apps pane: ${id} closed, because an app it had was unticked`);
+    closed.push(id);
+  }
+  return closed;
+}
+handleTrustedIpc('apps-choice-save', async (req) => {
+  const res = await appsPaneController().saveChoice(req);
+  if (!res || res.ok !== true) return res;
+  const { closePanes, ...rest } = res;
+  return { ...rest, closedPanes: closeAppsPanesFromMain(Array.isArray(closePanes) ? closePanes : []) };
+});
+handleTrustedIpc('apps-pane-open', async (id, req) => {
+  // The gesture is taken first, before any wait, so it belongs to this request alone.
+  if (!appsPaneController().takeGesture('open')) {
+    return refuseAppsPane(id, 'Only your own click on "Open apps pane" in Mako opens the apps pane.');
+  }
+  if (!pendingPaneIds.has(id)) return refuseAppsPane(id, 'Mako has no reserved pane for it.');
+  if (ptys.has(id) || appsPaneIds.has(id)) return refuseAppsPane(id, 'That pane is already running.');
+  const key = `apps-${id}`;
+  const prepared = await appsPaneController().prepare(req, key);
+  if (!prepared.ok) return refuseAppsPane(id, prepared.error);
+  if (!pendingPaneIds.delete(id)) {
+    releaseUnstarted(key);
+    return refuseAppsPane(id, 'The pane was closed before it started.');
+  }
+  // No pane-status enrolment, no agent git identity, no token: Tier 1, the scrub and the apps
+  // pane's own entries only (pty-env.js, appsPane).
+  const env = buildPtyEnv({ baseEnv: process.env, fencedRole: false, videoScout: false, paneStatusEnv: {}, appsPane: true });
+  let child;
+  try {
+    child = pty.spawn(prepared.exe, prepared.args, { name: 'xterm-256color', cols: req.cols, rows: req.rows, cwd: prepared.cwd, env });
+  } catch (error) {
+    releaseUnstarted(key);
+    const detail = boundedDetail(error && (error.code || error.message));
+    return refuseAppsPane(id, detail ? `Claude Code didn't start (${detail}).` : "Claude Code didn't start.");
+  }
+  ptys.set(id, child);
+  startedPaneIds.add(id);
+  appsPaneIds.set(id, key);
+  tlog(`apps pane: started with ${prepared.labels.length} app(s), Claude Code ${prepared.version}`);
+  child.onData((data) => {
+    if (ptys.get(id) === child && win && !win.isDestroyed()) win.webContents.send('pty-data', { id, data });
+  });
+  child.onExit(() => onAppsPaneExit(id, child));
+  return { ok: true, id, apps: prepared.labels.slice() };
+});
+
 ipcMain.handle('pty-reserve', (e) => {
   if (ipcSenderRefusal('pty-reserve', e)) return { ok: false, error: 'untrusted-sender' };
   if (ptyRendererUnavailable) return refusePty('pty-reserve', 'renderer-navigating');
@@ -3301,6 +3516,9 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     }
     args.push(...geminiArgs);
   }
+  // S96: connected apps off for every Claude Code this pane starts (app/connector-launch.js).
+  definition = appsOffDefinition(launch, definition);
+  if (!definition.ok) return refuse(definition.reason);
   const admissionLaunch = prepareAdmissionPaneLaunch({
     plan: admissionPlan,
     budget: admissionBudget,
@@ -3541,6 +3759,8 @@ function finishPendingPaneKill(pane) {
 // stay alive across both (#331), and main's pane-ID sequence keeps counting, so no ID is reused.
 function retirePtyPane(id, stopReason) {
   startedPaneIds.delete(id);
+  // S96: an apps pane's list goes at once, so the guard refuses any call still in flight.
+  releaseAppsPane(id);
   const p = ptys.get(id);
   // S06: kill the pane's process tree first (taskkill /T needs the live shell), then pty.kill().
   if (p) {

@@ -115,6 +115,11 @@ jobs:
         working-directory: app
         timeout-minutes: 5
         run: node e2e/first-window-smoke.js --brain-tab --artifacts e2e-artifacts
+      # S96: the Connected apps screen and the apps pane, with a stand-in Claude Code (no connector).
+      - name: Apps pane smoke on Mako
+        working-directory: app
+        timeout-minutes: 5
+        run: node e2e/first-window-smoke.js --apps-pane --artifacts e2e-artifacts
       # Fix four: the four screen fixes in the real Mako (whole notes, the shark click, Finished
       # without gh, a crew pane's task), with made-up notes and agents; a picture of each goes to
       # e2e-artifacts (app/e2e/screen-fixes.js), which the last step keeps only when a step failed.

@@ -185,7 +185,11 @@ on S99's PR to add them; until then they are refused like any other unlisted too
 
 Arrays, not objects keyed by name, so a planted `__proto__` or `constructor` never matches. An
 empty `apps` array is valid and refuses every call. One list belongs to one pane: S96 writes a new
-one each time the apps pane opens and deletes it when the pane closes.
+one each time the apps pane opens and deletes it when the pane closes. It also deletes it, and then
+ends the pane's process, when Blue unticks an app that open pane has: off means off at once, not at
+the next opening (Mako main's test, 2026-12-23). The apps pane's `--settings` also carries
+`crossSessionInbound: "refuse"` (no message from another Claude session reaches it) and
+`syncClaudeAiPlugins: false` (no plugin synced from the Claude account).
 
 ## 5. The log line
 

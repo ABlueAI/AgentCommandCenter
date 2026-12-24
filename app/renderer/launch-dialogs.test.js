@@ -113,6 +113,7 @@ function renderer(ipc = {}) {
       ccAgentTokenView: require('./agent-token-view'),
       ccAudioModuleHealth: { createAudioModuleHealth: noop },
       ccQuickLinksView: { createQuickLinksView: noop },
+      ccAppsView: { createAppsView: () => ({ mount: noop, refresh: noop, paneClosed: noop }) },
       ccUsageView: { createUsageView: noop },
       ccPaneMaximize: { createPaneMaximizer: () => ({ handlePaneClosed: noop }) },
       ccClipboardConsumer: require('./clipboard-consumer'),

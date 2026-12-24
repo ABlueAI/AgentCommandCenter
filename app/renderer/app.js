@@ -46,6 +46,25 @@ async function savePreference(key, value, label) {
 }
 
 const audioModules = window.ccAudioModuleHealth.createAudioModuleHealth();
+// S96: the Connected apps screen (apps-view.js) and its one button.
+function openAppsPane(repo) {
+  return new Promise((resolve) => {
+    const name = String(repo).split(/[\\/]/).pop();
+    Promise.resolve(openInAppTerminal({ appsPane: { repo }, title: `Apps pane · ${name}`, onStarted: (res) => resolve(res) }))
+      .then((id) => { if (id === null || id === undefined) resolve({ ok: false, error: 'No pane was made (see Logs).' }); },
+        () => resolve({ ok: false, error: 'No pane was made (see Logs).' }));
+  });
+}
+const appsView = window.ccAppsView.createAppsView({
+  document,
+  api: { get: (repo) => cc.appsChoiceGet(repo), save: (req) => cc.appsChoiceSave(req) },
+  getRepo: () => state.repo,
+  openPane: (repo) => openAppsPane(repo),
+  // Main has already closed these apps panes (an app they had was unticked): their tiles go too.
+  closePanes: (ids) => { for (const id of ids) { const t = terms.get(id); if (t && typeof t.closePane === 'function') t.closePane(); } },
+  openLink: (url) => cc.openExternal(url),
+  log: (line) => appendLog(line),
+});
 const quickLinksView = window.ccQuickLinksView.createQuickLinksView({
   document,
   api: {
@@ -537,12 +556,15 @@ async function openInAppTerminal(opts = {}) {
   // Every launch and resume path funnels through here (New agent, Resume and Start fresh, the
   // Agents list, + Shell, the Dockview prototype's new pane, the Reviewer and Video Scout). Refused
   // before a pane id is reserved, so it returns null: no pane was made and no PTY was requested.
-  const pauseLabel = opts.role ? (ROLES[opts.role] ? ROLES[opts.role].label : 'an agent') : 'a shell';
+  // S96: the apps pane (only from the Connected apps button, apps-view.js). Main opens it, from the
+  // repository alone, and refuses anything that isn't Blue's own click.
+  const appsPane = opts.appsPane && typeof opts.appsPane.repo === 'string' ? { repo: opts.appsPane.repo } : null;
+  const pauseLabel = appsPane ? 'the apps pane' : opts.role ? (ROLES[opts.role] ? ROLES[opts.role].label : 'an agent') : 'a shell';
   if (pauseAll && pauseAll.refuseStart(pauseLabel)) return null;
   // S10: Maximum never runs a Claude agent on this PC (authority-choice.js). No pane is created and
   // no PTY is requested: the task goes to a cloud session instead, through the vetted open-external
   // path. Main refuses a Claude pane at Maximum as well (app/authority-level.js).
-  if (window.ccAuthorityChoice.routeLaunch(opts, state.authority) === 'cloud') {
+  if (!appsPane && window.ccAuthorityChoice.routeLaunch(opts, state.authority) === 'cloud') {
     appendLog('[authority] Maximum: no local Claude pane started; opening a cloud session (claude.ai/code). Start the task there.\n');
     Promise.resolve(cc.openExternal(window.ccAuthorityChoice.CLOUD_SESSION_URL))
       .then((r) => { if (!r || r.ok !== true) appendLog(`[authority] could not open claude.ai/code: ${(r && r.reason) || 'unknown'}\n`); })
@@ -550,8 +572,8 @@ async function openInAppTerminal(opts = {}) {
     return;
   }
   const { worktree, title, claudeVideoScout } = opts;
-  const cli = opts.cli || opts.agent || null;
-  const role = (opts.role && ROLES[opts.role]) ? opts.role : null;
+  const cli = appsPane ? 'claude' : (opts.cli || opts.agent || null);
+  const role = !appsPane && (opts.role && ROLES[opts.role]) ? opts.role : null;
   // The return value is the pane id (or null when no pane was made), which the Dockview host needs.
   // A caller that must know whether main started the PTY (session recovery) passes `onStarted`: it
   // is called exactly once for every returned id, with main's acknowledgement (`{ ok: true, id }`)
@@ -598,9 +620,16 @@ async function openInAppTerminal(opts = {}) {
   if (window.ccPaneHeader) {
     const wt = worktree ? state.worktrees.find((w) => w.path === worktree) : null;
     const headerOpts = { cli, readOnly: role ? ROLES[role].readOnly === true : false, fenced: role ? ROLES[role].fenced === true : false, authority: state.authority, branch: wt && wt.branch ? wt.branch : '' };
-    window.ccPaneHeader.mountTags(document, pane.querySelector('.term-head'), window.ccPaneHeader.describeTags(headerOpts));
+    // S96: the apps pane names its apps; a pane that starts Claude Code says "apps off". The apps pane has no
+    // authority level (its own tool list is its fence), so it shows only its apps.
+    // Only where it is true: no "apps off" on a shell, Codex or Gemini pane (pane-header.js).
+    const appsTag = window.ccPaneHeader.describeAppsTag({ appsPane: appsPane !== null,
+      startsClaude: window.ccPaneHeader.startsClaude({ cli, role, videoScout: opts.videoScout === true, claudeVideoScout: !!claudeVideoScout }) });
+    window.ccPaneHeader.mountTags(document, pane.querySelector('.term-head'),
+      appsPane ? [appsTag] : [...window.ccPaneHeader.describeTags(headerOpts), ...(appsTag ? [appsTag] : [])]);
     // #503: a High launch says in the Logs tab that Claude Code starts it in default mode.
     authorityNotice = window.ccPaneHeader.launchNotice(headerOpts);
+    if (appsPane) authorityNotice = null; // the apps pane has no authority level
   } else {
     appendLog('[pane-header] pane-header.js is missing; the header shows no branch or authority\n');
   }
@@ -930,6 +959,7 @@ async function openInAppTerminal(opts = {}) {
     }
     else cancelPty();
     if (modeSwitch) modeSwitch.noteExit('the pane closed');
+    if (appsPane) appsView.paneClosed(id); // S96: the Connected apps screen says its apps are off
     term.dispose(); pane.remove(); terms.delete(id);
     agentPaneStatus.delete(id);
     if (needsYouStrip) needsYouStrip.remove(id);
@@ -1049,7 +1079,9 @@ async function openInAppTerminal(opts = {}) {
   // Exactly one ptyStart for shell or agent launches, after the pane is visible and owned.
   // S09: `resumeSessionId` comes only from main's own offer (offerResume, above boot); main checks it again.
   ptyRequested = true;
-  const startResult = cc.ptyStart(id, { cwd: worktree, cli, role, authority: state.authority, resumeSessionId: opts.resumeSessionId, model: opts.model, effort: opts.effort, initialPrompt: opts.initialPrompt, videoScout: opts.videoScout, videoUrl: opts.videoUrl, videoModel: opts.videoModel, mediaResolution: opts.mediaResolution, analysisMode: opts.analysisMode, startOffset: opts.startOffset, endOffset: opts.endOffset, sliceRanges: opts.sliceRanges, analysisFocus: opts.analysisFocus, cols: term.cols, rows: term.rows });
+  const startResult = appsPane
+    ? cc.appsPaneOpen(id, { repo: appsPane.repo, cols: term.cols, rows: term.rows })
+    : cc.ptyStart(id, { cwd: worktree, cli, role, authority: state.authority, resumeSessionId: opts.resumeSessionId, model: opts.model, effort: opts.effort, initialPrompt: opts.initialPrompt, videoScout: opts.videoScout, videoUrl: opts.videoUrl, videoModel: opts.videoModel, mediaResolution: opts.mediaResolution, analysisMode: opts.analysisMode, startOffset: opts.startOffset, endOffset: opts.endOffset, sliceRanges: opts.sliceRanges, analysisFocus: opts.analysisFocus, cols: term.cols, rows: term.rows });
   // A refused or rejected start must not leave a Dockview panel behind: the panel would be a ghost
   // host for a terminal that never ran, and a later Save would persist it. Convergence goes through
   // the SAME idempotent close path the ✕ uses, so the panel, the observer, the xterm and the map
@@ -1076,6 +1108,7 @@ async function openInAppTerminal(opts = {}) {
       if (res?.ok !== true || res.id !== id) { onStartFailed('unexpected-response', true); return; }
       acknowledgeStart({ ok: true, id });
       if (authorityNotice) appendLog(authorityNotice);
+      if (appsPane && window.ccPaneHeader) window.ccPaneHeader.markApps(pane.querySelector('.term-head'), res.apps);
       if (!terms.has(id)) return;
       if (paneData.ptyState !== 'exited') {
         paneData.ptyState = 'running';
@@ -2628,6 +2661,7 @@ async function boot() {
   agentTokenStatusCheck.read(cc.getAgentTokenStatus);
   await refreshRepos();
   cc.onPtyExit(async ({ id, closed }) => {
+    appsView.paneClosed(id); // S96: an apps pane that exited has its apps off (main removed its list)
     const t = terms.get(id);
     if (t && !closed) {
       t.ptyState = 'exited';
@@ -3097,6 +3131,7 @@ async function onRepoChange(repo) {
     renderAgents();
   }
   if (shell) shell.refreshScope();   // S66: the scope stripe names the repo in use
+  void appsView.refresh();            // S96: the Connected apps screen follows the selected project
   if (buildModeSwitch) buildModeSwitch.refresh(); // S95: the switch shows this repo's mode
   refreshEmblemRail();
   aquariumSync();                     // S20: the tank is named after the repo in use
@@ -3696,6 +3731,7 @@ function wireUi() {
   });
   setupLibrary();   // V5b2: wire the Library controls (refresh / filters / sort / copy / maximize)
   quickLinksView.mount();
+  appsView.mount();
   usageView.mount();
   // Builds the controlled-run bar into #admissionHost. With no run configured `admissionView` is null
   // and this line does nothing at all — no element, no handler, no listener.

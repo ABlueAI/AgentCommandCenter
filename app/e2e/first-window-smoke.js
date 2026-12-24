@@ -1,5 +1,5 @@
 'use strict';
-// Run: node app/e2e/first-window-smoke.js [--app <dir>] [--expect-fail] [--artifacts <dir>] [--brain-tab]
+// Run: node app/e2e/first-window-smoke.js [--app <dir>] [--expect-fail] [--artifacts <dir>] [--brain-tab] [--apps-pane]
 //
 // S72: the e2e smoke test. Playwright's `_electron.launch` starts the real Mako (app/main.js,
 // through the repository's own pinned Electron) and checks that its first window loads:
@@ -40,6 +40,9 @@
 // reads Thinking (a message from Blue waits on Mako, docs/COMPOSER-V1.md S2), and Ctrl F puts the
 // keyboard in the stage's find box.
 //
+// `--apps-pane` (S96) selects a seeded project and, after boot, drives the Connected apps screen and
+// the apps pane with a stand-in Claude Code (app/e2e/apps-pane-smoke.js says what it checks).
+//
 // `--expect-fail` inverts the exit code (0 only when the smoke check FAILED). CI uses it on the
 // broken fixture apps in app/e2e/fixtures/ on every run, so the job keeps proving it can fail.
 
@@ -67,6 +70,7 @@ const localDay = (t) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(
 const { pathToFileURL } = require('url');
 const { CONFIG_FILENAME } = require('../quick-links-store');
 const { isIsolated } = require('./smoke-profile');
+const appsPaneSmoke = require('./apps-pane-smoke');
 
 const APP_DIR_DEFAULT = path.resolve(__dirname, '..');
 const LAUNCH_TIMEOUT_MS = 60000;   // Electron start to first window (cold Windows runners are slow)
@@ -92,11 +96,12 @@ const SPEECH_RUNTIME_DIRS = ['../node_modules/@huggingface/transformers/dist/', 
 const SPEECH_RUNTIME_FILES = ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm'];
 
 function parseArgs(argv) {
-  const out = { appDir: APP_DIR_DEFAULT, expectFail: false, artifactsDir: null, brainTab: false };
+  const out = { appDir: APP_DIR_DEFAULT, expectFail: false, artifactsDir: null, brainTab: false, appsPane: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--expect-fail') out.expectFail = true;
     else if (a === '--brain-tab') out.brainTab = true;
+    else if (a === '--apps-pane') out.appsPane = true;
     else if (a === '--app' || a === '--artifacts') {
       const v = argv[i + 1];
       if (typeof v !== 'string' || v.startsWith('--')) throw new Error(`${a} needs a value`);
@@ -138,6 +143,12 @@ function verdict(obs) {
       if (obs.s81Wanted && obs.rightBriefRest !== true) failures.push(`brain tab (S18): one click did not show the rest of the brief (${obs.rightBriefRestError || 'not found'})`);
       if (obs.s81Wanted && obs.rightMerges !== true) failures.push(`brain tab (S18): "Merged this week" was never read (${obs.rightMergesError || 'still "not read yet"'})`);
       if (obs.s81Wanted && obs.rightFits !== true) failures.push(`brain tab (S18): a line in the right panel is wider than the panel (${obs.rightFitsError || 'never checked'})`);
+    }
+    // `appsPaneJudged` is set once the run is over, so the gate before the checks isn't failed by
+    // checks that haven't run yet.
+    if (obs.appsPaneWanted && (obs.appsPaneJudged || Array.isArray(obs.appsPaneFailures))) {
+      if (!Array.isArray(obs.appsPaneFailures)) failures.push('apps pane: the checks did not run');
+      else failures.push(...obs.appsPaneFailures);
     }
     for (const e of obs.pageErrors || []) failures.push(`uncaught page error: ${e}`);
     if (obs.speechRuntime !== true) {
@@ -260,7 +271,8 @@ async function runPcChecks({ electronApp, page, appDir, step }) {
 async function run(opts) {
   const started = Date.now();
   const expectedUrl = entryUrlFor(opts.appDir);
-  const obs = { expectedUrl, pageErrors: [], stepErrors: [], brainTabWanted: opts.brainTab === true };
+  const obs = { expectedUrl, pageErrors: [], stepErrors: [], brainTabWanted: opts.brainTab === true, appsPaneWanted: opts.appsPane === true };
+  let appsPrepared = null;
   const stepError = (step, e) => obs.stepErrors.push({ step, error: oneLine(e) });
   const step = async (name, check) => {
     if (obs.hardTimeout) return;
@@ -301,7 +313,9 @@ async function run(opts) {
       if (checkPcSteps) {
         const projectsRoot = path.join(profile, 'projects');
         fs.mkdirSync(projectsRoot);
-        const settings = { projectsRoot, selectedRepo: '' };
+        // S96: the apps pane run selects a seeded project, which its screen is for.
+        if (obs.appsPaneWanted) appsPrepared = appsPaneSmoke.prepareAppsPaneProfile(profile);
+        const settings = { projectsRoot, selectedRepo: appsPrepared ? appsPrepared.repo : '' };
         if (obs.brainTabWanted) {
           // S18: a temporary vault with today's morning brief (Mako/Briefs/<date>.md, as S84 writes it).
           const vaultDir = path.join(profile, 'vault');
@@ -484,7 +498,12 @@ async function run(opts) {
         }));
         if (!isIsolated(observed, { profile, userData })) throw new Error('the dev copy is outside the smoke fixture');
       });
-      if (verdict(obs).ok) await runPcChecks({ electronApp, page, appDir: opts.appDir, step });
+      if (verdict(obs).ok && !obs.appsPaneWanted) await runPcChecks({ electronApp, page, appDir: opts.appDir, step });
+      if (obs.appsPaneWanted && appsPrepared) {
+        await step('the apps pane checks', async () => {
+          obs.appsPaneFailures = await appsPaneSmoke.runAppsPaneChecks({ electronApp, page, userData, prepared: appsPrepared, artifactsDir: opts.artifactsDir });
+        });
+      }
     }
     await new Promise((r) => setTimeout(r, SETTLE_MS));
     if (checkPcSteps && !obs.hardTimeout) {
@@ -497,6 +516,7 @@ async function run(opts) {
 
   await Promise.race([body, hard]);
   clearTimeout(hardTimer);
+  obs.appsPaneJudged = true;
   obs.unhandled = unhandledRejections.slice();
   if (obs.hardTimeout && !electronApp) {
     process.stderr.write('  ! the hard timeout fired before Electron finished launching; a dev copy may still be running\n');
@@ -507,7 +527,7 @@ async function run(opts) {
     try {
       fs.mkdirSync(opts.artifactsDir, { recursive: true });
       if (page) {
-        const shot = opts.brainTab ? 'brain-tab.png' : 'first-window.png';
+        const shot = opts.brainTab ? 'brain-tab.png' : opts.appsPane ? 'apps-pane-closed.png' : 'first-window.png';
         try { await page.screenshot({ path: path.join(opts.artifactsDir, shot), timeout: 10000 }); }
         catch (e) { result.screenshotError = oneLine(e); }
       }
@@ -557,7 +577,7 @@ async function run(opts) {
 // can be under it); any other failed removal joins artifactsError. Only that one file, never recursive.
 function writeReport(opts, report) {
   if (!opts.artifactsDir) return report;
-  const file = path.join(opts.artifactsDir, opts.brainTab ? 'brain-tab-report.json' : 'smoke-report.json');
+  const file = path.join(opts.artifactsDir, opts.brainTab ? 'brain-tab-report.json' : opts.appsPane ? 'apps-pane-report.json' : 'smoke-report.json');
   let error = report.artifactsError || null;
   if (!error) {
     try { fs.writeFileSync(file, JSON.stringify(report, null, 2) + '\n'); return report; }
@@ -576,7 +596,7 @@ async function main() {
   const ran = await run(opts);
   await new Promise((r) => setImmediate(r));
   const report = writeReport(opts, withLateRejections(ran, unhandledRejections, ran.unhandledSeen));
-  const name = path.basename(opts.appDir) + (opts.brainTab ? ', brain tab' : '');
+  const name = path.basename(opts.appDir) + (opts.brainTab ? ', brain tab' : '') + (opts.appsPane ? ', apps pane' : '');
   if (report.ok) process.stdout.write(`first-window smoke (${name}): PASS in ${report.durationMs} ms, title "${report.title}"\n`);
   else {
     process.stdout.write(`first-window smoke (${name}): FAIL in ${report.durationMs} ms\n`);
