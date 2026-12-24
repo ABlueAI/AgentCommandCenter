@@ -3498,6 +3498,12 @@ const composerApp = createComposerApp({
   notify: (event) => tlog(`[composer] LLM Guard: ${composerEventKind(event)}`, 'error'),
   onEvent: (event) => tlog(`[composer] event: ${composerEventKind(event)}`),
   onNotDelivered: () => tlog('[composer] a brief was not delivered (the event log has the details)', 'error'),
+  // S80 part 2, step 4: the lane watch's tick (composer-app.js WATCH_TICK_MS), only while the Composer
+  // runs; unref'd, so it never keeps Mako open.
+  watchTimer: {
+    set: (fn, ms) => { const h = setInterval(fn, ms); if (h && typeof h.unref === 'function') h.unref(); return h; },
+    clear: (h) => clearInterval(h),
+  },
 });
 // S80 part 2, step 5: LLM Guard's "Try again" button and the warning's state, each on its own fixed
 // IPC call (never the name a warning's action carries: guard.js DETECTOR_DOWN_ACTION's `call` is a

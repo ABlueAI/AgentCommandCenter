@@ -14,7 +14,7 @@ const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 const contracts = require('./contracts');
 const { SERVER_NAME } = require('./dispatch-server');
-const { createComposerApp, REASONS } = require('./composer-app');
+const { createComposerApp, REASONS, WATCH_TICK_MS } = require('./composer-app');
 const { createLlmGuard } = require('./llm-guard/guard');
 const { createSecretMasker } = require('./llm-guard/secrets');
 const { createEventLog } = require('./event-log');
@@ -233,10 +233,69 @@ async function main() {
   assert(/\nhandleTrustedIpc\('composer-approve', \(input\) => composerApp\.approve\(input\)\);\n/.test(mainSrc), 'main.js: the approval is its own fixed, sender-checked IPC call');
   assert(/composerApprove: \(a\) => ipcRenderer\.invoke\('composer-approve', \{\n\s+caller_id: a && a\.caller_id, plan_id: a && a\.plan_id, lane_id: a && a\.lane_id, kind: a && a\.kind,\n\s+\}\),/.test(preloadSrc), 'preload.js sends only the four fields');
 
+  process.stdout.write('The lane watch on main\'s timer (step 4)\n');
+  {
+    const timers = [];
+    const cleared = [];
+    const watchTimer = { set: (fn, ms) => { timers.push({ fn, ms }); return `h${timers.length}`; }, clear: (h) => cleared.push(h) };
+    assert(throws(() => createComposerApp(rig({ watchTimer: { set: () => {} } }).deps)), 'a watchTimer without clear is refused');
+    const w = rig({ watchTimer });
+    const cw = createComposerApp(w.deps);
+    assert(cw.watchStatus() === 'off' && timers.length === 0, 'no timer before start()');
+    const rw = await cw.start();
+    assert(rw.ok === true && timers.length === 1 && timers[0].ms === WATCH_TICK_MS && WATCH_TICK_MS === 5000, 'start() sets one timer, every 5 s');
+    assert(cw.watchStatus() === 'on', 'watchStatus says on');
+    await cw.start();
+    assert(timers.length === 1, 'a second start() sets no second timer');
+    let ticks = 0;
+    let release;
+    cw.core().tickWatch = () => { ticks++; return new Promise((r) => { release = r; }); };
+    const settle = () => new Promise((r) => setImmediate(r));
+    const first = timers[0].fn();
+    const again = timers[0].fn();
+    await settle();
+    assert(ticks === 1 && again === first, 'a tick still running is not doubled');
+    release([]);
+    await first;
+    timers[0].fn();
+    await settle();
+    assert(ticks === 2, 'the next tick runs once the last one ended');
+    release([]);
+    await cw.tickWatch();
+    cw.core().tickWatch = () => { throw new Error('watch broke'); };
+    await timers[0].fn();
+    assert(w.logs.some((l) => l === '[composer] the lane watch could not run (watch broke)'), 'a tick that throws is named in Logs');
+    cw.core().tickWatch = () => Promise.reject(new Error('read failed'));
+    await timers[0].fn();
+    assert(w.logs.some((l) => l === '[composer] the lane watch could not run (read failed)'), 'a tick that rejects is named in Logs');
+    await cw.stop();
+    assert(cleared.length === 1 && cleared[0] === 'h1' && cw.watchStatus() === 'off', 'stop() clears the timer');
+
+    const real = rig({ watchTimer });
+    const cr2 = createComposerApp(real.deps);
+    await cr2.start();
+    const sigs = await timers[timers.length - 1].fn();
+    assert(Array.isArray(sigs), 'a tick runs the real core\'s tickWatch and answers its signals');
+    await cr2.stop();
+
+    const none = rig();
+    const cn = createComposerApp(none.deps);
+    await cn.start();
+    assert(cn.watchStatus() === 'off' && none.logs.some((l) => l.includes('the lane watch has no timer')), 'without a timer the watch is off, and Logs say so');
+    await cn.stop();
+
+    const bad = rig({ watchTimer: { set: () => { throw new Error('no timers'); }, clear: () => {} } });
+    const cb = createComposerApp(bad.deps);
+    const rb = await cb.start();
+    assert(rb.ok === true && cb.watchStatus() === 'off' && bad.logs.some((l) => l.includes("the lane watch's timer could not start (no timers)")), 'a timer that can\'t start is named in Logs');
+    await cb.stop();
+    assert(/watchTimer: \{\n\s+set: \(fn, ms\) => \{ const h = setInterval\(fn, ms\); if \(h && typeof h\.unref === 'function'\) h\.unref\(\); return h; \},\n\s+clear: \(h\) => clearInterval\(h\),\n\s+\},/.test(mainSrc), 'main.js passes an unref\'d interval as the watch timer');
+  }
+
   process.stdout.write('The file\n');
   const src = fs.readFileSync(path.join(__dirname, 'composer-app.js'), 'utf8');
   assert(!/require\(\s*['"](?:node:)?net['"]\s*\)/.test(src), 'composer-app.js loads no network module (net is injected)');
-  assert(!/\bsetInterval\b|\bsetTimeout\b/.test(src), 'it has no timer of its own (no retry loop)');
+  assert(!/\bsetInterval\b|\bsetTimeout\b/.test(src), 'it has no timer of its own (no retry loop; the watch\'s timer is main\'s)');
 }
 
 main().catch((e) => { failed++; console.error(e); }).finally(() => {

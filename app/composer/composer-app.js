@@ -14,6 +14,7 @@
 //                        { ok: true, pipeName } or { ok: false, reason, detail }
 //   composer.openPane(id), closePane(id), mcpConfig(input)   the wiring's, once started
 //   composer.status()    { state, reason, wiring? } for the status line and the tests
+//   composer.watchStatus()  'on' while the lane watch's timer runs, else 'off' (step 4, below)
 //   composer.onPaneState(paneId, state)   a lane pane's new state (lane-pane-calls.js stateChange), fed
 //                        to the core; before the build there is no core and no lane, so it is ignored.
 //                        A throw or a rejected delivery is named in the log, never thrown to the caller
@@ -39,6 +40,11 @@
 //                        (adapters.js); null until part 2's step 4, so start() refuses until then
 //   launch, mintSessionId, fencedRoles, repos, buildMode, sleep, notify, onEvent, onNotDelivered,
 //   worktreeOf           as createComposerCore takes them
+//   watchTimer           { set(fn, ms) -> handle, clear(handle) }, main's timer for the lane watch
+//                        (S80 part 2, step 4): once started, the core's tickWatch() runs every
+//                        WATCH_TICK_MS, one tick at a time, so a receipt that never arrived (V4a) and a
+//                        long run (V4d) reach Blue. Without it the watch never ticks, and start() says
+//                        so in Logs. The file keeps no timer of its own: main passes it in.
 
 const { createComposerCore } = require('./composer-core');
 const { createComposerWiring } = require('./composer-wiring');
@@ -53,6 +59,10 @@ const REASONS = Object.freeze({
   build_failed: 'the Composer could not be built',
 });
 
+// The receipt watch's grace time is 15 s (lane-watch.js RECEIPT_GRACE_MS): a tick every 5 s names a
+// missing receipt within about 20 s of the turn's end.
+const WATCH_TICK_MS = 5000;
+
 const why = (e) => sliceWhole(String((e && e.message) || e || 'error'), 200);
 
 function createComposerApp(deps) {
@@ -61,6 +71,9 @@ function createComposerApp(deps) {
   if (missing.length) throw new TypeError(`composer app needs ${missing.join(', ')}`);
   if (!d.net || typeof d.net !== 'object') throw new TypeError('composer app needs net');
   if (d.paneCalls !== null && d.paneCalls !== undefined && typeof d.paneCalls !== 'object') throw new TypeError('composer app: paneCalls must be an object or null');
+  if (d.watchTimer !== undefined && (!d.watchTimer || typeof d.watchTimer.set !== 'function' || typeof d.watchTimer.clear !== 'function')) {
+    throw new TypeError('composer app: watchTimer must have set and clear');
+  }
   const log = (line) => { try { d.log(line); } catch { /* status() still names it */ } };
 
   let built = null; // { guard, composer, wiring } once the build has passed
@@ -127,12 +140,42 @@ function createComposerApp(deps) {
     }
   }
 
+  // S80 part 2, step 4: the lane watch on main's timer. A tick that is still running when the next is
+  // due is not doubled: the next one is skipped. A throw or a rejected tick is named in Logs, and the
+  // timer goes on; nothing is retried in between.
+  let watchHandle = null;
+  let ticking = null;
+  function tick() {
+    if (ticking || !built) return ticking;
+    ticking = Promise.resolve()
+      .then(() => built.composer.core.tickWatch())
+      .catch((e) => { log(`[composer] the lane watch could not run (${why(e)})`); return null; })
+      .finally(() => { ticking = null; });
+    return ticking;
+  }
+  function startWatch() {
+    if (watchHandle !== null) return;
+    if (!d.watchTimer) { log('[composer] the lane watch has no timer, so a missing receipt or a long run is never named'); return; }
+    try { watchHandle = d.watchTimer.set(tick, WATCH_TICK_MS); } catch (e) {
+      watchHandle = null;
+      log(`[composer] the lane watch's timer could not start (${why(e)})`);
+    }
+  }
+  function stopWatch() {
+    if (watchHandle === null) return;
+    const h = watchHandle;
+    watchHandle = null;
+    try { d.watchTimer.clear(h); } catch (e) { log(`[composer] the lane watch's timer could not be cleared (${why(e)})`); }
+  }
+
   async function start() {
     if (!built) {
       const refused = build();
       if (refused) return refused;
     }
-    return built.wiring.start();
+    const r = await built.wiring.start();
+    if (r && r.ok) startWatch();
+    return r;
   }
 
   // S80 part 2, step 5: the warning's "Try again" button (main.js's composer-detector-retry, its own
@@ -198,7 +241,9 @@ function createComposerApp(deps) {
     openPane: (id) => (built ? built.wiring.openPane(id) : { ok: false, reason: 'dispatch_not_listening', detail: reason || 'the Composer is not started' }),
     closePane: (id) => (built ? built.wiring.closePane(id) : false),
     mcpConfig: (input) => needBuilt('mcpConfig').mcpConfig(input),
-    stop: async () => { if (built) await built.wiring.stop(); },
+    stop: async () => { stopWatch(); if (built) await built.wiring.stop(); },
+    watchStatus: () => (watchHandle !== null ? 'on' : 'off'),
+    tickWatch: tick,
     status: () => (built ? { state, reason, wiring: built.wiring.status() } : { state, reason }),
     core: () => (built ? built.composer.core : null),
     onPaneState,
@@ -208,4 +253,4 @@ function createComposerApp(deps) {
   };
 }
 
-module.exports = { createComposerApp, REASONS };
+module.exports = { createComposerApp, REASONS, WATCH_TICK_MS };
