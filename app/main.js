@@ -872,9 +872,13 @@ function createWindow() {
 
 app.whenReady().then(() => {
   loadStoredCredentials(); // decrypt stored credentials before any PTY can launch
+  // The profile lock comes first: a second Mako on the same profile must not clear the connected
+  // apps' files of the Mako already running (queue item 9). Only the holder clears them.
+  sessionMemoryLease = sessionMemoryMod.acquireProfileLease(app.getPath('userData'));
   // S96: nothing is remembered as on: files a crashed run left for an apps pane are removed.
   // Start-up runs before the window exists, so the line is queued for main-error (noteCredential).
-  { const cleared = appsPaneController().clearLive(); if (!cleared.ok) noteCredential(`apps pane: ${cleared.error}`); }
+  if (appsProfileHeld()) { const cleared = appsPaneController().clearLive(); if (!cleared.ok) noteCredential(`apps pane: ${cleared.error}`); }
+  else noteCredential(`apps pane: ${APPS_PROFILE_BUSY} The connected apps' files were left as they are.`);
   // S84: the morning brief and evening summary check (start-up, then every minute).
   stopDailyNotes = dailyNotes.start();
   // S79: the safe phrase reads its hash and checks it against the digest on record. A problem is
@@ -884,7 +888,6 @@ app.whenReady().then(() => {
     safePhraseOpenError = secureStoreReason(err);
     noteCredential(`[safe-phrase] the safe phrase could not be opened (${safePhraseOpenError}); Tier 3 is refused`);
   }
-  sessionMemoryLease = sessionMemoryMod.acquireProfileLease(app.getPath('userData'));
   // S08: a record still open now was never closed (a crash or a forced kill): close it as `unknown`.
   // Only the profile's session memory owner can recover records left open by an interrupted run.
   sessionMemoryCall(() => sessionMemory().closeOpen(sessionMemoryMod.STOP_REASON.UNKNOWN));
@@ -1316,6 +1319,7 @@ function killPaneTreesOnShutdown() {
 app.on('before-quit', () => { killPaneTreesOnShutdown(); });
 // S96: nothing is remembered as on. An apps pane's list, guard copy and folder go with Mako.
 app.on('before-quit', () => {
+  if (!appsProfileHeld()) return; // another Mako holds the profile: its apps' files are its own
   const cleared = appsPaneController().clearLive();
   if (!cleared.ok) tlog(`apps pane: ${cleared.error}`, 'error');
 });
@@ -3636,6 +3640,11 @@ function appsPaneController() {
 }
 // Apps panes by Mako pane id, for the close path.
 const appsPaneIds = new Map();
+// Queue item 9: only the Mako holding the profile lock (session memory's lease) touches the
+// connected apps' files. A second Mako on the same profile clears nothing, saves no app choice and
+// opens no apps pane, and says so in plain words.
+const APPS_PROFILE_BUSY = 'Another Mako is already open on this profile, so this one leaves connected apps alone. Close the other Mako, then start this one again.';
+function appsProfileHeld() { return sessionMemoryLease?.ok === true; }
 function refuseAppsPane(id, message) {
   pendingPaneIds.delete(id);
   const line = `Apps pane refused: ${message}`;
@@ -3691,6 +3700,7 @@ function closeAppsPanesFromMain(keys) {
   return closed;
 }
 handleTrustedIpc('apps-choice-save', async (req) => {
+  if (!appsProfileHeld()) return { ok: false, error: `${APPS_PROFILE_BUSY} Your app choice was not saved.` };
   const res = await appsPaneController().saveChoice(req);
   if (!res || res.ok !== true) return res;
   const { closePanes, ...rest } = res;
@@ -3701,6 +3711,7 @@ handleTrustedIpc('apps-pane-open', async (id, req) => {
   if (!appsPaneController().takeGesture('open')) {
     return refuseAppsPane(id, 'Only your own click on "Open apps pane" in Mako opens the apps pane.');
   }
+  if (!appsProfileHeld()) return refuseAppsPane(id, APPS_PROFILE_BUSY);
   if (!pendingPaneIds.has(id)) return refuseAppsPane(id, 'Mako has no reserved pane for it.');
   if (ptys.has(id) || appsPaneIds.has(id)) return refuseAppsPane(id, 'That pane is already running.');
   const key = `apps-${id}`;
