@@ -258,8 +258,9 @@
       : listError === 'missing' ? "your projects folder wasn't found"
         : listError === 'failed' ? "Mako couldn't list your projects (see Logs)"
           : 'there is no project open yet';
-    return `${label} needs a project, and ${why}. To add one, put the project's folder (a Git `
-      + 'repository) inside your projects folder, or pick another projects folder with 📁 at the top, then click ⟳.';
+    // At most 240 characters: shell.showNotice cuts longer text (agent-list.test.js checks it).
+    return `${label} needs a project, and ${why}. To add one, put its folder (a Git repository) in `
+      + 'your projects folder, or pick another projects folder with 📁 at the top, then click ⟳.';
   }
 
   const api = {
