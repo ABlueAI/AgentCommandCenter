@@ -13,7 +13,7 @@ is S48 in [docs/PLAN-1.1.md](PLAN-1.1.md), and the open-source record is
 |---|---|---|
 | **Task note** (`node scripts/vault-memory.js note`) | The PC where an agent finished a task | Pulls, then writes one note per finished task to its project's `Mako/Projects/<project>/Tasks/<year-month>/`. The note is keyed by the task's PR (or `--task <id>`), so running it again updates the same note, and it replaces a note the tidy wrote for that PR. It then commits that file, pulls with rebase and pushes. |
 | **Nightly tidy** (`tidy`, scheduled task "Mako vault tidy", 02:17) | H1 | Pulls the vault. Writes a note for every PR merged in the configured repositories that has none yet (each repository keeps its own place); this covers cloud sessions, which don't write to the vault. Rebuilds each project's `Memory.md`, `Decisions.md` and `Handoff.md` from that project's notes only. Writes `Mako/System/Nightly/<date>.md`. Commits `Mako/` and pushes. |
-| **Morning check** (`check`, scheduled task "Mako vault check", 07:43) | H1, and the PC Blue edits the vault on (it reads the report the sync pulled), so a failed night toasts on the PC he uses | Fails if today's nightly report is missing, failed, or couldn't be pushed. |
+| **Morning check** (`check`, scheduled task "Mako vault check", 07:43) | H1, and the PC Blue edits the vault on (it reads the report the sync pulled), so a failed night toasts on the PC he uses | Fails if today's nightly report is missing, failed, or couldn't be pushed. On a PC whose sync hasn't pulled the report yet (after a night asleep, the check and the sync start together on waking), it fetches and reads the report from the vault repository instead, without changing the PC's files or branch; a fetch that fails says so, never "the tidy didn't run" (issue #812). |
 | **Sync** (`sync`, scheduled task "Mako vault sync", every 15 minutes and at sign-in) | The PC Blue edits the vault on | Commits every changed text note under `Mako/` (`.md`, `.canvas`, `.base`, `.json`, `.jsonl`, `.txt`) and the vault's own files (`AGENTS.md`, `CLAUDE.md`, `.gitignore`; S13's `Mako index.md` stays local, since it links private notes), pulls with rebase only when the remote has something new, and pushes, so his edits there reach H1 and the cloud. Nothing else is ever committed: his private notes, every picture, video and other file, and `Mako/Briefs/` and `Mako/Summaries/` stay on his PCs, and the sync says how many files it left out. |
 | **Recall** (`recall <words> --project <name>`) | Any PC, or a cloud session's read-only clone | Keyword search over `Mako/Shared/` and that one project's folder, never another project's or anything outside `Mako/`: every word must match, and results are ranked by how often the words appear, then newest first. A search with no hit is logged as a *recall miss*. |
 | **Scan** (`scan`) | Before a vault's first commit | Lists files under `Mako/` and the vault's own files that look like they hold a credential, reading every file in full (binary and UTF-16 ones too). |
@@ -180,8 +180,9 @@ Toasts carry fixed text only, never a path, a title or vault text.
   written. A sync or tidy refuses to commit a file with one, and pushes nothing. Every changed
   file is read in full, whatever its size or encoding (UTF-8, UTF-16 and binary).
 - **Commits made by hand.** Before every pull and again before every push, the commits waiting to
-  go up are checked: a file the sync never carries, a link or a submodule refuses the run, and each
-  outgoing note is scanned for credentials as it stands at HEAD. Checking before the pull matters:
+  go up are checked: a file the sync never carries, a link or a submodule refuses the run, and
+  every version of a file that an outgoing commit adds or changes is scanned for credentials, so a
+  key one commit added and a later one cleaned is still refused (issue #814). Checking before the pull matters:
   replaying a hand commit of a private note, then the commit that untracked it, would overwrite
   the PC's newer copy and delete it. The fix the message gives is `git reset --soft @{u}`, which
   keeps the files on the PC. A pull may bring in the removal of a non-note file once this clone's
@@ -224,7 +225,13 @@ Toasts carry fixed text only, never a path, a title or vault text.
   file itself, is a link, the write is refused and Blue is told. A link could otherwise send a
   note onto his private notes or anywhere on the PC. Remove the link from `mako-vault`.
 - **Where the vault can be.** The vault must be the top of a Git clone. The scripts refuse a
-  folder inside this public repository, and a clone whose remote is this repository.
+  folder inside this public repository, and a clone whose remote is this repository; every
+  `scripts/vault-memory.js` run also refuses a clone with any remote URL (fetch or push, on any
+  remote) at this repository (issue #744).
+- **Pushes send one branch.** Every push names its target: `HEAD` to the current branch's upstream,
+  which must be a branch on `origin`, with no tags and no submodules, so no `push.default`, push
+  refspec or tag setting in the vault's own Git config sends anything the checks didn't read. A
+  mirroring `origin` (`remote.origin.mirror`) is refused (issue #823).
 - **Conflicts.** A conflicting pull is aborted (`git rebase --abort`); nothing is force-pushed.
   The local commit waits, and Blue is told. A network failure clears itself on the next sync; a
   real conflict fails every sync until it is resolved by hand (step 56 says how). A file left

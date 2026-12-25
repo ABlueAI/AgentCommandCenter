@@ -228,6 +228,33 @@ test('core: missing nights are counted from the first night, at most a week back
   assert.equal(core.missingNights({ today: '2026-12-30', firstNight: '2026-12-01', nightlyDates: [] }).length, 7);
 });
 
+// Issue #894: git's output past what one call reads gives a plain reason, not a bare "spawnSync git
+// ENOBUFS"; the limit is 64 MB (Node's own default, 1 MB, was hit by a large unpushed range).
+test('git: output past the limit fails with a plain reason; the limit is 64 MB, and output under it is read whole', () => {
+  const dir = tempDir('enobufs');
+  git(dir, 'init', '-q');
+  // About 1.1 MB of listing, more than Node's 1 MB default: 11,000 files with 100-character names.
+  const names = [];
+  for (let i = 0; i < 11000; i += 1) names.push(`${String(i).padStart(6, '0')}-${'n'.repeat(93)}.md`);
+  for (const n of names) fs.writeFileSync(path.join(dir, n), '');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'many files');
+  assert.equal(vm.GIT_MAX_BUFFER, 64 * 1024 * 1024);
+  const whole = vm.git(dir, ['ls-tree', '-r', '--name-only', 'HEAD']);
+  assert.equal(whole.status, 0, whole.stderr);
+  assert.ok(whole.stdout.length > 1024 * 1024, `the listing is over 1 MB (${whole.stdout.length} characters)`);
+  assert.equal(whole.stdout.trim().split('\n').length, names.length, 'every file is listed, none cut');
+  const cut = vm.git(dir, ['ls-tree', '-r', '--name-only', 'HEAD'], { maxBuffer: 1024 * 1024 });
+  assert.equal(cut.status, -1);
+  assert.match(cut.stderr, /^git ls-tree printed more than the 1 MB vault memory reads \(too many commits or files waiting to check at once\), so it was not read \(ENOBUFS\)$/);
+  assert.throws(() => vm.git(dir, ['ls-tree', '-r', '--name-only', 'HEAD'], { maxBuffer: 1024 * 1024, allowFail: false }),
+    /^Error: git ls-tree failed: git ls-tree printed more than the 1 MB vault memory reads/);
+  // Any other failure keeps git's own words.
+  const other = vm.git(dir, ['rev-parse', '--verify', 'no-such-branch']);
+  assert.notEqual(other.status, 0);
+  assert.doesNotMatch(other.stderr, /ENOBUFS/);
+});
+
 test('core: recall needs every word and ranks by matches, then newest', () => {
   const files = [
     { path: 'a.md', text: '---\ndate: "2026-12-01"\ntitle: "A"\n---\nvault vault memory' },
@@ -951,6 +978,147 @@ test('check: ok after a passing night; not ok when the night has no report', asy
   assert.match(ok.out, /: ok\./);
 });
 
+test('check: a PC whose sync has not pulled the night\'s report reads it from the vault repository (#812)', async () => {
+  const v = makeVault();
+  const pc2 = v.clone('pc2');
+  const cfg = path.join(v.root, 'pc2.json');
+  fs.writeFileSync(cfg, JSON.stringify({ vault: pc2, harvestRepos: [] }));
+  const before = await run(['check'], { config: cfg });
+  assert.equal(before.code, 1, 'no tidy yet: not in the repository either');
+  assert.match(before.out, /no nightly report/);
+  assert.equal((await run(['tidy'], v)).code, 0);
+  const rel = `Mako/System/Nightly/${core.localDate(NOON)}.md`;
+  assert.equal(fs.existsSync(path.join(pc2, ...rel.split('/'))), false, 'pc2 has not pulled it');
+  const head = git(pc2, 'rev-parse', 'HEAD');
+  const ok = await run(['check'], { config: cfg });
+  assert.equal(ok.code, 0, ok.out);
+  assert.match(ok.out, /: ok \(read from the vault repository/);
+  assert.equal(git(pc2, 'rev-parse', 'HEAD'), head, 'the check only fetches: the branch stays where it was');
+  assert.equal(fs.existsSync(path.join(pc2, ...rel.split('/'))), false, 'and no working file changes');
+  // A failed night in the repository is reported from there too.
+  const failedNight = read(v.vault, rel).replace(/^result: *"?ok"? *\r?$/m, 'result: failed');
+  assert.notEqual(failedNight, read(v.vault, rel), 'the report has a "result: ok" line to change');
+  fs.writeFileSync(path.join(v.vault, ...rel.split('/')), failedNight);
+  git(v.vault, 'commit', '--quiet', '-am', 'failed night');
+  git(v.vault, 'push', '--quiet');
+  const bad = await run(['check'], { config: cfg });
+  assert.equal(bad.code, 1);
+  assert.match(bad.out, /nightly report says "failed"/);
+  // A fetch that fails says so, never "the tidy didn't run".
+  git(pc2, 'remote', 'set-url', 'origin', path.join(v.root, 'gone.git'));
+  const gone = await run(['check'], { config: cfg });
+  assert.equal(gone.code, 1);
+  assert.match(gone.out, /no nightly report for \S+ on this PC, and the vault repository could not be fetched/);
+});
+
+test('check: a vault it cannot look in says why, never "the tidy didn\'t run"; a busy lock is waited for (#812)', async () => {
+  const v = makeVault();
+  const date = core.localDate(NOON);
+  git(v.vault, 'config', '--unset', 'branch.main.merge');
+  const noUp = await run(['check'], v);
+  assert.equal(noUp.code, 1);
+  assert.match(noUp.out, /could not be looked in: the vault's branch has no upstream branch/);
+  assert.doesNotMatch(noUp.out, /tidy didn't run/);
+  git(v.vault, 'config', 'branch.main.merge', 'refs/heads/main');
+  // A sync holding the lock: the check waits for it, then reads the report the repository has.
+  const pc2 = v.clone('pc2');
+  const cfg = path.join(v.root, 'pc2.json');
+  fs.writeFileSync(cfg, JSON.stringify({ vault: pc2, harvestRepos: [] }));
+  assert.equal((await run(['tidy'], v)).code, 0);
+  const lock = path.join(pc2, '.git', 'mako-vault-memory.lock');
+  fs.writeFileSync(lock, '{}');
+  let waited = 0;
+  const ok = await run(['check'], { config: cfg }, { deps: { sleep: async () => { waited++; fs.rmSync(lock, { force: true }); } } });
+  assert.equal(ok.code, 0, ok.out + ok.err);
+  assert.equal(waited, 1);
+  assert.match(ok.out, /read from the vault repository/);
+  // A lock that stays busy is reported as such.
+  fs.writeFileSync(lock, '{}');
+  const busy = await run(['check', '--date', date], { config: cfg });
+  fs.rmSync(lock, { force: true });
+  assert.equal(busy.code, 1);
+  assert.match(busy.out, /a vault sync was running/);
+  // A vault with no remote at all has nowhere else to look: the plain message stays.
+  git(pc2, 'remote', 'remove', 'origin');
+  assert.match((await run(['check'], { config: cfg })).out, /no nightly report for \S+: the tidy didn't run/);
+});
+
+test('every remote URL counts: a second remote or a push URL at the public repository is refused (#744)', async () => {
+  const v = makeVault();
+  git(v.vault, 'remote', 'add', 'backup', 'https://github.com/ABlueAI/AgentCommandCenter.git');
+  const second = await run(['sync'], v);
+  assert.equal(second.code, 1);
+  assert.match(second.err, /remote is the public Mako repository \(remote "backup"\)/);
+  git(v.vault, 'remote', 'remove', 'backup');
+  git(v.vault, 'remote', 'set-url', '--push', 'origin', 'git@github.com:ABlueAI/AgentCommandCenter.git');
+  const pushUrl = await run(['sync'], v);
+  assert.equal(pushUrl.code, 1);
+  assert.match(pushUrl.err, /remote "origin", its push URL/);
+  assert.match((await run(['check'], v)).err, /its push URL/, 'the check refuses it too');
+  git(v.vault, 'config', '--unset', 'remote.origin.pushurl');
+  git(v.vault, 'remote', 'set-url', '--add', 'origin', 'https://github.com/ablueai/agentcommandcenter');
+  assert.match((await run(['sync'], v)).err, /remote is the public Mako repository \(remote "origin"\)/, 'a second URL on origin');
+});
+
+test('sync pushes only its own branch: no other branch or tag goes with it, whatever the vault\'s Git config says (#823)', async () => {
+  const v = makeVault();
+  const remoteHas = (ref) => spawnSync('git', ['-C', v.bare, 'rev-parse', '--verify', '--quiet', ref], { encoding: 'utf8' }).stdout.trim();
+  // A side branch that the remote already has, then moved on locally; matching pushes would send it.
+  git(v.vault, 'switch', '--quiet', '-c', 'side');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'side.md'), 'side one\n');
+  git(v.vault, 'add', '.');
+  git(v.vault, 'commit', '--quiet', '-m', 'side 1');
+  git(v.vault, 'push', '--quiet', 'origin', 'side');
+  const sideOnRemote = remoteHas('refs/heads/side');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'side.md'), 'side two\n');
+  git(v.vault, 'commit', '--quiet', '-am', 'side 2');
+  git(v.vault, 'tag', '-a', '-m', 'private tag', 'kept-here');
+  git(v.vault, 'switch', '--quiet', 'main');
+  git(v.vault, 'config', 'push.default', 'matching');
+  git(v.vault, 'config', 'push.followTags', 'true');
+  git(v.vault, 'config', '--add', 'remote.origin.push', 'refs/heads/*:refs/heads/*');
+  git(v.vault, 'config', '--add', 'remote.origin.push', 'refs/tags/*:refs/tags/*');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'main.md'), 'main note\n');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(remoteHas('refs/heads/main'), git(v.vault, 'rev-parse', 'HEAD'), 'main went');
+  assert.equal(remoteHas('refs/heads/side'), sideOnRemote, 'the side branch did not move');
+  assert.equal(remoteHas('refs/tags/kept-here'), '', 'the tag stayed on the PC');
+  // A branch that tracks a branch on another remote, or a mirroring origin, is refused before any push.
+  const otherBare = path.join(v.root, 'other.git');
+  fs.mkdirSync(otherBare);
+  git(otherBare, 'init', '--bare', '--quiet');
+  git(v.vault, 'remote', 'add', 'other', otherBare);
+  git(v.vault, 'push', '--quiet', 'other', 'main');
+  git(v.vault, 'fetch', '--quiet', 'other');
+  git(v.vault, 'config', 'branch.main.remote', 'other');
+  const mainOnRemote = remoteHas('refs/heads/main');
+  const headBefore = git(v.vault, 'rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'main.md'), 'main note 2\n');
+  const elsewhere = await run(['sync'], v);
+  assert.equal(elsewhere.code, 1);
+  assert.match(elsewhere.err, /not a branch on "origin"/);
+  assert.equal(git(v.vault, 'rev-parse', 'HEAD'), headBefore, 'refused before anything was committed or pulled');
+  assert.equal(remoteHas('refs/heads/main'), mainOnRemote, 'nothing reached the vault repository');
+  // The morning check refuses to read a report from a branch that isn't on origin, and says why.
+  const chk = await run(['check', '--date', '2030-01-01'], v);
+  assert.equal(chk.code, 1);
+  assert.match(chk.out, /could not be looked in: .*not a branch on "origin"/);
+  assert.doesNotMatch(chk.out, /tidy didn't run/);
+  git(v.vault, 'config', 'branch.main.remote', 'origin');
+  for (const form of ['true', 'bare']) {
+    if (form === 'bare') {
+      // A "mirror" line with no value, which Git reads as true.
+      git(v.vault, 'config', '--unset', 'remote.origin.mirror');
+      fs.appendFileSync(path.join(v.vault, '.git', 'config'), '[remote "origin"]\n\tmirror\n');
+    } else git(v.vault, 'config', 'remote.origin.mirror', 'true');
+    const mirror = await run(['sync'], v);
+    assert.equal(mirror.code, 1, form);
+    assert.match(mirror.err, /remote\.origin\.mirror/, form);
+  }
+  assert.equal(remoteHas('refs/heads/side'), sideOnRemote);
+});
+
 test('recall: finds notes by keyword and prints the privacy warning; --no-log logs nothing', async () => {
   const v = makeVault();
   await run(['note', '--title', 'Deploy keys', '--task', 'k', '--project', 'Mako', '--outcome', 'One deploy key per PC.', '--no-sync'], v);
@@ -1300,6 +1468,123 @@ test('sync: a commit made by hand is scanned for credentials and links before it
   assert.equal(git(v.bare, 'rev-parse', 'main'), before);
 });
 
+test('sync: a credential a hand commit added and a later commit removed is still refused before the push (#814)', async () => {
+  const v = makeVault();
+  const before = git(v.bare, 'rev-parse', 'main');
+  const f = path.join(v.vault, 'Mako', 'Shared', 'key.md');
+  fs.writeFileSync(f, 'ghp_' + 'k'.repeat(36) + '\n');
+  git(v.vault, 'add', 'Mako/Shared/key.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'by hand, with a key');
+  fs.writeFileSync(f, 'cleaned\n');
+  git(v.vault, 'commit', '--quiet', '-am', 'cleaned by hand');
+  // The file at HEAD is clean; the earlier commit that would go with it is not.
+  for (const args of [['sync'], ['note', '--task', 't', '--project', 'Mako', '--title', 'T', '--outcome', 'o']]) {
+    const r = await run(args, v);
+    assert.notEqual(r.code, 0, args[0]);
+    assert.match(r.err + r.out, /Refused to push Mako\/Shared\/key\.md: a commit waiting to go to the vault repository holds what looks like a credential \(.+\), even if a later commit removed it/, args[0]);
+    assert.equal(git(v.bare, 'rev-parse', 'main'), before, `${args[0]}: nothing was pushed`);
+  }
+  // A key added and the file then deleted again is caught by the commit that added it too.
+  git(v.vault, 'reset', '--quiet', '--hard', '@{u}');
+  const g = path.join(v.vault, 'Mako', 'Shared', 'gone.md');
+  fs.writeFileSync(g, 'xoxb-' + '1'.repeat(12) + '-' + 'a'.repeat(24) + '\n');
+  git(v.vault, 'add', 'Mako/Shared/gone.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'key');
+  git(v.vault, 'rm', '--quiet', 'Mako/Shared/gone.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'removed');
+  const gone = await run(['sync'], v);
+  assert.equal(gone.code, 1);
+  assert.match(gone.err, /Refused to push Mako\/Shared\/gone\.md: a commit waiting to go/);
+  assert.equal(git(v.bare, 'rev-parse', 'main'), before);
+  // The message's own fix: undo the commits; the cleaned note then syncs.
+  git(v.vault, 'reset', '--quiet', '--soft', '@{u}');
+  git(v.vault, 'reset', '--quiet');
+  const ok = await run(['sync'], v);
+  assert.equal(ok.code, 0, ok.err);
+  assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/gone.md'), 'the removed file never reached the vault repository');
+  assert.doesNotMatch(git(v.bare, 'log', '-p', 'main'), /xoxb-|ghp_/, 'no pushed commit holds either key');
+});
+
+test('sync: outgoingBlobs reads every added or changed blob once, skips submodules, and names every path', () => {
+  const a = 'a'.repeat(40);
+  const b = 'b'.repeat(40);
+  const z = '0'.repeat(40);
+  const out = [`:000000 100644 ${z} ${a} A`, 'Mako/Shared/x.md', `:100644 100644 ${a} ${b} M`, 'Mako/Shared/x.md',
+    `\n:000000 100644 ${z} ${a} A`, 'Mako/Shared/copy.md', `:000000 160000 ${z} ${'c'.repeat(40)} A`, 'Mako/sub', ''].join('\0');
+  const { blobs, paths } = vm.outgoingBlobs(out);
+  assert.deepEqual(blobs, [{ blob: a, file: 'Mako/Shared/x.md' }, { blob: b, file: 'Mako/Shared/x.md' }]);
+  assert.deepEqual([...paths].sort(), ['Mako/Shared/copy.md', 'Mako/Shared/x.md', 'Mako/sub']);
+  assert.deepEqual(vm.outgoingBlobs('').blobs, [], 'no commits, no blobs');
+  // An entry whose blob doesn't parse (a short id, a missing field) is never dropped quietly.
+  const bad = [`:000000 100644 ${z} abc123 A`, 'Mako/Shared/short.md', `:000000 100644`, 'Mako/Shared/cut.md', ''].join('\0');
+  assert.deepEqual(vm.outgoingBlobs(bad).malformed, ['Mako/Shared/short.md', 'Mako/Shared/cut.md']);
+  assert.deepEqual(vm.unscannedFiles(['Mako/Shared/short.md', 'Mako/Shared/cut.md'], bad).sort(), ['Mako/Shared/cut.md', 'Mako/Shared/short.md'], 'a malformed entry is unscanned even though its path is listed');
+  // A file the --name-only listing names that the --raw listing doesn't is unscanned too.
+  assert.deepEqual(vm.unscannedFiles(['Mako/Shared/x.md', 'Mako/Shared/missing.md'], out), ['Mako/Shared/missing.md']);
+  assert.deepEqual(vm.unscannedFiles(['Mako/Shared/x.md', 'Mako/Shared/copy.md', 'Mako/sub'], out), [], 'every file parsed: nothing unscanned');
+});
+
+test('sync: readBlobs reads every blob through one batch run and refuses one it can\'t give whole', () => {
+  const v = makeVault();
+  const ids = ['one\n', 'two\n\nwith a blank line', Buffer.from([0, 0x0a, 0xff, 0x0a])].map((c, n) => {
+    const f = path.join(v.root, `b${n}`);
+    fs.writeFileSync(f, c);
+    return { blob: git(v.vault, 'hash-object', '-w', f), file: `Mako/Shared/b${n}.md`, want: Buffer.from(c) };
+  });
+  const got = vm.readBlobs(v.vault, ids);
+  assert.equal(got.length, 3);
+  got.forEach((g, n) => { assert.equal(g.file, ids[n].file); assert.ok(g.data.equals(ids[n].want), `blob ${n} read byte for byte`); });
+  assert.deepEqual(vm.readBlobs(v.vault, []), []);
+  assert.throws(() => vm.readBlobs(v.vault, [...ids, { blob: 'f'.repeat(40), file: 'Mako/Shared/gone.md' }]), /could not be read for the credential scan \(Mako\/Shared\/gone\.md: .*missing.*\)\. Nothing was pushed\./);
+});
+
+test('sync: 60 unpushed commits (an offline PC\'s own syncs) are scanned and pushed in one run', async () => {
+  const v = makeVault();
+  const f = path.join(v.vault, 'Mako', 'Shared', 'daily.md');
+  for (let n = 0; n < 60; n++) {
+    fs.writeFileSync(f, `version ${n}\n`);
+    git(v.vault, 'add', 'Mako/Shared/daily.md');
+    git(v.vault, 'commit', '--quiet', '-m', `offline ${n}`);
+  }
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(git(v.bare, 'show', 'main:Mako/Shared/daily.md'), 'version 59');
+});
+
+test('sync: a credential that only a merge commit added, cleaned by a later commit, is refused (#814)', async () => {
+  const v = makeVault();
+  const before = git(v.bare, 'rev-parse', 'main');
+  git(v.vault, 'checkout', '--quiet', '-b', 'side');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'side.md'), 'side\n');
+  git(v.vault, 'add', 'Mako/Shared/side.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'side');
+  git(v.vault, 'checkout', '--quiet', 'main');
+  git(v.vault, 'merge', '--quiet', '--no-ff', '--no-commit', 'side');
+  const f = path.join(v.vault, 'Mako', 'Shared', 'merged.md');
+  fs.writeFileSync(f, 'ghp_' + 'm'.repeat(36) + '\n');
+  git(v.vault, 'add', 'Mako/Shared/merged.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'merge, with a key only in the merge');
+  fs.writeFileSync(f, 'cleaned\n');
+  git(v.vault, 'commit', '--quiet', '-am', 'cleaned');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.err, /Refused to push Mako\/Shared\/merged\.md: a commit waiting to go to the vault repository holds what looks like a credential \(.+\), even if a later commit removed it/);
+  assert.equal(git(v.bare, 'rev-parse', 'main'), before, 'nothing was pushed');
+});
+
+test('sync and note: with no upstream branch the message says nothing was pulled or pushed, whichever step finds it (#814)', async () => {
+  const v = makeVault();
+  git(v.vault, 'branch', '--quiet', '--unset-upstream');
+  for (const args of [['sync'], ['note', '--task', 't', '--project', 'Mako', '--title', 'T', '--outcome', 'o'], ['tidy']]) {
+    const r = await run(args, v);
+    assert.notEqual(r.code, 0, args[0]);
+    assert.match(r.err + r.out, /Nothing was pulled or pushed: the vault's branch has no upstream branch\. Run "git push -u origin main"/, args[0]);
+    assert.doesNotMatch(r.err + r.out, /git push refused: the vault's branch|git pull failed: the vault's branch/, args[0]);
+    // The note's failure is logged with the same message (the sync's first check found it).
+    if (args[0] === 'note') assert.match(read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl'), /"stage":"push"[^\n]*Nothing was pulled or pushed: the vault's branch has no upstream branch/);
+  }
+});
+
 test('sync: only text notes go to the vault repository; pictures, videos, briefs and summaries stay on the PC and are counted', async () => {
   const v = makeVault();
   const shared = path.join(v.vault, 'Mako', 'Shared');
@@ -1382,6 +1667,27 @@ test('sync: removing more than half of the synced files at once (a renamed Mako 
   const one = await run(['sync'], v);
   assert.equal(one.code, 0, one.err);
   assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/a.md'));
+});
+
+// Issue #913: a failed listing of the tracked files keeps git's reason, so the refusals that read it
+// (the sync's two guards and the nightly tidy's report) say why, and the rename guard never counts a failed
+// listing as 0 synced files.
+test('sync: a tracked-files listing that fails gives git\'s reason, never an empty list', () => {
+  const notRepo = tempDir('not-a-repo');
+  const failed = vm.trackedFiles(notRepo);
+  assert.equal(failed.files, null);
+  assert.equal(typeof failed.reason, 'string');
+  assert.match(failed.reason, /not a git repository/i);
+  const v = makeVault();
+  const ok = vm.trackedFiles(v.vault);
+  assert.ok(Array.isArray(ok.files) && ok.files.length > 0, JSON.stringify(ok));
+  assert.equal(ok.reason, undefined);
+  // Each reader of the listing names the reason, and none turns a failure into [] or 0.
+  const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'vault-memory.js'), 'utf8');
+  assert.doesNotMatch(src, /(trackedFiles\([^)]*\)|trackedOutside\([^)]*\)|\.files)\s*\|\|/);
+  // The reason never falls back to stdout, the file list (D-142: a note's name is private).
+  assert.match(src, /reason: firstLine\(r\.stderr\) \}/);
+  assert.equal((src.match(/could not be listed \(\$\{(reason|listing\.reason|outsideReason)\}\)/g) || []).length, 3);
 });
 
 // ---------------------------------------------------------------- run

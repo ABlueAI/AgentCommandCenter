@@ -1016,7 +1016,7 @@ const LEDGER = 'admission-ledger.json';
 
       const sender = r.record.webContents;
       const trusted = { sender, senderFrame: sender.mainFrame };
-      fs.mkdirSync(path.join(projects, 'repo-review'));
+      // An old agent's sibling folder <repo>-<task>: a real worktree, made just before its remove.
       const failedWorktree = { repo, task: 'review' };
       // S73: the worktree root is under the fixture on every OS: %LOCALAPPDATA%\Mako\worktrees on
       // Windows (LOCALAPPDATA points here for this section), <userData>/agent-worktrees-non-windows
@@ -1084,7 +1084,16 @@ const LEDGER = 'admission-ledger.json';
         assert(created.ok === false && created.error === 'worktree-creation-failed'
           && r.record.mainErrors.slice(logsBefore).includes('New agent refused: worktree-creation-failed (fatal: fixture reason)'),
         `new-agent reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(created.error)})`);
-        const removed = await r.record.handled.get('remove-agent')(trusted, failedWorktree);
+        // The old path runs app/agent-remove.js's checks (real Git) before the script, which fails here.
+        const oldSibling = path.join(projects, 'repo-review');
+        realGit(['-C', repo, 'worktree', 'add', '-b', 'agent/review', oldSibling]);
+        allowReviewGit = true;
+        let removed;
+        try { removed = await r.record.handled.get('remove-agent')(trusted, failedWorktree); }
+        finally {
+          allowReviewGit = false;
+          realGit(['-C', repo, 'worktree', 'remove', '--force', oldSibling]);
+        }
         assert(removed.ok === false && removed.error === 'remove-agent refused: exit-1: fatal: fixture [31m reason second line',
           `remove-agent reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(removed.error)})`);
       } finally {
@@ -1482,11 +1491,30 @@ const LEDGER = 'admission-ledger.json';
   {
     const calls = [];
     let nextResult = { error: null, stderr: '' };
-    // A fixed PowerShell path stands in on every platform; nothing is started (execFile is stubbed).
+    // A fixed PowerShell path stands in on every platform; the script is never started (execFile is
+    // stubbed for it). Git runs for real: the old path's checks (app/agent-remove.js) read a real
+    // repository in the projects folder and its real sibling worktree <repo>-sample-task.
     const powershell = process.platform === 'win32'
       ? 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' : '/usr/bin/pwsh';
-    const r = await bootMain({}, { powershell, execFile(command, args, options, callback) {
+    const cp = require('child_process');
+    const gitBin = require('./helper-programs').path('git');
+    const top10 = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bh-remove-old-')));
+    const projects10 = path.join(top10, 'projects');
+    const repo10 = path.join(projects10, 'repo');
+    const sibling10 = path.join(projects10, 'repo-sample-task');
+    const git10 = (args, cwd) => cp.execFileSync(gitBin, ['-c', 'user.name=t', '-c', 'user.email=t@invalid', '-c', 'commit.gpgSign=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    fs.mkdirSync(repo10, { recursive: true });
+    git10(['init', '-q', '-b', 'main'], repo10);
+    fs.writeFileSync(path.join(repo10, '.gitignore'), '.env\n');
+    git10(['add', '.gitignore'], repo10);
+    git10(['commit', '-q', '-m', 'fixture'], repo10);
+    git10(['worktree', 'add', '-q', '-b', 'agent/sample-task', sibling10], repo10);
+    const userData10 = path.join(top10, 'userdata');
+    fs.mkdirSync(userData10);
+    fs.writeFileSync(path.join(userData10, 'settings.json'), JSON.stringify({ projectsRoot: projects10, selectedRepo: repo10 }));
+    const r = await bootMain({}, { userDataDir: userData10, powershell, execFile(command, args, options, callback) {
       calls.push({ command, args: args.slice(), cwd: options.cwd });
+      if (command !== powershell) return cp.execFile(command, args, options, callback);
       const { error, stderr } = nextResult;
       callback(error, '', stderr);
     } });
@@ -1494,31 +1522,37 @@ const LEDGER = 'admission-ledger.json';
     const trusted = { sender: webContents, senderFrame: webContents.mainFrame };
     const remove = handled.get('remove-agent');
     const exitError = (code) => Object.assign(new Error('Command failed'), { code });
+    const scriptCalls = () => calls.filter((c) => c.args.includes('-File'));
 
-    const ok = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
-    const scriptCall = calls.find((c) => c.args.includes('-File'));
-    assert(ok?.ok === true, 'a removal the script completes reports success');
+    const ok = await remove(trusted, { repo: repo10, task: 'sample-task' });
+    const scriptCall = scriptCalls()[0];
+    assert(ok?.ok === true, `a removal the script completes reports success (got ${JSON.stringify(ok)})`);
     assert(scriptCall && path.basename(scriptCall.args[scriptCall.args.indexOf('-File') + 1]) === 'remove-agent.ps1',
       'the handler runs scripts/remove-agent.ps1');
     assert(scriptCall && !scriptCall.args.some((a) => /^-{1,2}force$/i.test(a)), 'the handler never passes -Force');
-    assert(scriptCall?.args[scriptCall.args.indexOf('-Task') + 1] === 'sample-task' && scriptCall.cwd === r.userDataDir,
-      'the task and the repository reach the script');
+    assert(scriptCall?.args[scriptCall.args.indexOf('-Task') + 1] === 'sample-task' && scriptCall.cwd === repo10,
+      'the task and the known repository reach the script');
+    assert(scriptCall?.args[scriptCall.args.indexOf('-IgnoredDigest') + 1] === require('./agent-remove').ignoredDigest([])
+      && scriptCall?.args[scriptCall.args.indexOf('-IgnoredCount') + 1] === '0',
+      'the script gets the digest and count of the ignored paths Mako saw (none here)');
+    assert(calls.indexOf(scriptCall) > 0 && calls.slice(0, calls.indexOf(scriptCall)).some((c) => c.args.includes('status')),
+      'Mako reads the folder\'s status with Git before the script runs');
 
     const reason = 'Not removed: the worktree has 2 uncommitted or untracked files and 1 commit not on any '
       + 'remote branch. Commit and push that work, then remove it again. Worktree: C:\\x\\repo-sample-task';
     nextResult = { error: exitError(3), stderr: 'warning: a Git warning first\r\n' + reason + '\r\n' };
-    const refused = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    const refused = await remove(trusted, { repo: repo10, task: 'sample-task' });
     assert(refused?.ok === false && refused.error === 'remove-agent refused: ' + reason,
       'exit 3 is shown as the script\'s own reason, with the counts and without the exit code');
     assert(r.record.mainErrors.includes(refused.error), 'the refusal also reaches the window');
 
     nextResult = { error: exitError(1), stderr: 'Could not remove the worktree.\r\n' };
-    const failed = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    const failed = await remove(trusted, { repo: repo10, task: 'sample-task' });
     assert(failed?.ok === false && failed.error === 'remove-agent refused: exit-1: Could not remove the worktree.',
       'any other failure keeps the exit code and the helper\'s words');
 
     nextResult = { error: exitError(3), stderr: 'no reason line\r\n' };
-    const noReason = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    const noReason = await remove(trusted, { repo: repo10, task: 'sample-task' });
     assert(noReason?.ok === false && noReason.error === 'remove-agent refused: exit-3: no reason line',
       'exit 3 without the reason line is still a visible refusal');
 
@@ -1526,18 +1560,18 @@ const LEDGER = 'admission-ledger.json';
     // no lone half reaches the log as U+FFFD. Each cut point below lands between the pair's halves.
     const loneHalf = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
     nextResult = { error: exitError(1), stderr: 'h'.repeat(299) + '\u{1F988}tail\r\n' };
-    const cutDetail = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    const cutDetail = await remove(trusted, { repo: repo10, task: 'sample-task' });
     assert(cutDetail?.ok === false && cutDetail.error === 'remove-agent refused: exit-1: ' + 'h'.repeat(299)
       && !loneHalf.test(cutDetail.error),
       'a helper\'s detail cut at 300 code units drops an emoji it would split (issue #616)');
     const cutReasonText = 'Not removed: ' + 'r'.repeat(386) + '\u{1F988}tail';
     nextResult = { error: exitError(3), stderr: cutReasonText + '\r\n' };
-    const cutReason = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    const cutReason = await remove(trusted, { repo: repo10, task: 'sample-task' });
     assert(cutReason?.ok === false && cutReason.error === 'remove-agent refused: ' + cutReasonText.slice(0, 399)
       && !loneHalf.test(cutReason.error),
       'the exit-3 reason cut at 400 code units drops an emoji it would split (issue #616)');
     nextResult = { error: exitError(1), stderr: 'h'.repeat(298) + '\u{1F988}\r\n' };
-    const wholeEmoji = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    const wholeEmoji = await remove(trusted, { repo: repo10, task: 'sample-task' });
     assert(wholeEmoji?.ok === false && wholeEmoji.error.endsWith('h'.repeat(298) + '\u{1F988}'),
       'an emoji that fits whole inside the bound is kept (issue #616)');
 
@@ -1554,6 +1588,22 @@ const LEDGER = 'admission-ledger.json';
         `remove by id refuses ${label}, visibly (got ${JSON.stringify(res)})`);
     }
     assert(calls.length === before, 'and no Git or PowerShell runs for any of them');
+
+    // The old path refuses, before the script, a repository Mako doesn't know and a file Git ignores.
+    const beforeOld = calls.length;
+    const unknown = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    assert(unknown?.ok === false && /^remove-agent refused: /.test(unknown.error) && calls.length === beforeOld,
+      `the old path refuses a repository that is not in the projects folder, with no Git or PowerShell call (got ${JSON.stringify(unknown)})`);
+    fs.writeFileSync(path.join(sibling10, '.env'), 'E=1\n');
+    const scriptsBefore = scriptCalls().length;
+    const envRefused = await remove(trusted, { repo: repo10, task: 'sample-task' });
+    assert(envRefused?.ok === false && /files Git ignores that Remove would delete: \.env/.test(envRefused.error)
+      && scriptCalls().length === scriptsBefore && fs.existsSync(path.join(sibling10, '.env')),
+      `the old path refuses an ignored .env by name, and the script never runs (got ${JSON.stringify(envRefused)})`);
+    try { git10(['worktree', 'remove', '--force', sibling10], repo10); } catch { /* removed with the folder below */ }
+    // Only the projects folder goes: on Windows the booted main still holds userdata's
+    // session-memory-lock.sqlite (EBUSY), so userdata is left like bootMain's own temp folders.
+    fs.rmSync(projects10, { recursive: true, force: true });
   }
 
   process.stdout.write('\nadmission-main-startup: ' + passed + ' passed, ' + failed + ' failed\n');
