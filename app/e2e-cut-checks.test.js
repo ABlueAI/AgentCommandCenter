@@ -64,7 +64,8 @@ process.stdout.write('\nthe isolated profile\n');
   const preloadPath = require.resolve('./e2e/isolated-profile.js');
   const saved = require.cache[electronPath];
   const env = {};
-  for (const k of ['MAKO_E2E_APPDATA', 'MAKO_E2E_HOME', 'MAKO_E2E_FAKE_MEDIA']) env[k] = process.env[k];
+  for (const k of ['MAKO_E2E_APPDATA', 'MAKO_E2E_HOME', 'MAKO_E2E_FAKE_MEDIA', 'MAKO_E2E_GITHUB_PULLS']) env[k] = process.env[k];
+  const savedFetch = globalThis.fetch;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-e2e-'));
   const other = fs.mkdtempSync(path.join(os.tmpdir(), 'not-e2e-'));
   fs.mkdirSync(path.join(tmp, 'appdata')); fs.mkdirSync(path.join(tmp, 'home'));
@@ -101,6 +102,7 @@ process.stdout.write('\nthe isolated profile\n');
       assert(!r.ok && Object.keys(r.calls.paths).length === 0, `refuses ${name}, changing nothing (${r.error || 'loaded'})`);
     }
   } finally {
+    globalThis.fetch = savedFetch;
     if (saved) require.cache[electronPath] = saved; else delete require.cache[electronPath];
     delete require.cache[preloadPath];
     for (const [k, v] of Object.entries(env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
@@ -109,11 +111,92 @@ process.stdout.write('\nthe isolated profile\n');
   }
 }
 
+// S62's restart check (review run 3 on #856): GitHub's closed-PR listing of Mako's own repository is
+// answered from a fixture only when MAKO_E2E_GITHUB_PULLS names one; every other GitHub URL stays
+// refused, and without the variable the listing is refused too.
+const fixtureChecked = (async () => {
+  const electronPath = require.resolve('electron');
+  const preloadPath = require.resolve('./e2e/isolated-profile.js');
+  const saved = require.cache[electronPath];
+  const env = {};
+  for (const k of ['MAKO_E2E_APPDATA', 'MAKO_E2E_HOME', 'MAKO_E2E_FAKE_MEDIA', 'MAKO_E2E_GITHUB_PULLS']) env[k] = process.env[k];
+  const savedFetch = globalThis.fetch;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-e2e-'));
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'not-e2e-'));
+  fs.mkdirSync(path.join(tmp, 'appdata')); fs.mkdirSync(path.join(tmp, 'home'));
+  const load = (vars) => {
+    const calls = { paths: {}, switches: [] };
+    require.cache[electronPath] = { id: electronPath, filename: electronPath, loaded: true, exports: { app: {
+      setPath: (k, v) => { calls.paths[k] = v; },
+      commandLine: { appendSwitch: (sw) => calls.switches.push(sw) },
+    } } };
+    delete require.cache[preloadPath];
+    for (const k of Object.keys(env)) delete process.env[k];
+    Object.assign(process.env, vars);
+    try { require(preloadPath); return { ok: true, calls }; } catch (e) { return { ok: false, error: e.message, calls }; }
+  };
+  const pullsUrl = 'https://api.github.com/repos/ABlueAI/AgentCommandCenter/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1';
+  const base = { MAKO_E2E_APPDATA: path.join(tmp, 'appdata'), MAKO_E2E_HOME: path.join(tmp, 'home') };
+  const fixture = path.join(tmp, 'pulls.json');
+  fs.writeFileSync(fixture, JSON.stringify([{ number: 9000011 }]));
+  const outcome = (p) => p.then(async (res) => `ok ${res.status} ${JSON.stringify(await res.json())}`, (e) => `refused ${e.message}`);
+  process.stdout.write('\nthe isolated profile: the GitHub pulls fixture\n');
+  try {
+    globalThis.fetch = () => Promise.resolve(new Response('[]', { status: 200 }));
+    const off = load(base);
+    assert(off.ok && /^refused .*no network/.test(await outcome(globalThis.fetch(pullsUrl))), 'without MAKO_E2E_GITHUB_PULLS the closed-PR listing is refused');
+    globalThis.fetch = () => Promise.resolve(new Response('"real"', { status: 200 }));
+    const on = load(Object.assign({ MAKO_E2E_GITHUB_PULLS: fixture }, base));
+    assert(on.ok, `it loads with a fixture inside the scenario folder (${on.error || 'ok'})`);
+    assert(await outcome(globalThis.fetch(pullsUrl)) === 'ok 200 [{"number":9000011}]', 'with it, the closed-PR listing is answered from the fixture');
+    for (const url of [
+      'https://api.github.com/repos/ABlueAI/AgentCommandCenter/pulls?state=open&per_page=100',
+      'https://api.github.com/repos/ABlueAI/AgentCommandCenter/commits?per_page=100',
+      'https://api.github.com/repos/someone/else/pulls?state=closed&per_page=100',
+      'https://api.github.com/user',
+    ]) {
+      assert(/^refused .*no network/.test(await outcome(globalThis.fetch(url))), `and still refuses ${url.replace('https://api.github.com', '')}`);
+    }
+    assert(await outcome(globalThis.fetch('https://example.invalid/')) === 'ok 200 "real"', 'and leaves other hosts to the real fetch');
+    fs.writeFileSync(fixture, '{"not":"a list"}');
+    assert(/^refused .*fixture could not be read/.test(await outcome(globalThis.fetch(pullsUrl))), 'a fixture that is not a JSON list fails the fetch visibly');
+    fs.writeFileSync(path.join(other, 'pulls.json'), '[]');
+    for (const [name, v] of Object.entries({ 'a relative fixture path': 'pulls.json', 'a fixture outside mako-e2e-': path.join(other, 'pulls.json'), 'a missing fixture': path.join(tmp, 'nope.json'), 'a folder as fixture': path.join(tmp, 'home') })) {
+      globalThis.fetch = savedFetch;
+      const r = load(Object.assign({ MAKO_E2E_GITHUB_PULLS: v }, base));
+      assert(!r.ok && Object.keys(r.calls.paths).length === 0, `refuses ${name}, changing nothing (${r.error || 'loaded'})`);
+    }
+  } finally {
+    globalThis.fetch = savedFetch;
+    if (saved) require.cache[electronPath] = saved; else delete require.cache[electronPath];
+    delete require.cache[preloadPath];
+    for (const [k, v] of Object.entries(env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(other, { recursive: true, force: true });
+  }
+})();
+
 process.stdout.write('\nthe scenarios\n');
 const ids = SCENARIOS.map((s) => s.id);
 assert(new Set(ids).size === ids.length, 'scenario ids are unique');
-assert(SCENARIOS.every((s) => typeof s.run === 'function' && Array.isArray(s.steps) && s.steps.length > 0 && typeof s.title === 'string'),
-  'every scenario has a title, its checklist steps and a run function');
+assert(SCENARIOS.every((s) => typeof s.run === 'function' && Array.isArray(s.steps) && typeof s.title === 'string'
+  && (s.steps.length > 0 || (Array.isArray(s.rows) && s.rows.length > 0))),
+  'every scenario has a title, its checklist steps (or, for a plan row\'s running-app check, its rows) and a run function');
+// S62 (D-168's audit; worker E's line approved with #738): a scenario that names plan rows instead of
+// checklist steps checks a row's "Done when" in the running app. Each row it names is in
+// docs/PLAN-1.1.md, and that row's line names the scenario, so the row's DONE mark can't lose it quietly.
+{
+  const plan = read('docs/PLAN-1.1.md');
+  const rowScenarios = SCENARIOS.filter((s) => Array.isArray(s.rows) && s.rows.length > 0);
+  assert(rowScenarios.some((s) => s.id === 'merge-history-after-restart' && s.rows.join() === 'S62'),
+    'S62 has its running-app scenario, merge-history-after-restart');
+  for (const s of rowScenarios) {
+    for (const row of s.rows) {
+      const line = plan.split('\n').find((l) => l.startsWith(`| ${row} |`)) || '';
+      assert(line.includes(`\`${s.id}\``), `docs/PLAN-1.1.md row ${row} names the \`${s.id}\` scenario`);
+    }
+  }
+}
 {
   const excused = (l) => EXPECTED_MAIN_ERRORS.some((re) => re.test(l));
   assert(excused('[main error] [audio-permission] denied check: untrusted-document (audio)')
@@ -273,7 +356,10 @@ process.stdout.write('\nthe window icon (step 45)\n');
   assert(crypto.createHash('sha256').update(ico).digest('hex') === ICO_SHA256, 'assets/mako.ico is the icon on main when S74 pinned it (SHA-256); a new icon updates this pin on purpose');
 }
 
-mainErrorsChecked.catch((error) => assert(false, `mainErrors threw: ${error && error.message}`)).finally(() => {
+Promise.all([
+  mainErrorsChecked.catch((error) => assert(false, `mainErrors threw: ${error && error.message}`)),
+  fixtureChecked.catch((error) => assert(false, `the pulls fixture check threw: ${error && error.message}`)),
+]).finally(() => {
   process.stdout.write(`\ne2e-cut-checks: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 });

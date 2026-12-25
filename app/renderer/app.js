@@ -551,6 +551,27 @@ function ptyWriteChunked(id, data) {
   }
 }
 
+// S80 part 2: main asks for a Composer lane's pane with a request id and a short label only. The
+// pane is a plain Claude pane in the renderer's eyes; main holds what runs in it (lane-launch.js) and
+// builds the launch in pty-start (lane-pty-start.js). A malformed request is refused in Logs, and
+// main's request then expires, which tells the lane it never started.
+const COMPOSER_LANE_REQUEST = /^[0-9a-f]{32}$/;
+function openComposerLane(msg) {
+  if (!msg || typeof msg !== 'object' || typeof msg.request_id !== 'string' || !COMPOSER_LANE_REQUEST.test(msg.request_id)) {
+    appendLog('[composer] a lane pane request was refused: it has no valid request id\n');
+    return null;
+  }
+  const label = typeof msg.label === 'string' ? msg.label.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 80) : 'lane';
+  const laneOpts = { cli: 'claude', title: `Composer · ${label}`, laneRequestId: msg.request_id };
+  // S10: at Maximum a Claude pane goes to a cloud session. A lane is the Composer's, not Blue's click,
+  // so no cloud session is opened for it: it is refused here (main refuses it first, by name).
+  if (window.ccAuthorityChoice.routeLaunch(laneOpts, state.authority) === 'cloud') {
+    appendLog('[composer] a lane pane was not started: Maximum runs no local Claude pane, and a lane opens no cloud session\n');
+    return null;
+  }
+  return openInAppTerminal(laneOpts);
+}
+
 async function openInAppTerminal(opts = {}) {
   // S19: nothing new starts while Pause all is on (pause-all.js says so in Logs and the banner).
   // Every launch and resume path funnels through here (New agent, Resume and Start fresh, the
@@ -572,6 +593,8 @@ async function openInAppTerminal(opts = {}) {
     return;
   }
   const { worktree, title, claudeVideoScout } = opts;
+  // S80 part 2: a Composer lane's pane names main's launch request and sends nothing else to pty-start.
+  const laneRequestId = typeof opts.laneRequestId === 'string' ? opts.laneRequestId : null;
   const cli = appsPane ? 'claude' : (opts.cli || opts.agent || null);
   const role = !appsPane && (opts.role && ROLES[opts.role]) ? opts.role : null;
   // The return value is the pane id (or null when no pane was made), which the Dockview host needs.
@@ -1081,6 +1104,7 @@ async function openInAppTerminal(opts = {}) {
   ptyRequested = true;
   const startResult = appsPane
     ? cc.appsPaneOpen(id, { repo: appsPane.repo, cols: term.cols, rows: term.rows })
+    : laneRequestId ? cc.ptyStartLane(id, laneRequestId, { cols: term.cols, rows: term.rows })
     : cc.ptyStart(id, { cwd: worktree, cli, role, authority: state.authority, resumeSessionId: opts.resumeSessionId, model: opts.model, effort: opts.effort, initialPrompt: opts.initialPrompt, videoScout: opts.videoScout, videoUrl: opts.videoUrl, videoModel: opts.videoModel, mediaResolution: opts.mediaResolution, analysisMode: opts.analysisMode, startOffset: opts.startOffset, endOffset: opts.endOffset, sliceRanges: opts.sliceRanges, analysisFocus: opts.analysisFocus, cols: term.cols, rows: term.rows });
   // A refused or rejected start must not leave a Dockview panel behind: the panel would be a ghost
   // host for a terminal that never ran, and a later Save would persist it. Convergence goes through
@@ -1864,6 +1888,8 @@ function fillGeneralSettings() {
 }
 function startShell(settings) {
   storedSharkView = settings ? settings.uiSharkView : undefined;
+  // shell-nav.js reports a bad stored glow in Logs; here it only falls back to Dusk's.
+  storedSharkGlow = window.ccShellNav && typeof window.ccShellNav.normalizeSharkGlow === 'function' ? window.ccShellNav.normalizeSharkGlow(settings ? settings.uiSharkGlow : undefined).glow : null;
   try {
     shell = window.ccShellNav.createShell({
       doc: document, win: window, tokens: window.ccUiTokens,
@@ -1878,6 +1904,13 @@ function startShell(settings) {
       // S81: the Settings page's frame rate goes to the shark's clock; 'not-started' until it has
       // started (it reads the saved rate then), and the clock's own false when it refuses the rate.
       onSharkFrameRate: (rate) => (sharkClock ? sharkClock.setFrameRate(rate) : 'not-started'),
+      // The Settings page's inner glow (colours and strength, 0% hides it): drawn at once on a
+      // running shark; one not started yet takes it when it starts (startShark reads storedSharkGlow).
+      onSharkGlow: (glow) => {
+        storedSharkGlow = glow;
+        if (!sharkRenderer) return 'not-started';
+        return sharkRenderer.setLook(window.ccShellNav.sharkGlowLook(glow));
+      },
     });
   } catch (e) {
     shell = null;
@@ -2307,6 +2340,9 @@ let sharkRenderer = null;
 // The saved stage view (uiSharkView: the shark, stars and glow, or stars only), read in startShell;
 // brain-stage.js checks it and owns the picker.
 let storedSharkView;
+// The saved inner glow (uiSharkGlow, checked by shell-nav.js's normalizeSharkGlow), or null before
+// startShell has read it (the shark then draws Dusk's glow).
+let storedSharkGlow = null;
 // The shark renderer's show switches for a stage view, or null for a value not on the list.
 function sharkViewShow(view) {
   return window.ccBrainStage ? window.ccBrainStage.sharkViewShow(view) : null;
@@ -2325,7 +2361,11 @@ function startShark(shape) {
       sharkRenderer = window.ccSharkRenderer.create({
         host: brainStage.sharkHost, shape,
         // The stage view Blue picked (brain-stage.js SHARK_VIEWS): the shark, or only its stars and glow.
-        look: { show: sharkViewShow(brainStage.sharkView()) || { shark: true, glow: true, stars: true } },
+        // and the inner glow set on the Settings page.
+        look: {
+          ...(storedSharkGlow ? window.ccShellNav.sharkGlowLook(storedSharkGlow) : {}),
+          show: sharkViewShow(brainStage.sharkView()) || { shark: true, glow: true, stars: true },
+        },
         onError: (kind) => { if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); },
         onView: () => { if (sharkClock) sharkClock.start(); },
         // S82: a click on the shark's body opens "What Mako knows", through brain-stage.js's
@@ -2512,9 +2552,12 @@ function brainRightRefresh() {
 function connectPauseAll() {
   if (!pauseAll || !shell) return;
   pauseAll.setPaused(shell.getState().pausedSince, { restored: true });
-  window.addEventListener('mako-shell-change', (e) => {
-    const d = e.detail || {};
-    pauseAll.setPaused(d.pausedSince || null);
+  // #836: the hold follows the shell's own state, never the event's detail. Any code can dispatch a
+  // 'mako-shell-change' event, and a forged one now lifts or sets nothing. Today only the shell's
+  // Pause all and Resume all clicks (Blue's own click, shell-nav.js onBlueClick) call its setPaused;
+  // shell.setPaused is public, so a new caller must check Blue's click itself.
+  window.addEventListener('mako-shell-change', () => {
+    pauseAll.setPaused(shell.getState().pausedSince || null);
   });
   shell.enableSwitch('pause');
 }
@@ -2760,6 +2803,8 @@ async function boot() {
     if (stallWatch) stallWatch.noteOutput(id);
   });
   cc.onClaudeVideoScoutEvent(handleClaudeVideoEvent);
+  if (typeof cc.onComposerLaneOpen === 'function') cc.onComposerLaneOpen(openComposerLane);
+  else appendLog('[composer] the preload bridge has no onComposerLaneOpen: a Composer lane can not open a pane\n');
   // S09: the main-error listener (top of boot) is up, so a session-memory refusal or a refused Resume is shown.
   await offerResume();
   await checkSessionHygiene();
@@ -3459,7 +3504,12 @@ function agentRowFor(item) {
     status: item.status, colorClass: 'idle', label: item.label, name: item.label.text, path: wt.path,
     provider: item.provider, removable: !!target,
   });
-  if (target) { const x = row.querySelector('.x'); x.onclick = () => removeAgent(target, x); }
+  if (target) {
+    const x = row.querySelector('.x');
+    x.onclick = () => removeAgent(target, x);
+    // Issue #817 item 4: a redraw while this agent's Remove runs keeps the new button grey.
+    if (removingAgents.has(removeKeyOf(target))) x.setAttribute('disabled', '');
+  }
   trackBranchStatusNode(wt.path, row);
   // Issue #479: kept by worktree path, so focus on its Remove button survives a rebuild.
   if (!agentRows.has(wt.path)) agentRows.set(wt.path, row);
@@ -3585,6 +3635,8 @@ function agentCardFor(item, group) {
       else if (act === 'term') cc.openTerminal(wt.path);
       else if (act === 'rm') { if (target) removeAgent(target, b); } // disabled button won't fire; guard anyway
     };
+    // Issue #817 item 4: a redraw while this agent's Remove runs keeps the new button grey.
+    if (b.dataset.act === 'rm' && target && removingAgents.has(removeKeyOf(target))) b.setAttribute('disabled', '');
   });
   agentCards.set(wt.path, card);
   trackBranchStatusNode(wt.path, card);
@@ -3636,8 +3688,10 @@ const agentCards = new Map();
 // The sidebar rows on screen by worktree path (issue #479), rebuilt by every renderAgentList.
 const agentRows = new Map();
 
-// Issue #405: the agents whose Remove is running, so a second click starts nothing.
+// Issue #405: the agents whose Remove is running, so a second click starts nothing. Keyed by
+// removeKeyOf; the row and card builders read it too, so a redraw mid-remove keeps Remove grey (#817).
 const removingAgents = new Set();
+function removeKeyOf(target) { return target.id ? `id:${target.id}` : `task:${target.task}`; }
 
 async function removeAgent(target, button) {
   // Normalized contract: remove-agent returns { ok, error? }. On refusal (e.g. a bypassed renderer
@@ -3645,7 +3699,7 @@ async function removeAgent(target, button) {
   // alert — instead of silently swallowing it (finding L3). target is { id } or { task }
   // (removeTargetOf). The clicked button is disabled while it runs (main refuses a second request
   // for the same id too).
-  const key = target.id ? `id:${target.id}` : `task:${target.task}`;
+  const key = removeKeyOf(target);
   if (removingAgents.has(key)) return;
   removingAgents.add(key);
   if (button) button.setAttribute('disabled', '');
