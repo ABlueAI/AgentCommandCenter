@@ -2552,9 +2552,12 @@ function brainRightRefresh() {
 function connectPauseAll() {
   if (!pauseAll || !shell) return;
   pauseAll.setPaused(shell.getState().pausedSince, { restored: true });
-  window.addEventListener('mako-shell-change', (e) => {
-    const d = e.detail || {};
-    pauseAll.setPaused(d.pausedSince || null);
+  // #836: the hold follows the shell's own state, never the event's detail. Any code can dispatch a
+  // 'mako-shell-change' event, and a forged one now lifts or sets nothing. Today only the shell's
+  // Pause all and Resume all clicks (Blue's own click, shell-nav.js onBlueClick) call its setPaused;
+  // shell.setPaused is public, so a new caller must check Blue's click itself.
+  window.addEventListener('mako-shell-change', () => {
+    pauseAll.setPaused(shell.getState().pausedSince || null);
   });
   shell.enableSwitch('pause');
 }

@@ -835,6 +835,35 @@ process.stdout.write('\nDOM: an In-focus answer acts only on Blue\'s own click (
   }, () => { eq(sent, [['q1', '2']], 'Blue\'s own click on an In-focus answer reaches the pane as its digit'); });
 }
 
+process.stdout.write('\nDOM: the In-focus Interrupt sends Esc only on Blue\'s own click (#836)\n');
+{
+  const host = new Node('div');
+  const sent = [];
+  const logs = [];
+  const live = { w1: pane('w1', 'working', { title: 'Build the stage' }) };
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: (id, keys) => { sent.push([id, keys]); return Promise.resolve({ ok: true }); },
+    onOpenPane: () => {},
+  });
+  stage.update(Object.values(live));
+  host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'w1')[0].click();
+  const intr = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'interrupt')[0];
+  assert(intr(), 'a working pane in focus shows Interrupt');
+  intr().click();
+  intr().fire('click', { isTrusted: false, type: 'click' });
+  intr().fire('click', { isTrusted: true });
+  intr().fire('click', { isTrusted: true, type: 'keydown' });
+  assert(/^Not sent: not-blue/.test(byId(host, 'makoStageFindStatus').textContent), 'a click from code says why, never silent');
+  assert(/Interrupt \(Esc\)/.test(byId(host, 'makoStageFindStatus').textContent), 'and names Interrupt, not a card answer');
+  eq(logs.filter((l) => /REFUSED: an Interrupt that was not Blue's own click \(not-blue\)/.test(l)).length, 4, 'and each of the four is logged as an Interrupt');
+  await_(() => {
+    eq(sent, [], 'a synthetic, untyped or keydown Interrupt sends no Esc');
+    intr().userClick();
+  }, () => { eq(sent, [['w1', '\u001b']], 'Blue\'s own click on Interrupt sends Esc to the pane'); });
+}
+
 // Small sequential runner for the promise-based clicks.
 function await_(...fns) { steps.push(...fns); }
 (async () => {
