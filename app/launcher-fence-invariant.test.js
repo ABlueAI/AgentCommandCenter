@@ -349,9 +349,15 @@ const REGIONS = [
     // an unfenced, non-Video-Scout, non-apps pane, both or neither, and reserves both names for every
     // pane (pty-env.test.js).
     // Previous pin retained: 487 / ca27e148b51f01df947075ce3437d3c7db374ff318591c84686a4efd3ff92036
+    // Re-pinned for S80 part 2b, step 4 (#917, a lane worker's ask token), 544 -> 598 code units: one
+    // buildPtyEnv argument, `laneAsker: laneAsker ? laneAsker.env : undefined,`, undefined for every
+    // pane but a Composer lane's. buildPtyEnv emits MAKO_ASK_PANE_REF only for that lane's unfenced,
+    // non-Video-Scout, non-apps, non-Composer pane, as a 64-hex token, and reserves the name for
+    // every pane (pty-env.test.js).
+    // Previous pin retained: 544 / 38a0c2c5779df53f94854ff94864ae7cf8ef08509ff64dd73b6009a1c5422d1a
     end: 'let p;',
-    utf16Length: 544,
-    sha: '38a0c2c5779df53f94854ff94864ae7cf8ef08509ff64dd73b6009a1c5422d1a',
+    utf16Length: 598,
+    sha: '52705dca68f1de1dc3069ca29342df3d1d706325b018eb709a7ba7b2d02cd2b2',
   },
   {
     name: 'pty-start handler',
@@ -518,8 +524,16 @@ const REGIONS = [
     // a Composer lane's, so an ordinary pane's launch is as before. The sender gate, classification,
     // admission claim, command, spawn sink and the rest of the failure cleanup and exit path are
     // unchanged; app/composer/lane-receipt.test.js pins the new wiring.
-    utf16Length: 24290,
-    sha: '8f2f70047ed8cd0330d8ba66e96c1c6956edd5a60aaea904a057e8cae99432b7',
+    // Previous pin retained: 24290 / 8f2f70047ed8cd0330d8ba66e96c1c6956edd5a60aaea904a057e8cae99432b7
+    // Re-pinned for S80 part 2b, step 4 (#917, a lane worker's ask token), 24290 -> 25141 code units,
+    // all additions: right after the write token, `const laneAsker = lane ?
+    // composerApp.openLaneAsker(id) : null;` with a visible `lane-asker-refused` refusal that first
+    // revokes the write token and hands back the admission claim; the ptyEnv block's one new argument
+    // above; and `if (laneAsker) composerApp.closeLaneAsker(id);` in the failed-spawn path and in
+    // p.onExit, next to the write token's. `lane` is null for every pane but a Composer lane's, so an
+    // ordinary pane's launch is as before; app/composer/lane-receipt.test.js pins the new wiring.
+    utf16Length: 25141,
+    sha: '24928560ac10cbc8e4aa563a714b13510a9d892c66e3bb93160ab8278d03f7ba',
   },
 ];
 

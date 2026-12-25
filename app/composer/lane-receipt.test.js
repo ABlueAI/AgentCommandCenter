@@ -254,5 +254,24 @@ test('main.js gives a lane\'s pane, and only it, a write token, and revokes it o
   assert.match(main, /const WRITE_HOOK = path\.join\(__dirname, 'composer', 'write-hook\.js'\);/);
 });
 
+test('main.js gives a lane\'s pane, and only it, an ask token, and revokes it on every way out', () => {
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').split('\r\n').join('\n');
+  const start = main.indexOf('function startPtyPane(e, opts, id, lane) {');
+  const body = main.slice(start, main.indexOf('\n}\n', start));
+  const writer = body.indexOf('const laneWriter = lane ? composerApp.openLaneWriter(id) : null;');
+  const mint = body.indexOf('const laneAsker = lane ? composerApp.openLaneAsker(id) : null;');
+  const env = body.indexOf('const ptyEnv = buildPtyEnv({');
+  assert.ok(writer > 0 && mint > writer && env > mint, 'the ask token is minted after the write token and before the environment');
+  assert.match(body, /if \(laneAsker && laneAsker\.ok !== true\) \{\n    composerApp\.closeLaneWriter\(id\);\n    closeAfterFailedSpawn\(admissionBudget, id, admissionLaunch\);\n    return refuseLaunch\('Pane launch', 'lane-asker-refused',/,
+    'no ask token: the launch revokes the write token, hands back its claim and refuses');
+  assert.match(body, /laneAsker: laneAsker \? laneAsker\.env : undefined,/, 'buildPtyEnv gets the ask token for the lane pane only');
+  const spawnFail = body.slice(body.indexOf("tlog('pty-start: pty.spawn FAILED');"), body.indexOf("return refusePty('pty-start', 'spawn-failed');"));
+  assert.match(spawnFail, /if \(laneAsker\) composerApp\.closeLaneAsker\(id\);/, 'a failed spawn revokes it');
+  const onExit = body.slice(body.indexOf('p.onExit((exit) => {'));
+  assert.match(onExit.slice(0, onExit.indexOf('\n  });')), /if \(laneAsker\) composerApp\.closeLaneAsker\(id\);/, 'the worker\'s exit revokes it');
+  const rStart = main.indexOf('function retirePtyPane(id, stopReason) {');
+  assert.match(main.slice(rStart, main.indexOf('\n}\n', rStart)), /composerApp\.closeLaneAsker\(id\);/, 'an explicit close revokes it');
+});
+
 console.log(`lane-receipt: ${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

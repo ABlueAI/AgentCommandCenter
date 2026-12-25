@@ -4027,6 +4027,16 @@ function startPtyPane(e, opts, id, lane) {
     return refuseLaunch('Pane launch', 'lane-writer-refused',
       boundedDetail(`${laneWriter.reason || 'no reason'}: ${laneWriter.detail || 'no detail'}`));
   }
+  // S80 part 2b, step 4: and its own "ask" token, so its worker can put a question to Blue as a card
+  // through the workers' ask listener (ask-wiring.js). Without one the lane refuses, handing back
+  // both the write token and the admission claim.
+  const laneAsker = lane ? composerApp.openLaneAsker(id) : null;
+  if (laneAsker && laneAsker.ok !== true) {
+    composerApp.closeLaneWriter(id);
+    closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
+    return refuseLaunch('Pane launch', 'lane-asker-refused',
+      boundedDetail(`${laneAsker.reason || 'no reason'}: ${laneAsker.detail || 'no detail'}`));
+  }
 
   // PRODUCTION PANE STATUS — enroll this pane and carry its per-pane token into the PTY environment.
   // This is the ONLY place a token leaves main: Claude Code inherits it, and hands it to the reporter,
@@ -4069,6 +4079,7 @@ function startPtyPane(e, opts, id, lane) {
     roleDefinition: definition,
     laneReceipt: laneReceipt.env,
     laneWriter: laneWriter ? laneWriter.env : undefined,
+    laneAsker: laneAsker ? laneAsker.env : undefined,
   });
   let p;
   const envMode = fencedRole ? 'fenced-tier-1' : 'unfenced-current';
@@ -4099,6 +4110,7 @@ function startPtyPane(e, opts, id, lane) {
     paneStatus.releasePane(id);
     // S80 part 2b: no worker will hold the lane's write token, so it stops working now.
     if (laneWriter) composerApp.closeLaneWriter(id);
+    if (laneAsker) composerApp.closeLaneAsker(id);
     // A durable pre-spawn claim exists but no process does. Close the run and void its remainder; the
     // already-persisted claim is never transferred to another pane.
     closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
@@ -4163,6 +4175,8 @@ function startPtyPane(e, opts, id, lane) {
     paneStatus.notePaneExit(id);
     // S80 part 2b: the lane worker is gone, so its write token is revoked with it.
     if (laneWriter) composerApp.closeLaneWriter(id);
+    // Its ask token too, which also closes any question it left open.
+    if (laneAsker) composerApp.closeLaneAsker(id);
     // The controlled pane's process is gone: close the run. Any unused allowance is VOIDED here and is
     // never transferred to another pane. Consumed admissions stay consumed.
     if (admissionEnabled && admissionBudget.enabled) admissionBudget.notePaneExit(id);
@@ -4239,6 +4253,8 @@ function retirePtyPane(id, stopReason) {
   releaseAppsPane(id);
   // S80 part 2b: a lane pane's write token goes too (false, and nothing done, for any other pane).
   composerApp.closeLaneWriter(id);
+  // And its ask token, with any question it left open (false, and nothing done, for any other pane).
+  composerApp.closeLaneAsker(id);
   const p = ptys.get(id);
   // S06: kill the pane's process tree first (taskkill /T needs the live shell), then pty.kill().
   if (p) {

@@ -234,7 +234,7 @@ function terminals({ trusted = true, write, resize, kill } = {}) {
     videoScoutRunIds: { remove() {} },
     paneStatus: { releasePane() {} },
     releaseAppsPane() {}, // S96: an apps pane's files go on close (not under test here)
-    composerApp: { closeLaneWriter: () => false }, // S80 part 2b: a lane pane's write token (not under test here)
+    composerApp: { closeLaneWriter: () => false, closeLaneAsker: () => false }, // S80 part 2b: a lane pane's write and ask tokens (not under test here)
     admissionEnabled: false,
     admissionIpc: null,
     stopPaneSession: (...args) => retired.push(args),
