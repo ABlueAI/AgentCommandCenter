@@ -448,8 +448,8 @@ const SCENARIOS = [
         && seeded.concat(fixture).every((s) => again.filter((x) => x.number === s.number).length === 1), `${keys2.length} records, ${new Set(keys2).size} distinct`);
     },
   },
-  // S74 (Blue, 2026-12-22, on #674: "build them in a new PR"; his most-clicked controls with no
-  // real-window test): Pause all and Resume all, clicked for real in the top bar and the banner.
+  // S74 (worker B's queue, refilled by Mako main on 2026-12-24: more real-window checks of Blue's most-clicked
+  // controls, outside D-168's "Done when" parts): Pause all and Resume all, clicked for real in the top bar and the banner.
   // Pause all shows its banner and turns nothing new on: + Shell is refused before a pane is made,
   // in the notice and in Logs. The pause is saved, so a restart opens paused, says it restored it,
   // sends no Esc and still refuses + Shell. Resume all hides the banner, says so, and + Shell makes
@@ -506,6 +506,14 @@ const SCENARIOS = [
         ctx.check(`${when}: no pane was made (the empty-terminals note is still there, and no terminal is drawn)`, (await shown()).empty && await m.page.locator('.xterm').count() === 0);
       };
 
+      // Before each close: no uncaught page error and no [main error] line in that launch's Logs, since
+      // each launch gets its own Logs, and the launches that click are where an error would show.
+      const noErrors = async (launch) => {
+        ctx.check(`no uncaught page error (${launch})`, m.pageErrors.length === 0, m.pageErrors.join(' | '));
+        const errs = await mainErrors(m);
+        ctx.check(`no [main error] line in Logs, beyond the ones the harness expects (${launch})`, errs.length === 0, errs.join(' | '));
+      };
+
       m = await ctx.launch();
       const ready = await m.waitFor(() => { const b = document.getElementById('makoPauseAll'); return !!b && !b.disabled; }, null, 'Pause all enabled')
         .then(() => true, () => false);
@@ -521,6 +529,7 @@ const SCENARIOS = [
       ctx.check(`Logs says "${PAUSED_LOG}", once`, count(await m.log(), PAUSED_LOG) === 1);
       await shellRefused('paused');
       const bannerBefore = (await shown()).bannerText;
+      await noErrors('launch 1, which clicks Pause all and refuses + Shell');
       await m.close();
       let stored = null;
       try { stored = ctx.readSettings().uiPausedSince; } catch (e) { stored = `unreadable: ${e.message}`; }
@@ -547,7 +556,7 @@ const SCENARIOS = [
       const made = await m.waitFor(() => !document.getElementById('termEmpty'), null, 'a pane made').then(() => true, () => false);
       ctx.check('after Resume all, + Shell makes a pane', made);
       ctx.check('and Logs has no new refusal', count(await m.log(), REFUSED_LOG) === refusals);
-      ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
+      await noErrors('launch 2, which restores the pause, refuses + Shell, resumes and makes a pane');
       await m.close();
       try { stored = ctx.readSettings().uiPausedSince; } catch (e) { stored = `unreadable: ${e.message}`; }
       ctx.check('settings.json holds no pause after Resume all', stored === null || stored === undefined, String(stored));
@@ -555,8 +564,7 @@ const SCENARIOS = [
       m = await ctx.launch();
       const p4 = await shown();
       ctx.check('the next start opens unpaused', p4.root === 'off' && p4.pressed === 'false' && !p4.banner, JSON.stringify(p4));
-      const errs = await mainErrors(m);
-      ctx.check('no [main error] line in Logs (beyond the ones the harness expects)', errs.length === 0, errs.join(' | '));
+      await noErrors('launch 3, which reads the state with no click');
     },
   },
   {
