@@ -43,7 +43,7 @@ function setup(over = {}) {
     buildEnv: (dispatchEnv) => { calls.env.push(dispatchEnv); return { SCRUBBED: '1', ...dispatchEnv }; },
     spawn: (exe, args, opts) => { const c = fakeChild(++pid); calls.spawn.push({ exe, args, opts, child: c }); return c; },
     track: (id, child) => calls.tracked.push({ id, child }),
-    killTree: (child) => calls.killed.push(child.pid),
+    killTree: (child, isAlive) => { calls.killed.push(child.pid); calls.alive = isAlive; },
     exited: (id, code) => calls.exited.push({ id, code }),
     log: (line) => calls.logs.push(line),
     ...over,
@@ -131,6 +131,18 @@ test('endPane kills only a Composer pane', async () => {
   assert.equal(host.endPane('pty99'), false);
   assert.equal(host.endPane('pty4'), true);
   assert.deepEqual(calls.killed, [calls.spawn[0].child.pid]);
+  assert.equal(calls.alive(), true, 'still running: main follows the tree kill with its own kill');
+});
+
+test('an exit that arrives before the tree kill finishes makes main skip its own kill', async () => {
+  const { host, calls } = setup();
+  await host.prepare();
+  await host.startPane({ paneId: 'pty4', args: [], env: {}, cwd: '/' });
+  assert.equal(host.endPane('pty4'), true);
+  calls.spawn[0].child.exit(1);
+  assert.equal(calls.alive(), false, 'the pane already exited: no kill on a dead pane');
+  await host.startPane({ paneId: 'pty5', args: [], env: {}, cwd: '/' });
+  assert.equal(calls.alive(), false, 'a later pane does not make the old check true again');
 });
 
 test('the first prepare removes start folders an earlier run left, and nothing else', async () => {
@@ -199,12 +211,13 @@ test('end to end with composer-pane.js: off by default; on, it starts, a crash r
 });
 
 test('main.js wires it: one host, one pane, started with Mako, stopped before quit, and not in ptys', () => {
-  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  // CRLF on a Windows checkout: normalised so the line-based patterns match as on Linux.
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
   assert.equal((main.match(/createComposerPaneHost\(\{/g) || []).length, 1);
   assert.equal((main.match(/createComposerPane\(\{/g) || []).length, 1);
   assert.match(main, /createWindow\(\);\n[^\n]*\n\s*composerPane\.start\(\);/);
   assert.match(main, /app\.on\('before-quit', \(\) => \{ composerPane\.stop\(\); \}\);/);
-  assert.match(main, /killTree: \(child\) => processTree\.killTree\(child\.pid, \(\) => \{\n\s*try \{ child\.kill\(\); \}/, 'endPane follows the tree kill with the pane\'s own kill');
+  assert.match(main, /killTree: \(child, isAlive\) => processTree\.killTree\(child\.pid, \(\) => \{\n\s*if \(!isAlive\(\)\) return;\n\s*try \{ child\.kill\(\); \}/, 'endPane follows the tree kill with the pane\'s own kill, only while it is alive');
   assert.match(main, /processTree\.killTreesSync\(\[\.\.\.ptys\.values\(\), \.\.\.pendingPaneKills\]\.map\(\(p\) => p\.pid\)\.concat\(composerPaneHost\.pids\(\)\)\)/,
     'the one synchronous tree kill on quit takes the Composer pane too');
   const block = main.slice(main.indexOf('const composerPaneHost = '), main.indexOf("app.on('before-quit', () => { composerPane.stop()"));

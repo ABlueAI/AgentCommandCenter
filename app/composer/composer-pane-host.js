@@ -46,7 +46,8 @@ const ROWS = 32;
  *   buildEnv(dispatchEnv)   main's buildPtyEnv for this pane, with the dispatch reference
  *   spawn(exe, args, opts)  pty.spawn
  *   track(id, child)        main records the pane (ptys) and forwards its output to the window
- *   killTree(child)         main's process-tree kill
+ *   killTree(child, isAlive)  main's process-tree kill; isAlive() is false once the pane's exit
+ *                           has arrived, so main's own kill after the tree kill skips a pane already gone
  *   exited(id, code)        main's onExit for this pane (composer-pane.js onExit)
  *   log(line)               the app's error log; never receives a token or the role text
  */
@@ -140,7 +141,7 @@ function createComposerPaneHost(deps) {
   function endPane(paneId) {
     const child = children.get(paneId);
     if (!child) return false;
-    d.killTree(child);
+    d.killTree(child, () => children.get(paneId) === child);
     return true;
   }
 
