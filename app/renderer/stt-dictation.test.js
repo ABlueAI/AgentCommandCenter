@@ -49,7 +49,8 @@ async function dictation(t, { decodeError, closeError, stopMode, model, emptyAud
   globalThis.dictationTestModel = t.mock.fn(model ?? (async () => ({ text: 'synthetic transcript' })));
   const stub = 'data:text/javascript,' + encodeURIComponent(
     'export const env = { backends: { onnx: { wasm: {} } } }; ' +
-    'export const pipeline = async () => globalThis.dictationTestModel;',
+    'export const pipeline = async () => { globalThis.dictationPipelineCalls = (globalThis.dictationPipelineCalls || 0) + 1; ' +
+    'if (globalThis.dictationPipelineFails) throw new Error("fixture model load failure"); return globalThis.dictationTestModel; };',
   );
   const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
@@ -195,4 +196,130 @@ test('microphone permission denial clears starting and reports the reason', asyn
   assert.equal(capture.stt.isRecording(), false);
   assert.equal(capture.statuses.at(-1).state, 'error');
   assert.match(capture.statuses.at(-1).detail, /microphone unavailable: permission denied/);
+});
+
+// Item 3f (2026-12-25): dictated words survive a speech model that can't load.
+async function loadFails(t, fails) {
+  globalThis.dictationPipelineCalls = 0;
+  globalThis.dictationPipelineFails = fails;
+  t.after(() => { globalThis.dictationPipelineFails = false; });
+}
+
+test('3f: the speech model starts loading when recording starts, not at stop', async (t) => {
+  await loadFails(t, false);
+  const capture = await dictation(t);
+  await capture.start();
+  await new Promise(setImmediate);
+  assert.ok(globalThis.dictationPipelineCalls >= 1, 'the load began while recording');
+  assert.equal(capture.statuses.at(-1).state, 'recording', 'the warm load does not replace the recording status');
+  assert.equal(await capture.stt.toggle(), 'synthetic transcript');
+  assert.deepEqual(capture.results, ['synthetic transcript']);
+});
+
+test('3f: a model that can\'t load keeps the recording in memory, and Try again delivers it', async (t) => {
+  await loadFails(t, true);
+  const capture = await dictation(t);
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), '');
+  assertRefused(capture, /fixture model load failure/);
+  assert.match(capture.statuses.at(-1).detail, /recording is kept in memory: press Try again/);
+  assert.equal(capture.stt.hasRetry(), true);
+  // Still failing: kept again, nothing delivered.
+  assert.deepEqual(await capture.stt.retryLast(), { ok: false, reason: 'failed' });
+  assert.equal(capture.stt.hasRetry(), true);
+  assert.deepEqual(capture.results, []);
+  // The model loads now: the same recording is transcribed and delivered once.
+  globalThis.dictationPipelineFails = false;
+  assert.deepEqual(await capture.stt.retryLast(), { ok: true });
+  assert.deepEqual(capture.results, ['synthetic transcript']);
+  assert.equal(capture.stt.hasRetry(), false, 'a delivered recording is dropped');
+  assert.equal(capture.stt.isBusy(), false);
+  assert.equal(capture.statuses.at(-1).state, 'idle');
+});
+
+test('3f: no speech recognized keeps nothing to retry', async (t) => {
+  await loadFails(t, false);
+  const capture = await dictation(t, { model: async () => ({ text: '' }) });
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), '');
+  assert.equal(capture.stt.hasRetry(), false);
+  assert.deepEqual(await capture.stt.retryLast(), { ok: false, reason: 'no recording is kept' });
+});
+
+test('3f: a new recording drops the kept one', async (t) => {
+  await loadFails(t, true);
+  const capture = await dictation(t);
+  await capture.start();
+  await capture.stt.toggle();
+  assert.equal(capture.stt.hasRetry(), true);
+  await capture.start();
+  assert.equal(capture.stt.hasRetry(), false);
+  assert.deepEqual(await capture.stt.retryLast(), { ok: false, reason: 'no recording is kept' });
+});
+
+test('3f: Try again is refused while recording', async (t) => {
+  await loadFails(t, true);
+  const capture = await dictation(t);
+  await capture.start();
+  await capture.stt.toggle();
+  const pending = capture.stt.toggle();
+  capture.grant();
+  await pending;
+  // Recording again drops the kept capture, so the retry has nothing.
+  assert.equal((await capture.stt.retryLast()).ok, false);
+});
+
+test('3f: the kept recording is never written anywhere', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, 'stt.js'), 'utf8');
+  for (const sink of ['localStorage', 'indexedDB', 'sessionStorage', 'caches.open', 'window.cc.', 'fetch(', 'writeFile']) {
+    assert.ok(!src.includes(sink), `stt.js uses no ${sink}`);
+  }
+});
+
+test('3f: the Try again button shows after a kept failure and sends the words to the pane they were for', () => {
+  const fs = require('node:fs');
+  const vm = require('node:vm');
+  const app = fs.readFileSync(require('node:path').join(__dirname, 'app.js'), 'utf8');
+  const setup = app.slice(app.indexOf('function setupSTTControls()'), app.indexOf('function setupTTSControls()'));
+  const el = () => { const classes = new Set(['hidden']); return { dataset: {}, textContent: '', classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), has: (c) => classes.has(c) } }; };
+  const mic = el();
+  const retry = el();
+  let kept = false;
+  let statusCb;
+  const retried = [];
+  const stt = {
+    toggle() {}, isStarting: () => false, isRecording: () => false, isBusy: () => false,
+    describeUnexpectedFailure: String, hasRetry: () => kept,
+    retryLast: () => { retried.push(ctx.sttDictationTargetId); return Promise.resolve({ ok: true }); },
+    onStatus: (cb) => { statusCb = cb; }, onResult() {},
+  };
+  const logs = [];
+  const ctx = {
+    window: { ccSTT: stt }, $: (s) => ({ '#sttMic': mic, '#sttRetry': retry, '#sttStatus': { textContent: '' } })[s],
+    terms: new Map([['pane-a', {}], ['pane-b', {}]]), activeTermId: 'pane-b', sttDictationTargetId: 'pane-a',
+    appendLog: (l) => logs.push(l), sttNotice() {}, pushToTalk: null, sharkListening: false, sharkStateApply() {},
+    setTimeout,
+  };
+  vm.runInNewContext(`${setup}\nsetupSTTControls();`, ctx);
+  kept = true;
+  statusCb({ state: 'error', detail: 'model failed' });
+  assert.equal(retry.classList.has('hidden'), false, 'Try again is shown');
+  assert.equal(retry.onclick(), true);
+  assert.deepEqual(retried, ['pane-a'], 'the retry goes to the pane the recording was locked to');
+  kept = false;
+  statusCb({ state: 'idle' });
+  assert.equal(retry.classList.has('hidden'), true, 'hidden again once delivered');
+  // A failure with nothing kept never shows it.
+  statusCb({ state: 'error', detail: 'no speech' });
+  assert.equal(retry.classList.has('hidden'), true);
+  // A closed first pane: the words go to the pane in focus, and the log says so.
+  kept = true;
+  ctx.sttDictationTargetId = 'pane-a';
+  statusCb({ state: 'error', detail: 'model failed' });
+  ctx.terms.delete('pane-a');
+  retry.onclick();
+  assert.equal(retried.at(-1), 'pane-b');
+  assert.match(logs.at(-1), /locked to pane pane-b \(its first pane has closed\)/);
+  const html = fs.readFileSync(require('node:path').join(__dirname, 'index.html'), 'utf8');
+  assert.match(html, /<button id="sttRetry" class="ghost hidden"[^>]*>↻ Try again<\/button>/);
 });

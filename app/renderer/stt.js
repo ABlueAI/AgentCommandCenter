@@ -55,6 +55,12 @@ let videoBusy = false;
 let videoCancelled = false; // set when the Video Scout pane is closed mid-transcription
 let videoOwner = null;      // the Video Scout pane whose audio is being transcribed
 let busy = false;       // transcribing
+// Item 3f: the last recording whose transcription failed (16 kHz mono Float32 PCM), kept ONLY in
+// this renderer's memory so "Try again" can transcribe it once the speech model loads. It is never
+// written to disk, logged or sent anywhere but the local Whisper pipeline, and is dropped when a
+// new recording starts or the retry succeeds.
+let lastCapture = null;
+let warmFailure = '';   // why the load started at recording time failed (shown if stop fails too)
 let statusCb = null;
 let resultCb = null;
 
@@ -78,6 +84,16 @@ async function ensureModel(reportStatus = setStatus) {
     return asr;
   })();
   try { return await loading; } finally { loading = null; }
+}
+
+// Item 3f: start loading the speech model as soon as recording starts, so the words are not
+// waiting on a 1 GB first download (or a failed one) when Blue stops speaking. Its progress is
+// not shown while recording (the recording status stays on screen); a failure is kept and the
+// stop retries the load, so it is reported then, with this reason, never dropped.
+function warmModel() {
+  if (asr || loading) return;
+  warmFailure = '';
+  ensureModel(() => {}).catch((e) => { warmFailure = describeTranscriptionError(e); });
 }
 
 // --- audio helpers ------------------------------------------------------------
@@ -145,6 +161,8 @@ async function start() {
       });
       recorder.start();
       recording = { stream, recorder, chunks, stopped };
+      lastCapture = null;
+      warmModel();
     }
   } catch (e) {
     const reason = String((e && e.message) || e).slice(0, 160);
@@ -184,31 +202,75 @@ async function stopAndTranscribe() {
     if (blob.size > 0) {
       const pcm = await toPcm16k(blob);
       const capture = assertUsableCapture(analyzePcm(pcm, 16000));
-      const model = await ensureModel();
       const captureNote = capture.quality === 'clipping'
         ? 'capture clipping detected'
         : `capture ${capture.durationSeconds.toFixed(1)}s`;
-      setStatus('transcribing', `Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)} · ${captureNote}…`);
-      const out = await model(pcm, getWhisperTranscriptionOptions());
-      text = ((out && out.text) || '').trim();
+      // Item 3f: from here a failure is the model's, not the capture's, so the recording is kept.
+      lastCapture = pcm;
+      text = await transcribePcm(pcm, captureNote);
     } else {
       // Nothing was captured, so nothing was recognised: name the capture, not the speech.
       throw new Error('the recorder delivered no audio data; check the selected microphone and try again');
     }
     if (!text) throw new Error('No speech was recognized. Try again.');
   } catch (e) {
-    // Bounded, honest failure. The bootstrap's combined error already names BOTH
-    // attempted backends with their reasons; anything else is a transcription failure.
-    busy = false;
-    setStatus('error', describeTranscriptionError(e));
-    return '';
+    return failTranscription(e);
   }
+  return finishTranscription(text);
+}
+
+// Load the model (or wait for the load started at recording time) and transcribe one capture.
+async function transcribePcm(pcm, captureNote) {
+  if (loading) setStatus('transcribing', 'waiting for the speech model to finish loading…');
+  const model = await ensureModel();
+  setStatus('transcribing', `Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)} · ${captureNote}…`);
+  const out = await model(pcm, getWhisperTranscriptionOptions());
+  return ((out && out.text) || '').trim();
+}
+
+function failTranscription(e) {
+  // Bounded, honest failure. The bootstrap's combined error already names BOTH
+  // attempted backends with their reasons; anything else is a transcription failure.
   busy = false;
+  // "No speech was recognized" would repeat on a retry, so only a model failure keeps it.
+  if (e && e.message === 'No speech was recognized. Try again.') lastCapture = null;
+  let detail = describeTranscriptionError(e);
+  if (warmFailure && !detail.includes(warmFailure)) detail += ` (Loading the model when recording started also failed: ${warmFailure})`;
+  if (lastCapture) detail += ' The recording is kept in memory: press Try again once the problem is fixed.';
+  warmFailure = '';
+  setStatus('error', detail);
+  return '';
+}
+
+function finishTranscription(text) {
+  busy = false;
+  lastCapture = null;
+  warmFailure = '';
   setStatus('idle');
   // The transcript text goes ONLY to the onResult consumer (app.js delivers it to the
   // locked pane). It is never logged or included in any status detail from here.
   if (text && resultCb) { try { resultCb(text); } catch {} }
   return text;
+}
+
+// Item 3f: transcribe the kept recording again (the "Try again" button). Refuses while anything
+// else uses the microphone or Whisper; the result goes to the same onResult consumer.
+async function retryLast() {
+  if (!lastCapture) return { ok: false, reason: 'no recording is kept' };
+  if (starting || recording || busy) return { ok: false, reason: 'dictation is busy' };
+  if (videoBusy) { setStatus('error', VIDEO_BUSY_STATUS); return { ok: false, reason: 'video' }; }
+  busy = true;
+  setStatus('transcribing', 'trying the kept recording again…');
+  let text = '';
+  try {
+    text = await transcribePcm(lastCapture, 'kept recording');
+    if (!text) throw new Error('No speech was recognized. Try again.');
+  } catch (e) {
+    failTranscription(e);
+    return { ok: false, reason: 'failed' };
+  }
+  finishTranscription(text);
+  return { ok: true };
 }
 
 // Once recording starts, the next press stops, transcribes and emits the text.
@@ -261,6 +323,8 @@ window.ccSTT = {
   transcribeVideoPcm,
   cancelVideoTranscription,
   toggle,
+  retryLast,
+  hasRetry: () => lastCapture !== null,
   isStarting: () => starting,
   isRecording: () => recording !== null,
   isBusy: () => busy,

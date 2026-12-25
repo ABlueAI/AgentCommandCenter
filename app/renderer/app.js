@@ -3090,7 +3090,19 @@ function installSTTUnavailableControl() {
 function setupSTTControls() {
   const stt = window.ccSTT; if (!stt) return;
   const micBtn = $('#sttMic');
+  // Item 3f: "Try again" transcribes the last recording stt.js kept in memory after the speech
+  // model failed, for the pane that recording was locked to.
+  const retryBtn = $('#sttRetry');
+  let sttRetryTargetId = null;
+  const showRetry = (show) => { if (retryBtn) retryBtn.classList.toggle('hidden', !show); };
   const showStatus = ({ state: st, detail }) => {
+    if (st === 'error' && typeof stt.hasRetry === 'function' && stt.hasRetry()) {
+      sttRetryTargetId = sttDictationTargetId || sttRetryTargetId;
+      showRetry(true);
+    } else if (st === 'recording' || st === 'idle' || st === 'error') {
+      sttRetryTargetId = null;
+      showRetry(false);
+    }
     if (st === 'recording') sttNotice(`Recording for pane ${sttDictationTargetId || '?'}. Let go of Ctrl Space (or press Stop) to type it.`, 0);
     else if (st === 'transcribing') sttNotice('Transcribing…', 0);
     else if (st === 'error') sttNotice('Dictation failed. Details in Logs.', 8000);
@@ -3136,7 +3148,26 @@ function setupSTTControls() {
       sttDictationTargetId = activeTermId;
       const paneRole = (terms.get(sttDictationTargetId) || {}).role || 'shell';
       appendLog(`[stt] dictation requested — locked to pane ${sttDictationTargetId} (${paneRole})\n`);
-      return runToggle(); // first click: recording starts once the microphone opens (model loads at stop time)
+      return runToggle(); // first click: recording starts once the microphone opens (item 3f: the model starts loading then too)
+    };
+  }
+  if (retryBtn && !retryBtn.dataset.sttWired && typeof stt.retryLast === 'function') {
+    retryBtn.dataset.sttWired = '1';
+    retryBtn.onclick = () => {
+      if (!stt.hasRetry()) { showRetry(false); return false; }
+      if (stt.isStarting() || stt.isRecording() || stt.isBusy()) {
+        sttNotice('Dictation is busy. Try again when it finishes.', 6000);
+        return false;
+      }
+      // The kept words go to the pane they were spoken for; if it has closed, to the pane in
+      // focus now, and the log says which.
+      let target = sttRetryTargetId && terms.has(sttRetryTargetId) ? sttRetryTargetId : null;
+      if (!target && activeTermId && terms.has(activeTermId)) target = activeTermId;
+      if (!target) { sttNotice('Try again needs a pane: click into an agent pane first.', 8000); return false; }
+      sttDictationTargetId = target;
+      appendLog(`[stt] trying the kept recording again — locked to pane ${target}${target === sttRetryTargetId ? '' : ' (its first pane has closed)'}\n`);
+      Promise.resolve(stt.retryLast()).catch(reportToggleFailure);
+      return true;
     };
   }
   stt.onStatus(showStatus);
