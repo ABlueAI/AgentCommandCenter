@@ -116,6 +116,10 @@ for (const re of [/V14's wake notice carries only checked receipt fields/, /`wai
 // the one the shipped view exports, so a rename can't leave the row pointing at nothing.
 assert(/`window\.ccSafePhraseView\.askForLane`/.test(planText.split('\n').find((l) => l.startsWith('| S81 |')) || ''),
   'S81 row names window.ccSafePhraseView.askForLane (issue #597)');
+// Issue #768: the phrase "pause all" (V10) works through the Composer's pause_all, and S80's row has
+// the cheat sheet list it while the Composer pane is on, so no later edit drops the phrase again.
+assert(/the cheat sheet lists the phrase "pause all"/.test(field('S80', 'doneWhen')) && /issue #768/.test(field('S80', 'doneWhen')),
+  'S80\'s Done when has the cheat sheet list "pause all" while the Composer pane is on (issue #768)');
 const phraseView = require(path.join(repoRoot, 'app', 'renderer', 'safe-phrase-view.js'));
 assert(typeof phraseView.askForLane === 'function' && globalThis.ccSafePhraseView === phraseView,
   'safe-phrase-view.js sets global ccSafePhraseView with an askForLane function, the call S81\'s row names');
