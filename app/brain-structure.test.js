@@ -124,6 +124,15 @@ try {
     assert(cli(check.main, [onlyLoose]).code === 0, 'loose: a loose note alone doesn\'t fail the check');
     // The brain ignores loose notes: they are skipped there, as any note it doesn't file.
     assert(R.brainCandidates(lb, TODAY).skipped === 5, 'loose: the brain side uses no loose note');
+    // Loose goes by the top folder, at any depth (review run 1, HIGH): a plain page anywhere under
+    // Core/, Archive/ or Unfiled/ is the pass's and stays unfiled, so the check still fails it.
+    const deep = copyBrain();
+    for (const rel of ['Archive/No topic.md', 'Archive/Boat/sub/Deep.md', 'Core/sub/Deep.md', 'Unfiled/sub/Deep.md']) write(deep, rel, '# plain\n');
+    const rd = F.checkBrain(deep);
+    const sd = (rel) => (rd.notes.find((n) => n.rel === rel) || {}).status;
+    assert(['Archive/No topic.md', 'Archive/Boat/sub/Deep.md', 'Core/sub/Deep.md', 'Unfiled/sub/Deep.md'].every((rel) => sd(rel) === 'unfiled') && rd.loose === 0,
+      `loose: a plain page at any depth inside the pass's folders stays unfiled (got loose ${rd.loose})`);
+    assert(cli(check.main, [deep]).code === 1, 'loose: such a page still fails the check');
   }
 
   // The brain folder inside the vault, as on Blue's PC: plain search leaves out the pass's notes, so
@@ -145,6 +154,13 @@ try {
       `inside: the scores match the brain beside the vault (got ${inside.before}, ${inside.after})`);
     const unfair = R.plainCandidates(vin);
     assert(unfair.read === 30 + brainNotes, 'inside: without the brain folder named, plain search would read the brain too (what this guards)');
+    // A page in the brain folder that can't be read is skipped, never counted as left out on purpose
+    // (review run 1, MEDIUM).
+    fs.writeFileSync(path.join(vin, 'Brain', 'Not text.md'), Buffer.from([0xff, 0xfe, 0x00, 0xc3, 0x28]));
+    const withBad = R.plainCandidates(vin, path.join(vin, 'Brain'));
+    assert(withBad.skipped === p.skipped + 1 && withBad.leftOut === brainNotes,
+      `inside: an unreadable page in the brain folder counts as skipped (got skipped ${withBad.skipped}, left out ${withBad.leftOut})`);
+    fs.rmSync(path.join(vin, 'Brain', 'Not text.md'));
     let msg = '';
     try { R.run({ questions: QUESTIONS, vault: vin, brain: vin, today: TODAY }); } catch (e) { msg = e.message; }
     assert(/brain folder is the vault itself/.test(msg), 'inside: a brain folder that is the vault refuses');

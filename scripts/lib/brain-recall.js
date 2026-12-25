@@ -90,7 +90,8 @@ function brainPrefix(vaultDir, brainDir, platform = process.platform) {
  * baseline is never silent. With brainDir inside the vault (Blue's sorted notes live in his vault),
  * the pass's own notes there are left out and counted in leftOut, so the plain search never reads
  * the brain it is measured against (worker E's queue, 2026-12-24: "so the before and after scores
- * stay fair"); a loose note there (checkNote 'loose': Blue's own page, not the pass's) stays in.
+ * stay fair"); a loose note there (checkNote 'loose': Blue's own page, not the pass's) stays in, and
+ * a note there that can't be read counts in skipped, not leftOut.
  */
 function plainCandidates(vaultDir, brainDir = null) {
   const cands = [];
@@ -99,8 +100,10 @@ function plainCandidates(vaultDir, brainDir = null) {
   for (const rel of listNotes(vaultDir)) {
     const r = readNoteResult(vaultDir, rel);
     const inBrain = prefix !== null && (process.platform === 'win32' ? rel.toLowerCase() : rel).startsWith(prefix);
-    if (inBrain && checkNote(rel.slice(prefix.length), r.text, r.failure).status !== 'loose') { leftOut += 1; continue; }
+    // A note that can't be read is skipped wherever it is, so a page of Blue's that the plain search
+    // lost is never counted as a pass note left out on purpose (review run 1, MEDIUM).
     if (typeof r.text !== 'string') { skipped += 1; continue; }
+    if (inBrain && checkNote(rel.slice(prefix.length), r.text, r.failure).status !== 'loose') { leftOut += 1; continue; }
     read += 1;
     const lines = splitLines(r.text);
     const date = noteDate(rel, lines);

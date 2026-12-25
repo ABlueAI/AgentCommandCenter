@@ -140,7 +140,10 @@ function checkNote(rel, text, readFailure) {
   const lines = splitLines(text);
   const fm = frontMatter(lines);
   const place = placeOf(rel);
-  const loose = (reason) => { out.reason = reason; if (place.area === 'other') out.status = 'loose'; return out; };
+  // Loose is decided by the top folder alone: a page anywhere under Core/, Archive/ or Unfiled/, at
+  // any depth (Archive/x.md, Core/sub/x.md), is the pass's and stays unfiled (review run 1, HIGH).
+  const passOwned = ['Core', 'Archive', 'Unfiled'].includes(rel.split('/')[0]);
+  const loose = (reason) => { out.reason = reason; if (!passOwned) out.status = 'loose'; return out; };
   if (!fm.ok) return loose(fm.reason);
   const f = fm.fields;
   if (f.type !== 'brain-note') return loose('not-a-brain-note');

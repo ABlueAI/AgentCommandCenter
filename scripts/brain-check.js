@@ -3,7 +3,7 @@
 // S89: check a brain folder (Blue's sorted notes, docs/BRAIN-FORMAT.md) against its format. Not the
 // shared brain of the four masters (scripts/brain.js): that one is the project's records.
 //   node scripts/brain-check.js <brain folder> [--counts] [--json]
-// Prints the counts read, filed and unfiled, each unfiled note as "unfiled: <reason>" with its path,
+// Prints the counts read, filed, unfiled and loose, each unfiled note as "unfiled: <reason>" with its path,
 // each incomplete fact with its path and line, and the core's size; never a note's text or a fact.
 // --counts prints only the counts (what S89's PR gives). Exit 0 when every note is filed or loose
 // (a page that is not a brain note, outside Core/, Archive/ and Unfiled/), 1 when a note is unfiled
