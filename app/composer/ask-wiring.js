@@ -5,7 +5,7 @@
 // write check (docs/COMPOSER-V1.md "V2b"; worker-server.js: "S80 starts that listener, mints each
 // worker's token and writes the worker's --mcp-config, as it does for the Composer's").
 //
-//   createAskWiring(deps)   one per Mako, built by composer-app.js in a later piece: its own token
+//   createAskWiring(deps)   one per Mako, built by composer-app.js: its own token
 //                           registry, its own instance of dispatch-pipe.js serving only
 //                           worker-server.js createWorkerMcpServer, and a `worker` token per lane
 //                           pane, joined so that revoking a token ends its live connection

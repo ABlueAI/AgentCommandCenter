@@ -225,8 +225,9 @@ function run(deps) {
 
 // Review run 1 on #917: Claude Code lets the tool go ahead on any exit other than 2 and on its own
 // hook timeout (HOOK_TIMEOUT_S), so nothing may end this process any other way. An uncaught throw, an
-// unhandled rejection, or a process still running FAILSAFE_MS after it started (start-up and the
-// payload read included, which the answer budget doesn't cover) blocks the write with exit 2.
+// unhandled rejection, or a process still running FAILSAFE_MS after its code began running (the
+// payload read included, which the answer budget doesn't cover) blocks the write with exit 2; the
+// 2 s margin before Claude Code's timeout covers the process's own start-up.
 // A hook that can't start at all (node missing) still fails open: that is Claude Code's rule, not
 // this file's, and the lane's receipt check still sees the files changed.
 const FAILSAFE_MS = (HOOK_TIMEOUT_S - 2) * 1000;

@@ -371,7 +371,8 @@ the core throws or answers oddly. The listener starts with the Composer (if it c
 Composer doesn't start), main mints each lane pane's write token in `startPtyPane` (revoked on exit,
 close and a failed spawn), and `laneReceiptPart` puts the hook, run from a copy in user data that is
 replaced if its bytes change, in the lane's `--settings`. Any end of the hook other than its own
-answer (a throw, an unhandled rejection, still running 8 seconds after it started) exits 2. Writes
+answer (a throw, an unhandled rejection, still running 8 seconds after its code began running; the 2-second margin before Claude Code's
+10-second timeout covers the process's own start-up) exits 2. Writes
 made through Bash aren't seen by the hook, and a hook that can't start at all fails open (Claude
 Code's rule), which the receipt's files-changed check still catches.
 
@@ -478,8 +479,8 @@ Tier 1 work goes on by itself; a plan or brief that names the held words waits f
 Wired in `app/main.js` by S80 part 2a (PR #839), not started (as above): each lane worker's
 `MAKO_RECEIPT_FILE` and receipt Stop hook in its `--settings`, `readReceipt` for the Claude adapter
 (through `composer/lane-pane-calls.js`, reading from the last write that went in, not through
-`receiptReader`), and `tickWatch()` every 5 s on main's timer. Still to wire (S80 part 2b): the
-workers' listener and their tokens, and the `onToolResult` and `onUsageLimit` feeds. Not verified: which hook reports a failed tool call (Claude Code's
+`receiptReader`), and `tickWatch()` every 5 s on main's timer. Still to wire (S80 part 2c): the
+`onToolResult` and `onUsageLimit` feeds. Not verified: which hook reports a failed tool call (Claude Code's
 `PostToolUseFailure`, if it has one) and where a usage stop's reset time can be read; S80 checks
 both against the installed Claude Code before wiring them.
 

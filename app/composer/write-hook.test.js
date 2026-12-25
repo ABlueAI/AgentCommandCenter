@@ -272,7 +272,7 @@ test('the fail-safe blocks on an uncaught throw, an unhandled rejection and a ho
   assert.ok(unrefd, 'the timer keeps no finished hook alive');
   timer.fn();
   assert.deepEqual(exits, [2], 'a hook still running at the fail-safe exits 2, even when stderr is closed');
-  const src = fs.readFileSync(HOOK_FILE, 'utf8');
+  const src = fs.readFileSync(HOOK_FILE, 'utf8').replace(/\r\n/g, '\n');
   const mainFn = src.slice(src.indexOf('function main() {'), src.indexOf('\n}\n', src.indexOf('function main() {')));
   assert.match(mainFn, /^function main\(\) \{\n  installFailSafe\(process, process\.stderr, /, 'main() installs it before anything else');
 });
