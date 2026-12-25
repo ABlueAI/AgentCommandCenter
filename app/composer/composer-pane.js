@@ -5,7 +5,8 @@
 //
 //   COMPOSER_PANE_SETTING          the one settings.json key that turns it on; off unless it is
 //                                  exactly `true`. It is not one of main.js's SETTING_KEYS, so the
-//                                  window can't set it: only Blue's own edit of settings.json can
+//                                  window can't save it. Any program or agent pane running as Blue
+//                                  can still edit settings.json: it is an off switch, not a lock
 //   composerLaunchArgs(input)      the locked start command (docs/COMPOSER-CONTRACTS.md "The Composer
 //                                  pane's launch flags (S80)", each flag checked on 2.1.355)
 //   composerSettings()             what its --settings file holds: the deny rules and the allow
@@ -20,6 +21,7 @@
 // module spawns nothing itself: `startPane` is main's, and it kills nothing.
 
 const path = require('path');
+const { PHRASE_DENY_RULES } = require('./safe-phrase');
 
 const COMPOSER_PANE_SETTING = 'composerPaneOn';
 const MODEL = 'claude-opus-5-5';
@@ -81,7 +83,8 @@ function composerSettings() {
   return {
     permissions: {
       allow: [DISPATCH_ALLOW],
-      deny: [...DENIED_TOOLS],
+      // The safe-phrase hash file, as on every Claude pane (safe-phrase.js).
+      deny: [...DENIED_TOOLS, ...PHRASE_DENY_RULES],
       denyInsteadOfPrompting: true,
     },
   };
@@ -100,7 +103,10 @@ function isOn(settings) {
  *   prepare()                 -> { nodePath, shimPath, settingsFile, roleFile, vault, cwd }: main
  *                             writes the settings file (composerSettings) and resolves the paths
  *   startPane({ paneId, args, env, cwd })   main's PTY start; resolves { ok } or { ok: false, reason }
+ *   endPane(paneId)           main's end of a pane that started while stop() ran (optional; without
+ *                             it that pane's token is still revoked and Logs say so)
  *   log(line)                 the app's error log; never receives a token
+ *   info(line)                optional: the app's ordinary log, for the "started" line
  *   now(), setTimer(fn, ms), clearTimer(h)   clock and timers (tests)
  */
 function createComposerPane(deps) {
@@ -113,6 +119,9 @@ function createComposerPane(deps) {
   const setTimer = typeof d.setTimer === 'function' ? d.setTimer : (fn, ms) => setTimeout(fn, ms);
   const clearTimer = typeof d.clearTimer === 'function' ? d.clearTimer : (h) => clearTimeout(h);
   const log = (line) => { try { d.log(line); } catch { /* status() still says it */ } };
+  const info = (line) => { try { (typeof d.info === 'function' ? d.info : () => {})(line); } catch { /* routine line only */ } };
+  const errText = (e) => (e && e.message) || String(e || 'error');
+  const closeQuietly = (id) => { try { d.composerApp.closePane(id); } catch (e) { log(`[composer] the Composer pane's token could not be revoked (${errText(e)})`); } };
 
   let state = 'off'; // 'off' | 'starting' | 'running' | 'waiting-to-restart' | 'stopped' | 'failed'
   let reason = 'the setting is off';
@@ -120,6 +129,9 @@ function createComposerPane(deps) {
   let starting = null;
   let timer = null;
   let exits = []; // times of crashes inside the window
+  let pendingId = null; // the id startPane is starting
+  let earlyExit = null; // its exit, when main reports it before startPane resolves
+  let generation = 0; // bumped by stop(): a start under way when it changes gives up
 
   function fail(why) {
     state = 'failed';
@@ -128,37 +140,77 @@ function createComposerPane(deps) {
     return { ok: false, reason: why };
   }
 
+  // A stop() that came in while this start waited: revoke what it made and say so. A pane it
+  // already started is handed back to main to end (`endPane`), never left running.
+  function stopped(gen, id, started) {
+    if (gen === generation) return null;
+    if (id) closeQuietly(id);
+    if (started && typeof d.endPane === 'function') {
+      try { d.endPane(id); } catch (e) { log(`[composer] a Composer pane started during a stop could not be ended (${(e && e.message) || 'error'})`); }
+    } else if (started) {
+      log(`[composer] a Composer pane started during a stop; its token is revoked but main has no endPane`);
+    }
+    return { ok: false, reason: 'stopped' };
+  }
+
   async function launch() {
-    let settings;
-    try { settings = d.readSettings(); } catch (e) { return fail(`settings.json could not be read (${(e && e.message) || 'error'})`); }
-    if (!isOn(settings)) { state = 'off'; reason = 'the setting is off'; return { ok: false, reason: 'off' }; }
-    state = 'starting';
-    const app = await d.composerApp.start();
-    if (!app || app.ok !== true) return fail(`the Composer's listeners are not running (${(app && (app.reason || app.detail)) || 'no answer'})`);
-    let prep;
-    try { prep = await d.prepare(); } catch (e) { return fail(`its files could not be prepared (${(e && e.message) || 'error'})`); }
-    const id = d.reservePaneId();
-    const opened = d.composerApp.openPane(id);
-    if (!opened || opened.ok !== true) return fail(`no dispatch token (${(opened && opened.reason) || 'no answer'})`);
-    let args;
+    const gen = generation;
+    let id = null;
     try {
-      const mcpConfig = JSON.stringify(d.composerApp.mcpConfig({ nodePath: prep.nodePath, shimPath: prep.shimPath }));
-      args = composerLaunchArgs({ mcpConfig, settingsFile: prep.settingsFile, roleFile: prep.roleFile, vault: prep.vault, sessionId: d.mintSessionId(), platform: d.platform });
+      let settings;
+      try { settings = d.readSettings(); } catch (e) { return fail(`settings.json could not be read (${errText(e)})`); }
+      if (!isOn(settings)) { state = 'off'; reason = 'the setting is off'; return { ok: false, reason: 'off' }; }
+      state = 'starting';
+      const app = await d.composerApp.start();
+      const s1 = stopped(gen, null, false); if (s1) return s1;
+      if (!app || app.ok !== true) return fail(`the Composer's listeners are not running (${(app && (app.reason || app.detail)) || 'no answer'})`);
+      let prep;
+      try { prep = await d.prepare(); } catch (e) { return fail(`its files could not be prepared (${errText(e)})`); }
+      const s2 = stopped(gen, null, false); if (s2) return s2;
+      const newId = d.reservePaneId();
+      const opened = d.composerApp.openPane(newId);
+      if (!opened || opened.ok !== true) {
+        return fail(`no dispatch token (${(opened && [opened.reason, opened.detail].filter(Boolean).join(': ')) || 'no answer'})`);
+      }
+      id = newId;
+      let args;
+      try {
+        const mcpConfig = JSON.stringify(d.composerApp.mcpConfig({ nodePath: prep.nodePath, shimPath: prep.shimPath }));
+        args = composerLaunchArgs({ mcpConfig, settingsFile: prep.settingsFile, roleFile: prep.roleFile, vault: prep.vault, sessionId: d.mintSessionId(), platform: d.platform });
+      } catch (e) {
+        closeQuietly(id);
+        return fail(`its start command could not be built (${errText(e)})`);
+      }
+      // An exit main reports before startPane resolves is matched against this id (onExit).
+      pendingId = id;
+      earlyExit = null;
+      let res;
+      try { res = await d.startPane({ paneId: id, args, env: opened.env, cwd: prep.cwd }); } catch (e) { res = { ok: false, reason: errText(e) }; }
+      pendingId = null;
+      const s3 = stopped(gen, id, !!(res && res.ok === true) && !earlyExit); if (s3) return s3;
+      if (!res || res.ok !== true) {
+        closeQuietly(id);
+        return fail(`its pane could not start (${(res && res.reason) || 'no answer'})`);
+      }
+      paneId = id;
+      state = 'running';
+      reason = null;
+      info(`[composer] the Composer pane started (${id})`);
+      if (earlyExit) { const code = earlyExit.code; earlyExit = null; onExit(id, code); return { ok: false, reason: `it exited as it started (code ${code})` }; }
+      return { ok: true, paneId: id };
     } catch (e) {
-      d.composerApp.closePane(id);
-      return fail(`its start command could not be built (${(e && e.message) || 'error'})`);
+      // A dependency that threw where it should answer: refused visibly, and its token revoked.
+      pendingId = null;
+      if (id) closeQuietly(id);
+      return fail(`the start failed (${errText(e)})`);
     }
-    let res;
-    try { res = await d.startPane({ paneId: id, args, env: opened.env, cwd: prep.cwd }); } catch (e) { res = { ok: false, reason: (e && e.message) || 'error' }; }
-    if (!res || res.ok !== true) {
-      d.composerApp.closePane(id);
-      return fail(`its pane could not start (${(res && res.reason) || 'no answer'})`);
-    }
-    paneId = id;
-    state = 'running';
-    reason = null;
-    log(`[composer] the Composer pane started (${id})`);
-    return { ok: true, paneId: id };
+  }
+
+  function runLaunch() {
+    starting = launch()
+      .catch((e) => fail(`the start failed (${errText(e)})`))
+      .finally(() => { starting = null; });
+    return starting;
   }
 
   // Blue's start (or Mako opening with the setting on). A start already under way is shared.
@@ -167,14 +219,14 @@ function createComposerPane(deps) {
     if (starting) return starting;
     if (timer) { clearTimer(timer); timer = null; }
     exits = [];
-    starting = launch().finally(() => { starting = null; });
-    return starting;
+    return runLaunch();
   }
 
   // main calls this when any pane exits; only the Composer's own pane is acted on.
   function onExit(id, code) {
+    if (id !== null && id === pendingId) { earlyExit = { code }; closeQuietly(id); return true; }
     if (id === null || id !== paneId) return false;
-    d.composerApp.closePane(id);
+    closeQuietly(id);
     paneId = null;
     if (state === 'stopped') return true;
     const t = now();
@@ -191,15 +243,16 @@ function createComposerPane(deps) {
     timer = setTimer(() => {
       timer = null;
       if (state !== 'waiting-to-restart') return;
-      starting = launch().finally(() => { starting = null; });
+      runLaunch();
     }, delay);
     return true;
   }
 
   // Mako is closing, or Blue turned it off: no restart, and the token is revoked.
   function stop() {
+    generation += 1;
     if (timer) { clearTimer(timer); timer = null; }
-    if (paneId) d.composerApp.closePane(paneId);
+    if (paneId) closeQuietly(paneId);
     const was = paneId;
     paneId = null;
     state = 'stopped';

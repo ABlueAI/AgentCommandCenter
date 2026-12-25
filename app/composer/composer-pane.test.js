@@ -5,6 +5,9 @@
 // stand-in Composer app, PTY start and clock. Off unless settings.json says exactly true.
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
 const cp = require('./composer-pane');
 
 const queue = [];
@@ -52,9 +55,20 @@ test('a start command that would be looser is refused', () => {
 test('its settings deny the editing, shell and web tools and allow only the dispatch tools', () => {
   const s = cp.composerSettings();
   assert.deepEqual(s.permissions.allow, ['mcp__mako-dispatch__*']);
-  for (const t of ['Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch']) assert.ok(s.permissions.deny.includes(t), t);
+  const { PHRASE_DENY_RULES } = require('./safe-phrase');
+  assert.deepEqual(s.permissions.deny, ['Edit', 'Write', 'NotebookEdit', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', ...PHRASE_DENY_RULES]);
+  assert.ok(PHRASE_DENY_RULES.length > 0, '[T14] the Composer pane denies reading or editing the safe-phrase hash file');
+  assert.deepEqual(Object.keys(s.permissions).sort(), ['allow', 'deny', 'denyInsteadOfPrompting']);
+  assert.deepEqual(Object.keys(s), ['permissions']);
   assert.equal(s.permissions.denyInsteadOfPrompting, true);
   assert.deepEqual(JSON.parse(JSON.stringify(s)), s, 'plain JSON');
+});
+
+test('the window can\'t save the setting: it is not one of main.js\'s SETTING_KEYS', () => {
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const keys = /const SETTING_KEYS = new Set\(\[([\s\S]*?)\]\);/.exec(main);
+  assert.ok(keys, 'SETTING_KEYS found');
+  assert.ok(!keys[1].includes(cp.COMPOSER_PANE_SETTING));
 });
 
 test('it is off unless the setting is exactly true', () => {
@@ -79,7 +93,7 @@ function rig(over) {
       mcpConfig: ({ nodePath, shimPath }) => ({ mcpServers: { 'mako-dispatch': { type: 'stdio', command: nodePath, args: [shimPath] } } }),
     },
     reservePaneId: () => `pty${++n}`,
-    mintSessionId: () => SID,
+    mintSessionId: () => crypto.randomUUID(),
     prepare: async () => ({ nodePath: '/usr/bin/node', shimPath: '/m/dispatch-shim.js', settingsFile: '/u/s.json', roleFile: '/m/composer.md', vault: '/v', cwd: '/m' }),
     startPane: async (o) => { calls.started.push(o); return startResults.length ? startResults.shift() : { ok: true }; },
     log: (l) => calls.logs.push(l),
@@ -130,6 +144,71 @@ test('a crash restarts it with a fresh pane and token; the old token is revoked 
   assert.equal(r.pane.status().state, 'running');
   assert.equal(r.calls.started[1].paneId, 'pty2');
   assert.deepEqual(r.calls.started[1].env, { MAKO_DISPATCH_PANE_REF: 'tok-pty2' });
+  const sid = (a) => a[a.indexOf('--session-id') + 1];
+  assert.notEqual(sid(r.calls.started[0].args), sid(r.calls.started[1].args), 'a fresh session id');
+});
+
+test('a restart that fails leaves it failed, with no further timer', async () => {
+  const r = rig();
+  await r.pane.start();
+  r.startResults.push({ ok: false, reason: 'node-pty failed' });
+  r.pane.onExit('pty1', 1);
+  await r.fire();
+  assert.equal(r.pane.status().state, 'failed');
+  assert.equal(r.timers.length, 0);
+  assert.deepEqual(r.calls.closed, ['pty1', 'pty2']);
+});
+
+test('the setting turned off while a restart waits: nothing starts', async () => {
+  const r = rig();
+  await r.pane.start();
+  r.pane.onExit('pty1', 1);
+  delete r.settings[cp.COMPOSER_PANE_SETTING];
+  await r.fire();
+  assert.equal(r.pane.status().state, 'off');
+  assert.equal(r.calls.started.length, 1);
+});
+
+test('an exit main reports before its start resolves revokes the token and restarts', async () => {
+  let pane = null;
+  const r = rig({ startPane: async (o) => { pane.onExit(o.paneId, 7); return { ok: true }; } });
+  pane = r.pane;
+  const res = await r.pane.start();
+  assert.equal(res.ok, false);
+  assert.match(res.reason, /exited as it started \(code 7\)/);
+  assert.ok(r.calls.closed.includes('pty1'), 'its token is revoked');
+  assert.equal(r.pane.status().state, 'waiting-to-restart');
+  assert.equal(r.pane.status().paneId, null);
+});
+
+test('a dependency that throws is refused visibly, with no stuck state or lost error', async () => {
+  for (const over of [
+    { composerApp: { ...rigApp(), start: async () => { throw new Error('listen EACCES'); } } },
+    { reservePaneId: () => { throw new Error('no id'); } },
+    { composerApp: { ...rigApp(), start: async () => ({ ok: true }), openPane: () => { throw new Error('mint failed'); } } },
+  ]) {
+    const r = rig(over);
+    const res = await r.pane.start();
+    assert.equal(res.ok, false);
+    assert.match(res.reason, /the start failed/);
+    assert.equal(r.pane.status().state, 'failed');
+    assert.ok(r.calls.logs.some((l) => /the start failed/.test(l)));
+  }
+  // A throw on the restart path, too: no unhandled rejection.
+  let n = 0;
+  const r = rig({ reservePaneId: () => { n += 1; if (n > 1) throw new Error('no id'); return `pty${n}`; } });
+  await r.pane.start();
+  r.pane.onExit('pty1', 1);
+  await r.fire();
+  assert.equal(r.pane.status().state, 'failed');
+});
+
+test('the started line goes to the ordinary log, not the error log', async () => {
+  const infos = [];
+  const r = rig({ info: (l) => infos.push(l) });
+  await r.pane.start();
+  assert.ok(infos.some((l) => /started \(pty1\)/.test(l)));
+  assert.ok(!r.calls.logs.some((l) => /started \(pty1\)/.test(l)));
 });
 
 test('three restarts in ten minutes, then it stops and says so', async () => {
@@ -172,6 +251,34 @@ test('stop: no restart, the token is revoked', async () => {
   assert.equal(r.calls.started.length, 2, 'Blue can start it again');
 });
 
+test('a stop while it is starting leaves no pane and no live token', async () => {
+  for (const at of ['start', 'prepare', 'startPane']) {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const ended = [];
+    const over = { endPane: (id) => ended.push(id) };
+    if (at === 'start') over.composerApp = { ...rigApp(), start: async () => { await gate; return { ok: true }; } };
+    if (at === 'prepare') over.prepare = async () => { await gate; return { nodePath: '/usr/bin/node', shimPath: '/m/dispatch-shim.js', settingsFile: '/u/s.json', roleFile: '/m/composer.md', vault: '/v', cwd: '/m' }; };
+    if (at === 'startPane') over.startPane = async () => { await gate; return { ok: true }; };
+    const r = rig(over);
+    const pending = r.pane.start();
+    await new Promise((res) => setImmediate(res));
+    r.pane.stop();
+    release();
+    const res = await pending;
+    assert.deepEqual(res, { ok: false, reason: 'stopped' }, at);
+    assert.equal(r.pane.status().state, 'stopped', at);
+    assert.equal(r.pane.status().paneId, null, at);
+    if (at === 'startPane') {
+      assert.deepEqual(r.calls.closed, ['pty1'], 'its token is revoked');
+      assert.deepEqual(ended, ['pty1'], 'the pane that started is ended');
+    } else {
+      assert.equal(r.calls.started.length, 0, `${at}: no pane is started`);
+      assert.equal(r.calls.opened.length, 0, `${at}: no token is made`);
+    }
+  }
+});
+
 test('each failure refuses visibly, and a token made is revoked', async () => {
   const cases = [
     [{ readSettings: () => { throw new Error('Invalid settings.json'); } }, /settings.json could not be read/, 0],
@@ -179,6 +286,7 @@ test('each failure refuses visibly, and a token made is revoked', async () => {
     [{ prepare: async () => { throw new Error('EACCES'); } }, /could not be prepared \(EACCES\)/, 0],
     [{ prepare: async () => ({ nodePath: '/usr/bin/node', shimPath: '/m/dispatch-shim.js', settingsFile: 'rel.json', roleFile: '/m/c.md', vault: '/v', cwd: '/m' }) }, /start command could not be built/, 1],
     [{ startPane: async () => ({ ok: false, reason: 'node-pty failed' }) }, /could not start \(node-pty failed\)/, 1],
+    [{ composerApp: { start: async () => ({ ok: true }), openPane: () => ({ ok: false, reason: 'dispatch_not_listening', detail: 'the pipe stopped' }) } }, /no dispatch token \(dispatch_not_listening: the pipe stopped\)/, 0],
     [{ startPane: async () => { throw new Error('boom'); } }, /could not start \(boom\)/, 1],
   ];
   for (const [over, re, closes] of cases) {
@@ -201,6 +309,7 @@ test('each dependency is required', () => {
   for (const k of ['readSettings', 'reservePaneId', 'mintSessionId', 'prepare', 'startPane', 'log']) {
     assert.throws(() => cp.createComposerPane({ composerApp: { start() {} }, readSettings() {}, reservePaneId() {}, mintSessionId() {}, prepare() {}, startPane() {}, log() {}, [k]: undefined }), new RegExp(k));
   }
+  assert.throws(() => cp.createComposerPane({ readSettings() {}, reservePaneId() {}, mintSessionId() {}, prepare() {}, startPane() {}, log() {} }), /composerApp/);
 });
 
 (async () => {

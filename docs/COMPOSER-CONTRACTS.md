@@ -559,12 +559,14 @@ Found along the way:
 `composer/composer-pane.js` builds the line above and keeps the pane running: `composerLaunchArgs`
 is `--restricted`, `--tools Read,Grep,Glob,Agent`, `--strict-mcp-config` with an `--mcp-config` that
 names only `mako-dispatch`, `--settings` (`composerSettings`: allow `mcp__mako-dispatch__*`, deny
-Edit, Write, NotebookEdit, Bash, PowerShell, WebFetch and WebSearch, `denyInsteadOfPrompting`),
+Edit, Write, NotebookEdit, Bash, PowerShell, WebFetch, WebSearch and the safe-phrase file,
+`denyInsteadOfPrompting`; the status hooks join it when main writes the file, in the wiring piece),
 `--add-dir` for the vault, `--model claude-opus-5-5`, `--effort high`, `--session-id` and
 `--append-system-prompt-file` for `composer.md`. Each start is a fresh pane id, dispatch token and
 session id; an exit revokes the token at once and restarts it after 2, 10 and 30 seconds, and a
 fourth exit within 10 minutes stops it with the reason in Logs. It is off unless settings.json holds
-`"composerPaneOn": true`, a key the window can't save. Not yet wired into main (the next piece).
+`"composerPaneOn": true`, a key the window can't save (any program running as Blue can still edit
+the file: an off switch, not a lock). Not yet wired into main (the next piece).
 
 ## The stand-in server
 
