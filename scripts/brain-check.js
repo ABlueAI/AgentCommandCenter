@@ -5,24 +5,27 @@
 //   node scripts/brain-check.js <brain folder> [--counts] [--json]
 // Prints the counts read, filed and unfiled, each unfiled note as "unfiled: <reason>" with its path,
 // each incomplete fact with its path and line, and the core's size; never a note's text or a fact.
-// --counts prints only the counts (what S89's PR gives). Exit 0 when every note is filed, 1 when a
-// note is unfiled or a fact is incomplete, 2 when the folder can't be read or the arguments are wrong.
+// --counts prints only the counts (what S89's PR gives). Exit 0 when every note is filed or loose
+// (a page that is not a brain note, outside Core/, Archive/ and Unfiled/), 1 when a note is unfiled
+// or a fact is incomplete, 2 when the folder can't be read or the arguments are wrong.
 
 const path = require('path');
 const { checkBrain } = require('./lib/brain-format.js');
 
 function report(r, opts) {
-  const counts = { read: r.read, filed: r.filed, unfiled: r.unfiled, facts: r.facts, incompleteFacts: r.incompleteFacts, coreBytes: r.coreBytes };
+  const counts = { read: r.read, filed: r.filed, unfiled: r.unfiled, loose: r.loose, facts: r.facts, incompleteFacts: r.incompleteFacts, coreBytes: r.coreBytes };
   if (opts.json) {
     const out = opts.counts ? counts : Object.assign({}, counts, {
       unfiledNotes: r.notes.filter((n) => n.status === 'unfiled').map((n) => ({ path: n.rel, reason: n.reason })),
+      looseNotes: r.notes.filter((n) => n.status === 'loose').map((n) => n.rel),
       incomplete: r.notes.flatMap((n) => n.factProblems.map((p) => ({ path: n.rel, line: p.line, problems: p.problems }))),
     });
     return `${JSON.stringify(out, null, 2)}\n`;
   }
-  const lines = [`read ${r.read}, filed ${r.filed}, unfiled ${r.unfiled}; facts ${r.facts}, incomplete ${r.incompleteFacts}; core ${r.coreBytes} bytes`];
+  const lines = [`read ${r.read}, filed ${r.filed}, unfiled ${r.unfiled}, loose ${r.loose}; facts ${r.facts}, incomplete ${r.incompleteFacts}; core ${r.coreBytes} bytes`];
   if (!opts.counts) {
     for (const n of r.notes) if (n.status === 'unfiled') lines.push(`unfiled: ${n.reason}  ${n.rel}`);
+    for (const n of r.notes) if (n.status === 'loose') lines.push(`loose (not a brain note, outside Core, Archive and Unfiled): ${n.rel}`);
     for (const n of r.notes) for (const p of n.factProblems) lines.push(`fact: ${p.problems.join(', ')}  ${n.rel}:${p.line}`);
   }
   return `${lines.join('\n')}\n`;

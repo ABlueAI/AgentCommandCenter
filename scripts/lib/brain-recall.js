@@ -64,22 +64,49 @@ function noteDate(rel, lines) {
 }
 
 /**
- * Before the pass: every line of every note in the vault, its note as the source. Returns
- * { cands, read, skipped }: skipped counts the notes that couldn't be read, so a short baseline is
- * never silent.
+ * The brain folder's place inside the vault, as a '/'-joined prefix ending in '/', or null when it
+ * isn't inside it. Real paths on both sides, compared without case on Windows. A brain folder that is
+ * the vault itself, or holds it, can't be left out of a plain search of it: that throws.
  */
-function plainCandidates(vaultDir) {
+function brainPrefix(vaultDir, brainDir, platform = process.platform) {
+  if (!brainDir) return null;
+  const real = (d) => fs.realpathSync.native(d);
+  const fold = (p) => (platform === 'win32' ? p.toLowerCase() : p);
+  const vault = fold(real(vaultDir)), brain = fold(real(brainDir));
+  const rel = path.relative(vault, brain);
+  if (rel === '') throw new Error('the brain folder is the vault itself');
+  const outside = rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+  if (outside) {
+    const back = path.relative(brain, vault);
+    if (back !== '..' && !back.startsWith(`..${path.sep}`) && !path.isAbsolute(back)) throw new Error('the vault is inside the brain folder');
+    return null;
+  }
+  return `${rel.split(path.sep).join('/')}/`;
+}
+
+/**
+ * Before the pass: every line of every note in the vault, its note as the source. Returns
+ * { cands, read, skipped, leftOut }: skipped counts the notes that couldn't be read, so a short
+ * baseline is never silent. With brainDir inside the vault (Blue's sorted notes live in his vault),
+ * the pass's own notes there are left out and counted in leftOut, so the plain search never reads
+ * the brain it is measured against (worker E's queue, 2026-12-24: "so the before and after scores
+ * stay fair"); a loose note there (checkNote 'loose': Blue's own page, not the pass's) stays in.
+ */
+function plainCandidates(vaultDir, brainDir = null) {
   const cands = [];
-  let read = 0, skipped = 0;
+  let read = 0, skipped = 0, leftOut = 0;
+  const prefix = brainPrefix(vaultDir, brainDir);
   for (const rel of listNotes(vaultDir)) {
     const r = readNoteResult(vaultDir, rel);
+    const inBrain = prefix !== null && (process.platform === 'win32' ? rel.toLowerCase() : rel).startsWith(prefix);
+    if (inBrain && checkNote(rel.slice(prefix.length), r.text, r.failure).status !== 'loose') { leftOut += 1; continue; }
     if (typeof r.text !== 'string') { skipped += 1; continue; }
     read += 1;
     const lines = splitLines(r.text);
     const date = noteDate(rel, lines);
     for (const line of lines) if (line.trim()) cands.push({ text: line, source: rel, date });
   }
-  return { cands, read, skipped };
+  return { cands, read, skipped, leftOut };
 }
 
 /**
@@ -196,7 +223,7 @@ function run(o) {
   const notes = { before: null, after: null };
   let before, after;
   if (o.answersBefore) before = loadAnswers(o.answersBefore, [o.vault], questions);
-  else { const p = plainCandidates(o.vault); notes.before = { read: p.read, skipped: p.skipped }; before = checkSources(answerAll(questions, p.cands), sourceChecker([o.vault])); }
+  else { const p = plainCandidates(o.vault, o.brain); notes.before = { read: p.read, skipped: p.skipped, leftOut: p.leftOut }; before = checkSources(answerAll(questions, p.cands), sourceChecker([o.vault])); }
   if (o.answersAfter) after = loadAnswers(o.answersAfter, [o.brain, o.vault], questions);
   else { const b = brainCandidates(o.brain, today); notes.after = { read: b.read, skipped: b.skipped }; after = checkSources(answerAll(questions, b.cands), sourceChecker([o.brain, o.vault])); }
   return Object.assign(compare(questions, before, after), { notes, answered: { before: answered(before), after: answered(after) } });

@@ -66,7 +66,7 @@ try {
   assert(r.facts === 26 && r.incompleteFacts === 0, `it counts 26 facts, none incomplete (got ${r.facts}, ${r.incompleteFacts})`);
   assert(r.coreBytes > 0 && r.notes.filter((n) => n.tier === 'core').length === 1, 'the core is counted apart from the archive');
   const text = cli(check.main, [BRAIN]);
-  assert(text.code === 1 && /^read 6, filed 5, unfiled 1;/.test(text.out) && text.out.includes('unfiled: no-date  Unfiled/Loose page.md'), 'it prints the counts and "unfiled: <reason>" with the note, and exits 1');
+  assert(text.code === 1 && /^read 6, filed 5, unfiled 1, loose 0;/.test(text.out) && text.out.includes('unfiled: no-date  Unfiled/Loose page.md'), 'it prints the counts and "unfiled: <reason>" with the note, and exits 1');
   const counts = cli(check.main, [BRAIN, '--counts']);
   assert(counts.out.trim().split('\n').length === 1 && !counts.out.includes('Loose page'), '--counts prints the counts line only');
   const json = JSON.parse(cli(check.main, [BRAIN, '--json']).out);
@@ -97,6 +97,62 @@ try {
   const crLines = F.splitLines('\r'.repeat(1e6) + 'x');
   assert(crLines.length === 1 && Date.now() - crStart < 5000, 'a 1 MB run of carriage returns splits in linear time');
   assert(F.splitLines('a\r\r\nb\nc\r').join('|') === 'a|b|c', 'splitLines drops every carriage return before a line end');
+
+  // Loose notes already in the brain folder (worker E's queue, 2026-12-24): Blue's own pages, not the
+  // pass's, are counted apart and never unfiled; the same page inside the pass's folders stays unfiled.
+  process.stdout.write('\nloose notes in the brain folder\n');
+  {
+    const lb = copyBrain();
+    write(lb, 'Old page.md', '# a page Blue kept here before any pass\n\nMade-up loose line\n');
+    write(lb, 'Ideas/Other type.md', note({ type: 'idea' }, 'Made-up idea'));
+    write(lb, 'Ideas/Open.md', '---\ntitle: open\n\nno close\n');
+    write(lb, 'Archive/Boat/Plain here.md', '# a plain page inside the archive\n');
+    const rl = F.checkBrain(lb);
+    const st = (rel) => (rl.notes.find((n) => n.rel === rel) || {}).status;
+    assert(rl.read === 10 && rl.filed === 5 && rl.loose === 3 && rl.unfiled === 2, `loose: counted apart (got read ${rl.read}, filed ${rl.filed}, loose ${rl.loose}, unfiled ${rl.unfiled})`);
+    assert(st('Old page.md') === 'loose' && st('Ideas/Other type.md') === 'loose' && st('Ideas/Open.md') === 'loose',
+      'loose: a plain page, another note type and an open front matter outside Core, Archive and Unfiled are loose');
+    assert(st('Archive/Boat/Plain here.md') === 'unfiled', 'loose: a plain page inside the pass\'s own folders stays unfiled');
+    const out = cli(check.main, [lb]);
+    assert(/^read 10, filed 5, unfiled 2, loose 3;/.test(out.out) && out.out.includes('loose (not a brain note, outside Core, Archive and Unfiled): Old page.md')
+      && !out.out.includes('Made-up loose line') && !out.out.includes('Made-up idea'), 'loose: the checker names each loose note by path, never its text');
+    const lj = JSON.parse(cli(check.main, [lb, '--json']).out);
+    assert(lj.loose === 3 && lj.looseNotes.join() === 'Ideas/Open.md,Ideas/Other type.md,Old page.md', 'loose: --json lists them');
+    const onlyLoose = copyBrain();
+    fs.rmSync(path.join(onlyLoose, 'Unfiled'), { recursive: true });
+    write(onlyLoose, 'Old page.md', '# kept\n');
+    assert(cli(check.main, [onlyLoose]).code === 0, 'loose: a loose note alone doesn\'t fail the check');
+    // The brain ignores loose notes: they are skipped there, as any note it doesn't file.
+    assert(R.brainCandidates(lb, TODAY).skipped === 5, 'loose: the brain side uses no loose note');
+  }
+
+  // The brain folder inside the vault, as on Blue's PC: plain search leaves out the pass's notes, so
+  // the before score is never fed by the brain it is measured against, and keeps Blue's loose pages.
+  process.stdout.write('\nthe brain folder inside the vault\n');
+  {
+    const vin = fs.mkdtempSync(path.join(tmp, 'vault-in-'));
+    fs.cpSync(VAULT, vin, { recursive: true });
+    fs.cpSync(BRAIN, path.join(vin, 'Brain'), { recursive: true });
+    write(vin, 'Brain/Old page.md', '# kept\n\nMade-up loose line\n');
+    const p = R.plainCandidates(vin, path.join(vin, 'Brain'));
+    const brainNotes = F.listNotes(BRAIN).length;
+    assert(p.leftOut === brainNotes && p.read === 30 && !p.cands.some((c) => c.source.startsWith('Brain/') && c.source !== 'Brain/Old page.md'),
+      `inside: the pass's ${brainNotes} notes are left out, the loose page stays (got read ${p.read}, left out ${p.leftOut})`);
+    assert(p.cands.some((c) => c.source === 'Brain/Old page.md'), 'inside: a loose page in the brain folder stays in the plain search');
+    const inside = R.run({ questions: QUESTIONS, vault: vin, brain: path.join(vin, 'Brain'), today: TODAY });
+    const beside = R.run({ questions: QUESTIONS, vault: VAULT, brain: BRAIN, today: TODAY });
+    assert(inside.before === beside.before && inside.after === beside.after && inside.notes.before.leftOut === brainNotes,
+      `inside: the scores match the brain beside the vault (got ${inside.before}, ${inside.after})`);
+    const unfair = R.plainCandidates(vin);
+    assert(unfair.read === 30 + brainNotes, 'inside: without the brain folder named, plain search would read the brain too (what this guards)');
+    let msg = '';
+    try { R.run({ questions: QUESTIONS, vault: vin, brain: vin, today: TODAY }); } catch (e) { msg = e.message; }
+    assert(/brain folder is the vault itself/.test(msg), 'inside: a brain folder that is the vault refuses');
+    msg = '';
+    try { R.run({ questions: QUESTIONS, vault: path.join(vin, 'Brain'), brain: vin, today: TODAY }); } catch (e) { msg = e.message; }
+    assert(/vault is inside the brain folder/.test(msg), 'inside: a vault inside the brain folder refuses');
+    assert(cli(recall.main, ['--questions', QUESTIONS, '--vault', vin, '--brain', vin]).code === 2, 'inside: the command exits 2 for it');
+  }
 
   process.stdout.write('\nthe checker on broken notes (nothing is dropped)\n');
   const b = copyBrain();
@@ -156,6 +212,7 @@ try {
   // Plain search breaks ties newest first, as the brain does: q06 and q15 changed too, and plain search gets them right.
   assert(['q06', 'q15'].every((id) => res.perQuestion.find((x) => x.id === id).before), 'plain search takes the newest of equal lines, so a changed fact alone doesn\'t hold it down');
   assert(res.notes.before.read === 29 && res.notes.before.skipped === 0 && res.notes.after.read === 5 && res.notes.after.skipped === 1, `the notes read and skipped are counted on each side (got ${JSON.stringify(res.notes)})`);
+  assert(res.notes.before.leftOut === 0, 'a brain folder beside the vault leaves nothing out of the plain search');
   // A vault note that can't be read is counted as skipped, not passed over in silence.
   const v2 = fs.mkdtempSync(path.join(tmp, 'vault-'));
   fs.cpSync(VAULT, v2, { recursive: true });
