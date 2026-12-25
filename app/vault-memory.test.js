@@ -228,6 +228,33 @@ test('core: missing nights are counted from the first night, at most a week back
   assert.equal(core.missingNights({ today: '2026-12-30', firstNight: '2026-12-01', nightlyDates: [] }).length, 7);
 });
 
+// Issue #894: git's output past what one call reads gives a plain reason, not a bare "spawnSync git
+// ENOBUFS"; the limit is 64 MB (Node's own default, 1 MB, was hit by a large unpushed range).
+test('git: output past the limit fails with a plain reason; the limit is 64 MB, and output under it is read whole', () => {
+  const dir = tempDir('enobufs');
+  git(dir, 'init', '-q');
+  // About 1.1 MB of listing, more than Node's 1 MB default: 11,000 files with 100-character names.
+  const names = [];
+  for (let i = 0; i < 11000; i += 1) names.push(`${String(i).padStart(6, '0')}-${'n'.repeat(93)}.md`);
+  for (const n of names) fs.writeFileSync(path.join(dir, n), '');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'many files');
+  assert.equal(vm.GIT_MAX_BUFFER, 64 * 1024 * 1024);
+  const whole = vm.git(dir, ['ls-tree', '-r', '--name-only', 'HEAD']);
+  assert.equal(whole.status, 0, whole.stderr);
+  assert.ok(whole.stdout.length > 1024 * 1024, `the listing is over 1 MB (${whole.stdout.length} characters)`);
+  assert.equal(whole.stdout.trim().split('\n').length, names.length, 'every file is listed, none cut');
+  const cut = vm.git(dir, ['ls-tree', '-r', '--name-only', 'HEAD'], { maxBuffer: 1024 * 1024 });
+  assert.equal(cut.status, -1);
+  assert.match(cut.stderr, /^git ls-tree printed more than the 1 MB vault memory reads \(too many commits or files waiting to check at once\), so it was not read \(ENOBUFS\)$/);
+  assert.throws(() => vm.git(dir, ['ls-tree', '-r', '--name-only', 'HEAD'], { maxBuffer: 1024 * 1024, allowFail: false }),
+    /^Error: git ls-tree failed: git ls-tree printed more than the 1 MB vault memory reads/);
+  // Any other failure keeps git's own words.
+  const other = vm.git(dir, ['rev-parse', '--verify', 'no-such-branch']);
+  assert.notEqual(other.status, 0);
+  assert.doesNotMatch(other.stderr, /ENOBUFS/);
+});
+
 test('core: recall needs every word and ranks by matches, then newest', () => {
   const files = [
     { path: 'a.md', text: '---\ndate: "2026-12-01"\ntitle: "A"\n---\nvault vault memory' },
