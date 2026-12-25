@@ -104,10 +104,12 @@ Canva, the second app (D-172: "Google Drive first, then Canva, then Gmail"):
 | `argRules` | none |
 | never allowed | `export-design`, `comment-on-design`, `reply-to-comment`, `upload-asset-from-url`, `import-design-from-url`, `create-folder`, `move-item-to-folder`, `resize-design`, `start-editing-transaction`, `perform-editing-operations`, `commit-editing-transaction`, `cancel-editing-transaction`, and every tool not listed above |
 
-- **No folder rule.** A design made from a candidate goes into Blue's own Canva projects, which
-  only he sees until he shares it (not verified: a Canva team account may set another default;
-  Blue's main chat checks it when it confirms the names); `buildPaneList` asks no folder id for
-  Canva. Sharing a design
+- **No folder rule.** A design made from a candidate goes into the projects of the Canva account
+  linked in Claude. That is an account made only for the agents, never Blue's own (D-180:
+  "Separate account", which covers every connected app), and nobody else sees a design until it is
+  shared (not verified: a Canva team account may set another default; Blue's main chat checks it
+  when it confirms the names). `buildPaneList` asks no folder id for Canva, and the Connected apps
+  screen shows the Drive folder field only while Google Drive is ticked. Sharing a design
   and inviting people are not tools Mako allows.
 - **Never allowed, and why:** editing a design (the four editing-transaction tools), moving it,
   resizing it (which copies it) and making folders change what Blue or others already see;
@@ -218,6 +220,16 @@ ends the pane's process, when Blue unticks an app that open pane has: off means 
 the next opening (Mako main's test, 2026-12-23). The apps pane's `--settings` also carries
 `crossSessionInbound: "refuse"` (no message from another Claude session reaches it) and
 `syncClaudeAiPlugins: false` (no plugin synced from the Claude account).
+
+The apps pane's launch line ends with one opening prompt, after `--settings`
+(`connector-launch.appsPaneOpeningPrompt`): it names each ticked app and its tool prefix, asks the
+pane to look for those tools with ToolSearch and call no app tool, and to answer one line per app,
+"ready" or "not linked, or its tools did not load", with where to link it (the agents' own account,
+D-180). Mako can't see which apps the Claude account has linked, so this is how an app that isn't
+linked, or whose tools don't load, is said plainly rather than met as silence (Blue's first use,
+2026-12-22). The prompt is built from Mako's own app entries only and holds to the plain-character
+rule of `app/opening-prompt.js` (not verified on a live Claude Code: the cloud has no Claude account
+with these connectors).
 
 ## 5. The log line
 

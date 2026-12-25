@@ -66,6 +66,32 @@ const APPS_PANE_DENY = Object.freeze([
 // medium, as Video Scout's analysis (Codex's P1 on PR #750).
 const APPS_PANE_EFFORT = 'medium';
 const APPS_PANE_FLAGS = Object.freeze(['--tools', APPS_PANE_TOOLS, '--no-chrome', '--effort', APPS_PANE_EFFORT]);
+
+// The apps pane's opening prompt (worker E's queue, 2026-12-24: "If a ticked app isn't linked, or
+// its tools don't load, the pane says so plainly"). Mako can't see which apps the Claude account has
+// linked, so the pane's first turn looks for each ticked app's tools with ToolSearch and answers one
+// line per app, calling no app tool. Built only from Mako's own app entries (label, tool prefix),
+// never from Blue's text or a project's files, and held to the plain-character opening-prompt rule
+// (app/opening-prompt.js), so nothing in it can break out of the launch line.
+const { isSafeOpeningPrompt } = require('./opening-prompt');
+const APP_LABEL_RE = /^[A-Za-z][A-Za-z ]{0,39}$/;
+const TOOL_PREFIX_RE = /^mcp__[A-Za-z0-9_]{1,80}__$/;
+const NOT_LINKED_LINE = "not linked, or its tools did not load. Link it at claude.ai/customize/connectors with the agents' own account, never Blue's own, then close this pane and open a new one.";
+
+/** The apps pane's first prompt: check that each ticked app's tools loaded, and say so per app. */
+function appsPaneOpeningPrompt(apps) {
+  if (!Array.isArray(apps) || apps.length === 0) fail('No app is ticked for this project.');
+  const named = apps.map((app) => {
+    if (!app || typeof app.label !== 'string' || !APP_LABEL_RE.test(app.label)) fail('An app has no valid name.');
+    if (typeof app.toolPrefix !== 'string' || !TOOL_PREFIX_RE.test(app.toolPrefix)) fail('An app has no valid tool prefix.');
+    return `${app.label} (tools named ${app.toolPrefix} and a name)`;
+  });
+  const prompt = `Mako's check before anything else. The connected apps ticked for this pane: ${named.join(', ')}. ` +
+    'For each one, use ToolSearch to see whether its tools loaded in this session, and call no app tool. ' +
+    `Then answer with one short line per app and nothing else: the app's name and ready, or the app's name and ${NOT_LINKED_LINE}`;
+  if (!isSafeOpeningPrompt(prompt)) fail("The apps pane's opening check could not be written safely.");
+  return prompt;
+}
 // No saved prompt history for the apps pane, and Node's own preload switches cleared so nothing can
 // run before the guard (docs/CONNECTED-APPS.md section 3).
 const APPS_PANE_ENV = Object.freeze({ CLAUDE_CODE_SKIP_PROMPT_HISTORY: '1', NODE_OPTIONS: '', NODE_PATH: '' });
@@ -119,7 +145,8 @@ function addDenyRules(settings, rules) {
  * The settings, flags and environment for a launch with connected apps off.
  *   settings:  the role's own settings (its fence hook), or none
  *   denyRules: extra deny rules for the same `--settings` (the safe-phrase rules)
- * Returns { flags, env, settings }. Throws if the role's settings already claim an apps key.
+ * Returns { flags, env, settings, prompt }: `prompt` (appsPaneOpeningPrompt) goes last on the launch
+ * line, after `--settings`, so the pane's first turn says which ticked app has no tools. Throws if the role's settings already claim an apps key.
  */
 function appsOffLaunch({ settings, denyRules = [] } = {}) {
   const merged = cloneSettings(settings);
@@ -187,7 +214,8 @@ function guardCommand({ nodeExe, guardScript, listFile, paneId, listSha256 }) {
  *   apps:           S99's app entries (connector-policy getApp), at least one
  *   neverDenyRules: connector-policy neverToolDenyRules(), the second wall for never-allowed tools
  *   guard:          { nodeExe, guardScript, listFile, paneId, listSha256 }
- * Returns { flags, env, settings }. Never `disableClaudeAiConnectors`, the off environment or
+ * Returns { flags, env, settings, prompt }: `prompt` (appsPaneOpeningPrompt) goes last on the launch
+ * line, after `--settings`, so the pane's first turn says which ticked app has no tools. Never `disableClaudeAiConnectors`, the off environment or
  * `--strict-mcp-config`: the pane's apps come only through `allowedMcpServers`. It does carry
  * `syncClaudeAiPlugins: false` and `crossSessionInbound: 'refuse'` (APPS_PANE_SETTINGS).
  */
@@ -218,7 +246,7 @@ function appsPaneLaunch({ apps, neverDenyRules, guard } = {}) {
       }],
     },
   };
-  return { flags: [...APPS_PANE_FLAGS], env: { ...APPS_PANE_ENV }, settings };
+  return { flags: [...APPS_PANE_FLAGS], env: { ...APPS_PANE_ENV }, settings, prompt: appsPaneOpeningPrompt(apps) };
 }
 
 /** The Drive folder id in a folder link Blue pastes (or a bare id), or null. */
@@ -244,6 +272,7 @@ module.exports = {
   ConnectorLaunchError,
   GUARD_MATCHER,
   MIN_CLAUDE_VERSION,
+  NOT_LINKED_LINE,
   OFF_ENV,
   OFF_ENV_KEY,
   OFF_FLAGS,
@@ -251,6 +280,7 @@ module.exports = {
   STRICT_FLAG,
   appsOffLaunch,
   appsPaneLaunch,
+  appsPaneOpeningPrompt,
   checkClaudeVersion,
   compareVersions,
   driveFolderIdFromLink,

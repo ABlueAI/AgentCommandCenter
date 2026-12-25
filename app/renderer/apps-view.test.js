@@ -5,7 +5,7 @@
 // fake DOM and a fake main. The window sends only the repository to open a pane; labels from main
 // reach the DOM only as text.
 
-const { createAppsView, DRIVE_FOLDER_URL, CONNECTORS_URL, NO_PANE, PANE_CLOSED, PANE_RUNNING } = require('./apps-view');
+const { createAppsView, APPS_OFF, DRIVE_FOLDER_URL, CONNECTORS_URL, NEXT_LINK, NO_PANE, PANE_CLOSED, PANE_RUNNING } = require('./apps-view');
 const H = require('./pane-header');
 
 let passed = 0, failed = 0;
@@ -36,7 +36,8 @@ class Element {
 }
 function makeDocument() {
   const ids = {};
-  for (const [id, tag] of Object.entries({ appsProject: 'div', appsList: 'div', appsDriveLink: 'input', appsPaneOpen: 'button', appsStatus: 'div', appsConnectorsLink: 'button' })) ids[id] = new Element(tag, id);
+  for (const [id, tag] of Object.entries({ appsProject: 'div', appsList: 'div', appsDriveLink: 'input', appsPaneOpen: 'button', appsStatus: 'div', appsConnectorsLink: 'button', appsDriveFolder: 'div' })) ids[id] = new Element(tag, id);
+  ids.appsDriveFolder.hidden = true; // index.html starts it hidden
   return { ids, getElementById: (id) => ids[id] || null, createElement: (tag) => new Element(tag) };
 }
 const settle = () => new Promise((r) => setImmediate(r));
@@ -202,7 +203,7 @@ function harness(over = {}) {
     const t = harness();
     t.main.choice = { ok: true, state: 'none', notice: null, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }], driveFolderId: null };
     await t.view.refresh();
-    assert(/in any order/.test(t.document.ids.appsStatus.textContent), 'first use: a new project says the three steps work in any order');
+    assert(/Any order works/.test(t.document.ids.appsStatus.textContent), 'first use: a new project says the steps work in any order');
     const [box] = t.document.ids.appsList.querySelectorAll('input[type="checkbox"]');
     box.checked = true; box.fire('change');
     await settle(); await settle();
@@ -237,18 +238,62 @@ function harness(over = {}) {
   // The screen's two lines about the Google account (index.html).
   {
     const html = require('fs').readFileSync(require('path').join(__dirname, 'index.html'), 'utf8');
-    assert(/id="appsDriveFirst"[^>]*>First link Google Drive in your Claude account: <button id="appsConnectorsLink"[^>]*>claude\.ai\/customize\/connectors<\/button>/.test(html),
-      'screen: says Google Drive must be linked in Claude first, with the address as a link');
+    assert(/id="appsDriveFirst"[^>]*>First link each app you tick in your Claude account: <button id="appsConnectorsLink"[^>]*>claude\.ai\/customize\/connectors<\/button>/.test(html),
+      'screen: says each ticked app must be linked in Claude first, with the address as a link');
     // Below the Agents block (Mako main's test, 2026-12-23), so "+ New" stays where it was.
     assert(html.indexOf('id="newAgent"') !== -1 && html.indexOf('id="appsTitle"') > html.indexOf('id="agentList"')
       && html.indexOf('id="quickLinksTitle"') < html.indexOf('id="newAgent"'), 'screen: Connected apps sits below the Agents block');
-    assert(/id="appsDriveAccount"[^>]*>Link the agents' own Google account there, not yours: the pane can read everything in the linked account\.</.test(html),
-      'screen: says to link the agents\' own Google account, because the pane can read everything in it');
+    assert(/id="appsDriveAccount"[^>]*>Link the agents' own Google and Canva accounts there, not yours: the pane can read everything in a linked account\.</.test(html),
+      'screen: says to link the agents\' own Google and Canva accounts (D-180), because the pane can read everything in them');
+    assert(!/Blue's own Canva|your own Canva/.test(html), 'screen: never sends designs to Blue\'s own Canva');
+    assert(/<div id="appsDriveFolder"[^>]*\bhidden\b[^>]*>\s*<label class="apps-folder" for="appsDriveLink">[^<]*<\/label>\s*<input id="appsDriveLink"[^>]*>\s*<\/div>/.test(html),
+      'screen: the Drive folder label and link sit in one box that starts hidden');
     const shown = ['appsDriveFirst', 'appsDriveAccount', 'appsProject'].map((id) => {
       const m = new RegExp(`id="${id}"[^>]*>([^<]*)<`).exec(html);
       return m ? m[1] : '';
     });
     assert(shown.every((t) => !/checks|verif/i.test(t)), 'screen: never says Mako checks which account is linked');
+  }
+
+  // ---- the Drive folder field only while Google Drive is ticked (worker E's queue, 2026-12-24) ----
+  {
+    const t = harness();
+    await t.view.refresh();
+    assert(t.document.ids.appsDriveFolder.hidden === false, 'drive folder: shown when Google Drive is ticked');
+    const box = t.document.ids.appsList.walk().find((e) => e.type === 'checkbox');
+    box.checked = false; box.fire('change');
+    await settle(); await settle();
+    assert(t.document.ids.appsDriveFolder.hidden === true, 'drive folder: hidden once Google Drive is unticked');
+    assert(t.document.ids.appsStatus.textContent === 'Saved. Apps are off for this project.', 'drive folder: unticking still saves');
+    box.checked = true; box.fire('change');
+    await settle(); await settle();
+    assert(t.document.ids.appsDriveFolder.hidden === false, 'drive folder: shown again when Google Drive is ticked again');
+  }
+  {
+    // Canva alone: no Drive link is asked for, the tick saves at once and the pane opens.
+    const t = harness();
+    t.main.choice = { ok: true, state: 'none', notice: null, driveFolderId: null,
+      apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }, { id: 'canva', label: 'Canva', ticked: false }] };
+    await t.view.refresh();
+    assert(t.document.ids.appsDriveFolder.hidden === true, 'canva only: with nothing ticked the Drive folder is hidden');
+    assert(t.document.ids.appsStatus.textContent === APPS_OFF && !/paste/i.test(APPS_OFF) && /Google Drive also asks/.test(APPS_OFF),
+      'canva only: apps off asks for a Drive link only for Google Drive');
+    const canva = t.document.ids.appsList.walk().find((e) => e.type === 'checkbox' && e.getAttribute('data-app') === 'canva');
+    canva.checked = true; canva.fire('change');
+    await settle(); await settle();
+    assert(t.calls.save.length === 1 && t.calls.save[0].apps.join() === 'canva', 'canva only: ticking Canva saves at once, with no link');
+    assert(t.document.ids.appsStatus.textContent !== NEXT_LINK && !/Drive/.test(t.document.ids.appsStatus.textContent),
+      'canva only: the screen never asks for the Drive folder');
+    assert(t.document.ids.appsDriveFolder.hidden === true, 'canva only: the Drive folder stays hidden');
+    t.main.openResult = { ok: true, id: 'pty70', apps: ['Canva'] };
+    await t.view.open();
+    assert(t.calls.open.length === 1 && t.calls.save.length === 1 && /Apps pane open/.test(t.document.ids.appsStatus.textContent),
+      'canva only: Open apps pane opens with no Drive link');
+    const drive = t.document.ids.appsList.walk().find((e) => e.type === 'checkbox' && e.getAttribute('data-app') === 'google-drive');
+    drive.checked = true; drive.fire('change');
+    await settle();
+    assert(t.document.ids.appsDriveFolder.hidden === false && t.document.ids.appsStatus.textContent === NEXT_LINK && t.calls.save.length === 1,
+      'canva then drive: ticking Google Drive shows the folder field and asks for its link, sending nothing');
   }
 
   // ---- off means off, and the screen says whether a pane is open (Mako main's test, 2026-12-23) ----
