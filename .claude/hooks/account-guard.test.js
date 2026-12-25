@@ -604,7 +604,6 @@ const WORDS_PS = [
   ['"g\\it push" | bash', W('git push')],
   ["& 'C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git-push.exe' origin x", W('git push')],
   ["$m = 'PUT'; gh api repos/o/r/pulls/5/merge -X $m", W('gh api merge')],
-  ["$e = 'repos/o/r/pulls/5/reviews'; gh api $e -f event=APPROVE", W('gh api review')],
   ['gh api graphql -F query=@q.graphql # mergePullRequest', W('gh api merge')],
   ["gh api -XPOST ('repos/o/r/pulls/5/' + 'reviews')", W('gh api review')],
   // Other separator characters still get the word scan.
@@ -1800,9 +1799,38 @@ process.stdout.write('\ngh api writes to a branch or file address count as a pus
     'gh pr create, then a write to main: refused');
   assert(guard.decide(bash('git push -u origin topic && gh api -X DELETE repos/o/r/git/refs/heads/main'), agent, withPushSources).exitCode === 2,
     'git push to a topic branch, then a write to main: refused');
-  // An endpoint in a variable with no branch or file address in the command: unchanged.
-  assert(guard.decide(bash('U="repos/o/r/issues/5/comments"; gh api -X POST "$U" -f body=x'), blue).exitCode === 0,
-    'a comment endpoint in a variable: not guarded');
+  // A whole endpoint in a variable can't be read, whatever it holds: refused (review run 3 and the final
+  // security check on 974d46d). A variable for the repository, ahead of a literal comment address, is not
+  // guarded unless the command names a branch or file address.
+  for (const cmd of [
+    'U="repos/o/r/issues/5/comments"; gh api -X POST "$U" -f body=x',
+    'E=repos/o/r/con""tents/a.md; gh api -X PUT "$E" -f message=x -f content=eA==',
+    'P=con; E="repos/o/r/${P}tents/a.md"; gh api -X PUT "$E" -f message=x',
+    'gh api -X PUT "repos/o/r/$K/a.md" -f message=x',
+    'V=repos/o/r/contents/a.md; gh api -X PUT "$V/issues" -f message=x -f content=eA==',
+    'V="repos/o/r/con""tents/a.md?"; gh api -X PUT "$V/issues" -f message=x',
+  ]) {
+    const v = guard.decide(bash(cmd), agent);
+    assert(v.exitCode === 2 && /can't be read/.test(v.stderr), `${JSON.stringify(cmd)}: refused under ABlueAgent (endpoint unread)`);
+  }
+  assert(guard.decide(bash('R=repos/o/r; gh api -X POST "$R/issues/5/comments" -f body=x'), blue).exitCode === 0,
+    'a repository variable ahead of a comment address: not guarded');
+  // PowerShell: a review endpoint held whole in a variable is named by the word scan and refused as an unread
+  // write under every login (stricter than the word scan's login-only check).
+  {
+    const cmd = "$e = 'repos/o/r/pulls/5/reviews'; gh api $e -f event=APPROVE";
+    assert(guard.psWordScan(cmd).includes('gh api review' + guard.PS_WORDS_NOTE), 'the word scan still names the review words');
+    for (const login of [agent, blue]) assert(guard.decide(pwsh(cmd), login).exitCode === 2, `${cmd}: refused under every login`);
+  }
+  // PowerShell: a word-scan branch write next to iex is refused even with a readable write in the same command.
+  {
+    const v = guard.decide(pwsh("gh api -X PATCH repos/o/r/git/refs/heads/topic -f sha=1; $c = 'gh api -X DELETE repos/o/r/git/refs/heads/main'; iex $c"), agent);
+    assert(v.exitCode === 2 && /can run text or a program/.test(v.stderr), 'a readable write next to iex: refused (word scan)');
+  }
+  // A `$(...)` inside double quotes now stays in the word as a marker, so a push whose -C folder comes from a
+  // substitution can't have its repository read: refused, not checked against the session's folder.
+  assert(guard.decide(bash('git -C "$(git rev-parse --show-toplevel)" push origin topic'), agent).exitCode === 2,
+    'git -C "$(...)" push: refused (folder unread)');
   // Review run 2's CRITICAL: an endpoint in a variable must still meet the always-blocked review and merge
   // check, under any login (blocked on main 60eff54 too).
   for (const cmd of [

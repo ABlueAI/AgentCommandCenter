@@ -104,10 +104,11 @@
 // that way alone is not blocked under an agent login), scripts or npm scripts that push, merge or review,
 // `gh api` calls that create PRs, a review or merge `gh api` call whose endpoint or method comes from a
 // shell variable or a file (`gh api "$URL"`, `--input` bodies are matched by the flag, not their content;
-// a write whose endpoint is built by a command substitution, or held in a variable in a command that names
-// `refs`, `contents`, `branches` or `merge-upstream`, or a branch or file write with a variable method or an
-// `--input` body, is refused instead; a whole endpoint taken from the environment, in a command naming none of
-// those words, is not read),
+// a write whose endpoint is built by a command substitution, held whole in a variable, or has its resource in
+// a variable, or a branch or file write with a variable method or an `--input` body, is refused instead; a
+// variable whose literal part names another resource (`"$R/issues/5/comments"`) is refused only when the
+// command's text, quotes removed, names `refs`, `contents`, `branches` or `merge-upstream`, so such a variable
+// that holds a branch or file address spelled another way, or taken from the environment, is not read),
 // GraphQL mutations that move a ref (`createRef`, `updateRef`, `createCommitOnBranch`), `gh repo sync`, `gh api`
 // reached through a gh alias (gh's own options `-R`, `--repo` and `--hostname` before `api` or `pr` are
 // read, in any order, so `gh -R x api` is guarded; issue #271), a GraphQL mutation read from
@@ -1126,15 +1127,16 @@ const API_REPO_PREFIX = /^(?:repos\/[^/]+\/[^/]+|repositories\/[^/]+)\//;
 const API_BRANCH_KIND = /^(git\/refs(?:\/.*)?|contents(?:\/.*)?|branches\/.+|merge-upstream)$/;
 // The same words anywhere in a route, for a route that isn't in the plain shape above.
 const API_BRANCH_WORDS = /(^|\/)(git\/refs|refs|contents|branches|merge-upstream)(\/|$)/;
-// A route with a variable that still names a resource that is not a branch or file address
-// (`repos/$R/issues/5/comments`) is left alone; any other route with a variable counts as unread.
+// A route with a variable whose literal part names a resource that is not a branch or file address
+// (`repos/$R/issues/5/comments`) gets the review and merge checks, and decide refuses it when the command's
+// text names a branch or file address; any other route with a variable counts as unread.
 const API_OTHER_RESOURCE = /(^|\/)(issues|pulls|labels|comments|reactions|check-runs|check-suites|statuses|actions|releases|milestones|notifications|ccr|commits|compare|collaborators|deployments|dispatches|hooks|projects|search|user|users|orgs|gists)(\/|$)/;
 // A value the hook can't read: a shell variable or substitution, gh's `{branch}` placeholder (the
 // current git branch) or a field read from a file (`-F ref=@file`).
 const API_UNREAD_VALUE = /[$`{}]|^@/;
-// `-F` turns these into JSON types (null, a boolean, a number), which GitHub may read as "no branch".
 // A branch or file address anywhere in a command's text (for an endpoint held in a variable).
 const API_BRANCH_TEXT = /\b(?:refs|contents|branches|merge-upstream)\b/i;
+// `-F` turns these into JSON types (null, a boolean, a number), which GitHub may read as "no branch".
 const API_TYPED_VALUE = /^(?:null|true|false|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)$/;
 
 // The route of an endpoint: host and leading slashes dropped, query and fragment cut, percent-decoded.
@@ -1154,11 +1156,13 @@ function apiWriteBranch(endpoint, fields, input) {
   const lower = route.toLowerCase();
   if (dynamic) {
     if (API_BRANCH_WORDS.test(lower)) return '';
-    // The whole endpoint, or its resource, in a variable: decide refuses it when the command text names
-    // a branch or file address (`E=repos/o/r/git/refs/heads/main; gh api -X DELETE "$E"`).
-    if (API_OTHER_RESOURCE.test(lower.replace(/[$`][^/]*/g, ''))) return null;
-    // A command substitution builds the address from text the hook can't read: unread.
-    return /\$\(|`/.test(endpoint) ? '' : 'dynamic';
+    // The literal part names another resource (`"$R/issues/5/comments"`): 'dynamic', so the review and merge
+    // checks still run, and decide refuses it when the command's text names a branch or file address (a
+    // variable can hold `.../contents/x` ahead of the literal `/issues`).
+    if (API_OTHER_RESOURCE.test(lower.replace(/[$`][^/]*/g, ''))) return 'dynamic';
+    // The whole endpoint, or its resource, in a variable (`gh api -X PUT "$E"`): unread, however the
+    // variable was spelled.
+    return '';
   }
   const prefix = API_REPO_PREFIX.exec(route);
   const rest = prefix ? route.slice(prefix[0].length) : null;
@@ -1868,7 +1872,7 @@ function decide(input, getLogin = readGhLogin, sources = {}, work = scanWork()) 
     work.aliasCache = new Map();
     let hit = scanCommand(command, 0, mode, work);
     // A gh api write whose endpoint is a variable, in a command that names a branch or file address: unread.
-    if (work.apiDynamicWrite && API_BRANCH_TEXT.test(command)) {
+    if (work.apiDynamicWrite && (API_BRANCH_TEXT.test(command) || API_BRANCH_TEXT.test(command.replace(/["'\\`]/g, '')))) {
       work.apiPushes.push({ branch: '', route: 'an endpoint held in a variable' });
       if (!hit || !ALWAYS_BLOCKED.has(hit)) hit = hit || 'gh api push';
     }
@@ -1896,10 +1900,11 @@ function decide(input, getLogin = readGhLogin, sources = {}, work = scanWork()) 
         return { exitCode: 2, checked, stderr: `${BLOCK_PREFIX} gh api write refused because writes to main are blocked, as pushes to main are (${write.route}).` };
       }
     }
-    // A branch write found only by the PowerShell word scan: refused next to a form that runs text or a
-    // program (as a word-scan push is), otherwise allowed with a notice below.
+    // A branch write named by the PowerShell word scan: refused next to a form that runs text or a program
+    // even when the command also holds a readable write (as a word-scan push is); found by the word scan
+    // alone, otherwise allowed with a notice below.
     const wordScanApiOnly = work.wordScanApiPush && !work.apiPushes.length;
-    const apiRunsText = wordScanApiOnly ? runsTextOrProgram(command) : null;
+    const apiRunsText = work.wordScanApiPush ? runsTextOrProgram(command) : null;
     if (apiRunsText) {
       return { exitCode: 2, checked, stderr: `${BLOCK_PREFIX} gh api write refused because the same PowerShell command contains "${apiRunsText}", which can run text or a program, so a branch write in it can't be read. Run the gh api call on its own, with its endpoint and branch spelled out.` };
     }
