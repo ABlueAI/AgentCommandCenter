@@ -33,6 +33,8 @@ const pty = Object.freeze({
 // re-verified by hand every time this file changes.
 const { buildVideoScoutArgs } = require('./video-scout-args');
 const { createClaudeVideoScoutIpc } = require('./claude-video-scout-ipc');
+const claudeVideoScoutMod = require('./claude-video-scout');
+const claudeVideoLeftovers = require('./claude-video-scout-leftovers');
 // Item 3e: a Claude Video Scout run is saved as a Video Scout run (route 'claude') so the Library has it.
 const { createClaudeVideoRunSaver } = require('./claude-video-scout-save');
 // V5b1: MAIN-issued video-scout run identity. main generates the run ID (never the renderer, never
@@ -1289,6 +1291,13 @@ app.whenReady().then(() => {
   }
 
   createWindow();
+  // Worker B item 8 (2): a crashed Claude Video Scout run leaves its temp folder (video included).
+  // Swept once, after the first page has loaded so its lines reach Logs; it never stops Mako.
+  win.webContents.once('did-finish-load', () => {
+    claudeVideoLeftovers.sweepClaudeVideoLeftovers({ inUse: claudeVideoScoutMod.activeRunDirs })
+      .then((result) => { for (const { line, kind } of claudeVideoLeftovers.leftoverLogLines(result)) tlog(line, kind); })
+      .catch((err) => tlog(`[claude-video-scout] the leftover folder sweep failed (${(err && err.code) || 'unexpected error'})`, 'error'));
+  });
 });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 // TURN ADMISSION BUDGET — SHUTDOWN CLOSURE. node-pty's onExit is asynchronous, so a quit that kills the
