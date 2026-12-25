@@ -2532,7 +2532,8 @@ function brainRightRefresh() {
   if (!brainStage || typeof brainStage.setRight !== 'function' || brainRightBusy) return;
   const refused = (reason) => ({ ok: true,
     brief: { state: 'error', reason, detail: '' },
-    merges: { ok: false, reason, total: 0, items: [], sources: {} } });
+    merges: { ok: false, reason, total: 0, items: [], sources: {} },
+    ready: { ok: false, at: null, total: 0, items: [], reason } });
   if (typeof cc.brainRightRead !== 'function') { brainStage.setRight(refused('right-module-missing')); return; }
   brainRightBusy = true;
   Promise.resolve().then(() => cc.brainRightRead())

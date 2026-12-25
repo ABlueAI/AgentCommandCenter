@@ -999,6 +999,20 @@ function await_(...fns) { steps.push(...fns); }
     eq(sY.setRight(Object.assign({}, base, { ready: { ok: true, at, total: 0, items: [{ number: 5, title: 'x' }] } })), false, 'more rows than the count is refused');
     eq(sY.setRight(Object.assign({}, base, { ready: { ok: true, at, total: 1, items: [{ number: 5, title: '' }] } })), false, 'an empty title is refused');
     assert(byId(hostY, 'makoRightReady').textContent.includes('right-malformed'), 'and a refused answer shows as an error in the list too');
+    const bad = (r) => sY.setRight(Object.assign({}, base, { ready: r }));
+    eq(bad({ ok: 'yes', at, total: 0, items: [] }), false, 'an ok that is not true or false is refused');
+    eq(bad({ ok: true, at: null, total: 0, items: [] }), false, 'a good read with no time is refused');
+    eq(bad({ ok: false, at: 5, total: 0, items: [] }), false, 'a time that is not text is refused');
+    eq(bad({ ok: true, at, total: 1.5, items: [] }), false, 'a count that is not a whole number is refused');
+    eq(bad({ ok: true, at, total: -1, items: [] }), false, 'a negative count is refused');
+    eq(bad({ ok: true, at, total: 101, items: Array.from({ length: 101 }, (_, i) => ({ number: i + 1, title: 't' })) }), false, 'more than 100 rows are refused');
+    eq(bad({ ok: true, at, total: 1, items: [{ number: 5, title: 'x'.repeat(401) }] }), false, 'a title over 400 characters is refused');
+    eq(bad({ ok: false, at: null, total: 0, items: [], reason: '' }), true, 'a failed read with no reason is taken');
+    assert(byId(hostY, 'makoRightReady').textContent.includes('(ready-not-read)'), 'and named ready-not-read');
+    // A brain-right-read that failed outright (app.js refused()) marks the list as failed, and drops an older list.
+    sY.setRight(Object.assign({}, base, { ready }));
+    eq(sY.setRight({ ok: true, brief: { state: 'error', reason: 'read-failed: Error', detail: '' }, merges: { ok: false, reason: 'read-failed: Error', total: 0, items: [], sources: {} }, ready: { ok: false, at: null, total: 0, items: [], reason: 'read-failed: Error' } }), true, 'app.js\'s refused answer is taken');
+    assert(byId(hostY, 'makoRightReady').textContent.includes('could not be read from GitHub (read-failed: Error)'), 'and the list shows the failure, not "not read yet"');
     // With no open handler, rows are plain text, not buttons that do nothing.
     const hostZ = new Node('div');
     const sZ = B.createBrainStage({ doc, host: hostZ, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {} });

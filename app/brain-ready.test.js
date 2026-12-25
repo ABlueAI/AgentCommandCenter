@@ -102,6 +102,15 @@ function fakeFetch(answer) {
     t += EVERY_MS;
     await r.read();
     eq(logs.length, 1, 'the same failure again is not logged again');
+    fail = false;
+    t += EVERY_MS;
+    const back = await r.read();
+    eq([back.ok, back.reason, back.at], [true, undefined, new Date(t).toISOString()], 'a good read after a failure clears it and shows the new time');
+  }
+  {
+    // A fault in Mako's own code is named by its kind, never only "GitHub".
+    const odd = await createBrainReady({ fetch: fakeFetch({ body: [null, pr(5, { labels: 'not-a-list' })] }), now: () => NOW, log: () => {} }).read();
+    assert(odd.ok === true || /^internal-error \([A-Za-z]+\)$/.test(odd.reason) || odd.reason === 'bad-response', 'an odd PR shape is listed or named, never a bare internal-error');
   }
   {
     const r = createBrainReady({ fetch: fakeFetch(new TypeError('fetch failed')), now: () => NOW });
@@ -124,6 +133,19 @@ function fakeFetch(answer) {
     release();
     const [x, y] = await Promise.all([a, b]);
     eq([calls, x.total, y.total], [1, 1, 1], 'two reads at once ask GitHub once');
+  }
+
+  section('the wiring in main.js and app.js (read as text: they need Electron to run)');
+  {
+    const fs = require('fs');
+    const path = require('path');
+    const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+    const app = fs.readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8');
+    const handler = main.slice(main.indexOf("handleTrustedIpc('brain-right-read'"));
+    assert(handler.length > 0 && /createBrainReady\(\{ fetch: globalThis\.fetch/.test(handler.slice(0, 3000)), 'main.js builds the list with the real fetch');
+    assert(/return Object\.assign\(\{\}, right, \{ ready \}\);/.test(handler.slice(0, 3000)), 'and adds it to the brain-right-read reply as `ready`');
+    assert(/Number\.isInteger\(n\) && n > 0\s*\? cc\.openExternal\(`https:\/\/github\.com\/ABlueAI\/AgentCommandCenter\/pull\/\$\{n\}`\)/.test(app), 'app.js opens https://github.com/ABlueAI/AgentCommandCenter/pull/<n>, only for a whole positive number');
+    assert(/ready: \{ ok: false, at: null, total: 0, items: \[\], reason \} \}\);/.test(app), 'a failed brain-right-read in app.js marks the ready list as failed too');
   }
 
   process.stdout.write(`\nbrain-ready: ${passed} passed, ${failed} failed\n`);

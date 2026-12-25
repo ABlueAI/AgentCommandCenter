@@ -610,6 +610,7 @@
       const r = data.ready;
       if (!r || typeof r.ok !== 'boolean' || !Number.isInteger(r.total) || r.total < 0 || !Array.isArray(r.items) || r.items.length > 100 || r.items.length > r.total) return null;
       if (r.at !== null && typeof r.at !== 'string') return null;
+      if (r.ok && typeof r.at !== 'string') return null; // a good read always says when
       const rItems = [];
       for (const it of r.items) {
         if (!it || !Number.isInteger(it.number) || it.number <= 0 || !textOk(it.title, 400)) return null;

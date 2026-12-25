@@ -10,8 +10,9 @@
 // that each PR's TLDR holds the READY TO MERGE line Blue checks.
 //
 // GitHub's public REST API with no token (commander-read.js getAll), at most once every
-// EVERY_MS, so with brain-right.js's merges (at most 3 every 30 minutes) and the daily notes the
-// 60-an-hour unauthenticated limit is never near. A failed read keeps the last good list, says it
+// EVERY_MS: one request a page of 100 open PRs, so 12 an hour with 117 open (2026-12-25). The same 60-an-hour
+// unauthenticated limit (docs/COMMANDER.md) is shared with brain-right.js's merges (at most 3 every
+// 30 minutes), agent-prs-fallback.js (2 a repository every 15 minutes) and the daily notes. A failed read keeps the last good list, says it
 // is old and names the reason; it is never shown as "nothing ready".
 //
 // Dependencies are passed in (fetch, clock, log), so brain-ready.test.js runs on fixture data.
@@ -25,6 +26,7 @@ const MAX_LISTED = 50; // more than this are counted, not listed
 const FETCH_TIMEOUT_MS = 20 * 1000;
 
 const fromThisRepo = (pr) => !!(pr && pr.head && pr.head.repo && pr.head.repo.full_name === commander.REPO);
+function errCode(e) { return String((e && e.code) || (e && e.name) || 'error').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'error'; }
 const intoMain = (pr) => !!(pr && pr.base && pr.base.ref === 'main');
 
 function withTimeout(fetchImpl) {
@@ -62,7 +64,8 @@ function createBrainReady(deps) {
       const open = await commander.getAll(fetchImpl, `${commander.API}/pulls?state=open&base=main`);
       return { ok: true, list: readyList(open) };
     } catch (e) {
-      return { ok: false, reason: e instanceof commander.ReadError ? e.code : 'internal-error' };
+      // A fault here (a PR of an odd shape, a bug) is named by its kind, never blamed on GitHub alone.
+      return { ok: false, reason: e instanceof commander.ReadError ? e.code : `internal-error (${errCode(e)})` };
     }
   }
 
