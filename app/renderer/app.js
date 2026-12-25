@@ -2983,9 +2983,11 @@ if (paneStatusBadge) {
     if (needsYouStrip) needsYouStrip.update(view);
     if (pauseAll) pauseAll.noteView(view);
     if (controlFocus) controlFocus.noteView(view);
-    const shown = paneStatusBadge.update(view);
-    if (shown && view && view.paneId) {
-      appendLog(`[pane-status] ${view.paneId} -> ${shown.label}${view.reason ? ` (${view.reason})` : ''}\n`);
+    // Log a pane's status only when its state or reason changed: the heartbeat repeats every view
+    // every few seconds, and logging each repeat pushed real errors out of the Logs tab.
+    const diff = paneStatusBadge.updateAndDiff(view);
+    if (diff && diff.changed && view && view.paneId) {
+      appendLog(`[pane-status] ${view.paneId} -> ${diff.shown.label}${view.reason ? ` (${view.reason})` : ''}\n`);
     }
   });
 }
