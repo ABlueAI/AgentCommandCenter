@@ -3,6 +3,7 @@
 // Dedicated Quick Links privilege boundary. It does not import or call the legacy open-external
 // handler/bridge. The renderer can list/save the bounded config and request an open by stored ID only.
 
+const path = require('path');
 const { createTrustedSenderGate } = require('./trusted-ipc-sender');
 const policy = require('./quick-links-policy');
 const { STORE_REASON } = require('./quick-links-store');
@@ -24,6 +25,15 @@ const PRESET_REASONS = Object.freeze([
   'firefox-profiles-invalid', 'firefox-profile-ambiguous', 'firefox-profile-path-invalid',
   'firefox-profile-unreadable', 'firefox-not-found', 'firefox-executable-unreadable', 'firefox-launch-failed',
 ]);
+// Refusals that come from the stored file itself (read on list and open), so the reply names the
+// file and its folder. Save refuses the draft with policy reasons, so on save only the store's own
+// file reasons count.
+const FILE_REASONS = new Set([
+  ...Object.values(policy.REASON).filter((reason) => reason !== policy.REASON.DEFAULTS_INVALID),
+  STORE_REASON.READ_FAILED, STORE_REASON.REPARSE_POINT, STORE_REASON.NOT_REGULAR_FILE,
+  STORE_REASON.INVALID_UTF8, STORE_REASON.EXISTING_CONFIG_INVALID, STORE_REASON.WRITE_FAILED,
+]);
+const SAVE_FILE_REASONS = new Set([STORE_REASON.EXISTING_CONFIG_INVALID, STORE_REASON.WRITE_FAILED]);
 const ALLOWED_REASONS = new Set([
   ...Object.values(policy.REASON), ...Object.values(STORE_REASON), ...Object.values(IPC_REASON),
   ...TRUST_REASONS, ...PRESET_REASONS,
@@ -60,6 +70,28 @@ function createQuickLinksIpc(deps) {
     emit(operation, 'refused', bounded);
     return { ok: false, error: bounded };
   }
+  // The file's name and folder go back to the renderer only (Blue's own window), never into a log.
+  function fileOf() {
+    let full;
+    try { full = typeof store.configPath === 'function' ? store.configPath() : null; }
+    catch { full = null; }
+    if (typeof full !== 'string' || !full) return null;
+    return { name: path.basename(full), folder: path.dirname(full) };
+  }
+  function refuseFromStore(operation, result) {
+    const reply = refuse(operation, (result && result.reason) || IPC_REASON.STORE_FAILURE);
+    const fileReasons = operation === 'save' ? SAVE_FILE_REASONS : FILE_REASONS;
+    if (fileReasons.has(reply.error)) {
+      const file = fileOf();
+      if (file) reply.file = file;
+    }
+    // On save, a policy refusal names the draft entry by its 0-based position.
+    if (operation === 'save' && result && Number.isInteger(result.index)
+        && result.index >= 0 && result.index < policy.MAX_ENTRIES) {
+      reply.index = result.index;
+    }
+    return reply;
+  }
   function assess(event, operation) {
     const result = gate.assess(event);
     return result.ok ? null : refuse(operation, result.reason);
@@ -69,7 +101,7 @@ function createQuickLinksIpc(deps) {
     const denied = assess(event, 'list');
     if (denied) return denied;
     const result = store.load();
-    if (!result || !result.ok) return refuse('list', (result && result.reason) || IPC_REASON.STORE_FAILURE);
+    if (!result || !result.ok) return refuseFromStore('list', result);
     emit('list', 'ok', null, result.config.entries.length);
     return { ok: true, config: result.config };
   }
@@ -78,7 +110,7 @@ function createQuickLinksIpc(deps) {
     const denied = assess(event, 'save');
     if (denied) return denied;
     const result = store.saveText(text);
-    if (!result || !result.ok) return refuse('save', (result && result.reason) || IPC_REASON.STORE_FAILURE);
+    if (!result || !result.ok) return refuseFromStore('save', result);
     emit('save', 'ok', null, result.config.entries.length);
     return { ok: true, config: result.config };
   }
@@ -96,7 +128,7 @@ function createQuickLinksIpc(deps) {
     // Re-read and revalidate the complete persisted configuration for EVERY click. No cached renderer
     // value authorizes OS dispatch, and a malformed on-disk change fails closed.
     const loaded = store.load();
-    if (!loaded || !loaded.ok) return refuse('open', (loaded && loaded.reason) || IPC_REASON.STORE_FAILURE);
+    if (!loaded || !loaded.ok) return refuseFromStore('open', loaded);
     const entry = loaded.config.entries.find((candidate) => candidate.id === id);
     if (!entry) return refuse('open', IPC_REASON.UNKNOWN_ID);
     // Load validated it, and this second structured parse is deliberately immediate before dispatch:
@@ -135,4 +167,4 @@ function createQuickLinksIpc(deps) {
   return { handleList, handleSave, handleOpen, handleListPresets, handleOpenPreset };
 }
 
-module.exports = { createQuickLinksIpc, IPC_REASON, ALLOWED_REASONS, PRESET_REASONS };
+module.exports = { createQuickLinksIpc, IPC_REASON, ALLOWED_REASONS, PRESET_REASONS, FILE_REASONS };

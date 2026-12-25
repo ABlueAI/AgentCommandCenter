@@ -251,6 +251,54 @@ function harness(overrides = {}) {
     assert(text.includes('operation=open result=ok'), 'success log contains bounded open metadata');
   }
 
+  process.stdout.write('\na damaged file is named, a refused link is numbered (worker D item 3d)\n');
+  {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const { createQuickLinksStore } = require('./quick-links-store');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ql-damaged-'));
+    try {
+      const file = path.join(dir, 'quick-links.json');
+      const damaged = '{ "schemaVersion": 1, "entries": [ oops';
+      fs.writeFileSync(file, damaged);
+      const store = createQuickLinksStore({ userDataDir: dir });
+      const h = harness({ store });
+      const listed = h.ipc.handleList(h.trustedEvent);
+      eq(listed.error, REASON.INVALID_JSON, 'a damaged file is refused as invalid JSON');
+      eq(listed.file && listed.file.name, 'quick-links.json', 'the reply names the file');
+      eq(listed.file && listed.file.folder, dir, 'the reply names its folder');
+      const opened = await h.ipc.handleOpen(h.trustedEvent, 'ql-fixture');
+      eq(opened.file && opened.file.folder, dir, 'an open refused by the damaged file names it too');
+      const good = JSON.stringify(config('https://fine.test.invalid/'));
+      const saved = h.ipc.handleSave(h.trustedEvent, good);
+      eq(saved.error, 'existing-config-invalid', 'Save refuses to overwrite the damaged file');
+      eq(saved.file && saved.file.folder, dir, 'the save refusal names the damaged file');
+      eq(fs.readFileSync(file, 'utf8'), damaged, 'the damaged file is left byte for byte');
+      eq(fs.readdirSync(dir).join(','), 'quick-links.json', 'no repaired or replacement file appears');
+      assert(!h.logs.join('\n').includes(dir), 'the folder never reaches the log');
+
+      const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'ql-fresh-'));
+      try {
+        const h2 = harness({ store: createQuickLinksStore({ userDataDir: fresh }) });
+        const badSave = h2.ipc.handleSave(h2.trustedEvent, JSON.stringify({ schemaVersion: SCHEMA_VERSION, entries: [
+          { id: 'ql-one', label: 'One', url: 'https://one.test.invalid/' },
+          { id: 'ql-two', label: 'Two', url: 'javascript:alert(1)' },
+        ] }));
+        eq(badSave.error, REASON.URL_PROTOCOL, 'a bad link is refused with its reason');
+        eq(badSave.index, 1, 'the refusal says which link');
+        eq(badSave.file, undefined, 'a refused draft does not blame the file');
+        eq(fs.readdirSync(fresh).length, 0, 'nothing is written for a refused draft');
+      } finally { fs.rmSync(fresh, { recursive: true, force: true }); }
+
+      const untrusted = h.ipc.handleList({ sender: {}, senderFrame: {} });
+      eq(untrusted.file, undefined, 'a refused sender is told nothing about the file');
+      const forged = harness({ store: { load: () => ({ ok: true, config: config() }),
+        saveText: () => ({ ok: false, reason: REASON.URL_EMPTY, index: 99 }) } });
+      eq(forged.ipc.handleSave(forged.trustedEvent, '{}').index, undefined, 'an out-of-range index is dropped');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+
   process.stdout.write(`\nquick-links-ipc: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 })().catch((error) => {

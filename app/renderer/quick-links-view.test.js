@@ -77,11 +77,15 @@ function harness(overrides = {}) {
     open: async (id) => { calls.open.push(id); return { ok: true }; },
     ...(overrides.api || {}),
   };
+  const timers = [];
   const view = createQuickLinksView({
     document, api, log: (line) => logs.push(line), makeId: overrides.makeId || (() => 'ql-random-fixture'),
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimeout: (handle) => { if (timers[handle - 1]) timers[handle - 1].fn = () => {}; },
   });
   view.mount();
-  return { document, calls, logs, api, view, setCurrent: (value) => { current = value; } };
+  const runTimers = () => { for (const timer of timers.splice(0)) timer.fn(); };
+  return { document, calls, logs, api, view, timers, runTimers, setCurrent: (value) => { current = value; } };
 }
 
 function deferred() {
@@ -346,6 +350,57 @@ function deferred() {
     await h.view.load();
     eq(h.document.ids.quickLinksList.children[0].textContent, hostile, 'hostile label survives only as literal text');
     assert(h.document.ids.quickLinksList.children[0].children.length === 0, 'hostile label creates no child element');
+  }
+
+  process.stdout.write('\nQuick Links says what is wrong (worker D item 3d)\n');
+  {
+    const folder = 'C:\\Users\\example\\AppData\\Roaming\\made-up-app';
+    const h = harness({ api: { list: async () => ({ ok: false, error: 'invalid-json',
+      file: { name: 'quick-links.json', folder } }) } });
+    await h.view.load();
+    const text = h.document.ids.quickLinksStatus.textContent;
+    assert(text.includes('quick-links.json') && text.includes(folder), 'a damaged file is named with its folder');
+    assert(text.includes('not valid JSON'), 'the reason is in plain words');
+    assert(text.includes('Nothing was changed'), 'it says nothing was changed');
+    assert(h.document.ids.quickLinksStatus.classList.contains('ql-error'), 'it is shown as an error');
+    assert(!h.logs.join('').includes(folder), 'the folder is not logged');
+    h.runTimers();
+    assert(h.document.ids.quickLinksStatus.textContent === text, 'an error stays after the timers run');
+  }
+  {
+    const h = harness({ api: { save: async () => ({ ok: false, error: 'url-protocol-not-allowed', index: 1 }) } });
+    await h.view.load(); h.view.startManage();
+    h.view.updateDraft('ql-seed-b', { label: '<b>Mail</b>', url: 'ftp://mail.test.invalid' });
+    assert(!(await h.view.save()), 'the refused save reports failure');
+    const node = h.document.ids.quickLinksStatus;
+    assert(node.textContent.includes('link 2') && node.textContent.includes('"<b>Mail</b>"'),
+      'the refused link is named by number and label');
+    eq(node.children.length, 0, 'the label is plain text, not markup');
+    assert(node.textContent.includes('only https://'), 'the refusal gives the reason');
+    assert(h.view.snapshot().managing, 'the editor stays open with the draft');
+    eq(h.view.snapshot().draft[1].url, 'ftp://mail.test.invalid', 'the draft keeps what Blue typed');
+  }
+  {
+    const h = harness({ api: { save: async () => ({ ok: false, error: 'url-empty', index: 0 }) } });
+    await h.view.load(); h.view.startManage(); h.view.updateDraft('ql-seed-a', { label: '   ' });
+    await h.view.save();
+    assert(h.document.ids.quickLinksStatus.textContent.includes('link 1 (with no label)'), 'a link with no label is still named');
+  }
+  {
+    const h = harness();
+    await h.view.load(); h.view.startManage();
+    assert(await h.view.save(), 'a good save succeeds');
+    eq(h.document.ids.quickLinksStatus.textContent, 'Quick Links saved.', 'the saved message shows');
+    assert(h.timers.some((timer) => timer.ms >= 2000 && timer.ms <= 6000), 'it is set to clear after a few seconds');
+    h.runTimers();
+    eq(h.document.ids.quickLinksStatus.textContent, '', '"Quick Links saved." goes away');
+    await h.view.openById('ql-seed-a');
+    eq(h.document.ids.quickLinksStatus.textContent, 'Opened.', 'the opened message shows');
+    h.view.startManage();
+    eq(h.document.ids.quickLinksStatus.textContent, 'Edit links, then Save Changes or Cancel.', 'a later message replaces it');
+    h.runTimers();
+    eq(h.document.ids.quickLinksStatus.textContent, 'Edit links, then Save Changes or Cancel.',
+      'an old timer never clears a newer message');
   }
 
   process.stdout.write(`\nquick-links-view: ${passed} passed, ${failed} failed\n`);

@@ -25,10 +25,56 @@
     return typeof value === 'string' && /^[a-z0-9-]{1,64}$/.test(value) ? value : 'unknown-error';
   }
 
+  // Plain words for the refusals Blue can meet; any other reason is shown by its code.
+  const REASON_WORDS = Object.freeze({
+    'invalid-json': 'it is not valid JSON',
+    'invalid-utf8': 'it is not valid UTF-8 text',
+    'config-too-large': 'it is too large',
+    'config-not-object': 'it does not hold a Quick Links list',
+    'config-unknown-field': 'it has a field Quick Links does not know',
+    'version-mismatch': 'it is from a different Quick Links version',
+    'entries-not-array': 'its list of links is not a list',
+    'too-many-entries': `it has more than ${MAX_ENTRIES} links`,
+    'entry-not-object': 'a link is not a label and address',
+    'entry-unknown-field': 'a link has a field Quick Links does not know',
+    'read-failed': 'it could not be read',
+    'reparse-point-refused': 'it is a link to another file',
+    'not-regular-file': 'it is not a plain file',
+    'existing-config-invalid': 'the saved file is damaged',
+    'write-failed': 'the file could not be written',
+    'id-invalid': 'its ID is not valid',
+    'id-too-long': 'its ID is too long',
+    'duplicate-id': 'another link has the same ID',
+    'label-invalid': 'the label is empty, has spaces at either end or holds a control character',
+    'label-bidi-character': 'the label holds an invisible text-direction mark',
+    'label-too-long': 'the label is longer than 80 characters',
+    'url-not-string': 'the address is missing',
+    'url-empty': 'the address is empty',
+    'url-too-long': 'the address is longer than 2048 characters',
+    'url-surrounding-whitespace': 'the address has spaces at either end',
+    'url-control-character': 'the address holds a control character',
+    'url-bidi-character': 'the address holds an invisible text-direction mark',
+    'url-backslash': 'the address holds a backslash',
+    'url-invalid-percent-encoding': 'the address has a broken % code',
+    'url-encoded-control': 'the address hides a control character in a % code',
+    'url-malformed': 'the address is not a full https:// or http:// address',
+    'url-protocol-not-allowed': 'only https://, http:// and the Claude, Codex and Obsidian app links are allowed',
+    'url-userinfo-not-allowed': 'the address holds a user name or password before the host',
+    'url-host-required': 'the address has no host',
+  });
+  function reasonWords(reason) {
+    const safe = boundedReason(reason);
+    return REASON_WORDS[safe] || safe;
+  }
+  const SUCCESS_CLEAR_MS = 4000;
+
   function createQuickLinksView(deps) {
     const doc = deps && deps.document;
     const api = deps && deps.api;
     const log = (deps && deps.log) || (() => {});
+    const setTimer = (deps && deps.setTimeout) || ((fn, ms) => setTimeout(fn, ms));
+    const clearTimer = (deps && deps.clearTimeout) || ((handle) => clearTimeout(handle));
+    let statusTimer = null;
     const makeId = (deps && deps.makeId) || (() => {
       const uuid = globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function'
         ? globalThis.crypto.randomUUID().toLowerCase()
@@ -44,15 +90,44 @@
     const byId = (id) => doc.getElementById(id);
     const canEdit = () => state.loadStatus === 'ready' && state.managing && !state.saving;
 
-    function setStatus(message, error) {
+    // A success message clears itself after a few seconds (transient); an error stays until the
+    // next message replaces it.
+    function setStatus(message, error, transient) {
       const node = byId('quickLinksStatus');
+      if (statusTimer !== null) { clearTimer(statusTimer); statusTimer = null; }
       node.textContent = message;
       node.classList.toggle('ql-error', error === true);
       node.setAttribute('role', error ? 'alert' : 'status');
+      if (transient === true && error !== true && message) {
+        statusTimer = setTimer(() => {
+          statusTimer = null;
+          if (node.textContent === message) node.textContent = '';
+        }, SUCCESS_CLEAR_MS);
+      }
     }
-    function announceFailure(operation, reason) {
+    function fileText(file) {
+      if (!file || typeof file.name !== 'string' || typeof file.folder !== 'string') return '';
+      return `${file.name.slice(0, 260)} in ${file.folder.slice(0, 1024)}`;
+    }
+    function failureMessage(operation, result) {
+      const reason = result && result.error;
       const safe = boundedReason(reason);
-      setStatus(`${operation} refused — ${safe}.`, true);
+      const file = fileText(result && result.file);
+      if (operation === 'Save' && result && Number.isInteger(result.index)
+          && result.index >= 0 && result.index < state.draft.length) {
+        const entry = state.draft[result.index];
+        const label = typeof entry.label === 'string' && entry.label.trim()
+          ? `"${entry.label.trim().slice(0, 80)}"` : 'with no label';
+        return `Not saved: link ${result.index + 1} (${label}) was refused, because ${reasonWords(safe)}. Nothing was changed.`;
+      }
+      if (file) {
+        return `${operation} refused: the Quick Links file ${file} can't be used, because ${reasonWords(safe)}. Nothing was changed; Mako leaves that file as it is.`;
+      }
+      return `${operation} refused — ${safe}.`;
+    }
+    function announceFailure(operation, reason, result) {
+      const safe = boundedReason(reason);
+      setStatus(failureMessage(operation, { ...(result || {}), error: reason }), true);
       log(`[quick-links-ui] operation=${operation.toLowerCase()} result=refused reason=${safe}\n`);
     }
 
@@ -68,8 +143,8 @@
       let result;
       try { result = await api.open(id); }
       catch { announceFailure('Open', 'ipc-failed'); return false; }
-      if (!result || !result.ok) { announceFailure('Open', result && result.error); return false; }
-      setStatus('Opened.', false);
+      if (!result || !result.ok) { announceFailure('Open', result && result.error, result); return false; }
+      setStatus('Opened.', false, true);
       log('[quick-links-ui] operation=open result=ok\n');
       return true;
     }
@@ -186,7 +261,7 @@
       if (!canEdit()) return 0;
       const missing = BUNDLE_ENTRIES.filter((link) => !state.draft.some(
         (entry) => entry.id === link.id || entry.url === link.url));
-      if (missing.length === 0) { setStatus('The Mako bundle is already in your links.', false); return 0; }
+      if (missing.length === 0) { setStatus('The Mako bundle is already in your links.', false, true); return 0; }
       const room = MAX_ENTRIES - state.draft.length;
       const added = missing.slice(0, Math.max(0, room));
       for (const link of added) state.draft.push({ ...link });
@@ -223,13 +298,13 @@
       state.saving = false;
       if (!result || !result.ok || !result.config || !Array.isArray(result.config.entries)) {
         updateEditorControls();
-        announceFailure('Save', result && result.error); return false;
+        announceFailure('Save', result && result.error, result); return false;
       }
       state.entries = result.config.entries.map((entry) => ({ ...entry }));
       state.draft = [];
       setManaging(false);
       renderList();
-      setStatus('Quick Links saved.', false);
+      setStatus('Quick Links saved.', false, true);
       log(`[quick-links-ui] operation=save result=ok count=${state.entries.length}\n`);
       return true;
     }
@@ -258,6 +333,7 @@
           button.disabled = false;
           if (opened?.ok) {
             status.textContent = 'Firefox launch requested.';
+            setTimer(() => { if (status.textContent === 'Firefox launch requested.') status.textContent = ''; }, SUCCESS_CLEAR_MS);
             log('[quick-links-ui] operation=preset-open result=ok\n');
           } else {
             const safe = boundedReason(opened?.error);
@@ -282,7 +358,7 @@
         state.loadStatus = 'failed';
         state.entries = [];
         renderList();
-        announceFailure('List', result && result.error);
+        announceFailure('List', result && result.error, result);
         return false;
       }
       state.entries = result.config.entries.map((entry) => ({ ...entry }));
@@ -315,5 +391,5 @@
     };
   }
 
-  return { createQuickLinksView, boundedReason, SCHEMA_VERSION, MAX_ENTRIES, BUNDLE_ENTRIES };
+  return { createQuickLinksView, boundedReason, reasonWords, SCHEMA_VERSION, MAX_ENTRIES, BUNDLE_ENTRIES };
 });
