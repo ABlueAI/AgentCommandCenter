@@ -10,15 +10,16 @@
 //      Mako's worktrees root, with no link or junction anywhere between the root and the folder;
 //   2. the folder is registered in the repository's `git worktree list`, and its Git directory is
 //      the repository's own (an agent can't repoint its `.git` file at a Git directory it wrote);
-//   3. no submodule, no other repository in any folder below the top (a `.git` file or folder: its
-//      commits live only there; scripts/remove-agent.ps1 refuses it too), and Git has not locked
-//      the worktree;
+//   3. no submodule, and Git has not locked the worktree;
 //   4. no uncommitted or untracked file, and no file Git ignores other than packages, caches and log
 //      files (a .env, media/, out/, dist/, build/, logs/ or a nested worktree would be lost without a
 //      word: Git names an ignored folder once and nobody looks inside it);
 //   5. every commit on its HEAD is held by a merged PR: on the remote's default branch, or in the
 //      history of a merged PR's head commit;
-//   6. no Mako pane is open in the folder (main says so), no link sits at a path Git tracks (on
+//   6. no other repository in any folder below the top (a `.git` file or folder: its commits live
+//      only there; scripts/remove-agent.ps1 refuses it too; named once checks 1 to 5 pass, which an
+//      untracked or kept ignored folder holding one doesn't), no Mako pane is open in the folder
+//      (main says so), no link sits at a path Git tracks (on
 //      Windows), and on Windows no other program holds the folder: it is renamed and named back,
 //      which Windows refuses while a program has it or a file in it open (tried again for about two
 //      seconds, so a Git call Mako itself started a moment before has time to end).

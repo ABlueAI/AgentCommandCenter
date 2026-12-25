@@ -659,6 +659,19 @@ function deps(record, over = {}) {
       assert(both.ok === false && /another repository inside it \(\.cache\/clip, \.cache\/two\)/.test(both.error) && fs.existsSync(a.worktree) && fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink(),
         `a .git file and a .GIT folder in an ignored cache are both named, nothing cut (got ${both.error || JSON.stringify(both)})`);
       fs.rmSync(path.join(a.worktree, '.cache'), { recursive: true, force: true });
+      // 4. One made between the two walks (while the hold check runs) is refused by the second walk.
+      let reads = 0;
+      const late = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head], fsImpl: Object.assign({}, fs, { promises: Object.assign({}, fs.promises, {
+        readdir: async (p, o) => {
+          const listed = await fs.promises.readdir(p, o);   // made just after the first walk read the top, so only the second sees it
+          if (p === a.worktree && ++reads === 1) fs.mkdirSync(path.join(a.worktree, '.cache', 'inner', '.git'), { recursive: true });
+          return listed;
+        },
+      }) }) }));
+      assert(late.ok === false && reads === 2 && /another repository inside it \(\.cache\/inner\)/.test(late.error)
+        && fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink() && notes.size === 0,
+        `a repository made between the two walks is refused by the second, no link cut, no note left (got ${late.error || JSON.stringify(late)}; reads ${reads})`);
+      fs.rmSync(path.join(a.worktree, '.cache'), { recursive: true, force: true });
       const cleaned = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head] }));
       assert(cleaned.ok === true && !fs.existsSync(a.worktree), `once the inner repositories are moved out, the agent is removed (got ${JSON.stringify(cleaned)})`);
     }
