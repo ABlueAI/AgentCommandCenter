@@ -46,10 +46,13 @@ it.
 Issue #756 (opened by `ABlueAgent` from PR #750's review run 1, MEDIUM) found that row S96's test
 "also from a Claude Code started inside a pane" is not met for user-, project- and plugin-scope MCP
 servers. Its next step was to look for an environment-only switch and, if none exists, to record the
-gap in row S96 for Blue. None is documented (verified by worker C: code.claude.com/docs/en/env-vars
-and docs/en/cli-reference, read 2026-12-24 about 19:35 UTC; recorded on issue #756).
-`CLAUDE_CODE_SAFE_MODE=1` and `CLAUDE_CODE_RESTRICTED=1` would also turn off the role fence hooks or
-the tools a builder needs, so neither can be used for a whole pane. docs/PLAN-1.1.md row S96 carries
+gap in row S96 for Blue. None is documented in the parts read (verified for the parts read by
+worker C: code.claude.com/docs/en/env-vars and docs/en/cli-reference, read 2026-12-24 about 19:35
+UTC; recorded on issue #756; not verified complete, since that fetch cut part of the env-vars
+table). `CLAUDE_CODE_SAFE_MODE=1` would also turn off the role fence hooks, and
+`CLAUDE_CODE_RESTRICTED=1` the built-in tools that run commands, so neither can be used for a whole
+pane (verified by worker C: code.claude.com/docs/en/debug-your-config, "Test against a clean
+configuration", and docs/en/env-vars, read 2026-12-24; recorded on issue #756). docs/PLAN-1.1.md row S96 carries
 the gap. Merging this PR records it; it decides nothing for Blue. 🤖 marks lines that are the
 builder's, not Blue's. This entry sits below the D-176 to D-180 entry so that it merges
 alongside open PRs that add theirs at the top.
