@@ -42,7 +42,8 @@ const sentinel = path.join(mainCopy, 'keep-me.txt');
 let n = 0;
 function makeAgent({ commit = false, nested = false } = {}) {
   n += 1;
-  const id = `agent${'abcdefghijklmnopqrstuvwxyz'[n]}xy`.slice(0, 8);
+  // Unique past 25 agents too (letters only, as agent ids are: /^[a-z][a-z2-7]{7}$/).
+  const id = `agent${'abcdefghijklmnopqrstuvwxyz'[n % 26]}${'xyz'[Math.floor(n / 26)]}y`;
   const worktree = path.join(key, id);
   runGit(['worktree', 'add', '-q', '-b', `agent/${id}`, worktree, 'origin/main'], repo);
   junction(mainCopy, path.join(worktree, 'node_modules'));
