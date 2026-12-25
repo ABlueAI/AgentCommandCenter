@@ -812,7 +812,7 @@ process.stdout.write('\nDOM: the right panel\'s Category state, after a "group b
 {
   const host = new Node('div');
   const live = {};
-  for (let i = 0; i < 6; i++) live[`b${i}`] = pane(`b${i}`, 'working', { title: `Build ${i}`, role: 'builder' });
+  for (let i = 0; i < 9; i++) live[`b${i}`] = pane(`b${i}`, 'working', { title: `Build ${i}`, role: 'builder' });
   live.r0 = pane('r0', 'idle', { title: 'Review queued', role: 'reviewer' });
   live.r1 = pane('r1', 'attention', { title: 'Review asks', role: 'reviewer', lines: QUESTION_LINES, statusSince: NOW - 9 * MIN });
   live.r2 = pane('r2', 'working', { title: 'Review stuck', role: 'reviewer', lastOutputAt: NOW - 25 * MIN });
@@ -854,6 +854,7 @@ process.stdout.write('\nDOM: the right panel\'s Category state, after a "group b
   const saved = { r0: live.r0, r1: live.r1, r2: live.r2 };
   delete live.r0; delete live.r1; delete live.r2;
   stage.update(Object.values(live));
+  assert(stage.state().tasks.length > 8, 'still more than 8 tasks, so the groups stay and only the empty kind is tested');
   assert(byId(host, 'makoCategory') === null && byId(host, 'makoRightNow') !== null, 'with no task of that kind left, the panel shows Right now, not an empty Category');
   Object.assign(live, saved);
   stage.update(Object.values(live));
@@ -869,8 +870,14 @@ process.stdout.write('\nDOM: the right panel\'s Category state, after a "group b
   eq(rightEl().children[0].getAttribute('data-state'), 'question', 'a fanned-out task node opens In focus over the Category');
   rightEl().children[0].all((n) => n.attrs['data-action'] === 'backToRightNow')[0].click();
   assert(byId(host, 'makoCategory') !== null, 'and back to the Category again');
+  // Ctrl+F in "group by kind" fans the found task's kind out and opens its card; Back lands on that Category.
+  rightEl().all((n) => n.attrs['data-action'] === 'categoryBack')[0].click();
+  stage.find('Review asks');
+  eq(rightEl().children[0].getAttribute('data-state'), 'question', 'Ctrl+F opens the found task\'s In-focus card');
+  rightEl().children[0].all((n) => n.attrs['data-action'] === 'backToRightNow')[0].click();
+  eq(byId(host, 'makoCategory') && byId(host, 'makoCategory').getAttribute('data-kind'), 'reviewer', 'and Back from it lands on the Category of the kind Ctrl+F fanned out');
   // Fewer than 9 tasks: no groups, so no Category state even in "by kind".
-  for (let i = 0; i < 6; i++) delete live[`b${i}`];
+  for (let i = 0; i < 9; i++) delete live[`b${i}`];
   stage.update(Object.values(live));
   assert(byId(host, 'makoCategory') === null && byId(host, 'makoRightNow') !== null, '8 tasks or fewer: no groups, so Right now');
   eq(opened, [], 'nothing opened a pane by itself');
