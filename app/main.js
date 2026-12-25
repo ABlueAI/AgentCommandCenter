@@ -213,6 +213,7 @@ const { createLaneLauncher } = require('./composer/lane-launch');
 const { createLanePtyStart } = require('./composer/lane-pty-start');
 const { createLanePaneCalls } = require('./composer/lane-pane-calls');
 const { laneReceiptLaunch, laneWriteHookSettings, withStopHook, withPreToolUseHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
+const { MCP_CONFIG_ENV: LANE_MCP_CONFIG_ENV } = require('./composer/ask-wiring');
 const { workerDenyRules } = require('./composer/dispatch-policy');
 const { createReceiptStore } = require('./composer/receipt-store');
 const { createComposerApp } = require('./composer/composer-app');
@@ -379,7 +380,12 @@ function appsOffDefinition(launch, definition) {
       denyRules: safePhraseMod.PHRASE_DENY_RULES,
     });
     const settingsArg = encodeRoleArg(off.settings);
-    if (settingsArg.length + ((definition && definition.roleArg) || '').length > 24000) return { ok: false, reason: 'apps-off-settings-too-long' };
+    // PowerShell expands each `$env:` into claude's one command line: the role text, these settings and
+    // a lane's `--mcp-config` (S80 part 2b) together stay well under Windows' 32,767-character limit.
+    if (settingsArg.length + ((definition && definition.roleArg) || '').length
+      + ((definition && typeof definition.laneMcpConfigArg === 'string' && definition.laneMcpConfigArg) || '').length > 24000) {
+      return { ok: false, reason: 'apps-off-settings-too-long' };
+    }
     return { ...(definition || { ok: true, roleArg: null }), settingsArg, appsOff: true, appsOffFlags: off.flags.slice() };
   } catch (error) {
     tlog(`pty-start: apps-off settings refused (${boundedDetail((error && error.message) || 'no message')})`);
@@ -453,6 +459,14 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     // config already carries it, and the one `--settings` with the off switches. A role launch without
     // them refuses (command-build-failed), never starts with apps on.
     cmd += appsOffArgs(launch, definition, pageArgs);
+    // S80 part 2b: a Composer lane's worker gets its one Mako server, `mako-worker` (its "ask" tool),
+    // from main.js laneReceiptPart, never a renderer field. `--mcp-config` takes several values, so it
+    // goes after the opening prompt and right before `--settings`, which every Claude Code launch
+    // carries (appsOffArgs throws without it) and which ends its list. Apps off's
+    // `--strict-mcp-config` still lets a server named in the launch's own `--mcp-config` load.
+    if (definition && typeof definition.laneMcpConfigArg === 'string' && definition.laneMcpConfigArg) {
+      cmd += ' --mcp-config $env:' + LANE_MCP_CONFIG_ENV;
+    }
     if (definition && definition.roleArg) cmd += ' --agents $env:' + ROLE_ARG_ENV;
     if (definition && definition.settingsArg) cmd += ' --settings $env:' + ROLE_SETTINGS_ENV;
     const prefix = launch?.fenced === true && launch.role === 'web-scout' ? webScoutFenceLogPrefix() : '';
@@ -3534,6 +3548,10 @@ function writeHookPath() {
   writeHookCopy = file;
   return file;
 }
+// S80 part 2b: the dispatch shim a lane worker's `mako-worker` server runs. Mako runs from its source
+// folder, so Claude Code's node can read it there (it loads dispatch-pipe.js and the MCP SDK beside
+// it, so it can't run from a lone copy in user data as the hooks do).
+const DISPATCH_SHIM = path.join(__dirname, 'composer', 'dispatch-shim.js');
 // startPtyPane's receipt part: for a lane's pane only (an unfenced role pane with a tier), the role
 // definition with the receipt Stop hook, the write check's PreToolUse hook (S80 part 2b) and the
 // tier's worker deny rules added to its one --settings (every hook and rule already there kept) and the
@@ -3559,7 +3577,11 @@ function laneReceiptPart(lane, launch, id, definition) {
         withStopHook(definition && definition.settings ? definition.settings : undefined, r.settings),
         laneWriteHookSettings({ nodePath: node.exe, hookPath: writeHookPath() })),
       workerDenyRules(lane.tier));
-    return { ok: true, definition: { ...(definition || { ok: true, roleArg: null }), settings }, env: r.env };
+    // S80 part 2b, step 4: the worker's `--mcp-config` (ask-wiring.js workerMcpConfig): the dispatch
+    // shim, started from Node's full path, on the workers' ask listener's pipe, with no token in it.
+    // It throws before the Composer has started, which refuses the lane here.
+    const laneMcpConfigArg = encodeRoleArg(composerApp.workerMcpConfig({ nodePath: node.exe, shimPath: DISPATCH_SHIM }));
+    return { ok: true, definition: { ...(definition || { ok: true, roleArg: null }), settings, laneMcpConfigArg }, env: r.env };
   } catch (error) {
     tlog(`[composer] lane receipt refused: ${boundedDetail(`${(error && error.name) || 'Error'}: ${(error && error.message) || 'no message'}`)}`, 'error');
     return { ok: false, reason: 'lane-receipt-failed' };

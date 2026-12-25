@@ -39,7 +39,12 @@ const LANE_WRITE_ENV_KEYS = Object.freeze([LANE_WRITE_PIPE_ENV_KEY, LANE_WRITE_R
 // which the lane's --mcp-config hands to the shim. Reserved for EVERY pane; emitted only for the lane
 // pane main names, as 64 lower-case hex characters, never for a fenced role, Video Scout, the apps
 // pane or a pane that also holds the Composer's own token, so one pane never holds both kinds.
-const { ASK_PANE_REF_ENV: LANE_ASK_REF_ENV_KEY, ASK_ENV_NAMES: LANE_ASK_ENV_KEYS } = require('./composer/ask-wiring');
+const { ASK_PANE_REF_ENV: LANE_ASK_REF_ENV_KEY, ASK_ENV_NAMES: LANE_ASK_ENV_KEYS, MCP_CONFIG_ENV: LANE_MCP_CONFIG_ENV_KEY } = require('./composer/ask-wiring');
+// S80 part 2b, step 4 (fifth piece): that lane pane's `--mcp-config` text (main.js laneReceiptPart puts
+// it on the role definition as laneMcpConfigArg). Reserved for EVERY pane, so no ambient spelling can
+// add an MCP server to a launch; emitted only together with the ask token above, as a bounded string,
+// so a pane never gets the worker's server without its own token, nor the token without the server.
+const LANE_MCP_CONFIG_MAX = 8000;
 
 // Blue-approved Tier 1 allowlist, 2026-08-25. Matching is ASCII-case-insensitive because every
 // approved name is ASCII and Unicode case folding would admit non-Windows-equivalent aliases. A
@@ -208,6 +213,10 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
   if (fencedRole !== true && videoScout !== true && appsPane !== true && !(COMPOSER_PANE_REF_ENV_KEY in mainIssued)
     && typeof askRef === 'string' && COMPOSER_TOKEN_RE.test(askRef)) {
     mainIssued[LANE_ASK_REF_ENV_KEY] = askRef;
+    const mcpConfigArg = roleDefinition && roleDefinition.laneMcpConfigArg;
+    if (typeof mcpConfigArg === 'string' && mcpConfigArg && mcpConfigArg.length <= LANE_MCP_CONFIG_MAX) {
+      mainIssued[LANE_MCP_CONFIG_ENV_KEY] = mcpConfigArg;
+    }
   }
   const reservedNames = [...new Set([
     ...Object.keys(mainIssued),
@@ -221,6 +230,7 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
     RECEIPT_FILE_ENV_KEY,
     ...LANE_WRITE_ENV_KEYS,
     ...LANE_ASK_ENV_KEYS,
+    LANE_MCP_CONFIG_ENV_KEY,
     OFF_ENV_KEY,
     ...(appsPane === true ? Object.keys(APPS_PANE_ENV) : []),
   ])];
@@ -259,6 +269,8 @@ const api = {
   COMPOSER_DISPATCH_ENV_KEYS,
   LANE_WRITE_ENV_KEYS,
   LANE_ASK_ENV_KEYS,
+  LANE_MCP_CONFIG_ENV_KEY,
+  LANE_MCP_CONFIG_MAX,
   FENCED_ENV_ALLOWLIST,
   copyAllowedWindowsEnv,
   omitReservedWindowsEnv,

@@ -39,6 +39,11 @@ const { PIPE_ENV, TOKEN_ENV, SHIM_FILE } = require('./composer-wiring');
 const { isNodeExecutablePath } = require('../page-reader');
 
 const ASK_PANE_REF_ENV = 'MAKO_ASK_PANE_REF';
+// S80 part 2b, step 4 (fifth piece): the lane pane's `--mcp-config` text (this object, encoded as
+// role-definition-resolver.js encodeRoleArg encodes `--settings`), which the launch reads as
+// `--mcp-config $env:MAKO_LANE_MCP_CONFIG`. It holds no token, only the expansion of the pane's own
+// MAKO_ASK_PANE_REF. pty-env.js reserves it for every pane and emits it only beside that token.
+const MCP_CONFIG_ENV = 'MAKO_LANE_MCP_CONFIG';
 // Every name the ask connection owns in a pane's environment.
 const ASK_ENV_NAMES = Object.freeze([ASK_PANE_REF_ENV]);
 const WORKER_ROLE = 'worker';
@@ -185,4 +190,4 @@ function createAskWiring(deps) {
   return { start, stop, openPane, closePane, mcpConfig, status, pipeName };
 }
 
-module.exports = { ASK_PANE_REF_ENV, ASK_ENV_NAMES, WORKER_ROLE, workerMcpConfig, createAskWiring };
+module.exports = { ASK_PANE_REF_ENV, ASK_ENV_NAMES, MCP_CONFIG_ENV, WORKER_ROLE, workerMcpConfig, createAskWiring };

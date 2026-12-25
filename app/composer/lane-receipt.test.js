@@ -197,6 +197,13 @@ test('main.js gives a lane\'s pane, and only it, the receipt file and Stop hook'
   // S80 part 2b, step 3c: the write check's PreToolUse hook joins the same settings, between the
   // Stop hook and the deny rules.
   assert.match(fn, /withDenyRules\(\n\s+withPreToolUseHook\(\n\s+withStopHook\(definition && definition\.settings \? definition\.settings : undefined, r\.settings\),\n\s+laneWriteHookSettings\(\{ nodePath: node\.exe, hookPath: writeHookPath\(\) \}\)\),\n\s+workerDenyRules\(lane\.tier\)\)/, 'the write hook and the tier\'s deny rules join the same settings');
+  // S80 part 2b, step 4 (fifth piece): the worker's --mcp-config, from main's own Node and shim
+  // paths, on the role definition for the command and environment to read.
+  assert.match(fn, /const laneMcpConfigArg = encodeRoleArg\(composerApp\.workerMcpConfig\(\{ nodePath: node\.exe, shimPath: DISPATCH_SHIM \}\)\);\n\s+return \{ ok: true, definition: \{ \.\.\.\(definition \|\| \{ ok: true, roleArg: null \}\), settings, laneMcpConfigArg \}, env: r\.env \};/,
+    'the worker\'s --mcp-config joins the lane\'s definition');
+  assert.match(main, /const DISPATCH_SHIM = path\.join\(__dirname, 'composer', 'dispatch-shim\.js'\);/, 'the shim is Mako\'s own file');
+  assert.match(main, /if \(definition && typeof definition\.laneMcpConfigArg === 'string' && definition\.laneMcpConfigArg\) \{\n\s+cmd \+= ' --mcp-config \$env:' \+ LANE_MCP_CONFIG_ENV;\n\s+\}\n\s+if \(definition && definition\.roleArg\) cmd \+= ' --agents \$env:' \+ ROLE_ARG_ENV;/,
+    'the command reads it from main\'s own variable, before --agents and --settings');
   assert.match(fn, /if \(lane\.tier !== 1 && lane\.tier !== 2 && lane\.tier !== 3\) return \{ ok: false, reason: 'lane-tier-missing' \};/, 'a lane with no tier refuses');
   assert.match(fn, /return \{ ok: false, reason: 'lane-receipt-failed' \};/, 'a failure refuses the launch, never a worker with no receipt');
   assert.match(main, /readStore: \(paneId, since\) => laneReceiptStore\(\)\.read\(paneId, since\),/, 'the pane calls read through the store');
