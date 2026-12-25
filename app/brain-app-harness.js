@@ -45,7 +45,7 @@ async function shot(name) {
 
 const ipc = { ptyStart: [], ptyWrite: [], ptyKill: [] };
 let paneSequence = 0;
-const control = { settings: {}, gate: null, release: () => {} };
+const control = { settings: {}, gate: null, release: () => {}, saves: [], failSave: false };
 const remote = [];
 const consoleErrors = [];
 let win = null;
@@ -100,6 +100,34 @@ async function open(name, settings) {
   await run(PRELUDE);
   control.release();
   await run(`window.__t.waitFor(() => document.documentElement.getAttribute('data-mako-layout') === 'tabs' && document.getElementById('makoBrain'))`);
+}
+// The stage view picker (hide the shark): the saved view reaches the renderer when it starts, a
+// pick reaches the drawing and the save, and a failed save shows the save-error banner.
+async function scenarioSharkView() {
+  await open('sharkView', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain', uiSharkView: 'stars', uiSharkGlow: { hot: '#40a8ff', deep: '#7a3cff', strength: 0 } });
+  const out = {};
+  out.started = await run(`window.__t.waitFor(() => typeof sharkRenderer !== 'undefined' && !!sharkRenderer, 15000)`);
+  // The inner glow saved on the Settings page: the shark starts with it (0% hides it), and a change
+  // there reaches the running drawing at once.
+  out.glowAtStart = out.started ? await run(`(() => { const s = sharkRenderer.settings(); return { hot: s.hot, deep: s.deep, core: s.core }; })()`) : null;
+  out.glowSetRunning = await run(`shell ? shell.setSharkGlow({ strength: 150 }) : 'no-shell'`);
+  out.glowAfterSet = out.started ? await run(`(() => { const s = sharkRenderer.settings(); return { hot: s.hot, deep: s.deep, core: s.core }; })()`) : null;
+  out.glowStatusRunning = await run(`document.getElementById('makoSharkGlowStatus').textContent`);
+  out.pickerAtStart = await run(`document.getElementById('makoStageLook').value`);
+  out.showAtStart = out.started ? await run(`sharkRenderer.settings().show`) : null;
+  control.saves = [];
+  await run(`(() => { const s = document.getElementById('makoStageLook'); s.value = 'glow'; s.dispatchEvent(new Event('change')); return true; })()`);
+  out.showAfterPick = out.started ? await run(`sharkRenderer.settings().show`) : null;
+  await sleep(200);
+  out.savesAfterPick = control.saves.slice();
+  control.failSave = true;
+  await run(`(() => { const s = document.getElementById('makoStageLook'); s.value = 'shark'; s.dispatchEvent(new Event('change')); return true; })()`);
+  await run(`window.__t.waitFor(() => !document.getElementById('preferenceSaveErrors').classList.contains('hidden'), 5000)`);
+  control.failSave = false;
+  out.failBanner = await run(`(() => { const b = document.getElementById('preferenceSaveErrors'); return { hidden: b.classList.contains('hidden'), text: b.textContent }; })()`);
+  out.failLog = await run(`window.__t.waitFor(() => /could not save uiSharkView/.test(window.__t.log()), 5000)`);
+  await park();
+  return out;
 }
 async function park() {
   try { await withTimeout(win.loadURL('about:blank'), 10000, 'park'); } catch { /* the scenario's own result stands */ }
@@ -379,8 +407,8 @@ function makeKnowsVault() {
   put(`Mako/Briefs/${today}.md`, '# Morning brief\n- First: the harness brief line\n');
   // Dated today: the panel shows the 12 newest decisions, the app's own docs/DECISIONS.md included,
   // so a fixed past date drops off the list as the real log grows.
-  put('Mako/Decisions.md', `- ${today} · The harness decision line\n`);
-  put('Mako/Tasks/2026-12/2026-12-08 A-1 Harness task.md', '---\ntitle: Harness task note\ndate: 2026-12-08\n---\n\n## Unsure\n- The harness unsure line\n');
+  put('Mako/Projects/AgentCommandCenter/Decisions.md', `- ${today} · The harness decision line\n`);
+  put('Mako/Projects/AgentCommandCenter/Tasks/2026-12/2026-12-08 A-1 Harness task.md', '---\ntitle: Harness task note\ndate: 2026-12-08\n---\n\n## Unsure\n- The harness unsure line\n');
   put('Notes/Planted.md', 'the axolotl almanac\n');
   knowsFixture.root = root;
   knowsFixture.dir = vault;
@@ -462,7 +490,11 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('get-settings', async () => { await control.gate; return Object.assign({}, control.settings); });
-  ipcMain.handle('save-settings', () => ({ ok: true }));
+  ipcMain.handle('save-settings', (_e, partial) => {
+    control.saves.push(partial);
+    if (control.failSave) throw new Error('harness: settings.json could not be written');
+    return Object.assign({}, control.settings, partial);
+  });
   ipcMain.handle('list-repos', () => ({ repos: ['D:\\Workspace\\AgentCommandCenter'], selectedRepo: 'D:\\Workspace\\AgentCommandCenter' }));
   ipcMain.handle('list-worktrees', () => []);
   ipcMain.handle('repo-github-url', () => '');
@@ -543,7 +575,7 @@ app.whenReady().then(async () => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);
   }, 3 * 60 * 1000);
-  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows]]) {
+  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView]]) {
     try { scenarios[name] = await fn(); progress(`${name}: done`); }
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
   }

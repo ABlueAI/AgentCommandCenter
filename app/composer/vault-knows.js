@@ -4,11 +4,17 @@
 // Mako is unsure of". Every line links to the real file. This module reads; it never writes the
 // vault (Topics, topics.js, is the one writer, and only under Mako/Topics/).
 //
-// Where it reads (builder's reading of S48's layout, docs/VAULT-MEMORY.md on PR #411):
-//   Mako/Briefs/<YYYY-MM-DD>.md   today's brief (S84 writes it; until then the panel says none yet)
-//   Mako/Decisions.md             S48's rollup: "- <date> · <decision> · [[note|title]]" lines
-//   Mako/Tasks/<year-month>/*.md  one note per finished task (S48), newest first by file name
-//   Mako/Topics/*.md              topic notes (topics.js), read for their "Unsure" lines
+// Where it reads (S48's layout, one folder per project, D-169; docs/VAULT-MEMORY.md):
+//   Mako/Briefs/<YYYY-MM-DD>.md                      today's brief (S84 writes it; until then none yet)
+//   Mako/Projects/<project>/Decisions.md             S48's rollup for this app's project:
+//                                                    "- <date> · <decision> · [[note|title]]" lines
+//   Mako/Projects/<project>/Tasks/<year-month>/*.md  one note per finished task (S48), newest first
+//   Mako/Topics/*.md                                 topic notes (topics.js), read for "Unsure" lines
+// <project> is the one S48 files this app's own repository under: the `projects` map in each PC's
+// vault-memory.json, else the repository's name (AgentCommandCenter). No other project's folder is
+// read for the panel's lists (D-169: "An agent reads Mako/Shared plus its own project's folder, and
+// no other project's."). A project folder that isn't there yet says so ("no vault notes yet"), and a
+// config that can't be read is named, never shown as an empty list (issue #743).
 //   docs/DECISIONS.md             Mako's own decisions log, from the app's repo folder (its "## date:
 //                                 title" headings), passed in as repoDecisionsFile
 //
@@ -35,13 +41,14 @@
 
 const nodePath = require('path');
 const { sliceWhole } = require('../slice-whole');
+const vaultCore = require('../../scripts/lib/vault-memory-core');
 
 const MAX_WALK_FILES = 5000;
 const MAX_DEPTH = 12;
 const MAX_FILE_BYTES = 512 * 1024;
 const MAX_SEARCH_BYTES = 64 * 1024 * 1024;
 const SEARCH_BUDGET_MS = 800; // search runs in the main process: a short budget keeps pane output flowing
-const OVERVIEW_BUDGET_MS = 800; // the panel's walk of Mako/Tasks runs in main too: same reason
+const OVERVIEW_BUDGET_MS = 800; // the panel's walk of the project's Tasks runs in main too: same reason
 const MAX_RESULTS = 50;
 const MAX_QUERY = 200;
 const MAX_TEXT = 300;
@@ -66,9 +73,13 @@ const REASON = Object.freeze({
 
 const BRIEFS_DIR = 'Mako/Briefs';
 const SUMMARIES_DIR = 'Mako/Summaries'; // S84's evening summaries (daily-notes.js)
-const DECISIONS_FILE = 'Mako/Decisions.md';
-const TASKS_DIR = 'Mako/Tasks';
 const TOPICS_DIR = 'Mako/Topics';
+// The app's own repository, and the project S48 files its notes under unless the config says
+// otherwise (docs/VAULT-MEMORY.md "The vault's layout").
+const APP_REPO = 'ABlueAI/AgentCommandCenter';
+const DEFAULT_PROJECT = APP_REPO.split('/')[1];
+const PROJECT_CONFIG = 'vault-memory.json';
+const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/; // scripts/vault-memory.js REPO_RE
 
 // eslint-disable-next-line no-control-regex
 const INVISIBLE = [[0x200b, 0x200f], [0x202a, 0x202e], [0x2066, 0x2069], [0xfeff, 0xfeff]]
@@ -86,7 +97,7 @@ function errCode(e) {
   return e && typeof e.code === 'string' ? e.code : (e && e.message ? clean(e.message, 120) : 'unknown error');
 }
 
-// "[[Mako/Tasks/x|Title]]" -> "Title"; "[[x]]" -> "x"; "[t](u)" -> "t".
+// "[[Mako/Projects/P/Tasks/x|Title]]" -> "Title"; "[[x]]" -> "x"; "[t](u)" -> "t".
 function plainLinks(text) {
   return String(text)
     .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, '$2')
@@ -129,6 +140,43 @@ function localDate(d) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+// The project this app's notes are filed under, from S48's config (scripts/vault-memory.js
+// loadConfig reads the same file). -> { ok: true, name, from: 'config' | 'default' } or
+// { ok: false, detail }. A missing file is the default; a file that can't be read or parsed, or whose
+// `projects` map is malformed, is refused by name, never read as the default.
+function projectFromConfig(fs, file, repo = APP_REPO) {
+  const fallback = repo.split('/')[1];
+  if (!file) return { ok: true, name: fallback, from: 'default' };
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
+    if (e && e.code === 'ENOENT') return { ok: true, name: fallback, from: 'default' };
+    return { ok: false, detail: `${PROJECT_CONFIG}: ${errCode(e)}` };
+  }
+  let config;
+  try { config = JSON.parse(text.replace(/^\ufeff/, '')); } catch { return { ok: false, detail: `${PROJECT_CONFIG}: not valid JSON` }; }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return { ok: false, detail: `${PROJECT_CONFIG}: not a JSON object` };
+  if (config.projects === undefined) return { ok: true, name: fallback, from: 'default' };
+  const projects = config.projects;
+  if (!projects || typeof projects !== 'object' || Array.isArray(projects)) return { ok: false, detail: `${PROJECT_CONFIG}: "projects" is not a map` };
+  // S48's loadConfig refuses the whole file when any entry is bad (and then writes no notes), so the
+  // panel does too, rather than saying "no vault notes yet" for a config S48 won't use.
+  if (!Object.entries(projects).every(([r, n]) => REPO_RE.test(r) && typeof n === 'string' && vaultCore.isProject(n))) {
+    return { ok: false, detail: `${PROJECT_CONFIG}: "projects" must map owner/name repositories to project folder names` };
+  }
+  if (!Object.prototype.hasOwnProperty.call(projects, repo)) return { ok: true, name: fallback, from: 'default' };
+  const name = projects[repo];
+  if (typeof name !== 'string' || !vaultCore.isProject(name)) return { ok: false, detail: `${PROJECT_CONFIG}: the project for ${repo} is not a folder name` };
+  return { ok: true, name, from: 'config' };
+}
+
+// What main.js passes as getProject: S48's own config file (scripts/vault-memory.js
+// defaultConfigPath: MAKO_VAULT_MEMORY_CONFIG, else %APPDATA%\\command-center\\vault-memory.json).
+// Throws when that path can't be found (APPDATA unset); overview() names that as an error.
+function projectFromDefaultConfig(fs, env = process.env, platform = process.platform) {
+  const { defaultConfigPath } = require('../../scripts/vault-memory');
+  return projectFromConfig(fs, defaultConfigPath(env, platform));
+}
+
 function createVaultKnows(deps) {
   const d = deps || {};
   for (const name of ['fs', 'getVaultDir', 'now']) {
@@ -138,6 +186,7 @@ function createVaultKnows(deps) {
   const path = d.path || nodePath;
   const isWin = d.isWin === undefined ? process.platform === 'win32' : !!d.isWin;
   const getRepoDecisionsFile = typeof d.getRepoDecisionsFile === 'function' ? d.getRepoDecisionsFile : () => null;
+  const getProject = typeof d.getProject === 'function' ? d.getProject : () => ({ ok: true, name: DEFAULT_PROJECT, from: 'default' });
   const served = new Map(); // rel (forward slashes) -> true, the links this module has shown
   // The caps, overridable only by tests (vault-knows.test.js), so each limit is proved with small numbers.
   const lim = Object.assign({
@@ -292,9 +341,9 @@ function createVaultKnows(deps) {
     return datedNote(root, problems, SUMMARIES_DIR, [localDate(now), localDate(y)]);
   }
 
-  function decisions(root, problems) {
+  function decisions(root, problems, rollup) {
     const out = [];
-    const r = readRel(root, DECISIONS_FILE);
+    const r = rollup ? readRel(root, rollup) : { ok: false, missing: true };
     if (r.ok) {
       for (const line of r.text.split(/\r?\n/)) {
         if (/^\s*-\s*~~/.test(line)) continue; // struck: replaced by a newer decision
@@ -302,10 +351,10 @@ function createVaultKnows(deps) {
         if (!m) continue;
         const note = m[3] ? /^\[\[([^\]|]+)/.exec(m[3]) : null;
         const noteRel = note ? `${note[1].trim()}.md` : null;
-        out.push({ date: m[1], text: clean(plainLinks(m[2])), source: 'vault', link: serve(noteRel && safeRel(noteRel) ? noteRel : DECISIONS_FILE) });
+        out.push({ date: m[1], text: clean(plainLinks(m[2])), source: 'vault', link: serve(noteRel && safeRel(noteRel) ? noteRel : rollup) });
       }
     } else if (!r.missing) {
-      problems.push({ file: DECISIONS_FILE, detail: r.detail });
+      problems.push({ file: rollup, detail: r.detail });
     }
     let repoFile = null;
     try { repoFile = getRepoDecisionsFile(); } catch (e) { problems.push({ file: 'docs/DECISIONS.md', detail: errCode(e) }); }
@@ -324,8 +373,9 @@ function createVaultKnows(deps) {
     return out.slice(0, RECENT_DECISIONS);
   }
 
-  function taskNotes(root, problems) {
-    const w = walk(root, TASKS_DIR, { deadline: d.now().getTime() + lim.overviewMs });
+  function taskNotes(root, problems, tasksRel) {
+    if (!tasksRel) return { files: [], partial: null };
+    const w = walk(root, tasksRel, { deadline: d.now().getTime() + lim.overviewMs });
     for (const p of w.problems) problems.push(p);
     // S48 names a note "<date> <repo>-<pr> <title>.md" inside "<year-month>/": newest first by name.
     const files = w.files.slice().sort((a, b) => {
@@ -382,19 +432,46 @@ function createVaultKnows(deps) {
     return out;
   }
 
+  // This app's project folder: { name, state: 'ok' | 'none' | 'error', detail, link }. 'none' when
+  // S48 hasn't written it yet; 'error' when the config can't be read or a folder on the way is a
+  // link or not a folder. Only an 'ok' folder is read.
+  function projectFolder(root, problems) {
+    let p;
+    try { p = getProject(); } catch (e) { p = { ok: false, detail: `${PROJECT_CONFIG}: ${errCode(e)}` }; }
+    if (!p || p.ok !== true || typeof p.name !== 'string' || !vaultCore.isProject(p.name)) {
+      const named = p && p.ok === true && typeof p.name === 'string' && p.name;
+      const detail = clean(named ? 'the project name is not one folder name' : ((p && p.detail) || 'no project name'), 160);
+      // The panel prints a problem as "Couldn't read <file>: <detail>", so the file isn't named twice.
+      problems.push({ file: PROJECT_CONFIG, detail: detail.startsWith(`${PROJECT_CONFIG}: `) ? detail.slice(PROJECT_CONFIG.length + 2) : detail });
+      return { name: '', state: 'error', detail };
+    }
+    const dir = vaultCore.projectDir(p.name);
+    const chain = linkFreeChain(root, dir);
+    if (chain && chain.missing) return { name: p.name, state: 'none', detail: '' };
+    if (chain) {
+      const detail = chain.at === dir ? chain.detail : `${chain.at}: ${chain.detail}`;
+      problems.push({ file: chain.at, detail: chain.detail });
+      return { name: p.name, state: 'error', detail };
+    }
+    return { name: p.name, state: 'ok', detail: '' };
+  }
+
   function overview() {
     const v = openVault();
     if (!v.ok) return v;
     const problems = [];
     const partials = [];
-    const notes = taskNotes(v.root, problems);
+    const project = projectFolder(v.root, problems);
+    const readable = project.state === 'ok';
+    const notes = taskNotes(v.root, problems, readable ? vaultCore.tasksDir(project.name) : null);
     if (notes.partial) partials.push(notes.partial);
     const unsureLines = unsure(v.root, notes, problems, partials);
     const result = {
       ok: true,
+      project: { name: clean(project.name, 64), state: project.state, detail: clean(project.detail, 160) },
       brief: brief(v.root, problems),
       summary: summary(v.root, problems),
-      decisions: decisions(v.root, problems),
+      decisions: decisions(v.root, problems, readable ? vaultCore.decisionsFile(project.name) : null),
       sessions: sessions(v.root, notes, problems),
       unsure: unsureLines,
       problems: problems.slice(0, MAX_PROBLEMS).map((p) => ({ file: clean(p.file, 300), detail: clean(p.detail, 160) })),
@@ -500,7 +577,7 @@ function obsidianUri(file) {
 }
 
 module.exports = {
-  REASON, BRIEFS_DIR, SUMMARIES_DIR, DECISIONS_FILE, TASKS_DIR, TOPICS_DIR,
+  REASON, BRIEFS_DIR, SUMMARIES_DIR, TOPICS_DIR, APP_REPO, DEFAULT_PROJECT,
   MAX_RESULTS, MAX_QUERY, MAX_WALK_FILES, MAX_FILE_BYTES, SEARCH_BUDGET_MS, OVERVIEW_BUDGET_MS, RECENT_NOTES,
-  createVaultKnows, obsidianUri, frontMatter, clean, plainLinks, localDate,
+  createVaultKnows, projectFromConfig, projectFromDefaultConfig, obsidianUri, frontMatter, clean, plainLinks, localDate,
 };

@@ -35,6 +35,8 @@ process.stdout.write('\nKept equal to contracts.js\n');
   eq(C.PANE_STATES, list('PANE_STATES'), 'pane states match contracts.js');
   eq(C.EFFORTS, list('EFFORTS'), 'efforts match contracts.js');
   assert(new RegExp(`const MAX_LANES = ${C.MAX_LANES};`).test(src), 'MAX_LANES matches contracts.js');
+  assert(/const MAX_ASSUMPTIONS = 10;/.test(src) && /const MAX_ASSUMPTIONS = 10;/.test(fs.readFileSync(path.join(__dirname, 'brain-conversation.js'), 'utf8')), 'MAX_ASSUMPTIONS matches contracts.js');
+  assert(/assumptions: z\.array\(Text\(300\)\)/.test(src) && /const ASSUMPTION_MAX = 300;/.test(fs.readFileSync(path.join(__dirname, 'brain-conversation.js'), 'utf8')), 'an assumption\'s 300-character cap matches contracts.js');
   assert(new RegExp(`const CONTRACT_VERSION = ${C.CONTRACT_VERSION};`).test(src), 'the contract version matches contracts.js');
 }
 
@@ -217,17 +219,49 @@ process.stdout.write('\nThe shark\'s state (S2)\n');
   assert(from > 0 && to > from, 'app.js has sharkStateApply before brainConvoRefused');
   const ctx = { window: { ccBrainConversation: C }, logs: [], clock: [], words: [] };
   ctx.appendLog = (l) => ctx.logs.push(l);
-  ctx.sharkClock = { setState: (s) => ctx.clock.push(s) };
+  ctx.voice = [];
+  // As the real clock (shark-shape.js): a level counts only once the state is already 'speaking',
+  // so a swapped call order would push 0 and fail the Speaking check below.
+  let stubState = 'idle';
+  ctx.sharkClock = { setState: (s) => { stubState = s; ctx.clock.push(s); }, setVoiceLevel: (v) => ctx.voice.push(stubState === 'speaking' ? v : 0) };
   ctx.brainStage = { setShark: (i) => ctx.words.push(i.state) };
   vm.createContext(ctx);
   const api = vm.runInContext(`(function () { ${appSrc.slice(from, to)}
-    return { apply: sharkStateApply, set: (l, r) => { sharkListening = l; sharkLogRecords = r; } }; })()`, ctx);
+    return { apply: sharkStateApply, voiceStatus: sharkVoiceStatus, set: (l, r) => { sharkListening = l; sharkLogRecords = r; } }; })()`, ctx);
   api.set(false, log); api.apply();
   eq([ctx.clock.pop(), ctx.words.pop()], ['thinking', 'Thinking'], 'Blue\'s message with no reply: the shark and its words say Thinking');
   api.set(true, log); api.apply();
   eq([ctx.clock.pop(), ctx.words.pop()], ['listening', 'Listening'], 'Ctrl Space held: Listening wins');
   api.set(false, []); api.apply();
   eq([ctx.clock.pop(), ctx.words.pop()], ['idle', 'Idle'], 'no log (a refused read): Idle, never a stale Thinking');
+  // Mako's voice (tts.js's status): Speaking only while it plays, with a glow level; every other
+  // status, a failure included, ends it.
+  api.set(false, log);
+  api.voiceStatus('loading');
+  eq(ctx.clock.length, 0, 'loading the voice model changes nothing (no apply)');
+  api.voiceStatus('synthesizing');
+  eq(ctx.clock.length, 0, 'synthesizing changes nothing either');
+  api.voiceStatus('speaking');
+  eq([ctx.clock.pop(), ctx.words.pop(), ctx.voice.pop()], ['speaking', 'Speaking', 0.6], 'the voice plays: the shark and its words say Speaking, with a glow level');
+  api.voiceStatus('speaking');
+  eq(ctx.clock.length, 0, 'a repeated speaking status does not re-apply');
+  api.set(true, log); api.apply();
+  eq([ctx.clock.pop(), ctx.voice.pop()], ['listening', 0], 'Ctrl Space held while it speaks: Listening wins, no glow level');
+  api.set(false, log); api.apply();
+  eq(ctx.clock.pop(), 'speaking', 'Ctrl Space let go while it still speaks: back to Speaking');
+  for (const end of ['idle', 'error']) {
+    api.voiceStatus('speaking'); ctx.clock.length = 0; ctx.voice.length = 0; ctx.words.length = 0;
+    api.voiceStatus(end);
+    eq([ctx.clock.pop(), ctx.words.pop(), ctx.voice.pop()], ['thinking', 'Thinking', 0], `the voice ends (${end}): back to the log's state, glow level 0`);
+    api.voiceStatus('speaking');
+  }
+  api.voiceStatus('idle'); ctx.clock.length = 0; ctx.voice.length = 0; ctx.words.length = 0;
+  ctx.window.ccBrainConversation = undefined;
+  api.voiceStatus('speaking');
+  eq(ctx.clock.pop(), 'speaking', 'no conversation module: the voice still shows Speaking');
+  api.voiceStatus('idle'); ctx.clock.length = 0; ctx.voice.length = 0; ctx.words.length = 0;
+  ctx.window.ccBrainConversation = C;
+
   ctx.window.ccBrainConversation = { sharkState: () => { throw new Error('boom'); } };
   api.set(false, log); api.apply(); api.apply();
   eq([ctx.clock.pop(), ctx.words.pop()], ['idle', 'Idle'], 'a model that throws: Idle');
@@ -243,6 +277,9 @@ process.stdout.write('\nThe shark\'s state (S2)\n');
   // Wiring: the dictation status sets Listening through it; each good read feeds it before the
   // unchanged-log early return; a refused read clears it.
   assert(/sharkListening = st === 'recording';\s*sharkStateApply\(\);/.test(appSrc), 'the dictation status sets Listening through sharkStateApply');
+  const ttsHandler = appSrc.slice(appSrc.indexOf('tts.onStatus('), appSrc.indexOf('tts.onStatus(') + 900);
+  assert(/sharkVoiceStatus\(st\);\s*\}\);/.test(ttsHandler), 'Mako\'s voice status sets Speaking through sharkVoiceStatus, last in tts.onStatus');
+  eq((appSrc.match(/tts\.onStatus\(/g) || []).length, 1, 'tts.js keeps one status listener (it holds only one), so nothing else replaces this one');
   const refresh = appSrc.slice(appSrc.indexOf('function brainConvoRefresh('));
   const feedAt = refresh.indexOf('sharkLogRecords = records;');
   assert(feedAt > 0 && feedAt < refresh.indexOf('if (key === brainConvoKey) {'), 'each good log read feeds the shark before the unchanged-log early return');
@@ -271,6 +308,32 @@ class Node {
 const doc = { createElement: (tag) => new Node(tag) };
 const TRUSTED = { isTrusted: true, type: 'click' };
 const SYNTHETIC = { isTrusted: false, type: 'click' };
+
+process.stdout.write('\nThe plan card shows the plan\'s assumptions (S80, D-161)\n');
+{
+  const none = C.planCard(PLAN_IN, PLAN_OUT);
+  eq(none.ok && none.card.assumptions, [], 'a plan with no assumptions gives an empty list');
+  const ASM = ['The delay is in the renderer, not the driver.', 'Blue keeps Ctrl Space for push-to-talk.'];
+  const some = C.planCard(Object.assign(clone(PLAN_IN), { assumptions: ASM }), PLAN_OUT);
+  eq(some.ok && some.card.assumptions, ASM, 'a plan\'s assumptions reach the card in order');
+  for (const [label, bad] of [
+    ['not a list', 'one line'], ['an empty line', ['']], ['a blank line', ['   ']], ['a number', [7]],
+    ['a line over 300 characters', ['x'.repeat(301)]], ['11 lines', Array.from({ length: 11 }, (_, i) => `a${i}`)],
+  ]) {
+    eq(C.planCard(Object.assign(clone(PLAN_IN), { assumptions: bad }), PLAN_OUT), { ok: false, reason: 'plan-assumptions' }, `assumptions that are ${label} refuse the card, never a part of it`);
+  }
+  const blank = C.renderPlanCard(doc, none.card, {}, {});
+  const boxOf = (el) => el.all((n) => n.attrs['data-assumptions'] !== undefined)[0];
+  assert(boxOf(blank) && boxOf(blank).attrs['data-assumptions'] === '0', 'the card always has its assumptions section');
+  assert(/No assumptions given\./.test(boxOf(blank).textContent), 'with none, it says "No assumptions given", never an empty section');
+  eq(boxOf(blank).all((n) => n.tagName === 'LI').length, 0, 'and lists nothing');
+  const drawn = C.renderPlanCard(doc, some.card, {}, {});
+  eq(boxOf(drawn).all((n) => n.tagName === 'LI').map((n) => n.textContent), ASM, 'each assumption is drawn on its own line, in order');
+  assert(/^Assumptions:/.test(boxOf(drawn).textContent) && !/No assumptions given/.test(drawn.textContent), 'under the heading "Assumptions"');
+  eq(drawn.all((n) => n.attrs['data-lane'] !== undefined && n.tagName === 'LI').map((n) => n.attrs['data-lane']), ['lane-1', 'lane-2'], 'the lane rows are unchanged');
+  const evil = C.renderPlanCard(doc, C.planCard(Object.assign(clone(PLAN_IN), { assumptions: ['<img src=x onerror=alert(1)>'] }), PLAN_OUT).card, {}, {});
+  assert(evil.textContent.includes('<img src=x onerror=alert(1)>'), 'markup in an assumption is shown as text (textContent only)');
+}
 
 process.stdout.write('\nDOM: the plan card\n');
 {
