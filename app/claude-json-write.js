@@ -9,6 +9,7 @@
 //   1. the temporary copy is flushed to disk (fsync) before the rename;
 //   2. just before the rename the file is read again; if its bytes changed (or it appeared or went
 //      away), the copy is thrown away and the work starts again from the new content;
+//      A brief hold on that second read (EBUSY, EPERM, EACCES) counts as a change too;
 //   3. after `attempts` tries that each saw a change, it refuses (code CHANGED_DURING_WRITE) and
 //      leaves the file as it is.
 // What stays open: a change landing between the second read and the rename (microseconds, not the
@@ -31,6 +32,18 @@ function readOrNull(fs, filePath) {
   }
 }
 
+// Codes Windows gives while another program (Claude Code, a virus scanner) briefly holds the file.
+const TRANSIENT = new Set(['EBUSY', 'EPERM', 'EACCES']);
+
+/** The second read: a brief hold counts as a change, so the try starts again instead of refusing. */
+function rereadOrChanged(fs, filePath) {
+  try { return { bytes: readOrNull(fs, filePath) }; }
+  catch (error) {
+    if (error && TRANSIENT.has(error.code)) return { held: true };
+    throw error;
+  }
+}
+
 function sameBytes(a, b) {
   if (a === null || b === null) return a === b;
   return Buffer.compare(a, b) === 0;
@@ -40,7 +53,7 @@ function sameBytes(a, b) {
 function writeFlushed(fs, tmp, text) {
   const fd = fs.openSync(tmp, 'wx'); // a new file only: never writes through someone else's
   try {
-    fs.writeSync(fd, Buffer.from(text, 'utf8'));
+    fs.writeFileSync(fd, Buffer.from(text, 'utf8')); // loops until every byte is written
     fs.fsyncSync(fd);
   } finally {
     fs.closeSync(fd);
@@ -49,7 +62,7 @@ function writeFlushed(fs, tmp, text) {
 
 /**
  * opts:
- *   fs         the file system (readFileSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync)
+ *   fs         the file system (readFileSync, openSync, writeFileSync, fsyncSync, closeSync, renameSync, rmSync)
  *   filePath   the `~/.claude.json` path
  *   transform  (rawText | null) -> new text; may throw (claude-trust.js throws code UNPARSEABLE)
  *   tmpPath    () -> a fresh, unique temporary path beside filePath
@@ -66,8 +79,8 @@ function writeClaudeJson(opts) {
     const tmp = tmpPath();
     try {
       writeFlushed(fs, tmp, text);
-      const now = readOrNull(fs, filePath);
-      if (sameBytes(before, now)) {
+      const now = rereadOrChanged(fs, filePath);
+      if (!now.held && sameBytes(before, now.bytes)) {
         fs.renameSync(tmp, filePath);
         return { attempts: i };
       }

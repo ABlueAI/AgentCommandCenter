@@ -103,6 +103,28 @@ function fsWith(hooks) {
   assert(err && err.code === 'EPERM' && !err.tmpLeft && tmpLeft().length === 0, 'EPERM on the rename refuses with its code and leaves no temporary file');
 }
 
+// 8. A brief hold on the second read (EBUSY) counts as a change: the next try writes it.
+{
+  fs.writeFileSync(file, JSON.stringify({ keep: 1, projects: {} }));
+  let reads = 0;
+  const wrapped = Object.create(fs);
+  wrapped.readFileSync = (...a) => { reads++; if (reads === 2) throw Object.assign(new Error('held'), { code: 'EBUSY' }); return fs.readFileSync(...a); };
+  const res = writeClaudeJson({ fs: wrapped, filePath: file, transform: addTrust, tmpPath });
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert(res.attempts === 2 && data.keep === 1 && trust.isTrusted(JSON.stringify(data), SANDBOX) && tmpLeft().length === 0, 'EBUSY on the second read starts again, and the second try writes it');
+}
+
+// 9. The copy is written with writeFileSync on the open file, which writes every byte.
+{
+  fs.writeFileSync(file, JSON.stringify({ projects: {} }));
+  const seen = [];
+  const wrapped = Object.create(fs);
+  wrapped.writeSync = () => { throw new Error('writeSync must not be used: it can write only part'); };
+  wrapped.writeFileSync = (target, data, ...rest) => { seen.push(typeof target); return fs.writeFileSync(target, data, ...rest); };
+  writeClaudeJson({ fs: wrapped, filePath: file, transform: addTrust, tmpPath });
+  assert(seen.includes('number') && trust.isTrusted(fs.readFileSync(file, 'utf8'), SANDBOX), 'the copy is written whole through writeFileSync(fd, ...)');
+}
+
 fs.rmSync(home, { recursive: true, force: true });
 process.stdout.write(`\nclaude-json-write: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

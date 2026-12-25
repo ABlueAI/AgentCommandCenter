@@ -6,7 +6,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { resolveInstallId, FILE_NAME } = require('./pane-status-install-id');
+const { resolveInstallId, FILE_NAME, ID_UNREADABLE, createIdUnreadableController } = require('./pane-status-install-id');
 const { INSTALL_ID_PATTERN } = require('./pane-status/pane-status-settings-doc');
 
 let passed = 0, failed = 0;
@@ -78,6 +78,26 @@ for (const code of ['EBUSY', 'EPERM', 'EACCES', 'EIO']) {
   assert(!/function resolvePaneStatusInstallId/.test(src) && /require\('\.\/pane-status-install-id'\)/.test(src), 'main.js resolves the id through this module');
 }
 
+// A temporary id gets the inert controller: it touches nothing (so an installed descriptor and the
+// Claude settings stay as they are), shows as unreadable, and refuses every action by a fixed reason.
+(async () => {
+  const c = createIdUnreadableController();
+  const started = await c.start();
+  const setup = c.getSetupState();
+  assert(started.setupState === 'malformed' && setup.state === 'malformed' && setup.detail === ID_UNREADABLE, 'the inert controller shows the setup as unreadable');
+  for (const name of ['install', 'remove', 'clearStaleLock']) {
+    const out = await c[name]();
+    assert(out.ok === false && out.reason === ID_UNREADABLE, `the inert controller refuses ${name} with ${ID_UNREADABLE}`);
+  }
+  assert(c.enrollPane('pty1').ok === false && c.releasePane('pty1') === false && c.shutdown() === false, 'the inert controller enrols no pane');
+  const src = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  assert(/source === 'temporary' \? paneStatusInstallId\.createIdUnreadableController\(\)/.test(src), 'main.js starts the inert controller when the id is temporary');
+  assert(/kind === 'error' \? noteCredential\(line\)/.test(src), "main.js queues the id's error lines for Logs (they run before the window exists)");
+  finish();
+})();
+
+function finish() {
 fs.rmSync(dir, { recursive: true, force: true });
 process.stdout.write(`\npane-status-install-id: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
+}

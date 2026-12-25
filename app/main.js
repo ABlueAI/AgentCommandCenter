@@ -727,15 +727,16 @@ let paneStatus = {
 };
 
 // The pane-status installation's id (app/pane-status-install-id.js): a new one only when the file is
-// missing or invalid; any other read error leaves the file alone and this run uses a temporary id.
+// missing or invalid; any other read error leaves the file alone and pane status stays off this run.
+// It runs before the window exists, so an error line goes through noteCredential's queue to Logs.
 const paneStatusInstallId = require('./pane-status-install-id');
 function resolvePaneStatusId(userDataPath) {
   return paneStatusInstallId.resolveInstallId({
     fs, path, userDataPath,
     pattern: paneStatusDoc.INSTALL_ID_PATTERN,
     randomHex: () => crypto.randomBytes(16).toString('hex'),
-    log: (line, kind) => tlog(line, kind),
-  }).id;
+    log: (line, kind) => (kind === 'error' ? noteCredential(line) : tlog(line, kind)),
+  });
 }
 // V5b1: pane id -> main-issued video-scout run ID. Deliberately SEPARATE from `ptys`: it must
 // SURVIVE the PTY's exit (so the finished pane can still open its report in V5b2) and is removed only
@@ -974,11 +975,15 @@ app.whenReady().then(() => {
 
   // S07: the dev copy never installs, removes or changes Claude Code hooks, so it gets the inert
   // controller (instance-profile.js): no listener, no Claude settings write, no lock clearing.
-  paneStatus = !instanceProfile.claudeHooks ? createDevPaneStatusController() : createPaneStatusController({
+  // An id file that couldn't be read gives the inert controller too (pane-status-install-id.js).
+  const paneStatusId = instanceProfile.claudeHooks ? resolvePaneStatusId(paneStatusUserData) : null;
+  paneStatus = !instanceProfile.claudeHooks ? createDevPaneStatusController()
+    : paneStatusId.source === 'temporary' ? paneStatusInstallId.createIdUnreadableController()
+    : createPaneStatusController({
     userDataPath: paneStatusUserData,
     settingsDir: paneStatusSettingsDir,
     settingsPath: paneStatusSettingsPath,
-    installId: resolvePaneStatusId(paneStatusUserData),
+    installId: paneStatusId.id,
     cmdExe: paneStatusShim.resolveCmdExe(process.env),
     reporterPath: path.join(__dirname, 'pane-status', 'pane-status-reporter.js'),
     currentRuntimePath: process.execPath,

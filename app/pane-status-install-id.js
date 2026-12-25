@@ -32,7 +32,7 @@ function resolveInstallId(deps) {
   } catch (error) {
     if (!error || error.code !== 'ENOENT') {
       const code = (error && error.code) || 'error';
-      log(`pane status: couldn't read ${FILE_NAME} (${code}); left it as it is. This run uses a temporary id, so turning pane status on now would install hooks Mako won't recognise after a restart: restart Mako once the file can be read.`, 'error');
+      log(`pane status: couldn't read ${FILE_NAME} (${code}); left it as it is. Pane status is off for this run and nothing in Claude Code's settings was changed: restart Mako once the file can be read.`, 'error');
       return { id: randomHex(), source: 'temporary' };
     }
     why = 'missing';
@@ -52,4 +52,25 @@ function resolveInstallId(deps) {
   return { id: minted, source: why === 'missing' ? 'minted-missing' : 'minted-invalid' };
 }
 
-module.exports = { FILE_NAME, resolveInstallId };
+// With a temporary id the real controller would count this installation's own hook groups as
+// another's and mark them for reconciliation for good, so that run gets this inert controller
+// instead: it writes nothing, and its setup shows as unreadable ("the installation record could not
+// be read", pane-status-badge.js) with every action refused by a fixed reason.
+const ID_UNREADABLE = 'install-id-unreadable';
+function createIdUnreadableController() {
+  const setup = Object.freeze({ state: 'malformed', detail: ID_UNREADABLE, versionSupported: false, installedEvents: [] });
+  const refuse = async () => ({ ok: false, reason: ID_UNREADABLE, detail: ID_UNREADABLE });
+  return {
+    start: async () => ({ setupState: 'malformed' }),
+    getSetupState: () => setup,
+    install: refuse,
+    remove: refuse,
+    clearStaleLock: refuse,
+    enrollPane: () => ({ ok: false, reason: 'malformed' }),
+    releasePane: () => false,
+    notePaneExit: () => false,
+    shutdown: () => false,
+  };
+}
+
+module.exports = { FILE_NAME, ID_UNREADABLE, resolveInstallId, createIdUnreadableController };
