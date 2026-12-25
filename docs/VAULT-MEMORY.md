@@ -226,9 +226,11 @@ Toasts carry fixed text only, never a path, a title or vault text.
   Every pull compares `refs/stash` before and after; if it changed, the run stops as a conflict
   (the note's toast, the sync's failure toast, or a problem in the tidy's nightly note), nothing is
   pushed, and the message says to run `git stash list`, then `git stash pop` in the vault to put
-  the edit back. The stash entry is remembered in the clone's `.git` folder, so every later sync,
-  note and tidy stops the same way until that entry has left the stash; a stash entry Blue made
-  himself doesn't count.
+  the edit back. If the pop refuses or shows a conflict, Git keeps the entry: merge the edit into
+  its note by hand (fix any conflict markers, then `git add` the note), then `git stash drop` that
+  entry. The stash entry is remembered in the clone's `.git` folder, so every later sync, note and
+  tidy stops the same way until that entry has left the stash (unresolved conflicts are reported
+  first, with their own advice); a stash entry Blue made himself doesn't count.
 - **Links.** A pull that would bring in a symbolic link or a submodule is refused before anything
   is pulled, and every file the scripts write is checked first: if any folder on the way, or the
   file itself, is a link, the write is refused and Blue is told. A link could otherwise send a

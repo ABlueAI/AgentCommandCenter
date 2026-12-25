@@ -310,6 +310,8 @@ function refuseUnmerged(vault, when) {
 // Fetch, refuse incoming changes to the files only Blue changes by hand (core.isProtectedPath),
 // then rebase onto exactly what was checked. A conflict is aborted, never forced.
 function pullGuarded(vault) {
+  // Unresolved conflicts first, as in commitPaths: a pop that conflicts keeps the stash entry too.
+  refuseUnmerged(vault, 'Refused to pull');
   refuseStashLeft(vault);
   // The commits waiting to be pushed are checked before any rebase too: replaying a hand commit of a
   // private note or a picture, then the commit that untracked it, would overwrite the PC's newer
@@ -398,13 +400,15 @@ function pullGuarded(vault) {
   refuseUnmerged(vault, 'Pulled, but putting back the uncommitted changes conflicted (Git keeps them in its stash)');
   const after = stashTip(vault);
   if (after !== stashBefore) {
-    markStashLeft(vault, after);
-    throw Object.assign(new Error(`Pulled, but an edit not yet committed could not be put back in its note. ${STASHED_NOTE}`), { stage: 'conflict' });
+    // A marker that can't be written still stops this run as a conflict, never as a pull to retry.
+    let unmarked = '';
+    try { markStashLeft(vault, after); } catch (e) { unmarked = ` The stop could not be remembered for later runs (${e.message}), so check "git stash list" before the next sync.`; }
+    throw Object.assign(new Error(`Pulled, but an edit not yet committed could not be put back in its note. ${STASHED_NOTE}${unmarked}`), { stage: 'conflict' });
   }
   return true;
 }
 
-const STASHED_NOTE = 'Git keeps that edit in its stash. Nothing was pushed, and every sync and note stops until it is back: in the vault, run "git stash list", then "git stash pop" to put it back (fix any conflict it shows), and the next sync goes on (docs/VAULT-MEMORY.md, "Guards").';
+const STASHED_NOTE = 'Git keeps that edit in its stash. Nothing was pushed, and every sync and note stops until it has left the stash: in the vault, run "git stash list", then "git stash pop" to put it back. If the pop refuses or shows a conflict, Git keeps the entry: merge the edit into its note by hand (fix any conflict markers, then "git add" the note), then run "git stash drop" on that entry, and the next sync goes on (docs/VAULT-MEMORY.md, "Guards").';
 const STASH_LEFT_NAME = 'mako-vault-stash-left';
 
 // The stash entry a pull left behind, kept in the clone's .git folder so the refusal lasts past the
@@ -572,8 +576,10 @@ function syncPaths(vault, rels, message) {
 // syncPaths' guards and commit, with no pull or push: `note` commits Blue's own edits with it before
 // it pulls, so the pull's autostash never holds them (worker E's queue, 2026-12-24).
 function commitPaths(vault, rels, message) {
-  refuseStashLeft(vault);
+  // Unresolved conflicts first: after a pop that conflicts, Git keeps the stash entry too, and the
+  // conflict's own advice (fix the markers, "git add", "git stash drop") is the one to show.
   refuseUnmerged(vault, 'Refused to sync');
+  refuseStashLeft(vault);
   refuseTrackedUnsynced(vault);
   // A hand commit waiting to be pushed is refused before the sync commits anything of its own, so a
   // refusal leaves HEAD where it was (pullGuarded and the push check it again after the commit).
@@ -738,7 +744,7 @@ async function cmdNote(opts, deps) {
   try {
     return await withLockAsync(vault, deps, async () => {
       // Pull first, so a note the tidy already wrote for this task is found and replaced. Blue's own
-      // edits are committed before it (every synced file, with sync's guards), so the pull's
+      // edits are committed before it (every note under Mako/, with sync's guards), so the pull's
       // autostash never holds them; an edit left in Git's stash all the same stops the note as a
       // conflict, never as a pull to retry below (worker E's queue, 2026-12-24).
       if (!opts.noSync) {

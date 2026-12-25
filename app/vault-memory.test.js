@@ -523,7 +523,7 @@ for (const cmd of ['sync', 'note', 'tidy']) {
     if (cmd === 'note') {
       assert.deepEqual(r.notified, ['note-failed'], 'the note shows its toast');
       assert.match(read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl'), /"stage":"conflict"/);
-      assert.equal(taskFiles(v.vault).filter((f) => !/Memory|Decisions|Handoff/.test(f)).length, 0, 'no note was written over a lost edit');
+      assert.equal(taskFiles(v.vault).length, 0, 'no note was written over a lost edit');
     }
     // The refusal lasts (review run 1 on PR #938): the next sync and note stop too, until the edit is back.
     fs.rmSync(path.join(v.vault, '.git', 'hooks', 'reference-transaction'));
@@ -544,6 +544,47 @@ for (const cmd of ['sync', 'note', 'tidy']) {
     assert.equal(fs.existsSync(path.join(v.vault, '.git', 'mako-vault-stash-left')), false, 'the marker is gone once the edit is back');
   });
 }
+
+test('sync: a pop of the left edit that conflicts keeps the entry; the conflict is reported first, and merging by hand then "git stash drop" lets the next sync go on', async () => {
+  const v = makeVault();
+  const pc2 = v.clone('pc2');
+  fs.mkdirSync(path.join(pc2, 'Mako', 'Projects', 'Mako'), { recursive: true });
+  fs.writeFileSync(path.join(pc2, 'Mako', 'Projects', 'Mako', 'other.md'), '# from pc2\n');
+  git(pc2, 'add', '.');
+  git(pc2, 'commit', '--quiet', '-m', 'pc2 note');
+  git(pc2, 'push', '--quiet');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'Blue.md'), 'saved before\n');
+  git(v.vault, 'add', '.');
+  git(v.vault, 'commit', '--quiet', '-m', 'Blue note');
+  raceSaves(v.vault, 'Mako/Shared/Blue.md');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 1, r.err);
+  assert.match(r.err, /If the pop refuses or shows a conflict, Git keeps the entry/);
+  assert.match(r.err, /git stash drop/);
+  fs.rmSync(path.join(v.vault, '.git', 'hooks', 'reference-transaction'));
+  const pushedBefore = git(v.bare, 'rev-parse', 'main');
+  // Blue commits the second save by hand, then pops the first: the pop conflicts and Git keeps it.
+  git(v.vault, 'commit', '--quiet', '-am', 'second save');
+  const pop = spawnSync('git', ['-C', v.vault, 'stash', 'pop', '--quiet'], { encoding: 'utf8' });
+  assert.notEqual(pop.status, 0, 'the pop conflicted');
+  assert.match(git(v.vault, 'stash', 'list'), /autostash/, 'Git kept the entry');
+  const s = await run(['sync'], v);
+  assert.equal(s.code, 1, s.err);
+  assert.match(s.err, /unresolved conflicts \(Mako\/Shared\/Blue\.md\)/, 'the conflict is reported first');
+  assert.match(s.err, /git stash drop/);
+  const n = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
+  assert.equal(n.code, 1, n.err);
+  assert.match(n.err, /unresolved conflicts/);
+  assert.equal(git(v.bare, 'rev-parse', 'main'), pushedBefore, 'nothing was pushed');
+  // Merge by hand, add, drop: the next sync goes on and the marker is gone.
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'Blue.md'), 'first save\nsecond save\n');
+  git(v.vault, 'add', 'Mako/Shared/Blue.md');
+  git(v.vault, 'stash', 'drop', '--quiet');
+  const ok = await run(['sync'], v);
+  assert.equal(ok.code, 0, ok.err);
+  assert.equal(git(v.bare, 'show', 'main:Mako/Shared/Blue.md'), 'first save\nsecond save');
+  assert.equal(fs.existsSync(path.join(v.vault, '.git', 'mako-vault-stash-left')), false, 'the marker is gone once the entry left the stash');
+});
 
 test('sync: a stash entry Blue already had is not a pull\'s leftover: a pull with new commits goes on and leaves it as it was', async () => {
   const v = makeVault();
