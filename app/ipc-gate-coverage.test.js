@@ -19,8 +19,9 @@
 // It is a static check by design: main.js can't run outside Electron. Its planted-break cases at the
 // end show it fails on an ungated handler, a gate on the wrong event or channel, a check that comes
 // after a side effect or runs the wrong way round, a module given no real gate by main.js, a
-// registration written in a form it can't read, a channel registered twice, and a file that starts
-// registering IPC without being listed here. Sources are read with CRLF normalised to LF, as Windows
+// registration written in a form it can't read, a channel registered twice, an ungated handler after
+// a `/*` inside a string, template or regex (issue #626), and a file that starts registering IPC
+// without being listed here. Sources are read with CRLF normalised to LF, as Windows
 // checks them out with CRLF. Out of scope: a registration through an alias (`const ipc = ipcMain`),
 // which no file uses; write `ipcMain.` or `.ipc.` directly so the count above sees it.
 
@@ -64,11 +65,78 @@ const REGISTRATION = /\bipcMain\.(handle|on|once|handleOnce)\(\s*(?:'([^']+)'|([
 const ANY_REGISTRATION = /\b(?:ipcMain|\.ipc)\.(?:handle|on|once|handleOnce|addListener|prependListener|prependOnceListener)\(/g;
 const TRUSTED_HELPER = /^handleTrustedIpc\('([^']+)',/gm;
 
-// Drop comment lines so a channel named in a comment ("main's `ipcMain.on('pty-write')`") is not a
-// registration, and a gate named only in a comment never counts.
+// Blank every comment (its characters become spaces, its line breaks stay) so a channel named in a
+// comment ("main's `ipcMain.on('pty-write')`") is not a registration, and a gate named only in a
+// comment never counts. Only a `/*` or `//` that starts outside a string, template or regex literal
+// is a comment (issue #626): a glob like 'logs/*' must not blank the code after it up to the next
+// `*/`, which would hide a registration from the audit and from its count of every form.
+// A small scanner, not a parser: it knows quotes, template `${...}` nesting, regex literals with
+// their [...] classes, and tells a regex from a division by the last token before the `/`.
+const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void',
+  'throw', 'case', 'do', 'else', 'yield', 'await']);
 function stripComments(src) {
-  return src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
-    .split('\n').map((line) => (/^\s*\/\//.test(line) ? '' : line)).join('\n');
+  const out = src.split('');
+  const blank = (from, to) => { for (let k = from; k < to; k++) if (out[k] !== '\n') out[k] = ' '; };
+  const braces = []; // for each open `${` or `{`: true when it closes back into a template
+  let i = 0;
+  let last = ''; // the last significant token: a word, or one punctuation character
+  const regexAllowed = () => last === '' || REGEX_AFTER_WORD.has(last) || /^[^\w$)\]}]$/.test(last);
+  const skipQuoted = (q) => {
+    for (i++; i < src.length && src[i] !== q && src[i] !== '\n'; i++) if (src[i] === '\\') i++;
+    i++;
+  };
+  // Scan a template's text from i (just inside a backtick or after a `}`) to its end or a `${`.
+  const skipTemplate = () => {
+    for (; i < src.length; i++) {
+      if (src[i] === '\\') { i++; continue; }
+      if (src[i] === '`') { i++; return; }
+      if (src[i] === '$' && src[i + 1] === '{') { braces.push(true); i += 2; last = '{'; return; }
+    }
+  };
+  while (i < src.length) {
+    const c = src[i];
+    const n = src[i + 1];
+    if (c === '/' && n === '*') {
+      const end = src.indexOf('*/', i + 2);
+      const stop = end === -1 ? src.length : end + 2;
+      blank(i, stop);
+      i = stop;
+    } else if (c === '/' && n === '/') {
+      let stop = src.indexOf('\n', i);
+      if (stop === -1) stop = src.length;
+      blank(i, stop);
+      i = stop;
+    } else if (c === '\'' || c === '"') {
+      skipQuoted(c); last = 'x';
+    } else if (c === '`') {
+      i++; skipTemplate(); if (src[i - 1] === '`') last = 'x';
+    } else if (c === '/' && regexAllowed()) {
+      let inClass = false;
+      for (i++; i < src.length && src[i] !== '\n'; i++) {
+        if (src[i] === '\\') { i++; continue; }
+        if (src[i] === '[') inClass = true;
+        else if (src[i] === ']') inClass = false;
+        else if (src[i] === '/' && !inClass) break;
+      }
+      for (i++; /[a-z]/.test(src[i] || ''); i++);
+      last = 'x';
+    } else if (c === '{') {
+      braces.push(false); last = '{'; i++;
+    } else if (c === '}') {
+      i++;
+      if (braces.pop()) skipTemplate(); else last = '}';
+      if (src[i - 1] === '`') last = 'x';
+    } else if (/[\w$]/.test(c)) {
+      let j = i;
+      while (j < src.length && /[\w$]/.test(src[j])) j++;
+      last = src.slice(i, j);
+      i = j;
+    } else {
+      if (!/\s/.test(c)) last = c;
+      i++;
+    }
+  }
+  return out.join('');
 }
 
 // Escape a name for use inside a RegExp (every special character, backslash included).
@@ -499,6 +567,38 @@ test('planted break: a channel registered twice is caught', () => {
     s['main.js'] += "\nipcMain.on('pty-kill', (e, id) => {\n  if (ipcSenderRefusal('pty-kill', e)) return;\n  doThing(id);\n});\n";
   });
   assert.ok(problems.includes('channel pty-kill is registered twice'), problems.join('\n'));
+});
+
+// Issue #626: a `/*` inside a string, template or regex literal is not a comment, so it must not
+// blank the code after it up to the next `*/` and hide a registration there.
+test('planted break: a /* inside a string, template or regex does not hide an ungated handler', () => {
+  const forms = {
+    string: "const glob = 'logs/*';",
+    double: 'const glob = "logs/*.txt";',
+    template: 'const glob = `${dir}/logs/*`;',
+    regex: 'const isGlob = /logs\\/*/.test(name);',
+  };
+  for (const [kind, literal] of Object.entries(forms)) {
+    const problems = plantedAudit((s) => {
+      s['main.js'] += `\n${literal}\nipcMain.handle('planted-hidden', (e, p) => {\n  fs.writeFileSync(p, 'x');\n});\n/* a later comment */\n`;
+    });
+    assert.ok(problems.some((p) => p.includes("'planted-hidden'")), `${kind}: ${problems.join('\n')}`);
+  }
+});
+
+test('a registration named only inside a real comment is still not a registration', () => {
+  const block = plantedAudit((s) => {
+    s['main.js'] += "\n/* old: ipcMain.handle('planted-commented', (e, p) => {\n  fs.writeFileSync(p, 'x');\n}); */\n";
+  });
+  assert.ok(!block.some((p) => p.includes('planted-commented')), block.join('\n'));
+  const line = plantedAudit((s) => {
+    s['main.js'] += "\nconst x = 1; // ipcMain.handle('planted-trailing', (e) => 1);\n  // ipcMain.on('planted-line', (e) => 1);\n";
+  });
+  assert.ok(!line.some((p) => p.includes('planted-')), line.join('\n'));
+  const url = plantedAudit((s) => {
+    s['main.js'] += "\nconst site = 'https://example.invalid/a'; // a URL's // is not a comment\n";
+  });
+  assert.deepEqual(url, []);
 });
 
 test('planted break: a new file that registers IPC without being listed is caught', () => {
