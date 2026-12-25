@@ -621,7 +621,10 @@ function saveSecure(s) {
 // logged at once and queued here; createWindow sends them on main-error once the page has loaded.
 const credentialNotices = [];
 function noteCredential(line) { tlog(line); credentialNotices.push(line); }
+// True once createWindow has sent the queue (the page has loaded): a later start-up line goes at once.
+let credentialNoticesFlushed = false;
 function flushCredentialNotices(send) {
+  credentialNoticesFlushed = true;
   while (credentialNotices.length) send(credentialNotices.shift());
 }
 // A bounded reason for an unreadable store: a short error code or a fixed phrase, never the error's
@@ -3221,10 +3224,16 @@ let sessionMemoryLease = null;
 // Mako start-up fix (1): while the profile lock is being tried again at start-up, the promise of
 // that wait (the Resume offer waits for it); null otherwise.
 let sessionMemoryLeaseWait = null;
-// A start-up line: queued for the window before it has loaded (noteCredential), sent at once after.
+// A start-up line after the page has loaded (and its queue was sent) goes to the window at once;
+// returns false before then, so the caller queues it with noteCredential.
+function sendStartupNoticeNow(line) {
+  if (!credentialNoticesFlushed || !win || win.isDestroyed()) return false;
+  tlog(line);
+  win.webContents.send('main-error', line);
+  return true;
+}
 function sessionStartupNotice(line) {
-  if (win && !win.isDestroyed() && !win.webContents.isLoading()) { tlog(line); win.webContents.send('main-error', line); }
-  else noteCredential(line);
+  if (!sendStartupNoticeNow(line)) noteCredential(line);
 }
 // What the lease holder does once at start-up, after the lock is known (held or refused).
 function startSessionMemoryOwner() {
@@ -3242,8 +3251,8 @@ function startSessionMemoryOwner() {
     fencedRoles: FENCED_ROLES,
     // Start-up runs before the window exists: noteCredential logs the line at once and queues it,
     // and createWindow sends the queue on main-error once the page has loaded. After a lock wait the
-    // window may be up already, so sessionStartupNotice sends it at once then.
-    report: (line) => { console.error(line); sessionStartupNotice(line); },
+    // window may be up already, so sendStartupNoticeNow sends it at once then.
+    report: (line) => { console.error(line); if (!sendStartupNoticeNow(line)) noteCredential(line); },
   });
 }
 // S76: { log, readBack, card } from composerStartup; S77 builds its adapters on `log`, S81 draws `card`.

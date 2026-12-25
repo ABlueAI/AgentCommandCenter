@@ -101,6 +101,15 @@ async function main() {
     assert(!/closeOpen\(/.test(boot) && /startSessionMemoryOwner\(\)/.test(boot),
       'the crash recovery runs from startSessionMemoryOwner, after the lock is known');
     assert(/the old Mako is still closing after/.test(boot), 'a lock still held after the wait is said plainly');
+    // A line said after the wait goes at once only once the page has loaded and its queue was sent;
+    // before then it is queued (noteCredential). It reads a flag, not webContents.isLoading.
+    const now = main.slice(main.indexOf('function sendStartupNoticeNow('), main.indexOf('function startSessionMemoryOwner('));
+    assert(/if \(!credentialNoticesFlushed \|\| !win \|\| win\.isDestroyed\(\)\) return false;/.test(now) && !/isLoading/.test(now)
+      && /if \(!sendStartupNoticeNow\(line\)\) noteCredential\(line\);/.test(now),
+      'a start-up line is queued until the page has loaded, then sent at once');
+    assert(/function flushCredentialNotices\(send\) \{\n  credentialNoticesFlushed = true;/.test(main)
+      && /once\('did-finish-load', \(\) => flushCredentialNotices\(/.test(main),
+      'the flag is set where the queue is sent, once the page has loaded');
     const offer = main.slice(main.indexOf("ipcMain.handle('session-resume-offer'"), main.indexOf("ipcMain.handle('session-resume-dismiss'"));
     const helper = main.slice(main.indexOf('async function resumeOfferAfterLeaseWait()'), main.indexOf("ipcMain.handle('session-resume-offer'"));
     assert(/async \(e\)/.test(offer) && /await resumeOfferAfterLeaseWait\(\)/.test(offer)
