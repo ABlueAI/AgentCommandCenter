@@ -195,6 +195,9 @@ async function findLinks(dir, { fsImpl = nodeFs, pathImpl = nodePath, maxEntries
 /** Whether a link target names a network or device path (\\host\share, //host, \\?\UNC\...). */
 function isNetworkTarget(t) { return /^[\\/]{2}/.test(String(t)); }
 
+/** Whether a path root is a plain drive letter (C:\\), not a network, device or relative root. */
+function isDriveRoot(r) { return /^[A-Za-z]:[\\/]$/.test(String(r)); }
+
 /**
  * What a link or junction points at, read before it is cut, so it can be put back exactly:
  * 'dir', 'file', or null when the target can't be read (dangling, or an error such as EACCES).
@@ -204,8 +207,11 @@ function isNetworkTarget(t) { return /^[\\/]{2}/.test(String(t)); }
  * with lstat, and every link on the way (the link itself, a link it leads to, or a linked folder in
  * the middle of its target) is read with readlink and checked before Mako goes on. A link that
  * leads, directly or through another link, to a network or device path, or to another drive than
- * the link's own, is never followed, so Mako never connects to a host to read a kind: its kind stays
- * unknown. So does a chain of more than `maxHops` links.
+ * the link's own, is never followed, so Mako never connects to a host to read a kind. A network or
+ * device path, or a chain of more than `maxHops` links, gives an unknown kind (null). A link that
+ * reaches a plain drive letter other than its own (C: to a folder on D:, as on Blue's laptop) gives
+ * 'other-drive': Mako stops at the drive boundary, so nothing on that drive is read (it may be a
+ * mapped network drive), and restoreType puts it back as a junction, the type Mako's agents use.
  */
 function linkKind(abs, { fsImpl = nodeFs, pathImpl = nodePath, maxHops = 40 } = {}) {
   const win = pathImpl.sep === '\\';
@@ -228,7 +234,8 @@ function linkKind(abs, { fsImpl = nodeFs, pathImpl = nodePath, maxHops = 40 } = 
         const t = String(fsImpl.readlinkSync(next));
         if (isNetworkTarget(t)) return null;
         const to = pathImpl.resolve(at, t);   // a relative target is read from the link's own folder
-        if (isNetworkTarget(to) || !sameRoot(rootOf(to), root)) return null;
+        if (isNetworkTarget(to)) return null;
+        if (!sameRoot(rootOf(to), root)) return isDriveRoot(rootOf(to)) && isDriveRoot(root) ? 'other-drive' : null;
         rest = partsOf(to).concat(rest);
         at = root;
         continue;
@@ -264,12 +271,14 @@ function unlinkOnly(abs, { fsImpl = nodeFs, platform = process.platform } = {}) 
  * comes back as it was, a dangling one included. On Windows: a link to a file comes back as a file
  * link; a link to a folder as a junction only when its target is a full path (a junction always
  * stores a full path, so a relative target would come back as another one), else as a folder link;
- * null when the kind was never read, so Mako won't guess.
+ * null when the kind was never read, so Mako won't guess. A link to another drive ('other-drive')
+ * comes back like a folder link: a junction for a full path, as before issue #818, so a C: link to
+ * a folder on D: is made again without Mako reading anything on D:.
  */
 function restoreType(target, kind, { pathImpl = nodePath, platform = process.platform } = {}) {
   if (platform !== 'win32') return kind === 'file' ? 'file' : 'dir';
   if (kind === 'file') return 'file';
-  if (kind !== 'dir') return null;
+  if (kind !== 'dir' && kind !== 'other-drive') return null;
   return platform === 'win32' && pathImpl.isAbsolute(target) ? 'junction' : 'dir';
 }
 

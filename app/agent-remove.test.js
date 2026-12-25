@@ -733,8 +733,9 @@ function deps(record, over = {}) {
       assert(rm.restoreType('C:\\main\\node_modules', 'dir', { pathImpl: w, platform: 'win32' }) === 'junction'
         && rm.restoreType('..\\main', 'dir', { pathImpl: w, platform: 'win32' }) === 'dir'
         && rm.restoreType('C:\\main\\x.txt', 'file', { pathImpl: w, platform: 'win32' }) === 'file'
-        && rm.restoreType('C:\\main', null, { pathImpl: w, platform: 'win32' }) === null,
-        'on Windows: a full-path folder link is a junction, a relative one a folder link, a file link a file link, an unknown kind none');
+        && rm.restoreType('C:\\main', null, { pathImpl: w, platform: 'win32' }) === null
+        && rm.restoreType('D:\\data\\nm', 'other-drive', { pathImpl: w, platform: 'win32' }) === 'junction',
+        'on Windows: a full-path folder link is a junction, a relative one a folder link, a file link a file link, an unknown kind none, a link to another drive a junction');
       assert(rm.sameTarget('C:\\Main\\node_modules\\', 'c:\\main\\node_modules', { pathImpl: w, platform: 'win32' })
         && !rm.sameTarget('C:\\other', 'C:\\main', { pathImpl: w, platform: 'win32' })
         && !rm.sameTarget('/a/B', '/a/b', { pathImpl: path.posix, platform: 'linux' }),
@@ -791,8 +792,35 @@ function deps(record, over = {}) {
           'a link to a link to a network path is never followed');
         assert(kindOf({ 'c:\\wt\\x': { link: 'C:\\wt\\y\\sub' }, 'c:\\wt\\y': { link: '\\\\?\\UNC\\host\\share' } }) === null && neverLeft(),
           'nor a link whose target passes through a linked folder that leads to a network path');
-        assert(kindOf({ 'c:\\wt\\x': { link: 'Z:\\share' } }) === null && neverLeft(),
-          'nor a link to another drive, which may be a mapped network drive');
+        assert(kindOf({ 'c:\\wt\\x': { link: 'Z:\\share' } }) === 'other-drive' && neverLeft(),
+          'nor a link to another drive, which may be a mapped network drive: it reads as another drive, nothing on it touched');
+        assert(kindOf({ 'c:\\wt\\x': { link: 'C:\\wt\\y' }, 'c:\\wt\\y': { link: 'D:\\data\\nm' } }) === 'other-drive' && neverLeft(),
+          'a chain of links that ends on another drive reads as another drive, without touching it');
+        // Worker E's queue item 3 (Mako main, 2026-12-25): after a failed Remove, a link from C: to
+        // a folder on D:, as on Blue's laptop, comes back as a junction, read back without following it.
+        {
+          const table = Object.assign({}, base);
+          const made = [];
+          const fsD = Object.assign(winFs(table), {
+            symlinkSync: (t, p, type) => { made.push(type); table[p.toLowerCase()] = { link: t }; },
+            unlinkSync: (p) => { made.push('unlink'); delete table[p.toLowerCase()]; },
+          });
+          touched.length = 0;
+          const stuck = [];
+          const notBack = rm.restoreLinks('C:\\wt', [{ rel: 'x', target: 'D:\\data\\nm', kind: 'other-drive' }],
+            { fsImpl: fsD, pathImpl: w, platform: 'win32', stuck });
+          assert(notBack.length === 0 && stuck.length === 0 && made.join() === 'junction'
+            && table['c:\\wt\\x'].link === 'D:\\data\\nm' && neverLeft(),
+            `a link to a folder on another drive is put back as a junction to it, and nothing on D: is read (made: ${made.join()}; touched: ${touched.join(' ')})`);
+          delete table['c:\\wt\\x'];
+          made.length = 0;
+          const swapped = Object.assign({}, fsD, { readlinkSync: (p) => (p.toLowerCase() === 'c:\\wt\\x' ? 'C:\\main\\nm' : table[p.toLowerCase()].link) });
+          assert(rm.restoreLinks('C:\\wt', [{ rel: 'x', target: 'D:\\data\\nm', kind: 'other-drive' }],
+            { fsImpl: swapped, pathImpl: w, platform: 'win32', stuck: [] }).join() === 'x' && made.join() === 'junction,unlink',
+            'one that reads back with another target is still unlinked again and named');
+        }
+        assert(kindOf({ 'c:\\wt\\x': { link: '\\\\?\\D:\\data' } }) === null && neverLeft(),
+          'a device path to another drive is still never followed and has an unknown kind');
         assert(kindOf({ 'c:\\wt\\x': { link: 'y' }, 'c:\\wt\\y': { link: 'x' } }) === null, 'a loop of links gives an unknown kind, not a hang');
         assert(kindOf({ 'c:\\wt\\x': { link: '..\\main\\nm' } }) === 'dir', 'a relative link to a local folder reads as a folder');
         assert(kindOf({ 'c:\\wt\\x': { link: 'C:\\wt\\y' }, 'c:\\wt\\y': { link: 'c:\\MAIN\\f.txt' } }) === 'file', 'a chain of local links to a file reads as a file');
