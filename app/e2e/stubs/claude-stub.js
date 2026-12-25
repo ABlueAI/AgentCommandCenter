@@ -32,8 +32,6 @@ process.stdin.on('data', (chunk) => {
     const text = typed.slice(0, i);
     typed = typed.slice(typed[i] === '\r' && typed[i + 1] === '\n' ? i + 2 : i + 1);
     fs.appendFileSync(`${log}.typed`, JSON.stringify({ text, at: new Date().toISOString() }) + '\n');
-    // PLANTED BREAK (review of #899, reverted in the next commit): a typed line recorded twice.
-    fs.appendFileSync(`${log}.typed`, JSON.stringify({ text, at: new Date().toISOString() }) + '\n');
     process.stdout.write(`mako-e2e claude stub got "${text.slice(0, 200)}"\r\n`);
   }
 });
