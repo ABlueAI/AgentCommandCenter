@@ -631,7 +631,7 @@ function createDailyNotes(deps) {
       const nextAt = Math.min(r.nextAt, now + MAX_WAIT_MS);
       if (vaultWait) {
         // The note couldn't be written, and GitHub had asked for a wait: both are kept.
-        failures.set(id, { date: r.date, nextAt, reason: r.reason, detail: String(r.detail || '').replace(CONTROL_RE, '').slice(0, 200), attempts: r.attempts, firstAt: r.firstAt, githubWait: true, ...(r.githubTries === true && r.attempts >= 1 ? { githubTries: true } : {}) });
+        failures.set(id, { date: r.date, nextAt, reason: r.reason, detail: sliceWhole(String(r.detail || '').replace(CONTROL_RE, ''), 200), attempts: r.attempts, firstAt: r.firstAt, githubWait: true, ...(r.githubTries === true && r.attempts >= 1 ? { githubTries: true } : {}) });
         continue;
       }
       const detail = `${String(r.error || 'github').replace(/[^a-z-]/g, '') || 'github'}, try ${r.attempts}, next at ${hhmm(clock, nextAt)}`;
