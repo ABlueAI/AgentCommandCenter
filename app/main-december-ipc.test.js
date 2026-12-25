@@ -341,6 +341,7 @@ test('PTY spawn failure releases status enrollment, closes the failed launch, an
     LAUNCH_KIND: { SHELL: 'shell', CLI: 'cli', ROLE: 'role' },
     resolvePtyWorkingDirectory: () => ({ ok: true, dir: cwd }),
     sessionResume: { checkResume: () => ({ ok: true, sessionId: null }) },
+    folderBeingRemoved: () => false,   // worker B item 9 (1): no Remove running here
     paneSessions: new Map(),
     sameResumeFolder: () => false,
     admissionPlan: {}, admissionBudget: budget, VALID_ROLES: new Set(),
@@ -408,6 +409,7 @@ test('#341: a command-builder refusal hands back the admission claim and refuses
       LAUNCH_KIND: { SHELL: 'shell', CLI: 'cli', ROLE: 'role' },
       resolvePtyWorkingDirectory: () => ({ ok: true, dir: cwd }),
       sessionResume: { checkResume: () => ({ ok: true, sessionId: null }) },
+    folderBeingRemoved: () => false,   // worker B item 9 (1): no Remove running here
       paneSessions: new Map(),
       sameResumeFolder: () => false,
       admissionPlan: {}, admissionBudget: budget, VALID_ROLES: new Set(['reviewer']),
