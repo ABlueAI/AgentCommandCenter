@@ -385,5 +385,25 @@ process.stdout.write('V7: failed tries and waiting for reset\n');
   assert(!w.isWaitingForReset('p'), 'after the reset time it no longer waits');
 }
 
+process.stdout.write('Worker C item 5 (2): finished means a counted done receipt\n');
+{
+  const { w, advance } = rig();
+  assert(!w.countedDone('p') && !w.openTurn('p'), 'a pane the watch never saw is neither finished nor mid-turn');
+  w.onBriefSent('p'); w.onState('p', 'working');
+  assert(w.openTurn('p') && !w.countedDone('p'), 'a briefed turn is open, not finished');
+  w.onState('p', 'turn_ended');
+  assert(!w.countedDone('p'), 'an ended turn is not finished until its receipt is counted');
+  w.onReceipt('p', OK);
+  assert(w.countedDone('p') && !w.openTurn('p'), 'a counted done receipt finishes it');
+  w.onBriefSent('p');
+  assert(!w.countedDone('p') && w.openTurn('p'), 'a new brief opens a new turn: not finished again');
+  w.onState('p', 'turn_ended'); w.onReceipt('p', FAILED);
+  assert(!w.countedDone('p'), 'a counted failed receipt does not finish it');
+  w.onBriefSent('p'); w.onState('p', 'turn_ended'); advance(RECEIPT_GRACE_MS + 1); w.onReceipt('p', NONE);
+  assert(!w.countedDone('p') && !w.openTurn('p'), 'a turn counted with no receipt is not finished');
+  w.onBriefSent('p'); w.onState('p', 'gone');
+  assert(w.openTurn('p') && !w.countedDone('p'), 'a pane gone mid-turn leaves the turn open, not finished');
+}
+
 process.stdout.write(`\ncomposer-lane-watch: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exitCode = 1;

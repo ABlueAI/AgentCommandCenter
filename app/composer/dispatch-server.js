@@ -384,8 +384,14 @@ function createDispatchCore(deps) {
       for (const after of lane.after || []) {
         const paneId = plan.started.get(after);
         if (!paneId) { unfinished.push(after); continue; }
-        const s = await liveState(panes.get(paneId));
-        if (s !== 'turn_ended' && s !== 'gone') unfinished.push(after); // its files stay held by the running-lanes check below
+        const ap = panes.get(paneId);
+        // Worker C item 5 (2): a Claude lane is finished only with a counted done receipt for its
+        // latest turn (lane-watch.js countedDone), never because its pane ended or went away. A
+        // Codex review lane writes no receipt: its ended turn still counts, as before.
+        if (ap && ap.provider === 'codex') {
+          const s = await liveState(ap);
+          if (s !== 'turn_ended' && s !== 'gone') unfinished.push(after);
+        } else if (!watch.countedDone(paneId)) unfinished.push(after); // its files stay held by the running-lanes check below
       }
       const running = await runningLanes((p) => p.repo === plan.repo);
       check(policy.runtimeLaneConflict(lane, running.map((p) => p.lane), unfinished));
@@ -612,6 +618,7 @@ function createDispatchCore(deps) {
   // contract state and writes nothing. A write that fails is told to Blue once per report, and the
   // same state is tried again at its next report.
   const lastLaneState = new Map(); // pane_id -> the last state written here (the adapter's 'starting' before)
+  const goneMidTurnTold = new Set(); // pane ids whose "gone mid-turn" warning Blue has had
   function recordLaneState(p, state) {
     if (!p || p.provider === 'codex' || !contracts.PANE_STATES.includes(state)) return;
     if ((lastLaneState.get(p.pane_id) || 'starting') === state) return;
@@ -1050,7 +1057,18 @@ function createDispatchCore(deps) {
     // Nothing queued is typed while Pause all is on (it waits for a state change after Resume all)
     // or into a stopped lane (its brief is dropped visibly when the lane stops).
     onPaneState(paneId, state) {
-      if (panes.has(paneId)) { watch.onState(paneId, state); recordLaneState(panes.get(paneId), state); }
+      if (panes.has(paneId)) {
+        const p0 = panes.get(paneId);
+        const midTurn = state === 'gone' && p0.provider !== 'codex' && watch.openTurn(paneId);
+        watch.onState(paneId, state);
+        recordLaneState(p0, state);
+        // Worker C item 5 (2): a lane's pane gone with its turn open is not finished; Blue is told
+        // once, and lanes waiting for it stay waiting.
+        if (midTurn && !goneMidTurnTold.has(paneId)) {
+          goneMidTurnTold.add(paneId);
+          onEvent({ type: 'warning', pane_id: paneId, warnings: [`lane ${p0.lane_id}'s pane went away before its turn was counted, so it is not finished: lanes waiting for it stay waiting`] });
+        }
+      }
       if (stopped.has(paneId)) return Promise.resolve(null);
       if (paused) return Promise.resolve(null);
       const p = panes.get(paneId);

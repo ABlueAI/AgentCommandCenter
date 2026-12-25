@@ -306,7 +306,11 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   Blue's "start"; 3 is `phrase_check_unavailable` while S79's phrase check can't run (with its
   reason), and `tier_needs_phrase` until Blue types the phrase for that lane. Injection guard: once a worker, a receipt or a web page is the newest input
   in the Composer's turn, anything above Tier 1 is `runtime_mode_escalation_denied` until Blue
-  approves it again or speaks. Lane check (shared files with no `after` order between them; paths
+  approves it again or speaks. A lane named in another's `after` is finished only once its latest
+  turn was counted with a done receipt (`lane-watch.js` `countedDone`; docs/COMPOSER-V1.md "ended
+  done with a readable receipt"), never because its pane ended or went away; a pane gone with its
+  turn open is a warning to Blue, once (a Codex review lane, which writes no receipt, still counts
+  once its turn ended). Lane check (shared files with no `after` order between them; paths
   compared case-insensitively, either slash), the 3-agent count per task, and the sensitive paths,
   one list: folders at any depth (`.github`, `.claude`, `.codex`, `.git`, `.husky`, `.vscode`,
   `agent-roles`, key folders), `app/composer/` and `app/pane-status/`, the app's credential,
