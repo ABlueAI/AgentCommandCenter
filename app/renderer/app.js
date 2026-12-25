@@ -3459,7 +3459,12 @@ function agentRowFor(item) {
     status: item.status, colorClass: 'idle', label: item.label, name: item.label.text, path: wt.path,
     provider: item.provider, removable: !!target,
   });
-  if (target) { const x = row.querySelector('.x'); x.onclick = () => removeAgent(target, x); }
+  if (target) {
+    const x = row.querySelector('.x');
+    x.onclick = () => removeAgent(target, x);
+    // Issue #817 item 4: a redraw while this agent's Remove runs keeps the new button grey.
+    if (removingAgents.has(removeKeyOf(target))) x.setAttribute('disabled', '');
+  }
   trackBranchStatusNode(wt.path, row);
   // Issue #479: kept by worktree path, so focus on its Remove button survives a rebuild.
   if (!agentRows.has(wt.path)) agentRows.set(wt.path, row);
@@ -3585,6 +3590,8 @@ function agentCardFor(item, group) {
       else if (act === 'term') cc.openTerminal(wt.path);
       else if (act === 'rm') { if (target) removeAgent(target, b); } // disabled button won't fire; guard anyway
     };
+    // Issue #817 item 4: a redraw while this agent's Remove runs keeps the new button grey.
+    if (b.dataset.act === 'rm' && target && removingAgents.has(removeKeyOf(target))) b.setAttribute('disabled', '');
   });
   agentCards.set(wt.path, card);
   trackBranchStatusNode(wt.path, card);
@@ -3636,8 +3643,10 @@ const agentCards = new Map();
 // The sidebar rows on screen by worktree path (issue #479), rebuilt by every renderAgentList.
 const agentRows = new Map();
 
-// Issue #405: the agents whose Remove is running, so a second click starts nothing.
+// Issue #405: the agents whose Remove is running, so a second click starts nothing. Keyed by
+// removeKeyOf; the row and card builders read it too, so a redraw mid-remove keeps Remove grey (#817).
 const removingAgents = new Set();
+function removeKeyOf(target) { return target.id ? `id:${target.id}` : `task:${target.task}`; }
 
 async function removeAgent(target, button) {
   // Normalized contract: remove-agent returns { ok, error? }. On refusal (e.g. a bypassed renderer
@@ -3645,7 +3654,7 @@ async function removeAgent(target, button) {
   // alert — instead of silently swallowing it (finding L3). target is { id } or { task }
   // (removeTargetOf). The clicked button is disabled while it runs (main refuses a second request
   // for the same id too).
-  const key = target.id ? `id:${target.id}` : `task:${target.task}`;
+  const key = removeKeyOf(target);
   if (removingAgents.has(key)) return;
   removingAgents.add(key);
   if (button) button.setAttribute('disabled', '');
