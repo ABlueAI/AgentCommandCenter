@@ -64,11 +64,141 @@ const REGISTRATION = /\bipcMain\.(handle|on|once|handleOnce)\(\s*(?:'([^']+)'|([
 const ANY_REGISTRATION = /\b(?:ipcMain|\.ipc)\.(?:handle|on|once|handleOnce|addListener|prependListener|prependOnceListener)\(/g;
 const TRUSTED_HELPER = /^handleTrustedIpc\('([^']+)',/gm;
 
-// Drop comment lines so a channel named in a comment ("main's `ipcMain.on('pty-write')`") is not a
-// registration, and a gate named only in a comment never counts.
+// Drop comments so a channel named in a comment ("main's `ipcMain.on('pty-write')`") is not a
+// registration, and a gate named only in a comment never counts. Block comments become spaces (line
+// numbers and columns stay); a line that holds only a `//` comment becomes empty; a trailing `//`
+// comment stays as it is, as before. The source is scanned once, so a `/*` or `//` inside a string,
+// a template (with its `${...}` parts) or a regex literal is not a comment (issue #626: a glob such
+// as 'logs/*' used to blank everything up to the next `*/`, hiding the registrations in between).
+const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'case', 'in', 'of', 'void', 'delete', 'throw',
+  'new', 'else', 'do', 'instanceof', 'yield', 'await']);
 function stripComments(src) {
-  return src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
-    .split('\n').map((line) => (/^\s*\/\//.test(line) ? '' : line)).join('\n');
+  let out = '';
+  let prev = ''; // the last significant token: a punctuator, 'word:<name>', 'value' (a literal or `)`, `]`)
+  const isIdent = (ch) => /[\w$]/.test(ch);
+
+  // A quoted string from i (src[i] is the quote); returns the index after its closing quote, or at
+  // the end of the line for an unterminated one.
+  function quoted(i) {
+    const q = src[i];
+    let j = i + 1;
+    while (j < src.length && src[j] !== q && src[j] !== '\n') j += src[j] === '\\' ? 2 : 1;
+    return Math.min(src.length, src[j] === q ? j + 1 : j);
+  }
+  // A regex literal from i (src[i] is '/'); returns the index after its flags, or -1 if the line ends
+  // first (then it was not a regex).
+  function regexLiteral(i) {
+    let j = i + 1;
+    let inClass = false;
+    while (j < src.length && src[j] !== '\n') {
+      const ch = src[j];
+      if (ch === '\\') { j += 2; continue; }
+      if (ch === '[') inClass = true;
+      else if (ch === ']') inClass = false;
+      else if (ch === '/' && !inClass) {
+        j++;
+        while (j < src.length && isIdent(src[j])) j++;
+        return j;
+      }
+      j++;
+    }
+    return -1;
+  }
+  function regexAllowed() {
+    if (prev === '') return true;
+    if (prev === 'value') return false;
+    if (prev.startsWith('word:')) return REGEX_AFTER_WORD.has(prev.slice(5));
+    return true; // after a punctuator such as ( , = : [ ! & | ? { } ; + - * % < > ~ ^
+  }
+
+  // Code from i; with untilBrace, stops after the `}` that closes a template's `${`.
+  function code(i, untilBrace) {
+    let depth = 0;
+    while (i < src.length) {
+      const ch = src[i];
+      const next = src[i + 1];
+      if (ch === '/' && next === '*') {
+        const close = src.indexOf('*/', i + 2);
+        const end = close === -1 ? src.length : close + 2;
+        out += src.slice(i, end).replace(/[^\n]/g, ' ');
+        i = end;
+        continue;
+      }
+      if (ch === '/' && next === '/') {
+        let end = src.indexOf('\n', i);
+        if (end === -1) end = src.length;
+        const lineStart = out.lastIndexOf('\n') + 1;
+        if (/^\s*$/.test(out.slice(lineStart))) out = out.slice(0, lineStart);
+        else out += src.slice(i, end);
+        i = end;
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        const end = quoted(i);
+        out += src.slice(i, end);
+        i = end;
+        prev = 'value';
+        continue;
+      }
+      if (ch === '`') {
+        i = template(i);
+        prev = 'value';
+        continue;
+      }
+      if (ch === '/' && regexAllowed()) {
+        const end = regexLiteral(i);
+        if (end !== -1) {
+          out += src.slice(i, end);
+          i = end;
+          prev = 'value';
+          continue;
+        }
+      }
+      if (isIdent(ch)) {
+        let end = i;
+        while (end < src.length && isIdent(src[end])) end++;
+        const word = src.slice(i, end);
+        out += word;
+        i = end;
+        prev = /^\d/.test(word) ? 'value' : `word:${word}`;
+        continue;
+      }
+      if (untilBrace && ch === '{') depth++;
+      if (untilBrace && ch === '}') {
+        if (depth === 0) {
+          out += ch;
+          return i + 1;
+        }
+        depth--;
+      }
+      out += ch;
+      i++;
+      if (!/\s/.test(ch)) prev = ch === ')' || ch === ']' ? 'value' : ch;
+    }
+    return i;
+  }
+  // A template literal from i (src[i] is '`'); its `${...}` parts are code.
+  function template(i) {
+    out += '`';
+    let j = i + 1;
+    while (j < src.length) {
+      const ch = src[j];
+      if (ch === '\\') { out += src.slice(j, j + 2); j += 2; continue; }
+      if (ch === '`') { out += ch; return j + 1; }
+      if (ch === '$' && src[j + 1] === '{') {
+        out += '${';
+        prev = '{';
+        j = code(j + 2, true);
+        continue;
+      }
+      out += ch;
+      j++;
+    }
+    return j;
+  }
+
+  code(0, false);
+  return out;
 }
 
 // Escape a name for use inside a RegExp (every special character, backslash included).
@@ -553,4 +683,49 @@ test('planted break: a gate whose .ok is never read, or a refusal the wrong way 
       'const trust = assessSender(event);\n    if (!trust || trust.ok !== true) {', 'const trust = assessSender(event);\n    if (!trust || trust.ok) {');
   });
   assert.ok(wrongWay.some((p) => p.includes('admission-ipc.js')), wrongWay.join('\n'));
+});
+
+// Issue #626: a `/*` inside a string, template or regex literal is not a comment. Before the fix,
+// `stripComments` blanked from such a `/*` to the next `*/`, hiding every registration between them.
+test('planted break: a registration after a string holding /* is still checked', () => {
+  const problems = plantedAudit((s) => {
+    s['main.js'] += "\nconst plantedGlob = 'logs/*';\nipcMain.handle('planted-after-glob', (e, p) => {\n" +
+      "  fs.writeFileSync(p, 'x');\n});\nconst plantedEnd = '*/';\n";
+  });
+  assert.ok(problems.some((p) => p.includes("'planted-after-glob'")), problems.join('\n'));
+});
+
+test('planted break: a registration after a template or regex holding /* is still checked', () => {
+  const template = plantedAudit((s) => {
+    s['main.js'] += "\nconst plantedT = `logs/*${'x'}`;\nipcMain.handle('planted-after-template', (e, p) => {\n" +
+      "  fs.writeFileSync(p, 'x');\n});\nconst plantedEnd = \"*/\";\n";
+  });
+  assert.ok(template.some((p) => p.includes("'planted-after-template'")), template.join('\n'));
+  const regex = plantedAudit((s) => {
+    s['main.js'] += "\nconst plantedR = /a\\/*b/;\nipcMain.handle('planted-after-regex', (e, p) => {\n" +
+      "  fs.writeFileSync(p, 'x');\n});\nconst plantedEnd = `*/`;\n";
+  });
+  assert.ok(regex.some((p) => p.includes("'planted-after-regex'")), regex.join('\n'));
+});
+
+test('stripComments blanks real comments only, and keeps line numbers', () => {
+  const src = [
+    "const a = 'x/*y'; // it's a trailing note with /* in it",
+    '/* a block comment naming ipcMain.handle(\'gone\', (e) => 1)',
+    '   still the comment */ const b = "q\\"/*";',
+    "  // ipcMain.on('also-gone', (e) => 1)",
+    'const c = `t ${ "/*" } ${ { k: 1 }.k } /*`; const r = /[/*]\\//g, d = 4 / 2 /* div */;',
+    "const e = x.y / 2; const f = (1) / 3; // after: '*/'",
+  ].join('\n');
+  const out = stripComments(src);
+  assert.equal(out.split('\n').length, src.split('\n').length, 'line count kept');
+  const lines = out.split('\n');
+  assert.equal(lines[0], src.split('\n')[0], 'a string holding /* and a trailing comment stay as they are');
+  assert.equal(lines[1].trim(), '', 'a block comment is blanked');
+  assert.equal(lines[2].trim(), 'const b = "q\\"/*";', 'code after a block comment stays; an escaped quote keeps the string open');
+  assert.equal(lines[3], '', 'a whole-line // comment is dropped');
+  assert.equal(lines[4], src.split('\n')[4].replace('/* div */', ' '.repeat(9)),
+    'templates, nested braces and regex literals stay; the real comment after them is blanked');
+  assert.equal(lines[5], src.split('\n')[5], 'division is not a regex');
+  assert.doesNotMatch(out, /gone/);
 });
