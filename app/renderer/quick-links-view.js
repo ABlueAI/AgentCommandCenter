@@ -40,7 +40,7 @@
     'read-failed': 'it could not be read',
     'reparse-point-refused': 'it is a link to another file',
     'not-regular-file': 'it is not a plain file',
-    'existing-config-invalid': 'the saved file is damaged',
+    'existing-config-invalid': 'it is damaged, so Save will not write over it',
     'write-failed': 'the file could not be written',
     'id-invalid': 'its ID is not valid',
     'id-too-long': 'its ID is too long',
@@ -67,6 +67,8 @@
     return REASON_WORDS[safe] || safe;
   }
   const SUCCESS_CLEAR_MS = 4000;
+  // The store's own read and write refusals: the file may be fine, so it is not called damaged.
+  const IO_REASONS = new Set(['read-failed', 'write-failed', 'reparse-point-refused', 'not-regular-file', 'existing-config-invalid']);
 
   function createQuickLinksView(deps) {
     const doc = deps && deps.document;
@@ -126,9 +128,14 @@
         return `Not saved: link ${result.index + 1} (${quotedLabel(entry.label)}) was refused, because ${reasonWords(safe)}. Nothing was changed.`;
       }
       if (file) {
+        // Only a file whose text can't be parsed or fails the rules is called damaged; a file that
+        // couldn't be read or written (locked, a link, not a plain file) may be fine.
+        if (IO_REASONS.has(safe)) {
+          return `${operation} refused: the Quick Links file ${file} can't be used, because ${reasonWords(safe)}. Nothing was changed; Mako leaves that file as it is.`;
+        }
         const where = result && Number.isInteger(result.index) && result.index >= 0 && result.index < MAX_ENTRIES
           ? `link ${result.index + 1} in it was refused, because ${reasonWords(safe)}`
-          : `it can't be used, because ${reasonWords(safe)}`;
+          : `${reasonWords(safe)}`;
         return `${operation} refused: the Quick Links file ${file} is damaged: ${where}. Nothing was changed; Mako leaves that file as it is.`;
       }
       const words = reasonWords(safe);

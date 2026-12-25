@@ -465,6 +465,23 @@ function deferred() {
     assert(status.textContent.includes('firefox-not-found'), 'a preset refusal stays after the timers run');
   }
 
+  for (const [error, expected] of [
+    ['write-failed', "can't be used, because the file could not be written"],
+    ['read-failed', "can't be used, because it could not be read"],
+    ['existing-config-invalid', "can't be used, because it is damaged, so Save will not write over it"],
+  ]) {
+    const h = harness({ api: { save: async () => ({ ok: false, error, file: { name: 'quick-links.json', folder: 'D:\\made-up' } }) } });
+    await h.view.load(); h.view.startManage(); await h.view.save();
+    const text = h.document.ids.quickLinksStatus.textContent;
+    assert(text.includes(expected), `${error} says what happened (got ${JSON.stringify(text)})`);
+    assert(error === 'existing-config-invalid' || !text.includes('damaged'), `${error} does not call a possibly healthy file damaged`);
+  }
+  {
+    const h = harness({ api: { list: async () => ({ ok: false, error: 'invalid-json', file: { name: 'quick-links.json', folder: 'D:\\made-up' } }) } });
+    await h.view.load();
+    assert(h.document.ids.quickLinksStatus.textContent.includes('is damaged: it is not valid JSON.'), 'a file that is not JSON is called damaged');
+  }
+
   process.stdout.write(`\nquick-links-view: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 })().catch((error) => {

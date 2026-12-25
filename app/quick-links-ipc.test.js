@@ -291,6 +291,14 @@ function harness(overrides = {}) {
         eq(fs.readdirSync(fresh).length, 0, 'nothing is written for a refused draft');
       } finally { fs.rmSync(fresh, { recursive: true, force: true }); }
 
+      fs.writeFileSync(file, JSON.stringify({ schemaVersion: SCHEMA_VERSION, entries: [
+        { id: 'ql-one', label: 'One', url: 'https://one.test.invalid/' },
+        { id: 'ql-two', label: 'Two', url: 'javascript:alert(1)' },
+      ] }));
+      const oneBad = h.ipc.handleList(h.trustedEvent);
+      eq(oneBad.index, 1, 'a stored file with one bad link names that link on list');
+      eq(oneBad.file && oneBad.file.folder, dir, 'and names the file');
+      eq((await h.ipc.handleOpen(h.trustedEvent, 'ql-one')).index, 1, 'and on open');
       const untrusted = h.ipc.handleList({ sender: {}, senderFrame: {} });
       eq(untrusted.file, undefined, 'a refused sender is told nothing about the file');
       const forged = harness({ store: { load: () => ({ ok: true, config: config() }),
