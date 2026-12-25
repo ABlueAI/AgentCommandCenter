@@ -378,6 +378,84 @@ function make(opts) {
     assert(c4.logs.some((l) => l.includes('REFUSED: the GitHub retry times could not be saved (ENOENT)')), 'a failed save is named');
   }
 
+  // --- Blue's edit is found before GitHub is read again (Codex on PR #943, 330d744) -------------
+  {
+    const v = tmpVault();
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Summaries'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Summaries', '2026-12-17.md'), '---\ngithub: ok\n---\n');
+    const f = fakeFetch({ fail: 'network' });
+    const { notes, setNow } = make({ now: T('2026-12-18T07:30:00'), vault: v, fetch: f });
+    await notes.tick();
+    const n = f.calls.length;
+    eq(n, 1, 'one read for the brief');
+    fs.appendFileSync(path.join(v.root, 'Mako', 'Briefs', '2026-12-18.md'), '\nMy own line.\n');
+    setNow(T('2026-12-18T07:40:00'));
+    const st = await notes.tick();
+    eq(f.calls.length, n, 'a note Blue edited during an outage costs no further GitHub read');
+    eq(st.jobs.find((j) => j.id === 'brief').detail, 'you edited the note, so Mako left it as it is', 'and the panel says it is his');
+    setNow(T('2026-12-18T08:40:00'));
+    await notes.tick();
+    eq(f.calls.length, n, 'nor later');
+  }
+  // --- a note held at that check keeps GitHub's backoff (review run 4 on PR #943) --------------
+  {
+    const v = tmpVault();
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Summaries'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Summaries', '2026-12-17.md'), '---\ngithub: ok\n---\n');
+    let hold = false;
+    const heldFs = Object.assign({}, fs, { readSync: (...a) => { if (hold && a[1].length > dn.HEAD_BYTES) { const e = new Error('busy'); e.code = 'EBUSY'; throw e; } return fs.readSync(...a); } });
+    const f = fakeFetch({ fail: 'network' });
+    const logs = [];
+    let now = T('2026-12-18T07:30:00');
+    const data = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-daily-data-'));
+    const retryFile = () => path.join(data, 'daily-notes-retries.json');
+    let notes = dn.createDailyNotes({ fs: heldFs, now: () => now, clock: UTC, openVault: v.open, fetch: f, readUsage: () => USAGE, log: (l) => logs.push(l), retryFile });
+    for (const t of ['07:30', '07:40', '07:50', '08:00', '08:10']) { now = T(`2026-12-18T${t}:00`); await notes.tick(); }
+    eq(notes.status().jobs.find((j) => j.id === 'brief').detail, 'network-error, try 4, next at 08:20', 'three tries 10 minutes apart, then the fourth waits 20 minutes');
+    hold = true;
+    now = T('2026-12-18T08:30:00');
+    await notes.tick();
+    eq(notes.status().jobs.find((j) => j.id === 'brief').detail, 'vault-read: EBUSY', 'a held note is named in the panel');
+    hold = false;
+    // A restart keeps the held note's wait and GitHub's count (review run 5 on PR #943).
+    notes = dn.createDailyNotes({ fs: heldFs, now: () => now, clock: UTC, openVault: v.open, fetch: f, readUsage: () => USAGE, log: (l) => logs.push(l), retryFile });
+    now = T('2026-12-18T08:31:00');
+    await notes.tick();
+    eq(f.calls.length, 4, 'no GitHub read before the wait GitHub\'s backoff gave');
+    now = T('2026-12-18T08:50:00');
+    await notes.tick();
+    eq([f.calls.length, notes.status().jobs.find((j) => j.id === 'brief').detail], [5, 'network-error, try 5, next at 09:30'], 'then the count of tries and the backoff go on from where they were');
+  }
+
+  // --- a rate limit's wait holds when the failure note can't be written (Codex on PR #943) -------
+  {
+    const reset = T('2026-12-18T08:30:00');
+    const calls = [];
+    const fetch = async (url) => { calls.push(url); return { status: 429, ok: false, headers: { get: (k) => ({ 'x-ratelimit-reset': String(reset / 1000) })[k.toLowerCase()] || null }, json: async () => ({}), text: async () => '' }; };
+    const v = tmpVault();
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Summaries'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Summaries', '2026-12-17.md'), '---\ngithub: ok\n---\n');
+    const busyFs = Object.assign({}, fs, { writeFileSync: (f, ...a) => { if (String(f).includes(`${path.sep}Briefs${path.sep}`)) { const e = new Error('busy'); e.code = 'EBUSY'; throw e; } return fs.writeFileSync(f, ...a); } });
+    const data = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-daily-data-'));
+    const file = path.join(data, 'daily-notes-retries.json');
+    let now = T('2026-12-18T07:30:00');
+    const mk = () => dn.createDailyNotes({ fs: busyFs, now: () => now, clock: UTC, openVault: v.open, fetch, readUsage: () => USAGE, log: () => {}, retryFile: () => file });
+    const notes = mk();
+    await notes.tick();
+    eq(calls.length, 1, 'the rate-limited read, once');
+    now = T('2026-12-18T07:40:00');
+    let st = await notes.tick();
+    eq(calls.length, 1, 'no GitHub read at 07:40 although the note could not be written');
+    eq(st.jobs.find((j) => j.id === 'brief').state, 'failed', 'the panel names the failed write');
+    const again = mk();
+    now = T('2026-12-18T07:50:00');
+    await again.tick();
+    eq(calls.length, 1, 'nor after a restart before the reset time');
+    now = T('2026-12-18T08:31:00');
+    await again.tick();
+    eq(calls.length, 2, 'GitHub is read again after the reset time');
+  }
+
   // --- a rate limit waits for the reset time GitHub gives ----------------------------------------
   {
     const reset = T('2026-12-18T08:15:00');

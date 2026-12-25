@@ -71,7 +71,10 @@ sample" section says "not scored". Issue #666 replaces both lines.
   The next try's time and the count of tries are saved in `daily-notes-retries.json` in Mako's own
   data folder (never the vault), so a restart waits for a rate limit's reset time and keeps the
   backoff instead of reading GitHub at once (Codex on PR #943); a saved time is kept at most 2 hours
-  ahead, and a file or entry that can't be read, parsed or saved is logged as `REFUSED`.
+  ahead, and a file or entry that can't be read, parsed or saved is logged as `REFUSED`. Before each
+  later try, the note is checked first: one Blue has edited is left as he left it with no further
+  GitHub read. A failure note that can't be written (a held file) is tried again in 10 minutes, but
+  never before a rate limit's reset time, after a restart too (Codex on PR #943).
   Each read stops after 20 seconds, so a stalled connection is a `network-error`. (Worker A queue
   item 3d, 2026-12-25: before, the note was written only after 3 tries in 20 minutes and never
   filled in.)
