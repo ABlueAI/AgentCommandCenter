@@ -62,6 +62,10 @@ try {
     try { $stdin.CopyTo($buffer) } finally { $stdin.Dispose() }
     $raw = $null
     try { $raw = (New-Object System.Text.UTF8Encoding($false, $true)).GetString($buffer.ToArray()) } catch { Stop-ClaudeRunSave 'input-not-utf8' }
+    # StreamReader used to drop a leading byte-order mark; GetString keeps it, and a writer that adds
+    # one (a .NET Framework parent's StandardInput under Windows PowerShell 5.1) would then make
+    # every input invalid JSON and an empty one not blank. Drop it here.
+    if ($null -ne $raw -and $raw.Length -gt 0 -and $raw[0] -eq [char]0xFEFF) { $raw = $raw.Substring(1) }
     if ([string]::IsNullOrWhiteSpace($raw)) { Stop-ClaudeRunSave 'no-input' }
     if ($raw.Length -gt $script:ClaudeRunMaxInputChars) { Stop-ClaudeRunSave 'input-too-large' }
     $run = $null
