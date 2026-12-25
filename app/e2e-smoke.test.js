@@ -243,9 +243,11 @@ const cutRuns = runs.filter((r) => r.includes('e2e/cut-checks.js'));
 const screenRuns = runs.filter((r) => r.includes('e2e/screen-fixes.js'));
 // Issue #405 adds its Remove step (app/e2e-remove-agent.test.js pins it); it has its own timeout too.
 const removeRuns = runs.filter((r) => r.includes('e2e/remove-agent.js'));
+// S18 adds its brain-tab step (app/e2e-brain-tab.test.js pins it); it has its own timeout too.
+const brainRuns = runs.filter((r) => r.includes('e2e/brain-tab.js'));
 // S18 adds its brain card answer step (app/e2e-brain-card-answer.test.js pins it); it has its own timeout too.
 const cardRuns = runs.filter((r) => r.includes('e2e/brain-card-answer.js'));
-assert(stepTimeouts.length === smokeRuns.length + cutRuns.length + screenRuns.length + removeRuns.length + cardRuns.length, 'every smoke step has its own timeout');
+assert(stepTimeouts.length === smokeRuns.length + cutRuns.length + screenRuns.length + removeRuns.length + brainRuns.length + cardRuns.length, 'every smoke step has its own timeout');
 
 process.stdout.write('\nthe Playwright pin\n');
 const pkg = JSON.parse(read('app', 'package.json'));
