@@ -3,7 +3,7 @@
 // exact functions tts.js speaks with: wrapped terminal lines join into one sentence, and a dot
 // inside "Mako 1.1" or "app/main.js" never cuts it.
 
-import { cleanText, chunksOf } from './tts-text.js';
+import { cleanText, chunksOf, MAX_CHUNK_CHARS } from './tts-text.js';
 import { readFileSync } from 'node:fs';
 
 let passed = 0, failed = 0;
@@ -44,11 +44,41 @@ eq(speak('## Heading\nBody text'), ['Heading', 'Body text'], 'a heading is its o
 eq(speak('earlier output line\n⏺ The reply starts here and wraps\n  onto this line.\n  ⎿ a tool line'),
   ['earlier output line', 'The reply starts here and wraps onto this line.', 'a tool line'],
   'a line-leading marker (Claude Code\'s ⏺ or ⎿) starts a new piece; its block\'s wrapped lines join');
+eq(speak('Results:\n✓ first check\n✗ second check\n☐ to do\n→ next step'), ['Results:', 'first check', 'second check', 'to do', 'next step'],
+  'a line-leading check mark, cross, box or arrow starts a new piece and is not spoken');
 eq(speak('a mid ● marker'), ['a mid marker'], 'a marker inside a line is dropped, not spoken');
+
+eq(speak('Said:\n> quoted line that wraps\n> onto a second quoted line\nAfter the quote.'),
+  ['Said:', 'quoted line that wraps onto a second quoted line', 'After the quote.'],
+  'a quote is its own piece and its wrapped lines join');
+eq(speak('Some prose that wraps\n— an aside that goes on.'), ['Some prose that wraps an aside that goes on.'],
+  'a wrapped line starting with an em dash joins the line above');
+eq(speak('The plan for Mako\n1.1 is ready and PR\n#934 merged.'), ['The plan for Mako 1.1 is ready and PR 934 merged.'],
+  'a wrapped line starting "1.1" or "#934" (no space after the mark) joins the line above');
+eq(speak('It ran (twice.) Then "it stopped." Done.'), ['It ran (twice.)', 'Then "it stopped."', 'Done.'],
+  'a sentence ending in .) or ." is cut after the closing mark');
+
+process.stdout.write('\nno chunk passes the voice model\'s limit\n');
+{
+  const words = Array.from({ length: 400 }, (_, i) => `word${i}`);
+  const long = words.join(' ');
+  const chunks = speak(long);
+  eq(chunks.every((c) => c.length <= MAX_CHUNK_CHARS) && chunks.length > 1, true, `a long paragraph with no punctuation is cut into chunks of at most ${MAX_CHUNK_CHARS} characters`);
+  eq(chunks.join(' ').split(' '), words, 'and together the chunks hold every word, in order');
+  const commas = Array.from({ length: 60 }, (_, i) => `item number ${i}`).join(', ');
+  const cc = speak(commas);
+  eq(cc.slice(0, -1).every((c) => c.endsWith(',')) && cc.every((c) => c.length <= MAX_CHUNK_CHARS), true, 'a long list is cut after a comma, not inside a phrase');
+  const noSpace = 'x'.repeat(MAX_CHUNK_CHARS * 2 + 5);
+  eq(speak(noSpace).map((c) => c.length), [MAX_CHUNK_CHARS, MAX_CHUNK_CHARS, 5], 'text with no space at all is cut at the cap, nothing lost');
+  const emoji = 'a' + '𝐀'.repeat(MAX_CHUNK_CHARS); // a letter made of two code units
+  const ec = chunksOf(emoji);
+  eq(ec.join('') === emoji && ec.every((c) => !/[\ud800-\udbff]$/.test(c) && !/^[\udc00-\udfff]/.test(c)), true, 'a hard cut never splits a two-unit character (an emoji or 𝐀) in two');
+}
 
 process.stdout.write('\npieces with no letter or digit are not spoken\n');
 eq(speak('Done. ... !!! ?'), ['Done.'], 'punctuation-only pieces are dropped');
 eq(speak('⠋⠙⠹\n───\n●'), [], 'spinner, rule and marker lines speak nothing');
+eq(speak('Hello. Привет мир. 你好。'), ['Hello.', 'Привет мир.', '你好。'], 'a sentence in another script is spoken, not dropped');
 eq(cleanText(''), '', 'empty text cleans to nothing');
 eq(chunksOf(''), [], 'empty text has no chunks');
 eq(speak('\x1b[32mGreen text.\x1b[0m Plain.'), ['Green text.', 'Plain.'], 'ANSI colour codes are removed');
