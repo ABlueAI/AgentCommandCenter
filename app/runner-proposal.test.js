@@ -310,6 +310,9 @@ const sweeperMustHave = [
   [sweepChanges, 'chatgpt-codex-connector[bot] answered that PR\'s latest review trigger with its usage-limit notice', 'D-091: the trigger is that PR\'s own, fresh notice'],
   [sweepChanges, 'edited by no one else (if you can\'t check its edit history, it doesn\'t count)', 'D-091: an edited notice never counts'],
   [sweepChanges, 'if the bot posted nothing on the PR, D-091 doesn\'t apply', 'D-091: a silent bot never counts as an exhausted quota'],
+  [sweepChanges, 'AGENTS.md\'s second review (step 3, "Codex\'s quota", D-182: a fresh pr-reviewer run on the whole diff at the latest head, given the TLDR without its review and follow-ups lines and told nothing earlier runs found, posted under the heading "Independent review (Opus), second review N of 2 (D-182)" naming that head, by an agent login and edited by no one else (if you can\'t check its edit history, it doesn\'t count); no such comment means it hasn\'t run) has passed', 'D-182: READY TEST needs the second review, found by its own heading'],
+  [sweepChanges, 'A PR marked ready under D-091 without it is "NOT READY: second review" until you run it.', 'D-182: a PR already ready under D-091 waits for the second review'],
+  [sweepChanges, '🟡 "Claude\'s two reviews (D-091 ...)" line', 'D-182: the yellow line names two reviews'],
   [sweepChanges, 'also skip the PR this fire if it holds a live runner-lock marker. List each Codex PR you skip this way in FINISH', 'D-092: skips a locked Codex PR and reports the skip'],
   [sweepChanges, 'Every open PR from a codex/ branch in this repository, authored by an agent login', 'D-092: only agent-authored codex/ PRs from this repository'],
   [sweepChanges, 'or AGENTS.md, CLAUDE.md, docs/SWEEPER.md, docs/RUNNER.md, docs/CODEX-BUILDER-LANE.md or scripts/brain.js, goes to NEEDS BLUE instead of getting a push', 'D-092: never pushes to a Codex PR touching sensitive files'],
@@ -317,12 +320,17 @@ const sweeperMustHave = [
   [sweepChanges, 'convert it to draft before pushing a fix for Codex\'s findings', 'D-092: a ready Codex PR goes to draft before a Codex-finding fix'],
 ];
 for (const [block, text, label] of sweeperMustHave) assert(block.includes(text), `sweeper ${label}`);
+assert(!sweepChanges.includes('🟡 "Claude\'s review alone (D-091 ...)" line'), 'sweeper no longer writes the one-review yellow line (D-182)');
 assert(!sweepChanges.includes('or else the latest one saying why the label is there'), 'sweeper never acts on a comment that is not an unedited needs-Blue ask');
 assert(!sweepChanges.includes('Every "Blue pastes into the Codex app" item is also posted'), 'sweeper no longer posts paste-into-Codex asks (D-092)');
 const runnerFlat = read('docs', 'RUNNER.md').replace(/\s+/g, ' ');
 assert(runnerFlat.includes('Since 2026-11-27 (Blue, D-091 and D-092; docs/DECISIONS.md), two more rules win over the prompts below') &&
   runnerFlat.includes('**Override 6**\'s "NOT READY: waiting for Codex\'s pass" no longer applies while Codex\'s code-review quota is exhausted'),
   'docs/RUNNER.md carries the D-091 and D-092 note over its stored prompts');
+assert(runnerFlat.includes("on Claude's Opus review and a second, fresh one (D-182)") &&
+  runnerFlat.includes("such a PR is `READY TO MERGE` on Claude's pass and its second, fresh review (D-182)") &&
+  read('docs', 'CODEX-BUILDER-LANE.md').replace(/\s+/g, ' ').includes("Claude's second, fresh review (D-182) is needed instead"),
+  'docs/RUNNER.md and docs/CODEX-BUILDER-LANE.md carry the D-182 second review');
 // Build ahead (AGENTS.md "How work flows" step 2, D-115, Blue 2026-12-08): a builder may start a row on
 // an open PR's head, but the PR stays a draft that targets main and is reviewed only on its own diff
 // once its base has merged, so it never becomes a stacked PR (issue #35).
