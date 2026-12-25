@@ -617,6 +617,86 @@ function deps(record, over = {}) {
       assert(/more than 1 files and folders/.test(msg), 'findLinks refuses past its entry limit');
     }
 
+    // The old path (agents made before S73, in a sibling folder <repo>-<task>): the new path's
+    // refusals run before scripts/remove-agent.ps1 (checkOldAgentFolder).
+    {
+      let t = 0;
+      const makeOld = () => {
+        t += 1;
+        const task = `old-task-${t}`;
+        const dir = path.join(top, `repo-${task}`);
+        runGit(['worktree', 'add', '-q', '-b', `agent/${task}`, dir, 'origin/main'], repo);
+        return { task, dir: realpath(dir) };
+      };
+      const oldDeps = (task, over = {}) => Object.assign({ repoDir: repo, task, git, listWorktrees, folderKey, realpath, paneInFolder: () => false }, over);
+      const statusIgnored = (dir) => runGit(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=all'], dir)
+        .split('\0').filter((e) => e.startsWith('!! ')).map((e) => e.slice(3));
+
+      const clean = makeOld();
+      junction(mainCopy, path.join(clean.dir, 'node_modules'));
+      fs.writeFileSync(path.join(clean.dir, 'debug.log'), 'log');
+      let r = await rm.checkOldAgentFolder(oldDeps(clean.task));
+      assert(r.ok === true && r.worktree === clean.dir, 'old path: a clean sibling worktree with a node_modules link and a log passes');
+      assert(r.ok && r.ignoredDigest === rm.ignoredDigest(statusIgnored(clean.dir)) && /^[0-9a-f]{64}$/.test(r.ignoredDigest),
+        'old path: the digest is the SHA-256 of the ignored paths Git names, in its order');
+      assert(rm.ignoredDigest([]) === 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'ignoredDigest of no paths is the SHA-256 of the empty text (the script hashes the same)');
+      // The same constants scripts/agent-worktrees.Tests.ps1 pins, so both languages are held to one join.
+      assert(rm.ignoredDigest(['node_modules/']) === 'f1a9a09b226cf8e98a4286200c5d9ebd5c28924707ac3317947f8ecf06ab167b'
+        && rm.ignoredDigest(['node_modules/', '.env']) === '89cf264e02627eee9aac1991bb6a4faaeea5fcefd8e3bac9e649c97172661ffd',
+        'ignoredDigest pins the paths joined by "\\n" (the constants the Pester cases use)');
+      assert(r.ok && r.ignoredCount === statusIgnored(clean.dir).length, 'old path: the count of ignored paths Mako saw goes with the digest');
+      fs.writeFileSync(path.join(clean.dir, '.env'), 'x');
+      assert(rm.ignoredDigest(statusIgnored(clean.dir)) !== r.ignoredDigest, 'old path: an ignored file saved after the check changes the digest the script compares');
+      fs.rmSync(path.join(clean.dir, '.env'));
+
+      const env = makeOld();
+      fs.writeFileSync(path.join(env.dir, '.env'), 'SECRET=1');
+      r = await rm.checkOldAgentFolder(oldDeps(env.task));
+      assert(!r.ok && /files Git ignores that Remove would delete: \.env/.test(r.error) && fs.existsSync(path.join(env.dir, '.env')),
+        'old path: an ignored .env is refused by name and kept');
+
+      const out = makeOld();
+      fs.mkdirSync(path.join(out.dir, 'out')); fs.writeFileSync(path.join(out.dir, 'out', 'report.txt'), 'r');
+      fs.mkdirSync(path.join(out.dir, 'media')); fs.writeFileSync(path.join(out.dir, 'media', 'clip.mp4'), 'v');
+      r = await rm.checkOldAgentFolder(oldDeps(out.task));
+      assert(!r.ok && /files Git ignores that Remove would delete: .*out\//.test(r.error) && /media\//.test(r.error), 'old path: ignored out/ and media/ are refused by name');
+
+      const pane = makeOld();
+      let asked = null;
+      r = await rm.checkOldAgentFolder(oldDeps(pane.task, { paneInFolder: (w) => { asked = w; return true; } }));
+      assert(!r.ok && /Close its pane first/.test(r.error) && asked === pane.dir, 'old path: an open Mako pane in the folder is refused with "Close its pane first"');
+      r = await rm.checkOldAgentFolder(oldDeps(pane.task, { paneInFolder: undefined }));
+      assert(!r.ok && /could not check whether a pane is open/.test(r.error), 'old path: no pane check given refuses');
+
+      const locked = makeOld();
+      runGit(['worktree', 'lock', '--reason', 'test', locked.dir], repo);
+      r = await rm.checkOldAgentFolder(oldDeps(locked.task));
+      assert(!r.ok && /Git has locked this worktree/.test(r.error), 'old path: a locked worktree is refused');
+      runGit(['worktree', 'unlock', locked.dir], repo);
+
+      const hidden = makeOld();
+      runGit(['update-index', '--skip-worktree', '.gitignore'], hidden.dir);
+      r = await rm.checkOldAgentFolder(oldDeps(hidden.task));
+      assert(!r.ok && /look away from these tracked files/.test(r.error), 'old path: a skip-worktree file is refused');
+
+      r = await rm.checkOldAgentFolder(oldDeps('no-such-task'));
+      assert(!r.ok && /no worktree found/.test(r.error), 'old path: a missing folder is refused');
+      const plain = path.join(top, 'repo-plain-folder');
+      fs.mkdirSync(plain);
+      r = await rm.checkOldAgentFolder(oldDeps('plain-folder'));
+      assert(!r.ok && /is not a worktree of this repository/.test(r.error), 'old path: a sibling folder Git does not list is refused');
+      const linked = path.join(top, 'repo-linked-task');
+      junction(clean.dir, linked);
+      r = await rm.checkOldAgentFolder(oldDeps('linked-task'));
+      assert(!r.ok && /is itself a link or junction/.test(r.error), 'old path: a sibling that is a link is refused, never followed');
+      fs.unlinkSync(linked);
+      for (const bad of ['..', '../x', 'a/b', '']) {
+        r = await rm.checkOldAgentFolder(oldDeps(bad));
+        assert(!r.ok && /task name is not one Mako removes/.test(r.error), `old path: task name ${JSON.stringify(bad)} is refused`);
+      }
+      assert(fs.existsSync(path.join(mainCopy, 'keep-me.txt')), 'old path: the check never touches what a link points at');
+    }
+
     // Pure helpers.
     assert(rm.isStrictlyInside(root, path.join(root, 'a')) && !rm.isStrictlyInside(root, root)
       && !rm.isStrictlyInside(root, path.join(top, 'worktrees-evil', 'a')), 'isStrictlyInside: strict, and a sibling with the same prefix is outside');
