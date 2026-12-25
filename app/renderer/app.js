@@ -2181,6 +2181,58 @@ function brainConvoRefresh() {
     })
     .finally(() => { brainConvoBusy = false; });
 }
+// S80 part 2c (c): the newest plan card, from `cc.composerPlansRead` (main's composer/plan-cards.js),
+// drawn under the conversation by brain-conversation.js (planCardFrom, renderPlanCard). Start and
+// Start all send Blue's approval through `cc.composerApprove` on his own click only. Redrawn only
+// when the plan or its approvals changed, so a click's answer on the card isn't wiped by a refresh.
+let brainPlanBusy = false;
+let brainPlanKey = '';
+let brainPlanHost = null;
+function brainPlanHostEl() {
+  if (brainPlanHost && brainPlanHost.isConnected) return brainPlanHost;
+  const log = brainStage && brainStage.convoLogHost;
+  if (!log || !log.parentNode) return null;
+  brainPlanHost = document.createElement('div');
+  brainPlanHost.className = 'mk-plan-host';
+  brainPlanHost.id = 'makoPlanCards';
+  log.parentNode.insertBefore(brainPlanHost, log.nextSibling);
+  brainPlanKey = '';
+  return brainPlanHost;
+}
+function brainPlanLine(host, key, text) {
+  if (key === brainPlanKey) return;
+  brainPlanKey = key;
+  const p = document.createElement('p');
+  p.className = 'mk-meta mk-convo-line mk-shark-error';
+  p.setAttribute('data-entry', 'plan-refused');
+  p.textContent = text;
+  host.replaceChildren(p);
+}
+function brainPlanRefresh() {
+  const conv = window.ccBrainConversation;
+  if (brainPlanBusy || !conv || typeof conv.planCardFrom !== 'function' || typeof cc.composerPlansRead !== 'function') return;
+  const host = brainPlanHostEl();
+  if (!host) return;
+  brainPlanBusy = true;
+  Promise.resolve()
+    .then(() => cc.composerPlansRead())
+    .then((res) => {
+      if (!res || res.ok !== true || !Array.isArray(res.plans)) { brainPlanLine(host, 'refused', 'The plan cards can\'t be read (read-failed). Nothing starts from them.'); return; }
+      const rec = res.plans[0];
+      if (!rec) { if (brainPlanKey !== 'none') { brainPlanKey = 'none'; host.replaceChildren(); } return; }
+      const key = `plan:${rec.plan_id}:${Array.isArray(rec.approved) ? rec.approved.join(',') : ''}`;
+      if (key === brainPlanKey) return;
+      const view = conv.planCardFrom(rec, (a) => cc.composerApprove(a), () => { brainPlanKey = ''; setTimeout(brainPlanRefresh, 0); });
+      if (!view.ok) { brainPlanLine(host, `bad:${rec.plan_id}`, `This plan can't be drawn (${view.reason}). Nothing from it starts.`); appendLog(`[brain] REFUSED: a plan card could not be drawn (${view.reason})\n`); return; }
+      brainPlanKey = key;
+      host.replaceChildren(conv.renderPlanCard(document, view.card, view.handlers, view.started));
+    })
+    .catch((e) => {
+      appendLog(`[brain] REFUSED: the plan cards could not be read or drawn (${brainConvoErrorKind(e)})\n`);
+      brainPlanLine(host, 'failed', 'The plan cards can\'t be read (read-failed). Nothing starts from them.');
+    })
+    .finally(() => { brainPlanBusy = false; });
+}
 // S82: "What Mako knows" (V9) and Topics (V13), from `cc.knowsRead` (main's knows-ipc.js), drawn by
 // knows-panel.js as text only over the right side of the brain tab. Opening a line, searching,
 // choosing the vault folder and a topic phrase all act on Blue's own click or submit (the panel
@@ -2484,9 +2536,9 @@ function startBrainStage() {
     if (brainStage && brainTabShowing() && window.ccBrainStage.isFindChord(e)) { e.preventDefault(); e.stopPropagation(); brainStage.focusFind(); }
   }, true);
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
-  setInterval(() => { if (!document.hidden && brainTabShowing()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
+  setInterval(() => { if (!document.hidden && brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainPlanRefresh(); } }, 5000);
   setInterval(() => { if (!document.hidden && brainTabShowing()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);
-  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainDailyRefresh(); brainRightRefresh(); } });
+  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainPlanRefresh(); brainDailyRefresh(); brainRightRefresh(); } });
   brainRefresh();
   brainConvoRefresh();
   brainDailyRefresh();

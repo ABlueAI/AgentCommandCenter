@@ -358,8 +358,9 @@ The real server, in the main process, on the same eight schemas as the stand-in.
 Built in `app/main.js` by S80 part 2a (PR #839), not started: `composer/composer-app.js` holds the
 listener, the pane's token (minted in memory, kept out of files and other panes' environments), its
 `--mcp-config`, the dispatch core with the Claude adapter on the launcher, Blue's approvals
-(`composer-approve`) and the pane states. Nothing calls its `start()` until the Composer pane's launch
-line (S80 part 1, PR #733). The workers' PreToolUse writes come with S80 part 2b.
+(`composer-approve`) and the pane states. PR #733 (S80 part 1) merged without a launch line, so
+nothing called its `start()` until S80 part 2c (a), below, which starts it with the Composer pane
+(off by default). The workers' PreToolUse writes come with S80 part 2b.
 
 A lane's pane (part 2a): the adapter's `launch` keeps the lane's fields in main under a single-use
 request id (`composer/lane-launch.js`) and sends the window only that id (`composer-lane-open`); the
@@ -553,6 +554,44 @@ Found along the way:
 - **`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` forces the permission mode to default** ("Permission mode
   forced to default"), whatever `--permission-mode`, `--allowedTools` or the settings say. The pane
   runs in default mode anyway, and keeps the scrub on (AGENTS.md "Security rules").
+
+### The Composer pane's start (S80 part 2c (a))
+
+`composer/composer-pane.js` builds the line above and keeps the pane running: `composerLaunchArgs`
+is `--restricted`, `--tools Read,Grep,Glob,Agent`, `--strict-mcp-config` with an `--mcp-config` that
+names only `mako-dispatch`, `--settings` (`composerSettings`: allow `mcp__mako-dispatch__*`, deny
+Edit, Write, NotebookEdit, Bash, PowerShell, WebFetch, WebSearch and the safe-phrase file,
+`denyInsteadOfPrompting`; the pane-status hooks are not in it yet, so the brain tab sees no
+turn state from this pane until a later part adds them),
+`--add-dir` for the vault, `--model claude-opus-5-5`, `--effort high`, `--session-id` and
+`--append-system-prompt-file` for `composer.md`. Each start is a fresh pane id, dispatch token and
+session id; an exit revokes the token at once and restarts it after 2, 10 and 30 seconds, and a
+fourth exit within 10 minutes stops it with the reason in Logs. It is off unless settings.json holds
+`"composerPaneOn": true`, a key the window can't save (any program running as Blue can still edit
+the file: an off switch, not a lock). `composer/composer-pane-host.js` is main's side: each start
+writes the settings file and a copy of `composer.md` (read once when Mako starts) to a fresh folder
+in user data, spawns Claude Code itself with no shell, in the Mako folder, with the scrubbed
+environment and the pane's dispatch reference, and removes the folder at the exit (and, at its first
+start, any start folder an earlier run left). main starts it
+with Mako and stops it before quit. The pane is not one of the window's panes: no `pty-write`
+reaches it, and its output goes to the window as `pty-data`, which nothing draws yet (Send is part
+(b)).
+
+### The plan card and Blue's approval (S80 part 2c (c))
+
+The core's `plan_proposed` event carries the answer the Composer got (`answer`) beside the plan.
+`composer/plan-cards.js` keeps the newest 10 such plans in main's memory, with the lanes Blue
+approved with "start" (from the core's `approved` event; Opus 5.5 at max alone doesn't count), and
+the window reads them with `composer-plans-read` (sender-checked, no argument). The brain tab draws
+the newest under the conversation (`renderer/brain-conversation.js` `planCardFrom` and
+`renderPlanCard`, text only). Start and Start all act only on Blue's own click and send
+`composer-approve` with `kind: "start"`, one call per lane the card asked for; a refusal's code is
+shown on the card. An approved lane is drawn "approved", with no second Start. The approval starts
+nothing by itself: the Composer still calls `start_pane`, which the core checks again (a Tier 2
+lane passes only after the approval). Not wired yet: the Composer isn't told of the approval (it
+learns only when its `start_pane` passes), Edit and Why?'s question say "not-wired", and a lane's
+running or finished state isn't drawn on the card. Plans live for this run of Mako only; a card
+from before a restart can't exist, since the core no longer knows its plan.
 
 ## The stand-in server
 

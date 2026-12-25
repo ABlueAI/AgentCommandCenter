@@ -96,6 +96,8 @@ contextBridge.exposeInMainWorld('cc', {
   composerApprove: (a) => ipcRenderer.invoke('composer-approve', {
     caller_id: a && a.caller_id, plan_id: a && a.plan_id, lane_id: a && a.lane_id, kind: a && a.kind,
   }),
+  // S80 part 2c (c): the plan cards to draw, newest first; no argument.
+  composerPlansRead: () => ipcRenderer.invoke('composer-plans-read'),
   // S96: connected apps. Main checks every call; the open needs Blue's own click in this window.
   appsChoiceGet: (repo) => ipcRenderer.invoke('apps-choice-get', repo),
   appsChoiceSave: (req) => ipcRenderer.invoke('apps-choice-save', req),
