@@ -29,7 +29,10 @@
 // in the shared checkout. `handle` then answers a promise. It must answer { ok: true, dir } with an
 // absolute folder; a refusal, a rejection or any other answer refuses the lane as
 // lane-worktree-failed, with nothing started. Without it, lane-pty-opts.js refuses every lane as
-// lane-worktree-not-wired.
+// lane-worktree-not-wired. Making the worktree is awaited and may outlast the request's 60 s
+// expiry, so once it answers, the request is checked again (lanes.live) before anything starts: an
+// expired request starts no pane (lane-request-expired) and Logs name the worktree that was left,
+// which shows in the agent list like any agent (Codex's finding on #917).
 //
 // Its authority level (S80 part 2b, S10): with `authorityLevel()` given (main's own stored setting,
 // never the renderer's), the pane gets `opts.authority`, so pty-start's applyAuthority gives it the
@@ -76,6 +79,7 @@ function createLanePtyStart(deps) {
   if (!d.lanes || typeof d.lanes.claim !== 'function' || typeof d.lanes.started !== 'function' || typeof d.lanes.failed !== 'function') {
     throw new TypeError('lane pty-start needs the lane launcher');
   }
+  if (d.makeWorktree !== undefined && typeof d.lanes.live !== 'function') throw new TypeError('lane pty-start: makeWorktree needs the lane launcher\'s live check');
   if (!(d.validRoles instanceof Set) || !(d.fencedRoles instanceof Set)) throw new TypeError('lane pty-start needs validRoles and fencedRoles');
   const log = typeof d.log === 'function' ? d.log : () => {};
   if (d.onStarted !== undefined && typeof d.onStarted !== 'function') throw new TypeError('lane pty-start: onStarted must be a function');
@@ -133,6 +137,13 @@ function createLanePtyStart(deps) {
         const why = r && typeof r.reason === 'string' ? sliceWhole(r.reason.replace(/[\x00-\x1f\x7f]/g, ' '), 120) : 'no folder';
         log(`[composer] lane worktree not made [${why}]`);
         return refuse(requestId, REASON.WORKTREE_FAILED, true);
+      }
+      // The request may have expired while the worktree was made: the adapter has then been told the
+      // launch failed, so starting a pane now would leave one the Composer never tracks.
+      try { lanes.live(requestId); } catch (err) {
+        const why = `lane-request-${(err && err.code) || 'unreadable'}`;
+        log(`[composer] lane pane not started after its worktree [${why}]; worktree left at ${sliceWhole(r.dir, 200)}`);
+        return { ok: false, error: why };
       }
       return startLane(event, { ...opts, cwd: r.dir }, paneId, requestId, built, fields);
     }, (err) => {

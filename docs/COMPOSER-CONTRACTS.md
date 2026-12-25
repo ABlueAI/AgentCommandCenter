@@ -393,6 +393,9 @@ fourth argument (`laneRequestId`); main builds the launch from its own copy (`co
 hook in its `--settings`. Each lane starts in its own git worktree, made by `makeLaneWorktree` in
 main through the New agent dialog's own path (`makeAgentWorktree`), so it shows in the agent list as
 "Composer lane <id>"; a worktree that can't be made refuses the lane as `lane-worktree-failed`.
+Making it is awaited and may outlast the request's 60 s expiry, so main checks the request again
+(`lanes.live`) before the spawn: an expired one starts no pane (`lane-request-expired`), and Logs
+name the worktree it left, which stays in the agent list.
 (`lane-worktree-not-wired` is still the refusal when no worktree maker is given.) A lane runs at the
 authority level Blue last picked in Mako (Medium when none is saved), read by main, never sent by
 the renderer; at Maximum, or an unknown level, every lane is refused by name before any worktree is

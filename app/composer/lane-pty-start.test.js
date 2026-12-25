@@ -39,6 +39,7 @@ function rig(o) {
     randomId: () => (++n).toString(16).padStart(32, '0'),
     setTimer: () => null,
     clearTimer: () => {},
+    ...(opts.now ? { now: opts.now } : {}),
   });
   const start = opts.start || ((e, o2, id, lane) => { starts.push({ e, opts: o2, id, lane }); return { ok: true, id, switchMode: null }; });
   const handler = createLanePtyStart({
@@ -274,6 +275,31 @@ function rig(o) {
     assert.equal(r.handler.handle(TRUSTED, { cwd: '/x' }, 'pty1', r.asked[2].request_id).error, REASON.RENDERER_FIELDS);
     assert.equal(made, 0);
     assert.throws(() => createLanePtyStart({ senderRefusal() {}, repoDir() {}, start() {}, validRoles: new Set(), fencedRoles: new Set(), lanes: r.lanes, makeWorktree: 'x' }), /makeWorktree/);
+  });
+
+  await test('a request that expires while its worktree is made starts no pane, and Logs name the worktree left', async () => {
+    let clock = 1000;
+    const r = rig({ now: () => clock, makeWorktree: async () => { clock += 61 * 1000; return { ok: true, dir: WT }; } });
+    const answer = r.lanes.launch(req());
+    const res = await r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id);
+    assert.deepEqual(res, { ok: false, error: 'lane-request-expired' });
+    assert.equal(r.starts.length, 0, 'no pane after the adapter was told the launch failed');
+    assert.match((await answer).reason, /expired/);
+    assert.ok(r.logs.some((l) => l.includes('lane pane not started after its worktree [lane-request-expired]') && l.includes(WT)), r.logs.join('|'));
+    assert.equal(r.lanes.pending(), 0);
+  });
+
+  await test('a request still open after a slow worktree starts its pane once', async () => {
+    let clock = 1000;
+    const r = rig({ now: () => clock, makeWorktree: async () => { clock += 59 * 1000; return { ok: true, dir: WT }; } });
+    const answer = r.lanes.launch(req());
+    assert.equal((await r.handler.handle(TRUSTED, {}, 'pty1', r.asked[0].request_id)).ok, true);
+    assert.equal(r.starts.length, 1);
+    assert.equal((await answer).pane_id, 'pty1');
+  });
+
+  await test('makeWorktree without the launcher\'s live check is refused at creation', () => {
+    assert.throws(() => createLanePtyStart({ senderRefusal() {}, repoDir() {}, start() {}, validRoles: new Set(), fencedRoles: new Set(), lanes: { claim() {}, started() {}, failed() {} }, makeWorktree: async () => ({}) }), /live check/);
   });
 
   await test('a start that throws after the worktree answers the adapter and rejects, never a silent success', async () => {
