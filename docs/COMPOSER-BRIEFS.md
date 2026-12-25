@@ -53,14 +53,21 @@ sample" section says "not scored". Issue #666 replaces both lines.
 
 ## Failure paths ("S51 details", S84)
 
-- **GitHub can't be read:** the job is tried again every 10 minutes, and the panels show "GitHub could
-  not be read, trying again" with the code and the try. A network that comes back after a wake gets a
-  real note, which says "Written at 07:40, after 2 tries"; a retry never marks a note late (late means
-  Mako missed the time itself). After 3 failed tries the note is written: its first line names the fixed error code
-  (`rate-limited`, `network-error`, `http-error`, `bad-response`, `too-many`), says what merged and
-  what waits are unknown, not empty, and says to delete the note to run the job again. The front
-  matter's `github:` field carries the code, and the panels show "written, but GitHub could not be
-  read". Each read stops after 20 seconds, so a stalled connection is a `network-error`.
+- **GitHub can't be read:** the note is written at the first failed try: its first line names the
+  fixed error code (`rate-limited`, `network-error`, `http-error`, `bad-response`, `too-many`), says
+  what merged and what waits are unknown, not empty, and says Mako keeps trying. The front matter's
+  `github:` field carries the code, and `fill: pending` with a `fill_hash:` (the SHA-256 of the note
+  as written) marks it to be filled in. Mako tries again every 10 minutes, or for a rate limit from
+  the reset time GitHub gives (`Retry-After` or `x-ratelimit-reset`, at most 2 hours ahead), until
+  the job's next scheduled time, after a restart too; the panels show "GitHub could not be read,
+  trying again" with the code and the next try. When a try works, the note is replaced by the real
+  one, which says "Written at 07:40, after 2 tries", but only if it still matches its `fill_hash:`
+  (checked again just before the swap): a note Blue edited stays as he left it, the log says so
+  once, and the panels show "written, but GitHub could not be read" with "you edited the note, so
+  Mako left it as it is". A retry never marks a note late (late means Mako missed the time itself).
+  Each read stops after 20 seconds, so a stalled connection is a `network-error`. (Worker A queue
+  item 3d, 2026-12-25: before, the note was written only after 3 tries in 20 minutes and never
+  filled in.)
 - **Usage can't be read:** the brief says "Usage: unavailable (<reason>)" and is still written.
 - **The vault can't be written** (not chosen, unreadable, `Mako/Briefs` a link or a file, a locked
   file): the job shows "failed" or "its note can't be read" with the reason, logged once per job,
