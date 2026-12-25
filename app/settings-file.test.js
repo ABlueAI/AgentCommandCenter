@@ -28,6 +28,7 @@ const logs = [];
 const deps = { fs, validShape, err, log: (l) => logs.push(l) };
 const GOOD = { projectsRoot: 'C:\\Projects', selectedRepo: 'alpha' };
 const others = () => fs.readdirSync(dir).filter((n) => n !== 'settings.json');
+const DIR_RE = dir.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 
 process.stdout.write('\nreading\n');
 assert(S.readSettingsFile(file, deps) === null, 'no file is first run');
@@ -65,10 +66,12 @@ const failing = (step) => Object.assign(Object.create(fs), {
     const e = new Error(`${step} failed`); e.code = step === 'writeFileSync' ? 'ENOSPC' : 'EPERM'; throw e;
   },
 });
-for (const step of ['writeFileSync', 'closeSync', 'renameSync', 'openSync']) {
+const STEP = { writeFileSync: 'write', fsyncSync: 'flush', closeSync: 'close', renameSync: 'rename', openSync: 'open' };
+for (const step of ['writeFileSync', 'fsyncSync', 'closeSync', 'renameSync', 'openSync']) {
   const d = { ...deps, fs: failing(step) };
-  assert(throwsWith(() => S.writeSettingsFile(file, { ...GOOD, selectedRepo: 'gamma' }, true, d), new RegExp(`^Cannot save settings\\.json in .*Check access`)),
-    `a ${step} that fails refuses the save, naming the folder`);
+  const code = step === 'writeFileSync' ? 'ENOSPC' : 'EPERM';
+  assert(throwsWith(() => S.writeSettingsFile(file, { ...GOOD, selectedRepo: 'gamma' }, true, d), new RegExp(`^Cannot save settings\\.json in ${DIR_RE} \\(${STEP[step]}: ${code}\\)\\. Check access`)),
+    `a ${step} that fails refuses the save, naming the folder, the step and its code`);
   assert(fs.readFileSync(file).equals(before), `after a failed ${step}, settings.json is byte for byte as before`);
   assert(S.readSettingsFile(file, deps) !== null, `and start-up still reads it after a failed ${step}`);
 }
@@ -82,6 +85,49 @@ assert(others().length === 0, 'no failed save leaves a temporary file');
   assert(throwsWith(() => S.writeSettingsFile(file, GOOD, true, { ...deps, fs: keepTemp }), /^Cannot save/), 'a rename that fails refuses');
   assert(logs.length === 1 && /could not remove the temporary file settings\.json\.[0-9a-f-]+\.tmp in /.test(logs[0]) && /EBUSY/.test(logs[0]), 'a temporary file that can\'t be removed is named, not dropped');
   for (const n of others()) fs.rmSync(path.join(dir, n));
+}
+
+process.stdout.write('\nthe steps, in order, with the flush\n');
+{
+  // A stand-in that calls the real fs and records each step: the flush before the close, and the
+  // close before the rename (or link), are what keep a crash from tearing settings.json.
+  const recorded = [];
+  const recording = Object.assign(Object.create(fs), {
+    openSync: (f, flag, ...r) => { recorded.push(['open', path.basename(f).endsWith('.tmp'), flag]); return fs.openSync(f, flag, ...r); },
+    writeFileSync: (target, text, o) => { recorded.push(['write', typeof target === 'number']); return fs.writeFileSync(target, text, o); },
+    fsyncSync: (fd) => { recorded.push(['fsync']); return fs.fsyncSync(fd); },
+    closeSync: (fd) => { recorded.push(['close']); return fs.closeSync(fd); },
+    renameSync: (a, b) => { recorded.push(['rename', a.endsWith('.tmp'), b === file]); return fs.renameSync(a, b); },
+    linkSync: (a, b) => { recorded.push(['link', a.endsWith('.tmp'), b === file]); return fs.linkSync(a, b); },
+  });
+  S.writeSettingsFile(file, GOOD, true, { ...deps, fs: recording });
+  assert(JSON.stringify(recorded) === JSON.stringify([['open', true, 'wx'], ['write', true], ['fsync'], ['close'], ['rename', true, true]]),
+    `a save opens a new temporary file, writes it, syncs it to disk, closes it, then renames it over settings.json (${JSON.stringify(recorded)})`);
+  fs.rmSync(file);
+  recorded.length = 0;
+  S.writeSettingsFile(file, GOOD, false, { ...deps, fs: recording });
+  assert(JSON.stringify(recorded) === JSON.stringify([['open', true, 'wx'], ['write', true], ['fsync'], ['close'], ['link', true, true]]),
+    `a first save does the same, then links it into place (${JSON.stringify(recorded)})`);
+  assert(others().length === 0, 'and removes the temporary name');
+}
+
+process.stdout.write('\na first save that fails\n');
+{
+  fs.rmSync(file);
+  for (const step of ['openSync', 'writeFileSync', 'closeSync']) {
+    assert(throwsWith(() => S.writeSettingsFile(file, GOOD, false, { ...deps, fs: failing(step) }), new RegExp(`^Cannot save settings\\.json in ${DIR_RE} \\(${STEP[step]}: `)),
+      `a first save whose ${step} fails is refused`);
+    assert(!fs.existsSync(file) && others().length === 0, `and leaves no settings.json and no temporary file (${step})`);
+  }
+  // A drive with no hard links: the first file is created directly, and Logs says so.
+  logs.length = 0;
+  const noLinks = Object.assign(Object.create(fs), { linkSync: () => { const e = new Error('no links'); e.code = 'EPERM'; throw e; } });
+  S.writeSettingsFile(file, GOOD, false, { ...deps, fs: noLinks });
+  assert(JSON.stringify(S.readSettingsFile(file, deps)) === JSON.stringify(GOOD) && others().length === 0, 'a refused link still makes the first settings.json, whole, with no temporary file left');
+  assert(logs.length === 1 && new RegExp(`^settings: the drive of ${DIR_RE} refused a link \\(link: EPERM\\); the first settings\\.json is written directly$`).test(logs[0]), `and Logs says so (${logs[0]})`);
+  // ...but never over a file that appeared meanwhile.
+  assert(throwsWith(() => S.writeSettingsFile(file, NEXT, false, { ...deps, fs: noLinks }), /another save made the file/), 'a refused link never writes over a settings.json that appeared');
+  assert(JSON.stringify(S.readSettingsFile(file, deps)) === JSON.stringify(GOOD), 'that file is left as it was');
 }
 
 process.stdout.write('\nmain.js uses the safe writer for both saves\n');

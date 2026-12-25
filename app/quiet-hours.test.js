@@ -29,6 +29,6 @@ test('main reads quiet hours through it, and releases held toasts when they end'
   // It runs only after the write succeeded (a failed save throws first), so a quiet-hours switch
   // that did not save never releases the held toasts.
   // The save is writeSettings (app/settings-file.js), which throws on a failed save.
-  assert.match(main, /writeSettings\(file, settings, !!current\);\n\s*\/\/ S19:[^\n]*\n\s*if \(Object\.hasOwn\(partial, 'uiQuietSince'\) && !isQuietSince\(partial\.uiQuietSince\) && isQuietSince\(before\.uiQuietSince\)\) \{\s*paneStatusNotifications\.releaseHeld\(\);/);
+  assert.match(main, /writeSettings\(file, settings, !!current\);\r?\n\s*\/\/ S19:[^\n]*\n\s*if \(Object\.hasOwn\(partial, 'uiQuietSince'\) && !isQuietSince\(partial\.uiQuietSince\) && isQuietSince\(before\.uiQuietSince\)\) \{\s*paneStatusNotifications\.releaseHeld\(\);/);
 });
 console.log(`\nquiet-hours: ${passed} passed, ${failed} failed`);

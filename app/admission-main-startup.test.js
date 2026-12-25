@@ -808,10 +808,6 @@ const LEDGER = 'admission-ledger.json';
           if (filePath === file && unreadable) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
           return fs.readFileSync(filePath, ...args);
         },
-        writeFileSync(filePath, ...args) {
-          if (filePath === file && raceFirstSave) fs.writeFileSync(file, '{just appeared', { flag: 'wx' });
-          return fs.writeFileSync(filePath, ...args);
-        },
         // A first save writes a temporary file whole, then links it into place (app/settings-file.js):
         // the other file appears in that gap, just before the link.
         linkSync(from, to) {
