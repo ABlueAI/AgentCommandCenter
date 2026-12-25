@@ -308,7 +308,10 @@ process.stdout.write('\ncard keys: only a digit the menu offered, or Esc\n');
   eq([staleW.state, staleW.word, staleW.status, staleW.stalled], ['working', 'Working', 'working', false], 'aged out of working on a long command: still Working, not Status unknown');
   eq(B.keysForAction('interrupt', staleW, ''), { ok: true, keys: '\u001b' }, 'and its Interrupt sends Esc, as the control room\'s does');
   eq(B.focusState(staleW), 'working', 'and its In-focus card keeps the working layout');
-  eq(B.buildTask(pane('sw2', 'unknown', { staleFrom: 'working', held: true }), NOW).state, 'held', 'held by Blue still wins over a stale working');
+  const heldStale = B.buildTask(pane('sw2', 'unknown', { staleFrom: 'working', held: true }), NOW);
+  eq(heldStale.state, 'held', 'held by Blue still wins over a stale working');
+  eq(B.keysForAction('interrupt', heldStale, ''), { ok: false, reason: 'not-working' }, 'and Interrupt still refuses on a held pane');
+  eq(B.buildTask(pane('sw5', 'idle', { staleFrom: 'working' }), NOW).state, 'idle', 'staleFrom alone never makes an idle pane working');
   const plainUnknown = B.buildTask(pane('sw3', 'unknown', { staleFrom: '' }), NOW);
   eq([plainUnknown.state, plainUnknown.word], ['idle', 'Status unknown'], 'an unknown that was never working still says Status unknown');
   eq(B.keysForAction('interrupt', plainUnknown, ''), { ok: false, reason: 'not-working' }, 'and Interrupt still refuses on it');
@@ -345,6 +348,8 @@ process.stdout.write('\nIn-focus mapping\n');
   assert(reset.queued === true && /^Waiting for reset at /.test(reset.word), 'a queued pane waiting for its usage reset: chip "Waiting for reset at ..."');
   const work = B.focusTask(B.buildTask(pane('w2', 'working'), NOW), NOW);
   eq([work.state, work.queued, work.word], ['working', false, ''], 'a working pane still says Working');
+  const agedOut = B.focusTask(B.buildTask(pane('sw4', 'unknown', { staleFrom: 'working' }), NOW), NOW);
+  eq([agedOut.state, agedOut.queued, agedOut.word], ['working', false, ''], 'a pane aged out of working: the In-focus chip says Working, not Status unknown');
   eq([B.focusTask(perm, NOW).queued, B.focusTask(B.buildTask(pane('e2', 'turn ended'), NOW), NOW).queued], [false, false], 'needs-you and finished tasks are never queued');
 }
 
