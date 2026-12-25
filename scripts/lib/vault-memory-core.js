@@ -55,14 +55,23 @@ const SECRET_PATTERNS = [
 // generated into app/composer/llm-guard/secret-patterns.js), plus the PEM form this check always
 // had. The generated list adds the shapes the PEM form misses: a PGP key block ("...PRIVATE KEY
 // BLOCK-----"), an SSH2 key ("---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----") and a PuTTY key file.
-// The list is read, never copied, so the two checks can't drift; a missing list fails loudly.
+// Upstream's patterns are bare names; here each must stand as a real header (a "BEGIN ..." name
+// between runs of four or five dashes, any other name followed by its colon), so a note that only
+// names a header in prose doesn't block the vault's sync. The list is read, never copied, so the
+// two checks can't drift; a missing list, or a pattern with flags this can't carry, fails loudly.
 function privateKeyPattern() {
   const { DETECTORS } = require('../../app/composer/llm-guard/secret-patterns');
   const det = DETECTORS.find((d) => d.class === 'PrivateKeyDetector');
   if (!det || !Array.isArray(det.patterns) || !det.patterns.length) {
     throw new Error('The private-key patterns are missing from app/composer/llm-guard/secret-patterns.js.');
   }
-  return new RegExp(['-----BEGIN [A-Z ]*PRIVATE KEY-----', ...det.patterns.map((p) => p.source)].join('|'));
+  const parts = det.patterns.map((p) => {
+    if (typeof p.source !== 'string' || !p.source || p.flags !== '') {
+      throw new Error(`A private-key pattern in app/composer/llm-guard/secret-patterns.js has flags or no source (${JSON.stringify(p.flags)}); the vault check can't carry it.`);
+    }
+    return p.source.startsWith('BEGIN ') ? `-{4,5} ?(?:${p.source}) ?-{4,5}` : `(?:${p.source}):`;
+  });
+  return new RegExp(['-----BEGIN [A-Z ]*PRIVATE KEY-----', ...parts].join('|'));
 }
 
 // A file's bytes, scanned whatever they are: as Latin-1 (every pattern is ASCII, so this finds
@@ -133,7 +142,7 @@ function cleanList(values) {
     .map((v) => {
       const whole = cleanLine(v, Infinity);
       if (whole.length > MAX_LINE) {
-        throw new Error(`Refused: a list item is ${whole.length} characters, over the ${MAX_LINE} allowed ("${whole.slice(0, 40)}..."). Shorten it or split it in two. Nothing was written.`);
+        throw new Error(`Refused: a list item is ${whole.length} characters, over the ${MAX_LINE} allowed. Shorten it or split it in two. Nothing was written.`);
       }
       return whole;
     }).filter(Boolean);
