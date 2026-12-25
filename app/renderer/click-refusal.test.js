@@ -22,7 +22,11 @@ function el(tag = 'span') {
       add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c),
       toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
     },
-    closest(sel) { return sel === '.hidden' && this.hiddenAncestor ? {} : null; },
+    closest(sel) {
+      if (sel === '.hidden') return this.hiddenAncestor ? {} : null;
+      if (sel === 'details:not([open])') return this.shutDetails || null;
+      return null;
+    },
     focus() { this.focused = true; doc.activeElement = this; },
   };
 }
@@ -110,6 +114,14 @@ const shows = (status, re) => !status.classList.contains('hidden') && status.cla
     assert(doc.activeElement === c && e.prevented, 'Shift+Tab from the first goes to the last (hidden and disabled skipped)');
     a.focus(); e = key('Tab');
     assert(doc.activeElement === a && !e.prevented && e.stopped, 'Tab inside the window moves normally and stays out of the pane behind');
+    const shut = {}; const summary = el('summary'); summary.tagName = 'SUMMARY'; summary.parentElement = shut; summary.shutDetails = shut;
+    const inside = el('button'); inside.shutDetails = shut;
+    const withDetails = R.createModalKeys({ root: { querySelectorAll: () => [a, summary, inside] }, isOpen: () => true, isBusy: () => false, close: () => {}, doc });
+    summary.focus(); const t = { key: 'Tab', shiftKey: false, preventDefault() { this.prevented = true; }, stopImmediatePropagation() {} }; withDetails(t);
+    assert(doc.activeElement === a && t.prevented, 'a closed <details>: its summary is the last stop, the controls inside it are skipped');
+    const odd = el('div'); const own = R.createModalKeys({ root: { querySelectorAll: () => [a, c], contains: (n) => n === odd }, isOpen: () => true, isBusy: () => false, close: () => {}, doc });
+    odd.focus(); const t2 = { key: 'Tab', shiftKey: false, prevented: false, preventDefault() { this.prevented = true; }, stopImmediatePropagation() {} }; own(t2);
+    assert(doc.activeElement === odd && !t2.prevented, 'a focused control inside the window that the list does not name keeps the browser\'s own Tab');
     doc.activeElement = null; key('Tab');
     assert(doc.activeElement === a, 'Tab with focus outside the window comes back into it');
     open = false; e = key('Escape');
@@ -136,7 +148,7 @@ const shows = (status, re) => !status.classList.contains('hidden') && status.cla
     const openM = app.slice(app.indexOf('function openModal() {'), app.indexOf('function closeModal() {'));
     const closeM = app.slice(app.indexOf('function closeModal() {'), app.indexOf('\n}\n', app.indexOf('function closeModal() {')));
     assert(/window\.addEventListener\('keydown', modalKeys, true\)/.test(openM) && /window\.removeEventListener\('keydown', modalKeys, true\)/.test(closeM), 'openModal listens for the keys on window\'s capture phase; closeModal stops');
-    assert(/isBusy: \(\) => !!videoSubmission \|\| agentCreating > 0/.test(app) && /if \(!modalKeys\) modalKeys = newModalKeys\(\);/.test(openM) && /\$\('#modalCreate'\)\.onclick = \(\) => trackAgentCreate\(createAgent\(\)\);/.test(app), 'Esc counts a Video Scout submission and every Create click as "being created"');
+    assert(/isBusy: \(\) => !!videoSubmission \|\| creatingIn\.has\(modalOpening\)/.test(app) && /if \(!modalKeys\) modalKeys = newModalKeys\(\);/.test(openM) && /\$\('#modalCreate'\)\.onclick = \(\) => trackAgentCreate\(createAgent\(\)\);/.test(app), 'Esc counts a Video Scout submission and a Create click made in this opening of the window');
   }
 
   process.stdout.write(`click-refusal: ${passed} passed, ${failed} failed\n`);

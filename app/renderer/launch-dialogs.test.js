@@ -931,3 +931,43 @@ test('Esc closes the New agent window, but not while an agent is being created',
   await creating;
   assert.equal(app.launches.length, 1);
 });
+
+const escKey = (app) => {
+  const e = { key: 'Escape', prevented: false, stopped: false, preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
+  for (const l of app.windowListeners.filter((x) => x.type === 'keydown' && x.capture === true)) l.fn(e);
+  return e;
+};
+
+test('Esc waits for a Create click that keeps the window open, then closes it again', async () => {
+  const timing = deferred();
+  const app = renderer({ tlogReset: () => timing.promise });
+  app.run('openModal()');
+  app.run("state.chosenRole = 'page-reader';");
+  app.control('#taskName').value = 'not a page link';
+  const creating = app.run('trackAgentCreate(createAgent())');
+  await tick();
+  escKey(app);
+  assert.equal(app.control('#modal').classList.contains('hidden'), false, 'mid-creation (no Video Scout), Esc does nothing');
+  timing.resolve();
+  await creating;
+  assert.match(app.alerts.at(-1), /page URL/, 'the start refused with its reason, the window still open');
+  assert.equal(app.control('#modal').classList.contains('hidden'), false);
+  escKey(app);
+  assert.equal(app.control('#modal').classList.contains('hidden'), true, 'once the click settles, Esc closes the window');
+});
+
+test('a start whose window already closed never holds Esc in the next opening', async () => {
+  const timing = deferred();
+  const app = renderer({ tlogReset: () => timing.promise });
+  app.run('openModal()');
+  app.run("state.chosenRole = 'builder';");
+  app.control('#taskName').value = 'slow-task';
+  const creating = app.run('trackAgentCreate(createAgent())');
+  await tick();
+  assert.equal(app.control('#modal').classList.contains('hidden'), true, 'a worktree agent closes the window at once');
+  app.run('openModal()');
+  escKey(app);
+  assert.equal(app.control('#modal').classList.contains('hidden'), true, 'the reopened window closes on Esc while the earlier start still runs');
+  timing.reject(new Error('synthetic timing stop'));
+  await creating;
+});

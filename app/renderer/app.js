@@ -3756,6 +3756,9 @@ function updateKeyBanner(status) {
   const hasKey = status && status.hasKey;
   $('#keyBanner').classList.toggle('hidden', !!hasKey);
   $('#keyStored').classList.toggle('hidden', !hasKey);
+  // An old refusal never comes back beside a row that is shown again (click-refusal.js).
+  clickRefusal.clear($('#geminiKeyStatus'));
+  clickRefusal.clear($('#geminiKeyClearStatus'));
 }
 
 // ---- ABlueAgent token banner (S06) ------------------------------------------
@@ -3764,6 +3767,7 @@ function updateAgentTokenBanner(status) {
   const hasToken = !!(status && status.ok && status.hasToken);
   $('#agentTokenBanner').classList.toggle('hidden', hasToken);
   $('#agentTokenStored').classList.toggle('hidden', !hasToken);
+  clickRefusal.clear($('#agentTokenClearStatus'));
 }
 
 // ---- logs -------------------------------------------------------------------
@@ -4255,23 +4259,31 @@ function releaseVideoSubmission() {
 
 // The New agent window's keys (click-refusal.js): Esc closes it unless an agent is being created,
 // and Tab stays inside it. Registered on window's capture phase only while it is open.
-let agentCreating = 0;
+// "Being created" belongs to one opening of the window: a start whose window already closed
+// (a worktree agent closes it at once) never holds Esc in the next opening.
+let modalOpening = 0;
+const creatingIn = new Map();
 function trackAgentCreate(run) {
-  agentCreating++;
-  return Promise.resolve(run).finally(() => { agentCreating--; });
+  const id = modalOpening;
+  creatingIn.set(id, (creatingIn.get(id) || 0) + 1);
+  return Promise.resolve(run).finally(() => {
+    const left = (creatingIn.get(id) || 1) - 1;
+    if (left > 0) creatingIn.set(id, left); else creatingIn.delete(id);
+  });
 }
 let modalKeys = null;
 function newModalKeys() {
   return clickRefusal.createModalKeys({
-    root: { querySelectorAll: (sel) => $('#modal').querySelectorAll(sel) },
+    root: { querySelectorAll: (sel) => $('#modal').querySelectorAll(sel), contains: (node) => $('#modal').contains(node) },
     isOpen: () => !$('#modal').classList.contains('hidden'),
-    isBusy: () => !!videoSubmission || agentCreating > 0,
+    isBusy: () => !!videoSubmission || creatingIn.has(modalOpening),
     close: () => closeModal(),
     doc: document,
   });
 }
 function openModal() {
   if (!state.repo) { alert('Pick a repo first (set your projects root with 📁).'); return; }
+  if ($('#modal').classList.contains('hidden')) modalOpening++;
   releaseVideoSubmission();
   $('#taskName').value = '';
   const agentTaskText = $('#agentTaskText');

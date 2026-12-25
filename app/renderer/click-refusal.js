@@ -98,11 +98,16 @@
     return false;
   }
 
-  const FOCUSABLE = 'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
+  const FOCUSABLE = 'button, input, select, textarea, summary, a[href], [tabindex]:not([tabindex="-1"])';
 
+  // Skips disabled controls, anything inside a .hidden block, and the contents of a closed
+  // <details> (its own <summary> stays reachable).
   function usable(el) {
     if (!el || el.disabled) return false;
-    if (typeof el.closest === 'function' && el.closest('.hidden')) return false;
+    if (typeof el.closest !== 'function') return true;
+    if (el.closest('.hidden')) return false;
+    const shut = el.closest('details:not([open])');
+    if (shut && !(el.tagName === 'SUMMARY' && el.parentElement === shut)) return false;
     return true;
   }
 
@@ -123,6 +128,8 @@
       e.stopImmediatePropagation();
       if (!list.length) { e.preventDefault(); return true; }
       const at = list.indexOf(doc.activeElement);
+      // A focused control inside the window that the list doesn't name keeps the browser's own Tab.
+      if (at === -1 && doc.activeElement && typeof root.contains === 'function' && root.contains(doc.activeElement)) return true;
       let next = null;
       if (e.shiftKey) { if (at <= 0) next = list[list.length - 1]; }
       else if (at === -1 || at === list.length - 1) next = list[0];
