@@ -1,0 +1,190 @@
+{
+  "note": "Made up for the S89 tests; the real questions stay in Blue's private vault.",
+  "questions": [
+    {
+      "id": "q01",
+      "terms": [
+        "outboard",
+        "service",
+        "hours"
+      ],
+      "expect": "100 hours"
+    },
+    {
+      "id": "q02",
+      "terms": [
+        "boat",
+        "shop",
+        "pier"
+      ],
+      "expect": "Pier 7",
+      "stale": "pier 4"
+    },
+    {
+      "id": "q03",
+      "terms": [
+        "boat",
+        "slip",
+        "number"
+      ],
+      "expect": "is C-12"
+    },
+    {
+      "id": "q04",
+      "terms": [
+        "hull",
+        "paint",
+        "colour"
+      ],
+      "expect": "harbour grey"
+    },
+    {
+      "id": "q05",
+      "terms": [
+        "fuel",
+        "tank",
+        "litres"
+      ],
+      "expect": "90 litres"
+    },
+    {
+      "id": "q06",
+      "terms": [
+        "tomato",
+        "seeds",
+        "brand"
+      ],
+      "expect": "Hillside Seeds",
+      "stale": "meadow"
+    },
+    {
+      "id": "q07",
+      "terms": [
+        "lawn",
+        "mower",
+        "blade"
+      ],
+      "expect": "53 cm"
+    },
+    {
+      "id": "q08",
+      "terms": [
+        "compost",
+        "turn",
+        "days"
+      ],
+      "expect": "10 days"
+    },
+    {
+      "id": "q09",
+      "terms": [
+        "hose",
+        "tap",
+        "side"
+      ],
+      "expect": "north side"
+    },
+    {
+      "id": "q10",
+      "terms": [
+        "hedge",
+        "trim",
+        "month"
+      ],
+      "expect": "in May"
+    },
+    {
+      "id": "q11",
+      "terms": [
+        "car",
+        "insurer",
+        "policy"
+      ],
+      "expect": "Northline Mutual",
+      "stale": "coastway"
+    },
+    {
+      "id": "q12",
+      "terms": [
+        "tyre",
+        "pressure",
+        "bar"
+      ],
+      "expect": "2\\.4 bar"
+    },
+    {
+      "id": "q13",
+      "terms": [
+        "oil",
+        "change",
+        "km"
+      ],
+      "expect": "15000 km"
+    },
+    {
+      "id": "q14",
+      "terms": [
+        "wiper",
+        "blade",
+        "size"
+      ],
+      "expect": "60 cm"
+    },
+    {
+      "id": "q15",
+      "terms": [
+        "garage",
+        "mechanic",
+        "name"
+      ],
+      "expect": "named Ola",
+      "stale": "sam"
+    },
+    {
+      "id": "q16",
+      "terms": [
+        "oven",
+        "bulb",
+        "watts"
+      ],
+      "expect": "25 watts"
+    },
+    {
+      "id": "q17",
+      "terms": [
+        "fridge",
+        "filter",
+        "months"
+      ],
+      "expect": "6 months"
+    },
+    {
+      "id": "q18",
+      "terms": [
+        "dishwasher",
+        "salt",
+        "brand"
+      ],
+      "expect": "is Clearwave",
+      "stale": "saltmark"
+    },
+    {
+      "id": "q19",
+      "terms": [
+        "kettle",
+        "descale",
+        "weeks"
+      ],
+      "expect": "4 weeks"
+    },
+    {
+      "id": "q20",
+      "terms": [
+        "spice",
+        "rack",
+        "shelf"
+      ],
+      "expect": "second shelf"
+    }
+  ]
+}
