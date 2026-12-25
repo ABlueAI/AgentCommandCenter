@@ -846,6 +846,33 @@ async function main() {
     lr.advance(91 * 60 * 1000);
     await lr.core.tickWatch();
     assert(lr.events.some((e) => e.type === 'long_run' && e.pane_id === 'pane-1'), 'a review still running 90 minutes after Pause all gets the long-run warning');
+
+    // Worker C item 5: a Codex review lane writes no done receipt of its own, so a Claude lane named
+    // after it starts once the review has ended; its states are left to the Codex adapter (no core
+    // state record) and its pane going away mid-run gives no "went away mid-turn" warning.
+    {
+      const cw = rig();
+      const plc = await cw.core.handle('c1', 'propose_plan', PLAN([LANE(), { lane_id: 'fix', does: 'fix the findings', provider: 'claude', model: 'opus-5.5', effort: 'high',
+        model_reason: 'a build', files: ['app/a.js'], check: 'tests pass', tier: 1, context: 'the brief', after: ['review'] }]));
+      assert(plc.ok, `a plan with a Claude lane after a Codex review is valid (${JSON.stringify(plc.refusal)})`);
+      const scw = await cw.core.handle('c1', 'start_pane', { plan_id: plc.ok.plan_id, lane_id: 'review' });
+      const cwf = cw.launches[0].codex_review;
+      assert(refused(await cw.core.handle('c1', 'start_pane', { plan_id: plc.ok.plan_id, lane_id: 'fix' }), 'lane_conflict'), 'worker C item 5: the Claude lane waits while the Codex review runs');
+      const stateRecs = () => cw.records().filter((e) => e.kind === 'state' && e.pane_id === scw.ok.pane_id && e.to !== 'starting').length;
+      const before = stateRecs();
+      await cw.core.onPaneState(scw.ok.pane_id, 'working');
+      await cw.core.onPaneState(scw.ok.pane_id, 'turn_ended');
+      assert(stateRecs() === before, 'the core writes no state record for a Codex lane (its adapter writes its own ends)');
+      fs.writeFileSync(cwf.output_file, GOOD_OUTPUT);
+      fs.writeFileSync(cwf.exit_file, '0');
+      await cw.core.tickWatch();
+      const sf = await cw.core.handle('c1', 'start_pane', { plan_id: plc.ok.plan_id, lane_id: 'fix' });
+      assert(sf.ok, `worker C item 5: once the Codex review has ended, the Claude lane after it starts (${JSON.stringify(sf.refusal)})`);
+      const cg = rig();
+      await startReview(cg);
+      await cg.core.onPaneState('pane-1', 'gone');
+      assert(!cg.events.some((e) => e.type === 'warning' && /went away before its turn/.test((e.warnings || []).join(' '))), 'a Codex review pane gone mid-run gives no "went away mid-turn" warning (its card says what happened)');
+    }
   }
 
   process.stdout.write('\nThe launch line in powershell.exe (Windows only)\n');

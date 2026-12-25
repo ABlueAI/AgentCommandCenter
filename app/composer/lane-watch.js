@@ -160,7 +160,10 @@ function createLaneWatch(deps) {
     // The pane or its process is no longer there, until a later state shows it again ('unknown'
     // only says the status couldn't be read, so it doesn't bring the pane back).
     if (state === 'gone') l.gone = true; else if (state !== 'unknown') l.gone = false;
-    if (state === 'turn_ended') { if (l.idleSince === null) l.idleSince = ms; } else l.idleSince = null;
+    // Worker C item 5 (2): a pane gone after its turn ended keeps the end, so tick() still reads
+    // and counts that turn's receipt (a lane waiting for it can then start). Gone mid-turn, there is
+    // no end to keep, and the turn is never counted.
+    if (state === 'turn_ended') { if (l.idleSince === null) l.idleSince = ms; } else if (state !== 'gone') l.idleSince = null;
     if (state === 'unknown') { if (l.unknownSince === null) l.unknownSince = ms; } else l.unknownSince = null;
   }
 
@@ -300,8 +303,8 @@ function createLaneWatch(deps) {
   // another's `after` is finished only then: a pane that went away, or a turn that ended with no
   // receipt, a failed one or an unreadable one, is not finished work.
   const countedDone = (paneId) => lanes.has(paneId) && lanes.get(paneId).turnHandled && lanes.get(paneId).doneCounted;
-  // A turn that was briefed and not yet counted (for "the pane went away mid-turn").
-  const openTurn = (paneId) => lanes.has(paneId) && lanes.get(paneId).turnOpen && !lanes.get(paneId).turnHandled;
+  // A turn that was briefed, has not ended and is not counted (for "the pane went away mid-turn").
+  const midTurn = (paneId) => lanes.has(paneId) && lanes.get(paneId).turnOpen && !lanes.get(paneId).turnHandled && !ended(lanes.get(paneId), t());
 
   const view = (paneId) => {
     if (!lanes.has(paneId)) return null;
@@ -309,7 +312,7 @@ function createLaneWatch(deps) {
     return { failures: l.failures, last_failure: l.lastFailure, long_run: l.longRunTold, failed_tries: l.streakTold, waiting_for_reset: isWaitingForReset(paneId) };
   };
 
-  return { mayBrief, isRebrief, failuresOf, unsettled, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, countedDone, openTurn, tick, view, forget: (id) => lanes.delete(id) };
+  return { mayBrief, isRebrief, failuresOf, unsettled, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, countedDone, midTurn, tick, view, forget: (id) => lanes.delete(id) };
 }
 
 module.exports = { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS, UNKNOWN_GRACE_MS, FAILED_TRIES_LIMIT, MAX_REBRIEFS };

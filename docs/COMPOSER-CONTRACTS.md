@@ -306,11 +306,13 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   Blue's "start"; 3 is `phrase_check_unavailable` while S79's phrase check can't run (with its
   reason), and `tier_needs_phrase` until Blue types the phrase for that lane. Injection guard: once a worker, a receipt or a web page is the newest input
   in the Composer's turn, anything above Tier 1 is `runtime_mode_escalation_denied` until Blue
-  approves it again or speaks. A lane named in another's `after` is finished only once its latest
-  turn was counted with a done receipt (`lane-watch.js` `countedDone`; docs/COMPOSER-V1.md "ended
-  done with a readable receipt"), never because its pane ended or went away; a pane gone with its
-  turn open is a warning to Blue, once (a Codex review lane, which writes no receipt, still counts
-  once its turn ended). Lane check (shared files with no `after` order between them; paths
+  approves it again or speaks. A lane named in another's `after` is finished only once its turn
+  has ended (or its pane is gone; an unreadable status counts as running) and that latest turn was
+  counted with a done receipt (`lane-watch.js` `countedDone`; docs/COMPOSER-V1.md "ended done with
+  a readable receipt"), and it is not held for Blue or stopped by the write check: a pane that
+  ended or went away is not finished by itself. A pane gone after its turn ended still has that
+  turn's receipt read and counted; one gone mid-turn is a warning to Blue, once per brief (a Codex
+  review lane, which writes no receipt, counts once its turn ended). Lane check (shared files with no `after` order between them; paths
   compared case-insensitively, either slash), the 3-agent count per task, and the sensitive paths,
   one list: folders at any depth (`.github`, `.claude`, `.codex`, `.git`, `.husky`, `.vscode`,
   `agent-roles`, key folders), `app/composer/` and `app/pane-status/`, the app's credential,
@@ -450,7 +452,9 @@ The dispatch core takes the watch as `watch` (or makes one on its clock), feeds 
 `laneView(pane)`. `onPaneState` also writes a `state` record, naming the task and lane, each time a
 Claude lane's state changes (Pause all on or off; Codex's adapter writes its own ends; pane-status's
 "unknown" writes nothing), so restart recovery reads a lane whose turn ended as finished; a write
-that fails is a warning to Blue, and the state is tried again at its next report. A receipt read still taints the Composer's turn (S77's injection guard), so a
+that fails is a warning to Blue, and the state is tried again at its next report. After the core's
+own `needs_you` record for a lane (a hold, a lane failed twice, the write check's stop) only `gone`
+is written for it, so "needs you" stays its last state; Blue's release of a hold lets them go on. A receipt read still taints the Composer's turn (S77's injection guard), so a
 planted instruction in a receipt starts nothing above Tier 1. Since S97 the Composer gets only the
 receipt's fixed facts and a reference to its held words, so the conversation stays trusted and
 Tier 1 work goes on by itself; a plan or brief that names the held words waits for Blue (S92).

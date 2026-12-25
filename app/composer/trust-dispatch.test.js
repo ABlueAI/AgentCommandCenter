@@ -532,6 +532,24 @@ async function main() {
 
   process.stdout.write('\nS97: failure paths (S51 details)\n');
   {
+    // Worker C item 5 (2): a lane held for Blue is not finished for the lanes after it, even when
+    // its receipt says done; the same report with facts that fit finishes it (the control).
+    for (const [label, rec, held] of [['facts that fit', RECEIPT(), false], ['a done receipt whose facts don\'t fit', RECEIPT({ claims: [{ text: 'ok', certainty: 'surely' }] }), true]]) {
+      const r = rig();
+      const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE({ lane_id: 'a', files: ['app/a.js'] }), LANE({ lane_id: 'b', files: ['app/b.js'], after: ['a'] })]));
+      const pane = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'a' })).ok.pane_id;
+      await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+      await r.endTurn(pane, 'done');
+      const real = r.adapter.receipt;
+      r.adapter.receipt = async () => ({ receipt_state: 'ok', receipt: rec });
+      await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+      r.adapter.receipt = real;
+      assert(!!r.core.laneHeld(pane) === held, `${label}: the lane is ${held ? '' : 'not '}held`);
+      const sb = await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'b' });
+      assert(held ? refused(sb, 'lane_conflict') : !!sb.ok, `worker C item 5 (2): ${label}: the lane after it ${held ? 'still waits (a held lane is not finished)' : 'starts'}`);
+    }
+  }
+  {
     // facts that can't be read hold the lane for Blue, pass no words on and never read as done
     const r = rig();
     const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
