@@ -82,11 +82,14 @@ export function chunksOf(text) {
 // vowel up to 10 (it is spelled out: "w", "xcxc"), a letter of another script up to about 16 (CJK), a symbol up to 10 ("*"), a space or plain
 // punctuation 1. Each estimate is rounded up from the worst measured.
 const CHEAP = new Set([...',.;:!?\'"()[]-_`']);
-// A lone ASCII letter, or a run of them with no vowel ("w", "xcxc", "TLDR"), is read letter by letter.
+// A lone ASCII letter, or a run of them with no vowel ("w", "xcxc", "TLDR"), is read letter by
+// letter. Only SPELL_WINDOW letters each way are looked at, so a long run costs linear time; a
+// vowel further away is missed, which only raises the estimate.
+const SPELL_WINDOW = 32;
 function spelled(cps, i) {
   let a = i, b = i;
-  while (a > 0 && /[A-Za-z]/.test(cps[a - 1])) a--;
-  while (b < cps.length - 1 && /[A-Za-z]/.test(cps[b + 1])) b++;
+  while (a > 0 && i - a < SPELL_WINDOW && /[A-Za-z]/.test(cps[a - 1])) a--;
+  while (b < cps.length - 1 && b - i < SPELL_WINDOW && /[A-Za-z]/.test(cps[b + 1])) b++;
   return a === b || !/[aeiouyAEIOUY]/.test(cps.slice(a, b + 1).join(''));
 }
 function charCost(cps, i) {
@@ -106,35 +109,31 @@ export function spokenCost(text) {
   return cost;
 }
 
-// The longest start of `text` whose estimate fits the budget, in whole code points (never half
-// an emoji). At least one code point, so a cut always moves on.
-function fittingPrefix(text) {
-  const cps = Array.from(text);
-  let cost = 0, n = 0, len = 0;
-  while (n < cps.length) {
-    cost += charCost(cps, n);
-    if (cost > MAX_SPOKEN_COST && n > 0) break;
-    len += cps[n].length; n++;
-  }
-  return text.slice(0, len);
-}
-
 // Cuts a piece whose spoken estimate passes MAX_SPOKEN_COST at the last , ; or : that fits, else
 // at the last space, else where the budget ends, so every word is spoken and no call passes the
-// model's limit.
+// model's limit. It walks the piece once, in whole code points (never half an emoji), so a huge
+// selection costs linear time. Each cut piece is checked again on its own: a cut inside a word can
+// leave a run with no vowel, which is spelled out and costs more than it did in the whole word.
 function capped(piece) {
+  const cps = Array.from(piece.trim());
   const out = [];
-  let rest = piece.trim();
-  while (spokenCost(rest) > MAX_SPOKEN_COST) {
-    const fit = fittingPrefix(rest);
-    const head = rest.slice(0, fit.length + 1); // a space right after the fitting part may cut
-    let cut = Math.max(head.lastIndexOf(', '), head.lastIndexOf('; '), head.lastIndexOf(': '));
-    if (cut > 0) cut += 1; // keep the comma with the words before it
-    else cut = head.lastIndexOf(' ');
-    if (cut <= 0) cut = fit.length;
-    out.push(rest.slice(0, cut));
-    rest = rest.slice(cut).trim();
+  let start = 0;
+  while (start < cps.length) {
+    let cost = 0, end = start;
+    while (end < cps.length) {
+      const c = charCost(cps, end);
+      if (cost + c > MAX_SPOKEN_COST && end > start) break;
+      cost += c; end++;
+    }
+    if (end >= cps.length) { out.push(cps.slice(start).join('')); break; }
+    let cut = -1; // a space right after the fitting part may cut
+    for (let i = end; i > start && cut < 0; i--) if (/\s/.test(cps[i]) && /[,;:]/.test(cps[i - 1])) cut = i;
+    for (let i = end; i > start && cut < 0; i--) if (/\s/.test(cps[i])) cut = i;
+    if (cut < 0) cut = end;
+    while (cut > start + 1 && spokenCost(cps.slice(start, cut).join('')) > MAX_SPOKEN_COST) cut--;
+    out.push(cps.slice(start, cut).join(''));
+    start = cut;
+    while (start < cps.length && /\s/.test(cps[start])) start++;
   }
-  if (rest) out.push(rest);
-  return out;
+  return out.map((c) => c.trim()).filter(Boolean);
 }

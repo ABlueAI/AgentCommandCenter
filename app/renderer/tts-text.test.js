@@ -60,8 +60,9 @@ eq(speak('It ran (twice.) Then "it stopped." Done.'), ['It ran (twice.)', 'Then 
 
 process.stdout.write('\nno chunk passes the voice model\'s limit\n');
 const fits = (cs) => cs.every((c) => spokenCost(c) <= MAX_SPOKEN_COST);
-// Blue's evening merge line: on the 300-character cap this was one chunk of about 631 sound
-// tokens, past the model's 510, so the last numbers were never spoken.
+// Blue's evening merge line: on the 300-character cap this was one chunk past the model's 510
+// sound tokens (599 measured 2026-12-25 with kokoro-js 1.2.1's own text preparation, 541 with the
+// raw phonemizer below), so the last numbers were never spoken.
 const prList = Array.from({ length: 20 }, (_, i) => `#${901 + i}`).join(', ');
 const mergeLine = `Merge order: ${prList}`;
 const hashes = Array.from({ length: 10 }, (_, i) => `${'fadef59531f7faf60ec835b5d3d36da9e6d8622'}${i}`).join(' ');
@@ -90,6 +91,14 @@ const dates = Array.from({ length: 20 }, (_, i) => `2026-12-${String(i + 1).padS
   const noSpace = '7'.repeat(100);
   const nc = speak(noSpace);
   eq(nc.join('') === noSpace && nc.length > 1 && fits(nc), true, 'digits with no space at all are cut where the budget ends, nothing lost');
+  const vowelLast = 'bcd'.repeat(70) + 'a'; // cut inside the word, the part before the vowel is spelled out
+  const vc = speak(vowelLast);
+  eq(vc.join('') === vowelLast && fits(vc), true, 'a hard cut inside a long word is checked again on its own, so it still fits');
+  const code = Array.from({ length: 1250 }, (_, i) => `  const value${i} = compute(item${i}, 42);`).join('\n');
+  const t0 = performance.now();
+  const big = speak(code);
+  const ms = performance.now() - t0;
+  eq(fits(big) && ms < 2000, true, `a 50,000-character selection is cut in linear time (${Math.round(ms)} ms, under 2 s)`);
   const emoji = 'a' + '𝐀'.repeat(300); // a letter made of two code units
   const ec = chunksOf(emoji);
   eq(ec.join('') === emoji && ec.length > 1 && ec.every((c) => !/[\ud800-\udbff]$/.test(c) && !/^[\udc00-\udfff]/.test(c)), true, 'a hard cut never splits a two-unit character (an emoji or 𝐀) in two');
