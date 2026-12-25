@@ -40,8 +40,8 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-knows-panel-'));
 const VAULT = path.join(TMP, 'Vault');
 const put = (rel, text) => { const f = path.join(VAULT, ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
 put('Mako/Briefs/2026-12-09.md', '# Brief\n- One thing first\n');
-put('Mako/Decisions.md', '- 2026-12-07 · Vault syncs through Git\n');
-put('Mako/Tasks/2026-12/2026-12-08 A-1 Receipts.md', '---\ntitle: Receipts <b>bold</b>\ndate: 2026-12-08\n---\n\n## Unsure\n- Timing on Windows\n');
+put('Mako/Projects/AgentCommandCenter/Decisions.md', '- 2026-12-07 · Vault syncs through Git\n');
+put('Mako/Projects/AgentCommandCenter/Tasks/2026-12/2026-12-08 A-1 Receipts.md', '---\ntitle: Receipts <b>bold</b>\ndate: 2026-12-08\n---\n\n## Unsure\n- Timing on Windows\n');
 const knows = createVaultKnows({ fs, now: () => new Date(2026, 11, 9), getVaultDir: () => VAULT, getRepoDecisionsFile: () => null, isWin: false });
 const topics = createTopics({ fs, now: () => new Date(2026, 11, 9), openVault: knows.openVault });
 topics.create('Brain tab', { repo: 'AgentCommandCenter' });
@@ -73,8 +73,8 @@ process.stdout.write('knows-panel: the sections, from a fixture vault\n');
   assert(text.includes('Brain tab · working · AgentCommandCenter'), 'the topic with its state and repo');
   const opens = panel.all((n) => n.getAttribute && n.getAttribute('data-link'));
   eq(opens.map((n) => n.getAttribute('data-link')), [
-    'Mako/Briefs/2026-12-09.md', 'Mako/Decisions.md', 'Mako/Tasks/2026-12/2026-12-08 A-1 Receipts.md',
-    'Mako/Tasks/2026-12/2026-12-08 A-1 Receipts.md', 'Mako/Topics/brain-tab.md',
+    'Mako/Briefs/2026-12-09.md', 'Mako/Projects/AgentCommandCenter/Decisions.md', 'Mako/Projects/AgentCommandCenter/Tasks/2026-12/2026-12-08 A-1 Receipts.md',
+    'Mako/Projects/AgentCommandCenter/Tasks/2026-12/2026-12-08 A-1 Receipts.md', 'Mako/Topics/brain-tab.md',
   ], 'every line with a file has an Open button: brief, decision, session note, unsure line, topic');
   assert(opens.every((n) => n.textContent === 'Open'), 'labelled Open');
   opens[0].fire('click', code('click'));
@@ -158,6 +158,27 @@ process.stdout.write('knows-panel: search finds a planted note; the topic box by
   tInput.value = 'hello';
   tForm.fire('submit', blue('submit'));
   eq(note.textContent, 'Type "new topic: <name>" or "close topic <name>".', 'other text gets the phrase help');
+}
+
+process.stdout.write('knows-panel: issue #743, a project folder not written yet or unreadable is said in words\n');
+{
+  const base = READ.knows;
+  eq(base.project, { name: 'AgentCommandCenter', state: 'ok', detail: '' }, 'the fixture reads the default project folder');
+  const okPanel = P.renderKnows(doc, READ, handlers());
+  eq(okPanel.all((n) => n.getAttribute && n.getAttribute('data-knows-project')).length, 0, 'a readable project folder adds no note');
+  const noneRead = { ...READ, knows: { ...base, project: { name: 'Mako', state: 'none', detail: '' }, decisions: [], sessions: [] } };
+  const none = P.renderKnows(doc, noneRead, handlers());
+  const notes = none.all((n) => n.getAttribute && n.getAttribute('data-knows-project') === 'none');
+  eq(notes.map((n) => n.textContent), ['No vault notes yet for Mako.', 'No vault notes yet for Mako.'], 'a folder not written yet: said in decisions and in session notes');
+  const errRead = { ...READ, knows: { ...base, project: { name: '', state: 'error', detail: 'vault-memory.json: not valid JSON' }, decisions: [], sessions: [] } };
+  const err = P.renderKnows(doc, errRead, handlers());
+  const errs = err.all((n) => n.getAttribute && n.getAttribute('data-knows-project') === 'error');
+  eq(errs.length, 2, 'an unreadable project: an error in both sections');
+  assert(errs[0].textContent === "This project's vault notes can't be read (vault-memory.json: not valid JSON).", 'with the reason');
+  assert(/mk-shark-error/.test(errs[0].className || errs[0].getAttribute('class') || ''), 'shown as an error');
+  const linkRead = { ...READ, knows: { ...base, project: { name: 'Mako', state: 'error', detail: 'a link, not followed' }, decisions: [], sessions: [] } };
+  const linkErrs = P.renderKnows(doc, linkRead, handlers()).all((n) => n.getAttribute && n.getAttribute('data-knows-project') === 'error');
+  eq(linkErrs.map((n) => n.textContent), ["The vault notes for Mako can't be read (a link, not followed).", "The vault notes for Mako can't be read (a link, not followed)."], 'a named project that can\'t be read: its name and the reason');
 }
 
 process.stdout.write('knows-panel: a refused vault is named, never an empty panel\n');
