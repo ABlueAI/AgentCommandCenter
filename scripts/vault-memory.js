@@ -86,14 +86,24 @@ function samePathOrInside(child, parent, platform = process.platform) {
   return c === p || c.startsWith(p + sep);
 }
 
-function git(vault, args, { timeout = 120000, allowFail = true } = {}) {
+// The most of git's output one call reads. The listings the pull and push guards read grow with
+// the number of commits and files waiting, and Node's own limit (1 MB) gave a bare "spawnSync git
+// ENOBUFS" on a large range (issue #894). Past this limit the call still fails, with a reason that
+// says so; the guard that asked then refuses, as before.
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+
+function git(vault, args, { timeout = 120000, allowFail = true, maxBuffer = GIT_MAX_BUFFER } = {}) {
   const r = spawnSync('git', ['-C', vault, ...args], {
     encoding: 'utf8',
     timeout,
+    maxBuffer,
     windowsHide: true,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
   });
-  const out = { status: r.error ? -1 : r.status, stdout: r.stdout || '', stderr: r.stderr || (r.error ? r.error.message : '') };
+  const tooMuch = r.error && r.error.code === 'ENOBUFS'
+    ? `git ${args[0]} printed more than the ${Math.round(maxBuffer / (1024 * 1024))} MB vault memory reads (too many commits or files waiting to check at once), so it was not read (ENOBUFS)`
+    : null;
+  const out = { status: r.error ? -1 : r.status, stdout: r.stdout || '', stderr: tooMuch || r.stderr || (r.error ? r.error.message : '') };
   if (!allowFail && out.status !== 0) throw new Error(`git ${args[0]} failed: ${firstLine(out.stderr || out.stdout)}`);
   return out;
 }
@@ -351,8 +361,8 @@ function pullGuarded(vault) {
 // video or any other non-note type, or Mako/Briefs and Mako/Summaries. Cloud agents can read that
 // repository, so a file tracked there by hand must not reach it with the next push.
 function refuseTrackedUnsynced(vault) {
-  const tracked = trackedFiles(vault);
-  if (tracked === null) throw Object.assign(new Error('Refused to sync: the files the vault repository tracks could not be listed, so whether it holds files outside Mako/ is unknown. Nothing was pushed.'), { stage: 'guard' });
+  const { files: tracked, reason } = trackedFiles(vault);
+  if (tracked === null) throw Object.assign(new Error(`Refused to sync: the files the vault repository tracks could not be listed (${reason}), so whether it holds files outside Mako/ is unknown. Nothing was pushed.`), { stage: 'guard' });
   const outside = tracked.filter((f) => !isSyncedPath(f));
   if (outside.length) throw Object.assign(new Error(`Refused to sync, and nothing was pushed: ${outsideMessage(outside)}`), { stage: 'guard' });
   const left = tracked.filter((f) => !core.isSyncedFile(f));
@@ -424,7 +434,11 @@ function syncPaths(vault, rels, message) {
   // success; more than half of them gone in one sync is refused for Blue to confirm by hand.
   const gone = deleted.filter((f) => core.isSyncedFile(f));
   if (gone.length >= 2) {
-    const tracked = (trackedFiles(vault) || []).filter((f) => core.isSyncedFile(f)).length;
+    // A listing that fails refuses with git's reason (issue #913): counting it as 0 synced files
+    // would refuse with the wrong one ("would remove N of the 0 synced files").
+    const listing = trackedFiles(vault);
+    if (listing.files === null) throw Object.assign(new Error(`Refused to sync: the files the vault repository tracks could not be listed (${listing.reason}), so whether this sync removes most of the synced files is unknown. Nothing was committed or pushed.`), { stage: 'guard' });
+    const tracked = listing.files.filter((f) => core.isSyncedFile(f)).length;
     if (gone.length * 2 > tracked) {
       throw Object.assign(new Error(`Refused to sync: it would remove ${gone.length} of the ${tracked} synced files (was the Mako folder renamed or moved?). Nothing was committed or pushed. If you meant to remove them, run "git add -A Mako; git commit -m 'Remove notes'" in the vault once, and the next sync pushes it (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
     }
@@ -732,8 +746,8 @@ async function cmdTidy(opts, deps) {
     }
     // Agents can read the vault repository (BLUE-CHECKLIST.md step 56 part D), so it must hold
     // nothing but Mako/ and the vault's own files: Blue's private notes stay outside it (D-142).
-    const outside = trackedOutside(vault);
-    if (outside === null) problem('The files the vault repository tracks could not be listed, so whether it holds files outside Mako/ is unknown.');
+    const { files: outside, reason: outsideReason } = trackedOutside(vault);
+    if (outside === null) problem(`The files the vault repository tracks could not be listed (${outsideReason}), so whether it holds files outside Mako/ is unknown.`);
     else if (outside.length) problem(outsideMessage(outside));
     const nightly = readNotes(vault, core.NIGHTLY_DIR).map((f) => ({ path: f.path, fields: core.parseNote(f.text).fields }))
       .filter((n) => core.isDate(n.fields['mako-nightly']));
@@ -859,17 +873,20 @@ function syncedPaths(vault) {
   return all.filter((p) => files.some((f) => f === p || f.startsWith(`${p}/`)));
 }
 
-// Every file the vault repository tracks, or null when git can't list them.
+// Every file the vault repository tracks, as { files }; when git can't list them, { files: null,
+// reason } with git's own first line, so a refusal says why (issue #913: a broken repository, a
+// missing git and a listing too large to read all read the same without it).
 function trackedFiles(vault) {
   const r = git(vault, ['ls-files', '-z']);
-  if (r.status !== 0) return null;
-  return r.stdout.split('\0').filter(Boolean);
+  // stderr only: stdout is the NUL-joined file list, and a file's name is itself private (D-142).
+  if (r.status !== 0) return { files: null, reason: firstLine(r.stderr) };
+  return { files: r.stdout.split('\0').filter(Boolean) };
 }
 
-// Files the vault repository tracks outside what it may hold, or null when git can't list them.
+// Files the vault repository tracks outside what it may hold, in the same shape as trackedFiles.
 function trackedOutside(vault) {
   const t = trackedFiles(vault);
-  return t === null ? null : t.filter((f) => !isSyncedPath(f));
+  return t.files === null ? t : { files: t.files.filter((f) => !isSyncedPath(f)) };
 }
 
 // These messages can end up in synced vault files (a task note's failure log, the nightly report),
@@ -1009,6 +1026,12 @@ async function main(argv = process.argv.slice(2), deps = {}) {
 
 module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, isSyncedFile: core.isSyncedFile, refuseLinkedPath, REPO_ROOT };
 
+// Issue #913's listing, for the tests (a line of its own, so it merges beside other exports).
+module.exports.trackedFiles = trackedFiles;
+
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; });
 }
+
+// Issue #894's git runner and its limit, for the tests (a line of their own, so it merges beside other exports).
+Object.assign(module.exports, { git, GIT_MAX_BUFFER });

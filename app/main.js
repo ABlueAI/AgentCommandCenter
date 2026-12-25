@@ -2072,15 +2072,37 @@ handleTrustedIpc('remove-agent', async (req) => {
     if (win && !win.isDestroyed()) win.webContents.send('main-error', msg);
     return { ok: false, error: msg };
   }
+  // The repository must be a known one, as for a remove by id; the script then runs in it.
+  const known = knownRepo(repo);
+  if (!known.ok) return { ok: false, error: reportIpcRefusal('remove-agent', known.error) };
+  const authorized = launcherAuthorizer.authorize(known.repo, { repoRootsOnly: true });
+  if (!authorized.ok) return { ok: false, error: reportIpcRefusal('remove-agent', authorized.reason) };
+  // The new path's refusals first (app/agent-remove.js): a file Git ignores other than packages,
+  // caches and logs, a hidden local edit, a lock, an open Mako pane, a folder that is a link or not
+  // this repository's worktree. Before this, the script deleted ignored files (an .env, out/,
+  // media/) without a word and never asked whether a pane was open in the folder.
+  const pre = await agentRemove.checkOldAgentFolder({
+    repoDir: authorized.dir,
+    task,
+    git: (args, cwd, env) => runHelper('git', args, { cwd, env, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }),
+    listWorktrees: listGitWorktrees,
+    folderKey,
+    realpath: (p) => fs.realpathSync.native(p),
+    paneInFolder,
+  });
+  if (!pre.ok) return { ok: false, error: reportIpcRefusal('remove-agent', sliceWhole(cleanLogLine(pre.error), REMOVE_RECORDED_REASON_MAX)) };
   // Never forced. remove-agent.ps1 removes a worktree only when that loses nothing (no uncommitted
   // or untracked file, no commit missing from every remote branch); otherwise it removes nothing and
-  // exits 3 with a plain-words reason naming the counts, which is shown to the user as is. The
-  // branch is never deleted. There is deliberately no "remove anyway" path (see the PR's TLDR).
+  // exits 3 with a plain-words reason naming the counts, which is shown to the user as is. It is
+  // given the digest of Git's ignored paths seen above, and refuses if they changed before it cuts a
+  // link (a file saved during its own checks). The branch is never deleted. There is deliberately no
+  // "remove anyway" path (see the PR's TLDR).
   const script = path.join(SCRIPTS_DIR, 'remove-agent.ps1');
   try {
     await runHelper('powershell', [
       '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', task, '-GitExe', helpers.path('git'),
-    ], { cwd: repo, windowsHide: true });
+      '-IgnoredDigest', pre.ignoredDigest, '-IgnoredCount', String(pre.ignoredCount),
+    ], { cwd: authorized.dir, windowsHide: true });
   } catch (error) {
     return { ok: false, error: reportIpcRefusal('remove-agent', removeAgentRefusalReason(error)) };
   }
