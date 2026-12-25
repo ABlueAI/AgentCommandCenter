@@ -439,6 +439,15 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   listener and shim as the dispatch server (`dispatch-pipe.js`, `dispatch-shim.js`), as a second
   listener with its own token registry, minted with `role: "worker"`; the dispatch server refuses a
   worker token and the worker server refuses any other.
+- `worker-wiring.js` (S80 part 2c (d), first piece): that second listener. `composer-app.js` starts
+  it right after the dispatch listener, on its own random pipe with its own token registry, and
+  exposes it as `composer.workers` (`openPane`, `closePane`, `mcpConfig`, `status`, `questions`,
+  `answer`). A worker pane's `--mcp-config` is the same shim under the name `mako-worker`, so its one
+  tool is `mcp__mako-worker__ask`; its token reaches the shim only through the pane's own
+  `MAKO_DISPATCH_PANE_REF`, as the Composer's does. Closing a pane revokes its token, ends its
+  connection and closes its waiting questions. A listener that can't open is named in Logs and in
+  `workers.status()`; the Composer still starts. Not wired yet: a lane pane's start giving it this
+  token and config, the question card and Blue's answer call, and the worker role's tool list.
 
 The dispatch core takes the watch as `watch` (or makes one on its clock), feeds it from
 `send_brief`, `read_receipt`, `interrupt`, Pause all and `onPaneState`, and adds app-only

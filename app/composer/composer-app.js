@@ -20,6 +20,11 @@
 //                        A throw or a rejected delivery is named in the log, never thrown to the caller
 //   composer.retryDetector(), detectorStatus()   S93's "Try again" button (its own IPC, step 5); one
 //                        reload at a time, and a throw is answered { ok: false, reason }
+//   composer.workers     S80 part 2c (d): the workers' "ask" listener (worker-wiring.js), its own pipe and
+//                        tokens, started with the Composer: openPane(id), closePane(id), mcpConfig(input),
+//                        status(); questions() lists the open ones and answer(question_id, text) is Blue's
+//                        own click (worker-server.js answer). Its failure to start is named in Logs and
+//                        in workers.status(); the Composer still starts (a worker's ask is then refused).
 //   composer.approve(input)   Blue's own click on the plan card (main.js's composer-approve, its own
 //                        fixed IPC call): { caller_id, plan_id, lane_id, kind } checked here, then the
 //                        core's approve; answers { ok: true } or { ok: false, code, reason }, never throws
@@ -49,6 +54,8 @@
 const { createComposerCore } = require('./composer-core');
 const { createComposerWiring } = require('./composer-wiring');
 const { createDispatchMcpServer } = require('./dispatch-server');
+const { createAskBroker } = require('./worker-server');
+const { createWorkerWiring } = require('./worker-wiring');
 const { sliceWhole } = require('../slice-whole');
 const { schemas: { Id } } = require('./contracts');
 
@@ -76,7 +83,7 @@ function createComposerApp(deps) {
   }
   const log = (line) => { try { d.log(line); } catch { /* status() still names it */ } };
 
-  let built = null; // { guard, composer, wiring } once the build has passed
+  let built = null; // { guard, composer, wiring, broker, workers } once the build has passed
   let state = 'not_started'; // not_started | refused | built
   let reason = null;
 
@@ -131,7 +138,10 @@ function createComposerApp(deps) {
         socketDir: d.socketDir,
         randomBytes: d.randomBytes,
       });
-      built = { guard, composer, wiring };
+      // The workers' broker logs a `state` record per question, never its text (worker-server.js).
+      const broker = createAskBroker({ log: ev.log, onEvent: d.onEvent });
+      const workers = createWorkerWiring({ net: d.net, broker, log, platform: d.platform, socketDir: d.socketDir, randomBytes: d.randomBytes, now: d.now });
+      built = { guard, composer, wiring, broker, workers };
       state = 'built';
       reason = null;
       return null;
@@ -174,7 +184,11 @@ function createComposerApp(deps) {
       if (refused) return refused;
     }
     const r = await built.wiring.start();
-    if (r && r.ok) startWatch();
+    if (r && r.ok) {
+      startWatch();
+      // Its own failure is logged by worker-wiring.js and kept in workers.status().
+      try { await built.workers.start(); } catch (e) { log(`[composer] the workers' ask listener could not start (${why(e)})`); }
+    }
     return r;
   }
 
@@ -241,7 +255,15 @@ function createComposerApp(deps) {
     openPane: (id) => (built ? built.wiring.openPane(id) : { ok: false, reason: 'dispatch_not_listening', detail: reason || 'the Composer is not started' }),
     closePane: (id) => (built ? built.wiring.closePane(id) : false),
     mcpConfig: (input) => needBuilt('mcpConfig').mcpConfig(input),
-    stop: async () => { stopWatch(); if (built) await built.wiring.stop(); },
+    stop: async () => { stopWatch(); if (built) { await built.wiring.stop(); await built.workers.stop(); } },
+    workers: {
+      openPane: (id) => (built ? built.workers.openPane(id) : { ok: false, reason: 'ask_not_listening', detail: reason || 'the Composer is not started' }),
+      closePane: (id) => (built ? built.workers.closePane(id) : false),
+      mcpConfig: (input) => { if (!built) throw new Error(`composer app: workers.mcpConfig before start() (${reason || 'not started'})`); return built.workers.mcpConfig(input); },
+      status: () => (built ? built.workers.status() : { state: 'not_started', reason }),
+      questions: () => (built ? built.broker.pending() : []),
+      answer: (questionId, text) => (built ? built.broker.answer(questionId, text) : { ok: false, reason: reason || 'the Composer is not started' }),
+    },
     watchStatus: () => (watchHandle !== null ? 'on' : 'off'),
     tickWatch: tick,
     status: () => (built ? { state, reason, wiring: built.wiring.status() } : { state, reason }),

@@ -154,6 +154,40 @@ async function main() {
   await c.stop();
   assert(c.status().wiring.state === 'stopped', 'stop() closes the listener');
 
+  process.stdout.write('The workers\' ask listener starts with the Composer (part 2c (d))\n');
+  {
+    const events = [];
+    const wr = rig({ onEvent: (e) => events.push(e) });
+    const cw0 = createComposerApp(wr.deps);
+    assert(cw0.workers.openPane('lane-1').ok === false && cw0.workers.questions().length === 0, 'before start() no worker gets a token and no question is listed');
+    assert(cw0.workers.answer('q', 'x').ok === false, 'before start() an answer is refused with a reason');
+    const rs = await cw0.start();
+    assert(rs.ok && cw0.workers.status().state === 'listening', 'start() also opens the workers\' listener');
+    assert(cw0.workers.status().pipeName !== rs.pipeName, 'on its own pipe, apart from the dispatch pipe');
+    const wp = cw0.workers.openPane('lane-1');
+    assert(wp.ok && /^[0-9a-f]{64}$/.test(wp.env.MAKO_DISPATCH_PANE_REF), 'a worker pane gets its own token');
+    const wcfg = cw0.workers.mcpConfig({ nodePath: NODE, shimPath: SHIM });
+    const wsrv = wcfg.mcpServers['mako-worker'];
+    const wenv = { PATH: process.env.PATH || '' };
+    for (const [k, v] of Object.entries(wsrv.env)) wenv[k] = String(v).replace(/\$\{MAKO_DISPATCH_PANE_REF\}/g, wp.env.MAKO_DISPATCH_PANE_REF);
+    const wt = new StdioClientTransport({ command: process.execPath, args: wsrv.args, env: wenv, stderr: 'pipe' });
+    const wc = new Client({ name: 'composer-app-worker-test', version: '1' });
+    try {
+      await withTimeout(wc.connect(wt), 8000, 'worker connect');
+      assert(JSON.stringify((await wc.listTools()).tools.map((t) => t.name)) === JSON.stringify(['ask']), 'the worker sees only ask');
+      const asking = wc.callTool({ name: 'ask', arguments: { question: 'Which folder?', options: ['app', 'docs'] } });
+      let qs = [];
+      for (let i = 0; i < 80 && !qs.length; i++) { await new Promise((r) => setTimeout(r, 25)); qs = cw0.workers.questions(); }
+      assert(qs.length === 1 && qs[0].pane_id === 'lane-1' && events.some((e) => e.type === 'worker_question'), 'the question is listed and reaches onEvent');
+      assert(cw0.workers.answer(qs[0].question_id, 'docs').ok === true, 'Blue\'s answer is taken');
+      const res = await withTimeout(asking, 8000, 'ask');
+      assert(res.structuredContent && res.structuredContent.answer === 'docs', 'the worker gets it back');
+    } finally { try { await wc.close(); } catch { /* gone */ } }
+    assert(!wr.logs.some((l) => l.includes('Which folder') || l.includes(wp.env.MAKO_DISPATCH_PANE_REF)), 'neither the question nor the token is in Logs');
+    await cw0.stop();
+    assert(cw0.workers.status().state === 'stopped', 'stop() closes the workers\' listener too');
+  }
+
   process.stdout.write('Try again: one reload at a time\n');
   let reloads = 0;
   let release = null;
