@@ -371,6 +371,10 @@ test("the guard's ceiling is exactly the policy's read and draft tools", () => {
     CEILING.flatMap((entry) => entry.requiredArgs.map((rule) => [rule.tool, [...rule.args]])),
     APPS.flatMap((app) => app.argRules.map((rule) => [app.toolPrefix + rule.tool, [rule.arg]])),
   );
+  assert.deepEqual(
+    CEILING.flatMap((entry) => (entry.recipientTools || []).map((rule) => [rule.tool, [...rule.args], [...rule.otherArgs]])),
+    APPS.flatMap((app) => (app.recipientTools || []).map((rule) => [app.toolPrefix + rule.tool, [...rule.args], [...rule.otherArgs]])),
+  );
   for (const app of APPS) {
     for (const tool of app.neverTools) {
       assert.equal(CEILING.some((entry) => entry.tools.includes(app.toolPrefix + tool)), false, tool);

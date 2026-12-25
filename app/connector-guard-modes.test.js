@@ -106,7 +106,7 @@ const CALLS = [
   { what: 'a draft outside the folder', tool: `${DRIVE}create_file`, input: { parentId: 'root', title: 'Draft' }, want: 'deny' },
   { what: 'a never-allowed share tool', tool: `${DRIVE}share_file`, input: { fileId: 'f' }, want: 'deny' },
   { what: 'a never-allowed trash tool', tool: `${DRIVE}trash_file`, input: { fileId: 'f' }, want: 'deny' },
-  { what: 'an unlisted app', tool: 'mcp__claude_ai_Gmail__send_message', input: {}, want: 'deny' },
+  { what: 'an app not ticked in this pane (a Gmail send tool)', tool: 'mcp__claude_ai_Gmail__send_message', input: {}, want: 'deny' },
   { what: 'a look-alike tool name', tool: `${DRIVE}search_files_and_share`, input: {}, want: 'deny' },
   { what: 'a listed tool from another source', tool: `${DRIVE}search_files`, input: { query: 'q' }, server: { name: SERVER.name, source: 'user' }, want: 'deny' },
   { what: "a listed tool whose arguments aren't an object", tool: `${DRIVE}search_files`, input: 'x', want: 'deny' },

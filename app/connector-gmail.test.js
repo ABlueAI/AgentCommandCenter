@@ -184,7 +184,7 @@ test("a draft's answer and log line show Blue every recipient, in to, cc and bcc
   assert.equal(decision.permissionDecision, 'allow');
   assert.equal(
     decision.permissionDecisionReason,
-    'Draft allowed, to to: ana@example.com, cc: ben.lee+work@mail.example.org, bcc: cy@example.net. It stays in your Gmail drafts until you send it yourself.',
+    'Draft allowed (to: ana@example.com, cc: ben.lee+work@mail.example.org, bcc: cy@example.net). It stays in your Gmail drafts until you send it yourself.',
   );
   const [line] = logLines(env);
   assert.deepEqual(line.recipients, ['to: ana@example.com', 'cc: ben.lee+work@mail.example.org', 'bcc: cy@example.net']);
@@ -197,7 +197,7 @@ test('a draft with no recipients is allowed and says so', (t) => {
   const env = setup(t);
   const decision = call(env, `${GMAIL}create_draft`, { subject: 'Notes', body: 'x' });
   assert.equal(decision.permissionDecision, 'allow');
-  assert.match(decision.permissionDecisionReason, /to no recipients\./);
+  assert.match(decision.permissionDecisionReason, /^Draft allowed \(no recipients\)\./);
   assert.deepEqual(logLines(env)[0].recipients, []);
 });
 
@@ -216,6 +216,8 @@ test('a draft whose recipients are not plain addresses, or too many, is refused'
     { bcc: [`${'a'.repeat(65)}@example.com`] },
     { to: Array.from({ length: 21 }, (_, i) => `p${i}@example.com`) },
     { to: Array.from({ length: 10 }, (_, i) => `t${i}@example.com`), cc: Array.from({ length: 11 }, (_, i) => `c${i}@example.com`) },
+    { to: null },
+    { to: `${'a'.repeat(60)}@${Array.from({ length: 4 }, () => 'b'.repeat(60)).join('.')}.com` }, // 309 characters, over 254
   ];
   for (const args of bad) assertDenied(call(env, `${GMAIL}create_draft`, { ...args, subject: 's', body: 'b' }), JSON.stringify(args).slice(0, 80));
   const lines = logLines(env);
@@ -224,6 +226,39 @@ test('a draft whose recipients are not plain addresses, or too many, is refused'
   // Exactly the limit is allowed.
   const ok = call(env, `${GMAIL}create_draft`, { to: Array.from({ length: 20 }, (_, i) => `p${i}@example.com`) });
   assert.equal(ok.permissionDecision, 'allow');
+});
+
+test('an empty recipient list is allowed as no recipients', (t) => {
+  const env = setup(t);
+  const decision = call(env, `${GMAIL}create_draft`, { to: [], subject: 's', body: 'b' });
+  assert.equal(decision.permissionDecision, 'allow');
+  assert.deepEqual(logLines(env)[0].recipients, []);
+});
+
+test('a draft with an argument the guard does not check is refused by name, so no recipient slips past', (t) => {
+  const env = setup(t);
+  const bad = [
+    [{ recipients: ['x@example.com'] }, 'recipients'],
+    [{ raw: 'To: x@example.com\r\n\r\nhi' }, 'raw'],
+    [{ To: 'x@example.com' }, 'To'],
+    [{ to: ['ana@example.com'], replyTo: 'x@example.com' }, 'replyTo'],
+  ];
+  for (const [args, name] of bad) {
+    const decision = call(env, `${GMAIL}create_draft`, { ...args, subject: 's', body: 'b' });
+    assertDenied(decision, name);
+    assert.ok(decision.permissionDecisionReason.includes(`("${name}")`), decision.permissionDecisionReason);
+  }
+  const lines = logLines(env);
+  assert.equal(lines.length, bad.length);
+  assert.ok(lines.every((line) => line.result === 'refused' && !('recipients' in line)));
+});
+
+test("an address or link in a draft's subject is masked in the log", (t) => {
+  const env = setup(t);
+  call(env, `${GMAIL}create_draft`, { to: ['ana@example.com'], subject: 'Re: bo@example.org see https://example.com/x', body: 'b' });
+  const [line] = logLines(env);
+  assert.doesNotMatch(line.file, /bo@example\.org|https:/);
+  assert.match(line.file, /\[address\]/);
 });
 
 test('a Gmail tool from another connector, or another app\'s tool from Gmail, is refused', (t) => {

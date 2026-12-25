@@ -181,8 +181,9 @@ const GMAIL = deepFreeze({
   readTools: ['search_threads', 'get_thread', 'list_drafts', 'list_labels'],
   draftTools: ['create_draft'],
   argRules: [],
-  // The draft tools whose recipient arguments the guard checks and shows Blue.
-  recipientTools: [{ tool: 'create_draft', args: ['to', 'cc', 'bcc'] }],
+  // The draft tools whose recipient arguments (args) the guard checks and shows Blue; otherArgs are
+  // the only other arguments such a call may carry (the guard refuses any other by name).
+  recipientTools: [{ tool: 'create_draft', args: ['to', 'cc', 'bcc'], otherArgs: ['subject', 'body'] }],
   neverTools: ['label_message', 'label_thread', 'unlabel_message', 'unlabel_thread'],
 });
 

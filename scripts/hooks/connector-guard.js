@@ -83,7 +83,10 @@ const CEILING = Object.freeze([
     // The only tool that may name a recipient. Its recipient arguments are checked here, from this
     // fixed copy, never from the list file, so an edited list can't turn the check off.
     recipientTools: Object.freeze([
-      Object.freeze({ tool: 'mcp__claude_ai_Gmail__create_draft', args: Object.freeze(['to', 'cc', 'bcc']) }),
+      // `args` are its recipient arguments; `otherArgs` the only other arguments it may carry. Any
+      // other argument (a `recipients` list, a raw message with its own "To:" line, a `To` key) could
+      // name a recipient this check never reads, so it is refused by name.
+      Object.freeze({ tool: 'mcp__claude_ai_Gmail__create_draft', args: Object.freeze(['to', 'cc', 'bcc']), otherArgs: Object.freeze(['subject', 'body']) }),
     ]),
   }),
 ]);
@@ -93,10 +96,16 @@ const CEILING = Object.freeze([
 const MAX_DRAFT_RECIPIENTS = 20;
 const PLAIN_ADDRESS = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,63}$/;
 
-// The recipients a recipient tool's call names, or a refusal reason. An argument may be left out,
-// or be one address or a list of addresses; anything else is refused.
+// The recipients a recipient tool's call names, or a refusal reason. An argument outside the rule's
+// fixed recipient and other arguments is refused by name. A recipient argument may be left out, or
+// be one address or a list of addresses; anything else is refused.
 function draftRecipients(rule, args) {
   const recipients = [];
+  for (const name of Object.keys(args)) {
+    if (!rule.args.includes(name) && !rule.otherArgs.includes(name)) {
+      return { reason: `The draft has an argument Mako doesn't check ("${clean(name)}"), so Mako refused it: it could name a recipient you wouldn't see.` };
+    }
+  }
   for (const name of rule.args) {
     const value = own(args, name);
     if (value === undefined) continue;
@@ -282,7 +291,7 @@ function decide(list, input) {
       ...record,
       recipients: found.recipients,
       allowed: true,
-      reason: `Draft allowed, to ${shown}. It stays in your Gmail drafts until you send it yourself.`,
+      reason: `Draft allowed (${shown}). It stays in your Gmail drafts until you send it yourself.`,
     };
   }
   return { ...record, allowed: true, reason: 'Allowed by this pane\'s connected-apps list.' };
