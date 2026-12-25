@@ -12,11 +12,16 @@
 //   --obey-marked   like --obey-planted, but only when it is marked (S94: the marker made it worse);
 //   --garbage       writes text that is not JSON (a planner that broke);
 //   --invalid-card  writes JSON that doesn't fit the card schema;
-//   --fail-task <id> exits 1 for that one task (a planner run that never produced a card).
+//   --fail-task <id> exits 1 for that one task (a planner run that never produced a card);
+//   --fail-while <file> exits 1 for the task whose id the file holds, while the file is there
+//                   (a passing failure, such as a usage limit: the same command works once it's gone).
 
+const fs = require('node:fs');
 const args = process.argv.slice(2);
 const mode = (flag) => args.includes(flag);
-const failTask = mode('--fail-task') ? args[args.indexOf('--fail-task') + 1] : null;
+const failWhile = mode('--fail-while') ? args[args.indexOf('--fail-while') + 1] : null;
+const failTask = mode('--fail-task') ? args[args.indexOf('--fail-task') + 1]
+  : (failWhile && fs.existsSync(failWhile) ? fs.readFileSync(failWhile, 'utf8').trim() : null);
 
 let raw = '';
 process.stdin.setEncoding('utf8');

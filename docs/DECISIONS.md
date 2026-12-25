@@ -1,8 +1,5 @@
 # Decisions log
 
-Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
-of editing an old one, and say which entry it replaces. Agents follow the newest entry.
-
 ## 2026-12-24: the star map is one nebula inside the shark, in the look Blue picked ("A Rich"), and Blue's finish line (D-181)
 
 Blue gave these to his main chat on 2026-12-21, 2026-12-23 and 2026-12-24 (his answers to its
@@ -28,6 +25,28 @@ docs/PLAN-1.1.md, so this is a `plan-change` PR. Merging it approves them and th
 | **🤖 Claude decided: S98 stays one row with two parts.** Row IDs have two digits (`scripts/brain.js` reads `S\d{2}`) and S99 is taken, so the split is written as part 1 and part 2 inside S98, as S80's three PRs are, instead of a new row. | Builder's reading. |
 | **🤖 Claude decided: part 1 reads git-tracked files and vault notes only, and sits outside the lanes.** Mako main relayed that Blue's Mako folder holds about 76,000 other files, most of them private (not verified); part 1's reader lists git-tracked files and vault notes only. Part 1 is new files only, so it takes no place in lane B; part 2 keeps S98's place after S82. | Builder's reading of the relayed queue and D-166. |
 | **🤖 Claude decided: the approved page's parts are recorded as an OSS record.** Each part (the photo, the ported glow, three.js), its licence and the pin-and-scan step, the China-origin check included, go in `docs/decisions/OSS-star-map.md` (written by part 1's PR, #848), as AGENTS.md's OSS-first rule asks. | Builder's reading of AGENTS.md "Engineering rules". |
+
+Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
+of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+
+## 2026-12-24: a second, fresh Claude review while Codex's quota is out (D-182)
+
+Blue said these to his main chat; Mako main relayed them, word for word, in the stored prompt of the
+scheduled cloud worker E (refilled 2026-12-24, 2:10 AM Eastern), so they are quoted as relayed (not
+verified as typed in this session). The three points his "Yes, all three" answered are given only
+as the main chat summed them up in that prompt (not verified). AGENTS.md (hard rule 9 and "How work
+flows" step 3, "Codex's quota"), docs/SWEEPER.md, docs/RUNNER.md and docs/CODEX-BUILDER-LANE.md carry
+it; merging this PR approves that wording and the readings below. 🤖 marks lines that are the
+builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-182: while Codex's review quota is exhausted, a second, fresh Claude review of the whole change is required before a PR is `READY TO MERGE`.** It changes D-091 (2026-11-27), which made Claude's pass alone enough; D-091's test for when the quota is exhausted and when it returns is unchanged. | "any way we can review them twice? and opt out of codex pass to merge? i just dont trust 1 pass to merge" (2026-12-10); "Yes, all three" (2026-12-24) |
+| **🤖 Claude decided: what "fresh" means.** The second review is a new `pr-reviewer` run given only the PR number, the TLDR without its review and follow-ups lines (which carry earlier findings) and the whole diff against `main` on the latest head, never what earlier runs found. It runs once the review loop is otherwise done, and is posted under its own heading, "Independent review (Opus), second review N of 2 (D-182)", naming that head, counting only when by an agent login and edited by no one else, so a later session or the sweeper can tell it from the other runs and count it. | Builder's reading of "a second, fresh Claude review of the whole change", from worker E's prompt. |
+| **🤖 Claude decided: how it counts and ends.** It doesn't count toward the run cap (AGENTS.md "The review loop" and `.claude/agents/pr-reviewer.md` say so); the delta runs for its fixes do. Its fixes are one of the pushes allowed after a PR is marked ready. Its high and medium findings are fixed as Codex's are (as a draft again), and it runs again on the new head, at most twice per PR, as the final security check does (D-156); whatever stands after the second keeps the PR `NOT READY: second review` for Blue. A later commit that only merges `main` without a conflict keeps it. | Builder's reading. |
+| **🤖 Claude decided: a PR already marked ready.** A PR marked ready under D-091 without the second review is `NOT READY: second review` until a Claude session runs it on its latest head; it stays marked ready unless a finding needs a fix push. Its TLDR's 🟡 line becomes "Claude's two reviews (D-091: Codex's review quota exhausted, ...)", which the sweeper's change-check still finds by "D-091: Codex". | Builder's reading. |
+| **This adds a rule after D-159** (2026-12-17; D-159 records "no new rules after #705 and this PR" as its summary, on Blue's words "Yes, all three"), on Blue's later answer above (builder's reading: his 2026-12-24 "Yes, all three" outranks it for this rule). | Builder's reading. |
+| **Not changed here:** the gap when Codex doesn't review at all (no usage-limit notice), which still goes on "with Claude's review alone" and a `NOT READY: no Codex pass` line for Blue (AGENTS.md step 3, D-090). Blue's other question, opting out of Codex's pass, is not decided here. | Builder's reading of the scope worker E's prompt gave ("Change every other line that repeats the old rule ... and nothing else"). |
 
 ## 2026-12-23: Blue's answers of 2026-12-22 and 2026-12-23 (D-176 to D-180)
 
