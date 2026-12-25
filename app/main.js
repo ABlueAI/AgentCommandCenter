@@ -878,7 +878,7 @@ app.whenReady().then(() => {
   // S96: nothing is remembered as on: files a crashed run left for an apps pane are removed.
   // Start-up runs before the window exists, so the line is queued for main-error (noteCredential).
   if (appsProfileHeld()) { const cleared = appsPaneController().clearLive(); if (!cleared.ok) noteCredential(`apps pane: ${cleared.error}`); }
-  else noteCredential(`apps pane: ${APPS_PROFILE_BUSY} The connected apps' files were left as they are.`);
+  else noteCredential(`apps pane: ${appsProfileBusy()} The connected apps' files were left as they are.`);
   // S84: the morning brief and evening summary check (start-up, then every minute).
   stopDailyNotes = dailyNotes.start();
   // S79: the safe phrase reads its hash and checks it against the digest on record. A problem is
@@ -3643,7 +3643,14 @@ const appsPaneIds = new Map();
 // Queue item 9: only the Mako holding the profile lock (session memory's lease) touches the
 // connected apps' files. A second Mako on the same profile clears nothing, saves no app choice and
 // opens no apps pane, and says so in plain words.
-const APPS_PROFILE_BUSY = 'Another Mako is already open on this profile, so this one leaves connected apps alone. Close the other Mako, then start this one again.';
+// The message comes from the lease's own reason: only a busy lock means another Mako is open.
+function appsProfileBusy() {
+  if (sessionMemoryLease?.reason === 'session-memory-profile-in-use') {
+    return 'Another Mako is already open on this profile, so this one leaves connected apps alone. Close the other Mako, then start this one again.';
+  }
+  const cause = sessionMemoryLease?.cause ? ` (${sessionMemoryLease.cause})` : '';
+  return `Mako couldn't take this profile's lock${cause}, so it leaves connected apps alone. Close Mako and start it again.`;
+}
 function appsProfileHeld() { return sessionMemoryLease?.ok === true; }
 function refuseAppsPane(id, message) {
   pendingPaneIds.delete(id);
@@ -3700,7 +3707,7 @@ function closeAppsPanesFromMain(keys) {
   return closed;
 }
 handleTrustedIpc('apps-choice-save', async (req) => {
-  if (!appsProfileHeld()) return { ok: false, error: `${APPS_PROFILE_BUSY} Your app choice was not saved.` };
+  if (!appsProfileHeld()) return { ok: false, error: `${appsProfileBusy()} Your app choice was not saved.` };
   const res = await appsPaneController().saveChoice(req);
   if (!res || res.ok !== true) return res;
   const { closePanes, ...rest } = res;
@@ -3711,7 +3718,7 @@ handleTrustedIpc('apps-pane-open', async (id, req) => {
   if (!appsPaneController().takeGesture('open')) {
     return refuseAppsPane(id, 'Only your own click on "Open apps pane" in Mako opens the apps pane.');
   }
-  if (!appsProfileHeld()) return refuseAppsPane(id, APPS_PROFILE_BUSY);
+  if (!appsProfileHeld()) return refuseAppsPane(id, appsProfileBusy());
   if (!pendingPaneIds.has(id)) return refuseAppsPane(id, 'Mako has no reserved pane for it.');
   if (ptys.has(id) || appsPaneIds.has(id)) return refuseAppsPane(id, 'That pane is already running.');
   const key = `apps-${id}`;

@@ -439,6 +439,8 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     const clearAt = ready.indexOf('appsPaneController().clearLive()');
     assert(leaseAt !== -1 && clearAt !== -1 && leaseAt < clearAt && /if \(appsProfileHeld\(\)\) \{ const cleared = appsPaneController\(\)\.clearLive\(\);/.test(ready),
       'wiring: start-up takes the profile lock first and clears the apps\' files only while it holds it');
+    assert(/\n  else noteCredential\(`apps pane: \$\{appsProfileBusy\(\)\} The connected apps' files were left as they are\.`\);/.test(ready),
+      'wiring: start-up without the profile lock says why in main-error');
     assert((main.match(/acquireProfileLease\(/g) || []).length === 1, 'wiring: the profile lock is taken once');
     const quit = main.slice(main.indexOf("app.on('before-quit', () => {\n  if (!appsProfileHeld()) return;"));
     assert(quit.length > 0 && quit.indexOf('if (!appsProfileHeld()) return;') < quit.indexOf('clearLive()'), 'wiring: quitting without the profile lock clears nothing');
