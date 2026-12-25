@@ -836,10 +836,13 @@
     // node stays on the stage marked "snoozed until ...", and the right panel's "Waiting on you"
     // list still names it. The snooze lasts only for that one question: it ends when the time is up,
     // when the pane asks something else or stops waiting, or when it is closed. A permission request
-    // is never snoozed (its card has no Snooze), so it can't be hidden while it waits.
+    // is never snoozed (its card has no Snooze), so it can't be hidden while it waits. The column
+    // names every snoozed question in one line, so a folded group or a long list never hides one.
     const SNOOZE_MIN = 15;
     const snoozes = new Map(); // pane id -> { since, sig, until }
-    function isQuestion(task) { return !!task && task.state === 'needs' && !(task.prompt && task.prompt.kind === 'permission'); }
+    // Only a menu Mako read as a question: a waiting pane whose menu it couldn't read (it may be a
+    // permission request), a failed pane and a stalled one are never snoozed.
+    function isQuestion(task) { return !!task && task.state === 'needs' && !!task.prompt && task.prompt.kind === 'question'; }
     function snoozedUntil(task) {
       const s = snoozes.get(task.id);
       if (!s) return null;
@@ -854,7 +857,7 @@
       const cur = st.history.get(id);
       const sig = promptSignature(task.prompt);
       if (!isQuestion(task) || !isQuestion(cur) || cur.since !== task.since || promptSignature(cur.prompt) !== sig) {
-        notice('Not snoozed: only a question still waiting on you can be snoozed (not-a-question).');
+        notice('Not snoozed: only a question Mako could read and that still waits on you can be snoozed; a menu it can\'t read may be a permission request (not-a-question).');
         render();
         return { ok: false, reason: 'not-a-question' };
       }
@@ -931,7 +934,8 @@
             deny: (_t, _a, e) => (isBlueClick(e) ? act('deny', task.id, sig) : refuseNotBlue()),
             answer: (_t, answerId, e) => (isBlueClick(e) ? act('answer', task.id, sig, answerId) : refuseNotBlue()),
             // S18: Snooze sends nothing to the pane, so any click may set it (snoozeTask above).
-            ...(isQuestion(task) ? { snooze: () => snoozeTask(task.id) } : {}),
+            // A card in the question layout whose menu Mako couldn't read gets the refusal with its reason.
+            snooze: () => snoozeTask(task.id),
             // #836: Interrupt sends Esc, so it takes Blue's own click too, like the control room's (#833).
             interrupt: (_t, _a, e) => (isBlueClick(e) ? act('interrupt', task.id, '') : refuseNotBlue('interrupt')),
             openPane: () => openPane(task.id),
@@ -1167,9 +1171,10 @@
 
       // Cards: one per pane waiting on a prompt, most urgent first.
       while (cards.firstChild) cards.removeChild(cards.firstChild);
+      const snoozedNow = [];
       for (const task of orderTasks(st.tasks)) {
         if (task.state !== 'needs') continue;
-        if (snoozedUntil(task) !== null) continue;
+        if (snoozedUntil(task) !== null) { snoozedNow.push(task); continue; }
         if (task.prompt) { cards.appendChild(promptCard(task)); continue; }
         if (task.status !== 'attention') continue;
         // Waiting on Blue, but no menu Mako can read: say so, and offer only the pane.
@@ -1181,6 +1186,7 @@
         c.appendChild(b);
         cards.appendChild(c);
       }
+      if (snoozedNow.length) cards.appendChild(h(doc, 'p', 'mk-meta mk-snoozed-line', `${snoozedNow.length} question${snoozedNow.length === 1 ? '' : 's'} snoozed: ${snoozedNow.map((x) => `${x.title} until ${clock(snoozedUntil(x))}`).join(', ')}`, { id: 'makoSnoozedLine' }));
       if (st.tasks.length && st.tasks.every((x) => x.status === 'unknown')) {
         cards.appendChild(h(doc, 'p', 'mk-meta mk-status-note', 'Pane status isn\'t reporting, so the stage can\'t show who needs you. Check "Claude status" in the control room\'s terminal bar.', { id: 'makoStatusNote' }));
       }
