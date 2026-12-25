@@ -13,11 +13,24 @@
 //                                commit alone, and the one plain line saying GitHub could not be read;
 //   4. four-4-crew-task.png      a crew's Builder pane, whose stub `claude` prints the opening message
 //                                it was started with: the crew's task.
+// And the brain tab's stage view (Blue, 2026-12-23: "i need the ability to hid the shark"), picked in
+// the brain tab's own top bar, one picture of each choice:
+//   5. five-shark.png, five-glow.png, five-stars.png  the shark with its stars and glow, the stars and
+//                                glow alone, the stars alone; with the shark hidden the Mako button
+//                                still opens "What Mako knows", a pane's box stays on top and
+//                                clickable, reduced motion still holds the picture still, and the
+//                                choice holds after a restart.
+// And the shark's inner glow, set on the Settings page's real colour pickers and slider
+// (Blue, 2026-12-19: "so i can set the internal glow color and appearance to be hidden /100% transparent"):
+//   6. six-glow-dusk.png, six-settings.png, six-glow-hidden.png, six-glow-blue.png  Dusk's glow, the
+//                                Shark section at 0%, the shark with the glow hidden, and a blue glow
+//                                at 150%; each reaches the running shark, and the glow holds after a restart.
 // Every check fails the run visibly; nothing is skipped. CI runs it on Windows (the e2e job).
 
 const fs = require('fs');
 const path = require('path');
 const { runScenario, verdict, oneLine } = require('./cut-checks.js');
+const { openView } = require('./cut-check-scenarios.js');
 
 const SUMMARY_LINES = 45;
 const LAST_LINE = 'S99 waits for Blue on the apps guard';
@@ -245,9 +258,155 @@ const SCENARIO = {
         await shot(m, 'four-2-shark-click.png');
       }
     }
+    // ---- 5. the stage view: hide the shark ----
+    if (drawn) {
+      // A plain shell pane, so the stage has a box to read and click with the shark hidden.
+      await m.page.click('#makoTab-control');
+      await openView(m, 'terminals');
+      await m.page.click('#newTermShell');
+      const paneUp = await m.waitFor(() => !!document.querySelector('#terminalGrid .xterm, #terminalDock .xterm'), null, 'a shell pane', STEP_MS).then(() => true, () => false);
+      ctx.check('5: a shell pane opened, for a box on the stage', paneUp);
+      await m.page.click('#makoTab-brain');
+      const nodeUp = await m.waitFor(() => !!document.querySelector('#makoStageField .mk-node[data-task]'), null, 'its box on the stage', STEP_MS).then(() => true, () => false);
+      ctx.check('5: the pane has its box on the stage', nodeUp);
+      if (!(await m.page.evaluate(() => document.getElementById('makoKnows').hidden))) await m.page.click('#makoShark');
+      const want = { shark: { shark: true, glow: true, stars: true }, glow: { shark: false, glow: true, stars: true }, stars: { shark: false, glow: false, stars: true } };
+      const options = await m.page.$$eval('#makoStageLook option', (os) => os.map((o) => [o.value, o.textContent]));
+      ctx.check('5: the brain tab\'s top bar offers the three choices', JSON.stringify(options) === JSON.stringify([['shark', 'Shark, stars and glow'], ['glow', 'Stars and glow'], ['stars', 'Stars only']]), JSON.stringify(options));
+      for (const view of ['shark', 'glow', 'stars']) {
+        await m.page.selectOption('#makoStageLook', view);
+        const shown = await m.waitFor((w) => JSON.stringify(sharkRenderer.settings().show) === w, JSON.stringify(want[view]), `the ${view} view`, 5000).then(() => true, () => false);
+        ctx.check(`5 (${view}): the drawing takes it`, shown, JSON.stringify(await m.page.evaluate(() => sharkRenderer.settings().show)));
+        // The stage's top bar keeps every control inside the stage (it wraps rather than spill).
+        const inside = await m.page.evaluate(() => {
+          const s = document.getElementById('makoStage').getBoundingClientRect();
+          return [...document.querySelectorAll('#makoStage .mk-stage-top > *')].every((n) => { const r = n.getBoundingClientRect(); return r.left >= s.left - 1 && r.right <= s.right + 1; });
+        });
+        ctx.check(`5 (${view}): the top bar's controls stay inside the stage`, inside);
+        // The picture shows the picker in the stage's top bar, above the stage.
+        await m.page.evaluate(() => document.getElementById('makoStageLook').scrollIntoView({ block: 'start' }));
+        await new Promise((r) => setTimeout(r, 600));
+        await shot(m, `five-${view}.png`);
+        // The same scan of the canvas finds the body with the shark shown, and none with it hidden.
+        const hit = await m.page.evaluate(() => {
+          const r = document.querySelector('.mk-shark-canvas').getBoundingClientRect();
+          let tried = 0;
+          for (let y = r.top + 4; y < r.bottom - 4; y += 6) for (let x = r.left + 4; x < r.right - 4; x += 6) { tried += 1; if (sharkRenderer.hitShark(x, y)) return { found: true, tried }; }
+          return { found: false, tried };
+        });
+        if (view === 'shark') { ctx.check('5 (shark): the scan finds the shark\'s body to click', hit.found === true, JSON.stringify(hit)); continue; }
+        ctx.check(`5 (${view}): the hidden shark has no body to click`, hit.found === false && hit.tried > 1000, JSON.stringify(hit));
+        // The Mako button: one visible click opens "What Mako knows", a second closes it.
+        const visible = await m.page.isVisible('#makoShark');
+        await m.page.click('#makoShark');
+        const opened = await m.waitFor(() => document.getElementById('makoKnows').hidden === false, null, 'the panel', 5000).then(() => true, () => false);
+        ctx.check(`5 (${view}): the Mako button shows and one click on it opens "What Mako knows"`, visible && opened);
+        await m.page.click('#makoShark');
+        const closed = await m.waitFor(() => document.getElementById('makoKnows').hidden === true, null, 'the panel to close', 5000).then(() => true, () => false);
+        ctx.check(`5 (${view}): a second click on the Mako button closes it`, closed);
+        if (nodeUp) {
+          // The box is on top where it is drawn (nothing covers it) and a click focuses it.
+          const top = await m.page.evaluate(() => {
+            const n = document.querySelector('#makoStageField .mk-node[data-task]');
+            const r = n.getBoundingClientRect();
+            const at = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+            return !!at && n.contains(at) && r.width > 40 && r.height > 16;
+          });
+          ctx.check(`5 (${view}): the pane's box is on top and readable`, top);
+          // Back to Right now first, so the click below is what brings the box into focus.
+          if (await m.page.$('[data-action="backToRightNow"]')) await m.page.click('[data-action="backToRightNow"]');
+          const unfocused = await m.waitFor(() => !document.querySelector('#makoStageField .mk-node-focus'), null, 'no box in focus', 5000).then(() => true, () => false);
+          ctx.check(`5 (${view}): before the click no box is in focus`, unfocused);
+          await m.page.click('#makoStageField .mk-node[data-task]');
+          const focused = await m.waitFor(() => !!document.querySelector('#makoStageField .mk-node-focus'), null, 'the box in focus', 5000).then(() => true, () => false);
+          ctx.check(`5 (${view}): a click on the box brings it into focus`, focused);
+        }
+      }
+      // Reduced motion: a change still redraws once, then the picture holds still.
+      await m.page.emulateMedia({ reducedMotion: 'reduce' });
+      await m.page.selectOption('#makoStageLook', 'shark');
+      // An element screenshot captures whatever covers the canvas, and a focused box's words can
+      // change over it, so the pictures mask the boxes and the top bar (Playwright paints them one
+      // flat colour) and the pointer stays off the stage: what is compared is the canvas itself.
+      await m.page.mouse.move(1, 1);
+      await new Promise((r) => setTimeout(r, 800));
+      const cover = { mask: [m.page.locator('#makoStageField .mk-node'), m.page.locator('#makoStage .mk-stage-top')], timeout: 10000 };
+      const canvas = m.page.locator('.mk-shark-canvas');
+      const a = await canvas.screenshot(cover);
+      await m.page.selectOption('#makoStageLook', 'stars');
+      await new Promise((r) => setTimeout(r, 800));
+      const b = await canvas.screenshot(cover);
+      await new Promise((r) => setTimeout(r, 1500));
+      const c = await canvas.screenshot(cover);
+      ctx.check('5: under reduced motion a change of view still redraws', !a.equals(b));
+      ctx.check('5: under reduced motion the stars-only picture holds still', b.equals(c));
+      await m.page.emulateMedia({ reducedMotion: null });
+
+      // ---- 6. the inner glow, set on the Settings page (Blue, 2026-12-19: "so i can set the
+      // internal glow color and appearance to be hidden /100% transparent") ----
+      await m.page.selectOption('#makoStageLook', 'shark');
+      await m.page.mouse.move(1, 1);
+      const glowShot = async () => { await new Promise((r) => setTimeout(r, 800)); return canvas.screenshot(cover); };
+      const before = await glowShot();
+      await shot(m, 'six-glow-dusk.png');
+      const openSettings = async () => {
+        await m.page.click('#makoSettingsOpen');
+        await m.waitFor(() => !document.getElementById('makoSettings').hidden, null, 'the Settings page', 5000);
+        await m.page.evaluate(() => document.getElementById('makoSettings-shark').scrollIntoView({ block: 'start' }));
+      };
+      const closeSettings = async () => {
+        await m.page.click('#makoSettingsClose');
+        await m.waitFor(() => document.getElementById('makoSettings').hidden, null, 'the Settings page to close', 5000);
+        await m.page.mouse.move(1, 1);
+      };
+      const core = () => m.page.evaluate(() => { const s = sharkRenderer.settings(); return { hot: s.hot, deep: s.deep, core: s.core }; });
+      await openSettings();
+      const inputs = await m.page.evaluate(() => ['makoSharkGlowHot', 'makoSharkGlowDeep', 'makoSharkGlowStrength'].map((id) => { const n = document.getElementById(id); return n ? [n.type, n.value] : null; }));
+      ctx.check('6: the Shark section has the glow\'s two colours and its strength, on Dusk\'s', JSON.stringify(inputs) === JSON.stringify([['color', '#ffb04a'], ['color', '#ff5a6a'], ['range', '100']]), JSON.stringify(inputs));
+      await m.page.fill('#makoSharkGlowStrength', '0');
+      const hidden = await m.waitFor(() => sharkRenderer.settings().core === 0, null, 'core 0', 5000).then(() => true, () => false);
+      const said = await m.page.textContent('#makoSharkGlowStrengthText');
+      ctx.check('6: strength 0 on the real slider reaches the running shark (core 0) and says hidden', hidden && said === '0% (hidden)', `${JSON.stringify(await core())} ${said}`);
+      await shot(m, 'six-settings.png');
+      await closeSettings();
+      const off = await glowShot();
+      await shot(m, 'six-glow-hidden.png');
+      ctx.check('6: with the glow at 0% the shark is drawn differently from Dusk\'s glow', !before.equals(off));
+      await openSettings();
+      await m.page.fill('#makoSharkGlowStrength', '150');
+      await m.page.fill('#makoSharkGlowHot', '#40a8ff');
+      await m.page.fill('#makoSharkGlowDeep', '#7a3cff');
+      const blue = await m.waitFor(() => { const s = sharkRenderer.settings(); return s.hot === '#40a8ff' && s.deep === '#7a3cff' && s.core === 1.13; }, null, 'the blue glow', 5000).then(() => true, () => false);
+      ctx.check('6: the colour pickers and 150% reach the running shark', blue, JSON.stringify(await core()));
+      await closeSettings();
+      const coloured = await glowShot();
+      await shot(m, 'six-glow-blue.png');
+      ctx.check('6: the blue glow is drawn differently from the hidden one', !coloured.equals(off));
+      // Back to stars only, the view 5's restart check expects.
+      await m.page.selectOption('#makoStageLook', 'stars');
+      await new Promise((r) => setTimeout(r, 400));
+    }
     const pageErrors = m.pageErrors.slice();
     ctx.check('no uncaught error in the page', pageErrors.length === 0, pageErrors.join(' | '));
     await m.close();
+    if (drawn) {
+      // 5: the choice holds after a restart.
+      let stored = null;
+      try { stored = ctx.readSettings().uiSharkView; } catch (e) { stored = `unreadable: ${e.message}`; }
+      ctx.check('5: settings.json holds uiSharkView "stars"', stored === 'stars', stored);
+      const m2 = await ctx.launch({ tempDir: path.join(ctx.paths.root, 'tmp'), softwareGl: true });
+      await m2.page.click('#makoTab-brain');
+      const held = await m2.waitFor(() => typeof sharkRenderer !== 'undefined' && !!sharkRenderer && document.getElementById('makoStageLook').value === 'stars'
+        && sharkRenderer.settings().show.shark === false && sharkRenderer.settings().show.glow === false, null, 'the saved view', STEP_MS).then(() => true, () => false);
+      ctx.check('5: after a restart the brain tab opens on stars only, and the shark is drawn that way', held);
+      let glow = null;
+      try { glow = ctx.readSettings().uiSharkGlow; } catch (e) { glow = `unreadable: ${e.message}`; }
+      ctx.check('6: settings.json holds the blue glow at 150%', JSON.stringify(glow) === JSON.stringify({ hot: '#40a8ff', deep: '#7a3cff', strength: 150 }), JSON.stringify(glow));
+      const glowHeld = await m2.waitFor(() => { const s = sharkRenderer.settings(); return s.hot === '#40a8ff' && s.deep === '#7a3cff' && s.core === 1.13; }, null, 'the saved glow', STEP_MS).then(() => true, () => false);
+      ctx.check('6: after a restart the shark is drawn with the saved glow', glowHeld);
+      ctx.check('no uncaught error in the page after the restart', m2.pageErrors.length === 0, m2.pageErrors.join(' | '));
+      await m2.close();
+    }
   },
 };
 
