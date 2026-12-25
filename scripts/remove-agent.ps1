@@ -249,6 +249,22 @@ foreach ($link in $links) {
 
 & $GitExe -c core.fsmonitor=false worktree remove $worktreePath
 if ($LASTEXITCODE -ne 0) {
+    # Git drops its record of a worktree even when deleting its files fails part way, so links are put
+    # back only while Git still lists the folder and the folder is there, as the new path does
+    # (app/agent-remove.js, cutAndRemove). Otherwise nothing is made inside a half-deleted folder.
+    $listed = $null
+    $listing = @(& $GitExe -C $repoRoot worktree list --porcelain)
+    if ($LASTEXITCODE -eq 0) {
+        $listed = @($listing | Where-Object { "$_".StartsWith('worktree ') } | ForEach-Object {
+            try { [System.IO.Path]::GetFullPath("$_".Substring(9)).TrimEnd('\', '/') } catch { "$_".Substring(9) }
+        }) -contains $rootFull
+    }
+    if ($listed -ne $true -or -not [System.IO.Directory]::Exists($rootFull)) {
+        $record = if ($null -eq $listed) { 'Git''s list of worktrees could not be read' } elseif ($listed) { 'Git still lists it' } else { 'Git no longer lists it' }
+        $files = if ([System.IO.Directory]::Exists($rootFull)) { 'the folder is still there' } else { 'the folder is gone' }
+        $cutText = if ($cut.Count -gt 0) { " No link was put back; these links are cut: $($cut -join ', ')." } else { '' }
+        throw "Could not remove the worktree, and Git may have removed part of it: $record, and $files. Close what holds it, then check the folder and ""git worktree list"" by hand.$cutText Worktree: $worktreePath"
+    }
     # Git refused and the folder stays, so each link cut above is put back as it was: same kind
     # (junction or symbolic link), same target, read again after it is made. One that can't be made,
     # or reads back different, is named as still cut; a wrong one is cut again first, and one that
