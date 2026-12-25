@@ -41,6 +41,9 @@ const BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
 // Credentials must never reach the vault repository, private or not (the vault's own AGENTS.md:
 // "No secrets here either"). Each pattern is a well-known token shape; a hit refuses the write.
 const SECRET_PATTERNS = [
+  // A PuTTY key file of version 3 or later (PuTTYgen's default since PuTTY 0.75) starts
+  // "PuTTY-User-Key-File-3: <algorithm>", which the PEM pattern below never matches (issue #977).
+  { name: 'PuTTY key file', re: /PuTTY-User-Key-File-[3-9]:/ },
   { name: 'GitHub token', re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b/ },
   { name: 'GitHub fine-grained token', re: /\bgithub_pat_[A-Za-z0-9_]{30,}\b/ },
   { name: 'Anthropic key', re: /\bsk-ant-[A-Za-z0-9_-]{20,}/ },

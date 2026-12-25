@@ -141,6 +141,20 @@ test('a private key is masked whole, from its header line to its END line, not o
   assert.equal(two.text, '[secret masked: Private Key]\nbetween\n[secret masked: Private Key]');
 });
 
+test('a PuTTY key file of version 3 is masked whole, which upstream\'s version 2 header misses (issue #977)', () => {
+  const head = ['PuTTY-User-Key-File-3', ' ssh-ed25519'].join(':');
+  const ppk = `${head}\nEncryption: none\nComment: eddsa-key-20261225\nPublic-Lines: 2\n${'A'.repeat(64)}\nPrivate-Lines: 1\n${'B'.repeat(48)}\nPrivate-MAC: ${'c'.repeat(64)}`;
+  const upstreamOnly = createSecretMasker({ detectors: DETECTORS, entropy: false });
+  assert.equal(upstreamOnly.find(ppk).length, 0, 'the gap this closes');
+  const masker = createSecretMasker();
+  const r = masker.mask(`here is my key:\n${ppk}`);
+  assert.equal(r.valid, false);
+  assert.equal(r.text, 'here is my key:\n[secret masked: Private Key]', 'from the header line to the end, private lines included');
+  // Version 2 still masks as before; the name in prose, with no colon, is left alone.
+  assert.equal(masker.mask(`${['PuTTY-User-Key-File-2', ' ssh-rsa'].join(':')}\nPrivate-Lines: 1\nQQ`).text, '[secret masked: Private Key]');
+  assert.equal(masker.mask('PuTTYgen writes PuTTY-User-Key-File-3 files by default').valid, true);
+});
+
 test('Mako\'s own detectors mask Anthropic keys and OpenAI project keys, which upstream misses', () => {
   const ant = `sk-ant-api03-${'A'.repeat(93)}AA`;
   const oai = `sk-proj-${'A'.repeat(40)}`;
@@ -150,7 +164,7 @@ test('Mako\'s own detectors mask Anthropic keys and OpenAI project keys, which u
   const masker = createSecretMasker();
   assert.equal(masker.mask(`use ${ant} please`).text, 'use [secret masked: Anthropic API Key] please');
   assert.equal(masker.mask(`use ${oai}`).text, 'use [secret masked: OpenAI API Key]');
-  assert.deepEqual(MAKO_DETECTORS.map((d) => d.class), ['MakoAnthropicKeyDetector', 'MakoOpenAIProjectKeyDetector']);
+  assert.deepEqual(MAKO_DETECTORS.map((d) => d.class), ['MakoAnthropicKeyDetector', 'MakoOpenAIProjectKeyDetector', 'MakoPuttyKeyFileDetector']);
   // The other key forms, and a key right after an underscore (an env-style name).
   for (const k of [`sk-ant-admin01-${'B'.repeat(40)}`, `sk-svcacct-${'C'.repeat(40)}`, `sk-admin-${'D'.repeat(40)}`]) {
     assert.equal(masker.mask(`k ${k}`).valid, false, `${k.slice(0, 12)} is masked`);
