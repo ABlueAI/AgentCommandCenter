@@ -177,6 +177,20 @@ test('core: credentials are refused in any field', () => {
   assert.deepEqual(core.findSecrets('sk-proj-' + 'b'.repeat(40)), ['OpenAI-style key']);
   assert.deepEqual(core.findSecrets('xoxb-' + '1'.repeat(12)), ['Slack token']);
   assert.deepEqual(core.findSecrets('sk-short and xoxb-short'), [], 'short look-alikes are not credentials');
+  // The private-key shapes the PEM pattern missed, from the Composer's generated list (assembled
+  // here so no key-shaped text sits in the repository).
+  for (const header of [['-----BEGIN PGP', 'PRIVATE KEY BLOCK-----'], ['---- BEGIN SSH2', 'ENCRYPTED PRIVATE KEY ----'], ['PuTTY-User-Key-File-2:', 'ssh-rsa'], ['-----BEGIN', 'PRIVATE KEY-----'], ['-----BEGIN ENCRYPTED', 'PRIVATE KEY-----']]) {
+    const t = header.join(' ');
+    assert.deepEqual(core.findSecrets(`key:\n${t}\nAAAA`), ['private key'], t);
+    assert.throws(() => core.buildNoteData({ title: 'x', task: 't', project: 'Mako', date: '2026-12-03', decisions: [`kept ${t}`] }), (e) => e.code === 'SECRET', t);
+  }
+  assert.deepEqual(core.findSecrets('a public key: -----BEGIN PUBLIC KEY-----'), [], 'a public key is not a credential');
+  // A header only named in prose is not a key, so a note about keys never blocks the sync.
+  assert.deepEqual(core.findSecrets('the BEGIN RSA PRIVATE KEY header and a PuTTY-User-Key-File-2 file'), [], 'a header named in prose is not refused');
+  // The sync's and the push's file scan (findSecretsInBuffer) refuse the new shapes, in UTF-8 and UTF-16.
+  const pgp = ['-----BEGIN PGP', 'PRIVATE KEY BLOCK-----'].join(' ');
+  assert.deepEqual(core.findSecretsInBuffer(Buffer.from(`x\n${pgp}\n`, 'utf8')), ['private key']);
+  assert.deepEqual(core.findSecretsInBuffer(Buffer.from(`x\n${pgp}\n`, 'utf16le')), ['private key']);
 });
 
 test('core: text is cleaned to one bounded line without controls, bidi marks or HTML comments', () => {
@@ -186,6 +200,12 @@ test('core: text is cleaned to one bounded line without controls, bidi marks or 
   assert.equal(core.cleanLine('a <!-- hidden --!> b'), 'a b', 'a comment ended by "--!>" is removed too');
   assert.doesNotMatch(core.cleanLine('a --!> b <!-- c'), /<!--|--!?>/);
   assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', next: Array(21).fill('x') }), /At most 20/);
+  // A decision over 600 characters is refused, never cut and saved shorter.
+  assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', decisions: ['d'.repeat(601)] }), (e) => /^Refused: a list item is 601 characters, over the 600 allowed\. Shorten it or split it in two\. Nothing was written\.$/.test(e.message), 'the refusal quotes none of the item');
+  const spaced = 'a' + ' '.repeat(50) + 'b'.repeat(590);
+  assert.deepEqual(core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', decisions: [spaced] }).data.decisions, ['a ' + 'b'.repeat(590)], 'the length counts after cleaning');
+  assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', next: ['n'.repeat(700)] }), /over the 600 allowed/);
+  assert.deepEqual(core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', decisions: ['d'.repeat(600)] }).data.decisions, ['d'.repeat(600)], 'exactly 600 characters is kept whole');
   assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-02-30' }), /Not a date/);
   assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', sources: ['javascript:alert(1)'] }), /https:\/\/ link/);
   assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', status: 'done' }), /--status/);

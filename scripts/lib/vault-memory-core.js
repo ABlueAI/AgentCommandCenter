@@ -48,8 +48,31 @@ const SECRET_PATTERNS = [
   { name: 'Google API key', re: /\bAIza[0-9A-Za-z_-]{35}\b/ },
   { name: 'AWS access key', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
   { name: 'Slack token', re: /\bxox[abprs]-[A-Za-z0-9-]{10,}/ },
-  { name: 'private key', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
+  { name: 'private key', re: privateKeyPattern() },
 ];
+
+// Every private-key header the Composer's secret scan knows (detect-secrets' PrivateKeyDetector,
+// generated into app/composer/llm-guard/secret-patterns.js), plus the PEM form this check always
+// had. The generated list adds the shapes the PEM form misses: a PGP key block ("...PRIVATE KEY
+// BLOCK-----"), an SSH2 key ("---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----") and a PuTTY key file.
+// Upstream's patterns are bare names; here each must stand as a real header (a "BEGIN ..." name
+// between runs of four or five dashes, any other name followed by its colon), so a note that only
+// names a header in prose doesn't block the vault's sync. The list is read, never copied, so the
+// two checks can't drift; a missing list, or a pattern with flags this can't carry, fails loudly.
+function privateKeyPattern() {
+  const { DETECTORS } = require('../../app/composer/llm-guard/secret-patterns');
+  const det = DETECTORS.find((d) => d.class === 'PrivateKeyDetector');
+  if (!det || !Array.isArray(det.patterns) || !det.patterns.length) {
+    throw new Error('The private-key patterns are missing from app/composer/llm-guard/secret-patterns.js.');
+  }
+  const parts = det.patterns.map((p) => {
+    if (typeof p.source !== 'string' || !p.source || p.flags !== '') {
+      throw new Error(`A private-key pattern in app/composer/llm-guard/secret-patterns.js has flags or no source (${JSON.stringify(p.flags)}); the vault check can't carry it.`);
+    }
+    return p.source.startsWith('BEGIN ') ? `-{4,5} ?(?:${p.source}) ?-{4,5}` : `(?:${p.source}):`;
+  });
+  return new RegExp(['-----BEGIN [A-Z ]*PRIVATE KEY-----', ...parts].join('|'));
+}
 
 // A file's bytes, scanned whatever they are: as Latin-1 (every pattern is ASCII, so this finds
 // them in UTF-8, ANSI and the text runs of binary files such as PDFs), and, when the bytes hold a
@@ -112,9 +135,17 @@ function cleanLine(value, max = MAX_LINE) {
   return s.length > max ? s.slice(0, max - 1).trimEnd() + '…' : s;
 }
 
+// A list item (a decision, a next step, a source) is never cut: one over MAX_LINE characters is
+// refused, so nothing is saved shorter than it was given.
 function cleanList(values) {
   const list = (Array.isArray(values) ? values : values == null ? [] : [values])
-    .map((v) => cleanLine(v)).filter(Boolean);
+    .map((v) => {
+      const whole = cleanLine(v, Infinity);
+      if (whole.length > MAX_LINE) {
+        throw new Error(`Refused: a list item is ${whole.length} characters, over the ${MAX_LINE} allowed. Shorten it or split it in two. Nothing was written.`);
+      }
+      return whole;
+    }).filter(Boolean);
   if (list.length > MAX_ITEMS) throw new Error(`At most ${MAX_ITEMS} items per list (got ${list.length}).`);
   return list;
 }

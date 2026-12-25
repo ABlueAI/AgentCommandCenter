@@ -176,8 +176,9 @@ Toasts carry fixed text only, never a path, a title or vault text.
 ## Guards
 
 - **Credentials.** Every write is checked for credential-shaped text: GitHub, Anthropic, OpenAI,
-  Google, AWS and Slack tokens, and private keys. A note with one is refused before anything is
-  written. A sync or tidy refuses to commit a file with one, and pushes nothing. Every changed
+  Google, AWS and Slack tokens, and private keys (every header the Composer's secret scan knows:
+  PEM, PGP key blocks, SSH2 and PuTTY version 2 key files; a header only named in prose is not a
+  key). A note with one is refused before anything is written. A sync or tidy refuses to commit a file with one, and pushes nothing. Every changed
   file is read in full, whatever its size or encoding (UTF-8, UTF-16 and binary).
 - **Commits made by hand.** Before every pull and again before every push, the commits waiting to
   go up are checked: a file the sync never carries, a link or a submodule refuses the run, and
@@ -256,7 +257,9 @@ node scripts/vault-memory.js note --title "S48: Vault memory" --pr https://githu
 The note goes in the PR's project (its repository's name, or the folder the config's `projects`
 map gives it). Use `--task <branch or plan row> --project <name>` when there is no PR. Use
 `--json <file>` for longer notes; it takes the same fields: `title`, `pr`, `task`, `project`,
-`outcome`, `decisions`, `next`, `supersedes`, `sources`, `agent`, `branch` and `status`. To look
+`outcome`, `decisions`, `next`, `supersedes`, `sources`, `agent`, `branch` and `status`. Each
+decision, next step, supersedes key and source is at most 600 characters: a longer one is refused,
+never cut, so split it in two. To look
 something up, `node scripts/vault-memory.js recall <words> --project <name>` searches `Mako/Shared/`
 and your project's folder only. If it exits with anything but 0, put the exit code and
 its message in your final message. Exit code 3 means vault memory isn't set up on this PC; the
