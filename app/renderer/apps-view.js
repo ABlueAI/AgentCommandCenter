@@ -19,6 +19,8 @@
   const PANE_OPEN = 'Apps pane open; its header names the apps that are on. Close it to turn them off.';
   // After a window reload main still runs the apps pane, but this window has no tile for it.
   const PANE_RUNNING = 'An apps pane of this project is still running in Mako. Untick its apps to close it.';
+  // Only Google Drive needs a folder link: with Canva alone ticked, the screen asks for none.
+  const APPS_OFF = 'Apps are off. Tick an app and click Open apps pane. Google Drive also asks for the link of its drafts folder. Any order works.';
 
   function clean(text, max) {
     const s = typeof text === 'string' ? text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() : '';
@@ -28,8 +30,8 @@
   /**
    * deps: { document, api: { get(repo), save(req) }, getRepo(), openPane(repo), closePanes(ids),
    *         openLink(url), log(line) }
-   * Elements (index.html): #appsProject, #appsList, #appsDriveLink, #appsPaneOpen, #appsStatus,
-   * #appsConnectorsLink.
+   * Elements (index.html): #appsProject, #appsList, #appsDriveFolder (the Drive link and its label),
+   * #appsDriveLink, #appsPaneOpen, #appsStatus, #appsConnectorsLink.
    */
   function createAppsView(deps) {
     const doc = deps.document;
@@ -61,8 +63,16 @@
 
     function ticked() {
       const list = el('appsList');
-      if (!list) return [];
+      if (!list || typeof list.querySelectorAll !== 'function') return [];
       return Array.from(list.querySelectorAll('input[type="checkbox"]')).filter((b) => b.checked).map((b) => b.getAttribute('data-app'));
+    }
+
+    // The Drive folder field shows only while Google Drive is ticked (worker E's queue, 2026-12-24:
+    // "stop asking for the Google Drive link and folder when only Canva is ticked"). A saved link
+    // is kept, unseen, while Drive is unticked, so ticking it again brings the link back.
+    function showDriveFolder() {
+      const box = el('appsDriveFolder');
+      if (box) box.hidden = !ticked().includes(DRIVE_APP);
     }
 
     function folderLink(id) {
@@ -89,6 +99,7 @@
         row.appendChild(name);
         list.appendChild(row);
       }
+      showDriveFolder();
     }
 
     async function refresh() {
@@ -114,16 +125,25 @@
       // A ticked box means "allowed in an apps pane", never "on": after a restart, or once the last
       // apps pane is closed, the screen says no pane has them (Mako main's test, 2026-12-23).
       if (res.state === 'ok' || res.state === 'none') {
-        if (!saved.apps.length) status('Apps are off. Tick an app, paste the Drive folder link and click Open apps pane, in any order.');
+        if (!saved.apps.length) status(APPS_OFF);
         else if (openFor(repo)) status(PANE_OPEN);
         else status(res.paneOpen === true ? PANE_RUNNING : NO_PANE);
       }
       else status(res.notice || 'The saved choice could not be read; tick the apps again.', 'warn');
     }
 
+    // While Google Drive is unticked its field is hidden, so its text is never what is saved or
+    // compared: the saved link is (review run 1 on PR #926). A wrong link left in the hidden field
+    // then can't refuse a Canva tick with a message about a field Blue can't see.
+    function linkToSend() {
+      const link = el('appsDriveLink');
+      if (!ticked().includes(DRIVE_APP)) return folderLink(saved.driveFolderId);
+      return link ? link.value : '';
+    }
+
     function linkChanged() {
       const link = el('appsDriveLink');
-      return !!link && link.value.trim() !== folderLink(saved.driveFolderId);
+      return !!link && linkToSend().trim() !== folderLink(saved.driveFolderId);
     }
 
     function linkText() {
@@ -145,6 +165,7 @@
     }
 
     async function onTick() {
+      showDriveFolder();
       if (!loadedFor || busyFor === loadedFor) return false;
       if (needsLink()) {
         status(NEXT_LINK, 'hint');
@@ -164,7 +185,7 @@
       const link = el('appsDriveLink');
       let res;
       try {
-        res = await deps.api.save({ repo, apps: ticked(), driveFolderLink: link ? link.value : '' });
+        res = await deps.api.save({ repo, apps: ticked(), driveFolderLink: linkToSend() });
       } catch { res = { ok: false, error: 'Mako could not save the choice.' }; }
       if (busyFor === repo) busyFor = null;
       // The screen shows another project now: its saved choice was read for it, so this answer,
@@ -248,7 +269,7 @@
     return { mount, refresh, save, open, ticked, onTick, paneClosed };
   }
 
-  const api = { CONNECTORS_URL, DRIVE_APP, DRIVE_FOLDER_URL, NEXT_LINK, NO_PANE, PANE_CLOSED, PANE_OPEN, PANE_RUNNING, createAppsView };
+  const api = { APPS_OFF, CONNECTORS_URL, DRIVE_APP, DRIVE_FOLDER_URL, NEXT_LINK, NO_PANE, PANE_CLOSED, PANE_OPEN, PANE_RUNNING, createAppsView };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccAppsView = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);
