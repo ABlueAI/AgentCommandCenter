@@ -864,6 +864,77 @@ process.stdout.write('\nDOM: the In-focus Interrupt sends Esc only on Blue\'s ow
   }, () => { eq(sent, [['w1', '\u001b']], 'Blue\'s own click on Interrupt sends Esc to the pane'); });
 }
 
+process.stdout.write('\nPeek: a working pane\'s last lines, read only (S18, brief 4.4)\n');
+{
+  eq(B.peekLines(null), null, 'no pane: nothing to peek at');
+  eq(B.peekLines({ lines: [] }), { lines: [], cut: false }, 'a pane with nothing on screen: no lines');
+  const many = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`);
+  eq(B.peekLines({ lines: many }), { lines: many.slice(-B.PEEK_LINES), cut: true }, `the last ${B.PEEK_LINES} lines, and it says older ones were left out`);
+  eq(B.peekLines({ lines: ['', 'a', '', 'b  ', ''] }), { lines: ['a', '', 'b'], cut: false }, 'blank lines at either end dropped, one inside kept, trailing spaces trimmed');
+  eq(B.peekLines({ lines: ['a'], linesTruncated: true }).cut, true, 'a screen read that was already cut says so');
+  const long = B.peekLines({ lines: ['x'.repeat(500)] }).lines[0];
+  assert(long.length === B.PEEK_LINE_CHARS && long.endsWith('…'), 'a long line is cut with "…"');
+  eq(B.peekLines({ lines: [42, null, 'ok'] }).lines, ['ok'], 'a line that isn\'t text is read as blank (and dropped at the top)');
+
+  const host = new Node('div');
+  const sent = [];
+  const logs = [];
+  let broken = false;
+  const live = {
+    w1: pane('w1', 'working', { title: 'Build the stage', lines: ['npm test', '<b>12 passing</b>', 'done in 3 s'] }),
+    w2: pane('w2', 'working', { title: 'Other task', lines: ['other'] }),
+  };
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: (id) => { if (broken) throw new Error('boom'); return live[id] || null; },
+    onKeys: (id, keys) => { sent.push([id, keys]); return Promise.resolve({ ok: true }); },
+    onOpenPane: () => {},
+  });
+  stage.update(Object.values(live));
+  const nodeOf = (id) => host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === id)[0];
+  const rightP = () => byId(host, 'makoBrainRight');
+  const action = (id) => rightP().all((n) => n.attrs['data-action'] === id)[0];
+  nodeOf('w1').click();
+  assert(action('peek') && action('peek').disabled === false, 'a working pane in focus has Peek, wired (no longer "Not wired yet")');
+  eq(byId(host, 'makoPeek'), null, 'no peek until Blue clicks it');
+  action('peek').click();
+  const box = () => byId(host, 'makoPeek');
+  assert(box(), 'Peek opens a box under the In-focus card');
+  eq(byId(host, 'makoPeekLines').children.map((c) => c.textContent), ['npm test', '<b>12 passing</b>', 'done in 3 s'], 'it shows the pane\'s last lines, each as plain text');
+  assert(byId(host, 'makoPeekLines').all((c) => c.tagName === 'B').length === 0, 'markup in pane text is never drawn as markup');
+  assert(/read at .*Read only: nothing is sent to it\./.test(box().textContent), 'it says when it read the pane and that it is read only');
+  live.w1.lines = ['a new line'];
+  action('peekAgain').click();
+  eq(byId(host, 'makoPeekLines').children.map((c) => c.textContent), ['a new line'], 'Read again reads the pane as it is now');
+  stage.update(Object.values(live));
+  assert(box(), 'the peek stays open across the stage\'s redraw');
+  action('peekHide').click();
+  eq(box(), null, 'Hide peek closes it');
+  action('peek').click();
+  action('peek').click();
+  eq(box(), null, 'a second click on Peek closes it too');
+  action('peek').click();
+  nodeOf('w2').click();
+  eq(box(), null, 'focusing another task closes the peek');
+  action('peek').click();
+  action('backToRightNow').click();
+  eq(box(), null, 'Back to Right now closes it');
+  nodeOf('w2').click();
+  eq(box(), null, 'and it doesn\'t come back on the next focus');
+  action('peek').click();
+  broken = true;
+  action('peekAgain').click();
+  action('peekAgain').click();
+  assert(box() && box().all((n) => n.attrs['data-peek'] === 'failed').length === 1, 'a pane that can\'t be read says so, never an empty box');
+  eq(logs.filter((l) => /REFUSED: Peek could not read the pane \(peek-failed\)/.test(l)).length, 1, 'and is logged once, not on every redraw');
+  broken = false;
+  delete live.w2;
+  action('peekAgain').click();
+  // The stage hasn't redrawn yet, so the task is still in focus; the pane itself is gone.
+  assert(box() && box().all((n) => n.attrs['data-peek'] === 'closed').length === 1, 'a pane closed since says "That pane is closed."');
+  eq(sent, [], 'Peek, Read again and Hide peek send nothing to any pane');
+}
+
 // Small sequential runner for the promise-based clicks.
 function await_(...fns) { steps.push(...fns); }
 (async () => {
