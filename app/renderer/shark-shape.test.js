@@ -238,7 +238,8 @@ process.stdout.write('\nloader: a bad or missing file falls back to the last goo
     }
     const R = fs.readFileSync(path.join(__dirname, 'shark-renderer.js'), 'utf8');
     assert(/canvas\.addEventListener\('webglcontextrestored', \(\) => \{ if \(typeof d\.onRestored === 'function'\) d\.onRestored\(\); \}\)/.test(R), 'the renderer reports the graphics coming back through onRestored');
-    const A = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+    // Windows checks app.js out with CRLF endings; the multi-line checks below read LF.
+    const A = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
     const start = A.indexOf('function startShark(');
     const body = A.slice(start, A.indexOf('\nfunction ', start + 10));
     assert(/onRestored: \(\) => \{ if \(mine !== null && sharkRenderer === mine\) sharkRestored\(shape\); \}/.test(body), 'startShark hands the return of the graphics to sharkRestored, only from the renderer now drawing');
