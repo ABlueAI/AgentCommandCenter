@@ -445,8 +445,11 @@ function createDispatchCore(deps) {
       // S92: the plan carries the label of the context it was proposed in.
       const label = contextLabel(caller);
       callerState(caller).plans.set(planId, { plan_id: planId, task_id: args.task_id, repo: args.repo, lanes: new Map(args.lanes.map((l) => [l.lane_id, l])), lane_check: lc, started: new Map(), label, labelTick: untrustedTick(caller) });
-      onEvent({ type: 'plan_proposed', caller_id: caller, plan_id: planId, plan: args, lane_check: lc });
-      return { plan_id: planId, task_id: args.task_id, state: 'proposed', lane_check: lc, agent_count: Math.min(args.lanes.length, policy.AGENT_CAP) };
+      const answer = { plan_id: planId, task_id: args.task_id, state: 'proposed', lane_check: lc, agent_count: Math.min(args.lanes.length, policy.AGENT_CAP) };
+      // S80 part 2c (c): the event carries the answer too, so the plan card (plan-cards.js) shows
+      // what the Composer was told, never a copy rebuilt from the plan.
+      onEvent({ type: 'plan_proposed', caller_id: caller, plan_id: planId, plan: args, lane_check: lc, answer });
+      return answer;
     },
 
     // One start at a time per core: every check and the launch run in one turn of the chain, so two

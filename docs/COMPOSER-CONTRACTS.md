@@ -358,8 +358,9 @@ The real server, in the main process, on the same eight schemas as the stand-in.
 Built in `app/main.js` by S80 part 2a (PR #839), not started: `composer/composer-app.js` holds the
 listener, the pane's token (minted in memory, kept out of files and other panes' environments), its
 `--mcp-config`, the dispatch core with the Claude adapter on the launcher, Blue's approvals
-(`composer-approve`) and the pane states. Nothing calls its `start()` until the Composer pane's launch
-line (S80 part 1, PR #733). The workers' PreToolUse writes come with S80 part 2b.
+(`composer-approve`) and the pane states. PR #733 (S80 part 1) merged without a launch line, so
+nothing called its `start()` until S80 part 2c (a), below, which starts it with the Composer pane
+(off by default). The workers' PreToolUse writes come with S80 part 2b.
 
 A lane's pane (part 2a): the adapter's `launch` keeps the lane's fields in main under a single-use
 request id (`composer/lane-launch.js`) and sends the window only that id (`composer-lane-open`); the
@@ -575,6 +576,22 @@ start, any start folder an earlier run left). main starts it
 with Mako and stops it before quit. The pane is not one of the window's panes: no `pty-write`
 reaches it, and its output goes to the window as `pty-data`, which nothing draws yet (Send is part
 (b)).
+
+### The plan card and Blue's approval (S80 part 2c (c))
+
+The core's `plan_proposed` event carries the answer the Composer got (`answer`) beside the plan.
+`composer/plan-cards.js` keeps the newest 10 such plans in main's memory, with the lanes Blue
+approved with "start" (from the core's `approved` event; Opus 5.5 at max alone doesn't count), and
+the window reads them with `composer-plans-read` (sender-checked, no argument). The brain tab draws
+the newest under the conversation (`renderer/brain-conversation.js` `planCardFrom` and
+`renderPlanCard`, text only). Start and Start all act only on Blue's own click and send
+`composer-approve` with `kind: "start"`, one call per lane the card asked for; a refusal's code is
+shown on the card. An approved lane is drawn "approved", with no second Start. The approval starts
+nothing by itself: the Composer still calls `start_pane`, which the core checks again (a Tier 2
+lane passes only after the approval). Not wired yet: the Composer isn't told of the approval (it
+learns only when its `start_pane` passes), Edit and Why?'s question say "not-wired", and a lane's
+running or finished state isn't drawn on the card. Plans live for this run of Mako only; a card
+from before a restart can't exist, since the core no longer knows its plan.
 
 ## The stand-in server
 

@@ -523,6 +523,50 @@
     return el;
   }
 
+  /**
+   * S80 part 2c (c): one plan from main's composer-plans-read (app/composer/plan-cards.js) turned into
+   * what renderPlanCard needs: the card, the lanes Blue already approved (drawn "approved", with no
+   * second Start), and handlers whose Start and Start all send Blue's approval ("start") for exactly
+   * the lanes the card asked for, one call per lane. approve(fields) is preload's composerApprove; a
+   * refusal it answers ({ ok: false, code }) is shown on the card. onApproved() runs after each
+   * approval main accepted, so the caller can redraw. An approval starts nothing by itself: the
+   * Composer still calls start_pane, and the core checks it again.
+   */
+  function planCardFrom(record, approve, onApproved) {
+    if (!isObj(record) || !isId(record.caller_id)) return refuse('plan-missing');
+    if (typeof approve !== 'function') return refuse('not-wired');
+    const built = planCard(record.input, record.output);
+    if (!built.ok) return built;
+    const card = built.card;
+    const laneIds = card.rows.map((r) => r.lane_id);
+    const approved = Array.isArray(record.approved) ? record.approved.filter((id) => laneIds.includes(id)) : [];
+    const started = new Map(approved.map((id) => [id, 'approved']));
+    const one = (laneId) => Promise.resolve()
+      .then(() => approve({ caller_id: record.caller_id, plan_id: card.plan_id, lane_id: laneId, kind: 'start' }))
+      .then((r) => {
+        if (!r || r.ok !== true) return { ok: false, reason: r && typeof r.code === 'string' ? r.code : 'refused' };
+        if (typeof onApproved === 'function') { try { onApproved(laneId); } catch { /* a redraw failure is the caller's to report */ } }
+        return { ok: true };
+      });
+    const lanesOf = (calls) => (Array.isArray(calls) ? calls : [])
+      .filter((c) => isObj(c) && c.tool === 'start_pane' && isObj(c.args) && c.args.plan_id === card.plan_id && laneIds.includes(c.args.lane_id))
+      .map((c) => c.args.lane_id);
+    const handlers = {
+      onStart: (laneId, calls) => {
+        const ids = lanesOf(calls);
+        if (ids.length !== 1 || ids[0] !== laneId) return { ok: false, reason: 'refused' };
+        return one(laneId);
+      },
+      onStartAll: async (calls) => {
+        const ids = lanesOf(calls);
+        if (!ids.length) return { ok: false, reason: 'nothing-to-start' };
+        for (const id of ids) { const r = await one(id); if (!r.ok) return r; }
+        return { ok: true };
+      },
+    };
+    return { ok: true, card, started, handlers };
+  }
+
   /** Draw the conversation's entries (from conversation()) as messages, small cards and lines. */
   function renderEntries(doc, entries) {
     const frag = h(doc, 'div', 'mk-convo-log', null, { role: 'log', 'aria-label': 'Conversation with Mako' });
@@ -551,6 +595,6 @@
   return {
     CONTRACT_VERSION, EVENT_KINDS, PANE_STATES, EFFORTS, MAX_LANES, MAX_AGENTS, LONG_RUN_MS, MAX_ENTRIES, SHARK_STATES,
     readEvents, conversation, paneMarks, markWords, planCard, startCall, startAllCalls, editCall, whyAnswer,
-    sharkState, isBlueClick, refusalWords, renderPlanCard, renderEntries,
+    sharkState, isBlueClick, refusalWords, renderPlanCard, renderEntries, planCardFrom,
   };
 });

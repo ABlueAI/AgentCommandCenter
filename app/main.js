@@ -218,6 +218,7 @@ const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS
 const { workerDenyRules } = require('./composer/dispatch-policy');
 const { createReceiptStore } = require('./composer/receipt-store');
 const { createComposerApp } = require('./composer/composer-app');
+const { createPlanCards } = require('./composer/plan-cards');
 const { createInjectionDetector } = require('./composer/llm-guard/detector');
 const { createSecretMasker } = require('./composer/llm-guard/secrets');
 const { createLlmGuard } = require('./composer/llm-guard/guard');
@@ -3534,6 +3535,9 @@ function laneReceiptStore() {
   }
   return laneReceiptStoreInstance;
 }
+// S80 part 2c (c): the plans the core accepted and Blue's approvals of them, for the brain tab's
+// plan card (composer/plan-cards.js; read with composer-plans-read below).
+const composerPlanCards = createPlanCards();
 const composerApp = createComposerApp({
   net: nodeNet,
   platform: process.platform,
@@ -3556,7 +3560,10 @@ const composerApp = createComposerApp({
   // Until S81 draws them in the brain tab, Logs name each warning and event by its kind only: their
   // text can quote a worker, so it stays in the Composer's event log, never in Logs.
   notify: (event) => tlog(`[composer] LLM Guard: ${composerEventKind(event)}`, 'error'),
-  onEvent: (event) => tlog(`[composer] event: ${composerEventKind(event)}`),
+  onEvent: (event) => {
+    tlog(`[composer] event: ${composerEventKind(event)}`);
+    try { composerPlanCards.note(event); } catch (e) { tlog(`[composer] a plan card could not be kept (${(e && e.name) || 'Error'})`, 'error'); }
+  },
   onNotDelivered: () => tlog('[composer] a brief was not delivered (the event log has the details)', 'error'),
   // S80 part 2, step 4: the lane watch's tick (composer-app.js WATCH_TICK_MS), only while the Composer
   // runs; unref'd, so it never keeps Mako open.
@@ -3571,8 +3578,11 @@ const composerApp = createComposerApp({
 handleTrustedIpc('composer-detector-retry', () => composerApp.retryDetector());
 handleTrustedIpc('composer-detector-status', () => composerApp.detectorStatus());
 // S80 part 2: Blue's approval from the plan card, its own fixed IPC call (sender checked first).
-// composerApp.approve checks every field and answers a refusal; nothing draws the card yet (S81).
+// composerApp.approve checks every field and answers a refusal; the brain tab's plan card calls it
+// on Blue's own click (S80 part 2c (c), brain-conversation.js planCardFrom).
 handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));
+// S80 part 2c (c): the plan cards, newest first; no argument from the window.
+handleTrustedIpc('composer-plans-read', () => composerPlanCards.read());
 // S80 part 2c (a): the one Composer pane (composer/composer-pane.js decides and restarts,
 // composer/composer-pane-host.js prepares and spawns). Off unless settings.json holds
 // "composerPaneOn": true. Its pane is not in `ptys`, so no pty-write from the window reaches it:
