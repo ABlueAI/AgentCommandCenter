@@ -71,6 +71,21 @@ process.stdout.write('dispatch-log: a Claude lane\'s why comes from its first br
   eq(dd.why, 'no brief recorded', 'a send with no brief words leaves "no brief recorded"');
   const lg2 = L.buildDispatchLog([intent(1, 'start', 'lane-e', { brief: BRIEF_A }), intent(2, 'send', 'lane-e', { pane_id: 'pane-9', brief: `Something else${PAD}` })]);
   eq(lg2.rows[0].why, 'Add SRT captions to Video Scout', 'a start that carries its brief keeps it');
+  // A send from another pane is not this lane's reason.
+  const lg3 = L.buildDispatchLog([
+    intent(1, 'start', 'lane-f', {}),
+    rec(2, { kind: 'state', task_id: 'video', lane_id: 'lane-f', pane_id: 'pane-7', to: 'starting' }),
+    intent(3, 'send', 'lane-f', { pane_id: 'pane-9', brief: `Another pane's words${PAD}` }),
+  ]);
+  eq(lg3.rows[0].why, 'no brief recorded', 'a send from a pane other than the lane\'s current one doesn\'t fill its why');
+  // A resume with no brief takes the next send's words; the start row keeps its own.
+  const lg4 = L.buildDispatchLog([
+    intent(1, 'start', 'lane-g', { brief: BRIEF_A }),
+    intent(2, 'resume', 'lane-g', { pane_id: 'pane-1' }),
+    rec(3, { kind: 'state', task_id: 'video', lane_id: 'lane-g', pane_id: 'pane-2', to: 'starting' }),
+    intent(4, 'send', 'lane-g', { pane_id: 'pane-2', brief: `Pick up where the last pane stopped${PAD}` }),
+  ]);
+  eq(lg4.rows.map((r) => [r.action, r.why]), [['resume', 'Pick up where the last pane stopped'], ['start', 'Add SRT captions to Video Scout']], 'a resume with no brief takes the next send\'s words; the start row keeps its own');
 }
 
 process.stdout.write('dispatch-log: the time is shown in local time (worker C item 6 (3))\n');
@@ -150,6 +165,8 @@ process.stdout.write('dispatch-log: the list is text only\n');
   assert(li.textContent.includes('Why: <img src=x onerror=alert(1)>'), 'markup in a brief is shown as text');
   assert(!Object.prototype.hasOwnProperty.call(li, 'innerHTML'), 'no innerHTML is ever set');
   eq(li.attrs['data-lane'], 'lane-x', 'the row names its lane');
+  const when = li.children.find((c) => c.className === 'mk-dispatch-when');
+  assert(when && when.textContent === L.localTime(evil.rows[0].at) && !/UTC/.test(when.textContent), `worker C item 6 (3): the row's time is drawn in local time (got ${when && when.textContent})`);
   const empty = L.renderRows(doc, { rows: [], skipped: 2, more: 0 });
   eq(empty.children.map((c) => c.textContent), ['Nothing started yet.', "2 log records couldn't be read for this list."], 'an empty list says so, and names unread records');
   const fromRead = L.renderRows(doc, { rows: [], skipped: 0, more: 0 }, { ok: true, unreadable: 3, truncated: true });

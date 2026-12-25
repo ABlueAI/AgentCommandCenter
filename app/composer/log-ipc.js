@@ -6,7 +6,10 @@
 // couldn't be read. Alongside, `paneRecords`: a per-pane summary of the whole log, not only the
 // tail, holding just the records that decide a pane's node marks (its receipt in effect and the
 // state record that started its current working run), so a mark never drops because unrelated
-// events pushed its records out of the tail (Codex's P2 on #500). The summary is folded over the
+// events pushed its records out of the tail (Codex's P2 on #500). With `runStartedAt` (main.js
+// passes the time this Mako started), the summary holds only this run's records, and a pending
+// answer carries `marksSince` so the tail fallback makes the same cut: pane ids restart with every
+// launch, so an earlier run's mark is not this run's pane's (worker C item 6 (2)). The summary is folded over the
 // whole file in FOLD_CHUNK_BYTES reads, at most FOLD_BUDGET_BYTES per brain-tab read so a large log
 // never holds the main process for long (issue #715), then only over the bytes appended since.
 // Until the fold has caught up, the answer says so (`paneSummaryPending`) and carries no summary,
@@ -30,8 +33,9 @@ const MAX_PANES = 1000; // panes the summary keeps; the oldest-seen pane is drop
 const RECEIPT_STATES = Object.freeze(['ok', 'unreadable', 'none']);
 
 // The per-pane fold, the same rules as brain-conversation.js paneMarks: a receipt record sets the
-// receipt in effect; a 'working' state that starts a run clears it and starts the run; any other
-// state ends the run. Replaying a pane's kept records (at most two) gives the same marks as
+// receipt in effect; a 'starting' state clears it (a pane that starts has no mark); a 'working'
+// state that starts a run clears it and starts the run; any other state ends the run. With
+// `since`, a record from before it (or with no readable time) is not folded. Replaying a pane's kept records (at most two) gives the same marks as
 // replaying the whole log.
 function createPaneFold(opts) {
   const since = opts && typeof opts.since === 'number' ? opts.since : null;

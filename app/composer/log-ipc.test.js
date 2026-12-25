@@ -333,6 +333,20 @@ process.stdout.write('\nA large log is folded a budget at a time, never all on t
   eq(calls.read[0].start, big.length - TAIL_BYTES, 'the first read of the call is the tail');
   eq(res.ok, true, 'the first read succeeds');
   eq([res.paneRecords, res.paneSummaryPending], [null, true], 'it carries no summary yet and says the summary is pending');
+  assert(!Object.prototype.hasOwnProperty.call(res, 'marksSince'), 'worker C item 6 (2): with no run start, a pending answer has no marksSince');
+  {
+    // The same pending answer with a run start: it names the cut, and the tail's marks follow it.
+    const C = require('../renderer/brain-conversation');
+    const runStart = T0 + 2500;
+    // seq must rise in the log; its time is before the run start, which is what the cut reads.
+    const oldMark = JSON.stringify({ v: 1, seq: 5, at: new Date(T0 + 2000).toISOString(), kind: 'receipt', pane_id: 'pane-b', receipt_state: 'none' });
+    const tailed = Buffer.concat([big, Buffer.from(oldMark + '\n')]);
+    const pr = make({ text: tailed, runStartedAt: runStart }).ipc.handleRead({});
+    eq([pr.paneSummaryPending, pr.marksSince], [true, runStart], 'worker C item 6 (2): a pending answer carries marksSince, the run start');
+    assert(pr.records.some((r) => r.kind === 'receipt' && r.pane_id === 'pane-b'), 'the earlier run\'s receipt is in the tail');
+    eq(C.markWords(C.paneMarks(pr.records, T0 + 10000, pr.marksSince).get('pane-b')), [], 'the tail fallback, cut at marksSince, shows no mark from the earlier run');
+    assert(C.markWords(C.paneMarks(pr.records, T0 + 10000).get('pane-b')).includes('No receipt'), 'without the cut the earlier run\'s mark would show (the control)');
+  }
   assert(foldBytes() <= FOLD_BUDGET_BYTES, `the first read folds at most ${FOLD_BUDGET_BYTES} bytes (folded ${foldBytes()})`);
   assert(res.records.length > 0, 'the tail still comes back, so the conversation draws at once');
   let reads = 1;
