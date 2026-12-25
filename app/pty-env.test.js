@@ -560,11 +560,19 @@ process.stdout.write('\n-- main-owned page-reader URL policy --\n');
     'a page-reader pane gets ENABLE_MCP_LARGE_OUTPUT_FILES=0 and no ambient spelling of it');
   const TOKENS = 'MAX_MCP_OUTPUT_TOKENS';
   const tokensReader = buildPtyEnv({ baseEnv: { ...longAmbient, [TOKENS]: '200000', [TOKENS.toLowerCase()]: '9' }, fencedRole: true, pageReaderPolicy: policy });
-  assert(tokensReader[TOKENS] === '24000' && Object.keys(tokensReader).filter((name) => name.toUpperCase() === TOKENS).length === 1,
-    'a page-reader pane gets MAX_MCP_OUTPUT_TOKENS=24000 and no ambient spelling of it');
-  // Claude Code cuts at tokens x 4 characters, adds a notice of about 330, and saves any tool result
-  // over 100,000 characters to a file the fence refuses: the cut must stay under that with room.
-  assert(Number(tokensReader[TOKENS]) * 4 + 1000 <= 100000, 'the cut page plus the notice stays under the 100,000-character save limit');
+  assert(tokensReader[TOKENS] === '20000' && Object.keys(tokensReader).filter((name) => name.toUpperCase() === TOKENS).length === 1,
+    'a page-reader pane gets MAX_MCP_OUTPUT_TOKENS=20000 and no ambient spelling of it');
+  // Claude Code cuts a snapshot's text at tokens x 4 characters, adds a notice of about 330, and saves a
+  // tool result whose JSON form is over 100,000 characters to a file the fence refuses. A long Reddit
+  // thread's snapshot (an aria tree: one line per element, quotes round nearly every name) is cut and
+  // measured as Claude Code measures it.
+  const line = (i) => `    - listitem [ref=e${i}]:\n      - link "u/someone_${i}" [ref=e${i}a]\n      - paragraph: "I said \\"yes\\" to it, then \\"no\\""\n      - button "Reply" [ref=e${i}b]\n`;
+  let snapshot = '- generic [ref=e0]:\n';
+  for (let i = 1; snapshot.length < 400000; i++) snapshot += line(i);
+  const cut = snapshot.slice(0, Number(tokensReader[TOKENS]) * 4);
+  const notice = '\n\n[OUTPUT TRUNCATED - exceeded ' + tokensReader[TOKENS] + ' token limit]\n\n' + 'x'.repeat(330);
+  const measured = JSON.stringify([{ type: 'text', text: cut }, { type: 'text', text: notice }]).length;
+  assert(measured < 100000, `a cut long-thread snapshot stays under the 100,000-character save limit as JSON (${measured})`);
   const otherFenced = buildPtyEnv({ baseEnv: longAmbient, fencedRole: true });
   assert(!Object.keys(otherFenced).some((name) => name.toUpperCase() === LARGE || name.toUpperCase() === TOKENS),
     'another fenced role gets neither large-output setting (its Tier 1 allowlist leaves them out)');

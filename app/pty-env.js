@@ -82,10 +82,12 @@ const WEBFETCH_MODE_ENV_KEY = CONTROLLED_WEBFETCH.modeEnvKey;
 // a file outside the fence (see buildMainIssuedEnv). Emitted, and so reserved, only for that pane.
 const LARGE_OUTPUT_FILES_ENV_KEY = 'ENABLE_MCP_LARGE_OUTPUT_FILES';
 const LARGE_OUTPUT_FILES_OFF = '0';
-// Claude Code cuts at this many tokens times 4 characters; its notice is about 330 characters; any tool
-// result over 100,000 characters goes to a file. 24,000 x 4 = 96,000 leaves room (app/pty-env.test.js).
+// Claude Code cuts at this many tokens times 4 characters of text and adds a notice of about 330; any
+// tool result whose JSON form is over 100,000 characters goes to a file, and JSON adds one character
+// for every quote, newline and backslash. 20,000 x 4 = 80,000 leaves a page snapshot's escaping room
+// (app/pty-env.test.js measures one).
 const MCP_OUTPUT_TOKENS_ENV_KEY = 'MAX_MCP_OUTPUT_TOKENS';
-const PAGE_READER_MCP_OUTPUT_TOKENS = '24000';
+const PAGE_READER_MCP_OUTPUT_TOKENS = '20000';
 const WEBFETCH_MODE_VALUES = Object.freeze([CONTROLLED_WEBFETCH.origin, CONTROLLED_WEBFETCH.disabledMode]);
 
 function foldAsciiWindowsEnvName(name) {
@@ -180,9 +182,9 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
     // counted tokens by default) to a file under its own projects folder and tells the model to Read it
     // there; the fence refuses that Read, since the file is outside the sandbox, so the page was lost.
     // With ENABLE_MCP_LARGE_OUTPUT_FILES=0 it cuts the result in place instead, at 4 characters a token,
-    // and adds its "[OUTPUT TRUNCATED ...]" notice. Every tool result over 100,000 characters is saved
-    // to the same folder all the same, so the token limit is set to 24,000: a 96,000-character cut plus
-    // the notice stays under it. The fence is unchanged.
+    // and adds its "[OUTPUT TRUNCATED ...]" notice. Every tool result whose JSON form is over 100,000
+    // characters is saved to the same folder all the same, so the token limit is set to 20,000: an
+    // 80,000-character cut, with its JSON escaping and the notice, stays under it. The fence is unchanged.
     mainIssued[LARGE_OUTPUT_FILES_ENV_KEY] = LARGE_OUTPUT_FILES_OFF;
     mainIssued[MCP_OUTPUT_TOKENS_ENV_KEY] = PAGE_READER_MCP_OUTPUT_TOKENS;
   }
