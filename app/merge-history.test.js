@@ -392,7 +392,8 @@ section('the docs say the tree is not shown while no app file reads it (issue #8
     assert(!/builds the tree the brain tab's history and Ctrl\+F read/.test(doc), 'docs/MERGE-HISTORY.md no longer says the brain tab and Ctrl+F read the tree');
     assert(/not shown yet/.test(header) && /#878/.test(header), "merge-history.js's header says the tree is not shown yet, citing issue #878");
   } else {
-    assert(true, 'the tree is read by ' + callers.join(', ') + ': update this check and the doc together');
+    assert(!/not shown yet/.test(doc) && !/not shown yet/.test(header),
+      'the tree is read by ' + callers.join(', ') + ': drop "not shown yet" from docs/MERGE-HISTORY.md and the merge-history.js header');
   }
 }
 
