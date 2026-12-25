@@ -7,12 +7,20 @@
 //   2. the dispatch core (composer-core.js createComposerCore) on the app's launcher: `launch` is
 //      lane-launch.js's launch, so a lane's pane is started by pty-start from main's own request;
 //   3. the dispatch connection (composer-wiring.js createComposerWiring), whose pipe serves only
-//      createDispatchMcpServer(core, caller).
+//      createDispatchMcpServer(core, caller);
+//   4. the write route's own listener (write-wiring.js createWriteWiring, S80 part 2b), whose pipe
+//      answers a lane worker's PreToolUse hook from the core's onWorkerWrite, and nothing else.
 //
 //   const composer = createComposerApp(deps);
 //   composer.start()     builds 1 to 3 the first time, then starts the pipe; resolves
 //                        { ok: true, pipeName } or { ok: false, reason, detail }
 //   composer.openPane(id), closePane(id), mcpConfig(input)   the wiring's, once started
+//   composer.openLaneWriter(id), closeLaneWriter(id)   the write route's: a lane pane's write token
+//                        and the two names for its environment (write-wiring.js openPane), and its
+//                        revoke when the pane ends. start() answers ok only once both listeners are
+//                        up; if the write route's can't open, the dispatch listener is stopped again
+//                        and start() refuses with the write route's reason, so no lane can start
+//                        whose writes can't be checked
 //   composer.status()    { state, reason, wiring? } for the status line and the tests
 //   composer.watchStatus()  'on' while the lane watch's timer runs, else 'off' (step 4, below)
 //   composer.onPaneState(paneId, state)   a lane pane's new state (lane-pane-calls.js stateChange), fed
@@ -48,6 +56,7 @@
 
 const { createComposerCore } = require('./composer-core');
 const { createComposerWiring } = require('./composer-wiring');
+const { createWriteWiring } = require('./write-wiring');
 const { createDispatchMcpServer } = require('./dispatch-server');
 const { sliceWhole } = require('../slice-whole');
 const { schemas: { Id } } = require('./contracts');
@@ -131,7 +140,15 @@ function createComposerApp(deps) {
         socketDir: d.socketDir,
         randomBytes: d.randomBytes,
       });
-      built = { guard, composer, wiring };
+      const writes = createWriteWiring({
+        net: d.net,
+        onWorkerWrite: (paneId, file) => composer.core.onWorkerWrite(paneId, file),
+        log,
+        platform: d.platform,
+        socketDir: d.socketDir,
+        randomBytes: d.randomBytes,
+      });
+      built = { guard, composer, wiring, writes };
       state = 'built';
       reason = null;
       return null;
@@ -174,7 +191,14 @@ function createComposerApp(deps) {
       if (refused) return refused;
     }
     const r = await built.wiring.start();
-    if (r && r.ok) startWatch();
+    if (!r || !r.ok) return r;
+    const w = await built.writes.start();
+    if (!w || !w.ok) {
+      log(`[composer] the dispatch listener is stopped again: the write route's listener did not open (${(w && w.detail) || 'no reason'})`);
+      try { await built.wiring.stop(); } catch (e) { log(`[composer] the dispatch listener could not be stopped (${why(e)})`); }
+      return w || { ok: false, reason: 'write_route_not_listening', detail: 'no answer' };
+    }
+    startWatch();
     return r;
   }
 
@@ -240,11 +264,20 @@ function createComposerApp(deps) {
     start,
     openPane: (id) => (built ? built.wiring.openPane(id) : { ok: false, reason: 'dispatch_not_listening', detail: reason || 'the Composer is not started' }),
     closePane: (id) => (built ? built.wiring.closePane(id) : false),
+    openLaneWriter: (id) => (built ? built.writes.openPane(id) : { ok: false, reason: 'write_route_not_listening', detail: reason || 'the Composer is not started' }),
+    closeLaneWriter: (id) => (built ? built.writes.closePane(id) : false),
     mcpConfig: (input) => needBuilt('mcpConfig').mcpConfig(input),
-    stop: async () => { stopWatch(); if (built) await built.wiring.stop(); },
+    stop: async () => {
+      stopWatch();
+      if (!built) return;
+      // Both are stopped even when one throws; the first throw is passed on.
+      const results = await Promise.allSettled([built.writes.stop(), built.wiring.stop()]);
+      const bad = results.find((x) => x.status === 'rejected');
+      if (bad) throw bad.reason;
+    },
     watchStatus: () => (watchHandle !== null ? 'on' : 'off'),
     tickWatch: tick,
-    status: () => (built ? { state, reason, wiring: built.wiring.status() } : { state, reason }),
+    status: () => (built ? { state, reason, wiring: built.wiring.status(), writes: built.writes.status() } : { state, reason }),
     core: () => (built ? built.composer.core : null),
     onPaneState,
     approve,

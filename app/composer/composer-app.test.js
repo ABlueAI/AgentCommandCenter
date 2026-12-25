@@ -314,6 +314,62 @@ async function main() {
     assert(/paneCalls: \{ write: lanePaneCalls\.write, status: lanePaneCalls\.status, readReceipt: lanePaneCalls\.readReceipt \},/.test(fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8')), 'main.js passes exactly that shape');
   }
 
+  process.stdout.write('The write route starts and stops with the dispatch listener (S80 part 2b)\n');
+  {
+    const { spawn } = require('child_process');
+    const wh = require('./write-hook');
+    const runHook = (env) => new Promise((resolve) => {
+      const child = spawn(process.execPath, [path.join(__dirname, 'write-hook.js')], { env: { PATH: process.env.PATH, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+      let err = '';
+      child.stderr.on('data', (x) => { err += x; });
+      child.on('close', (code) => resolve({ code, err }));
+      child.stdin.end(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: 'a.js', content: '' } }));
+    });
+    const early = createComposerApp(rig().deps);
+    const e1 = early.openLaneWriter('pty7');
+    assert(e1.ok === false && e1.reason === 'write_route_not_listening', 'no write token before start()');
+    assert(early.closeLaneWriter('pty7') === false, 'and nothing to close');
+
+    const wr = rig();
+    const cw2 = createComposerApp(wr.deps);
+    assert((await cw2.start()).ok === true, 'start() opens both listeners');
+    const st = cw2.status();
+    assert(st.wiring.state === 'listening' && st.writes.state === 'listening' && st.writes.pipeName !== st.wiring.pipeName, 'status names both, on two different pipes');
+    const w = cw2.openLaneWriter('pty7');
+    assert(w.ok === true && w.env[wh.PIPE_ENV] === st.writes.pipeName && /^[0-9a-f]{64}$/.test(w.env[wh.REF_ENV]), 'a lane pane gets the write pipe\'s name and its own token');
+    const asked = await runHook(w.env);
+    assert(asked.code === 2 && /\[unknown_pane\]/.test(asked.err), 'the real hook reaches the core\'s onWorkerWrite, which refuses a pane no lane owns');
+    assert(!JSON.stringify(cw2.status()).includes(w.env[wh.REF_ENV]) && !wr.logs.some((l) => l.includes(w.env[wh.REF_ENV])), 'the token is in no status or log');
+    assert(cw2.closeLaneWriter('pty7') === true, 'the pane\'s token is revoked when it ends');
+    const after = await runHook(w.env);
+    assert(after.code === 2 && /\[write_route_closed\]/.test(after.err), 'and its hook is then refused before the core');
+    await cw2.stop();
+    assert(cw2.status().wiring.state === 'stopped' && cw2.status().writes.state === 'stopped', 'stop() stops both');
+
+    // A write route that can't open: the dispatch listener is stopped again and start() refuses.
+    let servers = 0;
+    const halfNet = {
+      ...net,
+      createServer: (...args) => {
+        servers += 1;
+        if (servers === 1) return net.createServer(...args);
+        const { EventEmitter } = require('events');
+        const srv = new EventEmitter();
+        srv.listen = () => { setImmediate(() => srv.emit('error', Object.assign(new Error('denied'), { code: 'EACCES' }))); return srv; };
+        srv.close = (cb) => { if (cb) cb(); return srv; };
+        return srv;
+      },
+    };
+    const hr = rig({ net: halfNet });
+    const ch = createComposerApp(hr.deps);
+    const hs = await ch.start();
+    assert(hs.ok === false && hs.reason === 'write_route_not_listening' && /EACCES/.test(hs.detail), 'start() refuses with the write route\'s reason');
+    assert(ch.status().wiring.state === 'stopped' && ch.watchStatus() === 'off', 'the dispatch listener is stopped again, and no watch runs');
+    assert(ch.openPane('composer-1').ok === false && ch.openLaneWriter('pty7').ok === false, 'so neither a Composer pane nor a lane pane gets a token');
+    assert(hr.logs.some((l) => /dispatch listener is stopped again: the write route's listener did not open/.test(l)), 'Logs say why');
+    await ch.stop();
+  }
+
   process.stdout.write('The file\n');
   const src = fs.readFileSync(path.join(__dirname, 'composer-app.js'), 'utf8');
   assert(!/require\(\s*['"](?:node:)?net['"]\s*\)/.test(src), 'composer-app.js loads no network module (net is injected)');
