@@ -281,8 +281,9 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
   pane as `start_pane` does (its pane record, the lane watch's open turn, the review card from the
   start), so the restarted review's result reaches the card, the lane watch and the Composer, and a
   lane waiting on it waits for the new pane. Only a lane this run of the core started is restarted
-  there; after Mako restarts it is refused ("not started by this run of Mako"), and a lane stopped by
-  the write check stays stopped.
+  there; after Mako restarts it is refused ("not started by this run of Mako"), a lane stopped by
+  the write check stays stopped, and a lane held for Blue is released on its card first. A Codex
+  review restarted while Pause all came on gets Pause all's Esc, and Blue is told, as for a start.
 - **Findings Mako can't read** (#659): a finished review with no finding lines and no "No
   findings." line on its own (beside any other text it is not a pass, issue #706), or with finding lines mixed with tagged lines in another format (`[P1]`,
   `[Major]`), is `unreadable` with "findings not recognised", so the card, the lane watch and the

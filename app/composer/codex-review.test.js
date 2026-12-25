@@ -724,6 +724,27 @@ async function main() {
     await r.core.tickWatch();
     const rsDone = r.events.filter((e) => e.type === 'codex_review' && e.pane_id === 'pane-2').pop();
     assert(rsDone.card.state === 'passed' && r.records().some((e) => e.kind === 'receipt' && e.pane_id === 'pane-2' && e.receipt_state === 'ok'), 'issue #706: once the restarted review ends, its card goes to Blue and its receipt is counted');
+    // Pause all pressed while the launcher makes the restarted pane: Esc and a warning, as start_pane.
+    {
+      let pz;
+      pz = rig({ duringLaunch: async () => { if (pz && pz.launches.length === 1) await pz.core.pauseAll('button'); } });
+      const pp = await pz.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+      await pz.core.handle('c1', 'start_pane', { plan_id: pp.ok.plan_id, lane_id: 'review' });
+      pz.live.delete('pane-1');
+      const rp = await pz.core.restartLane({ task_id: 'task-a', lane_id: 'review' });
+      assert(pz.writes.some(([id, d]) => id === rp.pane_id && d === '\u001b'), 'issue #706: a review restarted while Pause all came on gets Pause all\'s Esc');
+      assert(pz.events.some((e) => e.type === 'warning' && e.pane_id === rp.pane_id && /restarted Codex review started while Pause all came on/.test(e.warnings[0])), 'and Blue is told');
+    }
+    // A lane waiting on the review waits for the restarted pane, not the old gone one.
+    {
+      const wt = rig();
+      const wp = await wt.core.handle('c1', 'propose_plan', PLAN([LANE(), LANE({ lane_id: 'review2', after: ['review'] })]));
+      await wt.core.handle('c1', 'start_pane', { plan_id: wp.ok.plan_id, lane_id: 'review' });
+      wt.live.delete('pane-1');
+      await wt.core.restartLane({ task_id: 'task-a', lane_id: 'review' });
+      const w2 = await wt.core.handle('c1', 'start_pane', { plan_id: wp.ok.plan_id, lane_id: 'review2' });
+      assert(refused(w2, 'lane_conflict') && /waits for review to finish/.test(w2.refusal.message), 'issue #706: a lane after the review waits for the restarted run');
+    }
     // A lane this run of Mako didn't start is refused visibly: its plan and files aren't known here.
     const coreRefuses = async (promise, re, label) => {
       try { await promise; assert(false, `${label} (it did not refuse)`); } catch (e) { assert(re.test(`${e.code} ${e.message}`), `${label} [${e.code}]`); }

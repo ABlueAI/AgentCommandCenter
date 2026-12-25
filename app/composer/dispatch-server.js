@@ -1084,6 +1084,7 @@ function createDispatchCore(deps) {
       for (const p of panes.values()) if (p.task_id === target.task_id && p.lane_id === target.lane_id) prev = p;
       if (!prev) throw new Refused('unknown_plan', `lane ${target.lane_id} was not started by this run of Mako: Drop it and start it again from the plan card`);
       if (stopped.has(prev.pane_id)) throw new Refused('launcher_guard_denied', `lane ${prev.lane_id} was stopped: it is not restarted`);
+      if (heldLanes.has(prev.pane_id)) throw new Refused('launcher_guard_denied', `lane ${prev.lane_id} is held for Blue: release it on its card first`);
       if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
       const codex = prev.provider === 'codex';
       const startedAt = now();
@@ -1099,6 +1100,12 @@ function createDispatchCore(deps) {
         briefSent(res.pane_id, startedAt, since);
         codexSeen.set(res.pane_id, { state: null, final: false, retry: false, card: 'running' });
         onEvent({ type: 'codex_review', pane_id: res.pane_id, plan_id: prev.plan_id, lane_id: prev.lane_id, card: codexReview.reviewCard({ lane_id: prev.lane_id, result: null }) });
+        // As start_pane: Pause all pressed while the launcher made the pane never reached it.
+        if (paused) {
+          let sent = 'it got Pause all\'s Esc';
+          try { await adapterFor(prev.provider).interrupt(res.pane_id); } catch (e) { sent = `Esc not sent (${e && e.message ? e.message : String(e)}); check it by hand`; }
+          onEvent({ type: 'warning', pane_id: res.pane_id, warnings: [`${res.pane_id}: the restarted Codex review started while Pause all came on; ${sent}`] });
+        }
       }
       return { pane_id: res.pane_id, lane_id: prev.lane_id };
     },
