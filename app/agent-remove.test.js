@@ -42,7 +42,9 @@ const sentinel = path.join(mainCopy, 'keep-me.txt');
 let n = 0;
 function makeAgent({ commit = false, nested = false } = {}) {
   n += 1;
-  const id = `agent${'abcdefghijklmnopqrstuvwxyz'[n]}xy`.slice(0, 8);
+  // Past the 25th agent the second letter changes too, so names never repeat (Windows runs more cases).
+  const L = 'abcdefghijklmnopqrstuvwxyz';
+  const id = `agent${L[n % 26]}${n < 26 ? 'x' : L[Math.floor(n / 26)]}y`;
   const worktree = path.join(key, id);
   runGit(['worktree', 'add', '-q', '-b', `agent/${id}`, worktree, 'origin/main'], repo);
   junction(mainCopy, path.join(worktree, 'node_modules'));
