@@ -322,12 +322,91 @@ section('#238: a synthesis failure stops live audio and discards queued speech b
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
+section('Worker A item 3h: a model that failed is dropped, so the next read loads it again');
+// ══════════════════════════════════════════════════════════════════════════════
+
+// The #238 failure above dropped the model it ran on. From here a counting stub stays installed:
+// each load returns a model that delegates to `currentGenerate`, so the later sections still work,
+// and `reloads` shows whether a later failure dropped the model.
+let reloads = 0;
+let ttsKokoro = null;
+let ttsOriginalLoad = null;
+{
+  ttsKokoro = await import('./vendor/kokoro.web.js');
+  ttsOriginalLoad = ttsKokoro.KokoroTTS.from_pretrained;
+  ttsKokoro.KokoroTTS.from_pretrained = async () => { reloads++; return { generate: (text, opts) => currentGenerate(text, opts) }; };
+  const logged = [];
+  const consoleError = console.error;
+  console.error = (line) => { logged.push(String(line)); };
+  try {
+    const events = [];
+    window.ccTTS.onStatus((e) => events.push(e));
+    assert(events.length === 0 && logged.length === 0, 'nothing is reported before the next read');
+    currentGenerate = async () => ({ audio: new Float32Array([0.1]), sampling_rate: 24000 });
+    await window.ccTTS.speak('the read after a failure.');
+    assert(reloads === 1, `the read after a synthesis failure loads the voice model again (loads: ${reloads})`);
+    assert(events.at(-1)?.state === 'idle' && !events.some((e) => e.state === 'error'), 'and it is read to the end');
+    await window.ccTTS.speak('a second read.');
+    assert(reloads === 1, 'a read that worked keeps its model: the next read loads nothing');
+
+    // A model that fails with audio that isn't audio is dropped too, and the error says it loads again.
+    events.length = 0;
+    currentGenerate = async () => ({ audio: 'not audio', sampling_rate: 24000 });
+    await window.ccTTS.speak('bad audio.');
+    const bad = events.find((e) => e.state === 'error');
+    assert(!!bad && /speech failed/.test(bad.detail) && /loads again on the next read/.test(bad.detail),
+      `the error names the failure and says the model loads again (${bad && bad.detail})`);
+    assert(logged.length === 1 && /voice model failed and was dropped/.test(logged[0]) && !logged[0].includes('bad audio'),
+      'the drop is logged once, without the text being read');
+    currentGenerate = async () => ({ audio: new Float32Array([0.1]), sampling_rate: 24000 });
+    await window.ccTTS.speak('after bad audio.');
+    assert(reloads === 2, 'the next read loads the model again');
+
+    // A read that is stopped while its model fails still drops that model.
+    let release;
+    currentGenerate = () => new Promise((_resolve, reject) => { release = () => reject(new Error('device lost')); });
+    const pending = window.ccTTS.speak('stopped read.');
+    await tick();
+    window.ccTTS.stop();
+    release();
+    await pending;
+    currentGenerate = async () => ({ audio: new Float32Array([0.1]), sampling_rate: 24000 });
+    await window.ccTTS.speak('after a stopped read.');
+    assert(reloads === 3, 'a failure in a read that was already stopped still drops its model');
+
+    // An old read's failure never drops the newer model a later read loaded: read A waits on
+    // model 1; read C fails on model 1 (dropped); read B loads model 2; then A's model 1 fails.
+    let releaseOld;
+    let calls = 0;
+    currentGenerate = () => {
+      calls++;
+      if (calls === 1) return new Promise((_resolve, reject) => { releaseOld = () => reject(new Error('old device lost')); });
+      if (calls === 2) return Promise.reject(new Error('device lost'));
+      return Promise.resolve({ audio: new Float32Array([0.1]), sampling_rate: 24000 });
+    };
+    const loadsBefore = reloads;
+    const readA = window.ccTTS.speak('read A.');
+    await tick();
+    await window.ccTTS.speak('read C.');
+    await window.ccTTS.speak('read B.');
+    assert(reloads === loadsBefore + 1, 'read B loaded a new model after read C\'s failure');
+    releaseOld();
+    await readA;
+    await window.ccTTS.speak('read D.');
+    assert(reloads === loadsBefore + 1, 'read A\'s late failure on the old model leaves the new one loaded');
+  } finally {
+    console.error = consoleError;
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
 section('A rejected play() is visible and is not overwritten by idle');
 // ══════════════════════════════════════════════════════════════════════════════
 
 {
   currentGenerate = async () => ({ audio: new Float32Array([0.1]), sampling_rate: 24000 });
   playImpl = () => Promise.reject(new Error('NotAllowedError: playback denied'));
+  const loadsBeforePlayback = reloads;
   try {
     const events = [];
     window.ccTTS.onStatus((e) => events.push(e));
@@ -343,6 +422,9 @@ section('A rejected play() is visible and is not overwritten by idle');
     assert(window.ccTTS.isSpeaking() === false, 'not left in a speaking state after playback failure');
     assert(createdUrls.slice(created).every((u) => revokedUrls.includes(u)),
       'blob URLs are revoked on the failure path too');
+    playImpl = null;
+    await window.ccTTS.speak('after a playback failure.');
+    assert(reloads === loadsBeforePlayback, 'a playback failure keeps the voice model (it did not fail)');
   } finally {
     playImpl = null;
   }

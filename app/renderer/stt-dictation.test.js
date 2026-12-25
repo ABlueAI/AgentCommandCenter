@@ -49,7 +49,7 @@ async function dictation(t, { decodeError, closeError, stopMode, model, emptyAud
   globalThis.dictationTestModel = t.mock.fn(model ?? (async () => ({ text: 'synthetic transcript' })));
   const stub = 'data:text/javascript,' + encodeURIComponent(
     'export const env = { backends: { onnx: { wasm: {} } } }; ' +
-    'export const pipeline = async () => globalThis.dictationTestModel;',
+    'export const pipeline = async () => { globalThis.dictationLoads = (globalThis.dictationLoads || 0) + 1; return globalThis.dictationTestModel; };',
   );
   const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
@@ -195,4 +195,60 @@ test('microphone permission denial clears starting and reports the reason', asyn
   assert.equal(capture.stt.isRecording(), false);
   assert.equal(capture.statuses.at(-1).state, 'error');
   assert.match(capture.statuses.at(-1).detail, /microphone unavailable: permission denied/);
+});
+
+// Worker A item 3h: after a graphics driver reset the loaded model can keep failing until Mako
+// restarts, so a model that throws is dropped and the next run loads it again.
+test('a speech model that fails is dropped, so the next Dictate loads it again', async (t) => {
+  let calls = 0;
+  const capture = await dictation(t, { model: async () => {
+    calls++;
+    if (calls === 1) throw new Error('device lost');
+    return { text: 'synthetic transcript' };
+  } });
+  const logged = t.mock.method(console, 'error', () => {});
+  globalThis.dictationLoads = 0;
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), '');
+  assert.equal(capture.statuses.at(-1).state, 'error');
+  assert.match(capture.statuses.at(-1).detail, /transcription failed: device lost \(the speech model loads again on the next try\)/);
+  assert.equal(logged.mock.callCount(), 1);
+  assert.match(String(logged.mock.calls[0].arguments[0]), /speech model failed and was dropped/);
+  assert.equal(capture.stt.getBackend(), '', 'no backend is claimed once the model is dropped');
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), 'synthetic transcript');
+  assert.equal(globalThis.dictationLoads, 2, 'the next Dictate loaded the model again');
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), 'synthetic transcript');
+  assert.equal(globalThis.dictationLoads, 2, 'a model that worked is kept');
+});
+
+test('a failure that is not the model (no speech) keeps the model loaded', async (t) => {
+  let calls = 0;
+  const capture = await dictation(t, { model: async () => (++calls === 1 ? { text: ' ' } : { text: 'synthetic transcript' }) });
+  globalThis.dictationLoads = 0;
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), '');
+  assert.match(capture.statuses.at(-1).detail, /no speech was recognized/i);
+  assert.doesNotMatch(capture.statuses.at(-1).detail, /loads again/);
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), 'synthetic transcript');
+  assert.equal(globalThis.dictationLoads, 1);
+});
+
+test('a speech model that fails during Video Scout is dropped too', async (t) => {
+  let calls = 0;
+  const capture = await dictation(t, { model: async () => {
+    calls++;
+    if (calls === 1) throw new Error('device lost');
+    return { text: 'synthetic transcript' };
+  } });
+  t.mock.method(console, 'error', () => {});
+  globalThis.dictationLoads = 0;
+  const first = await capture.stt.transcribeVideoPcm(new Uint8Array(2), () => {});
+  assert.equal(first.ok, false);
+  assert.match(first.detail, /device lost \(the speech model loads again on the next try\)/);
+  const second = await capture.stt.transcribeVideoPcm(new Uint8Array(2), () => {});
+  assert.equal(second.ok, true);
+  assert.equal(globalThis.dictationLoads, 2);
 });
