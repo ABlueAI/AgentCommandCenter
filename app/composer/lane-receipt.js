@@ -76,6 +76,22 @@ function withStopHook(settings, hookSettings) {
   return merged;
 }
 
+// The launch's one --settings with a lane worker's write-check hook (write-hook.js writeHookSettings)
+// added to hooks.PreToolUse, after every PreToolUse hook already there (the role's fence included),
+// which it never replaces. S80 part 2b; main.js adds it in a later step.
+function withPreToolUseHook(settings, hookSettings) {
+  if (settings !== undefined && settings !== null && !isPlainObject(settings)) throw new TypeError('lane receipt: the launch settings must be a plain object');
+  const pre = isPlainObject(hookSettings) && isPlainObject(hookSettings.hooks) && Array.isArray(hookSettings.hooks.PreToolUse) ? hookSettings.hooks.PreToolUse : null;
+  if (!pre || pre.length !== 1 || Object.keys(hookSettings.hooks).length !== 1) throw new TypeError('lane receipt: the write hook settings must hold exactly one PreToolUse entry and nothing else');
+  const merged = settings ? JSON.parse(JSON.stringify(settings)) : {};
+  if (merged.hooks !== undefined && !isPlainObject(merged.hooks)) throw new TypeError('lane receipt: the launch settings\' hooks must be a plain object');
+  const hooks = merged.hooks ? merged.hooks : {};
+  if (hooks.PreToolUse !== undefined && !Array.isArray(hooks.PreToolUse)) throw new TypeError('lane receipt: the launch settings\' PreToolUse hooks must be a list');
+  hooks.PreToolUse = [...(hooks.PreToolUse || []), JSON.parse(JSON.stringify(pre[0]))];
+  merged.hooks = hooks;
+  return merged;
+}
+
 // The launch's one --settings with a worker's deny rules (dispatch-policy.js workerDenyRules(tier))
 // added to permissions.deny: every rule already there is kept, and a rule is listed once.
 function withDenyRules(settings, rules) {
@@ -92,4 +108,4 @@ function withDenyRules(settings, rules) {
   return merged;
 }
 
-module.exports = { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER };
+module.exports = { laneReceiptLaunch, withStopHook, withPreToolUseHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER };

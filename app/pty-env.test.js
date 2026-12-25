@@ -525,6 +525,8 @@ process.stdout.write('\n-- main-issued reservation drift matrix --\n');
           'MAKO_DISPATCH_PIPE', 'MAKO_DISPATCH_TOKEN', 'MAKO_DISPATCH_PANE_REF',
           // S80 part 2, step 4b: a lane pane's receipt file, owned by every pane, issued or not.
           'MAKO_RECEIPT_FILE',
+          // S80 part 2b: a lane worker's write check, owned by every pane, issued or not.
+          'MAKO_WRITE_PIPE', 'MAKO_WRITE_REF',
         ])];
         if (!Object.keys(mainIssued).every((name) => reservedNames.includes(name))
           || JSON.stringify(reservedNames) !== JSON.stringify(expectedReserved)) {
@@ -969,6 +971,40 @@ process.stdout.write('\n-- production main-process wiring --\n');
   for (const bad of ['relative\\mako-receipts\\pty3.receipt.json', 'C:\\other\\pty3.receipt.json', 'C:\\x\\mako-receipts\\..\\pty3.receipt.json', 'C:\\x\\mako-receipts\\pty3.receipt.json\n', 7, null]) {
     const env = buildPtyEnv({ baseEnv: ambient, fencedRole: false, videoScout: false, paneStatusEnv: {}, laneReceipt: { MAKO_RECEIPT_FILE: bad } });
     assert(!Object.keys(env).some((n) => /^mako_receipt_file$/i.test(n)), `a receipt file the hook would refuse is not emitted (${JSON.stringify(bad)})`);
+  }
+}
+
+// S80 part 2b: MAKO_WRITE_PIPE and MAKO_WRITE_REF, a Composer lane worker's write check
+// (composer/write-hook.js, composer/write-wiring.js). Both or neither, only for the pane main names,
+// only in the shapes the hook accepts, never for a fenced role, Video Scout or the apps pane; reserved
+// for every pane, so no ambient spelling reaches one.
+{
+  const writeWiring = require('./composer/write-wiring');
+  const { LANE_WRITE_ENV_KEYS } = require('./pty-env');
+  assert(JSON.stringify(LANE_WRITE_ENV_KEYS) === JSON.stringify(writeWiring.WRITE_ENV_NAMES), 'pty-env reserves exactly the names write-wiring gives a lane pane');
+  const pipe = '\\\\.\\pipe\\mako-dispatch-' + 'ab'.repeat(16);
+  const ref = 'cd'.repeat(32);
+  const writer = { MAKO_WRITE_PIPE: pipe, MAKO_WRITE_REF: ref };
+  const ambient = { MAKO_WRITE_PIPE: '\\\\.\\pipe\\mako-dispatch-' + 'ee'.repeat(16), mako_write_ref: 'ef'.repeat(32), Mako_Write_Pipe: 'x', PATH: 'p' };
+  const lane = buildPtyEnv({ baseEnv: ambient, fencedRole: false, videoScout: false, paneStatusEnv: {}, laneWriter: writer });
+  assert(lane.MAKO_WRITE_PIPE === pipe && lane.MAKO_WRITE_REF === ref, 'a lane pane gets exactly main\'s write pipe and token');
+  assert(Object.keys(lane).filter((n) => /^mako_write_(pipe|ref)$/i.test(n)).length === 2, 'and no ambient spelling survives beside them');
+  const plain = buildPtyEnv({ baseEnv: ambient, fencedRole: false, videoScout: false, paneStatusEnv: {} });
+  assert(!Object.keys(plain).some((n) => /^mako_write_(pipe|ref)$/i.test(n)), 'an ordinary pane has neither, ambient or not');
+  for (const [label, extra] of [['a fenced role', { fencedRole: true }], ['Video Scout', { videoScout: true }], ['the apps pane', { appsPane: true }]]) {
+    const env = buildPtyEnv({ baseEnv: ambient, fencedRole: false, videoScout: false, paneStatusEnv: {}, ...extra, laneWriter: writer });
+    assert(!Object.keys(env).some((n) => /^mako_write_(pipe|ref)$/i.test(n)), `${label} never gets the write check's names`);
+  }
+  for (const bad of [
+    { MAKO_WRITE_PIPE: pipe }, { MAKO_WRITE_REF: ref },
+    { MAKO_WRITE_PIPE: '127.0.0.1:4000', MAKO_WRITE_REF: ref },
+    { MAKO_WRITE_PIPE: '\\\\.\\pipe\\mako-write-' + 'ab'.repeat(16), MAKO_WRITE_REF: ref },
+    { MAKO_WRITE_PIPE: pipe, MAKO_WRITE_REF: ref.toUpperCase() },
+    { MAKO_WRITE_PIPE: pipe, MAKO_WRITE_REF: ref + '\n' },
+    { MAKO_WRITE_PIPE: pipe, MAKO_WRITE_REF: 7 },
+  ]) {
+    const env = buildPtyEnv({ baseEnv: {}, fencedRole: false, videoScout: false, paneStatusEnv: {}, laneWriter: bad });
+    assert(!Object.keys(env).some((n) => /^mako_write_(pipe|ref)$/i.test(n)), `neither name is emitted for a pair the hook would refuse (${JSON.stringify(bad)})`);
   }
 }
 

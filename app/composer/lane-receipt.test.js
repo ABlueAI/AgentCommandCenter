@@ -8,7 +8,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./lane-receipt');
+const { laneReceiptLaunch, withStopHook, withPreToolUseHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./lane-receipt');
+const { writeHookSettings, MATCHER: WRITE_MATCHER } = require('./write-hook');
 const { workerDenyRules } = require('./dispatch-policy');
 const { FILE_ENV, isReceiptFile, receiptHookSettings } = require('./receipt-hook');
 const { createReceiptStore } = require('./receipt-store');
@@ -85,6 +86,39 @@ test('withStopHook refuses settings it can\'t merge into', () => {
   assert.throws(() => withStopHook({ hooks: { Stop: {} } }, hook), /Stop hooks must be a list/);
   assert.throws(() => withStopHook({}, {}), /exactly one Stop entry/);
   assert.throws(() => withStopHook({}, { hooks: { Stop: [1, 2] } }), /exactly one Stop entry/);
+});
+
+test('withPreToolUseHook adds the write hook after every PreToolUse hook already there', () => {
+  const hook = writeHookSettings(`"${NODE}" "C:\\Users\\blue\\AppData\\Roaming\\mako\\mako-write-hook\\write-hook-ab.js"`);
+  const role = {
+    hooks: { PreToolUse: [{ matcher: 'Write', hooks: [{ type: 'command', command: 'fence' }] }], Stop: [{ hooks: [{ type: 'command', command: 'other' }] }] },
+    permissions: { deny: ['Bash(x)'] },
+  };
+  const before = JSON.stringify(role);
+  const m = withPreToolUseHook(role, hook);
+  assert.equal(JSON.stringify(role), before, 'the caller\'s object is not changed');
+  assert.equal(m.hooks.PreToolUse.length, 2);
+  assert.deepEqual(m.hooks.PreToolUse[0], role.hooks.PreToolUse[0], 'the role\'s own PreToolUse hook stays first');
+  assert.deepEqual(m.hooks.PreToolUse[1], hook.hooks.PreToolUse[0]);
+  assert.equal(m.hooks.PreToolUse[1].matcher, WRITE_MATCHER);
+  assert.deepEqual(m.hooks.Stop, role.hooks.Stop);
+  assert.deepEqual(m.permissions, role.permissions);
+  assert.deepEqual(withPreToolUseHook(undefined, hook), { hooks: { PreToolUse: [hook.hooks.PreToolUse[0]] } });
+  // With the Stop hook and the deny rules, as a lane's one --settings will carry all three.
+  const all = withDenyRules(withStopHook(withPreToolUseHook(role, hook), laneReceiptLaunch({ receiptsDir: WIN_DIR, paneId: 'pty3', nodePath: NODE, hookPath: HOOK }).settings), ['Read(x)']);
+  assert.equal(all.hooks.PreToolUse.length, 2);
+  assert.equal(all.hooks.Stop.length, 2);
+  assert.deepEqual(all.permissions.deny, ['Bash(x)', 'Read(x)']);
+});
+
+test('withPreToolUseHook refuses settings it can\'t merge into', () => {
+  const hook = writeHookSettings('"C:\\node.exe" "C:\\h.js"');
+  assert.throws(() => withPreToolUseHook([], hook), /plain object/);
+  assert.throws(() => withPreToolUseHook({ hooks: [] }, hook), /hooks must be a plain object/);
+  assert.throws(() => withPreToolUseHook({ hooks: { PreToolUse: {} } }, hook), /PreToolUse hooks must be a list/);
+  assert.throws(() => withPreToolUseHook({}, {}), /exactly one PreToolUse entry/);
+  assert.throws(() => withPreToolUseHook({}, { hooks: { PreToolUse: [1, 2] } }), /exactly one PreToolUse entry/);
+  assert.throws(() => withPreToolUseHook({}, { hooks: { PreToolUse: [hook.hooks.PreToolUse[0]], Stop: [{}] } }), /and nothing else/);
 });
 
 test('the receipt store reads the file this module names', () => {
