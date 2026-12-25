@@ -3309,7 +3309,9 @@ async function refreshAgents() {
   // Git lists the primary checkout first, regardless of its branch.
   state.worktrees = all.slice(1);
   state.primaryBranch = all[0] && typeof all[0].branch === 'string' ? all[0].branch : '';
-  worktreesListedFor = repo;
+  // main's list-worktrees answers [] when Git fails, and a real repo always lists its primary
+  // checkout, so an empty answer is an unread list: the brain tab keeps "Repo unknown" and asks again.
+  worktreesListedFor = all.length > 0 ? repo : '';
   renderAgents();
   requestAgentPrs(repo);
   refreshBranchStatuses();
