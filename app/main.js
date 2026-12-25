@@ -3821,6 +3821,9 @@ ipcMain.handle('pty-start', (e, opts, id) => {
       ? sessionMemoryCall(() => sessionMemory().recordResume({ sessionId: claudeSessionId, paneId: id }))
       : sessionMemoryCall(() => sessionMemory().recordStart({
         sessionId: claudeSessionId, paneId: id, role: launch.role, cli: 'claude', worktree: cwd,
+        // The "Hard task" model and effort (already checked by ptyLaunchInputRefusal), so Resume and
+        // Start fresh start this pane the same way.
+        model: opts.model, effort: opts.effort,
       }));
     if (resumeSessionId) tlog(`pty-start: resumed a recorded Claude session (record ${rec.ok ? 'reopened' : 'not reopened'})`);
     if (rec.ok) preparedReviewerDirs.delete(cwd);

@@ -468,8 +468,14 @@ const REGIONS = [
     // apps-off switches into the launch's one --settings (app/connector-launch.js). Nothing else in
     // the handler changed; the S96 assertions at the end of this file pin the new wiring.
     // Previous pin retained: 21740 / c6b85279fcf12c6f1cfabcb5b801335c901b242fee01befb098c1705f95412ea (main after #815; S96's 205 code units added on top)
-    utf16Length: 21945,
-    sha: '59253cc8183abc4eea3d4941d08a0d59ad5a2b094c5c64c2a80ad344f5477842',
+    // Re-pinned for Resume and Start fresh keeping "Hard task" (worker F's item 3), 21945 -> 22148
+    // code units: two comment lines and one argument line in the session record written after a
+    // successful spawn, `model: opts.model, effort: opts.effort,` (both already checked by
+    // ptyLaunchInputRefusal, and checked again by session-memory.js). Nothing else in the handler
+    // changed; app/session-hard-task.test.js pins the new wiring.
+    // Previous pin retained: 21945 / 59253cc8183abc4eea3d4941d08a0d59ad5a2b094c5c64c2a80ad344f5477842
+    utf16Length: 22148,
+    sha: '21487e0b15257243741e72308e22c7d997b8d0ae67c00d610cfa7df2e5327123',
   },
 ];
 

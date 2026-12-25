@@ -1682,6 +1682,9 @@ async function offerResume() {
       const started = new Promise((resolve) => { acknowledged = resolve; });
       const id = await openInAppTerminal({
         worktree: row.worktree, role: row.role || undefined, cli: 'claude',
+        // The model and effort the pane was started with ("Hard task": opus, xhigh), from main's
+        // record; main checks both again. None recorded: the defaults, as before.
+        model: row.model || undefined, effort: row.effort || undefined,
         ...(resume ? { resumeSessionId: row.sessionId } : {}),
         onStarted: acknowledged,
       });
