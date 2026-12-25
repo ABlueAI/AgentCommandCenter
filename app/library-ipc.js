@@ -5,7 +5,9 @@
 // OPAQUE main-issued handle (library) or by pane ID (Open Report on a live Video Scout pane, resolved
 // through V5b1's internal pane->runId registry). PowerShell is the sole manifest validator and the
 // only code that touches the filesystem (video-scout-library.ps1); this module owns the trust gate,
-// the opaque-handle table, and the projection to a path-free, bounded renderer payload.
+// the opaque-handle table, and the projection to a path-free, bounded renderer payload. The one
+// exception: when the Video Scout folder itself is missing, List names main's own fixed folder
+// (`rootPath`) so the Library can say which folder to create; no run's path ever crosses.
 //
 // PURE of Electron: main.js injects the canonical ENTRY_URL, the trusted-window getter, the execFile
 // wrapper (runLibraryAction), and the pane->runId lookup — so the whole boundary is unit-testable in
@@ -31,6 +33,13 @@ function createLibraryIpc(deps) {
   const runLibraryAction = deps && deps.runLibraryAction;   // async ({action, runId}) => parsed JSON | throws
   const getRunIdForPane = deps && deps.getRunIdForPane;     // (paneId) => runId | undefined  (V5b1 registry)
   const logRefusal = (deps && deps.logRefusal) || (() => {});
+  // The one fixed, main-owned Video Scout folder (main.js VIDEO_SCOUT_RUN_ROOT). It is sent ONLY when
+  // List says the folder is missing, so the Library can name the folder to create (worker D 3c). It
+  // is never a run's folder, never comes from the renderer, and never acts as a request.
+  const runRoot = deps && deps.runRoot;
+  if (runRoot !== undefined && typeof runRoot !== 'string') {
+    throw new Error('library-ipc: runRoot must be a string when given.');
+  }
   if (typeof runLibraryAction !== 'function') {
     throw new Error('library-ipc: runLibraryAction (the execFile wrapper) is required.');
   }
@@ -106,9 +115,11 @@ function createLibraryIpc(deps) {
       reason: str(x && x.reason) || 'invalid',
     }));
     refresh.handles = fresh;
+    const rootExists = res.rootExists !== false;
     return {
       ok: true,
-      rootExists: res.rootExists !== false,
+      rootExists,
+      ...(rootExists ? {} : { rootPath: runRoot || null }),
       total: num(res.total) == null ? entries.length : res.total,
       capExceeded: res.capExceeded === true,
       invalidCount: invalid.length,

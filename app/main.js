@@ -1115,6 +1115,7 @@ app.whenReady().then(() => {
     entryUrl: ENTRY_URL,
     getTrustedWindow: () => win,
     runLibraryAction,
+    runRoot: VIDEO_SCOUT_RUN_ROOT,
     getRunIdForPane: (paneId) => videoScoutRunIds.get(paneId),
     logRefusal: (line) => {
       console.error(line);

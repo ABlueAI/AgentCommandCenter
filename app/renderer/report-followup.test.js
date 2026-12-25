@@ -269,6 +269,35 @@ runAsyncSuite('report-followup', async () => {
     assert(n.btn.disabled === false, 'Ask re-enables after completion');
   }
 
+  // ── why the answer ended (worker D 3c): a cut or unusual ending is said beside the answer ─────
+  {
+    assert(RF.followupFinishNote('STOP') === '', 'a normal ending adds no note');
+    assert(RF.followupFinishNote('MAX_TOKENS') === 'Cut at the length limit.', 'MAX_TOKENS reads "Cut at the length limit."');
+    assert(/may be incomplete/.test(RF.followupFinishNote('SAFETY')) && RF.followupFinishNote('SAFETY').includes('SAFETY'),
+      'another known ending says the answer may be incomplete and names the ending');
+    assert(/may be incomplete/.test(RF.followupFinishNote('UNRECOGNIZED')) && !RF.followupFinishNote('UNRECOGNIZED').includes('UNRECOGNIZED'),
+      'an unrecognized ending says it may be incomplete without a made-up word');
+    for (const missing of ['UNKNOWN', undefined, null, 42, '<b>x</b>']) {
+      assert(/may be incomplete/.test(RF.followupFinishNote(missing)) && !RF.followupFinishNote(missing).includes('<b>'),
+        `an ending of ${JSON.stringify(missing)} is never taken for a normal one`);
+    }
+    for (const [reason, shows] of [['MAX_TOKENS', true], ['OTHER', true], ['STOP', false]]) {
+      const { ctl, n, resolve, logs } = makeCtl();
+      ctl.setSource({ kind: 'library', handle: 'lib_h' }, true);
+      n.question.value = 'q';
+      clickAsk(n);
+      resolve({ ok: true, answer: 'PART OF AN ANSWER', attempts: 1, usage: {}, finishReason: reason });
+      await Promise.resolve(); await Promise.resolve();
+      assert(n.answer.textContent === 'PART OF AN ANSWER', `(${reason}) the answer still shows`);
+      assert(n.finish.classList.contains('hidden') === !shows &&
+        n.finish.textContent === RF.followupFinishNote(reason),
+        `(${reason}) the note beside the answer is ${shows ? 'shown' : 'hidden'}`);
+      assert(logs.some((l) => l.includes(`finish=${reason}`)), `(${reason}) the Logs line names the ending, not the answer`);
+      ctl.noteSelection();
+      assert(n.finish.textContent === '' && n.finish.classList.contains('hidden'), `(${reason}) changing reports clears the note`);
+    }
+  }
+
   // ── inert answer rendering ─────────────────────────────────────────────────────────────────
   {
     const { ctl, n, resolve } = makeCtl();
