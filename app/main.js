@@ -3590,7 +3590,10 @@ const composerPaneHost = createComposerPaneHost({
   buildEnv: (dispatchEnv) => buildPtyEnv({ baseEnv: process.env, fencedRole: false, videoScout: false, paneStatusEnv: {}, composerDispatch: dispatchEnv }),
   spawn: (exe, args, opts) => pty.spawn(exe, args, opts),
   track: (id, child) => child.onData((data) => { if (win && !win.isDestroyed()) win.webContents.send('pty-data', { id, data }); }),
-  killTree: (child) => processTree.killTree(child.pid, () => {}),
+  // As finishPendingPaneKill: the tree kill first, then the pane's own kill, a failure logged.
+  killTree: (child) => processTree.killTree(child.pid, () => {
+    try { child.kill(); } catch (error) { tlog(`[composer] the Composer pane could not be ended (${(error && error.code) || 'error'})`, 'error'); }
+  }),
   exited: (id, code) => composerPane.onExit(id, code),
   log: (line) => tlog(line, 'error'),
 });

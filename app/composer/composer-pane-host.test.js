@@ -124,14 +124,25 @@ test('an exit is reported with its code, removes the start folder and forgets th
   assert.deepEqual(host.pids(), []);
 });
 
-test('endPane kills only a Composer pane, and endAll every one', async () => {
+test('endPane kills only a Composer pane', async () => {
   const { host, calls } = setup();
   await host.prepare();
   await host.startPane({ paneId: 'pty4', args: [], env: {}, cwd: '/' });
   assert.equal(host.endPane('pty99'), false);
   assert.equal(host.endPane('pty4'), true);
-  host.endAll();
-  assert.deepEqual(calls.killed, [calls.spawn[0].child.pid, calls.spawn[0].child.pid]);
+  assert.deepEqual(calls.killed, [calls.spawn[0].child.pid]);
+});
+
+test('the first prepare removes start folders an earlier run left, and nothing else', async () => {
+  const { host, userData } = setup();
+  const base = path.join(userData, FOLDER);
+  fs.mkdirSync(path.join(base, 'start-old1'), { recursive: true });
+  fs.writeFileSync(path.join(base, 'start-old1', 'settings.json'), '{}');
+  fs.mkdirSync(path.join(base, 'keep-me'), { recursive: true });
+  const prep = await host.prepare();
+  assert.ok(!fs.existsSync(path.join(base, 'start-old1')), 'a stale start folder is removed');
+  assert.ok(fs.existsSync(path.join(base, 'keep-me')), 'a folder of another name is left');
+  assert.ok(fs.existsSync(prep.settingsFile), 'this start\'s folder is kept');
 });
 
 test('a second prepare before a start removes the first, unused folder', async () => {
@@ -193,6 +204,7 @@ test('main.js wires it: one host, one pane, started with Mako, stopped before qu
   assert.equal((main.match(/createComposerPane\(\{/g) || []).length, 1);
   assert.match(main, /createWindow\(\);\n[^\n]*\n\s*composerPane\.start\(\);/);
   assert.match(main, /app\.on\('before-quit', \(\) => \{ composerPane\.stop\(\); \}\);/);
+  assert.match(main, /killTree: \(child\) => processTree\.killTree\(child\.pid, \(\) => \{\n\s*try \{ child\.kill\(\); \}/, 'endPane follows the tree kill with the pane\'s own kill');
   assert.match(main, /processTree\.killTreesSync\(\[\.\.\.ptys\.values\(\), \.\.\.pendingPaneKills\]\.map\(\(p\) => p\.pid\)\.concat\(composerPaneHost\.pids\(\)\)\)/,
     'the one synchronous tree kill on quit takes the Composer pane too');
   const block = main.slice(main.indexOf('const composerPaneHost = '), main.indexOf("app.on('before-quit', () => { composerPane.stop()"));

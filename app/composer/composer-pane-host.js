@@ -13,8 +13,8 @@
 //   startPane()   spawns Claude Code itself, with no shell in between (the Composer has none), in
 //                 the Mako folder, with the scrubbed environment and the pane's dispatch reference
 //                 (pty-env.js composerDispatch); its output goes to the window as any pane's does.
-//   endPane(id)   kills a Composer pane's process tree (used when a stop came in while it started,
-//                 and when Mako closes).
+//   endPane(id)   kills a Composer pane's process tree (used when a stop came in while it started).
+//                 On quit, main's one synchronous tree kill takes pids() instead.
 //
 // The role file is read once, when main starts, and each start runs from its own copy, so an edit
 // to the tracked composer.md while Mako runs changes nothing until Mako restarts (as the receipt
@@ -62,6 +62,16 @@ function createComposerPaneHost(deps) {
   const folders = new Map(); // pane id -> this start's folder, removed when the pane ends
   let lastFolder = null; // prepare() runs before the pane id exists; startPane claims it
   let claudeExe = null;
+  let sweptStale = false; // start folders an earlier Mako run left (a quit, a failed start) go once
+
+  function sweepStale() {
+    if (sweptStale) return;
+    sweptStale = true;
+    const base = path.join(d.userDataDir(), FOLDER);
+    let names = [];
+    try { names = fs.readdirSync(base); } catch (e) { if (e && e.code !== 'ENOENT') d.log(`[composer] old Composer start folders could not be listed (${e.code || 'error'})`); return; }
+    for (const n of names) if (/^start-[0-9a-z]+$/i.test(n)) removeFolder(path.join(base, n));
+  }
 
   function need(res, what) {
     if (!res || res.ok !== true || typeof res.exe !== 'string' || !res.exe) {
@@ -86,6 +96,7 @@ function createComposerPaneHost(deps) {
     if (!fs.existsSync(shimPath)) throw new Error(`${SHIM_FILE} is missing`);
     const nodePath = need(d.resolveNode(), 'node');
     claudeExe = need(d.resolveClaude(), 'Claude Code');
+    sweepStale();
     const dir = path.join(d.userDataDir(), FOLDER, `start-${d.randomHex()}`);
     removeFolder(lastFolder);
     lastFolder = null;
@@ -135,15 +146,12 @@ function createComposerPaneHost(deps) {
 
   function reservePaneId() { return d.reserveId(); }
 
-  // Mako is closing: every Composer pane still running is ended.
-  function endAll() { for (const id of [...children.keys()]) endPane(id); }
-
   function isComposerPane(id) { return children.has(id); }
 
   // For Mako's synchronous tree kill on quit.
   function pids() { return [...children.values()].map((c) => c.pid).filter((p) => Number.isInteger(p)); }
 
-  return { prepare, startPane, endPane, endAll, reservePaneId, isComposerPane, pids };
+  return { prepare, startPane, endPane, reservePaneId, isComposerPane, pids };
 }
 
 module.exports = { createComposerPaneHost, FOLDER, SHIM_FILE, ROLE_FILE };

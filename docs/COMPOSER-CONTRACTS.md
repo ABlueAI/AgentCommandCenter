@@ -570,7 +570,8 @@ fourth exit within 10 minutes stops it with the reason in Logs. It is off unless
 the file: an off switch, not a lock). `composer/composer-pane-host.js` is main's side: each start
 writes the settings file and a copy of `composer.md` (read once when Mako starts) to a fresh folder
 in user data, spawns Claude Code itself with no shell, in the Mako folder, with the scrubbed
-environment and the pane's dispatch reference, and removes the folder at the exit. main starts it
+environment and the pane's dispatch reference, and removes the folder at the exit (and, at its first
+start, any start folder an earlier run left). main starts it
 with Mako and stops it before quit. The pane is not one of the window's panes: no `pty-write`
 reaches it, and its output goes to the window as `pty-data`, which nothing draws yet (Send is part
 (b)).
