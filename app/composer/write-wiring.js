@@ -11,8 +11,8 @@
 // A lane pane's environment gets the two names write-hook.js reads (openPane's `env`): the pipe's
 // name and the pane's own token. The token's name has no TOKEN in it on purpose (write-hook.js
 // REF_ENV; CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 removes names that look like a credential from what
-// Claude Code's hooks inherit). main.js puts them in that pane's environment and strips them from
-// every other pane's in a later step; until then nothing calls openPane.
+// Claude Code's hooks inherit). main.js puts them in a lane pane's environment (startPtyPane) and
+// strips them from every other pane's (pty-env.js).
 //
 // `net` is injected (app/no-network-listener.test.js: main.js is the one file that loads it). This
 // module starts no process and kills none, and never logs a token.

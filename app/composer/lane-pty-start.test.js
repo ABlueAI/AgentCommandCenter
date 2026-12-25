@@ -362,6 +362,53 @@ function rig(o) {
       && fn.indexOf('const laneSessionId') < fn.indexOf('prepareAdmissionPaneLaunch('), 'after the resume check, before the admission claim');
   });
 
+  // Test review run 1 on #917 (pr-test-analyzer, MEDIUM): main.js's makeLaneWorktree itself, run
+  // from its source with its four helpers stubbed, so a reshaped answer from makeAgentWorktree, or a
+  // lost refusal, fails here and not only on Blue's PC.
+  await test('main.js makeLaneWorktree: its refusals and its answer', async () => {
+    const vm = require('node:vm');
+    const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
+    const from = main.indexOf('async function makeLaneWorktree(repoDir, fields) {');
+    const until = main.indexOf('\n}\n', from) + 3;
+    assert.ok(from >= 0 && until > from, 'makeLaneWorktree is in main.js');
+    // Objects made inside the vm have its own prototypes: compare them as plain data.
+    const j = (x) => JSON.parse(JSON.stringify(x));
+    function run(o) {
+      const calls = [];
+      const ctx = {
+        knownRepo: (dir) => { calls.push(['knownRepo', dir]); return o.known || { ok: true, repo: 'REPO' }; },
+        launcherAuthorizer: { authorize: (repo, opts) => { calls.push(['authorize', repo, opts]); return o.auth || { ok: true, dir: ROOT }; } },
+        validateDisplayName: (n) => (o.nameOk === false ? { ok: false } : { ok: true, name: n }),
+        makeAgentWorktree: async (repo, meta, refuse) => { calls.push(['make', repo, meta, typeof refuse]); return typeof o.made === 'function' ? o.made(refuse) : o.made; },
+        refuseLaunch: (label, reason, detail) => ({ ok: false, error: reason, detail }),
+      };
+      vm.runInNewContext(main.slice(from, until) + '\nthis.makeLaneWorktree = makeLaneWorktree;', ctx, { filename: 'main.js' });
+      return { fn: ctx.makeLaneWorktree, calls };
+    }
+    const unknown = run({ known: { ok: false, code: 'projects-folder-unreadable' } });
+    assert.deepEqual(j(await unknown.fn(ROOT, { lane_id: 'l1' })), { ok: false, reason: 'projects-folder-unreadable' });
+    assert.equal(unknown.calls.length, 1, 'an unknown repository makes nothing');
+    const noCode = run({ known: { ok: false } });
+    assert.deepEqual(j(await noCode.fn(ROOT, {})), { ok: false, reason: 'unknown-repo' });
+    const denied = run({ auth: { ok: false, reason: 'not-a-repo-root' } });
+    assert.deepEqual(j(await denied.fn(ROOT, { lane_id: 'l1' })), { ok: false, reason: 'not-a-repo-root' });
+    assert.ok(!denied.calls.some((c) => c[0] === 'make'), 'a refused root makes nothing');
+    const good = run({ made: { ok: true, worktree: 'W', id: 'x' } });
+    assert.deepEqual(j(await good.fn(ROOT, { lane_id: 'l1' })), { ok: true, dir: 'W' });
+    const make = good.calls.find((c) => c[0] === 'make');
+    assert.deepEqual(j(good.calls.find((c) => c[0] === 'authorize')[2]), { repoRootsOnly: true });
+    assert.deepEqual(make[1], { ok: true, dir: ROOT }, 'the authorized repository is what is made from');
+    assert.deepEqual(j(make[2]), { name: 'Composer lane l1', taskText: null, provider: 'claude' });
+    assert.equal(make[3], 'function');
+    const unnamed = run({ nameOk: false, made: { ok: true, worktree: 'W' } });
+    await unnamed.fn(ROOT, { lane_id: 'l1' });
+    assert.equal(unnamed.calls.find((c) => c[0] === 'make')[2].name, null, 'a name the check refuses makes an unnamed agent');
+    const failedMake = run({ made: (refuse) => refuse('worktree-creation-failed', 'git said no') });
+    assert.deepEqual(j(await failedMake.fn(ROOT, { lane_id: 'l1' })), { ok: false, reason: 'worktree-creation-failed' });
+    const empty = run({ made: null });
+    assert.deepEqual(j(await empty.fn(ROOT, { lane_id: 'l1' })), { ok: false, reason: 'worktree-creation-failed' });
+  });
+
   console.log(`lane-pty-start: ${passed} passed, ${failed} failed`);
   if (failed) process.exitCode = 1;
 })();

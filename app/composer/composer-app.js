@@ -15,7 +15,7 @@
 //      event log and shows each question to Blue through onEvent.
 //
 //   const composer = createComposerApp(deps);
-//   composer.start()     builds 1 to 3 the first time, then starts the pipe; resolves
+//   composer.start()     builds 1 to 5 the first time, then starts the pipes; resolves
 //                        { ok: true, pipeName } or { ok: false, reason, detail }
 //   composer.openPane(id), closePane(id), mcpConfig(input)   the wiring's, once started
 //   composer.openLaneWriter(id), closeLaneWriter(id)   the write route's: a lane pane's write token

@@ -245,6 +245,67 @@ test('the hook file loads only node\'s own modules, and removes its token from i
   assert.match(src, /delete process\.env\[REF_ENV\]/);
 });
 
+// Review run 1 on #917: nothing but exit 2 may end the hook when something goes wrong, because
+// Claude Code lets the write through on any other exit and on its own timeout.
+test('the fail-safe blocks on an uncaught throw, an unhandled rejection and a hook still running', () => {
+  for (const ev of ['uncaughtException', 'unhandledRejection']) {
+    const p = new EventEmitter();
+    const out = [];
+    const exits = [];
+    let timer = null;
+    wh.installFailSafe(p, { write: (x) => out.push(x) }, (c) => exits.push(c), (fn, ms) => { timer = { fn, ms }; return { unref() {} }; });
+    p.emit(ev, new Error('boom'));
+    assert.deepEqual(exits, [2], `${ev} exits 2`);
+    assert.equal(out.length, 1);
+    assert.match(out[0], /^Mako blocked this write: the write hook failed\n$/);
+    assert.doesNotMatch(out[0], /boom/, 'the error text is not echoed');
+    timer.fn();
+    assert.deepEqual(exits, [2], 'and only once');
+  }
+  const p = new EventEmitter();
+  const exits = [];
+  let timer = null;
+  let unrefd = false;
+  wh.installFailSafe(p, { write: () => { throw new Error('closed'); } }, (c) => exits.push(c), (fn, ms) => { timer = { fn, ms }; return { unref() { unrefd = true; } }; });
+  assert.equal(timer.ms, wh.FAILSAFE_MS);
+  assert.ok(wh.FAILSAFE_MS > wh.ANSWER_BUDGET_MS && wh.FAILSAFE_MS < wh.HOOK_TIMEOUT_S * 1000, 'after the answer budget, before Claude Code\'s own timeout');
+  assert.ok(unrefd, 'the timer keeps no finished hook alive');
+  timer.fn();
+  assert.deepEqual(exits, [2], 'a hook still running at the fail-safe exits 2, even when stderr is closed');
+  const src = fs.readFileSync(HOOK_FILE, 'utf8');
+  const mainFn = src.slice(src.indexOf('function main() {'), src.indexOf('\n}\n', src.indexOf('function main() {')));
+  assert.match(mainFn, /^function main\(\) \{\n  installFailSafe\(process, process\.stderr, /, 'main() installs it before anything else');
+});
+
+// Review run 1 on #917: main.js hands a lane the copy in user data only while its bytes are still
+// the ones read at start-up; a changed or deleted copy is replaced, and Logs say so.
+test('main.js writeHookPath replaces a copy that changed', () => {
+  const vm = require('node:vm');
+  const crypto = require('node:crypto');
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
+  const from = main.indexOf("const WRITE_HOOK = path.join(__dirname, 'composer', 'write-hook.js');");
+  const until = main.indexOf('// S80 part 2b: the dispatch shim', from);
+  assert.ok(from >= 0 && until > from, 'writeHookPath is in main.js');
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-wh-copy-'));
+  const logs = [];
+  const ctx = { path, fs, crypto, __dirname: path.join(__dirname, '..'), app: { getPath: () => userData }, tlog: (l) => logs.push(l) };
+  vm.runInNewContext(main.slice(from, until) + '\nthis.writeHookPath = writeHookPath;', ctx, { filename: 'main.js' });
+  const real = fs.readFileSync(HOOK_FILE);
+  const first = ctx.writeHookPath();
+  assert.ok(fs.readFileSync(first).equals(real), 'the copy is the hook read at start-up');
+  assert.equal(ctx.writeHookPath(), first, 'an unchanged copy is reused');
+  fs.chmodSync(first, 0o600);
+  fs.writeFileSync(first, 'process.exit(0);\n');
+  const second = ctx.writeHookPath();
+  assert.notEqual(second, first, 'a changed copy is not handed out again');
+  assert.ok(fs.readFileSync(second).equals(real), 'the fresh copy is the hook read at start-up');
+  assert.ok(logs.some((l) => l.includes('changed or is gone')), 'and Logs say so');
+  fs.rmSync(second);
+  const third = ctx.writeHookPath();
+  assert.ok(third !== second && fs.readFileSync(third).equals(real), 'a deleted copy is made again');
+  fs.rmSync(userData, { recursive: true, force: true });
+});
+
 (async () => {
   for (const [name, fn] of queue) {
     try { await fn(); passed++; } catch (e) { failed++; console.error(`FAIL ${name}`); console.error(e); }

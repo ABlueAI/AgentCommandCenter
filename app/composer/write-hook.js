@@ -5,8 +5,8 @@
 // "a worker's write, from its PreToolUse hook").
 //
 // Claude Code runs this as a `PreToolUse` hook command in a LANE WORKER pane only: the lane's own
-// `--settings` carry it (writeHookSettings below; a later step adds it to the lane's launch, beside
-// the receipt Stop hook). Blue's own panes never have it.
+// `--settings` carry it (writeHookSettings below; main.js's laneReceiptPart adds it to the lane's
+// launch, beside the receipt Stop hook). Blue's own panes never have it.
 //
 // WHAT IT READS: from the hook payload on stdin, only `hook_event_name` (must be "PreToolUse"),
 // `tool_name` and, from `tool_input`, the one path that tool writes: `file_path` for Write, Edit and
@@ -223,7 +223,30 @@ function run(deps) {
   try { d.stdin.resume(); } catch { block('the hook could not read its payload'); }
 }
 
+// Review run 1 on #917: Claude Code lets the tool go ahead on any exit other than 2 and on its own
+// hook timeout (HOOK_TIMEOUT_S), so nothing may end this process any other way. An uncaught throw, an
+// unhandled rejection, or a process still running FAILSAFE_MS after it started (start-up and the
+// payload read included, which the answer budget doesn't cover) blocks the write with exit 2.
+// A hook that can't start at all (node missing) still fails open: that is Claude Code's rule, not
+// this file's, and the lane's receipt check still sees the files changed.
+const FAILSAFE_MS = (HOOK_TIMEOUT_S - 2) * 1000;
+function installFailSafe(p, stderr, exit, setTimer) {
+  let done = false;
+  const block = (why) => {
+    if (done) return;
+    done = true;
+    try { stderr.write(`Mako blocked this write: ${why}\n`); } catch { /* exit 2 blocks it even without the line */ }
+    exit(2);
+  };
+  p.on('uncaughtException', () => block('the write hook failed'));
+  p.on('unhandledRejection', () => block('the write hook failed'));
+  const t = setTimer(() => block(`the write check took longer than ${FAILSAFE_MS} ms`), FAILSAFE_MS);
+  if (t && typeof t.unref === 'function') t.unref();
+  return block;
+}
+
 function main() {
+  installFailSafe(process, process.stderr, (code) => process.exit(code), (fn, ms) => setTimeout(fn, ms));
   const env = { [PIPE_ENV]: process.env[PIPE_ENV], [REF_ENV]: process.env[REF_ENV] };
   // The token goes no further than this process: nothing this hook starts could read it.
   delete process.env[REF_ENV];
@@ -233,6 +256,6 @@ function main() {
 if (require.main === module) main();
 
 module.exports = {
-  PIPE_ENV, REF_ENV, HOOK_EVENT, METHOD, REQUEST_ID, WRITE_TOOLS, MATCHER, STDIN_LIMIT_BYTES, ANSWER_BUDGET_MS, ANSWER_MAX_BYTES, HOOK_TIMEOUT_S,
-  isWritePipeName, readWrite, parseAnswer, ask, writeHookSettings, run,
+  PIPE_ENV, REF_ENV, HOOK_EVENT, METHOD, REQUEST_ID, WRITE_TOOLS, MATCHER, STDIN_LIMIT_BYTES, ANSWER_BUDGET_MS, ANSWER_MAX_BYTES, HOOK_TIMEOUT_S, FAILSAFE_MS,
+  installFailSafe, isWritePipeName, readWrite, parseAnswer, ask, writeHookSettings, run,
 };

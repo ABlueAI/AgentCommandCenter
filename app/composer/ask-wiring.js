@@ -23,8 +23,8 @@
 // the subprocess scrub. Not verified against the installed Claude Code: the expansion in an
 // `--mcp-config` given on the command line (the same open check as the Composer pane's).
 //
-// main.js reserves MAKO_ASK_PANE_REF for every pane and gives it only to a lane pane in a later
-// piece; until then nothing calls openPane.
+// main.js reserves MAKO_ASK_PANE_REF for every pane and gives it only to a lane pane
+// (startPtyPane, with the lane's --mcp-config).
 //
 // `net` is injected (app/no-network-listener.test.js: main.js is the one file that loads it). This
 // module starts no process and kills none, and never logs a token.

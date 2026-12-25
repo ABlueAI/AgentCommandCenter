@@ -346,6 +346,59 @@ async function main() {
     await cw2.stop();
     assert(cw2.status().wiring.state === 'stopped' && cw2.status().writes.state === 'stopped', 'stop() stops both');
 
+    // Test review run 1 on #917 (pr-test-analyzer, MEDIUM): a worker's absolute Windows path goes
+    // through the real hook, the real route and the real core, with worktreeOf from a real
+    // lane-pane-calls.js as main.js passes it, and becomes a path inside the lane's worktree.
+    {
+      const { createLanePaneCalls } = require('./lane-pane-calls');
+      const WT = 'C:\\Users\\blue\\mako\\worktrees\\a1b2c3';
+      const lpc = createLanePaneCalls({ writeDirect: () => ({ ok: true }), viewFor: () => null });
+      const ab = rig({
+        paneCalls: { write: lpc.write, status: lpc.status, lastMessage: () => undefined },
+        worktreeOf: (paneId) => lpc.worktreeOf(paneId),
+        launch: async (req) => { lpc.noteLanePane('pty9', req, { worktree: WT }); return { ok: true, pane_id: 'pty9' }; },
+      });
+      const ca2 = createComposerApp(ab.deps);
+      assert((await ca2.start()).ok === true, 'a Composer with a lane pane\'s worktree starts');
+      const pr = await ca2.core().handle('c1', 'propose_plan', { task_id: 'task-w', title: 'A task', repo: 'AgentCommandCenter',
+        lanes: [{ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build',
+          files: ['src/a.js'], check: 'tests pass', tier: 1, context: 'the brief' }] });
+      assert(pr && pr.ok, `the plan is proposed (${JSON.stringify(pr && pr.refusal)})`);
+      const sp = pr && pr.ok ? await ca2.core().handle('c1', 'start_pane', { plan_id: pr.ok.plan_id, lane_id: 'l1' }) : null;
+      assert(sp && sp.ok, `the lane starts in pane pty9 (${JSON.stringify(sp && sp.refusal)})`);
+      const lw = ca2.openLaneWriter('pty9');
+      assert(lw.ok === true, 'the lane pane gets its write token');
+      const hook = (file) => new Promise((resolve) => {
+        const child = spawn(process.execPath, [path.join(__dirname, 'write-hook.js')], { env: { PATH: process.env.PATH, ...lw.env }, stdio: ['pipe', 'pipe', 'pipe'] });
+        let err = '';
+        child.stderr.on('data', (x) => { err += x; });
+        child.on('close', (code) => resolve({ code, err }));
+        child.stdin.end(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: file, content: '' } }));
+      });
+      const inside = await hook(`${WT}\\src\\a.js`);
+      assert(inside.code === 0, `an absolute path inside the worktree, to a declared file, is allowed (${inside.code} ${inside.err.trim()})`);
+      const escape = await hook(`${WT}\\..\\other\\src\\a.js`);
+      assert(escape.code === 2 && /\[write_outside_lane\]/.test(escape.err), 'a ".." escape out of the worktree is refused');
+      await ca2.stop();
+
+      const ab2 = rig({
+        paneCalls: { write: lpc.write, status: lpc.status, lastMessage: () => undefined },
+        worktreeOf: (paneId) => lpc.worktreeOf(paneId),
+        launch: async (req) => { lpc.noteLanePane('pty10', req, { worktree: WT }); return { ok: true, pane_id: 'pty10' }; },
+      });
+      const ca3 = createComposerApp(ab2.deps);
+      await ca3.start();
+      const pr3 = await ca3.core().handle('c1', 'propose_plan', { task_id: 'task-x', title: 'A task', repo: 'AgentCommandCenter',
+        lanes: [{ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build',
+          files: ['src/a.js'], check: 'tests pass', tier: 1, context: 'the brief' }] });
+      await ca3.core().handle('c1', 'start_pane', { plan_id: pr3.ok.plan_id, lane_id: 'l1' });
+      const lw3 = ca3.openLaneWriter('pty10');
+      lw.env = lw3.env;
+      const outside = await hook('C:\\Users\\blue\\elsewhere\\src\\a.js');
+      assert(outside.code === 2 && /\[write_outside_lane\]/.test(outside.err), 'an absolute path outside the worktree is refused');
+      await ca3.stop();
+    }
+
     // A write route that can't open: the dispatch listener is stopped again and start() refuses.
     let servers = 0;
     const halfNet = {

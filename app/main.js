@@ -3539,7 +3539,15 @@ try { writeHookSource = fs.readFileSync(WRITE_HOOK); }
 catch (error) { writeHookSourceError = (error && error.code) || 'error'; }
 let writeHookCopy = null;
 function writeHookPath() {
-  if (writeHookCopy && fs.existsSync(writeHookCopy)) return writeHookCopy;
+  // Reused only while its bytes are still the ones read at start-up (review run 1 on #917): a copy
+  // changed or replaced in user data after an earlier lane is never handed to a later one.
+  if (writeHookCopy && writeHookSource) {
+    let same = false;
+    try { same = fs.readFileSync(writeHookCopy).equals(writeHookSource); } catch { same = false; }
+    if (same) return writeHookCopy;
+    tlog(`[composer] the write hook's copy ${writeHookCopy} changed or is gone; a fresh copy is made`, 'error');
+    writeHookCopy = null;
+  }
   if (!writeHookSource || !writeHookSource.length) throw new Error(`write-hook.js could not be read at start-up (${writeHookSourceError || 'empty'})`);
   const dir = path.join(app.getPath('userData'), 'mako-write-hook');
   fs.mkdirSync(dir, { recursive: true });

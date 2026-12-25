@@ -10,7 +10,7 @@
 // Transport: its own instance of the Composer's named-pipe listener (dispatch-pipe.js), with its own
 // token registry (createTokenRegistry), so the token handshake, the connection caps and the rate
 // limits are that listener's, already tested, and a worker's write token reaches nothing but this
-// check (and a Composer's dispatch token can't reach it). main wires it in a later step:
+// check (and a Composer's dispatch token can't reach it). main wires it (composer-app.js starts it with the Composer):
 //
 //   const route = createWriteRoute({ onWorkerWrite: (pane, file) => core.onWorkerWrite(pane, file), log });
 //   const tokens = createTokenRegistry({ onRevoke: (id) => pipe.dropCaller(id) });
