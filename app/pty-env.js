@@ -82,6 +82,10 @@ const WEBFETCH_MODE_ENV_KEY = CONTROLLED_WEBFETCH.modeEnvKey;
 // a file outside the fence (see buildMainIssuedEnv). Emitted, and so reserved, only for that pane.
 const LARGE_OUTPUT_FILES_ENV_KEY = 'ENABLE_MCP_LARGE_OUTPUT_FILES';
 const LARGE_OUTPUT_FILES_OFF = '0';
+// Claude Code cuts at this many tokens times 4 characters; its notice is about 330 characters; any tool
+// result over 100,000 characters goes to a file. 24,000 x 4 = 96,000 leaves room (app/pty-env.test.js).
+const MCP_OUTPUT_TOKENS_ENV_KEY = 'MAX_MCP_OUTPUT_TOKENS';
+const PAGE_READER_MCP_OUTPUT_TOKENS = '24000';
 const WEBFETCH_MODE_VALUES = Object.freeze([CONTROLLED_WEBFETCH.origin, CONTROLLED_WEBFETCH.disabledMode]);
 
 function foldAsciiWindowsEnvName(name) {
@@ -171,13 +175,16 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
   }
   if (fencedRole === true && typeof pageReaderPolicy === 'string' && pageReaderPolicy !== '') {
     mainIssued[POLICY_ENV_KEY] = pageReaderPolicy;
-    // Worker F item 4c: a very long page. Claude Code (2.1.358, read from its own cli.js) saves an MCP
-    // result over about half its MAX_MCP_OUTPUT_TOKENS (25,000) to a file under its own projects
-    // folder and tells the model to Read it there; the fence refuses that Read, since the file is
-    // outside the sandbox, so the page was lost. With this name set to 0 it cuts the result in place
-    // instead, at that limit, and adds its "[OUTPUT TRUNCATED ...]" notice, which the role's report
-    // then names. The fence is unchanged.
+    // Worker F item 4c: a very long page. Claude Code (read in its 2.1.42 cli.js; the 2.1.358 build
+    // carries both names, its handling not read) saves an MCP result over MAX_MCP_OUTPUT_TOKENS (25,000
+    // counted tokens by default) to a file under its own projects folder and tells the model to Read it
+    // there; the fence refuses that Read, since the file is outside the sandbox, so the page was lost.
+    // With ENABLE_MCP_LARGE_OUTPUT_FILES=0 it cuts the result in place instead, at 4 characters a token,
+    // and adds its "[OUTPUT TRUNCATED ...]" notice. Every tool result over 100,000 characters is saved
+    // to the same folder all the same, so the token limit is set to 24,000: a 96,000-character cut plus
+    // the notice stays under it. The fence is unchanged.
     mainIssued[LARGE_OUTPUT_FILES_ENV_KEY] = LARGE_OUTPUT_FILES_OFF;
+    mainIssued[MCP_OUTPUT_TOKENS_ENV_KEY] = PAGE_READER_MCP_OUTPUT_TOKENS;
   }
   if (typeof roleDefinition?.roleArg === 'string' && roleDefinition.roleArg) {
     mainIssued[ROLE_ARG_ENV] = roleDefinition.roleArg;
@@ -241,6 +248,8 @@ function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv
 const api = {
   PANE_STATUS_ENV_KEYS,
   LARGE_OUTPUT_FILES_ENV_KEY,
+  MCP_OUTPUT_TOKENS_ENV_KEY,
+  PAGE_READER_MCP_OUTPUT_TOKENS,
   COMPOSER_DISPATCH_ENV_KEYS,
   FENCED_ENV_ALLOWLIST,
   copyAllowedWindowsEnv,

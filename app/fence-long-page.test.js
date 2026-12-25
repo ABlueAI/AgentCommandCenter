@@ -2,13 +2,16 @@
 // Run: node app/fence-long-page.test.js
 //
 // Worker F item 4c (the queue of 2026-12-25): a very long web page. Claude Code saves an MCP result
-// over about half its MAX_MCP_OUTPUT_TOKENS (default 25,000) to
+// over its MAX_MCP_OUTPUT_TOKENS (default 25,000 counted tokens), and any tool result over 100,000
+// characters, to
 // <its config folder>/projects/<project>/<session>/tool-results/mcp-<server>-<tool>-<time>.txt and tells
-// the model to Read it from there (verified: Claude Code 2.1.358's own cli.js, "Output has been saved to
-// ..." and the "tool-results" folder name, read 2026-12-25). That folder is outside the page reader's
+// the model to Read it from there (verified: Claude Code 2.1.42's cli.js, "Output has been saved to ..."
+// and the "tool-results" folder name, read 2026-12-25; the 2.1.358 build carries the same strings, its
+// handling not read). That folder is outside the page reader's
 // sandbox, so the fence refuses the Read and the page is lost. This test proves the refusal, and that
 // the fence still holds; the fix is not to loosen it but to tell Claude Code to cut the result in place
-// (ENABLE_MCP_LARGE_OUTPUT_FILES=0, app/pty-env.js, checked in app/pty-env.test.js).
+// (ENABLE_MCP_LARGE_OUTPUT_FILES=0 and MAX_MCP_OUTPUT_TOKENS=24000, app/pty-env.js, checked in
+// app/pty-env.test.js).
 
 const fs = require('fs');
 const os = require('os');
@@ -44,7 +47,7 @@ function fence(filePath, extra) {
 // The fault: the file Claude Code points the model at is refused, whole or in parts.
 for (const extra of [undefined, { offset: 1, limit: 200 }]) {
   const r = fence(saved, extra);
-  assert(r.status === 2, `the fence refuses a Read of Claude Code's saved tool result${extra ? ' in parts' : ''} (got ${r.status})`);
+  assert(r.status === 2 && /\[fence-outside-sandbox\]/.test(r.stderr), `the fence refuses a Read of Claude Code's saved tool result${extra ? ' in parts' : ''} (got ${r.status}: ${r.stderr})`);
 }
 // The fence is unchanged: the report in the sandbox is still read.
 fs.writeFileSync(path.join(sandbox, 'report.md'), '# report\n');
@@ -53,7 +56,8 @@ assert(fence('./report.md').status === 0, 'the sandbox report still passes the f
 // The fix: the page reader's pane tells Claude Code to cut the result in place.
 assert(LARGE_OUTPUT_FILES_ENV_KEY === 'ENABLE_MCP_LARGE_OUTPUT_FILES', 'the name is the one Claude Code reads');
 const env = buildPtyEnv({ baseEnv: { PATH: 'p' }, fencedRole: true, pageReaderPolicy: require.resolve('./page-reader') });
-assert(env.ENABLE_MCP_LARGE_OUTPUT_FILES === '0', 'the page reader pane starts with ENABLE_MCP_LARGE_OUTPUT_FILES=0');
+assert(env.ENABLE_MCP_LARGE_OUTPUT_FILES === '0' && env.MAX_MCP_OUTPUT_TOKENS === '24000',
+  'the page reader pane starts with ENABLE_MCP_LARGE_OUTPUT_FILES=0 and MAX_MCP_OUTPUT_TOKENS=24000');
 
 process.stdout.write(`\nfence-long-page: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

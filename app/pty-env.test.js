@@ -558,9 +558,16 @@ process.stdout.write('\n-- main-owned page-reader URL policy --\n');
   const reader = buildPtyEnv({ baseEnv: longAmbient, fencedRole: true, pageReaderPolicy: policy });
   assert(reader[LARGE] === '0' && Object.keys(reader).filter((name) => name.toUpperCase() === LARGE).length === 1,
     'a page-reader pane gets ENABLE_MCP_LARGE_OUTPUT_FILES=0 and no ambient spelling of it');
+  const TOKENS = 'MAX_MCP_OUTPUT_TOKENS';
+  const tokensReader = buildPtyEnv({ baseEnv: { ...longAmbient, [TOKENS]: '200000', [TOKENS.toLowerCase()]: '9' }, fencedRole: true, pageReaderPolicy: policy });
+  assert(tokensReader[TOKENS] === '24000' && Object.keys(tokensReader).filter((name) => name.toUpperCase() === TOKENS).length === 1,
+    'a page-reader pane gets MAX_MCP_OUTPUT_TOKENS=24000 and no ambient spelling of it');
+  // Claude Code cuts at tokens x 4 characters, adds a notice of about 330, and saves any tool result
+  // over 100,000 characters to a file the fence refuses: the cut must stay under that with room.
+  assert(Number(tokensReader[TOKENS]) * 4 + 1000 <= 100000, 'the cut page plus the notice stays under the 100,000-character save limit');
   const otherFenced = buildPtyEnv({ baseEnv: longAmbient, fencedRole: true });
-  assert(!Object.keys(otherFenced).some((name) => name.toUpperCase() === LARGE),
-    'another fenced role gets no large-output setting (its Tier 1 allowlist leaves it out)');
+  assert(!Object.keys(otherFenced).some((name) => name.toUpperCase() === LARGE || name.toUpperCase() === TOKENS),
+    'another fenced role gets neither large-output setting (its Tier 1 allowlist leaves them out)');
   const unfenced = buildPtyEnv({ baseEnv: { [LARGE]: '1' }, fencedRole: false, pageReaderPolicy: policy });
   assert(unfenced[LARGE] === '1', 'an unfenced pane keeps Blue\'s own setting, if any: the change is the page reader\'s alone');
 }
