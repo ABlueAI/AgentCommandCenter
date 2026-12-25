@@ -27,8 +27,10 @@
 // the folder that Git doesn't track is unlinked on its own, never followed (some agents'
 // node_modules is a junction to the main copy), and Git's own
 // `git worktree remove` runs without its force flag, so Git refuses too if the folder changed
-// after the checks. If Git fails, the links are put back when Git kept the folder's record, and
-// what is really left is said: "Partly removed" with the folder's path when Git dropped its record
+// after the checks (each link's own target is read before its cut, and followed only to see whether
+// it leads to a folder or a file, never when it names a network path). If Git fails, the links are put back when Git kept the folder's record, each
+// with its own target and kind (folder or file) and read again after, and one that can't be put
+// back exactly stays unlinked and is named as such (issue #818); what is really left is said: "Partly removed" with the folder's path when Git dropped its record
 // or some of the files. The note is cleared at the end unless the folder was left part removed; a
 // note found on a later click means a remove was interrupted (Mako closed, the PC restarted). The
 // checks still run when Git still has the folder, and any refusal says the counts may include files
@@ -190,6 +192,62 @@ async function findLinks(dir, { fsImpl = nodeFs, pathImpl = nodePath, maxEntries
   return links;
 }
 
+/** Whether a link target names a network or device path (\\host\share, //host, \\?\UNC\...). */
+function isNetworkTarget(t) { return /^[\\/]{2}/.test(String(t)); }
+
+/** Whether a path root is a plain drive letter (C:\\), not a network, device or relative root. */
+function isDriveRoot(r) { return /^[A-Za-z]:[\\/]$/.test(String(r)); }
+
+/**
+ * What a link or junction points at, read before it is cut, so it can be put back exactly:
+ * 'dir', 'file', or null when the target can't be read (dangling, or an error such as EACCES).
+ * Issue #818.
+ *
+ * The target is never followed by the operating system: the path is walked one folder at a time
+ * with lstat, and every link on the way (the link itself, a link it leads to, or a linked folder in
+ * the middle of its target) is read with readlink and checked before Mako goes on. A link that
+ * leads, directly or through another link, to a network or device path, or to another drive than
+ * the link's own, is never followed, so Mako never connects to a host to read a kind. A network or
+ * device path, or a chain of more than `maxHops` links, gives an unknown kind (null). A link that
+ * reaches a plain drive letter other than its own (C: to a folder on D:, as on Blue's laptop) gives
+ * 'other-drive': Mako stops at the drive boundary, so nothing on that drive is read (it may be a
+ * mapped network drive), and restoreType puts it back as a junction, the type Mako's agents use.
+ */
+function linkKind(abs, { fsImpl = nodeFs, pathImpl = nodePath, maxHops = 40 } = {}) {
+  const win = pathImpl.sep === '\\';
+  const rootOf = (p) => pathImpl.parse(p).root;
+  const sameRoot = (a, b) => (win ? a.toLowerCase() === b.toLowerCase() : a === b);
+  const partsOf = (p) => p.slice(rootOf(p).length).split(/[\\/]+/).filter(Boolean);
+  const start = pathImpl.resolve(String(abs));
+  const root = rootOf(start);
+  if (isNetworkTarget(root)) return null;
+  let rest = partsOf(start);
+  let at = root;
+  let hops = 0;
+  try {
+    while (rest.length) {
+      const next = pathImpl.join(at, rest.shift());
+      const st = fsImpl.lstatSync(next);
+      if (st.isSymbolicLink()) {
+        hops += 1;
+        if (hops > maxHops) return null;
+        const t = String(fsImpl.readlinkSync(next));
+        if (isNetworkTarget(t)) return null;
+        const to = pathImpl.resolve(at, t);   // a relative target is read from the link's own folder
+        if (isNetworkTarget(to)) return null;
+        if (!sameRoot(rootOf(to), root)) return isDriveRoot(rootOf(to)) && isDriveRoot(root) ? 'other-drive' : null;
+        rest = partsOf(to).concat(rest);
+        at = root;
+        continue;
+      }
+      if (!rest.length) return st.isDirectory() ? 'dir' : 'file';
+      if (!st.isDirectory()) return null;
+      at = next;
+    }
+  } catch { return null; }
+  return null;   // the walk ended on the drive root itself, which no link Mako cuts leads to
+}
+
 /**
  * Unlink one link or junction itself; the folder it points to is never touched. Returns what it
  * pointed at, so it can be put back if Git's remove fails.
@@ -208,16 +266,81 @@ function unlinkOnly(abs, { fsImpl = nodeFs, platform = process.platform } = {}) 
   return target;
 }
 
-/** Put back links unlinked before a Git remove that failed; returns the ones that could not be. */
-function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath } = {}) {
+/**
+ * The link type to put a link back with (issue #818). Off Windows the type is ignored, so any link
+ * comes back as it was, a dangling one included. On Windows: a link to a file comes back as a file
+ * link; a link to a folder as a junction only when its target is a full path (a junction always
+ * stores a full path, so a relative target would come back as another one), else as a folder link;
+ * null when the kind was never read, so Mako won't guess. A link to another drive ('other-drive')
+ * comes back like a folder link: a junction for a full path, as before issue #818, so a C: link to
+ * a folder on D: is made again without Mako reading anything on D:.
+ */
+function restoreType(target, kind, { pathImpl = nodePath, platform = process.platform } = {}) {
+  if (platform !== 'win32') return kind === 'file' ? 'file' : 'dir';
+  if (kind === 'file') return 'file';
+  if (kind !== 'dir' && kind !== 'other-drive') return null;
+  return platform === 'win32' && pathImpl.isAbsolute(target) ? 'junction' : 'dir';
+}
+
+/** Whether a put-back link points where the original did (Windows paths compared as Windows does). */
+function sameTarget(now, target, { pathImpl = nodePath, platform = process.platform } = {}) {
+  if (now === target) return true;
+  if (platform !== 'win32') return false;
+  const abs = pathImpl.isAbsolute(now);
+  if (abs !== pathImpl.isAbsolute(target)) return false;
+  // Windows writes a relative target with "\\" and a junction's with a trailing one, any case.
+  const norm = (p) => (abs ? pathImpl.resolve(p) : p.replace(/\//g, '\\')).replace(/[\\/]+$/, '').toLowerCase();
+  return norm(now) === norm(target);
+}
+
+/**
+ * Put back links unlinked before a Git remove that failed; returns the ones that could not be put
+ * back exactly, each still unlinked. Each one put back is read again: it must be a link, point at
+ * the same target and lead to the same kind of thing (folder or file) as before; one that doesn't
+ * is unlinked again (never followed) and counted as not put back. One that can't be unlinked again
+ * goes into `stuck` (with why) instead, so the refusal never calls a wrong link unlinked or the old one.
+ */
+function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath, platform = process.platform, stuck } = {}) {
+  // Required: without it a wrong link left in place could not be reported at all.
+  if (!Array.isArray(stuck)) throw new TypeError('restoreLinks needs a stuck list');
   const failed = [];
-  for (const { rel, target } of unlinked) {
+  // One that doesn't match is unlinked again, or named in `stuck` when that isn't possible.
+  const undo = (rel, abs, e, made) => {
+    if (made) {
+      let stillLink = false;
+      try { stillLink = fsImpl.lstatSync(abs).isSymbolicLink(); } catch (e3) { if (e3 && e3.code === 'ENOENT') { failed.push(rel); return; } }
+      if (!stillLink) {
+        stuck.push({ rel, why: `${(e && e.message) || 'mismatch'}; what is there now is not a link Mako can unlink, so Mako left it alone` });
+        return;
+      }
+      try { unlinkOnly(abs, { fsImpl, platform }); }
+      catch (e2) {
+        stuck.push({ rel, why: `${(e && e.message) || 'mismatch'}; unlinking it again failed: ${(e2 && (e2.code || e2.message)) || 'error'}` });
+        return;
+      }
+    }
+    failed.push(rel);
+  };
+  // First every link is made again, then each one's kind is read: a link that leads through
+  // another one (app/node_modules -> ../node_modules, itself a link) resolves only once both are back.
+  const back = [];
+  for (const { rel, target, kind } of unlinked) {
     const abs = pathImpl.join(worktree, ...rel.split('/'));
-    // 'junction' is what Mako's agents use on Windows, and is ignored elsewhere.
+    let made = false;
     try {
       if (typeof target !== 'string' || !target) throw new Error('target unknown');
-      fsImpl.symlinkSync(target, abs, 'junction');
-    } catch { failed.push(rel); }
+      const type = restoreType(target, kind, { pathImpl, platform });
+      if (!type) throw new Error('kind unknown');
+      fsImpl.symlinkSync(target, abs, type);
+      made = true;
+      if (!fsImpl.lstatSync(abs).isSymbolicLink()) throw new Error('not a link');
+      if (!sameTarget(fsImpl.readlinkSync(abs), target, { pathImpl, platform })) throw new Error('other target');
+      back.push({ rel, abs, kind });
+    } catch (e) { undo(rel, abs, e, made); }
+  }
+  for (const { rel, abs, kind } of back) {
+    try { if (linkKind(abs, { fsImpl, pathImpl }) !== kind) throw new Error('other kind'); }
+    catch (e) { undo(rel, abs, e, true); }
   }
   return failed;
 }
@@ -539,10 +662,17 @@ async function run({
   return { ok: true, worktree };
 
   async function cutAndRemove() {
+    // Every kind is read before any cut: what each leads to, to put it back exactly. A link that
+    // leads through another one (app/node_modules -> ../node_modules) can't be read once that is cut.
+    const toCut = [];
     for (const rel of links) {
       if (tracked.has(rel)) continue;   // off Windows only: Git made it, and Git removes it as a link
-      const target = unlinkOnly(pathImpl.join(worktree, ...rel.split('/')), { fsImpl, platform });
-      progress.unlinked.push({ rel, target });
+      const abs = pathImpl.join(worktree, ...rel.split('/'));
+      toCut.push({ rel, abs, kind: linkKind(abs, { fsImpl, pathImpl }) });
+    }
+    for (const { rel, abs, kind } of toCut) {
+      const target = unlinkOnly(abs, { fsImpl, platform });
+      progress.unlinked.push({ rel, target, kind });
     }
     try {
       await git(['-c', 'core.fsmonitor=false', 'worktree', 'remove', worktree], repoDir);
@@ -552,10 +682,13 @@ async function run({
       const said = errorText(e);
       if (left.registered === true && left.exists) {
         // Git kept the folder's record: put the links back, so the folder is as it was.
-        const notBack = restoreLinks(worktree, progress.unlinked, { fsImpl, pathImpl });
-        const back = progress.unlinked.filter((u) => !notBack.includes(u.rel)).map((u) => u.rel);
+        const stuck = [];
+        const notBack = restoreLinks(worktree, progress.unlinked, { fsImpl, pathImpl, platform, stuck });
+        const stuckRels = stuck.map((x) => x.rel);
+        const back = progress.unlinked.filter((u) => !notBack.includes(u.rel) && !stuckRels.includes(u.rel)).map((u) => u.rel);
         progress.unlinked = progress.unlinked.filter((u) => notBack.includes(u.rel));
-        refuse(`Not removed: ${said}${back.length ? ` Mako put back the links it had unlinked (${listed(back)}).` : ''}`);
+        const wrong = stuck.length ? ` Mako's put-back of these links did not match the old ones and Mako could not undo it, so check them by hand: ${stuck.map((x) => `${x.rel} (${x.why})`).join('; ')}.` : '';
+        refuse(`Not removed: ${said}${back.length ? ` Mako put back the links it had unlinked (${listed(back)}).` : ''}${wrong}`);
       }
       // The path first: main cuts a long reason at 400 characters, and Git's own words go last.
       if (left.registered === null) {
@@ -619,3 +752,5 @@ module.exports = {
   removeRecordedAgent, findLinks, isStrictlyInside, checkNoLinkBetween, unlinkOnly, restoreLinks,
   checkNotHeld, isDisposableIgnored, lockedWorktrees, byHandSteps, checkOldAgentFolder, ignoredDigest,
 };
+// Issue #818's put-back helpers, for the tests.
+Object.assign(module.exports, { linkKind, restoreType, sameTarget });
