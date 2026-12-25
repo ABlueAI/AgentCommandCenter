@@ -27,7 +27,8 @@ class Node {
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
-  click() { if (!this.disabled) for (const fn of this.listeners.click || []) fn(); }
+  // Blue's own click by default (a real input event); a test passes another event to fake one.
+  click(e = { isTrusted: true, type: 'click' }) { if (!this.disabled) for (const fn of this.listeners.click || []) fn(e); }
   all(pred, out) { out = out || []; for (const c of this.children) { if (pred(c)) out.push(c); c.all(pred, out); } return out; }
 }
 const doc = { createElement: (tag) => new Node(tag) };
@@ -78,6 +79,22 @@ writes.length = 0;
 staleInterrupt.click();
 eq(writes, [], 'an Interrupt button left from the working card does nothing once the pane waits on you');
 assert(logs.some((l) => l.includes('refused to interrupt pty1') && l.includes('not-working')), 'and says so');
+
+process.stdout.write('\nonly Blue\'s own click sends Esc (#827 item 6)\n');
+eq([F.isBlueClick({ isTrusted: true, type: 'click' }), F.isBlueClick({ isTrusted: false, type: 'click' }), F.isBlueClick({ isTrusted: true }), F.isBlueClick({ isTrusted: true, type: 'keydown' }), F.isBlueClick(undefined), F.isBlueClick({ isTrusted: 'true', type: 'click' })], [true, false, false, false, false, false], 'a real click counts; synthetic, typeless, other-type, missing and look-alike events do not');
+f.noteView({ paneId: 'pty1', state: 'working' });
+writes.length = 0; logs.length = 0;
+btn('interrupt').click({ isTrusted: false, type: 'click' });
+eq(writes, [], 'a synthetic click (dispatchEvent, isTrusted false) sends no Esc');
+assert(logs.some((l) => l.includes('refused to interrupt pty1') && l.includes('not-blue-click')), 'and the refusal is logged with its reason');
+btn('interrupt').click({ isTrusted: true });
+btn('interrupt').click(null);
+eq(writes, [], 'an event with no type, or no event at all (a call from code), sends no Esc');
+for (const fn of btn('interrupt').listeners.click) fn();
+eq(writes, [], 'calling the handler straight from code sends no Esc');
+btn('interrupt').click();
+eq(writes, [['pty1', '\u001b']], 'Blue\'s own click still sends one Esc');
+
 f.select('pty2');
 f.noteView({ paneId: 'pty2', state: 'idle' });
 eq(host.all((n) => n.tagName === 'H3')[0].textContent, '<img src=x>', 'a hostile title is text, never markup');

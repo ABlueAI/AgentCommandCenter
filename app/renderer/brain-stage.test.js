@@ -95,6 +95,18 @@ process.stdout.write('\ntasks: states, stall watch, usage stop\n');
   eq(B.buildTask(pane('pty3', 'turn ended'), NOW).state, 'ended', 'turn ended');
   eq([B.buildTask(pane('pty4', 'unknown'), NOW).state, B.buildTask(pane('pty4', 'unknown'), NOW).word], ['idle', 'Status unknown'], 'unknown is queued grey, with its own word, never working');
   eq(B.buildTask(pane('pty5', 'exited'), NOW).state, 'exited', 'exited leaves the stage');
+  // S80 (D-161 follow-up 1): a fixture receipt with outcome `failed` shows "Failed" on its node, never "Turn ended".
+  {
+    const f = B.buildTask(pane('pty6', 'turn ended', { receiptOutcome: 'failed' }), NOW);
+    eq([f.state, f.word, f.receiptFailed], ['ended', 'Failed', true], 'a turn that ended with a failed receipt shows Failed, never Turn ended');
+    eq(B.buildTask(pane('pty6', 'turn ended', { receiptOutcome: 'done' }), NOW).word, 'Turn ended', 'a done receipt keeps Turn ended');
+    eq(B.buildTask(pane('pty6', 'turn ended'), NOW).word, 'Turn ended', 'no receipt keeps Turn ended');
+    eq(B.buildTask(pane('pty6', 'turn ended', { receiptOutcome: 'FAILED' }), NOW).word, 'Turn ended', 'only the exact contract value counts');
+    const w = B.buildTask(pane('pty6', 'working', { receiptOutcome: 'failed' }), NOW);
+    eq([w.state, w.word, w.receiptFailed], ['working', 'Working', undefined], 'an earlier turn\'s failed receipt never marks a pane that is working again');
+    const h = B.buildTask(pane('pty6', 'turn ended', { receiptOutcome: 'failed', held: true }), NOW);
+    eq([h.state, h.word], ['held', 'Held by Blue'], 'Held by Blue still wins over a failed turn');
+  }
   eq([B.buildTask(pane('pty6', 'failed'), NOW).state, B.buildTask(pane('pty6', 'failed'), NOW).word], ['needs', 'Failed'], 'failed needs you');
   eq(B.buildTask(pane('pty7', 'working', { held: true }), NOW).state, 'held', 'held by Blue');
   eq(B.buildTask({ title: 'no id' }, NOW), null, 'no id: no task');
@@ -312,6 +324,18 @@ process.stdout.write('\nIn-focus mapping\n');
   eq([B.focusState(perm), B.focusState(q), B.focusState(B.buildTask(pane('w', 'working'), NOW)), B.focusState(B.buildTask(pane('e', 'turn ended'), NOW))], ['permission', 'question', 'working', 'finished'], 'each task maps to one of the card\'s four states');
   eq(B.focusTask(q, NOW).answers.map((a) => a.id), ['opt-1', 'opt-2', 'opt-3'], 'question answers become opt-<n> ids the card accepts');
   assert(/waiting 5 min · asks Do you want to proceed\?$/.test(B.hoverLine(perm)), 'hover: title · state waiting n min · asks the question');
+  // #872: a queued or status-unknown pane is not shown as Working on the In-focus card.
+  const idle = B.focusTask(B.buildTask(pane('i1', 'idle'), NOW), NOW);
+  eq([idle.state, idle.queued, idle.word], ['working', true, 'Queued'], 'a queued pane: working layout, chip "Queued"');
+  const unk = B.focusTask(B.buildTask(pane('u1', 'unknown'), NOW), NOW);
+  eq([unk.state, unk.queued, unk.word], ['working', true, 'Status unknown'], 'a status-unknown pane: chip "Status unknown"');
+  const odd = B.focusTask(B.buildTask(pane('u2', 'weird-state'), NOW), NOW);
+  eq([odd.queued, odd.word], [true, 'Status unknown'], 'an unrecognised status: chip "Status unknown"');
+  const reset = B.focusTask(B.buildTask(pane('r1', 'idle', { usageResetAt: NOW + 30 * MIN }), NOW), NOW);
+  assert(reset.queued === true && /^Waiting for reset at /.test(reset.word), 'a queued pane waiting for its usage reset: chip "Waiting for reset at ..."');
+  const work = B.focusTask(B.buildTask(pane('w2', 'working'), NOW), NOW);
+  eq([work.state, work.queued, work.word], ['working', false, ''], 'a working pane still says Working');
+  eq([B.focusTask(perm, NOW).queued, B.focusTask(B.buildTask(pane('e2', 'turn ended'), NOW), NOW).queued], [false, false], 'needs-you and finished tasks are never queued');
 }
 
 // ---- DOM ------------------------------------------------------------------------------------------
@@ -571,6 +595,59 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
   eq(threw, 'brain-stage: in-focus-card-missing', 'no In-focus card module: refuses to mount');
 }
 
+process.stdout.write('\nThe stage view: hide the shark, keep its stars and glow, or only its stars (Blue, 2026-12-19 and 2026-12-23)\n');
+{
+  eq(B.SHARK_VIEWS.map((v) => [v.value, v.label]), [['shark', 'Shark, stars and glow'], ['glow', 'Stars and glow'], ['stars', 'Stars only']], 'three choices, in plain words');
+  eq(B.sharkViewShow('shark'), { shark: true, glow: true, stars: true }, 'the shark: every layer');
+  eq(B.sharkViewShow('glow'), { shark: false, glow: true, stars: true }, 'stars and glow: the shark hidden');
+  eq(B.sharkViewShow('stars'), { shark: false, glow: false, stars: true }, 'stars only: the shark and the glow hidden');
+  eq(B.sharkViewShow('none'), null, 'anything else has no switches');
+  eq(B.normalizeSharkView(undefined), { view: 'shark', fellBack: false }, 'nothing saved: the shark, with no complaint');
+  eq(B.normalizeSharkView('stars'), { view: 'stars', fellBack: false }, 'a saved choice is kept');
+  eq(B.normalizeSharkView('hidden'), { view: 'shark', fellBack: true }, 'an unknown saved value falls back to the shark, and says so');
+  const host = new Node('div');
+  const logs = [];
+  const picked = [];
+  let shark = 0;
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+    onShark: () => { shark += 1; },
+    sharkView: 'stars', onSharkView: (v) => picked.push(v),
+  });
+  const sel = byId(host, 'makoStageLook');
+  assert(sel && sel.tagName === 'SELECT' && sel.getAttribute('aria-label') === 'What the stage shows', 'the brain tab\'s top bar has the picker, with a name');
+  eq(sel.value, 'stars', 'it opens on the saved choice');
+  eq(byId(host, 'makoBrain').getAttribute('data-shark-view'), 'stars', 'and the stage is marked with it');
+  sel.value = 'glow'; sel.fire('change');
+  eq(picked, ['glow'], 'a pick goes to app.js (which redraws the shark and saves it)');
+  eq([stage.sharkView(), byId(host, 'makoBrain').getAttribute('data-shark-view')], ['glow', 'glow'], 'and the stage takes it');
+  eq(stage.setSharkView('none'), false, 'a value not on the list is refused');
+  eq([sel.value, stage.sharkView(), picked.length], ['glow', 'glow', 1], 'the picker goes back and nothing is sent');
+  assert(logs.some((l) => /REFUSED: that is not one of the stage views \(bad-shark-view\)/.test(l)), 'the refusal is logged');
+  // With the shark hidden, "What Mako knows" still opens with one visible click: the Mako button.
+  const mako = byId(host, 'makoShark');
+  assert(mako && mako.disabled === false, 'the Mako button stays on with the shark hidden');
+  mako.userClick();
+  eq(shark, 1, 'one click on it opens "What Mako knows"');
+  // A pick app.js could not take is shown, never silent.
+  const host3 = new Node('div');
+  const logs3 = [];
+  const s3 = B.createBrainStage({
+    doc, host: host3, log: (l) => logs3.push(l), now: () => NOW, inFocus: F,
+    readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+    sharkView: 'hidden', onSharkView: () => { throw new Error('boom'); },
+  });
+  eq(byId(host3, 'makoStageLook').value, 'shark', 'an unknown saved value opens on the shark');
+  eq(s3.setSharkView('stars'), false, 'a pick app.js throws on reports false');
+  assert(/shark-view-failed/.test(byId(host3, 'makoStageFindStatus').textContent), 'and says so on the stage');
+  assert(logs3.some((l) => /REFUSED: the stage view did not change \(shark-view-failed\): boom/.test(l)), 'and Logs get the reason');
+  eq([byId(host3, 'makoStageLook').value, s3.sharkView(), byId(host3, 'makoBrain').getAttribute('data-shark-view')], ['shark', 'shark', 'shark'], 'the picker, the stage and its mark stay on the view in force');
+  const logs4 = [];
+  B.createBrainStage({ doc, host: new Node('div'), log: (l) => logs4.push(l), now: () => NOW, inFocus: F, readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {}, sharkView: 42 });
+  assert(logs4.some((l) => /stored shark view not recognised; showing the shark/.test(l)), 'a bad saved value is logged');
+}
+
 process.stdout.write('\nS81 node marks: setMarks shows the Composer log\'s words on nodes (V4a, V4d)\n');
 {
   const host = new Node('div');
@@ -756,6 +833,35 @@ process.stdout.write('\nDOM: an In-focus answer acts only on Blue\'s own click (
     eq(sent, [], 'a synthetic or untyped In-focus answer sends nothing');
     ans()[1].userClick();
   }, () => { eq(sent, [['q1', '2']], 'Blue\'s own click on an In-focus answer reaches the pane as its digit'); });
+}
+
+process.stdout.write('\nDOM: the In-focus Interrupt sends Esc only on Blue\'s own click (#836)\n');
+{
+  const host = new Node('div');
+  const sent = [];
+  const logs = [];
+  const live = { w1: pane('w1', 'working', { title: 'Build the stage' }) };
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: (id, keys) => { sent.push([id, keys]); return Promise.resolve({ ok: true }); },
+    onOpenPane: () => {},
+  });
+  stage.update(Object.values(live));
+  host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'w1')[0].click();
+  const intr = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'interrupt')[0];
+  assert(intr(), 'a working pane in focus shows Interrupt');
+  intr().click();
+  intr().fire('click', { isTrusted: false, type: 'click' });
+  intr().fire('click', { isTrusted: true });
+  intr().fire('click', { isTrusted: true, type: 'keydown' });
+  assert(/^Not sent: not-blue/.test(byId(host, 'makoStageFindStatus').textContent), 'a click from code says why, never silent');
+  assert(/Interrupt \(Esc\)/.test(byId(host, 'makoStageFindStatus').textContent), 'and names Interrupt, not a card answer');
+  eq(logs.filter((l) => /REFUSED: an Interrupt that was not Blue's own click \(not-blue\)/.test(l)).length, 4, 'and each of the four is logged as an Interrupt');
+  await_(() => {
+    eq(sent, [], 'a synthetic, untyped or keydown Interrupt sends no Esc');
+    intr().userClick();
+  }, () => { eq(sent, [['w1', '\u001b']], 'Blue\'s own click on Interrupt sends Esc to the pane'); });
 }
 
 // Small sequential runner for the promise-based clicks.

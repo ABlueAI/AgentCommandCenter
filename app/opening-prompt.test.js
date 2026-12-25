@@ -68,8 +68,11 @@ assert(bStart !== -1 && bEnd > bStart, 'the command builder is present');
 const builderSrc = main.slice(bStart, bEnd);
 assert(!builderSrc.includes("' \"' + initialPrompt"), 'the builder no longer splices the raw prompt itself');
 assert((builderSrc.match(/initialPrompt/g) || []).length === 2, 'the builder reads initialPrompt only in its parameters and through openingPromptArg');
-const build = vm.runInNewContext(builderSrc + '\nbuildAgentCommand;', {
+const rawBuild = vm.runInNewContext(builderSrc + '\nbuildAgentCommand;', {
+  connectorLaunch: require('./connector-launch'),
   sessionMemoryMod: require('./session-memory'),
+  ROLE_ARG_ENV: 'MAKO_LAUNCH_ROLE_ARG',
+  ROLE_SETTINGS_ENV: 'MAKO_LAUNCH_ROLE_SETTINGS',
   AGENT_CMD: { claude: 'claude' },
   VALID_ROLES: new Set(['reviewer', 'builder', 'web-scout']),
   VALID_MODELS: new Set(),
@@ -81,14 +84,18 @@ const build = vm.runInNewContext(builderSrc + '\nbuildAgentCommand;', {
   webScoutFenceLogPrefix: () => '',
   openingPromptArg,
 });
+// S96: pty-start hands every Claude launch an apps-off definition (main.js appsOffDefinition).
+const OFF_DEF = { ok: true, roleArg: null, settingsArg: 'apps-off', appsOff: true, appsOffFlags: ['--strict-mcp-config'] };
+const OFF = ' --strict-mcp-config --settings $env:MAKO_LAUNCH_ROLE_SETTINGS';
+const build = (opts, l, webFetch, sessionId, resume, definition = OFF_DEF) => rawBuild(opts, l, webFetch, sessionId, resume, definition);
 const launch = { kind: 'role', role: 'reviewer', fenced: false };
 // S79: every Claude pane denies the safe-phrase hash file; with no authority level, that list comes
 // before --agent, so it can't swallow the opening prompt.
 const DENY = " --disallowedTools 'Read(//**/mako-safe-phrase.json),Edit(//**/mako-safe-phrase.json)'";
-assert(build({ initialPrompt: 'Review the report.md file' }, launch) === 'claude' + DENY + ' --agent reviewer "Review the report.md file"',
+assert(build({ initialPrompt: 'Review the report.md file' }, launch) === 'claude' + DENY + ' --agent reviewer "Review the report.md file"' + OFF,
   'a safe prompt reaches the command as one quoted argument');
-assert(build({}, launch) === 'claude' + DENY + ' --agent reviewer', 'no prompt adds nothing');
-assert(build({ initialPrompt: '' }, launch) === 'claude' + DENY + ' --agent reviewer', 'an empty prompt adds nothing');
+assert(build({}, launch) === 'claude' + DENY + ' --agent reviewer' + OFF, 'no prompt adds nothing');
+assert(build({ initialPrompt: '' }, launch) === 'claude' + DENY + ' --agent reviewer' + OFF, 'an empty prompt adds nothing');
 for (const prompt of UNSAFE) {
   assert(throwsInvalid(() => build({ initialPrompt: prompt }, launch)),
     `the builder itself refuses ${JSON.stringify(prompt.slice(0, 40))} even without pty-start's check`);
