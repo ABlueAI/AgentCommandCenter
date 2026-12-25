@@ -527,6 +527,8 @@ process.stdout.write('\n-- main-issued reservation drift matrix --\n');
           'MAKO_RECEIPT_FILE',
           // S80 part 2b: a lane worker's write check, owned by every pane, issued or not.
           'MAKO_WRITE_PIPE', 'MAKO_WRITE_REF',
+          // S80 part 2b, step 4: a lane worker's ask token, owned by every pane, issued or not.
+          'MAKO_ASK_PANE_REF',
         ])];
         if (!Object.keys(mainIssued).every((name) => reservedNames.includes(name))
           || JSON.stringify(reservedNames) !== JSON.stringify(expectedReserved)) {
@@ -1005,6 +1007,30 @@ process.stdout.write('\n-- production main-process wiring --\n');
   ]) {
     const env = buildPtyEnv({ baseEnv: {}, fencedRole: false, videoScout: false, paneStatusEnv: {}, laneWriter: bad });
     assert(!Object.keys(env).some((n) => /^mako_write_(pipe|ref)$/i.test(n)), `neither name is emitted for a pair the hook would refuse (${JSON.stringify(bad)})`);
+  }
+}
+
+// S80 part 2b, step 4: MAKO_ASK_PANE_REF, a Composer lane worker's own ask token
+// (composer/ask-wiring.js). Only for the pane main names, only token-shaped, never for a fenced role,
+// Video Scout, the apps pane or the Composer pane itself; reserved for every pane.
+{
+  const askWiring = require('./composer/ask-wiring');
+  const { LANE_ASK_ENV_KEYS } = require('./pty-env');
+  assert(JSON.stringify(LANE_ASK_ENV_KEYS) === JSON.stringify(askWiring.ASK_ENV_NAMES), 'pty-env reserves exactly the names ask-wiring gives a lane pane');
+  const ref = 'ab'.repeat(32);
+  const asker = { MAKO_ASK_PANE_REF: ref };
+  const ambient = { MAKO_ASK_PANE_REF: 'ee'.repeat(32), mako_ask_pane_ref: 'ef'.repeat(32), PATH: 'p' };
+  const lane = buildPtyEnv({ baseEnv: ambient, fencedRole: false, videoScout: false, paneStatusEnv: {}, laneAsker: asker });
+  assert(lane.MAKO_ASK_PANE_REF === ref && Object.keys(lane).filter((n) => /^mako_ask_pane_ref$/i.test(n)).length === 1, 'a lane pane gets exactly main\'s ask token, and no ambient spelling beside it');
+  const plain = buildPtyEnv({ baseEnv: ambient, fencedRole: false, videoScout: false, paneStatusEnv: {} });
+  assert(!Object.keys(plain).some((n) => /^mako_ask_pane_ref$/i.test(n)), 'an ordinary pane has none, ambient or not');
+  for (const [label, extra] of [['a fenced role', { fencedRole: true }], ['Video Scout', { videoScout: true }], ['the apps pane', { appsPane: true }], ['the Composer pane', { composerDispatch: { MAKO_DISPATCH_PANE_REF: 'cd'.repeat(32) } }]]) {
+    const env = buildPtyEnv({ baseEnv: ambient, fencedRole: false, videoScout: false, paneStatusEnv: {}, ...extra, laneAsker: asker });
+    assert(!Object.keys(env).some((n) => /^mako_ask_pane_ref$/i.test(n)), `${label} never gets a worker's ask token`);
+  }
+  for (const bad of [ref.toUpperCase(), ref + '\n', 'ab'.repeat(31), 7, null]) {
+    const env = buildPtyEnv({ baseEnv: {}, fencedRole: false, videoScout: false, paneStatusEnv: {}, laneAsker: { MAKO_ASK_PANE_REF: bad } });
+    assert(!Object.keys(env).some((n) => /^mako_ask_pane_ref$/i.test(n)), `no ask token is emitted in a shape the listener never mints (${JSON.stringify(bad)})`);
   }
 }
 
