@@ -130,6 +130,9 @@ assert(S.repeatHeartbeats && S.repeatHeartbeats.n <= 1, `30 heartbeats repeating
 assert(S.hiddenChanges && S.hiddenChanges.n === 0 && S.hiddenChanges.stale === true, `heartbeats and a status change while the brain tab is hidden: no redraw, the stage marked out of date (got ${JSON.stringify(S.hiddenChanges)})`);
 assert(S.shownAgain && S.shownAgain.n >= 1 && S.shownAgain.n <= 2 && S.shownAgain.state === 'turn ended' && S.shownAgain.stale === false, `showing the tab again redraws it with the change made while hidden (got ${JSON.stringify(S.shownAgain)})`);
 assert(S.burst && S.burst.n >= 1 && S.burst.n <= 2 && S.burst.states.every((x) => x === 'working'), `three status changes sent together join into one or two redraws and all show (got ${JSON.stringify(S.burst)})`);
+assert(S.windowHidden && S.windowHidden.n === 0 && S.windowHidden.stale === true, `a change while the window is hidden: no redraw, the stage marked out of date (got ${JSON.stringify(S.windowHidden)})`);
+assert(S.windowShown && S.windowShown.n === 1 && S.windowShown.state === 'turn ended' && S.windowShown.stale === false, `the window shown again redraws the stage once, with that change (got ${JSON.stringify(S.windowShown)})`);
+assert(typeof S.hiddenPaneLabel === 'string' && S.hiddenPaneLabel.length > 0 && (S.finishedLine || '').includes(S.hiddenPaneLabel), `a pane opened and closed while the brain tab is hidden is in its finished line (got ${JSON.stringify({ label: S.hiddenPaneLabel, line: S.finishedLine })})`);
 eq(S.afterOpenTab, 'control', 'Open pane goes to the control room');
 eq([S.viewBeforeOpen, S.viewAfterOpen], ['logs', 'terminals'], 'and to its Terminals view, even when the control room was left on Logs');
 

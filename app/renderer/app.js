@@ -1025,7 +1025,9 @@ async function openInAppTerminal(opts = {}) {
   });
   term.textarea && term.textarea.addEventListener('focus', () => { activeTermId = id; if (controlFocus) controlFocus.select(id); });
   terms.set(id, paneData);
-  brainRefreshSoon();
+  // The stage keeps a pane in its history only once it has drawn it, so a pane opened while the
+  // brain tab is hidden is drawn into it at once; a close then finds it and lists it as finished.
+  if (brainStageOnScreen()) brainRefreshSoon(); else brainRefresh({ force: true });
   aquariumRefresh();
   scheduleAgentRender();
 
@@ -2989,8 +2991,9 @@ if (needsYouStrip) {
 if (paneStatusBadge) {
   window.ccPaneStatus.onView((view) => {
     // The stall watch counts a failed try first, so the brain tab's refresh below already sees it.
-    // A recovery repaints the headers at once, not on the next 30-second tick, so both tabs clear together.
-    if (stallWatch && stallWatch.noteView(view) && stallWatch.recovered(view.paneId)) stallWatch.tick();
+    // A recovery repaints the headers at once, not on the next 30-second tick, and redraws the brain
+    // tab (a recovery can come on a heartbeat that repeats "working"), so both tabs clear together.
+    if (stallWatch && stallWatch.noteView(view) && stallWatch.recovered(view.paneId)) { stallWatch.tick(); brainRefreshSoon(); }
     brainNoteStatus(view);
     aquariumNoteStatus(view);
     if (view && typeof view.paneId === 'string' && view.paneId) {
