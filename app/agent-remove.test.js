@@ -231,6 +231,28 @@ function deps(record, over = {}) {
       junction(mainCopy, path.join(a.worktree, 'node_modules'));
       assert((await rm.removeRecordedAgent(deps(a))).ok === true, 'and a later Remove works');
     }
+    // Codex's P2 on #920: a link that leads through another link (app/node_modules -> the
+    // agent's own node_modules, itself a link) is read before any cut and checked only once every
+    // link is back, so a failed Git remove puts both back.
+    {
+      const a = makeAgent();
+      fs.mkdirSync(path.join(a.worktree, 'app'), { recursive: true });
+      junction(path.join(a.worktree, 'node_modules'), path.join(a.worktree, 'app', 'node_modules'));
+      const failing = async (args, cwd, env) => {
+        if (args.includes('worktree') && args.includes('remove')) {
+          throw Object.assign(new Error('Command failed: git worktree remove'), { code: 128, stderrExcerpt: "fatal: cannot remove: Permission denied\n" });
+        }
+        return git(args, cwd, env);
+      };
+      const res = await rm.removeRecordedAgent(deps(a, { git: failing }));
+      assert(res.ok === false && /put back the links it had unlinked \(/.test(res.error) && !/already unlinked/.test(res.error) && !/check them by hand/.test(res.error),
+        `a link that leads through another link is put back too (got ${res.error})`);
+      for (const rel of ['node_modules', 'app/node_modules']) {
+        const at = path.join(a.worktree, ...rel.split('/'));
+        assert(fs.lstatSync(at).isSymbolicLink() && fs.existsSync(path.join(at, 'keep-me.txt')), `${rel} leads to the main copy again`);
+      }
+      assert((await rm.removeRecordedAgent(deps(a))).ok === true && fs.existsSync(sentinel), 'and a later Remove works');
+    }
     // A link put back wrong that can't be unlinked again is named as such, with why, never as unlinked.
     {
       const a = makeAgent();

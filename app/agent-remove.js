@@ -258,6 +258,26 @@ function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath
   // Required: without it a wrong link left in place could not be reported at all.
   if (!Array.isArray(stuck)) throw new TypeError('restoreLinks needs a stuck list');
   const failed = [];
+  // One that doesn't match is unlinked again, or named in `stuck` when that isn't possible.
+  const undo = (rel, abs, e, made) => {
+    if (made) {
+      let stillLink = false;
+      try { stillLink = fsImpl.lstatSync(abs).isSymbolicLink(); } catch (e3) { if (e3 && e3.code === 'ENOENT') { failed.push(rel); return; } }
+      if (!stillLink) {
+        stuck.push({ rel, why: `${(e && e.message) || 'mismatch'}; what is there now is not a link Mako can unlink, so Mako left it alone` });
+        return;
+      }
+      try { unlinkOnly(abs, { fsImpl, platform }); }
+      catch (e2) {
+        stuck.push({ rel, why: `${(e && e.message) || 'mismatch'}; unlinking it again failed: ${(e2 && (e2.code || e2.message)) || 'error'}` });
+        return;
+      }
+    }
+    failed.push(rel);
+  };
+  // First every link is made again, then each one's kind is read: a link that leads through
+  // another one (app/node_modules -> ../node_modules, itself a link) resolves only once both are back.
+  const back = [];
   for (const { rel, target, kind } of unlinked) {
     const abs = pathImpl.join(worktree, ...rel.split('/'));
     let made = false;
@@ -269,23 +289,12 @@ function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath
       made = true;
       if (!fsImpl.lstatSync(abs).isSymbolicLink()) throw new Error('not a link');
       if (!sameTarget(fsImpl.readlinkSync(abs), target, { pathImpl, platform })) throw new Error('other target');
-      if (linkKind(abs, { fsImpl }) !== kind) throw new Error('other kind');
-    } catch (e) {
-      if (made) {
-        let stillLink = false;
-        try { stillLink = fsImpl.lstatSync(abs).isSymbolicLink(); } catch (e3) { if (e3 && e3.code === 'ENOENT') { failed.push(rel); continue; } }
-        if (!stillLink) {
-          stuck.push({ rel, why: `${(e && e.message) || 'mismatch'}; what is there now is not a link Mako can unlink, so Mako left it alone` });
-          continue;
-        }
-        try { unlinkOnly(abs, { fsImpl, platform }); }
-        catch (e2) {
-          stuck.push({ rel, why: `${(e && e.message) || 'mismatch'}; unlinking it again failed: ${(e2 && (e2.code || e2.message)) || 'error'}` });
-          continue;
-        }
-      }
-      failed.push(rel);
-    }
+      back.push({ rel, abs, kind });
+    } catch (e) { undo(rel, abs, e, made); }
+  }
+  for (const { rel, abs, kind } of back) {
+    try { if (linkKind(abs, { fsImpl }) !== kind) throw new Error('other kind'); }
+    catch (e) { undo(rel, abs, e, true); }
   }
   return failed;
 }
@@ -567,10 +576,15 @@ async function run({
   return { ok: true, worktree };
 
   async function cutAndRemove() {
+    // Every kind is read before any cut: what each leads to, to put it back exactly. A link that
+    // leads through another one (app/node_modules -> ../node_modules) can't be read once that is cut.
+    const toCut = [];
     for (const rel of links) {
       if (tracked.has(rel)) continue;   // off Windows only: Git made it, and Git removes it as a link
       const abs = pathImpl.join(worktree, ...rel.split('/'));
-      const kind = linkKind(abs, { fsImpl });   // before the cut: what it leads to, to put it back exactly
+      toCut.push({ rel, abs, kind: linkKind(abs, { fsImpl }) });
+    }
+    for (const { rel, abs, kind } of toCut) {
       const target = unlinkOnly(abs, { fsImpl, platform });
       progress.unlinked.push({ rel, target, kind });
     }
