@@ -188,8 +188,8 @@ Toasts carry fixed text only, never a path, a title or vault text.
   own HEAD no longer has it, so another PC can take one out of the vault repository.
 - **Replace refs.** A replace ref (`git replace`) makes git show one file's contents in place of
   another's, so the scan could read a clean stand-in while the push sends the real file. Every git
-  the vault scripts start reads the stored objects themselves (`GIT_NO_REPLACE_OBJECTS=1`), so the
-  scan reads what the push sends (issue #895).
+  `scripts/vault-memory.js` starts reads the stored objects themselves (`GIT_NO_REPLACE_OBJECTS=1`),
+  so the scan reads what the push sends (issue #895).
 - **A file taken out here that the vault repository still holds.** If a file was taken out of this
   clone (`git rm --cached`) but the remote still holds it and has new commits, a pull would check
   the remote's copy out over the PC's newer one and then delete it. The pull is refused while such

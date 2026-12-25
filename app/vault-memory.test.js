@@ -1282,7 +1282,7 @@ test('sync: a pushed private note taken out by hand keeps its newer copy when th
 // git honours replace refs unless GIT_NO_REPLACE_OBJECTS is set at all (even empty), so drop it.
 function withReplaceRefs() { const e = { ...process.env }; delete e.GIT_NO_REPLACE_OBJECTS; return e; }
 
-test('sync: a credential hidden behind a git replace ref is still found before the push (#895)', async () => {
+test('sync: a credential hidden behind a git replace ref (of a file or of a commit) is still found before the push (#895)', async () => {
   const v = makeVault();
   const before = git(v.bare, 'rev-parse', 'main');
   fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'key.md'), 'ghp_' + 'k'.repeat(36) + '\n');
@@ -1296,6 +1296,16 @@ test('sync: a credential hidden behind a git replace ref is still found before t
   const r = await run(['sync'], v);
   assert.equal(r.code, 1);
   assert.match(r.err, /Refused to push Mako\/Shared\/key\.md: a commit waiting to go to the vault repository holds what looks like a credential/);
+  assert.equal(git(v.bare, 'rev-parse', 'main'), before);
+  // A replaced commit: plain git sees a HEAD whose tree has no key.md, so its listings skip the file.
+  git(v.vault, 'replace', '-d', real);
+  const head = git(v.vault, 'rev-parse', 'HEAD');
+  const stand = git(v.vault, 'commit-tree', 'HEAD~1^{tree}', '-p', 'HEAD~1', '-m', 'stand-in');
+  git(v.vault, 'replace', head, stand);
+  assert.doesNotMatch(spawnSync('git', ['-C', v.vault, 'ls-tree', '-r', '--name-only', 'HEAD'], { encoding: 'utf8', env: withReplaceRefs() }).stdout, /key\.md/);
+  const c = await run(['sync'], v);
+  assert.equal(c.code, 1);
+  assert.match(c.err, /Refused to push Mako\/Shared\/key\.md: a commit waiting to go to the vault repository holds what looks like a credential/);
   assert.equal(git(v.bare, 'rev-parse', 'main'), before);
 });
 
