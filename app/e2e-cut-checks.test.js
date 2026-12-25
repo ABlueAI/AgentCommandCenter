@@ -333,7 +333,9 @@ process.stdout.write('\nthe stub claude\n');
   let typedLines = [];
   try { typedLines = fs.readFileSync(`${log2}.typed`, 'utf8').trim().split('\n').map((l) => JSON.parse(l).text); } catch { /* reported below */ }
   assert(JSON.stringify(typedLines) === JSON.stringify(['first line', 'second line']), `it records each typed line once in its .typed log (${JSON.stringify(typedLines)})`);
-  assert(fs.readFileSync(log2, 'utf8').trim().split('\n').length === 1, 'and its start log still holds only its one start line');
+  let startLines = [];
+  try { startLines = fs.readFileSync(log2, 'utf8').trim().split('\n'); } catch { /* reported below */ }
+  assert(startLines.length === 1, `and its start log still holds only its one start line (${startLines.length})`);
   assert(/stub got "first line"/.test(typedRun.stdout || '') && /stub got "second line"/.test(typedRun.stdout || ''), 'and it answers each typed line in its pane');
   fs.rmSync(tmp, { recursive: true, force: true });
 }

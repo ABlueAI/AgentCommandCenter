@@ -911,9 +911,10 @@ const SCENARIOS = [
       ctx.check('stable: no [main error] line in Logs beyond the token warning', sErrs.length === 0, sErrs.join(' | '));
     },
   },
-  // S74 (Blue, 2026-12-22, on #674: "build them in a new PR"; what he clicks most with no real-window
-  // test): typing to a pane. No scenario typed into a pane before: dictation stops at "recording",
-  // and claude-panes-stub only opens and closes panes. Here a + Shell pane gets a PowerShell line by
+  // S74 (worker B's queue, 2026-12-24: something Blue clicks often that no test clicks; builder's
+  // reading, not Blue's words): typing to a pane. No cut-check scenario typed into a pane before
+  // (dictation stops at "recording", claude-panes-stub only opens and closes panes), and brain-tab.js
+  // types a shell line only to find its word, checking no output and no agent's pane. Here a + Shell pane gets a PowerShell line by
   // real key presses, and only the shell running it prints its joined result; an agent's Claude pane
   // (the stub) gets a line typed, and the stub's own record of what reached its input must hold that
   // line exactly once. Each pane is then closed with its ✕: it leaves the page, and the Claude pane's
@@ -992,9 +993,10 @@ const SCENARIOS = [
       await typeInto(AGENT_LINE);
       const got = await until(async () => calls.typed().some((t) => t.text === AGENT_LINE));
       ctx.check(`the stub received "${AGENT_LINE}" on its input`, !!got, JSON.stringify(calls.typed()));
+      ctx.check('the pane shows the stub\'s answer', !!(await until(() => shows((l) => l.includes(`stub got "${AGENT_LINE}"`)))), await seen());
+      // Read again after the answer, so a repeated key that lands a moment later is counted too.
       ctx.check('it received that line once and nothing else (no lost or repeated keys)',
         JSON.stringify(calls.typed().map((t) => t.text)) === JSON.stringify([AGENT_LINE]), JSON.stringify(calls.typed()));
-      ctx.check('the pane shows the stub\'s answer', !!(await until(() => shows((l) => l.includes(`stub got "${AGENT_LINE}"`)))), await seen());
       await m.page.click('#terminalGrid .term-pane .x, #terminalDock .term-pane .x');
       ctx.check('its ✕ closes the Claude pane', !!(await until(async () => (await panes()) === 0)), `${await panes()} pane(s)`);
       const closed = await until(async () => records().find((r) => r.sessionId === sid && r.stoppedAt !== null));
@@ -1003,8 +1005,8 @@ const SCENARIOS = [
       // A test profile holds no ABlueAgent token, so the agent's Claude pane warns once, as in
       // claude-panes-stub; that one line is expected, and any other [main error] line fails.
       const NO_TOKEN = /^\[main error\] Agent pane started WITHOUT the ABlueAgent token: /;
-      ctx.check('Logs warn once that the agent pane has no ABlueAgent token (none in a test profile)',
-        ((await m.log()).match(/Agent pane started WITHOUT the ABlueAgent token/g) || []).length === 1);
+      const warned = ((await m.log()).match(/Agent pane started WITHOUT the ABlueAgent token/g) || []).length;
+      ctx.check('Logs warn once that the agent pane has no ABlueAgent token (none in a test profile)', warned === 1, `${warned} time(s)`);
       const errs = await mainErrors(m, [NO_TOKEN]);
       ctx.check('no other [main error] line in Logs (beyond the ones the harness expects)', errs.length === 0, errs.join(' | '));
     },
