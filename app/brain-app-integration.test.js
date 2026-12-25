@@ -130,6 +130,8 @@ assert(/^Not opened: main-folder\. /.test(S.openPrShellNotice || ''), `S18: Open
 eq(S.openPrShellOpened, [], 'S18: and opens nothing');
 eq(S.openPrOpened, ['https://github.com/ABlueAI/AgentCommandCenter/pull/77'], 'S18: on an agent\'s worktree, Blue\'s click opens the PR on its branch through open-external');
 assert(/^Opening PR #77 for .+ in your browser\.$/.test(S.openPrNotice || ''), 'S18: and the find line names the PR, in words');
+assert(/^Not opened: open-failed\./.test(S.openPrRefusedNotice || ''), `S18: when open-external refuses, the find line says the browser was not opened (got ${JSON.stringify(S.openPrRefusedNotice)})`);
+assert((S.openPrRefusedLog || []).some((l) => /url-not-allowed/.test(l)), 'S18: and Logs has open-external\'s reason');
 eq(S.afterOpenTab, 'control', 'Open pane goes to the control room');
 eq([S.viewBeforeOpen, S.viewAfterOpen], ['logs', 'terminals'], 'and to its Terminals view, even when the control room was left on Logs');
 

@@ -2449,13 +2449,15 @@ function startBrainStage() {
       onOpenPr: (id) => {
         const t = terms.get(id);
         if (!t) return { ok: false, reason: 'pane-closed' };
-        const link = window.ccBrainStage.prLinkFor({ worktree: t.worktree, repo: state.repo, worktrees: state.worktrees, prs: state.agentPrs, githubUrl: state.githubUrl });
+        // The last agent refresh failed: the lists may be empty or old, so no branch is trusted.
+        if (state.repo && agentRefreshFailedFor === state.repo) return { ok: false, reason: 'agents-not-read' };
+        const link = window.ccBrainStage.prLinkFor({ worktree: t.worktree, repo: state.repo, worktrees: state.worktrees, prs: state.agentPrs, prsNote: state.agentPrsNote, githubUrl: state.githubUrl });
         if (!link.ok) return link;
         return Promise.resolve(cc.openExternal(link.url)).then((r) => {
           if (r && r.ok === true) return { ok: true, number: link.number };
           appendLog(`[brain] could not open PR #${link.number}: ${(r && r.reason) || 'unknown'}\n`);
           return { ok: false, reason: 'open-failed' };
-        }, () => { appendLog(`[brain] could not open PR #${link.number}: open-failed\n`); return { ok: false, reason: 'open-failed' }; });
+        }, (e) => { appendLog(`[brain] could not open PR #${link.number}: ${String((e && e.message) || e || 'open-failed').slice(0, 120)}\n`); return { ok: false, reason: 'open-failed' }; });
       },
       // S82: the shark opens "What Mako knows" (V9); brain-stage.js calls this on Blue's click only.
       onShark: () => knowsToggle(),

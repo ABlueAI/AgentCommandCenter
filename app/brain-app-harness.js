@@ -393,15 +393,21 @@ async function scenarioStage() {
     out.openPrShellNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
     out.openPrShellOpened = ipc.openExternal.slice(o0);
     await run(`(() => { window.__openPrSaved = { wts: state.worktrees, prs: state.agentPrs, url: state.githubUrl, wt: terms.get(${pid}).worktree };
-      state.worktrees = [{ path: 'D:\\Workspace\\acc-wt\\s18-open-pr', branch: 'claude/s18-open-pr', head: '' }];
+      state.worktrees = [{ path: 'D:\\\\Workspace\\\\acc-wt\\\\s18-open-pr', branch: 'claude/s18-open-pr', head: '' }];
       state.agentPrs = [{ number: 77, title: 'S18: Open PR', state: 'OPEN', isDraft: true, headRefName: 'claude/s18-open-pr', headRefOid: '', isCrossRepository: false }];
       state.githubUrl = 'https://github.com/ABlueAI/AgentCommandCenter';
-      terms.get(${pid}).worktree = 'D:\\Workspace\\acc-wt\\s18-open-pr'; return true; })()`);
+      terms.get(${pid}).worktree = 'D:\\\\Workspace\\\\acc-wt\\\\s18-open-pr'; return true; })()`);
     const o1 = ipc.openExternal.length;
     await realClick('#makoBrainRight [data-action=openPr]');
     await sleep(150);
     out.openPrNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
     out.openPrOpened = ipc.openExternal.slice(o1);
+    ipc.openExternalRefuse = true;
+    await realClick('#makoBrainRight [data-action=openPr]');
+    await sleep(150);
+    ipc.openExternalRefuse = false;
+    out.openPrRefusedNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
+    out.openPrRefusedLog = (await run(`window.__t.log()`)).split('\n').filter((l) => /could not open PR #77/.test(l));
     await run(`(() => { const s = window.__openPrSaved; state.worktrees = s.wts; state.agentPrs = s.prs; state.githubUrl = s.url; terms.get(${pid}).worktree = s.wt; return true; })()`);
     await run(`document.querySelector('#makoBrainRight [data-action=backToRightNow]') && document.querySelector('#makoBrainRight [data-action=backToRightNow]').click(); true`);
   }
@@ -539,7 +545,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('library-list', () => ({ ok: true, entries: [], total: 0, invalidCount: 0, invalid: [], capExceeded: false }));
   ipcMain.handle('clipboard-read', () => ({ ok: true, text: '' }));
   ipcMain.handle('clipboard-write', () => ({ ok: true }));
-  ipcMain.handle('open-external', (_e, url) => { ipc.openExternal.push(url); return { ok: true }; });
+  ipcMain.handle('open-external', (_e, url) => { if (ipc.openExternalRefuse) return { ok: false, reason: 'url-not-allowed' }; ipc.openExternal.push(url); return { ok: true }; });
   // S81: the Composer's event log as main's composer-log-read answers it (app/composer/log-ipc.js).
   // The Composer's reply carries markup, which must be drawn as text; one line could not be read.
   ipcMain.handle('composer-log-read', () => (control.logRecords ? { ok: true, unreadable: 0, truncated: false, records: control.logRecords } : {

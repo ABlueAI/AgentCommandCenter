@@ -561,10 +561,13 @@
     'main-folder': 'This pane runs in the project\'s own folder, not on an agent\'s branch, so it has no PR of its own.',
     'another-repo': 'This pane\'s folder is not in the selected project\'s agent list; pick its project at the top, then try again.',
     'no-branch': 'This pane\'s folder is on no branch (detached), so no PR can be matched.',
-    'prs-not-read': 'The PR list has not been read yet (see Logs); try again in a minute.',
+    'agents-not-read': 'The agent list could not be read for this project (see Logs), so the pane\'s branch is unknown.',
+    'prs-not-read': 'This project\'s agent list and PRs have not been read (yet, or at all: see Logs and the agent list\'s note).',
     'no-pr': 'No PR has been opened from this pane\'s branch yet.',
-    'no-github-link': 'The project has no GitHub link (its origin remote), so the PR cannot be opened.',
+    'prs-incomplete': 'The PR list is incomplete (see the agent list\'s note), so this pane\'s PR may be missing from it.',
+    'no-github-link': 'The project\'s GitHub link (its origin remote) has not been read or is not a GitHub repository, so the PR cannot be opened.',
     'open-failed': 'The browser could not be opened (see Logs).',
+    'failed': 'Open PR failed inside Mako (see Logs).',
     'not-blue': 'Only your own click opens a PR; click Open PR yourself.',
     'view-paused': 'Resume the view, then open the PR.',
   });
@@ -576,19 +579,23 @@
     return s;
   }
   function prLinkFor(input) {
-    const { worktree, repo, worktrees, prs, githubUrl } = input || {};
+    const { worktree, repo, worktrees, prs, prsNote, githubUrl } = input || {};
     const key = folderKey(worktree);
     if (!key) return { ok: false, reason: 'no-folder' };
     if (!folderKey(repo)) return { ok: false, reason: 'no-repo-selected' };
     if (key === folderKey(repo)) return { ok: false, reason: 'main-folder' };
+    // The PR list is asked for only after this project's worktree list was read (app.js
+    // refreshAgents), so until it is here the worktree list may be unread too: say so first.
+    if (!Array.isArray(prs)) return { ok: false, reason: 'prs-not-read' };
     const wt = (Array.isArray(worktrees) ? worktrees : []).find((w) => w && folderKey(w.path) === key);
     if (!wt) return { ok: false, reason: 'another-repo' };
     if (typeof wt.branch !== 'string' || !wt.branch || wt.branch === '(detached)') return { ok: false, reason: 'no-branch' };
-    if (!Array.isArray(prs)) return { ok: false, reason: 'prs-not-read' };
     const mine = prs.filter((pr) => pr && pr.headRefName === wt.branch && pr.isCrossRepository !== true
       && Number.isInteger(pr.number) && pr.number > 0).sort((a, b) => b.number - a.number);
     const pr = mine.find((x) => x.state === 'OPEN') || mine.find((x) => x.state === 'MERGED') || mine[0];
-    if (!pr) return { ok: false, reason: 'no-pr' };
+    // main notes when the list is short (signed out of gh and GitHub's public API not read): then a
+    // missing PR is "may be missing", never "none opened".
+    if (!pr) return { ok: false, reason: typeof prsNote === 'string' && prsNote ? 'prs-incomplete' : 'no-pr' };
     const base = typeof githubUrl === 'string' ? githubUrl.trim().replace(/\/+$/, '') : '';
     if (!GITHUB_REPO_URL.test(base)) return { ok: false, reason: 'no-github-link' };
     return { ok: true, url: `${base}/pull/${pr.number}`, number: pr.number };
@@ -857,7 +864,7 @@
           if (r && r.ok === true && Number.isInteger(r.number)) { notice(`Opening PR #${r.number} for ${title} in your browser.`); return { ok: true, number: r.number }; }
           const reason = r && typeof r.reason === 'string' && Object.prototype.hasOwnProperty.call(OPEN_PR_TEXT, r.reason) ? r.reason : 'open-failed';
           return refuse(reason);
-        }, () => refuse('open-failed'));
+        }, (e) => { log(`[brain] REFUSED: Open PR failed (${str(e && e.message ? e.message : e, 120)})\n`); return refuse('failed'); });
     }
 
     function openPane(id) {
@@ -950,9 +957,10 @@
             // #836: Interrupt sends Esc, so it takes Blue's own click too, like the control room's (#833).
             interrupt: (_t, _a, e) => (isBlueClick(e) ? act('interrupt', task.id, '') : refuseNotBlue('interrupt')),
             openPane: () => openPane(task.id),
-            ...(typeof d.onOpenPr === 'function' ? { openPr: (_t, _a, e) => openPr(task.id, e) } : {}),
             terminal: () => openPane(task.id),
             backToRightNow: () => { st.focusId = null; render(); },
+            // S18: Open PR, only when the app gives the bridge (else the card shows it disabled).
+            ...(typeof d.onOpenPr === 'function' ? { openPr: (_t, _a, e) => openPr(task.id, e) } : {}),
           });
         } catch {
           card = h(doc, 'p', 'mk-meta', 'The In-focus card could not be drawn (card-refused). Open the pane from its node.');
@@ -1341,10 +1349,10 @@
   }
 
   return {
+    prLinkFor, OPEN_PR_TEXT,
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow,
-    prLinkFor, OPEN_PR_TEXT,
   };
 });
