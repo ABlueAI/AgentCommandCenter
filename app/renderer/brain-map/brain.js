@@ -58,8 +58,8 @@ export function makeStars(stars) {
       else { col=mix(vC,vec3(1.),.45)*(exp(-r*r*14.)*1.1+exp(-r*r*4.)*.25); }
       gl_FragColor=vec4(col*edge*vA,1.); }` });
   const pts = new THREE.Points(g, m); pts.frustumCulled = false; pts.renderOrder = 20;
-  // faint lines from a project to its own agents and folders
-  const seg = [], segH = [], lc = [], who = []; for (const s of stars) if (s.kind === 'folder' || s.kind === 'agent') { const a = (s.deep && stars.find((x) => x.id === `${s.root}/${s.path.split('/')[0]}`)) || s.parent; seg.push(...a.p, ...s.p); segH.push(...a.home, ...s.home); c.set(s.tint); lc.push(c.r, c.g, c.b, 0.9, c.r, c.g, c.b, 0.25); who.push(s); }
+  // faint lines from a project to its own agents and folders (one Map of id to star, not a search per deep folder: S98, #848)
+  const seg = [], segH = [], lc = [], who = [], ids = new Map(); for (const s of stars) if (!ids.has(s.id)) ids.set(s.id, s); for (const s of stars) if (s.kind === 'folder' || s.kind === 'agent') { const a = (s.deep && ids.get(`${s.root}/${s.path.split('/')[0]}`)) || s.parent; seg.push(...a.p, ...s.p); segH.push(...a.home, ...s.home); c.set(s.tint); lc.push(c.r, c.g, c.b, 0.9, c.r, c.g, c.b, 0.25); who.push(s); }
   const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3)); lg.setAttribute('home', new THREE.Float32BufferAttribute(segH, 3)); lg.setAttribute('col', new THREE.Float32BufferAttribute(lc, 4)); const L = new THREE.Float32BufferAttribute(new Float32Array(who.length * 2).fill(1), 1); lg.setAttribute('light', L);
   const lines = new THREE.LineSegments(lg, add({ uniforms: { uGo: U.uGo }, vertexShader: `uniform float uGo; attribute vec3 home; attribute vec4 col; attribute float light; varying vec3 vC; void main(){ vC=col.rgb*col.a*light; gl_Position=projectionMatrix*modelViewMatrix*vec4(mix(home,position,uGo),1.); }`, fragmentShader: `varying vec3 vC; void main(){ gl_FragColor=vec4(vC*.34,1.); }` })); lines.frustumCulled = false; lines.renderOrder = 19;
   const group = new THREE.Group(); group.add(lines, pts);

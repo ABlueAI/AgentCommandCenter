@@ -6,6 +6,8 @@
 //   file(id)       the text of one file that is on the map, to read only
 //   save(state)    which project sits where, each star's place, and the names you gave
 //   addFolder()    opens Windows' folder window; only a folder you pick there can join the map
+//   relink(id)     "Find its folder again": the same window, for a project whose folder moved; the
+//                  root keeps its id, so its place, its stars' places and its name stay
 //
 // It never runs, changes, moves or deletes a file. The one thing it writes is brain-map.json beside
 // settings.json. Folder paths stay here: the page only ever sees a short id for each folder.
@@ -14,6 +16,9 @@
 //   * a file opens only if it is in the current list of a project that is on the map now. The list
 //     is git's tracked files (git ls-files), or a vault's .md notes; never links, submodules,
 //     node_modules or .git;
+//   * a plain folder (neither git nor a vault: Blue, 2026-12-23, Q40, any folder is a project) shows
+//     its files' names only, under the vault's limits (no link followed, no dot-folder or
+//     node_modules, the depth and count caps); none of its files opens from the map;
 //   * a file reached through a link or junction is refused, not followed, and it must still be the
 //     same file after it is opened;
 //   * a file whose name says it holds a key or a password is not opened (isSecretName below: the
@@ -46,6 +51,7 @@ const GIT_BUFFER = 64 * 1024 * 1024;
 const LS_ARGS = Object.freeze(['--no-optional-locks', '-c', 'core.fsmonitor=false', 'ls-files', '--stage', '-z']);
 const SLOT_KEYS = new Set(['head', 'top', 'heart', 'fin', 'tail', 'low', 'sky', 'deep']); // renderer/brain-map/data.js SLOTS
 
+const KINDS = Object.freeze(['git', 'vault', 'folder']); // folder: neither git nor a vault, names only
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const why = (e) => sliceWhole(String((e && (e.code || e.message)) || e || 'unknown').split(/\r?\n/)[0], 200);
 
@@ -142,7 +148,7 @@ function checkRoots(roots) {
   if (!Array.isArray(roots) || roots.length > MAX_ROOTS) throw new Error('its folder list is damaged');
   const seen = new Set();
   return roots.map((r) => {
-    if (!isObject(r) || !NAME(r.id) || r.id.includes('/') || seen.has(r.id) || typeof r.dir !== 'string' || !r.dir || !['git', 'vault'].includes(r.kind)) throw new Error('its folder list is damaged');
+    if (!isObject(r) || !NAME(r.id) || r.id.includes('/') || seen.has(r.id) || typeof r.dir !== 'string' || !r.dir || !KINDS.includes(r.kind)) throw new Error('its folder list is damaged');
     seen.add(r.id);
     return { id: r.id, dir: r.dir, kind: r.kind };
   });
@@ -202,7 +208,8 @@ function createBrainMap(deps) {
       catch (e) { reject(new Error(`git could not start (${why(e)})`)); }
     });
   }
-  async function notes(dir) {
+  // A vault's .md notes, or (every = true) a plain folder's files: names only, the same limits.
+  async function notes(dir, every = false) {
     const out = [];
     const stack = [{ rel: '', deep: 0 }];
     let unread = 0, tooDeep = 0, links = 0;
@@ -217,13 +224,13 @@ function createBrainMap(deps) {
         const child = rel ? `${rel}/${ent.name}` : ent.name;
         if (!safeRel(child, isWin)) continue;
         if (ent.isDirectory()) { if (deep < vaultDepth) stack.push({ rel: child, deep: deep + 1 }); else tooDeep++; }
-        else if (ent.isFile() && /\.md$/i.test(ent.name)) out.push(child);
-        if (out.length > vaultMax) throw new Error(`it holds more than ${vaultMax} notes`);
+        else if (ent.isFile() && (every || /\.md$/i.test(ent.name))) out.push(child);
+        if (out.length > vaultMax) throw new Error(`it holds more than ${vaultMax} ${every ? 'files' : 'notes'}`);
       }
     }
     // Nothing found but something left out is not an empty vault.
-    if (!out.length && unread) throw new Error('none of its notes could be read');
-    if (!out.length && (links || tooDeep)) throw new Error('no note in it can be reached: links to other places and very deep folders are left out');
+    if (!out.length && unread) throw new Error(`none of its ${every ? 'files' : 'notes'} could be read`);
+    if (!out.length && (links || tooDeep)) throw new Error(`no ${every ? 'file' : 'note'} in it can be reached: links to other places and very deep folders are left out`);
     const n = (count, one, many) => (count ? [`${count} ${count === 1 ? one : many}`] : []);
     return { names: out, notes: [...n(unread, 'folder in it could not be read.', 'folders in it could not be read.'),
       ...n(tooDeep, 'folder is too many levels down and is left off.', 'folders are too many levels down and are left off.'),
@@ -240,7 +247,7 @@ function createBrainMap(deps) {
   async function listRoot(root) {
     const dir = await realFolder(root.dir);
     if (path.relative(root.dir, dir) !== '') throw new Error('its folder is now a link to another place');
-    const { names, notes: said } = root.kind === 'vault' ? await notes(dir) : { names: parseLsFiles(await git(dir), isWin), notes: [] };
+    const { names, notes: said } = root.kind === 'vault' ? await notes(dir) : root.kind === 'folder' ? await notes(dir, true) : { names: parseLsFiles(await git(dir), isWin), notes: [] };
     const all = names.sort(shallowFirst);
     const kept = all.slice(0, maxFiles);
     const files = new Map();
@@ -254,7 +261,7 @@ function createBrainMap(deps) {
     }
     const left = all.length - kept.length;
     const note = [...(left ? [`${left} more files are left off the map, to keep it fast.`] : []), ...said].join(' ');
-    return { dir, files, note, error: '' };
+    return { dir, kind: root.kind, files, note, error: '' };
   }
   const onMap = (state) => { const ids = new Set(Object.values(state.slots).map((u) => u && u.root)); return state.roots.filter((r) => ids.has(r.id)); };
   // Lists every project on the map whose list is older than FRESH_MS, one after the other, and
@@ -313,6 +320,7 @@ function createBrainMap(deps) {
     } catch (e) { return no(`The map could not read its settings: ${why(e)}`); }
     if (list && list.error) return no(`Mako could not read this project: ${list.error}`);
     if (!list || !list.files.has(rel)) return no('This file is not on the map.');
+    if (list.kind === 'folder') return no('This project is a plain folder, not a git project or a vault, so the map shows its files\' names only and does not open them.');
     if (isSecretName(rel) || SECRET_FOLDER.test(list.dir)) return no('This file may hold a key or a password, so the map does not open it.');
     const full = path.join(list.dir, ...rel.split('/'));
     // The real path must be this very path: a link anywhere on the way leads somewhere else.
@@ -355,7 +363,14 @@ function createBrainMap(deps) {
       if (st && st.isDirectory()) return 'vault';
       if (path.dirname(at) === at) break;
     }
-    parseLsFiles(await git(dir), isWin);
+    try { parseLsFiles(await git(dir), isWin); } catch (e) {
+      // Blue, 2026-12-23 (Q40): any folder is a project. Only git's own "not a git repository" makes it
+      // a plain folder; any other git failure (git missing, an untrusted owner) is still named.
+      // A folder that holds .git is never drawn as a plain folder, even if git can't read it: that would
+      // show the names of its untracked and ignored files.
+      if (/not a git project/.test(why(e)) && !(await fsp.lstat(path.join(dir, '.git')).catch(() => null))) return 'folder';
+      throw e;
+    }
     return 'git';
   }
   async function addFolder() {
@@ -366,7 +381,7 @@ function createBrainMap(deps) {
       const base = path.basename(dir);
       if (!base) return no('Choose a folder, not a whole drive.');
       let kind;
-      try { kind = await kindOf(dir); } catch (e) { return no(`That folder cannot join the map: ${why(e)}. Choose a git project or a folder in your vault.`); }
+      try { kind = await kindOf(dir); } catch (e) { return no(`That folder cannot join the map: ${why(e)}.`); }
       const state = load(); // read after the window closed: the page may have saved meanwhile
       const same = state.roots.find((r) => path.relative(r.dir, dir) === '');
       if (same) return { ok: true, id: same.id, kind: same.kind };
@@ -380,7 +395,32 @@ function createBrainMap(deps) {
     } catch (e) { return no(`That folder could not be added: ${why(e)}`); }
   }
 
-  return { data, save, file, addFolder };
+  // "Find its folder again": a project whose folder can't be read gets a new folder from the same
+  // window. The root keeps its id, so its place on the shark, its stars' places and its name stay. A
+  // folder already on the map (as another root) is refused.
+  async function relink(id) {
+    try {
+      const first = load();
+      if (!first.roots.some((r) => r.id === id)) return no('That project has no folder on the map.');
+      const picked = await d.chooseFolder();
+      if (!picked) return { ok: false, cancelled: true };
+      const dir = await realFolder(picked);
+      if (!path.basename(dir)) return no('Choose a folder, not a whole drive.');
+      let kind;
+      try { kind = await kindOf(dir); } catch (e) { return no(`That folder cannot join the map: ${why(e)}.`); }
+      const state = load(); // read after the window closed: the page may have saved meanwhile
+      const root = state.roots.find((r) => r.id === id);
+      if (!root) return no('That project has no folder on the map.');
+      const other = state.roots.find((r) => r.id !== id && path.relative(r.dir, dir) === '');
+      if (other) return no('That folder is on the map already, as another project.');
+      root.dir = dir; root.kind = kind;
+      store(state);
+      lists.delete(id); // read again at once, from the new folder
+      return { ok: true, id, kind };
+    } catch (e) { return no(`That folder could not be linked: ${why(e)}`); }
+  }
+
+  return { data, save, file, addFolder, relink };
 }
 
-module.exports = { createBrainMap, parseLsFiles, checkState, safeRel, isSecretName, FRESH_MS, PREVIEW_MAX, MAX_FILES, MAX_ROOTS, LS_ARGS, SLOT_KEYS };
+module.exports = { createBrainMap, KINDS, parseLsFiles, checkState, safeRel, isSecretName, FRESH_MS, PREVIEW_MAX, MAX_FILES, MAX_ROOTS, LS_ARGS, SLOT_KEYS };

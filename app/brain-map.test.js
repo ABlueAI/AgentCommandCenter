@@ -133,7 +133,7 @@ async function main() {
   m = map({ vault: bare }); m.next = bare; assert((await m.addFolder()).kind === 'vault', 'so is the vault folder Mako is set to');
   put('plain-vault/Topic/t.md'); put('plain-vault-2/n.md');
   m.next = path.join(bare, 'Topic'); assert((await m.addFolder()).kind === 'vault', 'and a topic in it');
-  for (const p of [top, `${bare}-2`]) { m.next = p; r = await m.addFolder(); assert(!r.ok && /not a git project/.test(r.error), `but not its parent or a folder beside it: ${path.basename(p).slice(0, 14)}`, r); }
+  for (const p of [top, `${bare}-2`]) { m.next = p; r = await m.addFolder(); assert(r.ok && r.kind === 'folder', `but its parent or a folder beside it is a plain folder, not a vault: ${path.basename(p).slice(0, 14)}`, r); }
   { // one folder in it can't be read
     const fsp = { ...fs.promises, readdir: async (f, ...a) => { if (path.basename(f) === 'Old') throw Object.assign(new Error('no'), { code: 'EACCES' }); return fs.promises.readdir(f, ...a); } };
     m = map({ deps: { fs: { ...fs, promises: fsp } } }); seed(m, [{ id: 'garden', dir: vault, kind: 'vault' }]);
@@ -153,8 +153,45 @@ async function main() {
 
   // ---- what can't be read says so
   const plain = path.join(top, 'plain'); put('plain/a.txt');
-  m = map(); m.next = plain; r = await m.addFolder();
-  assert(!r.ok && /not a git project/.test(r.error) && !fs.existsSync(m.stateFile), 'a folder that is neither is refused and not kept', r);
+  { // Blue, 2026-12-23 (Q40): any folder is a project. A plain folder shows its names only, under the vault's limits.
+    for (const f of ['Sub/b.txt', 'Sub/Deeper/c.log', '.hidden/d.txt', 'node_modules/e.js', '.f.txt']) put(`plain/${f}`);
+    let lk = false; try { fs.symlinkSync(path.join(top, 'elsewhere'), path.join(plain, 'Linked'), 'junction'); lk = true; } catch { /* no links on this machine: the count below is skipped */ }
+    m = map(); m.next = plain; r = await m.addFolder();
+    assert(r.ok && r.kind === 'folder' && r.id === 'plain', 'a folder that is neither git nor a vault joins the map as a plain folder', r);
+    m.save({ slots: { head: { root: 'plain' } }, places: {}, names: {} });
+    d = await m.data();
+    assert(names(d).sort().join() === 'Sub/Deeper/c.log,Sub/b.txt,a.txt' && d.roots[0].kind === 'folder' && !d.roots[0].error, 'its files, names only: no dot entry, node_modules or link', d);
+    if (lk) assert(/1 link to another place is not followed/.test(d.roots[0].note), 'and the link left out is counted out loud', d.roots[0]);
+    r = await m.file('plain/a.txt');
+    assert(!r.ok && /plain folder/.test(r.error) && /names only/.test(r.error), 'a plain folder\'s file does not open, and says why', r);
+    m = map({ deps: { vaultDepth: 1 } }); seed(m, [{ id: 'plain', dir: plain, kind: 'folder' }]); d = await m.data();
+    assert(!names(d).includes('Sub/Deeper/c.log') && /too many levels down/.test(d.roots[0].note), 'the depth cap holds for it', d.roots[0]);
+    m = map({ deps: { vaultMax: 1 } }); seed(m, [{ id: 'plain', dir: plain, kind: 'folder' }]); d = await m.data();
+    assert(/more than 1 files/.test(d.roots[0].error), 'and the count cap', d.roots[0]);
+    if (lk) fs.unlinkSync(path.join(plain, 'Linked'));
+    // A folder with .git that git can't read is named, never drawn as a plain folder.
+    const broken = path.join(top, 'broken-git'); put('broken-git/x.txt'); fs.mkdirSync(path.join(broken, '.git'));
+    m = map(); m.next = broken; r = await m.addFolder();
+    assert(!r.ok && /not a git project/.test(r.error), 'a folder holding .git that git cannot read is refused, never a plain folder', r);
+    // other git failures are still named, not taken for a plain folder
+    m = map({ deps: { execFile: (f, a, o, cb) => cb(Object.assign(new Error('x'), { killed: true })) } }); m.next = plain; r = await m.addFolder();
+    assert(!r.ok && /too long/.test(r.error), 'git failing for another reason is named, not read as a plain folder', r);
+  }
+  { // "Find its folder again": the root keeps its id, place and name; a folder on the map already is refused
+    const moved = repo('moved-boat', ['a.txt']);
+    m = map(); seed(m, [{ id: 'boat', dir: path.join(top, 'nowhere-boat'), kind: 'git' }, { id: 'light', dir: light, kind: 'git' }]);
+    m.save({ slots: { tail: { root: 'boat', name: 'Paper boat' }, head: { root: 'light' } }, places: { 'boat/x': [1, 2, 3] }, names: { boat: 'Paper boat' } });
+    d = await m.data(); assert(/not there/.test(d.roots[0].error), 'a moved folder is an error first', d.roots[0]);
+    m.next = light; r = await m.relink('boat');
+    assert(!r.ok && /on the map already/.test(r.error), 'a folder already on the map is refused', r);
+    m.next = null; assert((await m.relink('boat')).cancelled === true, 'closing the window changes nothing');
+    assert((await m.relink('nobody')).ok === false, 'a project with no folder is refused');
+    m.next = moved; r = await m.relink('boat');
+    d = await m.data();
+    const st = JSON.parse(fs.readFileSync(m.stateFile, 'utf8'));
+    assert(r.ok && r.id === 'boat' && !d.roots[0].error && names(d).includes('a.txt') && st.slots.tail.root === 'boat' && st.names.boat === 'Paper boat' && JSON.stringify(st.places['boat/x']) === '[1,2,3]' && st.roots.find((q) => q.id === 'boat').dir === fs.realpathSync(moved), 'the new folder is read at once, under the same id, place, name and star places', [r, st]);
+  }
+  m = map(); m.next = plain;
   m.next = null; assert((await m.addFolder()).cancelled === true, 'closing the folder window is not an error');
   m.next = path.parse(top).root; assert((await m.addFolder()).ok === false, 'a whole drive is refused');
   for (const p of ['\\\\server\\share', '//server/share', 'relative']) { m.next = p; r = await m.addFolder(); assert(!r.ok && /not a folder on this PC/.test(r.error), `refused: ${p}`, r); }

@@ -80,6 +80,7 @@ contextBridge.exposeInMainWorld('cc', {
   brainMapSave: (state) => ipcRenderer.invoke('brain-map-save', state),
   brainMapFile: (id) => ipcRenderer.invoke('brain-map-file', id),
   brainMapAddFolder: () => ipcRenderer.invoke('brain-map-add-folder'),
+  brainMapRelink: (id) => ipcRenderer.invoke('brain-map-relink', id),
   knowsSearch: (query) => ipcRenderer.invoke('knows-search', query),
   knowsOpen: (link) => ipcRenderer.invoke('knows-open', link),
   knowsChooseVault: () => ipcRenderer.invoke('knows-choose-vault'),

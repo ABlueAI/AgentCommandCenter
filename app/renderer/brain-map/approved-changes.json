@@ -22,6 +22,10 @@
     [
      "import * as THREE from '../vendor/three/three.module.min.js';",
      "import * as THREE from 'three';"
+    ],
+    [
+     "  // faint lines from a project to its own agents and folders (one Map of id to star, not a search per deep folder: S98, #848)\n  const seg = [], segH = [], lc = [], who = [], ids = new Map(); for (const s of stars) if (!ids.has(s.id)) ids.set(s.id, s); for (const s of stars) if (s.kind === 'folder' || s.kind === 'agent') { const a = (s.deep && ids.get(`${s.root}/${s.path.split('/')[0]}`)) || s.parent;",
+     "  // faint lines from a project to its own agents and folders\n  const seg = [], segH = [], lc = [], who = []; for (const s of stars) if (s.kind === 'folder' || s.kind === 'agent') { const a = (s.deep && stars.find((x) => x.id === `${s.root}/${s.path.split('/')[0]}`)) || s.parent;"
     ]
    ]
   },
@@ -210,6 +214,62 @@
     [
      "const s = byId.get(args.get('look')); if (s) go(s); }\nreturn brain;\n}",
      "const s = byId.get(args.get('look')); if (s) go(s); }"
+    ],
+    [
+     "onError: (k) => { if (k !== 'webgl-context-lost') stopped('The picture stopped (' + k + '). Close the map and open it again.'); }",
+     "onError: (k) => fail('The picture stopped (' + k + '). Close the map and open it again.')"
+    ],
+    [
+     "let dirty = true, broken = false; // the pace below: something changed since the last frame; the picture stopped for good (S98, #848)\nlet focus = null, hover = null, chosen = null,",
+     "let focus = null, hover = null, chosen = null,"
+    ],
+    [
+     "const outDist = () => Math.max(16.8, 9.13 / (HALF * (innerWidth / innerHeight)))",
+     "const outDist = () => Math.max(16.8, 8.1 / (HALF * (innerWidth / innerHeight)))"
+    ],
+    [
+     "function relight() {\n  wake(); if (!drawn) return;",
+     "function relight() {\n  if (!drawn) return;"
+    ],
+    [
+     "const makeTasks = (list) => list.map(([n, w, c, id]) => { const e = el('div', { className: 'task', hidden: true }, el('i'), el('span', {}, n + ', ', el('b', { textContent: w }))); e.style.setProperty('--c', c); $('names').append(e); return { e, id }; });\nlet TASKS = makeTasks(tasks);\n// setTasks(list): the live tasks, in the same form as `tasks`; the old rings go, the new ones show at their stars\nfunction setTasks(list) { if (!Array.isArray(list) || !list.every((t) => Array.isArray(t) && t.length === 4 && t.every((v) => typeof v === 'string'))) throw new Error('setTasks: a list of [name, state word, colour, star id]'); for (const { e } of TASKS) e.remove(); TASKS = makeTasks(list); $('tasks').hidden = !TASKS.length; wake(); }",
+     "const TASKS = tasks.map(([n, w, c, id]) => { const e = el('div', { className: 'task', hidden: true }, el('i'), el('span', {}, n + ', ', el('b', { textContent: w }))); e.style.setProperty('--c', c); $('names').append(e); return { e, id }; });"
+    ],
+    [
+     "function askName(x, y, done, start = '', title = 'Name the new project') { showMenu(x, y, title, []); const i = el('input', { placeholder: 'Type a name, then Enter', maxLength: 40, ariaLabel: title });",
+     "function askName(x, y, done, start = '') { showMenu(x, y, 'Name the new project', []); const i = el('input', { placeholder: 'Type a name, then Enter', maxLength: 40, ariaLabel: 'Name of the new project' });"
+    ],
+    [
+     "// A project moves with its small stars: each saved place shifts by the same offset as the project's own (S98, #848).\nconst slotAt = (k) => SLOTS.find((q) => q.key === k);\nconst shift = (u, from, to) => { if (!u?.root) return; const a = slotAt(from).at, b = slotAt(to).at; for (const id of Object.keys(places)) if (id.startsWith(u.root + '/')) places[id] = places[id].map((v, i) => +(v + b[i] - a[i]).toFixed(4)); };\nfunction moveTo(from, to) { if (from === to || !slots[from] || !slotAt(to)) return; const a = slots[from], b = slots[to] || null; shift(a, from, to); shift(b, to, from); slots[to] = a; slots[from] = b;\n  if (focus?.id === `slot:${from}`) focus = { id: `slot:${to}` }; else if (focus?.id === `slot:${to}`) focus = { id: `slot:${from}` }; changed(`${nameOf(a)} is at ${slotAt(to).title} now${b ? `, and ${nameOf(b)} took its old place` : ''}.`); }\n// Where a new project goes: the free places first; a taken one moves its project to the first free place.\nfunction askPlace(x, y, name, done) { const free = SLOTS.filter((q) => !slots[q.key]); if (!free.length) return toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`);\n  showMenu(x, y, `Where should ${name} go?`, [...free.map((q) => [q.title, () => done(q.key)]), ...SLOTS.filter((q) => slots[q.key]).map((q) => [`${q.title} (${nameOf(slots[q.key])} moves to ${free[0].title})`, () => done(q.key)])]); }\nfunction addMenu(x, y) {\n  const free = SLOTS.find((q) => !slots[q.key]); if (!free) return showMenu(x, y, `All ${SLOTS.length} places are taken. Take a project off the map first.`, []);\n  const put = (u) => askPlace(x, y, nameOf(u), async (key) => { const free = SLOTS.find((q) => !slots[q.key]); if (!free) return toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`); if (slots[key]) { shift(slots[key], key, free.key); slots[free.key] = slots[key]; } slots[key] = u; changed((await reread()) && `${nameOf(u)} is on the map.`); });",
+     "function addMenu(x, y) {\n  const free = SLOTS.find((q) => !slots[q.key]); if (!free) return showMenu(x, y, `All ${SLOTS.length} places are taken. Take a project off the map first.`, []);\n  const put = async (u) => { const free = SLOTS.find((q) => !slots[q.key]); if (!free) return toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`); slots[free.key] = u; changed((await reread()) && `${nameOf(u)} is on the map.`); };"
+    ],
+    [
+     "  if (u.root && s.error && api.relink) items.push(['Find its folder again', async () => { let r; try { r = await api.relink(u.root); } catch (e) { r = { ok: false, error: e.message }; } if (r?.cancelled) return; if (r?.ok !== true) return toast(r?.error || 'Mako did not answer.'); const k = data.roots.find((q) => q.id === u.root); if (k) k.kind = r.kind; changed((await reread()) && `${name} has its folder again.`); }]);\n  items.push(['Move to…', () => showMenu(x, y, `Move ${name} to`, SLOTS.filter((q) => q.key !== s.slot).map((q) => [q.title + (slots[q.key] ? ` (swap with ${nameOf(slots[q.key])})` : ''), () => moveTo(s.slot, q.key)]))]);\n  items.push(['Rename', () => askName(x, y, (n) => { slots[s.slot] = { ...u, name: n }; if (u.root) NAMES[u.root] = n; changed(`${name} is called ${n} now.`); }, name, `Rename ${name}`)]);\n  items.push(['Take off the map', () => { slots[s.slot] = null;",
+     "  items.push(['Take off the map', () => { slots[s.slot] = null;"
+    ],
+    [
+     "press('tasks', false, (v) => { tasksOn = v; wake(); });",
+     "press('tasks', false, (v) => { tasksOn = v; });"
+    ],
+    [
+     "press('names-on', namesOn, (v) => { namesOn = v; pref.set('names', v ? 'on' : 'off'); wake(); });",
+     "press('names-on', namesOn, (v) => { namesOn = v; pref.set('names', v ? 'on' : 'off'); });"
+    ],
+    [
+     "engine.resize(); if (!focus) goal.d = outside ? outDist() : homeDist(); wake(); });",
+     "engine.resize(); if (!focus) goal.d = outside ? outDist() : homeDist(); });"
+    ],
+    [
+     "let prev = performance.now(), frames = 0, mark = prev;\n// The pace (S98, #848): `fps` frames a second (shark-shape.js's FRAME_RATES; 'max' and 'auto' are every frame the\n// display gives), up to 60 while the camera flies or Blue drags; under reduced motion a frame only when something\n// changed. pause() stops drawing; a lost graphics context waits to come back; a draw that throws stops the loop once.\nconst RATES = ['30', '60', '120', '144', 'max', 'auto']; let fps = '30', held = false, lastDraw = -1e9, lost = false, lostT = 0; const sharkIn = { state: 'idle', voice: 0 };\nfunction wake() { dirty = true; }\nconst flying = () => !!drag || Math.abs(cam.d / goal.d - 1) > 0.002 || cam.t.distanceTo(goal.t) > 0.002 || Math.abs(cam.yaw - goal.yaw) > 0.0005 || Math.abs(cam.pitch - goal.pitch) > 0.0005 || Math.abs(sharkA - (sharkOn ? 1 : 0)) > 0.002;\nconst gap = (moving) => { const f = fps === 'max' || fps === 'auto' ? Infinity : Number(fps); return 1000 / (moving ? Math.max(f, 60) : f); };\nfunction setFrameRate(v) { if (!RATES.includes(String(v))) return false; fps = String(v); wake(); return true; }\nconst pause = () => { held = true; }, resume = () => { held = false; wake(); };\nfunction stopped(m) { if (broken) return; broken = true; fail(m); }\ncanvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost = true; clearTimeout(lostT); lostT = setTimeout(() => { if (!lost || broken) return; fail('The graphics card stopped drawing the map.'); $('stop').append(el('button', { textContent: 'Try again', onclick: () => { $('stop').hidden = true; try { engine.renderer.forceContextRestore(); } catch (err) { stopped('The map could not draw again (' + err.message + '). Close the map and open it again.'); } } })); }, 5000); });\ncanvas.addEventListener('webglcontextrestored', () => { lost = false; clearTimeout(lostT); if (!broken) $('stop').hidden = true; wake(); });\nfunction tick(now) { if (page.closed() || broken) return; requestAnimationFrame(tick); if (!page.shown() || held || lost) { prev = now; return; } const moving = flying(); if (quiet && !dirty && !moving) { prev = now; return; } if (now - lastDraw < gap(moving) - 2) return; lastDraw = now; dirty = false; const dt = Math.min(100, now - prev); prev = now;\n  try { engine.draw({ state: sharkIn.state, dt, voice: sharkIn.voice, motion: !quiet }); } catch (e) { stopped('The picture stopped (' + (e.kind || e.message) + '). Close the map and open it again.'); return; } layNames(); layTasks(); frames++; if (now - mark > 1000) { page.body.dataset.fps = Math.round(frames * 1000 / (now - mark)); frames = 0; mark = now; } }\n// setShark({ state, voice }): Mako's own state for the shark, and how loud it speaks (0 to 1)\nfunction setShark({ state, voice } = {}) { if (state !== undefined) { if (typeof state !== 'string' || !state) throw new Error('setShark: state is a word'); sharkIn.state = state; } if (voice !== undefined) { if (!Number.isFinite(voice)) throw new Error('setShark: voice is a number'); sharkIn.voice = clamp(voice, 0, 1); } wake(); }",
+     "let prev = performance.now(), frames = 0, mark = prev;\nfunction tick(now) { if (page.closed()) return; requestAnimationFrame(tick); if (!page.shown()) { prev = now; return; } const dt = Math.min(100, now - prev); prev = now; engine.draw({ state: 'idle', dt, voice: 0, motion: !quiet }); layNames(); layTasks(); frames++; if (now - mark > 1000) { page.body.dataset.fps = Math.round(frames * 1000 / (now - mark)); frames = 0; mark = now; } }"
+    ],
+    [
+     "hitBody: (x, y) => { const p = page.box(); return engine.hitShark(x + p.left, y + p.top); }, refresh, page, setFrameRate, pause, resume, setTasks, setShark, moveTo, get fps() { return fps; },",
+     "hitBody: (x, y) => { const p = page.box(); return engine.hitShark(x + p.left, y + p.top); }, refresh, page,"
+    ],
+    [
+     "i.onkeydown = (e) => { if (e.key === 'Enter' && i.value.trim()) { e.preventDefault(); /* the Enter must not also press the next menu's first button */ closeMenu(); done(i.value.trim()); } };",
+     "i.onkeydown = (e) => { if (e.key === 'Enter' && i.value.trim()) { closeMenu(); done(i.value.trim()); } };"
     ]
    ]
   },

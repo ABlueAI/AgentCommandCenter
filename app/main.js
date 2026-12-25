@@ -3142,7 +3142,7 @@ handleTrustedIpc('brain-right-read', () => {
 });
 
 // ---- S98: the brain map: your projects' files as stars, read only -----------------------------
-// app/brain-map.js. Trusted sender only. It lists git-tracked files and vault notes of the folders
+// app/brain-map.js. Trusted sender only. It lists git-tracked files, vault notes and plain folders' names of the folders
 // Blue picked in main's own folder window, returns the text of a file on that list, and writes only
 // brain-map.json beside settings.json.
 let brainMap = null;
@@ -3168,6 +3168,7 @@ handleTrustedIpc('brain-map-data', () => theBrainMap().data());
 handleTrustedIpc('brain-map-save', (state) => theBrainMap().save(state));
 handleTrustedIpc('brain-map-file', (id) => theBrainMap().file(id));
 handleTrustedIpc('brain-map-add-folder', () => theBrainMap().addFolder());
+handleTrustedIpc('brain-map-relink', (id) => theBrainMap().relink(id));
 
 // ---- IPC: ABlueAgent GitHub token (S06; safeStorage, same rules as the Gemini key) ---------------
 // Trusted sender only. The renderer can learn whether a token is stored and save or clear one; the

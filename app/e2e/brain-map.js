@@ -86,7 +86,7 @@ async function openMap(m, { tasks = [], box = null } = {}) {
     document.body.append(host);
     if (document.activeElement) document.activeElement.blur();
     const { mountBrainMap } = await import('./brain-map/map.js');
-    window.brain = await mountBrainMap({ host, tasks: list, api: { data: window.cc.brainMapData, save: window.cc.brainMapSave, file: window.cc.brainMapFile, addFolder: window.cc.brainMapAddFolder } });
+    window.brain = await mountBrainMap({ host, tasks: list, api: { data: window.cc.brainMapData, save: window.cc.brainMapSave, file: window.cc.brainMapFile, addFolder: window.cc.brainMapAddFolder, relink: window.cc.brainMapRelink } });
   }, [tasks, box]);
   // Asked by the clock, not by drawn frames: a window Windows calls hidden draws none, and the
   // failure must say so instead of blaming the picture.
@@ -143,12 +143,15 @@ function kit(ctx) {
     await k.inWindow([x, y], `the star ${id}`); await k.m.page.mouse.click(x, y, button ? { button } : {}); await k.pause(200);
   };
   k.pick = (dir) => k.m.app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = async () => (d ? { canceled: false, filePaths: [d] } : { canceled: true, filePaths: [] }); }, dir);
+  // The place menu after a name (S98, #848): the first button is the first free place, as the map chose before.
+  k.place = async (title) => { await k.until(() => /^Where should/.test(window.brain.page.root.querySelector('#menu small')?.textContent || ''), undefined, 'the place menu'); await k.click('#menu button', title); };
   k.choose = async (dir) => { await k.pick(dir); await k.click('#add'); await k.click('#menu button', 'Choose a folder…'); };
   k.add = async (dir, name) => {
     await k.choose(dir);
     if (!(await k.until(() => !!window.brain.page.root.querySelector('#menu input'), undefined, 'the name box'))) throw new Error(`no name box: ${await k.toast()}`);
     if (name) await k.m.page.keyboard.type(name);
     await k.m.page.keyboard.press('Enter');
+    await k.place();
     await k.until((n) => window.brain.stars.some((s) => s.kind === 'project' && s.name === n), name || path.basename(dir), 'the new star'); await k.pause(200);
   };
   k.shot = async (name) => { if (!ctx.opts.artifactsDir) return; fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true }); await k.m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, name), timeout: 20000 }); };
@@ -217,12 +220,17 @@ async function files(ctx) {
   ctx.check('a new map has no projects and says how to add one', (await k.count()) === 0 && /Press \+/.test(await k.toast()), await k.toast());
   await k.choose(null);
   ctx.check('closing the folder window adds nothing', (await k.count()) === 0);
-  await k.choose(at.plain); await k.until(() => /not a git project/.test(window.brain.page.root.querySelector('#toast').textContent), undefined, 'the refusal');
-  ctx.check('a folder that is no git project and no vault is refused, with the reason', /not a git project/.test(await k.toast()), await k.toast());
   await k.add(at.light, 'Lighthouse'); await k.add(at.boat, 'Paper boat'); await k.add(at.vault, 'Garden notes');
-  await k.click('#add'); await k.click('#menu button', 'New empty project'); await k.m.page.keyboard.type('<b>Trip</b>'); await k.m.page.keyboard.press('Enter'); await k.pause(300);
+  await k.click('#add'); await k.click('#menu button', 'New empty project'); await k.m.page.keyboard.type('<b>Trip</b>'); await k.m.page.keyboard.press('Enter'); await k.place(); await k.pause(300);
   await k.add(at.empty);
-  const names = (await page(() => window.brain.stars.filter((s) => s.kind === 'project').map((s) => s.name))).join(', ');
+  // Blue, 2026-12-23 (Q40): any folder is a project. A plain folder shows its names, and its files don't open.
+  await k.add(at.plain, 'Plain folder');
+  const plainStars = await page(() => window.brain.stars.filter((s) => s.root === 'just-a-folder' && s.kind === 'file').map((s) => s.id));
+  ctx.check('a folder that is no git project and no vault joins the map, its files as stars', plainStars.length >= 1 && !(await page(() => window.brain.byId('slot:low')?.error)), JSON.stringify(plainStars).slice(0, 200));
+  const plainOpen = await k.file(plainStars[0] || 'just-a-folder/none');
+  ctx.check('and its file says why it does not open', plainOpen.ok === false && /plain folder/.test(plainOpen.error), JSON.stringify(plainOpen));
+  await k.hit('slot:low', 'right'); await k.click('#menu button', 'Take off the map'); await k.pause(400);
+  const names = (await page(() => window.brain.stars.filter((s) => s.kind === 'project').map((s) => s.name))).join(', '); // the plain folder is off again
   ctx.check('the projects are on the map, and a name is plain text', names === 'Lighthouse, Paper boat, Garden notes, <b>Trip</b>, blank-page', names);
   ctx.check('a project with nothing in it is white, a linked empty one too', await page(() => ['slot:fin', 'slot:tail'].every((id) => { const s = window.brain.byId(id); return s.empty && !s.error && s.tint === '#ffffff'; }) && window.brain.byId('slot:head').tint !== '#ffffff'));
   const kinds = await page(() => { const c = {}; for (const s of window.brain.stars) c[s.kind] = (c[s.kind] || 0) + 1; return c; });
@@ -253,7 +261,7 @@ async function files(ctx) {
   const bad = await page(async () => [await window.cc.brainMapSave({ slots: { head: { root: 'C:/Windows' } }, places: {}, names: {} }), await window.cc.brainMapSave({ slots: 1 }), await window.cc.brainMapSave(null)]);
   ctx.check('refuses a save that names a folder nobody chose, or a broken one', bad.every((r) => r.ok === false), JSON.stringify(bad));
   const sent = await page(async () => JSON.stringify(await window.cc.brainMapData()));
-  ctx.check('the page is never given a folder\'s path', !sent.includes(JSON.stringify(at.light).slice(1, -1)) && JSON.parse(fs.readFileSync(k.stateFile, 'utf8')).roots.length === 4);
+  ctx.check('the page is never given a folder\'s path', !sent.includes(JSON.stringify(at.light).slice(1, -1)) && JSON.parse(fs.readFileSync(k.stateFile, 'utf8')).roots.length === 5); // the plain folder stays chosen after it is taken off
   // ---- the list stays fresh, with nobody pressing anything
   await k.hit('slot:head'); await k.settled();
   write(at.light, { 'docs/brand-new.md': 'new\n' }); git(['add', 'docs/brand-new.md'], at.light);
@@ -291,8 +299,24 @@ async function restart(ctx) {
   await k.hit('slot:heart'); await k.settled();
   ctx.check('and gives the reason in its list', /could not read this project: its folder is not there/.test((await all('#file')).join()), (await all('#file')).join());
   await k.esc();
-  await k.click('#add'); await k.click('#menu button', 'Paper boat'); await k.until(() => !!window.brain.byId('slot:top')?.kids.length, undefined, 'the project');
+  // "Find its folder again": same id, name and places (S98, #848)
+  await k.pick(at.light); await k.hit('slot:heart', 'right'); await k.click('#menu button', 'Find its folder again'); await k.pause(600);
+  ctx.check('a folder already on the map is refused as the new folder', /on the map already/.test(await k.toast()), await k.toast());
+  await k.pick(`${at.vault}-away`); await k.hit('slot:heart', 'right'); await k.click('#menu button', 'Find its folder again');
+  const found = await k.until(() => { const s = window.brain.byId('slot:heart'); return s && !s.error && s.kids.length > 0; }, undefined, 'the project to read its new folder');
+  ctx.check('a moved folder is found again, under the same name', found && await page(() => window.brain.byId('slot:heart').name === 'Garden notes'), await k.toast());
+  await k.click('#add'); await k.click('#menu button', 'Paper boat'); await k.place('Top fin'); await k.until(() => !!window.brain.byId('slot:top')?.kids.length, undefined, 'the project');
   ctx.check('adding it again gives the same places', await same('paper-boat'));
+  // ---- move and swap: a project's small stars move with it by the same offset, and it holds after a restart
+  const at0 = await page(() => JSON.stringify(window.brain.stars.filter((s) => s.root === 'lighthouse' && s.kind !== 'project' && s.kind !== 'file').map((s) => [s.id, s.p])));
+  await k.hit('slot:head', 'right'); await k.click('#menu button', 'Move to…'); await k.click('#menu button', 'Tail (swap with Blank page)'); await k.pause(600);
+  const moved = await page((b) => { const old = JSON.parse(b), d = [-2.08 - 0.98, 0.42 - 0.16, 0.02 - 0.2]; return window.brain.byId('slot:tail').root === 'lighthouse' && window.brain.byId('slot:head').root === 'blank-page' && old.every(([id, p]) => { const s = window.brain.byId(id); return s && s.p.every((v, i) => Math.abs(v - (p[i] + d[i])) < 1e-3); }); }, at0);
+  ctx.check('Move to a taken place swaps the two projects, and the small stars move by the same offset', moved, await k.toast());
+  const swapped = await k.places(); await k.pause(600); await k.m.close();
+  await k.launch(); await k.open({ box: BOX }); await k.settled();
+  ctx.check('after a restart both stay in their new places', (await k.places()) === swapped && await page(() => window.brain.byId('slot:tail').root === 'lighthouse'));
+  await k.hit('slot:tail', 'right'); await k.click('#menu button', 'Rename'); await k.m.page.keyboard.press('Control+A'); await k.m.page.keyboard.type('Lamp house'); await k.m.page.keyboard.press('Enter'); await k.pause(600);
+  ctx.check('Rename changes the project\'s name on the map', await page(() => window.brain.byId('slot:tail').name === 'Lamp house'));
   // ---- the settings file
   await k.pause(600); await page(() => { window.brain.dispose(); window.brain = null; });
   fs.writeFileSync(k.stateFile, '{ damaged');
@@ -312,8 +336,23 @@ async function edges(ctx) {
   await page(() => { document.getElementById('e2eMap').style.width = '1000px'; }); await waited(4); await k.settled();
   await k.hit('slot:fin'); await k.settled();
   ctx.check('after the box grows, a click still lands on its star', (await k.trail()) === 'Shark > Nebula > Summer trip', await k.trail());
-  await k.click('#dots'); await k.click('#menu button', 'Link a folder'); await k.pick(at.plain); await k.click('#menu button', 'Choose a folder…'); await k.until(() => /not a git project/.test(window.brain.page.root.querySelector('#toast').textContent), undefined, 'the refusal');
-  ctx.check('linking a folder that is no project is refused, and the project stays', /not a git project/.test(await k.toast()) && await page(() => window.brain.byId('slot:fin').empty), await k.toast());
+  await k.pick(path.parse(at.plain).root); await k.click('#dots'); await k.click('#menu button', 'Link a folder'); await k.click('#menu button', 'Choose a folder…'); await k.until(() => /whole drive/.test(window.brain.page.root.querySelector('#toast').textContent), undefined, 'the refusal');
+  ctx.check('linking a whole drive is refused, and the project stays', /whole drive/.test(await k.toast()) && await page(() => window.brain.byId('slot:fin').empty), await k.toast());
+  // ---- the pace (S98, #848): 30 frames a second by default, none while paused, and a lost context comes back
+  await k.settled(); await k.pause(2500);
+  const pace = Number(await page(() => window.brain.page.body.dataset.fps));
+  ctx.check('the map draws at most 30 frames a second when nothing moves', pace > 0 && pace <= 33, String(pace));
+  ctx.check('a frame rate outside the list is refused', await page(() => window.brain.setFrameRate('59') === false && window.brain.setFrameRate('60') === true && window.brain.setFrameRate('30') === true && window.brain.fps === '30'));
+  await page(() => { window.brain.pause(); delete window.brain.page.body.dataset.fps; }); await k.pause(1800);
+  const held = await page(() => window.brain.page.body.dataset.fps === undefined);
+  await page(() => window.brain.resume());
+  ctx.check('pause stops drawing and resume starts it again', held && await k.until(() => window.brain.page.body.dataset.fps !== undefined, undefined, 'the map to draw again'));
+  const lostOk = await page(async () => { const c = window.brain.page.root.querySelector('canvas'), x = (c.getContext('webgl2') || c.getContext('webgl')).getExtension('WEBGL_lose_context'); if (!x) return 'no WEBGL_lose_context'; x.loseContext(); await new Promise((r) => setTimeout(r, 600)); delete window.brain.page.body.dataset.fps; await new Promise((r) => setTimeout(r, 1500)); const still = window.brain.page.body.dataset.fps === undefined; x.restoreContext(); return still ? 'ok' : 'drew while lost'; });
+  ctx.check('a lost graphics context stops drawing without an error', lostOk === 'ok' && await page(() => window.brain.page.root.querySelector('#stop').hidden), lostOk);
+  ctx.check('and the map draws again once it comes back', await k.until(() => window.brain.page.body.dataset.fps !== undefined, undefined, 'the map after the context came back'));
+  await page(() => window.brain.setTasks([['Live task', 'working', '#3fb950', 'slot:head']]));
+  ctx.check('setTasks gives the map its live tasks, and a bad list is refused', await page(() => { try { window.brain.setTasks('x'); return false; } catch { return true; } }) && !(await page(() => window.brain.page.root.querySelector('#tasks').hidden)));
+  ctx.check('setShark takes a state and a voice, and refuses a bad one', await page(() => { window.brain.setShark({ state: 'thinking', voice: 0.5 }); try { window.brain.setShark({ voice: 'loud' }); return false; } catch { return true; } }));
   await k.pick(at.boat); await k.click('#dots'); await k.click('#menu button', 'Link a folder'); await k.click('#menu button', 'Choose a folder…'); await k.pause(600);
   ctx.check('a folder that is on the map already is not linked twice', /on the map already/.test(await k.toast()), await k.toast());
   await page(() => { const h = document.getElementById('e2eMap'); window.drawn = window.brain.page.body.dataset.fps; h.style.display = 'none'; delete window.brain.page.body.dataset.fps; }); await k.pause(2500);
@@ -322,7 +361,7 @@ async function edges(ctx) {
   const back = await k.until(() => window.brain.page.body.dataset.fps !== undefined, undefined, 'the map to draw again');
   ctx.check('a hidden map stops drawing, and draws again when it is shown', hidden && back, JSON.stringify({ hidden, back }));
   const mount = (style, api) => page(async ([css, change]) => {
-    const real = { data: window.cc.brainMapData, save: window.cc.brainMapSave, file: window.cc.brainMapFile, addFolder: window.cc.brainMapAddFolder };
+    const real = { data: window.cc.brainMapData, save: window.cc.brainMapSave, file: window.cc.brainMapFile, addFolder: window.cc.brainMapAddFolder, relink: window.cc.brainMapRelink };
     if (change === 'unsaved') real.save = async () => ({ ok: false, error: 'the disk is full' });
     let reads = 0;
     if (change === 'unread') real.data = async () => (reads++ ? { ok: false, error: 'the list is locked' } : window.cc.brainMapData());
@@ -347,7 +386,7 @@ async function edges(ctx) {
   // ---- a save that fails
   for (const [how, reason, what] of [['unsaved', /Could not save this change \(the disk is full\)/, 'saved'], ['unread', /Could not read the projects again: the list is locked/, 'read']]) {
     const opened = await mount({ display: '' }, how);
-    await k.click('#add'); await k.click('#menu button', 'Lighthouse'); await k.pause(700);
+    await k.click('#add'); await k.click('#menu button', 'Lighthouse'); await k.place(); await k.pause(700);
     const said = await page(() => window.said), star = await page(() => { const s = window.brain.byId('slot:head'); return { error: s.error, empty: s.empty }; });
     ctx.check(`a project that could not be ${what} never says it is on the map, or empty`, opened === 'opened' && said.some((t) => reason.test(t)) && !said.some((t) => /is on the map/.test(t)) && !!star.error && !star.empty, JSON.stringify([opened, said, star]));
     if (how === 'unread') { await k.hit('slot:head', 'right'); await k.click('#menu button', 'Take off the map'); await k.pause(400); }
@@ -355,14 +394,14 @@ async function edges(ctx) {
   // ---- a key file, at its star; a damaged settings file, on the screen
   await page(() => { window.old = window.brain; });
   const o2 = await mount({}); await k.settled();
-  await k.click('#add'); await k.click('#menu button', 'Lighthouse'); await k.until(() => !!window.brain.byId('lighthouse/app/config/.env'), undefined, 'the project');
+  await k.click('#add'); await k.click('#menu button', 'Lighthouse'); await k.place(); await k.until(() => !!window.brain.byId('lighthouse/app/config/.env'), undefined, 'the project');
   ctx.check('opening it again replaces the old map', o2 === 'opened' && await page(() => document.getElementById('e2eMap').childElementCount === 1 && window.old.page.closed() && window.old.page.root.querySelector('canvas') === null));
   await k.m.page.keyboard.press('/'); await k.m.page.keyboard.type('.env'); await k.m.page.keyboard.press('Enter');
   const kept = await k.until(() => /may hold a key or a password/.test(window.brain.page.root.querySelector('#file pre')?.textContent || ''), undefined, 'the refusal');
   ctx.check('a key file\'s star says why it does not open', kept, (await all('#file pre')).join());
   // ---- all places taken
   await k.esc(3);
-  for (const name of ['One', 'Two', 'Three']) { await k.click('#add'); await k.click('#menu button', 'New empty project'); await k.m.page.keyboard.type(name); await k.m.page.keyboard.press('Enter'); await k.pause(400); }
+  for (const name of ['One', 'Two', 'Three']) { await k.click('#add'); await k.click('#menu button', 'New empty project'); await k.m.page.keyboard.type(name); await k.m.page.keyboard.press('Enter'); await k.place(); await k.pause(400); }
   await k.click('#add');
   ctx.check('a ninth project is refused, with the reason', (await page(() => window.brain.stars.filter((s) => s.kind === 'project').length)) === 8 && /All 8 places are taken/.test((await all('#menu')).join()), (await all('#menu')).join());
   await k.esc();
