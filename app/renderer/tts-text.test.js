@@ -103,6 +103,7 @@ const dates = Array.from({ length: 20 }, (_, i) => `2026-12-${String(i + 1).padS
   const ac = speak(caps);
   eq(ac.length > 1 && fits(ac) && ac.join(' ') === caps.replace(/\n/g, ' '), true, `initialisms in capitals ("API") are costed as spelled out, so they are cut to fit (${ac.map(spokenCost).join(', ')})`);
   eq(spokenCost('API') >= 30 && spokenCost('Api') < 30, true, 'a word in capitals costs as spelled out; the same word in lower case does not');
+  eq(spokenCost('APIs') >= 40 && spokenCost('UIs') >= 30 && spokenCost('GitHub') < 30, true, 'a plural initialism ("APIs", "UIs") costs as spelled out; a word like "GitHub" does not');
   const code = Array.from({ length: 1250 }, (_, i) => `  const value${i} = compute(item${i}, 42);`).join('\n');
   const t0 = performance.now();
   const big = speak(code);
@@ -124,7 +125,8 @@ process.stdout.write('\nmeasured with the phonemizer\n');
   }
   if (phonemize) {
     const all = [mergeLine, hashes, dates, 'The plan for Mako 1.1 is on main, and the change is in app/main.js.',
-      Array(5).fill(Array(11).fill('API').join(' ')).join('\n'), 'The IEEE API and the USB NASA TLDR UTC JSON HTTP API. '.repeat(8)]
+      Array(5).fill(Array(11).fill('API').join(' ')).join('\n'), 'The IEEE API and the USB NASA TLDR UTC JSON HTTP API. '.repeat(8),
+      'APIs '.repeat(60), 'CPUs GPUs UIs '.repeat(30), 'The APIs, CPUs, GPUs and UIs. '.repeat(10)]
       .flatMap((t) => speak(t));
     let worst = 0, under = [];
     for (const c of all) {

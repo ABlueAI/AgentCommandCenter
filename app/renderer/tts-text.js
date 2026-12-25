@@ -83,8 +83,8 @@ export function chunksOf(text) {
 // punctuation 1. Each estimate is rounded up from the worst measured.
 const CHEAP = new Set([...',.;:!?\'"()[]-_`']);
 // A lone ASCII letter, a run of them with no vowel ("w", "xcxc", "TLDR"), or a run in capitals
-// with a vowel ("API", "IEEE": initialisms are spelled too; Codex's finding on 369856a) is read
-// letter by letter. Only SPELL_WINDOW letters each way are looked at, so a long run costs linear time; a
+// with a vowel, plural or not ("API", "IEEE", "APIs": initialisms are spelled too; Codex's finding
+// on 369856a) is read letter by letter. Only SPELL_WINDOW letters each way are looked at, so a long run costs linear time; a
 // vowel further away is missed, which only raises the estimate.
 const SPELL_WINDOW = 32;
 function spelled(cps, i) {
@@ -92,7 +92,9 @@ function spelled(cps, i) {
   while (a > 0 && i - a < SPELL_WINDOW && /[A-Za-z]/.test(cps[a - 1])) a--;
   while (b < cps.length - 1 && b - i < SPELL_WINDOW && /[A-Za-z]/.test(cps[b + 1])) b++;
   const run = cps.slice(a, b + 1).join('');
-  return a === b || !/[aeiouyAEIOUY]/.test(run) || !/[a-z]/.test(run);
+  // Capitals with at most one lower-case letter ("API", "APIs", "UIs") are an initialism.
+  const lower = (run.match(/[a-z]/g) || []).length;
+  return a === b || !/[aeiouyAEIOUY]/.test(run) || lower === 0 || (lower === 1 && run.length - lower >= 2);
 }
 function charCost(cps, i) {
   const c = cps[i];
