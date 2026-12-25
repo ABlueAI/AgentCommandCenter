@@ -267,9 +267,10 @@ const libMaximizer = window.ccPaneMaximize.createPaneMaximizer({
 // a normal terminal ESC. With nothing maximized the key flows to the terminal untouched.
 // V5b2: the Library reader's maximizer is offered the same key when nothing terminal consumed it.
 // Worker F item 2: a pane in the dock is maximized by the layout engine, not paneMaximizer, so Esc
-// also brings a maximized docked pane's neighbours back, as its button's tooltip says.
+// pressed inside that pane (its terminal or its header) also brings its neighbours back, as its
+// button's tooltip says. Esc anywhere else (a dialog, the find box, the Library) is left alone.
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && (paneMaximizer.handleEscape() || restoreDockedMaximized() || libMaximizer.handleEscape())) { e.preventDefault(); e.stopPropagation(); }
+  if (e.key === 'Escape' && (paneMaximizer.handleEscape() || restoreDockedMaximized(e.target) || libMaximizer.handleEscape())) { e.preventDefault(); e.stopPropagation(); }
 }, true);
 // ---- V5b2 Library / in-app report reader -------------------------------------
 // The Library lists bounded, schema-valid Video Scout records and reads their reports through
@@ -1327,19 +1328,6 @@ function maximizeDockedPane(paneId) {
  * otherwise still claim to be maximized. Docked panes only: a classic pane's glyph belongs to
  * pane-maximize.js's own onLayout and must not be written from here.
  */
-// Esc's half for the dock: restores the one maximized docked pane, if any. True when it did, so the
-// key is consumed; false (nothing maximized, or the engine can't answer) lets it reach the terminal.
-function restoreDockedMaximized() {
-  if (!layoutInstance || typeof layoutInstance.isPaneMaximized !== 'function') return false;
-  for (const tid of terms.keys()) {
-    if (!paneIsDocked(tid)) continue;
-    let maximized = null;
-    try { maximized = layoutInstance.isPaneMaximized(tid); } catch { maximized = null; }
-    if (maximized === true) return maximizeDockedPane(tid); // maximizePane toggles: this restores
-  }
-  return false;
-}
-
 function refreshDockedMaximizeGlyphs() {
   for (const [tid, t] of terms) {
     if (!paneIsDocked(tid)) continue;
@@ -1351,6 +1339,27 @@ function refreshDockedMaximizeGlyphs() {
     btn.textContent = maximized ? '🗗' : '⛶';
     btn.title = maximized ? 'Restore the layout (Esc)' : 'Maximize pane (Esc restores the layout)';
   }
+}
+
+// Esc's half for the dock (worker F item 2). True when the key belongs to a maximized docked pane, so
+// it is consumed: the key came from inside that pane, the pane is on screen, and no dialog or the New
+// agent window is open. Once such a pane is found the key is consumed even if the layout engine
+// refuses the restore (maximizeDockedPane logs why), so it never also interrupts the agent.
+function restoreDockedMaximized(target) {
+  if (!layoutInstance || typeof layoutInstance.isPaneMaximized !== 'function') return false;
+  if (document.querySelectorAll('dialog[open]').length) return false;
+  const modal = $('#modal');
+  if (modal && !modal.classList.contains('hidden')) return false;
+  for (const [tid, t] of terms) {
+    if (!paneIsDocked(tid)) continue;
+    let maximized = null;
+    try { maximized = layoutInstance.isPaneMaximized(tid); } catch { maximized = null; }
+    if (maximized !== true) continue;
+    if (!t.pane || !target || !t.pane.contains(target) || t.pane.getClientRects().length === 0) return false;
+    maximizeDockedPane(tid); // maximizePane toggles: this restores
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -4656,6 +4665,7 @@ async function createAgent() {
   if (videoSubmission) return;
   // S19: while Pause all is on, refuse before any worktree, branch, sandbox or Video Scout check is
   // made (the dialog stays open). openInAppTerminal refuses again if a pause starts mid-launch.
+  showModalRefusal(''); // a line from an earlier refusal never outlives Resume all
   if (pauseAll && pauseAll.refuseStart('a new agent')) { showModalRefusal(PAUSED_START_REFUSAL); return; }
   const { chosenRole: role, chosenCli, hardTask, repo } = state;
   const meta = role !== 'plain' ? ROLES[role] : null;

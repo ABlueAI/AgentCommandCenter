@@ -175,13 +175,17 @@
       if (!res || res.ok !== true) {
         const refused = (res && res.error) || 'Mako could not save the choice.';
         status(refused, 'error');
-        // What Blue ticked and typed stays on screen to correct (worker F item 2: a wrong link used
-        // to wipe his ticks and the link). refresh() reloads the saved choice, so the boxes and the
-        // link are put back as he left them, and the refusal is shown again.
+        // A refused link (main names the field, worker F item 2: a wrong link used to wipe his ticks
+        // and the link) keeps what Blue ticked and typed on screen to correct. Any other refusal (a
+        // click that wasn't his, an app Mako doesn't know) shows the saved choice again, so the
+        // screen never shows a choice main didn't save.
+        const keepInputs = !!res && res.field === 'driveFolderLink';
         const keepTicks = new Set(sent.apps);
         const keepLink = sent.link;
         await refresh();
-        if (repo === loadedFor) {
+        // The reload failed (its own error stays) or another project is on screen now.
+        if (repo !== loadedFor) return false;
+        if (keepInputs) {
           const list = el('appsList');
           const boxes = list ? Array.from(list.querySelectorAll('input[type="checkbox"]')) : [];
           for (const box of boxes) box.checked = keepTicks.has(box.getAttribute('data-app'));

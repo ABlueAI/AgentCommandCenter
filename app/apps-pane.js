@@ -22,9 +22,17 @@ const GESTURE_MS = 3000;
 const PANE_KEY = /^apps-pty[0-9]{1,6}$/; // 'apps-' + main's pane id (pty-reserve: 'pty<n>')
 const REQUEST_KEYS = ['repo', 'cols', 'rows'];
 const SAVE_KEYS = ['repo', 'apps', 'driveFolderLink'];
+const LINK_FIELD = 'driveFolderLink';
 
 class AppsPaneRefusal extends Error {}
-function refuse(message) { throw new AppsPaneRefusal(message); }
+// `field` names the one input a refusal is about (only 'driveFolderLink' today), so the Connected
+// apps screen keeps what Blue ticked and typed for a wrong link, and redraws the saved choice for
+// every other refusal (worker F item 2).
+function refuse(message, field) {
+  const error = new AppsPaneRefusal(message);
+  if (field) error.field = field;
+  throw error;
+}
 
 function exactKeys(value, keys) {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -159,12 +167,12 @@ function createAppsPane(deps) {
       }
       const apps = [...new Set(req.apps)];
       let driveFolderId = null;
-      if (typeof req.driveFolderLink !== 'string' || req.driveFolderLink.length > 500) refuse('The Drive folder link is not valid.');
+      if (typeof req.driveFolderLink !== 'string' || req.driveFolderLink.length > 500) refuse('The Drive folder link is not valid.', LINK_FIELD);
       if (req.driveFolderLink.trim()) {
         driveFolderId = connectorLaunch.driveFolderIdFromLink(req.driveFolderLink);
-        if (!driveFolderId) refuse("That isn't a Google Drive folder link. Paste the link of the folder drafts go to.");
+        if (!driveFolderId) refuse("That isn't a Google Drive folder link. Paste the link of the folder drafts go to.", LINK_FIELD);
       }
-      if (apps.includes('google-drive') && !driveFolderId) refuse('Google Drive needs the link of the folder drafts go to.');
+      if (apps.includes('google-drive') && !driveFolderId) refuse('Google Drive needs the link of the folder drafts go to.', LINK_FIELD);
       const key = profileKey(project);
       bump(saveCount, key, 1);
       bump(savesRunning, key, 1);
@@ -188,6 +196,7 @@ function createAppsPane(deps) {
       }
       return { ok: true, apps: knownApps(apps), driveFolderId, closePanes };
     } catch (error) {
+      if (error instanceof AppsPaneRefusal && error.field === LINK_FIELD) return { ok: false, error: plain(error), field: LINK_FIELD };
       return { ok: false, error: plain(error) };
     }
   }
