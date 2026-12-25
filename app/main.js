@@ -70,6 +70,7 @@ const { createTrustedSenderGate } = require('./trusted-ipc-sender');
 const pageReaderMod = require('./page-reader');
 const spotlight = require('./spotlight');
 const pageReaderBrowser = require('./page-reader-browser');
+const pageReaderLast = require('./page-reader-last');
 const { createUsageIpc } = require('./usage-ipc');
 const { defaultUsageFilePath } = require('./usage/usage-file');
 // FENCE COMPLETION — main-owned launch authority for `pty-start`. Classification happens ONCE here
@@ -2510,6 +2511,8 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
   preparedSandboxes.prepare(sandbox.dir, pageReaderMod.ROLE);
   pageReaderLaunchConfigs.set(sandbox.dir, cfgPath);
   lastPageReaderDir = sandbox.dir;
+  const savedLast = pageReaderLast.recordPrepared(app.getPath('userData'), sandbox.dir);
+  if (!savedLast.ok) tlog(`page-reader-prepare: the folder could not be saved for after a restart (${savedLast.error}); its report can be sent to the Reviewer only until Mako closes`, 'error');
   tlog('page-reader-prepare: ready');
   return { ok: true, dir: sandbox.dir };
 });
@@ -2521,8 +2524,27 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
 ipcMain.handle('page-report-to-reviewer', async (e) => {
   const sender = pageReaderGate.assess(e);
   if (!sender.ok) return { ok: false, error: sender.reason };
-  if (!lastPageReaderDir) return { ok: false, error: 'page-report-no-page-reader' };
-  const src = path.join(lastPageReaderDir, pageReaderMod.REPORT_FILE);
+  // Worker B item 8 (1): after a restart no folder was prepared in this run, so the newest saved one
+  // that really holds a report is used, checked to be inside the outputs folder (page-reader-last.js).
+  let reportDir = lastPageReaderDir;
+  if (!reportDir) {
+    let saved;
+    try {
+      saved = pageReaderLast.savedReportDir({
+        userDataDir: app.getPath('userData'),
+        outputsRoot: outputSandboxRoot(loadSettings().projectsRoot, false),
+        reportFile: pageReaderMod.REPORT_FILE,
+        role: pageReaderMod.ROLE,
+      });
+    } catch (err) {
+      tlog(`page-report-to-reviewer: the outputs folder could not be read (${(err && err.code) || (err && err.message) || 'error'})`, 'error');
+      return { ok: false, error: 'page-report-no-page-reader', hint: 'Mako could not read its outputs folder, so no earlier Page Reader report can be found.' };
+    }
+    for (const line of saved.notices) tlog(line, 'error');
+    if (!saved.ok) return { ok: false, error: saved.error };
+    reportDir = saved.dir;
+  }
+  const src = path.join(reportDir, pageReaderMod.REPORT_FILE);
   let text;
   try {
     const st = fs.lstatSync(src);
