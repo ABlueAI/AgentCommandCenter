@@ -150,8 +150,8 @@ test('the schema keeps upstream’s limits: non-empty names of at most 500, at m
   assert.equal(mcpToolFilterSchema.safeParse({ allowed: ['a'] }).success, false);
 });
 
-test('Google Drive is the only app, and its names live in one entry', () => {
-  assert.equal(APPS.length, 1);
+test('Google Drive and Canva are the only apps, and Drive\'s names live in one entry', () => {
+  assert.deepEqual(APPS.map((app) => app.id), ['google-drive', 'canva']);
   const drive = getApp('google-drive');
   assert.equal(drive.label, 'Google Drive');
   assert.equal(drive.serverUrl, 'https://drivemcp.googleapis.com/mcp/v1');
@@ -270,5 +270,121 @@ test('docs/CONNECTED-APPS.md names the same Drive entry as the code', () => {
 
 test('neverToolDenyRules lists exactly the never-allowed tools of every app', () => {
   const { neverToolDenyRules } = require('./connector-policy');
-  assert.deepEqual(neverToolDenyRules(), NEVER.map((tool) => DRIVE + tool).sort());
+  assert.deepEqual(neverToolDenyRules(), [...NEVER.map((tool) => DRIVE + tool), ...CANVA_NEVER.map((tool) => CANVA + tool)].sort());
+});
+
+// ---- Canva (S99's second app) ------------------------------------------------------------------
+
+const CANVA = 'mcp__claude_ai_Canva__';
+const CANVA_READ = [
+  'search-designs',
+  'get-design',
+  'get-design-pages',
+  'get-design-content',
+  'get-export-formats',
+  'list-folder-items',
+  'search-folders',
+  'list-comments',
+  'list-replies',
+];
+const CANVA_DRAFT = ['generate-design', 'create-design-from-candidate'];
+const CANVA_NEVER = [
+  'export-design',
+  'comment-on-design',
+  'reply-to-comment',
+  'upload-asset-from-url',
+  'import-design-from-url',
+  'create-folder',
+  'move-item-to-folder',
+  'resize-design',
+  'start-editing-transaction',
+  'perform-editing-operations',
+  'commit-editing-transaction',
+  'cancel-editing-transaction',
+];
+
+test("Canva's names live in one entry, with no folder rule", () => {
+  const canva = getApp('canva');
+  assert.equal(canva.label, 'Canva');
+  assert.equal(canva.serverUrl, 'https://mcp.canva.com/mcp');
+  assert.equal(canva.serverName, 'claude.ai Canva');
+  assert.equal(canva.source, 'claudeai');
+  assert.equal(canva.toolPrefix, CANVA);
+  assert.equal(mcpToolId(canva.serverName, 'x'), `${CANVA}x`, 'the prefix follows from the server name');
+  assert.deepEqual([...canva.readTools], CANVA_READ);
+  assert.deepEqual([...canva.draftTools], CANVA_DRAFT);
+  assert.deepEqual([...canva.neverTools], CANVA_NEVER);
+  assert.deepEqual([...canva.argRules], []);
+  assert.ok(Object.isFrozen(canva) && Object.isFrozen(canva.readTools) && Object.isFrozen(canva.neverTools));
+});
+
+test('no allowed Canva tool can share, publish, export, comment, edit, move or import', () => {
+  const allowed = [...CANVA_READ, ...CANVA_DRAFT];
+  for (const tool of allowed) {
+    assert.doesNotMatch(tool, /share|publish|export-design|comment-on|reply-to|edit|move|import|upload|delete|trash|resize|invite|send/, tool);
+  }
+  for (const tool of CANVA_NEVER) assert.equal(allowed.includes(tool), false, tool);
+});
+
+test('the wrapper allows exactly the Canva read and draft tools, and refuses every other', () => {
+  for (const tool of [...CANVA_READ, ...CANVA_DRAFT]) assert.equal(isToolAllowed(CANVA + tool), true, tool);
+  for (const tool of [...CANVA_NEVER, 'brand-new-tool', 'delete-design', 'share-design', '']) {
+    assert.equal(isToolAllowed(CANVA + tool), false, tool);
+  }
+});
+
+test('look-alike Canva tool names are refused', () => {
+  const tricks = [
+    `${CANVA}search_designs`, // underscore for hyphen
+    `${CANVA}Search-Designs`,
+    `${CANVA}search-designs `,
+    `${CANVA}search-dеsigns`, // Cyrillic e
+    `${CANVA}search-designs\u200b`,
+    `${CANVA}../export-design`,
+    `${CANVA}__proto__`,
+    'mcp__claude_ai_canva__search-designs',
+    'mcp__claude_ai_Canvа__search-designs', // Cyrillic a in the server
+    'mcp__Canva__search-designs',
+    `${DRIVE}search-designs`, // a Canva tool under Drive's prefix
+    `${CANVA}search_files`, // a Drive tool under Canva's prefix
+  ];
+  for (const tool of tricks) assert.equal(isToolAllowed(tool), false, JSON.stringify(tool));
+});
+
+test('buildPaneList gives Canva its exact tools with no argument rules, and needs no folder', () => {
+  const list = buildPaneList({ apps: ['canva'], paneId: 'pane-3', logFile: LOG });
+  assert.equal(list.apps.length, 1);
+  const [app] = list.apps;
+  assert.equal(app.id, 'canva');
+  assert.equal(app.serverName, 'claude.ai Canva');
+  assert.equal(app.source, 'claudeai');
+  assert.deepEqual(
+    app.tools.map((tool) => [tool.name, tool.action, tool.args]),
+    [...CANVA_READ.map((tool) => [CANVA + tool, 'read', []]), ...CANVA_DRAFT.map((tool) => [CANVA + tool, 'draft', []])],
+  );
+  for (const tool of CANVA_NEVER) assert.equal(app.tools.some((entry) => entry.name === CANVA + tool), false, tool);
+});
+
+test('buildPaneList with Drive and Canva keeps each app to its own tools, and Drive still needs its folder', () => {
+  const list = buildPaneList({ apps: ['google-drive', 'canva'], driveFolderId: FOLDER, paneId: 'pane-4', logFile: LOG });
+  assert.deepEqual(list.apps.map((app) => app.id), ['google-drive', 'canva']);
+  assert.ok(list.apps[0].tools.every((tool) => tool.name.startsWith(DRIVE)));
+  assert.ok(list.apps[1].tools.every((tool) => tool.name.startsWith(CANVA)));
+  assert.deepEqual(list.apps[0].tools.at(-1).args, [{ name: 'parentId', equals: FOLDER }]);
+  assert.throws(() => buildPaneList({ apps: ['canva', 'google-drive'], paneId: 'pane-4', logFile: LOG }), /folder id/);
+  assert.throws(() => buildPaneList({ apps: ['canva', 'canva'], paneId: 'pane-4', logFile: LOG }), /twice/);
+  for (const id of ['Canva', 'canva ', 'cаnva']) {
+    assert.throws(() => buildPaneList({ apps: [id], paneId: 'pane-4', logFile: LOG }), /doesn't know/, id);
+  }
+});
+
+test('docs/CONNECTED-APPS.md names the same Canva entry as the code', () => {
+  const doc = require('node:fs').readFileSync(path.join(__dirname, '..', 'docs', 'CONNECTED-APPS.md'), 'utf8');
+  const canva = getApp('canva');
+  for (const value of [canva.id, canva.label, canva.serverUrl, canva.serverName, canva.source, canva.toolPrefix]) {
+    assert.ok(doc.includes(`\`${value}\``), value);
+  }
+  for (const tool of [...canva.readTools, ...canva.draftTools, ...canva.neverTools]) {
+    assert.ok(doc.includes(`\`${tool}\``), tool);
+  }
 });
