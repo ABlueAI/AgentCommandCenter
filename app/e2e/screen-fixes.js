@@ -25,6 +25,9 @@
 //   6. six-glow-dusk.png, six-settings.png, six-glow-hidden.png, six-glow-blue.png  Dusk's glow, the
 //                                Shark section at 0%, the shark with the glow hidden, and a blue glow
 //                                at 150%; each reaches the running shark, and the glow holds after a restart.
+// And the smallest window (worker F item 4a): at 980 x 640, the Settings button is whole and the
+// search button stays inside its bar:
+//   7. seven-smallest-window.png
 // Every check fails the run visibly; nothing is skipped. CI runs it on Windows (the e2e job).
 
 const fs = require('fs');
@@ -386,6 +389,62 @@ const SCENARIO = {
       await m.page.selectOption('#makoStageLook', 'stars');
       await new Promise((r) => setTimeout(r, 400));
     }
+    // ---- 7. The smallest window (worker F item 4a, PROVE FIRST) ----
+    // Mako's window can't be made smaller than 980 x 640 (main.js minWidth and minHeight). At that
+    // size the top bar's Settings button must be whole and clickable, and the search (palette)
+    // button must stay inside its bar. This step measures both in the real window and takes a
+    // picture, so a cut-off is shown, not guessed.
+    {
+      const sized = await m.app.evaluate(({ BrowserWindow }) => {
+        const w = BrowserWindow.getAllWindows().find((x) => !x.isDestroyed());
+        if (!w) return null;
+        if (w.isMaximized()) w.unmaximize();
+        w.setSize(980, 640);
+        return w.getSize();
+      }).catch((e) => `resize failed: ${oneLine(e)}`);
+      ctx.check('7: the window is set to its smallest size, 980 x 640', Array.isArray(sized) && sized[0] === 980 && sized[1] === 640, JSON.stringify(sized));
+      await m.page.click('.tab[data-tab="agents"]').catch(() => {});
+      await new Promise((r) => setTimeout(r, 800));
+      const fit = await m.page.evaluate(() => {
+        const visible = (n) => !!n && n.getClientRects().length > 0 && getComputedStyle(n).visibility !== 'hidden';
+        const box = (n) => { const r = n.getBoundingClientRect(); return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom), width: Math.round(r.width) }; };
+        // Every clipping ancestor's right edge, and the window's: the button must end inside all of them.
+        const clipRight = (n) => {
+          let right = window.innerWidth;
+          for (let a = n.parentElement; a; a = a.parentElement) {
+            const cs = getComputedStyle(a);
+            if (/hidden|clip|auto|scroll/.test(cs.overflowX)) right = Math.min(right, a.getBoundingClientRect().right);
+          }
+          return Math.round(right);
+        };
+        const whole = (n) => {
+          const r = n.getBoundingClientRect();
+          const y = r.top + r.height / 2;
+          const atLeft = document.elementFromPoint(r.left + 2, y);
+          const atRight = document.elementFromPoint(r.right - 2, y);
+          return { ...box(n), clip: clipRight(n), leftHit: !!atLeft && n.contains(atLeft), rightHit: !!atRight && n.contains(atRight), text: n.textContent.trim().slice(0, 40) };
+        };
+        const settings = ['makoSettingsOpen', 'makoSettingsTopbar'].map((id) => document.getElementById(id)).filter(visible);
+        const search = document.getElementById('makoPaletteOpen');
+        const bar = search && search.closest('.mk-tabbar');
+        return {
+          inner: [window.innerWidth, window.innerHeight],
+          settings: settings.map(whole),
+          search: visible(search) ? box(search) : null,
+          bar: bar ? box(bar) : null,
+        };
+      });
+      await shot(m, 'seven-smallest-window.png');
+      ctx.check('7: a Settings button is on screen at the smallest window', fit.settings.length > 0, JSON.stringify(fit));
+      for (const b of fit.settings) {
+        ctx.check(`7: the Settings button ("${b.text}") is whole at 980 x 640, not cut off`,
+          b.right <= b.clip + 0.5 && b.left >= 0 && b.leftHit && b.rightHit, JSON.stringify({ inner: fit.inner, button: b }));
+      }
+      ctx.check('7: the search button stays inside its bar at 980 x 640',
+        !fit.search || !fit.bar || (fit.search.top >= fit.bar.top && fit.search.bottom <= fit.bar.bottom && fit.search.right <= fit.bar.right),
+        JSON.stringify({ search: fit.search, bar: fit.bar, inner: fit.inner }));
+    }
+
     const pageErrors = m.pageErrors.slice();
     ctx.check('no uncaught error in the page', pageErrors.length === 0, pageErrors.join(' | '));
     await m.close();

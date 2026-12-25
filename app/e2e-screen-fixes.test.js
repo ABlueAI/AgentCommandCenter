@@ -27,6 +27,9 @@ for (const shot of ['four-1-whole-summary.png', 'four-2-shark-click.png', 'four-
 for (const view of ['shark', 'glow', 'stars']) assert(src.includes(`'${view}'`) && src.includes('`five-${view}.png`'), `it takes a picture of the ${view} stage view`);
 assert(/selectOption\('#makoStageLook'/.test(src) && /uiSharkView/.test(src) && /reducedMotion: 'reduce'/.test(src), 'the stage view is picked in the real select, checked after a restart and under reduced motion');
 for (const shot of ['six-glow-dusk.png', 'six-settings.png', 'six-glow-hidden.png', 'six-glow-blue.png']) assert(src.includes(`'${shot}'`), `it takes the glow picture ${shot}`);
+// Worker F item 4a: the smallest window, measured in the real window with its picture.
+assert(src.includes("w.setSize(980, 640)") && src.includes("'seven-smallest-window.png'"), 'it sets the smallest window, 980 x 640, and takes its picture');
+assert(/7: the Settings button \("\$\{b\.text\}"\) is whole at 980 x 640/.test(src) && src.includes("'7: the search button stays inside its bar at 980 x 640'"), 'it checks the Settings button is whole and the search button stays in its bar');
 assert(/fill\('#makoSharkGlowStrength', '0'\)/.test(src) && /fill\('#makoSharkGlowHot'/.test(src) && /uiSharkGlow/.test(src), 'the glow is set on the Settings page\'s real slider and colour picker, and checked after a restart');
 assert(/page\.mouse\.click\(again\.x, again\.y\)/.test(src), 'the shark is opened by a real mouse click, not by code');
 const pre = fs.readFileSync(path.join(__dirname, 'e2e', 'isolated-profile.js'), 'utf8');
