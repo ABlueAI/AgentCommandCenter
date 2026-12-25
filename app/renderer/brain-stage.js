@@ -279,6 +279,10 @@
       stalled: false,
       prompt: null,
       latest: '',
+      // Pane status ages a quiet working pane into a stale `unknown` after about 2 minutes; the
+      // Activity list counts that as still working, not as a change (activityWord).
+      aging: p.status === 'unknown' && p.staleFrom === 'working',
+      lastOutputAt: num(p.lastOutputAt),
     };
     if (mapped === 'exited') { task.word = 'Exited'; return task; }
     if (p.status === 'unknown' || !Object.prototype.hasOwnProperty.call(FROM_PANE_STATUS, p.status)) task.word = 'Status unknown';
@@ -314,11 +318,21 @@
 
   /**
    * The changes between the stage's last read of each task and this one, for the Activity list: a
-   * task that appears ("New"), whose state word changes (Working, Needs you, Stalled, Turn ended,
-   * Failed, ...), or that is gone ("Closed"). A task still exited, or still closed, adds nothing.
+   * task that appears, or comes back after it closed ("New"), whose state word changes (Working,
+   * Needs you, Stalled, Turn ended, Failed, ...), or that is gone ("Closed"). A task still exited,
+   * or still closed, adds nothing, and neither does a quiet working pane's stale aging.
    * prev: Map(id -> task), the stage's history before this read; built: this read's tasks (from
    * buildTask); t: the read's time in ms. Returns [{ at, id, title, word }]. Pure.
    */
+  function activityWord(task) {
+    return task.aging === true && task.word === 'Status unknown' ? STATE_INFO.working.word : task.word;
+  }
+  // A silence stall is worked out only when the stage reads, so its line takes the time the silence
+  // passed the limit (last output + STALL_SILENCE_MS), not the read's; every other change, the read's.
+  function changedAt(task, t) {
+    const silentAt = task.stalled === true && typeof task.lastOutputAt === 'number' ? task.lastOutputAt + STALL_SILENCE_MS : null;
+    return silentAt !== null && silentAt <= t ? silentAt : t;
+  }
   function activityChanges(prev, built, t) {
     const out = [];
     const seen = new Set();
@@ -327,8 +341,9 @@
       if (!b || typeof b.id !== 'string') continue;
       seen.add(b.id);
       const old = before.get(b.id);
-      if (!old) out.push({ at: t, id: b.id, title: b.title, word: b.state === 'exited' ? b.word : `New, ${b.word}` });
-      else if (old.word !== b.word) out.push({ at: t, id: b.id, title: b.title, word: b.word });
+      // A pane that comes back after it was closed is new again.
+      if (!old || (old.state === 'exited' && b.state !== 'exited')) out.push({ at: t, id: b.id, title: b.title, word: b.state === 'exited' ? b.word : `New, ${activityWord(b)}` });
+      else if (activityWord(old) !== activityWord(b)) out.push({ at: changedAt(b, t), id: b.id, title: b.title, word: activityWord(b) });
     }
     for (const [id, old] of before) if (!seen.has(id) && old.state !== 'exited') out.push({ at: t, id, title: old.title, word: 'Closed' });
     return out;
@@ -961,11 +976,12 @@
       right.appendChild(h(doc, 'p', 'mk-overline', 'Activity'));
       const list = h(doc, 'ul', 'mk-props', null, { id: 'makoActivity' });
       right.appendChild(list);
-      if (!st.activity.length) {
+      const entries = st.paused && st.frozenActivity ? st.frozenActivity : st.activity;
+      if (!entries.length) {
         list.appendChild(h(doc, 'li', 'mk-meta', 'No changes since Mako opened. A pane that starts, waits on you, finishes or closes is listed here with its time.'));
         return;
       }
-      const shown = st.activity.slice(-ACTIVITY_SHOWN).reverse();
+      const shown = entries.slice(-ACTIVITY_SHOWN).reverse();
       for (const a of shown) {
         const line = `${clock(a.at)} · ${a.title}: ${a.word}`;
         const li = h(doc, 'li', 'mk-activity-item');
@@ -978,7 +994,7 @@
         }
         list.appendChild(li);
       }
-      const earlier = st.activity.length - shown.length;
+      const earlier = entries.length - shown.length;
       if (earlier > 0) list.appendChild(h(doc, 'li', 'mk-meta', `and ${earlier} earlier change${earlier === 1 ? '' : 's'} (the last ${ACTIVITY_KEPT} are kept until Mako restarts).`));
     }
 
@@ -1272,6 +1288,7 @@
     pauseBtn.addEventListener('click', () => {
       st.paused = !st.paused;
       if (st.paused) st.frozenAt = st.updatedAt; else st.frozenAt = null;
+      st.frozenActivity = st.paused ? st.activity.slice() : null; // a paused view's list stays as it was
       // Pause freezes this view's motion too (the shark), never the agents.
       if (typeof d.onViewPaused === 'function') { try { d.onViewPaused(st.paused); } catch { log('[brain] the shark did not take the view\'s pause\n'); } }
       render();
