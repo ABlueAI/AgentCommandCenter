@@ -243,6 +243,9 @@ assert(b.pausedInOld === true && b.quietInOld === true, 'both banners show in th
 assert(b.usageInOldTopbar === true && b.usageBeforeTheme === 'theme-picker', 'the usage chip goes back to its old place in the old top bar');
 assert(b.pausedAfterSyntheticResume === true && b.syntheticResumeLogged === true, '#834: Resume all from page code (el.click()) is refused, logged, and the pause stays (got ' + JSON.stringify([b.pausedAfterSyntheticResume, b.syntheticResumeLogged]) + ')');
 assert(b.quietAfterEnd === false && b.pausedAfterResume === false, 'End now and Blue\'s own click on Resume all clear the banners');
+const qf = b.quietSaveFail || {};
+assert(qf.back === true && qf.quietSince === null && qf.noticeShown === true && /^Quiet hours not turned on: the settings file could not be written/.test(qf.notice || '') && qf.logged === true,
+  'a Quiet hours click whose save fails goes back to off, says so on screen and in Logs (got ' + JSON.stringify(qf) + ')');
 assert((b.saves || []).some((x) => x.uiQuietSince === null) && (b.saves || []).some((x) => x.uiPausedSince === null), 'both states are saved with the settings');
 
 process.stdout.write('\na shell that can\'t start refuses visibly and leaves the old layout untouched\n');

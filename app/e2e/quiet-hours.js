@@ -61,7 +61,12 @@ const SCENARIO = {
     const m2 = await ctx.launch({ tempDir: path.join(ctx.paths.root, 'tmp') });
     const kept = await m2.waitFor(() => document.getElementById('makoQuiet') && document.getElementById('makoQuiet').getAttribute('aria-pressed') === 'true' && document.getElementById('makoQuietBanner').hidden === false, null, 'quiet hours after a restart', STEP_MS).then(() => true, () => false);
     ctx.check('3: after a restart quiet hours are still on, with the banner', kept);
-    ctx.check('3: with the same start time', stored() === savedAt, `${stored()} vs ${savedAt}`);
+    const after = await new Promise((resolve) => {
+      const end = Date.now() + STEP_MS;
+      const tick = () => { const v = stored(); if (v === savedAt || Date.now() > end) resolve(v); else setTimeout(tick, 200); };
+      tick();
+    });
+    ctx.check('3: with the same start time', after === savedAt, `${after} vs ${savedAt}`);
     const clickable = await m2.waitFor(() => document.getElementById('makoQuiet').disabled === false, null, 'the switch after a restart', STEP_MS).then(() => true, () => false);
     ctx.check('3: the switch can still be clicked after the restart', clickable);
 

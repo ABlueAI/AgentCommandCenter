@@ -654,10 +654,20 @@
 
     // The one quiet state and the one paused state. S18 and S19 read them (getState, and the
     // 'mako-shell-change' event) and give them their effect.
+    // Main holds pop-ups by the saved value, so a save that fails puts the switch back (unless it
+    // changed again meanwhile) and says so: the screen never shows a quiet state main doesn't have.
     function setQuiet(on) {
-      state.quietSince = on ? (state.quietSince || new Date(now()).toISOString()) : null;
+      const before = state.quietSince;
+      const next = on ? (state.quietSince || new Date(now()).toISOString()) : null;
+      state.quietSince = next;
       render();
-      save({ uiQuietSince: state.quietSince });
+      save({ uiQuietSince: next }).then((ok) => {
+        if (ok || state.quietSince !== next) return;
+        state.quietSince = before;
+        render();
+        emitChange();
+        showNotice(`Quiet hours not ${next ? 'turned on' : 'ended'}: the settings file could not be written, so pop-ups would not follow it. Details in Logs.`, 0);
+      });
       emitChange();
       return state.quietSince;
     }

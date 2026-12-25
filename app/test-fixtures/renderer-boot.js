@@ -94,7 +94,7 @@ async function bootRenderer({ cc, admission }) {
     // S19's boot reads the shell's state (pausedSince, quietSince) and enables its Pause all switch.
     ccShellNav: {
       createShell: () => ({
-        refreshScope: noop, enableSwitch: noop, showNotice: noop, setTab: noop, openSettings: noop, closeSettings: noop,
+        refreshScope: noop, enableSwitch: () => true, showNotice: noop, setTab: noop, openSettings: noop, closeSettings: noop,
         getState: () => ({ layout: 'tabs', tab: 'control', pausedSince: null, quietSince: null }),
         // #728: the tabs this run shows (the aquarium is hidden by default).
         tabs: () => ['brain', 'control'],

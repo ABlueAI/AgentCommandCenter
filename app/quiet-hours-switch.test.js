@@ -37,10 +37,12 @@ assert(title && !/\bS\d{2,3}\b/.test(title[1]), `the switch's tooltip has no bui
 
 process.stdout.write('\nread aloud and dictation never read the quiet state\n');
 assert(!/quietSince/.test(app) && !/getAttribute\('data-mako-quiet'\)/.test(app), 'app.js (read aloud, dictation and every pane control) never reads the quiet state');
-for (const f of ['tts.js', 'tts-selection.js', 'tts-playback-queue.js', 'stt.js', 'stt-dictation.js']) {
-  const p = path.join(__dirname, 'renderer', f);
-  if (fs.existsSync(p)) assert(!/quiet/i.test(fs.readFileSync(p, 'utf8')), `renderer/${f} never reads the quiet state`);
-}
+const voice = fs.readdirSync(path.join(__dirname, 'renderer')).filter((f) => /^(tts|stt)[\w-]*\.js$/.test(f) && !f.endsWith('.test.js'));
+for (const f of ['tts.js', 'tts-selection.js', 'tts-playback-queue.js', 'stt.js']) assert(voice.includes(f), `the voice file renderer/${f} is found`);
+assert(voice.length >= 8, `every read-aloud and dictation file is checked (${voice.length} found)`);
+for (const f of voice) assert(!/quiet/i.test(fs.readFileSync(path.join(__dirname, 'renderer', f), 'utf8')), `renderer/${f} never reads the quiet state`);
+const taskbar = read('app', 'needs-you-taskbar.js').replace(/\/\/[^\n]*/g, '');
+assert(!/quiet/i.test(taskbar), 'the taskbar dot never reads the quiet state (it still shows while quiet)');
 
 process.stdout.write('\nmain still holds pop-ups while it is on\n');
 const main = read('app', 'main.js');
