@@ -742,72 +742,6 @@ process.stdout.write('\nS81 node marks: setMarks shows the Composer log\'s words
   eq(threw, 'chrome-filter-missing', 'no noise filter: refuses instead of passing noise through');
 }
 
-process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 on 06450b6)\n');
-{
-  // A stub that tracks the focused element as a browser does: removing it (or a parent) from the
-  // page drops focus to nothing.
-  const fdoc = { activeElement: null };
-  class FNode extends Node {
-    focus() { super.focus(); fdoc.activeElement = this; }
-    removeChild(c) {
-      const a = fdoc.activeElement;
-      if (a && (a === c || c.all((n) => n === a).length)) fdoc.activeElement = null;
-      return super.removeChild(c);
-    }
-  }
-  fdoc.createElement = (tag) => new FNode(tag);
-  fdoc.createElementNS = (_ns, tag) => new FNode(tag);
-  const host = new FNode('div');
-  const live = {
-    pty1: pane('pty1', 'attention', { title: 'Run tests', lines: PERMISSION_LINES }),
-    pty2: pane('pty2', 'attention', { title: 'Pick a store', lines: QUESTION_LINES }),
-    pty3: pane('pty3', 'working', { title: 'Build the stage' }),
-  };
-  const logs = [];
-  const stage = B.createBrainStage({
-    doc: fdoc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
-    readPane: (id) => live[id] || null,
-    onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
-  });
-  const push = () => stage.update(Object.values(live));
-  const nodeOf = (id) => host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === id)[0];
-  const cardOf = (kind) => host.all((n) => n.tagName === 'ARTICLE' && n.attrs['data-kind'] === kind)[0];
-  push();
-
-  const node = nodeOf('pty3');
-  node.focus();
-  push();
-  assert(nodeOf('pty3') !== node && fdoc.activeElement === nodeOf('pty3'), 'a focused task node: the refresh rebuilds it and focus moves to the new node');
-
-  cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-2')[0].focus();
-  push();
-  const a = fdoc.activeElement;
-  assert(a && a.attrs['data-answer'] === 'opt-2' && a.parentNode && cardOf('question').all((n) => n === a).length === 1, 'a focused card answer: focus is on the same answer of the new card');
-
-  const side = () => byId(host, 'makoBrainRight').all((n) => n.className === 'mk-side-item' && n.attrs['data-task'] === 'pty1')[0];
-  side().focus();
-  push();
-  assert(fdoc.activeElement === side(), 'a focused "Waiting on you" item: focus stays on that item, not the node with the same task');
-
-  nodeOf('pty2').click();
-  const answers = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'answer');
-  eq(answers().length, 3, 'the In-focus card for the question has its three answers');
-  answers()[1].focus();
-  push();
-  assert(fdoc.activeElement === answers()[1], 'a focused In-focus answer: the same one of its like (the second) after the refresh');
-
-  const findBox = byId(host, 'makoStageFind');
-  findBox.focus();
-  push();
-  assert(fdoc.activeElement === findBox, 'focus outside the rebuilt parts (the find box) is left alone');
-
-  nodeOf('pty3').focus();
-  delete live.pty3;
-  push();
-  assert(fdoc.activeElement === null && !nodeOf('pty3'), 'a focused node whose task has gone: no focus is guessed');
-  eq(logs.filter((l) => /REFUSED/.test(l)), [], 'and nothing is refused along the way');
-}
-
 process.stdout.write('\nS18: Open PR finds the PR on the pane\'s own branch (prLinkFor)\n');
 {
   const GH = 'https://github.com/ABlueAI/AgentCommandCenter';
@@ -927,6 +861,72 @@ process.stdout.write('\nDOM: Open PR waits while the view is paused (S18)\n');
     eq(asked, [], 'a paused view opens nothing');
     assert(/^Not opened: view-paused/.test(byId(host, 'makoStageFindStatus').textContent), 'and says so');
   });
+}
+
+process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 on 06450b6)\n');
+{
+  // A stub that tracks the focused element as a browser does: removing it (or a parent) from the
+  // page drops focus to nothing.
+  const fdoc = { activeElement: null };
+  class FNode extends Node {
+    focus() { super.focus(); fdoc.activeElement = this; }
+    removeChild(c) {
+      const a = fdoc.activeElement;
+      if (a && (a === c || c.all((n) => n === a).length)) fdoc.activeElement = null;
+      return super.removeChild(c);
+    }
+  }
+  fdoc.createElement = (tag) => new FNode(tag);
+  fdoc.createElementNS = (_ns, tag) => new FNode(tag);
+  const host = new FNode('div');
+  const live = {
+    pty1: pane('pty1', 'attention', { title: 'Run tests', lines: PERMISSION_LINES }),
+    pty2: pane('pty2', 'attention', { title: 'Pick a store', lines: QUESTION_LINES }),
+    pty3: pane('pty3', 'working', { title: 'Build the stage' }),
+  };
+  const logs = [];
+  const stage = B.createBrainStage({
+    doc: fdoc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+  });
+  const push = () => stage.update(Object.values(live));
+  const nodeOf = (id) => host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === id)[0];
+  const cardOf = (kind) => host.all((n) => n.tagName === 'ARTICLE' && n.attrs['data-kind'] === kind)[0];
+  push();
+
+  const node = nodeOf('pty3');
+  node.focus();
+  push();
+  assert(nodeOf('pty3') !== node && fdoc.activeElement === nodeOf('pty3'), 'a focused task node: the refresh rebuilds it and focus moves to the new node');
+
+  cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-2')[0].focus();
+  push();
+  const a = fdoc.activeElement;
+  assert(a && a.attrs['data-answer'] === 'opt-2' && a.parentNode && cardOf('question').all((n) => n === a).length === 1, 'a focused card answer: focus is on the same answer of the new card');
+
+  const side = () => byId(host, 'makoBrainRight').all((n) => n.className === 'mk-side-item' && n.attrs['data-task'] === 'pty1')[0];
+  side().focus();
+  push();
+  assert(fdoc.activeElement === side(), 'a focused "Waiting on you" item: focus stays on that item, not the node with the same task');
+
+  nodeOf('pty2').click();
+  const answers = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'answer');
+  eq(answers().length, 3, 'the In-focus card for the question has its three answers');
+  answers()[1].focus();
+  push();
+  assert(fdoc.activeElement === answers()[1], 'a focused In-focus answer: the same one of its like (the second) after the refresh');
+
+  const findBox = byId(host, 'makoStageFind');
+  findBox.focus();
+  push();
+  assert(fdoc.activeElement === findBox, 'focus outside the rebuilt parts (the find box) is left alone');
+
+  nodeOf('pty3').focus();
+  delete live.pty3;
+  push();
+  assert(fdoc.activeElement === null && !nodeOf('pty3'), 'a focused node whose task has gone: no focus is guessed');
+  eq(logs.filter((l) => /REFUSED/.test(l)), [], 'and nothing is refused along the way');
 }
 
 process.stdout.write('\nDOM: an In-focus answer acts only on Blue\'s own click (#716, #714)\n');

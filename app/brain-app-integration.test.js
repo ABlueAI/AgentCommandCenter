@@ -100,6 +100,14 @@ eq(S.focusState, 'permission', 'a click on a node opens the In-focus card in its
 eq(S.syntheticFocusDenyWrites, [], 'S81: a synthetic Deny on the In-focus card sends nothing');
 eq(S.denyWrites, [{ id: p1, data: '\u001b' }], 'Deny on the In-focus card reached the pane as Esc');
 assert(S.rightNow === true, 'Back to Right now shows the counts');
+// S18: the finished card's Open PR, by real clicks in the running app.
+eq(S.openPrDisabled, false, 'S18: a finished pane\'s In-focus card has Open PR, wired');
+assert(/^Not opened: main-folder\. /.test(S.openPrShellNotice || ''), `S18: Open PR on a + Shell pane says it runs in the project's own folder (got ${JSON.stringify(S.openPrShellNotice)})`);
+eq(S.openPrShellOpened, [], 'S18: and opens nothing');
+eq(S.openPrOpened, ['https://github.com/ABlueAI/AgentCommandCenter/pull/77'], 'S18: on an agent\'s worktree, Blue\'s click opens the PR on its branch through open-external');
+assert(/^Opening PR #77 for .+ in your browser\.$/.test(S.openPrNotice || ''), 'S18: and the find line names the PR, in words');
+assert(/^Not opened: open-failed\./.test(S.openPrRefusedNotice || ''), `S18: when open-external refuses, the find line says the browser was not opened (got ${JSON.stringify(S.openPrRefusedNotice)})`);
+assert((S.openPrRefusedLog || []).some((l) => /url-not-allowed/.test(l)), 'S18: and Logs has open-external\'s reason');
 
 process.stdout.write('\nCtrl+F, grouping and Open pane\n');
 eq(S.findFocused, 'makoStageFind', 'a real Ctrl+F on the brain tab focuses find');
@@ -124,14 +132,6 @@ eq(S.triesBefore, { stalled: false, word: 'Failed' }, 'issue #463: after 4 faile
 assert(S.triedOut && S.triedOut.stalled === true && S.triedOut.word === 'Stalled' && S.triedOut.state === 'needs', `issue #463: the fifth failed try in a row turns the pane Stalled through the real stall watch (got ${JSON.stringify(S.triedOut)})`);
 assert(S.triedOut && S.triedOut.silentMs < 60000, 'issue #463: it was still printing output, so the 20-minute silence did not do it');
 eq(S.triesCleared, { stalled: false }, 'issue #463: a turn that ends normally clears the count, so working again is not Stalled');
-// S18: the finished card's Open PR, by real clicks in the running app.
-eq(S.openPrDisabled, false, 'S18: a finished pane\'s In-focus card has Open PR, wired');
-assert(/^Not opened: main-folder\. /.test(S.openPrShellNotice || ''), `S18: Open PR on a + Shell pane says it runs in the project's own folder (got ${JSON.stringify(S.openPrShellNotice)})`);
-eq(S.openPrShellOpened, [], 'S18: and opens nothing');
-eq(S.openPrOpened, ['https://github.com/ABlueAI/AgentCommandCenter/pull/77'], 'S18: on an agent\'s worktree, Blue\'s click opens the PR on its branch through open-external');
-assert(/^Opening PR #77 for .+ in your browser\.$/.test(S.openPrNotice || ''), 'S18: and the find line names the PR, in words');
-assert(/^Not opened: open-failed\./.test(S.openPrRefusedNotice || ''), `S18: when open-external refuses, the find line says the browser was not opened (got ${JSON.stringify(S.openPrRefusedNotice)})`);
-assert((S.openPrRefusedLog || []).some((l) => /url-not-allowed/.test(l)), 'S18: and Logs has open-external\'s reason');
 eq(S.afterOpenTab, 'control', 'Open pane goes to the control room');
 eq([S.viewBeforeOpen, S.viewAfterOpen], ['logs', 'terminals'], 'and to its Terminals view, even when the control room was left on Logs');
 

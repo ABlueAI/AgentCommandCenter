@@ -2440,9 +2440,6 @@ function startBrainStage() {
         cc.ptyWrite(id, keys);
         return { ok: true };
       },
-      // Open pane shows the pane itself: the control room's Terminals view, its docked tab brought
-      // forward or another maximized pane restored, then focus (the aquarium's reveal path).
-      onOpenPane: (id) => aquariumRevealPane(id, 'brain-open'),
       // S18: the finished card's Open PR. The PR on the pane's own branch, from the agent list's
       // worktree and PR lists of the selected project (nothing new is fetched), opened through the
       // vetted open-external path; brain-stage.js says which PR opened, or why none did.
@@ -2461,6 +2458,9 @@ function startBrainStage() {
         // test (d)); main logs open-external's own refusal with its reason.
         }, (e) => { appendLog(`[brain] could not open PR #${link.number}: open-external threw (${String((e && e.name) || 'error').replace(/[^A-Za-z]/g, '').slice(0, 40) || 'error'})\n`); return { ok: false, reason: 'open-failed' }; });
       },
+      // Open pane shows the pane itself: the control room's Terminals view, its docked tab brought
+      // forward or another maximized pane restored, then focus (the aquarium's reveal path).
+      onOpenPane: (id) => aquariumRevealPane(id, 'brain-open'),
       // S82: the shark opens "What Mako knows" (V9); brain-stage.js calls this on Blue's click only.
       onShark: () => knowsToggle(),
       // The stage view picker (the shark, stars and glow, or stars only): redraw a running shark at
