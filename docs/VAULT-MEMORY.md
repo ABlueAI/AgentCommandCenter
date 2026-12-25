@@ -111,6 +111,11 @@ The rules for notes come from the pattern-mined projects (OSS-memory.md, "Build 
   `Handoff.md`.
 - **Handoff.** A next step stays open for 14 days after its note, then expires.
 - **Citations.** Every rollup line links the note it came from.
+- **Blue's own rollups.** A `Memory.md`, `Decisions.md` or `Handoff.md` in a project folder without
+  the tidy's "Rebuilt by the nightly tidy" line is Blue's own: the tidy leaves it as it is and
+  reports it as a problem every night until he renames or moves it. An edit made inside a file that
+  still carries the line is replaced by the next night's rebuild (the vault's history keeps it once
+  the sync has committed it); remove the line to keep the file.
 - **One project per rollup.** A project's `Memory.md`, `Decisions.md` and `Handoff.md` are built
   from its own notes and link nothing in another project. A note whose `project` field isn't the
   folder it sits in, and a folder under `Mako/Projects/` whose name isn't a project name, are
