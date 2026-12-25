@@ -3095,9 +3095,14 @@ function setupSTTControls() {
   const retryBtn = $('#sttRetry');
   let sttRetryTargetId = null;
   const showRetry = (show) => { if (retryBtn) retryBtn.classList.toggle('hidden', !show); };
-  const showStatus = ({ state: st, detail }) => {
-    if (st === 'error' && typeof stt.hasRetry === 'function' && stt.hasRetry()) {
-      sttRetryTargetId = sttDictationTargetId || sttRetryTargetId;
+  const showStatus = ({ state: st, detail, kept }) => {
+    if (st === 'error' && kept === true) {
+      // This failure just kept the recording: it belongs to the pane it was locked to.
+      sttRetryTargetId = sttDictationTargetId;
+      showRetry(true);
+    } else if (st === 'error' && typeof stt.hasRetry === 'function' && stt.hasRetry()) {
+      // Another failure (a new Dictate click refused before recording) while a recording is still
+      // kept: the kept words keep their own pane, never the pane of the click that failed.
       showRetry(true);
     } else if (st === 'recording' || st === 'idle' || st === 'error') {
       sttRetryTargetId = null;
@@ -3156,14 +3161,20 @@ function setupSTTControls() {
     retryBtn.onclick = () => {
       if (!stt.hasRetry()) { showRetry(false); return false; }
       if (stt.isStarting() || stt.isRecording() || stt.isBusy()) {
+        appendLog('[stt] try again refused: dictation is busy\n');
         sttNotice('Dictation is busy. Try again when it finishes.', 6000);
         return false;
       }
-      // The kept words go to the pane they were spoken for; if it has closed, to the pane in
-      // focus now, and the log says which.
+      // The kept words go to the pane they were spoken for. If that pane has closed, Blue's own
+      // Try again click is the new lock: they go to the pane in focus now, and the log says so
+      // (an exception to stt-target-lock.js's "or nowhere", which applies to the recording itself).
       let target = sttRetryTargetId && terms.has(sttRetryTargetId) ? sttRetryTargetId : null;
       if (!target && activeTermId && terms.has(activeTermId)) target = activeTermId;
-      if (!target) { sttNotice('Try again needs a pane: click into an agent pane first.', 8000); return false; }
+      if (!target) {
+        appendLog('[stt] try again refused: no pane is open for the kept recording\n');
+        sttNotice('Try again needs a pane: click into an agent pane first.', 8000);
+        return false;
+      }
       sttDictationTargetId = target;
       appendLog(`[stt] trying the kept recording again — locked to pane ${target}${target === sttRetryTargetId ? '' : ' (its first pane has closed)'}\n`);
       Promise.resolve(stt.retryLast()).catch(reportToggleFailure);

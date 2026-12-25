@@ -15,7 +15,8 @@
 //
 // First use downloads the large-v3-turbo model from Hugging Face (WebGPU fp16 ~1.6 GB;
 // WASM q8 ~1.1 GB) with
-// visible, throttled progress in the Dictate status; Chromium caches it thereafter.
+// visible, throttled progress in the Dictate status; Chromium caches it thereafter. Item 3f: the load
+// starts when recording starts; its progress is held back only until the stop (loadReporter).
 // ES module; exposes a small API on window.ccSTT for the classic app.js.
 
 import { pipeline, env } from '../node_modules/@huggingface/transformers/dist/transformers.min.js';
@@ -64,23 +65,30 @@ let warmFailure = '';   // why the load started at recording time failed (shown 
 let statusCb = null;
 let resultCb = null;
 
-function setStatus(state, detail) { if (statusCb) try { statusCb({ state, detail }); } catch {} }
+// `kept` is true only on the failure that has just kept a recording for Try again (item 3f).
+function setStatus(state, detail, kept = false) { if (statusCb) try { statusCb({ state, detail, kept }); } catch {} }
 
 // --- model load (lazy; webgpu -> wasm via the tested bootstrap contract) --------
+// Item 3f: where the running load reports to. The load started at recording time reports nowhere
+// (the recording status stays on screen); a later caller that joins it (the stop, Try again,
+// Video Scout) takes its progress and its WebGPU-to-WASM fallback notice from then on.
+let loadReporter = () => {};
 async function ensureModel(reportStatus = setStatus) {
   if (asr) return asr;
+  loadReporter = reportStatus;
   if (loading) return loading;
+  const report = (...args) => loadReporter(...args);
   loading = (async () => {
-    reportStatus('loading', `first use downloads the speech model (WebGPU ${WHISPER_DOWNLOADS.webgpu}; WASM ${WHISPER_DOWNLOADS.wasm})…`);
+    report('loading', `first use downloads the speech model (WebGPU ${WHISPER_DOWNLOADS.webgpu}; WASM ${WHISPER_DOWNLOADS.wasm})…`);
     // createWhisperLoader: webgpu-then-wasm with a VISIBLE fallback status, throttled
     // download progress on both attempts, falsy-result-is-failure, and a combined
     // both-backends error. activeDevice is set only after a pipeline actually resolves.
     const model = await loadWhisper({
-      onStatus: reportStatus,
+      onStatus: report,
       onSelected: (device) => { activeDevice = device; },
     });
     asr = model;
-    reportStatus('loading', `model ready — Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)}`);
+    report('loading', `model ready — Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)}`);
     return asr;
   })();
   try { return await loading; } finally { loading = null; }
@@ -88,8 +96,9 @@ async function ensureModel(reportStatus = setStatus) {
 
 // Item 3f: start loading the speech model as soon as recording starts, so the words are not
 // waiting on a 1 GB first download (or a failed one) when Blue stops speaking. Its progress is
-// not shown while recording (the recording status stays on screen); a failure is kept and the
-// stop retries the load, so it is reported then, with this reason, never dropped.
+// not shown while recording (the recording status stays on screen). If the load is still running at
+// the stop, the stop joins it and reports its progress and its failure; if it already failed, the
+// stop loads again and reports this reason with its own, so it is never dropped.
 function warmModel() {
   if (asr || loading) return;
   warmFailure = '';
@@ -162,6 +171,7 @@ async function start() {
       recorder.start();
       recording = { stream, recorder, chunks, stopped };
       lastCapture = null;
+      warmFailure = '';
       warmModel();
     }
   } catch (e) {
@@ -238,7 +248,7 @@ function failTranscription(e) {
   if (warmFailure && !detail.includes(warmFailure)) detail += ` (Loading the model when recording started also failed: ${warmFailure})`;
   if (lastCapture) detail += ' The recording is kept in memory: press Try again once the problem is fixed.';
   warmFailure = '';
-  setStatus('error', detail);
+  setStatus('error', detail, lastCapture !== null);
   return '';
 }
 
