@@ -104,6 +104,12 @@ const dates = Array.from({ length: 20 }, (_, i) => `2026-12-${String(i + 1).padS
   eq(ac.length > 1 && fits(ac) && ac.join(' ') === caps.replace(/\n/g, ' '), true, `initialisms in capitals ("API") are costed as spelled out, so they are cut to fit (${ac.map(spokenCost).join(', ')})`);
   eq(spokenCost('API') >= 30 && spokenCost('Api') < 30, true, 'a word in capitals costs as spelled out; the same word in lower case does not');
   eq(spokenCost('APIs') >= 40 && spokenCost('UIs') >= 30 && spokenCost('GitHub') < 30, true, 'a plural initialism ("APIs", "UIs") costs as spelled out; a word like "GitHub" does not');
+  // Codex's finding on 8a5d18a: lower-case initialisms ("api", "uuid") are spelled out too (604
+  // sounds measured for these five lines; the estimate was 384, so they were one chunk).
+  const lowers = Array(5).fill(Array(11).fill('api').join(' ')).join('\n');
+  const lc = speak(lowers);
+  eq(lc.length > 1 && fits(lc) && lc.join(' ') === lowers.replace(/\n/g, ' '), true, `short lower-case words ("api") are costed as if spelled out, so they are cut to fit (${lc.map(spokenCost).join(', ')})`);
+  eq(spokenCost('uuid') >= 15 && spokenCost('url') >= 12 && spokenCost('ui') >= 7 && spokenCost('compute') < 20, true, 'a word of up to 4 letters costs at least its measured spelling ("uuid" 15, "url" 12, "ui" 7); a longer word ("compute") stays cheap');
   const code = Array.from({ length: 1250 }, (_, i) => `  const value${i} = compute(item${i}, 42);`).join('\n');
   const t0 = performance.now();
   const big = speak(code);
@@ -126,7 +132,8 @@ process.stdout.write('\nmeasured with the phonemizer\n');
   if (phonemize) {
     const all = [mergeLine, hashes, dates, 'The plan for Mako 1.1 is on main, and the change is in app/main.js.',
       Array(5).fill(Array(11).fill('API').join(' ')).join('\n'), 'The IEEE API and the USB NASA TLDR UTC JSON HTTP API. '.repeat(8),
-      'APIs '.repeat(60), 'CPUs GPUs UIs '.repeat(30), 'The APIs, CPUs, GPUs and UIs. '.repeat(10)]
+      'APIs '.repeat(60), 'CPUs GPUs UIs '.repeat(30), 'The APIs, CPUs, GPUs and UIs. '.repeat(10),
+      Array(5).fill(Array(11).fill('api').join(' ')).join('\n'), 'the api, uuid, url, ui and id of each io json row. '.repeat(10)]
       .flatMap((t) => speak(t));
     let worst = 0, under = [];
     for (const c of all) {
