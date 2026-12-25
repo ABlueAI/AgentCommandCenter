@@ -183,7 +183,7 @@ process.stdout.write('\nS82: "What Mako knows", Topics and the dispatch log\n');
     `a decision with its date (dated ${K.decisionDate}, today, so the real log's newer entries never push it off)`);
   assert(text.includes('Harness task note'), 'a session note');
   assert(text.includes('The harness unsure line'), '"What Mako is unsure of"');
-  assert((K.links || []).includes('Mako/Tasks/2026-12/2026-12-08 A-1 Harness task.md'), 'lines link their real files');
+  assert((K.links || []).includes('Mako/Projects/AgentCommandCenter/Tasks/2026-12/2026-12-08 A-1 Harness task.md'), 'lines link their real files');
   assert(/Notes\/Planted: the axolotl almanac/.test(K.searchText || ''), 'search finds the planted note');
   eq(K.opened, [`obsidian://open?path=${encodeURIComponent(K.plantedPath || '')}`], 'Open reaches main as Obsidian open-by-path for that file');
   eq([K.topicNote, K.topicIndex], [true, true], '"new topic" by phrase writes the topic note and the index');

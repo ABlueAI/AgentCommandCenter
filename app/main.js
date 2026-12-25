@@ -192,7 +192,7 @@ const sessionMemoryMod = require('./session-memory');
 // S76: the Composer's event log, read back at start-up into the restart-recovery card's data.
 const { composerStartup } = require('./composer/startup');
 const { createComposerLogIpc } = require('./composer/log-ipc');
-const { createVaultKnows } = require('./composer/vault-knows');
+const { createVaultKnows, projectFromDefaultConfig: vaultProjectFromDefaultConfig } = require('./composer/vault-knows');
 const { createTopics } = require('./composer/topics');
 const { createKnowsIpc } = require('./composer/knows-ipc');
 const { createDailyNotes, readUsageFile } = require('./composer/daily-notes');
@@ -3051,6 +3051,9 @@ const vaultKnows = createVaultKnows({
   now: () => new Date(),
   getVaultDir: () => loadSettings().vaultDir || '',
   getRepoDecisionsFile: () => path.join(__dirname, '..', 'docs', 'DECISIONS.md'),
+  // S48's project folder for this app's notes (issue #743): the `projects` map in vault-memory.json,
+  // else AgentCommandCenter. Read on every panel load, so a config change shows without a restart.
+  getProject: () => vaultProjectFromDefaultConfig(fs),
 });
 const vaultTopics = createTopics({
   fs,

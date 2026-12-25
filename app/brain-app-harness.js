@@ -407,8 +407,8 @@ function makeKnowsVault() {
   put(`Mako/Briefs/${today}.md`, '# Morning brief\n- First: the harness brief line\n');
   // Dated today: the panel shows the 12 newest decisions, the app's own docs/DECISIONS.md included,
   // so a fixed past date drops off the list as the real log grows.
-  put('Mako/Decisions.md', `- ${today} · The harness decision line\n`);
-  put('Mako/Tasks/2026-12/2026-12-08 A-1 Harness task.md', '---\ntitle: Harness task note\ndate: 2026-12-08\n---\n\n## Unsure\n- The harness unsure line\n');
+  put('Mako/Projects/AgentCommandCenter/Decisions.md', `- ${today} · The harness decision line\n`);
+  put('Mako/Projects/AgentCommandCenter/Tasks/2026-12/2026-12-08 A-1 Harness task.md', '---\ntitle: Harness task note\ndate: 2026-12-08\n---\n\n## Unsure\n- The harness unsure line\n');
   put('Notes/Planted.md', 'the axolotl almanac\n');
   knowsFixture.root = root;
   knowsFixture.dir = vault;
