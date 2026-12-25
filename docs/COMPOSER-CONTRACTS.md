@@ -282,7 +282,10 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
   start), so the restarted review's result reaches the card, the lane watch and the Composer, and a
   lane waiting on it waits for the new pane. Only a lane this run of the core started is restarted
   there; after Mako restarts it is refused ("not started by this run of Mako"), a lane stopped by
-  the write check stays stopped, and a lane held for Blue is released on its card first. A Codex
+  the write check stays stopped, and a lane held for Blue is released on its card first. A restart also
+  passes `start_pane`'s running-lanes check (a lane it waits for in `after` must have finished, and
+  no running lane may write its files) and the 3-agent count for its task, so a restart can't put a
+  fourth agent on a task or start ahead of the lane it waits for. A Codex
   review restarted while Pause all came on gets Pause all's Esc, and Blue is told, as for a start.
   A restart goes through the repository's build mode read fresh (Off restarts nothing; Steady's two
   lanes hold), one at a time with `start_pane`'s starts.

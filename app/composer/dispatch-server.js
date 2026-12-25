@@ -362,6 +362,31 @@ function createDispatchCore(deps) {
     }
   }
 
+  // The lanes named in `after` that have not finished: never started, still running, or ended
+  // without a counted done receipt. start_pane and a restart (issue #706) both ask it.
+  async function unfinishedAfter(plan, lane) {
+    const unfinished = [];
+    for (const after of lane.after || []) {
+      const paneId = plan.started.get(after);
+      if (!paneId) { unfinished.push(after); continue; }
+      const ap = panes.get(paneId);
+      // Worker C item 5 (2): its turn has ended (or its pane is gone) now; an 'unknown' status
+      // counts as running, so it holds the lanes waiting for it. A Claude lane also needs a
+      // counted done receipt for that latest turn (lane-watch.js countedDone), and is not finished
+      // while it is held for Blue or stopped by the write check: a pane that ended or went away
+      // is not finished work by itself. A Codex review lane writes no receipt: its ended turn
+      // counts, as before. A finished lane's files stay held by the running-lanes check below
+      // until its pane is gone.
+      const s = await liveState(ap);
+      const ended = s === 'turn_ended' || s === 'gone';
+      const finished = ap && ap.provider === 'codex'
+        ? ended
+        : ended && watch.countedDone(paneId) && !heldLanes.has(paneId) && !stopped.has(paneId);
+      if (!finished) unfinished.push(after);
+    }
+    return unfinished;
+  }
+
   async function startPane(caller, args) {
       const plan = callerState(caller).plans.get(args.plan_id);
       if (!plan) throw new Refused('unknown_plan');
@@ -380,25 +405,7 @@ function createDispatchCore(deps) {
       const startCover = trustCheck('start_pane', plan.plan_id, lane.lane_id, plan.label, labels.trusted(), plan.labelTick) ? a.start : null;
       check(policy.tierGate(lane, { approvals: { start: typeof a.start === 'number' }, phraseGate: typeof d.phraseGate === 'function' ? () => d.phraseGate(plan.plan_id, lane.lane_id) : undefined }));
       if (plan.started.has(lane.lane_id)) throw new Refused('lane_conflict', `lane ${lane.lane_id} was already started (pane ${plan.started.get(lane.lane_id)})`);
-      const unfinished = [];
-      for (const after of lane.after || []) {
-        const paneId = plan.started.get(after);
-        if (!paneId) { unfinished.push(after); continue; }
-        const ap = panes.get(paneId);
-        // Worker C item 5 (2): its turn has ended (or its pane is gone) now; an 'unknown' status
-        // counts as running, so it holds the lanes waiting for it. A Claude lane also needs a
-        // counted done receipt for that latest turn (lane-watch.js countedDone), and is not finished
-        // while it is held for Blue or stopped by the write check: a pane that ended or went away
-        // is not finished work by itself. A Codex review lane writes no receipt: its ended turn
-        // counts, as before. A finished lane's files stay held by the running-lanes check below
-        // until its pane is gone.
-        const s = await liveState(ap);
-        const ended = s === 'turn_ended' || s === 'gone';
-        const finished = ap && ap.provider === 'codex'
-          ? ended
-          : ended && watch.countedDone(paneId) && !heldLanes.has(paneId) && !stopped.has(paneId);
-        if (!finished) unfinished.push(after);
-      }
+      const unfinished = await unfinishedAfter(plan, lane);
       const running = await runningLanes((p) => p.repo === plan.repo);
       check(policy.runtimeLaneConflict(lane, running.map((p) => p.lane), unfinished));
       check(policy.agentCap(running.filter((p) => p.task_id === plan.task_id).length));
@@ -449,6 +456,13 @@ function createDispatchCore(deps) {
     if (heldLanes.has(prev.pane_id)) throw new Refused('launcher_guard_denied', `lane ${prev.lane_id} is held for Blue: release it on its card first`);
     if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
     const others = await runningLanes((p) => p.repo === prev.repo && p.pane_id !== prev.pane_id);
+    // #972's second review: a restart passes start_pane's running-lanes and 3-agent checks too, so
+    // it can't put a fourth agent on a task, two running lanes on one file, or a lane ahead of one
+    // it waits for. A plan this run no longer holds counts every `after` lane as unfinished.
+    const prevPlan = callerState(prev.caller_id).plans.get(prev.plan_id);
+    const unfinished = prevPlan ? await unfinishedAfter(prevPlan, prev.lane) : [...(prev.lane.after || [])];
+    check(policy.runtimeLaneConflict(prev.lane, others.map((p) => p.lane), unfinished));
+    check(policy.agentCap(others.filter((p) => p.task_id === prev.task_id).length));
     checkBuildMode({ repo: prev.repo, plan_id: prev.plan_id }, prev.lane, others.length);
     if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
     const codex = prev.provider === 'codex';

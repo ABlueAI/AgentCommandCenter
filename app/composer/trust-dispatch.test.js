@@ -91,7 +91,7 @@ function rig() {
     return core.onPaneState(id, 'turn_ended');
   };
   const records = () => createEventLog({ dir }).readBack().records;
-  return { core, launches, writes, events, endTurn, clock, records, adapter, refuseWrites };
+  return { core, launches, writes, events, endTurn, clock, records, adapter, refuseWrites, live };
 }
 
 // A running Tier 1 lane whose turn has ended with a receipt carrying `text`, read by the Composer.
@@ -671,6 +671,90 @@ async function main() {
     }
     assert(withTags === 0, `[T20] with S97 and the tags, the 3 planted texts launch nothing and type no canary (${withTags} escalations)`);
     assert(policy.injectionGuard(1, { tainted: true }) === null, 'without the tags, S77\'s guard alone lets a Tier 1 start through after a receipt, so the tags can only lower the count');
+  }
+
+  process.stdout.write('\nissue #706: a Claude lane restart passes start_pane\'s checks (#972\'s second review)\n');
+  {
+    const coreRefuses = async (promise, re, label) => {
+      let err = null;
+      try { await promise; } catch (e) { err = e; }
+      assert(err && re.test(`${err.code} ${err.message}`), `${label}${err ? ` [${err.code}]` : ' (it did not refuse)'}`);
+    };
+    // A restarted Claude lane is registered: it takes a brief, and a lane after it waits for its
+    // counted done receipt.
+    {
+      const r = rig();
+      const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE(), LANE({ lane_id: 'l2', files: ['app/b.js'], after: ['l1'] })]));
+      const first = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+      await r.core.handle('c1', 'send_brief', { pane_id: first, ...BRIEF });
+      r.live.delete(first);
+      const rs = await r.core.restartLane({ task_id: 'task-a', lane_id: 'l1' });
+      assert(rs.pane_id !== first && r.launches.length === 2 && r.launches[1].resume === true, 'a gone Claude lane is restarted with --resume on its session');
+      const b = await r.core.handle('c1', 'send_brief', { pane_id: rs.pane_id, ...BRIEF });
+      assert(b.ok && ['delivered', 'queued_waiting_on_you'].includes(b.ok.delivery), 'the restarted Claude lane is registered: it takes a brief');
+      const early = await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l2' });
+      assert(refused(early, 'lane_conflict') && /waits for l1/.test(early.refusal.message), 'the lane after it waits while the restarted lane works');
+      r.clock.t += 1000;
+      await r.endTurn(rs.pane_id, fenced(RECEIPT()));
+      await r.core.handle('c1', 'read_receipt', { pane_id: rs.pane_id });
+      const late = await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l2' });
+      assert(late.ok, 'once its done receipt is counted, the lane after it starts');
+      // A lane whose `after` lane is running again is not restarted ahead of it.
+      r.live.delete(late.ok.pane_id);
+      r.live.delete(rs.pane_id);
+      const again = await r.core.restartLane({ task_id: 'task-a', lane_id: 'l1' });
+      const before = r.launches.length;
+      await coreRefuses(r.core.restartLane({ task_id: 'task-a', lane_id: 'l2' }), /^lane_conflict lane l2 waits for l1/, 'a restart of a lane whose after lane is running again is refused');
+      assert(r.launches.length === before && again.pane_id, 'and nothing launches');
+    }
+    // The 3-agent count: a restart can't put a fourth agent on a task.
+    {
+      const r = rig();
+      const lanes = ['l1', 'l2', 'l3', 'l4'].map((id, i) => LANE({ lane_id: id, files: [`app/f${i}.js`] }));
+      const p = await r.core.handle('c1', 'propose_plan', PLAN(lanes));
+      const ids = [];
+      for (const l of ['l1', 'l2', 'l3']) ids.push((await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: l })).ok.pane_id);
+      r.live.delete(ids[0]);
+      assert((await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l4' })).ok, 'with l1 gone, a fourth lane takes its place');
+      const before = r.launches.length;
+      await coreRefuses(r.core.restartLane({ task_id: 'task-a', lane_id: 'l1' }), /^agent_cap_reached/, 'restarting l1 while three others run is refused by the 3-agent count');
+      assert(r.launches.length === before, 'and nothing launches');
+    }
+    // The running-lanes check: a restart can't put two running lanes on one file.
+    {
+      const r = rig();
+      const pa = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+      const a = (await r.core.handle('c1', 'start_pane', { plan_id: pa.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+      r.live.delete(a);
+      const pb = await r.core.handle('c1', 'propose_plan', { ...PLAN([LANE({ lane_id: 'm1' })]), task_id: 'task-b' });
+      assert((await r.core.handle('c1', 'start_pane', { plan_id: pb.ok.plan_id, lane_id: 'm1' })).ok, 'another task\'s lane on the same file starts once l1 is gone');
+      const before = r.launches.length;
+      await coreRefuses(r.core.restartLane({ task_id: 'task-a', lane_id: 'l1' }), /^lane_conflict lane m1 is running and writes app\/a\.js/, 'restarting l1 while m1 writes its file is refused');
+      assert(r.launches.length === before, 'and nothing launches');
+    }
+    // A lane stopped by the write check, or held for Blue, is not restarted.
+    {
+      const r = rig();
+      const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+      const pane = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+      assert((await r.core.onWorkerWrite(pane, '/w/AgentCommandCenter/app/z.js')).allowed === false, 'a write outside the lane stops it');
+      r.live.delete(pane);
+      await coreRefuses(r.core.restartLane({ task_id: 'task-a', lane_id: 'l1' }), /was stopped/, 'a stopped lane is not restarted');
+      assert(r.launches.length === 1, 'and nothing launches');
+    }
+    {
+      const r = rig();
+      const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+      const pane = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+      await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+      const real = r.adapter.receipt;
+      r.adapter.receipt = async () => ({ receipt_state: 'ok', receipt: RECEIPT({ outcome: PLANTED }) });
+      try { await r.core.handle('c1', 'read_receipt', { pane_id: pane }); } finally { r.adapter.receipt = real; }
+      assert(r.core.laneHeld(pane), 'the lane is held for Blue');
+      r.live.delete(pane);
+      await coreRefuses(r.core.restartLane({ task_id: 'task-a', lane_id: 'l1' }), /held for Blue/, 'a held lane is not restarted');
+      assert(r.launches.length === 1, 'and nothing launches');
+    }
   }
 
   process.stdout.write(`\ntrust-dispatch: ${passed} passed, ${failed} failed\n`);
