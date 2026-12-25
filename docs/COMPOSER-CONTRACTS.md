@@ -554,6 +554,18 @@ Found along the way:
   forced to default"), whatever `--permission-mode`, `--allowedTools` or the settings say. The pane
   runs in default mode anyway, and keeps the scrub on (AGENTS.md "Security rules").
 
+### The Composer pane's start (S80 part 2c (a))
+
+`composer/composer-pane.js` builds the line above and keeps the pane running: `composerLaunchArgs`
+is `--restricted`, `--tools Read,Grep,Glob,Agent`, `--strict-mcp-config` with an `--mcp-config` that
+names only `mako-dispatch`, `--settings` (`composerSettings`: allow `mcp__mako-dispatch__*`, deny
+Edit, Write, NotebookEdit, Bash, PowerShell, WebFetch and WebSearch, `denyInsteadOfPrompting`),
+`--add-dir` for the vault, `--model claude-opus-5-5`, `--effort high`, `--session-id` and
+`--append-system-prompt-file` for `composer.md`. Each start is a fresh pane id, dispatch token and
+session id; an exit revokes the token at once and restarts it after 2, 10 and 30 seconds, and a
+fourth exit within 10 minutes stops it with the reason in Logs. It is off unless settings.json holds
+`"composerPaneOn": true`, a key the window can't save. Not yet wired into main (the next piece).
+
 ## The stand-in server
 
 `node app/composer/stand-in-server.js` runs a mock dispatch server over stdio, so S81's brain tab

@@ -3418,7 +3418,8 @@ function refusePty(channel, reason) {
 // pty-start naming it, with nothing but the terminal size. lane-pty-start.js checks the sender,
 // claims the request once, builds the opts in main (lane-pty-opts.js) and starts the pane through
 // startPtyPane below, so every check an ordinary pane passes runs on those opts too. The core that
-// calls lanes.launch is composerApp below, which nothing starts yet (#839's TLDR), so no request is made.
+// calls lanes.launch is composerApp below, which nothing starts yet, so no request is made: #733 merged
+// without a launch line, and composer/composer-pane.js (S80 part 2c) is the Composer pane's start.
 const lanes = createLaneLauncher({
   requestPane: (msg) => {
     if (!win || win.isDestroyed()) return { ok: false, reason: 'no window to open it in' };
@@ -3459,8 +3460,8 @@ const lanePtyStart = createLanePtyStart({
 // S80 part 2, step 3c: the one Composer, built from the launcher above (composer/composer-app.js):
 // LLM Guard on the injection detector and the masker, the dispatch core with `launch: lanes.launch`,
 // and the dispatch pipe serving only that core. Nothing builds or starts it at Mako's start-up:
-// composerApp.start() is called only when the Composer pane is about to start, which waits for
-// #733's launch line. Step 4a wires the write path and the pane's state (lanePaneCalls above), and
+// composerApp.start() is called only when the Composer pane is about to start (composer/composer-pane.js,
+// S80 part 2c; #733 merged without a launch line, and nothing in main calls it yet). Step 4a wires the write path and the pane's state (lanePaneCalls above), and
 // step 4b the receipt read (laneReceiptStore below; each lane pane's MAKO_RECEIPT_FILE and Stop hook
 // come from laneReceiptPart in startPtyPane).
 function composerEventKind(event) {
