@@ -22,8 +22,8 @@
 //                        reload at a time, and a throw is answered { ok: false, reason }
 //   composer.workers     S80 part 2c (d): the workers' "ask" listener (worker-wiring.js), its own pipe and
 //                        tokens, started with the Composer: openPane(id), closePane(id), mcpConfig(input),
-//                        status(); questions() lists the open ones and answer(question_id, text) is Blue's
-//                        own click (worker-server.js answer). Its failure to start is named in Logs and
+//                        status(); questions() lists the open ones and answer({ question_id, answer }) is Blue's
+//                        own click (fields checked here, then worker-server.js answer). Its failure to start is named in Logs and
 //                        in workers.status(); the Composer still starts (a worker's ask is then refused).
 //   composer.approve(input)   Blue's own click on the plan card (main.js's composer-approve, its own
 //                        fixed IPC call): { caller_id, plan_id, lane_id, kind } checked here, then the
@@ -245,6 +245,23 @@ function createComposerApp(deps) {
     return { ok: true };
   }
 
+  // S80 part 2c (d): Blue's answer to a worker's question (main.js's composer-question-answer, its own
+  // fixed IPC call, sender checked first). Only { question_id, answer }; the broker checks the answer
+  // against the question's buttons. A refusal is named in Logs by its reason only, never the text.
+  const ANSWER_KEYS = ['question_id', 'answer'];
+  function answerQuestion(input) {
+    const no = (why2) => { log(`[composer] an answer to a worker was refused (${why2})`); return { ok: false, reason: why2 }; };
+    if (!built) return no(reason || 'the Composer is not started');
+    const a = input && typeof input === 'object' && !Array.isArray(input) ? input : null;
+    if (!a || Object.keys(a).some((k) => !ANSWER_KEYS.includes(k))) return no('an answer takes question_id and answer only');
+    if (typeof a.question_id !== 'string' || !/^[0-9a-z_-]{1,64}$/.test(a.question_id)) return no('the answer names no question');
+    if (typeof a.answer !== 'string') return no('an answer is text');
+    let r;
+    try { r = built.broker.answer(a.question_id, a.answer); } catch (e) { return no(why(e)); }
+    if (!r || !r.ok) return no((r && r.reason) || 'refused');
+    return r;
+  }
+
   const needBuilt = (name) => {
     if (!built) throw new Error(`composer app: ${name} before start() (${reason || 'not started'})`);
     return built.wiring;
@@ -262,7 +279,7 @@ function createComposerApp(deps) {
       mcpConfig: (input) => { if (!built) throw new Error(`composer app: workers.mcpConfig before start() (${reason || 'not started'})`); return built.workers.mcpConfig(input); },
       status: () => (built ? built.workers.status() : { state: 'not_started', reason }),
       questions: () => (built ? built.broker.pending() : []),
-      answer: (questionId, text) => (built ? built.broker.answer(questionId, text) : { ok: false, reason: reason || 'the Composer is not started' }),
+      answer: answerQuestion,
     },
     watchStatus: () => (watchHandle !== null ? 'on' : 'off'),
     tickWatch: tick,
