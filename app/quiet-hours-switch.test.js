@@ -57,5 +57,5 @@ const ci = read('.github', 'workflows', 'ci.yml');
 const job = ci.slice(ci.indexOf('\n  e2e:'), ci.indexOf('\n  pester:'));
 assert(/\n        run: node e2e\/quiet-hours\.js --artifacts e2e-artifacts\n/.test(job), 'CI\'s Windows e2e job runs it');
 
-process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+process.stdout.write(`\nquiet-hours-switch: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);
