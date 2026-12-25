@@ -2455,12 +2455,24 @@ function startBrainStage() {
         if (sharkRenderer && !sharkRenderer.setLook({ show })) appendLog('[shark] REFUSED: the renderer did not take the stage view\n');
         savePreference('uiSharkView', view, 'the stage view');
       },
+      // S80 part 2c (b): Send to the Composer pane, checked in main (composer/composer-send.js).
+      sendToComposer: (text) => cc.composerSend(text),
     });
   } catch (e) {
     brainStage = null;
     appendLog(`[brain] REFUSED: the brain tab did not start (${refusalKind(e, 'start-failed')}); your agents are in the control room\n`);
     return;
   }
+  // S80 part 2c (b): Send is enabled only while the Composer pane runs (off by default); read at
+  // mount and whenever Blue goes to type, so a pane that started or stopped since is seen.
+  const readComposerState = () => {
+    if (!brainStage || typeof cc.composerPaneStatus !== 'function') return;
+    cc.composerPaneStatus().then((st) => { if (brainStage) brainStage.setComposerState(st && st.state); },
+      () => { if (brainStage) brainStage.setComposerState('unknown'); });
+  };
+  readComposerState();
+  const composerInput = document.getElementById('makoMessageInput');
+  if (composerInput) composerInput.addEventListener('focus', readComposerState);
   // The shark's shape file (brief 7): checked strictly; a bad or missing file is shown and logged,
   // and the last good shape stays. shark-renderer.js draws it (startShark).
   if (window.ccSharkShape) {

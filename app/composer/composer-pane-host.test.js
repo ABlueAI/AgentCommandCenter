@@ -124,6 +124,22 @@ test('an exit is reported with its code, removes the start folder and forgets th
   assert.deepEqual(host.pids(), []);
 });
 
+test('write types only into a running Composer pane, and nothing once it has ended (part (b))', async () => {
+  const { host, calls } = setup();
+  await host.prepare();
+  await host.startPane({ paneId: 'pty5', args: [], env: {}, cwd: '/' });
+  const child = calls.spawn[0].child;
+  const typed = [];
+  child.write = (data) => typed.push(data);
+  assert.equal(host.write('pty99', 'x'), false, 'another pane id gets nothing');
+  assert.equal(host.write('pty5', 42), false, 'only text');
+  assert.equal(host.write('pty5', 'hello'), true);
+  assert.deepEqual(typed, ['hello']);
+  child.exit(0);
+  assert.equal(host.write('pty5', 'late'), false, 'an ended pane gets nothing');
+  assert.deepEqual(typed, ['hello']);
+});
+
 test('endPane kills only a Composer pane', async () => {
   const { host, calls } = setup();
   await host.prepare();

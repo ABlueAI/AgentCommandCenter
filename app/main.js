@@ -214,6 +214,7 @@ const { createLanePtyStart } = require('./composer/lane-pty-start');
 const { createLanePaneCalls } = require('./composer/lane-pane-calls');
 const { createComposerPane } = require('./composer/composer-pane');
 const { createComposerPaneHost } = require('./composer/composer-pane-host');
+const { createComposerSend } = require('./composer/composer-send');
 const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
 const { workerDenyRules } = require('./composer/dispatch-policy');
 const { createReceiptStore } = require('./composer/receipt-store');
@@ -3576,7 +3577,7 @@ handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));
 // S80 part 2c (a): the one Composer pane (composer/composer-pane.js decides and restarts,
 // composer/composer-pane-host.js prepares and spawns). Off unless settings.json holds
 // "composerPaneOn": true. Its pane is not in `ptys`, so no pty-write from the window reaches it:
-// Send is part (b). Its output goes to the window as pty-data, which nothing draws yet.
+// only composer-send below does. Its output goes to the window as pty-data, which nothing draws yet.
 let composerRoleSource = null;
 let composerRoleError = null;
 try { composerRoleSource = fs.readFileSync(path.join(__dirname, 'composer', 'composer.md')); }
@@ -3609,6 +3610,17 @@ const composerPane = createComposerPane({
 // The tree kill on quit (killPaneTreesOnShutdown) ends its process; this runs before that exit
 // arrives, so a closing Mako never restarts it.
 app.on('before-quit', () => { composerPane.stop(); });
+// S80 part 2c (b): Send from the brain tab's message box (composer/composer-send.js: the safe-phrase
+// check, one bracketed paste into the running pane, then marked as Blue's in the dispatch core).
+const composerSend = createComposerSend({
+  paneId: () => { const st = composerPane.status(); return st.state === 'running' ? st.paneId : null; },
+  // The pane's only write site is the host's (it is not in `ptys`, so the admission boundary,
+  // which writes only to panes in `ptys`, can't reach it, and it is enrolled in no admission budget).
+  write: composerPaneHost.write, sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  getSafePhrase, core: () => composerApp.core(), log: (line) => tlog(line, 'error'),
+});
+handleTrustedIpc('composer-send', (text) => composerSend.send(text));
+handleTrustedIpc('composer-pane-status', () => ({ state: composerPane.status().state }));
 
 // ---- S96: THE APPS PANE ----------------------------------------------------------------------
 // Claude Code in a Mako-owned folder with only the apps ticked for the selected project, their read
