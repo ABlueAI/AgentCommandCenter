@@ -20,6 +20,7 @@ Describe 'PowerShell agent worktree commands' {
             ModulesExit = 0
             Link = $null
             LinkAtRemove = $null
+            OnRemove = $null
             WorktreeCommon = $null
             Listing = @()
             ListExit = 0
@@ -43,6 +44,7 @@ Describe 'PowerShell agent worktree commands' {
                 '-c|core.fsmonitor=false|worktree|remove|*' {
                     # Whether a planted link was still there when Git's remove ran (issue #810).
                     if ($fixture.Link) { $fixture.LinkAtRemove = Test-Path -LiteralPath $fixture.Link }
+                    if ($fixture.OnRemove) { & $fixture.OnRemove }
                     $global:LASTEXITCODE = $fixture.WorktreeExit
                 }
                 '-C|*|rev-parse|--path-format=absolute|--git-common-dir' { return (Join-Path $fixture.Root '.git') }
@@ -220,18 +222,42 @@ Describe 'PowerShell agent worktree commands' {
         Test-Path -LiteralPath $inner | Should Be $true
     }
 
-    It 'names the links it already cut when Git''s remove then fails' {
+    It 'puts the packages junction back, same target, when Git''s remove fails after the cut' {
         # Its own name: Pester 3 keeps TestDrive's files for the whole Describe.
         $packages = Join-Path $TestDrive 'cut-then-fail-packages'
         [void](New-Item -ItemType Directory -Path $packages -ErrorAction Stop)
+        Set-Content -LiteralPath (Join-Path $packages 'keep.txt') -Value 'main copy'
         [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
         $fixture.Link = Join-Path $worktree 'node_modules'
         [void](New-Item -ItemType Junction -Path $fixture.Link -Target $packages -ErrorAction Stop)
         $fixture.WorktreeExit = 42
         $message = $null
         try { & $removeAgent -Task 'sample-task' 6>$null } catch { $message = $_.Exception.Message }
-        $message | Should Match 'Could not remove the worktree\. Its links were already cut'
+        $fixture.LinkAtRemove | Should Be $false
+        $message | Should Match 'Could not remove the worktree\. Its links were put back as they were'
         $message.Contains($fixture.Link) | Should Be $true
+        $message | Should Not Match 'still cut'
+        $back = Get-Item -LiteralPath $fixture.Link -Force
+        [string]$back.LinkType | Should Be 'Junction'
+        [string](@($back.Target) | Select-Object -First 1) | Should Be $packages
+        Test-Path -LiteralPath (Join-Path $fixture.Link 'keep.txt') | Should Be $true
+    }
+
+    It 'names a link it could not put back as still cut when Git''s remove fails' {
+        $packages = Join-Path $TestDrive 'cut-then-gone-packages'
+        [void](New-Item -ItemType Directory -Path $packages -ErrorAction Stop)
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.Link = Join-Path $worktree 'node_modules'
+        [void](New-Item -ItemType Junction -Path $fixture.Link -Target $packages -ErrorAction Stop)
+        # The target is gone by the time Git fails, so the junction can't be made again.
+        $fixture.OnRemove = { Remove-Item -LiteralPath $packages -Recurse -Force }.GetNewClosure()
+        $fixture.WorktreeExit = 42
+        $message = $null
+        try { & $removeAgent -Task 'sample-task' 6>$null } catch { $message = $_.Exception.Message }
+        $message | Should Match 'Could not remove the worktree\. These links are still cut, so recreate any you still need'
+        $message.Contains($fixture.Link) | Should Be $true
+        $message | Should Not Match 'put back as they were'
+        [bool](Get-Item -LiteralPath $fixture.Link -Force -ErrorAction SilentlyContinue) | Should Be $false
     }
 
     It 'leaves a link Git tracks to Git''s own remove' {

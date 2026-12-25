@@ -572,13 +572,14 @@ async function run({
  * The old path: an agent made before S73, in the sibling folder `<repo>-<task>` beside the
  * repository, which scripts/remove-agent.ps1 removes. Main runs this first, so the old path gets the
  * new path's refusals before the script cuts a link or runs Git's remove: a file Git ignores other
- * than packages, caches and logs (named), a hidden local edit, a lock, an open Mako pane, and a
+ * than packages, caches and logs (named), a hidden local edit, a lock, an open Mako pane, on Windows
+ * another program holding the folder (checkNotHeld, as the new path), and a
  * folder that is a link, missing, or not a worktree of this repository (its Git directory checked as
  * the new path does). The script's own checks (uncommitted files, commits on no remote branch,
  * submodules, links) still follow. Returns { ok: true, worktree, ignoredDigest, ignoredCount } (both go to
  * the script, which refuses if Git's ignored paths changed before it cuts) or { ok: false, error }.
  * deps: { repoDir, task, git(args, cwd, env), listWorktrees(repoDir), folderKey, realpath,
- *         paneInFolder(worktree), fsImpl, pathImpl, env }
+ *         paneInFolder(worktree), fsImpl, pathImpl, env, platform, heldOptions }
  */
 async function checkOldAgentFolder(deps) {
   try { return await checkOld(deps); }
@@ -587,7 +588,7 @@ async function checkOldAgentFolder(deps) {
 
 async function checkOld({
   repoDir, task, git: rawGit, listWorktrees, folderKey, realpath, paneInFolder,
-  fsImpl = nodeFs, pathImpl = nodePath, env = process.env,
+  fsImpl = nodeFs, pathImpl = nodePath, env = process.env, platform = process.platform, heldOptions,
 }) {
   if (typeof paneInFolder !== 'function') refuse('Not removed: Mako could not check whether a pane is open in the folder.');
   if (typeof task !== 'string' || !task || /[\\/]/.test(task) || task.startsWith('.')) refuse('Not removed: the agent\'s task name is not one Mako removes.');
@@ -611,6 +612,10 @@ async function checkOld({
   if (kept.length) refuse(keptText(kept, worktree));
   await refuseIfHidden(inTree, worktree);
   if (paneInFolder(worktree)) refuse(paneRefusal(worktree));
+  // The new path's last check before anything is cut (worker E's queue, 2026-12-24): on Windows no
+  // other program (a terminal, an editor) holds the folder or a file in it. Last, so every refusal
+  // above comes first and the rename is tried only on a folder Remove would otherwise take.
+  await checkNotHeld(worktree, Object.assign({ fsImpl, platform }, heldOptions || {}));
   return { ok: true, worktree, ignoredDigest: ignoredDigest(ignored), ignoredCount: ignored.length };
 }
 
