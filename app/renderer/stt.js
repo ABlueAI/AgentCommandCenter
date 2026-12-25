@@ -61,7 +61,9 @@ let busy = false;       // transcribing
 // written to disk, logged or sent anywhere but the local Whisper pipeline, and is dropped when a
 // new recording starts or the retry succeeds.
 let lastCapture = null;
-let warmFailure = '';   // why the load started at recording time failed (shown if stop fails too)
+let warmFailure = '';
+// Said on every failure that keeps a recording (stt.js status detail and app.js's notice).
+const KEPT_NOTE = 'The recording is kept in memory: press Try again in the control room once the problem is fixed.';   // why the load started at recording time failed (shown if stop fails too)
 let statusCb = null;
 let resultCb = null;
 
@@ -226,7 +228,7 @@ async function stopAndTranscribe() {
   } catch (e) {
     return failTranscription(e);
   }
-  return finishTranscription(text);
+  return finishTranscription(text) ? text : '';
 }
 
 // Load the model (or wait for the load started at recording time) and transcribe one capture.
@@ -246,21 +248,35 @@ function failTranscription(e) {
   if (e && e.message === 'No speech was recognized. Try again.') lastCapture = null;
   let detail = describeTranscriptionError(e);
   if (warmFailure && !detail.includes(warmFailure)) detail += ` (Loading the model when recording started also failed: ${warmFailure})`;
-  if (lastCapture) detail += ' The recording is kept in memory: press Try again once the problem is fixed.';
+  if (lastCapture) detail += ` ${KEPT_NOTE}`;
   warmFailure = '';
   setStatus('error', detail, lastCapture !== null);
   return '';
 }
 
+// The transcript text goes ONLY to the onResult consumer (app.js delivers it to the locked pane
+// and returns true only when the words reached a pane). It is never logged or included in any
+// status detail from here. Item 3f (Mako main's look at a4e66b0): the kept recording is dropped
+// only after delivery; a refused delivery (the pane closed meanwhile) keeps it for Try again,
+// which then delivers to the pane in focus. Returns whether the words were delivered.
+const DELIVERY_REFUSED = 'The words could not be typed: their pane is no longer open.';
 function finishTranscription(text) {
   busy = false;
-  lastCapture = null;
   warmFailure = '';
+  let delivered = false;
+  if (text && resultCb) {
+    try { delivered = resultCb(text) === true; } catch (e) {
+      setStatus('error', `${DELIVERY_REFUSED} ${describeUnexpectedFailure(e)} ${KEPT_NOTE}`, true);
+      return false;
+    }
+  }
+  if (!delivered) {
+    setStatus('error', `${DELIVERY_REFUSED} ${KEPT_NOTE}`, true);
+    return false;
+  }
+  lastCapture = null;
   setStatus('idle');
-  // The transcript text goes ONLY to the onResult consumer (app.js delivers it to the
-  // locked pane). It is never logged or included in any status detail from here.
-  if (text && resultCb) { try { resultCb(text); } catch {} }
-  return text;
+  return true;
 }
 
 // Item 3f: transcribe the kept recording again (the "Try again" button). Refuses while anything
@@ -279,7 +295,7 @@ async function retryLast() {
     failTranscription(e);
     return { ok: false, reason: 'failed' };
   }
-  finishTranscription(text);
+  if (!finishTranscription(text)) return { ok: false, reason: 'not delivered' };
   return { ok: true };
 }
 

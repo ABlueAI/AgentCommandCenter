@@ -66,9 +66,11 @@ async function dictation(t, { decodeError, closeError, stopMode, model, emptyAud
   }
   const stt = win.ccSTT;
   stt.onStatus((status) => statuses.push(status));
-  stt.onResult((result) => results.push(result));
+  // app.js's consumer returns true only when the words reached a pane (item 3f).
+  const delivery = { reaches: true };
+  stt.onResult((result) => { results.push(result); return delivery.reaches; });
   return {
-    stt, track, statuses, results, decode, close,
+    stt, track, statuses, results, decode, close, delivery,
     grant: () => grantMic(),
     deny: () => denyMic(),
     finishRecorder: () => recorder.finish(),
@@ -346,6 +348,106 @@ test('3f: a retry that recognizes no speech drops the recording', async (t) => {
   assert.equal(capture.stt.hasRetry(), true);
   assert.deepEqual(await capture.stt.retryLast(), { ok: false, reason: 'failed' });
   assert.equal(capture.stt.hasRetry(), false);
+});
+
+test('3f: a recording is dropped only after its words reach a pane; a refused delivery keeps it for Try again', async (t) => {
+  await loadFails(t, false);
+  const capture = await dictation(t);
+  await capture.start();
+  capture.delivery.reaches = false; // the pane closed while Whisper worked
+  assert.equal(await capture.stt.toggle(), '', 'nothing was typed');
+  assert.deepEqual(capture.results, ['synthetic transcript'], 'offered once to app.js, which refused it');
+  assert.equal(capture.stt.hasRetry(), true, 'the recording is still kept');
+  const last = capture.statuses.at(-1);
+  assert.equal(last.state, 'error');
+  assert.equal(last.kept, true, 'Try again is shown');
+  assert.match(last.detail, /no longer open/);
+  assert.match(last.detail, /press Try again in the control room/);
+  assert.equal(capture.stt.isBusy(), false);
+  // Try again with a pane that takes the words: delivered once, then dropped.
+  capture.delivery.reaches = true;
+  assert.deepEqual(await capture.stt.retryLast(), { ok: true });
+  assert.deepEqual(capture.results, ['synthetic transcript', 'synthetic transcript']);
+  assert.equal(capture.stt.hasRetry(), false);
+  assert.equal(capture.statuses.at(-1).state, 'idle');
+});
+
+test('3f: a refused delivery on Try again keeps the recording too', async (t) => {
+  await loadFails(t, true);
+  const capture = await dictation(t);
+  await capture.start();
+  await capture.stt.toggle();
+  globalThis.dictationPipelineFails = false;
+  capture.delivery.reaches = false;
+  assert.deepEqual(await capture.stt.retryLast(), { ok: false, reason: 'not delivered' });
+  assert.equal(capture.stt.hasRetry(), true);
+  assert.equal(capture.statuses.at(-1).kept, true);
+});
+
+test('3f: app.js says the recording is kept, refuses a closed pane so it stays kept, and warns before a new recording replaces it', () => {
+  const fs = require('node:fs');
+  const vm = require('node:vm');
+  const app = fs.readFileSync(require('node:path').join(__dirname, 'app.js'), 'utf8');
+  const setup = app.slice(app.indexOf('function setupSTTControls()'), app.indexOf('function setupTTSControls()'));
+  const el = () => { const classes = new Set(['hidden']); return { dataset: {}, textContent: '', classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), has: (c) => classes.has(c) } }; };
+  const mic = el();
+  const retry = el();
+  let kept = false;
+  let statusCb;
+  let resultCb;
+  let toggles = 0;
+  const stt = {
+    toggle() { toggles++; }, isStarting: () => false, isRecording: () => false, isBusy: () => false,
+    describeUnexpectedFailure: String, hasRetry: () => kept, retryLast: () => Promise.resolve({ ok: true }),
+    onStatus: (cb) => { statusCb = cb; }, onResult: (cb) => { resultCb = cb; },
+  };
+  const logs = [];
+  const notices = [];
+  const written = [];
+  let now = 1000;
+  const ctx = {
+    window: { ccSTT: stt, ccSttTargetLock: require('./stt-target-lock.js') },
+    $: (s) => ({ '#sttMic': mic, '#sttRetry': retry, '#sttStatus': { textContent: '' } })[s],
+    terms: new Map([['pane-a', {}]]), activeTermId: 'pane-a', sttDictationTargetId: 'pane-a',
+    appendLog: (l) => logs.push(l), sttNotice: (text) => notices.push(text), pushToTalk: null,
+    sharkListening: false, sharkStateApply() {}, setTimeout, ptyWriteChunked: (id, text) => written.push([id, text]),
+    Date: { now: () => now },
+  };
+  vm.runInNewContext(`${setup}\nsetupSTTControls();`, ctx);
+  // (a) the pane closed before the words arrived: refused, so stt.js keeps the recording.
+  ctx.terms.delete('pane-a');
+  assert.equal(resultCb('hello'), false);
+  assert.deepEqual(written, []);
+  ctx.terms.set('pane-a', {});
+  ctx.sttDictationTargetId = 'pane-a';
+  assert.equal(resultCb('hello'), true, 'delivered');
+  assert.deepEqual(written, [['pane-a', 'hello ']]);
+  // (b) the notice names Try again and where it is.
+  kept = true;
+  statusCb({ state: 'error', detail: 'model failed', kept: true });
+  assert.match(notices.at(-1), /Recording kept: press Try again in the control room/);
+  kept = false;
+  statusCb({ state: 'error', detail: 'no speech' });
+  assert.equal(notices.at(-1), 'Dictation failed. Details in Logs.');
+  // (b) a new Dictate press (or Ctrl Space, which presses it) over a kept recording only warns.
+  kept = true;
+  const before = toggles;
+  assert.equal(mic.onclick(), false, 'the first press is held');
+  assert.equal(toggles, before, 'no new recording started');
+  assert.match(notices.at(-1), /A recording is kept for Try again in the control room\. Press Dictate or Ctrl Space again within 10 seconds/);
+  now += 5000;
+  assert.equal(mic.onclick(), true, 'a second press within 10 seconds records');
+  assert.equal(toggles, before + 1);
+  assert.match(logs.at(-1), /dictation requested/);
+  assert.ok(logs.some((l) => /kept recording is dropped for a new dictation/.test(l)));
+  // The warning window closes: the next press over a kept recording warns again.
+  now += 20000;
+  assert.equal(mic.onclick(), false);
+  now += 11000;
+  assert.equal(mic.onclick(), false, 'an old warning does not count');
+  // Nothing kept: no warning.
+  kept = false;
+  assert.equal(mic.onclick(), true);
 });
 
 test('3f: the kept recording is never written anywhere', () => {
