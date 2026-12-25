@@ -43,8 +43,7 @@ let n = 0;
 function makeAgent({ commit = false, nested = false } = {}) {
   n += 1;
   const letters = 'abcdefghijklmnopqrstuvwxyz';
-  // Eight characters each; past 25 agents the second letter counts on, so no name repeats.
-  const id = `agent${letters[n % 26]}${n < 26 ? 'x' : letters[Math.floor(n / 26)]}y`;
+  const id = `agent${letters[n % 26]}${n < 26 ? 'xy' : `${letters[Math.floor(n / 26)]}z`}`.slice(0, 8);
   const worktree = path.join(key, id);
   runGit(['worktree', 'add', '-q', '-b', `agent/${id}`, worktree, 'origin/main'], repo);
   junction(mainCopy, path.join(worktree, 'node_modules'));
