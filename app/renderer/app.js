@@ -1892,7 +1892,10 @@ function startShell(settings) {
   storedSharkGlow = window.ccShellNav && typeof window.ccShellNav.normalizeSharkGlow === 'function' ? window.ccShellNav.normalizeSharkGlow(settings ? settings.uiSharkGlow : undefined).glow : null;
   // S81: the saved look (uiSharkLook), checked the same way; with no glow saved, the look's own glow.
   storedSharkLook = window.ccShellNav && typeof window.ccShellNav.normalizeSharkLook === 'function' ? window.ccShellNav.normalizeSharkLook(settings ? settings.uiSharkLook : undefined).look : null;
-  if (storedSharkLook && (!settings || settings.uiSharkGlow === undefined || settings.uiSharkGlow === null)) storedSharkGlow = window.ccShellNav.sharkLookGlow(storedSharkLook);
+  // A bad saved glow also gives the look's own (shell-nav.js reports it), so drawing and Settings agree.
+  const glowFellBack = window.ccShellNav && typeof window.ccShellNav.normalizeSharkGlow === 'function' && settings && settings.uiSharkGlow !== undefined && settings.uiSharkGlow !== null
+    && window.ccShellNav.normalizeSharkGlow(settings.uiSharkGlow).fellBack;
+  if (storedSharkLook && (!settings || settings.uiSharkGlow === undefined || settings.uiSharkGlow === null || glowFellBack)) storedSharkGlow = window.ccShellNav.sharkLookGlow(storedSharkLook);
   try {
     shell = window.ccShellNav.createShell({
       doc: document, win: window, tokens: window.ccUiTokens,

@@ -358,10 +358,13 @@
     if (sharkRateChoice.fellBack) log('[shell] stored shark frame rate not recognised; using 30 fps\n');
     const sharkLookChoice = normalizeSharkLook(stored.uiSharkLook);
     if (sharkLookChoice.fellBack) log('[shell] stored shark look not recognised; using Dusk\n');
-    // No glow saved: the look's own. A bad one: Dusk's, reported.
-    const sharkGlowChoice = stored.uiSharkGlow === undefined || stored.uiSharkGlow === null
+    // No glow saved: the look's own. A bad one: also the look's own, reported (a look brings its glow).
+    let sharkGlowChoice = stored.uiSharkGlow === undefined || stored.uiSharkGlow === null
       ? { glow: sharkLookGlow(sharkLookChoice.look), fellBack: false } : normalizeSharkGlow(stored.uiSharkGlow);
-    if (sharkGlowChoice.fellBack) log('[shell] stored shark glow not recognised; using Dusk\'s glow\n');
+    if (sharkGlowChoice.fellBack) {
+      sharkGlowChoice = { glow: sharkLookGlow(sharkLookChoice.look), fellBack: true };
+      log('[shell] stored shark glow not recognised; using the look\'s own glow\n');
+    }
     const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
 
     // Every dependency is checked before the page is touched, so a refusal leaves nothing behind.

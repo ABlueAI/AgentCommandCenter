@@ -135,6 +135,36 @@ async function scenarioSharkView() {
   await park();
   return out;
 }
+// S81: a look saved earlier comes back after a restart: the drawing, the Colours list and the
+// shell's state all start on it, with its own glow when none is saved; a bad saved glow also gives
+// the look's own; an unknown saved look falls back to Dusk with a Logs line.
+async function scenarioSharkLookSaved() {
+  const out = {};
+  const read = async () => ({
+    started: await run(`window.__t.waitFor(() => typeof sharkRenderer !== 'undefined' && !!sharkRenderer, 15000)`),
+    drawn: await run(`(() => { if (typeof sharkRenderer === 'undefined' || !sharkRenderer) return null; const s = sharkRenderer.settings(); return { name: s.name, hot: s.hot, deep: s.deep, core: s.core }; })()`),
+    list: await run(`(() => { const n = document.getElementById('makoSharkColours'); return n ? n.value : null; })()`),
+    state: await run(`shell ? shell.getState().sharkLook : null`),
+    glow: await run(`shell ? shell.getState().sharkGlow : null`),
+    ownGlow: await run(`window.ccShellNav.sharkLookGlow(shell ? shell.getState().sharkLook : 'dusk')`),
+    log: await run(`window.__t.log()`),
+  });
+  await open('sharkLookSaved', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain', uiSharkLook: 'orion' });
+  out.orion = await read();
+  await park();
+  await open('sharkLookBadGlow', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain', uiSharkLook: 'veil', uiSharkGlow: { hot: 'red', deep: 7, strength: 'x' } });
+  out.badGlow = await read();
+  await park();
+  await open('sharkLookUnknown', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain', uiSharkLook: 'blend' });
+  out.unknown = await read();
+  await park();
+  for (const k of Object.keys(out)) {
+    out[k].lookLine = /stored shark look not recognised; using Dusk/.test(out[k].log);
+    out[k].glowLine = /stored shark glow not recognised; using the look's own glow/.test(out[k].log);
+    delete out[k].log;
+  }
+  return out;
+}
 async function park() {
   try { await withTimeout(win.loadURL('about:blank'), 10000, 'park'); } catch { /* the scenario's own result stands */ }
 }
@@ -581,7 +611,7 @@ app.whenReady().then(async () => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);
   }, 3 * 60 * 1000);
-  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView]]) {
+  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView], ['sharkLookSaved', scenarioSharkLookSaved]]) {
     try { scenarios[name] = await fn(); progress(`${name}: done`); }
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
   }
