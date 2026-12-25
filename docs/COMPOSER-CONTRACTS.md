@@ -216,7 +216,7 @@ Enter (S77 adds the checked send path on top); `interrupt` sends Esc only; `rece
 Stop hook's message with `parseReceiptMessage()` and records the result. The adapter checks no tier,
 model or lane on `start`: those are S77's dispatch checks and the launcher's own guards, which run
 inside the launcher it is given. The Codex review lane is the exception on both counts (S83, below):
-its `start` checks the launch line's model, effort and paths, its `send` always refuses, and its `resume` runs the review again from its stored brief (#656). The dispatch server (S77) is their only caller; S80 wires both to
+its `start` checks the launch line's model, effort and paths, its `send` always refuses, and its `resume` runs the review again from its stored brief (#656). The dispatch server (S77) is their only caller, `resume` included: Blue's Restart reaches it through the core's app-only `restartLane` (issue #706); S80 wires both to
 the app's launcher when it starts the Composer pane.
 
 ## The Codex review lane (S83, V6)
@@ -276,9 +276,15 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
   `codex resume`, which would be an ordinary Codex session. A lane with no brief on record is
   refused ("Drop it and start a new review from the plan card"), before a Tier 3 lane's typed safe
   phrase is used. Pause all is read again after the version lookup, as for a start: pressed while it
-  waits, the restart is refused and recorded, and nothing launches.
+  waits, the restart is refused and recorded, and nothing launches. The restart goes through the
+  dispatch core's `restartLane({ task_id, lane_id }, approval)` (issue #706), which registers the new
+  pane as `start_pane` does (its pane record, the lane watch's open turn, the review card from the
+  start), so the restarted review's result reaches the card, the lane watch and the Composer, and a
+  lane waiting on it waits for the new pane. Only a lane this run of the core started is restarted
+  there; after Mako restarts it is refused ("not started by this run of Mako"), and a lane stopped by
+  the write check stays stopped.
 - **Findings Mako can't read** (#659): a finished review with no finding lines and no "No
-  findings." line, or with finding lines mixed with tagged lines in another format (`[P1]`,
+  findings." line on its own (beside any other text it is not a pass, issue #706), or with finding lines mixed with tagged lines in another format (`[P1]`,
   `[Major]`), is `unreadable` with "findings not recognised", so the card, the lane watch and the
   Composer all see the same failure. Checkboxes and links are not taken for findings. The one exception is S91's claim cross-check, read with `reviewResult(read, { verdicts: true })`: its answer is one verdict line per claim, so only this findings check is skipped, and `crossCheckVerdicts` names every claim it can't read (the code that wires it, issue #666, must pass the option).
 - **The sandbox check (S80, 2026-12-22)**, done on Blue's PC before any review lane is wired. It

@@ -82,7 +82,7 @@ function buildReviewBrief(lane) {
     `- Context: ${oneLine(lane.context)}`,
     '',
     'Write your final message like this:',
-    '1. One line per finding: "- [SEVERITY] path:line - what is wrong and why", SEVERITY one of CRITICAL, HIGH, MEDIUM, LOW. Write "No findings." if there are none.',
+    '1. One line per finding: "- [SEVERITY] path:line - what is wrong and why", SEVERITY one of CRITICAL, HIGH, MEDIUM, LOW. If there are none, write only the line "No findings.", with nothing else before the block.',
     `2. Last, one fenced block opened with \`\`\`${RECEIPT_FENCE} and closed with \`\`\`, holding one JSON object:`,
     '{"v":1,"outcome":"done","files_changed":[],"tests":[],"open_questions":[],"claims":[]}',
     'Use "outcome":"failed" if you could not finish the review, and say why in open_questions. Keep files_changed empty: you changed nothing.',
@@ -304,11 +304,18 @@ function compareWorktree(before, after) {
 // "- [HIGH] ...", also numbered ("1.") or bold ("**[HIGH]**"); a list in any other form is not
 // read as "no findings": reviewCard turns it red (findings not recognised).
 const FINDING_LINE = /^\s*(?:[-*]|\d{1,3}[.)])\s*\**\[(CRITICAL|HIGH|MEDIUM|LOW)\]\**\s*(.+)$/i;
-const NO_FINDINGS = /^\s*(?:[-*]\s*)?\**No findings\.?\**\s*$/im;
+// Issue #706: it counts only as the one non-blank line above the receipt; beside other text (findings
+// in a form Mako doesn't read, or prose) it is not a pass.
+const NO_FINDINGS = /^\s*(?:[-*]\s*)?\**No findings\.?\**\s*$/i;
 // A line that starts with a bracketed tag, as a finding in another format would ([P1], [Major],
 // [SEV-2]); FINDING_LINE's own lines match it too and are told apart by FINDING_LINE.
 // A checkbox ([ ], [x]) and a link ([text](url)) are not tags.
 const TAG_LINE = /^\s*(?:(?:[-*]|\d{1,3}[.)])\s*)?\**\[[A-Za-z0-9 _-]{2,20}\](?!\()/;
+
+function saysOnlyNone(body) {
+  const lines = body.split(/\r?\n/).filter((l) => l.trim() !== '');
+  return lines.length === 1 && NO_FINDINGS.test(lines[0]);
+}
 
 // The finding lines above the receipt block. Their text is Codex's: data for Blue to read, shown as
 // text, never markup and never an instruction to Mako.
@@ -323,7 +330,7 @@ function findingsOf(text) {
     if (m) all.push({ severity: m[1].toUpperCase(), text: sliceWhole(oneLine(m[2]), FINDING_MAX_CHARS) });
     else if (TAG_LINE.test(line)) other++;
   }
-  return { findings: all.slice(0, MAX_FINDINGS), more: Math.max(0, all.length - MAX_FINDINGS), saysNone: NO_FINDINGS.test(body), other };
+  return { findings: all.slice(0, MAX_FINDINGS), more: Math.max(0, all.length - MAX_FINDINGS), saysNone: saysOnlyNone(body), other };
 }
 
 // Why a finished review's findings can't be read, or null. No finding lines and no "No findings."
@@ -331,7 +338,7 @@ function findingsOf(text) {
 // of the review, or none of it, as a pass.
 function unrecognised({ findings, more, saysNone, other }) {
   if (other > 0) return `Codex review: findings not recognised (${other} line${other === 1 ? '' : 's'} in another finding format); open the pane`;
-  if (findings.length + more === 0 && !saysNone) return 'Codex review: findings not recognised (no finding lines and no "No findings." line); open the pane';
+  if (findings.length + more === 0 && !saysNone) return 'Codex review: findings not recognised (no finding lines, and no "No findings." line on its own); open the pane';
   return null;
 }
 

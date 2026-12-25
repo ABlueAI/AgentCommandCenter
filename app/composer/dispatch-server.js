@@ -1070,6 +1070,38 @@ function createDispatchCore(deps) {
       if (problem) onEvent({ type: 'warning', warnings: [`resume not recorded: ${problem}`] });
       return { problem, delivered };
     },
+    // Issue #706: Blue's Restart on a recovery card row ({ task_id, lane_id }), app-only. The
+    // adapter's resume gates it (tier, Pause all, fenced role, a pane still running) and launches;
+    // the new pane is then registered as start_pane registers one, so a restarted Codex review's
+    // result reaches its card, the lane watch and the Composer, and lanes waiting on it wait for the
+    // new pane. Only a lane this run of the core started is restarted here: after Mako restarts, its
+    // plan, caller and declared files are not known, and a pane started without them would be one
+    // nothing reads (a follow-up: rebuild them from the event log). A lane stopped by the write
+    // check stays stopped.
+    async restartLane(target, approval) {
+      if (!target || typeof target !== 'object') throw new TypeError('restartLane: target is { task_id, lane_id }');
+      let prev = null;
+      for (const p of panes.values()) if (p.task_id === target.task_id && p.lane_id === target.lane_id) prev = p;
+      if (!prev) throw new Refused('unknown_plan', `lane ${target.lane_id} was not started by this run of Mako: Drop it and start it again from the plan card`);
+      if (stopped.has(prev.pane_id)) throw new Refused('launcher_guard_denied', `lane ${prev.lane_id} was stopped: it is not restarted`);
+      if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
+      const codex = prev.provider === 'codex';
+      const startedAt = now();
+      const since = watch.mark();
+      const res = await adapterFor(prev.provider).resume({ task_id: prev.task_id, lane_id: prev.lane_id }, approval);
+      const plan = callerState(prev.caller_id).plans.get(prev.plan_id);
+      if (plan) plan.started.set(prev.lane_id, res.pane_id);
+      panes.set(res.pane_id, { ...prev, pane_id: res.pane_id });
+      callerState(prev.caller_id).panes.add(res.pane_id);
+      if (res.warnings) onEvent({ type: 'warning', pane_id: res.pane_id, warnings: res.warnings });
+      if (codex) {
+        // As start_pane: the brief went in with the launch, so its turn is open and the card shows.
+        briefSent(res.pane_id, startedAt, since);
+        codexSeen.set(res.pane_id, { state: null, final: false, retry: false, card: 'running' });
+        onEvent({ type: 'codex_review', pane_id: res.pane_id, plan_id: prev.plan_id, lane_id: prev.lane_id, card: codexReview.reviewCard({ lane_id: prev.lane_id, result: null }) });
+      }
+      return { pane_id: res.pane_id, lane_id: prev.lane_id };
+    },
     isPaused: () => paused,
     // A pane's state changed (pane-status): deliver a queued brief once its turn has ended.
     // Nothing queued is typed while Pause all is on (it waits for a state change after Resume all)

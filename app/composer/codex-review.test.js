@@ -190,6 +190,15 @@ async function main() {
     for (const [text, label] of [['- [HIGH] a.js:1 - x\n- [ ] follow up\n- [x] done', 'checkboxes'], ['- [HIGH] a.js:1 - x\n- [the docs](https://example.invalid/d) say so', 'a link']]) {
       assert(res2(text).receipt_state === 'ok', `${label} are not findings in another format`);
     }
+    // Issue #706 (LOW): "No findings." counts only on its own; beside other text (findings in a form
+    // Mako doesn't read, or prose) it is not a pass.
+    for (const [text, label] of [['No findings.\n- HIGH app/a.js:3 swallowed error', 'findings with no brackets'],
+      ['High: app/a.js:3 swallowed error\n\nNo findings.', 'a finding as prose above it'], ['Reviewed the diff.\nNo findings.', 'prose beside it']]) {
+      const r = res2(text);
+      assert(r.receipt_state === 'unreadable' && /findings not recognised/.test(r.reason), `issue #706: "No findings." beside other text is not a pass: ${label} (got ${r.receipt_state})`);
+    }
+    assert(cr.buildReviewBrief(LANE()).includes('If there are none, write only the line "No findings.", with nothing else before the block.'), 'issue #706: the brief asks for "No findings." on its own');
+    assert(res2('\n  No findings.  \n\n').receipt_state === 'ok', 'issue #706: blank lines around "No findings." are fine');
     const sayNone = res2('No findings.');
     assert(sayNone.receipt_state === 'ok', '"No findings." with nothing else is still a clean receipt');
     const gaveUpUnread = cr.reviewResult({ exit: { state: 'ok', text: '0' }, output: { state: 'ok', text: 'Could not run.\n' + fence(RECEIPT({ outcome: 'failed', open_questions: ['no diff'] })) } });
@@ -701,6 +710,33 @@ async function main() {
     assert(cf && cf.review === 'passed' && cf.high === 1 && cf.low === 1 && cf.critical === 0 && cf.medium === 0 && cf.more === 0, 'S97: the Composer gets the review\'s state and its counts by severity');
     assert(!JSON.stringify(rr.ok).includes('swallowed') && !JSON.stringify(rr.ok).includes('stale comment'), 'S97: no finding\'s words reach the Composer');
     assert(r.core.openHeld('c1', rr.ok.words.variable_id).content.includes('the refusal is swallowed'), 'S97: they are held for Blue\'s card');
+
+    // Issue #706: a restart (the recovery card's Restart) goes through the core, which registers the
+    // new pane as start_pane does, so the restarted review's result reaches a card and the lane watch.
+    r.live.delete('pane-1');
+    const rs1 = await r.core.restartLane({ task_id: 'task-a', lane_id: 'review' });
+    assert(rs1.pane_id === 'pane-2' && r.launches.length === 2 && /run-2/.test(r.launches[1].codex_review.brief_file), 'issue #706: restartLane starts a fresh run of the review');
+    const rsCard = r.events.filter((e) => e.type === 'codex_review' && e.pane_id === 'pane-2');
+    assert(rsCard.length === 1 && rsCard[0].card.state === 'running' && rsCard[0].lane_id === 'review', 'issue #706: the restarted review shows its card from the start');
+    assert((await r.core.handle('c1', 'read_status', { pane_id: 'pane-2' })).ok.state === 'working', 'issue #706: the Composer can read the restarted pane');
+    fs.writeFileSync(r.launches[1].codex_review.output_file, GOOD_OUTPUT);
+    fs.writeFileSync(r.launches[1].codex_review.exit_file, '0');
+    await r.core.tickWatch();
+    const rsDone = r.events.filter((e) => e.type === 'codex_review' && e.pane_id === 'pane-2').pop();
+    assert(rsDone.card.state === 'passed' && r.records().some((e) => e.kind === 'receipt' && e.pane_id === 'pane-2' && e.receipt_state === 'ok'), 'issue #706: once the restarted review ends, its card goes to Blue and its receipt is counted');
+    // A lane this run of Mako didn't start is refused visibly: its plan and files aren't known here.
+    const coreRefuses = async (promise, re, label) => {
+      try { await promise; assert(false, `${label} (it did not refuse)`); } catch (e) { assert(re.test(`${e.code} ${e.message}`), `${label} [${e.code}]`); }
+    };
+    const rn = rig();
+    await coreRefuses(rn.core.restartLane({ task_id: 'task-a', lane_id: 'review' }), /not started by this run of Mako/, 'issue #706: a lane the core never started is refused, never started unregistered');
+    assert(rn.launches.length === 0, 'and nothing launches');
+    await rejects(r.core.restartLane({ task_id: 'task-a', lane_id: 'review' }), /still running/, 'issue #706: a review whose pane still runs is not restarted');
+    await r.core.pauseAll('button');
+    r.live.delete('pane-2');
+    await coreRefuses(r.core.restartLane({ task_id: 'task-a', lane_id: 'review' }), /^paused Pause all/, 'issue #706: Pause all refuses a restart');
+    assert(r.launches.length === 2, 'and nothing launches');
+    await r.core.resumeAll('button');
 
     // A failed review: red "Codex review failed", counted by the lane watch.
     const f = rig();
