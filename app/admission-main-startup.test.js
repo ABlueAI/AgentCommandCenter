@@ -812,6 +812,12 @@ const LEDGER = 'admission-ledger.json';
           if (filePath === file && raceFirstSave) fs.writeFileSync(file, '{just appeared', { flag: 'wx' });
           return fs.writeFileSync(filePath, ...args);
         },
+        // A first save writes a temporary file whole, then links it into place (app/settings-file.js):
+        // the other file appears in that gap, just before the link.
+        linkSync(from, to) {
+          if (to === file && raceFirstSave) fs.writeFileSync(file, '{just appeared', { flag: 'wx' });
+          return fs.linkSync(from, to);
+        },
       };
       const { record } = await bootMain({}, { userDataDir, mainFs });
       const get = record.handled.get('get-settings');
