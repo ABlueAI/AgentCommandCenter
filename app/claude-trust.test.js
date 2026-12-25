@@ -62,17 +62,17 @@ const KEY = 'C:/Users/blue/AppData/Roaming/Mako/connected-apps/rooms';
   const body = src.slice(start, end + 2);
   assert(/claudeJsonLock = new Promise/.test(body) && /await prev/.test(body) && /finally \{\s*release\(\);/.test(body),
     'pretrustFolder takes the same ~/.claude.json lock as the sandbox entry and always releases it');
-  assert(/renameSync\(tmp, claudeJsonPath\)/.test(body) && /withTrust\(raw, \[dir, real\]\)/.test(body),
-    'pretrustFolder reads inside the lock and writes through a temp file and a rename');
+  assert(/claudeJsonWrite\.writeClaudeJson\(/.test(body) && /withTrust\(raw, \[dir, real\]\)/.test(body),
+    'pretrustFolder reads inside the lock and writes through claude-json-write (flush, second read, rename)');
   assert(/trustFolder: \(dir\) => pretrustFolder\(dir\)/.test(src), 'the apps pane controller gets pretrustFolder');
 
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-trust-'));
   const rooms = path.join(home, 'userdata', 'connected-apps', 'rooms');
   fs.mkdirSync(rooms, { recursive: true });
   const fakeApp = { getPath: () => home };
-  const factory = new Function('path', 'fs', 'crypto', 'app', 'process', 'tlog', 'claudeTrust',
+  const factory = new Function('path', 'fs', 'crypto', 'app', 'process', 'tlog', 'claudeTrust', 'claudeJsonWrite',
     `let claudeJsonLock = Promise.resolve();\n${body}\nreturn pretrustFolder;`);
-  const pretrust = factory(path, fs, require('crypto'), fakeApp, { env: { USERPROFILE: home }, pid: 1 }, () => {}, trust);
+  const pretrust = factory(path, fs, require('crypto'), fakeApp, { env: { USERPROFILE: home }, pid: 1 }, () => {}, trust, require('./claude-json-write'));
   const file = path.join(home, '.claude.json');
   (async () => {
     fs.writeFileSync(file, JSON.stringify({ keep: true, projects: { 'X:/other': { hasTrustDialogAccepted: true } } }));
