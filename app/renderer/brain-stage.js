@@ -618,10 +618,10 @@
       tasks: [], history: new Map(), mode: 'repo', expanded: null, focusId: null, paused: false,
       updatedAt: null, frozenAt: null, findQuery: '', findHits: [], notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
+      archived: new Map(), // S18 Archive: pane id -> the time its ended turn began, when Blue archived it
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
       briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
-      archived: new Map(), // S18 Archive: pane id -> the time its ended turn began, when Blue archived it
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
@@ -903,6 +903,7 @@
         let card;
         try {
           card = d.inFocus.buildInFocusCard(doc, focusTask(task, now()), {
+            archive: () => archiveTask(task.id),
             deny: (_t, _a, e) => (isBlueClick(e) ? act('deny', task.id, sig) : refuseNotBlue()),
             answer: (_t, answerId, e) => (isBlueClick(e) ? act('answer', task.id, sig, answerId) : refuseNotBlue()),
             // #836: Interrupt sends Esc, so it takes Blue's own click too, like the control room's (#833).
@@ -910,7 +911,6 @@
             openPane: () => openPane(task.id),
             terminal: () => openPane(task.id),
             backToRightNow: () => { st.focusId = null; render(); },
-            archive: () => archiveTask(task.id),
           });
         } catch {
           card = h(doc, 'p', 'mk-meta', 'The In-focus card could not be drawn (card-refused). Open the pane from its node.');
