@@ -382,6 +382,35 @@ async function scenarioStage() {
   await sleep(50);
   out.triesCleared = await run(`(() => { const t = brainStage.state().tasks.find((x) => x.id === [...terms.keys()][2]); return t ? { stalled: t.stalled } : null; })()`);
 
+  // Queue item 5 (Mako main's read of main 60eff540): the stage is redrawn only on a change, never
+  // while the brain tab is hidden, and the events of one frame join into one redraw. Counted at
+  // brainStage.update, with the screen rows each redraw read, so the same step measures main too.
+  await run(`(() => { const real = brainStage.update; window.__redraws = { n: 0, rows: 0 }; brainStage.update = (inputs) => { window.__redraws.n++; for (const p of inputs) window.__redraws.rows += (p.lines || []).length; return real(inputs); }; window.__unwrapRedraws = () => { brainStage.update = real; }; return true; })()`);
+  const statesNow = { [ids[0]]: 'attention', [ids[1]]: 'attention', [ids[2]]: 'working' };
+  for (let beat = 0; beat < 10; beat++) for (const id of ids) send('pane-status-view', { paneId: id, state: statesNow[id] });
+  await sleep(300);
+  out.repeatHeartbeats = await run(`({ ...window.__redraws })`);
+  await run(`window.__redraws = { n: 0, rows: 0 }; document.getElementById('makoTab-control').click(); true`);
+  await sleep(100);
+  await run(`window.__redraws = { n: 0, rows: 0 }; true`);
+  for (let beat = 0; beat < 10; beat++) for (const id of ids) send('pane-status-view', { paneId: id, state: statesNow[id] });
+  send('pane-status-view', { paneId: ids[2], state: 'turn ended' });
+  await sleep(300);
+  out.hiddenChanges = await run(`({ ...window.__redraws, stale: typeof brainStageStale === 'undefined' ? null : brainStageStale })`);
+  await run(`window.__redraws = { n: 0, rows: 0 }; document.getElementById('makoTab-brain').click(); true`);
+  await sleep(300);
+  out.shownAgain = await run(`(() => { const t = brainStage.state().tasks.find((x) => x.id === [...terms.keys()][2]); return { ...window.__redraws, state: t ? t.status : null, stale: typeof brainStageStale === 'undefined' ? null : brainStageStale }; })()`);
+  await run(`window.__redraws = { n: 0, rows: 0 }; true`);
+  send('pane-status-view', { paneId: ids[2], state: 'working' });
+  send('pane-status-view', { paneId: ids[0], state: 'working' });
+  send('pane-status-view', { paneId: ids[1], state: 'working' });
+  await sleep(300);
+  out.burst = await run(`(() => { const ids = ${JSON.stringify(ids)}; return { ...window.__redraws, states: ids.map((id) => { const t = brainStage.state().tasks.find((x) => x.id === id); return t ? t.status : null; }) }; })()`);
+  send('pane-status-view', { paneId: ids[0], state: 'attention' });
+  send('pane-status-view', { paneId: ids[1], state: 'attention' });
+  await sleep(300);
+  await run(`window.__unwrapRedraws(); true`);
+
   // Open pane goes to the control room and shows the pane, even when the control room was left on
   // its Logs view.
   await run(`switchTab('logs'); true`);
