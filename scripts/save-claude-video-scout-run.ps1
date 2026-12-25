@@ -55,8 +55,13 @@ try {
 
     # main writes the JSON as UTF-8 bytes. Decode those bytes as UTF-8 here, whatever the console's
     # code page is ([Console]::In would use it, and garble a title or report outside ASCII).
-    $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), (New-Object System.Text.UTF8Encoding($false, $true)))
-    try { $raw = $reader.ReadToEnd() } catch { Stop-ClaudeRunSave 'input-not-utf8' } finally { $reader.Dispose() }
+    # The bytes are read whole, then decoded strictly: .NET Framework's StreamReader replaces bad
+    # bytes instead of throwing, whereas UTF8Encoding.GetString with throwOnInvalidBytes throws.
+    $stdin = [Console]::OpenStandardInput()
+    $buffer = New-Object System.IO.MemoryStream
+    try { $stdin.CopyTo($buffer) } finally { $stdin.Dispose() }
+    $raw = $null
+    try { $raw = (New-Object System.Text.UTF8Encoding($false, $true)).GetString($buffer.ToArray()) } catch { Stop-ClaudeRunSave 'input-not-utf8' }
     if ([string]::IsNullOrWhiteSpace($raw)) { Stop-ClaudeRunSave 'no-input' }
     if ($raw.Length -gt $script:ClaudeRunMaxInputChars) { Stop-ClaudeRunSave 'input-too-large' }
     $run = $null

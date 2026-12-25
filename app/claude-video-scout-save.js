@@ -29,7 +29,7 @@ const REASONS = Object.freeze({
   'report-write-failed': 'Mako could not write the report file; the run is listed as failed.',
   'run-dir-exists': 'a run with the same ID is already in the Video Scout folder; nothing was overwritten.',
   'run-dir-failed': 'Mako could not create the run folder in the Video Scout folder.',
-  'outcome-write-failed': 'the report file was written, but recording the run as finished failed; the Library lists it as incomplete.',
+  'outcome-write-failed': 'recording the run\'s outcome failed; the Library lists it as incomplete.',
   'internal-error': 'the save script failed unexpectedly.',
 });
 
