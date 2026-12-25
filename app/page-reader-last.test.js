@@ -121,7 +121,7 @@ check('a save that fails returns its error code', () => {
 const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
 check('main.js saves each prepared Page Reader folder and logs a failed save', () => {
   const prep = main.slice(main.indexOf("ipcMain.handle('page-reader-prepare'"), main.indexOf("ipcMain.handle('page-report-to-reviewer'"));
-  assert.match(prep, /lastPageReaderDir = sandbox\.dir;\n\s*const savedLast = pageReaderLast\.recordPrepared\(app\.getPath\('userData'\), sandbox\.dir\);/);
+  assert.match(prep, /lastPageReaderDir = sandbox\.dir;\r?\n\s*const savedLast = pageReaderLast\.recordPrepared\(app\.getPath\('userData'\), sandbox\.dir\);/);
   assert.match(prep, /if \(!savedLast\.ok\) tlog\(`page-reader-prepare: [^`]*\$\{savedLast\.error\}[^`]*`, 'error'\);/);
 });
 
