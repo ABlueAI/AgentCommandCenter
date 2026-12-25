@@ -274,6 +274,12 @@ Describe 'vault-memory-task: the scheduled task wrapper' {
             # Exit 4 means "couldn't check" only for the check: a tidy or sync exiting 4 keeps its own toast.
             (Invoke-MvVaultTask -Mode Tidy -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $unreachable -Notify $notify) | Should Be 4
             ($script:notified -join ',') | Should Be 'check-unreachable,tidy-failed'
+            (Invoke-MvVaultTask -Mode Sync -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $unreachable -Notify $notify) | Should Be 4
+            ($script:notified -join ',') | Should Be 'check-unreachable,tidy-failed,sync-failed'
+            # Node's own exit 4 (no COULDN'T CHECK line) from the check keeps the missing-or-failed toast.
+            $nodeFour = { param($n, $s, $c) @{ Code = 4; Output = @('internal error') } }
+            (Invoke-MvVaultTask -Mode Check -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $nodeFour -Notify $notify) | Should Be 4
+            ($script:notified -join ',') | Should Be 'check-unreachable,tidy-failed,sync-failed,check-failed'
             (Get-Content -LiteralPath $log -Raw) | Should Match 'toast check-unreachable exit 0'
         }
         finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
