@@ -661,6 +661,7 @@ function deps(record, over = {}) {
         `a .git file and a .GIT folder in an ignored cache are both named, nothing cut (got ${both.error || JSON.stringify(both)})`);
       fs.rmSync(path.join(a.worktree, '.cache'), { recursive: true, force: true });
       // 4. One made between the two walks (while the hold check runs) is refused by the second walk.
+      // (Its own note only: on Windows an earlier "Partly removed" case keeps its note in the shared set, as it should.)
       let reads = 0;
       const late = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head], fsImpl: Object.assign({}, fs, { promises: Object.assign({}, fs.promises, {
         readdir: async (p, o) => {
@@ -670,7 +671,7 @@ function deps(record, over = {}) {
         },
       }) }) }));
       assert(late.ok === false && reads === 2 && /another repository inside it \(\.cache\/inner\)/.test(late.error)
-        && fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink() && notes.size === 0,
+        && fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink() && !notes.has(folderKey(a.worktree)),
         `a repository made between the two walks is refused by the second, no link cut, no note left (got ${late.error || JSON.stringify(late)}; reads ${reads})`);
       fs.rmSync(path.join(a.worktree, '.cache'), { recursive: true, force: true });
       const cleaned = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head] }));
