@@ -173,6 +173,9 @@ async function main() {
       const holder = path.join(top, 'holder'); put('holder/top.txt'); repo('holder/inner', ['tracked.txt']); put('holder/inner/ignored-secret.txt');
       m = map(); seed(m, [{ id: 'holder', dir: holder, kind: 'folder' }]); d = await m.data();
       assert(names(d).join() === 'top.txt' && /1 git project inside it is left off/.test(d.roots[0].note), 'a git project inside a plain folder is left off, and named', d.roots[0]);
+      const only = path.join(top, 'only-repos'); repo('only-repos/inner', ['tracked.txt']);
+      m = map(); seed(m, [{ id: 'only', dir: only, kind: 'folder' }]); d = await m.data();
+      assert(/git projects/.test(d.roots[0].error) && d.files.length === 0, 'a plain folder that holds only a git project says git projects are left out', d.roots[0]);
       m = map(); seed(m, [{ id: 'inner', dir: path.join(holder, 'inner'), kind: 'folder' }]); d = await m.data();
       assert(/git project now/.test(d.roots[0].error) && d.files.length === 0, 'a plain folder that became a git project lists nothing and says why', d.roots[0]);
     }

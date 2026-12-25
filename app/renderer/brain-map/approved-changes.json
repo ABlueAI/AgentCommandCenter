@@ -38,7 +38,7 @@
      "import SHAPE from './shark-shape-B3.json';"
     ],
     [
-     "export const NAMES = {}; // the name you gave each folder: read from settings on your PC (app/brain-map.js)",
+     "export const NAMES = Object.create(null); // the name you gave each folder (one may be called \"constructor\", so no built-in names): read from settings on your PC (app/brain-map.js)",
      "export const NAMES = { /* private: folder names */ };"
     ],
     [
@@ -276,7 +276,7 @@
      "// mountBrainMap draws the map inside `host` (a positioned box). api: { data, save, file, addFolder }, Mako's guarded"
     ],
     [
-     "let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;\nconst lastAt = { ...data.state?.last }; // the place each folder last held, so its saved stars move with it when it comes back elsewhere (S98, #848)\nconst remember = () => { for (const [k, u] of Object.entries(slots)) if (u?.root) lastAt[u.root] = k; };",
+     "let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;\nconst lastAt = Object.assign(Object.create(null), data.state?.last); // the place each folder last held, so its saved stars move with it when it comes back elsewhere (S98, #848); no built-in names in it: a folder may be called \"constructor\"\nconst remember = () => { for (const [k, u] of Object.entries(slots)) if (u?.root) lastAt[u.root] = k; };",
      "let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;"
     ],
     [

@@ -12,9 +12,9 @@
 //
 // Five parts, each with its own Mako and its own folders, so app/brain-map-app.test.js runs each on
 // its own, in turn on Windows and two at a time elsewhere: `look` (flying around by mouse), `views` (wheel, Find, tasks, the shark switch), `files`
-// (what is listed, what is refused, new files) and `restart` (add, drop, undo, a restart, a lost
-// folder, damaged settings), `edges` (a box that hides, resizes or closes, a save that fails, all
-// places taken). They draw the map in a small box away from the window's corner, as the
+// (what is listed, what is refused, new files, a folder with an odd name), `restart` (add, drop,
+// undo, move, swap, rename, a restart, a lost folder found again, damaged settings) and `edges` (a box
+// that hides, resizes or closes, the pace, lost graphics, a save that fails, all places taken). They draw the map in a small box away from the window's corner, as the
 // brain tab will; with --artifacts, the first two fill the window for their pictures.
 //
 // Nothing in Mako opens the map yet (S98's second PR puts it in the brain tab), so the test opens it
@@ -271,6 +271,16 @@ async function files(ctx) {
   await k.until(() => window.brain.byId('slot:tail')?.empty === false, undefined, 'the first file'); await k.esc(2); await k.pause(500);
   const tag = (await all('.name.show.project')).filter((t) => /blank-page/.test(t)).join();
   ctx.check('an empty project that gets its first file no longer says it has nothing', tag === 'blank-page', tag);
+  // ---- a folder named like a word JavaScript keeps for itself, added, then linked at another place
+  const odd = path.join(path.dirname(at.light), 'constructor');
+  write(odd, { '.claude/agents/mason.md': '# Mason\n', ...many('bricks', 9, 'md', 'brick') });
+  git(['init', '-q', '-b', 'main'], odd); git(['add', '-A'], odd);
+  await k.add(odd); const small = () => page(() => window.brain.stars.filter((s) => s.root === 'constructor' && (s.kind === 'folder' || s.kind === 'agent')).map((s) => [s.id, s.p]));
+  await k.until(() => !!window.brain.byId('slot:low')?.kids.length, undefined, 'its stars'); const first = await small();
+  ctx.check('a folder named "constructor" joins the map under its own name', first.length >= 2 && await page(() => window.brain.byId('slot:low').name === 'constructor'), JSON.stringify(first));
+  await k.hit('slot:low', 'right'); await k.click('#menu button', 'Take off the map'); await k.pause(500);
+  await k.hit('slot:fin', 'right'); await k.click('#menu button', 'Link a folder'); await k.click('#menu button', 'constructor'); await k.until(() => !!window.brain.byId('slot:fin')?.kids.length, undefined, 'the linked folder');
+  ctx.check('and linked to a project at another place, its small stars come along', await page(async (old) => { const { SLOTS } = await import('./brain-map/data.js'), a = SLOTS.find((q) => q.key === 'low').at, b = SLOTS.find((q) => q.key === 'fin').at; return old.every(([id, p]) => { const s = window.brain.byId(id); return s && s.p.every((v, i) => Math.abs(v - (p[i] + b[i] - a[i])) < 1e-3); }); }, first), JSON.stringify([first, await small()]));
   k.quiet(); await k.m.close();
 }
 
@@ -356,9 +366,13 @@ async function edges(ctx) {
   ctx.check('a lost graphics context stops drawing, says so after 5 seconds, and offers Try again', lostOk === 'ok', lostOk);
   ctx.check('Try again brings the map back, and the message goes', await k.until(() => window.brain.page.root.querySelector('#stop').hidden, undefined, 'the message to go'));
   ctx.check('and the map draws again once it comes back', await k.until(() => window.brain.page.body.dataset.fps !== undefined, undefined, 'the map after the context came back'));
+  // The same again, with a graphics card that does not come back when asked
+  const never = await page(async () => { const c = window.brain.page.root.querySelector('canvas'), x = (c.getContext('webgl2') || c.getContext('webgl')).getExtension('WEBGL_lose_context'), stop = window.brain.page.root.querySelector('#stop'), wait = (ms) => new Promise((r) => setTimeout(r, ms)); x.loseContext(); await wait(5600); const again = [...stop.querySelectorAll('button')].find((b) => b.textContent === 'Try again'); if (!again) return 'no Try again'; x.restoreContext = () => {}; again.click(); const gone = stop.hidden; await wait(5400); delete x.restoreContext; const said = stop.hidden ? '' : stop.textContent; x.restoreContext(); return gone && /still does not draw/.test(said) ? 'ok' : JSON.stringify([gone, said]); });
+  ctx.check('when Try again does not help, the map says so', never === 'ok', never);
+  ctx.check('and that message goes too when the picture comes back', await k.until(() => window.brain.page.root.querySelector('#stop').hidden, undefined, 'the message to go'));
   await page(() => window.brain.setTasks([['Live task', 'working', '#3fb950', 'slot:head']]));
   ctx.check('setTasks gives the map its live tasks, and a bad list is refused', await page(() => { try { window.brain.setTasks('x'); return false; } catch { return true; } }) && !(await page(() => window.brain.page.root.querySelector('#tasks').hidden)));
-  ctx.check('setShark takes a state and a voice, and refuses a bad one', await page(() => { window.brain.setShark({ state: 'thinking', voice: 0.5 }); try { window.brain.setShark({ voice: 'loud' }); return false; } catch { return true; } }));
+  ctx.check('setShark takes a state and a voice, and refuses a bad one', await page(() => { window.brain.setShark({ state: 'thinking', voice: 0.5 }); return [{ voice: 'loud' }, { state: 'dancing' }].every((bad) => { try { window.brain.setShark(bad); return false; } catch { return true; } }); }));
   await k.pick(at.boat); await k.click('#dots'); await k.click('#menu button', 'Link a folder'); await k.click('#menu button', 'Choose a folder…'); await k.pause(600);
   ctx.check('a folder that is on the map already is not linked twice', /on the map already/.test(await k.toast()), await k.toast());
   await page(() => { const h = document.getElementById('e2eMap'); window.drawn = window.brain.page.body.dataset.fps; h.style.display = 'none'; delete window.brain.page.body.dataset.fps; }); await k.pause(2500);

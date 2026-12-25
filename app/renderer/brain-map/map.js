@@ -17,7 +17,7 @@ let data; try { data = await api.data(); if (data?.ok !== true) throw new Error(
 if (page.closed()) throw new Error('the map was closed while it was opening');
 Object.assign(NAMES, data.state?.names);
 let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;
-const lastAt = { ...data.state?.last }; // the place each folder last held, so its saved stars move with it when it comes back elsewhere (S98, #848)
+const lastAt = Object.assign(Object.create(null), data.state?.last); // the place each folder last held, so its saved stars move with it when it comes back elsewhere (S98, #848); no built-in names in it: a folder may be called "constructor"
 const remember = () => { for (const [k, u] of Object.entries(slots)) if (u?.root) lastAt[u.root] = k; };
 const saveNow = async () => { clearTimeout(saveT); saveT = 0; remember(); try { const r = await api.save({ slots, places, names: { ...NAMES }, last: { ...lastAt } }); if (r?.ok !== true) throw new Error(r?.error || 'Mako did not answer'); return true; } catch (e) { toast('Could not save this change (' + e.message + '). It will be gone after a restart.'); return false; } };
 const save = () => { clearTimeout(saveT); saveT = setTimeout(saveNow, 250); };

@@ -17,7 +17,7 @@ export function bodyAt(x) { const s = 0.5 - x / LEN, b = SHAPE.shape.body; let i
 export const inBody = (x, y) => { const [up, down] = bodyAt(x); return y > 0 ? y * up : y * down; }; // y from -1 (belly) to 1 (back)
 const homeOf = (slot, p) => { const h = HOMES[slot.key].map((v) => v * BIG), dx = p[0] - slot.at[0], dy = p[1] - slot.at[1]; if (['head', 'heart', 'sky', 'deep'].includes(slot.key)) { const x = Math.max(-4.4, Math.min(4.6, h[0] + dx * 0.95)); return [x, inBody(x, Math.max(-0.72, Math.min(0.72, dy * 0.75))), 0.5]; } return [h[0] + dx * 0.3, h[1] + dy * 0.3, 0.2]; };
 export const TINTS = { head: '#8fb8ff', top: '#c39bff', heart: '#ff9fc4', fin: '#7fe6ff', tail: '#b9a2ff', low: '#8fd0ff', sky: '#ff9fdc', deep: '#a9b8ff' };
-export const NAMES = {}; // the name you gave each folder: read from settings on your PC (app/brain-map.js)
+export const NAMES = Object.create(null); // the name you gave each folder (one may be called "constructor", so no built-in names): read from settings on your PC (app/brain-map.js)
 export const FIRST = {}; // a new map starts empty; the + adds your projects
 export function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); h ^= h >>> 15; h = Math.imul(h, 2246822507); return (h ^ (h >>> 13)) >>> 0; }
 export const rand = (seed) => { let v = (typeof seed === 'string' ? hash(seed) : seed) >>> 0; return () => { v = (v + 0x6d2b79f5) >>> 0; let t = Math.imul(v ^ (v >>> 15), v | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };

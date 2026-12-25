@@ -244,7 +244,7 @@ function createBrainMap(deps) {
     }
     // Nothing found but something left out is not an empty vault.
     if (!out.length && unread) throw new Error(`none of its ${every ? 'files' : 'notes'} could be read`);
-    if (!out.length && (links || tooDeep || repos)) throw new Error(`no ${every ? 'file' : 'note'} in it can be reached: links to other places and very deep folders are left out`);
+    if (!out.length && (links || tooDeep || repos)) throw new Error(`no ${every ? 'file' : 'note'} in it can be reached: links to other places, ${every ? 'very deep folders and git projects' : 'and very deep folders'} are left out`);
     const n = (count, one, many) => (count ? [`${count} ${count === 1 ? one : many}`] : []);
     return { names: out, notes: [...n(unread, 'folder in it could not be read.', 'folders in it could not be read.'),
       ...n(tooDeep, 'folder is too many levels down and is left off.', 'folders are too many levels down and are left off.'),
