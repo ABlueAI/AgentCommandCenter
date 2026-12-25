@@ -1717,6 +1717,11 @@ process.stdout.write('\ngh api writes to a branch or file address count as a pus
     'gh api repos/o/r/merge-upstream -f branch=topic',
     'gh -R o/r api repos/o/r/git/refs/heads/topic -X PATCH -f sha=1',
     'gh api -X "$M" repos/o/r/git/refs/heads/topic -f sha=1', // a method in a variable counts as a write
+    'gh api -X PUT repos/o/r/contents/a.md --raw-field branch=topic -f message=x',
+    'gh api -X PUT repos/o/r/contents/a.md --field=branch=topic -f message=x',
+    'gh api -X PATCH repositories/123/git/refs/heads/topic -f sha=1',
+    'gh api -X PATCH repos/o/r/git/refs/heads%2Ftopic -f sha=1',
+    'gh api -X PATCH repos/{owner}/{repo}/git/refs/heads/topic -f sha=1',
   ];
   for (const cmd of TOPIC) {
     assert(guard.findGuardedCommand(cmd) === 'gh api push', `${JSON.stringify(cmd)} -> gh api push`);
@@ -1738,7 +1743,9 @@ process.stdout.write('\ngh api writes to a branch or file address count as a pus
     'gh api repos/o/r/merge-upstream -f branch=main',
     'gh api -X PATCH repos/o/r/git/refs/heads/Main -f sha=1',
     'gh api -X PATCH repos/o/r/git/refs/heads/main/ -f sha=1',
-    'gh api -X PATCH "repos/o/r/git/refs/heads/main?x=1" -f sha=1',
+    'gh api repos/o/r/git/refs --field=ref=refs/heads/main -f sha=1',
+    'gh api -X PATCH repositories/123/git/refs/heads/main -f sha=1',
+    'gh api -X PATCH repos/o/r/%67it/refs/heads/main -f sha=1',
   ];
   const UNREAD = [
     'gh api -X PATCH "repos/o/r/git/refs/heads/$B" -f sha=1',
@@ -1749,6 +1756,19 @@ process.stdout.write('\ngh api writes to a branch or file address count as a pus
     'gh api -X PUT repos/o/r/contents/a.md --input body.json',
     'gh api -X POST repos/o/r/merge-upstream',
     'gh api -X "$M" "repos/o/r/git/refs/heads/$B"',
+    'gh api -X PUT repos/o/r/contents/a.md --input body.json -f branch=topic',
+    'gh api repos/o/r/git/refs --input ref.json -f ref=refs/heads/topic',
+    'gh api -X POST repos/o/r/merge-upstream --input b.json -f branch=topic',
+    'gh api -X PUT repos/o/r/contents/a.md -F branch=main -f branch=topic -f message=x',
+    'gh api -X PUT repos/o/r/contents/a.md -F branch=null -f message=x',
+    'gh api -X PUT "repos/o/r/contents/a.md?branch=main" -f branch=topic -f message=x',
+    'gh api -X PATCH "repos/o/r/git/refs/heads/main?x=1" -f sha=1',
+    'gh api -X PATCH repos/o/r//git/refs/heads/main -f sha=1',
+    'gh api -X PATCH repos/o/r/./git/refs/heads/main -f sha=1',
+    'gh api -X PATCH repos/o/r/git/refs/heads/topic/../main -f sha=1',
+    'gh api -X PATCH repos/o/r/git/refs/tags/../heads/main -f sha=1',
+    'gh api -X PATCH repos/o/r/git/refs/heads/{branch} -f sha=1',
+    'E=repos/o/r/git/refs/heads/main; gh api -X DELETE "$E"',
   ];
   for (const login of ['ABlueAgent', 'mako-agents[bot]', 'someone-else']) {
     for (const cmd of MAIN) {
@@ -1765,7 +1785,24 @@ process.stdout.write('\ngh api writes to a branch or file address count as a pus
     assert(v.exitCode === 2, 'a write to main is refused even when gh cannot say who is logged in');
     const t = guard.decide(bash('gh api -X PATCH repos/o/r/git/refs/heads/topic -f sha=1'), () => ({ appToken: true }));
     assert(t.exitCode === 0 && /installation token/.test(t.systemMessage), 'an App token writing a topic branch: allowed with the usual notice');
+    const am = guard.decide(bash('gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=1'), () => ({ appToken: true }));
+    assert(am.exitCode === 2 && /writes to main are blocked/.test(am.stderr), 'an App token writing main: refused');
+    const au = guard.decide(bash('gh api repos/o/r/git/refs --input ref.json'), () => ({ appToken: true }));
+    assert(au.exitCode === 2 && /can't be read/.test(au.stderr), 'an App token with an unread branch: refused');
   }
+  // Tag refs move no branch: the login check only.
+  for (const cmd of ['gh api repos/o/r/git/refs -f ref=refs/tags/v1 -f sha=1', 'gh api -X DELETE repos/o/r/git/refs/tags/v1']) {
+    assert(guard.decide(bash(cmd), agent).exitCode === 0, `${JSON.stringify(cmd)}: allowed under ABlueAgent (a tag)`);
+    assert(guard.decide(bash(cmd), blue).exitCode === 2, `${JSON.stringify(cmd)}: blocked under ABlueAI`);
+  }
+  // A write to main after another login-dependent command is still refused.
+  assert(guard.decide(bash('gh pr create --fill && gh api -X DELETE repos/o/r/git/refs/heads/main'), agent).exitCode === 2,
+    'gh pr create, then a write to main: refused');
+  assert(guard.decide(bash('git push -u origin topic && gh api -X DELETE repos/o/r/git/refs/heads/main'), agent, withPushSources).exitCode === 2,
+    'git push to a topic branch, then a write to main: refused');
+  // An endpoint in a variable with no branch or file address in the command: unchanged.
+  assert(guard.decide(bash('U="repos/o/r/issues/5/comments"; gh api -X POST "$U" -f body=x'), blue).exitCode === 0,
+    'a comment endpoint in a variable: not guarded');
   // Nested and chained forms are found the same way.
   for (const cmd of [
     'echo ok && gh api -X DELETE repos/o/r/git/refs/heads/main',
@@ -1774,7 +1811,17 @@ process.stdout.write('\ngh api writes to a branch or file address count as a pus
   ]) assert(guard.decide(bash(cmd), agent).exitCode === 2, `${JSON.stringify(cmd)}: refused (main, nested)`);
   {
     const v = guard.decide(pwsh('& gh api -X DELETE repos/o/r/git/refs/heads/main'), agent);
-    assert(v.exitCode === 2 && /main/.test(v.stderr), 'PowerShell: a write to main is refused');
+    assert(v.exitCode === 2 && /writes to main are blocked/.test(v.stderr), 'PowerShell: a write to main is refused');
+    const arr = guard.decide(pwsh("$a = 'gh','api','-X','DELETE','repos/o/r/git/refs/heads/main'; & $a[0] $a[1..4]"), agent);
+    assert(arr.exitCode === 2 && /writes to main are blocked|can't be read/.test(arr.stderr), 'PowerShell: a branch write to main built from an array and run by the call operator is refused');
+    const iex = guard.decide(pwsh("$c = 'gh api -X DELETE repos/o/r/git/refs/heads/x'; iex $c"), agent);
+    assert(iex.exitCode === 2, 'PowerShell: a branch write run through iex is refused');
+    const words = guard.decide(pwsh("Write-Output 'gh api -X PATCH repos/o/r/git/refs/heads/x'"), agent);
+    assert(words.exitCode === 0 && /could not read/.test(words.systemMessage || ''), 'PowerShell: words only, no form that runs text: allowed with a notice');
+    for (const word of ['contents', 'branches', 'merge-upstream']) {
+      assert(guard.psWordScan(`$a = 'gh','api','-X','PATCH','${word}'`).includes('gh api push' + guard.PS_WORDS_NOTE), `the PowerShell word scan names a ${word} write`);
+    }
+    assert(guard.decide(pwsh('gh api repos/o/r/git/refs/heads/main'), blue).exitCode === 0, 'PowerShell: a read of main under ABlueAI: allowed');
     const b = guard.decide(pwsh("gh api -X PUT repos/o/r/contents/a.md -f branch=topic -f message=x"), blue);
     assert(b.exitCode === 2, 'PowerShell: a file write is blocked under ABlueAI');
     assert(guard.psWordScan("$a = 'gh','api','-X','DELETE','repos/o/r/git/refs/heads/x'").includes('gh api push' + guard.PS_WORDS_NOTE),
