@@ -71,8 +71,9 @@ const TRUSTED_HELPER = /^handleTrustedIpc\('([^']+)',/gm;
 // line breaks kept; a whole-line `//` comment becomes an empty line; a comment after code on its line
 // stays, as before. A `/` starts a regex literal only where an operand is expected (at the start,
 // after an operator, an opening bracket, a comma, a semicolon or a keyword such as `return`). After
-// `)`, `]` or a name it is read as division, and if a regex starting there would close on the same
-// line with a `/*` or `//` inside, the line reads two ways and the strip refuses, naming the line.
+// `)`, `]`, a name, or a postfix `++` or `--` it is read as division, and if a regex starting there
+// would close on the same line with a `/*` or `//` inside, the line reads two ways and the strip
+// refuses, naming the line: wrap such a regex in parentheses, `(/[/*]/).test(p)`, and it reads one way.
 const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void',
   'throw', 'case', 'do', 'else', 'yield', 'await']);
 function regexEnd(src, i) {
@@ -92,11 +93,13 @@ function stripComments(src) {
   let i = 0;
   let quote = null; // the open string or template delimiter
   let prev = ''; // the last character of code that is not a space
+  let before = ''; // the one before it
   let word = ''; // the name that ends at prev, if any
   let gap = false; // a space since prev, so the next name starts a new word
   const templates = []; // for each open ${ of a template: the brace depth outside it
   let depth = 0; // braces open inside the innermost ${
-  const operandExpected = () => prev === '' || /[(,=:[!&|?{};+\-*%<>~^]/.test(prev) || REGEX_AFTER_WORD.has(word);
+  const postfix = () => (prev === '+' || prev === '-') && before === prev; // i++ / n is division
+  const operandExpected = () => prev === '' || (/[(,=:[!&|?{};+\-*%<>~^]/.test(prev) && !postfix()) || REGEX_AFTER_WORD.has(word);
   while (i < src.length) {
     const c = src[i];
     const next = src[i + 1];
@@ -131,7 +134,7 @@ function stripComments(src) {
       }
       const body = j < 0 ? '' : src.slice(i + 1, j);
       if (body.includes('/*') || body.includes('//')) {
-        throw new Error(`stripComments: line ${lineAt(i)} can be read two ways (a "/" after ")", "]" or a name may start a regex holding a comment opener); escape the "/" inside the regex (\\/)`);
+        throw new Error(`stripComments: line ${lineAt(i)} can be read two ways (a "/" after ")", "]" or a name may start a regex holding a comment opener); wrap the regex in parentheses, as in (/[/*]/).test(p)`);
       }
     }
     if (templates.length && c === '{') depth++;
@@ -139,11 +142,17 @@ function stripComments(src) {
     out += c; i++;
     if (/\s/.test(c)) { gap = true; continue; }
     word = /[\w$]/.test(c) ? (!gap && /[\w$]/.test(prev) ? word + c : c) : '';
+    before = gap ? '' : prev;
     prev = c;
     gap = false;
   }
   if (quote !== null || templates.length) throw new Error(`stripComments: a string or template is not closed by the end of the file (line ${lineAt(src.length)})`);
   return out.split('\n').map((line) => (/^\s*\/\//.test(line) ? '' : line)).join('\n');
+}
+
+// The same, with the file named in a refusal, since the check strips every production file.
+function stripNamed(src, file) {
+  try { return stripComments(src); } catch (e) { throw new Error(`${file}: ${e.message}`); }
 }
 
 // Escape a name for use inside a RegExp (every special character, backslash included).
@@ -304,7 +313,7 @@ function mainHandlerGated(main, ctx, reg, readModule) {
     if (!obj || !ctx.objects.has(obj)) return `it hands the event to ${call.callee}, which is not a module built in main.js`;
     const target = ctx.objects.get(obj);
     if (!target.gated) return `${obj} is built in main.js without a trusted-sender gate`;
-    const src = stripComments(readModule(target.file));
+    const src = stripNamed(readModule(target.file), target.file);
     if (!moduleGateSource(src)) return `${target.file} has no trusted-sender gate of its own`;
     const why = moduleFunctionGated(src, method, call.args.indexOf(ev));
     return why ? `${target.file}: ${why}` : null;
@@ -317,7 +326,7 @@ function mainHandlerGated(main, ctx, reg, readModule) {
     if (ctx.gates.has(obj)) return refusesOnFailure(s1, s2) ? null : 'it checks the sender but does not refuse at once';
     const target = ctx.objects.get(obj);
     if (target && target.gated) {
-      const why = moduleFunctionGated(stripComments(readModule(target.file)), 'assess', 0);
+      const why = moduleFunctionGated(stripNamed(readModule(target.file), target.file), 'assess', 0);
       if (why) return `${target.file}: ${why}`;
       return refusesOnFailure(s1, s2) ? null : 'it checks the sender but does not refuse at once';
     }
@@ -343,7 +352,7 @@ function registrations(src) {
 function audit(sources) {
   const problems = [];
   const channels = [];
-  const main = stripComments(sources['main.js']);
+  const main = stripNamed(sources['main.js'], 'main.js');
   const ctx = mainContext(main);
   const readModule = (file) => {
     if (!(file in sources)) sources[file] = read(file);
@@ -366,7 +375,7 @@ function audit(sources) {
   }
 
   for (const file of Object.keys(sources).filter((f) => REGISTERING_FILES.includes(f))) {
-    const src = file === 'main.js' ? main : stripComments(sources[file]);
+    const src = file === 'main.js' ? main : stripNamed(sources[file], file);
     const parsed = registrations(src).length;
     const all = (src.match(ANY_REGISTRATION) || []).length;
     if (all !== parsed) {
@@ -423,7 +432,7 @@ function productionSources() {
 }
 
 function registeringFiles(readFile, files = productionSources()) {
-  return files.filter((f) => new RegExp(ANY_REGISTRATION.source).test(stripComments(readFile(f)))).sort();
+  return files.filter((f) => new RegExp(ANY_REGISTRATION.source).test(stripNamed(readFile(f), f))).sort();
 }
 
 test('only the listed files register IPC handlers in Mako', () => {
@@ -651,9 +660,20 @@ test('stripComments drops real comments and keeps strings, templates and regexes
   // Block comments keep their line breaks, so line-based checks still line up.
   assert.equal(stripComments('a();\n/* one\ntwo */\nb();').split('\n').length, 4);
   for (const code of ["const g = 'logs/*'; f('*/');", 'const u = "https://x/*";', 'const t = `a ${`b/*`} c`;',
-    'const r = /[/*]/g;', 'if (x) return /\\/*/.test(y);', 'const d = a / b; const e = c / d;']) {
+    'const r = /[/*]/g;', 'if (x) return /\\/*/.test(y);', 'const d = a / b; const e = c / d;',
+    'if (x) (/[/*]/).test(y);', 'const t = `${ {a: 1}.a } /* x`;']) {
     assert.equal(stripComments(code), code, code);
   }
   assert.throws(() => stripComments("const s = 'open\nx();"), /not closed/);
   assert.throws(() => stripComments('x(); /* never closed'), /not closed/);
+  assert.throws(() => stripComments('const r = /abc;'), /regex literal is not closed/);
+  // A postfix ++ or -- before / is division, so the comment after it is still a comment.
+  assert.equal(stripComments('const m = i++ / n; const k = j-- / 2; f(); /* c */'), 'const m = i++ / n; const k = j-- / 2; f();        ');
+  assert.throws(() => stripComments('const t = `a ${b'), /not closed by the end/);
+  assert.throws(() => stripComments('const t = `open'), /not closed by the end/);
+  // A regex after `)` or a name holding a comment opener reads two ways: refused, and the advice works.
+  for (const two of ['if (x) /[/*]/.test(y);\nz(); /* c */', 'if (ok) /logs\\/*/.test(p);', 'f(x) /a[//]b/.test(y);']) {
+    assert.throws(() => stripComments(two), /two ways.*wrap the regex in parentheses/, two);
+  }
+  assert.throws(() => stripNamed('const r = /abc;', 'some/file.js'), /^Error: some\/file\.js: stripComments/);
 });
