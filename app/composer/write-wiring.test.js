@@ -120,6 +120,25 @@ test('end to end: the real hook with the env openPane gives; close and reopen en
   } finally { await r.cleanup(); }
 });
 
+test('two overlapping write checks from one lane are both answered (Codex\'s P2 on f527ac2)', async () => {
+  // The core holds each check until both are in flight, so the two hooks' connections overlap.
+  const waiting = [];
+  const r = makeWiring((pane, file) => new Promise((resolve) => {
+    waiting.push(() => resolve({ allowed: true }));
+    if (waiting.length === 2) for (const go of waiting) go();
+  }));
+  try {
+    assert.equal((await r.w.start()).ok, true);
+    const opened = r.w.openPane('pty7');
+    assert.equal(opened.ok, true);
+    const both = await Promise.all([runHook(payload('src/a.js'), opened.env), runHook(payload('src/b.js'), opened.env)]);
+    assert.deepEqual(both, [{ code: 0, out: '', err: '' }, { code: 0, out: '', err: '' }]);
+    assert.equal(waiting.length, 2, 'both checks reached the core while the other was open');
+    assert.ok(!r.logs.some((l) => /already has/.test(l)), 'neither connection was refused');
+    assert.equal(ww.WRITE_CHECKS_PER_LANE, 4);
+  } finally { await r.cleanup(); }
+});
+
 test('a listener that can\'t open refuses every pane with its reason', async () => {
   const fakeNet = {
     createServer() {

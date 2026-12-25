@@ -24,6 +24,11 @@ const { createTokenRegistry } = require('./dispatch-server');
 const { createWriteRoute, WRITER_ROLE } = require('./write-route');
 const { PIPE_ENV, REF_ENV } = require('./write-hook');
 
+// Write checks one lane may have open at once: Claude Code runs a hook per file-tool call, and calls
+// in one turn can overlap, so each needs its own short connection (Codex's P2 on f527ac2). The
+// pipe's 8-connection ceiling still holds across all lanes.
+const WRITE_CHECKS_PER_LANE = 4;
+
 // Every name the write route owns in a pane's environment.
 const WRITE_ENV_NAMES = Object.freeze([PIPE_ENV, REF_ENV]);
 
@@ -71,6 +76,7 @@ function createWriteWiring(deps) {
     tokens,
     log,
     now: d.now,
+    maxPerCaller: WRITE_CHECKS_PER_LANE,
     // write-route.js serves a lane-writer token only, and throws for any other role.
     serve: route.serve,
     onFatal: (code) => { fail(`the pipe stopped (${code})`); pipe.stop().catch(() => {}); },
@@ -133,4 +139,4 @@ function createWriteWiring(deps) {
   return { start, stop, openPane, closePane, status, pipeName };
 }
 
-module.exports = { WRITE_ENV_NAMES, createWriteWiring };
+module.exports = { WRITE_ENV_NAMES, WRITE_CHECKS_PER_LANE, createWriteWiring };
