@@ -500,7 +500,8 @@
    *         onKeys(paneId, keys) -> Promise<{ok, reason?}> (the only path to a pane),
    *         readPane(paneId) -> the pane's input for buildTask now (checked at every click),
    *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows"),
-   *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one) }
+   *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one),
+   *         onOpenReadyPr(number) (optional: a "Ready to merge" row opens that PR on GitHub) }
    * Returns { update(inputs), find(query), focusFind(), focusTask(id), state() }.
    */
   function refusal(kind) { const e = new Error(`brain-stage: ${kind}`); e.kind = kind; return e; }
@@ -602,7 +603,22 @@
     }
     const merges = { ok: m.ok, total: m.total, items, sources };
     if (!m.ok) merges.reason = textOk(m.reason, 80) ? m.reason : 'merges-not-read';
-    return { brief, merges };
+    // The PRs ready to merge (brain-ready.js), when main sent them; a malformed list refuses the
+    // whole answer, as a malformed brief or merge list does.
+    let ready = null;
+    if (data.ready !== undefined) {
+      const r = data.ready;
+      if (!r || typeof r.ok !== 'boolean' || !Number.isInteger(r.total) || r.total < 0 || !Array.isArray(r.items) || r.items.length > 100 || r.items.length > r.total) return null;
+      if (r.at !== null && typeof r.at !== 'string') return null;
+      const rItems = [];
+      for (const it of r.items) {
+        if (!it || !Number.isInteger(it.number) || it.number <= 0 || !textOk(it.title, 400)) return null;
+        rItems.push({ number: it.number, title: it.title });
+      }
+      ready = { ok: r.ok, at: r.at, total: r.total, items: rItems };
+      if (!r.ok) ready.reason = textOk(r.reason, 80) ? r.reason : 'ready-not-read';
+    }
+    return { brief, merges, ready };
   }
 
   function createBrainStage(deps) {
@@ -915,6 +931,7 @@
           right.appendChild(b);
         }
       }
+      renderReady();
       // S84: the morning brief's and evening summary's states (done, late, failed, missed).
       right.appendChild(h(doc, 'p', 'mk-overline', 'Brief and summary'));
       const daily = h(doc, 'ul', 'mk-props', null, { id: 'makoRightNowDaily' });
@@ -989,6 +1006,48 @@
     function missingToday(box) {
       if (!pastBriefTime()) return;
       box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Today's brief is missing: no note for ${localDay(now())} in Mako/Briefs, and it is past 7:30.`, { id: 'makoBriefMissing' }));
+    }
+
+    // S18: the PRs ready to merge, with links (brief 4.1 item 7), from brain-ready.js: PR state and
+    // labels only, the same count as the evening summary, so the TLDR's READY TO MERGE line is
+    // still the one Blue checks. A failed read keeps the last list, marked with its time and reason.
+    function renderReady() {
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Ready to merge'));
+      const box = h(doc, 'div', 'mk-right-ready', null, { id: 'makoRightReady' });
+      right.appendChild(box);
+      const r = st.right ? st.right.ready : null;
+      if (!r || (!r.ok && r.at === null)) {
+        const why = r && r.reason && r.reason !== 'not-read-yet' ? r.reason : null;
+        box.appendChild(h(doc, 'p', why ? 'mk-meta mk-shark-error' : 'mk-meta', why ? `The PRs ready to merge could not be read from GitHub (${why}).` : 'Ready to merge: not read yet.'));
+        return;
+      }
+      if (!r.ok) box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `GitHub: not read (${r.reason}); this list is from ${shortTime(r.at)}.`, { 'data-source': 'ready' }));
+      if (!r.total) {
+        box.appendChild(h(doc, 'p', 'mk-meta', 'No PR is marked ready on GitHub.'));
+      } else {
+        box.appendChild(h(doc, 'p', 'mk-meta', `${r.total} marked ready on GitHub. Each PR's TLDR says whether it is READY TO MERGE.`));
+        const ul = h(doc, 'ul', 'mk-right-list', null, { id: 'makoRightReadyList' });
+        for (const it of r.items) {
+          const li = h(doc, 'li', 'mk-right-line');
+          const label = `#${it.number} ${it.title}`;
+          if (typeof d.onOpenReadyPr === 'function') {
+            const b = h(doc, 'button', 'mk-side-item', label, { type: 'button', 'data-pr': String(it.number), title: `Open #${it.number} on GitHub` });
+            b.addEventListener('click', () => {
+              Promise.resolve().then(() => d.onOpenReadyPr(it.number)).then((res) => {
+                if (res && res.ok === false) notice(`Could not open #${it.number}: ${typeof res.reason === 'string' && /^[a-z0-9-]{1,40}$/.test(res.reason) ? res.reason : 'open-failed'}.`);
+              }, () => notice(`Could not open #${it.number}: open-failed.`));
+            });
+            li.appendChild(b);
+          } else {
+            li.textContent = label;
+            li.setAttribute('data-pr', String(it.number));
+          }
+          ul.appendChild(li);
+        }
+        box.appendChild(ul);
+        if (r.total > r.items.length) box.appendChild(h(doc, 'p', 'mk-meta', `and ${r.total - r.items.length} more on GitHub`));
+      }
+      if (r.ok) box.appendChild(h(doc, 'p', 'mk-meta', `GitHub: read ${shortTime(r.at)}`, { 'data-source': 'ready' }));
     }
 
     // S18: what merged this week, from S62's store (merge-history.js), filled from git and GitHub.
@@ -1262,6 +1321,7 @@
         const shown = valid ? next : {
           brief: { state: 'error', reason: 'right-malformed', detail: '' },
           merges: { ok: false, reason: 'right-malformed', total: 0, items: [], sources: {} },
+          ready: { ok: false, at: null, total: 0, items: [], reason: 'right-malformed' },
         };
         if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
         return valid;

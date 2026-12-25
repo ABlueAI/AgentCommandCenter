@@ -961,6 +961,52 @@ function await_(...fns) { steps.push(...fns); }
     eq(byId(hostR, 'makoBriefAsOf').textContent, 'Today\'s brief, 2026-12-23 (its time is not in the note)', 'a note with no time says so');
     assert(/#741 merged since/.test(byId(hostR, 'makoRightBrief').textContent), 'and a PR merged after 7:30 is still marked');
   }
+  // S18: "Ready to merge" with PR links in Right now (brief 4.1 item 7), from brain-ready.js.
+  {
+    const hostY = new Node('div');
+    const opened = [];
+    let openAnswer = { ok: true };
+    const sY = B.createBrainStage({ doc, host: hostY, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {}, onOpenReadyPr: (n) => { opened.push(n); return openAnswer; } });
+    const base = { ok: true, brief: { state: 'none', days: 7 }, merges: { ok: true, total: 0, items: [], sources: {} } };
+    eq(sY.setRight(base), true, 'an answer with no ready list (an older main) is still taken');
+    assert(byId(hostY, 'makoRightReady').textContent.includes('Ready to merge: not read yet.'), 'and the list says it is not read yet, never "nothing ready"');
+    const at = new Date(NOW).toISOString();
+    const ready = { ok: true, at, total: 3, items: [{ number: 935, title: 'Read aloud: whole sentences' }, { number: 943, title: 'Morning brief retry' }] };
+    eq(sY.setRight(Object.assign({}, base, { ready })), true, 'a ready list is taken');
+    const box = byId(hostY, 'makoRightReady');
+    assert(box.textContent.includes('3 marked ready on GitHub. Each PR\'s TLDR says whether it is READY TO MERGE.'), 'the count says it is GitHub\'s ready state, and that the TLDR holds the verdict');
+    const rows = byId(hostY, 'makoRightReadyList').all((n) => n.tagName === 'button' || n.tagName === 'BUTTON');
+    eq(rows.map((b) => b.textContent), ['#935 Read aloud: whole sentences', '#943 Morning brief retry'], 'each ready PR is a row with its number and title');
+    assert(box.textContent.includes('and 1 more on GitHub'), 'PRs past the listed ones are counted, not dropped');
+    assert(/GitHub: read \d\d:\d\d/.test(box.textContent), 'and when GitHub was read');
+    rows[0].click();
+    await new Promise((r) => setImmediate(r));
+    eq(opened, [935], 'clicking a row opens that PR');
+    openAnswer = { ok: false, reason: 'url-protocol-not-allowed' };
+    byId(hostY, 'makoRightReadyList').all((n) => n.attrs['data-pr'] === '943')[0].click();
+    await new Promise((r) => setImmediate(r));
+    assert(/Could not open #943: url-protocol-not-allowed/.test(byId(hostY, 'makoStageFindStatus').textContent), 'a refused open is said, with its reason');
+    // A failed read keeps the last list, with its time and the reason.
+    eq(sY.setRight(Object.assign({}, base, { ready: Object.assign({}, ready, { ok: false, reason: 'rate-limited' }) })), true, 'a failed read with an older list is taken');
+    const stale = byId(hostY, 'makoRightReady');
+    assert(stale.textContent.includes('GitHub: not read (rate-limited); this list is from') && byId(hostY, 'makoRightReadyList') !== null, 'the old list stays, marked with its time and the reason');
+    eq(sY.setRight(Object.assign({}, base, { ready: { ok: false, at: null, total: 0, items: [], reason: 'network-error' } })), true, 'a first read that failed is taken');
+    const never = byId(hostY, 'makoRightReady');
+    assert(never.textContent.includes('could not be read from GitHub (network-error)') && never.children[0].className.includes('mk-shark-error'), 'and shown as an error, never as nothing ready');
+    eq(sY.setRight(Object.assign({}, base, { ready: { ok: true, at, total: 0, items: [] } })), true, 'an empty list is taken');
+    assert(byId(hostY, 'makoRightReady').textContent.includes('No PR is marked ready on GitHub.'), 'and says no PR is marked ready');
+    eq(sY.setRight(Object.assign({}, base, { ready: { ok: true, at, total: 1, items: [{ number: -1, title: 'x' }] } })), false, 'a bad PR number is refused');
+    eq(sY.setRight(Object.assign({}, base, { ready: { ok: true, at, total: 0, items: [{ number: 5, title: 'x' }] } })), false, 'more rows than the count is refused');
+    eq(sY.setRight(Object.assign({}, base, { ready: { ok: true, at, total: 1, items: [{ number: 5, title: '' }] } })), false, 'an empty title is refused');
+    assert(byId(hostY, 'makoRightReady').textContent.includes('right-malformed'), 'and a refused answer shows as an error in the list too');
+    // With no open handler, rows are plain text, not buttons that do nothing.
+    const hostZ = new Node('div');
+    const sZ = B.createBrainStage({ doc, host: hostZ, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {} });
+    sZ.setRight(Object.assign({}, base, { ready }));
+    const zl = byId(hostZ, 'makoRightReadyList');
+    eq(zl.all((n) => /^button$/i.test(n.tagName)).length, 0, 'with no open handler, rows are not buttons');
+    assert(zl.textContent.includes('#935 Read aloud'), 'but still list the PRs');
+  }
   // The state lines are sentences in a plain list, not the two-column name/value grid that cut them off.
   {
     const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
