@@ -732,8 +732,13 @@ const SCENARIOS = [
         fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
         await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'open-agent-from-dialog.png'), timeout: 10000 });
       }
-      const errs = await mainErrors(m);
-      ctx.check('no [main error] line in Logs while the agent was made', errs.length === 0, errs.join(' | '));
+      // Step 1's refusal is logged twice by design (refuseLaunch in main.js: the timing line and the
+      // error line); only those two are excused, and both must be there.
+      const REFUSED = /^\[main error\] (?:\[TIMING \+\d+ms\] )?New agent refused: Name is too long \(max 80 characters, got 81\)\.$/;
+      const refusedLines = (await m.log()).split(/\r?\n/).filter((l) => REFUSED.test(l));
+      ctx.check('Logs show the too-long name\'s refusal (its timing line and its error line)', refusedLines.length === 2, refusedLines.join(' | '));
+      const errs = await mainErrors(m, [REFUSED]);
+      ctx.check('no other [main error] line in Logs while the agent was made', errs.length === 0, errs.join(' | '));
       // What step 3 compares after the restart: the whole record, and the worktree's folder and branch.
       const recBefore = JSON.stringify(rec);
       const treeBefore = tree;
