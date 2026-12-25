@@ -1,7 +1,7 @@
 # CI: the gates a contributor runs locally, on GitHub's Windows machines.
 #   app tests   -> `npm test` in app/ (the full node + Electron chain)
 #   PowerShell  -> scripts/run-pester.ps1 (every *.Tests.ps1, Pester 3.4.0)
-#   e2e smoke   -> app/e2e/first-window-smoke.js (S72), app/e2e/cut-checks.js (S74) and app/e2e/screen-fixes.js; not a required check
+#   e2e smoke   -> app/e2e/first-window-smoke.js (S72), app/e2e/cut-checks.js (S74), app/e2e/screen-fixes.js, app/e2e/remove-agent.js (#405) and app/e2e/brain-tab.js (S18); not a required check
 # Read-only token. This workflow never merges, approves, labels or pushes anything.
 # Actions are pinned to full commit SHAs (tag in the trailing comment); app/ci-hygiene.test.js
 # fails if a `uses:` line is not. The two job names are required checks on main: don't rename them.
@@ -115,6 +115,11 @@ jobs:
         working-directory: app
         timeout-minutes: 5
         run: node e2e/first-window-smoke.js --brain-tab --artifacts e2e-artifacts
+      # S96: the Connected apps screen and the apps pane, with a stand-in Claude Code (no connector).
+      - name: Apps pane smoke on Mako
+        working-directory: app
+        timeout-minutes: 5
+        run: node e2e/first-window-smoke.js --apps-pane --artifacts e2e-artifacts
       # Fix four: the four screen fixes in the real Mako (whole notes, the shark click, Finished
       # without gh, a crew pane's task), with made-up notes and agents; a picture of each goes to
       # e2e-artifacts (app/e2e/screen-fixes.js), which the last step keeps only when a step failed.
@@ -122,6 +127,19 @@ jobs:
         working-directory: app
         timeout-minutes: 6
         run: node e2e/screen-fixes.js --artifacts e2e-artifacts
+      # Issue #405 (PR #764): Remove pressed in the real Mako, with a throwaway repository and five
+      # agents (a clean one with a packages junction, an open pane, a locked one, a .env, a .asar);
+      # the disk is checked after each (app/e2e/remove-agent.js).
+      - name: Remove an agent, on disk (issue #405)
+        working-directory: app
+        timeout-minutes: 6
+        run: node e2e/remove-agent.js --artifacts e2e-artifacts
+      # S18: two real shell panes show as live nodes on the brain tab, Ctrl F finds one by what it
+      # printed, and a closed pane leaves the stage but is still found (app/e2e/brain-tab.js).
+      - name: Brain tab live nodes (S18)
+        working-directory: app
+        timeout-minutes: 5
+        run: node e2e/brain-tab.js --artifacts e2e-artifacts
       # S74: the PC checks Blue cut on 2026-12-01 (D-095), as far as a runner can (issue #388). Each
       # scenario starts the real Mako dev copy in its own temporary profile; a skipped scenario fails here.
       - name: Cut PC checks (S74)
