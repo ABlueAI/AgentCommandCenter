@@ -3123,7 +3123,9 @@ handleTrustedIpc('brain-right-read', () => {
       fs,
       openVault: () => vaultKnows.openVault(),
       // execFile's own timeout ends a git that hangs (brain-right.js also stops waiting at 30 s).
-      runGit: async (args) => (await runHelper('git', args, { cwd: __dirname, windowsHide: true, timeout: 30000 })).trim(),
+      // The first read after a start lists every merge on main (brain-right.js fromGit, issue #877):
+      // about 150 bytes each, so 32 MiB is far past the store's 5,000-merge cap.
+      runGit: async (args) => (await runHelper('git', args, { cwd: __dirname, windowsHide: true, timeout: 30000, maxBuffer: 32 * 1024 * 1024 })).trim(),
       fetch: globalThis.fetch,
       store: createMergeHistoryStore({ userDataDir: app.getPath('userData') }),
       // A source that can't be read is shown in the panel itself, by name and reason, and on
