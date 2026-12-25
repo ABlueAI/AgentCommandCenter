@@ -60,15 +60,19 @@ function offerView(records, deps) {
     .map((r) => {
       let missing = true;
       try { missing = !(typeof r.worktree === 'string' && exists(r.worktree)); } catch { missing = true; }
+      const shownStop = r.stopReason === 'unknown' ? (typeof r.lastAliveAt === 'string' ? r.lastAliveAt : null) : r.stoppedAt;
       return {
         sessionId: r.sessionId,
         role: r.role,
         worktree: r.worktree,
         startedAt: r.startedAt,
-        stoppedAt: r.stoppedAt,
+        // Mako start-up fix (3): for a pane Mako never saw stop (`unknown`, after a crash), the row's
+        // time is the last time the session was known to be alive, never the time Mako opened again;
+        // null when that isn't known, which the view shows as "unknown time".
+        stoppedAt: shownStop,
         stopReason: r.stopReason,
         worktreeMissing: missing,
-        mayBeExpired: now().getTime() - Date.parse(r.stoppedAt) > days * DAY_MS,
+        mayBeExpired: now().getTime() - Date.parse(shownStop || r.stoppedAt) > days * DAY_MS,
       };
     });
 }

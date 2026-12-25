@@ -884,23 +884,32 @@ app.whenReady().then(() => {
     safePhraseOpenError = secureStoreReason(err);
     noteCredential(`[safe-phrase] the safe phrase could not be opened (${safePhraseOpenError}); Tier 3 is refused`);
   }
-  sessionMemoryLease = sessionMemoryMod.acquireProfileLease(app.getPath('userData'));
-  // S08: a record still open now was never closed (a crash or a forced kill): close it as `unknown`.
-  // Only the profile's session memory owner can recover records left open by an interrupted run.
-  sessionMemoryCall(() => sessionMemory().closeOpen(sessionMemoryMod.STOP_REASON.UNKNOWN));
-  // S46: finished sessions archive themselves.
-  sessionMemoryCall(() => sessionMemory().archiveFinished());
-  // S76: read the Composer's event log back (only the profile's lease holder writes it) and keep the
-  // "this was running when Mako stopped" card's data. Problems go to the error log; none stops Mako.
-  composerRecovery = composerStartup({
-    userDataDir: app.getPath('userData'),
-    leaseOk: sessionMemoryLease?.ok === true,
-    leaseReason: sessionMemoryLease?.reason,
-    fencedRoles: FENCED_ROLES,
-    // Start-up runs before the window exists: noteCredential logs the line at once and queues it,
-    // and createWindow sends the queue on main-error once the page has loaded.
-    report: (line) => { console.error(line); noteCredential(line); },
-  });
+  // Mako start-up fix (1): the profile lock. One try first, so a normal start is unchanged. A busy
+  // answer usually means the Mako that was just closed is still stopping its panes, so the lock is
+  // tried again for about 10 seconds in the background (the window opens meanwhile), and the
+  // records, the Resume offer and the Composer's read-back start once it is known.
+  const firstLease = sessionMemoryMod.acquireProfileLease(app.getPath('userData'));
+  if (firstLease.ok || firstLease.reason !== sessionMemoryMod.REASON.PROFILE_BUSY) {
+    sessionMemoryLease = firstLease;
+    startSessionMemoryOwner();
+  } else {
+    sessionMemoryLease = { ok: false, reason: sessionMemoryMod.REASON.PROFILE_WAITING };
+    noteCredential('[session-memory] the profile is still locked, most likely by the Mako that was just closed; waiting up to 10 seconds for it to finish closing');
+    sessionMemoryLeaseWait = sessionMemoryMod.acquireProfileLeaseWithRetry(app.getPath('userData'))
+      .catch((error) => ({ ok: false, reason: sessionMemoryMod.REASON.PROFILE_LOCK_FAILED, cause: sessionMemoryMod.errorCause(error) }))
+      .then((lease) => {
+        sessionMemoryLease = lease;
+        if (lease.ok) tlog(`[session-memory] the profile lock was free after ${lease.tries} tries; session history and Resume are on`);
+        else if (lease.reason === sessionMemoryMod.REASON.PROFILE_BUSY) {
+          // Said once, plainly, here (queued if the window isn't up yet), not again by noteSessionMemory.
+          sessionMemoryNoticesSent.add(lease.reason);
+          sessionStartupNotice(`Session memory refused [${lease.reason}]: the old Mako is still closing after ${Math.round((lease.waitedMs || 0) / 1000)} seconds, or another Mako is open on this profile, so session history and Resume are off for this run. Close every Mako window, then open Mako again.`);
+        }
+        startSessionMemoryOwner();
+        return lease;
+      })
+      .finally(() => { sessionMemoryLeaseWait = null; });
+  }
   // K8 media-permission hardening: grant ONLY a microphone-only request ('media' with
   // mediaTypes exactly ['audio']) coming from this window's main frame at the exact
   // entry document with the trusted file: origin — the in-app Whisper dictation path.
@@ -3209,10 +3218,47 @@ let agentTokenMissingNoticeSent = false;
 // visible error channel, and the pane still starts.
 let sessionMemoryStore = null;
 let sessionMemoryLease = null;
+// Mako start-up fix (1): while the profile lock is being tried again at start-up, the promise of
+// that wait (the Resume offer waits for it); null otherwise.
+let sessionMemoryLeaseWait = null;
+// A start-up line: queued for the window before it has loaded (noteCredential), sent at once after.
+function sessionStartupNotice(line) {
+  if (win && !win.isDestroyed() && !win.webContents.isLoading()) { tlog(line); win.webContents.send('main-error', line); }
+  else noteCredential(line);
+}
+// What the lease holder does once at start-up, after the lock is known (held or refused).
+function startSessionMemoryOwner() {
+  // S08: a record still open now was never closed (a crash or a forced kill): close it as `unknown`.
+  // Only the profile's session memory owner can recover records left open by an interrupted run.
+  sessionMemoryCall(() => sessionMemory().closeOpen(sessionMemoryMod.STOP_REASON.UNKNOWN));
+  // S46: finished sessions archive themselves.
+  sessionMemoryCall(() => sessionMemory().archiveFinished());
+  // S76: read the Composer's event log back (only the profile's lease holder writes it) and keep the
+  // "this was running when Mako stopped" card's data. Problems go to the error log; none stops Mako.
+  composerRecovery = composerStartup({
+    userDataDir: app.getPath('userData'),
+    leaseOk: sessionMemoryLease?.ok === true,
+    leaseReason: sessionMemoryLease?.reason,
+    fencedRoles: FENCED_ROLES,
+    // Start-up runs before the window exists: noteCredential logs the line at once and queues it,
+    // and createWindow sends the queue on main-error once the page has loaded. After a lock wait the
+    // window may be up already, so sessionStartupNotice sends it at once then.
+    report: (line) => { console.error(line); sessionStartupNotice(line); },
+  });
+}
 // S76: { log, readBack, card } from composerStartup; S77 builds its adapters on `log`, S81 draws `card`.
 let composerRecovery = null;
 function sessionMemory() {
-  if (!sessionMemoryStore) sessionMemoryStore = sessionMemoryMod.createSessionMemoryStore({ userDataDir: app.getPath('userData') });
+  if (!sessionMemoryStore) {
+    sessionMemoryStore = sessionMemoryMod.createSessionMemoryStore({
+      userDataDir: app.getPath('userData'),
+      // Mako start-up fix (2): the store was full and held no finished record, so a closed session
+      // still offered for Resume made room for a new pane. Never silent.
+      onDropped: (dropped) => {
+        if (dropped.resumable) tlog(`[session-memory] the store holds ${sessionMemoryMod.MAX_RECORDS} sessions and none had finished, so the oldest closed one, still offered for Resume, was dropped to record a new pane`, 'error');
+      },
+    });
+  }
   return sessionMemoryStore;
 }
 const sessionMemoryNoticesSent = new Set();
@@ -3227,6 +3273,8 @@ function noteSessionMemory(res) {
   const R = sessionMemoryMod.REASON;
   const detail = reason === R.PROFILE_BUSY
     ? 'Another Mako process owns this profile’s session records. Close it, then reopen this window to use session history and Resume.'
+    : reason === R.PROFILE_WAITING
+    ? 'Mako is waiting a few seconds for the Mako that was just closed to finish closing. A Claude pane opened before then is not recorded for Resume.'
     : reason === R.PROFILE_LOCK_FAILED
       ? 'Mako could not lock session-memory-lock.sqlite in its settings folder, so session history and Resume are off for this run. Check that the folder is writable, then restart Mako.'
       : reason === R.FULL
@@ -3274,10 +3322,16 @@ function sameResumeFolder(a, b) {
   const fold = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
   return fold(a) === fold(b);
 }
-ipcMain.handle('session-resume-offer', (e) => {
+// Mako start-up fix (1): the offer waits (about 10 seconds at most) for the profile lock, so it is
+// not lost while the Mako that was just closed finishes closing.
+async function resumeOfferAfterLeaseWait() {
+  if (sessionMemoryLeaseWait) await sessionMemoryLeaseWait;
+  return sessionMemoryCall(() => sessionMemory().resumeOffer());
+}
+ipcMain.handle('session-resume-offer', async (e) => {
   const g = launcherGate.assess(e);
   if (!g.ok) return { ok: false, error: g.reason };
-  const offer = sessionMemoryCall(() => sessionMemory().resumeOffer());
+  const offer = await resumeOfferAfterLeaseWait();
   if (!offer || offer.ok !== true) return { ok: false, error: sessionResume.REASON.OFFER_UNREADABLE };
   const running = new Set(paneSessions.values());
   const rows = sessionResume.offerView(offer.records.filter((r) => !running.has(r.sessionId)), {
