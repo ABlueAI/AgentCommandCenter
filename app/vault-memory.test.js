@@ -177,6 +177,14 @@ test('core: credentials are refused in any field', () => {
   assert.deepEqual(core.findSecrets('sk-proj-' + 'b'.repeat(40)), ['OpenAI-style key']);
   assert.deepEqual(core.findSecrets('xoxb-' + '1'.repeat(12)), ['Slack token']);
   assert.deepEqual(core.findSecrets('sk-short and xoxb-short'), [], 'short look-alikes are not credentials');
+  // The private-key shapes the PEM pattern missed, from the Composer's generated list (assembled
+  // here so no key-shaped text sits in the repository).
+  for (const header of [['-----BEGIN PGP', 'PRIVATE KEY BLOCK-----'], ['---- BEGIN SSH2', 'ENCRYPTED PRIVATE KEY ----'], ['PuTTY-User-Key-File-2:', 'ssh-rsa'], ['-----BEGIN', 'PRIVATE KEY-----'], ['-----BEGIN ENCRYPTED', 'PRIVATE KEY-----']]) {
+    const t = header.join(' ');
+    assert.deepEqual(core.findSecrets(`key:\n${t}\nAAAA`), ['private key'], t);
+    assert.throws(() => core.buildNoteData({ title: 'x', task: 't', project: 'Mako', date: '2026-12-03', decisions: [`kept ${t}`] }), (e) => e.code === 'SECRET', t);
+  }
+  assert.deepEqual(core.findSecrets('a public key: -----BEGIN PUBLIC KEY-----'), [], 'a public key is not a credential');
 });
 
 test('core: text is cleaned to one bounded line without controls, bidi marks or HTML comments', () => {
@@ -186,6 +194,10 @@ test('core: text is cleaned to one bounded line without controls, bidi marks or 
   assert.equal(core.cleanLine('a <!-- hidden --!> b'), 'a b', 'a comment ended by "--!>" is removed too');
   assert.doesNotMatch(core.cleanLine('a --!> b <!-- c'), /<!--|--!?>/);
   assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', next: Array(21).fill('x') }), /At most 20/);
+  // A decision over 600 characters is refused, never cut and saved shorter.
+  assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', decisions: ['d'.repeat(601)] }), /Refused: a list item is 601 characters, over the 600 allowed.*Nothing was written/);
+  assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', next: ['n'.repeat(700)] }), /over the 600 allowed/);
+  assert.deepEqual(core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', decisions: ['d'.repeat(600)] }).data.decisions, ['d'.repeat(600)], 'exactly 600 characters is kept whole');
   assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-02-30' }), /Not a date/);
   assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', sources: ['javascript:alert(1)'] }), /https:\/\/ link/);
   assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', status: 'done' }), /--status/);
