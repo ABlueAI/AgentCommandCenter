@@ -173,7 +173,7 @@ eq(s.parkedSetTab, false, 'and the aquarium tab can\'t be selected');
 assert(s.view === 'settings' && s.settingsShown === true && s.controlShownInSettings === false, 'the Settings page opens in place of the tab');
 eq(s.focusInSettings, 'makoSettingsTitle', 'focus moves to the Settings title');
 eq(s.sections, ['Layout', 'Today\'s settings', 'Shortcuts', 'Shark', 'Quiet hours', 'Repos and emblems', 'Voice', 'Keys', 'Safe phrase'], 'the Settings page has its sections');
-eq(s.shortcutRows, 9, 'the Shortcuts section shows the one shortcut list (S19 added F8; S73 the rail favourite keys)');
+eq(s.shortcutRows, 10, 'the Shortcuts section shows the one shortcut list (S19 added F8; S73 the rail favourite keys; worker F item 2 Esc in a maximized pane)');
 eq(s.sharkRates, ['30', '60', '120', '144', 'max', 'auto'], 'S81: the Shark section offers the shark clock\'s frame rates');
 eq(s.sharkRate, '30', 'nothing saved: 30 fps');
 eq(s.sharkColours, [['Dusk', false], ['Dusk Nebula', true], ['Orion', true], ['Carina', true], ['Helix', true], ['Veil', true], ['Pillars', true], ['Rosette', true]], 'Dusk is chosen; the seven nebula looks are listed, disabled until their values come');
@@ -280,7 +280,7 @@ assert(ny.hiddenAtEnd === true, 'an exited pane leaves it too, and the strip hid
 eq(ny.ptyStart, 0, 'no PTY started');
 assert(ny.cheatButton === true, 'S19: the cheat sheet\'s "?" button is in the control room');
 assert(ny.cheatOpen === true, 'it opens the cheat sheet');
-eq(ny.cheatRows, 9, 'which lists S66\'s one shortcut list');
+eq(ny.cheatRows, 10, 'which lists S66\'s one shortcut list');
 assert(ny.cheatHasF8 === true, 'including F8');
 eq(ny.cheatFocus, 'makoCheatSheetClose', 'focus moves into the sheet');
 assert(ny.cheatClosed === true && ny.cheatFocusBack === true, 'closing it gives focus back to the "?" button');

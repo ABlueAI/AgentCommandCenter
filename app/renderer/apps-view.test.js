@@ -418,7 +418,7 @@ function harness(over = {}) {
     assert(!H.markAppsEnded({ querySelector: () => null }) && !H.markAppsEnded(null), 'header: a pane with no apps tag is left alone');
     {
       const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
-      assert(/const wasApps = appsView\.paneClosed\(id\);[^\n]*\n    const t = terms\.get\(id\);\n[^\n]*\n    if \(wasApps && t && !closed && window\.ccPaneHeader\) window\.ccPaneHeader\.markAppsEnded\(t\.pane\.querySelector\('\.term-head'\)\);/.test(appSrc),
+      assert(/const wasApps = appsView\.paneClosed\(id\);[^\r\n]*\r?\n    const t = terms\.get\(id\);\r?\n[^\r\n]*\r?\n    if \(wasApps && t && !closed && window\.ccPaneHeader\) window\.ccPaneHeader\.markAppsEnded\(t\.pane\.querySelector\('\.term-head'\)\);/.test(appSrc),
         'wiring: a pane that exits on its own marks its apps tag ended (a pane being closed is left alone)');
     }
   }
