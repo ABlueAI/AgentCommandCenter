@@ -759,14 +759,19 @@
     // S18 (brief 4.4): Archive takes a finished task off the stage; it stays in the history, so
     // Ctrl+F and the finished line still name it. Only a pane whose turn ended can be archived (a
     // closed pane has already left the stage). Archiving is kept for that one ended turn: once the
-    // pane starts a new turn, or is closed, the mark is dropped and the task shows again. Nothing is
-    // sent to the pane.
+    // pane starts a new turn the mark is dropped and the task shows again; once it is closed the
+    // mark is dropped too (the task stays in the finished line and Ctrl+F, and a pane that later
+    // reports with the same id is shown). Nothing is sent to the pane.
     function isArchived(task) {
       return st.archived.has(task.id) && task.state === 'ended' && st.archived.get(task.id) === task.since;
     }
     function archiveTask(id) {
       const task = taskById(id);
-      if (!task || task.state !== 'ended') { notice('Not archived: only a task whose turn ended can be archived (not-finished).'); render(); return { ok: false, reason: 'not-finished' }; }
+      if (!task) { notice('Not archived: that task is no longer on the stage (not-on-stage).'); render(); return { ok: false, reason: 'not-on-stage' }; }
+      // The pane as last reported (st.history keeps updating while the view is paused), so a paused
+      // view's out-of-date card never archives a pane that has started a new turn.
+      const cur = st.history.get(id);
+      if (task.state !== 'ended' || !cur || cur.state !== 'ended' || cur.since !== task.since) { notice('Not archived: only a task whose turn ended can be archived (not-finished).'); render(); return { ok: false, reason: 'not-finished' }; }
       st.archived.set(task.id, task.since);
       st.tasks = st.tasks.filter((t) => t.id !== task.id);
       st.findHits = st.findHits.filter((x) => x !== task.id);
@@ -1156,7 +1161,7 @@
       if (st.tasks.length && st.tasks.every((x) => x.status === 'unknown')) {
         cards.appendChild(h(doc, 'p', 'mk-meta mk-status-note', 'Pane status isn\'t reporting, so the stage can\'t show who needs you. Check "Claude status" in the control room\'s terminal bar.', { id: 'makoStatusNote' }));
       }
-      const finished = Array.from(st.history.values()).filter((x) => x.state === 'exited' || st.archived.has(x.id));
+      const finished = Array.from(st.history.values()).filter((x) => x.state === 'exited' || isArchived(x));
       if (finished.length) cards.appendChild(h(doc, 'p', 'mk-meta mk-finished-line', `${finished.length} finished: ${finished.slice(-4).map((x) => x.title).join(', ')}`));
       renderRight();
     }

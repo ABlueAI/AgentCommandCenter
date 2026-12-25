@@ -734,6 +734,8 @@ process.stdout.write('\nArchive: a finished task leaves the stage, stays in the 
   const nodeOf = (id) => hostA.all((n) => n.className.includes('mk-node') && n.attrs['data-task'] === id)[0] || null;
   const cardA = () => byId(hostA, 'makoBrainRight').children[0];
   const statusA = () => byId(hostA, 'makoStageFindStatus').textContent;
+  const countsA = () => byId(hostA, 'makoStageCounts').textContent;
+  const finishedA = () => { const l = hostA.all((n) => (n.className || '').includes('mk-finished-line'))[0]; return l ? l.textContent : ''; };
   pushA();
   nodeOf('done1').click();
   eq(cardA().getAttribute('data-state'), 'finished', 'a pane whose turn ended opens the finished card');
@@ -743,11 +745,19 @@ process.stdout.write('\nArchive: a finished task leaves the stage, stays in the 
   nodeOf('busy1').click();
   eq(cardA().all((n) => n.attrs['data-action'] === 'archive').length, 0, 'a working card has no Archive');
   nodeOf('done1').click();
-  cardA().all((n) => n.attrs['data-action'] === 'archive')[0].click();
+  assert(/Ready 1$/.test(countsA()), 'before Archive the finished task counts as Ready');
+  const firstArch = cardA().all((n) => n.attrs['data-action'] === 'archive')[0];
+  firstArch.click();
   eq(nodeOf('done1'), null, 'after Archive the task has no node on the stage');
+  assert(/Ready 0$/.test(countsA()), 'and it leaves the Ready count, as the stage does');
+  eq(finishedA(), '1 finished: Write the report', 'the finished line counts it once and names it');
+  // The same card's Archive clicked again: the task is no longer on the stage, and that is said.
+  firstArch.click();
+  assert(/^Not archived: that task is no longer on the stage \(not-on-stage\)/.test(statusA()), 'a second Archive on the same card is refused with its own reason');
+  assert(logsA.some((l) => /Not archived: .*not-on-stage/.test(l)), 'and the refusal is logged');
   assert(nodeOf('busy1') !== null, 'the other task stays');
   assert(byId(hostA, 'makoRightNow') !== null, 'the right panel goes back to Right now');
-  assert(/^Archived Write the report: off the stage, still in Ctrl\+F/.test(statusA()), 'the notice says what happened and that Ctrl+F still finds it');
+  assert(logsA.some((l) => /Archived Write the report: off the stage, still in Ctrl\+F/.test(l)), 'the notice said what happened and that Ctrl+F still finds it');
   eq(sentA, [], 'nothing is sent to the pane');
   eq(sA.state().tasks.map((t) => t.id), ['busy1'], 'the archived task is out of the live tasks');
   assert(hostA.all((n) => (n.className || '').includes('mk-finished-line'))[0].textContent.includes('Write the report'), 'the finished line names it (still in the history)');
@@ -763,6 +773,7 @@ process.stdout.write('\nArchive: a finished task leaves the stage, stays in the 
   liveA.done1 = pane('done1', 'working', { title: 'Write the report', statusSince: NOW - MIN });
   pushA();
   assert(nodeOf('done1') !== null, 'once the pane starts a new turn its node comes back');
+  eq(finishedA(), '', 'and the finished line no longer names it');
   liveA.done1 = pane('done1', 'turn ended', { title: 'Write the report', statusSince: NOW });
   pushA();
   assert(nodeOf('done1') !== null, 'and its next ended turn is shown, not archived');
@@ -792,6 +803,21 @@ process.stdout.write('\nArchive: a finished task leaves the stage, stays in the 
   pauseA.click();
   pushA();
   eq(nodeOf('done1'), null, 'and after Resume the same ended turn stays archived');
+  // A paused view whose card is out of date: the pane started a new turn during the pause.
+  liveA.done1 = pane('done1', 'working', { title: 'Write the report', statusSince: NOW + 90000 });
+  pushA();
+  liveA.done1 = pane('done1', 'turn ended', { title: 'Write the report', statusSince: NOW + 100000 });
+  pushA();
+  nodeOf('done1').click();
+  pauseA.click();
+  liveA.done1 = pane('done1', 'working', { title: 'Write the report', statusSince: NOW + 110000 });
+  pushA();
+  cardA().all((n) => n.attrs['data-action'] === 'archive')[0].click();
+  assert(/^Not archived: .*\(not-finished\)/.test(statusA()), 'while paused, Archive checks the pane as last reported: a new turn is refused');
+  assert(nodeOf('done1') !== null, 'and the task stays on the paused stage');
+  assert(!/Write the report/.test(finishedA()), 'and the finished line does not name a pane that is working');
+  pauseA.click();
+  pushA();
   // A task that is no longer finished when Archive is clicked is refused, and the refusal is said.
   liveA.done1 = pane('done1', 'working', { title: 'Write the report', statusSince: NOW + 2 * MIN });
   pushA();
