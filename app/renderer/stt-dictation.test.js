@@ -49,7 +49,8 @@ async function dictation(t, { decodeError, closeError, stopMode, model, emptyAud
   globalThis.dictationTestModel = t.mock.fn(model ?? (async () => ({ text: 'synthetic transcript' })));
   const stub = 'data:text/javascript,' + encodeURIComponent(
     'export const env = { backends: { onnx: { wasm: {} } } }; ' +
-    'export const pipeline = async () => { globalThis.dictationPipelineCalls = (globalThis.dictationPipelineCalls || 0) + 1; ' +
+    'export const pipeline = async (_task, _id, opts) => { globalThis.dictationPipelineCalls = (globalThis.dictationPipelineCalls || 0) + 1; ' +
+    'if (globalThis.dictationPipelineFailDevice && opts && opts.device === globalThis.dictationPipelineFailDevice) throw new Error("fixture " + opts.device + " failure"); ' +
     'if (globalThis.dictationPipelineHold) await globalThis.dictationPipelineHold; ' +
     'if (globalThis.dictationPipelineFails) throw new Error("fixture model load failure"); return globalThis.dictationTestModel; };',
   );
@@ -297,6 +298,28 @@ test('3f: Try again is refused while Video Scout uses Whisper, and the recording
   assert.equal(capture.stt.hasRetry(), true);
   finishVideo({ text: 'video words' });
   assert.equal((await video).ok, true);
+});
+
+test('3f (Codex on 33c46a7): the early load\'s WebGPU-to-WASM fallback is said at the stop, not dropped', async (t) => {
+  await loadFails(t, false);
+  globalThis.dictationPipelineFailDevice = 'webgpu';
+  t.after(() => { globalThis.dictationPipelineFailDevice = null; });
+  const capture = await dictation(t);
+  await capture.start();
+  for (let i = 0; i < 10; i++) await new Promise(setImmediate);
+  assert.equal(globalThis.dictationPipelineCalls, 2, 'webgpu failed and wasm loaded while recording');
+  assert.equal(capture.statuses.at(-1).state, 'recording', 'nothing is shown while recording');
+  const before = capture.statuses.length;
+  assert.equal(await capture.stt.toggle(), 'synthetic transcript');
+  const after = capture.statuses.slice(before);
+  assert.ok(after.some((s) => s.state === 'loading' && /webgpu unavailable — using wasm/.test(s.detail || '')), JSON.stringify(after));
+  assert.ok(after.some((s) => s.state === 'transcribing' && /wasm\/.*webgpu unavailable — using wasm/.test(s.detail || '')),
+    'the transcribing status keeps the fallback on screen');
+  // Said once: the next recording, with the model already loaded, says nothing about it.
+  await capture.start();
+  const second = capture.statuses.length;
+  assert.equal(await capture.stt.toggle(), 'synthetic transcript');
+  assert.ok(!capture.statuses.slice(second).some((s) => /unavailable — using/.test(s.detail || '')), 'not repeated');
 });
 
 test('3f: a stop during the early load waits for that same load and shows its progress', async (t) => {

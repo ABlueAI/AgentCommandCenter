@@ -75,7 +75,16 @@ function setStatus(state, detail, kept = false) { if (statusCb) try { statusCb({
 // (the recording status stays on screen); a later caller that joins it (the stop, Try again,
 // Video Scout) takes its progress and its WebGPU-to-WASM fallback notice from then on.
 let loadReporter = () => {};
+// Codex's finding on 33c46a7: the load started at recording time reports nowhere, so its WebGPU-to-
+// WASM fallback notice is kept here and said by the next caller (the stop, Try again, Video Scout),
+// even when that load had already finished. Never dropped silently.
+let heldLoadNotice = '';
+const warmReporter = (state, detail) => {
+  if (state === 'loading' && / unavailable — using /.test(detail || '')) heldLoadNotice = detail;
+};
+function takeHeldLoadNotice() { const n = heldLoadNotice; heldLoadNotice = ''; return n; }
 async function ensureModel(reportStatus = setStatus) {
+  if (reportStatus !== warmReporter && heldLoadNotice) reportStatus('loading', heldLoadNotice);
   if (asr) return asr;
   loadReporter = reportStatus;
   if (loading) return loading;
@@ -104,7 +113,8 @@ async function ensureModel(reportStatus = setStatus) {
 function warmModel() {
   if (asr || loading) return;
   warmFailure = '';
-  ensureModel(() => {}).catch((e) => { warmFailure = describeTranscriptionError(e); });
+  heldLoadNotice = '';
+  ensureModel(warmReporter).catch((e) => { warmFailure = describeTranscriptionError(e); heldLoadNotice = ''; });
 }
 
 // --- audio helpers ------------------------------------------------------------
@@ -235,7 +245,9 @@ async function stopAndTranscribe() {
 async function transcribePcm(pcm, captureNote) {
   if (loading) setStatus('transcribing', 'waiting for the speech model to finish loading…');
   const model = await ensureModel();
-  setStatus('transcribing', `Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)} · ${captureNote}…`);
+  // The early load's fallback notice stays on screen for the whole transcription.
+  const fallback = takeHeldLoadNotice();
+  setStatus('transcribing', `Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)} · ${captureNote}${fallback ? ` · ${fallback.replace(/…$/, '')}` : ''}…`);
   const out = await model(pcm, getWhisperTranscriptionOptions());
   return ((out && out.text) || '').trim();
 }
@@ -316,7 +328,8 @@ async function transcribeVideoPcm(bytes, onProgress, owner = null) {
   videoOwner = owner;
   try {
     const model = await ensureModel((_state, detail) => onProgress(detail));
-    onProgress(`Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)}`);
+    const fallback = takeHeldLoadNotice(); // already said through onProgress by ensureModel
+    onProgress(`Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)}${fallback ? ` · ${fallback.replace(/…$/, '')}` : ''}`);
     const options = getVideoWhisperOptions(pcm.length);
     const result = await transcribeInWindows(pcm, (window) => model(window, options), () => videoCancelled);
     if (result.cancelled) return { ok: false, error: 'cancelled', detail: 'transcription stopped: the run was cancelled' };
