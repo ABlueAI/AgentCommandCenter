@@ -379,6 +379,57 @@ test('PTY spawn failure releases status enrollment, closes the failed launch, an
   assert.equal(startedPaneIds.size, 0);
 });
 
+test('worker B item 9 (1): a pane in a folder Remove is working on is refused visibly, before any claim or spawn', () => {
+  const id = 'pty1';
+  const launch = { kind: 'shell', fenced: false, videoScout: false };
+  const cwd = path.resolve('fixture-terminal');
+  const ptys = new Map();
+  const pendingPaneIds = new Set([id]);
+  const startedPaneIds = new Set();
+  const operations = [];
+  const refusals = [];
+  const asked = [];
+  const reason = 'Not started: Mako is removing the agent in this folder.';
+  const start = register("ipcMain.handle('pty-start',", '// TURN ADMISSION BUDGET — THE DIRECT-INPUT CHOKEPOINT.', {
+    launcherGate: { assess: () => ({ ok: true }) },
+    ptyStartAuthority: { assess: () => ({ ok: true, launch }) },
+    isSafeOpeningPrompt: () => true,
+    refuseLaunch: (launcher, why, more) => { refusals.push([launcher, why, more]); return { ok: false, error: why }; },
+    pendingPaneIds, startedPaneIds, ptys,
+    refusePty: (_channel, error) => ({ ok: false, error }),
+    LAUNCH_KIND: { SHELL: 'shell', CLI: 'cli', ROLE: 'role' },
+    resolvePtyWorkingDirectory: () => ({ ok: true, dir: cwd }),
+    sessionResume: { checkResume: () => ({ ok: true, sessionId: null }) },
+    folderBeingRemoved: (p) => { asked.push(p); return true; },
+    PANE_FOLDER_BEING_REMOVED: reason,
+    paneSessions: new Map(),
+    sameResumeFolder: () => false,
+    admissionPlan: {}, admissionBudget: {}, VALID_ROLES: new Set(),
+    prepareAdmissionPaneLaunch: () => { operations.push(['claim']); return { ok: true, controlled: false }; },
+    controlledWebFetchLaunch: () => ({}),
+    buildAgentCommand: () => { operations.push(['build']); return ''; },
+    appsOffDefinition: (_launch, definition) => definition || { ok: true },
+    laneReceiptPart: (_lane, _launch, _id, definition) => ({ ok: true, definition, env: undefined }),
+    paneStatus: {
+      enrollPane(paneId) { operations.push(['enroll', paneId]); return { ok: true, env: {} }; },
+      releasePane(paneId) { operations.push(['release', paneId]); },
+    },
+    isAgentPane: () => false,
+    process: { env: {} }, geminiKey: null, agentGitToken: null,
+    buildPtyEnv: () => ({}),
+    tlog: () => {},
+    pty: { spawn() { operations.push(['spawn']); throw new Error('must not spawn'); } },
+    closeAfterFailedSpawn(...args) { operations.push(['close', ...args]); },
+  }).get('pty-start');
+
+  assert.deepEqual(start({}, { cwd }, id), { ok: false, error: reason });
+  assert.deepEqual(asked, [cwd], 'the resolved folder is the one asked about');
+  assert.deepEqual(refusals, [['Pane launch', reason, undefined]], 'the refusal is written to Logs');
+  assert.deepEqual(operations, [], 'nothing is claimed, built, enrolled or spawned');
+  assert.equal(ptys.size, 0);
+  assert.equal(startedPaneIds.size, 0);
+});
+
 test('#341: a command-builder refusal hands back the admission claim and refuses visibly, with no spawn', () => {
   for (const [thrown, reason, detail] of [
     [new Error('invalid-opening-prompt'), 'invalid-opening-prompt', undefined],
@@ -409,7 +460,7 @@ test('#341: a command-builder refusal hands back the admission claim and refuses
       LAUNCH_KIND: { SHELL: 'shell', CLI: 'cli', ROLE: 'role' },
       resolvePtyWorkingDirectory: () => ({ ok: true, dir: cwd }),
       sessionResume: { checkResume: () => ({ ok: true, sessionId: null }) },
-    folderBeingRemoved: () => false,   // worker B item 9 (1): no Remove running here
+      folderBeingRemoved: () => false,   // worker B item 9 (1): no Remove running here
       paneSessions: new Map(),
       sameResumeFolder: () => false,
       admissionPlan: {}, admissionBudget: budget, VALID_ROLES: new Set(['reviewer']),

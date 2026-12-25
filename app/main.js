@@ -3882,8 +3882,8 @@ function startPtyPane(e, opts, id, lane) {
     return { ok: false, error: resumeCheck.reason };
   }
   const resumeSessionId = resumeCheck.sessionId;
-  // Worker B item 9 (1): never a new pane in a folder Remove is working on; Remove looks for open
-  // panes again just before its first cut (agent-remove.js), and this closes the gap after that.
+  // Worker B item 9 (1): never a new pane in a folder Remove is working on. This refuses one from
+  // the moment Remove records the folder (onWorktree); Remove's second pane check is a backup.
   if (folderBeingRemoved(cwd)) return refuse(PANE_FOLDER_BEING_REMOVED);
   // S80 part 2: a Composer lane's pane runs under the session id its adapter minted, never one from
   // the renderer, and only for a role pane; one already running here is refused, not reused.
