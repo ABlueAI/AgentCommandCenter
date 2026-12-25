@@ -8,7 +8,7 @@ const path = require('node:path');
 const { after, test: runTest } = require('node:test');
 const vm = require('node:vm');
 const {
-  analyzeVideo, MAX_CANDIDATES, MAX_TRANSCRIPT_CHARS, frameArgs, sampleArgs, runProcess, ScoutError, parseFrameLog, differenceHash, hammingDistance,
+  analyzeVideo, formatPartialReport, MAX_CANDIDATES, MAX_TRANSCRIPT_CHARS, frameArgs, sampleArgs, runProcess, ScoutError, parseFrameLog, differenceHash, hammingDistance,
   chooseFrames, planBatches, scaledSize, estimateRun, formatEstimate, formatTime, HASH_BYTES,
 } = require('./claude-video-scout');
 const { createClaudeVideoScoutIpc } = require('./claude-video-scout-ipc');
@@ -77,6 +77,10 @@ async function fixture(t, opts = {}) {
       assert.equal(await fs.readFile(path.join(options.cwd, 'transcript.txt'), 'utf8'), opts.noAudio
         ? '[The video has no audio track.]' : ('transcript' in opts ? opts.transcript : 'Synthetic narration.'));
       claudeCalls++;
+      if (opts.claudeResultFor) {
+        const result = opts.claudeResultFor(claudeCalls);
+        if (result) return result;
+      }
       if (opts.claudeResult) return opts.claudeResult;
       return claudeOk(opts.claudeText ? opts.claudeText(claudeCalls) : report);
     }
@@ -118,6 +122,7 @@ async function fixture(t, opts = {}) {
     ...(opts.defaultTempRoot ? {} : { tempRoot: root }),
     ...(opts.removeDir ? { removeDir: opts.removeDir } : {}),
     signal: new AbortController().signal, progress: opts.progress || (() => {}),
+    ...(opts.info ? { info: opts.info } : {}),
     locate: async (name) => {
       if (name === opts.missing) return null;
       return opts.locations?.[name] ?? name;
@@ -400,6 +405,68 @@ test('more frames than one request holds go out in batches, then one merge reque
   assert.match(merge[0].text, /Synthetic\u02C6narration\./);
   assert.match(estimates[0].text, /Frames kept: 120 .*capped from 130/);
   assert.match(estimates[0].text, /Claude requests: 3 \(2 batches/);
+});
+
+// Item 3e: one late failure no longer drops the parts that already answered (and cost usage).
+const failedCall = { code: 1, stdout: '', stderr: 'fixture Claude failure' };
+const threeParts = {
+  candidates: candidatesOf(130), duration: 300, metadata: stdout({ duration: 300, live_status: 'not_live' }),
+  settings: { maxFrames: 130, framesPerRequest: 50 },
+};
+
+test('3e: a later part failing keeps the finished parts, marked incomplete, on the refusal', async (t) => {
+  const { analyze, analysisCalls, root } = await fixture(t, {
+    ...threeParts,
+    claudeText: (n) => `notes for part ${n}`,
+    claudeResultFor: (n) => (n === 3 ? failedCall : null),
+  });
+  const err = await analyze().then(() => assert.fail('the run should fail'), (e) => e);
+  assert(err instanceof ScoutError);
+  assert.equal(analysisCalls().length, 3, 'parts 1 and 2 answered, part 3 failed, no merge');
+  assert.match(err.partial, /^Incomplete report: Parts 1 to 2 of 3 finished; part 3 failed, so part 3 has no notes\./);
+  assert.match(err.partial, /not merged and not a whole report/);
+  assert.match(err.partial, /## Part 1 of 3\n\nnotes for part 1/);
+  assert.match(err.partial, /## Part 2 of 3\n\nnotes for part 2/);
+  assert.doesNotMatch(err.partial, /Part 3 of 3/);
+  assert.deepEqual(await fs.readdir(root), [], 'temporary media is still removed');
+});
+
+test('3e: a failed merge keeps every part\'s notes and says the merge failed', async (t) => {
+  const { analyze } = await fixture(t, {
+    ...threeParts,
+    claudeText: (n) => `notes for part ${n}`,
+    claudeResultFor: (n) => (n === 4 ? failedCall : null),
+  });
+  const err = await analyze().then(() => assert.fail('the run should fail'), (e) => e);
+  assert.match(err.partial, /^Incomplete report: All 3 parts finished, but merging them into one report failed\./);
+  for (const n of [1, 2, 3]) assert.match(err.partial, new RegExp(`## Part ${n} of 3\\n\\nnotes for part ${n}`));
+});
+
+test('3e: a failure before any part answered carries no partial report', async (t) => {
+  const { analyze } = await fixture(t, { ...threeParts, claudeResultFor: (n) => (n === 1 ? failedCall : null) });
+  const err = await analyze().then(() => assert.fail('the run should fail'), (e) => e);
+  assert.equal(err.partial, undefined);
+  const single = await fixture(t, { claudeResult: failedCall });
+  const singleErr = await single.analyze().then(() => assert.fail('the run should fail'), (e) => e);
+  assert.equal(singleErr.partial, undefined, 'a one-request run has no parts to keep');
+});
+
+test('3e: the partial wording for one finished part and one part left', () => {
+  assert.match(formatPartialReport(['a'], 3), /^Incomplete report: Part 1 of 3 finished; part 2 failed, so parts 2 to 3 have no notes\./);
+  assert.match(formatPartialReport(['a', 'b'], 3), /so part 3 has no notes\./);
+});
+
+test('3e: the video title from the lookup is handed to info for the Library record', async (t) => {
+  const seen = [];
+  const { analyze } = await fixture(t, {
+    metadata: stdout({ duration: 3.2, live_status: 'not_live', title: 'Fixture title' }), info: (data) => seen.push(data),
+  });
+  await analyze();
+  assert.deepEqual(seen, [{ title: 'Fixture title' }]);
+  const untitled = [];
+  const second = await fixture(t, { info: (data) => untitled.push(data) });
+  await second.analyze();
+  assert.deepEqual(untitled, [], 'no title, no call');
 });
 
 test('cancelling at the estimate sends nothing to Claude and removes temporary media', async (t) => {
