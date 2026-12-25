@@ -2,7 +2,8 @@
 // Run: node app/e2e-remove-agent.test.js
 // Issue #405: the e2e script that presses Remove in the real Mako (app/e2e/remove-agent.js) is well
 // formed and runs in CI. The script itself starts Electron, so it runs in CI's Windows e2e job, not
-// here: this checks its nine cases, main's side of it and the CI step.
+// here: this checks its fourteen cases (nine by id, five old sibling agents), main's side of it and
+// the CI step.
 
 const fs = require('fs');
 const path = require('path');
@@ -18,8 +19,11 @@ assert(R.SCENARIO.id === 'remove-agent-on-disk' && typeof R.SCENARIO.run === 'fu
 assert(JSON.stringify(R.CASES.map((c) => [c.id, c.want])) === JSON.stringify([
   ['cleanagt', 'removed'], ['paneagnt', 'refused'], ['lockagnt', 'refused'], ['envagent', 'refused'], ['asaragnt', 'removed'],
   ['outagent', 'refused'], ['rowagnta', 'removed'], ['rowagntb', 'removed'], ['rowagntc', 'removed'],
-]), 'its nine cases: a merged agent, one holding a .asar and three in a row are removed; an open pane, a lock, a .env and an ignored out/ are refused');
-assert(R.CASES.every((c) => /^[a-z][a-z2-7]{7}$/.test(c.id)), 'each case id is a valid agent id');
+  ['oldclean', 'removed'], ['oldpane', 'refused'], ['oldlock', 'refused'], ['oldenv', 'refused'], ['oldout', 'refused'],
+]), 'its fourteen cases: a merged agent, one holding a .asar and three in a row are removed; an open pane, a lock, a .env and an ignored out/ are refused; and the same for old sibling agents');
+assert(R.CASES.filter((c) => !c.old).every((c) => /^[a-z][a-z2-7]{7}$/.test(c.id)), 'each new case id is a valid agent id');
+assert(R.CASES.filter((c) => c.old).every((c) => /^[a-z0-9_][a-z0-9_-]*$/.test(c.id) && c.id.length <= 64), 'each old case id is a valid task name');
+assert(R.CASES.filter((c) => c.windowsOnly).map((c) => c.id).join() === 'oldclean', 'only the old removal, which runs scripts/remove-agent.ps1, needs Windows');
 const src = fs.readFileSync(path.join(__dirname, 'e2e', 'remove-agent.js'), 'utf8');
 assert(/symlinkSync\(dummy, path\.join\(folders\.cleanagt, 'app', 'node_modules'\), 'junction'\)/.test(src), 'case 1 plants an app/node_modules junction to a dummy folder');
 assert(/git\(\['merge', '-q', '--no-ff'[^\n]*'agent\/cleanagt'\]/.test(src) && /git\(\['commit', '-q', '-m', 'cleanagt work'\]/.test(src), 'case 1 is a merged agent: a commit of its own, merged into the default branch');
@@ -34,6 +38,18 @@ assert(/app\.on\('before-quit', \(e\) => \{\n  if \(!runningRemoves\.size\) retu
 assert(/folderBeingRemoved\(p\) \? \{ ok: false, reason: 'agent-being-removed' \} : inner\.authorize\(p\)/.test(mainSrc) && /onWorktree,\n    inProgress: removesInProgressStore\(\),\n  \}\);/.test(mainSrc),
   'branch status leaves out a folder Remove is working on, and main keeps the in-progress note in its own store');
 assert(/path\.join\(app\.getPath\('userData'\), REMOVES_IN_PROGRESS_FILE\)/.test(mainSrc), 'the in-progress note lives in userData, not beside the agent\'s folder');
+{
+  // The old path (a sibling <repo>-<task> folder): the new path's refusals run before the script,
+  // in a known repository, and the script gets the digest of Git's ignored paths.
+  const at = mainSrc.indexOf("handleTrustedIpc('remove-agent'");
+  const oldPath = mainSrc.slice(at, mainSrc.indexOf('\n});\n', at));
+  const pre = oldPath.indexOf('agentRemove.checkOldAgentFolder(');
+  const ps = oldPath.indexOf("runHelper('powershell'");
+  assert(pre > 0 && ps > pre && /if \(!pre\.ok\) return \{ ok: false/.test(oldPath), 'the old path runs checkOldAgentFolder, and stops on its refusal, before the script');
+  assert(/paneInFolder,\n/.test(oldPath.slice(pre, ps)), 'the old path checks for an open pane');
+  assert(oldPath.indexOf('knownRepo(repo)') > 0 && oldPath.indexOf('knownRepo(repo)') < pre && /cwd: authorized\.dir/.test(oldPath), 'the old path runs only in a known repository');
+  assert(/'-IgnoredDigest', pre\.ignoredDigest, '-IgnoredCount', String\(pre\.ignoredCount\)/.test(oldPath), 'the script gets the digest and count of the ignored paths Mako saw');
+}
 assert(/default_app\.asar/.test(src) && /copyFileSync\(asarSource/.test(src), 'case 5 holds a real Electron .asar file');
 assert(/\[data-act="\$\{a\}"\]/.test(src) && /clickIn\(c\.id, 'rm'\)/.test(src), 'Remove is clicked in the Agents view, not called from code');
 const ci = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8');

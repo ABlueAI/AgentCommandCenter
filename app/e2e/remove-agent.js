@@ -21,6 +21,15 @@
 //                "out/"): refused, naming out/, both files kept;
 //   7-9. rowagnta, rowagntb, rowagntc  clean, removed one right after another (Mako's own
 //                20-second branch-status read may overlap one by chance; it is not timed to).
+// Then five OLD agents, made before S73: a sibling folder alpha-<task> beside the repository, no
+// record, removed through scripts/remove-agent.ps1 after app/agent-remove.js's checkOldAgentFolder:
+//   10. oldclean  clean, every commit on a remote branch, app/node_modules a junction to the dummy
+//                 packages folder: removed (the script's digest of Git's ignored paths matches
+//                 Mako's), and every file in the dummy folder survives. Needs Windows (the script);
+//   11. oldpane   a Claude pane open in its folder: refused, "Close its pane first" (Windows);
+//   12. oldlock   locked: refused, folder kept;
+//   13. oldenv    holds a .env Git ignores: refused, naming .env, the file kept;
+//   14. oldout    holds an ignored out/ with a report in it: refused, naming out/, the file kept.
 // "Git no longer lists it" compares the path text Git prints, so it fails if the folder is still
 // listed after it is gone. Every check fails the run visibly. Case 2 needs Windows (a pane starts Windows PowerShell); off
 // Windows it says "skipped" and CI (Windows) runs it. CI runs this file in the e2e job.
@@ -31,6 +40,7 @@ const { runScenario, verdict, oneLine } = require('./cut-checks.js');
 const agentStorage = require('../agent-storage.js');
 
 const STEP_MS = 30000;
+// `old`: an agent made before S73, in the sibling folder alpha-<id> (its id is its task name).
 const CASES = Object.freeze([
   { id: 'cleanagt', want: 'removed' },
   { id: 'paneagnt', want: 'refused', says: /Close its pane first/ },
@@ -41,13 +51,18 @@ const CASES = Object.freeze([
   { id: 'rowagnta', want: 'removed' },
   { id: 'rowagntb', want: 'removed' },
   { id: 'rowagntc', want: 'removed' },
+  { id: 'oldclean', old: true, want: 'removed', windowsOnly: true },
+  { id: 'oldpane', old: true, want: 'refused', says: /Close its pane first/ },
+  { id: 'oldlock', old: true, want: 'refused', says: /Git has locked this worktree/ },
+  { id: 'oldenv', old: true, want: 'refused', says: /files Git ignores that Remove would delete: \.env/ },
+  { id: 'oldout', old: true, want: 'refused', says: /files Git ignores that Remove would delete: out\// },
 ]);
 const DUMMY_FILES = Object.freeze(['a.txt', 'b.txt', path.join('sub', 'c.txt')]);
 
 const SCENARIO = {
   id: 'remove-agent-on-disk',
   steps: [],
-  title: 'Remove, pressed in the real Mako: a merged agent with an app/node_modules junction, an open pane, a lock, a .env, a .asar, an ignored out/, three in a row',
+  title: 'Remove, pressed in the real Mako: a merged agent with an app/node_modules junction, an open pane, a lock, a .env, a .asar, an ignored out/, three in a row; and old sibling agents: clean, a pane, a lock, a .env, an ignored out/',
   async run(ctx) {
     const helpers = require('../helper-programs.js');
     const git = (args, cwd) => String(helpers.execFileSync(helpers.path('git'),
@@ -84,6 +99,13 @@ const SCENARIO = {
     const records = [];
     const folders = {};
     for (const c of CASES) {
+      if (c.old) {
+        // As the old new-agent script made them: beside the repository, branch agent/<task>, no record.
+        const dir = path.join(path.dirname(repo), `${path.basename(repo)}-${c.id}`);
+        git(['worktree', 'add', '-q', '-b', `agent/${c.id}`, dir, 'origin/main'], repo);
+        folders[c.id] = real(dir);
+        continue;
+      }
       const target = agentStorage.worktreePathFor(rootRes.root, repo, c.id);
       if (!target.ok) throw new Error(`no worktree path for ${c.id}: ${target.reason}`);
       fs.mkdirSync(path.dirname(target.dir), { recursive: true });
@@ -105,6 +127,12 @@ const SCENARIO = {
     fs.writeFileSync(path.join(folders.outagent, 'out', '.env'), 'E2E=1\n');
     fs.writeFileSync(path.join(folders.outagent, 'out', 'report.txt'), 'report\n');
     git(['worktree', 'lock', '--reason', 'e2e', folders.lockagnt], repo);
+    git(['worktree', 'lock', '--reason', 'e2e', folders.oldlock], repo);
+    fs.mkdirSync(path.join(folders.oldclean, 'app'));
+    fs.symlinkSync(dummy, path.join(folders.oldclean, 'app', 'node_modules'), 'junction');
+    fs.writeFileSync(path.join(folders.oldenv, '.env'), 'E2E=1\n');
+    fs.mkdirSync(path.join(folders.oldout, 'out'));
+    fs.writeFileSync(path.join(folders.oldout, 'out', 'report.txt'), 'report\n');
     fs.writeFileSync(path.join(folders.envagent, '.env'), 'E2E=1\n');
     const asarAt = path.join(folders.asaragnt, 'node_modules', 'electron', 'dist', 'resources');
     fs.mkdirSync(asarAt, { recursive: true });
@@ -120,39 +148,53 @@ const SCENARIO = {
     ctx.check('the path-text check sees a listed folder', CASES.every((c) => listed(folders[c.id])));
     const m = await ctx.launch({ tempDir });
     await m.page.click('.tab[data-tab="agents"]');
-    // Each card's folder line ends in its id; wait until all of them show a working Remove.
-    const cardsUp = await m.waitFor((ids) => ids.every((id) => [...document.querySelectorAll('#agentGrid .card')].some((card) => {
+    // Each card's folder line ends in its folder's name (the id, or alpha-<task> for an old agent);
+    // wait until all of them show a working Remove.
+    const nameOf = (c) => path.basename(folders[c.id]);
+    const cardsUp = await m.waitFor((names) => names.every((name) => [...document.querySelectorAll('#agentGrid .card')].some((card) => {
       const meta = card.querySelector('.meta');
       const rmBtn = card.querySelector('[data-act="rm"]');
-      return meta && /[\\/]([a-z2-7]{8})$/.test(meta.textContent) && meta.textContent.endsWith(id) && rmBtn && !rmBtn.disabled;
-    })), CASES.map((c) => c.id), `the ${CASES.length} agent cards`, STEP_MS).then(() => true, () => false);
+      const text = meta ? meta.textContent : '';
+      return /[\\/]$/.test(text.slice(0, -name.length)) && text.endsWith(name) && rmBtn && !rmBtn.disabled;
+    })), CASES.map(nameOf), `the ${CASES.length} agent cards`, STEP_MS).then(() => true, () => false);
     ctx.check(`the Agents view shows all ${CASES.length} agents with a working Remove`, cardsUp,
       JSON.stringify(await m.page.$$eval('#agentGrid .card .meta', (ns) => ns.map((n) => n.textContent))));
     if (!cardsUp) { await m.close(); return; }
-    const clickIn = (id, act) => m.page.evaluate(({ id: want, act: a }) => {
-      const card = [...document.querySelectorAll('#agentGrid .card')].find((c) => (c.querySelector('.meta') || {}).textContent.endsWith(want));
+    const clickIn = (id, act) => m.page.evaluate(({ name: want, act: a }) => {
+      const card = [...document.querySelectorAll('#agentGrid .card')].find((c) => {
+        const text = (c.querySelector('.meta') || {}).textContent || '';
+        return text.endsWith(want) && /[\\/]$/.test(text.slice(0, -want.length));
+      });
       card.querySelector(`[data-act="${a}"]`).click();
-    }, { id, act });
+    }, { name: path.basename(folders[id]), act });
 
-    // Case 2's pane: a Claude pane (the stub) in the agent's folder.
-    let paneOpen = false;
-    if (ctx.isWindows) {
-      const before = calls().length;
-      await clickIn('paneagnt', 'claude');
-      const end = Date.now() + STEP_MS;
-      while (!paneOpen && Date.now() < end) {
-        paneOpen = calls().slice(before).some((c) => { try { return real(c.cwd) === folders.paneagnt; } catch { return false; } });
-        if (!paneOpen) await new Promise((r) => setTimeout(r, 200));
+    // Cases 2 and 11's panes: a Claude pane (the stub) in the agent's folder.
+    const paneOpen = {};
+    for (const [n, id] of [[2, 'paneagnt'], [11, 'oldpane']]) {
+      paneOpen[id] = false;
+      if (!ctx.isWindows) {
+        process.stdout.write(`    - ${n}: skipped off Windows (a pane starts Windows PowerShell); CI runs it on Windows\n`);
+        continue;
       }
-      ctx.check('2: a Claude pane (the stub) runs in paneagnt\'s folder', paneOpen, JSON.stringify(calls().slice(before)));
+      const before = calls().length;
+      await clickIn(id, 'claude');
+      const end = Date.now() + STEP_MS;
+      while (!paneOpen[id] && Date.now() < end) {
+        paneOpen[id] = calls().slice(before).some((c) => { try { return real(c.cwd) === folders[id]; } catch { return false; } });
+        if (!paneOpen[id]) await new Promise((r) => setTimeout(r, 200));
+      }
+      ctx.check(`${n}: a Claude pane (the stub) runs in ${id}'s folder`, paneOpen[id], JSON.stringify(calls().slice(before)));
       await m.page.click('.tab[data-tab="agents"]');
-    } else {
-      process.stdout.write('    - 2: skipped off Windows (a pane starts Windows PowerShell); CI runs it on Windows\n');
     }
 
     const results = [];
     for (const c of CASES) {
-      if (c.id === 'paneagnt' && !paneOpen) { results.push(`${c.id}: not run`); continue; }
+      if (c.id in paneOpen && !paneOpen[c.id]) { results.push(`${c.id}: not run`); continue; }
+      if (c.windowsOnly && !ctx.isWindows) {
+        process.stdout.write(`    - ${c.id}: skipped off Windows (scripts/remove-agent.ps1 needs Windows PowerShell); CI runs it on Windows\n`);
+        results.push(`${c.id}: not run`);
+        continue;
+      }
       const dialogsBefore = m.dialogs.length;
       await clickIn(c.id, 'rm');
       // Done when an alert says why (a refusal) or the folder is gone (a removal).
@@ -173,14 +215,17 @@ const SCENARIO = {
       }
     }
     const survivors = DUMMY_FILES.filter((f) => fs.existsSync(path.join(dummy, f)) && fs.readFileSync(path.join(dummy, f), 'utf8') === f);
-    ctx.check('1: every file in the dummy packages folder the junction pointed at survives', survivors.length === DUMMY_FILES.length,
+    ctx.check('1 and 10: every file in the dummy packages folder the junctions pointed at survives', survivors.length === DUMMY_FILES.length,
       `${survivors.length} of ${DUMMY_FILES.length}`);
+    ctx.check('13: the old agent\'s .env file is still there', fs.existsSync(path.join(folders.oldenv, '.env')));
+    ctx.check('14: the report in the old agent\'s ignored out/ is still there', fs.existsSync(path.join(folders.oldout, 'out', 'report.txt')));
     ctx.check('4: the .env file is still there', fs.existsSync(path.join(folders.envagent, '.env')));
     ctx.check('6: the .env and the report in the ignored out/ are still there',
       fs.existsSync(path.join(folders.outagent, 'out', '.env')) && fs.existsSync(path.join(folders.outagent, 'out', 'report.txt')));
     const notes = (() => { try { return JSON.parse(fs.readFileSync(path.join(ctx.userData(), 'agent-removes-in-progress.json'), 'utf8')).folders; } catch (e) { return e.code === 'ENOENT' ? [] : null; } })();
     ctx.check('no remove left its in-progress note', Array.isArray(notes) && notes.length === 0, JSON.stringify(notes));
-    ctx.check('3: the locked agent is still locked', /locked/.test(git(['worktree', 'list', '--porcelain'], repo)));
+    const lockedCount = (git(['worktree', 'list', '--porcelain'], repo).match(/^locked/gm) || []).length;
+    ctx.check('3 and 12: both locked agents are still locked', lockedCount === 2, `${lockedCount} locked`);
     ctx.check('every agent\'s branch is kept', CASES.every((c) => git(['branch', '--list', `agent/${c.id}`], repo) !== ''));
     process.stdout.write(`    results on disk:\n${results.map((r) => `      ${r}\n`).join('')}`);
     if (ctx.opts.artifactsDir) {
@@ -190,7 +235,9 @@ const SCENARIO = {
     ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
     await m.close();
     // Unlock, so the scenario's folder can be removed afterwards.
-    try { git(['worktree', 'unlock', folders.lockagnt], repo); } catch { /* the temp folder is removed anyway */ }
+    for (const id of ['lockagnt', 'oldlock']) {
+      try { git(['worktree', 'unlock', folders[id]], repo); } catch { /* the temp folder is removed anyway */ }
+    }
   },
 };
 

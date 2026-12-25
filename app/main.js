@@ -11,6 +11,9 @@ const helpers = require('./helper-programs');
 const gitHardening = require('./git-hardening');
 const ghHardening = require('./gh-hardening');
 const crypto = require('crypto');
+// The one load of `net` (app/no-network-listener.test.js): injected into the pane-status pipe and the
+// Composer's dispatch pipe, both named pipes, never a TCP port.
+const nodeNet = require('net');
 const os = require('os');
 // prebuilt ConPTY — powers in-app terminals. Its spawn is wrapped only to note the folder each pane
 // starts in (issue #405: Remove refuses while a pane is open in an agent's folder), so the pinned
@@ -189,7 +192,7 @@ const sessionMemoryMod = require('./session-memory');
 // S76: the Composer's event log, read back at start-up into the restart-recovery card's data.
 const { composerStartup } = require('./composer/startup');
 const { createComposerLogIpc } = require('./composer/log-ipc');
-const { createVaultKnows } = require('./composer/vault-knows');
+const { createVaultKnows, projectFromDefaultConfig: vaultProjectFromDefaultConfig } = require('./composer/vault-knows');
 const { createTopics } = require('./composer/topics');
 const { createKnowsIpc } = require('./composer/knows-ipc');
 const { createDailyNotes, readUsageFile } = require('./composer/daily-notes');
@@ -206,6 +209,16 @@ const { createGeminiKeyIpc } = require('./gemini-key-ipc');
 // S79: the safe phrase (Tier 3's approval): scrypt hash in safeStorage, its Settings box and window.
 const safePhraseMod = require('./composer/safe-phrase');
 const { createHelloVerifier } = require('./composer/windows-hello');
+const { createLaneLauncher } = require('./composer/lane-launch');
+const { createLanePtyStart } = require('./composer/lane-pty-start');
+const { createLanePaneCalls } = require('./composer/lane-pane-calls');
+const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
+const { workerDenyRules } = require('./composer/dispatch-policy');
+const { createReceiptStore } = require('./composer/receipt-store');
+const { createComposerApp } = require('./composer/composer-app');
+const { createInjectionDetector } = require('./composer/llm-guard/detector');
+const { createSecretMasker } = require('./composer/llm-guard/secrets');
+const { createLlmGuard } = require('./composer/llm-guard/guard');
 const { createSafePhraseIpc } = require('./safe-phrase-ipc');
 // S95: the build mode switch (per-repository mode, its store and its two IPC channels).
 const { createBuildModeStore } = require('./build-mode-store');
@@ -505,7 +518,7 @@ function validateVideoUrl(url) {
 const SETTING_KEYS = new Set([
   'projectsRoot', 'selectedRepo', 'theme', 'ttsVoice', 'ttsSpeed', 'authority',
   'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince', 'uiSharkFrameRate', 'uiSharkView', 'agentGroupsOpen',
-  'railFavourites',
+  'railFavourites', 'uiSharkGlow',
 ]);
 // S73: which collapsed groups of the agent list are open (app/renderer/agent-list.js GROUP_ORDER).
 const AGENT_LIST_GROUPS = ['automatic', 'other', 'finished'];
@@ -519,6 +532,16 @@ function validRailFavourites(v) {
   return Array.isArray(v) && v.length <= 64
     && v.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 1024)
     && new Set(v).size === v.length;
+}
+// The shark's inner glow: its centre and edge colours and its strength, 0 to 200 percent of Dusk's
+// (the same shape as validSharkGlow in app/renderer/shell-nav.js). Checked when it is saved, not
+// when settings.json is read: like the shark's other look keys, a bad hand edit there falls back
+// to Dusk's glow in the renderer with a Logs line, and never stops the rest of Mako reading the file.
+function validSharkGlow(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 3
+    && typeof v.hot === 'string' && /^#[0-9a-f]{6}$/.test(v.hot)
+    && typeof v.deep === 'string' && /^#[0-9a-f]{6}$/.test(v.deep)
+    && Number.isInteger(v.strength) && v.strength >= 0 && v.strength <= 200;
 }
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 const defaultSettings = () => ({ projectsRoot: DEFAULT_PROJECTS_ROOT, selectedRepo: '' });
@@ -976,7 +999,7 @@ app.whenReady().then(() => {
     cmdExe: paneStatusShim.resolveCmdExe(process.env),
     reporterPath: path.join(__dirname, 'pane-status', 'pane-status-reporter.js'),
     currentRuntimePath: process.execPath,
-    net: require('net'),
+    net: nodeNet,
     crypto,
     randomToken: () => crypto.randomBytes(32).toString('hex'),
     // Dependency A. Probe the provider inside a system PowerShell with the pane's flags and
@@ -1017,6 +1040,11 @@ app.whenReady().then(() => {
       const delivered = paneStatusPublishers.publishView(view);
       paneStatusNotifications.observe(view);
       needsYouTaskbar.observe(view);
+      // S80 part 2, step 4c: a Composer lane pane's new state goes to the dispatch core
+      // (composer/lane-pane-calls.js stateChange; composerApp ignores it until it is built and logs
+      // any failure itself). Every other pane answers null here.
+      const laneChange = lanePaneCalls.stateChange(view);
+      if (laneChange) composerApp.onPaneState(laneChange.paneId, laneChange.state);
       return delivered; // Keep renderer-delivery accounting independent of OS toast delivery.
     },
     publishSetupState: paneStatusPublishers.publishSetupState,
@@ -1477,6 +1505,9 @@ handleTrustedIpc('save-settings', async (partial) => {
       (char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
     const suffix = unknownKey.length > 80 ? ' (truncated)' : '';
     throw new Error(reportIpcRefusal('save-settings', `unknown-setting ${name}${suffix}`));
+  }
+  if (Object.hasOwn(partial, 'uiSharkGlow') && !validSharkGlow(partial.uiSharkGlow)) {
+    throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
   }
   const file = settingsPath();
   const current = readSettings(file);
@@ -2072,15 +2103,37 @@ handleTrustedIpc('remove-agent', async (req) => {
     if (win && !win.isDestroyed()) win.webContents.send('main-error', msg);
     return { ok: false, error: msg };
   }
+  // The repository must be a known one, as for a remove by id; the script then runs in it.
+  const known = knownRepo(repo);
+  if (!known.ok) return { ok: false, error: reportIpcRefusal('remove-agent', known.error) };
+  const authorized = launcherAuthorizer.authorize(known.repo, { repoRootsOnly: true });
+  if (!authorized.ok) return { ok: false, error: reportIpcRefusal('remove-agent', authorized.reason) };
+  // The new path's refusals first (app/agent-remove.js): a file Git ignores other than packages,
+  // caches and logs, a hidden local edit, a lock, an open Mako pane, a folder that is a link or not
+  // this repository's worktree. Before this, the script deleted ignored files (an .env, out/,
+  // media/) without a word and never asked whether a pane was open in the folder.
+  const pre = await agentRemove.checkOldAgentFolder({
+    repoDir: authorized.dir,
+    task,
+    git: (args, cwd, env) => runHelper('git', args, { cwd, env, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }),
+    listWorktrees: listGitWorktrees,
+    folderKey,
+    realpath: (p) => fs.realpathSync.native(p),
+    paneInFolder,
+  });
+  if (!pre.ok) return { ok: false, error: reportIpcRefusal('remove-agent', sliceWhole(cleanLogLine(pre.error), REMOVE_RECORDED_REASON_MAX)) };
   // Never forced. remove-agent.ps1 removes a worktree only when that loses nothing (no uncommitted
   // or untracked file, no commit missing from every remote branch); otherwise it removes nothing and
-  // exits 3 with a plain-words reason naming the counts, which is shown to the user as is. The
-  // branch is never deleted. There is deliberately no "remove anyway" path (see the PR's TLDR).
+  // exits 3 with a plain-words reason naming the counts, which is shown to the user as is. It is
+  // given the digest of Git's ignored paths seen above, and refuses if they changed before it cuts a
+  // link (a file saved during its own checks). The branch is never deleted. There is deliberately no
+  // "remove anyway" path (see the PR's TLDR).
   const script = path.join(SCRIPTS_DIR, 'remove-agent.ps1');
   try {
     await runHelper('powershell', [
       '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', task, '-GitExe', helpers.path('git'),
-    ], { cwd: repo, windowsHide: true });
+      '-IgnoredDigest', pre.ignoredDigest, '-IgnoredCount', String(pre.ignoredCount),
+    ], { cwd: authorized.dir, windowsHide: true });
   } catch (error) {
     return { ok: false, error: reportIpcRefusal('remove-agent', removeAgentRefusalReason(error)) };
   }
@@ -2998,6 +3051,9 @@ const vaultKnows = createVaultKnows({
   now: () => new Date(),
   getVaultDir: () => loadSettings().vaultDir || '',
   getRepoDecisionsFile: () => path.join(__dirname, '..', 'docs', 'DECISIONS.md'),
+  // S48's project folder for this app's notes (issue #743): the `projects` map in vault-memory.json,
+  // else AgentCommandCenter. Read on every panel load, so a config change shows without a restart.
+  getProject: () => vaultProjectFromDefaultConfig(fs),
 });
 const vaultTopics = createTopics({
   fs,
@@ -3070,7 +3126,9 @@ handleTrustedIpc('brain-right-read', () => {
       fs,
       openVault: () => vaultKnows.openVault(),
       // execFile's own timeout ends a git that hangs (brain-right.js also stops waiting at 30 s).
-      runGit: async (args) => (await runHelper('git', args, { cwd: __dirname, windowsHide: true, timeout: 30000 })).trim(),
+      // The first read after a start lists every merge on main (brain-right.js fromGit, issue #877):
+      // about 150 bytes each, so 32 MiB is far past the store's 5,000-merge cap.
+      runGit: async (args) => (await runHelper('git', args, { cwd: __dirname, windowsHide: true, timeout: 30000, maxBuffer: 32 * 1024 * 1024 })).trim(),
       fetch: globalThis.fetch,
       store: createMergeHistoryStore({ userDataDir: app.getPath('userData') }),
       // A source that can't be read is shown in the panel itself, by name and reason, and on
@@ -3355,6 +3413,161 @@ function refusePty(channel, reason) {
   return { ok: false, error: reason };
 }
 
+// S80 part 2, step 3b: a Composer lane's pane. The dispatch core's Claude adapter asks `lanes` for a
+// pane; main sends the window only the request's id (`composer-lane-open`), and the renderer calls
+// pty-start naming it, with nothing but the terminal size. lane-pty-start.js checks the sender,
+// claims the request once, builds the opts in main (lane-pty-opts.js) and starts the pane through
+// startPtyPane below, so every check an ordinary pane passes runs on those opts too. The core that
+// calls lanes.launch is composerApp below, which nothing starts yet (#839's TLDR), so no request is made.
+const lanes = createLaneLauncher({
+  requestPane: (msg) => {
+    if (!win || win.isDestroyed()) return { ok: false, reason: 'no window to open it in' };
+    // S10: Maximum never runs a Claude agent on this PC (authority-level.js), so a lane is refused
+    // here at once by name, never sent to the window, which would route it to a cloud session.
+    let level = null;
+    try { level = loadSettings().authority; } catch { return { ok: false, reason: 'the authority level could not be read' }; }
+    if (level === 'maximum') return { ok: false, reason: 'Maximum: no local Claude pane for a Composer lane' };
+    win.webContents.send('composer-lane-open', msg);
+    return { ok: true };
+  },
+});
+// S80 part 2, step 4a: the adapter's write and status on a lane's pane, and only on panes
+// lane-pty-start.js started for a lane (composer/lane-pane-calls.js). The write goes through the
+// one production PTY write primitive, so the admission budget's direct-input block holds; the status
+// is pane-status's own view, mapped onto the dispatch contract's states.
+const lanePaneCalls = createLanePaneCalls({
+  readStore: (paneId, since) => laneReceiptStore().read(paneId, since),
+  writeDirect: (paneId, data) => {
+    const res = admissionPtyBoundary.writeDirect(paneId, data);
+    if (res && res.ok) touchPaneSession(paneId);
+    return res;
+  },
+  viewFor: (paneId) => (paneStatus.registry ? paneStatus.registry.viewFor(paneId) : null),
+});
+const lanePtyStart = createLanePtyStart({
+  lanes,
+  onStarted: (paneId, fields) => lanePaneCalls.noteLanePane(paneId, fields),
+  senderRefusal: (e) => ipcSenderRefusal('pty-start', e),
+  repoDir: (name) => (railRepoNames().includes(name) ? path.join(loadSettings().projectsRoot, name) : null),
+  validRoles: VALID_ROLES,
+  fencedRoles: FENCED_ROLES,
+  start: startPtyPane,
+  // Per-lane worktrees come with S80 part 2b; until then every lane is refused by name.
+  worktrees: false,
+  log: (line) => tlog(line, 'error'),
+});
+// S80 part 2, step 3c: the one Composer, built from the launcher above (composer/composer-app.js):
+// LLM Guard on the injection detector and the masker, the dispatch core with `launch: lanes.launch`,
+// and the dispatch pipe serving only that core. Nothing builds or starts it at Mako's start-up:
+// composerApp.start() is called only when the Composer pane is about to start, which waits for
+// #733's launch line. Step 4a wires the write path and the pane's state (lanePaneCalls above), and
+// step 4b the receipt read (laneReceiptStore below; each lane pane's MAKO_RECEIPT_FILE and Stop hook
+// come from laneReceiptPart in startPtyPane).
+function composerEventKind(event) {
+  const k = event && (event.kind || event.type);
+  return typeof k === 'string' && /^[a-z][a-z0-9_.-]{0,39}$/.test(k) ? k : 'unnamed';
+}
+// S80 part 2, step 4b: a lane pane's receipt (composer/lane-receipt.js, receipt-hook.js). The hook is
+// read once at start-up and runs from a copy in user data, as the connected-apps guard does: Claude
+// Code's node can't read a file inside the packaged app, and an edit to the tracked file while Mako
+// runs can't change the hook a worker uses. Missing or unreadable: every lane's launch refuses
+// visibly (lane-receipt-failed, with the reason in Logs), never a worker whose receipt can't arrive.
+const RECEIPT_HOOK = path.join(__dirname, 'composer', 'receipt-hook.js');
+let receiptHookSource = null;
+let receiptHookSourceError = null;
+try { receiptHookSource = fs.readFileSync(RECEIPT_HOOK); }
+catch (error) { receiptHookSourceError = (error && error.code) || 'error'; }
+let receiptHookCopy = null;
+function laneReceiptsDir() { return path.join(app.getPath('userData'), RECEIPTS_FOLDER); }
+function receiptHookPath() {
+  if (receiptHookCopy && fs.existsSync(receiptHookCopy)) return receiptHookCopy;
+  if (!receiptHookSource || !receiptHookSource.length) throw new Error(`receipt-hook.js could not be read at start-up (${receiptHookSourceError || 'empty'})`);
+  const dir = path.join(app.getPath('userData'), 'mako-receipt-hook');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `receipt-hook-${crypto.randomBytes(8).toString('hex')}.js`);
+  fs.writeFileSync(file, receiptHookSource, { flag: 'wx' });
+  receiptHookCopy = file;
+  return file;
+}
+// startPtyPane's receipt part: for a lane's pane only (an unfenced role pane with a tier), the role
+// definition with the receipt Stop hook and the tier's worker deny rules added to its one --settings
+// (every hook and rule already there kept) and the
+// pane's MAKO_RECEIPT_FILE for buildPtyEnv. A record left from an earlier run under the same pane id
+// is removed first. Any other pane gets its definition back unchanged and no receipt file.
+function laneReceiptPart(lane, launch, id, definition) {
+  if (!lane) return { ok: true, definition, env: undefined };
+  if (launch.kind !== LAUNCH_KIND.ROLE || launch.fenced === true || launch.videoScout === true) return { ok: false, reason: 'lane-receipt-not-a-worker' };
+  if (lane.tier !== 1 && lane.tier !== 2 && lane.tier !== 3) return { ok: false, reason: 'lane-tier-missing' };
+  try {
+    const node = helpers.resolve('node');
+    if (!node || node.ok !== true) throw new Error(`node was not found (${(node && node.reason) || 'no reason'})`);
+    const dir = laneReceiptsDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const r = laneReceiptLaunch({ receiptsDir: dir, paneId: id, nodePath: node.exe, hookPath: receiptHookPath() });
+    try { fs.unlinkSync(r.file); } catch (error) { if (!error || error.code !== 'ENOENT') throw error; }
+    // The lane's tier picks its worker's deny rules (dispatch-policy.js workerDenyRules): the
+    // safe-phrase file for every tier, and the sensitive paths for Tier 1 and 2.
+    const settings = withDenyRules(
+      withStopHook(definition && definition.settings ? definition.settings : undefined, r.settings),
+      workerDenyRules(lane.tier));
+    return { ok: true, definition: { ...(definition || { ok: true, roleArg: null }), settings }, env: r.env };
+  } catch (error) {
+    tlog(`[composer] lane receipt refused: ${boundedDetail(`${(error && error.name) || 'Error'}: ${(error && error.message) || 'no message'}`)}`, 'error');
+    return { ok: false, reason: 'lane-receipt-failed' };
+  }
+}
+// The receipt store reads only a lane pane's own file (receipt-store.js), made on first use, since
+// userData is set only after app ready.
+let laneReceiptStoreInstance = null;
+function laneReceiptStore() {
+  if (!laneReceiptStoreInstance) {
+    laneReceiptStoreInstance = createReceiptStore({
+      fs,
+      fileFor: (paneId) => (lanePaneCalls.isLanePane(paneId) ? receiptFileFor(laneReceiptsDir(), paneId) : null),
+    });
+  }
+  return laneReceiptStoreInstance;
+}
+const composerApp = createComposerApp({
+  net: nodeNet,
+  platform: process.platform,
+  log: (line) => tlog(line, 'error'),
+  makeGuard: () => createLlmGuard({
+    detector: createInjectionDetector({ spawnImpl: helpers.spawn, scriptPath: path.join(__dirname, 'composer', 'llm-guard', 'detector-child.js') }),
+    masker: createSecretMasker(),
+  }),
+  getEventLog: () => (composerRecovery && composerRecovery.log
+    ? { log: composerRecovery.log, records: (composerRecovery.readBack && composerRecovery.readBack.records) || [] }
+    : null),
+  getSafePhrase,
+  paneCalls: { write: lanePaneCalls.write, status: lanePaneCalls.status, readReceipt: lanePaneCalls.readReceipt },
+  launch: (req) => lanes.launch(req),
+  mintSessionId: () => crypto.randomUUID(),
+  fencedRoles: FENCED_ROLES,
+  repos: railRepoNames,
+  buildMode: (repo) => getBuildModeStore().effective(repo),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  // Until S81 draws them in the brain tab, Logs name each warning and event by its kind only: their
+  // text can quote a worker, so it stays in the Composer's event log, never in Logs.
+  notify: (event) => tlog(`[composer] LLM Guard: ${composerEventKind(event)}`, 'error'),
+  onEvent: (event) => tlog(`[composer] event: ${composerEventKind(event)}`),
+  onNotDelivered: () => tlog('[composer] a brief was not delivered (the event log has the details)', 'error'),
+  // S80 part 2, step 4: the lane watch's tick (composer-app.js WATCH_TICK_MS), only while the Composer
+  // runs; unref'd, so it never keeps Mako open.
+  watchTimer: {
+    set: (fn, ms) => { const h = setInterval(fn, ms); if (h && typeof h.unref === 'function') h.unref(); return h; },
+    clear: (h) => clearInterval(h),
+  },
+});
+// S80 part 2, step 5: LLM Guard's "Try again" button and the warning's state, each on its own fixed
+// IPC call (never the name a warning's action carries: guard.js DETECTOR_DOWN_ACTION's `call` is a
+// label, not a channel). Neither takes an argument from the renderer.
+handleTrustedIpc('composer-detector-retry', () => composerApp.retryDetector());
+handleTrustedIpc('composer-detector-status', () => composerApp.detectorStatus());
+// S80 part 2: Blue's approval from the plan card, its own fixed IPC call (sender checked first).
+// composerApp.approve checks every field and answers a refusal; nothing draws the card yet (S81).
+handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));
+
 // ---- S96: THE APPS PANE ----------------------------------------------------------------------
 // Claude Code in a Mako-owned folder with only the apps ticked for the selected project, their read
 // and draft tools, and S99's guard on every `mcp__` call (app/apps-pane.js, app/connector-launch.js,
@@ -3535,7 +3748,17 @@ ipcMain.on('pty-release', (e, id) => {
   if (!pendingPaneIds.delete(id)) refusePty('pty-release', 'unknown-reservation');
 });
 
-ipcMain.handle('pty-start', (e, opts, id) => {
+ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {
+  // The sender is checked here first, for both paths, with the reason the launch authority gives;
+  // startPtyPane's own launch authority and lane-pty-start.js still check it again.
+  const sender = launcherGate.assess(e);
+  if (!sender.ok) return refusePty('pty-start', sender.reason);
+  return laneRequestId === undefined
+    ? startPtyPane(e, opts, id, null) : lanePtyStart.handle(e, opts, id, laneRequestId);
+});
+// `lane` is null for every pane the renderer starts; only lane-pty-start.js passes one, after its
+// own claim, and it carries only the lane's session id (a UUID lane-pty-opts.js checked).
+function startPtyPane(e, opts, id, lane) {
   // Sender trust and classification precede filesystem reads, claims, and process startup.
   const authorized = ptyStartAuthority.assess(e, opts);
   if (!authorized.ok) {
@@ -3658,6 +3881,10 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     return { ok: false, error: resumeCheck.reason };
   }
   const resumeSessionId = resumeCheck.sessionId;
+  // S80 part 2: a Composer lane's pane runs under the session id its adapter minted, never one from
+  // the renderer, and only for a role pane; one already running here is refused, not reused.
+  const laneSessionId = lane && launch.kind === LAUNCH_KIND.ROLE ? lane.sessionId : null;
+  if (laneSessionId && new Set(paneSessions.values()).has(laneSessionId)) return refuse('lane-session-running');
   // Main-owned CLI/script launches keep the flags required by the tool shims.
   const args = ['-NoLogo', '-ExecutionPolicy', 'Bypass', '-NoExit'];
   if (launch.videoScout) {
@@ -3695,6 +3922,10 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     }
     args.push(...geminiArgs);
   }
+  // S80 part 2, step 4b: a lane's pane gets its receipt file and Stop hook (laneReceiptPart).
+  const laneReceipt = laneReceiptPart(lane, launch, id, definition);
+  if (!laneReceipt.ok) return refuse(laneReceipt.reason);
+  definition = laneReceipt.definition;
   // S96: connected apps off for every Claude Code this pane starts (app/connector-launch.js).
   definition = appsOffDefinition(launch, definition);
   if (!definition.ok) return refuse(definition.reason);
@@ -3717,7 +3948,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   });
   // S08: every Claude pane (a role pane, or a bare `claude` CLI pane) gets a main-minted session ID.
   // S09: a checked resume keeps the record's own ID instead.
-  const claudeSessionId = resumeSessionId
+  const claudeSessionId = resumeSessionId || laneSessionId
     || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === 'claude'))
       ? crypto.randomUUID() : null);
   if (!launch.videoScout) {
@@ -3776,6 +4007,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     agentGit: agentPane,
     agentGitToken,
     roleDefinition: definition,
+    laneReceipt: laneReceipt.env,
   });
   let p;
   const envMode = fencedRole ? 'fenced-tier-1' : 'unfenced-current';
@@ -3879,7 +4111,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   const switchMode = modeToSwitchTo(launch);
   if (switchMode) tlog(`pty-start: renderer switches the pane to ${switchMode} after start (#510)`);
   return { ok: true, id, switchMode };
-});
+}
 // TURN ADMISSION BUDGET — THE DIRECT-INPUT CHOKEPOINT.
 //
 // Every ordinary route into a PTY converges here: `term.onData` (typing), the clipboard consumer's
