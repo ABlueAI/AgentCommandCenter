@@ -368,6 +368,34 @@ section('the tree');
   assert(JSON.stringify(buildTree(s.list().records)) === JSON.stringify(t2.tree), 'buildTree is the same tree from the same records');
 }
 
+section('the docs say the tree is not shown while no app file reads it (issue #878)');
+{
+  // tree() is built and tested above, but until an app file outside the tests calls it, the brain
+  // tab's history and Ctrl+F don't show it, and the doc and this module's header must say so.
+  const appDir = __dirname;
+  const callers = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { walk(full); continue; }
+      if (!e.name.endsWith('.js') || e.name.endsWith('.test.js') || full === path.join(appDir, 'merge-history.js')) continue;
+      const text = fs.readFileSync(full, 'utf8');
+      if (/\.tree\(\s*\)|\bbuildTree\s*\(/.test(text)) callers.push(path.relative(appDir, full));
+    }
+  };
+  walk(appDir);
+  const doc = fs.readFileSync(path.join(appDir, '..', 'docs', 'MERGE-HISTORY.md'), 'utf8');
+  const header = fs.readFileSync(path.join(appDir, 'merge-history.js'), 'utf8').split('\n').slice(0, 12).join('\n');
+  if (callers.length === 0) {
+    assert(/not shown yet/.test(doc) && /#878/.test(doc), 'docs/MERGE-HISTORY.md says the tree is not shown yet, citing issue #878');
+    assert(!/builds the tree the brain tab's history and Ctrl\+F read/.test(doc), 'docs/MERGE-HISTORY.md no longer says the brain tab and Ctrl+F read the tree');
+    assert(/not shown yet/.test(header) && /#878/.test(header), "merge-history.js's header says the tree is not shown yet, citing issue #878");
+  } else {
+    assert(true, 'the tree is read by ' + callers.join(', ') + ': update this check and the doc together');
+  }
+}
+
 section('a store needs its folder');
 {
   let threw = false;
