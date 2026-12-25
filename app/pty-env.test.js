@@ -29,6 +29,7 @@ const IDENTITY_POISON = Object.freeze({
 });
 const RESERVED_CANONICAL_NAMES = Object.freeze([
   'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB',
+  'ENABLE_CLAUDEAI_MCP_SERVERS',
   'BLUE_HELM_PANE_STATUS_PIPE',
   'BLUE_HELM_PANE_STATUS_PANE_REF',
   'GEMINI_API_KEY',
@@ -278,6 +279,7 @@ const PANE_ENV = {
 };
 const ALWAYS_RESERVED_ENV_NAMES = [
   'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB',
+  'ENABLE_CLAUDEAI_MCP_SERVERS',
   'BLUE_HELM_PANE_STATUS_PIPE',
   'BLUE_HELM_PANE_STATUS_PANE_REF',
 ];
@@ -372,6 +374,7 @@ process.stdout.write('\n-- fenced construction --\n');
   deepEqual(env, {
     ...expectedAmbient,
     CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
+    ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
     ...PANE_ENV,
   }, 'a fenced environment is exactly Tier 1 plus explicit scrub and pane-status injection');
   assert(env.Path === BASE_ENV.Path && !Object.prototype.hasOwnProperty.call(env, 'PATH'),
@@ -444,7 +447,9 @@ process.stdout.write('\n-- case collisions and unknown omission --\n');
       ? { GEMINI_API_KEY: 'main-gemini' }
       : canonical === 'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB'
         ? { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1' }
-        : { [canonical]: PANE_ENV[canonical] };
+        : canonical === 'ENABLE_CLAUDEAI_MCP_SERVERS'
+          ? { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }
+          : { [canonical]: PANE_ENV[canonical] };
     const caseEnv = buildPtyEnv({
       baseEnv: casePoison,
       fencedRole: false,
@@ -477,6 +482,7 @@ process.stdout.write('\n-- case collisions and unknown omission --\n');
   });
   deepEqual(regressionEnv, {
     CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
+    ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
     GEMINI_API_KEY: 'regression-main-gemini',
     ...PANE_ENV,
   }, 'all eight named non-ASCII platform aliases are absent for the single printable-ASCII-name rule');
@@ -485,9 +491,9 @@ process.stdout.write('\n-- case collisions and unknown omission --\n');
       `${entry.label} regression name is absent from unfenced output`);
   }
   const sparse = buildPtyEnv({ baseEnv: {}, fencedRole: true, videoScout: false, paneStatusEnv: {} });
-  deepEqual(sparse, { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1' }, 'missing allowlisted entries are not invented');
+  deepEqual(sparse, { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1', ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }, 'missing allowlisted entries are not invented');
   const sparseUnfenced = buildPtyEnv({ baseEnv: null, fencedRole: false, videoScout: false, paneStatusEnv: {} });
-  deepEqual(sparseUnfenced, { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1' },
+  deepEqual(sparseUnfenced, { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1', ENABLE_CLAUDEAI_MCP_SERVERS: 'false' },
     'invalid base input is normalized to an empty object on the unfenced path too');
 }
 
@@ -592,7 +598,7 @@ process.stdout.write('\n-- controlled WebFetch mode (main-issued, fenced only, e
   // A mode can never displace the forced scrub.
   const fenced = buildPtyEnv({ baseEnv: {}, fencedRole: true, videoScout: false, paneStatusEnv: {},
     webFetchMode: CONTROLLED_WEBFETCH.origin });
-  deepEqual(fenced, { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1', [KEY]: CONTROLLED_WEBFETCH.origin },
+  deepEqual(fenced, { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1', ENABLE_CLAUDEAI_MCP_SERVERS: 'false', [KEY]: CONTROLLED_WEBFETCH.origin },
     'a controlled fenced pane gets exactly the scrub and the mode from an empty base');
 }
 
@@ -710,6 +716,7 @@ for (const role of ALL_ROLES) {
     // names survive, and every ASCII-case variant of a main-owned name is removed before composition.
     const expected = {
       CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
+      ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
       ...PANE_ENV,
       ...omitReservedWindowsEnv(admissionConfig.stripAdmissionEnv(BASE_ENV), ALWAYS_RESERVED_ENV_NAMES),
     };
@@ -724,6 +731,7 @@ for (const role of ALL_ROLES) {
   });
   const videoExpected = {
     CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
+    ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
     GEMINI_API_KEY: 'main-issued-gemini',
     ...PANE_ENV,
     ...omitReservedWindowsEnv(admissionConfig.stripAdmissionEnv(BASE_ENV), [
@@ -744,6 +752,7 @@ for (const [label, opts] of [
   });
   const expected = {
     CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
+    ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
     ...PANE_ENV,
     ...omitReservedWindowsEnv(admissionConfig.stripAdmissionEnv(BASE_ENV), ALWAYS_RESERVED_ENV_NAMES),
   };
@@ -775,6 +784,7 @@ process.stdout.write('\n-- libuv proxy, production node-pty inheritance, and neg
   const negativeControlEnv = {
     ...copyAllowedWindowsEnv(BASE_ENV, [...FENCED_ENV_ALLOWLIST, 'ANTHROPIC_API_KEY']),
     CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
+    ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
   };
   const negativeObserved = observedChildEnv(negativeControlEnv);
   assert(negativeObserved.ok && negativeObserved.env.ANTHROPIC_API_KEY === POISON.ANTHROPIC_API_KEY,
@@ -810,7 +820,8 @@ process.stdout.write('\n-- libuv proxy, production node-pty inheritance, and neg
 
       const observedNames = Array.isArray(measured.nodePtyFenced.names) ? measured.nodePtyFenced.names : [];
       const observedTier1Names = observedNames.filter((name) =>
-        foldAscii(name) !== foldAscii('CLAUDE_CODE_SUBPROCESS_ENV_SCRUB'));
+        foldAscii(name) !== foldAscii('CLAUDE_CODE_SUBPROCESS_ENV_SCRUB')
+        && foldAscii(name) !== foldAscii('ENABLE_CLAUDEAI_MCP_SERVERS'));
       const builtTier1Folded = measured.fencedTier1Names.map(foldAscii).filter(Boolean).sort();
       const observedTier1Folded = observedTier1Names.map(foldAscii).filter(Boolean).sort();
       const added = observedTier1Folded.filter((name) => !builtTier1Folded.includes(name));
@@ -862,7 +873,13 @@ process.stdout.write('\n-- production main-process wiring --\n');
   deepEqual(mainFencedRoles, [...FENCED_ROLES],
     'the complete-role matrix stays synchronized with main.js FENCED_ROLES');
   const spawnMatches = mainSrc.match(/\bpty\.spawn\(/g) || [];
-  assert(spawnMatches.length === 1, 'main.js has exactly one pty.spawn sink');
+  // S96: two sinks, each with its own environment from buildPtyEnv: pty-start, and the apps pane
+  // (apps-pane-open), which starts Claude Code directly with the apps pane's Tier 1 environment.
+  assert(spawnMatches.length === 2, 'main.js has exactly two pty.spawn sinks: pty-start and the apps pane');
+  const appsSink = mainSrc.slice(mainSrc.indexOf("handleTrustedIpc('apps-pane-open'"), mainSrc.indexOf("ipcMain.handle('pty-reserve'"));
+  assert(/const env = buildPtyEnv\(\{ baseEnv: process\.env, fencedRole: false, videoScout: false, paneStatusEnv: \{\}, appsPane: true \}\);/.test(appsSink)
+    && /pty\.spawn\(prepared\.exe, prepared\.args, \{[^}]*env \}\)/.test(appsSink) && (appsSink.match(/\bpty\.spawn\(/g) || []).length === 1,
+  'S96: the apps pane sink receives its own buildPtyEnv output (Tier 1, no token, apps-pane entries)');
   // FENCE COMPLETION re-anchor. The fence decision is no longer RE-DERIVED from renderer fields at
   // this sink; it is the single main-owned classification computed once by the pty-start authority.
   // The intent of this assertion is unchanged and its guarantee is STRICTLY STRONGER: the positive
