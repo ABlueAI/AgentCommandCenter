@@ -107,7 +107,7 @@ async function main() {
     assert(/if \(!credentialNoticesFlushed \|\| !win \|\| win\.isDestroyed\(\)\) return false;/.test(now) && !/isLoading/.test(now)
       && /if \(!sendStartupNoticeNow\(line\)\) noteCredential\(line\);/.test(now),
       'a start-up line is queued until the page has loaded, then sent at once');
-    assert(/function flushCredentialNotices\(send\) \{\n  credentialNoticesFlushed = true;/.test(main)
+    assert(/function flushCredentialNotices\(send\) \{\r?\n  credentialNoticesFlushed = true;/.test(main)
       && /once\('did-finish-load', \(\) => flushCredentialNotices\(/.test(main),
       'the flag is set where the queue is sent, once the page has loaded');
     const offer = main.slice(main.indexOf("ipcMain.handle('session-resume-offer'"), main.indexOf("ipcMain.handle('session-resume-dismiss'"));
