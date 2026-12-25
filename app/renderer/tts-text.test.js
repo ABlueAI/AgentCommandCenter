@@ -3,7 +3,7 @@
 // exact functions tts.js speaks with: wrapped terminal lines join into one sentence, and a dot
 // inside "Mako 1.1" or "app/main.js" never cuts it.
 
-import { cleanText, chunksOf, MAX_CHUNK_CHARS } from './tts-text.js';
+import { cleanText, chunksOf, spokenCost, MAX_SPOKEN_COST } from './tts-text.js';
 import { readFileSync } from 'node:fs';
 
 let passed = 0, failed = 0;
@@ -59,20 +59,65 @@ eq(speak('It ran (twice.) Then "it stopped." Done.'), ['It ran (twice.)', 'Then 
   'a sentence ending in .) or ." is cut after the closing mark');
 
 process.stdout.write('\nno chunk passes the voice model\'s limit\n');
+const fits = (cs) => cs.every((c) => spokenCost(c) <= MAX_SPOKEN_COST);
+// Blue's evening merge line: on the 300-character cap this was one chunk of about 631 sound
+// tokens, past the model's 510, so the last numbers were never spoken.
+const prList = Array.from({ length: 20 }, (_, i) => `#${901 + i}`).join(', ');
+const mergeLine = `Merge order: ${prList}`;
+const hashes = Array.from({ length: 10 }, (_, i) => `${'fadef59531f7faf60ec835b5d3d36da9e6d8622'}${i}`).join(' ');
+const dates = Array.from({ length: 20 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')} 09:${String(i * 3).padStart(2, '0')} UTC`).join(', ');
 {
+  const mc = speak(mergeLine);
+  eq(mc.length > 1 && fits(mc), true, 'the merge-order line with 20 PR numbers is cut into chunks that fit the spoken budget');
+  eq(mc.slice(0, -1).every((c) => c.endsWith(',')), true, 'and it is cut after a comma, between two numbers');
+  eq(mc.join(' '), mergeLine, 'and every number is spoken, in order');
+  const hc = speak(hashes);
+  eq(fits(hc) && hc.join(' ') === hashes, true, 'commit hashes are cut at spaces, each chunk within the budget, nothing lost');
+  const dc = speak(dates);
+  eq(fits(dc) && dc.join(' ') === dates, true, 'dates with times are cut within the budget, nothing lost');
+  eq(speak('Merge order: #901, then #902.'), ['Merge order: #901, then #902.'], 'a short line with numbers stays one chunk');
   const words = Array.from({ length: 400 }, (_, i) => `word${i}`);
   const long = words.join(' ');
   const chunks = speak(long);
-  eq(chunks.every((c) => c.length <= MAX_CHUNK_CHARS) && chunks.length > 1, true, `a long paragraph with no punctuation is cut into chunks of at most ${MAX_CHUNK_CHARS} characters`);
+  eq(fits(chunks) && chunks.length > 1, true, 'a long paragraph with no punctuation is cut into chunks that fit the budget');
   eq(chunks.join(' ').split(' '), words, 'and together the chunks hold every word, in order');
+  const prose = 'The builder updates the summary and marks the change ready once the checks are green and no finding is open '.repeat(6).trim();
+  const pc = speak(prose);
+  eq(pc.every((c) => c.length >= 150) || pc.length === 1, true, 'plain prose still makes long chunks (no needless pauses)');
   const commas = Array.from({ length: 60 }, (_, i) => `item number ${i}`).join(', ');
   const cc = speak(commas);
-  eq(cc.slice(0, -1).every((c) => c.endsWith(',')) && cc.every((c) => c.length <= MAX_CHUNK_CHARS), true, 'a long list is cut after a comma, not inside a phrase');
-  const noSpace = 'x'.repeat(MAX_CHUNK_CHARS * 2 + 5);
-  eq(speak(noSpace).map((c) => c.length), [MAX_CHUNK_CHARS, MAX_CHUNK_CHARS, 5], 'text with no space at all is cut at the cap, nothing lost');
-  const emoji = 'a' + '𝐀'.repeat(MAX_CHUNK_CHARS); // a letter made of two code units
+  eq(cc.slice(0, -1).every((c) => c.endsWith(',')) && fits(cc), true, 'a long list is cut after a comma, not inside a phrase');
+  const noSpace = '7'.repeat(100);
+  const nc = speak(noSpace);
+  eq(nc.join('') === noSpace && nc.length > 1 && fits(nc), true, 'digits with no space at all are cut where the budget ends, nothing lost');
+  const emoji = 'a' + '𝐀'.repeat(300); // a letter made of two code units
   const ec = chunksOf(emoji);
-  eq(ec.join('') === emoji && ec.every((c) => !/[\ud800-\udbff]$/.test(c) && !/^[\udc00-\udfff]/.test(c)), true, 'a hard cut never splits a two-unit character (an emoji or 𝐀) in two');
+  eq(ec.join('') === emoji && ec.length > 1 && ec.every((c) => !/[\ud800-\udbff]$/.test(c) && !/^[\udc00-\udfff]/.test(c)), true, 'a hard cut never splits a two-unit character (an emoji or 𝐀) in two');
+}
+
+// The estimate checked against the voice model's own phonemizer (a kokoro-js dependency in
+// app/node_modules; its tokens are the phoneme string's characters). In CI it must load.
+process.stdout.write('\nmeasured with the phonemizer\n');
+{
+  let phonemize = null;
+  try { ({ phonemize } = await import('phonemizer')); } catch (err) {
+    if (process.env.CI) { process.stderr.write(`  ✗ FAIL: the phonemizer did not load in CI: ${err.message}\n`); failed++; }
+    else process.stdout.write(`  - SKIPPED (not in CI): the phonemizer did not load (${err.message}); run npm ci in app/\n`);
+  }
+  if (phonemize) {
+    const all = [mergeLine, hashes, dates, 'The plan for Mako 1.1 is on main, and the change is in app/main.js.']
+      .flatMap((t) => speak(t));
+    let worst = 0, under = [];
+    for (const c of all) {
+      const tokens = (await phonemize(c, 'en-us')).join(' ').length;
+      worst = Math.max(worst, tokens);
+      if (tokens > spokenCost(c)) under.push(`${tokens} > ${spokenCost(c)}: ${c}`);
+    }
+    eq(worst < 500, true, `every chunk of the merge line, hashes and dates is under 500 sound tokens (worst ${worst})`);
+    eq(under, [], 'the estimate is never below the measured count on these lines');
+    const whole = (await phonemize(mergeLine, 'en-us')).join(' ').length;
+    eq(whole > 510, true, `the whole merge line is past the model's 510 (${whole}), so the cut is needed`);
+  }
 }
 
 process.stdout.write('\npieces with no letter or digit are not spoken\n');
