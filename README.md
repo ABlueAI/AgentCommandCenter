@@ -31,8 +31,8 @@ claude
 ..\agent-command-center\scripts\remove-agent.ps1 -Task search-bar
 ```
 
-(WSL2 / bash equivalents: `scripts/new-agent.sh`, `scripts/list-agents.sh`,
-`scripts/remove-agent.sh`.)
+(WSL2 / bash equivalents: `scripts/new-agent.sh` and `scripts/list-agents.sh`. Removing a worktree
+has no bash script: use `remove-agent.ps1`, which checks the folder before Git removes it.)
 
 ## Third-party files
 Files listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) are not covered by this repo's MIT

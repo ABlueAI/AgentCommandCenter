@@ -46,8 +46,8 @@ Worktrees isolate work; **you still have to merge it**. The reviewed path:
 3. Open a PR on GitHub, review the **diff yourself**, run/confirm tests.
 4. Merge the PR (human gate — never auto-merge auth/payments/data changes).
 5. Back in the main folder: `git pull`, then run [`remove-agent.ps1`](../scripts/remove-agent.ps1) with
-   `-Task <task>` (PowerShell) or [`remove-agent.sh`](../scripts/remove-agent.sh) with
-   `<task>` (Bash) and delete the branch.
+   `-Task <task>` (PowerShell; there is no bash version, so the checks it makes before Git removes
+   the folder always run) and delete the branch.
 
 ## Gotchas
 - **Don't** create a worktree *inside* the repo folder — put it as a **sibling** (`../`),

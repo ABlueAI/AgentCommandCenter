@@ -69,9 +69,6 @@ source "$@"
         @{ Script = 'new-agent.sh'; Label = 'a Windows device name'; Arguments = @('con'); Expected = 'Windows reserved device name' }
         @{ Script = 'new-agent.sh'; Label = 'a base Git could read as an option'; Arguments = @('create-task', '--upload-pack=evil'); Expected = 'Base must be' }
         @{ Script = 'new-agent.sh'; Label = 'a base with a space'; Arguments = @('create-task', 'main extra'); Expected = 'Base must be' }
-        @{ Script = 'remove-agent.sh'; Label = 'a task name with a path'; Arguments = @('..'); Expected = 'Task name may contain only' }
-        @{ Script = 'remove-agent.sh'; Label = 'a Windows device name'; Arguments = @('nul'); Expected = 'Windows reserved device name' }
-        @{ Script = 'remove-agent.sh'; Label = 'an unknown option'; Arguments = @('remove-task', '--forcce'); Expected = 'Unknown option' }
     ) {
         param($Script, $Label, $Arguments, $Expected)
         $target = Join-Path $here $Script
@@ -89,21 +86,13 @@ source "$@"
         ((Get-Content -LiteralPath $log -ErrorAction Stop) -join ', ') | Should Be "rev-parse --show-toplevel, worktree add -b agent/$long ${repo}-$long main"
     }
 
-    It 'remove-agent.sh still accepts --force' {
-        # TestDrive is shared by every It in this Describe, so this case uses its own task folder.
-        [void](New-Item -ItemType Directory -Path "${repo}-force-task" -ErrorAction Stop)
-        $target = Join-Path $here 'remove-agent.sh'
-        $output = & $bash --noprofile --norc $launcher.Replace('\', '/') $log.Replace('\', '/') $repo 0 $target.Replace('\', '/') 'force-task' '--force'
-        $LASTEXITCODE | Should Be 0
-        ((Get-Content -LiteralPath $log -ErrorAction Stop) -join ', ') | Should Be "rev-parse --show-toplevel, worktree remove --force ${repo}-force-task"
-    }
-
-    It 'requests removal without force and preserves the branch' {
-        [void](New-Item -ItemType Directory -Path "${repo}-remove-task" -ErrorAction Stop)
-        $target = Join-Path $here 'remove-agent.sh'
-        $output = & $bash --noprofile --norc $launcher.Replace('\', '/') $log.Replace('\', '/') $repo 0 $target.Replace('\', '/') 'remove-task'
-        $LASTEXITCODE | Should Be 0
-        ($output -join "`n") | Should Match 'Branch agent/remove-task still exists'
-        ((Get-Content -LiteralPath $log -ErrorAction Stop) -join ', ') | Should Be "rev-parse --show-toplevel, worktree remove ${repo}-remove-task"
+    It 'has no bash Remove: remove-agent.sh is gone and no guide sends Blue to it' {
+        # Removing a worktree goes only through remove-agent.ps1 (and Mako's Remove), whose checks
+        # run before Git removes the folder; the bash copy skipped them and had --force.
+        Test-Path -LiteralPath (Join-Path $here 'remove-agent.sh') | Should Be $false
+        $root = Split-Path -Parent $here
+        foreach ($doc in @('README.md', 'docs/WORKTREE-CHEATSHEET.md')) {
+            (Get-Content -LiteralPath (Join-Path $root $doc) -Raw -ErrorAction Stop) | Should Not Match 'remove-agent\.sh'
+        }
     }
 }
