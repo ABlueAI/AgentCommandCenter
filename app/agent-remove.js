@@ -192,16 +192,53 @@ async function findLinks(dir, { fsImpl = nodeFs, pathImpl = nodePath, maxEntries
   return links;
 }
 
+/** Whether a link target names a network or device path (\\host\share, //host, \\?\UNC\...). */
+function isNetworkTarget(t) { return /^[\\/]{2}/.test(String(t)); }
+
 /**
  * What a link or junction points at, read before it is cut, so it can be put back exactly:
  * 'dir', 'file', or null when the target can't be read (dangling, or an error such as EACCES).
  * Issue #818.
+ *
+ * The target is never followed by the operating system: the path is walked one folder at a time
+ * with lstat, and every link on the way (the link itself, a link it leads to, or a linked folder in
+ * the middle of its target) is read with readlink and checked before Mako goes on. A link that
+ * leads, directly or through another link, to a network or device path, or to another drive than
+ * the link's own, is never followed, so Mako never connects to a host to read a kind: its kind stays
+ * unknown. So does a chain of more than `maxHops` links.
  */
-function linkKind(abs, { fsImpl = nodeFs } = {}) {
-  // A link to a network or device path (\\host\share, //host, \\?\UNC\...) is never followed: on
-  // Windows that would make Mako connect to the host. Its kind stays unknown.
-  try { if (/^[\\/]{2}/.test(String(fsImpl.readlinkSync(abs)))) return null; } catch { return null; }
-  try { return fsImpl.statSync(abs).isDirectory() ? 'dir' : 'file'; } catch { return null; }
+function linkKind(abs, { fsImpl = nodeFs, pathImpl = nodePath, maxHops = 40 } = {}) {
+  const win = pathImpl.sep === '\\';
+  const rootOf = (p) => pathImpl.parse(p).root;
+  const sameRoot = (a, b) => (win ? a.toLowerCase() === b.toLowerCase() : a === b);
+  const partsOf = (p) => p.slice(rootOf(p).length).split(/[\\/]+/).filter(Boolean);
+  const start = pathImpl.resolve(String(abs));
+  const root = rootOf(start);
+  if (isNetworkTarget(root)) return null;
+  let rest = partsOf(start);
+  let at = root;
+  let hops = 0;
+  try {
+    while (rest.length) {
+      const next = pathImpl.join(at, rest.shift());
+      const st = fsImpl.lstatSync(next);
+      if (st.isSymbolicLink()) {
+        hops += 1;
+        if (hops > maxHops) return null;
+        const t = String(fsImpl.readlinkSync(next));
+        if (isNetworkTarget(t)) return null;
+        const to = pathImpl.resolve(at, t);   // a relative target is read from the link's own folder
+        if (isNetworkTarget(to) || !sameRoot(rootOf(to), root)) return null;
+        rest = partsOf(to).concat(rest);
+        at = root;
+        continue;
+      }
+      if (!rest.length) return st.isDirectory() ? 'dir' : 'file';
+      if (!st.isDirectory()) return null;
+      at = next;
+    }
+  } catch { return null; }
+  return null;   // the walk ended on the drive root itself, which no link Mako cuts leads to
 }
 
 /**
@@ -293,7 +330,7 @@ function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath
     } catch (e) { undo(rel, abs, e, made); }
   }
   for (const { rel, abs, kind } of back) {
-    try { if (linkKind(abs, { fsImpl }) !== kind) throw new Error('other kind'); }
+    try { if (linkKind(abs, { fsImpl, pathImpl }) !== kind) throw new Error('other kind'); }
     catch (e) { undo(rel, abs, e, true); }
   }
   return failed;
@@ -582,7 +619,7 @@ async function run({
     for (const rel of links) {
       if (tracked.has(rel)) continue;   // off Windows only: Git made it, and Git removes it as a link
       const abs = pathImpl.join(worktree, ...rel.split('/'));
-      toCut.push({ rel, abs, kind: linkKind(abs, { fsImpl }) });
+      toCut.push({ rel, abs, kind: linkKind(abs, { fsImpl, pathImpl }) });
     }
     for (const { rel, abs, kind } of toCut) {
       const target = unlinkOnly(abs, { fsImpl, platform });

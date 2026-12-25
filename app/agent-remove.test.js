@@ -769,6 +769,36 @@ function deps(record, over = {}) {
       assert(rm.linkKind('C:\\wt\\x', { fsImpl: unc }) === null, 'a link to a network path is never followed to read its kind');
       const uncSlash = Object.assign({}, fakeFs, { readlinkSync: () => '//host/share', statSync: () => { throw new Error('followed'); } });
       assert(rm.linkKind('/wt/x', { fsImpl: uncSlash }) === null, 'nor one written with forward slashes');
+      // Codex's P1 on 54174e2: a link that reaches a network path through another link, a linked
+      // folder in its target, or another drive is never followed either. A fake Windows file system
+      // where each path is a link, a folder or a file; every path Mako touches is recorded.
+      {
+        const touched = [];
+        const winFs = (table) => ({
+          lstatSync: (p) => {
+            touched.push(p);
+            const e = table[p.toLowerCase()];
+            if (!e) throw Object.assign(new Error('no such path'), { code: 'ENOENT' });
+            return { isSymbolicLink: () => e.link !== undefined, isDirectory: () => e.dir === true };
+          },
+          readlinkSync: (p) => table[p.toLowerCase()].link,
+          statSync: () => { throw new Error('followed by the operating system'); },
+        });
+        const base = { 'c:\\wt': { dir: true }, 'c:\\main': { dir: true }, 'c:\\main\\nm': { dir: true }, 'c:\\main\\f.txt': {} };
+        const kindOf = (extra) => { touched.length = 0; return rm.linkKind('C:\\wt\\x', { fsImpl: winFs(Object.assign({}, base, extra)), pathImpl: w }); };
+        const neverLeft = () => touched.every((p) => /^c:\\/i.test(p));
+        assert(kindOf({ 'c:\\wt\\x': { link: 'C:\\wt\\y' }, 'c:\\wt\\y': { link: '\\\\host\\share' } }) === null && neverLeft(),
+          'a link to a link to a network path is never followed');
+        assert(kindOf({ 'c:\\wt\\x': { link: 'C:\\wt\\y\\sub' }, 'c:\\wt\\y': { link: '\\\\?\\UNC\\host\\share' } }) === null && neverLeft(),
+          'nor a link whose target passes through a linked folder that leads to a network path');
+        assert(kindOf({ 'c:\\wt\\x': { link: 'Z:\\share' } }) === null && neverLeft(),
+          'nor a link to another drive, which may be a mapped network drive');
+        assert(kindOf({ 'c:\\wt\\x': { link: 'y' }, 'c:\\wt\\y': { link: 'x' } }) === null, 'a loop of links gives an unknown kind, not a hang');
+        assert(kindOf({ 'c:\\wt\\x': { link: '..\\main\\nm' } }) === 'dir', 'a relative link to a local folder reads as a folder');
+        assert(kindOf({ 'c:\\wt\\x': { link: 'C:\\wt\\y' }, 'c:\\wt\\y': { link: 'c:\\MAIN\\f.txt' } }) === 'file', 'a chain of local links to a file reads as a file');
+        assert(kindOf({ 'c:\\wt\\x': { link: 'C:\\main\\gone' } }) === null, 'a dangling link gives an unknown kind');
+        assert(kindOf({ 'c:\\wt\\x': { link: 'C:\\main\\f.txt\\deeper' } }) === null, 'a target that runs through a file gives an unknown kind');
+      }
       const stuck = [];
       const cannotCut = fake({
         statSync: () => ({ isDirectory: () => false }),
