@@ -63,7 +63,7 @@
 
     function ticked() {
       const list = el('appsList');
-      if (!list) return [];
+      if (!list || typeof list.querySelectorAll !== 'function') return [];
       return Array.from(list.querySelectorAll('input[type="checkbox"]')).filter((b) => b.checked).map((b) => b.getAttribute('data-app'));
     }
 
