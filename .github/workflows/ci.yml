@@ -16,9 +16,13 @@ on:
 permissions:
   contents: read
 
+# Only pull request runs cancel each other (a newer push to the same PR replaces the old run). Runs
+# on main never cancel: each one says whether that merge left main green, and each gets its own
+# group (the commit is in the name), because GitHub drops a waiting run when a newer one queues in
+# the same group even without cancel-in-progress.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   app:

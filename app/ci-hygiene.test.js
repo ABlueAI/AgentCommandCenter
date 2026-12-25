@@ -197,5 +197,16 @@ assert(Object.values(allowScripts || {}).length > 0 && Object.values(allowScript
 assert(scripts && scripts.test === 'node run-tests.js',
   'npm test invokes the discovery runner directly and propagates its exit code');
 
+// Several merges within minutes must each get a CI run on main, so a red main shows which one broke
+// it: only pull request runs cancel, and a run on main has its commit in its group's name.
+{
+  const block = (ci.match(/^concurrency:\r?\n((?:[ \t]+.*\r?\n)+)/m) || [])[1] || '';
+  assert(/cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/.test(block),
+    'ci.yml cancels only pull request runs, never a run on main');
+  assert(/group: ci-\$\{\{ github\.ref \}\}\$\{\{ github\.event_name != 'pull_request' && format\('-\{0\}', github\.sha\) \|\| '' \}\}/.test(block),
+    'ci.yml puts the commit in the group name for runs that are not pull requests, so a waiting run on main is not dropped');
+  assert(!/cancel-in-progress: true/.test(block), 'ci.yml no longer cancels every run in its group');
+}
+
 process.stdout.write(`\nci-hygiene: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

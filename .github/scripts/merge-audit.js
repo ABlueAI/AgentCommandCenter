@@ -89,6 +89,28 @@ async function auditPush({ shas, human, agents = AGENT_LOGINS, api }) {
   return problems;
 }
 
+// A push that takes commits off main (a force-push, or a ruleset bypass that rewrites history) can
+// carry no new commits at all, so auditPush, which checks only the pushed commits, sees nothing. This
+// reads the push event itself: an alert when GitHub marks it forced, or when the old top of main
+// (`before`) is no longer an ancestor of the new top (`after`). Anything it can't check (no forced
+// flag, no old top, a compare that fails or answers something else) throws, so the run fails.
+//   api.compareStatus(base, head) -> GitHub's compare status: 'ahead', 'identical', 'behind' or 'diverged'
+const SHA = /^[0-9a-f]{40}$/;
+async function auditHistory({ forced, before, after, api }) {
+  if (typeof forced !== 'boolean') throw new Error('merge audit: the push event has no forced flag, so a force-push could not be checked');
+  if (!SHA.test(String(before)) || /^0+$/.test(before)) throw new Error("merge audit: the push event has no old top of main, so lost commits could not be checked");
+  if (!SHA.test(String(after))) throw new Error('merge audit: the push event has no new top of main');
+  const problems = [];
+  if (forced) problems.push(`main was force-pushed (from ${before.slice(0, 7)} to ${after.slice(0, 7)}).`);
+  const status = await api.compareStatus(before, after);
+  if (status === 'behind' || status === 'diverged') {
+    problems.push(`Commit ${before.slice(0, 7)}, the top of main before this push, is no longer in main's history: commits were taken off main.`);
+  } else if (status !== 'ahead' && status !== 'identical') {
+    throw new Error(`merge audit: can't tell whether ${before.slice(0, 7)} is still in main's history (compare said ${JSON.stringify(status)})`);
+  }
+  return problems;
+}
+
 // Adapter from actions/github-script's `github` client. Every list is paginated except
 // recentPrsIntoMain, which reads the 100 most recently updated closed PRs: a PR that just merged is
 // among them, and a commit it misses still alerts.
@@ -102,7 +124,9 @@ function githubApi(github, { owner, repo }) {
       (await github.paginate(github.rest.pulls.listCommits, { owner, repo, pull_number, per_page: 100 })).map((c) => c.sha),
     getPr: async (pull_number) => (await github.rest.pulls.get({ owner, repo, pull_number })).data,
     prReviews: (pull_number) => github.paginate(github.rest.pulls.listReviews, { owner, repo, pull_number, per_page: 100 }),
+    compareStatus: async (base, head) =>
+      (await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${base}...${head}`, per_page: 1 })).data.status,
   };
 }
 
-module.exports = { auditPush, githubApi };
+module.exports = { auditPush, auditHistory, githubApi };

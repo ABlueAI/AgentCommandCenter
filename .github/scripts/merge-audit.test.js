@@ -4,7 +4,7 @@
 // The merge audit alerts on any commit that reached main outside a PR merged into main, and on PRs
 // merged by someone other than Blue or without his approval. Fixtures model GitHub's REST answers.
 
-const { auditPush, githubApi } = require('./merge-audit');
+const { auditPush, auditHistory, githubApi } = require('./merge-audit');
 const logins = require('./agent-logins');
 
 let passed = 0, failed = 0;
@@ -309,6 +309,48 @@ const merged = '2026-10-18T18:18:40Z';
     eq(await api.recentPrsIntoMain(), [{ number: 39 }], 'recentPrsIntoMain returns the PR list');
     eq(seen[3][1], { owner: 'o', repo: 'r', state: 'closed', base: 'main', sort: 'updated', direction: 'desc', per_page: 100 },
       'recentPrsIntoMain asks for the newest closed PRs into main');
+  }
+
+  // A push that takes commits off main: the pushed commits alone can't show it, so the audit also
+  // reads the push's forced flag and checks that the old top of main is still in the new history.
+  {
+    const A = 'a'.repeat(40), B = 'b'.repeat(40);
+    const asked = [];
+    const api = (status) => ({ compareStatus: async (base, head) => { asked.push([base, head]); return status; } });
+    eq(await auditHistory({ forced: false, before: A, after: B, api: api('ahead') }), [], 'an ordinary push (old top still in the history) raises nothing');
+    eq(asked[0], [A, B], 'the old top is compared with the new top');
+    const forced = await auditHistory({ forced: true, before: A, after: B, api: api('ahead') });
+    assert(forced.length === 1 && /force-pushed/.test(forced[0]), 'a forced push alerts even when no commit was lost');
+    for (const status of ['behind', 'diverged']) {
+      const lost = await auditHistory({ forced: false, before: A, after: B, api: api(status) });
+      assert(lost.length === 1 && lost[0].includes(A.slice(0, 7)) && /no longer in main's history/.test(lost[0]), `old top not an ancestor (${status}) alerts and names it`);
+    }
+    const both = await auditHistory({ forced: true, before: A, after: B, api: api('diverged') });
+    eq(both.length, 2, 'a forced push that drops commits gives both alerts');
+    eq(await auditHistory({ forced: false, before: A, after: A, api: api('identical') }), [], 'a push that leaves main where it was raises nothing');
+    const throwsWith = async (args, re, label) => {
+      let err = null;
+      try { await auditHistory(args); } catch (e) { err = e; }
+      assert(err && re.test(err.message), label);
+    };
+    await throwsWith({ forced: undefined, before: A, after: B, api: api('ahead') }, /forced flag/, 'a push with no forced flag fails the run');
+    await throwsWith({ forced: false, before: '0'.repeat(40), after: B, api: api('ahead') }, /old top/, 'a push with no old top (all zeros) fails the run');
+    await throwsWith({ forced: false, before: 'nope', after: B, api: api('ahead') }, /old top/, 'an old top that is not a commit id fails the run');
+    await throwsWith({ forced: false, before: A, after: B, api: { compareStatus: async () => { throw new Error('Not Found'); } } }, /Not Found/, 'a compare that fails fails the run');
+    await throwsWith({ forced: false, before: A, after: B, api: api('weird') }, /can't tell/, 'an unknown compare answer fails the run');
+  }
+  {
+    // The adapter asks GitHub's compare endpoint for base...head.
+    const calls = [];
+    const github = { paginate: async () => [], rest: { repos: { compareCommitsWithBasehead: async (args) => { calls.push(args); return { data: { status: 'ahead' } }; } } } };
+    eq(await githubApi(github, { owner: 'o', repo: 'r' }).compareStatus('x1', 'y2'), 'ahead', 'compareStatus returns the compare status');
+    eq(calls[0], { owner: 'o', repo: 'r', basehead: 'x1...y2', per_page: 1 }, 'compareStatus asks for before...after');
+  }
+  {
+    // The workflow passes the event's forced flag and its old and new tops to auditHistory.
+    const yml = require('fs').readFileSync(require('path').join(__dirname, '..', 'workflows', 'merge-audit.yml'), 'utf8');
+    assert(/auditHistory\(\{\s*forced: context\.payload\.forced,\s*before: context\.payload\.before,\s*after: context\.payload\.after,/.test(yml), 'merge-audit.yml passes forced, before and after to auditHistory');
+    assert(/\[\.\.\.\(await auditHistory\(/.test(yml) || /history = await auditHistory\(/.test(yml), 'merge-audit.yml runs auditHistory on every push');
   }
 
   process.stdout.write(`\nmerge-audit: ${passed} passed, ${failed} failed\n`);
