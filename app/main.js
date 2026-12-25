@@ -192,7 +192,7 @@ const sessionMemoryMod = require('./session-memory');
 // S76: the Composer's event log, read back at start-up into the restart-recovery card's data.
 const { composerStartup } = require('./composer/startup');
 const { createComposerLogIpc } = require('./composer/log-ipc');
-const { createVaultKnows } = require('./composer/vault-knows');
+const { createVaultKnows, projectFromDefaultConfig: vaultProjectFromDefaultConfig } = require('./composer/vault-knows');
 const { createTopics } = require('./composer/topics');
 const { createKnowsIpc } = require('./composer/knows-ipc');
 const { createDailyNotes, readUsageFile } = require('./composer/daily-notes');
@@ -518,7 +518,7 @@ function validateVideoUrl(url) {
 const SETTING_KEYS = new Set([
   'projectsRoot', 'selectedRepo', 'theme', 'ttsVoice', 'ttsSpeed', 'authority',
   'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince', 'uiSharkFrameRate', 'uiSharkView', 'agentGroupsOpen',
-  'railFavourites',
+  'railFavourites', 'uiSharkGlow',
 ]);
 // S73: which collapsed groups of the agent list are open (app/renderer/agent-list.js GROUP_ORDER).
 const AGENT_LIST_GROUPS = ['automatic', 'other', 'finished'];
@@ -532,6 +532,16 @@ function validRailFavourites(v) {
   return Array.isArray(v) && v.length <= 64
     && v.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 1024)
     && new Set(v).size === v.length;
+}
+// The shark's inner glow: its centre and edge colours and its strength, 0 to 200 percent of Dusk's
+// (the same shape as validSharkGlow in app/renderer/shell-nav.js). Checked when it is saved, not
+// when settings.json is read: like the shark's other look keys, a bad hand edit there falls back
+// to Dusk's glow in the renderer with a Logs line, and never stops the rest of Mako reading the file.
+function validSharkGlow(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 3
+    && typeof v.hot === 'string' && /^#[0-9a-f]{6}$/.test(v.hot)
+    && typeof v.deep === 'string' && /^#[0-9a-f]{6}$/.test(v.deep)
+    && Number.isInteger(v.strength) && v.strength >= 0 && v.strength <= 200;
 }
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 const defaultSettings = () => ({ projectsRoot: DEFAULT_PROJECTS_ROOT, selectedRepo: '' });
@@ -1496,6 +1506,9 @@ handleTrustedIpc('save-settings', async (partial) => {
     const suffix = unknownKey.length > 80 ? ' (truncated)' : '';
     throw new Error(reportIpcRefusal('save-settings', `unknown-setting ${name}${suffix}`));
   }
+  if (Object.hasOwn(partial, 'uiSharkGlow') && !validSharkGlow(partial.uiSharkGlow)) {
+    throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
+  }
   const file = settingsPath();
   const current = readSettings(file);
   const before = current ?? defaultSettings();
@@ -2098,15 +2111,37 @@ handleTrustedIpc('remove-agent', async (req) => {
     if (win && !win.isDestroyed()) win.webContents.send('main-error', msg);
     return { ok: false, error: msg };
   }
+  // The repository must be a known one, as for a remove by id; the script then runs in it.
+  const known = knownRepo(repo);
+  if (!known.ok) return { ok: false, error: reportIpcRefusal('remove-agent', known.error) };
+  const authorized = launcherAuthorizer.authorize(known.repo, { repoRootsOnly: true });
+  if (!authorized.ok) return { ok: false, error: reportIpcRefusal('remove-agent', authorized.reason) };
+  // The new path's refusals first (app/agent-remove.js): a file Git ignores other than packages,
+  // caches and logs, a hidden local edit, a lock, an open Mako pane, a folder that is a link or not
+  // this repository's worktree. Before this, the script deleted ignored files (an .env, out/,
+  // media/) without a word and never asked whether a pane was open in the folder.
+  const pre = await agentRemove.checkOldAgentFolder({
+    repoDir: authorized.dir,
+    task,
+    git: (args, cwd, env) => runHelper('git', args, { cwd, env, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }),
+    listWorktrees: listGitWorktrees,
+    folderKey,
+    realpath: (p) => fs.realpathSync.native(p),
+    paneInFolder,
+  });
+  if (!pre.ok) return { ok: false, error: reportIpcRefusal('remove-agent', sliceWhole(cleanLogLine(pre.error), REMOVE_RECORDED_REASON_MAX)) };
   // Never forced. remove-agent.ps1 removes a worktree only when that loses nothing (no uncommitted
   // or untracked file, no commit missing from every remote branch); otherwise it removes nothing and
-  // exits 3 with a plain-words reason naming the counts, which is shown to the user as is. The
-  // branch is never deleted. There is deliberately no "remove anyway" path (see the PR's TLDR).
+  // exits 3 with a plain-words reason naming the counts, which is shown to the user as is. It is
+  // given the digest of Git's ignored paths seen above, and refuses if they changed before it cuts a
+  // link (a file saved during its own checks). The branch is never deleted. There is deliberately no
+  // "remove anyway" path (see the PR's TLDR).
   const script = path.join(SCRIPTS_DIR, 'remove-agent.ps1');
   try {
     await runHelper('powershell', [
       '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', task, '-GitExe', helpers.path('git'),
-    ], { cwd: repo, windowsHide: true });
+      '-IgnoredDigest', pre.ignoredDigest, '-IgnoredCount', String(pre.ignoredCount),
+    ], { cwd: authorized.dir, windowsHide: true });
   } catch (error) {
     return { ok: false, error: reportIpcRefusal('remove-agent', removeAgentRefusalReason(error)) };
   }
@@ -3024,6 +3059,9 @@ const vaultKnows = createVaultKnows({
   now: () => new Date(),
   getVaultDir: () => loadSettings().vaultDir || '',
   getRepoDecisionsFile: () => path.join(__dirname, '..', 'docs', 'DECISIONS.md'),
+  // S48's project folder for this app's notes (issue #743): the `projects` map in vault-memory.json,
+  // else AgentCommandCenter. Read on every panel load, so a config change shows without a restart.
+  getProject: () => vaultProjectFromDefaultConfig(fs),
 });
 const vaultTopics = createTopics({
   fs,
@@ -3096,7 +3134,9 @@ handleTrustedIpc('brain-right-read', () => {
       fs,
       openVault: () => vaultKnows.openVault(),
       // execFile's own timeout ends a git that hangs (brain-right.js also stops waiting at 30 s).
-      runGit: async (args) => (await runHelper('git', args, { cwd: __dirname, windowsHide: true, timeout: 30000 })).trim(),
+      // The first read after a start lists every merge on main (brain-right.js fromGit, issue #877):
+      // about 150 bytes each, so 32 MiB is far past the store's 5,000-merge cap.
+      runGit: async (args) => (await runHelper('git', args, { cwd: __dirname, windowsHide: true, timeout: 30000, maxBuffer: 32 * 1024 * 1024 })).trim(),
       fetch: globalThis.fetch,
       store: createMergeHistoryStore({ userDataDir: app.getPath('userData') }),
       // A source that can't be read is shown in the panel itself, by name and reason, and on

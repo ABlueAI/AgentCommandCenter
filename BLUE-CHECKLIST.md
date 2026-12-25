@@ -1339,6 +1339,19 @@ you upgrade (step 8).
     this with the date, and the status PR marks S21 done.
   - *Covered in CI by S74 (PR #423): `app/e2e-cut-checks.test.js` pins `app/assets/mako.ico`'s SHA-256, and `app/mako-branding.test.js` the window's icon option and the ICO's sizes. Not covered: the taskbar's rendering and Windows' icon cache. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
+- [ ] **122. Look up the licence of the shark's noise code (PR #903).** **About 2 minutes**, any time,
+  in your normal browser. An agent can't do it: Shadertoy asks for a human visitor and Inigo Quilez's
+  site asks AI agents not to read it. The code is already in Mako, credited to him under MIT, and
+  nobody has confirmed that from the original.
+  - Open https://www.shadertoy.com/view/4sfGzS. The title should be "Noise - value - 3D" by iq (the
+    link is from an agent's memory, not verified; if the title differs, search Shadertoy for it).
+  - Copy the comment at the top of the code, and the functions named `hash` and `noise`, into any
+    agent session.
+  - *Done when:* the agent has compared them with `hash3` and `vnoise` in
+    `app/renderer/shark-renderer.js`, and corrected "Shark noise" in THIRD-PARTY-NOTICES.md with the
+    licence, year, holder and link; or, if the licence doesn't allow this use, has told you before
+    changing any code. It ticks this with the date.
+
 ## From the Mako 1.1 decision sheet (2026-11-16)
 
 Steps 54 to 61 come from the sheet you signed on 2026-11-16, and steps 62 and 63 from your

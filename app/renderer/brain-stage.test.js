@@ -324,6 +324,18 @@ process.stdout.write('\nIn-focus mapping\n');
   eq([B.focusState(perm), B.focusState(q), B.focusState(B.buildTask(pane('w', 'working'), NOW)), B.focusState(B.buildTask(pane('e', 'turn ended'), NOW))], ['permission', 'question', 'working', 'finished'], 'each task maps to one of the card\'s four states');
   eq(B.focusTask(q, NOW).answers.map((a) => a.id), ['opt-1', 'opt-2', 'opt-3'], 'question answers become opt-<n> ids the card accepts');
   assert(/waiting 5 min · asks Do you want to proceed\?$/.test(B.hoverLine(perm)), 'hover: title · state waiting n min · asks the question');
+  // #872: a queued or status-unknown pane is not shown as Working on the In-focus card.
+  const idle = B.focusTask(B.buildTask(pane('i1', 'idle'), NOW), NOW);
+  eq([idle.state, idle.queued, idle.word], ['working', true, 'Queued'], 'a queued pane: working layout, chip "Queued"');
+  const unk = B.focusTask(B.buildTask(pane('u1', 'unknown'), NOW), NOW);
+  eq([unk.state, unk.queued, unk.word], ['working', true, 'Status unknown'], 'a status-unknown pane: chip "Status unknown"');
+  const odd = B.focusTask(B.buildTask(pane('u2', 'weird-state'), NOW), NOW);
+  eq([odd.queued, odd.word], [true, 'Status unknown'], 'an unrecognised status: chip "Status unknown"');
+  const reset = B.focusTask(B.buildTask(pane('r1', 'idle', { usageResetAt: NOW + 30 * MIN }), NOW), NOW);
+  assert(reset.queued === true && /^Waiting for reset at /.test(reset.word), 'a queued pane waiting for its usage reset: chip "Waiting for reset at ..."');
+  const work = B.focusTask(B.buildTask(pane('w2', 'working'), NOW), NOW);
+  eq([work.state, work.queued, work.word], ['working', false, ''], 'a working pane still says Working');
+  eq([B.focusTask(perm, NOW).queued, B.focusTask(B.buildTask(pane('e2', 'turn ended'), NOW), NOW).queued], [false, false], 'needs-you and finished tasks are never queued');
 }
 
 // ---- DOM ------------------------------------------------------------------------------------------
@@ -821,6 +833,35 @@ process.stdout.write('\nDOM: an In-focus answer acts only on Blue\'s own click (
     eq(sent, [], 'a synthetic or untyped In-focus answer sends nothing');
     ans()[1].userClick();
   }, () => { eq(sent, [['q1', '2']], 'Blue\'s own click on an In-focus answer reaches the pane as its digit'); });
+}
+
+process.stdout.write('\nDOM: the In-focus Interrupt sends Esc only on Blue\'s own click (#836)\n');
+{
+  const host = new Node('div');
+  const sent = [];
+  const logs = [];
+  const live = { w1: pane('w1', 'working', { title: 'Build the stage' }) };
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: (id, keys) => { sent.push([id, keys]); return Promise.resolve({ ok: true }); },
+    onOpenPane: () => {},
+  });
+  stage.update(Object.values(live));
+  host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'w1')[0].click();
+  const intr = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'interrupt')[0];
+  assert(intr(), 'a working pane in focus shows Interrupt');
+  intr().click();
+  intr().fire('click', { isTrusted: false, type: 'click' });
+  intr().fire('click', { isTrusted: true });
+  intr().fire('click', { isTrusted: true, type: 'keydown' });
+  assert(/^Not sent: not-blue/.test(byId(host, 'makoStageFindStatus').textContent), 'a click from code says why, never silent');
+  assert(/Interrupt \(Esc\)/.test(byId(host, 'makoStageFindStatus').textContent), 'and names Interrupt, not a card answer');
+  eq(logs.filter((l) => /REFUSED: an Interrupt that was not Blue's own click \(not-blue\)/.test(l)).length, 4, 'and each of the four is logged as an Interrupt');
+  await_(() => {
+    eq(sent, [], 'a synthetic, untyped or keydown Interrupt sends no Esc');
+    intr().userClick();
+  }, () => { eq(sent, [['w1', '\u001b']], 'Blue\'s own click on Interrupt sends Esc to the pane'); });
 }
 
 // Small sequential runner for the promise-based clicks.

@@ -460,8 +460,14 @@
   // The In-focus card's task object (in-focus-card.js buildInFocusCard).
   function focusTask(task, now) {
     const t = num(now) || Date.now();
+    const state = focusState(task);
+    // #872: a queued or status-unknown pane (node state idle) is not working: its chip carries the
+    // node's own word (Queued, Status unknown, Waiting for reset at ...), never "Working".
+    const queued = state === 'working' && task.state === 'idle';
     return {
-      state: focusState(task),
+      state,
+      queued,
+      word: queued ? task.word : '',
       title: task.title,
       // No answer is marked recommended: the pane's own order is not Mako's advice.
       answers: task.prompt && task.prompt.kind === 'question' ? task.prompt.options.filter((o) => !widens(o.label) && !approves(o.label)).map((o) => ({ id: `opt-${o.n}`, label: o.label })) : [],
@@ -753,9 +759,15 @@
     // and only a digit the menu offered or Esc goes out.
     // The check is against the pane as it is now (deps.readPane), not the stage's last snapshot,
     // and nothing is sent while the view is paused (its cards may be out of date).
-    function refuseNotBlue() {
-      notice(`Not sent: not-blue. ${REFUSAL_TEXT['not-blue']}`);
-      log('[brain] REFUSED: a card answer that was not Blue\'s own click (not-blue)\n');
+    // #888 review: an Interrupt answers no card, so its refusal says Interrupt, in the notice and the log.
+    function refuseNotBlue(what) {
+      if (what === 'interrupt') {
+        notice('Not sent: not-blue. Only your own click sends Interrupt (Esc); click it yourself, or open the pane.');
+        log('[brain] REFUSED: an Interrupt that was not Blue\'s own click (not-blue)\n');
+      } else {
+        notice(`Not sent: not-blue. ${REFUSAL_TEXT['not-blue']}`);
+        log('[brain] REFUSED: a card answer that was not Blue\'s own click (not-blue)\n');
+      }
       return Promise.resolve({ ok: false, reason: 'not-blue' });
     }
 
@@ -872,7 +884,8 @@
           card = d.inFocus.buildInFocusCard(doc, focusTask(task, now()), {
             deny: (_t, _a, e) => (isBlueClick(e) ? act('deny', task.id, sig) : refuseNotBlue()),
             answer: (_t, answerId, e) => (isBlueClick(e) ? act('answer', task.id, sig, answerId) : refuseNotBlue()),
-            interrupt: () => act('interrupt', task.id, ''),
+            // #836: Interrupt sends Esc, so it takes Blue's own click too, like the control room's (#833).
+            interrupt: (_t, _a, e) => (isBlueClick(e) ? act('interrupt', task.id, '') : refuseNotBlue('interrupt')),
             openPane: () => openPane(task.id),
             terminal: () => openPane(task.id),
             backToRightNow: () => { st.focusId = null; render(); },
