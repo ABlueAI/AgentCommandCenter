@@ -65,10 +65,13 @@ assert(/no tag or an unknown tag is treated as untrusted/.test(flat(details)), '
 assert(flat(field('S28', 'session')).includes('no `tools`, `disallowedTools` or permission line changes unless Blue names the change'),
   "S28 keeps S60's rule: no tool or permission changes unless Blue names them");
 
-// The stocktake rows wait on their row text, so nothing starts them blind.
-for (const id of ['S87', 'S88']) {
-  assert(byId.get(id) && byId.get(id).status.kind !== 'ready', `${id} is not READY until the stocktake's row text arrives`);
+// The stocktake rows have their row text (D-185): S87 never runs on Blue's own Windows account and
+// waits for S80, S81, S82 and S88; S88 names zizmor and gitleaks.
+assert(flat(field('S87', 'session')).includes("never on Blue's own Windows account"), "S87 never runs on Blue's own Windows account");
+for (const need of ['S80', 'S81', 'S82', 'S88']) {
+  assert(new RegExp(`(^|, )${need}\\b`).test(field('S87', 'needs')), `S87 needs ${need}`);
 }
+assert(field('S88', 'session').includes('zizmor') && field('S88', 'session').includes('gitleaks'), 'S88 names zizmor and gitleaks');
 
 // S28 and S60 (D-107): one PR, never started by a cloud runner that can't read the vault draft.
 assert(field('S60', 'statusText') === 'DROPPED (folded into S28 by PR #439)', 'S60 is folded into S28');

@@ -3,6 +3,29 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-25: Blue's words of 2026-12-17 to 2026-12-22 that had no home on `main` (D-185)
+
+Blue said these to his main chat; Mako main relayed them word for word, with the date of each, from its own record of what he typed, so they are quoted as relayed (not verified as typed in this session). They were found by a check for requests of his that had no row or decision on `main`. This entry adds no rule: AGENTS.md, `.claude/` and `.github/` are unchanged. docs/PLAN-1.1.md and BLUE-CHECKLIST.md carry what changes there, so this is a `plan-change` PR. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-185: the main chat lays out its thinking so he can compare it with his.** | "But I need to see a little bit more organization in your thoughts so I can compare mine and contrast." (2026-12-21) |
+| **D-185, every ask says plainly what is needed from him.** | "i am not sure what im looking for here that you need from me." (2026-12-19) |
+| **D-185, he judges visual choices by seeing them,** so they reach him as pictures. PR #862 (D-183, not merged) proposes the rule for the screens it names. | "when it comes to the visual, I'm going to know right away." (2026-12-19) |
+| **D-185, he wants decisions made with his input.** PR #862 (D-183, not merged) covers looks; D-123 already puts a builder's own decisions first in a PR's TLDR. | "It looks like a lot of weird decisions were made without me. Without my input, which we'll need to fix that. That sounds like a problem to me." (2026-12-19) |
+| **D-185, he is told when an earlier "merge this" is out of date.** | "i didnt see this till now and i was previously told to merge. we are so out of sync." (2026-12-17) |
+| **D-185, if Duet doesn't work as planned, the build goes back to the scheduled ticks and the sweepers,** and Duet stays possible for later. He said "maybe", so this is a direction, not a final switch. D-174 (2026-12-23) put six scheduled workers on; it doesn't record this part. | "maybe we should revert back to our old method of ticks + sweepers if Duet isnt working as we planned. its something we can plan on for the future use but we need to be in full tilt running as hard as we can." (2026-12-22) |
+| **D-185, Fable: he is told when it is worth using, and it is used only when a build project needs it.** D-164 records only that Fable is not used that week and that the AGENTS.md model rule ("never Fable") is unchanged. It is still unchanged here. | "You need to let me know when Claude Fable will be good to use"; "we will not be using Fable unless it's deemed necessary for a build project." (2026-12-21); "no fable this week we have 2x usage lets save that for another time." (2026-12-22) |
+| **D-185, the swaps in S80's test set are confirmed.** The tasks and their answers stay private. | "Swaps OK, all 8." (2026-12-22) |
+| **D-185, the H1 setup day (BLUE-CHECKLIST.md step 54) is done.** Rows S44, S48 and S64 no longer wait for it. | "the H1 setup day is done" (2026-12-22) |
+| **D-185, S34's reviewer changes have no builder.** Blue approved the PATTERN-MINE verdict on 2026-11-16, and docs/decisions/OSS-pr-review.md says no row builds its five changes. Changes 3 and 5 have since come in with S39 and S40 (builder's reading). Change 1 (check the PR against its plan row and "Done when") and change 4 (a short review-lessons file) have not. Building either waits for his word, because of D-159. | Builder's reading; no new words of his. |
+| **D-185, S87 and S88 get their row text.** Blue accepted the stocktake on 2026-12-06 (D-107), and the rows then waited for text the main chat had, not for him. docs/PLAN-1.1.md now holds it. | "Sounds good." (2026-12-06, D-107) |
+| **D-185, a shark look for each repo** goes to the 1.2 queue. | "I want, for all the different repos, I want to be able to set presets of what the shark looks like, colors, effects, etc. I want to be able to pre-save each individual one, so for a visual reference I can know which one I'm on." (2026-12-19) |
+| **D-185, a password on files opened from the star map** is kept in the 1.2 queue as an idea he doubted, not a request. | "maybe you enter a password or something, probably not." (2026-12-21) |
+| **D-185, the laptop's morning brief and merge board go off** once Duet has taken both over (BLUE-CHECKLIST.md step 123). | To "I recommend switching off the laptop's 7:30 brief and hourly merge board, because Duet takes over both": "agreed I will do that." (2026-12-21) |
+| **🤖 Claude decided: the two look ideas go to 1.2.** The scope freeze sends anything new that isn't vital to security there from 2026-12-01. If Blue wants the look for each repo in 1.1, he says so on this PR. | Builder's reading of the scope freeze. |
+| **🤖 Claude decided: S88 is `READY` and S87 is `READY` behind its Needs.** Both rows waited only for their text. | Builder's reading of D-107. |
+
 ## 2026-12-24: a second, fresh Claude review while Codex's quota is out (D-182)
 
 Blue said these to his main chat; Mako main relayed them, word for word, in the stored prompt of the
