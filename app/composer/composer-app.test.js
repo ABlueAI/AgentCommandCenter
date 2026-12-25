@@ -196,8 +196,8 @@ async function main() {
     assert(cw0.workers.status().state === 'stopped', 'stop() closes the workers\' listener too');
     const mainSrc2 = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
     const preloadSrc2 = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
-    assert(/\nhandleTrustedIpc\('composer-questions-read', \(\) => composerApp\.workers\.questions\(\)\);\n/.test(mainSrc2), 'main.js: the questions are read on their own fixed, sender-checked call with no argument');
-    assert(/\nhandleTrustedIpc\('composer-question-answer', \(input\) => composerApp\.workers\.answer\(input\)\);\n/.test(mainSrc2), 'main.js: the answer is its own fixed, sender-checked call');
+    assert(/\r?\nhandleTrustedIpc\('composer-questions-read', \(\) => composerApp\.workers\.questions\(\)\);\r?\n/.test(mainSrc2), 'main.js: the questions are read on their own fixed, sender-checked call with no argument');
+    assert(/\r?\nhandleTrustedIpc\('composer-question-answer', \(input\) => composerApp\.workers\.answer\(input\)\);\r?\n/.test(mainSrc2), 'main.js: the answer is its own fixed, sender-checked call');
     assert(/composerQuestionAnswer: \(a\) => ipcRenderer\.invoke\('composer-question-answer', \{ question_id: a && a\.question_id, answer: a && a\.answer \}\),/.test(preloadSrc2), 'preload.js sends only the two fields');
   }
 
