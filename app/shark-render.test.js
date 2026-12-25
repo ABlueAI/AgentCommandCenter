@@ -135,5 +135,7 @@ const sf = o.shaderFailure || {};
 assert((sf.errors || []).length > 0 && sf.errors.every((k) => k === 'shader-failed'), `a shader that won't compile is reported as shader-failed (got ${JSON.stringify(sf.errors)})`);
 assert((sf.said || []).some((l) => /shader-failed: .*\| vertex: compiled, .*\| fragment: did not compile, .*planted_error/s.test(l)), `and the console gets that shader's own compile log (got ${JSON.stringify(sf.said).slice(0, 400)})`);
 
+eq(o.contextRestore, { ext: true, errors: ['webgl-context-lost'], restored: 1, why: 'restored' }, 'a graphics reset is reported as webgl-context-lost, and the graphics coming back reach onRestored once');
+
 process.stdout.write(`\nshark-render: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

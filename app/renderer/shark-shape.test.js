@@ -202,6 +202,42 @@ process.stdout.write('\nloader: a bad or missing file falls back to the last goo
     assert(/\.mk-shark-canvas\.mk-shark-over \{ cursor: pointer; \}/.test(css), 'the hand cursor is in styles.css');
   }
 
+  process.stdout.write('\nshark-shape: the graphics come back after a reset (webglcontextrestored)\n');
+  {
+    assert(typeof S.createSharkRecovery === 'function', 'createSharkRecovery exists');
+    if (typeof S.createSharkRecovery === 'function') {
+      const starts = [];
+      const logs = [];
+      const R1 = S.createSharkRecovery({ restart: () => starts.push('again'), log: (l) => logs.push(l) });
+      eq(R1.limit, S.SHARK_RESTART_LIMIT, 'the default limit is SHARK_RESTART_LIMIT');
+      eq(S.SHARK_RESTART_LIMIT, 3, 'three restarts a session at most');
+      const answers = [R1.restored(), R1.restored(), R1.restored()];
+      eq(answers.map((a) => [a.ok, a.restarts]), [[true, 1], [true, 2], [true, 3]], 'each return of the graphics starts the shark again, up to the limit');
+      eq(starts.length, 3, 'restart ran three times');
+      const fourth = R1.restored();
+      eq([fourth.ok, fourth.reason, fourth.restarts], [false, 'restart-limit', 3], 'a fourth return is refused with its reason');
+      eq(starts.length, 3, 'and the shark is not started a fourth time (no loop)');
+      assert(logs.length === 4 && /started again \(1 of 3\)/.test(logs[0]) && /REFUSED/.test(logs[3]) && /until Mako restarts/.test(logs[3]), 'every restart and the refusal are logged');
+      const R2 = S.createSharkRecovery({ restart: () => { throw new Error('boom'); }, log: (l) => logs.push(l) });
+      const bad = R2.restored();
+      eq([bad.ok, bad.reason], [false, 'restart-failed'], 'a restart that throws is reported, not swallowed');
+      assert(/REFUSED/.test(logs[logs.length - 1]) && !/boom/.test(logs[logs.length - 1]), 'and logged without the exception text');
+      let threw2 = '';
+      try { S.createSharkRecovery({}); } catch (e) { threw2 = e.message; }
+      eq(threw2, 'shark-recovery: deps-missing', 'no restart hook: refuses to start');
+      eq(S.createSharkRecovery({ restart: () => {}, limit: 1 }).limit, 1, 'a test may set a smaller limit');
+    }
+    const R = fs.readFileSync(path.join(__dirname, 'shark-renderer.js'), 'utf8');
+    assert(/canvas\.addEventListener\('webglcontextrestored', \(\) => \{ if \(typeof d\.onRestored === 'function'\) d\.onRestored\(\); \}\)/.test(R), 'the renderer reports the graphics coming back through onRestored');
+    const A = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+    const start = A.indexOf('function startShark(');
+    const body = A.slice(start, A.indexOf('\nfunction ', start + 10));
+    assert(/onRestored: \(\) => sharkRestored\(shape\)/.test(body), 'startShark hands the return of the graphics to sharkRestored with its shape');
+    assert(/createSharkRecovery\(/.test(A) && /startShark\(shape, \{ restarted: true \}\)/.test(A), 'sharkRestored starts it again through startShark');
+    assert(/if \(o\.restarted\) brainStage\.setShark\(\{ note: 'The shark is drawing again' \}\)/.test(body), 'a restarted shark clears the error note');
+    assert(/if \(!sharkWired\)/.test(body), 'the window listeners are added once, not again on each restart');
+  }
+
   process.stdout.write(`\nshark-shape: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);
 })();

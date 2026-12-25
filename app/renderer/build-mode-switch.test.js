@@ -34,12 +34,18 @@ process.stdout.write('\nwhat the button says\n');
     assert(b.tone === 'bad' && b.text === 'Build mode: not readable' && /starts no new lane/.test(b.title), `an unreadable answer (${JSON.stringify(bad)}) says so, never a mode`);
   }
   assert(S.chipView(view({ line: 'x'.repeat(500) })).text.length <= 60, 'the button text is bounded');
-  assert(S.shortLabel(view({ mode: 'full_tilt', ends: '2026-12-30' })) === 'Full tilt to Dec 30' && S.shortLabel(view({ mode: 'off', ends: '2027-01-02' })) === 'Off to Jan 2',
-    'the short label drops the year and leading zero ("Full tilt to Dec 30", "Off to Jan 2")');
+  const dec25 = new Date(2026, 11, 25, 12, 0, 0);
+  assert(S.shortLabel(view({ mode: 'full_tilt', ends: '2026-12-30' }), dec25) === 'Full tilt to Dec 30' && S.shortLabel(view({ mode: 'off', ends: '2026-01-02' }), dec25) === 'Off to Jan 2',
+    'an end day this year drops the year and leading zero ("Full tilt to Dec 30", "Off to Jan 2")');
+  assert(S.shortLabel(view({ mode: 'off', ends: '2027-01-02' }), dec25) === 'Off to Jan 2, 2027' && S.shortLabel(view({ mode: 'full_tilt', ends: '2025-12-30' }), dec25) === 'Full tilt to Dec 30, 2025',
+    'an end day in another year shows its year ("Off to Jan 2, 2027"), so next January is never read as this one');
+  assert(S.chipView(view({ mode: 'off', ends: '2027-01-02', line: 'Off until 2027-01-02' }), dec25).text === 'Off to Jan 2, 2027', 'the button shows that year too');
+  assert(S.shortLabel(view({ mode: 'full_tilt', ends: '2026-12-30' }), new Date(2027, 0, 1, 0, 30)) === 'Full tilt to Dec 30, 2026', 'the year is read from the clock it is given, in local time');
+  assert(/^Full tilt to Dec 30(, \d{4})?$/.test(S.shortLabel(view({ mode: 'full_tilt', ends: '2026-12-30' }))), 'with no clock given it reads the real one');
   assert(S.shortLabel(view({ mode: 'full_tilt', ends: '2026-13-01', line: 'Full tilt until 2026-13-01' })) === 'Full tilt until 2026-13-01' && S.shortLabel(view({ mode: 'turbo', line: 'Turbo' })) === 'Turbo',
     'an end day or mode it can\'t read falls back to main\'s own line, never a made-up date');
   for (const v of [view({ mode: 'full_tilt', ends: '2026-12-30' }), view({ mode: 'off', ends: '2026-12-26' }), view()]) {
-    assert(S.chipView(v).text.length <= 19, `the label is short enough for one line in the top bar ("${S.chipView(v).text}")`);
+    assert(S.chipView(v, dec25).text.length <= 19, `the label is short enough for one line in the top bar ("${S.chipView(v).text}")`);
   }
 }
 
