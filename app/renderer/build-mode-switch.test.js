@@ -20,12 +20,14 @@ function assert(cond, label) {
 const view = (o) => Object.assign({ ok: true, mode: 'steady', label: 'Steady', ends: null, line: 'Steady', notice: null, lanes: 2 }, o);
 
 process.stdout.write('\nwhat the button says\n');
+// A fixed clock in 2026, so these 2026 end days read without a year in any year the tests run.
+const dec25 = new Date(2026, 11, 25, 12, 0, 0);
 {
-  const ft = S.chipView(view({ mode: 'full_tilt', label: 'Full tilt', ends: '2026-12-16', line: 'Full tilt until 2026-12-16', lanes: 6 }));
+  const ft = S.chipView(view({ mode: 'full_tilt', label: 'Full tilt', ends: '2026-12-16', line: 'Full tilt until 2026-12-16', lanes: 6 }), dec25);
   assert(ft.text === 'Full tilt to Dec 16' && ft.tone === 'hot' && /6 lanes at once/.test(ft.title) && /Full tilt until 2026-12-16/.test(ft.title), 'full tilt shows its end day short, hot; the tooltip keeps the full date and its lane count');
   const st = S.chipView(view());
   assert(st.text === 'Steady' && st.tone === 'ok' && /2 lanes at once/.test(st.title), 'steady shows plain');
-  const off = S.chipView(view({ mode: 'off', label: 'Off', ends: '2026-12-20', line: 'Off until 2026-12-20', lanes: 0 }));
+  const off = S.chipView(view({ mode: 'off', label: 'Off', ends: '2026-12-20', line: 'Off until 2026-12-20', lanes: 0 }), dec25);
   assert(off.text === 'Off to Dec 20' && off.tone === 'warn' && /0 lanes at once/.test(off.title), 'off shows its end date as a warning');
   const n = S.chipView(view({ notice: 'Full tilt ended on 2026-12-16; steady since then.' }));
   assert(n.tone === 'warn' && /\(notice\)$/.test(n.text) && /Full tilt ended/.test(n.title), 'the steady notice is shown, never dropped');
@@ -34,14 +36,17 @@ process.stdout.write('\nwhat the button says\n');
     assert(b.tone === 'bad' && b.text === 'Build mode: not readable' && /starts no new lane/.test(b.title), `an unreadable answer (${JSON.stringify(bad)}) says so, never a mode`);
   }
   assert(S.chipView(view({ line: 'x'.repeat(500) })).text.length <= 60, 'the button text is bounded');
-  const dec25 = new Date(2026, 11, 25, 12, 0, 0);
   assert(S.shortLabel(view({ mode: 'full_tilt', ends: '2026-12-30' }), dec25) === 'Full tilt to Dec 30' && S.shortLabel(view({ mode: 'off', ends: '2026-01-02' }), dec25) === 'Off to Jan 2',
     'an end day this year drops the year and leading zero ("Full tilt to Dec 30", "Off to Jan 2")');
   assert(S.shortLabel(view({ mode: 'off', ends: '2027-01-02' }), dec25) === 'Off to Jan 2, 2027' && S.shortLabel(view({ mode: 'full_tilt', ends: '2025-12-30' }), dec25) === 'Full tilt to Dec 30, 2025',
     'an end day in another year shows its year ("Off to Jan 2, 2027"), so next January is never read as this one');
   assert(S.chipView(view({ mode: 'off', ends: '2027-01-02', line: 'Off until 2027-01-02' }), dec25).text === 'Off to Jan 2, 2027', 'the button shows that year too');
   assert(S.shortLabel(view({ mode: 'full_tilt', ends: '2026-12-30' }), new Date(2027, 0, 1, 0, 30)) === 'Full tilt to Dec 30, 2026', 'the year is read from the clock it is given, in local time');
-  assert(/^Full tilt to Dec 30(, \d{4})?$/.test(S.shortLabel(view({ mode: 'full_tilt', ends: '2026-12-30' }))), 'with no clock given it reads the real one');
+  {
+    const y = new Date().getFullYear();
+    const want = y === 2026 ? 'Full tilt to Dec 30' : 'Full tilt to Dec 30, 2026';
+    assert(S.shortLabel(view({ mode: 'full_tilt', ends: '2026-12-30' })) === want, `with no clock given it reads the real one ("${want}")`);
+  }
   assert(S.shortLabel(view({ mode: 'full_tilt', ends: '2026-13-01', line: 'Full tilt until 2026-13-01' })) === 'Full tilt until 2026-13-01' && S.shortLabel(view({ mode: 'turbo', line: 'Turbo' })) === 'Turbo',
     'an end day or mode it can\'t read falls back to main\'s own line, never a made-up date');
   for (const v of [view({ mode: 'full_tilt', ends: '2026-12-30' }), view({ mode: 'off', ends: '2026-12-26' }), view()]) {
@@ -106,7 +111,7 @@ async function mounted() {
   };
   const logs = [];
   let repo = 'Repo';
-  const sw = S.mount(doc, host, api, () => repo, (l) => logs.push(l), { setInterval: () => {} }); // a real timer would keep this test running
+  const sw = S.mount(doc, host, api, () => repo, (l) => logs.push(l), { setInterval: () => {}, now: () => dec25 }); // a real timer would keep this test running
   await tick();
   const btn = doc.byId.get('makoBuildMode');
   assert(host.children[0] === btn && btn.textContent === 'Full tilt to Dec 16' && btn.attrs['data-tone'] === 'hot', 'on mount it reads the mode and shows it next to Pause all');
@@ -171,7 +176,7 @@ async function rereads() {
   const api = { buildModeGet: async () => { gets++; return answer; }, buildModeSet: async () => answer };
   const timers = [];
   const win = { listeners: {}, addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); } };
-  S.mount(doc, host, api, () => 'Repo', () => {}, { everyMs: 1000, setInterval: (f, ms) => { timers.push({ f, ms }); }, window: win });
+  S.mount(doc, host, api, () => 'Repo', () => {}, { everyMs: 1000, setInterval: (f, ms) => { timers.push({ f, ms }); }, window: win, now: () => dec25 });
   await tick();
   const btn = doc.byId.get('makoBuildMode');
   assert(btn.textContent === 'Full tilt to Dec 16' && gets === 1, 'it shows full tilt on mount');
@@ -187,10 +192,15 @@ async function rereads() {
   const doc2 = fakeDoc();
   const t2 = [];
   const noticed = view({ notice: 'Full tilt ended on 2026-12-16; the mode dropped to steady.' });
-  S.mount(doc2, doc2.createElement('div'), { buildModeGet: async () => noticed, buildModeSet: async () => noticed }, () => 'Repo', (l) => logged.push(l), { setInterval: (f) => { t2.push(f); }, window: null });
+  S.mount(doc2, doc2.createElement('div'), { buildModeGet: async () => noticed, buildModeSet: async () => noticed }, () => 'Repo', (l) => logged.push(l), { setInterval: (f) => { t2.push(f); }, window: null, now: () => dec25 });
   await tick();
   for (let i = 0; i < 5; i++) { t2[0](); await tick(); }
   assert(logged.length === 1 && /Full tilt ended/.test(logged[0]), 'the same notice read every minute is logged once, not once a minute');
+  const doc3 = fakeDoc();
+  const nextYear = view({ mode: 'off', label: 'Off', ends: '2027-01-02', line: 'Off until 2027-01-02', lanes: 0 });
+  S.mount(doc3, doc3.createElement('div'), { buildModeGet: async () => nextYear, buildModeSet: async () => nextYear }, () => 'Repo', () => {}, { setInterval: () => {}, window: null, now: () => dec25 });
+  await tick();
+  assert(doc3.byId.get('makoBuildMode').textContent === 'Off to Jan 2, 2027', 'the mounted button shows the year of an end day in another year (its clock from opts.now)');
   const src = fs.readFileSync(path.join(__dirname, 'build-mode-switch.js'), 'utf8');
   assert(/const REREAD_MS = 60 \* 1000;/.test(src), 'the real switch reads again every minute');
 }

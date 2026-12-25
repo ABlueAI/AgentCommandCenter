@@ -2356,12 +2356,13 @@ function sharkViewShow(view) {
 function sharkRestored(shape) {
   if (!sharkRecovery) {
     sharkRecovery = window.ccSharkShape.createSharkRecovery({
+      // Answers startShark's 'started', 'waiting' or 'failed' (createSharkRecovery logs which).
       restart: () => {
         const old = sharkRenderer;
         sharkRenderer = null;
         sharkClock = null;
-        if (old) { try { old.dispose(); } catch { appendLog('[shark] the lost renderer did not close cleanly; starting a new one\n'); } }
-        startShark(shape, { restarted: true });
+        if (old) { try { old.dispose(); } catch (e) { appendLog(`[shark] REFUSED: the lost renderer did not close (${refusalKind(e, 'dispose-failed')}); starting a new one, and the old one's events are ignored\n`); } }
+        return startShark(shape, { restarted: true });
       },
       log: (line) => appendLog(line),
     });
@@ -2372,10 +2373,15 @@ function sharkRestored(shape) {
     brainStage.setShark({ note: `The shark stopped after a graphics reset; ${why}`, error: true });
   }
 }
+// Answers 'started' (drawing now), 'waiting' (it starts once the brain tab shows or the renderer
+// module loads) or 'failed' (the stage already says why).
 function startShark(shape, opts) {
   const o = opts || {};
   const begin = () => {
-    if (sharkRenderer || !brainStage) return;
+    if (sharkRenderer || !brainStage) return false;
+    // This start's own renderer: an event from an older one (a canvas a restart let go, whose WebGL
+    // context lives until it is collected) is ignored, so it can't stop or restart the new shark.
+    let mine = null;
     const sharkFailed = (kind) => {
       brainStage.setShark({ note: `The shark stopped (${kind})`, error: true });
       appendLog(`[shark] REFUSED: the shark stopped drawing (${kind})\n`);
@@ -2392,8 +2398,8 @@ function startShark(shape, opts) {
           ...(storedSharkGlow ? window.ccShellNav.sharkGlowLook(storedSharkGlow) : {}),
           show: sharkViewShow(brainStage.sharkView()) || { shark: true, glow: true, stars: true },
         },
-        onError: (kind) => { if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); },
-        onRestored: () => sharkRestored(shape),
+        onError: (kind) => { if (mine !== null && sharkRenderer !== mine) return; if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); },
+        onRestored: () => { if (mine !== null && sharkRenderer === mine) sharkRestored(shape); },
         onView: () => { if (sharkClock) sharkClock.start(); },
         // S82: a click on the shark's body opens "What Mako knows", through brain-stage.js's
         // isBlueClick check, the same way the Mako button does.
@@ -2404,8 +2410,9 @@ function startShark(shape, opts) {
       const reason = refusalKind(e, 'renderer-failed');
       brainStage.setShark({ note: `The shark can't draw here (${reason})`, error: true });
       appendLog(`[shark] REFUSED: the renderer did not start (${reason})\n`);
-      return;
+      return false;
     }
+    mine = sharkRenderer;
     const reduced = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
     sharkClock = window.ccSharkShape.createSharkClock({
       draw: (frame) => sharkRenderer.draw(frame),
@@ -2434,6 +2441,7 @@ function startShark(shape, opts) {
     }
     sharkClock.start();
     if (o.restarted) brainStage.setShark({ note: 'The shark is drawing again' });
+    return true;
   };
   // The renderer starts the first time the brain tab shows, so a session spent in the control room
   // never creates a WebGL context.
@@ -2442,7 +2450,11 @@ function startShark(shape, opts) {
     const onChange = () => { if (brainTabShowing()) { window.removeEventListener('mako-shell-change', onChange); fn(); } };
     window.addEventListener('mako-shell-change', onChange);
   };
-  if (window.ccSharkRenderer) { whenShown(begin); return; }
+  if (window.ccSharkRenderer) {
+    if (brainTabShowing()) return begin() ? 'started' : 'failed';
+    whenShown(begin);
+    return 'waiting';
+  }
   let done = false;
   window.addEventListener('mako-shark-renderer-ready', () => { if (!done) { done = true; whenShown(begin); } }, { once: true });
   setTimeout(() => {
@@ -2452,6 +2464,7 @@ function startShark(shape, opts) {
     brainStage.setShark({ note: 'The shark can\'t draw here (renderer-module-missing)', error: true });
     appendLog('[shark] REFUSED: the renderer module did not load (renderer-module-missing)\n');
   }, 10000);
+  return 'waiting';
 }
 function startBrainStage() {
   const frame = $('#makoPanel-brain');

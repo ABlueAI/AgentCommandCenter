@@ -266,8 +266,10 @@
   /**
    * What happens when the graphics come back after a reset (the canvas's webglcontextrestored,
    * after webglcontextlost stopped the clock): the shark is started again through `restart()`, at
-   * most `limit` times a session (SHARK_RESTART_LIMIT), each logged. Past the limit, or when
-   * restart throws, it answers { ok: false, reason } and logs why, so app.js can say so on the stage.
+   * most `limit` times a session (SHARK_RESTART_LIMIT), each logged as what really happened.
+   * restart() answers 'started' (drawing again) or 'waiting' (it starts when the brain tab shows);
+   * anything else, or a throw, is restart-failed. Past the limit, or on restart-failed, it answers
+   * { ok: false, reason } and logs why, so app.js can say so on the stage.
    * deps: { restart(), limit (tests), log(line) }
    */
   function createSharkRecovery(deps) {
@@ -282,12 +284,18 @@
         return { ok: false, reason: 'restart-limit', restarts: used };
       }
       used += 1;
-      try { d.restart(); } catch {
-        log('[shark] REFUSED: the graphics came back, but the shark did not start again (restart-failed)\n');
-        return { ok: false, reason: 'restart-failed', restarts: used };
+      let how;
+      try { how = d.restart(); } catch { how = null; }
+      if (how === 'started') {
+        log(`[shark] the graphics came back; the shark started again (${used} of ${limit})\n`);
+        return { ok: true, restarts: used, how };
       }
-      log(`[shark] the graphics came back; the shark started again (${used} of ${limit})\n`);
-      return { ok: true, restarts: used };
+      if (how === 'waiting') {
+        log(`[shark] the graphics came back; the shark starts again when the brain tab shows (${used} of ${limit})\n`);
+        return { ok: true, restarts: used, how };
+      }
+      log(`[shark] REFUSED: the graphics came back, but the shark did not start again (restart-failed, ${used} of ${limit})\n`);
+      return { ok: false, reason: 'restart-failed', restarts: used };
     }
     return { restored, limit, count: () => used };
   }

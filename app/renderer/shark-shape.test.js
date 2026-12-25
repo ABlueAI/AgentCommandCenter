@@ -208,7 +208,7 @@ process.stdout.write('\nloader: a bad or missing file falls back to the last goo
     if (typeof S.createSharkRecovery === 'function') {
       const starts = [];
       const logs = [];
-      const R1 = S.createSharkRecovery({ restart: () => starts.push('again'), log: (l) => logs.push(l) });
+      const R1 = S.createSharkRecovery({ restart: () => { starts.push('again'); return 'started'; }, log: (l) => logs.push(l) });
       eq(R1.limit, S.SHARK_RESTART_LIMIT, 'the default limit is SHARK_RESTART_LIMIT');
       eq(S.SHARK_RESTART_LIMIT, 3, 'three restarts a session at most');
       const answers = [R1.restored(), R1.restored(), R1.restored()];
@@ -222,6 +222,15 @@ process.stdout.write('\nloader: a bad or missing file falls back to the last goo
       const bad = R2.restored();
       eq([bad.ok, bad.reason], [false, 'restart-failed'], 'a restart that throws is reported, not swallowed');
       assert(/REFUSED/.test(logs[logs.length - 1]) && !/boom/.test(logs[logs.length - 1]), 'and logged without the exception text');
+      const R3 = S.createSharkRecovery({ restart: () => 'failed', log: (l) => logs.push(l) });
+      const failedStart = R3.restored();
+      eq([failedStart.ok, failedStart.reason], [false, 'restart-failed'], 'a new renderer that did not start (startShark answers failed) is restart-failed, never "started again"');
+      assert(/REFUSED: .*did not start again/.test(logs[logs.length - 1]) && !/started again \(/.test(logs[logs.length - 1]), 'and the log says so');
+      const R4 = S.createSharkRecovery({ restart: () => 'waiting', log: (l) => logs.push(l) });
+      const later = R4.restored();
+      eq([later.ok, later.how], [true, 'waiting'], 'a restart put off until the brain tab shows answers waiting');
+      assert(/starts again when the brain tab shows \(1 of 3\)/.test(logs[logs.length - 1]), 'and is logged as waiting, not as drawing');
+      eq([S.createSharkRecovery({ restart: () => undefined }).restored().ok], [false], 'a restart that answers nothing counts as failed');
       let threw2 = '';
       try { S.createSharkRecovery({}); } catch (e) { threw2 = e.message; }
       eq(threw2, 'shark-recovery: deps-missing', 'no restart hook: refuses to start');
@@ -232,8 +241,12 @@ process.stdout.write('\nloader: a bad or missing file falls back to the last goo
     const A = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
     const start = A.indexOf('function startShark(');
     const body = A.slice(start, A.indexOf('\nfunction ', start + 10));
-    assert(/onRestored: \(\) => sharkRestored\(shape\)/.test(body), 'startShark hands the return of the graphics to sharkRestored with its shape');
-    assert(/createSharkRecovery\(/.test(A) && /startShark\(shape, \{ restarted: true \}\)/.test(A), 'sharkRestored starts it again through startShark');
+    assert(/onRestored: \(\) => \{ if \(mine !== null && sharkRenderer === mine\) sharkRestored\(shape\); \}/.test(body), 'startShark hands the return of the graphics to sharkRestored, only from the renderer now drawing');
+    assert(/onError: \(kind\) => \{ if \(mine !== null && sharkRenderer !== mine\) return;/.test(body) && /mine = sharkRenderer;/.test(body), 'an error from a renderer a restart let go is ignored, so it can\'t stop the new shark');
+    assert(/createSharkRecovery\(/.test(A) && /return startShark\(shape, \{ restarted: true \}\)/.test(A), 'sharkRestored starts it again through startShark and passes on its answer');
+    assert(/if \(brainTabShowing\(\)\) return begin\(\) \? 'started' : 'failed';/.test(body) && /return 'waiting';/.test(body) && /return false;\n    \}\n    mine = sharkRenderer;/.test(body), 'startShark answers started, failed (the renderer refused) or waiting');
+    const sr = A.slice(A.indexOf('function sharkRestored('), A.indexOf('\nfunction startShark('));
+    assert(/if \(!r\.ok && brainStage\)/.test(sr) && /stays off until Mako restarts/.test(sr) && /error: true/.test(sr), 'a refused restart shows its reason on the stage in the error colour');
     assert(/if \(o\.restarted\) brainStage\.setShark\(\{ note: 'The shark is drawing again' \}\)/.test(body), 'a restarted shark clears the error note');
     assert(/if \(!sharkWired\)/.test(body), 'the window listeners are added once, not again on each restart');
   }
