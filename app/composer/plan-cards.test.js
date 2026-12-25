@@ -202,7 +202,7 @@ async function main() {
     const mainSrc = read('main.js');
     const preloadSrc = read('preload.js');
     const appSrc = read(path.join('renderer', 'app.js'));
-    assert(/\nhandleTrustedIpc\('composer-plans-read', \(\) => composerPlanCards\.read\(\)\);\n/.test(mainSrc), 'main.js: the read is its own fixed, sender-checked IPC call with no argument');
+    assert(/\r?\nhandleTrustedIpc\('composer-plans-read', \(\) => composerPlanCards\.read\(\)\);\r?\n/.test(mainSrc), 'main.js: the read is its own fixed, sender-checked IPC call with no argument');
     assert(/try \{ composerPlanCards\.note\(event\); \} catch/.test(mainSrc) && mainSrc.indexOf('composerPlanCards.note(event)') > mainSrc.indexOf('const composerApp = createComposerApp({'), 'main.js: the Composer\'s events reach the plan cards, and a failure is caught');
     assert(/composerPlansRead: \(\) => ipcRenderer\.invoke\('composer-plans-read'\),/.test(preloadSrc), 'preload.js: the read sends nothing');
     assert(/conv\.planCardFrom\(rec, \(a\) => cc\.composerApprove\(a\),/.test(appSrc) && /conv\.renderPlanCard\(document, view\.card, view\.handlers, view\.started\)/.test(appSrc), 'app.js draws the newest card with the approve call');
