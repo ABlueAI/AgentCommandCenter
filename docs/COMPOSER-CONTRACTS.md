@@ -284,6 +284,8 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
   there; after Mako restarts it is refused ("not started by this run of Mako"), a lane stopped by
   the write check stays stopped, and a lane held for Blue is released on its card first. A Codex
   review restarted while Pause all came on gets Pause all's Esc, and Blue is told, as for a start.
+  A restart goes through the repository's build mode read fresh (Off restarts nothing; Steady's two
+  lanes hold), one at a time with `start_pane`'s starts.
 - **Findings Mako can't read** (#659): a finished review with no finding lines and no "No
   findings." line on its own (beside any other text it is not a pass, issue #706), or with finding lines mixed with tagged lines in another format (`[P1]`,
   `[Major]`), is `unreadable` with "findings not recognised", so the card, the lane watch and the
@@ -461,7 +463,9 @@ Claude lane's state changes (Pause all on or off; Codex's adapter writes its own
 "unknown" writes nothing), so restart recovery reads a lane whose turn ended as finished; a write
 that fails is a warning to Blue, and the state is tried again at its next report. After the core's
 own `needs_you` record for a lane (a hold, a lane failed twice, the write check's stop) only `gone`
-is written for it, so "needs you" stays its last state; Blue's release of a hold lets them go on. A receipt read still taints the Composer's turn (S77's injection guard), so a
+is written for it, so "needs you" stays its last state; Blue's release of a hold lets them go on. A
+permission prompt that pane-status reports as `needs_you` is not such a hold: the states after it are
+written. A receipt read still taints the Composer's turn (S77's injection guard), so a
 planted instruction in a receipt starts nothing above Tier 1. Since S97 the Composer gets only the
 receipt's fixed facts and a reference to its held words, so the conversation stays trusted and
 Tier 1 work goes on by itself; a plan or brief that names the held words waits for Blue (S92).

@@ -668,7 +668,7 @@ async function main() {
       core = createDispatchCore({ unguardedAdaptersForTests: true, log, adapters: { claude, codex }, repos: () => ['AgentCommandCenter'], sendPath,
         sleep: async (ms) => { clock += ms; }, now: () => new Date(clock), randomId: () => 'id1', onEvent: (e) => events.push(e),
         // S95: the core needs the build mode; full tilt here, so it never limits this suite's lanes.
-        buildMode: () => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, new Date(clock)) });
+        buildMode: opts.buildMode || (() => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, new Date(clock))) });
       return { core, codex, live, launches, writes, events, records: () => createEventLog({ dir: path.join(dir, 'log') }).readBack().records, advance: (ms) => { clock += ms; } };
     }
     const PLAN = (lanes) => ({ task_id: 'task-a', title: 'Second review', repo: 'AgentCommandCenter', lanes });
@@ -744,6 +744,34 @@ async function main() {
       await wt.core.restartLane({ task_id: 'task-a', lane_id: 'review' });
       const w2 = await wt.core.handle('c1', 'start_pane', { plan_id: wp.ok.plan_id, lane_id: 'review2' });
       assert(refused(w2, 'lane_conflict') && /waits for review to finish/.test(w2.refusal.message), 'issue #706: a lane after the review waits for the restarted run');
+    }
+    // Codex's P1 on 4758dbf: a restart goes through the build mode as a start does (Off starts
+    // nothing, Steady at most two lanes), read fresh, and restarts are admitted one at a time.
+    {
+      const bm = require('../build-mode');
+      let mode = 'full_tilt';
+      const md = () => bm.effectiveMode(mode === 'steady' ? undefined : { mode, ends: '2099-12-31' }, Date.parse('2026-12-10T12:00:00Z'));
+      const three = [LANE(), LANE({ lane_id: 'review2' }), LANE({ lane_id: 'review3' })];
+      const startThree = async (g) => { const pl = await g.core.handle('c1', 'propose_plan', PLAN(three)); for (const l of ['review', 'review2', 'review3']) await g.core.handle('c1', 'start_pane', { plan_id: pl.ok.plan_id, lane_id: l }); };
+      const off = rig({ buildMode: md });
+      await startThree(off);
+      off.live.delete('pane-1');
+      mode = 'off';
+      let e1 = null;
+      try { await off.core.restartLane({ task_id: 'task-a', lane_id: 'review' }); } catch (e) { e1 = e; }
+      assert(e1 && e1.code === 'build_mode_limit' && /off: no lane starts/.test(e1.message) && off.launches.length === 3, 'Codex P1: a restart after Blue switched the repository Off is refused and launches nothing');
+      mode = 'steady';
+      let e2 = null;
+      try { await off.core.restartLane({ task_id: 'task-a', lane_id: 'review' }); } catch (e) { e2 = e; }
+      assert(e2 && e2.code === 'build_mode_limit' && /Steady allows 2 lanes/.test(e2.message) && off.launches.length === 3, 'Codex P1: a restart while two other lanes run is refused in Steady');
+      mode = 'full_tilt';
+      const all = rig({ buildMode: md });
+      await startThree(all);
+      for (const id of ['pane-1', 'pane-2', 'pane-3']) all.live.delete(id);
+      mode = 'steady';
+      const rs = await Promise.allSettled(['review', 'review2', 'review3'].map((l) => all.core.restartLane({ task_id: 'task-a', lane_id: l })));
+      assert(rs.filter((x) => x.status === 'fulfilled').length === 2 && rs.filter((x) => x.status === 'rejected' && x.reason.code === 'build_mode_limit').length === 1 && all.launches.length === 5,
+        'Codex P1: three restarts at once in Steady: two start, the third is refused (admitted one at a time)');
     }
     // A lane this run of Mako didn't start is refused visibly: its plan and files aren't known here.
     const coreRefuses = async (promise, re, label) => {

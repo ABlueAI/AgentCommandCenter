@@ -754,6 +754,22 @@ async function main() {
     eq(records().filter((x) => x.kind === 'state' && x.pane_id === ok.pane_id).map((x) => x.to).slice(-1), ['gone'], 'gone is still written after it');
   }
   {
+    // Codex's P2 on 4758dbf: an ordinary permission prompt (pane-status needs_you) is not a hold:
+    // the working and turn_ended after Blue answers are written, so recovery sees the lane finished.
+    const recovery = require('./recovery');
+    const { core, records } = rig();
+    const id = await plan(core, 'c1', [LANE()]);
+    const { ok } = await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' });
+    for (const s of ['working', 'needs_you', 'working', 'turn_ended']) await core.onPaneState(ok.pane_id, s);
+    const states = () => records().filter((x) => x.kind === 'state' && x.pane_id === ok.pane_id).map((x) => x.to);
+    eq(states(), ['starting', 'working', 'needs_you', 'working', 'turn_ended'], 'Codex P2: after a permission prompt, working and turn_ended are still recorded');
+    const t = [...recovery.foldTasks(records()).tasks.values()].find((x) => x.lane_id === 'l1');
+    assert(t && !recovery.wasRunning(t), 'Codex P2: a lane that finished after a permission prompt is not offered for a restart');
+    await core.onPaneState(ok.pane_id, 'gone');
+    const t2 = [...recovery.foldTasks(records()).tasks.values()].find((x) => x.lane_id === 'l1');
+    assert(t2 && !recovery.wasRunning(t2), 'Codex P2: and closing its pane afterwards still reads as finished');
+  }
+  {
     // A log append that throws is reported like one that fails.
     const { core, events } = rig({ logFails: (e) => { if (e.kind === 'state' && e.to === 'working') throw new Error('EIO'); return false; } });
     const id = await plan(core, 'c1', [LANE()]);
