@@ -560,8 +560,8 @@ process.stdout.write('\n-- main-owned page-reader URL policy --\n');
     'a page-reader pane gets ENABLE_MCP_LARGE_OUTPUT_FILES=0 and no ambient spelling of it');
   const TOKENS = 'MAX_MCP_OUTPUT_TOKENS';
   const tokensReader = buildPtyEnv({ baseEnv: { ...longAmbient, [TOKENS]: '200000', [TOKENS.toLowerCase()]: '9' }, fencedRole: true, pageReaderPolicy: policy });
-  assert(tokensReader[TOKENS] === '20000' && Object.keys(tokensReader).filter((name) => name.toUpperCase() === TOKENS).length === 1,
-    'a page-reader pane gets MAX_MCP_OUTPUT_TOKENS=20000 and no ambient spelling of it');
+  assert(tokensReader[TOKENS] === '16000' && Object.keys(tokensReader).filter((name) => name.toUpperCase() === TOKENS).length === 1,
+    'a page-reader pane gets MAX_MCP_OUTPUT_TOKENS=16000 and no ambient spelling of it');
   // Claude Code cuts a snapshot's text at tokens x 4 characters, adds a notice of about 330, and saves a
   // tool result whose JSON form is over 100,000 characters to a file the fence refuses. A long Reddit
   // thread's snapshot (an aria tree: one line per element, quotes round nearly every name) is cut and
@@ -573,6 +573,14 @@ process.stdout.write('\n-- main-owned page-reader URL policy --\n');
   const notice = '\n\n[OUTPUT TRUNCATED - exceeded ' + tokensReader[TOKENS] + ' token limit]\n\n' + 'x'.repeat(330);
   const measured = JSON.stringify([{ type: 'text', text: cut }, { type: 'text', text: notice }]).length;
   assert(measured < 100000, `a cut long-thread snapshot stays under the 100,000-character save limit as JSON (${measured})`);
+  // Claude Code cuts only when the counted tokens are over the limit, so a result at the limit goes
+  // through uncut. At an assumed worst 5 characters a token (deep indentation counts cheaply), that
+  // uncut result, measured as JSON with a notice's room, must stay under the save limit too.
+  const uncut = snapshot.slice(0, Number(tokensReader[TOKENS]) * 5);
+  const uncutMeasured = JSON.stringify([{ type: 'text', text: uncut }, { type: 'text', text: notice }]).length;
+  assert(uncutMeasured < 100000, `an uncut long-thread snapshot at the limit (5 characters a token) stays under the 100,000-character save limit as JSON (${uncutMeasured})`);
+  const oldUncut = JSON.stringify([{ type: 'text', text: snapshot.slice(0, 20000 * 5) }]).length;
+  assert(oldUncut > 100000, `the old 20,000 limit would let an uncut snapshot over the save limit, so this check catches it (${oldUncut})`);
   const otherFenced = buildPtyEnv({ baseEnv: longAmbient, fencedRole: true });
   assert(!Object.keys(otherFenced).some((name) => name.toUpperCase() === LARGE || name.toUpperCase() === TOKENS),
     'another fenced role gets neither large-output setting (its Tier 1 allowlist leaves them out)');

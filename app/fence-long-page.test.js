@@ -10,7 +10,7 @@
 // handling not read). That folder is outside the page reader's
 // sandbox, so the fence refuses the Read and the page is lost. This test proves the refusal, and that
 // the fence still holds; the fix is not to loosen it but to tell Claude Code to cut the result in place
-// (ENABLE_MCP_LARGE_OUTPUT_FILES=0 and MAX_MCP_OUTPUT_TOKENS=20000, app/pty-env.js, checked in
+// (ENABLE_MCP_LARGE_OUTPUT_FILES=0 and MAX_MCP_OUTPUT_TOKENS=16000, app/pty-env.js, checked in
 // app/pty-env.test.js).
 
 const fs = require('fs');
@@ -56,8 +56,8 @@ assert(fence('./report.md').status === 0, 'the sandbox report still passes the f
 // The fix: the page reader's pane tells Claude Code to cut the result in place.
 assert(LARGE_OUTPUT_FILES_ENV_KEY === 'ENABLE_MCP_LARGE_OUTPUT_FILES', 'the name is the one Claude Code reads');
 const env = buildPtyEnv({ baseEnv: { PATH: 'p' }, fencedRole: true, pageReaderPolicy: require.resolve('./page-reader') });
-assert(env.ENABLE_MCP_LARGE_OUTPUT_FILES === '0' && env.MAX_MCP_OUTPUT_TOKENS === '20000',
-  'the page reader pane starts with ENABLE_MCP_LARGE_OUTPUT_FILES=0 and MAX_MCP_OUTPUT_TOKENS=20000');
+assert(env.ENABLE_MCP_LARGE_OUTPUT_FILES === '0' && env.MAX_MCP_OUTPUT_TOKENS === '16000',
+  'the page reader pane starts with ENABLE_MCP_LARGE_OUTPUT_FILES=0 and MAX_MCP_OUTPUT_TOKENS=16000');
 
 process.stdout.write(`\nfence-long-page: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
