@@ -236,6 +236,17 @@ function writeVaultFile(vault, rel, text) {
   return true;
 }
 
+// A project's Memory.md, Decisions.md or Handoff.md is the tidy's to rebuild only while it is
+// missing or still carries the tidy's own line (core.ROLLUP_MARK): a file Blue wrote there himself is
+// left as it is (worker E's queue, 2026-12-25). Returns false when the file was left alone.
+function writeRollup(vault, rel, text) {
+  refuseLinkedPath(vault, rel);
+  const full = path.join(vault, ...rel.split('/'));
+  if (fs.existsSync(full) && !fs.readFileSync(full, 'utf8').includes(core.ROLLUP_MARK)) return false;
+  writeVaultFile(vault, rel, text);
+  return true;
+}
+
 function appendJsonl(vault, rel, entry) {
   const full = path.join(vault, ...rel.split('/'));
   refuseLinkedPath(vault, rel);
@@ -896,9 +907,13 @@ async function cmdTidy(opts, deps) {
       writeVaultFile(vault, lastNightlyPath, text);
     };
     for (const { project, idx: pi } of perProject) {
-      writeVaultFile(vault, core.memoryFile(project), core.renderMemory(pi, today, project));
-      writeVaultFile(vault, core.decisionsFile(project), core.renderDecisions(pi, project));
-      writeVaultFile(vault, core.handoffFile(project), core.renderHandoff(pi, today, project));
+      for (const [rel, text] of [
+        [core.memoryFile(project), core.renderMemory(pi, today, project)],
+        [core.decisionsFile(project), core.renderDecisions(pi, project)],
+        [core.handoffFile(project), core.renderHandoff(pi, today, project)],
+      ]) {
+        if (!writeRollup(vault, rel, text)) problem(`Left ${rel} as it is: it doesn't carry the tidy's "${core.ROLLUP_MARK}" line, so it is taken as Blue's own file and never overwritten. To let the tidy rebuild it, rename or move that file.`);
+      }
     }
     writeReport();
     const lookback = core.addDays(today, -core.MISSING_LOOKBACK_DAYS);

@@ -187,6 +187,9 @@ function projectFor({ project, pr }) {
 
 function projectDir(project) { return `${PROJECTS_DIR}/${project}`; }
 function tasksDir(project) { return `${projectDir(project)}/Tasks`; }
+// The line every rollup the tidy writes carries: a Memory.md, Decisions.md or Handoff.md without it
+// is Blue's own and is never overwritten (scripts/vault-memory.js, writeRollup).
+const ROLLUP_MARK = 'Rebuilt by the nightly tidy';
 function memoryFile(project) { return `${projectDir(project)}/Memory.md`; }
 function decisionsFile(project) { return `${projectDir(project)}/Decisions.md`; }
 function handoffFile(project) { return `${projectDir(project)}/Handoff.md`; }
@@ -405,7 +408,7 @@ function indexNotes(files) {
 }
 
 function renderDecisions(idx, project) {
-  const out = [`# ${project}: decisions`, '', 'Rebuilt by the nightly tidy from each task note\'s "Decisions" list, newest first.',
+  const out = [`# ${project}: decisions`, '', `${ROLLUP_MARK} from each task note's "Decisions" list, newest first.`,
     'A decision from a task another note supersedes is struck through, with a link to the newer one.', ''];
   let any = false;
   for (const n of idx.notes) {
@@ -425,7 +428,7 @@ function renderDecisions(idx, project) {
 function renderHandoff(idx, today, project) {
   const since = addDays(today, -HANDOFF_DAYS);
   const out = [`# ${project}: handoff`, '', `Open next steps from task notes of the last ${HANDOFF_DAYS} days, newest first. A step drops off`,
-    'after that, or once a newer note supersedes its task. Rebuilt by the nightly tidy.', ''];
+    `after that, or once a newer note supersedes its task. ${ROLLUP_MARK}.`, ''];
   let any = false;
   for (const n of idx.notes) {
     if (n.date < since || !n.next.length || idx.supersededBy.has(n.key) || n.status === 'abandoned') continue;
@@ -440,7 +443,7 @@ function renderHandoff(idx, today, project) {
 // agent working on the project reads (docs/VAULT-MEMORY.md, "Who reads what").
 function renderMemory(idx, today, project) {
   const out = [`# ${project}: Mako memory`, '',
-    'Start here. Rebuilt by the nightly tidy (docs/VAULT-MEMORY.md in the Mako repository). This vault is',
+    `Start here. ${ROLLUP_MARK} (docs/VAULT-MEMORY.md in the Mako repository). This vault is`,
     'private: never copy its text into the public repository, a PR, an issue or a comment.', '',
     `- ${link(decisionsFile(project), 'Decisions')}: every recorded decision of this project, with its task.`,
     `- ${link(handoffFile(project), 'Handoff')}: this project's open next steps.`,
@@ -510,7 +513,7 @@ function recall(files, query, limit = 10) {
 
 module.exports = {
   MAKO_DIR, SHARED_DIR, PROJECTS_DIR, SYSTEM_DIR, NIGHTLY_DIR, STATE_DIR, TIDY_STATE_FILE, ROOT_FILES, SYNC_TYPES, UNSYNCED_DIRS, isSyncedFile,
-  HANDOFF_DAYS, MISSING_LOOKBACK_DAYS,
+  HANDOFF_DAYS, MISSING_LOOKBACK_DAYS, ROLLUP_MARK,
   isProject, projectFor, projectDir, tasksDir, memoryFile, decisionsFile, handoffFile,
   findSecrets, findSecretsInBuffer, isProtectedPath, stripComments, cleanLine, isDate, localDate, addDays, parsePrUrl, taskKey, isKey, notePath,
   parseNote, renderNote, buildNoteData, prSummary, indexNotes, renderDecisions, renderHandoff,

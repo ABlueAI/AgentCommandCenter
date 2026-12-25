@@ -581,6 +581,32 @@ test('tidy: a second run on unchanged input changes nothing', async () => {
   assert.equal(count(v.vault), commits);
 });
 
+test('tidy: a Memory.md, Decisions.md or Handoff.md without the tidy\'s line is Blue\'s and is left as it is; the night reports it', async () => {
+  const v = makeVault();
+  const gh = fakeGitHub([pr(1, 'One', '2026-12-03T01:00:00Z')]);
+  assert.equal((await run(['tidy'], v, { fetch: gh })).code, 0);
+  for (const f of ['Memory.md', 'Decisions.md', 'Handoff.md']) {
+    assert.match(read(v.vault, `Mako/Projects/AgentCommandCenter/${f}`), new RegExp(core.ROLLUP_MARK), `the tidy's own ${f} carries its line`);
+  }
+  // Blue replaces Memory.md with his own text (made up here); Decisions.md stays the tidy's.
+  const mine = '# My own memory page\n\nWritten by hand.\n';
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Projects', 'AgentCommandCenter', 'Memory.md'), mine);
+  git(v.vault, 'add', '-A'); git(v.vault, '-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'hand edit');
+  const r = await run(['tidy'], v, { fetch: fakeGitHub([pr(1, 'One', '2026-12-03T01:00:00Z'), pr(2, 'Two', '2026-12-03T02:00:00Z')]), now: new Date(NOON.getTime() + 60000) });
+  assert.equal(r.code, 1, 'the night fails, so Blue sees it');
+  assert.match(r.out, /problem: Left Mako\/Projects\/AgentCommandCenter\/Memory\.md as it is: it doesn't carry the tidy's "Rebuilt by the nightly tidy" line/);
+  assert.equal(read(v.vault, 'Mako/Projects/AgentCommandCenter/Memory.md'), mine, 'his Memory.md is untouched');
+  assert.match(read(v.vault, 'Mako/Projects/AgentCommandCenter/Decisions.md'), new RegExp(core.ROLLUP_MARK), 'the tidy\'s own Decisions.md is still rebuilt');
+  assert.match(read(v.vault, 'Mako/Projects/AgentCommandCenter/Handoff.md'), new RegExp(core.ROLLUP_MARK));
+  assert.match(read(v.vault, `Mako/System/Nightly/${core.localDate(NOON)}.md`), /Left Mako\/Projects\/AgentCommandCenter\/Memory\.md as it is/, 'the night\'s note names it');
+  // Once he moves his file away, the tidy writes its own again.
+  fs.renameSync(path.join(v.vault, 'Mako', 'Projects', 'AgentCommandCenter', 'Memory.md'), path.join(v.vault, 'Mako', 'My memory.md'));
+  const r2 = await run(['tidy'], v, { fetch: fakeGitHub([pr(1, 'One', '2026-12-03T01:00:00Z'), pr(2, 'Two', '2026-12-03T02:00:00Z')]), now: new Date(NOON.getTime() + 120000) });
+  assert.equal(r2.code, 0, r2.out);
+  assert.match(read(v.vault, 'Mako/Projects/AgentCommandCenter/Memory.md'), /Two/);
+  assert.equal(read(v.vault, 'Mako/My memory.md'), mine);
+});
+
 test('tidy: each project gets its own rollups from its own notes; a mapped repository writes into its project', async () => {
   const v = makeVault();
   fs.writeFileSync(v.config, JSON.stringify({ vault: v.vault, harvestRepos: ['ABlueAI/AgentCommandCenter', 'o/client-site'], projects: { 'ABlueAI/AgentCommandCenter': 'Mako' } }));
