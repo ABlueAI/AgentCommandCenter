@@ -623,7 +623,7 @@ const SCENARIOS = [
       ctx.check('no pane opened', panes === 0, `${panes} pane(s)`);
     },
   },
-  // S74 (worker B's queue, 2026-12-24, under D-168): opening a new agent, what Blue clicks most, by
+  // S74 (worker B's queue, 2026-12-24): opening a new agent, what Blue clicks most, by
   // real clicks. New agent > Builder with a typed name and task, then Create & Launch: main runs
   // scripts/new-agent.ps1, so a worktree on its own agent/<id> branch appears in Mako's own worktrees
   // folder (S73), its record keeps the name and task exactly as typed, the stub `claude` starts in
@@ -732,6 +732,11 @@ const SCENARIOS = [
         fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
         await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'open-agent-from-dialog.png'), timeout: 10000 });
       }
+      const errs = await mainErrors(m);
+      ctx.check('no [main error] line in Logs while the agent was made', errs.length === 0, errs.join(' | '));
+      // What step 3 compares after the restart: the whole record, and the worktree's folder and branch.
+      const recBefore = JSON.stringify(rec);
+      const treeBefore = tree;
       await m.close();
 
       // 3. After a restart on the same settings folder: still listed, once, and nothing new made.
@@ -741,9 +746,23 @@ const SCENARIOS = [
         .then(() => true, () => false);
       const text = await listText(m);
       ctx.check(`after a restart the Agents list still shows \u201c${NAME}\u201d, once`, again && text.split(`\u201c${NAME}\u201d`).length === 2, text);
-      ctx.check('after a restart Git still lists that one worktree and the record is unchanged',
-        worktrees().length === 1 && records().length === 1 && records()[0].name === NAME, `${JSON.stringify(worktrees())} ${JSON.stringify(records())}`);
-      ctx.check('a restart starts no claude by itself', calls().length === 1, `${calls().length} call(s)`);
+      const treesAfter = worktrees();
+      ctx.check('after a restart Git still lists that one worktree, in the same folder on the same branch',
+        treesAfter.length === 1 && !!treeBefore && samePath(treesAfter[0].dir, treeBefore.dir) && treesAfter[0].branch === treeBefore.branch,
+        `${JSON.stringify(treesAfter)} vs ${JSON.stringify(treeBefore)}`);
+      ctx.check('after a restart the record is unchanged, field for field', JSON.stringify(records()) === recBefore,
+        `${JSON.stringify(records())} vs ${recBefore}`);
+      // A cold PowerShell reaches the stub well after the window shows, so a late start would be
+      // missed by one read: watch the stub, the panes and the records, as the other "nothing started" checks do.
+      let started = null;
+      for (const until = Date.now() + MAXIMUM_WATCH_MS; !started && Date.now() < until;) {
+        const [p, r, c] = [await panesNow(m), records().length, calls().length];
+        if (p > 0 || r > 1 || c > 1) started = `${p} pane(s), ${r} record(s), ${c} stub call(s)`;
+        else await new Promise((res) => setTimeout(res, 200));
+      }
+      ctx.check('a restart starts no claude, opens no pane and adds no record by itself', started === null, started);
+      const errsAfter = await mainErrors(m);
+      ctx.check('no [main error] line in Logs after the restart', errsAfter.length === 0, errsAfter.join(' | '));
     },
   },
   {
