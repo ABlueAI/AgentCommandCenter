@@ -443,7 +443,10 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
 The dispatch core takes the watch as `watch` (or makes one on its clock), feeds it from
 `send_brief`, `read_receipt`, `interrupt`, Pause all and `onPaneState`, and adds app-only
 `tickWatch()` (on a timer), `onToolResult(pane, ok)`, `onUsageLimit(pane, resetAt)` and
-`laneView(pane)`. A receipt read still taints the Composer's turn (S77's injection guard), so a
+`laneView(pane)`. `onPaneState` also writes a `state` record, naming the task and lane, each time a
+Claude lane's state changes (Pause all on or off; Codex's adapter writes its own ends; pane-status's
+"unknown" writes nothing), so restart recovery reads a lane whose turn ended as finished; a write
+that fails is a warning to Blue, and the state is tried again at its next report. A receipt read still taints the Composer's turn (S77's injection guard), so a
 planted instruction in a receipt starts nothing above Tier 1. Since S97 the Composer gets only the
 receipt's fixed facts and a reference to its held words, so the conversation stays trusted and
 Tier 1 work goes on by itself; a plan or brief that names the held words waits for Blue (S92).

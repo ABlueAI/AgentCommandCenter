@@ -23,6 +23,7 @@ function assert(cond, label) {
   if (cond) { process.stdout.write('  ✓ ' + label + '\n'); passed++; }
   else { process.stderr.write('  x FAIL: ' + label + '\n'); failed++; }
 }
+const eq = (a, b, label) => assert(JSON.stringify(a) === JSON.stringify(b), `${label} (got ${JSON.stringify(a)})`);
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-dispatch-'));
 let n = 0;
 
@@ -594,6 +595,46 @@ async function main() {
       try { createDispatchCore({ log: { append: () => ({ ok: true }) }, adapters: { claude: {} }, sendPath: { send() {}, deliverQueued() {}, dropQueued() {}, isQueued() {}, queuedPanes() { return []; } }, repos: () => [], sleep: async () => {}, onEvent: () => {} }); } catch (e) { threw = e; }
       assert(threw instanceof TypeError && /buildMode/.test(threw.message), 'a core without the build mode fails at creation');
     }
+  }
+
+  // Worker C item 5 (1): a Claude lane's state changes are written to the log, naming task and lane,
+  // so restart recovery (recovery.js) sees a finished lane as finished, not as still running.
+  process.stdout.write('Lane states are recorded\n');
+  {
+    const recovery = require('./recovery');
+    const { core, records, events } = rig();
+    const id = await plan(core, 'c1', [LANE()]);
+    const { ok } = await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' });
+    const states = () => records().filter((x) => x.kind === 'state' && x.pane_id === ok.pane_id).map((x) => x.to);
+    const before = [...recovery.foldTasks(records()).tasks.values()].find((t) => t.lane_id === 'l1');
+    assert(before && recovery.wasRunning(before), 'started, nothing more recorded: recovery counts it as running');
+    await core.onPaneState(ok.pane_id, 'working');
+    await core.onPaneState(ok.pane_id, 'working');
+    await core.onPaneState(ok.pane_id, 'turn_ended');
+    eq(states(), ['starting', 'working', 'turn_ended'], 'each change is recorded once, in order');
+    const rec = records().filter((x) => x.kind === 'state' && x.to === 'turn_ended')[0];
+    assert(rec && rec.task_id === 'task-a' && rec.lane_id === 'l1', 'the record names the task and the lane');
+    const after = [...recovery.foldTasks(records()).tasks.values()].find((t) => t.lane_id === 'l1');
+    assert(after && !recovery.wasRunning(after), 'a lane whose turn ended is not offered for a restart');
+    await core.onPaneState(ok.pane_id, 'unknown');
+    eq(states(), ['starting', 'working', 'turn_ended'], '"unknown" (the status could not be read) is not a state and writes nothing');
+    await core.pauseAll('button');
+    await core.onPaneState(ok.pane_id, 'paused');
+    await core.onPaneState(ok.pane_id, 'gone');
+    eq(states().slice(-2), ['paused', 'gone'], 'states are recorded while Pause all is on too');
+    await core.onPaneState('pane-nobody', 'turn_ended');
+    eq(records().filter((x) => x.kind === 'state' && x.pane_id === 'pane-nobody').length, 0, 'a pane no lane started gets no record');
+    assert(!events.some((e) => e.type === 'warning' && /state not recorded/.test((e.warnings || []).join(' '))), 'no warning when every write succeeds');
+  }
+  {
+    const { core, records, events } = rig({ logFails: (e) => e.kind === 'state' && e.to === 'turn_ended' });
+    const id = await plan(core, 'c1', [LANE()]);
+    const { ok } = await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' });
+    await core.onPaneState(ok.pane_id, 'turn_ended');
+    assert(events.some((e) => e.type === 'warning' && e.pane_id === ok.pane_id && /state not recorded \(turn_ended\): disk full/.test(e.warnings.join(' '))), 'a failed write is reported to Blue, with the state and the reason');
+    await core.onPaneState(ok.pane_id, 'turn_ended');
+    assert(events.filter((e) => e.type === 'warning' && /state not recorded/.test((e.warnings || []).join(' '))).length === 2, 'the same state is tried again at its next report, not taken as written');
+    eq(records().filter((x) => x.kind === 'state' && x.to === 'turn_ended').length, 0, 'nothing half-written');
   }
 
   process.stdout.write('Refusals are recorded\n');

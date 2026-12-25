@@ -604,6 +604,28 @@ function createDispatchCore(deps) {
     return failures.length ? `Esc not sent to ${failures.join('; ')}` : null;
   }
 
+  // Worker C item 5 (1): a lane pane's state, written to the event log whenever it changes (while
+  // Pause all is on too), naming its task and lane, so restart recovery (recovery.js foldTasks) sees a
+  // finished lane as finished instead of offering to restart it. The adapter writes a Claude lane's
+  // 'starting'; this writes what pane-status reports after it. Codex's adapter writes its own ends
+  // (adapters.js), so a Codex lane is left to it. "unknown" (pane-status could not be read) is not a
+  // contract state and writes nothing. A write that fails is told to Blue once per report, and the
+  // same state is tried again at its next report.
+  const lastLaneState = new Map(); // pane_id -> the last state written here (the adapter's 'starting' before)
+  function recordLaneState(p, state) {
+    if (!p || p.provider === 'codex' || !contracts.PANE_STATES.includes(state)) return;
+    if ((lastLaneState.get(p.pane_id) || 'starting') === state) return;
+    let problem;
+    try {
+      problem = record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: p.pane_id, to: state });
+    } catch (e) { problem = (e && e.message) || 'the event log threw'; }
+    if (problem) {
+      onEvent({ type: 'warning', pane_id: p.pane_id, warnings: [sliceWhole(`state not recorded (${state}): ${problem}`, 300)] });
+      return;
+    }
+    lastLaneState.set(p.pane_id, state);
+  }
+
   // S92: an unknown source is a bug, said loudly, and its input is still counted as untrusted
   // (fail closed): it is never treated as Blue. Blue's words clear only S77's taint; the S92 label
   // stays until clearContext.
@@ -1028,7 +1050,7 @@ function createDispatchCore(deps) {
     // Nothing queued is typed while Pause all is on (it waits for a state change after Resume all)
     // or into a stopped lane (its brief is dropped visibly when the lane stops).
     onPaneState(paneId, state) {
-      if (panes.has(paneId)) watch.onState(paneId, state);
+      if (panes.has(paneId)) { watch.onState(paneId, state); recordLaneState(panes.get(paneId), state); }
       if (stopped.has(paneId)) return Promise.resolve(null);
       if (paused) return Promise.resolve(null);
       const p = panes.get(paneId);
