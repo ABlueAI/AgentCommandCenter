@@ -94,6 +94,9 @@ const dates = Array.from({ length: 20 }, (_, i) => `2026-12-${String(i + 1).padS
   const vowelLast = 'bcd'.repeat(70) + 'a'; // cut inside the word, the part before the vowel is spelled out
   const vc = speak(vowelLast);
   eq(vc.join('') === vowelLast && fits(vc), true, 'a hard cut inside a long word is checked again on its own, so it still fits');
+  const tailCut = 'a'.repeat(200) + 'w'.repeat(65); // the last part, after a hard cut, is a spelled-out run
+  const tc = chunksOf(tailCut);
+  eq(tc.join('') === tailCut && fits(tc), true, `the last part after a hard cut is checked again on its own, so it still fits (${tc.map(spokenCost).join(', ')})`);
   const code = Array.from({ length: 1250 }, (_, i) => `  const value${i} = compute(item${i}, 42);`).join('\n');
   const t0 = performance.now();
   const big = speak(code);

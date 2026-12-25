@@ -125,7 +125,10 @@ function capped(piece) {
       if (cost + c > MAX_SPOKEN_COST && end > start) break;
       cost += c; end++;
     }
-    if (end >= cps.length) { out.push(cps.slice(start).join('')); break; }
+    // The last part is checked on its own too: its estimate in the walk saw the letters before it.
+    if (end >= cps.length && spokenCost(cps.slice(start).join('')) <= MAX_SPOKEN_COST) {
+      out.push(cps.slice(start).join('')); break;
+    }
     let cut = -1; // a space right after the fitting part may cut
     for (let i = end; i > start && cut < 0; i--) if (/\s/.test(cps[i]) && /[,;:]/.test(cps[i - 1])) cut = i;
     for (let i = end; i > start && cut < 0; i--) if (/\s/.test(cps[i])) cut = i;
