@@ -68,7 +68,8 @@ async function run(args, v, extra = {}) {
   const err = [];
   const notified = [];
   const code = await vm.main(args, {
-    env: { MAKO_VAULT_MEMORY_CONFIG: v ? v.config : path.join(os.tmpdir(), 'mvm-none', 'missing.json') },
+    // LOCALAPPDATA of its own, so no real stuck-sync marker on the test machine is read.
+    env: { MAKO_VAULT_MEMORY_CONFIG: v ? v.config : path.join(os.tmpdir(), 'mvm-none', 'missing.json'), LOCALAPPDATA: tempDir('localappdata') },
     now: () => extra.now || NOON,
     fetch: extra.fetch || (async () => ({ status: 200, json: async () => [] })),
     out: (s) => out.push(s),
@@ -650,20 +651,18 @@ test('check: a sync stuck on this PC is reported with its kind and since when, a
   fs.writeFileSync(marker, 'pull\t2026-12-02 09:15:00\t2026-12-03 09:15:00\r\n');
   const stuck = await run(['check'], v, { deps: { env } });
   assert.equal(stuck.code, 0, 'the night was fine, so the check still passes');
-  assert.match(stuck.out, /Vault sync on this PC: STILL FAILING since 2026-12-02 09:15:00 \(pull\)/);
+  assert.match(stuck.out, /Vault sync on this PC: STILL FAILING since 2026-12-02 09:15:00 \(latest: pull\)/);
   assert.match(stuck.out, /Vault memory check .*: ok/);
   // A marker from before the kind was kept: one time stamp.
   fs.writeFileSync(marker, '2026-12-01 08:00:00\r\n');
-  assert.match((await run(['check'], v, { deps: { env } })).out, /STILL FAILING since 2026-12-01 08:00:00 \(unknown\)/);
+  assert.match((await run(['check'], v, { deps: { env } })).out, /STILL FAILING since 2026-12-01 08:00:00 \(latest: unknown\)/);
   assert.deepEqual(vm.readSyncMarker(env), { kind: 'unknown', since: '2026-12-01 08:00:00', told: '2026-12-01 08:00:00', file: marker });
   // A bad kind is never echoed as one.
   fs.writeFileSync(marker, 'Pull; rm\t2026-12-02\t2026-12-02');
   assert.equal(vm.readSyncMarker(env).kind, 'unknown');
-  // An unreadable marker says so, never "not failing".
-  if (process.platform !== 'win32') {
-    fs.rmSync(marker); fs.mkdirSync(marker);
-    assert.match((await run(['check'], v, { deps: { env } })).out, /failure marker could not be read \(EISDIR\)/);
-  }
+  // An unreadable marker says so, never "not failing" (a folder in its place, on Windows too).
+  fs.rmSync(marker); fs.mkdirSync(marker);
+  assert.match((await run(['check'], v, { deps: { env } })).out, /failure marker could not be read \(E[A-Z]+\)/);
 });
 
 test('main: a failure with a stage prints its kind on a line of its own; one without prints none', async () => {
@@ -675,8 +674,13 @@ test('main: a failure with a stage prints its kind on a line of its own; one wit
   const r = await run(['sync'], v);
   if (r.code === 1 && /in progress/.test(r.err)) assert.match(r.err, /^vault-memory: failure kind: lock$/m);
   else assert.fail(`expected a busy-lock failure, got ${r.code}: ${r.err}`);
-  const plain = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], null);
+  // A plain error with no stage reaches the FAILED line (a config that isn't JSON) and names no kind.
+  fs.writeFileSync(v.config, '{ not json');
+  const plain = await run(['sync'], v);
+  assert.equal(plain.code, 1, plain.err);
+  assert.match(plain.err, /FAILED:/);
   assert.doesNotMatch(plain.err, /failure kind/, 'a failure with no stage names no kind');
+
   await failing();
   assert.doesNotMatch(lines.join(''), /failure kind/, 'a usage error names no kind');
 });

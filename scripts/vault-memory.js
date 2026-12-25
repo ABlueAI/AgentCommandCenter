@@ -966,7 +966,7 @@ function readSyncMarker(env) {
 function reportStuckSync(deps) {
   const stuck = readSyncMarker(deps.env);
   if (stuck && stuck.unreadable) deps.out(`Vault sync on this PC: its failure marker could not be read (${stuck.unreadable}): ${stuck.file}\n`);
-  else if (stuck) deps.out(`Vault sync on this PC: STILL FAILING since ${stuck.since} (${stuck.kind}). The vault memory task log next to ${stuck.file} says why; your edits stay on this PC until it works.\n`);
+  else if (stuck) deps.out(`Vault sync on this PC: STILL FAILING since ${stuck.since} (latest: ${stuck.kind}). The vault memory task log next to ${stuck.file} says why; your edits stay on this PC until it works.\n`);
 }
 
 // The PC where Blue edits in Obsidian: commit everything changed, pull, push (every 15 minutes

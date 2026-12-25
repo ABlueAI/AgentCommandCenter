@@ -119,9 +119,25 @@ function Invoke-MvVaultTask {
             try { $prev = Read-MvSyncMarker -Path $marker }
             catch { $lines += "    sync marker unreadable ($($_.Exception.Message)); telling Blue again"; $prev = $null }
         }
-        $sameKind = $prev -and ($prev.Kind -eq $syncKind -or $syncKind -eq 'lock')
-        if ($Mode -eq 'Sync' -and $sameKind -and ([string]$prev.Told).StartsWith($nowAt.ToString('yyyy-MM-dd'))) {
-            $lines += "    sync still failing ($($prev.Kind) since $($prev.Since); toast already shown today)"
+        # A marker that began with a busy lock takes the next real kind without a new toast.
+        $sameKind = $prev -and ($prev.Kind -eq $syncKind -or $syncKind -eq 'lock' -or $prev.Kind -eq 'lock')
+        # A new kind within an hour of the last toast waits too, so a flaky network that flips
+        # between a refused pull and a refused push can't toast every 15 minutes.
+        $toldAt = $null
+        if ($prev) {
+            try { $toldAt = [datetime]::ParseExact([string]$prev.Told, 'yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture) }
+            catch { $toldAt = $null }
+        }
+        $toldToday = $sameKind -and ([string]$prev.Told).StartsWith($nowAt.ToString('yyyy-MM-dd'))
+        $toldLately = $prev -and -not $sameKind -and $toldAt -and ($nowAt - $toldAt).TotalMinutes -lt 60
+        if ($Mode -eq 'Sync' -and ($toldToday -or $toldLately)) {
+            $why = if ($toldToday) { 'toast already shown today' } else { "now $syncKind; toast shown under an hour ago" }
+            $lines += "    sync still failing ($($prev.Kind) since $($prev.Since); $why)"
+            # A marker begun by a busy lock learns the real kind, quietly.
+            if ($prev.Kind -eq 'lock' -and $syncKind -ne 'lock') {
+                try { Set-Content -LiteralPath $marker -Value ("{0}`t{1}`t{2}" -f $syncKind, $prev.Since, $prev.Told) -Encoding ASCII -ErrorAction Stop }
+                catch { $lines += "    sync marker not written ($($_.Exception.Message))" }
+            }
         }
         else {
             $shown = & $Notify $kind
@@ -131,9 +147,11 @@ function Invoke-MvVaultTask {
             if ($Mode -eq 'Sync' -and $shown -eq 0) {
                 $dir = Split-Path -Parent $marker
                 if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-                $keptKind = if ($sameKind) { $prev.Kind } else { $syncKind }
-                $since = if ($sameKind) { $prev.Since } else { $stamp }
-                Set-Content -LiteralPath $marker -Value ("{0}`t{1}`t{2}" -f $keptKind, $since, $stamp) -Encoding ASCII
+                $keptKind = if ($sameKind -and $prev.Kind -ne 'lock') { $prev.Kind } else { $syncKind }
+                # Since when the sync has been failing, whatever the kind.
+                $since = if ($prev -and $prev.Since) { $prev.Since } else { $stamp }
+                try { Set-Content -LiteralPath $marker -Value ("{0}`t{1}`t{2}" -f $keptKind, $since, $stamp) -Encoding ASCII -ErrorAction Stop }
+                catch { $lines += "    sync marker not written ($($_.Exception.Message)); the next run tells Blue again" }
             }
         }
     }
