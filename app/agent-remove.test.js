@@ -393,7 +393,7 @@ function deps(record, over = {}) {
       assert(plain.ok === false && !plain.partly && /^Not removed: Git said: fatal: cannot remove/.test(plain.error)
         && !plain.error.includes(rm.NOTE_LEFT_TEXT) && !notes.has(folderKey(g.worktree)), `a refused remove clears its note and says nothing of it (got ${plain.error})`);
       const left = await rm.removeRecordedAgent(deps(g, { git: refusing, inProgress: brokenClear }));
-      assert(left.ok === false && !left.partly && left.error.endsWith(rm.NOTE_LEFT_TEXT) && notes.has(folderKey(g.worktree)),
+      assert(left.ok === false && !left.partly && left.error.endsWith(`${rm.NOTE_LEFT_TEXT} (disk full)`) && notes.has(folderKey(g.worktree)),
         `a refused remove whose note can't be cleared says so (got ${left.error})`);
       notes.clear();
       // An unreadable store's refusal says what to do with the file.
@@ -428,7 +428,18 @@ function deps(record, over = {}) {
       const unread = thrown(() => dirStore.has('j'));
       assert(unread && unread.startsWith(`${path.dirname(file)} could not be read (`), `an unreadable file throws, naming its path (got ${unread})`);
       const noWrite = rm.makeRemovesInProgressStore({ file, fsImpl: Object.assign({}, fs, { renameSync: () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } }) });
-      assert(thrown(() => noWrite.mark('j')) === `${file} could not be written (EBUSY)`, 'a write that fails throws, naming the file and the code');
+      assert(thrown(() => noWrite.mark('j')) === `${file} could not be written (EBUSY)` && fs.readdirSync(path.dirname(file)).length === 0,
+        'a write that fails throws, naming the file and the code, and leaves no temporary file');
+      // The real store, damaged, in a real Remove: refused, naming the file and what to do; the folder kept.
+      const a = makeAgent();
+      fs.writeFileSync(file, '{ not json');
+      const damaged = await rm.removeRecordedAgent(deps(a, { inProgress: rm.makeRemovesInProgressStore({ file }) }));
+      assert(damaged.ok === false && damaged.error.includes(`${file} is not valid JSON`) && /move it aside and press Remove again/.test(damaged.error) && fs.existsSync(a.worktree),
+        `a damaged note file refuses the remove, naming the file (got ${damaged.error})`);
+      fs.rmSync(file);
+      const real = rm.makeRemovesInProgressStore({ file });
+      assert((await rm.removeRecordedAgent(deps(a, { inProgress: real }))).ok === true && !fs.existsSync(a.worktree) && real.has(folderKey(a.worktree)) === false,
+        'once it is moved aside the remove goes ahead, and its note is cleared');
       assert(thrown(() => rm.makeRemovesInProgressStore({})) !== null, 'the store needs a file');
     }
 

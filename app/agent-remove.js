@@ -97,6 +97,7 @@ function makeRemovesInProgressStore({ file, fsImpl = nodeFs, pid = process.pid }
       fsImpl.writeFileSync(tmp, JSON.stringify({ version: 1, folders }, null, 2));
       fsImpl.renameSync(tmp, file);
     } catch (e) {
+      try { fsImpl.rmSync(tmp, { force: true }); } catch { /* best effort: the error below is what is said */ }
       throw new Error(`${file} could not be written (${(e && e.code) || (e && e.message) || 'error'})`);
     }
   };
@@ -296,7 +297,7 @@ async function removeRecordedAgent(deps) {
     if (progress.unlinked.length) {
       text += ` Mako had already unlinked these links in the folder (their targets untouched): ${listed(progress.unlinked.map((u) => u.rel))}.`;
     }
-    if (progress.noteLeft) text += ` ${NOTE_LEFT_TEXT}`;
+    if (progress.noteLeft) text += ` ${NOTE_LEFT_TEXT} (${progress.noteLeft})`;
     return { ok: false, error: text };
   }
 }
@@ -575,14 +576,16 @@ async function run({
   // part removed.
   try { inProgress.mark(noteKey); }
   catch (e) { refuse(`Not removed: Mako could not note that the remove started (${errorText(e)}).`); }
-  const clearNote = () => { try { inProgress.clear(noteKey); return true; } catch { return false; } };
+  // Returns null once cleared, else the store's reason (its file and error code), so it is said.
+  const clearNote = () => { try { inProgress.clear(noteKey); return null; } catch (e) { return errorText(e) || 'error'; } };
   try { await cutAndRemove(); }
   catch (e) {
     // A note that can't be cleared is said, so the next click's "interrupted" isn't a surprise (#817, item 6).
-    if (!(e instanceof PartlyRemoved) && !clearNote()) progress.noteLeft = true;
+    if (!(e instanceof PartlyRemoved)) { const why = clearNote(); if (why) progress.noteLeft = why; }
     throw e;
   }
-  if (!clearNote()) return { ok: true, worktree, note: 'Mako could not clear its note that this remove was in progress.' };
+  const why = clearNote();
+  if (why) return { ok: true, worktree, note: `Mako could not clear its note that this remove was in progress (${why}).` };
   return { ok: true, worktree };
 
   async function cutAndRemove() {
