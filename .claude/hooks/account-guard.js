@@ -104,11 +104,8 @@
 // that way alone is not blocked under an agent login), scripts or npm scripts that push, merge or review,
 // `gh api` calls that create PRs, a review or merge `gh api` call whose endpoint or method comes from a
 // shell variable or a file (`gh api "$URL"`, `--input` bodies are matched by the flag, not their content;
-// a write whose endpoint is built by a command substitution, held whole in a variable, or has its resource in
-// a variable, or a branch or file write with a variable method or an `--input` body, is refused instead; a
-// variable whose literal part names another resource (`"$R/issues/5/comments"`) is refused only when the
-// command's text, quotes removed, names `refs`, `contents`, `branches` or `merge-upstream`, so such a variable
-// that holds a branch or file address spelled another way, or taken from the environment, is not read),
+// any other write whose endpoint holds a variable or a command substitution (`"$R/issues/5/comments"`
+// included), or a branch or file write with a variable method or an `--input` body, is refused instead),
 // GraphQL mutations that move a ref (`createRef`, `updateRef`, `createCommitOnBranch`), `gh repo sync`, `gh api`
 // reached through a gh alias (gh's own options `-R`, `--repo` and `--hostname` before `api` or `pr` are
 // read, in any order, so `gh -R x api` is guarded; issue #271), a GraphQL mutation read from
@@ -1127,10 +1124,8 @@ const API_REPO_PREFIX = /^(?:repos\/[^/]+\/[^/]+|repositories\/[^/]+)\//;
 const API_BRANCH_KIND = /^(git\/refs(?:\/.*)?|contents(?:\/.*)?|branches\/.+|merge-upstream)$/;
 // The same words anywhere in a route, for a route that isn't in the plain shape above.
 const API_BRANCH_WORDS = /(^|\/)(git\/refs|refs|contents|branches|merge-upstream)(\/|$)/;
-// A route with a variable whose literal part names a resource that is not a branch or file address
-// (`repos/$R/issues/5/comments`) gets the review and merge checks, and decide refuses it when the command's
-// text names a branch or file address; any other route with a variable counts as unread.
-const API_OTHER_RESOURCE = /(^|\/)(issues|pulls|labels|comments|reactions|check-runs|check-suites|statuses|actions|releases|milestones|notifications|ccr|commits|compare|collaborators|deployments|dispatches|hooks|projects|search|user|users|orgs|gists)(\/|$)/;
+// A review or merge address (the always-blocked routes classifyGhApi checks).
+const API_REVIEW_MERGE_ROUTE = /(^|\/)reviews(\/|$)|(^|\/)pulls\/[^/]*\/merge$|(^|\/)merges$|(^|\/)ccr\/auto_merge$/;
 // A value the hook can't read: a shell variable or substitution, gh's `{branch}` placeholder (the
 // current git branch) or a field read from a file (`-F ref=@file`).
 const API_UNREAD_VALUE = /[$`{}]|^@/;
@@ -1156,12 +1151,12 @@ function apiWriteBranch(endpoint, fields, input) {
   const lower = route.toLowerCase();
   if (dynamic) {
     if (API_BRANCH_WORDS.test(lower)) return '';
-    // The literal part names another resource (`"$R/issues/5/comments"`): 'dynamic', so the review and merge
-    // checks still run, and decide refuses it when the command's text names a branch or file address (a
-    // variable can hold `.../contents/x` ahead of the literal `/issues`).
-    if (API_OTHER_RESOURCE.test(lower.replace(/[$`][^/]*/g, ''))) return 'dynamic';
-    // The whole endpoint, or its resource, in a variable (`gh api -X PUT "$E"`): unread, however the
-    // variable was spelled.
+    // A review or merge address after the variable (`"$R/pulls/5/merge"`): 'dynamic', so the always-blocked
+    // review and merge checks below refuse it under every login with their own message.
+    const literal = lower.replace(/[$`][^/]*/g, '');
+    if (API_REVIEW_MERGE_ROUTE.test(literal)) return 'dynamic';
+    // Any other write whose endpoint holds a variable is unread, whatever its literal part names: a variable
+    // can hold `.../contents/x?` ahead of a literal `/issues`, so `"$R/issues/5/comments"` is refused too.
     return '';
   }
   const prefix = API_REPO_PREFIX.exec(route);
@@ -1548,6 +1543,16 @@ function scanCommand(command, depth, mode, work) {
     const hit = classifySimpleCommand(words, work.depths.get(words), mode, work);
     if (hit) hits.push(hit);
     if (ALWAYS_BLOCKED.has(hit)) return hit;
+    // A command substitution inside a word stays in it as a `$()` or two-backtick marker, which reads as
+    // unread in a push's or an endpoint's arguments. Bash expands an empty one to nothing, so the same words
+    // are classified again with the markers taken out (`"gh$(true)" pr merge 5` runs `gh pr merge 5`), and
+    // both results count.
+    if (mode === 'bash' && words.some((w) => typeof w === 'string' && (w.includes('$()') || w.includes('``')))) {
+      const bare = words.map((w) => (typeof w === 'string' ? w.split('$()').join('').split('``').join('') : w));
+      const again = classifySimpleCommand(bare, work.depths.get(words), mode, work);
+      if (again) hits.push(again);
+      if (ALWAYS_BLOCKED.has(again)) return again;
+    }
   }
   // When the parser met an unclosed quote the text scan also runs, even if the parse found a
   // login-dependent command, because a review or merge command may be hiding behind the quote.
@@ -1894,7 +1899,7 @@ function decide(input, getLogin = readGhLogin, sources = {}, work = scanWork()) 
     // is one whose branch the hook can't read (a variable, a placeholder, a --input body or a file field).
     for (const write of work.apiPushes) {
       if (write.branch === '') {
-        return { exitCode: 2, checked, stderr: `${BLOCK_PREFIX} gh api write refused because the branch it writes to can't be read (${write.route}); name the branch in the command itself.` };
+        return { exitCode: 2, checked, stderr: `${BLOCK_PREFIX} gh api write refused because the address or branch it writes to can't be read (${write.route}); spell the endpoint and the branch out in the command itself, with no variable or substitution.` };
       }
       if (write.branch !== false && write.branch.toLowerCase() === 'main') {
         return { exitCode: 2, checked, stderr: `${BLOCK_PREFIX} gh api write refused because writes to main are blocked, as pushes to main are (${write.route}).` };

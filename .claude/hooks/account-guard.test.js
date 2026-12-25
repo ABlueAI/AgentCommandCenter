@@ -1799,9 +1799,9 @@ process.stdout.write('\ngh api writes to a branch or file address count as a pus
     'gh pr create, then a write to main: refused');
   assert(guard.decide(bash('git push -u origin topic && gh api -X DELETE repos/o/r/git/refs/heads/main'), agent, withPushSources).exitCode === 2,
     'git push to a topic branch, then a write to main: refused');
-  // A whole endpoint in a variable can't be read, whatever it holds: refused (review run 3 and the final
-  // security check on 974d46d). A variable for the repository, ahead of a literal comment address, is not
-  // guarded unless the command names a branch or file address.
+  // A write whose endpoint holds a variable can't be read, whatever it holds: refused (review runs 3 and 4
+  // and the final security checks on 974d46d and 263adab). A variable can hold `.../contents/x?` ahead of a
+  // literal `/issues`, so a repository variable ahead of a comment address is refused too.
   for (const cmd of [
     'U="repos/o/r/issues/5/comments"; gh api -X POST "$U" -f body=x',
     'E=repos/o/r/con""tents/a.md; gh api -X PUT "$E" -f message=x -f content=eA==',
@@ -1809,12 +1809,16 @@ process.stdout.write('\ngh api writes to a branch or file address count as a pus
     'gh api -X PUT "repos/o/r/$K/a.md" -f message=x',
     'V=repos/o/r/contents/a.md; gh api -X PUT "$V/issues" -f message=x -f content=eA==',
     'V="repos/o/r/con""tents/a.md?"; gh api -X PUT "$V/issues" -f message=x',
+    'P=con; V="repos/o/r/${P}tents/a.md?"; gh api -X PUT "$V/issues" -f message=x -f content=eA==',
+    'V=repos/o/r/%63ontents/a.md?; gh api -X PUT "$V/issues" -f message=x',
+    'R=repos/o/r; gh api -X POST "$R/issues/5/comments" -f body=x',
   ]) {
     const v = guard.decide(bash(cmd), agent);
     assert(v.exitCode === 2 && /can't be read/.test(v.stderr), `${JSON.stringify(cmd)}: refused under ABlueAgent (endpoint unread)`);
   }
-  assert(guard.decide(bash('R=repos/o/r; gh api -X POST "$R/issues/5/comments" -f body=x'), blue).exitCode === 0,
-    'a repository variable ahead of a comment address: not guarded');
+  // A read with a variable endpoint is unchanged.
+  assert(guard.decide(bash('R=repos/o/r; gh api "$R/issues/5/comments"'), blue).exitCode === 0,
+    'a read with a variable endpoint: not guarded');
   // PowerShell: a review endpoint held whole in a variable is named by the word scan and refused as an unread
   // write under every login (stricter than the word scan's login-only check).
   {
@@ -1827,12 +1831,35 @@ process.stdout.write('\ngh api writes to a branch or file address count as a pus
     const v = guard.decide(pwsh("gh api -X PATCH repos/o/r/git/refs/heads/topic -f sha=1; $c = 'gh api -X DELETE repos/o/r/git/refs/heads/main'; iex $c"), agent);
     assert(v.exitCode === 2 && /can run text or a program/.test(v.stderr), 'a readable write next to iex: refused (word scan)');
   }
+  // Final security check 3's CRITICAL: an empty substitution inside a command or subcommand word, quoted or
+  // not, still runs the guarded command (bash expands it to nothing), so it is blocked under every login.
+  for (const cmd of [
+    '"gh$(true)" pr merge 5',
+    'gh$(true) pr merge 5',
+    'gh pr "mer$(true)ge" 5',
+    'gh pr "rev`true`iew" 5 --approve',
+    'gh pr rev`true`iew 5 --approve',
+    'gh api -X PUT "repos/o/r/pulls/5/mer$(true)ge"',
+  ]) {
+    for (const login of [agent, blue]) {
+      assert(guard.decide(bash(cmd), login).exitCode === 2, `${JSON.stringify(cmd)}: blocked under every login (substitution inside a word)`);
+    }
+  }
+  assert(guard.decide(bash('git "pu$(true)sh" origin main'), agent).exitCode === 2, 'git "pu$(true)sh" origin main: refused (main)');
   // A `$(...)` inside double quotes now stays in the word as a marker, so a push whose -C folder comes from a
   // substitution can't have its repository read: refused, not checked against the session's folder.
-  assert(guard.decide(bash('git -C "$(git rev-parse --show-toplevel)" push origin topic'), agent).exitCode === 2,
-    'git -C "$(...)" push: refused (folder unread)');
-  // Review run 2's CRITICAL: an endpoint in a variable must still meet the always-blocked review and merge
-  // check, under any login (blocked on main 60eff54 too).
+  {
+    const seen = [];
+    const sources = { ...withPushSources, git: (args) => { seen.push(args); return withPushSources.git(args); } };
+    assert(guard.decide(bash('git -C topic push origin topic'), agent, sources).exitCode === 0,
+      'git -C topic push origin topic: allowed with the stubbed sources (control)');
+    seen.length = 0;
+    const v = guard.decide(bash('git -C "$(git rev-parse --show-toplevel)" push origin topic'), agent, sources);
+    assert(v && seen.some((a) => a.includes('-C') && a[a.indexOf('-C') + 1] === '$()'),
+      'git -C "$(...)" push: the folder reaches Git as the unread marker (the real git then fails, so the push is refused)');
+  }
+  // Review run 2's CRITICAL: a review or merge endpoint with a variable is blocked under any login, by the
+  // always-blocked review and merge check (blocked on main 60eff54 too).
   for (const cmd of [
     'gh api -X POST "repos/$R/merges" -f base=x -f head=y',
     'gh api -X POST "$BASE/merges" -f base=x -f head=y',
