@@ -302,6 +302,19 @@ process.stdout.write('\ncard keys: only a digit the menu offered, or Esc\n');
   const w = B.buildTask(pane('w1', 'working'), NOW);
   eq(B.keysForAction('interrupt', w, ''), { ok: true, keys: '\u001b' }, 'Interrupt sends Esc to a working pane');
   eq(B.keysForAction('interrupt', perm, ''), { ok: false, reason: 'not-working' }, 'Interrupt never on a waiting pane');
+  // A long command sends no hook event for about 2 minutes, so pane status ages working into a
+  // stale unknown. The control room keeps it Working with a working Interrupt; the brain tab agrees.
+  const staleW = B.buildTask(pane('sw1', 'unknown', { staleFrom: 'working', lastOutputAt: NOW - 3 * MIN }), NOW);
+  eq([staleW.state, staleW.word, staleW.status, staleW.stalled], ['working', 'Working', 'working', false], 'aged out of working on a long command: still Working, not Status unknown');
+  eq(B.keysForAction('interrupt', staleW, ''), { ok: true, keys: '\u001b' }, 'and its Interrupt sends Esc, as the control room\'s does');
+  eq(B.focusState(staleW), 'working', 'and its In-focus card keeps the working layout');
+  const heldStale = B.buildTask(pane('sw2', 'unknown', { staleFrom: 'working', held: true }), NOW);
+  eq(heldStale.state, 'held', 'held by Blue still wins over a stale working');
+  eq(B.keysForAction('interrupt', heldStale, ''), { ok: false, reason: 'not-working' }, 'and Interrupt still refuses on a held pane');
+  eq(B.buildTask(pane('sw5', 'idle', { staleFrom: 'working' }), NOW).state, 'idle', 'staleFrom alone never makes an idle pane working');
+  const plainUnknown = B.buildTask(pane('sw3', 'unknown', { staleFrom: '' }), NOW);
+  eq([plainUnknown.state, plainUnknown.word], ['idle', 'Status unknown'], 'an unknown that was never working still says Status unknown');
+  eq(B.keysForAction('interrupt', plainUnknown, ''), { ok: false, reason: 'not-working' }, 'and Interrupt still refuses on it');
   const stalledT = B.buildTask(pane('st1', 'working', { lastOutputAt: NOW - 25 * MIN }), NOW);
   eq(B.keysForAction('interrupt', stalledT, ''), { ok: true, keys: '\u001b' }, 'Interrupt works on a stalled task');
   eq(B.focusState(stalledT), 'working', 'a stalled task keeps the working layout (with Interrupt)');
@@ -335,6 +348,8 @@ process.stdout.write('\nIn-focus mapping\n');
   assert(reset.queued === true && /^Waiting for reset at /.test(reset.word), 'a queued pane waiting for its usage reset: chip "Waiting for reset at ..."');
   const work = B.focusTask(B.buildTask(pane('w2', 'working'), NOW), NOW);
   eq([work.state, work.queued, work.word], ['working', false, ''], 'a working pane still says Working');
+  const agedOut = B.focusTask(B.buildTask(pane('sw4', 'unknown', { staleFrom: 'working' }), NOW), NOW);
+  eq([agedOut.state, agedOut.queued, agedOut.word], ['working', false, ''], 'a pane aged out of working: the In-focus chip says Working, not Status unknown');
   eq([B.focusTask(perm, NOW).queued, B.focusTask(B.buildTask(pane('e2', 'turn ended'), NOW), NOW).queued], [false, false], 'needs-you and finished tasks are never queued');
 }
 
@@ -562,6 +577,11 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     // Pane status not reporting: the stage says why nobody shows as waiting.
     stage.update([pane('k1', 'unknown'), pane('k2', 'unknown')]);
     assert(byId(host, 'makoStatusNote') !== null, 'every pane unknown: a note says pane status isn\'t reporting');
+    // Panes on long commands whose status only aged out of working: they show Working, and the
+    // stage doesn't claim pane status isn't reporting.
+    stage.update([pane('k3', 'unknown', { staleFrom: 'working', lastOutputAt: Date.now() }), pane('k4', 'unknown', { staleFrom: 'working', lastOutputAt: Date.now() })]);
+    eq(byId(host, 'makoStatusNote'), null, 'every pane aged out of working: no "isn\'t reporting" note');
+    eq(stage.state().tasks.map((x) => x.word), ['Working', 'Working'], 'and both nodes say Working');
     // A menu with a widening choice: shown as text, never a button.
     stage.update([pane('w1', 'attention', { title: 'Mode', lines: ['Pick a mode', '❯ 1. Plan', '  2. Always use plan mode', '  3. Build'] })]);
     const wq = cardOf('question');
