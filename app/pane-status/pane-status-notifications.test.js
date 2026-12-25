@@ -145,8 +145,10 @@ test('real pane registry and transport validation gate alerts; malformed/foreign
   pipe.deliverLine(encodeMessage('Notification',token)); assert.equal(r.shown.length,2);
 });
 test('main composes the observer with the existing controller publisher and preserves delivery result', () => {
+  // S80 part 2 step 4c adds the Composer lane feed after the taskbar, inside the same block (no braces);
+  // composer-app.test.js pins those lines.
   const main=fs.readFileSync(path.join(__dirname,'..','main.js'),'utf8');
-  assert.match(main,/publishView: \(view\) => \{\s*const delivered = paneStatusPublishers\.publishView\(view\);\s*paneStatusNotifications\.observe\(view\);\s*needsYouTaskbar\.observe\(view\);\s*return delivered;/);
+  assert.match(main,/publishView: \(view\) => \{\s*const delivered = paneStatusPublishers\.publishView\(view\);\s*paneStatusNotifications\.observe\(view\);\s*needsYouTaskbar\.observe\(view\);[^{}]*?return delivered;/);
   assert.match(main,/app\.on\('will-quit', \(\) => \{\s*paneStatusNotifications\.dispose\(\);/);
   assert.match(main,/app\.on\('window-all-closed', \(\) => \{\s*paneStatusNotifications\.dispose\(\);/);
 });

@@ -68,6 +68,7 @@ function makeApp(worktreesByRepo) {
     state: { repo: '', githubUrl: '', worktrees: [], agentPrs: null, agentGroupsOpen: new Set() },
     repoChangeGeneration: 0, worktreeRefreshGeneration: 0, agentRefreshFailedFor: '',
     shell: null, refreshEmblemRail() {}, aquariumSync() {}, savePreference: async () => {},
+    appsView: { refresh: async () => {} }, // S96: the Connected apps screen follows the project (not under test here)
     buildModeSwitch: null, // S95: app.js refreshes the top-bar switch on a repository change; not mounted here
     appendLog() {},
     $: (sel) => { if (!elements.has(sel)) elements.set(sel, fakeElement()); return elements.get(sel); },
@@ -92,7 +93,7 @@ function makeApp(worktreesByRepo) {
     },
   });
   vm.runInContext(slice('async function onRepoChange(repo) {', '// The task slug for an app-created worktree'), context);
-  vm.runInContext(slice('function agentRefreshFailedNote(className) {', 'async function removeAgent(task) {'), context);
+  vm.runInContext(slice('function agentRefreshFailedNote(className) {', 'async function removeAgent(target, button) {'), context);
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   return {
     asked, listing, settle, built,

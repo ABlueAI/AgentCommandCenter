@@ -183,7 +183,7 @@ process.stdout.write('\nS82: "What Mako knows", Topics and the dispatch log\n');
     `a decision with its date (dated ${K.decisionDate}, today, so the real log's newer entries never push it off)`);
   assert(text.includes('Harness task note'), 'a session note');
   assert(text.includes('The harness unsure line'), '"What Mako is unsure of"');
-  assert((K.links || []).includes('Mako/Tasks/2026-12/2026-12-08 A-1 Harness task.md'), 'lines link their real files');
+  assert((K.links || []).includes('Mako/Projects/AgentCommandCenter/Tasks/2026-12/2026-12-08 A-1 Harness task.md'), 'lines link their real files');
   assert(/Notes\/Planted: the axolotl almanac/.test(K.searchText || ''), 'search finds the planted note');
   eq(K.opened, [`obsidian://open?path=${encodeURIComponent(K.plantedPath || '')}`], 'Open reaches main as Obsidian open-by-path for that file');
   eq([K.topicNote, K.topicIndex], [true, true], '"new topic" by phrase writes the topic note and the index');
@@ -195,6 +195,22 @@ process.stdout.write('\nS82: "What Mako knows", Topics and the dispatch log\n');
 process.stdout.write('\nnothing reached the network, and no renderer errors\n');
 eq(report.remote, [], 'no remote request');
 eq(report.consoleErrors, [], 'no console errors');
+
+process.stdout.write('\nthe stage view: hide the shark (the saved view, a pick, a failed save)\n');
+{
+  const V = (report.scenarios || {}).sharkView || {};
+  assert(V.started === true, 'the shark renderer started with uiSharkView saved');
+  eq(V.pickerAtStart, 'stars', 'the brain tab opens the picker on the saved view');
+  eq(V.showAtStart, { shark: false, glow: false, stars: true }, 'and the drawing starts with the shark and the glow hidden');
+  eq(V.showAfterPick, { shark: false, glow: true, stars: true }, 'a pick reaches the drawing at once');
+  eq(V.glowAtStart, { hot: '#40a8ff', deep: '#7a3cff', core: 0 }, 'the shark starts with the saved inner glow; 0% is core 0, the glow hidden');
+  eq(V.glowSetRunning, true, 'a glow set on the Settings page is taken');
+  eq(V.glowAfterSet, { hot: '#40a8ff', deep: '#7a3cff', core: 1.13 }, 'and reaches the running drawing at once (150% of Dusk\'s 0.75)');
+  eq(V.glowStatusRunning, '', 'with no "next starts it" note, since the shark is running');
+  eq(V.savesAfterPick, [{ uiSharkView: 'glow' }], 'and is saved as uiSharkView');
+  assert(V.failBanner && V.failBanner.hidden === false && /Could not save the stage view/.test(V.failBanner.text), `a failed save shows the save-error banner (got ${JSON.stringify(V.failBanner)})`);
+  eq(V.failLog, true, 'and Logs say which setting failed');
+}
 
 process.stdout.write(`\nbrain-app-integration: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

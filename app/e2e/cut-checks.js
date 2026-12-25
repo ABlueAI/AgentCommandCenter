@@ -386,11 +386,14 @@ async function main() {
   return v.ok ? 0 : 1;
 }
 
+// Exported before main() runs: a scenario's run is called before main's first await, so a scenario
+// that reaches this file's exports before its own first await (video-scout-close-cleans-up calls
+// programFiles64() at once) would otherwise find them empty when it runs first, as with --only.
+module.exports = { programFiles64, parseArgs, verdict, oneLine, createContext, runScenario, PRELOAD };
+
 if (require.main === module) {
   main().then((code) => process.exit(code), (e) => {
     process.stderr.write(`cut-checks crashed: ${(e && e.stack) || e}\n`);
     process.exit(1);
   });
 }
-
-module.exports = { programFiles64, parseArgs, verdict, oneLine, createContext, runScenario, PRELOAD };
