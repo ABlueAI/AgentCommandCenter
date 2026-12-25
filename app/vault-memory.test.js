@@ -591,13 +591,17 @@ test('tidy: a Memory.md, Decisions.md or Handoff.md without the tidy\'s line is 
   // Blue replaces Memory.md with his own text (made up here); Decisions.md stays the tidy's.
   const mine = '# My own memory page\n\nWritten by hand.\n';
   fs.writeFileSync(path.join(v.vault, 'Mako', 'Projects', 'AgentCommandCenter', 'Memory.md'), mine);
+  // The tidy's own two still carry its line, so they are rewritten (stale text here proves it).
+  for (const f of ['Decisions.md', 'Handoff.md']) fs.writeFileSync(path.join(v.vault, 'Mako', 'Projects', 'AgentCommandCenter', f), `${core.ROLLUP_MARK}\nstale\n`);
   git(v.vault, 'add', '-A'); git(v.vault, '-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'hand edit');
   const r = await run(['tidy'], v, { fetch: fakeGitHub([pr(1, 'One', '2026-12-03T01:00:00Z'), pr(2, 'Two', '2026-12-03T02:00:00Z')]), now: new Date(NOON.getTime() + 60000) });
   assert.equal(r.code, 1, 'the night fails, so Blue sees it');
   assert.match(r.out, /problem: Left Mako\/Projects\/AgentCommandCenter\/Memory\.md as it is: it doesn't carry the tidy's "Rebuilt by the nightly tidy" line/);
   assert.equal(read(v.vault, 'Mako/Projects/AgentCommandCenter/Memory.md'), mine, 'his Memory.md is untouched');
-  assert.match(read(v.vault, 'Mako/Projects/AgentCommandCenter/Decisions.md'), new RegExp(core.ROLLUP_MARK), 'the tidy\'s own Decisions.md is still rebuilt');
-  assert.match(read(v.vault, 'Mako/Projects/AgentCommandCenter/Handoff.md'), new RegExp(core.ROLLUP_MARK));
+  for (const f of ['Decisions.md', 'Handoff.md']) {
+    const t = read(v.vault, `Mako/Projects/AgentCommandCenter/${f}`);
+    assert.ok(t.includes(core.ROLLUP_MARK) && !t.includes('stale'), `the tidy's own ${f}, next to Blue's Memory.md, is still rebuilt`);
+  }
   assert.match(read(v.vault, `Mako/System/Nightly/${core.localDate(NOON)}.md`), /Left Mako\/Projects\/AgentCommandCenter\/Memory\.md as it is/, 'the night\'s note names it');
   // Once he moves his file away, the tidy writes its own again.
   fs.renameSync(path.join(v.vault, 'Mako', 'Projects', 'AgentCommandCenter', 'Memory.md'), path.join(v.vault, 'Mako', 'My memory.md'));
@@ -605,6 +609,21 @@ test('tidy: a Memory.md, Decisions.md or Handoff.md without the tidy\'s line is 
   assert.equal(r2.code, 0, r2.out);
   assert.match(read(v.vault, 'Mako/Projects/AgentCommandCenter/Memory.md'), /Two/);
   assert.equal(read(v.vault, 'Mako/My memory.md'), mine);
+});
+
+test('tidy: a rollup that is a link is refused before it is read; the file it points at is unchanged', async () => {
+  if (process.platform === 'win32') return; // a file symlink needs admin rights on Windows
+  const v = makeVault();
+  assert.equal((await run(['tidy'], v, { fetch: fakeGitHub([pr(1, 'One', '2026-12-03T01:00:00Z')]) })).code, 0);
+  const outside = path.join(tempDir('outside'), 'elsewhere.md');
+  fs.writeFileSync(outside, 'made-up text outside the vault\n');
+  const memory = path.join(v.vault, 'Mako', 'Projects', 'AgentCommandCenter', 'Memory.md');
+  fs.rmSync(memory);
+  fs.symlinkSync(outside, memory);
+  const r = await run(['tidy'], v, { fetch: fakeGitHub([pr(1, 'One', '2026-12-03T01:00:00Z')]), now: new Date(NOON.getTime() + 60000) });
+  assert.notEqual(r.code, 0);
+  assert.match(r.out + r.err, /goes through a link/);
+  assert.equal(fs.readFileSync(outside, 'utf8'), 'made-up text outside the vault\n');
 });
 
 test('tidy: each project gets its own rollups from its own notes; a mapped repository writes into its project', async () => {
