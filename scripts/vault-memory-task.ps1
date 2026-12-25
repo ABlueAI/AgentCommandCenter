@@ -6,8 +6,9 @@
 .DESCRIPTION
   Runs `node scripts\vault-memory.js tidy` (or `check`, or `sync`) and, if it fails or Node can't
   be found, shows a toast with fixed text (scripts\vault-memory-toast.ps1). The 15-minute sync
-  toasts only when it starts failing (a marker file next to the log remembers that), not on every
-  failed run while the PC is offline. Each run's output is appended to
+  toasts when it starts failing, again when the kind of failure changes, and again once a day while
+  it keeps failing (a marker file next to the log keeps the kind, since when, and when Blue was last
+  told; `vault-memory.js check` reports it too), not on every failed run while the PC is offline. Each run's output is appended to
   %LOCALAPPDATA%\command-center\vault-memory-task.log (last 500 lines kept), which holds no vault
   text beyond the tidy's one-line problem summaries. The exit code is the node script's, so Task
   Scheduler's "Last Run Result" shows a failure too.
@@ -46,7 +47,32 @@ function Add-MvTaskLog {
     [System.IO.File]::WriteAllLines($LogPath, [string[]]$all, (New-Object System.Text.UTF8Encoding($false)))
 }
 
-# Returns the exit code. $RunNode and $Notify are injectable for the Pester tests.
+# The kind of a failed sync, for its marker: a usage or set-up exit by its code, else the stage
+# the Node script prints on its "failure kind:" line (scripts/vault-memory.js main), else 'other'.
+function Get-MvSyncFailureKind {
+    param($Code, [object[]]$Output)
+    if ($Code -eq 3) { return 'not-set-up' }
+    if ($Code -eq 2) { return 'usage' }
+    foreach ($line in @($Output)) {
+        if ("$line" -match '^\s*vault-memory: failure kind: ([a-z][a-z-]{0,19})\s*$') { return $Matches[1] }
+    }
+    return 'other'
+}
+
+# The sync's marker: "<kind>`t<since>`t<told>", or $null when there is none. A marker from before
+# the kind was kept (one time stamp) reads as kind 'unknown', so the next failure tells Blue again.
+function Read-MvSyncMarker {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    $text = ([string](Get-Content -LiteralPath $Path -Raw -ErrorAction Stop)).Trim()
+    $parts = $text -split "`t"
+    if ($parts.Count -ge 3 -and $parts[0] -match '^[a-z][a-z-]{0,19}$') {
+        return @{ Kind = $parts[0]; Since = $parts[1]; Told = $parts[2] }
+    }
+    return @{ Kind = 'unknown'; Since = $text; Told = $text }
+}
+
+# Returns the exit code. $RunNode, $Notify and $Now are injectable for the Pester tests.
 function Invoke-MvVaultTask {
     param(
         [Parameter(Mandatory = $true)][ValidateSet('Tidy', 'Check', 'Sync')][string]$Mode,
@@ -65,9 +91,11 @@ function Invoke-MvVaultTask {
             $ErrorActionPreference = 'Continue'
             & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $ScriptsDir 'vault-memory-toast.ps1') -Kind $Kind | Out-Null
             return $LASTEXITCODE
-        }
+        },
+        [scriptblock]$Now = { Get-Date }
     )
-    $stamp = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+    $nowAt = & $Now
+    $stamp = $nowAt.ToString('yyyy-MM-dd HH:mm:ss')
     $node = & $FindNode
     if (-not $node) {
         $shown = & $Notify 'node-missing'
@@ -82,17 +110,30 @@ function Invoke-MvVaultTask {
     $marker = Join-Path (Split-Path -Parent $LogPath) 'vault-sync-failing'
     if ($code -ne 0) {
         $kind = @{ Tidy = 'tidy-failed'; Check = 'check-failed'; Sync = 'sync-failed' }[$Mode]
-        if ($Mode -eq 'Sync' -and (Test-Path -LiteralPath $marker)) {
-            $lines += '    sync still failing (toast already shown)'
+        # The sync tells Blue when it starts failing, again when the kind of failure changes (a busy
+        # lock is no new kind), and again once a day while it stays the same.
+        $syncKind = $null
+        $prev = $null
+        if ($Mode -eq 'Sync') {
+            $syncKind = Get-MvSyncFailureKind -Code $r.Code -Output $r.Output
+            try { $prev = Read-MvSyncMarker -Path $marker }
+            catch { $lines += "    sync marker unreadable ($($_.Exception.Message)); telling Blue again"; $prev = $null }
+        }
+        $sameKind = $prev -and ($prev.Kind -eq $syncKind -or $syncKind -eq 'lock')
+        if ($Mode -eq 'Sync' -and $sameKind -and ([string]$prev.Told).StartsWith($nowAt.ToString('yyyy-MM-dd'))) {
+            $lines += "    sync still failing ($($prev.Kind) since $($prev.Since); toast already shown today)"
         }
         else {
             $shown = & $Notify $kind
             $lines += "    toast $kind exit $shown"
+            if ($Mode -eq 'Sync') { $lines += "    sync failure kind: $syncKind" }
             # Remember a shown sync toast only: if it couldn't be shown, the next run tries again.
             if ($Mode -eq 'Sync' -and $shown -eq 0) {
                 $dir = Split-Path -Parent $marker
                 if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-                Set-Content -LiteralPath $marker -Value $stamp
+                $keptKind = if ($sameKind) { $prev.Kind } else { $syncKind }
+                $since = if ($sameKind) { $prev.Since } else { $stamp }
+                Set-Content -LiteralPath $marker -Value ("{0}`t{1}`t{2}" -f $keptKind, $since, $stamp) -Encoding ASCII
             }
         }
     }

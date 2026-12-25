@@ -637,6 +637,50 @@ test('check: --date names the night to check, for a calendar that differs from H
   assert.equal((await run(['check', '--date', '2026-02-30'], v)).code, 2);
 });
 
+test('check: a sync stuck on this PC is reported with its kind and since when, and the night\'s result is unchanged', async () => {
+  const v = makeVault();
+  assert.equal((await run(['tidy'], v)).code, 0);
+  const local = tempDir('mvm-localappdata');
+  const env = { MAKO_VAULT_MEMORY_CONFIG: v.config, LOCALAPPDATA: local };
+  const none = await run(['check'], v, { deps: { env } });
+  assert.equal(none.code, 0, none.out);
+  assert.doesNotMatch(none.out, /Vault sync on this PC/, 'no marker, no line');
+  fs.mkdirSync(path.join(local, 'command-center'));
+  const marker = path.join(local, 'command-center', 'vault-sync-failing');
+  fs.writeFileSync(marker, 'pull\t2026-12-02 09:15:00\t2026-12-03 09:15:00\r\n');
+  const stuck = await run(['check'], v, { deps: { env } });
+  assert.equal(stuck.code, 0, 'the night was fine, so the check still passes');
+  assert.match(stuck.out, /Vault sync on this PC: STILL FAILING since 2026-12-02 09:15:00 \(pull\)/);
+  assert.match(stuck.out, /Vault memory check .*: ok/);
+  // A marker from before the kind was kept: one time stamp.
+  fs.writeFileSync(marker, '2026-12-01 08:00:00\r\n');
+  assert.match((await run(['check'], v, { deps: { env } })).out, /STILL FAILING since 2026-12-01 08:00:00 \(unknown\)/);
+  assert.deepEqual(vm.readSyncMarker(env), { kind: 'unknown', since: '2026-12-01 08:00:00', told: '2026-12-01 08:00:00', file: marker });
+  // A bad kind is never echoed as one.
+  fs.writeFileSync(marker, 'Pull; rm\t2026-12-02\t2026-12-02');
+  assert.equal(vm.readSyncMarker(env).kind, 'unknown');
+  // An unreadable marker says so, never "not failing".
+  if (process.platform !== 'win32') {
+    fs.rmSync(marker); fs.mkdirSync(marker);
+    assert.match((await run(['check'], v, { deps: { env } })).out, /failure marker could not be read \(EISDIR\)/);
+  }
+});
+
+test('main: a failure with a stage prints its kind on a line of its own; one without prints none', async () => {
+  const v = makeVault();
+  const lines = [];
+  const failing = () => vm.main(['frobnicate'], { env: {}, out: () => {}, err: (s) => lines.push(s), now: () => NOON });
+  // run() is reached with a real command whose error carries a stage: the sync's lock.
+  fs.writeFileSync(path.join(v.vault, '.git', 'mako-vault-memory.lock'), JSON.stringify({ pid: 1, at: NOON.toISOString() }));
+  const r = await run(['sync'], v);
+  if (r.code === 1 && /in progress/.test(r.err)) assert.match(r.err, /^vault-memory: failure kind: lock$/m);
+  else assert.fail(`expected a busy-lock failure, got ${r.code}: ${r.err}`);
+  const plain = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], null);
+  assert.doesNotMatch(plain.err, /failure kind/, 'a failure with no stage names no kind');
+  await failing();
+  assert.doesNotMatch(lines.join(''), /failure kind/, 'a usage error names no kind');
+});
+
 test('tidy: a linked project or Tasks folder is a problem in the night\'s report, never a night with no report', async () => {
   if (process.platform === 'win32') return; // symlinks need extra rights on Windows; Linux covers the logic
   const v = makeVault();

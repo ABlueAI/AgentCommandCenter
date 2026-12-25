@@ -940,6 +940,35 @@ async function withLockAsync(vault, deps, fn) {
   try { return await fn(); } finally { fs.rmSync(file, { force: true }); }
 }
 
+// The marker scripts/vault-memory-task.ps1 keeps next to its log while the 15-minute sync fails
+// on this PC: "<kind>\t<since>\t<told>" (the kind of failure, when that kind started, when Blue was
+// last told), or one time stamp from before the kind was kept. Returns null when there is none.
+const SYNC_KIND_RE = /^[a-z][a-z-]{0,19}$/;
+function syncMarkerPath(env) {
+  const base = env && env.LOCALAPPDATA && String(env.LOCALAPPDATA).trim() ? env.LOCALAPPDATA : os.tmpdir();
+  return path.join(base, 'command-center', 'vault-sync-failing');
+}
+function readSyncMarker(env) {
+  const file = syncMarkerPath(env);
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); }
+  catch (e) {
+    if (e.code === 'ENOENT') return null;
+    return { unreadable: e.code || 'error', file };
+  }
+  const parts = text.replace(/^\uFEFF/, '').trim().split('\t').map((s) => core.cleanLine(s, 40));
+  if (parts.length >= 3 && SYNC_KIND_RE.test(parts[0])) return { kind: parts[0], since: parts[1], told: parts[2], file };
+  return { kind: 'unknown', since: parts[0] || 'an unknown time', told: parts[0] || '', file };
+}
+
+// The check reports a sync stuck on this PC too (its own toast repeats only once a day), on a line
+// before the night's: it doesn't change the night's result, since the check's toast speaks of the night.
+function reportStuckSync(deps) {
+  const stuck = readSyncMarker(deps.env);
+  if (stuck && stuck.unreadable) deps.out(`Vault sync on this PC: its failure marker could not be read (${stuck.unreadable}): ${stuck.file}\n`);
+  else if (stuck) deps.out(`Vault sync on this PC: STILL FAILING since ${stuck.since} (${stuck.kind}). The vault memory task log next to ${stuck.file} says why; your edits stay on this PC until it works.\n`);
+}
+
 // The PC where Blue edits in Obsidian: commit everything changed, pull, push (every 15 minutes
 // by the "Mako vault sync" scheduled task). Same rules as the other writes: no credential is
 // committed, a conflict is aborted and reported, nothing is forced.
@@ -1144,7 +1173,7 @@ async function run(argv, deps) {
   const cmd = opts._[0];
   if (cmd === 'note') return cmdNote(opts, deps);
   if (cmd === 'tidy') return cmdTidy(opts, deps);
-  if (cmd === 'check') return cmdCheck(opts, deps);
+  if (cmd === 'check') { reportStuckSync(deps); return cmdCheck(opts, deps); }
   if (cmd === 'sync') return cmdSync(opts, deps);
   if (cmd === 'scan') return cmdScan(opts, deps);
   if (cmd === 'recall') return cmdRecall(opts, deps);
@@ -1167,6 +1196,9 @@ async function main(argv = process.argv.slice(2), deps = {}) {
     if (e instanceof UsageError) { d.err(`vault-memory: ${e.message}\n`); return 2; }
     if (e instanceof NotSetUp) { d.err(`vault-memory: ${e.message}\n`); return 3; }
     d.err(`vault-memory: FAILED: ${e.message}\n`);
+    // The kind of failure (its stage), on a line of its own: the sync's task wrapper toasts again
+    // when it changes (scripts/vault-memory-task.ps1).
+    if (e && typeof e.stage === 'string' && SYNC_KIND_RE.test(e.stage)) d.err(`vault-memory: failure kind: ${e.stage}\n`);
     return 1;
   }
 }
@@ -1175,6 +1207,8 @@ module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, as
 
 // Issue #913's listing, for the tests (a line of its own, so it merges beside other exports).
 module.exports.trackedFiles = trackedFiles;
+// The stuck-sync marker's reader, for the tests (a line of its own, so it merges beside other exports).
+module.exports.readSyncMarker = readSyncMarker;
 
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; });
