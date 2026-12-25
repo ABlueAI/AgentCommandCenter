@@ -390,7 +390,7 @@ const merged = '2026-10-18T18:18:40Z';
   {
     // The workflow runs auditMain on the push event, files the issue whenever there is an alert (errors
     // or not), and fails the run on an alert or a check it couldn't make.
-    const yml = require('fs').readFileSync(require('path').join(__dirname, '..', 'workflows', 'merge-audit.yml'), 'utf8');
+    const yml = require('fs').readFileSync(require('path').join(__dirname, '..', 'workflows', 'merge-audit.yml'), 'utf8').replace(/\r\n/g, '\n');
     assert(/const \{ problems, errors \} = await auditMain\(\{ payload: context\.payload, sha: context\.sha, human, api \}\);/.test(yml), 'merge-audit.yml runs auditMain on the push event');
     assert(/if \(problems\.length === 0 && errors\.length === 0\) \{[^\n]*return; \}/.test(yml), 'merge-audit.yml passes quietly only when there is no alert and no error');
     assert(/const body = alertBody\(\{ problems, errors, human,[^\n]*\n\s*if \(body\) \{\n[^]*?issues\.create/.test(yml), 'merge-audit.yml files the issue whenever there is an alert');

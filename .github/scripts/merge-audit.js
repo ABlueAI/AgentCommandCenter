@@ -124,7 +124,8 @@ async function auditHistory({ forced, before, after, api }) {
 
 // Runs every check on one push to main. Each check runs whatever another one did: a check that
 // can't be made is returned in `errors` (and fails the run), and never stops the alerts the other
-// checks, or its own earlier steps, found.
+// check found. auditHistory also keeps its own earlier alerts (err.problems); auditPush does not
+// yet, so an error part-way through it loses the alerts it had found (the run still fails).
 async function auditMain({ payload, sha, human, agents = AGENT_LOGINS, api }) {
   const event = payload || {};
   const shas = Array.isArray(event.commits) && event.commits.length ? event.commits.map((c) => c.id) : [sha];
