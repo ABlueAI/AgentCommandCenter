@@ -28,7 +28,10 @@ const payload = (tool, input, event = 'PreToolUse') => JSON.stringify({ hook_eve
 // the two request lines (or never, when answer returns undefined). Records what each caller sent.
 function startRoute(answer) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-wh-test-'));
-  const pipe = path.join(dir, `mako-dispatch-${'0f'.repeat(8)}.sock`);
+  // What this platform uses, as dispatch-pipe.test.js does: a named pipe on Windows (CI refuses a
+  // socket file there with EACCES), a socket file here. A fresh suffix per route, so no two collide.
+  const suffix = require('node:crypto').randomBytes(8).toString('hex');
+  const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\mako-dispatch-${suffix}` : path.join(dir, `mako-dispatch-${suffix}.sock`);
   const seen = [];
   const server = net.createServer((s) => {
     let buf = '';

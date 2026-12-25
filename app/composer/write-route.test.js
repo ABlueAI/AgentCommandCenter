@@ -142,7 +142,7 @@ test('a second message on one connection closes it; a silent connection is close
   assert.ok(logs.some((l) => /pty7 sent no write check in time/.test(l)));
 });
 
-// The whole route: a real pipe (a Unix socket in a temp folder, as dispatch-pipe.test.js does), the
+// The whole route: a real pipe (a named pipe on Windows, a Unix socket in a temp folder elsewhere), the
 // real token registry, and the real hook file run with the pane's two variables.
 async function startRealRoute(onWorkerWrite) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-wr-'));
@@ -150,7 +150,10 @@ async function startRealRoute(onWorkerWrite) {
   let pipe = null;
   const tokens = createTokenRegistry({ onRevoke: (id) => { if (pipe) pipe.dropCaller(id); } });
   const route = wr.createWriteRoute({ onWorkerWrite, log: (l) => logs.push(l) });
-  const pipeName = buildPipeName('c3'.repeat(16), { platform: 'linux', socketDir: dir });
+  // What this platform uses, as dispatch-pipe.test.js does: a named pipe on Windows (CI refuses a
+  // socket file there with EACCES), a socket file here. A fresh suffix per route, so no two collide.
+  const suffix = require('node:crypto').randomBytes(16).toString('hex');
+  const pipeName = process.platform === 'win32' ? buildPipeName(suffix, { platform: 'win32' }) : buildPipeName(suffix, { platform: 'linux', socketDir: dir });
   pipe = createDispatchPipe({ net, pipeName, tokens, serve: route.serve, log: (l) => logs.push(l) });
   const started = await pipe.start();
   assert.ok(started.ok, JSON.stringify(started));
