@@ -966,6 +966,99 @@ function await_(...fns) { steps.push(...fns); }
     const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
     assert(/#makoRightNowDaily\s*\{\s*display:\s*block;\s*list-style:\s*none;\s*padding:\s*0;\s*\}/.test(css), 'the brief and summary list is one line per row (display: block), not the .mk-props grid');
   }
+  process.stdout.write('\nArchive: a finished task leaves the stage, stays in the history, comes back on a new turn\n');
+  {
+    const hostA = new Node('div');
+    const sentA = [];
+    const logsA = [];
+    const liveA = {
+      done1: pane('done1', 'turn ended', { title: 'Write the report' }),
+      busy1: pane('busy1', 'working', { title: 'Build the stage' }),
+    };
+    const sA = B.createBrainStage({
+      doc, host: hostA, log: (l) => logsA.push(l), now: () => NOW, inFocus: F,
+      readPane: (id) => liveA[id] || null,
+      onKeys: (id, keys) => { sentA.push([id, keys]); return Promise.resolve({ ok: true }); },
+      onOpenPane: () => {},
+    });
+    const pushA = () => sA.update(Object.values(liveA));
+    const nodeOf = (id) => hostA.all((n) => n.className.includes('mk-node') && n.attrs['data-task'] === id)[0] || null;
+    const cardA = () => byId(hostA, 'makoBrainRight').children[0];
+    const statusA = () => byId(hostA, 'makoStageFindStatus').textContent;
+    pushA();
+    nodeOf('done1').click();
+    eq(cardA().getAttribute('data-state'), 'finished', 'a pane whose turn ended opens the finished card');
+    const arch = cardA().all((n) => n.attrs['data-action'] === 'archive')[0];
+    assert(arch && arch.disabled === false && arch.getAttribute('title') !== F.NOT_WIRED, 'Archive is wired on the finished card');
+    // The working card has no Archive: only the finished layout offers it.
+    nodeOf('busy1').click();
+    eq(cardA().all((n) => n.attrs['data-action'] === 'archive').length, 0, 'a working card has no Archive');
+    nodeOf('done1').click();
+    cardA().all((n) => n.attrs['data-action'] === 'archive')[0].click();
+    eq(nodeOf('done1'), null, 'after Archive the task has no node on the stage');
+    assert(nodeOf('busy1') !== null, 'the other task stays');
+    assert(byId(hostA, 'makoRightNow') !== null, 'the right panel goes back to Right now');
+    assert(/^Archived Write the report: off the stage, still in Ctrl\+F/.test(statusA()), 'the notice says what happened and that Ctrl+F still finds it');
+    eq(sentA, [], 'nothing is sent to the pane');
+    eq(sA.state().tasks.map((t) => t.id), ['busy1'], 'the archived task is out of the live tasks');
+    assert(hostA.all((n) => (n.className || '').includes('mk-finished-line'))[0].textContent.includes('Write the report'), 'the finished line names it (still in the history)');
+    // Refreshes on the same ended turn keep it archived.
+    pushA();
+    pushA();
+    eq(nodeOf('done1'), null, 'a refresh on the same ended turn keeps it off the stage');
+    eq(sA.find('report'), ['done1'], 'Ctrl+F still finds the archived task');
+    assert(/all finished: Write the report/.test(statusA()), 'and says it is finished, not on the stage');
+    eq(sA.state().focusId, null, 'finding it does not open a card for a task that is off the stage');
+    sA.find('');
+    // A new turn: the pane works again, then ends again later; it shows each time.
+    liveA.done1 = pane('done1', 'working', { title: 'Write the report', statusSince: NOW - MIN });
+    pushA();
+    assert(nodeOf('done1') !== null, 'once the pane starts a new turn its node comes back');
+    liveA.done1 = pane('done1', 'turn ended', { title: 'Write the report', statusSince: NOW });
+    pushA();
+    assert(nodeOf('done1') !== null, 'and its next ended turn is shown, not archived');
+    // A new ended turn reported straight after the archived one (no working status in between).
+    nodeOf('done1').click();
+    cardA().all((n) => n.attrs['data-action'] === 'archive')[0].click();
+    eq(nodeOf('done1'), null, 'archived again');
+    liveA.done1 = pane('done1', 'turn ended', { title: 'Write the report', statusSince: NOW + MIN });
+    pushA();
+    assert(nodeOf('done1') !== null, 'an ended turn that began later is a new turn: it shows');
+    // A closed pane drops its mark; a pane reopened with the same id later is not hidden.
+    nodeOf('done1').click();
+    cardA().all((n) => n.attrs['data-action'] === 'archive')[0].click();
+    const saved = liveA.done1;
+    delete liveA.done1;
+    pushA();
+    liveA.done1 = saved;
+    pushA();
+    assert(nodeOf('done1') !== null, 'after the pane closes the mark is gone, so the same id is shown again');
+    // A paused view: Archive still works, and the mark holds until the view resumes.
+    nodeOf('done1').click();
+    const pauseA = byId(hostA, 'makoStagePause');
+    pauseA.click();
+    cardA().all((n) => n.attrs['data-action'] === 'archive')[0].click();
+    eq(nodeOf('done1'), null, 'Archive works while the view is paused');
+    pushA();
+    pauseA.click();
+    pushA();
+    eq(nodeOf('done1'), null, 'and after Resume the same ended turn stays archived');
+    // A task that is no longer finished when Archive is clicked is refused, and the refusal is said.
+    liveA.done1 = pane('done1', 'working', { title: 'Write the report', statusSince: NOW + 2 * MIN });
+    pushA();
+    nodeOf('done1').click();
+    eq(cardA().getAttribute('data-state'), 'working', 'the pane is working again');
+    liveA.busy1 = pane('busy1', 'turn ended', { title: 'Build the stage' });
+    pushA();
+    nodeOf('busy1').click();
+    const stale = cardA().all((n) => n.attrs['data-action'] === 'archive')[0];
+    liveA.busy1 = pane('busy1', 'working', { title: 'Build the stage', statusSince: NOW + 3 * MIN });
+    pushA();
+    stale.click();
+    assert(/^Not archived: .*\(not-finished\)/.test(statusA()), 'Archive on a card whose pane started working again is refused, and says why');
+    assert(logsA.some((l) => /Not archived: .*not-finished/.test(l)), 'and the refusal is logged');
+    assert(nodeOf('busy1') !== null, 'the working task stays on the stage');
+  }
   await new Promise((r) => setImmediate(r));
   process.stdout.write(`\nbrain-stage: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);

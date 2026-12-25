@@ -621,6 +621,7 @@
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
       briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
+      archived: new Map(), // S18 Archive: pane id -> the time its ended turn began, when Blue archived it
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
@@ -754,6 +755,26 @@
     }
 
     function taskById(id) { return st.tasks.find((t) => t.id === id) || null; }
+
+    // S18 (brief 4.4): Archive takes a finished task off the stage; it stays in the history, so
+    // Ctrl+F and the finished line still name it. Only a pane whose turn ended can be archived (a
+    // closed pane has already left the stage). Archiving is kept for that one ended turn: once the
+    // pane starts a new turn, or is closed, the mark is dropped and the task shows again. Nothing is
+    // sent to the pane.
+    function isArchived(task) {
+      return st.archived.has(task.id) && task.state === 'ended' && st.archived.get(task.id) === task.since;
+    }
+    function archiveTask(id) {
+      const task = taskById(id);
+      if (!task || task.state !== 'ended') { notice('Not archived: only a task whose turn ended can be archived (not-finished).'); render(); return { ok: false, reason: 'not-finished' }; }
+      st.archived.set(task.id, task.since);
+      st.tasks = st.tasks.filter((t) => t.id !== task.id);
+      st.findHits = st.findHits.filter((x) => x !== task.id);
+      if (st.focusId === task.id) st.focusId = null;
+      notice(`Archived ${task.title}: off the stage, still in Ctrl+F. It comes back when that pane starts a new turn.`);
+      render();
+      return { ok: true };
+    }
 
     // The one path from a card to a pane: checked against the prompt on screen at click time,
     // and only a digit the menu offered or Esc goes out.
@@ -889,6 +910,7 @@
             openPane: () => openPane(task.id),
             terminal: () => openPane(task.id),
             backToRightNow: () => { st.focusId = null; render(); },
+            archive: () => archiveTask(task.id),
           });
         } catch {
           card = h(doc, 'p', 'mk-meta', 'The In-focus card could not be drawn (card-refused). Open the pane from its node.');
@@ -1134,7 +1156,7 @@
       if (st.tasks.length && st.tasks.every((x) => x.status === 'unknown')) {
         cards.appendChild(h(doc, 'p', 'mk-meta mk-status-note', 'Pane status isn\'t reporting, so the stage can\'t show who needs you. Check "Claude status" in the control room\'s terminal bar.', { id: 'makoStatusNote' }));
       }
-      const finished = Array.from(st.history.values()).filter((x) => x.state === 'exited');
+      const finished = Array.from(st.history.values()).filter((x) => x.state === 'exited' || st.archived.has(x.id));
       if (finished.length) cards.appendChild(h(doc, 'p', 'mk-meta mk-finished-line', `${finished.length} finished: ${finished.slice(-4).map((x) => x.title).join(', ')}`));
       renderRight();
     }
@@ -1147,7 +1169,12 @@
       const liveIds = new Set(built.map((b) => b.id));
       for (const [id, old] of st.history) if (!liveIds.has(id) && old.state !== 'exited') st.history.set(id, Object.assign({}, old, { state: 'exited', word: 'Closed' }));
       if (st.paused) return false;
-      st.tasks = built.filter((b) => b.state !== 'exited');
+      // An archive mark lasts only while its pane stays on the same ended turn (isArchived).
+      for (const id of Array.from(st.archived.keys())) {
+        const b = built.find((x) => x.id === id);
+        if (!b || !isArchived(b)) st.archived.delete(id);
+      }
+      st.tasks = built.filter((b) => b.state !== 'exited' && !isArchived(b));
       st.updatedAt = t;
       if (st.findQuery) st.findHits = findTasks(st.tasks, st.findQuery).map((x) => x.id);
       render();
