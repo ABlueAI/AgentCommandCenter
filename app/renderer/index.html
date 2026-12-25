@@ -40,6 +40,7 @@
       <select id="repoSelect"></select>
       <button id="changeRoot" class="ghost" title="Change projects root folder">📁</button>
       <button id="refresh" class="ghost" title="Refresh">⟳</button>
+      <span id="rootStatus" class="click-status hidden" role="status" aria-live="polite"></span>
     </div>
     <!-- S66: the one Settings page (layout switch, shortcuts); Ctrl K opens the command palette. -->
     <button id="makoSettingsTopbar" class="ghost tiny" type="button" title="Settings (layout, shortcuts). Ctrl K opens the command palette.">Settings</button>
@@ -71,6 +72,7 @@
       🔑 <span class="muted small">Key ✓</span>
       <button id="geminiKeyChange" class="ghost tiny">Change</button>
       <button id="geminiKeyClear" class="ghost tiny">Clear</button>
+      <span id="geminiKeyClearStatus" class="click-status hidden" role="status" aria-live="polite"></span>
     </div>
   </header>
 
@@ -79,6 +81,7 @@
     <span>🔑 <b>GEMINI_API_KEY</b> not stored — Video Scout needs it.</span>
     <input id="geminiKeyInput" type="password" placeholder="Paste your AI Studio key (AIza…)" autocomplete="off" spellcheck="false" />
     <button id="geminiKeySave" class="action accent">Save encrypted</button>
+    <span id="geminiKeyStatus" class="click-status hidden" role="status" aria-live="polite"></span>
   </div>
 
   <!-- S06: shown only when the ABlueAgent GitHub token (checklist step 14) is not yet stored -->
@@ -102,6 +105,7 @@
           🐙 <span class="muted small">Agent token ✓</span>
           <button id="agentTokenChange" class="ghost tiny">Change</button>
           <button id="agentTokenClear" class="ghost tiny">Clear</button>
+          <span id="agentTokenClearStatus" class="click-status hidden" role="status" aria-live="polite"></span>
         </div>
       </div>
 
@@ -464,6 +468,7 @@
   <script src="term-copy.js"></script>
   <script src="term-keys.js"></script>
   <script src="agent-token-view.js"></script>
+  <script src="click-refusal.js"></script>
   <script src="safe-phrase-view.js"></script>
   <!-- S95: the build mode switch in the top bar (build-mode-switch.js); app.js mounts it. -->
   <script src="build-mode-switch.js"></script>

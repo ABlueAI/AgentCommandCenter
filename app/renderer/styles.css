@@ -369,6 +369,9 @@ input:focus { outline: none; border-color: var(--accent); }
 .key-banner input { flex: 1; max-width: 340px; }
 .agent-token-status { font-size: 12px; }
 .agent-token-status.error { color: var(--danger); }
+/* A refused click's reason, beside the control (click-refusal.js). */
+.click-status { font-size: 12px; }
+.click-status.error { color: var(--danger); }
 .key-stored { display: flex; align-items: center; gap: 5px; font-size: 12px; }
 /* S09 Resume or Start fresh */
 .resume-offer { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; font-size: 12.5px; border-bottom: 1px solid var(--border); }
