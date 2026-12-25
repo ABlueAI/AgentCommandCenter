@@ -627,6 +627,17 @@ function noteCredential(line) { tlog(line); credentialNotices.push(line); }
 function flushCredentialNotices(send) {
   while (credentialNotices.length) send(credentialNotices.shift());
 }
+// S80 part 2c (b), from Mako main's look at #947: the Composer pane starts right after createWindow,
+// before the page has loaded, when sendMainLog drops a line, so a failed start said nothing in Logs.
+// Until the page has loaded, its lines are printed and queued with their kind, and createWindow sends
+// them once it has (as credentialNotices above).
+let mainPageLoaded = false;
+const composerStartupLines = [];
+function composerLine(line, kind = 'routine') {
+  if (mainPageLoaded) { tlog(line, kind); return; }
+  console.log(line);
+  composerStartupLines.push({ line, kind });
+}
 // A bounded reason for an unreadable store: a short error code or a fixed phrase, never the error's
 // own message (a JSON parse message quotes the file's text).
 function secureStoreReason(err) {
@@ -848,6 +859,11 @@ function createWindow() {
   win.webContents.once('did-finish-load', () => flushCredentialNotices((line) => {
     if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
   }));
+  // The Composer pane's start-up lines (composerLine) likewise.
+  win.webContents.once('did-finish-load', () => {
+    mainPageLoaded = true;
+    while (composerStartupLines.length) { const { line, kind } = composerStartupLines.shift(); sendMainLog(line, kind); }
+  });
   win.loadFile(ENTRY_PATH);
 
   // --- Navigation lockdown (AUDIT #3 / electronegativity LIMIT_NAVIGATION HIGH) -----------------
@@ -3598,14 +3614,14 @@ const composerPaneHost = createComposerPaneHost({
     try { child.kill(); } catch (error) { tlog(`[composer] the Composer pane could not be ended (${(error && error.code) || 'error'})`, 'error'); }
   }),
   exited: (id, code) => composerPane.onExit(id, code),
-  log: (line) => tlog(line, 'error'),
+  log: (line) => composerLine(line, 'error'),
 });
 const composerPane = createComposerPane({
   readSettings: () => loadSettings(), composerApp, platform: process.platform,
   reservePaneId: () => composerPaneHost.reservePaneId(), mintSessionId: () => crypto.randomUUID(),
   prepare: () => composerPaneHost.prepare(), startPane: (req) => composerPaneHost.startPane(req),
   endPane: (id) => composerPaneHost.endPane(id),
-  log: (line) => tlog(line, 'error'), info: (line) => tlog(line),
+  log: (line) => composerLine(line, 'error'), info: (line) => composerLine(line),
 });
 // The tree kill on quit (killPaneTreesOnShutdown) ends its process; this runs before that exit
 // arrives, so a closing Mako never restarts it.
