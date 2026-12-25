@@ -154,10 +154,10 @@ function entry(o) {
 {
   const PATH = 'D:\\Gemini_Video_Review\\downloads';
   const m = LV.emptyListMessage({ scanError: '', entryCount: 0, rootExists: false, rootPath: PATH });
-  assert(m.includes('missing') && m.includes(PATH) && !/No Video Scout runs found yet/.test(m),
+  assert(m.includes('does not exist yet') && m.includes(PATH) && !/No Video Scout runs found yet/.test(m),
     'a missing Video Scout folder is named with its path, not shown as "No Video Scout runs found yet."');
   const m2 = LV.emptyListMessage({ scanError: '', entryCount: 0, rootExists: false, rootPath: null });
-  assert(m2.includes('missing') && !m2.includes('null'), 'with no path from main it still says the folder is missing');
+  assert(m2.includes('does not exist yet') && !m2.includes('null'), 'with no path from main it still says the folder is missing');
   assert(LV.emptyListMessage({ scanError: '', entryCount: 0, rootExists: true }) === 'No Video Scout runs found yet.',
     'an existing, empty folder keeps "No Video Scout runs found yet."');
   assert(LV.emptyListMessage({ scanError: '', entryCount: 3, rootExists: true }) === 'No runs match the current filters.',

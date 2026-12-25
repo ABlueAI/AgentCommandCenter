@@ -196,8 +196,8 @@
     if (s.entryCount > 0) return 'No runs match the current filters.';
     if (s.rootExists === false) {
       return (typeof s.rootPath === 'string' && s.rootPath)
-        ? `The Video Scout folder is missing: ${s.rootPath}. Runs are saved there once it exists; nothing was changed.`
-        : 'The Video Scout folder is missing. Runs are saved there once it exists; nothing was changed.';
+        ? `The Video Scout folder does not exist yet: ${s.rootPath}. The first Video Scout run creates it; nothing was changed.`
+        : 'The Video Scout folder does not exist yet. The first Video Scout run creates it; nothing was changed.';
     }
     return 'No Video Scout runs found yet.';
   }
