@@ -1702,6 +1702,99 @@ process.stdout.write('\ngit aliases (issue #337)\n');
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+process.stdout.write('\ngh api writes to a branch or file address count as a push (made-up commands only)\n');
+{
+  const agent = () => ({ login: 'ABlueAgent' });
+  const blue = () => ({ login: 'ABlueAI' });
+  // Writes to a branch other than main: the login check, so blocked only under ABlueAI.
+  const TOPIC = [
+    'gh api repos/o/r/git/refs -f ref=refs/heads/topic -f sha=abc',
+    'gh api -X PATCH repos/o/r/git/refs/heads/topic -f sha=abc -F force=true',
+    'gh api --method DELETE repos/o/r/git/refs/heads/topic',
+    'gh api -X PUT repos/o/r/contents/docs/a.md -f message=x -f content=eA== -f branch=topic',
+    'gh api -XDELETE /repos/o/r/contents/a.md -f message=x -f sha=1 -f branch=refs/heads/topic',
+    'gh api https://api.github.com/repos/o/r/branches/topic/rename -f new_name=other',
+    'gh api repos/o/r/merge-upstream -f branch=topic',
+    'gh -R o/r api repos/o/r/git/refs/heads/topic -X PATCH -f sha=1',
+    'gh api -X "$M" repos/o/r/git/refs/heads/topic -f sha=1', // a method in a variable counts as a write
+  ];
+  for (const cmd of TOPIC) {
+    assert(guard.findGuardedCommand(cmd) === 'gh api push', `${JSON.stringify(cmd)} -> gh api push`);
+    assert(guard.decide(bash(cmd), agent).exitCode === 0, `${JSON.stringify(cmd)}: allowed under ABlueAgent`);
+    const v = guard.decide(bash(cmd), blue);
+    assert(v.exitCode === 2 && /gh api push/.test(v.stderr), `${JSON.stringify(cmd)}: blocked under ABlueAI, naming gh api push`);
+  }
+  // Writes to main, under every login; and writes whose branch can't be read.
+  const MAIN = [
+    'gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc -F force=true',
+    'gh api repos/o/r/git/refs -f ref=refs/heads/main -f sha=abc',
+    'gh api repos/o/r/git/refs -f ref=heads/main -f sha=abc',
+    'gh api -X DELETE repos/o/r/git/refs/heads/main',
+    'gh api -X PATCH repos/o/r/git/refs/heads%2Fmain -f sha=abc',
+    'gh api -X PUT repos/o/r/contents/a.md -f message=x -f content=eA==', // no branch: the default branch
+    'gh api -X PUT repos/o/r/contents/a.md -f message=x -f content=eA== -f branch=main',
+    'gh api repos/o/r/branches/main/rename -f new_name=trunk',
+    'gh api -X PUT repos/o/r/branches/main/protection --input rules.json',
+    'gh api repos/o/r/merge-upstream -f branch=main',
+    'gh api -X PATCH repos/o/r/git/refs/heads/Main -f sha=1',
+    'gh api -X PATCH repos/o/r/git/refs/heads/main/ -f sha=1',
+    'gh api -X PATCH "repos/o/r/git/refs/heads/main?x=1" -f sha=1',
+  ];
+  const UNREAD = [
+    'gh api -X PATCH "repos/o/r/git/refs/heads/$B" -f sha=1',
+    'gh api -X PATCH repos/{owner}/{repo}/git/refs/heads/{branch} -f sha=1',
+    'gh api repos/o/r/git/refs --input ref.json',
+    'gh api repos/o/r/git/refs -F ref=@ref.txt -f sha=1',
+    'gh api -X PUT repos/o/r/contents/a.md -f message=x -f "branch=$(git branch --show-current)"',
+    'gh api -X PUT repos/o/r/contents/a.md --input body.json',
+    'gh api -X POST repos/o/r/merge-upstream',
+    'gh api -X "$M" "repos/o/r/git/refs/heads/$B"',
+  ];
+  for (const login of ['ABlueAgent', 'mako-agents[bot]', 'someone-else']) {
+    for (const cmd of MAIN) {
+      const v = guard.decide(bash(cmd), () => ({ login }));
+      assert(v.exitCode === 2 && /writes to main are blocked/.test(v.stderr), `${JSON.stringify(cmd)}: refused under ${login} (main)`);
+    }
+  }
+  for (const cmd of UNREAD) {
+    const v = guard.decide(bash(cmd), agent);
+    assert(v.exitCode === 2 && /can't be read/.test(v.stderr), `${JSON.stringify(cmd)}: refused under ABlueAgent (branch unread)`);
+  }
+  {
+    const v = guard.decide(bash('gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=1'), () => ({ error: 'gh is not installed or not on PATH' }));
+    assert(v.exitCode === 2, 'a write to main is refused even when gh cannot say who is logged in');
+    const t = guard.decide(bash('gh api -X PATCH repos/o/r/git/refs/heads/topic -f sha=1'), () => ({ appToken: true }));
+    assert(t.exitCode === 0 && /installation token/.test(t.systemMessage), 'an App token writing a topic branch: allowed with the usual notice');
+  }
+  // Nested and chained forms are found the same way.
+  for (const cmd of [
+    'echo ok && gh api -X DELETE repos/o/r/git/refs/heads/main',
+    'bash -c "gh api -X DELETE repos/o/r/git/refs/heads/main"',
+    'x=$(gh api -X DELETE repos/o/r/git/refs/heads/main)',
+  ]) assert(guard.decide(bash(cmd), agent).exitCode === 2, `${JSON.stringify(cmd)}: refused (main, nested)`);
+  {
+    const v = guard.decide(pwsh('& gh api -X DELETE repos/o/r/git/refs/heads/main'), agent);
+    assert(v.exitCode === 2 && /main/.test(v.stderr), 'PowerShell: a write to main is refused');
+    const b = guard.decide(pwsh("gh api -X PUT repos/o/r/contents/a.md -f branch=topic -f message=x"), blue);
+    assert(b.exitCode === 2, 'PowerShell: a file write is blocked under ABlueAI');
+    assert(guard.psWordScan("$a = 'gh','api','-X','DELETE','repos/o/r/git/refs/heads/x'").includes('gh api push' + guard.PS_WORDS_NOTE),
+      'the PowerShell word scan names a branch write (login check)');
+  }
+  // Reads, and writes to other addresses, are unchanged.
+  for (const cmd of [
+    'gh api repos/o/r/git/refs/heads/main',
+    'gh api repos/o/r/git/refs/heads/main --jq .object.sha',
+    'gh api -X GET repos/o/r/contents/a.md -f ref=main',
+    'gh api repos/o/r/contents/docs',
+    'gh api repos/o/r/branches/main/protection',
+    'gh api -X POST repos/o/r/git/blobs -f content=x',
+    'gh api -X POST repos/o/r/issues/5/comments -f body="git/refs/heads/main and contents/x"',
+  ]) {
+    assert(guard.findGuardedCommand(cmd) === null, `${JSON.stringify(cmd)} -> not guarded`);
+    assert(guard.decide(bash(cmd), blue).exitCode === 0, `${JSON.stringify(cmd)}: allowed under ABlueAI`);
+  }
+}
+
 process.stdout.write('\n.claude/settings.json\n');
 const settings = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, '.claude', 'settings.json'), 'utf8'));
 // Every Bash deny rule (push, merge and review) has a PowerShell counterpart (issue #219).
