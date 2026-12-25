@@ -232,7 +232,7 @@ assert(b.pausedRestored === true && /^Paused since .+\.Resume all$/.test(b.pause
 assert(b.quietBadStoredOff === true && b.quietBadLogged === true, 'an unreadable saved quiet state is off and reported');
 eq(b.usageOnTab, { brain: true, control: true, aquarium: true }, 'the usage chip shows in the shell\'s top bar on every tab');
 eq(b.pausedOnTab, { brain: true, control: true, aquarium: true }, 'the paused banner shows on every tab');
-assert(b.quietDisabled === true, 'the quiet-hours switch stays disabled until S18 and S19 give it its effect');
+assert(b.quietDisabled === false, 'the Quiet hours switch is turned on once Mako has started (worker D item 3b)');
 assert(b.pauseDisabled === false, 'S19: the Pause all switch is on, now that it has its effect');
 eq(b.quietOnTab, { brain: true, control: true, aquarium: true }, 'the quiet-hours banner shows on every tab');
 assert(/^Quiet hours since .+\. Agents keep working\.End now$/.test(b.quietText || ''), 'the quiet banner has End now');

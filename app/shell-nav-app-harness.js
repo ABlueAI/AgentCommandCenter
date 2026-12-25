@@ -395,7 +395,7 @@ async function trustedClick(selector) {
 }
 
 async function scenarioTopBar() {
-  // The usage chip on every tab, the two switches (shown, disabled until S18 and S19), and the
+  // The usage chip on every tab, the two switches (shown, and on once Mako has started), and the
   // banners on every tab and in the old layout, restored after a restart.
   await open('topBar', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'brain', uiShowAquarium: true, uiPausedSince: '2026-11-24T19:05:00.000Z', uiQuietSince: 'not-a-time' });
   await run(`window.__t.waitFor(() => document.documentElement.getAttribute('data-mako-layout') === 'tabs')`);
@@ -413,9 +413,9 @@ async function scenarioTopBar() {
       out.usageOnTab[tab] = t.shown('#usagePanel') && document.getElementById('usagePanel').parentNode.id === 'makoStatusSlot';
       out.pausedOnTab[tab] = t.shown('#makoPausedBanner');
     }
+    // S19 turns Pause all and Quiet hours on late in boot, after the shell starts: wait for both (or time out).
+    await t.waitFor(() => document.getElementById('makoPauseAll').disabled === false && document.getElementById('makoQuiet').disabled === false, 5000);
     out.quietDisabled = document.getElementById('makoQuiet').disabled;
-    // S19 turns Pause all on late in boot, after the shell starts: wait for it (or time out).
-    await t.waitFor(() => document.getElementById('makoPauseAll').disabled === false, 5000);
     out.pauseDisabled = document.getElementById('makoPauseAll').disabled;
     // Quiet hours on (as S18 and S19 will do), on every tab.
     shell.setQuiet(true);
