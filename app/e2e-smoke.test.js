@@ -245,7 +245,9 @@ const screenRuns = runs.filter((r) => r.includes('e2e/screen-fixes.js'));
 const removeRuns = runs.filter((r) => r.includes('e2e/remove-agent.js'));
 // S18 adds its brain-tab step (app/e2e-brain-tab.test.js pins it); it has its own timeout too.
 const brainRuns = runs.filter((r) => r.includes('e2e/brain-tab.js'));
-assert(stepTimeouts.length === smokeRuns.length + cutRuns.length + screenRuns.length + removeRuns.length + brainRuns.length, 'every smoke step has its own timeout');
+// Ctrl+R and Ctrl+W add their step (app/e2e-menu-keys.test.js pins it); it has its own timeout too.
+const keysRuns = runs.filter((r) => r.includes('e2e/menu-keys.js'));
+assert(stepTimeouts.length === smokeRuns.length + cutRuns.length + screenRuns.length + removeRuns.length + brainRuns.length + keysRuns.length, 'every smoke step has its own timeout');
 
 process.stdout.write('\nthe Playwright pin\n');
 const pkg = JSON.parse(read('app', 'package.json'));

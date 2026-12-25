@@ -3,7 +3,8 @@
 // (git worktrees, VSCode, Windows Terminal, the browser). The renderer
 // never touches Node directly — everything goes through the IPC handlers below.
 
-const { app, BrowserWindow, ipcMain, shell, dialog, session, safeStorage, clipboard, Notification, nativeImage } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, shell, dialog, session, safeStorage, clipboard, Notification, nativeImage } = require('electron');
+const appMenu = require('./app-menu');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
@@ -705,6 +706,10 @@ let nextPaneId = 0;
 let ptyRendererUnavailable = false;
 const MAX_PENDING_PANES = 128;
 const pendingPaneKills = new Set(); // closed panes whose process-tree cleanup has yet to finish
+// Panes still running when a new page loaded: the page has no pane for them, so it lists them and
+// offers to stop each (pty-left-running). Main answers with their ids only; the page names each from
+// what it noted before the reload (app/renderer/left-running.js).
+const leftRunningPaneIds = new Set();
 // The only production PTY write primitive. Its admitted closure holds a module-private capability;
 // generic IPC can never manufacture that capability from renderer-controlled data.
 const admissionPtyBoundary = createAdmissionPtyBoundary({
@@ -782,7 +787,20 @@ const claudeScout = createClaudeVideoScoutIpc({
   },
 });
 
+// Mako's own menu, with no Reload, Force Reload or Close, so Ctrl+R and Ctrl+W do nothing
+// (app/app-menu.js). Set before the window exists, so the window never gets Electron's default.
+// Real Electron always has Menu; only a test's stand-in for Electron may not, and that is said on
+// main's console, never passed over in silence.
+function setMakoMenu() {
+  if (!Menu || typeof Menu.setApplicationMenu !== 'function' || typeof Menu.buildFromTemplate !== 'function') {
+    console.error('[main] menu: this Electron has no Menu, so Mako\'s menu was not set (Ctrl+R and Ctrl+W keep Electron\'s default)');
+    return;
+  }
+  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu.buildMenuTemplate()));
+}
+
 function createWindow() {
+  setMakoMenu();
   win = new BrowserWindow({
     width: 1320, height: 860, minWidth: 980, minHeight: 640,
     backgroundColor: '#0b0f14',
@@ -839,7 +857,12 @@ function createWindow() {
     }
   });
   win.webContents.on('did-navigate', (_event, url) => {
-    if (url === ENTRY_URL) ptyRendererUnavailable = false;
+    if (url !== ENTRY_URL) return;
+    ptyRendererUnavailable = false;
+    // A new page has no pane for any process still running: those were the last page's (a reload,
+    // or a renderer that crashed and came back). It asks for them once at start (pty-left-running).
+    leftRunningPaneIds.clear();
+    for (const id of ptys.keys()) leftRunningPaneIds.add(id);
   });
   // Startup credential notices (loadStoredCredentials) wait for the page, then go to the Logs tab.
   win.webContents.once('did-finish-load', () => flushCredentialNotices((line) => {
@@ -4170,6 +4193,7 @@ function finishPendingPaneKill(pane) {
 // stay alive across both (#331), and main's pane-ID sequence keeps counting, so no ID is reused.
 function retirePtyPane(id, stopReason) {
   startedPaneIds.delete(id);
+  leftRunningPaneIds.delete(id);
   // S96: an apps pane's list goes at once, so the guard refuses any call still in flight.
   releaseAppsPane(id);
   const p = ptys.get(id);
@@ -4199,5 +4223,17 @@ ipcMain.on('pty-kill', (e, id) => {
   if (pendingPaneIds.delete(id)) return;
   if (!startedPaneIds.has(id)) return refusePty('pty-kill', 'unknown-pane');
   retirePtyPane(id, sessionMemoryMod.STOP_REASON.CLOSED);
+});
+
+// The panes a reload left running (did-navigate above): still running, with no pane in this page.
+// The page asks once at start and lists them, each with a Stop that goes through pty-kill. Only each
+// pane's id goes back, and whether it is an apps pane: no prompt, path, process ID or token.
+handleTrustedIpc('pty-left-running', () => {
+  const panes = [];
+  for (const id of leftRunningPaneIds) {
+    if (!ptys.has(id) || !startedPaneIds.has(id)) { leftRunningPaneIds.delete(id); continue; }
+    panes.push({ id, apps: appsPaneIds.has(id) });
+  }
+  return { ok: true, panes };
 });
 

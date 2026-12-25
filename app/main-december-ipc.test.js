@@ -230,6 +230,10 @@ function terminals({ trusted = true, write, resize, kill } = {}) {
     pendingPaneIds: new Set(),
     pendingPaneKills: new Set(),
     startedPaneIds: new Set([id]),
+    // The panes a reload left running (not under test here).
+    leftRunningPaneIds: new Set(),
+    handleTrustedIpc() {},
+    appsPaneIds: new Map(),
     processTree: { killTree: (pid, done) => treeKills.push({ pid, done }) },
     videoScoutRunIds: { remove() {} },
     paneStatus: { releasePane() {} },
