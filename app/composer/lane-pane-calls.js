@@ -47,7 +47,7 @@
 //
 // readReceipt (S80 part 2, step 4b): the adapter's `readReceipt(pane_id)` (adapters.js), through
 // receipt-store.js's read(paneId, since), which main passes in as `readStore`. `since` is when this
-// module last wrote to that pane with an { ok: true } answer, so a receipt from an earlier turn never
+// module last wrote to that pane with an { ok: true } answer (Esc alone excepted: it starts no turn), so a receipt from an earlier turn never
 // counts as this one's; a pane nothing was written to yet answers the store's own "none, no_turn". A
 // pane no lane started answers "none, no_receipt_file", never another pane's receipt. A store that
 // throws or answers something that isn't an object is a read error ("unreadable", why 'read_error'),
@@ -107,7 +107,9 @@ function createLanePaneCalls(deps) {
     let res;
     try { res = d.writeDirect(paneId, data); } catch { return { ok: false, reason: REASON.WRITE_THREW }; }
     if (!res || typeof res !== 'object') return { ok: false, reason: REASON.NO_ANSWER };
-    if (res.ok === true) { lanes.get(paneId).wroteAt = iso(); return { ok: true }; }
+    // Esc alone (the adapters' interrupt) stops a step; it starts no turn, so it doesn't move the
+    // turn's start: an Esc just after a turn ended must not make that turn's receipt "earlier".
+    if (res.ok === true) { if (!/^\u001b+$/.test(data)) lanes.get(paneId).wroteAt = iso(); return { ok: true }; }
     return { ok: false, reason: typeof res.reason === 'string' && res.reason ? sliceWhole(res.reason, 100) : REASON.NO_ANSWER };
   }
 
