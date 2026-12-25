@@ -892,3 +892,44 @@ test('the resume banner says why when no Resume button can be pressed', () => {
   assert.equal(app.run('openResumeOffer()'), false);
   assert.match(app.run('logs.join("")'), /\[resume\] nothing left to resume/);
 });
+
+test('worker F item 2: a start refused by Pause all is said inside the New agent window', async () => {
+  const app = renderer();
+  const notices = [];
+  app.run('pauseAll = null;');
+  const pause = require('./pause-all').createPauseAll({ write: () => {}, livePanes: () => [], notify: (text) => notices.push(text) });
+  pause.setPaused('2026-12-25T10:00:00Z');
+  const before = notices.length; // setPaused announces the pause itself
+  app.run('(p) => { pauseAll = p; }')(pause);
+  await app.run('createAgent()');
+  assert.equal(app.launches.length, 0, 'nothing starts while paused');
+  const line = app.control('#modalRefusal');
+  assert.match(line.textContent, /Pause all is on, so nothing new starts/);
+  assert.equal(line.classList.contains('hidden'), false, 'the line shows inside the window, beside Create & Launch');
+  assert.equal(notices.length, before + 1, 'the notice behind the window is still sent');
+  assert.equal(app.run('PAUSED_START_REFUSAL'), notices[notices.length - 1], 'the window says the same words as the notice');
+  app.run('pauseAll = null;');
+  app.run('openModal()');
+  assert.equal(line.classList.contains('hidden'), true, 'opening the window again clears the line');
+});
+
+test('worker F item 2: Esc restores a maximized pane in the dock, as its tooltip says', async () => {
+  const app = renderer();
+  const calls = [];
+  let maximized = 'p2';
+  const btn = new Element('button');
+  const pane = new Element(); btn.selector = '.max'; pane.appendChild(btn);
+  app.run('(t) => { terms.set("p1", t); terms.set("p2", t); }')({ pane });
+  app.run('(l) => { layoutInstance = l; }')({
+    ownedPaneIds: () => ['p1', 'p2'],
+    isPaneMaximized: (id) => id === maximized,
+    maximizePane: (id) => { calls.push(id); maximized = null; return { maximized: false }; },
+  });
+  assert.equal(app.run('restoreDockedMaximized()'), true, 'Esc is consumed when a docked pane was maximized');
+  assert.deepEqual(calls, ['p2'], 'only the maximized pane is toggled back');
+  assert.match(btn.title, /Esc restores the layout/, 'the docked button\'s tooltip names Esc');
+  assert.equal(app.run('restoreDockedMaximized()'), false, 'with nothing maximized Esc reaches the terminal');
+  assert.deepEqual(calls, ['p2']);
+  assert.match(source, /paneMaximizer\.handleEscape\(\) \|\| restoreDockedMaximized\(\) \|\| libMaximizer\.handleEscape\(\)/, 'the Esc listener asks the dock too');
+  app.run('layoutInstance = null; terms.clear();');
+});

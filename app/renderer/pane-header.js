@@ -156,7 +156,21 @@
     return true;
   }
 
-  const api = { APPS_OFF_TITLE, APPS_ON_TITLE, IF_LINKED, describeAppsTag, markApps, startsClaude, AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, SWITCHED_TITLE, NOT_SWITCHED_PREFIX, MAX_BRANCH, describeTags, mountTags, launchNotice, markModeSwitch };
+  // An apps pane whose process ended has no apps any more (main removed its list): its tag says so
+  // instead of still naming them (worker F item 2). Returns true when the pane had an apps tag.
+  const APPS_ENDED_TEXT = 'apps off (pane ended)';
+  const APPS_ENDED_TITLE = 'This apps pane has ended, so its connected apps are off. Close it, then click Open apps pane for a new one.';
+  function markAppsEnded(head) {
+    if (!head || typeof head.querySelector !== 'function') return false;
+    const tag = head.querySelector('.apps-tag');
+    if (!tag) return false;
+    tag.textContent = APPS_ENDED_TEXT;
+    tag.className = 'pane-tag apps-tag apps-off';
+    tag.setAttribute('title', APPS_ENDED_TITLE);
+    return true;
+  }
+
+  const api = { APPS_OFF_TITLE, APPS_ON_TITLE, APPS_ENDED_TEXT, IF_LINKED, describeAppsTag, markApps, markAppsEnded, startsClaude, AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, SWITCHED_TITLE, NOT_SWITCHED_PREFIX, MAX_BRANCH, describeTags, mountTags, launchNotice, markModeSwitch };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccPaneHeader = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

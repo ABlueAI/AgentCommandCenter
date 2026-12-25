@@ -177,6 +177,26 @@ function harness(over = {}) {
       'save: the refusal is still shown after the reload');
   }
   {
+    // Worker F item 2: a wrong Drive link is refused, and Blue's ticks and the link he typed stay on
+    // screen to correct; the saved choice in main is not changed.
+    const t = harness();
+    t.main.choice = { ok: true, state: 'ok', notice: null, driveFolderId: null,
+      apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }, { id: 'canva', label: 'Canva', ticked: false }] };
+    await t.view.refresh();
+    const list = t.document.ids.appsList;
+    const box = (id) => list.querySelectorAll('input[type="checkbox"]').find((b) => b.getAttribute('data-app') === id);
+    box('google-drive').checked = true; box('canva').checked = true;
+    t.document.ids.appsDriveLink.value = 'https://example.com/not-a-drive-folder';
+    t.main.saveResult = { ok: false, error: 'That is not a Google Drive folder link.' };
+    box('canva').fire('change');
+    await settle(); await settle(); await settle();
+    assert(t.calls.save.length === 1 && t.calls.save[0].driveFolderLink === 'https://example.com/not-a-drive-folder', 'wrong link: the save sent what Blue typed');
+    assert(box('google-drive').checked && box('canva').checked, 'wrong link: both ticks stay after the refusal (they were wiped before)');
+    assert(t.document.ids.appsDriveLink.value === 'https://example.com/not-a-drive-folder', 'wrong link: the typed link stays to correct');
+    assert(/not a Google Drive folder link/.test(t.document.ids.appsStatus.textContent) && /error/.test(t.document.ids.appsStatus.className), 'wrong link: the refusal is shown');
+    assert(!t.document.ids.appsPaneOpen.disabled, 'wrong link: the controls are usable again');
+  }
+  {
     const t = harness();
     t.main.choice = { ok: true, state: 'damaged', notice: 'The saved apps choice for this project is damaged.', apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }], driveFolderId: null };
     await t.view.refresh();
@@ -333,6 +353,16 @@ function harness(over = {}) {
     assert(H.markApps(head, ['Google Drive']) && tag.textContent === 'apps: Google Drive (if linked)' && /apps-on/.test(tag.className), 'header: main\'s answer names the apps');
     assert(H.markApps(head, []) && tag.textContent === 'apps off' && /apps-off/.test(tag.className), 'header: no apps from main reads "apps off"');
     assert(H.markApps(head, ['a\u001b[31mb']) && tag.textContent === 'apps: a [31mb (if linked)', 'header: control characters never reach the tag');
+    // Worker F item 2: an ended apps pane no longer says its apps are linked.
+    H.markApps(head, ['Google Drive']);
+    assert(H.markAppsEnded(head) && tag.textContent === 'apps off (pane ended)' && /apps-off/.test(tag.className) && !/apps-on/.test(tag.className)
+      && /has ended/.test(tag.getAttribute('title')), 'header: an ended apps pane says its apps are off');
+    assert(!H.markAppsEnded({ querySelector: () => null }) && !H.markAppsEnded(null), 'header: a pane with no apps tag is left alone');
+    {
+      const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+      assert(/const wasApps = appsView\.paneClosed\(id\);[^\n]*\n    const t = terms\.get\(id\);\n[^\n]*\n    if \(wasApps && t && !closed && window\.ccPaneHeader\) window\.ccPaneHeader\.markAppsEnded\(t\.pane\.querySelector\('\.term-head'\)\);/.test(appSrc),
+        'wiring: a pane that exits on its own marks its apps tag ended (a pane being closed is left alone)');
+    }
   }
 
   process.stdout.write(`\napps-view: ${passed} passed, ${failed} failed\n`);
