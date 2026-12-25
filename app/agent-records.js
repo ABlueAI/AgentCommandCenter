@@ -21,6 +21,13 @@ const MAX_FILE_BYTES = 2097152;    // 2 MiB; 1000 records are well under it
 const MAX_PATH_LENGTH = 1024;
 const PROVIDERS = Object.freeze(['claude', 'codex', 'gemini']);
 const ID_RE = /^[a-z][a-z2-7]{7}$/;
+// Issue (item 3a, 2026-12-25 audit): on Windows a virus scanner or indexer that briefly holds the
+// record file fails the rename with EPERM, EACCES or EBUSY. Those codes, and only those, are tried
+// again after a short wait: four tries, 170 ms at most, then the refusal carries the last code.
+const RENAME_RETRY_CODES = Object.freeze(['EPERM', 'EACCES', 'EBUSY']);
+const RENAME_WAITS_MS = Object.freeze([20, 50, 100]);
+// The store is synchronous (main calls add() inline), so the wait blocks this thread for its few ms.
+function defaultSleepSync(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
 
 const REASON = Object.freeze({
@@ -79,7 +86,7 @@ function makeRecord({ id, repo, worktree, name = null, taskText = null, provider
   return validRecord(rec) ? { ok: true, record: rec } : refuse(REASON.BAD_RECORD);
 }
 
-function createAgentRecordStore({ userDataDir, fsImpl = fs } = {}) {
+function createAgentRecordStore({ userDataDir, fsImpl = fs, sleepSync = defaultSleepSync } = {}) {
   if (typeof userDataDir !== 'string' || !userDataDir) throw new Error('agent-records: userDataDir is required');
   const filePath = path.join(userDataDir, FILENAME);
 
@@ -115,7 +122,14 @@ function createAgentRecordStore({ userDataDir, fsImpl = fs } = {}) {
       fsImpl.fsyncSync(fd);
       fsImpl.closeSync(fd);
       fd = null;
-      fsImpl.renameSync(tempPath, filePath);
+      for (let attempt = 0; ; attempt++) {
+        try { fsImpl.renameSync(tempPath, filePath); break; }
+        catch (error) {
+          const retry = error && RENAME_RETRY_CODES.includes(error.code) && attempt < RENAME_WAITS_MS.length;
+          if (!retry) throw error;
+          sleepSync(RENAME_WAITS_MS[attempt]);
+        }
+      }
     } catch (error) {
       if (fd !== null) { try { fsImpl.closeSync(fd); } catch { /* bounded cleanup */ } }
       try { fsImpl.rmSync(tempPath, { force: true }); } catch { /* bounded cleanup */ }

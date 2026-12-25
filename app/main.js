@@ -2064,8 +2064,8 @@ ipcMain.handle('new-agent', async (e, req) => {
   let warning;
   if (!saved.ok) {
     const reason = saved.code ? `${saved.reason} (${saved.code})` : saved.reason;
-    warning = `The agent was created, but its record could not be saved (${reason}), so its name and badge are not shown.`;
-    reportIpcRefusal('new-agent record', `${reason}; the agent was created but its name and badge are not stored`);
+    warning = `The agent was created, but its record could not be saved (${reason}), so its name and badge are not shown, and Remove won't be offered for this agent in the agent list.`;
+    reportIpcRefusal('new-agent record', `${reason}; the agent was created but its name and badge are not stored and Remove won't be offered for it`);
   }
   tlog('new-agent: END ok');
   return warning ? { ok: true, worktree: tree, branch, id, warning } : { ok: true, worktree: tree, branch, id };
