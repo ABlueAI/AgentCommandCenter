@@ -238,7 +238,7 @@ try {
   // note in the fixture cites.
   const UNCITED = ['Daily/2026-10-10.md', 'Daily/2026-12-10.md', 'Daily/2026-12-14.md', 'Daily/2026-12-18.md'];
   assert(C.monthsBefore('2026-12-24', 3) === '2026-09-24' && C.monthsBefore('2026-05-31', 3) === '2026-02-28' && C.monthsBefore('2026-02-15', 3) === '2025-11-15', 'three months back is counted in calendar months, the day clamped to a shorter month');
-  assert(C.targetKey('[[Daily/2026-10-10|the tenth]]') === 'Daily/2026-10-10' && C.targetKey('[[2026-10-10#Morning]]') === '2026-10-10' && C.targetKey('Daily\\2026-10-10.md') === 'Daily/2026-10-10' && C.targetKey('./a.md') === 'a', 'a source names its note by link, link with folder, alias or heading, or path');
+  assert(C.targetKey('[[Daily/2026-10-10|the tenth]]') === 'daily/2026-10-10' && C.targetKey('[[2026-10-10#Morning]]') === '2026-10-10' && C.targetKey('Daily\\2026-10-10.MD') === 'daily/2026-10-10' && C.targetKey('./a.md') === 'a', 'a source names its note by link, link with folder, alias or heading, or path, in any case');
   const cov = C.checkCoverage(VAULT, BRAIN, { since: '2026-09-01' });
   assert(cov.inWindow === 29 && cov.accounted === 25 && cov.missing === 4 && JSON.stringify(cov.missingNotes) === JSON.stringify(UNCITED), 'each vault note no brain fact cites is named as missing, and only those');
   const win = C.checkCoverage(VAULT, BRAIN, { since: '2026-09-24' });
@@ -266,6 +266,39 @@ try {
   const tw = C.checkCoverage(twin, tb, { since: '2026-09-24' });
   assert(JSON.stringify(tw.missingNotes) === JSON.stringify(['Loose.md', 'Undated.md', 'Work/Plan.md']), 'a shared bare name accounts for neither note; a path accounts for its own');
   assert(tw.undated === 3 && tw.outOfWindow === 1 && tw.inWindow === 4, 'a note with no date in its name or front matter stays in the window (never dropped for lack of a date); a front-matter date before it leaves it out');
+  // A twin at the vault root: a bare link names neither it nor its twin; its path still names it.
+  const root = fs.mkdtempSync(path.join(tmp, 'root-'));
+  write(root, 'Plan.md', '# Plan\n');
+  write(root, 'Work/plan.md', '# Plan\n');
+  const rootB = fs.mkdtempSync(path.join(tmp, 'rootbrain-'));
+  write(rootB, 'Archive/Plans/Plans.md', note({ title: 'Plans', type: 'brain-note', tier: 'archive', topic: 'Plans' }, '- [fact] Made-up (source: [[Plan]]; valid_at: 2026-12-01; trust: notes)'));
+  assert(JSON.stringify(C.checkCoverage(root, rootB, { since: '2026-09-24' }).missingNotes) === JSON.stringify(['Plan.md', 'Work/plan.md']), 'a bare link shared by a root note and a twin in a folder (names differing only in case) accounts for neither');
+  write(rootB, 'Archive/Plans/More.md', note({ title: 'More', type: 'brain-note', tier: 'archive', topic: 'Plans' }, '- [fact] Made-up (source: Plan.md, [[work/PLAN]]; valid_at: 2026-12-01; trust: notes)'));
+  assert(C.checkCoverage(root, rootB, { since: '2026-09-24' }).missing === 0, 'a path, in any case, accounts for its own note');
+  // A brain kept inside the vault is not counted as vault notes.
+  const inner = fs.mkdtempSync(path.join(tmp, 'inner-'));
+  fs.cpSync(VAULT, inner, { recursive: true });
+  fs.cpSync(full, path.join(inner, 'Brain'), { recursive: true });
+  const ic = C.checkCoverage(inner, path.join(inner, 'Brain'), { since: '2026-09-01' });
+  assert(ic.inWindow === 29 && ic.missing === 0, 'a brain folder inside the vault is left out of the vault\'s notes');
+  // A vault note that can't be read as text is still checked by name, and counted as unreadable.
+  const badV = fs.mkdtempSync(path.join(tmp, 'bad-'));
+  fs.writeFileSync(path.join(badV, 'Broken.md'), Buffer.from([0xff, 0xfe, 0x00]));
+  fs.writeFileSync(path.join(badV, '2026-12-02.md'), Buffer.from([0xff, 0xfe, 0x00]));
+  const bb = fs.mkdtempSync(path.join(tmp, 'badbrain-'));
+  write(bb, 'Archive/Misc/Misc.md', note({ title: 'Misc', type: 'brain-note', tier: 'archive', topic: 'Misc' }, '- [fact] Made-up (source: [[Broken]]; valid_at: 2026-12-01; trust: notes)'));
+  const bc = C.checkCoverage(badV, bb, { since: '2026-09-24' });
+  assert(bc.inWindow === 2 && bc.unreadable === 2 && bc.undated === 1 && JSON.stringify(bc.missingNotes) === JSON.stringify(['2026-12-02.md']), 'an unreadable vault note stays in the window, is counted as unreadable, and is missing unless cited');
+  // The exit code follows the vault check alone: a brain clean on its own fails on a missing note, and passes once every note is kept.
+  const cleanB = copyBrain();
+  fs.rmSync(path.join(cleanB, 'Unfiled'), { recursive: true, force: true });
+  assert(cli(check.main, [cleanB]).code === 0, 'the brain without its unfiled note passes the checker alone');
+  const m1 = cli(check.main, [cleanB, '--vault', VAULT, '--since', '2026-09-01']);
+  assert(m1.code === 1 && m1.out.includes('missing 4'), 'missing vault notes alone make the run exit 1');
+  write(cleanB, 'Archive/Boat/December.md', note({ title: 'December', type: 'brain-note', tier: 'archive', topic: 'Boat' },
+    '- [fact] Made-up one (source: [[2026-12-10]], [[2026-10-10]]; valid_at: 2026-12-10; trust: notes)\n- [fact] Made-up two (source: [[Daily/2026-12-14]], Daily/2026-12-18.md; valid_at: 2026-12-14; trust: notes)'));
+  const m0 = cli(check.main, [cleanB, '--vault', VAULT, '--since', '2026-09-01']);
+  assert(m0.code === 0 && m0.out.includes('missing 0'), 'with every vault note kept, the run exits 0');
   // The command: counts, each missing path, exit 1; never a note's text.
   const c1 = cli(check.main, [BRAIN, '--vault', VAULT, '--since', '2026-09-01']);
   assert(c1.code === 1 && c1.out.includes('vault since 2026-09-01: 29 notes, accounted 25, missing 4') && UNCITED.every((r) => c1.out.includes(`missing: ${r}`)), 'brain-check --vault prints the counts and each missing note, and exits 1');

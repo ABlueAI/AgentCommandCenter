@@ -17,7 +17,7 @@ const { checkCoverage, monthsBefore } = require('./lib/brain-coverage.js');
 
 function report(r, opts, cov) {
   const counts = { read: r.read, filed: r.filed, unfiled: r.unfiled, facts: r.facts, incompleteFacts: r.incompleteFacts, coreBytes: r.coreBytes };
-  const vaultCounts = cov && { since: cov.since, inWindow: cov.inWindow, accounted: cov.accounted, missing: cov.missing, undated: cov.undated, outOfWindow: cov.outOfWindow };
+  const vaultCounts = cov && { since: cov.since, inWindow: cov.inWindow, accounted: cov.accounted, missing: cov.missing, undated: cov.undated, unreadable: cov.unreadable, outOfWindow: cov.outOfWindow };
   if (opts.json) {
     const out = opts.counts ? counts : Object.assign({}, counts, {
       unfiledNotes: r.notes.filter((n) => n.status === 'unfiled').map((n) => ({ path: n.rel, reason: n.reason })),
@@ -27,7 +27,7 @@ function report(r, opts, cov) {
     return `${JSON.stringify(out, null, 2)}\n`;
   }
   const lines = [`read ${r.read}, filed ${r.filed}, unfiled ${r.unfiled}; facts ${r.facts}, incomplete ${r.incompleteFacts}; core ${r.coreBytes} bytes`];
-  if (cov) lines.push(`vault since ${cov.since}: ${cov.inWindow} notes, accounted ${cov.accounted}, missing ${cov.missing} (undated ${cov.undated}; ${cov.outOfWindow} older left out)`);
+  if (cov) lines.push(`vault since ${cov.since}: ${cov.inWindow} notes, accounted ${cov.accounted}, missing ${cov.missing} (undated ${cov.undated}, unreadable ${cov.unreadable}; ${cov.outOfWindow} older left out)`);
   if (!opts.counts) {
     for (const n of r.notes) if (n.status === 'unfiled') lines.push(`unfiled: ${n.reason}  ${n.rel}`);
     for (const n of r.notes) for (const p of n.factProblems) lines.push(`fact: ${p.problems.join(', ')}  ${n.rel}:${p.line}`);
@@ -62,7 +62,7 @@ function main(argv, io) {
   if (opts.vault) {
     const since = opts.since || monthsBefore(opts.today || new Date().toISOString().slice(0, 10), 3);
     try { cov = checkCoverage(path.resolve(opts.vault), path.resolve(opts.dir), { since }); } catch (e) {
-      io.err(`brain-check: can't read the vault folder (${(e && e.code) || (e && e.message) || 'error'})\n`);
+      io.err(e && e.code ? `brain-check: can't read the vault or brain folder (${e.code})\n` : `brain-check: vault check failed (${(e && e.message) || 'error'})\n`);
       return 2;
     }
   }

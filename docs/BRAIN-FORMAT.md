@@ -157,12 +157,15 @@ the brain, because the checker alone sees only what the pass wrote: a note it le
 would not show. Every vault note dated from `--since` on (default: 3 months before `--today`, which
 defaults to today, UTC) must be accounted for: a fact in some brain note cites it as its source
 (`[[name]]`, `[[folder/name]]` with or without an alias or heading, or its path; a fact may list
-several sources split by commas), or an Unfiled note names it in `original:`. A bare name that two
-vault notes share accounts for neither; only a path does then, so one note can't hide another's
-absence. A note's day is the date its file name starts with, else its front matter's `date` or
+several sources split by commas), or an Unfiled note names it in `original:`. Names and paths are
+matched in any case, as Obsidian's links and Windows' file names are. A bare link names a note only
+when no other vault note shares its name; a path (with its folder, or `name.md` for a note at the
+vault's top) always does, so one note can't hide another's absence. A brain folder kept inside the
+vault is left out of the vault's notes. A note that can't be read as text is still checked by its
+name and counted as unreadable. A note's day is the date its file name starts with, else its front matter's `date` or
 `created`; a note with neither stays in the window (counted as undated), never left out for lack
 of a date. Each note not accounted for is listed as `missing: <path>`, with the counts (in the
-window, accounted, missing, undated, older ones left out), never a note's text, and the run exits
+window, accounted, missing, undated, unreadable, older ones left out), never a note's text, and the run exits
 1. `--counts` and `--json` work as above.
 
 ## What S89 still needs after this
