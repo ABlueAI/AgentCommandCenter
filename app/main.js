@@ -2123,29 +2123,12 @@ const removingWorktreeKeys = new Set();
 const runningRemoves = new Set();
 // Removes in progress, kept in main's own file in userData (never beside the agent's folder, where
 // an agent could plant one): a note found on a later click means that remove was interrupted.
-// Read and written whole and synchronously; a read or write failure refuses the remove, visibly.
+// Read and written whole and synchronously; a read or write failure refuses the remove, visibly,
+// naming the file's full path.
 const REMOVES_IN_PROGRESS_FILE = 'agent-removes-in-progress.json';
 function removesInProgressStore() {
-  const file = path.join(app.getPath('userData'), REMOVES_IN_PROGRESS_FILE);
-  const read = () => {
-    let text;
-    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e && e.code === 'ENOENT') return []; throw e; }
-    const data = JSON.parse(text);
-    if (!data || data.version !== 1 || !Array.isArray(data.folders) || !data.folders.every((f) => typeof f === 'string')) {
-      throw new Error(`${REMOVES_IN_PROGRESS_FILE} is not in the expected form`);
-    }
-    return data.folders;
-  };
-  const write = (folders) => {
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, folders }, null, 2));
-    fs.renameSync(tmp, file);
-  };
-  return {
-    has: (key) => read().includes(key),
-    mark: (key) => { const f = read(); if (!f.includes(key)) write([...f, key]); },
-    clear: (key) => { const f = read(); if (f.includes(key)) write(f.filter((k) => k !== key)); },
-  };
+  // The store itself is in agent-remove.js, with its own tests (#817, item 8); its errors name this file.
+  return agentRemove.makeRemovesInProgressStore({ file: path.join(app.getPath('userData'), REMOVES_IN_PROGRESS_FILE) });
 }
 function folderBeingRemoved(p) {
   if (!removingWorktreeKeys.size || typeof p !== 'string') return false;

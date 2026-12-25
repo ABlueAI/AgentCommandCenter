@@ -42,7 +42,9 @@ const sentinel = path.join(mainCopy, 'keep-me.txt');
 let n = 0;
 function makeAgent({ commit = false, nested = false } = {}) {
   n += 1;
-  const id = `agent${'abcdefghijklmnopqrstuvwxyz'[n]}xy`.slice(0, 8);
+  const letters = 'abcdefghijklmnopqrstuvwxyz';
+  // Eight characters each; past 25 agents the second letter counts on, so no name repeats.
+  const id = `agent${letters[n % 26]}${n < 26 ? 'x' : letters[Math.floor(n / 26)]}y`;
   const worktree = path.join(key, id);
   runGit(['worktree', 'add', '-q', '-b', `agent/${id}`, worktree, 'origin/main'], repo);
   junction(mainCopy, path.join(worktree, 'node_modules'));
@@ -369,6 +371,65 @@ function deps(record, over = {}) {
       const later = await rm.removeRecordedAgent(deps(b));
       assert(later.ok === false && /a remove was interrupted; this folder is half deleted/.test(later.error), 'and a later click says the folder is half deleted');
       fs.rmSync(b.worktree, { recursive: true, force: true }); notes.clear();
+
+      // #817, item 6: a note that can't be cleared is said, never passed over.
+      const brokenClear = Object.assign({}, inProgress, { clear: () => { throw new Error('disk full'); } });
+      // Finished by hand, but the note can't be cleared: it doesn't claim it was.
+      const f = makeAgent();
+      notes.add(folderKey(f.worktree));
+      fs.rmSync(f.worktree, { recursive: true, force: true }); runGit(['worktree', 'prune'], repo);
+      const kept = await rm.removeRecordedAgent(deps(f, { inProgress: brokenClear }));
+      assert(kept.ok === false && /nothing left to remove/.test(kept.error) && /could not clear its note of that \(disk full\)/.test(kept.error)
+        && !/has cleared its note/.test(kept.error) && notes.has(folderKey(f.worktree)), `a note that can't be cleared isn't called cleared (got ${kept.error})`);
+      notes.clear();
+      // Git refuses its remove with nothing changed (links put back): with a working store the note
+      // goes and nothing more is said; with a broken one the refusal says the note is left.
+      const g = makeAgent();
+      const refusing = async (args, cwd, env) => {
+        if (args.includes('remove')) throw Object.assign(new Error('git failed'), { code: 1, stderrExcerpt: 'fatal: cannot remove a locked working tree' });
+        return git(args, cwd, env);
+      };
+      const plain = await rm.removeRecordedAgent(deps(g, { git: refusing }));
+      assert(plain.ok === false && !plain.partly && /^Not removed: Git said: fatal: cannot remove/.test(plain.error)
+        && !plain.error.includes(rm.NOTE_LEFT_TEXT) && !notes.has(folderKey(g.worktree)), `a refused remove clears its note and says nothing of it (got ${plain.error})`);
+      const left = await rm.removeRecordedAgent(deps(g, { git: refusing, inProgress: brokenClear }));
+      assert(left.ok === false && !left.partly && left.error.endsWith(rm.NOTE_LEFT_TEXT) && notes.has(folderKey(g.worktree)),
+        `a refused remove whose note can't be cleared says so (got ${left.error})`);
+      notes.clear();
+      // An unreadable store's refusal says what to do with the file.
+      const unreadable = await rm.removeRecordedAgent(deps(g, { inProgress: Object.assign({}, inProgress, { has: () => { throw new Error('C:\\u\\agent-removes-in-progress.json is not valid JSON (x)'); } }) }));
+      assert(unreadable.ok === false && unreadable.error.includes('C:\\u\\agent-removes-in-progress.json is not valid JSON') && /move it aside and press Remove again/.test(unreadable.error),
+        `the refusal names the file and what to do (got ${unreadable.error})`);
+      assert((await rm.removeRecordedAgent(deps(g))).ok === true, 'and with a working store the agent is then removed normally');
+    }
+
+    // #817, items 7 and 8: main's store of removes in progress, on a real file.
+    {
+      const file = path.join(top, 'userData', 'agent-removes-in-progress.json');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const store = rm.makeRemovesInProgressStore({ file });
+      assert(store.has('k') === false && !fs.existsSync(file), 'no file yet: nothing is in progress, and reading writes nothing');
+      store.mark('k'); store.mark('k'); store.mark('j');
+      assert(JSON.stringify(JSON.parse(fs.readFileSync(file, 'utf8'))) === JSON.stringify({ version: 1, folders: ['k', 'j'] }) && store.has('k') && store.has('j'),
+        'mark writes each folder once, in the expected form');
+      store.clear('k'); store.clear('missing');
+      assert(!store.has('k') && store.has('j') && fs.readdirSync(path.dirname(file)).length === 1, 'clear drops only that folder, and no temporary file is left');
+      const thrown = (fn) => { try { fn(); return null; } catch (e) { return e.message; } };
+      fs.writeFileSync(file, '{ not json');
+      const bad = thrown(() => store.has('j'));
+      assert(bad && bad.startsWith(`${file} is not valid JSON (`), `a damaged file throws, naming its full path (got ${bad})`);
+      assert(thrown(() => store.mark('x')) && fs.readFileSync(file, 'utf8') === '{ not json', 'mark on a damaged file throws and overwrites nothing');
+      fs.writeFileSync(file, JSON.stringify({ version: 2, folders: [] }));
+      assert(thrown(() => store.has('j')) === `${file} is not in the expected form`, 'a file in another form throws, naming its full path');
+      fs.writeFileSync(file, JSON.stringify({ version: 1, folders: [3] }));
+      assert(thrown(() => store.has('j')) === `${file} is not in the expected form`, 'a folder that is not text is refused too');
+      fs.rmSync(file);
+      const dirStore = rm.makeRemovesInProgressStore({ file: path.dirname(file) });
+      const unread = thrown(() => dirStore.has('j'));
+      assert(unread && unread.startsWith(`${path.dirname(file)} could not be read (`), `an unreadable file throws, naming its path (got ${unread})`);
+      const noWrite = rm.makeRemovesInProgressStore({ file, fsImpl: Object.assign({}, fs, { renameSync: () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } }) });
+      assert(thrown(() => noWrite.mark('j')) === `${file} could not be written (EBUSY)`, 'a write that fails throws, naming the file and the code');
+      assert(thrown(() => rm.makeRemovesInProgressStore({})) !== null, 'the store needs a file');
     }
 
     // Local edits Git hides from status (skip-worktree, assume-unchanged) are refused by name.
