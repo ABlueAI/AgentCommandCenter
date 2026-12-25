@@ -115,16 +115,19 @@ function createClaudeVideoScoutIpc({
   // before that sent nothing and cost nothing, as the Gemini route records no run before its call.
   async function save(job, url, result) {
     if (!saveRun || !job.sent) return result;
-    const record = {
-      runId: newRunId(), url, title: job.title, startedAt: job.startedAt,
-      outcome: result.ok ? 'completed' : 'error',
-      report: result.ok ? result.report : null,
-      reason: result.ok ? null : result.partial
-        ? `${result.error} The finished parts were shown in the Video Scout pane, not saved.`
-        : result.error,
-    };
+    // A run the window's closing or reloading stopped (shutdown below) has no pane to show its parts.
+    const partsNote = job.windowGone
+      ? ' Its finished parts were lost: Mako\'s window closed or reloaded before they could be shown.'
+      : ' The finished parts were shown in the Video Scout pane, not saved.';
     let saved;
     try {
+      // Built inside the try: a run ID that can't be made is a failed save, never a lost report.
+      const record = {
+        runId: newRunId(), url, title: job.title, startedAt: job.startedAt,
+        outcome: result.ok ? 'completed' : 'error',
+        report: result.ok ? result.report : null,
+        reason: result.ok ? null : result.partial ? `${result.error}${partsNote}` : result.error,
+      };
       saved = await saveRun(record);
     } catch (err) {
       saved = { ok: false, error: `Mako could not start the Library save (${errorLabel(err)}).` };
@@ -179,8 +182,12 @@ function createClaudeVideoScoutIpc({
     active.controller.abort();
   }
 
+  // Called when the window closes, reloads or Mako quits. A run past the estimate is still saved
+  // as an error (its Claude usage was spent), so quitting waits for that save, at most the
+  // saver's timeout (30 seconds, app/claude-video-scout-save.js).
   function shutdown() {
     if (!active) return null;
+    active.windowGone = true;
     active.controller.abort();
     return active.done;
   }

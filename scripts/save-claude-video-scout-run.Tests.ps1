@@ -24,12 +24,24 @@ function New-TestRunId {
     'run-20261225-101500-{0:D3}-4242-{1}' -f (Get-Random -Minimum 0 -Maximum 999), ([guid]::NewGuid().ToString('N').Substring(0, 8))
 }
 
+# Starts the script as main does: a child process whose stdin gets the JSON as raw UTF-8 bytes
+# (no PowerShell pipeline, which would re-encode it in $OutputEncoding).
 function Invoke-SaveScript {
-    param([string]$RunRoot, [string]$RunId, [string]$Json)
-    $out = $Json | & $script:PowerShellExe -NoProfile -ExecutionPolicy Bypass -File $script:SaveScript -RunRoot $RunRoot -RunId $RunId
-    $code = $LASTEXITCODE
-    $text = (@($out) -join "`n")
-    [pscustomobject]@{ Code = $code; Text = $text; Result = ($text | ConvertFrom-Json) }
+    param([string]$RunRoot, [string]$RunId, [string]$Json, [byte[]]$Bytes = $null)
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $script:PowerShellExe
+    $psi.Arguments = ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -RunRoot "{1}" -RunId "{2}"' -f $script:SaveScript, $RunRoot, $RunId)
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.CreateNoWindow = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    if ($null -eq $Bytes) { $Bytes = (New-Object System.Text.UTF8Encoding $false).GetBytes($Json) }
+    $proc.StandardInput.BaseStream.Write($Bytes, 0, $Bytes.Length)
+    $proc.StandardInput.Close()
+    $text = $proc.StandardOutput.ReadToEnd()
+    $proc.WaitForExit()
+    [pscustomobject]@{ Code = $proc.ExitCode; Text = $text; Result = ($text | ConvertFrom-Json) }
 }
 
 function ConvertTo-RunJson {
@@ -130,6 +142,25 @@ Describe 'save-claude-video-scout-run.ps1 (item 3e)' {
         (Invoke-VideoScoutLibraryList -RunRoot $root).entries[0].reportStatus | Should Be 'incomplete'
     }
 
+    It 'keeps a title and report outside ASCII exactly as sent (UTF-8 bytes on stdin, as main sends them)' {
+        $root = New-TestRunRoot; $id = New-TestRunId
+        # Built from code points so this file stays ASCII: an em dash, e acute, curly quotes, an emoji.
+        $title = 'Caf' + [char]0x00E9 + ' ' + [char]0x2014 + ' ' + [char]0x201C + 'demo' + [char]0x201D
+        $report = 'Summary ' + [char]0x2014 + ' ' + [char]::ConvertFromUtf32(0x1F3A5) + ' na' + [char]0x00EF + 've'
+        $r = Invoke-SaveScript -RunRoot $root -RunId $id -Json (ConvertTo-RunJson @{ title = $title; report = $report })
+        $r.Code | Should Be 0
+        $manifest = [System.IO.File]::ReadAllText((Join-Path $root "$id\manifest.json"), [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        $manifest.videoTitle | Should BeExactly $title
+        (Invoke-VideoScoutLibraryRead -RunRoot $root -RunId $id).text | Should BeExactly $report
+    }
+
+    It 'refuses input that is not UTF-8' {
+        $root = New-TestRunRoot; $id = New-TestRunId
+        $r = Invoke-SaveScript -RunRoot $root -RunId $id -Bytes ([byte[]](0x7B, 0xFF, 0xFE, 0x7D))
+        $r.Code | Should Be 1
+        $r.Result.reason | Should Be 'input-not-utf8'
+    }
+
     It 'saves a run with no title' {
         $root = New-TestRunRoot; $id = New-TestRunId
         (Invoke-SaveScript -RunRoot $root -RunId $id -Json (ConvertTo-RunJson @{ title = $null })).Code | Should Be 0
@@ -148,7 +179,7 @@ Describe 'save-claude-video-scout-run.ps1 (item 3e)' {
         (Invoke-SaveScript -RunRoot $root -RunId $id -Json (ConvertTo-RunJson @{})).Code | Should Be 0
         $again = Invoke-SaveScript -RunRoot $root -RunId $id -Json (ConvertTo-RunJson @{ report = 'Other text.' })
         $again.Code | Should Be 1
-        $again.Result.reason | Should Be 'internal-error'
+        $again.Result.reason | Should Be 'run-dir-exists'
         (Get-Content -LiteralPath (Join-Path $root "$id\analysis-output.txt") -Raw) | Should Be 'Made-up report text.'
     }
 

@@ -13,6 +13,7 @@ const SAVE_MAX_BUFFER = 64 * 1024;
 const REASONS = Object.freeze({
   'invalid-run-id': 'the run ID Mako made was refused.',
   'no-input': 'the run reached the save script without its details.',
+  'input-not-utf8': 'the run details were not valid UTF-8 text.',
   'input-too-large': 'the report is too large to save.',
   'report-too-large': 'the report is larger than the Library reads (4 MiB).',
   'invalid-input': 'the run details were not in the expected form.',
@@ -26,6 +27,9 @@ const REASONS = Object.freeze({
   'error-with-report': 'the failed run also carried a report.',
   'manifest-write-failed': 'Mako could not write the run record in the Video Scout folder.',
   'report-write-failed': 'Mako could not write the report file; the run is listed as failed.',
+  'run-dir-exists': 'a run with the same ID is already in the Video Scout folder; nothing was overwritten.',
+  'run-dir-failed': 'Mako could not create the run folder in the Video Scout folder.',
+  'outcome-write-failed': 'the report file was written, but recording the run as finished failed; the Library lists it as incomplete.',
   'internal-error': 'the save script failed unexpectedly.',
 });
 
@@ -53,6 +57,7 @@ function createClaudeVideoRunSaver({ execFile, powershellPath, scriptPath, runRo
           if (parsed && parsed.ok === false) return resolve({ ok: false, error: reasonText(parsed.reason) });
           if (error && error.killed) return resolve({ ok: false, error: `the save script did not finish within ${Math.round(timeoutMs / 1000)} seconds.` });
           if (error && error.code === 'ENOENT') return resolve({ ok: false, error: 'Windows PowerShell could not be started.' });
+          if (error && Number.isInteger(error.code)) return resolve({ ok: false, error: `the save script exited with code ${error.code} and gave no answer.` });
           return resolve({ ok: false, error: 'the save script gave no answer.' });
         });
       } catch (err) {

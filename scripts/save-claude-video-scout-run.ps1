@@ -3,7 +3,7 @@
   Item 3e (2026-12-25): save one finished Claude Video Scout run as a Video Scout run, so the
   Library lists it like a Gemini run.
 .DESCRIPTION
-  Called by app/main.js (saveClaudeVideoRun) once a Claude Video Scout run that reached Claude has
+  Called by app/claude-video-scout-save.js (createClaudeVideoRunSaver, wired in app/main.js) once a Claude Video Scout run that reached Claude has
   ended. -RunRoot is main's fixed Video Scout run root and -RunId a main-issued run ID (re-validated
   here before any filesystem use). The run's facts come as ONE JSON object on stdin, never on the
   command line:
@@ -25,8 +25,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Output is one JSON object of ASCII constants and a run ID, so it reads the same in any code page;
+# setting UTF-8 here is only tidiness, and a failure to set it changes nothing main reads.
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
-try { [Console]::InputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
 
 # The Library reads at most 4 MiB of report; a bigger one is refused here rather than saved unreadable.
 $script:ClaudeRunMaxReportBytes = 4194304
@@ -52,12 +53,16 @@ try {
 
     if (-not (Test-VideoScoutRunId $RunId)) { Stop-ClaudeRunSave 'invalid-run-id' }
 
-    $raw = [Console]::In.ReadToEnd()
+    # main writes the JSON as UTF-8 bytes. Decode those bytes as UTF-8 here, whatever the console's
+    # code page is ([Console]::In would use it, and garble a title or report outside ASCII).
+    $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), (New-Object System.Text.UTF8Encoding($false, $true)))
+    try { $raw = $reader.ReadToEnd() } catch { Stop-ClaudeRunSave 'input-not-utf8' } finally { $reader.Dispose() }
     if ([string]::IsNullOrWhiteSpace($raw)) { Stop-ClaudeRunSave 'no-input' }
     if ($raw.Length -gt $script:ClaudeRunMaxInputChars) { Stop-ClaudeRunSave 'input-too-large' }
     $run = $null
     try { $run = $raw | ConvertFrom-Json } catch { Stop-ClaudeRunSave 'invalid-input' }
-    if ($run -isnot [System.Management.Automation.PSCustomObject]) { Stop-ClaudeRunSave 'invalid-input' }
+    # One JSON object only: not an array, a string, a number or null.
+    if ($null -eq $run -or $run -is [System.Array] -or $run -is [string] -or $run -is [System.ValueType]) { Stop-ClaudeRunSave 'invalid-input' }
     $known = @('url', 'title', 'startedAt', 'outcome', 'report', 'reason')
     foreach ($name in @($run.PSObject.Properties.Name)) {
         if ($known -notcontains $name) { Stop-ClaudeRunSave 'invalid-input' }
@@ -89,7 +94,9 @@ try {
     if (-not (Test-Path -LiteralPath $RunRoot -PathType Container)) {
         New-Item -ItemType Directory -Path $RunRoot | Out-Null
     }
-    $runDir = New-VideoScoutRunDirFromId -BaseDir $RunRoot -RunId $RunId
+    if (Test-Path -LiteralPath (Join-Path $RunRoot $RunId)) { Stop-ClaudeRunSave 'run-dir-exists' }
+    $runDir = $null
+    try { $runDir = New-VideoScoutRunDirFromId -BaseDir $RunRoot -RunId $RunId } catch { Stop-ClaudeRunSave 'run-dir-failed' }
     $manifest = New-VideoScoutClaudeManifest -RunId $RunId -Url $url -StartedAt $startedAt
     try {
         [void](Write-VideoScoutManifestFile -RunDir $runDir -Manifest $manifest)
@@ -111,12 +118,18 @@ try {
                 -Reason 'Claude Video Scout finished, but Mako could not write its report file.' -VideoTitle $title)
             Stop-ClaudeRunSave 'report-write-failed'
         }
-        [void](Complete-VideoScoutRunManifest -RunDir $runDir -Manifest $manifest -Outcome 'completed' `
-            -VideoTitle $title -ReportFile $reportName)
+        try {
+            [void](Complete-VideoScoutRunManifest -RunDir $runDir -Manifest $manifest -Outcome 'completed' `
+                -VideoTitle $title -ReportFile $reportName)
+        }
+        catch { Stop-ClaudeRunSave 'outcome-write-failed' }
     }
     else {
-        [void](Complete-VideoScoutRunManifest -RunDir $runDir -Manifest $manifest -Outcome 'error' `
-            -Reason $reason -VideoTitle $title)
+        try {
+            [void](Complete-VideoScoutRunManifest -RunDir $runDir -Manifest $manifest -Outcome 'error' `
+                -Reason $reason -VideoTitle $title)
+        }
+        catch { Stop-ClaudeRunSave 'outcome-write-failed' }
     }
     Write-JsonResult @{ ok = $true; runId = $RunId }
     exit 0

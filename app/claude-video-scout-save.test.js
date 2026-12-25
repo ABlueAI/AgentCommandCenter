@@ -142,6 +142,63 @@ test('a save that throws or answers nothing is reported, never taken as saved', 
   assert.deepEqual(empty.result.saved, { ok: false, error: 'the save gave no answer.' });
 });
 
+test('a run ID that can\'t be made is a failed save, never a lost report', async (t) => {
+  let resolveConfirm;
+  const confirmed = new Promise((resolve) => { resolveConfirm = resolve; });
+  const sent = [];
+  const logs = [];
+  const sender = { sender: { send: (channel, payload) => sent.push(payload) } };
+  const ipc = createClaudeVideoScoutIpc({
+    trustedSenderGate: { assess: (event) => ({ ok: event === sender }) }, validateVideoUrl: (url) => url,
+    analyze: async ({ confirm }) => { const p = confirm('e'); resolveConfirm(); await p; return 'The report.'; },
+    log: (m) => logs.push(m), logCause: () => {},
+    saveRun: async () => assert.fail('no save without a run ID'),
+    newRunId: () => { throw new Error('bad pid'); },
+  });
+  t.after(() => ipc.shutdown());
+  const running = ipc.run(sender, request);
+  await confirmed;
+  const pending = sent.find((p) => p.estimate);
+  ipc.confirm(sender, { id: pending.id, token: pending.token, proceed: true });
+  const result = await running;
+  assert.equal(result.ok, true);
+  assert.equal(result.report, 'The report.');
+  assert.equal(result.saved.ok, false);
+  assert.match(result.saved.error, /could not start the Library save/);
+  assert.equal(logs.length, 1);
+});
+
+test('finished parts lost to a closed window are recorded as lost, not as shown', async (t) => {
+  let resolveConfirm;
+  const confirmed = new Promise((resolve) => { resolveConfirm = resolve; });
+  const saved = [];
+  const sent = [];
+  const sender = { sender: { send: (channel, payload) => sent.push(payload) } };
+  const ipc = createClaudeVideoScoutIpc({
+    trustedSenderGate: { assess: (event) => ({ ok: event === sender }) }, validateVideoUrl: (url) => url,
+    analyze: async ({ confirm, signal }) => {
+      const p = confirm('e'); resolveConfirm(); await p;
+      await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+      const err = new ScoutError('Claude Video Scout was cancelled.');
+      err.partial = 'Incomplete report: Part 1 of 2 finished.';
+      throw err;
+    },
+    log: () => {}, logCause: () => {},
+    saveRun: async (record) => { saved.push(record); return { ok: true }; },
+    newRunId: () => RUN_ID,
+  });
+  const running = ipc.run(sender, request);
+  await confirmed;
+  const pending = sent.find((p) => p.estimate);
+  ipc.confirm(sender, { id: pending.id, token: pending.token, proceed: true });
+  await new Promise(setImmediate);
+  await ipc.shutdown();
+  await running;
+  assert.equal(saved.length, 1);
+  assert.match(saved[0].reason, /finished parts were lost: Mako's window closed or reloaded before they could be shown/);
+  assert.doesNotMatch(saved[0].reason, /were shown/);
+});
+
 // ---- the saver module: what it hands PowerShell, and how it reads the answer ----
 
 function fakeExecFile(answer) {
@@ -202,6 +259,8 @@ test('the saver reports a timeout, a missing PowerShell and an empty answer, nev
   assert.match((await saver({ error: Object.assign(new Error('t'), { killed: true }) }).save(record)).error, /did not finish within 30 seconds/);
   assert.equal((await saver({ error: Object.assign(new Error('n'), { code: 'ENOENT' }) }).save(record)).error, 'Windows PowerShell could not be started.');
   assert.equal((await saver({ stdout: '' }).save(record)).error, 'the save script gave no answer.');
+  assert.equal((await saver({ stdout: '', error: Object.assign(new Error('x'), { code: 3 }) }).save(record)).error,
+    'the save script exited with code 3 and gave no answer.');
   // ok:true with a failed exit is not trusted.
   assert.equal((await saver({ stdout: JSON.stringify({ ok: true }), error: Object.assign(new Error('e'), { code: 1 }) }).save(record)).ok, false);
 });
@@ -214,7 +273,7 @@ test('the saver reports a PowerShell that cannot be launched', async () => {
 });
 
 test('every refusal the PowerShell script can give has plain words here', () => {
-  const script = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'save-claude-video-scout-run.ps1'), 'utf8');
+  const script = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'save-claude-video-scout-run.ps1'), 'utf8').replace(/\r\n/g, '\n');
   const reasons = new Set([...script.matchAll(/Stop-ClaudeRunSave '([a-z-]+)'/g)].map((m) => m[1]));
   reasons.add('internal-error');
   assert.ok(reasons.size >= 10, 'the script\'s refusals were found');
@@ -222,7 +281,8 @@ test('every refusal the PowerShell script can give has plain words here', () => 
 });
 
 test('main wires the saver to the Library\'s own run root and a main-issued run ID', () => {
-  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  // Normalised: a Windows checkout has CRLF line endings (.gitattributes text=auto).
+  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace(/\r\n/g, '\n');
   const block = main.slice(main.indexOf('const claudeScout = createClaudeVideoScoutIpc({'));
   const wiring = block.slice(0, block.indexOf('});\n') + 4);
   assert.match(wiring, /saveRun: createClaudeVideoRunSaver\(\{/);
@@ -233,11 +293,11 @@ test('main wires the saver to the Library\'s own run root and a main-issued run 
 });
 
 test('the pane shows the finished parts and whether the run reached the Library', () => {
-  const app = fs.readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8');
+  const app = fs.readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
   const fn = app.slice(app.indexOf('async function runClaudeVideoInPane('), app.indexOf('async function handleClaudeVideoEvent('));
   assert.match(fn, /result\.partial/);
   assert.match(fn, /'Saved to the Library\.'/);
   assert.match(fn, /Not saved to the Library: \$\{result\.saved\.error\}/);
-  const html = fs.readFileSync(path.join(__dirname, 'renderer', 'index.html'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, 'renderer', 'index.html'), 'utf8').replace(/\r\n/g, '\n');
   assert.match(html, /<option value="claude">claude<\/option>/, 'the Library can filter Claude runs');
 });

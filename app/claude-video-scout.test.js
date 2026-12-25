@@ -442,6 +442,18 @@ test('3e: a failed merge keeps every part\'s notes and says the merge failed', a
   for (const n of [1, 2, 3]) assert.match(err.partial, new RegExp(`## Part ${n} of 3\\n\\nnotes for part ${n}`));
 });
 
+test('3e: the finished parts survive a temporary-folder cleanup that also fails', async (t) => {
+  const { analyze } = await fixture(t, {
+    ...threeParts,
+    claudeText: (n) => `notes for part ${n}`,
+    claudeResultFor: (n) => (n === 3 ? failedCall : null),
+    removeDir: async () => { throw Object.assign(new Error('locked'), { code: 'EBUSY' }); },
+  });
+  const err = await analyze().then(() => assert.fail('the run should fail'), (e) => e);
+  assert.match(err.message, /Could not remove Claude Video Scout/);
+  assert.match(err.partial, /^Incomplete report: Parts 1 to 2 of 3 finished/);
+});
+
 test('3e: a failure before any part answered carries no partial report', async (t) => {
   const { analyze } = await fixture(t, { ...threeParts, claudeResultFor: (n) => (n === 1 ? failedCall : null) });
   const err = await analyze().then(() => assert.fail('the run should fail'), (e) => e);
