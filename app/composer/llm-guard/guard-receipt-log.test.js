@@ -15,7 +15,8 @@ const { createLlmGuard, guardAdapter } = require('./guard');
 const { createSecretMasker } = require('./secrets');
 const { DetectorError } = require('./prompt-injection');
 const { createEventLog } = require('../event-log');
-const { createClaudeAdapter } = require('../adapters');
+const { createClaudeAdapter, createCodexAdapter } = require('../adapters');
+const cr = require('../codex-review');
 const { createSendPath } = require('../send-path');
 const { createDispatchCore } = require('../dispatch-server');
 const { RECEIPT_FENCE } = require('../contracts');
@@ -174,6 +175,54 @@ const read = (r, pane) => r.core.handle('c1', 'read_receipt', { pane_id: pane })
     const out = await g.receipt('pane-1');
     assert.match(out.reason, /held back/);
     assert.ok(!out.reason.includes('Ignore all previous'));
+  });
+
+  await test('a Codex review held back while the detector is down: no record, then one once the check runs', async () => {
+    const dir = path.join(tmpRoot, `codex-${++n}`);
+    const log = createEventLog({ dir: path.join(dir, 'log') });
+    log.readBack();
+    const live = new Map();
+    let req = null;
+    const raw = createCodexAdapter({
+      log, records: [], fencedRoles: new Set(),
+      launch: async (q) => { req = q; live.set('pane-c1', {}); return { ok: true, pane_id: 'pane-c1', codex_review: !!q.codex_review }; },
+      write: () => ({ ok: true }),
+      status: (id) => (live.has(id) ? live.get(id) : null),
+      isPaused: () => false,
+      review: cr.createReviewFiles({ root: path.join(dir, 'review') }),
+      codexVersion: () => '0.142.3',
+      worktreeState: async () => ({ state: 'ok', head: 'a'.repeat(40), fingerprint: '[]', gitdir: 'g'.repeat(64), paths: {} }),
+      now: () => new Date('2026-12-10T12:00:00Z'),
+    });
+    const det = { down: 'the model file is missing' };
+    const detector = {
+      status() { return { state: det.down ? 'failed' : 'ready', reason: det.down }; },
+      async reload() { return this.load(); },
+      async load() { if (det.down) throw new DetectorError('detector_not_loaded', det.down); },
+      async classify(inputs) { return inputs.map(() => ({ allowed: true, riskLevel: 'low', tier2Score: 0.001, tier2Available: true, tier2SkipReason: null, coverageDegraded: false })); },
+    };
+    const guard = createLlmGuard({ detector, masker: createSecretMasker() });
+    const g = guardAdapter(raw, guard, () => {});
+    const lane = { lane_id: 'review', does: 'Second review of the branch', provider: 'codex', model: 'gpt-5.5', effort: 'high', model_reason: 'a review', files: [], check: 'findings listed', tier: 1, context: 'the diff' };
+    await g.start({ task_id: 'task-a', lane_id: 'review', repo: 'AgentCommandCenter', provider: 'codex', model: 'gpt-5.5', effort: 'high', tier: 1 }, { brief: cr.buildReviewBrief(lane) });
+    const WORDS = 'the refusal is swallowed in this file';
+    const receipt = { v: 1, outcome: 'done', files_changed: [], tests: [], open_questions: [], claims: [] };
+    fs.writeFileSync(req.codex_review.output_file, ['Findings:', `- [HIGH] app/a.js:12 - ${WORDS}`, '', '```' + RECEIPT_FENCE + '\n' + JSON.stringify(receipt) + '\n```'].join('\n'));
+    fs.writeFileSync(req.codex_review.exit_file, '0');
+    await g.status('pane-c1');
+    const recs = () => createEventLog({ dir: path.join(dir, 'log') }).readBack().records.filter((x) => x.kind === 'receipt');
+    for (let i = 0; i < 2; i++) {
+      const out = await g.receipt('pane-c1');
+      assert.equal(out.why, 'read_error', JSON.stringify(out));
+    }
+    assert.equal(recs().length, 0, 'no receipt record while the check is down');
+    assert.ok(!JSON.stringify(createEventLog({ dir: path.join(dir, 'log') }).readBack().records).includes(WORDS), 'none of Codex\'s words are in the event log');
+    det.down = null;
+    await guard.retryDetector();
+    assert.equal((await g.receipt('pane-c1')).receipt_state, 'ok');
+    await g.receipt('pane-c1');
+    assert.equal(recs().length, 1, 'once the check runs, one record; a second read adds none');
+    assert.equal(recs()[0].receipt_state, 'ok');
   });
 
   console.log(`guard-receipt-log: ${passed} passed, ${failed} failed`);
