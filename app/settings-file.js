@@ -102,7 +102,13 @@ function writeSettingsFile(file, settings, existed, deps) {
     catch (error) { late = error; }
     try { fs.closeSync(created); }
     catch (error) { if (!late) late = error; }
-    if (late) throw err(MESSAGES.save(file, 'create', late));
+    if (late) {
+      // This call made the file ('wx'), so removing it removes nothing else, and the next start
+      // meets no settings.json (first run) instead of the half-written one it would refuse.
+      try { fs.rmSync(file, { force: true }); }
+      catch (removeError) { log(`settings: could not remove the half-written settings.json in ${path.dirname(file)} [${(removeError && removeError.code) || 'error'}]`); }
+      throw err(MESSAGES.save(file, 'create', late));
+    }
     return;
   }
   cleanUp();

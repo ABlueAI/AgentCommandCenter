@@ -128,6 +128,24 @@ process.stdout.write('\na first save that fails\n');
   // ...but never over a file that appeared meanwhile.
   assert(throwsWith(() => S.writeSettingsFile(file, NEXT, false, { ...deps, fs: noLinks }), /another save made the file/), 'a refused link never writes over a settings.json that appeared');
   assert(JSON.stringify(S.readSettingsFile(file, deps)) === JSON.stringify(GOOD), 'that file is left as it was');
+  // ...and a direct first write that fails partway leaves no half-written settings.json behind.
+  fs.rmSync(file);
+  const noLinksTorn = Object.assign(Object.create(fs), {
+    linkSync: noLinks.linkSync,
+  });
+  let tornDirect = 0;
+  const realOpen = fs.openSync;
+  noLinksTorn.openSync = (p, flags) => { if (p === file) tornDirect += 1; return realOpen(p, flags); };
+  // Only the direct write (the second open, of settings.json itself) is cut short; the temporary
+  // file's write goes through whole, so the link is what refuses first.
+  noLinksTorn.writeFileSync = (target, data, options) => {
+    if (typeof target === 'number' && tornDirect > 0) { fs.writeFileSync(target, String(data).slice(0, 10)); const e = new Error('full'); e.code = 'ENOSPC'; throw e; }
+    return fs.writeFileSync(target, data, options);
+  };
+  logs.length = 0;
+  assert(throwsWith(() => S.writeSettingsFile(file, GOOD, false, { ...deps, fs: noLinksTorn }), new RegExp(`^Cannot save settings\\.json in ${DIR_RE} \\(create: ENOSPC\\)`)),
+    'a direct first write that fails partway is refused with the create step');
+  assert(tornDirect === 1 && !fs.existsSync(file) && others().length === 0, 'and leaves no settings.json and no temporary file');
 }
 
 process.stdout.write('\nmain.js uses the safe writer for both saves\n');
