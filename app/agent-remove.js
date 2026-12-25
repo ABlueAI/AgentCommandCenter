@@ -291,15 +291,26 @@ function sameTarget(now, target, { pathImpl = nodePath, platform = process.platf
  * is unlinked again (never followed) and counted as not put back. One that can't be unlinked again
  * goes into `stuck` (with why) instead, so the refusal never calls a wrong link unlinked or the old one.
  */
-function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath, platform = process.platform, stuck } = {}) {
+function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath, platform = process.platform, stuck, why } = {}) {
   // Required: without it a wrong link left in place could not be reported at all.
   if (!Array.isArray(stuck)) throw new TypeError('restoreLinks needs a stuck list');
   const failed = [];
+  // Issue #921: each link not put back keeps why, in plain words, when the caller asks for it.
+  const fail = (rel, e) => {
+    failed.push(rel);
+    if (why && typeof why === 'object') why[rel] = notBackReason(e);
+  };
   // One that doesn't match is unlinked again, or named in `stuck` when that isn't possible.
   const undo = (rel, abs, e, made) => {
     if (made) {
       let stillLink = false;
-      try { stillLink = fsImpl.lstatSync(abs).isSymbolicLink(); } catch (e3) { if (e3 && e3.code === 'ENOENT') { failed.push(rel); return; } }
+      try { stillLink = fsImpl.lstatSync(abs).isSymbolicLink(); }
+      catch (e3) {
+        if (e3 && e3.code === 'ENOENT') { fail(rel, e); return; }
+        // Issue #921: any other error reading it again is named with its code, never as "not a link".
+        stuck.push({ rel, why: `${(e && e.message) || 'mismatch'}; reading it again failed: ${(e3 && (e3.code || e3.message)) || 'error'}, so Mako left it alone` });
+        return;
+      }
       if (!stillLink) {
         stuck.push({ rel, why: `${(e && e.message) || 'mismatch'}; what is there now is not a link Mako can unlink, so Mako left it alone` });
         return;
@@ -310,7 +321,7 @@ function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath
         return;
       }
     }
-    failed.push(rel);
+    fail(rel, e);
   };
   // First every link is made again, then each one's kind is read: a link that leads through
   // another one (app/node_modules -> ../node_modules, itself a link) resolves only once both are back.
@@ -334,6 +345,22 @@ function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath
     catch (e) { undo(rel, abs, e, true); }
   }
   return failed;
+}
+
+/** Why a link was not put back, in plain words (issue #921). */
+function notBackReason(e) {
+  const m = e && e.message;
+  if (m === 'target unknown') return 'Mako could not read where it led';
+  if (m === 'kind unknown') return 'Mako could not tell whether it led to a folder or a file';
+  if (m === 'other target') return 'it came back with another target';
+  if (m === 'other kind') return 'it came back leading to another kind of thing';
+  if (m === 'not a link') return 'it came back as something other than a link';
+  return `making it again failed: ${(e && (e.code || m)) || 'error'}`;
+}
+
+/** A link's name, with why it was not put back when that is known (issue #921). */
+function namedWithWhy(u) {
+  return u.why ? `${u.rel} (${u.why})` : u.rel;
 }
 
 /** What a failed `git worktree remove` really left: { registered, exists, entries }. */
@@ -366,7 +393,7 @@ async function removeRecordedAgent(deps) {
     let text = e instanceof Refusal ? e.message : `Not removed: ${errorText(e)}`;
     // Links still unlinked are said, so "Not removed" never hides a change to the folder.
     if (progress.unlinked.length) {
-      text += ` Mako had already unlinked these links in the folder (their targets untouched): ${listed(progress.unlinked.map((u) => u.rel))}.`;
+      text += ` Mako had already unlinked these links in the folder (their targets untouched): ${listed(progress.unlinked.map(namedWithWhy))}.`;
     }
     return { ok: false, error: text };
   }
@@ -634,10 +661,11 @@ async function run({
       if (left.registered === true && left.exists) {
         // Git kept the folder's record: put the links back, so the folder is as it was.
         const stuck = [];
-        const notBack = restoreLinks(worktree, progress.unlinked, { fsImpl, pathImpl, platform, stuck });
+        const why = {};
+        const notBack = restoreLinks(worktree, progress.unlinked, { fsImpl, pathImpl, platform, stuck, why });
         const stuckRels = stuck.map((x) => x.rel);
         const back = progress.unlinked.filter((u) => !notBack.includes(u.rel) && !stuckRels.includes(u.rel)).map((u) => u.rel);
-        progress.unlinked = progress.unlinked.filter((u) => notBack.includes(u.rel));
+        progress.unlinked = progress.unlinked.filter((u) => notBack.includes(u.rel)).map((u) => (why[u.rel] ? Object.assign({}, u, { why: why[u.rel] }) : u));
         const wrong = stuck.length ? ` Mako's put-back of these links did not match the old ones and Mako could not undo it, so check them by hand: ${stuck.map((x) => `${x.rel} (${x.why})`).join('; ')}.` : '';
         refuse(`Not removed: ${said}${back.length ? ` Mako put back the links it had unlinked (${listed(back)}).` : ''}${wrong}`);
       }

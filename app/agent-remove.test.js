@@ -225,9 +225,11 @@ function deps(record, over = {}) {
       };
       const noLinks = Object.assign(Object.create(fs), { symlinkSync: () => { throw Object.assign(new Error('perm'), { code: 'EPERM' }); } });
       const res = await rm.removeRecordedAgent(deps(a, { git: failing, fsImpl: noLinks }));
-      assert(res.ok === false && /already unlinked these links in the folder \(their targets untouched\): node_modules\./.test(res.error)
+      assert(res.ok === false && /already unlinked these links in the folder \(their targets untouched\): node_modules \(/.test(res.error)
         && !/put back the links it had unlinked/.test(res.error) && fs.existsSync(sentinel),
         `a link not put back is named, its target untouched (got ${res.error})`);
+      // Issue #921: and why it was not put back.
+      assert(/node_modules \(making it again failed: EPERM\)\./.test(res.error), `the refusal says why it was not put back (got ${res.error})`);
       junction(mainCopy, path.join(a.worktree, 'node_modules'));
       assert((await rm.removeRecordedAgent(deps(a))).ok === true, 'and a later Remove works');
     }
@@ -808,6 +810,28 @@ function deps(record, over = {}) {
       const out = rm.restoreLinks('C:\\wt', one, opts(cannotCut, stuck));
       assert(out.length === 0 && stuck.length === 1 && stuck[0].rel === 'node_modules' && /other kind; unlinking it again failed: EBUSY/.test(stuck[0].why),
         'a wrong link that cannot be unlinked again is reported as stuck, with why, never as unlinked');
+      // Issue #921: an error reading a put-back link again, other than "not found", is named with
+      // its code; and each link not put back carries why.
+      {
+        const lstatFails = Object.assign({}, fake({}), {
+          symlinkSync: () => {},
+          lstatSync: (() => { let n = 0; return () => { n += 1; if (n === 1) return { isSymbolicLink: () => true }; throw Object.assign(new Error('denied'), { code: 'EACCES' }); }; })(),
+          readlinkSync: () => 'D:\\elsewhere',
+        });
+        const st = [];
+        const why = {};
+        const nb2 = rm.restoreLinks('C:\\wt', one, Object.assign(opts(lstatFails, st), { why }));
+        assert(nb2.length === 0 && st.length === 1 && /reading it again failed: EACCES/.test(st[0].why) && !/not a link Mako can unlink/.test(st[0].why),
+          `a put-back link that can't be read again is named with the error's code, not called "not a link" (got ${st[0] && st[0].why})`);
+        const why2 = {};
+        const reasonsOf = (f, items) => { const w = {}; rm.restoreLinks('C:\\wt', items, Object.assign(opts(f, []), { why: w })); return w; };
+        Object.assign(why2, reasonsOf(fake({}), [{ rel: 'a', target: null, kind: 'dir' }, { rel: 'b', target: 'C:\\main\\b', kind: null }]));
+        assert(why2.a === 'Mako could not read where it led' && why2.b === 'Mako could not tell whether it led to a folder or a file',
+          `each link not put back carries why, in plain words (got ${JSON.stringify(why2)})`);
+        const why3 = reasonsOf(fakeFs, one);
+        assert(why3.node_modules === 'it came back with another target', `a link that came back wrong says so (got ${JSON.stringify(why3)})`);
+        assert(Array.isArray(rm.restoreLinks('C:\\wt', one, opts(fake({})))), 'without a why list restoreLinks still works');
+      }
       assert(rm.sameTarget('..\\main\\x', '../main/x', { pathImpl: w, platform: 'win32' })
         && !rm.sameTarget('..\\main', 'C:\\main', { pathImpl: w, platform: 'win32' }), 'on Windows relative targets compare with either slash');
     }
