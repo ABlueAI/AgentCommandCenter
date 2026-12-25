@@ -1653,6 +1653,10 @@ function buildDockviewHost(container) {
 // (app/session-resume.js) and checks every Resume again in pty-start, so a row here is only a
 // suggestion. Resume reopens the same role in the same folder with `claude --resume`; Start fresh
 // opens it with a new conversation; either way main stops offering that session.
+// Worker F item 4b: the Resume offer waits for main's start-up status check (session-resume-view.js). Made
+// here, before offerResume, so it exists before any launch; the setup-state listener below feeds it.
+const statusWait = (window.ccSessionResumeView && window.ccPaneStatus && window.ccPaneStatusBadge)
+  ? window.ccSessionResumeView.createStatusWait() : null;
 // The first screen's "N panes to resume" button (#resumeBanner). Mako opens on the Agents screen
 // (or the brain tab), while the offer lives on the Terminals screen, so Blue saw "nothing to resume"
 // (2026-12-23). The banner sits outside the top bar, which the three-tab layout hides off the control
@@ -1698,6 +1702,12 @@ async function offerResume() {
     // S19: while Pause all is on nothing starts, and the row stays on offer (Start fresh dismisses
     // the session only after its pane started, so a refused one is still offered later).
     if (pauseAll && pauseAll.refuseStart(resume ? 'a resumed pane' : 'a fresh pane')) return false;
+    // Worker F item 4b: a pane started while main still checks Claude status at start-up never
+    // reports, so wait for that check (at most 20 s), then go on and say how to get its status.
+    if (statusWait) {
+      const waited = await statusWait.whenSettled();
+      if (!waited.settled) appendLog(window.ccSessionResumeView.TIMED_OUT_LOG);
+    }
     if (resume) appendLog(`[resume] resuming a ${row.role || 'claude'} pane with claude --resume\n`);
     try {
       // openInAppTerminal returns the pane id; main's acknowledgement arrives through onStarted,
@@ -2991,15 +3001,20 @@ if (paneStatusBadge) {
 }
 if (paneStatusSetup) {
   window.ccPaneStatus.onSetupState((setup) => {
+    if (statusWait) statusWait.note(setup);
     const shown = paneStatusSetup.render(setup);
     aquariumNoteSetup(shown && shown.state);
   });
   // Ask once at startup so the control is honest before main pushes anything.
   Promise.resolve(paneStatusSetup.refresh()).then((shown) => {
+    // A state main pushed meanwhile is newer than this first read, so it is kept.
+    // A failed read waits for nothing: the Resume would otherwise stall its full limit.
+    if (statusWait && !statusWait.current()) statusWait.note(shown || { state: 'unread' });
     if (shown) aquariumNoteSetup(shown.state);
     // An ok:false answer (or no bridge) resolves null: say so, as a rejection does below.
     else appendLog('[pane-status] could not read setup state at startup; the control shows "off" until it can.\n');
   }).catch(() => {
+    if (statusWait && !statusWait.current()) statusWait.note({ state: 'unread' });
     // A failed first read must be VISIBLE, not silent: the control stays at its "off" default and the
     // Logs tab says why. Fixed constant — no path, no settings content, no token.
     appendLog('[pane-status] could not read setup state at startup; the control shows "off" until it can.\n');

@@ -51,6 +51,10 @@ const SETUP_STATE = Object.freeze({
 // machine. Reporting is fully on; the toolbar only says so.
 const VERSION_UNVERIFIED_DETAIL = 'version-unverified';
 
+// The IN_FLIGHT detail while start() runs its start-up discovery (worker F item 4b). A setup or
+// removal Blue starts carries 'install' or 'remove' instead; only this one makes a Resume wait.
+const STARTING_DETAIL = 'starting';
+
 /**
  * R3 — REMOVAL HAS THREE OUTCOMES, NOT TWO, AND THE THIRD ONE IS NEW.
  *
@@ -266,6 +270,21 @@ function createPaneStatusController(deps) {
    * runs the version probe, which is child-process dependency A in one of its three permitted places.
    */
   async function start() {
+    // Worker F item 4b: until this settles no pane can enroll, and a pane started in the gap (the
+    // Resume offer is on screen from the first second) never reports. Say so at once, as
+    // `in-flight`/`starting`, so the renderer's Resume waits for it (app/renderer/session-resume-view.js),
+    // and always leave a settled state, even if a step throws, so nothing waits on it forever.
+    setSetupState(SETUP_STATE.IN_FLIGHT, STARTING_DETAIL);
+    try {
+      return await startDiscovery();
+    } catch (e) {
+      log(`[pane-status] start-up check failed (${(e && e.code) || 'threw'})`);
+      setSetupState(SETUP_STATE.MALFORMED, 'start-failed');
+      return { ok: false, setupState, detail: 'start-failed' };
+    }
+  }
+
+  async function startDiscovery() {
     const result = recovery.reconcile();
 
     if (result.outcome === recoveryMod.OUTCOME.RECONCILIATION_REQUIRED) {
@@ -516,5 +535,5 @@ function createPaneStatusController(deps) {
   };
 }
 
-const api = { SETUP_STATE, REMOVAL_DISPOSITION, createPaneStatusController };
+const api = { SETUP_STATE, STARTING_DETAIL, REMOVAL_DISPOSITION, createPaneStatusController };
 if (typeof module === 'object' && module.exports) module.exports = api;

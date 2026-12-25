@@ -139,15 +139,22 @@
     + 'tested with Mako. Status is shown; if badges look wrong, report it. Choose Remove to uninstall the Claude Code hooks.';
 
   /** PURE. Given a setup state from main, produce the toolbar control's appearance. */
+  const STARTING_TITLE = 'Mako is checking Claude status at start-up. A pane you resume now waits for it, at most 20 seconds.';
+
   function describeSetup(setup) {
     const s = setup || {};
     const key = Object.prototype.hasOwnProperty.call(SETUP_TEXT, s.state) ? s.state : 'disabled';
     const base = SETUP_TEXT[key];
-    const baseTitle = key === 'ready' && s.detail === 'version-unverified' ? UNVERIFIED_READY_TITLE : base.title;
+    const detail = typeof s.detail === 'string' ? s.detail : null;
+    // Worker F item 4b: main's start-up check (in-flight, "starting") is not a setup Blue started.
+    if (key === 'in-flight' && detail === 'starting') {
+      return { state: key, detail, label: base.label, title: STARTING_TITLE, className: SETUP_CLASS[key], action: null };
+    }
+    const baseTitle = key === 'ready' && detail === 'version-unverified' ? UNVERIFIED_READY_TITLE : base.title;
     // A detail is a bounded constant from main; it is appended so a person can quote it into the
     // recovery document without hunting through logs.
-    const title = s.detail ? `${baseTitle} (${s.detail})` : baseTitle;
-    return { state: key, label: base.label, title, className: SETUP_CLASS[key], action: base.action };
+    const title = detail ? `${baseTitle} (${detail})` : baseTitle;
+    return { state: key, detail, label: base.label, title, className: SETUP_CLASS[key], action: base.action };
   }
 
   /**
