@@ -971,3 +971,19 @@ test('a start whose window already closed never holds Esc in the next opening', 
   timing.reject(new Error('synthetic timing stop'));
   await creating;
 });
+
+// Review run 2 (2026-12-25): an old refusal never comes back beside a row that is shown again.
+test('a refusal line is cleared when its key or token row is shown again', () => {
+  const app = renderer();
+  const R = require('./click-refusal');
+  for (const id of ['#geminiKeyStatus', '#geminiKeyClearStatus', '#agentTokenClearStatus']) R.show(app.control(id), 'Not cleared: synthetic refusal.');
+  app.run('updateKeyBanner({ hasKey: false })');
+  for (const id of ['#geminiKeyStatus', '#geminiKeyClearStatus']) {
+    assert.equal(app.control(id).classList.contains('hidden'), true, `${id} is hidden after Change`);
+    assert.equal(app.control(id).textContent, '', `${id} is empty after Change`);
+  }
+  assert.equal(app.control('#agentTokenClearStatus').classList.contains('hidden'), false, 'the token line waits for its own row');
+  app.run('agentTokenStatusCheck.update({ ok: true, hasToken: true })');
+  assert.equal(app.control('#agentTokenClearStatus').classList.contains('hidden'), true, 'the token line is hidden once its row is shown again');
+  assert.equal(app.control('#agentTokenClearStatus').textContent, '');
+});
