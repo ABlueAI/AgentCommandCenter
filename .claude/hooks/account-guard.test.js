@@ -1803,6 +1803,31 @@ process.stdout.write('\ngh api writes to a branch or file address count as a pus
   // An endpoint in a variable with no branch or file address in the command: unchanged.
   assert(guard.decide(bash('U="repos/o/r/issues/5/comments"; gh api -X POST "$U" -f body=x'), blue).exitCode === 0,
     'a comment endpoint in a variable: not guarded');
+  // Review run 2's CRITICAL: an endpoint in a variable must still meet the always-blocked review and merge
+  // check, under any login (blocked on main 60eff54 too).
+  for (const cmd of [
+    'gh api -X POST "repos/$R/merges" -f base=x -f head=y',
+    'gh api -X POST "$BASE/merges" -f base=x -f head=y',
+    'gh api -X PUT "repos/$O/$N/pulls/5/merge"',
+    'gh api -X POST "repos/$R/pulls/5/reviews" -f event=APPROVE',
+    'gh api -X PUT "repos/$R/pulls/5/ccr/auto_merge"',
+  ]) {
+    for (const login of [agent, blue]) {
+      const v = guard.decide(bash(cmd), login);
+      assert(v.exitCode === 2, `${JSON.stringify(cmd)}: blocked under every login (review or merge, endpoint in a variable)`);
+    }
+  }
+  // A branch or file address built by a command substitution, or named by a bare word next to a variable
+  // endpoint: unread, so refused.
+  for (const cmd of [
+    'gh api -X PUT "$(printf repos/o/r/%s/a.md contents)" -f message=x -f content=eA==',
+    'gh api -X PATCH "repos/o/r/$(echo git)/x" -f sha=1',
+    'gh api -X PUT "repos/o/r/`echo con`tents/a.md" -f message=x',
+    'K=contents; gh api -X PUT "repos/o/r/$K/a.md" -f message=x',
+  ]) {
+    const v = guard.decide(bash(cmd), agent);
+    assert(v.exitCode === 2 && /can't be read/.test(v.stderr), `${JSON.stringify(cmd)}: refused under ABlueAgent (address unread)`);
+  }
   // Nested and chained forms are found the same way.
   for (const cmd of [
     'echo ok && gh api -X DELETE repos/o/r/git/refs/heads/main',

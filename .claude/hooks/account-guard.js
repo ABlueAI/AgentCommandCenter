@@ -104,7 +104,10 @@
 // that way alone is not blocked under an agent login), scripts or npm scripts that push, merge or review,
 // `gh api` calls that create PRs, a review or merge `gh api` call whose endpoint or method comes from a
 // shell variable or a file (`gh api "$URL"`, `--input` bodies are matched by the flag, not their content;
-// a branch or file write with a variable endpoint or method, or an `--input` body, is refused instead),
+// a write whose endpoint is built by a command substitution, or held in a variable in a command that names
+// `refs`, `contents`, `branches` or `merge-upstream`, or a branch or file write with a variable method or an
+// `--input` body, is refused instead; a whole endpoint taken from the environment, in a command naming none of
+// those words, is not read),
 // GraphQL mutations that move a ref (`createRef`, `updateRef`, `createCommitOnBranch`), `gh repo sync`, `gh api`
 // reached through a gh alias (gh's own options `-R`, `--repo` and `--hostname` before `api` or `pr` are
 // read, in any order, so `gh -R x api` is guarded; issue #271), a GraphQL mutation read from
@@ -595,6 +598,7 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
         if (s[j] === '$' && s[j + 1] === '(') {
           const close = matchParen(s, j + 2, ctx);
           sub(s.slice(j + 2, close));
+          text += '$()'; // kept as a marker, as outside quotes, so a word built from it reads as unread
           j = close;
           continue;
         }
@@ -603,6 +607,7 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
           if (close === -1) ctx.unbalanced = true;
           const stop = close === -1 ? s.length : close;
           sub(s.slice(j + 1, stop));
+          text += '``';
           j = stop;
           continue;
         }
@@ -1129,7 +1134,7 @@ const API_OTHER_RESOURCE = /(^|\/)(issues|pulls|labels|comments|reactions|check-
 const API_UNREAD_VALUE = /[$`{}]|^@/;
 // `-F` turns these into JSON types (null, a boolean, a number), which GitHub may read as "no branch".
 // A branch or file address anywhere in a command's text (for an endpoint held in a variable).
-const API_BRANCH_TEXT = /git\/refs|\/contents(\/|\b)|\/branches\/|merge-upstream|refs\/heads/i;
+const API_BRANCH_TEXT = /\b(?:refs|contents|branches|merge-upstream)\b/i;
 const API_TYPED_VALUE = /^(?:null|true|false|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)$/;
 
 // The route of an endpoint: host and leading slashes dropped, query and fragment cut, percent-decoded.
@@ -1151,7 +1156,9 @@ function apiWriteBranch(endpoint, fields, input) {
     if (API_BRANCH_WORDS.test(lower)) return '';
     // The whole endpoint, or its resource, in a variable: decide refuses it when the command text names
     // a branch or file address (`E=repos/o/r/git/refs/heads/main; gh api -X DELETE "$E"`).
-    return API_OTHER_RESOURCE.test(lower.replace(/[$`][^/]*/g, '')) ? null : 'dynamic';
+    if (API_OTHER_RESOURCE.test(lower.replace(/[$`][^/]*/g, ''))) return null;
+    // A command substitution builds the address from text the hook can't read: unread.
+    return /\$\(|`/.test(endpoint) ? '' : 'dynamic';
   }
   const prefix = API_REPO_PREFIX.exec(route);
   const rest = prefix ? route.slice(prefix[0].length) : null;
@@ -1234,8 +1241,9 @@ function classifyGhApi(args, work) {
   // hook can't read (a variable) counts as a write.
   if (verb !== 'GET' && verb !== 'HEAD') {
     const branch = apiWriteBranch(endpoint, fields, input);
-    if (branch === 'dynamic') { if (work) work.apiDynamicWrite = true; return null; }
-    if (branch !== null) {
+    // An endpoint held in a variable: noted for decide, and still read by the review and merge checks below.
+    if (branch === 'dynamic') { if (work) work.apiDynamicWrite = true; }
+    else if (branch !== null) {
       if (work) work.apiPushes.push({ branch, route: route.slice(0, 120) });
       return 'gh api push';
     }
