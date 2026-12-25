@@ -152,6 +152,8 @@ test('a PuTTY key file of version 3 is masked whole, which upstream\'s version 2
   assert.equal(r.text, 'here is my key:\n[secret masked: Private Key]', 'from the header line to the end, private lines included');
   // Version 2 still masks as before; the name in prose, with no colon, is left alone.
   assert.equal(masker.mask(`${['PuTTY-User-Key-File-2', ' ssh-rsa'].join(':')}\nPrivate-Lines: 1\nQQ`).text, '[secret masked: Private Key]');
+  for (const v of ['4', '10']) assert.equal(masker.mask(`PuTTY-User-Key-File-${v}` + ': ssh-ed25519\nQQ').text, '[secret masked: Private Key]', `version ${v} too`);
+  assert.equal(masker.find(`PuTTY-User-Key-File-2` + ': ssh-rsa').length, 1, 'version 2 is found once (upstream\'s), not twice');
   assert.equal(masker.mask('PuTTYgen writes PuTTY-User-Key-File-3 files by default').valid, true);
 });
 

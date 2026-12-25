@@ -167,11 +167,12 @@ test('core: a note path never leaves its project\'s Tasks folder, whatever the t
   assert.throws(() => core.buildNoteData({ title: 't', task: 't', date: '2026-12-03' }), /Give the note's project with --project/, 'a --task note names its project');
 });
 
-test('core: a PuTTY key file of version 3 is refused (issue #977)', () => {
+test('core: a PuTTY key file of any version is refused (issue #977)', () => {
   const ppk3 = ['PuTTY-User-Key-File-3', ' ssh-ed25519\nEncryption: none\nPublic-Lines: 2\n'].join(':');
   assert.deepEqual(core.findSecrets(ppk3), ['PuTTY key file']);
   assert.throws(() => core.buildNoteData({ title: 'x', task: 't', project: 'Mako', date: '2026-12-03', next: [`use ${ppk3.split('\n')[0]}`] }), (e) => e.code === 'SECRET');
   assert.deepEqual(core.findSecretsInBuffer(Buffer.from(ppk3, 'utf16le')), ['PuTTY key file'], 'a Notepad "Unicode" copy too');
+  for (const v of ['2', '4', '10']) assert.deepEqual(core.findSecrets(`PuTTY-User-Key-File-${v}` + ': ssh-rsa'), ['PuTTY key file'], `version ${v} too`);
   assert.deepEqual(core.findSecrets('PuTTYgen writes PuTTY-User-Key-File-3 files by default'), [], 'the name in prose, with no colon, is not a key file');
 });
 
