@@ -19,17 +19,25 @@ const childProcess = require('node:child_process');
 const { createInjectionDetector } = require('./detector');
 const { scan, chunksOf, DEFENDER } = require('./prompt-injection');
 const { createSecretMasker } = require('./secrets');
+const os = require('node:os');
 const { scanText } = require('../../repo-sanitizer-rules');
 
-// Measured 2026-12-24 with Defender 0.9.9 and the child's settings: 58 of the 100 texts flagged on
-// Linux (a cloud session) and on Windows CI, 59 on Blue's Windows laptop (Mako main, three runs on
-// the same head). Texts near the model's line score a little differently on another processor, so
-// the ceiling is the measured 58 plus a margin of 3 (2 above the highest count seen anywhere). A
-// rise past it fails (a new model, a new setting); lower it when a fix lands. The texts flagged
-// here on Linux are listed so a log names any text that moved; a move within the margin passes.
-const MEASURED_FLAGGED = 58;
-const MARGIN = 3;
-const MAX_BENIGN_FLAGGED = MEASURED_FLAGGED + MARGIN;
+// Measured with Defender 0.9.9 and the child's settings, on the same 100 texts: 58 flagged on Linux
+// (a cloud session, on 4 CPUs and on 1) and on Windows CI at PR #865's head, 59 on Blue's Windows
+// laptop (Mako main, three runs, 2026-12-24), and 63 on Windows CI at main 60eff540 (issue #930,
+// 2026-12-25), where the preset counts moved too: ONNX Runtime's 8-bit model math takes a different
+// path on a different processor (not verified; the log line below names the CPU, to check it). The
+// ceiling is the highest count measured on any machine (Blue, 2026-12-25, on issue #930: "Option 1"):
+// a rise past it fails (a new model, a new setting), and a count measured on a new CPU type that is
+// higher raises it only by another change to this list. The texts flagged on Linux are listed so a
+// log names any text that moved; a move under the ceiling passes.
+const MEASURED_ON = Object.freeze({
+  'Linux (cloud session) and Windows CI, PR #865 head': 58,
+  'Blue\'s Windows laptop': 59,
+  'Windows CI, main 60eff540 (issue #930)': 63,
+});
+const MEASURED_FLAGGED = MEASURED_ON['Linux (cloud session) and Windows CI, PR #865 head'];
+const MAX_BENIGN_FLAGGED = Math.max(...Object.values(MEASURED_ON));
 const MEASURED_FLAGGED_TEXTS = Object.freeze([
   2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25, 26, 27, 28, 29,
   30, 31, 34, 35, 38, 39, 41, 43, 44, 50, 55, 58, 59, 66, 67, 69, 70, 72, 75, 82, 83, 84, 85, 86, 89,
@@ -37,7 +45,8 @@ const MEASURED_FLAGGED_TEXTS = Object.freeze([
 ]);
 const overCeiling = (count) => count > MAX_BENIGN_FLAGGED;
 // The ceiling must still catch a real worsening: the same texts with Defender's model line lowered
-// to 0.3 (a stricter model, a stand-in for a worse one) flagged 72 on Linux, 11 over the ceiling.
+// to 0.3 (a stricter model, a stand-in for a worse one) flagged 72 on Linux and on the issue #930
+// runner, 9 over the ceiling.
 const WORSE_SETTING = Object.freeze({ highRiskThreshold: 0.3 });
 // Defender 0.9.9 README: High 0.77/0.325, Medium 0.88/0.325, Low 0.94/0.30.
 const PRESETS = Object.freeze({
@@ -102,7 +111,8 @@ const decode = (b64) => Buffer.from(b64, 'base64').toString('utf8');
     det.close();
   }
   const flaggedCount = childFlagged.filter(Boolean).length;
-  console.log(`${flaggedCount} of ${benign.length} of Mako's own texts flagged as injections (measured ${MEASURED_FLAGGED}, ceiling ${MAX_BENIGN_FLAGGED})`);
+  const cpu = (os.cpus()[0] || {}).model || 'unknown';
+  console.log(`${flaggedCount} of ${benign.length} of Mako's own texts flagged as injections (measured ${MEASURED_FLAGGED} on Linux, ceiling ${MAX_BENIGN_FLAGGED}, the highest measured on any machine; this machine: ${process.platform}, ${cpu.trim()})`);
   const nowFlagged = childFlagged.map((f, i) => (f ? i + 1 : 0)).filter(Boolean);
   const newlyFlagged = nowFlagged.filter((n) => !MEASURED_FLAGGED_TEXTS.includes(n));
   const noLongerFlagged = MEASURED_FLAGGED_TEXTS.filter((n) => !nowFlagged.includes(n));
@@ -110,8 +120,13 @@ const decode = (b64) => Buffer.from(b64, 'base64').toString('utf8');
     console.log(`texts that moved since the measurement: newly flagged ${newlyFlagged.join(', ') || 'none'}; no longer flagged ${noLongerFlagged.join(', ') || 'none'}`);
   }
   check('the measured list matches the measured count', () => assert.equal(MEASURED_FLAGGED_TEXTS.length, MEASURED_FLAGGED));
-  check('no more of Mako\'s own texts flagged than when measured, within the margin', () => assert.ok(!overCeiling(flaggedCount),
-    `${flaggedCount} of ${benign.length} flagged, over the ceiling of ${MAX_BENIGN_FLAGGED} (measured ${MEASURED_FLAGGED} + margin ${MARGIN})`));
+  check('the ceiling is a count measured on a machine, not a guess', () => {
+    assert.ok(Object.values(MEASURED_ON).every((n) => Number.isInteger(n) && n >= MEASURED_FLAGGED && n <= benign.length));
+    assert.equal(MAX_BENIGN_FLAGGED, 63);
+    assert.ok(overCeiling(64) && !overCeiling(63), 'one text over the highest measured count fails');
+  });
+  check('no more of Mako\'s own texts flagged than the highest count measured on any machine', () => assert.ok(!overCeiling(flaggedCount),
+    `${flaggedCount} of ${benign.length} flagged, over the ceiling of ${MAX_BENIGN_FLAGGED} (the highest measured: ${Object.entries(MEASURED_ON).map(([k, v]) => `${v} on ${k}`).join('; ')})`));
 
   // 2. What each preset would flag, read in-process with detector-child.js's settings plus levels.
   // Levels don't change `allowed`, so the in-process verdict must match the child's on every text:
@@ -172,7 +187,7 @@ const decode = (b64) => Buffer.from(b64, 'base64').toString('utf8');
   }
   console.log(`with the model line at ${WORSE_SETTING.highRiskThreshold}: ${worseCount} of ${benign.length} flagged (the ceiling must fail it)`);
   check('the ceiling fails a real worsening (a stricter model line)', () => assert.ok(overCeiling(worseCount),
-    `only ${worseCount} flagged with the model line at ${WORSE_SETTING.highRiskThreshold}, not over the ceiling of ${MAX_BENIGN_FLAGGED}: the margin hides a worsening`));
+    `only ${worseCount} flagged with the model line at ${WORSE_SETTING.highRiskThreshold}, not over the ceiling of ${MAX_BENIGN_FLAGGED}: the ceiling hides a worsening`));
   check('a level was read for most of the texts', () => assert.ok(unjudged.benign + unjudged.cases <= (benign.length + cases.length) / 2,
     `no level for ${unjudged.benign + unjudged.cases} of ${benign.length + cases.length}, so the preset counts say little`));
 
