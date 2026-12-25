@@ -2457,7 +2457,9 @@ function startBrainStage() {
           if (r && r.ok === true) return { ok: true, number: link.number };
           appendLog(`[brain] could not open PR #${link.number}: ${(r && r.reason) || 'unknown'}\n`);
           return { ok: false, reason: 'open-failed' };
-        }, (e) => { appendLog(`[brain] could not open PR #${link.number}: ${String((e && e.message) || e || 'open-failed').slice(0, 120)}\n`); return { ok: false, reason: 'open-failed' }; });
+        // The error's type only (this file never echoes an exception's message: dockview-default-path
+        // test (d)); main logs open-external's own refusal with its reason.
+        }, (e) => { appendLog(`[brain] could not open PR #${link.number}: open-external threw (${String((e && e.name) || 'error').replace(/[^A-Za-z]/g, '').slice(0, 40) || 'error'})\n`); return { ok: false, reason: 'open-failed' }; });
       },
       // S82: the shark opens "What Mako knows" (V9); brain-stage.js calls this on Blue's click only.
       onShark: () => knowsToggle(),
