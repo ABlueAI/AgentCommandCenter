@@ -46,8 +46,11 @@ with ralph-loop's stop-hook script ported to Node one-for-one (a FORK, D-125 and
      admission claim;
   2. after the claim and the session id, writes the state file in the pane's worktree with that
      session id, so the hook drives this session only;
-  3. starts `claude ... --settings $env:MAKO_GOAL_SETTINGS "<prompt>" --session-id <id>`, where
-     `MAKO_GOAL_SETTINGS` is main's own value (`app/pty-env.js`): one Stop hook, in exec form.
+  3. merges the goal's one Stop hook, in exec form, into the launch's single `--settings`
+     (`app/composer/lane-receipt.js` `withStopHook`, just before S96's `appsOffDefinition` adds the
+     apps-off switches and the safe-phrase rules), and starts `claude ... --settings
+     $env:MAKO_LAUNCH_ROLE_SETTINGS "<prompt>" --session-id <id>`, where that variable is main's own
+     value (`app/pty-env.js`). A goal pane gets no second `--settings`.
   A failed command build or spawn removes the state file again, and says so if it can't.
 - **The hook chain**, the one pane status measured on Windows: Claude Code spawns `cmd.exe /d /c
   <shim>` with no shell; the shim sets `ELECTRON_RUN_AS_NODE=1` for its own child only and runs

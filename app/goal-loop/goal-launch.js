@@ -16,10 +16,12 @@
 //      for its own child only (setlocal) and runs goal-hook-entry.js on Mako's own Electron. Unlike
 //      pane status, the hook's stdout is the loop's answer to Claude Code (`{"decision":"block"...}`),
 //      so the shim passes stdout, stderr and the exit code through instead of discarding them.
-//   3. goalSettingsArg is the pane's `--settings` value: one Stop hook, that exec-form entry, encoded
-//      as the role definitions' settings are (one whitespace-free argument through PowerShell 5's
-//      native argv). It reaches the command only through a main-issued environment variable
-//      (GOAL_SETTINGS_ENV, pty-env.js), so no renderer text is spliced into -Command.
+//   3. goalSettings is the goal's one Stop hook, that exec-form entry. pty-start merges it into the
+//      launch's single `--settings` (lane-receipt.js withStopHook, before S96's appsOffDefinition),
+//      which reaches the command only through main's own MAKO_LAUNCH_ROLE_SETTINGS, so no renderer
+//      text is spliced into -Command. GOAL_SETTINGS_ENV and goalSettingsArg, the earlier second
+//      `--settings`, are no longer used by the launch (only goal-launch.test.js); removing them is a
+//      follow-up.
 //   4. startGoalState writes the loop's state file in the pane's folder with the pane's main-minted
 //      Claude session id, so the hook drives this session only (stop-hook.js's session check), and a
 //      second loop in the same folder is refused (goal-state.js).
