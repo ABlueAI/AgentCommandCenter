@@ -9,7 +9,10 @@
 //   3. the dispatch connection (composer-wiring.js createComposerWiring), whose pipe serves only
 //      createDispatchMcpServer(core, caller);
 //   4. the write route's own listener (write-wiring.js createWriteWiring, S80 part 2b), whose pipe
-//      answers a lane worker's PreToolUse hook from the core's onWorkerWrite, and nothing else.
+//      answers a lane worker's PreToolUse hook from the core's onWorkerWrite, and nothing else;
+//   5. the workers' own "ask" listener (ask-wiring.js createAskWiring, S80 part 2b, step 4), whose
+//      pipe serves only worker-server.js's one tool, on an ask broker that writes to the Composer's
+//      event log and shows each question to Blue through onEvent.
 //
 //   const composer = createComposerApp(deps);
 //   composer.start()     builds 1 to 3 the first time, then starts the pipe; resolves
@@ -21,6 +24,13 @@
 //                        up; if the write route's can't open, the dispatch listener is stopped again
 //                        and start() refuses with the write route's reason, so no lane can start
 //                        whose writes can't be checked
+//   composer.openLaneAsker(id), closeLaneAsker(id), workerMcpConfig(input)   the ask listener's: a lane
+//                        pane's worker token (ask-wiring.js openPane), its revoke when the pane ends
+//                        (which also closes its open questions), and the lane's `--mcp-config`. start()
+//                        answers ok only once this listener is up too; if it can't open, the other two
+//                        are stopped again and start() refuses with its reason
+//   composer.answerQuestion(questionId, text)   Blue's own answer on a worker's question card (the
+//                        broker's answer); before start() it is refused, never thrown
 //   composer.status()    { state, reason, wiring? } for the status line and the tests
 //   composer.watchStatus()  'on' while the lane watch's timer runs, else 'off' (step 4, below)
 //   composer.onPaneState(paneId, state)   a lane pane's new state (lane-pane-calls.js stateChange), fed
@@ -57,6 +67,8 @@
 const { createComposerCore } = require('./composer-core');
 const { createComposerWiring } = require('./composer-wiring');
 const { createWriteWiring } = require('./write-wiring');
+const { createAskWiring } = require('./ask-wiring');
+const { createAskBroker } = require('./worker-server');
 const { createDispatchMcpServer } = require('./dispatch-server');
 const { sliceWhole } = require('../slice-whole');
 const { schemas: { Id } } = require('./contracts');
@@ -148,7 +160,17 @@ function createComposerApp(deps) {
         socketDir: d.socketDir,
         randomBytes: d.randomBytes,
       });
-      built = { guard, composer, wiring, writes };
+      const broker = createAskBroker({ log: ev.log, onEvent: d.onEvent });
+      const asks = createAskWiring({
+        net: d.net,
+        broker,
+        log,
+        platform: d.platform,
+        socketDir: d.socketDir,
+        randomBytes: d.randomBytes,
+        now: d.now,
+      });
+      built = { guard, composer, wiring, writes, broker, asks };
       state = 'built';
       reason = null;
       return null;
@@ -197,6 +219,13 @@ function createComposerApp(deps) {
       log(`[composer] the dispatch listener is stopped again: the write route's listener did not open (${(w && w.detail) || 'no reason'})`);
       try { await built.wiring.stop(); } catch (e) { log(`[composer] the dispatch listener could not be stopped (${why(e)})`); }
       return w || { ok: false, reason: 'write_route_not_listening', detail: 'no answer' };
+    }
+    const a = await built.asks.start();
+    if (!a || !a.ok) {
+      log(`[composer] the dispatch listener and the write route are stopped again: the workers' ask listener did not open (${(a && a.detail) || 'no reason'})`);
+      const stopped = await Promise.allSettled([built.writes.stop(), built.wiring.stop()]);
+      for (const x of stopped) if (x.status === 'rejected') log(`[composer] a listener could not be stopped (${why(x.reason)})`);
+      return a || { ok: false, reason: 'ask_not_listening', detail: 'no answer' };
     }
     startWatch();
     return r;
@@ -266,18 +295,28 @@ function createComposerApp(deps) {
     closePane: (id) => (built ? built.wiring.closePane(id) : false),
     openLaneWriter: (id) => (built ? built.writes.openPane(id) : { ok: false, reason: 'write_route_not_listening', detail: reason || 'the Composer is not started' }),
     closeLaneWriter: (id) => (built ? built.writes.closePane(id) : false),
+    openLaneAsker: (id) => (built ? built.asks.openPane(id) : { ok: false, reason: 'ask_not_listening', detail: reason || 'the Composer is not started' }),
+    closeLaneAsker: (id) => (built ? built.asks.closePane(id) : false),
+    workerMcpConfig: (input) => {
+      if (!built) throw new Error(`composer app: workerMcpConfig before start() (${reason || 'not started'})`);
+      return built.asks.mcpConfig(input);
+    },
+    answerQuestion: (questionId, text) => {
+      if (!built) return { ok: false, reason: reason || 'the Composer is not started' };
+      try { return built.broker.answer(questionId, text); } catch (e) { return { ok: false, reason: why(e) }; }
+    },
     mcpConfig: (input) => needBuilt('mcpConfig').mcpConfig(input),
     stop: async () => {
       stopWatch();
       if (!built) return;
       // Both are stopped even when one throws; the first throw is passed on.
-      const results = await Promise.allSettled([built.writes.stop(), built.wiring.stop()]);
+      const results = await Promise.allSettled([built.asks.stop(), built.writes.stop(), built.wiring.stop()]);
       const bad = results.find((x) => x.status === 'rejected');
       if (bad) throw bad.reason;
     },
     watchStatus: () => (watchHandle !== null ? 'on' : 'off'),
     tickWatch: tick,
-    status: () => (built ? { state, reason, wiring: built.wiring.status(), writes: built.writes.status() } : { state, reason }),
+    status: () => (built ? { state, reason, wiring: built.wiring.status(), writes: built.writes.status(), asks: built.asks.status() } : { state, reason }),
     core: () => (built ? built.composer.core : null),
     onPaneState,
     approve,

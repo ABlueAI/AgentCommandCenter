@@ -370,6 +370,83 @@ async function main() {
     await ch.stop();
   }
 
+  process.stdout.write('The workers\' ask listener starts and stops with the other two (S80 part 2b, step 4)\n');
+  {
+    const aw = require('./ask-wiring');
+    const { SERVER_NAME: WORKER_SERVER } = require('./worker-server');
+    const early = createComposerApp(rig().deps);
+    const e1 = early.openLaneAsker('pty8');
+    assert(e1.ok === false && e1.reason === 'ask_not_listening', 'no worker token before start()');
+    assert(early.closeLaneAsker('pty8') === false, 'and nothing to close');
+    assert(throws(() => early.workerMcpConfig({ nodePath: NODE, shimPath: SHIM })), 'no worker --mcp-config before start()');
+    assert(early.answerQuestion('q-1', 'yes').ok === false, 'an answer before start() is refused, not thrown');
+
+    const events = [];
+    const ar = rig({ onEvent: (e) => events.push(e) });
+    const ca = createComposerApp(ar.deps);
+    assert((await ca.start()).ok === true, 'start() opens all three listeners');
+    const st = ca.status();
+    const pipes = new Set([st.wiring.pipeName, st.writes.pipeName, st.asks.pipeName]);
+    assert(st.asks.state === 'listening' && pipes.size === 3, 'status names the ask listener, on a third pipe of its own');
+    const cfg = ca.workerMcpConfig({ nodePath: NODE, shimPath: SHIM });
+    const srv = cfg.mcpServers[WORKER_SERVER];
+    assert(srv && srv.env.MAKO_DISPATCH_PIPE === st.asks.pipeName && srv.env.MAKO_DISPATCH_TOKEN === '${' + aw.ASK_PANE_REF_ENV + '}', 'the lane\'s --mcp-config names the ask pipe and only the pane\'s variable');
+    const o = ca.openLaneAsker('pty8');
+    assert(o.ok === true && Object.keys(o.env).join() === aw.ASK_PANE_REF_ENV && /^[0-9a-f]{64}$/.test(o.env[aw.ASK_PANE_REF_ENV]), 'a lane pane gets its own worker token, under the one pane-side name');
+
+    // The worker asks through the real shim, as Claude Code would start it from the config.
+    const env = { PATH: process.env.PATH || '' };
+    for (const [k, v] of Object.entries(srv.env)) env[k] = v.replace(/\$\{([A-Z_]+)\}/g, (_, n) => (o.env[n] || ''));
+    const client = new Client({ name: 'composer-app-ask', version: '1' });
+    await withTimeout(client.connect(new StdioClientTransport({ command: process.execPath, args: srv.args, env, stderr: 'pipe' })), 8000, 'connect');
+    const tools = await withTimeout(client.listTools(), 8000, 'listTools');
+    assert(tools.tools.map((t) => t.name).join() === 'ask', 'the worker sees one tool, ask');
+    const call = client.callTool({ name: 'ask', arguments: { question: 'Keep the old flag?', options: ['keep', 'drop'] } });
+    for (let i = 0; i < 150 && !events.some((e) => e.type === 'worker_question'); i++) await new Promise((r) => setTimeout(r, 20));
+    const q = events.find((e) => e.type === 'worker_question');
+    assert(q && q.pane_id === 'pty8' && q.question === 'Keep the old flag?', 'the question reaches Blue\'s card through onEvent, for the pane the token names');
+    assert(ca.answerQuestion(q.question_id, 'maybe').ok === false, 'an answer that is not one of its buttons is refused');
+    const ans = ca.answerQuestion(q.question_id, 'keep');
+    assert(ans.ok === true && ans.delivered === true, 'Blue\'s answer is delivered');
+    const res = await withTimeout(call, 8000, 'ask');
+    assert(res.structuredContent && res.structuredContent.answered === true && res.structuredContent.answer === 'keep', 'and the worker gets it');
+    assert(!JSON.stringify(ca.status()).includes(o.env[aw.ASK_PANE_REF_ENV]) && !ar.logs.some((l) => l.includes(o.env[aw.ASK_PANE_REF_ENV])), 'the token is in no status or log');
+
+    // Closing the pane revokes the token, ends the connection and closes a question still open.
+    const call2 = client.callTool({ name: 'ask', arguments: { question: 'Still there?' } }).then((r) => r, (e) => ({ err: e }));
+    for (let i = 0; i < 150 && events.filter((e) => e.type === 'worker_question').length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+    assert(ca.closeLaneAsker('pty8') === true, 'the pane\'s token is revoked when it ends');
+    const r2 = await withTimeout(call2, 8000, 'ask after close');
+    assert(r2.err || (r2.structuredContent && r2.structuredContent.answered === false), 'its open question ends unanswered');
+    assert(events.some((e) => e.type === 'question_expired' && e.pane_id === 'pty8'), 'and Blue\'s card says so');
+    try { await client.close(); } catch { /* the pipe may have ended it */ }
+    await ca.stop();
+    assert(ca.status().asks.state === 'stopped' && ca.status().writes.state === 'stopped' && ca.status().wiring.state === 'stopped', 'stop() stops all three');
+
+    // An ask listener that can't open: the other two are stopped again and start() refuses.
+    let servers = 0;
+    const thirdNet = {
+      ...net,
+      createServer: (...args) => {
+        servers += 1;
+        if (servers <= 2) return net.createServer(...args);
+        const { EventEmitter } = require('events');
+        const srv2 = new EventEmitter();
+        srv2.listen = () => { setImmediate(() => srv2.emit('error', Object.assign(new Error('denied'), { code: 'EACCES' }))); return srv2; };
+        srv2.close = (cb) => { if (cb) cb(); return srv2; };
+        return srv2;
+      },
+    };
+    const tr = rig({ net: thirdNet });
+    const ct = createComposerApp(tr.deps);
+    const ts = await ct.start();
+    assert(ts.ok === false && ts.reason === 'ask_not_listening' && /EACCES/.test(ts.detail), 'start() refuses with the ask listener\'s reason');
+    assert(ct.status().wiring.state === 'stopped' && ct.status().writes.state === 'stopped' && ct.watchStatus() === 'off', 'the dispatch listener and the write route are stopped again, and no watch runs');
+    assert(ct.openPane('composer-1').ok === false && ct.openLaneWriter('pty8').ok === false && ct.openLaneAsker('pty8').ok === false, 'so no pane gets a token of any kind');
+    assert(tr.logs.some((l) => /stopped again: the workers' ask listener did not open/.test(l)), 'Logs say why');
+    await ct.stop();
+  }
+
   process.stdout.write('The file\n');
   const src = fs.readFileSync(path.join(__dirname, 'composer-app.js'), 'utf8');
   assert(!/require\(\s*['"](?:node:)?net['"]\s*\)/.test(src), 'composer-app.js loads no network module (net is injected)');
