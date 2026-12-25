@@ -737,7 +737,11 @@ const SCENARIOS = [
       const REFUSED = /^\[main error\] (?:\[TIMING \+\d+ms\] )?New agent refused: Name is too long \(max 80 characters, got 81\)\.$/;
       const refusedLines = (await m.log()).split(/\r?\n/).filter((l) => REFUSED.test(l));
       ctx.check('Logs show the too-long name\'s refusal (its timing line and its error line)', refusedLines.length === 2, refusedLines.join(' | '));
-      const errs = await mainErrors(m, [REFUSED]);
+      // A test profile holds no ABlueAgent token, and Mako says so once on an agent pane (S06), as in claude-panes-stub.
+      const NO_TOKEN = /^\[main error\] Agent pane started WITHOUT the ABlueAgent token: /;
+      ctx.check('Logs warn once that the agent pane has no ABlueAgent token (none in a test profile)',
+        ((await m.log()).match(/Agent pane started WITHOUT the ABlueAgent token/g) || []).length === 1);
+      const errs = await mainErrors(m, [REFUSED, NO_TOKEN]);
       ctx.check('no other [main error] line in Logs while the agent was made', errs.length === 0, errs.join(' | '));
       // What step 3 compares after the restart: the whole record, and the worktree's folder and branch.
       const recBefore = JSON.stringify(rec);
