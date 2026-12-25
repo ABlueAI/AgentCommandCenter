@@ -67,21 +67,28 @@
   /**
    * Which project and branch a pane works in, from the pane's OWN folder, as the header's branch
    * tag does: never from whatever the repo picker shows. opts: { worktree, repoPath, repoLabel,
-   * worktrees }, where worktrees is the selected repo's list (primary checkout excluded) and
-   * repoLabel the picker's name for repoPath. A pane in one of those worktrees, or in the primary
-   * checkout itself, belongs to that repo; any other pane (a shell in the home folder, a pane left
-   * from another repo) gets an empty repo, which the brain tab shows as "No repo". The branch is
-   * the worktree list's branch, or empty when the list doesn't name it.
+   * worktrees, primaryBranch, listed }, where worktrees is the selected repo's list (primary
+   * checkout excluded), primaryBranch the primary checkout's branch from the same list, repoLabel
+   * the picker's name for repoPath, and listed whether that list has been read for repoPath.
+   * Returns { repo, branch, known }:
+   * - a pane in one of the worktrees, or in the primary checkout, gets the repo's name and its
+   *   branch from the list (empty when the list names none, never a guess);
+   * - a pane with no folder, or a folder that is not the repo's, gets an empty repo ("No repo");
+   * - while the list hasn't been read (it is loading, or it failed), a pane with a folder is not
+   *   known (known: false), so the caller never claims "No repo" for it and asks again later.
    */
   function paneProject(opts) {
     const o = opts || {};
     const list = Array.isArray(o.worktrees) ? o.worktrees : [];
     const label = typeof o.repoLabel === 'string' ? o.repoLabel : '';
-    if (!o.worktree || !o.repoPath || !label) return { repo: '', branch: '' };
+    const none = { repo: '', branch: '', known: true };
+    if (!o.worktree || typeof o.worktree !== 'string') return none;
+    if (!o.repoPath || !label) return none;
+    if (o.listed !== true) return { repo: '', branch: '', known: false };
     const wt = list.find((w) => w && samePath(w.path, o.worktree));
-    if (wt) return { repo: label, branch: typeof wt.branch === 'string' ? wt.branch : '' };
-    if (samePath(o.repoPath, o.worktree)) return { repo: label, branch: '' };
-    return { repo: '', branch: '' };
+    if (wt) return { repo: label, branch: typeof wt.branch === 'string' ? wt.branch : '', known: true };
+    if (samePath(o.repoPath, o.worktree)) return { repo: label, branch: typeof o.primaryBranch === 'string' ? o.primaryBranch : '', known: true };
+    return none;
   }
 
   // Put the tags in the header, after the pane's name. Returns how many were added.

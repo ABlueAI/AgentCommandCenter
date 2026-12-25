@@ -949,11 +949,8 @@ async function openInAppTerminal(opts = {}) {
   // screen when the brain tab asks (brainScreenLines), so the pane keeps no parsed copy (#235).
   // The authority this pane was started at (the selector applies only to panes started after it).
   // The project and branch come from the pane's own folder (as the header's branch tag does), not
-  // from whatever the repo picker shows: "No repo" on the brain tab when the folder isn't one of it.
-  const brainProject = window.ccPaneHeader
-    ? window.ccPaneHeader.paneProject({ worktree, repoPath: state.repo, repoLabel: aquariumRepoLabel(), worktrees: state.worktrees })
-    : { repo: '', branch: '' };
-  paneData.brain = { label, repo: brainProject.repo, branch: brainProject.branch, authority: state.authority || '', openedAt: Date.now(), lastOutputAt: Date.now(), workMarker: null };
+  // from whatever the repo picker shows: brainResolveProject fills them in, now and on later reads.
+  paneData.brain = { label, repo: '', branch: '', projectFixed: false, authority: state.authority || '', openedAt: Date.now(), lastOutputAt: Date.now(), workMarker: null };
   // The ONE close path for this pane. Extracted from the close button's handler (behaviour and
   // ordering are unchanged) and made IDEMPOTENT so that a second caller cannot double-kill a PTY or
   // double-dispose an xterm. On the Dockview prototype branch a panel-removal event is that second
@@ -2014,9 +2011,25 @@ function brainNoteStatus(view) {
   }
   brainRefresh();
 }
+// Which project and branch the brain tab names for a pane, from its own folder (pane-header.js
+// paneProject). Once found, a pane's project stays (its folder never moves). Until then it is asked
+// again on every read, so a pane opened while the worktree list was loading, or had failed, or
+// before its new worktree was listed, is named once the list has it. While the list is unread
+// the tab says the repo is unknown, never "No repo".
+const BRAIN_REPO_UNKNOWN = 'Repo unknown (agent list not read; see Logs)';
+function brainResolveProject(t) {
+  if (!t || !t.brain || t.brain.projectFixed) return;
+  if (!window.ccPaneHeader) { t.brain.repo = BRAIN_REPO_UNKNOWN; return; } // logged once at the pane's start
+  const p = window.ccPaneHeader.paneProject({ worktree: t.worktree, repoPath: state.repo, repoLabel: aquariumRepoLabel(),
+    worktrees: state.worktrees, primaryBranch: state.primaryBranch, listed: !!state.repo && worktreesListedFor === state.repo });
+  if (p.repo) { t.brain.repo = p.repo; t.brain.branch = p.branch; t.brain.projectFixed = true; return; }
+  t.brain.repo = p.known ? '' : BRAIN_REPO_UNKNOWN;
+  t.brain.branch = '';
+}
 function brainInput(id) {
   const t = terms.get(id);
   if (!t || !t.brain) return null;
+  brainResolveProject(t);
   const s = brainStatus.get(id);
   const screen = brainScreenLines(t);
   return {
@@ -3200,6 +3213,9 @@ let repoChangeGeneration = 0;
 let worktreeRefreshGeneration = 0;
 // The repo whose last agent refresh failed ('' when it succeeded); the cards show it, not "No agents".
 let agentRefreshFailedFor = '';
+// Which repo's worktree list state.worktrees holds (set only by a successful read), so the brain
+// tab can tell "not one of this repo's folders" from "the list isn't read yet".
+let worktreesListedFor = '';
 
 async function refreshRepos() {
   const generation = repoChangeGeneration;
@@ -3238,6 +3254,8 @@ async function onRepoChange(repo) {
     state.repo = repo;
     state.githubUrl = '';
     state.worktrees = [];
+    state.primaryBranch = '';
+    worktreesListedFor = '';
     state.agentPrs = null;
     state.agentPrsNote = '';
     agentRefreshFailedFor = '';
@@ -3290,6 +3308,8 @@ async function refreshAgents() {
   agentRefreshFailedFor = '';
   // Git lists the primary checkout first, regardless of its branch.
   state.worktrees = all.slice(1);
+  state.primaryBranch = all[0] && typeof all[0].branch === 'string' ? all[0].branch : '';
+  worktreesListedFor = repo;
   renderAgents();
   requestAgentPrs(repo);
   refreshBranchStatuses();
