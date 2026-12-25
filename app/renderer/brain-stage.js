@@ -635,12 +635,14 @@
     if (typeof d.onKeys !== 'function' || typeof d.onOpenPane !== 'function') throw refusal('pane-bridge-missing');
 
     const st = {
-      tasks: [], history: new Map(), mode: 'repo', expanded: null, focusId: null, paused: false, peekId: null, peekAt: null, peekLogged: false, peekPin: false,
+      tasks: [], history: new Map(), mode: 'repo', expanded: null, focusId: null, paused: false,
       updatedAt: null, frozenAt: null, findQuery: '', findHits: [], notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
       briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
+      // S18: Peek (drawPeek): the task it shows, its last read, its log-once flag, and "show the newest line".
+      peekId: null, peekAt: null, peekLogged: false, peekPin: false,
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
