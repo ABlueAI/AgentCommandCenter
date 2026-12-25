@@ -790,6 +790,24 @@ test('S19: a saved pause is restored before boot wires a launch control or await
   assert.equal(source.split('connectPauseAll();').length, 2, 'and connected once');
 });
 
+// #836: the pause hold follows the shell's own state. A 'mako-shell-change' event anyone can dispatch,
+// with pausedSince cleared in its detail, lifts nothing while the shell is still paused; Blue's own
+// Resume all click (which changes the shell's state, shell-nav.js onBlueClick) still lifts it.
+test('#836: a forged shell event cannot lift the pause hold; the shell state change does', () => {
+  const app = renderer({});
+  app.run(`
+    globalThis.shellListeners = []; globalThis.pauseCalls = []; globalThis.fakeShellState = { pausedSince: '2026-12-24T10:00:00.000Z' };
+    window.addEventListener = (type, fn) => { if (type === 'mako-shell-change') shellListeners.push(fn); };
+    shell = { getState: () => ({ pausedSince: fakeShellState.pausedSince }), enableSwitch: () => {} };
+    pauseAll = { setPaused: (since, opts) => { pauseCalls.push(since); } };
+    connectPauseAll();
+    for (const fn of shellListeners) fn({ detail: { pausedSince: null } });
+  `);
+  assert.deepEqual(app.run('JSON.stringify(pauseCalls)'), JSON.stringify(['2026-12-24T10:00:00.000Z', '2026-12-24T10:00:00.000Z']), 'the forged event keeps the hold on');
+  app.run(`fakeShellState.pausedSince = null; for (const fn of shellListeners) fn({ detail: { pausedSince: '2026-12-24T10:00:00.000Z' } });`);
+  assert.equal(app.run('pauseCalls[pauseCalls.length - 1]'), null, 'once the shell itself is resumed, the hold lifts, whatever the detail says');
+});
+
 // Codex on 270eeef: in the classic grid, another pane maximized keeps the jump's pane at display:none,
 // so the Needs you chip and F8 give the grid back before focusing it.
 function stripRenderer() {
