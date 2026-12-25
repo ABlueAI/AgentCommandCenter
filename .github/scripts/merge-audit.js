@@ -93,22 +93,67 @@ async function auditPush({ shas, human, agents = AGENT_LOGINS, api }) {
 // carry no new commits at all, so auditPush, which checks only the pushed commits, sees nothing. This
 // reads the push event itself: an alert when GitHub marks it forced, or when the old top of main
 // (`before`) is no longer an ancestor of the new top (`after`). Anything it can't check (no forced
-// flag, no old top, a compare that fails or answers something else) throws, so the run fails.
+// flag, no old top, a compare that fails or answers something else) throws, so the run fails; the
+// error carries the alerts already found as `err.problems`, so a check it can't make never hides one.
 //   api.compareStatus(base, head) -> GitHub's compare status: 'ahead', 'identical', 'behind' or 'diverged'
 const SHA = /^[0-9a-f]{40}$/;
 async function auditHistory({ forced, before, after, api }) {
-  if (typeof forced !== 'boolean') throw new Error('merge audit: the push event has no forced flag, so a force-push could not be checked');
-  if (!SHA.test(String(before)) || /^0+$/.test(before)) throw new Error("merge audit: the push event has no old top of main, so lost commits could not be checked");
-  if (!SHA.test(String(after))) throw new Error('merge audit: the push event has no new top of main');
   const problems = [];
-  if (forced) problems.push(`main was force-pushed (from ${before.slice(0, 7)} to ${after.slice(0, 7)}).`);
-  const status = await api.compareStatus(before, after);
-  if (status === 'behind' || status === 'diverged') {
-    problems.push(`Commit ${before.slice(0, 7)}, the top of main before this push, is no longer in main's history: commits were taken off main.`);
-  } else if (status !== 'ahead' && status !== 'identical') {
-    throw new Error(`merge audit: can't tell whether ${before.slice(0, 7)} is still in main's history (compare said ${JSON.stringify(status)})`);
+  const errors = [];
+  if (forced === true) problems.push(`main was force-pushed (from ${String(before).slice(0, 7)} to ${String(after).slice(0, 7)}).`);
+  else if (forced !== false) errors.push('the push event has no forced flag, so a force-push could not be checked');
+  if (!SHA.test(String(before)) || /^0+$/.test(before)) errors.push('the push event has no old top of main, so lost commits could not be checked');
+  else if (!SHA.test(String(after))) errors.push('the push event has no new top of main, so lost commits could not be checked');
+  else {
+    let status;
+    try { status = await api.compareStatus(before, after); }
+    catch (e) { errors.push(`the compare of ${before.slice(0, 7)}...${after.slice(0, 7)} failed: ${(e && e.message) || e}`); }
+    if (status === 'behind' || status === 'diverged') {
+      problems.push(`Commit ${before.slice(0, 7)}, the top of main before this push, is no longer in main's history: commits were taken off main.`);
+    } else if (status !== undefined && status !== 'ahead' && status !== 'identical') {
+      errors.push(`can't tell whether ${before.slice(0, 7)} is still in main's history (compare said ${JSON.stringify(status)})`);
+    }
+  }
+  if (errors.length) {
+    const err = new Error(`merge audit: ${errors.join('; ')}`);
+    err.problems = problems;
+    throw err;
   }
   return problems;
+}
+
+// Runs every check on one push to main. Each check runs whatever another one did: a check that
+// can't be made is returned in `errors` (and fails the run), and never stops the alerts the other
+// checks, or its own earlier steps, found.
+async function auditMain({ payload, sha, human, agents = AGENT_LOGINS, api }) {
+  const event = payload || {};
+  const shas = Array.isArray(event.commits) && event.commits.length ? event.commits.map((c) => c.id) : [sha];
+  const problems = [];
+  const errors = [];
+  const run = async (fn) => {
+    try { problems.push(...(await fn())); }
+    catch (e) {
+      if (e && Array.isArray(e.problems)) problems.push(...e.problems);
+      errors.push(String((e && e.message) || e));
+    }
+  };
+  await run(() => auditHistory({ forced: event.forced, before: event.before, after: event.after, api }));
+  await run(() => auditPush({ shas, human, agents, api }));
+  return { problems, errors };
+}
+
+// The alert issue's body, or null when there is nothing to alert on. A check that couldn't be made
+// is listed under the alerts, so Blue knows the list may be incomplete.
+function alertBody({ problems, errors, human, push }) {
+  if (!problems.length) return null;
+  const lines = [
+    `@${human} the merge audit found a change on main that did not arrive the approved way.`,
+    '',
+    ...problems.map((p) => `- ${p}`),
+  ];
+  if (errors.length) lines.push('', 'Some checks could not be made, so this list may be incomplete:', ...errors.map((e) => `- ${e}`));
+  lines.push('', `Push: ${push}`, 'Check docs/SETUP-GUARDRAILS.md. If this was you on purpose, close this issue with a note.');
+  return lines.join('\n');
 }
 
 // Adapter from actions/github-script's `github` client. Every list is paginated except
@@ -129,4 +174,4 @@ function githubApi(github, { owner, repo }) {
   };
 }
 
-module.exports = { auditPush, auditHistory, githubApi };
+module.exports = { auditPush, auditHistory, auditMain, alertBody, githubApi };
