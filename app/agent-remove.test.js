@@ -42,7 +42,10 @@ const sentinel = path.join(mainCopy, 'keep-me.txt');
 let n = 0;
 function makeAgent({ commit = false, nested = false } = {}) {
   n += 1;
-  const id = `agent${'abcdefghijklmnopqrstuvwxyz'[n]}xy`.slice(0, 8);
+  // Past the 25th agent the letters run out, and every later one would be "agentund" (undefined):
+  // the 26th and on get two letters instead, so each id stays unique and fits agent-records' ID_RE.
+  const L = 'abcdefghijklmnopqrstuvwxyz';
+  const id = n < 26 ? `agent${L[n]}xy` : `agent${L[n % 26]}${L[Math.floor(n / 26)]}y`;
   const worktree = path.join(key, id);
   runGit(['worktree', 'add', '-q', '-b', `agent/${id}`, worktree, 'origin/main'], repo);
   junction(mainCopy, path.join(worktree, 'node_modules'));
@@ -630,7 +633,8 @@ function deps(record, over = {}) {
       }
       if (made) {
         // core.symlinks on for this case only (Git for Windows defaults it off), then back as it was.
-        const before = (() => { try { return runGit(['config', '--local', '--get', 'core.symlinks'], repo).trim(); } catch { return null; } })();
+        // Exit 1 means the key isn't set; any other Git failure is thrown.
+        const before = (() => { try { return runGit(['config', '--local', '--get', 'core.symlinks'], repo).trim(); } catch (e) { if (e && e.status === 1) return null; throw e; } })();
         runGit(['config', '--local', 'core.symlinks', 'true'], repo);
         try {
           runGit(['add', 'linkdir'], a.worktree);
