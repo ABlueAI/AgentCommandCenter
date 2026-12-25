@@ -166,7 +166,7 @@ process.stdout.write('\nwhich project and branch a pane works in (the brain tab,
   eq(H.paneProject({ ...base, worktree: null, listed: false }).known, true, 'a pane with no folder is "No repo" whatever the list');
 
   // Wiring: app.js gives the brain tab paneProject's answer, asked again until it is found.
-  const src = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+  const src = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
   const i = src.indexOf('paneData.brain = {');
   assert(i !== -1, 'app.js builds the brain tab\'s pane record');
   const line = src.slice(i, src.indexOf('\n', i));
