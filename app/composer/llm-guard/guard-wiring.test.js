@@ -41,13 +41,14 @@ const ESCAPE = /\bunguardedAdaptersForTests\b/;
 const READS_ESCAPE = path.join('composer', 'dispatch-server.js'); // where the core reads it
 // Comments are dropped so a guardAdapter named only in a comment never counts as a wrap. The source
 // is read left to right, so a `/*` or `//` inside a string, a template literal or a regex literal (a
-// glob like 'logs/*', or a class like `/[A-Za-z0-9/*._-]/`, which app/authority-level.js and
-// app/composer/safe-phrase.js have) is code, not a comment, and can't hide an adapter call up to the
-// next `*/` (#1006, the same flaw as #626). A `/` starts a regex literal only where an operand is
+// glob like 'logs/*', or `'Read(/**)'`, from which the old regex strip cut lines 47 to 83 of
+// app/authority-level.js) is code, not a comment, and can't hide an adapter call up to the next `*/`
+// (#1006, the same flaw as #626). A `/` starts a regex literal only where an operand is
 // expected (at the start, after an operator, an opening bracket, a comma, a semicolon or a keyword
 // such as `return`); there `/*` and `//` are still comments, since no regex starts with `*` or `/`.
-// Not covered: a regex right after `)`, `]` or a name (`if (p) /[/*]/.test(p)`), which is read as
-// division, as #632's stripper for #626 also reads it; no scanned file has one with `/*` inside.
+// A regex right after `)`, `]` or a name (`if (p) /[/*]/.test(p)`) can't be told from division this
+// way, so it is read as division; if a regex starting there would close on the same line with a `/*`
+// or `//` inside it, the line reads two ways and the strip refuses, naming the line.
 const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void',
   'throw', 'case', 'do', 'else', 'yield', 'await']);
 function stripComments(src) {
@@ -57,6 +58,7 @@ function stripComments(src) {
   let prev = ''; // the last character of code that is not a space
   let word = ''; // the word that ends at prev, if any
   let gap = false; // a space or a comment since prev, so the next name starts a new word
+  const lineAt = (at) => src.slice(0, at).split('\n').length;
   const templates = []; // for each open ${ of a template: the brace depth outside it
   let depth = 0; // braces open inside the innermost ${
   const operandExpected = () => prev === '' || /[(,=:[!&|?{};+\-*%<>~^]/.test(prev) || REGEX_AFTER_WORD.has(word);
@@ -72,8 +74,11 @@ function stripComments(src) {
     const c = src[i];
     const next = src[i + 1];
     if (quote) {
-      if (c === '\\') { out += c + (next || ''); i += 2; continue; }
-      if (quote !== '`' && c === '\n') throw new Error(`stripComments: a string is not closed on its line (line ${src.slice(0, i).split('\n').length})`);
+      if (c === '\\') {
+        const take = next === '\r' && src[i + 2] === '\n' ? 3 : 2; // a line continuation in a CRLF file
+        out += src.slice(i, i + take); i += take; continue;
+      }
+      if (quote !== '`' && c === '\n') throw new Error(`stripComments: a string is not closed on its line (line ${lineAt(i)})`);
       if (quote === '`' && c === '$' && next === '{') {
         // A template's ${...} is code again until its own closing brace.
         out += '${'; i += 2; templates.push(depth); depth = 0; quote = null; prev = '{'; word = '';
@@ -93,7 +98,7 @@ function stripComments(src) {
     if (c === '/' && next === '/') { while (i < src.length && src[i] !== '\n') i++; gap = true; continue; }
     if (c === '/' && next === '*') {
       const end = src.indexOf('*/', i + 2);
-      if (end < 0) throw new Error(`stripComments: a block comment is not closed (line ${src.slice(0, i).split('\n').length})`);
+      if (end < 0) throw new Error(`stripComments: a block comment is not closed (line ${lineAt(i)})`);
       i = end + 2; out += ' '; gap = true; continue;
     }
     if (c === '/' && operandExpected()) {
@@ -107,15 +112,32 @@ function stripComments(src) {
         else if (src[j] === '/' && !inClass) break;
         j++;
       }
-      if (src[j] !== '/') throw new Error(`stripComments: a regex literal is not closed on its line (line ${src.slice(0, i).split('\n').length})`);
+      if (src[j] !== '/') throw new Error(`stripComments: a regex literal is not closed on its line (line ${lineAt(i)})`);
       code(src.slice(i, j + 1));
       i = j + 1;
       continue;
     }
+    if (c === '/') {
+      // Read as division. If a regex starting here would close on this line with a comment opener
+      // inside, the two readings differ on what is a comment: refuse rather than guess.
+      let j = i + 1;
+      let inClass = false;
+      while (j < src.length && src[j] !== '\n') {
+        if (src[j] === '\\') { j += 2; continue; }
+        if (src[j] === '[') inClass = true;
+        else if (src[j] === ']') inClass = false;
+        else if (src[j] === '/' && !inClass) break;
+        j++;
+      }
+      const body = src[j] === '/' ? src.slice(i + 1, j) : '';
+      if (body.includes('/*') || body.includes('//')) {
+        throw new Error(`stripComments: line ${lineAt(i)} can be read two ways (a "/" after ")", "]" or a name may start a regex holding a comment opener); escape the "/" inside the regex (\\/)`);
+      }
+    }
     if (/\s/.test(c)) { out += c; i++; gap = true; continue; }
     code(c); i++;
   }
-  if (quote !== null || templates.length) throw new Error('stripComments: a string or template literal is not closed by the end of the file');
+  if (quote !== null || templates.length) throw new Error(`stripComments: a string or template literal is not closed by the end of the file (line ${lineAt(src.length)})`);
   return out;
 }
 const count = (re, src) => (src.match(re) || []).length;
@@ -189,18 +211,34 @@ test('a /* or // inside a string or template does not hide an adapter call (#100
   assert.deepEqual(check('const half = total / 2; /* c */ const a = createClaudeAdapter(x);'), bare, 'division, then a real comment');
   assert.deepEqual(check('const half = (n) / 2 /* guardAdapter( */;\nconst a = createClaudeAdapter(x);'), bare, 'a comment after a division');
 });
-test('every app file reads with the stripper, and no adapter name in code is lost', () => {
-  // A file it can't read would throw above; this names it, and checks the strip only removes text.
+// The files whose comments name an adapter factory, and how many names those comments hold. Any
+// other difference between a file and its stripped text means the strip cut code.
+const NAMES_IN_COMMENTS = new Map([[path.join('composer', 'adapters.js'), 2]]);
+test('every app file reads with the stripper, and only its comments lose adapter names', () => {
   for (const f of files) {
+    const rel = path.relative(APP, f);
     const src = fs.readFileSync(f, 'utf8');
     let stripped;
-    assert.doesNotThrow(() => { stripped = stripComments(src); }, `${path.relative(APP, f)} reads`);
-    assert.ok(count(MENTION, stripped) <= count(MENTION, src), `${path.relative(APP, f)}: the strip adds no adapter name`);
+    assert.doesNotThrow(() => { stripped = stripComments(src); }, `${rel} reads`);
+    assert.equal(count(MENTION, src) - count(MENTION, stripped), NAMES_IN_COMMENTS.get(rel) || 0,
+      `${rel}: the strip removed adapter names outside the comments listed in NAMES_IN_COMMENTS`);
   }
+  // The old strip cut app/authority-level.js from the /* in 'Read(/**)' to the next */; this keeps it.
+  const authority = stripComments(fs.readFileSync(path.join(APP, 'authority-level.js'), 'utf8'));
+  assert.match(authority, /const READ_AND_EDIT_TOOLS = /);
   // Nested templates, as app/renderer/knows-panel.js has, keep the code after them.
   const nested = 'const t = `${a ? `${b}/` : \'\'}${c ? `: ${d}` : \'\'}`;\nconst x = createClaudeAdapter(y);\n/* later */';
   assert.equal(count(BUILD, stripComments(nested)), 1);
-  assert.throws(() => stripComments('const t = `${a}'), /template literal is not closed/);
+  // Braces inside ${...} don't close the template early, so the /* after them stays in the template.
+  // (Closing at the inner } would read the inner template's /* as a comment opener.)
+  assert.equal(count(BUILD, stripComments('const t = `${g({ a: 1 }, `/*`)}`;\nconst x = createClaudeAdapter(y);\n/* later */')), 1);
+  // Each unclosed piece refuses, naming the line.
+  assert.throws(() => stripComments('const t = `${a}'), /template literal is not closed by the end of the file \(line 1\)/);
+  assert.throws(() => stripComments("const s = 'open\nx"), /string is not closed on its line \(line 1\)/);
+  assert.throws(() => stripComments('const a = 1;\nconst r = /abc\nx'), /regex literal is not closed on its line \(line 2\)/);
+  assert.throws(() => stripComments('if (p) /[/*]/.test(p);\nconst x = createClaudeAdapter(y);\n/* later */'), /line 1 can be read two ways/);
+  // A string's line continuation reads with CRLF line endings too.
+  assert.equal(count(BUILD, stripComments("const s = 'a\\\r\nb /*';\r\nconst x = createClaudeAdapter(y);\r\n/* later */")), 1);
 });
 
 process.stdout.write(`\nguard-wiring.test.js: ${passed} passed, ${failed} failed\n`);
