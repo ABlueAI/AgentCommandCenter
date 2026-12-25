@@ -248,6 +248,11 @@
    * failedTries: the stall watch's count of failed tries in a row (stall-watch.js), 0 if absent.
    * recovered: true when the stall watch saw the pane's new turn clearly work since its last failed
    *   try (stall-watch.js, RECOVERED_MS): a pane still working is then not stalled by its tries.
+   * receiptOutcome: S80 (D-161 follow-up 1): the checked `outcome` of the worker's receipt for the
+   *   turn that just ended ('done' or 'failed', contracts.js ReceiptSchema), or absent. A turn that
+   *   ended with a `failed` receipt shows "Failed", never "Turn ended"; any other value, or a pane
+   *   whose turn hasn't ended, keeps the pane status's own word, so a receipt from an earlier turn
+   *   can't mark a pane that is working again.
    * Returns null for an exited pane (it leaves the stage) or input without an id.
    */
   function buildTask(input, now) {
@@ -278,6 +283,7 @@
     if (mapped === 'exited') { task.word = 'Exited'; return task; }
     if (p.status === 'unknown' || !Object.prototype.hasOwnProperty.call(FROM_PANE_STATUS, p.status)) task.word = 'Status unknown';
     if (p.status === 'failed') task.word = 'Failed';
+    if (mapped === 'ended' && p.receiptOutcome === 'failed') { task.word = 'Failed'; task.receiptFailed = true; }
     if (p.held === true && mapped !== 'needs') { task.state = 'held'; task.word = STATE_INFO.held.word; }
     const lines = Array.isArray(p.lines) ? p.lines : [];
     for (let i = lines.length - 1; i >= 0; i--) { const l = str(lines[i], 200).trim(); if (l) { task.latest = l; break; } }
@@ -454,8 +460,14 @@
   // The In-focus card's task object (in-focus-card.js buildInFocusCard).
   function focusTask(task, now) {
     const t = num(now) || Date.now();
+    const state = focusState(task);
+    // #872: a queued or status-unknown pane (node state idle) is not working: its chip carries the
+    // node's own word (Queued, Status unknown, Waiting for reset at ...), never "Working".
+    const queued = state === 'working' && task.state === 'idle';
     return {
-      state: focusState(task),
+      state,
+      queued,
+      word: queued ? task.word : '',
       title: task.title,
       // No answer is marked recommended: the pane's own order is not Mako's advice.
       answers: task.prompt && task.prompt.kind === 'question' ? task.prompt.options.filter((o) => !widens(o.label) && !approves(o.label)).map((o) => ({ id: `opt-${o.n}`, label: o.label })) : [],
@@ -487,10 +499,31 @@
    * deps: { doc, host (the frame's main area), log(line), now(), inFocus (ccInFocusCard),
    *         onKeys(paneId, keys) -> Promise<{ok, reason?}> (the only path to a pane),
    *         readPane(paneId) -> the pane's input for buildTask now (checked at every click),
-   *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows") }
+   *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows"),
+   *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one) }
    * Returns { update(inputs), find(query), focusFind(), focusTask(id), state() }.
    */
   function refusal(kind) { const e = new Error(`brain-stage: ${kind}`); e.kind = kind; return e; }
+
+  // What the stage behind the nodes shows (Blue, 2026-12-19 and 2026-12-23: "i need the ability to
+  // hid the shark"): the shark with its stars and glow, the stars and glow alone, or the stars alone.
+  // Each is shark-renderer.js's setLook({ show }) switch set; saved as uiSharkView.
+  const SHARK_VIEWS = Object.freeze([
+    Object.freeze({ value: 'shark', label: 'Shark, stars and glow', show: Object.freeze({ shark: true, glow: true, stars: true }) }),
+    Object.freeze({ value: 'glow', label: 'Stars and glow', show: Object.freeze({ shark: false, glow: true, stars: true }) }),
+    Object.freeze({ value: 'stars', label: 'Stars only', show: Object.freeze({ shark: false, glow: false, stars: true }) }),
+  ]);
+  const DEFAULT_SHARK_VIEW = 'shark';
+  // A stored value, checked: anything not on the list falls back to the shark, and says so.
+  function normalizeSharkView(value) {
+    if (value === undefined || value === null) return { view: DEFAULT_SHARK_VIEW, fellBack: false };
+    if (SHARK_VIEWS.some((v) => v.value === value)) return { view: value, fellBack: false };
+    return { view: DEFAULT_SHARK_VIEW, fellBack: true };
+  }
+  function sharkViewShow(view) {
+    const v = SHARK_VIEWS.find((x) => x.value === view);
+    return v ? { ...v.show } : null;
+  }
 
   // What each refusal means, in words.
   const REFUSAL_TEXT = Object.freeze({
@@ -604,9 +637,18 @@
       const o = h(doc, 'option', null, label); o.value = v; groupSel.appendChild(o);
     }
     const findBox = h(doc, 'input', 'mk-input mk-stage-find', null, { id: 'makoStageFind', type: 'search', placeholder: 'Find a task (Ctrl F)', 'aria-label': 'Find a task', 'aria-keyshortcuts': 'Control+F' });
+    // What the stage shows behind the nodes: the shark, or only its stars and glow (SHARK_VIEWS).
+    const viewChoice = normalizeSharkView(d.sharkView);
+    if (viewChoice.fellBack) log('[brain] stored shark view not recognised; showing the shark\n');
+    const viewSel = h(doc, 'select', 'mk-select', null, { id: 'makoStageLook', 'aria-label': 'What the stage shows', title: 'Hide the shark and keep its stars and glow, or only its stars. Remembered after a restart.' });
+    for (const v of SHARK_VIEWS) { const o = h(doc, 'option', null, v.label); o.value = v.value; viewSel.appendChild(o); }
+    viewSel.value = viewChoice.view;
+    st.sharkView = viewChoice.view;
+    root.setAttribute('data-shark-view', viewChoice.view);
     stageTop.appendChild(liveLine);
     stageTop.appendChild(findBox);
     stageTop.appendChild(groupSel);
+    stageTop.appendChild(viewSel);
     stageTop.appendChild(pauseBtn);
     const field = h(doc, 'div', 'mk-stage-field', null, { id: 'makoStageField', role: 'group', 'aria-label': 'Task nodes, most urgent at the top' });
     // The lines from the shark to the nodes, in the stage's own 0..100 coordinates.
@@ -717,9 +759,15 @@
     // and only a digit the menu offered or Esc goes out.
     // The check is against the pane as it is now (deps.readPane), not the stage's last snapshot,
     // and nothing is sent while the view is paused (its cards may be out of date).
-    function refuseNotBlue() {
-      notice(`Not sent: not-blue. ${REFUSAL_TEXT['not-blue']}`);
-      log('[brain] REFUSED: a card answer that was not Blue\'s own click (not-blue)\n');
+    // #888 review: an Interrupt answers no card, so its refusal says Interrupt, in the notice and the log.
+    function refuseNotBlue(what) {
+      if (what === 'interrupt') {
+        notice('Not sent: not-blue. Only your own click sends Interrupt (Esc); click it yourself, or open the pane.');
+        log('[brain] REFUSED: an Interrupt that was not Blue\'s own click (not-blue)\n');
+      } else {
+        notice(`Not sent: not-blue. ${REFUSAL_TEXT['not-blue']}`);
+        log('[brain] REFUSED: a card answer that was not Blue\'s own click (not-blue)\n');
+      }
       return Promise.resolve({ ok: false, reason: 'not-blue' });
     }
 
@@ -836,7 +884,8 @@
           card = d.inFocus.buildInFocusCard(doc, focusTask(task, now()), {
             deny: (_t, _a, e) => (isBlueClick(e) ? act('deny', task.id, sig) : refuseNotBlue()),
             answer: (_t, answerId, e) => (isBlueClick(e) ? act('answer', task.id, sig, answerId) : refuseNotBlue()),
-            interrupt: () => act('interrupt', task.id, ''),
+            // #836: Interrupt sends Esc, so it takes Blue's own click too, like the control room's (#833).
+            interrupt: (_t, _a, e) => (isBlueClick(e) ? act('interrupt', task.id, '') : refuseNotBlue('interrupt')),
             openPane: () => openPane(task.id),
             terminal: () => openPane(task.id),
             backToRightNow: () => { st.focusId = null; render(); },
@@ -1134,6 +1183,31 @@
       if (e.key === 'Escape') { findBox.value = ''; find(''); }
       else if (e.key === 'Enter') { e.preventDefault(); find(findBox.value, { focusNode: true }); }
     });
+    // Another view: the stage marks it (data-shark-view, for the styles and tests) and hands it to
+    // app.js, which redraws the shark and saves it. A value not on the list is refused and the
+    // select goes back.
+    function setSharkView(value) {
+      if (!SHARK_VIEWS.some((v) => v.value === value)) {
+        viewSel.value = st.sharkView;
+        log('[brain] REFUSED: that is not one of the stage views (bad-shark-view)\n');
+        return false;
+      }
+      // app.js takes it first; only once it has does the stage show it, so a refused change leaves
+      // the picker, the stage and what a later renderer start reads on the view still in force.
+      if (typeof d.onSharkView === 'function') {
+        try { d.onSharkView(value); } catch (e) {
+          viewSel.value = st.sharkView;
+          log(`[brain] REFUSED: the stage view did not change (shark-view-failed): ${str((e && e.message) || String(e), 200)}\n`);
+          notice('The stage view did not change (shark-view-failed). Details in Logs.');
+          return false;
+        }
+      }
+      st.sharkView = value;
+      viewSel.value = value;
+      root.setAttribute('data-shark-view', value);
+      return true;
+    }
+    viewSel.addEventListener('change', () => setSharkView(viewSel.value));
     groupSel.addEventListener('change', () => { st.mode = GROUP_MODES.includes(groupSel.value) ? groupSel.value : 'repo'; st.expanded = null; render(); });
     pauseBtn.addEventListener('click', () => {
       st.paused = !st.paused;
@@ -1145,7 +1219,8 @@
 
     render();
     return {
-      update, find,
+      update, find, setSharkView,
+      sharkView: () => st.sharkView,
       focusFind: () => { findBox.focus(); if (typeof findBox.select === 'function') findBox.select(); },
       focusTask: (id) => { st.focusId = id; render(); },
       // The shark slot's words: Mako's own state (never a task's) and the shape file's load
@@ -1205,5 +1280,6 @@
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
+    SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow,
   };
 });

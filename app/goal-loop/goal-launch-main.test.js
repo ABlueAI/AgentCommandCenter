@@ -2,13 +2,14 @@
 // Run: node app/goal-loop/goal-launch-main.test.js
 // S47 piece 2, part 2: main.js's goal-pane wiring. The command builder is run in a vm (as
 // fence-launch-flags.test.js does); pty-start's order of checks, writes and undo is read from its
-// source; pty-env.js's MAKO_GOAL_SETTINGS is run directly.
+// source; the goal hook's merge into the launch's one --settings (S96) is run directly.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const G = require('./goal-launch');
-const { buildPtyEnv } = require('../pty-env');
+const connectorLaunch = require('../connector-launch');
+const { withStopHook } = require('../composer/lane-receipt');
 const { authorityArgs } = require('../authority-level');
 const safePhraseMod = require('../composer/safe-phrase');
 const { openingPromptArg, INVALID_OPENING_PROMPT } = require('../opening-prompt');
@@ -25,6 +26,7 @@ const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').repl
 const start = main.indexOf('function buildAgentCommand(');
 const end = main.indexOf('// Video-scout: download a video', start);
 const build = vm.runInNewContext(main.slice(start, end) + '\nbuildAgentCommand;', {
+  connectorLaunch, ROLE_ARG_ENV: 'MAKO_LAUNCH_ROLE_ARG', ROLE_SETTINGS_ENV: 'MAKO_LAUNCH_ROLE_SETTINGS',
   sessionMemoryMod: require('../session-memory'),
   AGENT_CMD: { claude: 'claude', codex: 'codex', gemini: 'gemini' },
   VALID_ROLES: new Set(['builder']), VALID_MODELS: new Set(), VALID_EFFORTS: new Set(),
@@ -33,20 +35,23 @@ const build = vm.runInNewContext(main.slice(start, end) + '\nbuildAgentCommand;'
 });
 const SESSION = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const CLAUDE = { kind: 'cli', role: null, cli: 'claude', fenced: false, videoScout: false };
+// S96: pty-start hands every Claude launch an apps-off definition (main.js appsOffDefinition).
+const OFF = Object.freeze({ ok: true, roleArg: null, settingsArg: 'apps-off', appsOff: true, appsOffFlags: ['--strict-mcp-config'] });
 
 console.log('the goal pane command');
-const plain = build({}, CLAUDE, null, SESSION, false, undefined, null);
-const goal = build({}, CLAUDE, null, SESSION, false, undefined, null, 'Make every test pass');
-eq(goal, plain.replace(' --session-id ', ' --settings $env:MAKO_GOAL_SETTINGS "Make every test pass" --session-id '),
-  'the same bare Claude command, with --settings from main\'s variable and the prompt before the session id');
+const plain = build({}, CLAUDE, null, SESSION, false, OFF, null);
+const goal = build({}, CLAUDE, null, SESSION, false, OFF, null, 'Make every test pass');
+eq(goal, plain.replace(' --session-id ', ' "Make every test pass" --session-id '),
+  'the same bare Claude command, with its one --settings (the goal hook merged in by pty-start) and the prompt before the session id');
+assert((goal.match(/ --settings /g) || []).length === 1, 'one --settings only, never a second for the goal');
 assert(goal.indexOf(' --disallowedTools ') < goal.indexOf(' --settings '), '--settings ends the variadic deny list before the prompt');
 const high = { ...CLAUDE, permissionMode: 'auto' };
-const goalHigh = build({}, high, null, SESSION, false, undefined, null, 'Go');
-assert(goalHigh.startsWith(build({}, high, null, SESSION, false, undefined, null).split(' --session-id ')[0] + ' --settings $env:MAKO_GOAL_SETTINGS "Go"'), 'at an authority level too, the level\'s own lists come first');
-eq(build({}, CLAUDE, null, SESSION, false, undefined, null, undefined), plain, 'no goal: the command is unchanged');
+const goalHigh = build({}, high, null, SESSION, false, OFF, null, 'Go');
+assert(goalHigh.startsWith(build({}, high, null, SESSION, false, OFF, null).split(' --session-id ')[0] + ' "Go"'), 'at an authority level too, the level\'s own lists come first');
+eq(build({}, CLAUDE, null, SESSION, false, OFF, null, undefined), plain, 'no goal: the command is unchanged');
 for (const bad of ['', 'say "x"', '$env:X', 42]) {
   let threw = null;
-  try { build({}, CLAUDE, null, SESSION, false, undefined, null, bad); } catch (e) { threw = e.message; }
+  try { build({}, CLAUDE, null, SESSION, false, OFF, null, bad); } catch (e) { threw = e.message; }
   eq(threw, INVALID_OPENING_PROMPT, `the builder refuses its own bad goal prompt: ${JSON.stringify(bad)}`);
 }
 const codex = build({}, { kind: 'cli', role: null, cli: 'codex', fenced: false, videoScout: false }, null, null, false, undefined, null, 'Go');
@@ -63,10 +68,13 @@ const claim = at('const admissionLaunch = prepareAdmissionPaneLaunch(');
 const minted = at('const claudeSessionId = resumeSessionId');
 const write = at('goalLaunch.startGoalState(cwd, goal, claudeSessionId)');
 const cmd = at("goal ? goal.prompt : undefined); // role / bare CLI");
-const env = at('goalSettings: goalSettingsArg,');
+const env = at("const ptyEnv = buildPtyEnv({");
 const spawn = at("p = pty.spawn('powershell.exe'");
 assert(at("if (process.platform !== 'win32') return refuse(goalLaunch.REASON.NOT_WINDOWS);") < shim, 'off Windows a goal is refused before anything is written');
 assert(shim < claim, 'the shim and settings are prepared before the admission claim');
+const merge = at('settings: withStopHook(definition && definition.settings ? definition.settings : undefined, goalHookSettings) };');
+const off = at('definition = appsOffDefinition(launch, definition);');
+assert(shim < merge && merge < off && off < claim, 'the goal hook joins the launch\'s settings before S96 merges the apps-off switches, before the claim');
 assert(minted < write && write < cmd && cmd < env && env < spawn, 'the state file is written with the minted session id, before the command, env and spawn');
 const writeBlock = pty.slice(write, cmd);
 assert(/closeAfterFailedSpawn\(admissionBudget, id, admissionLaunch\);\n      const refused = refuseLaunch\('Pane launch', started\.reason[^\n]*\n(?:[^\n]*\n){0,5}      return refused;/.test(writeBlock), 'a refused state write hands the claim back and refuses visibly');
@@ -77,17 +85,15 @@ assert(/undoGoal\(\);/.test(spawnCatch), 'a failed spawn removes the state file'
 assert(/const undone = goalLaunch\.undoGoalState\(cwd\);\n    if \(!undone\.ok\) \{[\s\S]*?boundedDetail\(undone\.code\)[\s\S]*?main-error/.test(pty), 'an undo that fails is said on the visible error channel, with its code');
 assert(/'goal-settings-build-failed',\n        boundedDetail\(/.test(pty), 'a settings build failure keeps its own reason and the error text');
 
-console.log('MAKO_GOAL_SETTINGS in the pane environment');
-const base = { PATH: 'x', MAKO_GOAL_SETTINGS: 'ambient', mako_goal_settings: 'ambient2' };
-const withGoal = buildPtyEnv({ baseEnv: base, fencedRole: false, videoScout: false, goalSettings: 'SETTINGS' });
-eq(withGoal.MAKO_GOAL_SETTINGS, 'SETTINGS', 'a goal pane gets main\'s value');
-assert(!('mako_goal_settings' in withGoal), 'and no ambient case variant survives');
-const without = buildPtyEnv({ baseEnv: base, fencedRole: false, videoScout: false });
-assert(!Object.keys(without).some((k) => k.toLowerCase() === 'mako_goal_settings'), 'any other pane gets none, the ambient one included');
-const fenced = buildPtyEnv({ baseEnv: base, fencedRole: true, videoScout: false, goalSettings: 'SETTINGS' });
-assert(!Object.keys(fenced).some((k) => k.toLowerCase() === 'mako_goal_settings'), 'never a fenced role');
-const video = buildPtyEnv({ baseEnv: base, fencedRole: false, videoScout: true, goalSettings: 'SETTINGS' });
-assert(!Object.keys(video).some((k) => k.toLowerCase() === 'mako_goal_settings'), 'never Video Scout');
+console.log('the goal hook in the launch\'s one --settings');
+{
+  const hook = G.goalSettings({ cmdExe: process.platform === 'win32' ? 'C:\\Windows\\System32\\cmd.exe' : '/c/Windows/System32/cmd.exe',
+    shimPath: process.platform === 'win32' ? 'C:\\Users\\Blue\\goal-stop-hook.cmd' : '/c/Users/Blue/goal-stop-hook.cmd' });
+  const merged = connectorLaunch.appsOffLaunch({ settings: withStopHook(undefined, hook), denyRules: safePhraseMod.PHRASE_DENY_RULES }).settings;
+  eq(merged.hooks.Stop, hook.hooks.Stop, 'the goal\'s one Stop hook is in the merged settings');
+  assert(connectorLaunch.isAppsOff(merged), 'and apps stay off in the same settings');
+  assert(!/MAKO_GOAL_SETTINGS/.test(main) && !/MAKO_GOAL_SETTINGS/.test(fs.readFileSync(path.join(__dirname, '..', 'pty-env.js'), 'utf8')), 'no second settings variable is left in main.js or pty-env.js');
+}
 
 
 console.log('a goal pane\'s loop ends with its pane, and a stopped loop\'s file is cleared only on Blue\'s yes');
@@ -98,7 +104,7 @@ has('if (goalStateWritten) goalPanes.set(id, { cwd, sessionId: claudeSessionId }
   const endAt = main.indexOf('endGoalPane(id);', exitAt);
   assert(exitAt > 0 && endAt > exitAt && endAt < main.indexOf('win.webContents.send(\'pty-exit\'', exitAt), 'the process exit ends the pane\'s loop (its own state file goes)');
   const retire = main.indexOf('function retirePtyPane(id, stopReason) {');
-  assert(retire > 0 && main.indexOf('endGoalPane(id);', retire) - retire < 300, 'closing the pane ends its loop too');
+  assert(retire > 0 && main.indexOf('endGoalPane(id);', retire) - retire < 450, 'closing the pane ends its loop too');
 }
 has("if (started.reason === 'goal-loop-running' && !goalLoopLiveIn(cwd)) refused.stoppedLoop = true;", 'a "loop running" refusal says stopped only when no live goal pane runs in that folder');
 {

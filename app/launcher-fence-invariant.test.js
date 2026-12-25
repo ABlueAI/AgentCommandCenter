@@ -338,14 +338,14 @@ const REGIONS = [
     // Re-pinned after merging main: main's page-reader pin (421) plus the role-definition line (+32).
     // Previous pins: 302 / fc8deeab...; branch 334 / def093a0...; main 421 / 0341bc5c...
     start: 'const fencedRole = launch.fenced;',
-    end: 'let p;',
-    // Re-pinned for S47's goal panes (goal loop wiring), 453 -> 488: one added buildPtyEnv argument,
-    // `goalSettings: goalSettingsArg,`, the main-built --settings value for a goal pane (undefined for
-    // every other pane). pty-env.js emits it only for an unfenced, non-Video-Scout pane and reserves the
-    // name for every pane (goal-launch-main.test.js).
+    // Re-pinned for S80 part 2, step 4b (#839, a lane pane's receipt), 453 -> 487 code units: one
+    // buildPtyEnv argument, `laneReceipt: laneReceipt.env,`, which is undefined for every pane but a
+    // Composer lane's. buildPtyEnv emits MAKO_RECEIPT_FILE only for an unfenced, non-Video-Scout,
+    // non-apps pane and only as a path receipt-hook.isReceiptFile accepts (pty-env.test.js).
     // Previous pin retained: 453 / ef7d4bf80686b6cb4e08a968ca6536b97a6bc18131840790a27c011b26afa40d
-    utf16Length: 488,
-    sha: 'a8e19f3f9a1de519068582f6a714a33fca349ce8e77bbb5f1a0790419d09b6d5',
+    end: 'let p;',
+    utf16Length: 487,
+    sha: 'ca27e148b51f01df947075ce3437d3c7db374ff318591c84686a4efd3ff92036',
   },
   {
     name: 'pty-start handler',
@@ -354,7 +354,7 @@ const REGIONS = [
     // pane-status enrolment, admission claim, command construction or spawn. The IPC event parameter
     // is consequently `e` rather than `_e`, which moves this region's own start anchor.
     // Previous pin retained: 13566 / da784a2e5c6be38e4daecc0e7fdfaf1f404aacfa5aac2cd01c8f6c2e2235fad9
-    start: "ipcMain.handle('pty-start', (e, opts, id) => {",
+    start: "ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {",
     end: "ipcMain.on('pty-write'",
     // RE-PINNED when Experiment A was retired and production pane status landed. The handler now
     // enrolls the pane through the production controller instead of the prototype's envForPane().
@@ -486,12 +486,51 @@ const REGIONS = [
     // classification, admission claim, command, ptyEnv block, spawn sink and failure cleanup are
     // unchanged (app/pane-exit-note.test.js pins the new wiring).
     // Previous pin retained: 21124 / 58f4ebe5feb6f7a5f2bb1c271bae97a66cf86e2cef71010ab5a4fef4e6ed4ae1
-    // Merged both on S47's branch (2026-12-24, worker C): 24159 (S47) and 21740 (node-pty beta.19)
-    // each grew from 21124; the merged handler holds both sets of additions and nothing else.
-    // Previous pins retained: 24159 / 18d3eec424aaefde014e22c84ed97f63500fec5467b0373a4a77241d6372a6e3
-    // and 21740 / c6b85279fcf12c6f1cfabcb5b801335c901b242fee01befb098c1705f95412ea
-    utf16Length: 24775,
-    sha: '173f4578f935c6eac67a1d01078f15f14ee6ef45e27553c63681be23b255fc36',
+    // Re-pinned for S80 part 2, step 3b (#839, a Composer lane's pane), 21740 -> 22820 code units.
+    // The handler's body moved, unchanged, into `function startPtyPane(e, opts, id, lane)`, and the
+    // `ipcMain.handle('pty-start', ...)` dispatcher (this region's new start anchor, so the hash covers
+    // it) first checks the sender with launcherGate, refusing with the gate's own reason as the launch
+    // authority did (ipc-gate-coverage.test.js reads it), then sends a call with no fourth argument to
+    // startPtyPane with `lane` null, exactly as before, and a call naming
+    // a lane request to app/composer/lane-pty-start.js, which checks the sender, claims the request
+    // once, builds the opts in main and calls startPtyPane with them. Inside the body, two additions:
+    // after the resume check, `laneSessionId` (the lane's adapter-minted UUID, only for a role pane)
+    // with a `lane-session-running` refusal for one already running, and `|| laneSessionId` in the
+    // claudeSessionId choice ahead of the S08 mint. The sender gate, classification, fenced-role cwd
+    // gate, resume check, admission claim, WebFetch decision, command, ptyEnv block, spawn sink, failure
+    // cleanup and exit path are unchanged; app/composer/lane-pty-start.test.js pins the new wiring.
+    // Previous pin retained: 21740 / c6b85279fcf12c6f1cfabcb5b801335c901b242fee01befb098c1705f95412ea
+    // Previous pin retained: 22820 / dd443864b8bae8bec94b89b04290c7b1c407353c66febd1eb553c635f9ba1bec (#839 before main's S96 merge)
+    // Re-pinned for S96 (connected apps off at every launch), 21740 -> 21945 code units: one comment
+    // line and two statements just before the admission claim, `definition = appsOffDefinition(launch,
+    // definition);` and its visible refusal. appsOffDefinition (outside this region) merges the
+    // apps-off switches into the launch's one --settings (app/connector-launch.js). Nothing else in
+    // the handler changed; the S96 assertions at the end of this file pin the new wiring.
+    // Previous pin retained: 21740 / c6b85279fcf12c6f1cfabcb5b801335c901b242fee01befb098c1705f95412ea (main after #815; S96's 205 code units added on top)
+    // Previous pin retained: 21945 / 59253cc8183abc4eea3d4941d08a0d59ad5a2b094c5c64c2a80ad344f5477842 (main after #750)
+    // Re-pinned for #839's merge of main after #750 (S96), 22820 -> 23025 code units: both changes
+    // above together and nothing else. The handler is #839's startPtyPane with S96's two statements
+    // (`definition = appsOffDefinition(launch, definition);` and its visible refusal) just before the
+    // admission claim, so a Composer lane's pane gets the apps-off settings like any other launch.
+    // Previous pin retained: 23025 / 512a097d892a09d7b45aad684448eeae8bc8fe1852b6afc996d448faff157af3 (#839 after main's S96 merge)
+    // Re-pinned for S80 part 2, step 4b (#839, a lane pane's receipt), 23025 -> 23320 code units:
+    // just before S96's appsOffDefinition, one comment line and three statements, `const laneReceipt =
+    // laneReceiptPart(lane, launch, id, definition);`, its visible refusal, and `definition =
+    // laneReceipt.definition;`, plus the ptyEnv block's one new argument above. laneReceiptPart
+    // (outside this region) returns the definition unchanged for every pane with no lane, so an
+    // ordinary pane's launch is as before; for a lane's role pane it adds the receipt Stop hook to the
+    // one --settings, which appsOffDefinition then merges with the apps-off switches. Nothing else in
+    // the handler changed; app/composer/lane-receipt.test.js pins the new wiring.
+    // Previous pin retained: 23320 / f973bcf59d65cc3206c643845e6f32528127c25bd2053bb139bc3e04c2f1162e (main after #839)
+    // Merged on S47's branch after #750 and #839 (2026-12-25, worker C): main's 23320 plus S47's goal
+    // additions listed above, with one change to them: the goal's Stop hook is no longer a second
+    // --settings value (goalSettingsArg and MAKO_GOAL_SETTINGS are gone); `goalHookSettings`
+    // (goalLaunch.goalSettings) joins the launch's one --settings through lane-receipt.js withStopHook,
+    // refusing visibly as goal-settings-build-failed, just before S96's appsOffDefinition, which then
+    // merges the apps-off switches. The ptyEnv block is main's, unchanged. goal-launch-main.test.js
+    // pins the order, 23320 -> 26948. Previous S47 pin retained: 24775 / 173f4578f935c6eac67a1d01078f15f14ee6ef45e27553c63681be23b255fc36
+    utf16Length: 26948,
+    sha: '7497cd07967e8c8949df8d044b4a06f023a6c15566b9a709e489e4e3f2486d0b',
   },
 ];
 
@@ -621,7 +660,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
 // it with the hash. The config is taken only after the sandbox is spent, only by the page-reader role, a
 // missing one refuses, and the builder gets it as its last argument rather than a shared path.
 {
-  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id) => {", 'pty-start handler');
+  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {", 'pty-start handler');
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
   const consumeAt = handler.indexOf("if (!preparedSandboxes.consume(sandbox.dir, launch.role)) return refuse('not-authorized');");
   const takeAt = handler.indexOf("if (launch.role === pageReaderMod.ROLE) {\n      pageReaderConfig = takePageReaderLaunchConfig(sandbox.dir);\n      if (!pageReaderConfig) return refuse('page-reader-config-missing');\n    }");
@@ -639,7 +678,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
 // hash. The grant is decided only after the admission claim, only from main-owned values, and the
 // command is built exactly once, after that decision.
 {
-  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id) => {", 'pty-start handler');
+  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {", 'pty-start handler');
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
   const claimAt = handler.indexOf('admissionPaneClaimed = admissionLaunch.controlled === true;');
   const decideAt = handler.indexOf('const webFetch = controlledWebFetchLaunch({');
@@ -660,9 +699,9 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
 // the hash. The session ID is minted in main, after the WebFetch decision, only for Claude panes; it is
 // recorded only after a successful spawn; and the command builder accepts only a UUID.
 {
-  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id) => {", 'pty-start handler');
+  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {", 'pty-start handler');
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
-  const mintAt = handler.indexOf('const claudeSessionId = resumeSessionId\n    || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === \'claude\'))\n      ? crypto.randomUUID() : null);');
+  const mintAt = handler.indexOf('const claudeSessionId = resumeSessionId || laneSessionId\n    || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === \'claude\'))\n      ? crypto.randomUUID() : null);');
   assert(mintAt !== -1 && mintAt > handler.indexOf('const webFetch = controlledWebFetchLaunch({')
     && mintAt < handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig, goal ? goal.prompt : undefined)'),
     'S08: the session ID is main-minted (crypto.randomUUID) for role and claude CLI panes, before the command');
@@ -738,6 +777,22 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   const promptAt = builder.indexOf('cmd += openingPromptArg(initialPrompt);');
   assert(builder.indexOf('const authority = authorityArgs(launch, safePhraseMod.PHRASE_DENY_RULES);') !== -1 && builder.indexOf('cmd += authority;') !== -1 && builder.indexOf('cmd += authority;') < promptAt,
     'S10/S31: in a role command the mode and tool lists come before the opening prompt');
+}
+
+// S96 APPS OFF wiring. Exactly one apps-off call, after the role definition is final and before the
+// admission claim, the command and the environment; a refusal returns before anything is claimed.
+{
+  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {", 'pty-start handler');
+  const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
+  const offAt = handler.indexOf('definition = appsOffDefinition(launch, definition);');
+  assert((handler.match(/appsOffDefinition\(/g) || []).length === 1 && offAt !== -1
+    && offAt > handler.indexOf('definition = ptyStartAuthority.authorizeRole({ role: launch.role }, false);')
+    && offAt < handler.indexOf('const admissionLaunch = prepareAdmissionPaneLaunch({')
+    && offAt < handler.indexOf('buildAgentCommand(opts, launch')
+    && offAt < handler.indexOf('const ptyEnv = buildPtyEnv({'),
+  'S96: one appsOffDefinition call, after the role definition and before the claim, command and environment');
+  assert(handler.indexOf('if (!definition.ok) return refuse(definition.reason);', offAt) === offAt + 'definition = appsOffDefinition(launch, definition);'.length + 3,
+    'S96: an apps-off refusal returns at once, visibly');
 }
 
 process.stdout.write(`\nlauncher-fence-invariant: ${passed} passed, ${failed} failed\n`);
