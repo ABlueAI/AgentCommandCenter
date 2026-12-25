@@ -5,31 +5,34 @@
 Written by the PR sweeper's Job D (docs/SWEEPER.md) on every status PR, at most 3K tokens; the
 history below stays the record. The Log below is the coverage record Job D reads, not this section.
 
-- **Merged since the last status (verified: GitHub's REST API, read 2026-12-24 about 16:40 UTC,
-  PR sweeper):** 21 PRs, merged 2026-12-24 between 16:22 and 16:33 UTC by ABlueAI: #411 (S48,
-  vault memory), #750 (S96, apps off everywhere), #764 (Fix #405, Remove, sensitive), #821, #830
-  (Decisions D-176 to D-180), #831, #832, #833, #835, #837 (hide the shark), #847, #850, #853,
-  #857, #859 (S77's last part), #860 (S94 marked DONE), #861, #863, #864, #866 and #868. S48 and
-  S96 stay `IN PROGRESS` on `main`: this fire didn't check their "Done when" (not verified).
-- **Ready (draft state verified by REST this fire; READY TO MERGE not re-checked):** #886, #884,
-  #879, #871, #869, #865, #856 and #674.
-- **Moved by this fire (verified: its pushes):** `main` merged into #804, #874, #844, #881 and #875,
+- **`main` is red (verified: the CI job log, read 2026-12-25 about 03:40 UTC, PR sweeper):** App
+  tests (Windows) failed on 60eff54 in one file, `app/composer/llm-guard/defender-false-flags.test.js`
+  (63 of 100 of Mako's own texts flagged, over the ceiling of 61). The same inputs gave 58 on PR
+  #865's Windows CI and in a Linux cloud session, so the count depends on the machine (verified:
+  those runs' logs and a local run); the cause, probably the runner's CPU type, is not verified.
+  Every fix found changes the test's ceiling, so it waits on Blue: issue #930 (`needs-blue`), with
+  options and a recommendation. Until it is settled, any PR's CI can fail on that test by chance.
+- **Merged since the last status (verified: GitHub's REST API, read 2026-12-25 about 04:15 UTC,
+  PR sweeper):** 26 PRs, merged by ABlueAI on 2026-12-25 between 01:47 and 03:03 UTC (2026-12-24
+  evening Eastern): #733, #839 (S80, parts 1 and 2a), #844 (D-182, the second review), #856, #865,
+  #869, #870, #871, #874 (S95 DONE), #875, #879, #880, #882, #884, #886, #888, #893, #896, #897,
+  #898, #903, #907, #908, #912, #915 and #918. No plan row was marked DONE by this fire.
+- **Ready (draft state verified by REST this fire; READY TO MERGE not re-checked):** #929, #925,
+  #920, #909, #887, #883, #881, #824 and #674.
+- **Moved by this fire (verified: its pushes):** `main` merged into #914, #901, #842, #804 and #904,
   and their `waits-for-merge` labels removed (blockers merged); each needs CI, then its builder's
-  remaining steps (#881 and #875 also a final security check, and they conflict with each other).
-  #842's builder merged `main` itself. #757 (S47 part 2) now conflicts with S96 in PTY launch
-  code: asked on the PR (`needs-blue`), with a default its builder can take.
-- **Left for the next fire:** #839 (S80 part 2) and #870 (builds ahead) conflict with `main` in
-  app code; #880's wait for #850 is over, but it needs its planned test edit, not only a merge.
-- **Asks for Blue (verified: their latest "@ABlueAI needs Blue:" comments):** #862 and #849 ask
-  for another final security check; #852 and #838 carry CRITICAL-finding notices (titles in the
-  PRs); #826, #770 and #733 stay open as before. Older asks stay open on #632, #546, #545, #544,
+  remaining steps. #904's merge touched code; the security-reviewer found no high or medium in it.
+- **Left for the next fire:** #924 still waits for #920. #826, #770 and #757 conflict with `main`
+  and carry open asks for Blue. Job E (PRs whose builder ended) was not run this fire.
+- **Asks for Blue (verified: their `needs-blue` labels):** issue #930 (red `main`); PRs #862,
+  #852, #849, #838, #826, #770 and #757 as before. Older asks stay open on #632, #546, #545, #544,
   #342, #226, #170, #169 and #134; #676 (R6) stays parked (D-158).
 - **Build mode:** full tilt for the scheduled workers until 2026-12-30 1 PM Eastern (D-174,
   D-175), ended by hand at that time.
-- **PR sweeper schedule:** this fire started at 11:35 Eastern, outside the 6-hour default, and no
-  full-tilt read-back is recorded under docs/SWEEPER.md "Build modes" (verified: its clock and a
-  search of `main` and open PRs), so its report carries the schedule NOT READY line.
-- **Blue's newest open steps:** BLUE-CHECKLIST.md steps 120, 119 and 118 (builder's reading of
+- **PR sweeper schedule:** this fire was started by hand at 22:26 Eastern, after Blue's 27
+  merges; no full-tilt read-back is recorded under docs/SWEEPER.md "Build modes", so its report
+  carries the schedule NOT READY line.
+- **Blue's newest open steps:** BLUE-CHECKLIST.md steps 122, 120 and 119 (builder's reading of
   the checklist).
 - **How to read the brain:** `node scripts/brain.js brief`, then `node scripts/brain.js pack
   <kind> <id>` for the task; the full masters only on AGENTS.md "The shared brain" triggers.
@@ -38,6 +41,29 @@ history below stays the record. The Log below is the coverage record Job D reads
 
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
+
+Updated 2026-12-24 by the PR sweeper's third status PR of the day (covers main up to 60eff54:
+PR #733: S80, the Composer pane (sensitive, plan change); PR #839: S80 part 2a, the Composer pane
+wired into the app (sensitive); PR #844: Q43, a second, fresh Claude review while Codex's quota is
+out (D-182; sensitive); PR #856: S62, the merge history's restart check (the row stays
+`IN PROGRESS`); PR #865: S93, the injection detector's false flags measured (sensitive); PR #869
+and PR #871: S97's planted attack runs (a worker's ask; a pane's last message, sensitive); PR
+#870: the shark glow's colour and strength; PR #874: S95 marked DONE with its evidence; PR #875:
+S18, an end-to-end check of live nodes and Ctrl F (sensitive); PR #879: Fix #877, the merge
+history records every merge; PR #880: Fix #851, a failed write to an open pane; PR #882: S89 part
+1, the brain's note format and checker; PR #884: S99, Canva joins the connected apps (sensitive);
+PR #886: Fix #872, the In-focus card's states; PR #888: Fix #836, the pause hold and Interrupt
+(sensitive); PR #893: Fix #814, the vault push scans every outgoing version (sensitive); PR #896:
+Fix #743, What Mako knows reads this app's own vault folder; PR #897: the old Remove refuses as
+the new one does (sensitive); PR #898: Fix #812, #744 and #823, the vault's morning check and
+one-branch push (sensitive); PR #903: the shark's four follow-ups; PR #907: part of #817, Remove
+stays disabled mid-redraw; PR #908: S99, the guard in every permission mode (test); PR #912: Fix
+#894, a too-large vault git listing; PR #915: Fix #913, a failed tracked-files listing; PR #918:
+Fix #911, the Video Scout process suite runs alone in CI (summaries: builder's reading of their
+titles; verified: GitHub's REST API, read 2026-12-25 about 04:15 UTC, shows all twenty-six merged
+2026-12-25 between 01:47 and 03:03 UTC by ABlueAI). `main` is red at 60eff54 (issue #930). S80
+and S62 stay `IN PROGRESS`, S95 is `DONE` by #874's own edit; no other row was checked by this
+fire. #889, the second status PR of the day, merged and is not counted.
 
 Updated 2026-12-24 by the PR sweeper's second status PR of the day (covers main up to bfbeaaf:
 PR #411: S48, vault memory; PR #750: S96, apps off everywhere, and the apps pane; PR #764: Fix
