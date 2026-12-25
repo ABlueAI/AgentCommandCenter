@@ -35,6 +35,8 @@ process.stdout.write('\nKept equal to contracts.js\n');
   eq(C.PANE_STATES, list('PANE_STATES'), 'pane states match contracts.js');
   eq(C.EFFORTS, list('EFFORTS'), 'efforts match contracts.js');
   assert(new RegExp(`const MAX_LANES = ${C.MAX_LANES};`).test(src), 'MAX_LANES matches contracts.js');
+  assert(/const MAX_ASSUMPTIONS = 10;/.test(src) && /const MAX_ASSUMPTIONS = 10;/.test(fs.readFileSync(path.join(__dirname, 'brain-conversation.js'), 'utf8')), 'MAX_ASSUMPTIONS matches contracts.js');
+  assert(/assumptions: z\.array\(Text\(300\)\)/.test(src) && /const ASSUMPTION_MAX = 300;/.test(fs.readFileSync(path.join(__dirname, 'brain-conversation.js'), 'utf8')), 'an assumption\'s 300-character cap matches contracts.js');
   assert(new RegExp(`const CONTRACT_VERSION = ${C.CONTRACT_VERSION};`).test(src), 'the contract version matches contracts.js');
 }
 
@@ -306,6 +308,32 @@ class Node {
 const doc = { createElement: (tag) => new Node(tag) };
 const TRUSTED = { isTrusted: true, type: 'click' };
 const SYNTHETIC = { isTrusted: false, type: 'click' };
+
+process.stdout.write('\nThe plan card shows the plan\'s assumptions (S80, D-161)\n');
+{
+  const none = C.planCard(PLAN_IN, PLAN_OUT);
+  eq(none.ok && none.card.assumptions, [], 'a plan with no assumptions gives an empty list');
+  const ASM = ['The delay is in the renderer, not the driver.', 'Blue keeps Ctrl Space for push-to-talk.'];
+  const some = C.planCard(Object.assign(clone(PLAN_IN), { assumptions: ASM }), PLAN_OUT);
+  eq(some.ok && some.card.assumptions, ASM, 'a plan\'s assumptions reach the card in order');
+  for (const [label, bad] of [
+    ['not a list', 'one line'], ['an empty line', ['']], ['a blank line', ['   ']], ['a number', [7]],
+    ['a line over 300 characters', ['x'.repeat(301)]], ['11 lines', Array.from({ length: 11 }, (_, i) => `a${i}`)],
+  ]) {
+    eq(C.planCard(Object.assign(clone(PLAN_IN), { assumptions: bad }), PLAN_OUT), { ok: false, reason: 'plan-assumptions' }, `assumptions that are ${label} refuse the card, never a part of it`);
+  }
+  const blank = C.renderPlanCard(doc, none.card, {}, {});
+  const boxOf = (el) => el.all((n) => n.attrs['data-assumptions'] !== undefined)[0];
+  assert(boxOf(blank) && boxOf(blank).attrs['data-assumptions'] === '0', 'the card always has its assumptions section');
+  assert(/No assumptions given\./.test(boxOf(blank).textContent), 'with none, it says "No assumptions given", never an empty section');
+  eq(boxOf(blank).all((n) => n.tagName === 'LI').length, 0, 'and lists nothing');
+  const drawn = C.renderPlanCard(doc, some.card, {}, {});
+  eq(boxOf(drawn).all((n) => n.tagName === 'LI').map((n) => n.textContent), ASM, 'each assumption is drawn on its own line, in order');
+  assert(/^Assumptions:/.test(boxOf(drawn).textContent) && !/No assumptions given/.test(drawn.textContent), 'under the heading "Assumptions"');
+  eq(drawn.all((n) => n.attrs['data-lane'] !== undefined && n.tagName === 'LI').map((n) => n.attrs['data-lane']), ['lane-1', 'lane-2'], 'the lane rows are unchanged');
+  const evil = C.renderPlanCard(doc, C.planCard(Object.assign(clone(PLAN_IN), { assumptions: ['<img src=x onerror=alert(1)>'] }), PLAN_OUT).card, {}, {});
+  assert(evil.textContent.includes('<img src=x onerror=alert(1)>'), 'markup in an assumption is shown as text (textContent only)');
+}
 
 process.stdout.write('\nDOM: the plan card\n');
 {

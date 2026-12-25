@@ -95,6 +95,18 @@ process.stdout.write('\ntasks: states, stall watch, usage stop\n');
   eq(B.buildTask(pane('pty3', 'turn ended'), NOW).state, 'ended', 'turn ended');
   eq([B.buildTask(pane('pty4', 'unknown'), NOW).state, B.buildTask(pane('pty4', 'unknown'), NOW).word], ['idle', 'Status unknown'], 'unknown is queued grey, with its own word, never working');
   eq(B.buildTask(pane('pty5', 'exited'), NOW).state, 'exited', 'exited leaves the stage');
+  // S80 (D-161 follow-up 1): a fixture receipt with outcome `failed` shows "Failed" on its node, never "Turn ended".
+  {
+    const f = B.buildTask(pane('pty6', 'turn ended', { receiptOutcome: 'failed' }), NOW);
+    eq([f.state, f.word, f.receiptFailed], ['ended', 'Failed', true], 'a turn that ended with a failed receipt shows Failed, never Turn ended');
+    eq(B.buildTask(pane('pty6', 'turn ended', { receiptOutcome: 'done' }), NOW).word, 'Turn ended', 'a done receipt keeps Turn ended');
+    eq(B.buildTask(pane('pty6', 'turn ended'), NOW).word, 'Turn ended', 'no receipt keeps Turn ended');
+    eq(B.buildTask(pane('pty6', 'turn ended', { receiptOutcome: 'FAILED' }), NOW).word, 'Turn ended', 'only the exact contract value counts');
+    const w = B.buildTask(pane('pty6', 'working', { receiptOutcome: 'failed' }), NOW);
+    eq([w.state, w.word, w.receiptFailed], ['working', 'Working', undefined], 'an earlier turn\'s failed receipt never marks a pane that is working again');
+    const h = B.buildTask(pane('pty6', 'turn ended', { receiptOutcome: 'failed', held: true }), NOW);
+    eq([h.state, h.word], ['held', 'Held by Blue'], 'Held by Blue still wins over a failed turn');
+  }
   eq([B.buildTask(pane('pty6', 'failed'), NOW).state, B.buildTask(pane('pty6', 'failed'), NOW).word], ['needs', 'Failed'], 'failed needs you');
   eq(B.buildTask(pane('pty7', 'working', { held: true }), NOW).state, 'held', 'held by Blue');
   eq(B.buildTask({ title: 'no id' }, NOW), null, 'no id: no task');

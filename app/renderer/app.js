@@ -551,6 +551,27 @@ function ptyWriteChunked(id, data) {
   }
 }
 
+// S80 part 2: main asks for a Composer lane's pane with a request id and a short label only. The
+// pane is a plain Claude pane in the renderer's eyes; main holds what runs in it (lane-launch.js) and
+// builds the launch in pty-start (lane-pty-start.js). A malformed request is refused in Logs, and
+// main's request then expires, which tells the lane it never started.
+const COMPOSER_LANE_REQUEST = /^[0-9a-f]{32}$/;
+function openComposerLane(msg) {
+  if (!msg || typeof msg !== 'object' || typeof msg.request_id !== 'string' || !COMPOSER_LANE_REQUEST.test(msg.request_id)) {
+    appendLog('[composer] a lane pane request was refused: it has no valid request id\n');
+    return null;
+  }
+  const label = typeof msg.label === 'string' ? msg.label.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 80) : 'lane';
+  const laneOpts = { cli: 'claude', title: `Composer · ${label}`, laneRequestId: msg.request_id };
+  // S10: at Maximum a Claude pane goes to a cloud session. A lane is the Composer's, not Blue's click,
+  // so no cloud session is opened for it: it is refused here (main refuses it first, by name).
+  if (window.ccAuthorityChoice.routeLaunch(laneOpts, state.authority) === 'cloud') {
+    appendLog('[composer] a lane pane was not started: Maximum runs no local Claude pane, and a lane opens no cloud session\n');
+    return null;
+  }
+  return openInAppTerminal(laneOpts);
+}
+
 async function openInAppTerminal(opts = {}) {
   // S19: nothing new starts while Pause all is on (pause-all.js says so in Logs and the banner).
   // Every launch and resume path funnels through here (New agent, Resume and Start fresh, the
@@ -572,6 +593,8 @@ async function openInAppTerminal(opts = {}) {
     return;
   }
   const { worktree, title, claudeVideoScout } = opts;
+  // S80 part 2: a Composer lane's pane names main's launch request and sends nothing else to pty-start.
+  const laneRequestId = typeof opts.laneRequestId === 'string' ? opts.laneRequestId : null;
   const cli = appsPane ? 'claude' : (opts.cli || opts.agent || null);
   const role = !appsPane && (opts.role && ROLES[opts.role]) ? opts.role : null;
   // The return value is the pane id (or null when no pane was made), which the Dockview host needs.
@@ -1081,6 +1104,7 @@ async function openInAppTerminal(opts = {}) {
   ptyRequested = true;
   const startResult = appsPane
     ? cc.appsPaneOpen(id, { repo: appsPane.repo, cols: term.cols, rows: term.rows })
+    : laneRequestId ? cc.ptyStartLane(id, laneRequestId, { cols: term.cols, rows: term.rows })
     : cc.ptyStart(id, { cwd: worktree, cli, role, authority: state.authority, resumeSessionId: opts.resumeSessionId, model: opts.model, effort: opts.effort, initialPrompt: opts.initialPrompt, videoScout: opts.videoScout, videoUrl: opts.videoUrl, videoModel: opts.videoModel, mediaResolution: opts.mediaResolution, analysisMode: opts.analysisMode, startOffset: opts.startOffset, endOffset: opts.endOffset, sliceRanges: opts.sliceRanges, analysisFocus: opts.analysisFocus, cols: term.cols, rows: term.rows });
   // A refused or rejected start must not leave a Dockview panel behind: the panel would be a ghost
   // host for a terminal that never ran, and a later Save would persist it. Convergence goes through
@@ -2760,6 +2784,8 @@ async function boot() {
     if (stallWatch) stallWatch.noteOutput(id);
   });
   cc.onClaudeVideoScoutEvent(handleClaudeVideoEvent);
+  if (typeof cc.onComposerLaneOpen === 'function') cc.onComposerLaneOpen(openComposerLane);
+  else appendLog('[composer] the preload bridge has no onComposerLaneOpen: a Composer lane can not open a pane\n');
   // S09: the main-error listener (top of boot) is up, so a session-memory refusal or a refused Resume is shown.
   await offerResume();
   await checkSessionHygiene();
