@@ -219,7 +219,13 @@ Toasts carry fixed text only, never a path, a title or vault text.
   Blue meant it, he commits the removal once by hand (step 56 says how).
 - **No pull when nothing is new.** The rebase's autostash takes uncommitted typing out of an open
   note and puts it back, so a note open in Obsidian could vanish or go back for a moment. The pull
-  step runs only when the remote has new commits.
+  step runs only when the remote has new commits. Before a task note pulls, Blue's edits to synced
+  files are committed first (with the sync's guards), so the autostash doesn't hold them.
+- **An edit left in the stash.** A note saved while the rebase runs can stop the autostash from
+  going back: Git then exits 0, leaves no file unmerged and keeps the other edit only in its stash.
+  Every pull compares `refs/stash` before and after; if it changed, the run stops as a conflict
+  (the note's toast, or the sync's failure toast), nothing is pushed, and the message says to run
+  `git stash list`, then `git stash pop` in the vault to put the edit back.
 - **Links.** A pull that would bring in a symbolic link or a submodule is refused before anything
   is pulled, and every file the scripts write is checked first: if any folder on the way, or the
   file itself, is a link, the write is refused and Blue is told. A link could otherwise send a

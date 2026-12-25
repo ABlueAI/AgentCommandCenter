@@ -444,38 +444,82 @@ test('note: a conflicting edit on another PC is aborted, never forced', async ()
   assert.match(git(v.bare, 'log', '-1', '--format=%s', 'main'), /pc2 edit/, 'the remote was not overwritten');
 });
 
-test('note and sync: uncommitted edits that conflict after a pull are never committed with their conflict markers', async () => {
+test('note and sync: Blue\'s uncommitted edit is committed before the pull, so a conflict leaves it in a commit, never in the stash or with conflict markers', async () => {
   const v = makeVault();
   const pc2 = v.clone('pc2');
   fs.writeFileSync(path.join(pc2, 'Mako', 'Shared', 'README.md'), '# from pc2\n');
   git(pc2, 'commit', '--quiet', '-am', 'pc2 edit');
   git(pc2, 'push', '--quiet');
-  // Blue's uncommitted edit on pc1 to the same line: the note's pull stashes it, and putting it
-  // back conflicts, though the rebase itself exits 0.
+  // Blue's uncommitted edit on pc1 to the same line. The note commits it before its pull (worker E's
+  // queue, 2026-12-24), so the rebase itself conflicts, is aborted, and the edit stays in a commit.
   fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'README.md'), '# from pc1\n');
+  const pushedBefore = git(v.bare, 'rev-parse', 'main');
   const r = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
   assert.equal(r.code, 1, r.err);
-  assert.match(r.err, /unresolved conflicts \(Mako\/Shared\/README\.md\)/);
+  assert.match(r.err, /git pull failed \(nothing was forced; the commit stays local\)/);
   assert.deepEqual(r.notified, ['note-failed']);
-  assert.match(read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl'), /"stage":"conflict"/);
-  assert.notEqual(git(v.vault, 'ls-files', '--unmerged'), '', 'the conflict is left for Blue');
-  const pushedBefore = git(v.bare, 'rev-parse', 'main');
+  assert.equal(git(v.vault, 'ls-files', '--unmerged'), '', 'no file is left unmerged');
+  assert.throws(() => git(v.vault, 'rev-parse', '--verify', '--quiet', 'refs/stash'), 'nothing was left in the stash');
+  assert.equal(fs.existsSync(path.join(v.vault, '.git', 'rebase-merge')), false, 'the rebase was aborted');
+  assert.match(git(v.vault, 'log', '--format=%s', 'HEAD'), /Vault edits on test-pc before a task note/, 'Blue\'s edit is in its own commit');
+  assert.equal(git(v.vault, 'show', 'HEAD:Mako/Shared/README.md').includes('# from pc1'), true, 'his edit is committed whole');
+  assert.equal(read(v.vault, 'Mako/Shared/README.md'), '# from pc1\n', 'and still in his note');
+  assert.equal(git(v.bare, 'rev-parse', 'main'), pushedBefore, 'nothing was pushed');
   const s = await run(['sync'], v);
   assert.equal(s.code, 1);
-  assert.match(s.err, /Refused to sync: 1 file\(s\) in the vault have unresolved conflicts \(Mako\/Shared\/README\.md\)/);
-  assert.equal(git(v.bare, 'rev-parse', 'main'), pushedBefore, 'nothing was pushed');
+  assert.match(s.err, /git pull failed/);
+  assert.equal(git(v.bare, 'rev-parse', 'main'), pushedBefore, 'a later sync pushes nothing either');
   assert.doesNotMatch(git(v.vault, 'show', 'HEAD:Mako/Shared/README.md'), /<<<<<<<|>>>>>>>/, 'no conflict markers were committed');
-  // Once Blue fixes the file, the next sync commits his version and pushes.
-  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'README.md'), '# merged by Blue\n');
-  git(v.vault, 'add', 'Mako/Shared/README.md');
-  git(v.vault, 'stash', 'drop', '--quiet');
-  const ok = await run(['sync'], v);
-  assert.equal(ok.code, 0, ok.err);
-  assert.equal(git(v.bare, 'show', 'main:Mako/Shared/README.md'), '# merged by Blue');
-  assert.equal(taskFiles(pc2).length, 0);
-  git(pc2, 'pull', '--quiet');
-  assert.equal(taskFiles(pc2).length, 1, 'the note committed before the conflict is pushed too');
 });
+
+// A note saved while the pull's rebase runs (worker E's queue, 2026-12-24: 8 of 60 tries ended with
+// "success", the other edit gone from its note and left in Git's stash). Git's reference-transaction
+// hook stands in for Blue's two saves: the first lands once the fetch has run (after the sync's own
+// commit, so the rebase's autostash takes it), the second just before the autostash goes back.
+function raceSaves(vault, rel) {
+  const hook = path.join(vault, '.git', 'hooks', 'reference-transaction');
+  fs.writeFileSync(hook, [
+    '#!/bin/sh',
+    '[ "$1" = committed ] || exit 0',
+    'while read old new ref; do',
+    `  if [ "$ref" = refs/remotes/origin/main ] && [ ! -f .git/race-1 ]; then : > .git/race-1; printf 'first save\\n' > '${rel}'; fi`,
+    `  if [ "$ref" = refs/heads/main ] && [ -f .git/race-1 ] && [ ! -f .git/race-2 ]; then : > .git/race-2; printf 'second save\\n' > '${rel}'; fi`,
+    'done',
+    'exit 0',
+    '',
+  ].join('\n'), { mode: 0o755 });
+}
+
+for (const cmd of ['sync', 'note']) {
+  test(`${cmd}: an edit left in Git's stash by a save during the pull stops it as a conflict, never "success"`, async () => {
+    const v = makeVault();
+    const pc2 = v.clone('pc2');
+    fs.mkdirSync(path.join(pc2, 'Mako', 'Projects', 'Mako'), { recursive: true });
+    fs.writeFileSync(path.join(pc2, 'Mako', 'Projects', 'Mako', 'other.md'), '# from pc2\n');
+    git(pc2, 'add', '.');
+    git(pc2, 'commit', '--quiet', '-m', 'pc2 note');
+    git(pc2, 'push', '--quiet');
+    fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'Blue.md'), 'saved before\n');
+    git(v.vault, 'add', '.');
+    git(v.vault, 'commit', '--quiet', '-m', 'Blue note');
+    raceSaves(v.vault, 'Mako/Shared/Blue.md');
+    const pushedBefore = git(v.bare, 'rev-parse', 'main');
+    const r = cmd === 'sync' ? await run(['sync'], v) : await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
+    assert.ok(fs.existsSync(path.join(v.vault, '.git', 'race-2')), 'both saves landed during the run');
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, /an edit not yet committed could not be put back in its note/);
+    assert.match(r.err, /git stash pop/);
+    assert.doesNotMatch(r.out, /pushed|synced with the vault repository/, 'never reported as success');
+    assert.match(git(v.vault, 'stash', 'list'), /autostash/, 'the first save is in the stash, where the message says');
+    assert.equal(git(v.vault, 'show', 'stash@{0}:Mako/Shared/Blue.md'), 'first save');
+    assert.equal(git(v.bare, 'rev-parse', 'main'), pushedBefore, 'nothing was pushed');
+    if (cmd === 'note') {
+      assert.deepEqual(r.notified, ['note-failed'], 'the note shows its toast');
+      assert.match(read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl'), /"stage":"conflict"/);
+      assert.equal(taskFiles(v.vault).length, 0, 'no note was written over a lost edit');
+    }
+  });
+}
 
 test('note: a fresh lock refuses a second run; a stale one is removed', async () => {
   const v = makeVault();

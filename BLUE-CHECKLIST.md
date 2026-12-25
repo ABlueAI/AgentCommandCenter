@@ -1382,7 +1382,10 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date in
     S20's PR.
 - [ ] **56. Memory setup.** **About an hour over 2 days**, after step 54, once S48's PR (#411)
-  is merged (S48 builds the nightly tidy this step turns on). How it works:
+  is merged (S48 builds the nightly tidy this step turns on), and once the PR "Vault pull: Blue's
+  edits are committed first, and an edit left in Git's stash stops the sync" is merged too: before
+  it, a pull during a save could take an unsynced edit out of its note and still report success
+  (worker E's queue, 2026-12-24). How it works:
   [docs/VAULT-MEMORY.md](docs/VAULT-MEMORY.md). Every line below is PowerShell and starts with
   the `cd` it needs, so each one can be pasted on its own. It assumes your Mako checkout is
   `D:\Workspace\agent-command-center` and your vault is `D:\Workspace\Mako-Vault` (step 31's

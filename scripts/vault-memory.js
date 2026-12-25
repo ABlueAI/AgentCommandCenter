@@ -377,14 +377,34 @@ function pullGuarded(vault) {
   if (atRisk.length) {
     throw Object.assign(new Error(`Refused to pull: ${atRisk.length} file(s) the vault repository still holds are only on this PC now (taken out of this clone, or never committed here), and pulling would overwrite this PC's copy and then delete it. Nothing was pulled or pushed. To see them, run "git diff --no-renames --name-only --diff-filter=D '@{u}' HEAD" in the vault. Move those files out of the vault folder, let one sync run, then move them back (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
   }
+  // An edit saved while the rebase runs can stop its autostash from going back: Git then exits 0,
+  // leaves no file unmerged and keeps the other edit only in its stash, so the pull would report
+  // success with that edit gone from its note (worker E's queue, 2026-12-24: 8 of 60 tries). A new
+  // stash entry is how that shows, so it stops the sync as a conflict.
+  const stashBefore = stashTip(vault);
   const rebase = git(vault, ['rebase', '--autostash', '--quiet', upstream]);
   if (rebase.status !== 0) {
     const abort = git(vault, ['rebase', '--abort']);
     const left = abort.status === 0 ? '' : ` The rebase could not be aborted either (${firstLine(abort.stderr)}); run "git rebase --abort" in the vault.`;
-    throw Object.assign(new Error(`git pull failed (nothing was forced; the commit stays local): ${firstLine(rebase.stderr || rebase.stdout)}.${left}`), { stage: 'pull' });
+    const stashed = stashTip(vault) === stashBefore ? '' : ` ${STASHED_NOTE}`;
+    throw Object.assign(new Error(`git pull failed (nothing was forced; the commit stays local): ${firstLine(rebase.stderr || rebase.stdout)}.${left}${stashed}`), { stage: stashed ? 'conflict' : 'pull' });
   }
   refuseUnmerged(vault, 'Pulled, but putting back the uncommitted changes conflicted (Git keeps them in its stash)');
+  if (stashTip(vault) !== stashBefore) {
+    throw Object.assign(new Error(`Pulled, but an edit not yet committed could not be put back in its note. ${STASHED_NOTE} Nothing was pushed, and nothing more is committed until it is back.`), { stage: 'conflict' });
+  }
   return true;
+}
+
+const STASHED_NOTE = 'Git keeps that edit in its stash: in the vault, run "git stash list", then "git stash pop" to put it back (fix any conflict it shows), and the next sync goes on (docs/VAULT-MEMORY.md, "Guards").';
+
+// The commit refs/stash points at, or '' when there is none. A failed read refuses: an unknown
+// stash can't show whether an edit was left there.
+function stashTip(vault) {
+  const r = git(vault, ['rev-parse', '-q', '--verify', 'refs/stash']);
+  if (r.status === 0) return r.stdout.trim();
+  if (r.status === 1 && !r.stderr.trim()) return '';
+  throw Object.assign(new Error(`git pull failed: Git's stash could not be read: ${firstLine(r.stderr || r.stdout)}`), { stage: 'pull' });
 }
 
 // Refuse before anything is committed or pushed while the vault repository tracks a file the sync
@@ -508,6 +528,20 @@ function upstreamOf(vault, stage) {
 // credential in any of them refuses the commit; a conflict is aborted, never forced. Every guard runs
 // before anything is sent, so a refusal leaves the vault repository as it was.
 function syncPaths(vault, rels, message) {
+  const result = { ...commitPaths(vault, rels, message), pushed: false, pulled: false };
+  result.pulled = pullGuarded(vault);
+  refuseOutgoingUnsynced(vault);
+  // Only HEAD, to its upstream branch on origin: exactly the commits the checks above read.
+  const target = pushTarget(vault);
+  const push = git(vault, ['-c', 'push.followTags=false', '-c', 'push.recurseSubmodules=no', 'push', '--quiet', '--no-follow-tags', '--recurse-submodules=no', 'origin', `HEAD:${target}`]);
+  if (push.status !== 0) throw Object.assign(new Error(`git push failed (the commit stays local until the next sync): ${firstLine(push.stderr || push.stdout)}`), { stage: 'push' });
+  result.pushed = true;
+  return result;
+}
+
+// syncPaths' guards and commit, with no pull or push: `note` commits Blue's own edits with it before
+// it pulls, so the pull's autostash never holds them (worker E's queue, 2026-12-24).
+function commitPaths(vault, rels, message) {
   refuseUnmerged(vault, 'Refused to sync');
   refuseTrackedUnsynced(vault);
   // A hand commit waiting to be pushed is refused before the sync commits anything of its own, so a
@@ -549,7 +583,7 @@ function syncPaths(vault, rels, message) {
     const hits = fileSecrets(full);
     if (hits.length) throw Object.assign(new Error(`Refused to commit ${rel}: it looks like it holds a credential (${hits.join(', ')}). Remove it from the file.`), { stage: 'secret' });
   }
-  const result = { committed: false, pushed: false, pulled: false, leftOut };
+  const result = { committed: false, leftOut };
   if (keep.length) {
     // The files are named one by one (never the folders, which would take every file in them),
     // through standard input so a long list fits on Windows, and literally, so no name is a pattern.
@@ -564,13 +598,6 @@ function syncPaths(vault, rels, message) {
       result.committed = true;
     }
   }
-  result.pulled = pullGuarded(vault);
-  refuseOutgoingUnsynced(vault);
-  // Only HEAD, to its upstream branch on origin: exactly the commits the checks above read.
-  const target = pushTarget(vault);
-  const push = git(vault, ['-c', 'push.followTags=false', '-c', 'push.recurseSubmodules=no', 'push', '--quiet', '--no-follow-tags', '--recurse-submodules=no', 'origin', `HEAD:${target}`]);
-  if (push.status !== 0) throw Object.assign(new Error(`git push failed (the commit stays local until the next sync): ${firstLine(push.stderr || push.stdout)}`), { stage: 'push' });
-  result.pushed = true;
   return result;
 }
 
@@ -679,10 +706,23 @@ async function cmdNote(opts, deps) {
   }
   try {
     return await withLockAsync(vault, deps, async () => {
-      // Pull first, so a note the tidy already wrote for this task is found and replaced.
+      // Pull first, so a note the tidy already wrote for this task is found and replaced. Blue's own
+      // edits are committed before it (every synced file, with sync's guards), so the pull's
+      // autostash never holds them; an edit left in Git's stash all the same stops the note as a
+      // conflict, never as a pull to retry below (worker E's queue, 2026-12-24).
       if (!opts.noSync) {
+        // A commit refused (a credential, a guard) is reported and the pull still runs: its own
+        // stash check then stops the note if an uncommitted edit is left in the stash.
+        try { commitPaths(vault, syncedPaths(vault), `Vault edits on ${hostLabel(deps)} before a task note`); }
+        catch (e) {
+          if (e.stage === 'conflict') throw e;
+          deps.err(`vault-memory: Blue's edits could not be committed before the pull: ${e.message}\n`);
+        }
         try { pullGuarded(vault); }
-        catch (e) { deps.err(`vault-memory: the pull before writing failed; the sync below tries again: ${e.message}\n`); }
+        catch (e) {
+          if (e.stage === 'conflict') throw e;
+          deps.err(`vault-memory: the pull before writing failed; the sync below tries again: ${e.message}\n`);
+        }
       }
       const existing = findByKey(vault, built.data.key);
       if (existing && existing.project !== built.data.project) {
