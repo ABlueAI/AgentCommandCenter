@@ -65,10 +65,94 @@ const ANY_REGISTRATION = /\b(?:ipcMain|\.ipc)\.(?:handle|on|once|handleOnce|addL
 const TRUSTED_HELPER = /^handleTrustedIpc\('([^']+)',/gm;
 
 // Drop comment lines so a channel named in a comment ("main's `ipcMain.on('pty-write')`") is not a
-// registration, and a gate named only in a comment never counts.
+// registration, and a gate named only in a comment never counts. The source is read left to right,
+// so a `/*` or `//` inside a string, a template or a regex literal (a glob like 'logs/*') is code and
+// can't blank the code after it up to the next `*/` (#626). Block comments become spaces with their
+// line breaks kept; a whole-line `//` comment becomes an empty line; a comment after code on its line
+// stays, as before. A `/` starts a regex literal only where an operand is expected (at the start,
+// after an operator, an opening bracket, a comma, a semicolon or a keyword such as `return`). After
+// `)`, `]`, a name, or a postfix `++` or `--` it is read as division, and if a regex starting there
+// would close on the same line with a `/*` or `//` inside, the line reads two ways and the strip
+// refuses, naming the line: wrap such a regex in parentheses, `(/[/*]/).test(p)`, and it reads one way.
+const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void',
+  'throw', 'case', 'do', 'else', 'yield', 'await']);
+function regexEnd(src, i) {
+  // The index of the closing `/` of a regex body starting after src[i], on the same line, or -1.
+  let inClass = false;
+  for (let j = i + 1; j < src.length && src[j] !== '\n'; j++) {
+    if (src[j] === '\\') { j++; continue; }
+    if (src[j] === '[') inClass = true;
+    else if (src[j] === ']') inClass = false;
+    else if (src[j] === '/' && !inClass) return j;
+  }
+  return -1;
+}
 function stripComments(src) {
-  return src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
-    .split('\n').map((line) => (/^\s*\/\//.test(line) ? '' : line)).join('\n');
+  const lineAt = (at) => src.slice(0, at).split('\n').length;
+  let out = '';
+  let i = 0;
+  let quote = null; // the open string or template delimiter
+  let prev = ''; // the last character of code that is not a space
+  let before = ''; // the one before it
+  let word = ''; // the name that ends at prev, if any
+  let gap = false; // a space since prev, so the next name starts a new word
+  const templates = []; // for each open ${ of a template: the brace depth outside it
+  let depth = 0; // braces open inside the innermost ${
+  const postfix = () => (prev === '+' || prev === '-') && before === prev; // i++ / n is division
+  const operandExpected = () => prev === '' || (/[(,=:[!&|?{};+\-*%<>~^]/.test(prev) && !postfix()) || REGEX_AFTER_WORD.has(word);
+  while (i < src.length) {
+    const c = src[i];
+    const next = src[i + 1];
+    if (quote) {
+      if (c === '\\') { out += src.slice(i, i + 2); i += 2; continue; }
+      if (quote !== '`' && c === '\n') throw new Error(`stripComments: a string is not closed on its line (line ${lineAt(i)})`);
+      if (quote === '`' && c === '$' && next === '{') {
+        out += '${'; i += 2; templates.push(depth); depth = 0; quote = null; prev = '{'; word = '';
+        continue;
+      }
+      out += c; i++;
+      if (c === quote) { quote = null; prev = c; word = ''; }
+      continue;
+    }
+    if (c === '"' || c === "'" || c === '`') { quote = c; out += c; i++; continue; }
+    if (c === '}' && templates.length && depth === 0) { depth = templates.pop(); quote = '`'; out += c; i++; continue; }
+    if (c === '/' && next === '/') {
+      const end = src.indexOf('\n', i);
+      const stop = end < 0 ? src.length : end;
+      out += src.slice(i, stop); i = stop; continue; // kept as text; whole-line ones go below
+    }
+    if (c === '/' && next === '*') {
+      const end = src.indexOf('*/', i + 2);
+      if (end < 0) throw new Error(`stripComments: a block comment is not closed (line ${lineAt(i)})`);
+      out += src.slice(i, end + 2).replace(/[^\n]/g, ' '); i = end + 2; gap = true; continue;
+    }
+    if (c === '/') {
+      const j = regexEnd(src, i);
+      if (operandExpected()) {
+        if (j < 0) throw new Error(`stripComments: a regex literal is not closed on its line (line ${lineAt(i)})`);
+        out += src.slice(i, j + 1); i = j + 1; prev = '/'; word = ''; continue;
+      }
+      const body = j < 0 ? '' : src.slice(i + 1, j);
+      if (body.includes('/*') || body.includes('//')) {
+        throw new Error(`stripComments: line ${lineAt(i)} can be read two ways (a "/" after ")", "]" or a name may start a regex holding a comment opener); wrap the regex in parentheses, as in (/[/*]/).test(p)`);
+      }
+    }
+    if (templates.length && c === '{') depth++;
+    if (templates.length && c === '}') depth--;
+    out += c; i++;
+    if (/\s/.test(c)) { gap = true; continue; }
+    word = /[\w$]/.test(c) ? (!gap && /[\w$]/.test(prev) ? word + c : c) : '';
+    before = gap ? '' : prev;
+    prev = c;
+    gap = false;
+  }
+  if (quote !== null || templates.length) throw new Error(`stripComments: a string or template is not closed by the end of the file (line ${lineAt(src.length)})`);
+  return out.split('\n').map((line) => (/^\s*\/\//.test(line) ? '' : line)).join('\n');
+}
+
+// The same, with the file named in a refusal, since the check strips every production file.
+function stripNamed(src, file) {
+  try { return stripComments(src); } catch (e) { throw new Error(`${file}: ${e.message}`); }
 }
 
 // Escape a name for use inside a RegExp (every special character, backslash included).
@@ -229,7 +313,7 @@ function mainHandlerGated(main, ctx, reg, readModule) {
     if (!obj || !ctx.objects.has(obj)) return `it hands the event to ${call.callee}, which is not a module built in main.js`;
     const target = ctx.objects.get(obj);
     if (!target.gated) return `${obj} is built in main.js without a trusted-sender gate`;
-    const src = stripComments(readModule(target.file));
+    const src = stripNamed(readModule(target.file), target.file);
     if (!moduleGateSource(src)) return `${target.file} has no trusted-sender gate of its own`;
     const why = moduleFunctionGated(src, method, call.args.indexOf(ev));
     return why ? `${target.file}: ${why}` : null;
@@ -242,7 +326,7 @@ function mainHandlerGated(main, ctx, reg, readModule) {
     if (ctx.gates.has(obj)) return refusesOnFailure(s1, s2) ? null : 'it checks the sender but does not refuse at once';
     const target = ctx.objects.get(obj);
     if (target && target.gated) {
-      const why = moduleFunctionGated(stripComments(readModule(target.file)), 'assess', 0);
+      const why = moduleFunctionGated(stripNamed(readModule(target.file), target.file), 'assess', 0);
       if (why) return `${target.file}: ${why}`;
       return refusesOnFailure(s1, s2) ? null : 'it checks the sender but does not refuse at once';
     }
@@ -268,7 +352,7 @@ function registrations(src) {
 function audit(sources) {
   const problems = [];
   const channels = [];
-  const main = stripComments(sources['main.js']);
+  const main = stripNamed(sources['main.js'], 'main.js');
   const ctx = mainContext(main);
   const readModule = (file) => {
     if (!(file in sources)) sources[file] = read(file);
@@ -291,7 +375,7 @@ function audit(sources) {
   }
 
   for (const file of Object.keys(sources).filter((f) => REGISTERING_FILES.includes(f))) {
-    const src = file === 'main.js' ? main : stripComments(sources[file]);
+    const src = file === 'main.js' ? main : stripNamed(sources[file], file);
     const parsed = registrations(src).length;
     const all = (src.match(ANY_REGISTRATION) || []).length;
     if (all !== parsed) {
@@ -348,7 +432,7 @@ function productionSources() {
 }
 
 function registeringFiles(readFile, files = productionSources()) {
-  return files.filter((f) => new RegExp(ANY_REGISTRATION.source).test(stripComments(readFile(f)))).sort();
+  return files.filter((f) => new RegExp(ANY_REGISTRATION.source).test(stripNamed(readFile(f), f))).sort();
 }
 
 test('only the listed files register IPC handlers in Mako', () => {
@@ -553,4 +637,43 @@ test('planted break: a gate whose .ok is never read, or a refusal the wrong way 
       'const trust = assessSender(event);\n    if (!trust || trust.ok !== true) {', 'const trust = assessSender(event);\n    if (!trust || trust.ok) {');
   });
   assert.ok(wrongWay.some((p) => p.includes('admission-ipc.js')), wrongWay.join('\n'));
+});
+
+test('planted break: a /* inside a string, template or regex does not hide a registration (#626)', () => {
+  const later = '\n/* a later comment */\n';
+  const handler = "ipcMain.handle('planted-hidden', (e, p) => {\n  fs.writeFileSync(p, 'x');\n});";
+  for (const opener of ["const glob = 'logs/*';", 'const glob = "logs/*";', 'const glob = `logs/*`;',
+    'const glob = `${dir}/*`;', 'const re = /^logs\\/*$/;', "const s = 'it\\'s /*';", '// see logs/*']) {
+    const problems = plantedAudit((s) => { s['main.js'] += `\n${opener}\n${handler}${later}`; });
+    assert.ok(problems.some((p) => p.includes("'planted-hidden'")), `${opener}\n${problems.join('\n')}`);
+  }
+  // The file list too: an unlisted file whose registration sits after a 'logs/*' still counts.
+  const planted = 'planted-glob-ipc.js';
+  const readFile = (f) => (f === planted ? `const glob = 'logs/*';\nipcMain.handle('x', (e) => 1);${later}` : read(f));
+  assert.ok(registeringFiles(readFile, [planted]).includes(planted), 'the registration after the glob is seen');
+});
+
+test('stripComments drops real comments and keeps strings, templates and regexes whole (#626)', () => {
+  // A registration named only in a real comment is still not one.
+  assert.equal(stripComments("/* ipcMain.handle('a', (e) => 1); */ x();").includes('ipcMain'), false);
+  assert.equal(stripComments("  // ipcMain.handle('a', (e) => 1);\nx();"), '\nx();');
+  // Block comments keep their line breaks, so line-based checks still line up.
+  assert.equal(stripComments('a();\n/* one\ntwo */\nb();').split('\n').length, 4);
+  for (const code of ["const g = 'logs/*'; f('*/');", 'const u = "https://x/*";', 'const t = `a ${`b/*`} c`;',
+    'const r = /[/*]/g;', 'if (x) return /\\/*/.test(y);', 'const d = a / b; const e = c / d;',
+    'if (x) (/[/*]/).test(y);', 'const t = `${ {a: 1}.a } /* x`;']) {
+    assert.equal(stripComments(code), code, code);
+  }
+  assert.throws(() => stripComments("const s = 'open\nx();"), /not closed/);
+  assert.throws(() => stripComments('x(); /* never closed'), /not closed/);
+  assert.throws(() => stripComments('const r = /abc;'), /regex literal is not closed/);
+  // A postfix ++ or -- before / is division, so the comment after it is still a comment.
+  assert.equal(stripComments('const m = i++ / n; const k = j-- / 2; f(); /* c */'), 'const m = i++ / n; const k = j-- / 2; f();        ');
+  assert.throws(() => stripComments('const t = `a ${b'), /not closed by the end/);
+  assert.throws(() => stripComments('const t = `open'), /not closed by the end/);
+  // A regex after `)` or a name holding a comment opener reads two ways: refused, and the advice works.
+  for (const two of ['if (x) /[/*]/.test(y);\nz(); /* c */', 'if (ok) /logs\\/*/.test(p);', 'f(x) /a[//]b/.test(y);']) {
+    assert.throws(() => stripComments(two), /two ways.*wrap the regex in parentheses/, two);
+  }
+  assert.throws(() => stripNamed('const r = /abc;', 'some/file.js'), /^Error: some\/file\.js: stripComments/);
 });
