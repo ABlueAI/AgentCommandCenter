@@ -460,8 +460,14 @@
   // The In-focus card's task object (in-focus-card.js buildInFocusCard).
   function focusTask(task, now) {
     const t = num(now) || Date.now();
+    const state = focusState(task);
+    // #872: a queued or status-unknown pane (node state idle) is not working: its chip carries the
+    // node's own word (Queued, Status unknown, Waiting for reset at ...), never "Working".
+    const queued = state === 'working' && task.state === 'idle';
     return {
-      state: focusState(task),
+      state,
+      queued,
+      word: queued ? task.word : '',
       title: task.title,
       // No answer is marked recommended: the pane's own order is not Mako's advice.
       answers: task.prompt && task.prompt.kind === 'question' ? task.prompt.options.filter((o) => !widens(o.label) && !approves(o.label)).map((o) => ({ id: `opt-${o.n}`, label: o.label })) : [],
