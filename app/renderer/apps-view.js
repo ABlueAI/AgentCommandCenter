@@ -132,9 +132,18 @@
       else status(res.notice || 'The saved choice could not be read; tick the apps again.', 'warn');
     }
 
+    // While Google Drive is unticked its field is hidden, so its text is never what is saved or
+    // compared: the saved link is (review run 1 on PR #926). A wrong link left in the hidden field
+    // then can't refuse a Canva tick with a message about a field Blue can't see.
+    function linkToSend() {
+      const link = el('appsDriveLink');
+      if (!ticked().includes(DRIVE_APP)) return folderLink(saved.driveFolderId);
+      return link ? link.value : '';
+    }
+
     function linkChanged() {
       const link = el('appsDriveLink');
-      return !!link && link.value.trim() !== folderLink(saved.driveFolderId);
+      return !!link && linkToSend().trim() !== folderLink(saved.driveFolderId);
     }
 
     function linkText() {
@@ -176,7 +185,7 @@
       const link = el('appsDriveLink');
       let res;
       try {
-        res = await deps.api.save({ repo, apps: ticked(), driveFolderLink: link ? link.value : '' });
+        res = await deps.api.save({ repo, apps: ticked(), driveFolderLink: linkToSend() });
       } catch { res = { ok: false, error: 'Mako could not save the choice.' }; }
       if (busyFor === repo) busyFor = null;
       // The screen shows another project now: its saved choice was read for it, so this answer,

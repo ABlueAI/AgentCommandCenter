@@ -113,7 +113,11 @@ function harness(over = {}) {
     boxes[0].fire('change');
     await settle(); await settle();
     assert(t.calls.save.at(-1).apps.length === 0 && /Apps are off/.test(t.document.ids.appsStatus.textContent), 'tick: unticking saves apps off');
-    // Enter in the link saves.
+    // Enter in the link saves. The field shows only while Google Drive is ticked, so tick it again
+    // first (with Drive unticked the saved link is sent, never the hidden field's text).
+    boxes[0].checked = true;
+    boxes[0].fire('change');
+    await settle(); await settle();
     t.document.ids.appsDriveLink.value = FOLDER;
     t.document.ids.appsDriveLink.fire('keydown', { key: 'Enter' });
     await settle(); await settle();
@@ -268,6 +272,29 @@ function harness(over = {}) {
     box.checked = true; box.fire('change');
     await settle(); await settle();
     assert(t.document.ids.appsDriveFolder.hidden === false, 'drive folder: shown again when Google Drive is ticked again');
+    assert(t.calls.save.length === 2 && t.calls.save[0].driveFolderLink === `${DRIVE_FOLDER_URL}${FOLDER}`,
+      'drive folder: the untick save sends the saved link, so it is kept');
+    assert(t.document.ids.appsDriveLink.value === `${DRIVE_FOLDER_URL}${FOLDER}`, 'drive folder: the saved link comes back when Google Drive is ticked again');
+  }
+  {
+    // Review run 1 on PR #926: a wrong link left in the field, then Drive unticked and Canva ticked,
+    // never refuses the save for a field Blue can't see; the saved link is sent instead.
+    const t = harness();
+    t.main.choice = { ok: true, state: 'ok', notice: null, driveFolderId: FOLDER,
+      apps: [{ id: 'google-drive', label: 'Google Drive', ticked: true }, { id: 'canva', label: 'Canva', ticked: false }] };
+    await t.view.refresh();
+    t.document.ids.appsDriveLink.value = 'not a folder link';
+    const drive = t.document.ids.appsList.walk().find((e) => e.type === 'checkbox' && e.getAttribute('data-app') === 'google-drive');
+    drive.checked = false; drive.fire('change');
+    await settle(); await settle();
+    const canva = t.document.ids.appsList.walk().find((e) => e.type === 'checkbox' && e.getAttribute('data-app') === 'canva');
+    canva.checked = true; canva.fire('change');
+    await settle(); await settle();
+    assert(t.calls.save.length === 2 && t.calls.save.every((req) => req.driveFolderLink === `${DRIVE_FOLDER_URL}${FOLDER}`),
+      'hidden link: with Drive unticked every save sends the saved link, never the hidden field\'s text');
+    assert(t.calls.save[1].apps.join() === 'canva' && !/link|folder/i.test(t.document.ids.appsStatus.textContent) && t.document.ids.appsStatus.className !== 'error',
+      'hidden link: the Canva tick is saved with no refusal about the hidden field');
+    assert(t.document.ids.appsDriveLink.value === `${DRIVE_FOLDER_URL}${FOLDER}`, 'hidden link: the field holds the saved link again');
   }
   {
     // Canva alone: no Drive link is asked for, the tick saves at once and the pane opens.

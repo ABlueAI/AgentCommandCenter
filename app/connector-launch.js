@@ -145,8 +145,7 @@ function addDenyRules(settings, rules) {
  * The settings, flags and environment for a launch with connected apps off.
  *   settings:  the role's own settings (its fence hook), or none
  *   denyRules: extra deny rules for the same `--settings` (the safe-phrase rules)
- * Returns { flags, env, settings, prompt }: `prompt` (appsPaneOpeningPrompt) goes last on the launch
- * line, after `--settings`, so the pane's first turn says which ticked app has no tools. Throws if the role's settings already claim an apps key.
+ * Returns { flags, env, settings }. Throws if the role's settings already claim an apps key.
  */
 function appsOffLaunch({ settings, denyRules = [] } = {}) {
   const merged = cloneSettings(settings);

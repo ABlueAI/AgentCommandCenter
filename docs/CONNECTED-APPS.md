@@ -105,8 +105,9 @@ Canva, the second app (D-172: "Google Drive first, then Canva, then Gmail"):
 | never allowed | `export-design`, `comment-on-design`, `reply-to-comment`, `upload-asset-from-url`, `import-design-from-url`, `create-folder`, `move-item-to-folder`, `resize-design`, `start-editing-transaction`, `perform-editing-operations`, `commit-editing-transaction`, `cancel-editing-transaction`, and every tool not listed above |
 
 - **No folder rule.** A design made from a candidate goes into the projects of the Canva account
-  linked in Claude. That is an account made only for the agents, never Blue's own (D-180:
-  "Separate account", which covers every connected app), and nobody else sees a design until it is
+  linked in Claude. That is an account made only for the agents, never Blue's own (D-180,
+  "Separate account", for the Google account; builder's reading: Mako main's queue of 2026-12-24
+  applies it to Canva too, not verified as Blue's words), and nobody else sees a design until it is
   shared (not verified: a Canva team account may set another default; Blue's main chat checks it
   when it confirms the names). `buildPaneList` asks no folder id for Canva, and the Connected apps
   screen shows the Drive folder field only while Google Drive is ticked. Sharing a design
