@@ -635,7 +635,7 @@
     if (typeof d.onKeys !== 'function' || typeof d.onOpenPane !== 'function') throw refusal('pane-bridge-missing');
 
     const st = {
-      tasks: [], history: new Map(), mode: 'repo', expanded: null, focusId: null, paused: false, peekId: null, peekAt: null, peekLogged: false,
+      tasks: [], history: new Map(), mode: 'repo', expanded: null, focusId: null, paused: false, peekId: null, peekAt: null, peekLogged: false, peekPin: false,
       updatedAt: null, frozenAt: null, findQuery: '', findHits: [], notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
@@ -892,28 +892,38 @@
       box.appendChild(h(doc, 'p', 'mk-overline', 'Peek'));
       let fresh = null;
       let failed = typeof d.readPane !== 'function';
-      if (!failed) { try { fresh = d.readPane(task.id); } catch { failed = true; } }
+      let kind = 'readPane missing';
+      if (!failed) {
+        try { fresh = d.readPane(task.id); } catch (e) {
+          failed = true;
+          // A bounded word for the error, its class name only, never its message.
+          kind = e && typeof e.name === 'string' && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : 'Error';
+        }
+      }
       const peek = failed ? null : peekLines(fresh);
       if (failed) {
         box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', 'Mako can\'t read this pane here (peek-failed); open the pane.', { 'data-peek': 'failed' }));
         // Logged once per peek, not on every redraw.
-        if (!st.peekLogged) { st.peekLogged = true; log('[brain] REFUSED: Peek could not read the pane (peek-failed)\n'); }
+        if (!st.peekLogged) { st.peekLogged = true; log(`[brain] REFUSED: Peek could not read pane ${str(task.id, 60)} (peek-failed: ${kind})\n`); }
       } else if (!peek) {
         box.appendChild(h(doc, 'p', 'mk-meta', 'That pane is closed.', { 'data-peek': 'closed' }));
       } else {
         st.peekAt = now();
-        box.appendChild(h(doc, 'p', 'mk-meta', `The pane's last lines, read at ${clock(st.peekAt)}${peek.cut ? '; older lines are in the pane' : ''}. Read only: nothing is sent to it.`, { 'data-peek': 'read' }));
+        st.peekLogged = false; // a good read ends a failure run: the next failure is logged again
+        const at = new Date(st.peekAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+        box.appendChild(h(doc, 'p', 'mk-meta', `The pane's last lines, read at ${at}${peek.cut ? '; older lines are in the pane' : ''}. Read only: nothing is sent to it.`, { 'data-peek': 'read' }));
         if (peek.lines.length) {
           const pre = h(doc, 'div', 'mk-peek-lines', null, { id: 'makoPeekLines' });
           for (const line of peek.lines) pre.appendChild(h(doc, 'p', 'mk-mono mk-prompt-detail', line || ' '));
           box.appendChild(pre);
+          peekEl = pre;
         } else {
           box.appendChild(h(doc, 'p', 'mk-meta', 'Nothing on its screen yet since this turn started.', { 'data-peek': 'empty' }));
         }
       }
       const actions = h(doc, 'div', 'mk-card-actions');
       const again = h(doc, 'button', 'mk-btn', 'Read again', { type: 'button', 'data-action': 'peekAgain' });
-      again.addEventListener('click', () => render());
+      again.addEventListener('click', () => { st.peekPin = true; render(); });
       const hide = h(doc, 'button', 'mk-btn', 'Hide peek', { type: 'button', 'data-action': 'peekHide' });
       hide.addEventListener('click', () => { st.peekId = null; render(); });
       actions.appendChild(again);
@@ -926,17 +936,28 @@
     // brief's scroll positions are kept across a redraw.
     let briefRestEl = null;
     let briefRestScroll = 0;
+    // S18: the Peek box keeps Blue's scroll across a redraw too; it opens, and Read again shows, at
+    // the newest line (st.peekPin), and a box scrolled to its end stays at the end as lines arrive.
+    let peekEl = null;
     function renderRight() {
       const panelScroll = right.scrollTop || 0;
       briefRestScroll = briefRestEl ? (briefRestEl.scrollTop || 0) : 0;
       briefRestEl = null;
+      const peekWas = peekEl ? { top: peekEl.scrollTop || 0, atEnd: (peekEl.scrollTop || 0) + (peekEl.clientHeight || 0) >= (peekEl.scrollHeight || 0) - 2 } : null;
+      peekEl = null;
       while (right.firstChild) right.removeChild(right.firstChild);
-      try { drawRight(); } finally { right.scrollTop = panelScroll; if (briefRestEl) briefRestEl.scrollTop = briefRestScroll; }
+      try { drawRight(); } finally {
+        right.scrollTop = panelScroll;
+        if (briefRestEl) briefRestEl.scrollTop = briefRestScroll;
+        if (peekEl) peekEl.scrollTop = st.peekPin || !peekWas || peekWas.atEnd ? (peekEl.scrollHeight || 0) : peekWas.top;
+        st.peekPin = false;
+      }
     }
     function drawRight() {
       const task = st.focusId ? taskById(st.focusId) : null;
       // A peek belongs to the task in focus; a new focus (or none) closes it.
-      if (st.peekId && (!task || st.peekId !== task.id)) st.peekId = null;
+      // It belongs to a working pane, as its button does: a pane that now asks or has finished closes it.
+      if (st.peekId && (!task || st.peekId !== task.id || focusState(task) !== 'working')) st.peekId = null;
       if (task) {
         const sig = promptSignature(task.prompt);
         let card;
@@ -949,7 +970,7 @@
             openPane: () => openPane(task.id),
             terminal: () => openPane(task.id),
             // S18: Peek reads the pane now (readPane), shows its last lines, and sends nothing.
-            peek: () => { st.peekId = st.peekId === task.id ? null : task.id; st.peekLogged = false; render(); },
+            peek: () => { st.peekId = st.peekId === task.id ? null : task.id; st.peekLogged = false; st.peekPin = true; render(); },
             backToRightNow: () => { st.focusId = null; render(); },
           });
         } catch {
