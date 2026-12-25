@@ -56,6 +56,34 @@
     return tags;
   }
 
+  // A folder path in one form for comparing: forward slashes, no trailing slash, and (Windows
+  // paths are not case-sensitive) lower case. Git lists C:/x/y; the repo picker can hold C:\x\y.
+  function samePath(a, b) {
+    const norm = (p) => (typeof p === 'string' ? p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() : '');
+    const x = norm(a);
+    return x !== '' && x === norm(b);
+  }
+
+  /**
+   * Which project and branch a pane works in, from the pane's OWN folder, as the header's branch
+   * tag does: never from whatever the repo picker shows. opts: { worktree, repoPath, repoLabel,
+   * worktrees }, where worktrees is the selected repo's list (primary checkout excluded) and
+   * repoLabel the picker's name for repoPath. A pane in one of those worktrees, or in the primary
+   * checkout itself, belongs to that repo; any other pane (a shell in the home folder, a pane left
+   * from another repo) gets an empty repo, which the brain tab shows as "No repo". The branch is
+   * the worktree list's branch, or empty when the list doesn't name it.
+   */
+  function paneProject(opts) {
+    const o = opts || {};
+    const list = Array.isArray(o.worktrees) ? o.worktrees : [];
+    const label = typeof o.repoLabel === 'string' ? o.repoLabel : '';
+    if (!o.worktree || !o.repoPath || !label) return { repo: '', branch: '' };
+    const wt = list.find((w) => w && samePath(w.path, o.worktree));
+    if (wt) return { repo: label, branch: typeof wt.branch === 'string' ? wt.branch : '' };
+    if (samePath(o.repoPath, o.worktree)) return { repo: label, branch: '' };
+    return { repo: '', branch: '' };
+  }
+
   // Put the tags in the header, after the pane's name. Returns how many were added.
   function mountTags(doc, head, tags) {
     if (!doc || !head || !Array.isArray(tags)) return 0;
@@ -156,7 +184,7 @@
     return true;
   }
 
-  const api = { APPS_OFF_TITLE, APPS_ON_TITLE, IF_LINKED, describeAppsTag, markApps, startsClaude, AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, SWITCHED_TITLE, NOT_SWITCHED_PREFIX, MAX_BRANCH, describeTags, mountTags, launchNotice, markModeSwitch };
+  const api = { APPS_OFF_TITLE, APPS_ON_TITLE, IF_LINKED, describeAppsTag, markApps, startsClaude, AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, SWITCHED_TITLE, NOT_SWITCHED_PREFIX, MAX_BRANCH, describeTags, paneProject, mountTags, launchNotice, markModeSwitch };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccPaneHeader = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

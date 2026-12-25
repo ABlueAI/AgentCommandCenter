@@ -948,7 +948,12 @@ async function openInAppTerminal(opts = {}) {
   // writes any of it back into a pane. Its output lines are read from this pane's own terminal
   // screen when the brain tab asks (brainScreenLines), so the pane keeps no parsed copy (#235).
   // The authority this pane was started at (the selector applies only to panes started after it).
-  paneData.brain = { label, repo: aquariumRepoLabel(), branch: worktree ? wtName : '', authority: state.authority || '', openedAt: Date.now(), lastOutputAt: Date.now(), workMarker: null };
+  // The project and branch come from the pane's own folder (as the header's branch tag does), not
+  // from whatever the repo picker shows: "No repo" on the brain tab when the folder isn't one of it.
+  const brainProject = window.ccPaneHeader
+    ? window.ccPaneHeader.paneProject({ worktree, repoPath: state.repo, repoLabel: aquariumRepoLabel(), worktrees: state.worktrees })
+    : { repo: '', branch: '' };
+  paneData.brain = { label, repo: brainProject.repo, branch: brainProject.branch, authority: state.authority || '', openedAt: Date.now(), lastOutputAt: Date.now(), workMarker: null };
   // The ONE close path for this pane. Extracted from the close button's handler (behaviour and
   // ordering are unchanged) and made IDEMPOTENT so that a second caller cannot double-kill a PTY or
   // double-dispose an xterm. On the Dockview prototype branch a panel-removal event is that second
