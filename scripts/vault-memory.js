@@ -414,7 +414,7 @@ function refuseOutgoingUnsynced(vault, stage = 'push') {
   const files = [...new Set(r.stdout.split(/[\0\n]/).filter(Boolean))];
   const bad = files.filter((f) => !core.isSyncedFile(f));
   if (bad.length) {
-    throw Object.assign(new Error(`Refused to push: the commits waiting to go to the vault repository touch ${bad.length} file(s) the sync never carries. Nothing was pushed. To see them, run "git log --name-only @{u}..HEAD" in the vault; undo those commits with "git reset --soft @{u}" (the files stay on this PC), then let the next sync commit the notes again (docs/VAULT-MEMORY.md, "Who reads what").`), { stage: 'guard' });
+    throw Object.assign(new Error(`Refused to push: the commits waiting to go to the vault repository touch ${bad.length} file(s) the sync never carries. Nothing was pushed. To see them, run "git log --name-only '@{u}..HEAD'" in the vault; undo those commits with "git reset --soft '@{u}'" (the files stay on this PC), then let the next sync commit the notes again (docs/VAULT-MEMORY.md, "Who reads what").`), { stage: 'guard' });
   }
   const raw = git(vault, ['diff', '--no-renames', '--raw', '-z', upstream, 'HEAD']);
   if (raw.status !== 0) throw Object.assign(new Error(`git push refused: the changes to push could not be listed: ${firstLine(raw.stderr)}`), { stage: 'push' });
@@ -424,7 +424,7 @@ function refuseOutgoingUnsynced(vault, stage = 'push') {
     const meta = parts[i].replace(/^:/, '').split(' ');
     if (meta[1] === '120000' || meta[1] === '160000') links++;
   }
-  if (links) throw Object.assign(new Error(`Refused to push: the commits waiting to go to the vault repository add ${links} link(s) or submodule(s), which vault memory never carries. Nothing was pushed. Undo those commits with "git reset --soft @{u}" in the vault and remove the links (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
+  if (links) throw Object.assign(new Error(`Refused to push: the commits waiting to go to the vault repository add ${links} link(s) or submodule(s), which vault memory never carries. Nothing was pushed. Undo those commits with "git reset --soft '@{u}'" in the vault and remove the links (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
   // Every version of a file that an outgoing commit adds or changes is scanned, not only the file as
   // it stands at HEAD: a credential one commit added and a later one cleaned would still be pushed
   // in the earlier commit (issue #814). Each blob is read once, whichever commits hold it.
@@ -434,12 +434,12 @@ function refuseOutgoingUnsynced(vault, stage = 'push') {
   // Every file the commits touch, and every entry the listing gives, must have come through the
   // parse, or the scan would pass a version unread.
   const unread = unscannedFiles(files, log.stdout);
-  if (unread.length) throw Object.assign(new Error(`git push refused: ${unread.length} file(s) in the commits to push could not be read for the credential scan (${unread.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}). Nothing was pushed. Undo those commits with "git reset --soft @{u}" in the vault (the files stay on this PC) and let the next sync commit the notes again (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'push' });
+  if (unread.length) throw Object.assign(new Error(`git push refused: ${unread.length} file(s) in the commits to push could not be read for the credential scan (${unread.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}). Nothing was pushed. Undo those commits with "git reset --soft '@{u}'" in the vault (the files stay on this PC) and let the next sync commit the notes again (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'push' });
   // One "git cat-file --batch" reads every blob, however many unpushed commits there are (an
   // offline PC's own sync commits pile up in the range too).
   for (const { file, data } of readBlobs(vault, blobs)) {
     const hits = core.findSecretsInBuffer(data);
-    if (hits.length) throw Object.assign(new Error(`Refused to push ${file}: a commit waiting to go to the vault repository holds what looks like a credential (${hits.join(', ')}), even if a later commit removed it. Nothing was pushed. First undo the commits with "git reset --soft @{u}" in the vault (the file stays on this PC), then remove the credential from the file if it is still there.`), { stage: 'secret' });
+    if (hits.length) throw Object.assign(new Error(`Refused to push ${file}: a commit waiting to go to the vault repository holds what looks like a credential (${hits.join(', ')}), even if a later commit removed it. Nothing was pushed. First undo the commits with "git reset --soft '@{u}'" in the vault (the file stays on this PC), then remove the credential from the file if it is still there.`), { stage: 'secret' });
   }
 }
 
@@ -995,11 +995,11 @@ function trackedOutside(vault) {
 // so they give a count and the command that lists the files, never a file's name: the name of a
 // private note is itself private (D-142).
 function leftOutMessage(files) {
-  return `the vault repository tracks ${files.length} file(s) under Mako/ that the sync never carries: only text notes (${core.SYNC_TYPES.join(', ')}) go there, never pictures, videos or Mako/Briefs and Mako/Summaries. To see them, run "git ls-files Mako" in the vault. If they came in a commit that isn't pushed yet, undo it with "git reset --soft @{u}" and then "git reset" (the files stay on this PC); otherwise run "git rm -r --cached" on them and commit (docs/VAULT-MEMORY.md, "Who reads what").`;
+  return `the vault repository tracks ${files.length} file(s) under Mako/ that the sync never carries: only text notes (${core.SYNC_TYPES.join(', ')}) go there, never pictures, videos or Mako/Briefs and Mako/Summaries. To see them, run "git ls-files Mako" in the vault. If they came in a commit that isn't pushed yet, undo it with "git reset --soft '@{u}'" and then "git reset" (the files stay on this PC); otherwise run "git rm -r --cached" on them and commit (docs/VAULT-MEMORY.md, "Who reads what").`;
 }
 
 function outsideMessage(files) {
-  return `the vault repository tracks ${files.length} file(s) outside Mako/. Cloud agents can read that repository, and Blue's private notes must stay out of it (D-142). To see them, run "git ls-files" in the vault. If they came in a commit that isn't pushed yet, undo it with "git reset --soft @{u}" and then "git reset" (the files stay on this PC); otherwise run "git rm -r --cached" on them, check the vault's .gitignore, and commit (docs/VAULT-MEMORY.md, "Who reads what").`;
+  return `the vault repository tracks ${files.length} file(s) outside Mako/. Cloud agents can read that repository, and Blue's private notes must stay out of it (D-142). To see them, run "git ls-files" in the vault. If they came in a commit that isn't pushed yet, undo it with "git reset --soft '@{u}'" and then "git reset" (the files stay on this PC); otherwise run "git rm -r --cached" on them, check the vault's .gitignore, and commit (docs/VAULT-MEMORY.md, "Who reads what").`;
 }
 
 // Before a vault's first commit: list every file that looks like it holds a credential. Every

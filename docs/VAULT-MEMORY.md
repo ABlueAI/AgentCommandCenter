@@ -128,7 +128,7 @@ The rules for notes come from the pattern-mined projects (OSS-memory.md, "Build 
   repository. If the vault repository ever tracks a file outside them (a `git add -f`, an old
   commit), or a commit waiting to be pushed touches one, every sync, task note and nightly tidy
   refuses before anything is pushed and says so, until that file is out of the repository
-  (`git rm -r --cached <file>`, or `git reset --soft @{u}` for an unpushed commit; the file stays
+  (`git rm -r --cached <file>`, or `git reset --soft '@{u}'` for an unpushed commit; the file stays
   on the PC). A file already pushed by an older version stays in the repository's history: Blue
   decides whether that history needs rewriting. Not verified: Mako main relayed on 2026-12-23
   that since 2026-12-22 Blue lets the Composer alone read the whole vault on his PC for now; it is
@@ -184,7 +184,7 @@ Toasts carry fixed text only, never a path, a title or vault text.
   every version of a file that an outgoing commit adds or changes is scanned for credentials, so a
   key one commit added and a later one cleaned is still refused (issue #814). Checking before the pull matters:
   replaying a hand commit of a private note, then the commit that untracked it, would overwrite
-  the PC's newer copy and delete it. The fix the message gives is `git reset --soft @{u}`, which
+  the PC's newer copy and delete it. The fix the message gives is `git reset --soft '@{u}'`, which
   keeps the files on the PC. A pull may bring in the removal of a non-note file once this clone's
   own HEAD no longer has it, so another PC can take one out of the vault repository.
 - **A file taken out here that the vault repository still holds.** If a file was taken out of this
