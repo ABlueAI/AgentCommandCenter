@@ -415,6 +415,7 @@ Describe 'remove-agent.ps1 against real Git worktrees' {
             return $out
         }
         function Invoke-Remove {
+            param([string]$Digest = '')
             # Started the way app/main.js starts it, with stderr kept apart (main.js shows stderr
             # only, as stderrExcerpt). Start-Process writes the raw bytes; PowerShell's own 2> would
             # format and wrap them.
@@ -422,6 +423,7 @@ Describe 'remove-agent.ps1 against real Git worktrees' {
             $errFile = Join-Path $TestDrive "$id.err"
             $outFile = Join-Path $TestDrive "$id.out"
             $argLine = "-NoProfile -ExecutionPolicy Bypass -File `"$removeAgent`" -Task sample-task -GitExe `"$gitExe`""
+            if ($Digest) { $argLine += " -IgnoredDigest $Digest" }
             $p = Start-Process -FilePath $psExe -ArgumentList $argLine -WorkingDirectory $repo -NoNewWindow -Wait -PassThru `
                 -RedirectStandardError $errFile -RedirectStandardOutput $outFile
             $text = if (Test-Path -LiteralPath $errFile) { [string](Get-Content -Raw -LiteralPath $errFile) } else { '' }
@@ -484,6 +486,44 @@ Describe 'remove-agent.ps1 against real Git worktrees' {
         $r = Invoke-Remove
         $r.Exit | Should Be 3
         $r.Text | Should Match 'and 1 commit not on any remote branch'
+        Test-Path -LiteralPath $worktree | Should Be $true
+    }
+
+    # -IgnoredDigest: the SHA-256 app/agent-remove.js gives (ignoredDigest), worked out there with
+    # Node: of no paths, e3b0c442...; of "node_modules/", f1a9a09b.... A match here shows the script
+    # hashes Git's ignored paths the way Mako does.
+    It 'removes a worktree when -IgnoredDigest matches the ignored paths Mako saw (none)' {
+        $r = Invoke-Remove -Digest 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+        $r.Exit | Should Be 0
+        Test-Path -LiteralPath $worktree | Should Be $false
+    }
+
+    It 'removes a worktree when -IgnoredDigest matches an ignored node_modules folder' {
+        Add-Content -LiteralPath (Join-Path $repo '.git\info\exclude') -Value "node_modules/`n.env"
+        [void](New-Item -ItemType Directory -Path (Join-Path $worktree 'node_modules') -ErrorAction Stop)
+        Set-Content -LiteralPath (Join-Path $worktree 'node_modules\pkg.js') -Value 'x'
+        $r = Invoke-Remove -Digest 'f1a9a09b226cf8e98a4286200c5d9ebd5c28924707ac3317947f8ecf06ab167b'
+        $r.Exit | Should Be 0
+        Test-Path -LiteralPath $worktree | Should Be $false
+    }
+
+    It 'refuses, cutting and removing nothing, when an ignored file appeared after Mako''s check' {
+        Add-Content -LiteralPath (Join-Path $repo '.git\info\exclude') -Value "node_modules/`n.env"
+        [void](New-Item -ItemType Directory -Path (Join-Path $worktree 'node_modules') -ErrorAction Stop)
+        Set-Content -LiteralPath (Join-Path $worktree 'node_modules\pkg.js') -Value 'x'
+        Set-Content -LiteralPath (Join-Path $worktree '.env') -Value 'SECRET=1'
+        $r = Invoke-Remove -Digest 'f1a9a09b226cf8e98a4286200c5d9ebd5c28924707ac3317947f8ecf06ab167b'
+        $r.Exit | Should Be 3
+        $r.Text | Should Match 'Not removed: the files Git ignores in the worktree changed while Mako checked it'
+        $r.Text | Should Match 'this check sees 2: \.env, node_modules/'
+        Test-Path -LiteralPath (Join-Path $worktree '.env') | Should Be $true
+        Test-Path -LiteralPath (Join-Path $worktree 'node_modules\pkg.js') | Should Be $true
+    }
+
+    It 'refuses a malformed -IgnoredDigest, removing nothing' {
+        $r = Invoke-Remove -Digest 'NOT-A-DIGEST'
+        $r.Exit | Should Not Be 0
+        $r.Text | Should Match 'IgnoredDigest must be 64 lowercase hex characters'
         Test-Path -LiteralPath $worktree | Should Be $true
     }
 
