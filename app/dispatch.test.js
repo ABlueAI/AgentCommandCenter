@@ -56,6 +56,17 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(d.facts(hexPr({ comments: [named(10, HEX)] }), NOW).reviewDone, 'a review naming the full head covers it');
   assert(d.facts(hexPr({ comments: [bold(named(10, HEX))] }), NOW).reviewDone, 'the bold bullet form naming the head covers it');
   assert(!d.facts(hexPr({ comments: [bold(named(10, 'fedcba9876543210'))] }), NOW).reviewDone, 'the bold bullet form naming another commit does not cover the head, even when posted after it');
+  // Codex finding on d19fd63: one comment with run 1 on an older head and a clean run 2 on this one.
+  const OLD = 'fedcba9876543210fedcba9876543210fedcba98';
+  const twoRuns = (h1, h2) => ({ ...review(10), body: `## Independent review (Opus)\n\n### pr-reviewer, run 1\n\nReviewed head: ${h1}\n\nVerdict: 1 finding (0 critical, 0 high, 1 medium)\n\n### Builder's response\n\n- MEDIUM: fixed in ${h2.slice(0, 7)}\n\n### pr-reviewer, run 2\n\nReviewed head: ${h2}\n\nVerdict: no findings` });
+  const tr = twoRuns(OLD, HEX);
+  assert(d.reviewLeavesNothingOpen(tr.body), 'the two-run comment\'s newest run leaves nothing open');
+  assert(d.facts(hexPr({ comments: [tr] }), NOW).reviewDone, 'a comment whose newest run names the head covers it, though run 1 names an older commit');
+  assert(!d.facts(hexPr({ comments: [twoRuns(HEX, OLD)] }), NOW).reviewDone, 'a comment whose newest run names another commit does not cover the head, though run 1 names it');
+  const shared = { ...review(10), body: `## Independent review (Opus)\n\nReviewed head: ${HEX}\n\n### pr-reviewer, run 1\n\nVerdict: 1 finding (0 critical, 0 high, 1 medium)\n\n### pr-reviewer, run 2\n\nVerdict: no findings` };
+  assert(d.facts(hexPr({ comments: [shared] }), NOW).reviewDone, 'a head named above the comment\'s first run heading covers every run in it');
+  const runOneOnly = { ...review(10), body: `## Independent review (Opus)\n\n### pr-reviewer, run 1\n\nReviewed head: ${OLD}\n\nVerdict: 1 finding (0 critical, 0 high, 1 medium)\n\n### pr-reviewer, run 2\n\nVerdict: no findings` };
+  assert(d.facts(hexPr({ comments: [runOneOnly] }), NOW).reviewDone, 'run 1\'s head is never read for run 2: with no head of its own, run 2 counts as posted after the head arrived');
   assert(d.facts(hexPr({ checks: late, comments: [bold(named(60, HEX))] }), NOW).reviewedHead === false, 'a review naming the head still has to postdate the head\'s arrival');
   assert(!d.mergeList({ open: [pr(2, { checks: late, comments: [review(60)], reactions: [thumb(60)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 2), 'a head pushed after the old passes is not on the Merge list');
   assert(d.mergeList({ open: [pr(3, { checks: late, comments: [review(10)], reactions: [thumb(10)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 3), 'the same PR with its passes after the push is on the Merge list');

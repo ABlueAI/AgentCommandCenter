@@ -149,7 +149,11 @@ function facts(pr, now) {
   const reviewCapped = /review cap reached/i.test(readyLine);
   // A review naming another commit on its "Reviewed head:" line never covers this head, whenever
   // it was posted; one without the line counts only if posted after the head arrived (see above).
-  const namedHead = (c) => (/^[\s*-]*Reviewed head:?\**\s*`?([0-9a-f]{7,40})/mi.exec(c.body || '') || [])[1];
+  // A comment holding several runs is judged by its newest run (rule 4 below), so the head is read
+  // from that run's own part; when that part names none, from the lines above the comment's first
+  // run heading (a header shared by all its runs), never from an earlier run's part (Codex finding
+  // on d19fd63: run 1's head made the whole comment skip run 2, which named the current head).
+  const namedHead = (c) => reviewedHeadOf(c.body);
   const reviews = (pr.comments || []).filter((c) => c.user && isAgentLogin(c.user.login) && /^#{1,3}\s*Independent review \(Opus\)/m.test(c.body || ''))
     .filter((c) => { const n = namedHead(c); return !n || (headSha && headSha.startsWith(n)); });
   const reviewedHead = reviews.some((c) => t(c.created_at) > head);
@@ -205,12 +209,23 @@ const CLOSE_WORDS = /\b(?:fixed|answered|not a (?:bug|finding)|out of scope)\b/i
 //    read instead).
 const RUN_HEADING = /^\s*#{2,6}\s.*?\brun\s+(\d+)\b/i; // the first "run N": "run 5 (delta since run 4's input)" is run 5
 const BUILDER_RESPONSE = /^\s*#{2,6}\s*Builder['’]s response\b/i;
+const REVIEWED_HEAD = /^[\s*-]*Reviewed head:?\**\s*`?([0-9a-f]{7,40})/mi;
+function reviewedHeadOf(body) {
+  const text = String(body || '');
+  const lines = text.split('\n');
+  const later = newestRun(lines);
+  if (!later) return (REVIEWED_HEAD.exec(text) || [])[1];
+  const own = (REVIEWED_HEAD.exec(later.join('\n')) || [])[1];
+  if (own) return own;
+  const firstRun = lines.findIndex((l) => runHeadingOf(l) !== null);
+  return (REVIEWED_HEAD.exec(lines.slice(0, Math.max(0, firstRun)).join('\n')) || [])[1];
+}
+function runHeadingOf(line) {
+  if (/Independent review/i.test(line) || BUILDER_RESPONSE.test(line)) return null;
+  const m = RUN_HEADING.exec(line); return m ? Number(m[1]) : null;
+}
 function newestRun(lines) {
-  const runOf = (line) => {
-    if (/Independent review/i.test(line) || BUILDER_RESPONSE.test(line)) return null;
-    const m = RUN_HEADING.exec(line); return m ? Number(m[1]) : null;
-  };
-  const runs = lines.map(runOf);
+  const runs = lines.map(runHeadingOf);
   const numbers = runs.filter((n) => n !== null);
   if (!numbers.length) return null;
   const top = Math.max(...numbers);
