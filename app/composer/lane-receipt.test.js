@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { laneReceiptLaunch, withStopHook, withPreToolUseHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./lane-receipt');
+const { laneReceiptLaunch, laneWriteHookSettings, withStopHook, withPreToolUseHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./lane-receipt');
 const { writeHookSettings, MATCHER: WRITE_MATCHER } = require('./write-hook');
 const { workerDenyRules } = require('./dispatch-policy');
 const { FILE_ENV, isReceiptFile, receiptHookSettings } = require('./receipt-hook');
@@ -194,13 +194,64 @@ test('main.js gives a lane\'s pane, and only it, the receipt file and Stop hook'
   assert.match(fn, /launch\.kind !== LAUNCH_KIND\.ROLE \|\| launch\.fenced === true \|\| launch\.videoScout === true\) return \{ ok: false/, 'a lane that isn\'t an unfenced role pane refuses');
   assert.match(fn, /laneReceiptLaunch\(\{ receiptsDir: dir, paneId: id, nodePath: node\.exe, hookPath: receiptHookPath\(\) \}\)/);
   assert.match(fn, /withStopHook\(/);
-  assert.match(fn, /withDenyRules\(\n\s+withStopHook\(definition && definition\.settings \? definition\.settings : undefined, r\.settings\),\n\s+workerDenyRules\(lane\.tier\)\)/, 'the tier\'s deny rules join the same settings');
+  // S80 part 2b, step 3c: the write check's PreToolUse hook joins the same settings, between the
+  // Stop hook and the deny rules.
+  assert.match(fn, /withDenyRules\(\n\s+withPreToolUseHook\(\n\s+withStopHook\(definition && definition\.settings \? definition\.settings : undefined, r\.settings\),\n\s+laneWriteHookSettings\(\{ nodePath: node\.exe, hookPath: writeHookPath\(\) \}\)\),\n\s+workerDenyRules\(lane\.tier\)\)/, 'the write hook and the tier\'s deny rules join the same settings');
   assert.match(fn, /if \(lane\.tier !== 1 && lane\.tier !== 2 && lane\.tier !== 3\) return \{ ok: false, reason: 'lane-tier-missing' \};/, 'a lane with no tier refuses');
   assert.match(fn, /return \{ ok: false, reason: 'lane-receipt-failed' \};/, 'a failure refuses the launch, never a worker with no receipt');
   assert.match(main, /readStore: \(paneId, since\) => laneReceiptStore\(\)\.read\(paneId, since\),/, 'the pane calls read through the store');
   assert.match(main, /fileFor: \(paneId\) => \(lanePaneCalls\.isLanePane\(paneId\) \? receiptFileFor\(laneReceiptsDir\(\), paneId\) : null\),/, 'the store names a file only for a lane pane');
   assert.match(main, /paneCalls: \{ write: lanePaneCalls\.write, status: lanePaneCalls\.status, readReceipt: lanePaneCalls\.readReceipt \},/, 'the Composer gets readReceipt');
   assert.match(main, /fs\.writeFileSync\(file, receiptHookSource, \{ flag: 'wx' \}\);/, 'the hook runs from a fresh copy in user data');
+});
+
+
+// S80 part 2b, step 3c (third piece): the lane worker's write check, from its hook to its token.
+test('laneWriteHookSettings is write-hook.js\'s own entry, with both paths checked', () => {
+  const w = laneWriteHookSettings({ nodePath: NODE, hookPath: HOOK });
+  assert.deepEqual(w, writeHookSettings(`"${NODE}" "${HOOK}"`));
+  for (const bad of [undefined, '', 'node.exe', 'C:\\a"b.js', 'C:\\a&b.js', 'C:\\a\nb.js', '%TEMP%\\h.js']) {
+    assert.throws(() => laneWriteHookSettings({ nodePath: bad, hookPath: HOOK }), /the node path/, String(bad));
+    assert.throws(() => laneWriteHookSettings({ nodePath: NODE, hookPath: bad }), /the write hook path/, String(bad));
+  }
+  assert.throws(() => laneWriteHookSettings(), /the node path/);
+  // It merges as exactly one PreToolUse entry, after the role's own.
+  const role = { hooks: { PreToolUse: [{ matcher: 'Read', hooks: [{ type: 'command', command: 'fence' }] }] } };
+  const m = withPreToolUseHook(role, w);
+  assert.equal(m.hooks.PreToolUse.length, 2);
+  assert.equal(m.hooks.PreToolUse[0].hooks[0].command, 'fence', 'the role\'s fence stays first');
+  assert.equal(m.hooks.PreToolUse[1].matcher, WRITE_MATCHER);
+});
+
+test('the apps-off merge keeps the write check\'s PreToolUse hook', () => {
+  const connectorLaunch = require('../connector-launch');
+  const w = laneWriteHookSettings({ nodePath: NODE, hookPath: HOOK });
+  const r = laneReceiptLaunch({ receiptsDir: WIN_DIR, paneId: 'pty3', nodePath: NODE, hookPath: HOOK }).settings;
+  const settings = withDenyRules(withPreToolUseHook(withStopHook(undefined, r), w), workerDenyRules(1));
+  const off = connectorLaunch.appsOffLaunch({ settings, denyRules: [] });
+  assert.deepEqual(off.settings.hooks.PreToolUse, w.hooks.PreToolUse);
+  assert.deepEqual(off.settings.hooks.Stop, r.hooks.Stop);
+  assert.equal(off.settings.disableClaudeAiConnectors, true);
+});
+
+test('main.js gives a lane\'s pane, and only it, a write token, and revokes it on every way out', () => {
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').split('\r\n').join('\n');
+  const start = main.indexOf('function startPtyPane(e, opts, id, lane) {');
+  const body = main.slice(start, main.indexOf('\n}\n', start));
+  const mint = body.indexOf('const laneWriter = lane ? composerApp.openLaneWriter(id) : null;');
+  const built = body.indexOf('run = buildAgentCommand(');
+  const env = body.indexOf('const ptyEnv = buildPtyEnv({');
+  assert.ok(mint > built && env > mint, 'the token is minted after the command is built and before the environment');
+  assert.match(body, /if \(laneWriter && laneWriter\.ok !== true\) \{\n    closeAfterFailedSpawn\(admissionBudget, id, admissionLaunch\);\n    return refuseLaunch\('Pane launch', 'lane-writer-refused',/, 'no token: the launch refuses and hands back its claim');
+  assert.match(body, /laneWriter: laneWriter \? laneWriter\.env : undefined,/, 'buildPtyEnv gets the token for the lane pane only');
+  const spawnFail = body.slice(body.indexOf("tlog('pty-start: pty.spawn FAILED');"), body.indexOf("return refusePty('pty-start', 'spawn-failed');"));
+  assert.match(spawnFail, /if \(laneWriter\) composerApp\.closeLaneWriter\(id\);/, 'a failed spawn revokes it');
+  const onExit = body.slice(body.indexOf('p.onExit((exit) => {'));
+  assert.match(onExit.slice(0, onExit.indexOf('\n  });')), /if \(laneWriter\) composerApp\.closeLaneWriter\(id\);/, 'the worker\'s exit revokes it');
+  const rStart = main.indexOf('function retirePtyPane(id, stopReason) {');
+  assert.match(main.slice(rStart, main.indexOf('\n}\n', rStart)), /composerApp\.closeLaneWriter\(id\);/, 'an explicit close revokes it');
+  assert.match(main, /fs\.writeFileSync\(file, writeHookSource, \{ flag: 'wx' \}\);/, 'the write hook runs from a fresh copy in user data');
+  assert.match(main, /const WRITE_HOOK = path\.join\(__dirname, 'composer', 'write-hook\.js'\);/);
 });
 
 console.log(`lane-receipt: ${passed} passed, ${failed} failed`);

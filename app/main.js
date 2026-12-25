@@ -212,7 +212,7 @@ const { createHelloVerifier } = require('./composer/windows-hello');
 const { createLaneLauncher } = require('./composer/lane-launch');
 const { createLanePtyStart } = require('./composer/lane-pty-start');
 const { createLanePaneCalls } = require('./composer/lane-pane-calls');
-const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
+const { laneReceiptLaunch, laneWriteHookSettings, withStopHook, withPreToolUseHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
 const { workerDenyRules } = require('./composer/dispatch-policy');
 const { createReceiptStore } = require('./composer/receipt-store');
 const { createComposerApp } = require('./composer/composer-app');
@@ -3475,9 +3475,28 @@ function receiptHookPath() {
   receiptHookCopy = file;
   return file;
 }
+// S80 part 2b, step 3c: the lane worker's PreToolUse write check (composer/write-hook.js), read once
+// at start-up and run from its own copy in user data, exactly as the receipt hook is. Missing or
+// unreadable: every lane's launch refuses visibly (lane-receipt-failed, with the reason in Logs).
+const WRITE_HOOK = path.join(__dirname, 'composer', 'write-hook.js');
+let writeHookSource = null;
+let writeHookSourceError = null;
+try { writeHookSource = fs.readFileSync(WRITE_HOOK); }
+catch (error) { writeHookSourceError = (error && error.code) || 'error'; }
+let writeHookCopy = null;
+function writeHookPath() {
+  if (writeHookCopy && fs.existsSync(writeHookCopy)) return writeHookCopy;
+  if (!writeHookSource || !writeHookSource.length) throw new Error(`write-hook.js could not be read at start-up (${writeHookSourceError || 'empty'})`);
+  const dir = path.join(app.getPath('userData'), 'mako-write-hook');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `write-hook-${crypto.randomBytes(8).toString('hex')}.js`);
+  fs.writeFileSync(file, writeHookSource, { flag: 'wx' });
+  writeHookCopy = file;
+  return file;
+}
 // startPtyPane's receipt part: for a lane's pane only (an unfenced role pane with a tier), the role
-// definition with the receipt Stop hook and the tier's worker deny rules added to its one --settings
-// (every hook and rule already there kept) and the
+// definition with the receipt Stop hook, the write check's PreToolUse hook (S80 part 2b) and the
+// tier's worker deny rules added to its one --settings (every hook and rule already there kept) and the
 // pane's MAKO_RECEIPT_FILE for buildPtyEnv. A record left from an earlier run under the same pane id
 // is removed first. Any other pane gets its definition back unchanged and no receipt file.
 function laneReceiptPart(lane, launch, id, definition) {
@@ -3493,8 +3512,12 @@ function laneReceiptPart(lane, launch, id, definition) {
     try { fs.unlinkSync(r.file); } catch (error) { if (!error || error.code !== 'ENOENT') throw error; }
     // The lane's tier picks its worker's deny rules (dispatch-policy.js workerDenyRules): the
     // safe-phrase file for every tier, and the sensitive paths for Tier 1 and 2.
+    // S80 part 2b: the write check's hook goes into the same settings; its token is minted later in
+    // startPtyPane (laneWriter), once the launch can no longer be refused before the spawn.
     const settings = withDenyRules(
-      withStopHook(definition && definition.settings ? definition.settings : undefined, r.settings),
+      withPreToolUseHook(
+        withStopHook(definition && definition.settings ? definition.settings : undefined, r.settings),
+        laneWriteHookSettings({ nodePath: node.exe, hookPath: writeHookPath() })),
       workerDenyRules(lane.tier));
     return { ok: true, definition: { ...(definition || { ok: true, roleArg: null }), settings }, env: r.env };
   } catch (error) {
@@ -3955,6 +3978,15 @@ function startPtyPane(e, opts, id, lane) {
     }
     if (run) args.push('-Command', run);
   }
+  // S80 part 2b, step 3c: a lane's pane gets its own write token for the PreToolUse write check that
+  // laneReceiptPart put in its settings. Without one every write the worker tries is blocked, so the
+  // launch refuses instead, and hands back the admission claim as a failed spawn does.
+  const laneWriter = lane ? composerApp.openLaneWriter(id) : null;
+  if (laneWriter && laneWriter.ok !== true) {
+    closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
+    return refuseLaunch('Pane launch', 'lane-writer-refused',
+      boundedDetail(`${laneWriter.reason || 'no reason'}: ${laneWriter.detail || 'no detail'}`));
+  }
 
   // PRODUCTION PANE STATUS — enroll this pane and carry its per-pane token into the PTY environment.
   // This is the ONLY place a token leaves main: Claude Code inherits it, and hands it to the reporter,
@@ -3996,6 +4028,7 @@ function startPtyPane(e, opts, id, lane) {
     agentGitToken,
     roleDefinition: definition,
     laneReceipt: laneReceipt.env,
+    laneWriter: laneWriter ? laneWriter.env : undefined,
   });
   let p;
   const envMode = fencedRole ? 'fenced-tier-1' : 'unfenced-current';
@@ -4024,6 +4057,8 @@ function startPtyPane(e, opts, id, lane) {
     // CLASSIC layout a failed start only logs, so the slot stayed bound to a pane with no process and
     // every later Claude pane silently got no status until the app restarted.
     paneStatus.releasePane(id);
+    // S80 part 2b: no worker will hold the lane's write token, so it stops working now.
+    if (laneWriter) composerApp.closeLaneWriter(id);
     // A durable pre-spawn claim exists but no process does. Close the run and void its remainder; the
     // already-persisted claim is never transferred to another pane.
     closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
@@ -4086,6 +4121,8 @@ function startPtyPane(e, opts, id, lane) {
     if (claudeSessionId) stopPaneSession(id, sessionMemoryMod.STOP_REASON.EXITED, claudeSessionId);
     // PANE STATUS: publish `exited` first, while the pane is still addressable, then revoke its token.
     paneStatus.notePaneExit(id);
+    // S80 part 2b: the lane worker is gone, so its write token is revoked with it.
+    if (laneWriter) composerApp.closeLaneWriter(id);
     // The controlled pane's process is gone: close the run. Any unused allowance is VOIDED here and is
     // never transferred to another pane. Consumed admissions stay consumed.
     if (admissionEnabled && admissionBudget.enabled) admissionBudget.notePaneExit(id);
@@ -4160,6 +4197,8 @@ function retirePtyPane(id, stopReason) {
   startedPaneIds.delete(id);
   // S96: an apps pane's list goes at once, so the guard refuses any call still in flight.
   releaseAppsPane(id);
+  // S80 part 2b: a lane pane's write token goes too (false, and nothing done, for any other pane).
+  composerApp.closeLaneWriter(id);
   const p = ptys.get(id);
   // S06: kill the pane's process tree first (taskkill /T needs the live shell), then pty.kill().
   if (p) {
