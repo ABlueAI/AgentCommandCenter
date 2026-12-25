@@ -168,13 +168,23 @@ process.stdout.write('\nthe brain tab (S85)\n');
   assert(!smoke.verdict(wanted).ok, 'fails when the brain tab was never checked');
   assert(smoke.verdict(good).ok === true, 'the plain smoke run does not look at the brain tab');
   assert(smoke.parseArgs(['--brain-tab']).brainTab === true && smoke.parseArgs([]).brainTab === false, '--brain-tab parses');
+  // S96: the apps pane run, and its verdict only once the run is over (the gate before its checks
+  // must not fail on checks that haven't run).
+  assert(smoke.parseArgs(['--apps-pane']).appsPane === true && smoke.parseArgs([]).appsPane === false, '--apps-pane parses');
+  {
+    const base = { windowOpened: true, url: 'u', expectedUrl: 'u', bridge: true, title: 'Mako (dev) 1.0.0 · b@c', repoPicker: true, speechRuntime: true, appsPaneWanted: true };
+    assert(smoke.verdict(base).ok === true, 'S96: before the apps checks run, the gate is not failed by them');
+    assert(smoke.verdict(Object.assign({}, base, { appsPaneJudged: true })).failures.includes('apps pane: the checks did not run'), 'S96: a run that never reached the apps checks fails');
+    assert(smoke.verdict(Object.assign({}, base, { appsPaneJudged: true, appsPaneFailures: ['apps pane: x'] })).failures.includes('apps pane: x'), 'S96: an apps check failure fails the run');
+    assert(smoke.verdict(Object.assign({}, base, { appsPaneJudged: true, appsPaneFailures: [] })).ok === true, 'S96: passes when every apps check passes');
+  }
   // S81: on Mako itself the brain-tab run also checks the seeded conversation, the shark's Thinking
   // word and Ctrl F; each must be seen to pass, so a check that never ran fails the run too.
   const s81 = Object.assign({}, wanted, { brainTabSelected: true, brainPanel: true, backToControl: true, s81Wanted: true });
   // S18 adds the right panel's three checks: the seeded brief's first line, its rest one click away,
-  // and "Merged this week" read.
-  const allPass = { convoDrawn: true, sharkThinking: true, ctrlFFind: true, rightBrief: true, rightBriefRest: true, rightMerges: true, rightFits: true };
-  assert(smoke.verdict(Object.assign({}, s81, allPass)).ok === true, 'S81 and S18: passes when all seven brain-tab checks pass');
+  // and "Merged this week" read. S81 adds the shark's Speaking on Mako's voice status.
+  const allPass = { convoDrawn: true, sharkThinking: true, sharkSpeaking: true, ctrlFFind: true, rightBrief: true, rightBriefRest: true, rightMerges: true, rightFits: true };
+  assert(smoke.verdict(Object.assign({}, s81, allPass)).ok === true, 'S81 and S18: passes when all eight brain-tab checks pass');
   for (const k of Object.keys(allPass)) {
     assert(!smoke.verdict(Object.assign({}, s81, allPass, { [k]: false })).ok, `fails when ${k} failed`);
     const missing = Object.assign({}, s81, allPass);
@@ -214,7 +224,11 @@ const controls = smokeRuns.filter((r) => r.includes('--expect-fail'));
 assert(controls.some((r) => r.includes('e2e/fixtures/exits-on-start')) && controls.some((r) => r.includes('e2e/fixtures/never-boots')),
   'both negative controls run with --expect-fail');
 const real = smokeRuns.filter((r) => !r.includes('--expect-fail'));
-const plain = real.filter((r) => !r.includes('--brain-tab'));
+const plain = real.filter((r) => !r.includes('--brain-tab') && !r.includes('--apps-pane'));
+// S96: the apps pane check runs once, on Mako itself, after the plain check.
+const appsRuns = real.filter((r) => r.includes('--apps-pane'));
+assert(appsRuns.length === 1 && !appsRuns[0].includes('--app ') && smokeRuns.indexOf(appsRuns[0]) > smokeRuns.indexOf(plain[0]),
+  'S96: the apps pane check runs once, on Mako itself, after the plain check');
 const brain = real.filter((r) => r.includes('--brain-tab'));
 assert(plain.length === 1 && !plain[0].includes('--app'), 'the real check runs once, on Mako itself, without --expect-fail');
 assert(brain.length === 1 && !brain[0].includes('--app'), 'S85: the brain-tab check runs once, on Mako itself, without --expect-fail');
@@ -227,7 +241,11 @@ const stepTimeouts = [...job.matchAll(/^        timeout-minutes: (\d+)$/gm)];
 const cutRuns = runs.filter((r) => r.includes('e2e/cut-checks.js'));
 // Fix four adds its screen-fixes step (app/e2e-screen-fixes.test.js pins it); it has its own timeout too.
 const screenRuns = runs.filter((r) => r.includes('e2e/screen-fixes.js'));
-assert(stepTimeouts.length === smokeRuns.length + cutRuns.length + screenRuns.length, 'every smoke step has its own timeout');
+// Issue #405 adds its Remove step (app/e2e-remove-agent.test.js pins it); it has its own timeout too.
+const removeRuns = runs.filter((r) => r.includes('e2e/remove-agent.js'));
+// S18 adds its brain-tab step (app/e2e-brain-tab.test.js pins it); it has its own timeout too.
+const brainRuns = runs.filter((r) => r.includes('e2e/brain-tab.js'));
+assert(stepTimeouts.length === smokeRuns.length + cutRuns.length + screenRuns.length + removeRuns.length + brainRuns.length, 'every smoke step has its own timeout');
 
 process.stdout.write('\nthe Playwright pin\n');
 const pkg = JSON.parse(read('app', 'package.json'));
