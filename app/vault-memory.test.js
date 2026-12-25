@@ -490,7 +490,7 @@ function raceSaves(vault, rel) {
   ].join('\n'), { mode: 0o755 });
 }
 
-for (const cmd of ['sync', 'note']) {
+for (const cmd of ['sync', 'note', 'tidy']) {
   test(`${cmd}: an edit left in Git's stash by a save during the pull stops it as a conflict, never "success"`, async () => {
     const v = makeVault();
     const pc2 = v.clone('pc2');
@@ -504,22 +504,106 @@ for (const cmd of ['sync', 'note']) {
     git(v.vault, 'commit', '--quiet', '-m', 'Blue note');
     raceSaves(v.vault, 'Mako/Shared/Blue.md');
     const pushedBefore = git(v.bare, 'rev-parse', 'main');
-    const r = cmd === 'sync' ? await run(['sync'], v) : await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
+    const r = cmd === 'sync' ? await run(['sync'], v)
+      : cmd === 'note' ? await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v)
+        : await run(['tidy'], v);
     assert.ok(fs.existsSync(path.join(v.vault, '.git', 'race-2')), 'both saves landed during the run');
-    assert.equal(r.code, 1, r.err);
-    assert.match(r.err, /an edit not yet committed could not be put back in its note/);
-    assert.match(r.err, /git stash pop/);
-    assert.doesNotMatch(r.out, /pushed|synced with the vault repository/, 'never reported as success');
+    if (cmd === 'tidy') {
+      // The tidy reports its problems in its night's note; it stops its own sync.
+      assert.match(read(v.vault, `Mako/System/Nightly/${core.localDate(NOON)}.md`), /could not be put back in its note/);
+    } else {
+      assert.equal(r.code, 1, r.err);
+      assert.match(r.err, /an edit not yet committed could not be put back in its note/);
+      assert.match(r.err, /git stash pop/);
+      assert.doesNotMatch(r.out, /pushed|synced with the vault repository/, 'never reported as success');
+    }
     assert.match(git(v.vault, 'stash', 'list'), /autostash/, 'the first save is in the stash, where the message says');
     assert.equal(git(v.vault, 'show', 'stash@{0}:Mako/Shared/Blue.md'), 'first save');
     assert.equal(git(v.bare, 'rev-parse', 'main'), pushedBefore, 'nothing was pushed');
     if (cmd === 'note') {
       assert.deepEqual(r.notified, ['note-failed'], 'the note shows its toast');
       assert.match(read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl'), /"stage":"conflict"/);
-      assert.equal(taskFiles(v.vault).length, 0, 'no note was written over a lost edit');
+      assert.equal(taskFiles(v.vault).filter((f) => !/Memory|Decisions|Handoff/.test(f)).length, 0, 'no note was written over a lost edit');
     }
+    // The refusal lasts (review run 1 on PR #938): the next sync and note stop too, until the edit is back.
+    fs.rmSync(path.join(v.vault, '.git', 'hooks', 'reference-transaction'));
+    const again = await run(['sync'], v);
+    assert.equal(again.code, 1, again.err);
+    assert.match(again.err, /an edit a pull left in Git's stash is not back in its note yet/);
+    assert.equal(git(v.bare, 'rev-parse', 'main'), pushedBefore, 'the next sync pushes nothing either');
+    const note = await run(['note', '--title', 'y', '--task', 'u', '--project', 'Mako'], v);
+    assert.equal(note.code, 1, note.err);
+    assert.deepEqual(note.notified, ['note-failed']);
+    // Blue puts the edit back (here: drops the second save, then pops), and the next sync goes on.
+    git(v.vault, 'checkout', '--', 'Mako/Shared/Blue.md');
+    git(v.vault, 'stash', 'pop', '--quiet');
+    assert.equal(read(v.vault, 'Mako/Shared/Blue.md'), 'first save\n');
+    const ok = await run(['sync'], v);
+    assert.equal(ok.code, 0, ok.err);
+    assert.equal(git(v.bare, 'show', 'main:Mako/Shared/Blue.md'), 'first save');
+    assert.equal(fs.existsSync(path.join(v.vault, '.git', 'mako-vault-stash-left')), false, 'the marker is gone once the edit is back');
   });
 }
+
+test('sync: a stash entry Blue already had is not a pull\'s leftover: a pull with new commits goes on and leaves it as it was', async () => {
+  const v = makeVault();
+  const pc2 = v.clone('pc2');
+  fs.writeFileSync(path.join(pc2, 'Mako', 'Shared', 'pc2.md'), '# pc2\n');
+  git(pc2, 'add', '.');
+  git(pc2, 'commit', '--quiet', '-m', 'pc2 note');
+  git(pc2, 'push', '--quiet');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'README.md'), '# stashed by Blue\n');
+  git(v.vault, 'stash', '--quiet');
+  const tip = git(v.vault, 'rev-parse', 'refs/stash');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /pulled and pushed/);
+  assert.equal(git(v.vault, 'rev-parse', 'refs/stash'), tip, 'his stash entry is unchanged');
+  assert.equal(git(v.bare, 'show', 'main:Mako/Shared/pc2.md'), '# pc2');
+});
+
+test('note and sync: a file left with unresolved conflicts stops both, and nothing is committed with its markers', async () => {
+  const v = makeVault();
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'README.md'), '# stashed\n');
+  git(v.vault, 'stash', '--quiet');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'README.md'), '# committed\n');
+  git(v.vault, 'commit', '--quiet', '-am', 'committed edit');
+  spawnSync('git', ['-C', v.vault, 'stash', 'pop', '--quiet'], { encoding: 'utf8' });
+  assert.notEqual(git(v.vault, 'ls-files', '--unmerged'), '', 'the pop left a conflict');
+  const pushedBefore = git(v.bare, 'rev-parse', 'main');
+  const s = await run(['sync'], v);
+  assert.equal(s.code, 1);
+  assert.match(s.err, /unresolved conflicts \(Mako\/Shared\/README\.md\)/);
+  const n = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
+  assert.equal(n.code, 1, n.err);
+  assert.deepEqual(n.notified, ['note-failed']);
+  assert.match(read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl'), /"stage":"conflict"/);
+  assert.equal(taskFiles(v.vault).length, 0, 'no task note was written');
+  assert.equal(git(v.bare, 'rev-parse', 'main'), pushedBefore, 'nothing was pushed');
+  assert.doesNotMatch(git(v.vault, 'show', 'HEAD:Mako/Shared/README.md'), /<<<<<<<|>>>>>>>/);
+});
+
+test('note: a refused commit of Blue\'s other edits is reported, and the note is still written and synced without them', async () => {
+  const v = makeVault();
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'oops.md'), `token ${'ghp_' + 'q'.repeat(36)}\n`);
+  const r = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.err, /Blue's edits could not be committed before the pull: Refused to commit Mako\/Shared\/oops\.md/);
+  assert.match(r.out, /synced with the vault repository/);
+  assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/oops.md'), 'the file with a credential never reached the vault repository');
+  assert.match(git(v.bare, 'log', '-1', '--format=%s', 'main'), /Task note/);
+});
+
+test('note: the commit before its pull carries notes under Mako/ only, never the vault\'s own files', async () => {
+  const v = makeVault();
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'README.md'), '# edited by Blue\n');
+  fs.writeFileSync(path.join(v.vault, 'AGENTS.md'), '# changed on this PC\n');
+  const r = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(git(v.bare, 'show', 'main:Mako/Shared/README.md'), '# edited by Blue', 'his note edit went first, in its own commit');
+  assert.match(git(v.bare, 'log', '--format=%s', 'main'), /Vault edits on test-pc before a task note/);
+  assert.throws(() => git(v.bare, 'show', 'main:AGENTS.md'), 'the vault\'s own AGENTS.md was not committed by the note');
+});
 
 test('note: a fresh lock refuses a second run; a stale one is removed', async () => {
   const v = makeVault();

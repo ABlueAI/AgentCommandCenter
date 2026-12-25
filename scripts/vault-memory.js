@@ -310,6 +310,7 @@ function refuseUnmerged(vault, when) {
 // Fetch, refuse incoming changes to the files only Blue changes by hand (core.isProtectedPath),
 // then rebase onto exactly what was checked. A conflict is aborted, never forced.
 function pullGuarded(vault) {
+  refuseStashLeft(vault);
   // The commits waiting to be pushed are checked before any rebase too: replaying a hand commit of a
   // private note or a picture, then the commit that untracked it, would overwrite the PC's newer
   // copy and then delete it (review run 14 on 2e29685). Refused here, nothing on the PC changes.
@@ -386,17 +387,46 @@ function pullGuarded(vault) {
   if (rebase.status !== 0) {
     const abort = git(vault, ['rebase', '--abort']);
     const left = abort.status === 0 ? '' : ` The rebase could not be aborted either (${firstLine(abort.stderr)}); run "git rebase --abort" in the vault.`;
-    const stashed = stashTip(vault) === stashBefore ? '' : ` ${STASHED_NOTE}`;
+    // A stash that can't be read here never hides the rebase's own error or the abort's advice.
+    let stashed = '';
+    try {
+      const after = stashTip(vault);
+      if (after !== stashBefore) { markStashLeft(vault, after); stashed = ` ${STASHED_NOTE}`; }
+    } catch (e) { stashed = ` Whether an edit was left in Git's stash is unknown (${e.message}); run "git stash list" in the vault.`; }
     throw Object.assign(new Error(`git pull failed (nothing was forced; the commit stays local): ${firstLine(rebase.stderr || rebase.stdout)}.${left}${stashed}`), { stage: stashed ? 'conflict' : 'pull' });
   }
   refuseUnmerged(vault, 'Pulled, but putting back the uncommitted changes conflicted (Git keeps them in its stash)');
-  if (stashTip(vault) !== stashBefore) {
-    throw Object.assign(new Error(`Pulled, but an edit not yet committed could not be put back in its note. ${STASHED_NOTE} Nothing was pushed, and nothing more is committed until it is back.`), { stage: 'conflict' });
+  const after = stashTip(vault);
+  if (after !== stashBefore) {
+    markStashLeft(vault, after);
+    throw Object.assign(new Error(`Pulled, but an edit not yet committed could not be put back in its note. ${STASHED_NOTE}`), { stage: 'conflict' });
   }
   return true;
 }
 
-const STASHED_NOTE = 'Git keeps that edit in its stash: in the vault, run "git stash list", then "git stash pop" to put it back (fix any conflict it shows), and the next sync goes on (docs/VAULT-MEMORY.md, "Guards").';
+const STASHED_NOTE = 'Git keeps that edit in its stash. Nothing was pushed, and every sync and note stops until it is back: in the vault, run "git stash list", then "git stash pop" to put it back (fix any conflict it shows), and the next sync goes on (docs/VAULT-MEMORY.md, "Guards").';
+const STASH_LEFT_NAME = 'mako-vault-stash-left';
+
+// The stash entry a pull left behind, kept in the clone's .git folder so the refusal lasts past the
+// run that found it (review run 1 on PR #938): every later commit and pull refuses while that entry
+// is still in Git's stash, and goes on once Blue has popped or dropped it.
+function markStashLeft(vault, tip) {
+  fs.writeFileSync(path.join(gitDir(vault), STASH_LEFT_NAME), `${tip}\n`);
+}
+
+function refuseStashLeft(vault) {
+  const marker = path.join(gitDir(vault), STASH_LEFT_NAME);
+  let tip;
+  try { tip = fs.readFileSync(marker, 'utf8').trim(); } catch (e) { if (e.code === 'ENOENT') return; throw Object.assign(new Error(`Git's stash marker could not be read: ${e.message}`), { stage: 'conflict' }); }
+  const list = git(vault, ['log', '-g', '--format=%H', 'refs/stash']);
+  const entries = list.status === 0 ? list.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : [];
+  // No stash at all: git log -g fails with "bad revision" (or prints nothing), and the entry is gone.
+  const noStash = list.status !== 0 && !stashTip(vault);
+  if (list.status !== 0 && !noStash) throw Object.assign(new Error(`Git's stash could not be listed: ${firstLine(list.stderr)}`), { stage: 'conflict' });
+  if (entries.includes(tip)) throw Object.assign(new Error(`Refused to sync: an edit a pull left in Git's stash is not back in its note yet. ${STASHED_NOTE}`), { stage: 'conflict' });
+  fs.rmSync(marker, { force: true });
+}
+
 
 // The commit refs/stash points at, or '' when there is none. A failed read refuses: an unknown
 // stash can't show whether an edit was left there.
@@ -542,6 +572,7 @@ function syncPaths(vault, rels, message) {
 // syncPaths' guards and commit, with no pull or push: `note` commits Blue's own edits with it before
 // it pulls, so the pull's autostash never holds them (worker E's queue, 2026-12-24).
 function commitPaths(vault, rels, message) {
+  refuseStashLeft(vault);
   refuseUnmerged(vault, 'Refused to sync');
   refuseTrackedUnsynced(vault);
   // A hand commit waiting to be pushed is refused before the sync commits anything of its own, so a
@@ -713,7 +744,9 @@ async function cmdNote(opts, deps) {
       if (!opts.noSync) {
         // A commit refused (a credential, a guard) is reported and the pull still runs: its own
         // stash check then stops the note if an uncommitted edit is left in the stash.
-        try { commitPaths(vault, syncedPaths(vault), `Vault edits on ${hostLabel(deps)} before a task note`); }
+        // Only notes under Mako/: the vault's own files (AGENTS.md, CLAUDE.md, .gitignore) are Blue's
+        // to commit by hand or with the sync on his PC (review run 1 on PR #938).
+        try { commitPaths(vault, syncedPaths(vault).filter((rel) => rel === core.MAKO_DIR), `Vault edits on ${hostLabel(deps)} before a task note`); }
         catch (e) {
           if (e.stage === 'conflict') throw e;
           deps.err(`vault-memory: Blue's edits could not be committed before the pull: ${e.message}\n`);
@@ -799,7 +832,10 @@ async function cmdTidy(opts, deps) {
   await withLockAsync(vault, deps, async () => {
     const failures = [];
     const problem = (text) => { if (!failures.includes(text)) failures.push(text); };
-    try { pullGuarded(vault); } catch (e) { problem(e.message); }
+    // An edit left in Git's stash stops the tidy's own sync too (review run 1 on PR #938); its
+    // report still says so.
+    let stashConflict = false;
+    try { pullGuarded(vault); } catch (e) { problem(e.message); if (e.stage === 'conflict') stashConflict = true; }
 
     const stateFull = path.join(vault, ...core.TIDY_STATE_FILE.split('/'));
     let state = {};
@@ -948,7 +984,10 @@ async function cmdTidy(opts, deps) {
     writeVaultFile(vault, core.TIDY_STATE_FILE, JSON.stringify(newState, null, 2) + '\n');
 
     let pushed = false;
-    try { syncPaths(vault, ['Mako'], `Nightly tidy ${today}`); pushed = true; }
+    try {
+      if (stashConflict) throw Object.assign(new Error('the pull stopped as a conflict, so nothing was committed or pushed.'), { stage: 'conflict' });
+      syncPaths(vault, ['Mako'], `Nightly tidy ${today}`); pushed = true;
+    }
     catch (e) {
       problem(`Sync failed: ${e.message}`);
       // The report on this PC says so; the next tidy's sync carries it to the vault repository.
