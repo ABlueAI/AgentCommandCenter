@@ -44,14 +44,16 @@ const NAMES = { pty3: 'Builder · alpha-task', pty4: 'shell', pty7: 'codex · be
 function setup(answer, opts) {
   const doc = fakeDoc();
   const kills = [], logs = [];
+  const pending = [];
   const lr = L.createLeftRunning({
     doc,
     names: () => NAMES,
-    list: () => (answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer)),
+    later: (fn, ms) => pending.push([fn, ms]),
+    list: () => { const a = typeof answer === 'function' ? answer() : answer; return a instanceof Error ? Promise.reject(a) : Promise.resolve(a); },
     kill: (id) => { if (opts && opts.killThrows === id) throw new Error('gone'); kills.push(id); },
     log: (l) => logs.push(l),
   });
-  return { doc, lr, kills, logs };
+  return { doc, lr, kills, logs, pending };
 }
 
 const PANES = [{ id: 'pty3', apps: false }, { id: 'pty4', apps: false }, { id: 'pty7', apps: false }];
@@ -121,7 +123,33 @@ const PANES = [{ id: 'pty3', apps: false }, { id: 'pty4', apps: false }, { id: '
     doc.find('left-running-stop-all')[0].click();
     eq(kills, ['pty4', 'pty3', 'pty7'], 'Stop all closes the rest, each once');
     eq(doc.body.children.length, 0, 'the box goes once every one is stopped');
-    assert(logs.filter((l) => l.startsWith('[left running] stopped')).length === 3, 'each stop is in Logs');
+    assert(logs.filter((l) => l.startsWith('[left running] asked main to stop')).length === 3, 'each stop is in Logs, as a request to main');
+  }
+
+  process.stdout.write('\nmain is asked again once all are stopped\n');
+  {
+    let answer = { ok: true, panes: PANES.slice(0, 2) };
+    const { doc, lr, logs, pending } = setup(() => answer);
+    await lr.show();
+    doc.find('left-running-stop-all')[0].click();
+    eq(pending.length, 1, 'one check is scheduled once every row is stopped');
+    eq(pending[0][1], 3000, 'three seconds later');
+    answer = { ok: true, panes: [PANES[1]] };
+    await pending[0][0]();
+    await new Promise((r) => setImmediate(r));
+    const rows = doc.find('left-running-row');
+    eq(rows.map((r) => r.getAttribute('data-pane')), ['pty4'], 'a pane main still runs is listed again, with its Stop');
+    assert(logs.some((l) => /main still runs shell; it is listed again/.test(l)), 'and Logs says so');
+  }
+  {
+    const { lr, logs } = setup({ ok: true, panes: [] });
+    eq(await lr.checkStopped([{ id: 'pty3' }]), { relisted: 0, error: false }, 'none still running: nothing is listed');
+    assert(logs.some((l) => /main confirms 1 agent\(s\) stopped/.test(l)), 'and main\'s word is in Logs');
+  }
+  {
+    const { lr, logs } = setup(new Error('gone'));
+    eq(await lr.checkStopped([{ id: 'pty3' }]), { relisted: 0, error: true }, 'a check that fails is an error');
+    assert(logs.some((l) => /couldn't check with main that the agents stopped: gone/.test(l)), 'said in Logs');
   }
 
   process.stdout.write('\nkeep them running\n');

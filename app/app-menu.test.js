@@ -31,6 +31,13 @@ for (const keep of ['undo', 'redo', 'cut', 'copy', 'paste', 'selectall', 'toggle
 for (const gone of ['reload', 'forcereload', 'close', 'quit', 'toggledevtools', 'filemenu', 'viewmenu', 'windowmenu', 'appmenu']) {
   assert(!r.includes(gone), `the menu has no ${gone}`);
 }
+// An allow-list, written out here: every role in Mako's menu must be one of these, so a new item
+// needs this list changed too.
+const ALLOWED = new Set(['undo', 'redo', 'cut', 'copy', 'paste', 'selectall', 'resetzoom', 'zoomin', 'zoomout', 'togglefullscreen', 'minimize']);
+assert(r.length > 0 && r.every((x) => ALLOWED.has(x)), `every role in the menu is on the allow-list (${r.filter((x) => !ALLOWED.has(x)).join(', ') || 'none outside it'})`);
+const items = [];
+(function walk(list) { for (const i of list) { items.push(i); if (Array.isArray(i.submenu)) walk(i.submenu); } })(t);
+assert(items.every((i) => i.role || i.type === 'separator' || Array.isArray(i.submenu)), 'every item is a role, a separator or a submenu: no item with its own click');
 assert(!JSON.stringify(t).match(/accelerator/i), 'no item sets its own key (each role brings Electron\'s own)');
 assert(M.forbiddenItems(t).length === 0, 'the menu has nothing forbidden');
 
@@ -41,6 +48,13 @@ assert(M.forbiddenItems([{ role: 'windowMenu' }]).join() === 'role windowMenu', 
 assert(M.forbiddenItems([{ label: 'Go', accelerator: 'Ctrl+W', click() {} }]).join() === 'key Ctrl+W', 'an item claiming Ctrl+W is found');
 assert(M.forbiddenItems([{ label: 'Go', accelerator: 'CmdOrCtrl+R', click() {} }]).join() === 'key CmdOrCtrl+R', 'an item claiming Ctrl+R is found');
 assert(M.forbiddenItems([{ label: 'Go', accelerator: 'F5', click() {} }]).join() === 'key F5', 'an item claiming F5 is found');
+assert(M.forbiddenItems([{ label: 'View', submenu: [{ role: 'toggleDevTools' }] }]).join() === 'role toggleDevTools', 'a planted DevTools item is found');
+assert(M.forbiddenItems([{ label: 'Go', accelerator: 'Ctrl+Shift+I', click() {} }]).join() === 'key Ctrl+Shift+I', 'an item claiming Ctrl+Shift+I is found');
+assert(M.forbiddenItems([{ label: 'Go', accelerator: 'F12', click() {} }]).join() === 'key F12', 'an item claiming F12 is found');
+for (const k of ['Shift+Ctrl+R', 'Shift+CmdOrCtrl+R', 'Cmd+W', 'Command+W', 'control + w', 'Shift+F5']) {
+  assert(M.forbiddenItems([{ label: 'Go', accelerator: k, click() {} }]).join() === `key ${k}`, `an item claiming ${k} is found, however it is spelled`);
+}
+assert(M.forbiddenItems([{ label: 'Go', accelerator: 'Ctrl+Alt+R', click() {} }]).length === 0, 'Ctrl+Alt+R is another key, not Reload');
 
 // main.js sets the menu, from this module, before it builds the window.
 const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace(/\r\n/g, '\n');
@@ -52,6 +66,21 @@ assert(/const appMenu = require\('\.\/app-menu'\);/.test(main), 'main.js loads a
 assert(create > 0 && setAt > create && winAt > setAt, 'main.js sets Mako\'s menu in createWindow, before the window is built');
 assert(fn.includes('Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu.buildMenuTemplate()));'), 'setMakoMenu sets the menu built from app-menu.js');
 assert(/console\.error\('\[main\] menu: this Electron has no Menu/.test(fn), 'an Electron with no Menu (a test stand-in) is said on main\'s console, not passed over');
+// did-navigate notes the panes still running only after clearing the last page's list.
+{
+  const nav = main.slice(main.indexOf("win.webContents.on('did-navigate'"), main.indexOf('// Startup credential notices', main.indexOf("win.webContents.on('did-navigate'")));
+  const clearAt = nav.indexOf('leftRunningPaneIds.clear();');
+  const copyAt = nav.indexOf('for (const id of ptys.keys()) leftRunningPaneIds.add(id);');
+  assert(nav.includes('if (url !== ENTRY_URL) return;') && clearAt > 0 && copyAt > clearAt, 'did-navigate, for Mako\'s own page only, clears the list and then notes the panes still running');
+}
+// app.js notes each pane's name when it opens, forgets it on both close paths, and keeps only live ones.
+{
+  const appJs = fs.readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  assert((appJs.match(/term\.dispose\(\); pane\.remove\(\); terms\.delete\(id\);\n    if \(paneNotes\) paneNotes\.forget\(id\);/g) || []).length === 2, 'app.js forgets a pane\'s name on both of its close paths');
+  assert(/terms\.set\(id, paneData\);\n[^\n]*\n  if \(paneNotes\) paneNotes\.note\(id, label\);/.test(appJs), 'app.js notes a pane\'s name right after it joins the pane list');
+  assert(/paneNotes\.keepOnly\(\[\.\.\.\(r\.ids \|\| \[\]\), \.\.\.terms\.keys\(\)\]\)/.test(appJs), 'after the list, app.js keeps only the names of panes still live');
+  assert(/\}\)\.catch\(\(failure\) => \{[\s\S]{0,200}appendLog\("\[left running\] couldn't list the agents a reload left running/.test(appJs), 'a list that throws is said in Logs');
+}
 assert((main.match(/Menu\.setApplicationMenu\(/g) || []).length === 1, 'main.js sets the menu once, nowhere else');
 assert(!/setApplicationMenu\(null\)/.test(main), 'main.js never removes the menu (that would bring no Ctrl+C or Ctrl+V in some fields)');
 // The page lists agents a reload left running: main answers through a gated handler.

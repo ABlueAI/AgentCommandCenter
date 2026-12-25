@@ -1,12 +1,13 @@
 // Panes a reload left running (queue item 2, Blue's real-window try-out of 2026-12-24).
 //
 // Mako's menu no longer reloads the page on Ctrl+R (app/app-menu.js), but a reload can still
-// happen (a renderer that crashed and came back, a future path nobody meant). The agents keep
+// happen some other way (none is known in Mako today; this guards a future path). The agents keep
 // running in main through it (#331), and the new page has no pane for them: Pause all doesn't
 // reach them and Remove asks to close a pane that isn't there. So at start the page asks main
 // which panes were left running (cc.ptyLeftRunning) and, if any were, lists each with a Stop button
-// (cc.ptyKill, the same close a pane's ✕ sends) and a Stop all. Hide keeps them running and says so
-// in Logs. A failed ask is said in Logs, never dropped.
+// (cc.ptyKill, the same close a pane's ✕ sends) and a Stop all; once all are stopped, main is asked
+// again and any it still runs is listed again. Keep them running leaves them and says so in Logs. A
+// failed ask is said in Logs, never dropped.
 (function (global) {
   'use strict';
 
@@ -18,8 +19,13 @@
   const PANE_ID = /^pty\d{1,6}$/;
   const clean = (v) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 120) : '');
 
-  // storage: window.sessionStorage (or a stand-in with getItem and setItem). log: (line) => void.
-  function createPaneNotes(storage, log) {
+  // storage: a stand-in with getItem and setItem, or null for the window's own sessionStorage.
+  // log: (line) => void.
+  function createPaneNotes(given, log) {
+    const storage = given || {
+      getItem: (k) => global.sessionStorage.getItem(k),
+      setItem: (k, v) => global.sessionStorage.setItem(k, v),
+    };
     const read = () => {
       let raw = null;
       try { raw = storage.getItem(NOTES_KEY); }
@@ -85,6 +91,9 @@
   //         names: () => { [id]: name } (the page's notes from before the reload) }
   function createLeftRunning(deps) {
     const { doc, list, kill, log } = deps;
+    // How long after the last Stop main is asked again (main kills the process tree first).
+    const CHECK_AFTER_MS = 3000;
+    const later = typeof deps.later === 'function' ? deps.later : (fn, ms) => setTimeout(fn, ms);
     let names = {};
     let box = null;
 
@@ -112,9 +121,12 @@
       box.appendChild(el('p', 'left-running-explain', EXPLAIN));
       const ul = el('ul', 'left-running-list');
       const running = new Map();
+      const stopped = [];
       const stop = (p, li, btn) => {
         if (!running.has(p.id)) return;
         running.delete(p.id);
+        // cc.ptyKill is a one-way send, so this catch covers only a send that fails at once; a stop
+        // main refuses is found by the check below, which asks main again once every row is done.
         try { kill(p.id); }
         catch (error) {
           running.set(p.id, li);
@@ -124,8 +136,9 @@
         btn.disabled = true;
         btn.textContent = 'Stopped';
         li.classList.add('left-running-stopped');
-        log(`[left running] stopped ${describePane(p, names[p.id])}\n`);
-        if (running.size === 0) remove();
+        log(`[left running] asked main to stop ${describePane(p, names[p.id])}\n`);
+        stopped.push(p);
+        if (running.size === 0) { remove(); later(() => { checkStopped(stopped.slice()); }, CHECK_AFTER_MS); }
       };
       for (const p of panes) {
         const li = el('li', 'left-running-row');
@@ -161,6 +174,27 @@
       all.focus();
     }
 
+    // Once every row is stopped, main is asked again: a pane it still runs is listed again, so it
+    // never loses its Stop button while the page said "stopped".
+    async function checkStopped(asked) {
+      let r;
+      try { r = await list(); }
+      catch (error) {
+        log(`[left running] couldn't check with main that the agents stopped: ${(error && error.message) || error}\n`);
+        return { relisted: 0, error: true };
+      }
+      if (!r || r.ok !== true || !Array.isArray(r.panes)) {
+        log(`[left running] main didn't say whether the agents stopped (${(r && r.error) || 'no answer'})\n`);
+        return { relisted: 0, error: true };
+      }
+      const still = new Set(r.panes.filter((p) => p && typeof p.id === 'string').map((p) => p.id));
+      const left = asked.filter((p) => still.has(p.id));
+      if (left.length === 0) { log(`[left running] main confirms ${asked.length} agent(s) stopped\n`); return { relisted: 0, error: false }; }
+      for (const p of left) log(`[left running] main still runs ${describePane(p, names[p.id])}; it is listed again\n`);
+      render(left);
+      return { relisted: left.length, error: false };
+    }
+
     async function show() {
       let r;
       try { r = await list(); }
@@ -181,7 +215,7 @@
       return { shown: panes.length, error: false, ids: panes.map((p) => p.id) };
     }
 
-    return { show, remove };
+    return { show, remove, checkStopped };
   }
 
   const api = { describePane, heading, createLeftRunning, createPaneNotes, NOTES_KEY };

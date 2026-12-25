@@ -211,7 +211,9 @@ test('review-diff reports the actual UTF-8 size of a saved report', async () => 
   assert.ok(result.bytes > text.length, 'multi-byte characters count as their UTF-8 bytes, not as code units');
 });
 
-function terminals({ trusted = true, write, resize, kill } = {}) {
+function terminals({ trusted = true, write, resize, kill, leftRunning = [], extraPtys = [], apps = [] } = {}) {
+  const trustedChannels = new Map();
+  const leftRunningPaneIds = new Set(leftRunning);
   const logs = [];
   const treeKills = [];
   const retired = [];
@@ -226,14 +228,14 @@ function terminals({ trusted = true, write, resize, kill } = {}) {
     admissionPtyBoundary: { writeDirect: write },
     // Records rather than throws: a throw here would be caught by pty-write's own try.
     touchPaneSession: (paneId) => touches.push(paneId),
-    ptys: new Map([[id, pane]]),
+    ptys: new Map([[id, pane], ...extraPtys.map((x) => [x, { pid: 1, resize, kill }])]),
     pendingPaneIds: new Set(),
     pendingPaneKills: new Set(),
-    startedPaneIds: new Set([id]),
-    // The panes a reload left running (not under test here).
-    leftRunningPaneIds: new Set(),
-    handleTrustedIpc() {},
-    appsPaneIds: new Map(),
+    startedPaneIds: new Set([id, ...extraPtys]),
+    // The panes a reload left running, and main's gated answer that lists them.
+    leftRunningPaneIds,
+    handleTrustedIpc: (channel, fn) => trustedChannels.set(channel, fn),
+    appsPaneIds: new Map(apps.map((x) => [x, `apps-${x}`])),
     processTree: { killTree: (pid, done) => treeKills.push({ pid, done }) },
     videoScoutRunIds: { remove() {} },
     paneStatus: { releasePane() {} },
@@ -248,8 +250,24 @@ function terminals({ trusted = true, write, resize, kill } = {}) {
     write: (data) => channels.get('pty-write')({}, { id, data }),
     resize: () => channels.get('pty-resize')({}, { id, cols: 80, rows: 24 }),
     kill: () => channels.get('pty-kill')({}, id),
+    leftRunningPaneIds,
+    listLeftRunning: () => trustedChannels.get('pty-left-running')(),
   };
 }
+
+test('pty-left-running lists only the panes a reload left running that still run, by id and apps flag alone', () => {
+  // pty1 and pty2 were running when the new page loaded; pty3 was opened by the new page; pty8 is
+  // in the list but its process has gone (no ptys entry), so it is dropped from the answer and the set.
+  const rig = terminals({ leftRunning: ['pty1', 'pty2', 'pty8'], extraPtys: ['pty2', 'pty3'], apps: ['pty2'] });
+  // The answer is built in the vm's own realm, so it is compared as JSON (the shape IPC sends).
+  const first = JSON.parse(JSON.stringify(rig.listLeftRunning()));
+  assert.deepEqual(first, { ok: true, panes: [{ id: 'pty1', apps: false }, { id: 'pty2', apps: true }] });
+  assert.ok(first.panes.every((p) => Object.keys(p).join() === 'id,apps'), 'each entry carries its id and apps flag only');
+  assert.equal(rig.leftRunningPaneIds.has('pty8'), false, 'a pane that no longer runs is dropped from the set');
+  rig.kill();
+  assert.deepEqual(JSON.parse(JSON.stringify(rig.listLeftRunning())), { ok: true, panes: [{ id: 'pty2', apps: true }] }, 'a stopped pane is no longer listed');
+  assert.equal(rig.leftRunningPaneIds.has('pty1'), false);
+});
 
 test('terminal IPC logs direct write and resize failures', () => {
   const rig = terminals({

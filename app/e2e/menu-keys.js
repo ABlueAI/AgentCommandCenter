@@ -145,7 +145,12 @@ const SCENARIO = {
         await sleep(300);
       }
       ctx.check('4: after Stop, main lists nothing left running', !!after && after.ok === true && after.panes.length === 0, JSON.stringify(after));
-      ctx.check('4: the stop is in Logs', (await m.log()).includes(`[left running] stopped ${paneName}`));
+      ctx.check('4: the stop is in Logs', (await m.log()).includes(`[left running] asked main to stop ${paneName}`));
+      // The page asks main again 3 s after the last Stop, and says what main answered.
+      const confirmEnd = Date.now() + 10000;
+      let confirmed = false;
+      while (!confirmed && Date.now() < confirmEnd) { confirmed = (await m.log()).includes('[left running] main confirms 1 agent(s) stopped'); if (!confirmed) await sleep(300); }
+      ctx.check('4: the page checked with main, and main confirms the agent stopped', confirmed);
     }
 
     const pageErrors = m.pageErrors.slice();

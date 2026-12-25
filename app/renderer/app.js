@@ -2713,9 +2713,9 @@ function startAquarium() {
   sync();
 }
 
-// The page's note of each pane's name, which a reload of this window keeps (left-running.js).
-const paneNotes = window.ccLeftRunning && typeof window.sessionStorage !== 'undefined'
-  ? window.ccLeftRunning.createPaneNotes(window.sessionStorage, (line) => appendLog(line)) : null;
+// The page's note of each pane's name, which a reload of this window keeps (left-running.js). Main
+// still gives every pane id; the note only names a pane by main's id.
+const paneNotes = window.ccLeftRunning ? window.ccLeftRunning.createPaneNotes(null, (line) => appendLog(line)) : null;
 
 async function boot() {
   // Listen before the first await: main sends its startup notices (credential store, issue #249)
@@ -2798,6 +2798,10 @@ async function boot() {
     }).show().then((r) => {
       // The notes keep only the panes still live: those main listed, and any this page has opened since.
       if (r && !r.error) paneNotes.keepOnly([...(r.ids || []), ...terms.keys()]);
+    }).catch((failure) => {
+      // A fixed line in Logs (the page's refusals echo no exception text); the error itself on the console.
+      console.error('[left running]', failure);
+      appendLog("[left running] couldn't list the agents a reload left running (an error in the page; its console has the details)\n");
     });
   } else appendLog('[left running] left-running.js or its bridge is missing; agents a reload left running are not listed\n');
   await quickLinksView.load();

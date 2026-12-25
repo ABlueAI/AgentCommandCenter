@@ -789,8 +789,9 @@ const claudeScout = createClaudeVideoScoutIpc({
 
 // Mako's own menu, with no Reload, Force Reload or Close, so Ctrl+R and Ctrl+W do nothing
 // (app/app-menu.js). Set before the window exists, so the window never gets Electron's default.
-// Real Electron always has Menu; only a test's stand-in for Electron may not, and that is said on
-// main's console, never passed over in silence.
+// Real Electron always has Menu; only a test's stand-in for Electron may not (the main-process
+// harnesses load main.js with one). That is said on main's console, never passed over; it isn't
+// queued for Logs, as those harnesses count the start-up notices a launch leaves.
 function setMakoMenu() {
   if (!Menu || typeof Menu.setApplicationMenu !== 'function' || typeof Menu.buildFromTemplate !== 'function') {
     console.error('[main] menu: this Electron has no Menu, so Mako\'s menu was not set (Ctrl+R and Ctrl+W keep Electron\'s default)');
@@ -859,8 +860,9 @@ function createWindow() {
   win.webContents.on('did-navigate', (_event, url) => {
     if (url !== ENTRY_URL) return;
     ptyRendererUnavailable = false;
-    // A new page has no pane for any process still running: those were the last page's (a reload,
-    // or a renderer that crashed and came back). It asks for them once at start (pty-left-running).
+    // A new page has no pane for any process still running: those were the last page's. Mako's menu
+    // has no Reload now, so this guards a reload some other way (none is known in Mako today). The
+    // page asks for them once at start (pty-left-running).
     leftRunningPaneIds.clear();
     for (const id of ptys.keys()) leftRunningPaneIds.add(id);
   });
@@ -4193,7 +4195,6 @@ function finishPendingPaneKill(pane) {
 // stay alive across both (#331), and main's pane-ID sequence keeps counting, so no ID is reused.
 function retirePtyPane(id, stopReason) {
   startedPaneIds.delete(id);
-  leftRunningPaneIds.delete(id);
   // S96: an apps pane's list goes at once, so the guard refuses any call still in flight.
   releaseAppsPane(id);
   const p = ptys.get(id);
