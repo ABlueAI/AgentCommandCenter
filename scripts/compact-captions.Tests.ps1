@@ -52,6 +52,21 @@ Describe 'ConvertTo-CompactCaptions: one caption on one line' {
         (ConvertTo-CompactCaptions -Text $srt).Text | Should BeExactly "[00:00:01-00:00:02] One.`n[00:00:03-00:00:04] Two."
     }
 
+    It 'keeps a cue whole when a space-only or blank line follows its time line (YouTube auto-captions)' {
+        $srt = "1`n00:00:00,080 --> 00:00:02,430`n `nhello everyone`n`n2`n00:00:02,430 --> 00:00:04,000`n`nand welcome`n`n"
+        (ConvertTo-CompactCaptions -Text $srt).Text | Should BeExactly "[00:00:00-00:00:02] hello everyone`n[00:00:02-00:00:04] and welcome"
+    }
+
+    It 'reads a time line with an invisible character before it (stripped later, never hiding a cue)' {
+        $srt = "1`n" + [char]0x200B + [char]0xFEFF + "00:00:01,000 --> 00:00:02,000`nOne.`n"
+        (ConvertTo-CompactCaptions -Text $srt).Text | Should BeExactly '[00:00:01-00:00:02] One.'
+    }
+
+    It 'keeps a caption whose words are only a number, and drops caption numbers' {
+        $srt = "1`n00:00:01,000 --> 00:00:02,000`n42`n`n2`n00:00:03,000 --> 00:00:04,000`nYes.`n7`n"
+        (ConvertTo-CompactCaptions -Text $srt).Text | Should BeExactly "[00:00:01-00:00:02] 42`n[00:00:03-00:00:04] Yes. 7"
+    }
+
     It 'skips a caption with no words' {
         $srt = "1`n00:00:01,000 --> 00:00:02,000`n`n2`n00:00:03,000 --> 00:00:04,000`n   `n`n3`n00:00:05,000 --> 00:00:06,000`nWords.`n"
         $r = ConvertTo-CompactCaptions -Text $srt
@@ -98,8 +113,26 @@ Describe 'ConvertTo-CompactCaptions: one caption on one line' {
         (($lines | ForEach-Object { $_.Substring(20) }) -join ' ') | Should BeExactly $long
     }
 
+    It 'cuts a run with no spaces at the line length, never between the halves of an emoji' {
+        $run = 'a' * 2500
+        $lines = (ConvertTo-CompactCaptions -Text "1`n00:00:01,000 --> 00:00:02,000`n$run`n").Text -split "`n"
+        $lines.Count | Should Be 2
+        foreach ($l in $lines) { ($l.Length -le 1900) | Should Be $true }
+        # An emoji (two UTF-16 units) right where the cut falls: 1879 + 1 + 1 would split it.
+        $emoji = [char]::ConvertFromUtf32(0x1F600)
+        $text = ('b' * 1879) + $emoji + ('c' * 50)
+        $pieces = (ConvertTo-CompactCaptions -Text "1`n00:00:01,000 --> 00:00:02,000`n$text`n").Text -split "`n"
+        foreach ($l in $pieces) {
+            ($l.Length -le 1900) | Should Be $true
+            [char]::IsHighSurrogate($l[$l.Length - 1]) | Should Be $false
+            [char]::IsLowSurrogate($l[20]) | Should Be $false
+        }
+        (($pieces | ForEach-Object { $_.Substring(20) }) -join '') | Should BeExactly $text
+    }
+
     It 'refuses captions without a time line, and a file with no captions' {
-        { ConvertTo-CompactCaptions -Text "fake media bytes" } | Should Throw 'caption 1 has no time line'
+        { ConvertTo-CompactCaptions -Text "fake media bytes" } | Should Throw 'line 1 comes before any time line'
+        { ConvertTo-CompactCaptions -Text "1`n2`n00:00:01,000 --> 00:00:02,000`nx`n" } | Should Throw 'line 2 comes before any time line'
         { ConvertTo-CompactCaptions -Text "" } | Should Throw 'found no captions with words'
     }
 }
@@ -137,6 +170,17 @@ Describe 'New-SpotlightedTranscript -Compact: the marked copy fits what the Gemi
         $r.PromptLine | Should Not Match '@'
     }
 
+    It 'a four-hour file, packed, still fits once marked: at most 2,000 lines, each under 2,000 characters, ending with caption 4800' {
+        $big = Join-Path $dir 'Four_Hours.en.srt'
+        [System.IO.File]::WriteAllText($big, (New-SrtText -Count 4800), (New-Object System.Text.UTF8Encoding($false)))
+        $m = New-SpotlightedTranscript -File (Get-Item -LiteralPath $big) -Compact
+        $lines = [System.IO.File]::ReadAllText($m.File.FullName).TrimEnd("`n") -split "`n"
+        ($lines.Count -le 2000) | Should Be $true
+        (($lines | Measure-Object -Property Length -Maximum).Maximum -lt 2000) | Should Be $true
+        $lines[-1] | Should BeExactly "[END-UNTRUSTED-$($m.Tag)]"
+        $lines[-2] | Should Match ('Caption' + [char]0x02C6 + 'number' + [char]0x02C6 + '4800' + [char]0x02C6)
+    }
+
     It 'leaves the captions themselves as they were' {
         [System.IO.File]::ReadAllText($srt) | Should Match '^1\r\n00:00:00,000 --> 00:00:03,000'
     }
@@ -157,7 +201,7 @@ Describe 'Assert-GeminiCliFileSize: refused before the paid call when the CLI wo
     It 'refuses one byte more, in plain words, as a refusal' {
         $threw = $null
         try { [void](Assert-GeminiCliFileSize -File (New-SizedFile 'over-limit.mp4' (20MB + 1))) } catch { $threw = $_.Exception.Message }
-        $threw | Should Match "^Refusing: 'over-limit\.mp4' is 20 MB, and the Gemini CLI attaches files only up to 20 MB"
+        $threw | Should Match "^Refusing: 'over-limit\.mp4' is 20\.1 MB, and the Gemini CLI attaches files only up to 20 MB"
         $threw | Should Match 'Nothing was sent to Gemini\.'
         Resolve-ManifestFailureClass -Message $threw | Should Be 'refused'
     }

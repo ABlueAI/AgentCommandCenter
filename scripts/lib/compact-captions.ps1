@@ -29,7 +29,9 @@ $script:GeminiCliMaxFileBytes = 20 * 1024 * 1024
 $script:CompactCaptionsMaxLines = 1990
 $script:CompactCaptionsMaxLineChars = 1900
 
-$script:CaptionTimeLine = '^\s*(\d{1,3}):([0-5]\d):([0-5]\d)[,.](\d{1,3})\s*-->\s*(\d{1,3}):([0-5]\d):([0-5]\d)[,.](\d{1,3})'
+# Leading space or invisible format characters (zero-width, U+FEFF) are allowed before the times:
+# they are stripped later, and must not hide a cue.
+$script:CaptionTimeLine = '^[\s\p{Cf}]*(\d{1,3}):([0-5]\d):([0-5]\d)[,.](\d{1,3})\s*-->\s*(\d{1,3}):([0-5]\d):([0-5]\d)[,.](\d{1,3})'
 
 function Format-CaptionTime {
     param([Parameter(Mandatory)][int]$Seconds)
@@ -68,28 +70,48 @@ function ConvertTo-CompactCaptions {
     )
     if ($MaxLines -lt 1 -or $MaxLineChars -lt 40) { throw 'ConvertTo-CompactCaptions: the line budget is too small.' }
     $norm = ($Text -replace "`r`n", "`n") -replace "`r", "`n"
-    $blocks = [regex]::Split($norm.Trim(), '\n(?:[ \t]*\n)+')
 
+    # Each time line starts a cue, and every other line with words joins the cue above it, so a blank
+    # or space-only line inside a cue (YouTube's auto-captions have them) never splits it. A caption
+    # number just before a time line is dropped. Only words before the first time line refuse.
     $entries = New-Object System.Collections.Generic.List[object]
-    $blockNo = 0
-    foreach ($block in $blocks) {
-        if ([string]::IsNullOrWhiteSpace($block)) { continue }
-        $blockNo++
-        $lines = $block -split "`n"
-        $timeAt = -1
-        for ($i = 0; $i -lt [Math]::Min(2, $lines.Count); $i++) {
-            if ($lines[$i] -match $script:CaptionTimeLine) { $timeAt = $i; break }
+    $current = $null
+    $pending = $null
+    $lineNo = 0
+    foreach ($raw in ($norm -split "`n")) {
+        $lineNo++
+        if ($raw -match $script:CaptionTimeLine) {
+            if ($current) { $entries.Add($current) }
+            $start = [int]$Matches[1] * 3600 + [int]$Matches[2] * 60 + [int]$Matches[3]
+            $end = [int]$Matches[5] * 3600 + [int]$Matches[6] * 60 + [int]$Matches[7]
+            $current = [pscustomobject]@{ Start = $start; End = $end; Words = New-Object System.Collections.Generic.List[string] }
+            $pending = $null
+            continue
         }
-        if ($timeAt -lt 0) {
-            throw "Video Scout could not read the captions: caption $blockNo has no time line (such as `"00:00:01,000 --> 00:00:04,000`"). The captions were not sent to Gemini."
+        $line = $raw.Trim()
+        if (-not $line) { continue }
+        # A bare number may be the next caption's number: hold it until the next line says.
+        if ($null -ne $pending) {
+            if ($current) { $current.Words.Add($pending) }
+            else { throw "Video Scout could not read the captions: line $lineNo comes before any time line (such as `"00:00:01,000 --> 00:00:04,000`"). The captions were not sent to Gemini." }
+            $pending = $null
         }
-        $start = [int]$Matches[1] * 3600 + [int]$Matches[2] * 60 + [int]$Matches[3]
-        $end = [int]$Matches[5] * 3600 + [int]$Matches[6] * 60 + [int]$Matches[7]
-        $words = (($lines | Select-Object -Skip ($timeAt + 1)) -join ' ').Trim()
-        $words = [regex]::Replace($words, '[ \t]+', ' ')
-        if (-not $words) { continue }
-        $entries.Add([pscustomobject]@{ Start = $start; End = $end; Text = $words })
+        if ($line -match '^\d+$') { $pending = $line; continue }
+        if (-not $current) {
+            throw "Video Scout could not read the captions: line $lineNo comes before any time line (such as `"00:00:01,000 --> 00:00:04,000`"). The captions were not sent to Gemini."
+        }
+        $current.Words.Add($line)
     }
+    if ($current) {
+        if ($null -ne $pending) { $current.Words.Add($pending) }
+        $entries.Add($current)
+    }
+    $kept = New-Object System.Collections.Generic.List[object]
+    foreach ($c in $entries) {
+        $words = [regex]::Replace(($c.Words -join ' ').Trim(), '[ \t]+', ' ')
+        if ($words) { $kept.Add([pscustomobject]@{ Start = $c.Start; End = $c.End; Text = $words }) }
+    }
+    $entries = $kept
     if ($entries.Count -eq 0) {
         throw 'Video Scout found no captions with words in the captions file. The captions were not sent to Gemini.'
     }
@@ -150,7 +172,8 @@ function Assert-GeminiCliFileSize {
     if (-not $File.Exists) { throw "Video Scout could not find '$($File.Name)' to check its size. Nothing was sent to Gemini." }
     $bytes = [int64]$File.Length
     if ($bytes -gt $script:GeminiCliMaxFileBytes) {
-        $mb = [Math]::Round($bytes / 1MB, 1)
+        # Rounded up, so a file just over the limit never reads as "20 MB".
+        $mb = [Math]::Ceiling($bytes / 1MB * 10) / 10
         throw "Refusing: '$($File.Name)' is $mb MB, and the Gemini CLI attaches files only up to 20 MB (it would send the request without the file). Nothing was sent to Gemini. Use a shorter video, a transcript pass, or a YouTube link in video mode, which goes to Gemini without a download."
     }
     $bytes

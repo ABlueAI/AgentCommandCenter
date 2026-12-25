@@ -774,7 +774,11 @@ try {
 
     Write-Host 'Feeding to Gemini...' -ForegroundColor Cyan
     Write-Host (Resolve-MediaResolutionLog -MediaResolution $MediaResolution -Route 'cli') -ForegroundColor Yellow
-    $reportCollector = New-BoundedReportCollector
+    # Room is kept for the covered-range line the report opens with, so the saved report stays
+    # within the collector's limit (the Library refuses a longer one).
+    $reportCollector = if ($captionsCoverage) {
+        New-BoundedReportCollector -Limit ($script:BoundedReportDefaultLimit - $captionsCoverage.Length - 2)
+    } else { New-BoundedReportCollector }
     $feedExit = 0
     $stderrTail = ''
     Invoke-VideoScoutProcess -Executable $geminiExe -Arguments $geminiArgs -WorkingDirectory $runDir `
