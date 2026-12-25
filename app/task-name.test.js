@@ -197,7 +197,10 @@ async function testRendererLaunch() {
     assert(text.includes("$Task -cmatch '^(con|prn|aux|nul|com[0-9]|lpt[0-9])\\z'"),
       `${name} refuses the Windows device names validateTask refuses`);
   }
-  for (const name of ['new-agent.sh', 'remove-agent.sh']) {
+  // remove-agent.sh is gone: removing a worktree goes only through remove-agent.ps1's checks.
+  assert(!fs.existsSync(path.join(scriptsDir, 'remove-agent.sh')),
+    'scripts/remove-agent.sh stays removed (it skipped remove-agent.ps1\'s checks and had --force)');
+  for (const name of ['new-agent.sh']) {
     const text = fs.readFileSync(path.join(scriptsDir, name), 'utf8');
     const chars = /task_chars='([^']*)'/.exec(text);
     const expected = 'abcdefghijklmnopqrstuvwxyz0123456789_';
