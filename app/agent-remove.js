@@ -10,7 +10,9 @@
 //      Mako's worktrees root, with no link or junction anywhere between the root and the folder;
 //   2. the folder is registered in the repository's `git worktree list`, and its Git directory is
 //      the repository's own (an agent can't repoint its `.git` file at a Git directory it wrote);
-//   3. no submodule, and Git has not locked the worktree;
+//   3. no submodule, no other repository in any folder below the top (a `.git` file or folder: its
+//      commits live only there; scripts/remove-agent.ps1 refuses it too), and Git has not locked
+//      the worktree;
 //   4. no uncommitted or untracked file, and no file Git ignores other than packages, caches and log
 //      files (a .env, media/, out/, dist/, build/, logs/ or a nested worktree would be lost without a
 //      word: Git names an ignored folder once and nobody looks inside it);
@@ -162,10 +164,22 @@ function checkNoLinkBetween(root, dir, { fsImpl = nodeFs, pathImpl = nodePath } 
  * Every link or junction inside `dir` (relative paths, with "/" separators), found without ever
  * following one. A folder is entered only when lstat says it is a real folder.
  */
-async function findLinks(dir, { fsImpl = nodeFs, pathImpl = nodePath, maxEntries = MAX_WALK_ENTRIES } = {}) {
+async function findLinks(dir, opts = {}) {
+  return (await walkTree(dir, opts)).links;
+}
+
+/**
+ * The same walk, also naming every folder below the top that holds a `.git` file or folder (any
+ * case, as Windows reads it): another repository, cloned into an ignored folder such as .cache/ or
+ * made with `git init` in a tracked one. Its commits live only in that folder; the worktree's own
+ * status and history never see them, so Remove must refuse it by name (as scripts/remove-agent.ps1
+ * does), before anything is cut. The top's own `.git` is the worktree's and is not counted.
+ */
+async function walkTree(dir, { fsImpl = nodeFs, pathImpl = nodePath, maxEntries = MAX_WALK_ENTRIES } = {}) {
   // fs.promises, so a large worktree (a real node_modules) doesn't freeze Mako's window while it is read.
   const fsp = fsImpl.promises;
   const links = [];
+  const nested = [];
   const stack = [''];
   let seen = 0;
   while (stack.length) {
@@ -174,6 +188,7 @@ async function findLinks(dir, { fsImpl = nodeFs, pathImpl = nodePath, maxEntries
     let entries;
     try { entries = await fsp.readdir(abs, { withFileTypes: true }); }
     catch (e) { refuse(`Not removed: the folder ${abs} could not be read (${(e && e.code) || 'error'}).`); }
+    if (rel && entries.some((ent) => ent.name.toLowerCase() === '.git')) nested.push(rel);
     for (const ent of entries) {
       seen += 1;
       if (seen > maxEntries) refuse(`Not removed: the worktree has more than ${maxEntries} files and folders, more than Mako checks for links.`);
@@ -187,7 +202,12 @@ async function findLinks(dir, { fsImpl = nodeFs, pathImpl = nodePath, maxEntries
       else if (st.isDirectory()) stack.push(childRel);
     }
   }
-  return links;
+  return { links, nested: nested.sort() };
+}
+
+function nestedRefusal(nested, worktree) {
+  return `Not removed: the worktree has another repository inside it (${listed(nested)}), so nothing was removed or cut. `
+    + `Its commits live only in that folder, and Mako can't check them. Move that folder out of the worktree, then remove the agent again. Worktree: ${worktree}`;
 }
 
 /**
@@ -502,7 +522,8 @@ async function run({
   // The links, and which of them Git tracks (or reads through as a tracked folder: Git for Windows
   // sees a junction's files as tracked paths under it, as CI showed). Either way Git would be handed it.
   const walk = async () => {
-    const found = await findLinks(worktree, { fsImpl, pathImpl });
+    const { links: found, nested } = await walkTree(worktree, { fsImpl, pathImpl });
+    if (nested.length) refuse(nestedRefusal(nested, worktree));
     const tracked = found.length ? new Set((await inTree(['ls-files', '-z'])).split('\0').filter(Boolean)) : new Set();
     const trackedDirs = new Set();
     for (const t of tracked) { for (let i = t.indexOf('/'); i > 0; i = t.indexOf('/', i + 1)) trackedDirs.add(t.slice(0, i)); }
@@ -616,6 +637,6 @@ async function checkOld({
 
 module.exports = {
   MAX_UNMERGED_COMMITS, MAX_WALK_ENTRIES, MERGED_LIST_AGE_TEXT, INTERRUPTED_NOTE,
-  removeRecordedAgent, findLinks, isStrictlyInside, checkNoLinkBetween, unlinkOnly, restoreLinks,
+  removeRecordedAgent, findLinks, walkTree, isStrictlyInside, checkNoLinkBetween, unlinkOnly, restoreLinks,
   checkNotHeld, isDisposableIgnored, lockedWorktrees, byHandSteps, checkOldAgentFolder, ignoredDigest,
 };

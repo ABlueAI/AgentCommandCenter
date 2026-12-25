@@ -617,6 +617,52 @@ function deps(record, over = {}) {
       assert(/more than 1 files and folders/.test(msg), 'findLinks refuses past its entry limit');
     }
 
+    // Another repository inside the worktree (as scripts/remove-agent.ps1 refuses it): its commits
+    // live only in its own folder, so it is refused by name, before any link is cut.
+    {
+      const innerCommit = (dir) => {
+        runGit(['init', '-q', '-b', 'main', dir], top);
+        runGit(['-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'work only here'], dir);
+        return runGit(['rev-parse', 'HEAD'], dir).trim();
+      };
+      // 1. A clone in an ignored tool cache (.cache/ is ignored, and its own name is disposable).
+      const a = makeAgent();
+      const inner = path.join(a.worktree, '.cache', 'inner');
+      fs.mkdirSync(inner, { recursive: true });
+      const sha = innerCommit(inner);
+      const res = await rm.removeRecordedAgent(deps(a));
+      assert(res.ok === false && /another repository inside it \(\.cache\/inner\)/.test(res.error) && /nothing was removed or cut/.test(res.error),
+        `a repository in an ignored .cache folder is refused by name (got ${res.error || JSON.stringify(res)})`);
+      assert(fs.existsSync(a.worktree) && runGit(['rev-parse', 'HEAD'], inner).trim() === sha, 'its folder and the commit made only there are kept');
+      assert(fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink(), 'and no link was cut');
+      // 2. `git init` in a folder the worktree tracks, with the agent's commit merged.
+      fs.rmSync(path.join(a.worktree, '.cache'), { recursive: true, force: true });
+      fs.mkdirSync(path.join(a.worktree, 'src'));
+      fs.writeFileSync(path.join(a.worktree, 'src', 'a.txt'), 'a');
+      runGit(['add', 'src'], a.worktree);
+      runGit(['commit', '-q', '-m', 'src'], a.worktree);
+      const head = runGit(['rev-parse', 'HEAD'], a.worktree).trim();
+      innerCommit(path.join(a.worktree, 'src'));
+      const tracked = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head] }));
+      assert(tracked.ok === false && /another repository inside it \(src\)/.test(tracked.error) && fs.existsSync(path.join(a.worktree, 'src', '.git')),
+        `a repository made with git init in a tracked folder is refused by name, and kept (got ${tracked.error || JSON.stringify(tracked)})`);
+      fs.rmSync(path.join(a.worktree, 'src', '.git'), { recursive: true, force: true });
+      // 3. A `.git` file (a linked worktree or a submodule's pointer) counts too, any case, and every one is named.
+      fs.mkdirSync(path.join(a.worktree, '.cache', 'clip'), { recursive: true });
+      fs.writeFileSync(path.join(a.worktree, '.cache', 'clip', '.git'), 'gitdir: /elsewhere\n');
+      fs.mkdirSync(path.join(a.worktree, '.cache', 'two', '.GIT'), { recursive: true });
+      const walked = await rm.walkTree(a.worktree);
+      assert(JSON.stringify(walked.nested) === JSON.stringify(['.cache/clip', '.cache/two']) && walked.links.includes('node_modules'),
+        `the walk names every folder below the top that holds a .git file or folder, and still lists the links (got ${JSON.stringify(walked)})`);
+      assert(JSON.stringify((await rm.walkTree(path.join(a.worktree, '.cache', 'clip'))).nested) === '[]', "the top's own .git is not counted");
+      const both = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head] }));
+      assert(both.ok === false && /another repository inside it \(\.cache\/clip, \.cache\/two\)/.test(both.error) && fs.existsSync(a.worktree) && fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink(),
+        `a .git file and a .GIT folder in an ignored cache are both named, nothing cut (got ${both.error || JSON.stringify(both)})`);
+      fs.rmSync(path.join(a.worktree, '.cache'), { recursive: true, force: true });
+      const cleaned = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head] }));
+      assert(cleaned.ok === true && !fs.existsSync(a.worktree), `once the inner repositories are moved out, the agent is removed (got ${JSON.stringify(cleaned)})`);
+    }
+
     // The old path (agents made before S73, in a sibling folder <repo>-<task>): the new path's
     // refusals run before scripts/remove-agent.ps1 (checkOldAgentFolder).
     {
