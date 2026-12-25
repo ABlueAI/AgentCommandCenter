@@ -73,6 +73,8 @@ function createQuickLinksIpc(deps) {
   // The file's name and folder go back to the renderer only (Blue's own window), never into a log.
   function fileOf() {
     let full;
+    // A store without a path (or one whose getter throws) only leaves the folder out of the
+    // message; the refusal itself still goes back to the renderer.
     try { full = typeof store.configPath === 'function' ? store.configPath() : null; }
     catch { full = null; }
     if (typeof full !== 'string' || !full) return null;
@@ -85,8 +87,9 @@ function createQuickLinksIpc(deps) {
       const file = fileOf();
       if (file) reply.file = file;
     }
-    // On save, a policy refusal names the draft entry by its 0-based position.
-    if (operation === 'save' && result && Number.isInteger(result.index)
+    // A policy refusal names the entry by its 0-based position: in the draft on save, in the
+    // stored file on list and open.
+    if (result && Number.isInteger(result.index)
         && result.index >= 0 && result.index < policy.MAX_ENTRIES) {
       reply.index = result.index;
     }

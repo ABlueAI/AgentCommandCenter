@@ -75,6 +75,7 @@
     const setTimer = (deps && deps.setTimeout) || ((fn, ms) => setTimeout(fn, ms));
     const clearTimer = (deps && deps.clearTimeout) || ((handle) => clearTimeout(handle));
     let statusTimer = null;
+    let presetTimer = null;
     const makeId = (deps && deps.makeId) || (() => {
       const uuid = globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function'
         ? globalThis.crypto.randomUUID().toLowerCase()
@@ -105,6 +106,12 @@
         }, SUCCESS_CLEAR_MS);
       }
     }
+    // Blue's own typed label, quoted into the message without invisible direction or control
+    // marks, so the sentence around it reads in order.
+    function quotedLabel(label) {
+      const clean = typeof label === 'string' ? label.replace(/[\p{Bidi_Control}\p{Cc}]/gu, '').trim() : '';
+      return clean ? `"${clean.slice(0, 80)}"` : 'with no label';
+    }
     function fileText(file) {
       if (!file || typeof file.name !== 'string' || typeof file.folder !== 'string') return '';
       return `${file.name.slice(0, 260)} in ${file.folder.slice(0, 1024)}`;
@@ -116,14 +123,16 @@
       if (operation === 'Save' && result && Number.isInteger(result.index)
           && result.index >= 0 && result.index < state.draft.length) {
         const entry = state.draft[result.index];
-        const label = typeof entry.label === 'string' && entry.label.trim()
-          ? `"${entry.label.trim().slice(0, 80)}"` : 'with no label';
-        return `Not saved: link ${result.index + 1} (${label}) was refused, because ${reasonWords(safe)}. Nothing was changed.`;
+        return `Not saved: link ${result.index + 1} (${quotedLabel(entry.label)}) was refused, because ${reasonWords(safe)}. Nothing was changed.`;
       }
       if (file) {
-        return `${operation} refused: the Quick Links file ${file} can't be used, because ${reasonWords(safe)}. Nothing was changed; Mako leaves that file as it is.`;
+        const where = result && Number.isInteger(result.index) && result.index >= 0 && result.index < MAX_ENTRIES
+          ? `link ${result.index + 1} in it was refused, because ${reasonWords(safe)}`
+          : `it can't be used, because ${reasonWords(safe)}`;
+        return `${operation} refused: the Quick Links file ${file} is damaged: ${where}. Nothing was changed; Mako leaves that file as it is.`;
       }
-      return `${operation} refused — ${safe}.`;
+      const words = reasonWords(safe);
+      return words === safe ? `${operation} refused — ${safe}.` : `${operation} refused: ${words} (${safe}).`;
     }
     function announceFailure(operation, reason, result) {
       const safe = boundedReason(reason);
@@ -333,10 +342,15 @@
           button.disabled = false;
           if (opened?.ok) {
             status.textContent = 'Firefox launch requested.';
-            setTimer(() => { if (status.textContent === 'Firefox launch requested.') status.textContent = ''; }, SUCCESS_CLEAR_MS);
+            if (presetTimer !== null) clearTimer(presetTimer);
+            presetTimer = setTimer(() => {
+              presetTimer = null;
+              if (status.textContent === 'Firefox launch requested.') status.textContent = '';
+            }, SUCCESS_CLEAR_MS);
             log('[quick-links-ui] operation=preset-open result=ok\n');
           } else {
             const safe = boundedReason(opened?.error);
+            if (presetTimer !== null) { clearTimer(presetTimer); presetTimer = null; }
             status.textContent = `Firefox preset refused — ${safe}.`;
             log(`[quick-links-ui] operation=preset-open result=refused reason=${safe}\n`);
           }
@@ -391,5 +405,5 @@
     };
   }
 
-  return { createQuickLinksView, boundedReason, reasonWords, SCHEMA_VERSION, MAX_ENTRIES, BUNDLE_ENTRIES };
+  return { createQuickLinksView, boundedReason, reasonWords, REASON_WORDS, SCHEMA_VERSION, MAX_ENTRIES, BUNDLE_ENTRIES };
 });

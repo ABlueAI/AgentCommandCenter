@@ -173,7 +173,8 @@ function deferred() {
     assert(!h.view.snapshot().loaded, `the list stays unloaded after ${reason}`);
     assert(!quickLinksList.textContent.includes('No Quick Links configured'), 'a failed read is distinct from an empty list');
     eq(quickLinksStatus.getAttribute('role'), 'alert', 'list failure is announced as an alert');
-    eq(quickLinksStatus.textContent, `List refused — ${reason}.`, 'list failure shows the bounded reason');
+    assert(quickLinksStatus.textContent.startsWith('List refused') && quickLinksStatus.textContent.includes(`${reason}`),
+      `list failure shows the bounded reason (got ${JSON.stringify(quickLinksStatus.textContent)})`);
     assert(!(await h.view.save()), 'a failed list still prevents a direct Save');
     eq(h.calls.save.length, 0, 'the failed list cannot cause a write');
   }
@@ -251,7 +252,8 @@ function deferred() {
       else pending.reject(new Error('save failed'));
       assert(!(await saving), `Save returns false on ${outcome}`);
       const reason = outcome === 'refusal' ? 'write-failed' : 'ipc-failed';
-      eq(quickLinksStatus.textContent, `Save refused — ${reason}.`, 'Save failure is visible');
+      assert(quickLinksStatus.textContent.startsWith('Save refused') && quickLinksStatus.textContent.includes(reason),
+        `Save failure is visible (got ${JSON.stringify(quickLinksStatus.textContent)})`);
       assert(h.view.snapshot().managing, 'failed Save keeps the editor open');
       const [retryLabel, retryUrl, retryRemove] = quickLinksRows.children[0].children;
       assert([retryLabel, retryUrl, retryRemove, quickLinksAdd, quickLinksAddBundle, quickLinksCancel, quickLinksSave]
@@ -401,6 +403,66 @@ function deferred() {
     h.runTimers();
     eq(h.document.ids.quickLinksStatus.textContent, 'Edit links, then Save Changes or Cancel.',
       'an old timer never clears a newer message');
+  }
+
+  process.stdout.write('\nreview run 1 follow-ups (worker D item 3d)\n');
+  {
+    const { REASON_WORDS } = require('./quick-links-view');
+    const { ALLOWED_REASONS } = require('../quick-links-ipc');
+    for (const key of Object.keys(REASON_WORDS)) assert(ALLOWED_REASONS.has(key), `plain words exist only for a real reason: ${key}`);
+  }
+  {
+    const h = harness({ api: { list: async () => ({ ok: false, error: 'label-too-long', index: 3,
+      file: { name: 'quick-links.json', folder: 'D:\\made-up' } }) } });
+    await h.view.load();
+    assert(h.document.ids.quickLinksStatus.textContent.includes('link 4 in it was refused'), 'a damaged file names the bad link in it');
+  }
+  {
+    const h = harness({ api: { save: async () => ({ ok: false, error: 'url-empty', index: 9 }) } });
+    await h.view.load(); h.view.startManage(); await h.view.save();
+    eq(h.document.ids.quickLinksStatus.textContent, 'Save refused: the address is empty (url-empty).',
+      'an index outside the draft falls back to the general message');
+  }
+  {
+    const h = harness({ api: { save: async () => ({ ok: false, error: 'label-bidi-character', index: 0 }) } });
+    await h.view.load(); h.view.startManage(); h.view.updateDraft('ql-seed-a', { label: 'Ma\u202Eil\u0007' });
+    await h.view.save();
+    assert(h.document.ids.quickLinksStatus.textContent.includes('("Mail")'), 'invisible marks are left out of the quoted label');
+  }
+  {
+    const h = harness();
+    await h.view.load(); h.view.startManage();
+    const added = h.view.addBundle();
+    assert(added > 0, 'the bundle adds links');
+    h.runTimers();
+    assert(h.document.ids.quickLinksStatus.textContent.startsWith('Added '), '"Added N bundle links" stays: it is an instruction');
+    h.view.addBundle();
+    eq(h.document.ids.quickLinksStatus.textContent, 'The Mako bundle is already in your links.', 'the repeat message shows');
+    h.runTimers();
+    eq(h.document.ids.quickLinksStatus.textContent, '', 'the repeat message goes away');
+  }
+  {
+    let answer = { ok: true };
+    const h = harness({ api: {
+      listPresets: async () => ({ ok: true, presets: [{ id: 'preset-one', label: 'Example preset' }] }),
+      openPreset: async () => answer,
+    } });
+    await h.view.load();
+    const [button] = h.document.ids.quickLinksPresets.children;
+    const status = h.document.ids.quickLinksPresetsStatus;
+    await button.onclick();
+    eq(status.textContent, 'Firefox launch requested.', 'a preset launch is reported');
+    await button.onclick();
+    const live = h.timers.filter((timer) => timer.ms === 4000);
+    live[0].fn();
+    eq(status.textContent, 'Firefox launch requested.', 'the first click\'s timer does not clear the second click\'s message');
+    h.runTimers();
+    eq(status.textContent, '', 'the launch message goes away');
+    await button.onclick();
+    answer = { ok: false, error: 'firefox-not-found' };
+    await button.onclick();
+    h.runTimers();
+    assert(status.textContent.includes('firefox-not-found'), 'a preset refusal stays after the timers run');
   }
 
   process.stdout.write(`\nquick-links-view: ${passed} passed, ${failed} failed\n`);
