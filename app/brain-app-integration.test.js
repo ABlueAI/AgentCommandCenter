@@ -203,6 +203,10 @@ process.stdout.write('\nthe stage view: hide the shark (the saved view, a pick, 
   eq(V.pickerAtStart, 'stars', 'the brain tab opens the picker on the saved view');
   eq(V.showAtStart, { shark: false, glow: false, stars: true }, 'and the drawing starts with the shark and the glow hidden');
   eq(V.showAfterPick, { shark: false, glow: true, stars: true }, 'a pick reaches the drawing at once');
+  eq(V.glowAtStart, { hot: '#40a8ff', deep: '#7a3cff', core: 0 }, 'the shark starts with the saved inner glow; 0% is core 0, the glow hidden');
+  eq(V.glowSetRunning, true, 'a glow set on the Settings page is taken');
+  eq(V.glowAfterSet, { hot: '#40a8ff', deep: '#7a3cff', core: 1.13 }, 'and reaches the running drawing at once (150% of Dusk\'s 0.75)');
+  eq(V.glowStatusRunning, '', 'with no "next starts it" note, since the shark is running');
   eq(V.savesAfterPick, [{ uiSharkView: 'glow' }], 'and is saved as uiSharkView');
   assert(V.failBanner && V.failBanner.hidden === false && /Could not save the stage view/.test(V.failBanner.text), `a failed save shows the save-error banner (got ${JSON.stringify(V.failBanner)})`);
   eq(V.failLog, true, 'and Logs say which setting failed');

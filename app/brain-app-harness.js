@@ -104,9 +104,15 @@ async function open(name, settings) {
 // The stage view picker (hide the shark): the saved view reaches the renderer when it starts, a
 // pick reaches the drawing and the save, and a failed save shows the save-error banner.
 async function scenarioSharkView() {
-  await open('sharkView', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain', uiSharkView: 'stars' });
+  await open('sharkView', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain', uiSharkView: 'stars', uiSharkGlow: { hot: '#40a8ff', deep: '#7a3cff', strength: 0 } });
   const out = {};
   out.started = await run(`window.__t.waitFor(() => typeof sharkRenderer !== 'undefined' && !!sharkRenderer, 15000)`);
+  // The inner glow saved on the Settings page: the shark starts with it (0% hides it), and a change
+  // there reaches the running drawing at once.
+  out.glowAtStart = out.started ? await run(`(() => { const s = sharkRenderer.settings(); return { hot: s.hot, deep: s.deep, core: s.core }; })()`) : null;
+  out.glowSetRunning = await run(`shell ? shell.setSharkGlow({ strength: 150 }) : 'no-shell'`);
+  out.glowAfterSet = out.started ? await run(`(() => { const s = sharkRenderer.settings(); return { hot: s.hot, deep: s.deep, core: s.core }; })()`) : null;
+  out.glowStatusRunning = await run(`document.getElementById('makoSharkGlowStatus').textContent`);
   out.pickerAtStart = await run(`document.getElementById('makoStageLook').value`);
   out.showAtStart = out.started ? await run(`sharkRenderer.settings().show`) : null;
   control.saves = [];

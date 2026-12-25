@@ -20,6 +20,11 @@
 //                                still opens "What Mako knows", a pane's box stays on top and
 //                                clickable, reduced motion still holds the picture still, and the
 //                                choice holds after a restart.
+// And the shark's inner glow, set on the Settings page's real colour pickers and slider
+// (Blue, 2026-12-19: "so i can set the internal glow color and appearance to be hidden /100% transparent"):
+//   6. six-glow-dusk.png, six-settings.png, six-glow-hidden.png, six-glow-blue.png  Dusk's glow, the
+//                                Shark section at 0%, the shark with the glow hidden, and a blue glow
+//                                at 150%; each reaches the running shark, and the glow holds after a restart.
 // Every check fails the run visibly; nothing is skipped. CI runs it on Windows (the e2e job).
 
 const fs = require('fs');
@@ -336,6 +341,50 @@ const SCENARIO = {
       ctx.check('5: under reduced motion a change of view still redraws', !a.equals(b));
       ctx.check('5: under reduced motion the stars-only picture holds still', b.equals(c));
       await m.page.emulateMedia({ reducedMotion: null });
+
+      // ---- 6. the inner glow, set on the Settings page (Blue, 2026-12-19: "so i can set the
+      // internal glow color and appearance to be hidden /100% transparent") ----
+      await m.page.selectOption('#makoStageLook', 'shark');
+      await m.page.mouse.move(1, 1);
+      const glowShot = async () => { await new Promise((r) => setTimeout(r, 800)); return canvas.screenshot(cover); };
+      const before = await glowShot();
+      await shot(m, 'six-glow-dusk.png');
+      const openSettings = async () => {
+        await m.page.click('#makoSettingsOpen');
+        await m.waitFor(() => !document.getElementById('makoSettings').hidden, null, 'the Settings page', 5000);
+        await m.page.evaluate(() => document.getElementById('makoSettings-shark').scrollIntoView({ block: 'start' }));
+      };
+      const closeSettings = async () => {
+        await m.page.click('#makoSettingsClose');
+        await m.waitFor(() => document.getElementById('makoSettings').hidden, null, 'the Settings page to close', 5000);
+        await m.page.mouse.move(1, 1);
+      };
+      const core = () => m.page.evaluate(() => { const s = sharkRenderer.settings(); return { hot: s.hot, deep: s.deep, core: s.core }; });
+      await openSettings();
+      const inputs = await m.page.evaluate(() => ['makoSharkGlowHot', 'makoSharkGlowDeep', 'makoSharkGlowStrength'].map((id) => { const n = document.getElementById(id); return n ? [n.type, n.value] : null; }));
+      ctx.check('6: the Shark section has the glow\'s two colours and its strength, on Dusk\'s', JSON.stringify(inputs) === JSON.stringify([['color', '#ffb04a'], ['color', '#ff5a6a'], ['range', '100']]), JSON.stringify(inputs));
+      await m.page.fill('#makoSharkGlowStrength', '0');
+      const hidden = await m.waitFor(() => sharkRenderer.settings().core === 0, null, 'core 0', 5000).then(() => true, () => false);
+      const said = await m.page.textContent('#makoSharkGlowStrengthText');
+      ctx.check('6: strength 0 on the real slider reaches the running shark (core 0) and says hidden', hidden && said === '0% (hidden)', `${JSON.stringify(await core())} ${said}`);
+      await shot(m, 'six-settings.png');
+      await closeSettings();
+      const off = await glowShot();
+      await shot(m, 'six-glow-hidden.png');
+      ctx.check('6: with the glow at 0% the shark is drawn differently from Dusk\'s glow', !before.equals(off));
+      await openSettings();
+      await m.page.fill('#makoSharkGlowStrength', '150');
+      await m.page.fill('#makoSharkGlowHot', '#40a8ff');
+      await m.page.fill('#makoSharkGlowDeep', '#7a3cff');
+      const blue = await m.waitFor(() => { const s = sharkRenderer.settings(); return s.hot === '#40a8ff' && s.deep === '#7a3cff' && s.core === 1.13; }, null, 'the blue glow', 5000).then(() => true, () => false);
+      ctx.check('6: the colour pickers and 150% reach the running shark', blue, JSON.stringify(await core()));
+      await closeSettings();
+      const coloured = await glowShot();
+      await shot(m, 'six-glow-blue.png');
+      ctx.check('6: the blue glow is drawn differently from the hidden one', !coloured.equals(off));
+      // Back to stars only, the view 5's restart check expects.
+      await m.page.selectOption('#makoStageLook', 'stars');
+      await new Promise((r) => setTimeout(r, 400));
     }
     const pageErrors = m.pageErrors.slice();
     ctx.check('no uncaught error in the page', pageErrors.length === 0, pageErrors.join(' | '));
@@ -350,6 +399,11 @@ const SCENARIO = {
       const held = await m2.waitFor(() => typeof sharkRenderer !== 'undefined' && !!sharkRenderer && document.getElementById('makoStageLook').value === 'stars'
         && sharkRenderer.settings().show.shark === false && sharkRenderer.settings().show.glow === false, null, 'the saved view', STEP_MS).then(() => true, () => false);
       ctx.check('5: after a restart the brain tab opens on stars only, and the shark is drawn that way', held);
+      let glow = null;
+      try { glow = ctx.readSettings().uiSharkGlow; } catch (e) { glow = `unreadable: ${e.message}`; }
+      ctx.check('6: settings.json holds the blue glow at 150%', JSON.stringify(glow) === JSON.stringify({ hot: '#40a8ff', deep: '#7a3cff', strength: 150 }), JSON.stringify(glow));
+      const glowHeld = await m2.waitFor(() => { const s = sharkRenderer.settings(); return s.hot === '#40a8ff' && s.deep === '#7a3cff' && s.core === 1.13; }, null, 'the saved glow', STEP_MS).then(() => true, () => false);
+      ctx.check('6: after a restart the shark is drawn with the saved glow', glowHeld);
       ctx.check('no uncaught error in the page after the restart', m2.pageErrors.length === 0, m2.pageErrors.join(' | '));
       await m2.close();
     }

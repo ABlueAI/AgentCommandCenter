@@ -518,7 +518,7 @@ function validateVideoUrl(url) {
 const SETTING_KEYS = new Set([
   'projectsRoot', 'selectedRepo', 'theme', 'ttsVoice', 'ttsSpeed', 'authority',
   'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince', 'uiSharkFrameRate', 'uiSharkView', 'agentGroupsOpen',
-  'railFavourites',
+  'railFavourites', 'uiSharkGlow',
 ]);
 // S73: which collapsed groups of the agent list are open (app/renderer/agent-list.js GROUP_ORDER).
 const AGENT_LIST_GROUPS = ['automatic', 'other', 'finished'];
@@ -532,6 +532,16 @@ function validRailFavourites(v) {
   return Array.isArray(v) && v.length <= 64
     && v.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 1024)
     && new Set(v).size === v.length;
+}
+// The shark's inner glow: its centre and edge colours and its strength, 0 to 200 percent of Dusk's
+// (the same shape as validSharkGlow in app/renderer/shell-nav.js). Checked when it is saved, not
+// when settings.json is read: like the shark's other look keys, a bad hand edit there falls back
+// to Dusk's glow in the renderer with a Logs line, and never stops the rest of Mako reading the file.
+function validSharkGlow(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 3
+    && typeof v.hot === 'string' && /^#[0-9a-f]{6}$/.test(v.hot)
+    && typeof v.deep === 'string' && /^#[0-9a-f]{6}$/.test(v.deep)
+    && Number.isInteger(v.strength) && v.strength >= 0 && v.strength <= 200;
 }
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 const defaultSettings = () => ({ projectsRoot: DEFAULT_PROJECTS_ROOT, selectedRepo: '' });
@@ -1495,6 +1505,9 @@ handleTrustedIpc('save-settings', async (partial) => {
       (char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
     const suffix = unknownKey.length > 80 ? ' (truncated)' : '';
     throw new Error(reportIpcRefusal('save-settings', `unknown-setting ${name}${suffix}`));
+  }
+  if (Object.hasOwn(partial, 'uiSharkGlow') && !validSharkGlow(partial.uiSharkGlow)) {
+    throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
   }
   const file = settingsPath();
   const current = readSettings(file);

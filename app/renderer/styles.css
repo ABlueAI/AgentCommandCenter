@@ -566,6 +566,11 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-check[hidden] { display: none; }
 .mk-field { display: flex; align-items: center; gap: 8px; margin: 8px 0; font: 500 13.5px/20px var(--mk-sans); }
 .mk-field select:focus-visible { outline: 2px solid var(--mk-focus, var(--accent-2)); outline-offset: 2px; }
+/* The shark's glow controls: the colour swatch shows the colour itself (the plain input style's
+   padding left no room for it), and the slider keeps the focus ring. */
+.mk-field input[type="color"] { width: 48px; height: 30px; padding: 2px; cursor: pointer; }
+.mk-field input[type="range"] { padding: 0; border: 0; background: transparent; width: 220px; }
+.mk-field input[type="color"]:focus-visible, .mk-field input[type="range"]:focus-visible { outline: 2px solid var(--mk-focus, var(--accent-2)); outline-offset: 2px; }
 .mk-shortcuts { border-collapse: collapse; font: 400 13.5px/20px var(--mk-sans); }
 .mk-shortcuts th, .mk-shortcuts td { text-align: left; padding: 4px 16px 4px 0; border-bottom: 1px solid var(--mk-line, var(--border)); }
 .mk-shortcuts th { font: 600 11px/14px var(--mk-sans); letter-spacing: 0.12em; text-transform: uppercase; color: var(--mk-ink-faint, var(--muted)); }
