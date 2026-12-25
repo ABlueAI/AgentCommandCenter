@@ -313,6 +313,24 @@ const LEDGER = 'admission-ledger.json';
     assert(listed.length === 2, 'worktree IPC parses named and detached entries, including a path with spaces');
   }
 
+  // Worker F queue item 8: a Git failure is a refused invoke, never an empty list that the window
+  // would show as "No active agents".
+  {
+    const r = await bootMain({}, { execFile(command, args, options, callback) {
+      const error = Object.assign(new Error('git failed'), { code: 128, stderr: 'fatal: not a git repository' });
+      callback(error, '', 'fatal: not a git repository');
+    } });
+    const { handled, webContents } = r.record;
+    const trusted = { sender: webContents, senderFrame: webContents.mainFrame };
+    let refusal = null;
+    let answer;
+    try { answer = await handled.get('list-worktrees')(trusted, r.userDataDir); } catch (err) { refusal = err; }
+    assert(answer === undefined && refusal && /^list-worktrees refused: exit-128/.test(refusal.message),
+      `a failed git worktree list rejects the invoke with its reason, not [] (got ${refusal ? refusal.message : JSON.stringify(answer)})`);
+    assert(r.record.sent.some((line) => /^list-worktrees refused: exit-128/.test(line)), 'and the reason reaches the window and Logs');
+    assert(/exit-128: fatal: not a git repository/.test(refusal.message), `the refusal carries Git's own words (got ${refusal.message})`);
+  }
+
   // Issue #520: an unreadable projects folder still gives an empty list (the window opens), but the
   // reason reaches the window and Logs instead of being swallowed.
   {

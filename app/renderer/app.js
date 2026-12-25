@@ -3548,6 +3548,8 @@ function renderAgentList() {
     gap.textContent = state.agentPrsNote;
     list.appendChild(gap);
   }
+  // The last good list stays on screen after a failed refresh, under the failure's note.
+  if (agentRefreshFailedFor) list.appendChild(agentRefreshFailedNote('agent-prs-note muted'));
   const AL = window.ccAgentList;
   const model = agentListModel();
   const live = document.createElement('div');
@@ -3661,6 +3663,7 @@ function renderAgentGrid() {
   const AL = window.ccAgentList;
   const model = agentListModel();
   grid.style.setProperty('--agent-live-max', String(window.ccAgentList.MAX_VISIBLE_LIVE));
+  if (agentRefreshFailedFor) grid.appendChild(agentRefreshFailedNote('empty muted'));
   if (model.live.length === 0) {
     const none = document.createElement('div');
     none.className = 'empty muted';
