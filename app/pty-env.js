@@ -78,6 +78,10 @@ const GEMINI_ENV_KEY = 'GEMINI_API_KEY';
 // inherited spelling can supply it; emitted only for a fenced pane and only with one of the two values
 // main can issue. Any other value is simply not emitted, and the hook refuses WebFetch on a missing mode.
 const WEBFETCH_MODE_ENV_KEY = CONTROLLED_WEBFETCH.modeEnvKey;
+// The page reader alone: Claude Code keeps an over-long MCP result in its context, cut, instead of in
+// a file outside the fence (see buildMainIssuedEnv). Emitted, and so reserved, only for that pane.
+const LARGE_OUTPUT_FILES_ENV_KEY = 'ENABLE_MCP_LARGE_OUTPUT_FILES';
+const LARGE_OUTPUT_FILES_OFF = '0';
 const WEBFETCH_MODE_VALUES = Object.freeze([CONTROLLED_WEBFETCH.origin, CONTROLLED_WEBFETCH.disabledMode]);
 
 function foldAsciiWindowsEnvName(name) {
@@ -167,6 +171,13 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
   }
   if (fencedRole === true && typeof pageReaderPolicy === 'string' && pageReaderPolicy !== '') {
     mainIssued[POLICY_ENV_KEY] = pageReaderPolicy;
+    // Worker F item 4c: a very long page. Claude Code (2.1.358, read from its own cli.js) saves an MCP
+    // result over about half its MAX_MCP_OUTPUT_TOKENS (25,000) to a file under its own projects
+    // folder and tells the model to Read it there; the fence refuses that Read, since the file is
+    // outside the sandbox, so the page was lost. With this name set to 0 it cuts the result in place
+    // instead, at that limit, and adds its "[OUTPUT TRUNCATED ...]" notice, which the role's report
+    // then names. The fence is unchanged.
+    mainIssued[LARGE_OUTPUT_FILES_ENV_KEY] = LARGE_OUTPUT_FILES_OFF;
   }
   if (typeof roleDefinition?.roleArg === 'string' && roleDefinition.roleArg) {
     mainIssued[ROLE_ARG_ENV] = roleDefinition.roleArg;
@@ -229,6 +240,7 @@ function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv
 
 const api = {
   PANE_STATUS_ENV_KEYS,
+  LARGE_OUTPUT_FILES_ENV_KEY,
   COMPOSER_DISPATCH_ENV_KEYS,
   FENCED_ENV_ALLOWLIST,
   copyAllowedWindowsEnv,

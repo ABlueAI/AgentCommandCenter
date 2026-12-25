@@ -551,6 +551,18 @@ process.stdout.write('\n-- main-owned page-reader URL policy --\n');
     assert(!Object.keys(env).some((name) => name.toUpperCase() === key),
       'ambient validators are absent from panes without a fenced page-reader policy');
   }
+  // Worker F item 4c: the page reader keeps an over-long page in its context, cut, instead of in a
+  // file under Claude Code's own folder that the fence refuses to read (app/fence-long-page.test.js).
+  const LARGE = 'ENABLE_MCP_LARGE_OUTPUT_FILES';
+  const longAmbient = { ...baseEnv, [LARGE]: '1', [LARGE.toLowerCase()]: 'true' };
+  const reader = buildPtyEnv({ baseEnv: longAmbient, fencedRole: true, pageReaderPolicy: policy });
+  assert(reader[LARGE] === '0' && Object.keys(reader).filter((name) => name.toUpperCase() === LARGE).length === 1,
+    'a page-reader pane gets ENABLE_MCP_LARGE_OUTPUT_FILES=0 and no ambient spelling of it');
+  const otherFenced = buildPtyEnv({ baseEnv: longAmbient, fencedRole: true });
+  assert(!Object.keys(otherFenced).some((name) => name.toUpperCase() === LARGE),
+    'another fenced role gets no large-output setting (its Tier 1 allowlist leaves it out)');
+  const unfenced = buildPtyEnv({ baseEnv: { [LARGE]: '1' }, fencedRole: false, pageReaderPolicy: policy });
+  assert(unfenced[LARGE] === '1', 'an unfenced pane keeps Blue\'s own setting, if any: the change is the page reader\'s alone');
 }
 
 process.stdout.write('\n-- controlled WebFetch mode (main-issued, fenced only, exact values) --\n');
