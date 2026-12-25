@@ -307,6 +307,11 @@ async function restart(ctx) {
   ctx.check('a moved folder is found again, under the same name', found && await page(() => window.brain.byId('slot:heart').name === 'Garden notes'), await k.toast());
   await k.click('#add'); await k.click('#menu button', 'Paper boat'); await k.place('Top fin'); await k.until(() => !!window.brain.byId('slot:top')?.kids.length, undefined, 'the project');
   ctx.check('adding it again gives the same places', await same('paper-boat'));
+  // added again at another place, its small stars come along by the same offset
+  const boat0 = await page(() => JSON.stringify(window.brain.stars.filter((s) => s.root === 'paper-boat' && (s.kind === 'folder' || s.kind === 'agent')).map((s) => [s.id, s.p])));
+  await k.hit('slot:top', 'right'); await k.click('#menu button', 'Take off the map'); await k.pause(500);
+  await k.click('#add'); await k.click('#menu button', 'Paper boat'); await k.place('Low tail'); await k.until(() => !!window.brain.byId('slot:low')?.kids.length, undefined, 'the project at its new place');
+  ctx.check('a project added again at another place brings its small stars along', await page((b) => { const d = [-1.9 + 0.20, -1.15 - 0.60, 0.2 - 0.02]; const old = JSON.parse(b); return old.length > 0 && old.every(([id, p]) => { const s = window.brain.byId(id); return s && s.p.every((v, i) => Math.abs(v - (p[i] + d[i])) < 1e-3); }); }, boat0));
   // ---- move and swap: a project's small stars move with it by the same offset, and it holds after a restart
   const at0 = await page(() => JSON.stringify(window.brain.stars.filter((s) => s.root === 'lighthouse' && s.kind !== 'project' && s.kind !== 'file').map((s) => [s.id, s.p])));
   await k.hit('slot:head', 'right'); await k.click('#menu button', 'Move to…'); await k.click('#menu button', 'Tail (swap with Blank page)'); await k.pause(600);
@@ -347,8 +352,9 @@ async function edges(ctx) {
   const held = await page(() => window.brain.page.body.dataset.fps === undefined);
   await page(() => window.brain.resume());
   ctx.check('pause stops drawing and resume starts it again', held && await k.until(() => window.brain.page.body.dataset.fps !== undefined, undefined, 'the map to draw again'));
-  const lostOk = await page(async () => { const c = window.brain.page.root.querySelector('canvas'), x = (c.getContext('webgl2') || c.getContext('webgl')).getExtension('WEBGL_lose_context'); if (!x) return 'no WEBGL_lose_context'; x.loseContext(); await new Promise((r) => setTimeout(r, 600)); delete window.brain.page.body.dataset.fps; await new Promise((r) => setTimeout(r, 1500)); const still = window.brain.page.body.dataset.fps === undefined; x.restoreContext(); return still ? 'ok' : 'drew while lost'; });
-  ctx.check('a lost graphics context stops drawing without an error', lostOk === 'ok' && await page(() => window.brain.page.root.querySelector('#stop').hidden), lostOk);
+  const lostOk = await page(async () => { const c = window.brain.page.root.querySelector('canvas'), x = (c.getContext('webgl2') || c.getContext('webgl')).getExtension('WEBGL_lose_context'); if (!x) return 'no WEBGL_lose_context'; x.loseContext(); await new Promise((r) => setTimeout(r, 600)); delete window.brain.page.body.dataset.fps; const quietAtFirst = window.brain.page.root.querySelector('#stop').hidden; await new Promise((r) => setTimeout(r, 5200)); const still = window.brain.page.body.dataset.fps === undefined, stop = window.brain.page.root.querySelector('#stop'), again = [...stop.querySelectorAll('button')].find((b) => b.textContent === 'Try again'); if (!quietAtFirst) return 'a message at once'; if (!still) return 'drew while lost'; if (stop.hidden || !/graphics card stopped/.test(stop.textContent) || !again) return 'no message after 5 s: ' + stop.textContent; again.click(); return 'ok'; });
+  ctx.check('a lost graphics context stops drawing, says so after 5 seconds, and offers Try again', lostOk === 'ok', lostOk);
+  ctx.check('Try again brings the map back, and the message goes', await k.until(() => window.brain.page.root.querySelector('#stop').hidden, undefined, 'the message to go'));
   ctx.check('and the map draws again once it comes back', await k.until(() => window.brain.page.body.dataset.fps !== undefined, undefined, 'the map after the context came back'));
   await page(() => window.brain.setTasks([['Live task', 'working', '#3fb950', 'slot:head']]));
   ctx.check('setTasks gives the map its live tasks, and a bad list is refused', await page(() => { try { window.brain.setTasks('x'); return false; } catch { return true; } }) && !(await page(() => window.brain.page.root.querySelector('#tasks').hidden)));

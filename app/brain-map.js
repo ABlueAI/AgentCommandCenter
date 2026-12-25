@@ -116,7 +116,7 @@ const shallowFirst = (a, b) => depth(a) - depth(b) || (a < b ? -1 : a > b ? 1 : 
 const NAME = (v) => typeof v === 'string' && v.trim() !== '' && v.length <= MAX_NAME;
 
 // The page's state, checked key by key and copied, so nothing else it sends is kept.
-// -> { slots, places, names }, or throws with the reason.
+// -> { slots, places, names, last }, or throws with the reason.
 function checkState(s, rootIds) {
   if (!isObject(s) || !isObject(s.slots) || !isObject(s.places) || !isObject(s.names)) throw new Error('not a map');
   const slots = {};
@@ -141,7 +141,17 @@ function checkState(s, rootIds) {
     if (!NAME(name)) throw new Error('a name that is empty or too long');
     names[id] = name;
   }
-  return { slots, places, names };
+  // last: the place each folder last held (optional), so its saved stars move with it when it comes back elsewhere
+  const last = Object.create(null);
+  if (s.last !== undefined) {
+    if (!isObject(s.last)) throw new Error('not a map');
+    for (const [id, key] of Object.entries(s.last)) {
+      if (!rootIds.has(id)) continue; // a folder that is no longer in the settings
+      if (!SLOT_KEYS.has(key)) throw new Error('unknown place');
+      last[id] = key;
+    }
+  }
+  return { slots, places, names, last };
 }
 
 function checkRoots(roots) {
@@ -212,7 +222,11 @@ function createBrainMap(deps) {
   async function notes(dir, every = false) {
     const out = [];
     const stack = [{ rel: '', deep: 0 }];
-    let unread = 0, tooDeep = 0, links = 0;
+    let unread = 0, tooDeep = 0, links = 0, repos = 0;
+    // A plain folder never shows names from inside a git project: not its own (it became one after it
+    // was added), and not one inside it, so no untracked or ignored file's name reaches the map.
+    const isRepo = (rel) => fsp.lstat(path.join(dir, ...rel.split('/').filter(Boolean), '.git')).then(() => true, () => false);
+    if (every && await isRepo('')) throw new Error('it is a git project now: take it off the map and add it again');
     while (stack.length) {
       const { rel, deep } = stack.pop();
       let entries;
@@ -223,18 +237,19 @@ function createBrainMap(deps) {
         if (ent.isSymbolicLink()) { links++; continue; }
         const child = rel ? `${rel}/${ent.name}` : ent.name;
         if (!safeRel(child, isWin)) continue;
-        if (ent.isDirectory()) { if (deep < vaultDepth) stack.push({ rel: child, deep: deep + 1 }); else tooDeep++; }
+        if (ent.isDirectory()) { if (every && await isRepo(child)) repos++; else if (deep < vaultDepth) stack.push({ rel: child, deep: deep + 1 }); else tooDeep++; }
         else if (ent.isFile() && (every || /\.md$/i.test(ent.name))) out.push(child);
         if (out.length > vaultMax) throw new Error(`it holds more than ${vaultMax} ${every ? 'files' : 'notes'}`);
       }
     }
     // Nothing found but something left out is not an empty vault.
     if (!out.length && unread) throw new Error(`none of its ${every ? 'files' : 'notes'} could be read`);
-    if (!out.length && (links || tooDeep)) throw new Error(`no ${every ? 'file' : 'note'} in it can be reached: links to other places and very deep folders are left out`);
+    if (!out.length && (links || tooDeep || repos)) throw new Error(`no ${every ? 'file' : 'note'} in it can be reached: links to other places and very deep folders are left out`);
     const n = (count, one, many) => (count ? [`${count} ${count === 1 ? one : many}`] : []);
     return { names: out, notes: [...n(unread, 'folder in it could not be read.', 'folders in it could not be read.'),
       ...n(tooDeep, 'folder is too many levels down and is left off.', 'folders are too many levels down and are left off.'),
-      ...n(links, 'link to another place is not followed.', 'links to other places are not followed.')] };
+      ...n(links, 'link to another place is not followed.', 'links to other places are not followed.'),
+      ...n(repos, 'git project inside it is left off: add it as a project of its own.', 'git projects inside it are left off: add each as a project of its own.')] };
   }
   async function realFolder(dir) {
     if (isNetworkPath(dir) || !path.isAbsolute(dir)) throw new Error('it is not a folder on this PC');
@@ -294,7 +309,7 @@ function createBrainMap(deps) {
         return { id, kind, error: l.error, note: l.note };
       });
       const stamp = crypto.createHash('sha256').update(JSON.stringify([roots, files])).digest('hex');
-      return { ok: true, roots, files, stamp, state: { slots: state.slots, places: state.places, names: state.names } };
+      return { ok: true, roots, files, stamp, state: { slots: state.slots, places: state.places, names: state.names, last: state.last } };
     } catch (e) { return { ok: false, error: why(e) }; }
   }
 

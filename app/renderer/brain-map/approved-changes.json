@@ -270,6 +270,46 @@
     [
      "i.onkeydown = (e) => { if (e.key === 'Enter' && i.value.trim()) { e.preventDefault(); /* the Enter must not also press the next menu's first button */ closeMenu(); done(i.value.trim()); } };",
      "i.onkeydown = (e) => { if (e.key === 'Enter' && i.value.trim()) { closeMenu(); done(i.value.trim()); } };"
+    ],
+    [
+     "// mountBrainMap draws the map inside `host` (a positioned box). api: { data, save, file, addFolder, relink }, Mako's guarded",
+     "// mountBrainMap draws the map inside `host` (a positioned box). api: { data, save, file, addFolder }, Mako's guarded"
+    ],
+    [
+     "let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;\nconst lastAt = { ...data.state?.last }; // the place each folder last held, so its saved stars move with it when it comes back elsewhere (S98, #848)\nconst remember = () => { for (const [k, u] of Object.entries(slots)) if (u?.root) lastAt[u.root] = k; };",
+     "let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;"
+    ],
+    [
+     "const saveNow = async () => { clearTimeout(saveT); saveT = 0; remember(); try { const r = await api.save({ slots, places, names: { ...NAMES }, last: { ...lastAt } });",
+     "const saveNow = async () => { clearTimeout(saveT); saveT = 0; try { const r = await api.save({ slots, places, names: { ...NAMES } });"
+    ],
+    [
+     "(e) => { wake(); if (e instanceof Error) fail('The nebula picture did not load.'); pa",
+     "(e) => { if (e instanceof Error) fail('The nebula picture did not load.'); pa"
+    ],
+    [
+     "if (slots[key]) { shift(slots[key], key, free.key); slots[free.key] = slots[key]; } if (u.root && lastAt[u.root] && lastAt[u.root] !== key) shift(u, lastAt[u.root], key); slots[key] = u;",
+     "if (slots[key]) { shift(slots[key], key, free.key); slots[free.key] = slots[key]; } slots[key] = u;"
+    ],
+    [
+     "const link = async (id) => { if (lastAt[id] && lastAt[id] !== s.slot) shift({ root: id }, lastAt[id], s.slot); slots[s.slot] = { root: id, name };",
+     "const link = async (id) => { slots[s.slot] = { root: id, name };"
+    ],
+    [
+     "onclick: () => { $('stop').hidden = true; clearTimeout(lostT); lostT = setTimeout(() => { if (lost && !broken) { fail('The graphics card still does not draw the map. Close the map and open it again.'); } }, 5000); try { engine.renderer.forceContextRestore(); }",
+     "onclick: () => { $('stop').hidden = true; try { engine.renderer.forceContextRestore(); }"
+    ],
+    [
+     "if (!['idle', 'listening', 'thinking', 'speaking'].includes(state)) throw new Error('setShark: state is idle, listening, thinking or speaking');",
+     "if (typeof state !== 'string' || !state) throw new Error('setShark: state is a word');"
+    ],
+    [
+     "try { if (!loseExt) throw new Error('this window cannot ask for it'); loseExt.restoreContext(); }",
+     "try { engine.renderer.forceContextRestore(); }"
+    ],
+    [
+     "function wake() { dirty = true; }\n// kept from the start: a lost context gives out no extension, so \"Try again\" could not ask for it then\nconst loseExt = (() => { try { return engine.renderer.getContext().getExtension('WEBGL_lose_context'); } catch { return null; } })();",
+     "function wake() { dirty = true; }"
     ]
    ]
   },

@@ -3,7 +3,7 @@ import * as THREE from '../vendor/three/three.module.min.js';
 import { create as createShark } from './shark.js'; import { SHAPE } from './shark-shape-B3.js'; import { openPage } from './page.js';
 import { makeNebula } from './nebula.js'; import { makeCloud, makeStars } from './brain.js';
 import { buildStars, SLOTS, FIRST, NAMES } from './data.js';
-// mountBrainMap draws the map inside `host` (a positioned box). api: { data, save, file, addFolder }, Mako's guarded
+// mountBrainMap draws the map inside `host` (a positioned box). api: { data, save, file, addFolder, relink }, Mako's guarded
 // calls (app/brain-map.js). tasks: [[name, state word, colour, star id]]. page.js gives the map a page of its own there.
 export async function mountBrainMap({ host, api, tasks = [], look = '' }) {
 const page = await openPage(host), addEventListener = page.listen, cx = (e) => e.clientX - page.box().left, cy = (e) => e.clientY - page.box().top; let { width: innerWidth, height: innerHeight } = page.size();
@@ -17,7 +17,9 @@ let data; try { data = await api.data(); if (data?.ok !== true) throw new Error(
 if (page.closed()) throw new Error('the map was closed while it was opening');
 Object.assign(NAMES, data.state?.names);
 let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;
-const saveNow = async () => { clearTimeout(saveT); saveT = 0; try { const r = await api.save({ slots, places, names: { ...NAMES } }); if (r?.ok !== true) throw new Error(r?.error || 'Mako did not answer'); return true; } catch (e) { toast('Could not save this change (' + e.message + '). It will be gone after a restart.'); return false; } };
+const lastAt = { ...data.state?.last }; // the place each folder last held, so its saved stars move with it when it comes back elsewhere (S98, #848)
+const remember = () => { for (const [k, u] of Object.entries(slots)) if (u?.root) lastAt[u.root] = k; };
+const saveNow = async () => { clearTimeout(saveT); saveT = 0; remember(); try { const r = await api.save({ slots, places, names: { ...NAMES }, last: { ...lastAt } }); if (r?.ok !== true) throw new Error(r?.error || 'Mako did not answer'); return true; } catch (e) { toast('Could not save this change (' + e.message + '). It will be gone after a restart.'); return false; } };
 const save = () => { clearTimeout(saveT); saveT = setTimeout(saveNow, 250); };
 // main reads only the projects on the map, so a change to them is saved first and then read again
 const reread = async () => { if (!(await saveNow())) return false; try { const next = await api.data(); if (next?.ok !== true) throw new Error(next?.error || 'Mako did not answer'); data = next; return true; } catch (e) { toast('Could not read the projects again: ' + e.message); return false; } };
@@ -25,7 +27,7 @@ const reread = async () => { if (!(await saveNow())) return false; try { const n
 // ---- the picture
 let engine; try { engine = createShark({ host: $('sky'), shape: SHAPE.shape, look: 'dusk', before, onError: (k) => { if (k !== 'webgl-context-lost') stopped('The picture stopped (' + k + '). Close the map and open it again.'); } }); } catch (e) { fail('This window cannot draw the map (' + (e.kind || e.message) + ').'); throw e; }
 const { scene, camera, canvas } = engine;
-const neb = makeNebula(new URL('./nebula.jpg', import.meta.url).href, (e) => { if (e instanceof Error) fail('The nebula picture did not load.'); page.body.dataset.ready = Math.round(performance.now()); }), cloud = makeCloud(); scene.add(neb.mesh, cloud.group);
+const neb = makeNebula(new URL('./nebula.jpg', import.meta.url).href, (e) => { wake(); if (e instanceof Error) fail('The nebula picture did not load.'); page.body.dataset.ready = Math.round(performance.now()); }), cloud = makeCloud(); scene.add(neb.mesh, cloud.group);
 function rebuild() { if (drawn) { scene.remove(drawn.group); drawn.dispose(); } const known = Object.keys(places).length; ({ stars, byId } = buildStars(data, slots, places)); drawn = makeStars(stars); scene.add(drawn.group); if (Object.keys(places).length !== known) save(); relight(); }
 
 // ---- where we are: whole brain, one project, or one folder
@@ -170,13 +172,13 @@ function askPlace(x, y, name, done) { const free = SLOTS.filter((q) => !slots[q.
   showMenu(x, y, `Where should ${name} go?`, [...free.map((q) => [q.title, () => done(q.key)]), ...SLOTS.filter((q) => slots[q.key]).map((q) => [`${q.title} (${nameOf(slots[q.key])} moves to ${free[0].title})`, () => done(q.key)])]); }
 function addMenu(x, y) {
   const free = SLOTS.find((q) => !slots[q.key]); if (!free) return showMenu(x, y, `All ${SLOTS.length} places are taken. Take a project off the map first.`, []);
-  const put = (u) => askPlace(x, y, nameOf(u), async (key) => { const free = SLOTS.find((q) => !slots[q.key]); if (!free) return toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`); if (slots[key]) { shift(slots[key], key, free.key); slots[free.key] = slots[key]; } slots[key] = u; changed((await reread()) && `${nameOf(u)} is on the map.`); });
+  const put = (u) => askPlace(x, y, nameOf(u), async (key) => { const free = SLOTS.find((q) => !slots[q.key]); if (!free) return toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`); if (slots[key]) { shift(slots[key], key, free.key); slots[free.key] = slots[key]; } if (u.root && lastAt[u.root] && lastAt[u.root] !== key) shift(u, lastAt[u.root], key); slots[key] = u; changed((await reread()) && `${nameOf(u)} is on the map.`); });
   showMenu(x, y, 'Add a project', [...freeRoots().map((id) => [NAMES[id] || id, () => put({ root: id })]), ['Choose a folder…', () => askFolder(x, y, (id) => put({ root: id }))], ['New empty project', () => askName(x, y, (name) => put({ name }))]]);
 }
 function starMenu(s, x, y) {
   if (s.kind !== 'project') return showMenu(x, y, s.name, [['Open', () => open(s)]]);
   const u = slots[s.slot], name = nameOf(u), roots = freeRoots(), items = s === focus ? [] : [['Open', () => go(s)]];
-  const link = async (id) => { slots[s.slot] = { root: id, name }; changed((await reread()) && `${name} is linked.`); }; if (!u.root) items.push(['Link a folder', () => showMenu(x, y, `Folder for ${name}`, [...roots.map((id) => [NAMES[id] || id, () => link(id)]), ['Choose a folder…', () => askFolder(x, y, link)]])]);
+  const link = async (id) => { if (lastAt[id] && lastAt[id] !== s.slot) shift({ root: id }, lastAt[id], s.slot); slots[s.slot] = { root: id, name }; changed((await reread()) && `${name} is linked.`); }; if (!u.root) items.push(['Link a folder', () => showMenu(x, y, `Folder for ${name}`, [...roots.map((id) => [NAMES[id] || id, () => link(id)]), ['Choose a folder…', () => askFolder(x, y, link)]])]);
   if (u.root && s.error && api.relink) items.push(['Find its folder again', async () => { let r; try { r = await api.relink(u.root); } catch (e) { r = { ok: false, error: e.message }; } if (r?.cancelled) return; if (r?.ok !== true) return toast(r?.error || 'Mako did not answer.'); const k = data.roots.find((q) => q.id === u.root); if (k) k.kind = r.kind; changed((await reread()) && `${name} has its folder again.`); }]);
   items.push(['Move to…', () => showMenu(x, y, `Move ${name} to`, SLOTS.filter((q) => q.key !== s.slot).map((q) => [q.title + (slots[q.key] ? ` (swap with ${nameOf(slots[q.key])})` : ''), () => moveTo(s.slot, q.key)]))]);
   items.push(['Rename', () => askName(x, y, (n) => { slots[s.slot] = { ...u, name: n }; if (u.root) NAMES[u.root] = n; changed(`${name} is called ${n} now.`); }, name, `Rename ${name}`)]);
@@ -197,17 +199,19 @@ let prev = performance.now(), frames = 0, mark = prev;
 // changed. pause() stops drawing; a lost graphics context waits to come back; a draw that throws stops the loop once.
 const RATES = ['30', '60', '120', '144', 'max', 'auto']; let fps = '30', held = false, lastDraw = -1e9, lost = false, lostT = 0; const sharkIn = { state: 'idle', voice: 0 };
 function wake() { dirty = true; }
+// kept from the start: a lost context gives out no extension, so "Try again" could not ask for it then
+const loseExt = (() => { try { return engine.renderer.getContext().getExtension('WEBGL_lose_context'); } catch { return null; } })();
 const flying = () => !!drag || Math.abs(cam.d / goal.d - 1) > 0.002 || cam.t.distanceTo(goal.t) > 0.002 || Math.abs(cam.yaw - goal.yaw) > 0.0005 || Math.abs(cam.pitch - goal.pitch) > 0.0005 || Math.abs(sharkA - (sharkOn ? 1 : 0)) > 0.002;
 const gap = (moving) => { const f = fps === 'max' || fps === 'auto' ? Infinity : Number(fps); return 1000 / (moving ? Math.max(f, 60) : f); };
 function setFrameRate(v) { if (!RATES.includes(String(v))) return false; fps = String(v); wake(); return true; }
 const pause = () => { held = true; }, resume = () => { held = false; wake(); };
 function stopped(m) { if (broken) return; broken = true; fail(m); }
-canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost = true; clearTimeout(lostT); lostT = setTimeout(() => { if (!lost || broken) return; fail('The graphics card stopped drawing the map.'); $('stop').append(el('button', { textContent: 'Try again', onclick: () => { $('stop').hidden = true; try { engine.renderer.forceContextRestore(); } catch (err) { stopped('The map could not draw again (' + err.message + '). Close the map and open it again.'); } } })); }, 5000); });
+canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost = true; clearTimeout(lostT); lostT = setTimeout(() => { if (!lost || broken) return; fail('The graphics card stopped drawing the map.'); $('stop').append(el('button', { textContent: 'Try again', onclick: () => { $('stop').hidden = true; clearTimeout(lostT); lostT = setTimeout(() => { if (lost && !broken) { fail('The graphics card still does not draw the map. Close the map and open it again.'); } }, 5000); try { if (!loseExt) throw new Error('this window cannot ask for it'); loseExt.restoreContext(); } catch (err) { stopped('The map could not draw again (' + err.message + '). Close the map and open it again.'); } } })); }, 5000); });
 canvas.addEventListener('webglcontextrestored', () => { lost = false; clearTimeout(lostT); if (!broken) $('stop').hidden = true; wake(); });
 function tick(now) { if (page.closed() || broken) return; requestAnimationFrame(tick); if (!page.shown() || held || lost) { prev = now; return; } const moving = flying(); if (quiet && !dirty && !moving) { prev = now; return; } if (now - lastDraw < gap(moving) - 2) return; lastDraw = now; dirty = false; const dt = Math.min(100, now - prev); prev = now;
   try { engine.draw({ state: sharkIn.state, dt, voice: sharkIn.voice, motion: !quiet }); } catch (e) { stopped('The picture stopped (' + (e.kind || e.message) + '). Close the map and open it again.'); return; } layNames(); layTasks(); frames++; if (now - mark > 1000) { page.body.dataset.fps = Math.round(frames * 1000 / (now - mark)); frames = 0; mark = now; } }
 // setShark({ state, voice }): Mako's own state for the shark, and how loud it speaks (0 to 1)
-function setShark({ state, voice } = {}) { if (state !== undefined) { if (typeof state !== 'string' || !state) throw new Error('setShark: state is a word'); sharkIn.state = state; } if (voice !== undefined) { if (!Number.isFinite(voice)) throw new Error('setShark: voice is a number'); sharkIn.voice = clamp(voice, 0, 1); } wake(); }
+function setShark({ state, voice } = {}) { if (state !== undefined) { if (!['idle', 'listening', 'thinking', 'speaking'].includes(state)) throw new Error('setShark: state is idle, listening, thinking or speaking'); sharkIn.state = state; } if (voice !== undefined) { if (!Number.isFinite(voice)) throw new Error('setShark: voice is a number'); sharkIn.voice = clamp(voice, 0, 1); } wake(); }
 requestAnimationFrame(tick);
 // ---- the list of files is read again while the map is open; you stay where you are
 async function refresh() {

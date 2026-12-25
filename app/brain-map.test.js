@@ -169,6 +169,13 @@ async function main() {
     m = map({ deps: { vaultMax: 1 } }); seed(m, [{ id: 'plain', dir: plain, kind: 'folder' }]); d = await m.data();
     assert(/more than 1 files/.test(d.roots[0].error), 'and the count cap', d.roots[0]);
     if (lk) fs.unlinkSync(path.join(plain, 'Linked'));
+    { // a git project inside a plain folder is left off, named; one that became a git project is an error
+      const holder = path.join(top, 'holder'); put('holder/top.txt'); repo('holder/inner', ['tracked.txt']); put('holder/inner/ignored-secret.txt');
+      m = map(); seed(m, [{ id: 'holder', dir: holder, kind: 'folder' }]); d = await m.data();
+      assert(names(d).join() === 'top.txt' && /1 git project inside it is left off/.test(d.roots[0].note), 'a git project inside a plain folder is left off, and named', d.roots[0]);
+      m = map(); seed(m, [{ id: 'inner', dir: path.join(holder, 'inner'), kind: 'folder' }]); d = await m.data();
+      assert(/git project now/.test(d.roots[0].error) && d.files.length === 0, 'a plain folder that became a git project lists nothing and says why', d.roots[0]);
+    }
     // A folder with .git that git can't read is named, never drawn as a plain folder.
     const broken = path.join(top, 'broken-git'); put('broken-git/x.txt'); fs.mkdirSync(path.join(broken, '.git'));
     m = map(); m.next = broken; r = await m.addFolder();
@@ -176,6 +183,11 @@ async function main() {
     // other git failures are still named, not taken for a plain folder
     m = map({ deps: { execFile: (f, a, o, cb) => cb(Object.assign(new Error('x'), { killed: true })) } }); m.next = plain; r = await m.addFolder();
     assert(!r.ok && /too long/.test(r.error), 'git failing for another reason is named, not read as a plain folder', r);
+  }
+  { // the place each folder last held is kept, checked like the rest
+    m = map(); seed(m, [{ id: 'light', dir: light, kind: 'git' }]);
+    assert(m.save({ slots: {}, places: {}, names: {}, last: { light: 'tail', gone: 'head' } }).ok && (await m.data()).state.last.light === 'tail' && !('gone' in (await m.data()).state.last), 'the last place of a chosen folder is kept, of an unknown one dropped');
+    assert(m.save({ slots: {}, places: {}, names: {}, last: { light: 'moon' } }).ok === false && m.save({ slots: {}, places: {}, names: {}, last: 'x' }).ok === false, 'an unknown place or a broken list is refused');
   }
   { // "Find its folder again": the root keeps its id, place and name; a folder on the map already is refused
     const moved = repo('moved-boat', ['a.txt']);
@@ -251,6 +263,11 @@ async function main() {
   assert(![...S.stars].some((s) => /^#(ff5b5b|ffb340|4fe08a|f00|0f0)/i.test(s.tint)), 'no star has a task\'s red, amber or green');
 }
 
+{ // the map's frame rates are shark-shape.js's FRAME_RATES, word for word
+  const mapRates = /const RATES = (\[[^\]]*\]);/.exec(fs.readFileSync(path.join(__dirname, 'renderer', 'brain-map', 'map.js'), 'utf8'));
+  const shapeRates = /const FRAME_RATES = Object\.freeze\((\[[^\]]*\])\);/.exec(fs.readFileSync(path.join(__dirname, 'renderer', 'shark-shape.js'), 'utf8'));
+  assert(!!mapRates && !!shapeRates && mapRates[1] === shapeRates[1], 'the map\'s frame rates are shark-shape.js\'s FRAME_RATES', [mapRates && mapRates[1], shapeRates && shapeRates[1]]);
+}
 main().then(() => {
   fs.rmSync(top, { recursive: true, force: true, maxRetries: 5 });
   process.stdout.write(`\nbrain-map: ${passed} passed, ${failed} failed\n`);
