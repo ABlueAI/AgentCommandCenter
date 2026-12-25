@@ -10,7 +10,8 @@
 // A new id is made only when the file is missing or its content isn't a valid id, and the log says
 // which. Before this module (main.js on 60eff540) any read error minted a new id and wrote it over
 // the file, so a file Windows briefly held (a virus scanner) lost the real id for good. Now any other
-// read error leaves the file alone: this run gets an id kept in memory only, and the log says so.
+// read error leaves the file alone: pane status is off for that run (createIdUnreadableController,
+// below), and the log says so.
 //
 // The file system is passed in, so the tests can make each read fail its own way.
 
