@@ -33,10 +33,36 @@ clean('the cheat sheet\'s spoken-phrases note', C.PHRASES_NOTE);
 assert(/aren't ready yet/.test(C.PHRASES_NOTE), 'the note says spoken phrases aren\'t ready yet');
 
 // index.html: visible text and the attributes Blue reads (tooltips, labels, placeholders).
-let html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8')
-  .replace(/<!--[\s\S]*?-->/g, '').replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<style[\s\S]*?<\/style>/gi, '');
+// This only reads Mako's own file to find its words; nothing here is put on a page. Comments,
+// scripts and styles are cut by plain index search (each cut part ends at its first closing mark),
+// then every tag becomes a line break.
+function cutBetween(src, open, close) {
+  let out = '';
+  let at = 0;
+  const lower = src.toLowerCase();
+  for (;;) {
+    const start = lower.indexOf(open, at);
+    if (start < 0) return out + src.slice(at);
+    const end = lower.indexOf(close, start + open.length);
+    out += src.slice(at, start);
+    if (end < 0) return out;
+    at = end + close.length;
+  }
+}
+function tagsToLines(src) {
+  let out = '';
+  let inTag = false;
+  for (const ch of src) {
+    if (inTag) { if (ch === '>') { inTag = false; out += '\n'; } }
+    else if (ch === '<') inTag = true;
+    else out += ch;
+  }
+  return out;
+}
+let html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+html = cutBetween(cutBetween(cutBetween(html, '<!--', '-->'), '<script', '</script'), '<style', '</style');
 const attrs = [...html.matchAll(/\s(?:title|aria-label|placeholder|alt)="([^"]*)"/g)].map((m) => m[1]);
-const text = html.replace(/<[^>]+>/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
+const text = tagsToLines(html).split('\n').map((l) => l.trim()).filter(Boolean);
 assert(text.length > 20 && attrs.length > 10, `index.html was read (${text.length} lines of text, ${attrs.length} attributes)`);
 const badText = text.filter((l) => CODE.test(l));
 const badAttrs = attrs.filter((a) => CODE.test(a));

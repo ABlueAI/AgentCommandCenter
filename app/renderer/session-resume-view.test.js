@@ -40,7 +40,8 @@ const row = (o) => Object.assign({
   assert(view.localTime('2026-10-27T10:05:00.000Z', 'UTC') === '2026-10-27 10:05'
     && view.localTime('2026-10-27T10:05:00.000Z', 'Asia/Tokyo') === '2026-10-27 19:05'
     && view.localTime('2026-12-31T23:30:00.000Z', 'America/Los_Angeles') === '2026-12-31 15:30'
-    && view.localTime('2027-01-01T02:30:00.000Z', 'America/New_York') === '2026-12-31 21:30',
+    && view.localTime('2027-01-01T02:30:00.000Z', 'America/New_York') === '2026-12-31 21:30'
+    && view.localTime('2026-10-27T04:30:00.000Z', 'America/New_York') === '2026-10-27 00:30',
   'the stop time is shown in the given zone, the date included');
   {
     const d = view.describeRow(row(), roleLabel).detail;
