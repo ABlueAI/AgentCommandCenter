@@ -79,18 +79,20 @@ export function chunksOf(text) {
 // An upper estimate of how many sound tokens the voice model makes of `text`, from measurements
 // with its own phonemizer (tts-text.test.js checks it on real lines): an ASCII digit at most about
 // 12 ("777777" is 72), a letter in a word with a vowel about 1 to 2, a letter of a run with no
-// vowel up to 10 (it is spelled out: "w", "xcxc"), a letter of another script up to about 16 (CJK), a symbol up to 10 ("*"), a space or plain
+// vowel or in capitals up to 10 (it is spelled out: "w", "xcxc", "API"), a letter of another script up to about 16 (CJK), a symbol up to 10 ("*"), a space or plain
 // punctuation 1. Each estimate is rounded up from the worst measured.
 const CHEAP = new Set([...',.;:!?\'"()[]-_`']);
-// A lone ASCII letter, or a run of them with no vowel ("w", "xcxc", "TLDR"), is read letter by
-// letter. Only SPELL_WINDOW letters each way are looked at, so a long run costs linear time; a
+// A lone ASCII letter, a run of them with no vowel ("w", "xcxc", "TLDR"), or a run in capitals
+// with a vowel ("API", "IEEE": initialisms are spelled too; Codex's finding on 369856a) is read
+// letter by letter. Only SPELL_WINDOW letters each way are looked at, so a long run costs linear time; a
 // vowel further away is missed, which only raises the estimate.
 const SPELL_WINDOW = 32;
 function spelled(cps, i) {
   let a = i, b = i;
   while (a > 0 && i - a < SPELL_WINDOW && /[A-Za-z]/.test(cps[a - 1])) a--;
   while (b < cps.length - 1 && b - i < SPELL_WINDOW && /[A-Za-z]/.test(cps[b + 1])) b++;
-  return a === b || !/[aeiouyAEIOUY]/.test(cps.slice(a, b + 1).join(''));
+  const run = cps.slice(a, b + 1).join('');
+  return a === b || !/[aeiouyAEIOUY]/.test(run) || !/[a-z]/.test(run);
 }
 function charCost(cps, i) {
   const c = cps[i];

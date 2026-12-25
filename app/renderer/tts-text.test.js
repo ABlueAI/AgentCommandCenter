@@ -97,6 +97,12 @@ const dates = Array.from({ length: 20 }, (_, i) => `2026-12-${String(i + 1).padS
   const tailCut = 'a'.repeat(200) + 'w'.repeat(65); // the last part, after a hard cut, is a spelled-out run
   const tc = chunksOf(tailCut);
   eq(tc.join('') === tailCut && fits(tc), true, `the last part after a hard cut is checked again on its own, so it still fits (${tc.map(spokenCost).join(', ')})`);
+  // Codex's finding on 369856a: "API" has a vowel but is spelled out (604 sounds measured with the
+  // phonemizer for these five lines; the old estimate was 384, so they were one chunk).
+  const caps = Array(5).fill(Array(11).fill('API').join(' ')).join('\n');
+  const ac = speak(caps);
+  eq(ac.length > 1 && fits(ac) && ac.join(' ') === caps.replace(/\n/g, ' '), true, `initialisms in capitals ("API") are costed as spelled out, so they are cut to fit (${ac.map(spokenCost).join(', ')})`);
+  eq(spokenCost('API') >= 30 && spokenCost('Api') < 30, true, 'a word in capitals costs as spelled out; the same word in lower case does not');
   const code = Array.from({ length: 1250 }, (_, i) => `  const value${i} = compute(item${i}, 42);`).join('\n');
   const t0 = performance.now();
   const big = speak(code);
@@ -117,7 +123,8 @@ process.stdout.write('\nmeasured with the phonemizer\n');
     else process.stdout.write(`  - SKIPPED (not in CI): the phonemizer did not load (${err.message}); run npm ci in app/\n`);
   }
   if (phonemize) {
-    const all = [mergeLine, hashes, dates, 'The plan for Mako 1.1 is on main, and the change is in app/main.js.']
+    const all = [mergeLine, hashes, dates, 'The plan for Mako 1.1 is on main, and the change is in app/main.js.',
+      Array(5).fill(Array(11).fill('API').join(' ')).join('\n'), 'The IEEE API and the USB NASA TLDR UTC JSON HTTP API. '.repeat(8)]
       .flatMap((t) => speak(t));
     let worst = 0, under = [];
     for (const c of all) {
