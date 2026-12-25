@@ -33,6 +33,8 @@ const pty = Object.freeze({
 // re-verified by hand every time this file changes.
 const { buildVideoScoutArgs } = require('./video-scout-args');
 const { createClaudeVideoScoutIpc } = require('./claude-video-scout-ipc');
+// Item 3e: a Claude Video Scout run is saved as a Video Scout run (route 'claude') so the Library has it.
+const { createClaudeVideoRunSaver } = require('./claude-video-scout-save');
 // V5b1: MAIN-issued video-scout run identity. main generates the run ID (never the renderer, never
 // from a path, never parsed from terminal output), passes it to feed-gemini.ps1 as -RunId, and keeps
 // a pane->runId registry so a finished pane can open its report in V5b2. See app/video-scout-run-id.js.
@@ -317,6 +319,8 @@ const SCRIPTS_DIR = path.join(__dirname, '..', 'scripts'); // new-agent.ps1 etc.
 // feed-gemini.ps1's own default OutDir — now passed explicitly so main is the single owner.
 const VIDEO_SCOUT_RUN_ROOT = 'D:\\Gemini_Video_Review\\downloads';
 const LIBRARY_SCRIPT = path.join(SCRIPTS_DIR, 'video-scout-library.ps1');
+// Item 3e: writes a Claude Video Scout run into the same run root the Library lists.
+const CLAUDE_VIDEO_SAVE_SCRIPT = path.join(SCRIPTS_DIR, 'save-claude-video-scout-run.ps1');
 const LIBRARY_TIMEOUT_MS = 30000;              // fixed timeout: a hung enumeration/read is killed
 const LIBRARY_MAX_BUFFER = 32 * 1024 * 1024;   // bounded stdout/stderr (a 4 MiB report + JSON overhead fits)
 
@@ -776,6 +780,11 @@ const claudeScout = createClaudeVideoScoutIpc({
   trustedSenderGate: createTrustedSenderGate({ entryUrl: ENTRY_URL, getTrustedWindow: () => win }),
   validateVideoUrl, baseEnv: process.env, killTree: processTree.killTree,
   verifyPolicy: () => roleDefinitionResolver.assertNoManagedScope(),
+  saveRun: createClaudeVideoRunSaver({
+    execFile: helpers.execFile, powershellPath: () => helpers.path('powershell'),
+    scriptPath: CLAUDE_VIDEO_SAVE_SCRIPT, runRoot: VIDEO_SCOUT_RUN_ROOT,
+  }),
+  newRunId: () => generateRunId(),
   log: (reason) => {
     const contents = win && !win.isDestroyed() ? win.webContents : null;
     if (contents && !contents.isDestroyed()) contents.send('main-error', reason);
