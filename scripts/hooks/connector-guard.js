@@ -106,6 +106,16 @@ function draftRecipients(rule, args) {
       return { reason: `The draft has an argument Mako doesn't check ("${clean(name)}"), so Mako refused it: it could name a recipient you wouldn't see.` };
     }
   }
+  // A subject is one line of text: a line break could start a header line (such as "Bcc:") with a
+  // recipient this check never reads, if the message were built by pasting it into the headers.
+  const subject = own(args, 'subject');
+  if (subject !== undefined && (typeof subject !== 'string' || /[\u0000-\u001f\u007f]/.test(subject))) {
+    return { reason: "The draft's subject isn't one plain line of text, so Mako refused it." };
+  }
+  const body = own(args, 'body');
+  if (body !== undefined && typeof body !== 'string') {
+    return { reason: "The draft's body isn't text, so Mako refused it." };
+  }
   for (const name of rule.args) {
     const value = own(args, name);
     if (value === undefined) continue;

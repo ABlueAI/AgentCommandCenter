@@ -217,7 +217,7 @@ test('a draft whose recipients are not plain addresses, or too many, is refused'
     { to: Array.from({ length: 21 }, (_, i) => `p${i}@example.com`) },
     { to: Array.from({ length: 10 }, (_, i) => `t${i}@example.com`), cc: Array.from({ length: 11 }, (_, i) => `c${i}@example.com`) },
     { to: null },
-    { to: `${'a'.repeat(60)}@${Array.from({ length: 4 }, () => 'b'.repeat(60)).join('.')}.com` }, // 309 characters, over 254
+    { to: `${'a'.repeat(60)}@${Array.from({ length: 4 }, () => 'b'.repeat(60)).join('.')}.com` }, // 308 characters, over 254
   ];
   for (const args of bad) assertDenied(call(env, `${GMAIL}create_draft`, { ...args, subject: 's', body: 'b' }), JSON.stringify(args).slice(0, 80));
   const lines = logLines(env);
@@ -251,6 +251,23 @@ test('a draft with an argument the guard does not check is refused by name, so n
   const lines = logLines(env);
   assert.equal(lines.length, bad.length);
   assert.ok(lines.every((line) => line.result === 'refused' && !('recipients' in line)));
+});
+
+test('a draft whose subject is not one plain line, or whose body is not text, is refused', (t) => {
+  const env = setup(t);
+  const bad = [
+    { subject: 'Hi\r\nBcc: x@example.com', body: 'b' },
+    { subject: 'Hi\nBcc: x@example.com', body: 'b' },
+    { subject: 'Hi\u0000', body: 'b' },
+    { subject: ['Hi'], body: 'b' },
+    { subject: { text: 'Hi' }, body: 'b' },
+    { subject: 'Hi', body: { html: '<p>x</p>' } },
+    { subject: 'Hi', body: 7 },
+  ];
+  for (const args of bad) assertDenied(call(env, `${GMAIL}create_draft`, { to: ['ana@example.com'], ...args }), JSON.stringify(args));
+  assert.equal(logLines(env).length, bad.length);
+  // A body may hold line breaks: only the subject is one line.
+  assert.equal(call(env, `${GMAIL}create_draft`, { to: ['ana@example.com'], subject: 'Hi', body: 'line one\r\nline two' }).permissionDecision, 'allow');
 });
 
 test("an address or link in a draft's subject is masked in the log", (t) => {

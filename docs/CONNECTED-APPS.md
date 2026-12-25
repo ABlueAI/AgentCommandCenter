@@ -142,6 +142,8 @@ allows sending, so it has its own test, `app/connector-gmail.test.js`:
   (such as `someone@example.com`; no display name, no comma, no control character), and at most 20 in all.
   Its only other allowed arguments are `subject` and `body`: any other argument (a `recipients` list, a
   raw message, a `To` key) could name a recipient the check never reads, so it is refused by name.
+  A subject must be one plain line of text (no line break or other control character, which could
+  start a header line with a hidden recipient), and a body must be text.
   Anything else is refused. An allowed draft's answer, which Claude Code shows in the pane, names
   every recipient ("Draft allowed (to: …, cc: …). It stays in your Gmail drafts until you send it
   yourself."), and its log line carries them in a `recipients` field. A draft's body is never
