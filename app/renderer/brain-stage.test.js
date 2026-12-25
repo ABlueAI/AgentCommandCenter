@@ -889,6 +889,11 @@ process.stdout.write('\nDOM: Snooze on a question\'s In-focus card (S18, brief 4
   live.q1 = pane('q1', 'attention', { title: 'Pick a store', lines: ['Which branch should it use?', '❯ 1. main', '  2. dev'] });
   push();
   assert(cardFor('q1') && !snoozedMark('q1'), 'when the pane asks something else, its card comes back before the time is up');
+  // Codex's P2 on 59a5df5: back to the first question before the 15 minutes are up (the same
+  // waiting start): the snooze ended when the question changed, so it doesn't come back.
+  live.q1 = pane('q1', 'attention', { title: 'Pick a store', lines: QUESTION_LINES });
+  push();
+  assert(cardFor('q1') && !snoozedMark('q1'), 'when the pane goes back to the snoozed question, its card stays: a snooze that ended never comes back');
 
   // The pane stops waiting and then waits again (a new waiting start): the old snooze doesn't hold.
   node('q1').click();

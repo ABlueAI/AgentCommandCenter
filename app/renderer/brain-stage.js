@@ -869,12 +869,14 @@
       render();
       return { ok: true, until };
     }
-    // Entries for questions that ended are dropped whenever a new snooze is set, so the map stays
-    // as small as the questions on the stage.
+    // A snooze ends for good once its pane, as last reported, no longer asks that same question
+    // (or its time is up): dropped at every update and whenever a new snooze is set, so a pane
+    // that asks something else and then the snoozed question again shows its card (Codex's P2 on
+    // 59a5df5), and the map stays as small as the questions on the stage.
     function dropEndedSnoozes() {
       for (const [id] of snoozes) {
-        const task = taskById(id);
-        if (!task || snoozedUntil(task) === null) snoozes.delete(id);
+        const cur = st.history.get(id);
+        if (!cur || snoozedUntil(cur) === null) snoozes.delete(id);
       }
     }
 
@@ -1202,6 +1204,8 @@
       // A pane that is gone entirely (closed) is finished: it leaves the stage, stays in history.
       const liveIds = new Set(built.map((b) => b.id));
       for (const [id, old] of st.history) if (!liveIds.has(id) && old.state !== 'exited') st.history.set(id, Object.assign({}, old, { state: 'exited', word: 'Closed' }));
+      // Checked while the view is paused too: the history above still updates then.
+      dropEndedSnoozes();
       if (st.paused) return false;
       st.tasks = built.filter((b) => b.state !== 'exited');
       st.updatedAt = t;
