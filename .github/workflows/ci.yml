@@ -1,7 +1,7 @@
 # CI: the gates a contributor runs locally, on GitHub's Windows machines.
 #   app tests   -> `npm test` in app/ (the full node + Electron chain)
 #   PowerShell  -> scripts/run-pester.ps1 (every *.Tests.ps1, Pester 3.4.0)
-#   e2e smoke   -> app/e2e/first-window-smoke.js (S72), app/e2e/cut-checks.js (S74), app/e2e/screen-fixes.js and app/e2e/remove-agent.js (#405); not a required check
+#   e2e smoke   -> app/e2e/first-window-smoke.js (S72), app/e2e/cut-checks.js (S74), app/e2e/screen-fixes.js, app/e2e/remove-agent.js (#405) and app/e2e/brain-tab.js (S18); not a required check
 # Read-only token. This workflow never merges, approves, labels or pushes anything.
 # Actions are pinned to full commit SHAs (tag in the trailing comment); app/ci-hygiene.test.js
 # fails if a `uses:` line is not. The two job names are required checks on main: don't rename them.
@@ -134,6 +134,12 @@ jobs:
         working-directory: app
         timeout-minutes: 6
         run: node e2e/remove-agent.js --artifacts e2e-artifacts
+      # S18: two real shell panes show as live nodes on the brain tab, Ctrl F finds one by what it
+      # printed, and a closed pane leaves the stage but is still found (app/e2e/brain-tab.js).
+      - name: Brain tab live nodes (S18)
+        working-directory: app
+        timeout-minutes: 5
+        run: node e2e/brain-tab.js --artifacts e2e-artifacts
       # S74: the PC checks Blue cut on 2026-12-01 (D-095), as far as a runner can (issue #388). Each
       # scenario starts the real Mako dev copy in its own temporary profile; a skipped scenario fails here.
       - name: Cut PC checks (S74)
