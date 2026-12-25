@@ -393,6 +393,12 @@ function createDailyNotes(deps) {
   const loggedUnreadable = new Set();
   let seq = 0;
   let timer = null;
+  // GitHub's retry times outlive a restart (Codex on PR #943): `retryFile` names a small JSON file
+  // outside the vault (Mako's own data folder) that holds each job's waiting GitHub try, so a new
+  // Mako copy keeps a rate limit's reset time and the backoff instead of reading GitHub at once.
+  const retryFile = typeof d.retryFile === 'function' ? d.retryFile : null;
+  let retriesLoaded = !retryFile;
+  let retriesSaved = '';
 
   // The vault, never thrown: a throwing opener reads as not readable, with its code.
   function vault() {
@@ -564,7 +570,7 @@ function createDailyNotes(deps) {
         }
       }
       log(`[daily-notes] REFUSED: ${what}, ${fill ? 'the note already says so' : 'the note says so'}, trying again at ${hhmm(clock, nextAt)}`);
-      return { ok: false, reason: 'github', detail: `${gh.error}, try ${attempt}, next at ${hhmm(clock, nextAt)}`, retry: true, nextAt };
+      return { ok: false, reason: 'github', detail: `${gh.error}, try ${attempt}, next at ${hhmm(clock, nextAt)}`, retry: true, nextAt, error: gh.error };
     };
     if (job.id === 'brief') {
       // Overnight: since the latest evening summary time before this brief.
@@ -592,10 +598,69 @@ function createDailyNotes(deps) {
     return m ? clock.at(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5])) : NaN;
   }
 
+  // The GitHub tries waiting when Mako last saved them, read once. A missing file is none; a file
+  // that can't be read or parsed is logged and ignored (the tries then start again, as before).
+  // A saved time is kept at most MAX_WAIT_MS ahead, so a strange file can't stop the tries.
+  function loadRetries(now) {
+    retriesLoaded = true;
+    let file;
+    let raw;
+    try { file = retryFile(); raw = fs.readFileSync(file, 'utf8'); } catch (e) {
+      if (errCode(e) !== 'ENOENT') log(`[daily-notes] REFUSED: the saved GitHub retry times could not be read (${errCode(e)}); GitHub is tried again now`);
+      return;
+    }
+    let data;
+    try { data = JSON.parse(raw); } catch { data = null; }
+    const jobs = data && data.version === 1 && data.jobs && typeof data.jobs === 'object' ? data.jobs : null;
+    if (!jobs) { log(`[daily-notes] REFUSED: the saved GitHub retry times are not in Mako's format (${path.basename(file)}); GitHub is tried again now`); return; }
+    for (const id of JOB_IDS) {
+      const r = jobs[id];
+      if (!r || typeof r !== 'object') continue;
+      const ok = /^\d{4}-\d{2}-\d{2}$/.test(String(r.date)) && Number.isFinite(r.nextAt) && Number.isInteger(r.attempts) && r.attempts >= 1 && Number.isFinite(r.firstAt);
+      if (!ok) { log(`[daily-notes] REFUSED: the saved GitHub retry time for the ${JOBS[id].name.toLowerCase()} is not in Mako's format; GitHub is tried again now`); continue; }
+      if (failures.has(id)) continue;
+      const nextAt = Math.min(r.nextAt, now + MAX_WAIT_MS);
+      const detail = `${String(r.error || 'github').replace(/[^a-z-]/g, '') || 'github'}, try ${r.attempts}, next at ${hhmm(clock, nextAt)}`;
+      failures.set(id, { date: r.date, nextAt, reason: 'github', detail, attempts: r.attempts, firstAt: r.firstAt, error: r.error });
+    }
+    retriesSaved = JSON.stringify(savedShape());
+  }
+  function savedShape() {
+    const jobs = {};
+    for (const id of JOB_IDS) {
+      const f = failures.get(id);
+      if (f && f.reason === 'github') jobs[id] = { date: f.date, nextAt: f.nextAt, attempts: f.attempts, firstAt: f.firstAt, error: f.error || 'github' };
+    }
+    return { version: 1, jobs };
+  }
+  // Saved only when it changed, whole (a temporary file renamed over it). A failed save is logged:
+  // the tries go on, and only a restart before the next save loses the waiting time.
+  function saveRetries() {
+    if (!retryFile) return;
+    const text = JSON.stringify(savedShape());
+    if (text === retriesSaved) return;
+    let file = null;
+    let tmp = null;
+    try {
+      file = retryFile();
+      tmp = `${file}.${process.pid}.${++seq}.tmp`;
+      fs.writeFileSync(tmp, text, { flag: 'wx' });
+      fs.renameSync(tmp, file);
+      retriesSaved = text;
+    } catch (e) {
+      if (tmp) { try { fs.unlinkSync(tmp); } catch { /* the temporary file may not exist; the refusal names the save */ } }
+      log(`[daily-notes] REFUSED: the GitHub retry times could not be saved (${errCode(e)}); a restart now would try GitHub at once`);
+    }
+  }
+
   // One check: run each job whose latest time has passed and whose note is missing.
   // -> Promise<status()>.
   async function tick() {
     const now = d.now();
+    if (!retriesLoaded) loadRetries(now);
+    try { return await tickJobs(now); } finally { saveRetries(); }
+  }
+  async function tickJobs(now) {
     const v = vault();
     if (!v || v.ok !== true) return status();
     for (const id of JOB_IDS) {
@@ -637,7 +702,7 @@ function createDailyNotes(deps) {
             kept.set(id, occ.date);
             log(`[daily-notes] REFUSED: the ${occ.date} ${job.name.toLowerCase()} was not filled in: its note was edited after Mako wrote it, so it stays as it is`);
           }
-        } else if (r.retry) failures.set(id, { date: occ.date, nextAt: r.nextAt, reason: r.reason, detail: r.detail, attempts: attempt, firstAt: firstTry });
+        } else if (r.retry) failures.set(id, { date: occ.date, nextAt: r.nextAt, reason: r.reason, detail: r.detail, attempts: attempt, firstAt: firstTry, error: r.error });
         else {
           failures.set(id, { date: occ.date, nextAt: now + RETRY_MS, reason: r.reason, detail: r.detail, attempts: 0, firstAt: firstTry });
           log(`[daily-notes] REFUSED: the ${occ.date} ${job.name.toLowerCase()} was not saved (${r.reason}: ${r.detail})`);

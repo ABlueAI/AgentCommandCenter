@@ -73,6 +73,7 @@ function make(opts) {
   const notes = dn.createDailyNotes({
     fs, now: () => now, clock: UTC, openVault: opts.openVault || v.open, fetch: opts.fetch || fakeFetch(),
     readUsage: opts.readUsage || (() => USAGE), log: (l) => logs.push(l),
+    ...(opts.retryFile ? { retryFile: opts.retryFile } : {}),
   });
   return { notes, v, logs, setNow: (t) => { now = t; } };
 }
@@ -319,6 +320,62 @@ function make(opts) {
     await day2.notes.tick();
     assert(read(v3.root, 'Mako/Briefs/2026-12-18.md').includes('fill: pending'), 'a note from before the next run is left as written');
     assert(read(v3.root, 'Mako/Briefs/2026-12-19.md').includes('github: ok'), 'and the new day runs as usual');
+  }
+
+  // --- a restart keeps a rate limit's reset time and the backoff (Codex on PR #943) --------------
+  {
+    const reset = T('2026-12-18T08:30:00');
+    const calls = [];
+    let limited = true;
+    const fetch = async (url) => {
+      calls.push(url);
+      if (limited) return { status: 429, ok: false, headers: { get: (k) => ({ 'x-ratelimit-reset': String(reset / 1000) })[k.toLowerCase()] || null }, json: async () => ({}), text: async () => '' };
+      return { status: 200, ok: true, headers: { get: () => null }, json: async () => [], text: async () => '[]' };
+    };
+    const v = tmpVault();
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Summaries'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Summaries', '2026-12-17.md'), '---\ngithub: ok\n---\n');
+    const data = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-daily-data-'));
+    const file = path.join(data, 'daily-notes-retries.json');
+    const first = make({ now: T('2026-12-18T07:30:00'), vault: v, fetch, retryFile: () => file });
+    await first.notes.tick();
+    eq(calls.length, 1, 'the first copy reads GitHub once and is rate-limited');
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    eq([saved.version, saved.jobs.brief.attempts, saved.jobs.brief.nextAt], [1, 1, reset + 5000], 'the reset time is saved outside the vault');
+    assert(!fs.readdirSync(data).some((n) => n.endsWith('.tmp')), 'no temporary file is left');
+    const second = make({ now: T('2026-12-18T07:31:00'), vault: v, fetch, retryFile: () => file });
+    let st = await second.notes.tick();
+    eq(calls.length, 1, 'a restart before the reset time does not read GitHub');
+    eq(st.jobs.find((j) => j.id === 'brief').detail, 'rate-limited, try 1, next at 08:30', 'the panel shows the saved wait after a restart');
+    limited = false;
+    second.setNow(T('2026-12-18T08:31:00'));
+    st = await second.notes.tick();
+    eq(calls.length > 1, true, 'after the reset time GitHub is read again');
+    assert(read(v.root, 'Mako/Briefs/2026-12-18.md').includes('github: ok'), 'and the note is filled in');
+    eq(JSON.parse(fs.readFileSync(file, 'utf8')).jobs, {}, 'a filled note leaves no saved wait');
+    assert(read(v.root, 'Mako/Briefs/2026-12-18.md').includes('Written at 08:31, after 2 tries'), 'the saved count of tries is kept');
+
+    // A strange saved time waits at most MAX_WAIT_MS; a broken file and a failed save are logged.
+    const far = path.join(data, 'far.json');
+    fs.writeFileSync(far, JSON.stringify({ version: 1, jobs: { brief: { date: '2026-12-18', nextAt: T('2027-01-30T00:00:00'), attempts: 2, firstAt: T('2026-12-18T07:30:00'), error: 'rate-limited' } } }));
+    const v2 = tmpVault();
+    const c2 = make({ now: T('2026-12-18T07:40:00'), vault: v2, fetch: fakeFetch({ fail: 'network' }), retryFile: () => far });
+    await c2.notes.tick();
+    eq(c2.notes.status().jobs.find((j) => j.id === 'brief').detail, `rate-limited, try 2, next at 09:40`, `a saved time is kept at most ${dn.MAX_WAIT_MS / 3600000} hours ahead`);
+    const bad = path.join(data, 'bad.json');
+    fs.writeFileSync(bad, 'not json');
+    const c3 = make({ now: T('2026-12-18T07:30:00'), vault: tmpVault(), fetch: fakeFetch({ fail: 'network' }), retryFile: () => bad });
+    await c3.notes.tick();
+    assert(c3.logs.some((l) => l.includes('REFUSED: the saved GitHub retry times are not in Mako\'s format')), 'a broken file is named, and GitHub is tried');
+    const half = path.join(data, 'half.json');
+    fs.writeFileSync(half, JSON.stringify({ version: 1, jobs: { brief: { date: 'soon', nextAt: 1, attempts: 1, firstAt: 1 } } }));
+    const c5 = make({ now: T('2026-12-18T07:30:00'), vault: tmpVault(), fetch: fakeFetch({ fail: 'network' }), retryFile: () => half });
+    await c5.notes.tick();
+    assert(c5.logs.some((l) => l.includes('REFUSED: the saved GitHub retry time for the morning brief is not in Mako\'s format')), 'a broken entry is named too');
+    const c4 = make({ now: T('2026-12-18T07:30:00'), vault: tmpVault(), fetch: fakeFetch({ fail: 'network' }), retryFile: () => path.join(data, 'no-such-folder', 'r.json') });
+    await c4.notes.tick();
+    assert(!c4.logs.some((l) => l.includes('retry times could not be read')), 'a missing file is no saved wait, not an error');
+    assert(c4.logs.some((l) => l.includes('REFUSED: the GitHub retry times could not be saved (ENOENT)')), 'a failed save is named');
   }
 
   // --- a rate limit waits for the reset time GitHub gives ----------------------------------------
