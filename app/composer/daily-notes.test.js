@@ -164,11 +164,14 @@ function make(opts) {
     assert(!text.includes('could not be read at first'), `${fail}: no "at first" line in a failure note`);
     const retrying = st.jobs.find((j) => j.id === 'brief');
     eq([retrying.state, retrying.detail], ['retrying', `${code}, try 1, next at 07:41`], `${fail}: the panel says it is retrying, and when`);
-    // Many more tries: never a give-up, the note is never written twice.
+    // Many more tries: never a give-up, the note is never written twice. After the first 4 tries
+    // 10 minutes apart, each wait doubles (20, 40 minutes ...), so an all-day outage costs few reads.
     for (let i = 1; i <= 5; i += 1) { setNow(T('2026-12-18T07:31:00') + i * dn.RETRY_MS); st = await notes.tick(); }
     eq(read(v.root, 'Mako/Briefs/2026-12-18.md'), text, `${fail}: later failed tries leave the note as it is`);
-    eq(st.jobs.find((j) => j.id === 'brief').state, 'retrying', `${fail}: still retrying after six tries`);
-    eq(logs.filter((l) => l.includes(`brief (${code})`)).length, 6, `${fail}: each try is logged`);
+    const later = st.jobs.find((j) => j.id === 'brief');
+    eq([later.state, later.detail], ['retrying', `${code}, try 5, next at 09:01`], `${fail}: still retrying after five tries, the wait doubled`);
+    eq(logs.filter((l) => l.includes(`brief (${code})`)).length, 5, `${fail}: each try is logged (none at 08:11, inside the 20-minute wait)`);
+    assert(logs.filter((l) => l.includes(`brief (${code})`)).every((l) => l.includes('the note says so') || l.includes('the note already says so')), `${fail}: each log line follows the write`);
     const sText = read(v.root, 'Mako/Summaries/2026-12-17.md');
     const sBody = sText.split('\n---\n')[1].split('\n').filter((l) => l && !l.startsWith('# '));
     assert(sBody[0].startsWith(`GitHub could not be read (${code}`) && sText.includes('fill: pending'), `${fail}: the summary is written the same way (got ${JSON.stringify(sBody[0])})`);
@@ -235,6 +238,63 @@ function make(opts) {
     eq(fs.readdirSync(path.join(v2.root, 'Mako', 'Briefs')), ['2026-12-18.md'], 'and the temporary file is removed');
   }
 
+  // --- a held note during the fill (a sync client, an antivirus scan) is retried, never called an edit
+  for (const which of ['read', 'rename']) {
+    const v = tmpVault();
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Summaries'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Summaries', '2026-12-17.md'), '---\ngithub: ok\n---\n');
+    let hold = false;
+    const busy = () => { const e = new Error('busy'); e.code = 'EBUSY'; throw e; };
+    const heldFs = Object.assign({}, fs, {
+      readSync: (...a) => { if (hold && which === 'read' && a[1].length > dn.HEAD_BYTES) busy(); return fs.readSync(...a); }, // the whole-note read only: the front matter is read as before
+      renameSync: (...a) => { if (hold && which === 'rename') busy(); return fs.renameSync(...a); },
+    });
+    const fetch = fakeFetch({ fail: 'network' });
+    const logs = [];
+    let now = T('2026-12-18T07:30:00');
+    const notes = dn.createDailyNotes({ fs: heldFs, now: () => now, clock: UTC, openVault: v.open, fetch, readUsage: () => USAGE, log: (l) => logs.push(l) });
+    await notes.tick();
+    const first = read(v.root, 'Mako/Briefs/2026-12-18.md');
+    fetch.fail = null;
+    hold = true;
+    now = T('2026-12-18T07:40:00');
+    let st = await notes.tick();
+    const code = which === 'read' ? 'vault-read: EBUSY' : 'vault-write: EBUSY';
+    eq(read(v.root, 'Mako/Briefs/2026-12-18.md'), first, `${which}: a held note is left as written`);
+    assert(dn.unedited(first), `${which}: and still counts as unedited`);
+    eq(fs.readdirSync(path.join(v.root, 'Mako', 'Briefs')), ['2026-12-18.md'], `${which}: no temporary file is left`);
+    const b = st.jobs.find((j) => j.id === 'brief');
+    eq([b.state, b.detail], ['failed', code], `${which}: the panel names the vault failure, not GitHub`);
+    assert(logs.some((l) => l.includes(`was not saved (${code})`)) && !logs.some((l) => l.includes('was not filled in')), `${which}: the log names it, and never calls it an edit`);
+    hold = false;
+    now = T('2026-12-18T07:49:00');
+    await notes.tick();
+    assert(read(v.root, 'Mako/Briefs/2026-12-18.md').includes('fill: pending'), `${which}: not tried again before 10 minutes`);
+    now = T('2026-12-18T07:50:00');
+    st = await notes.tick();
+    assert(read(v.root, 'Mako/Briefs/2026-12-18.md').includes('github: ok'), `${which}: 10 minutes later the note is filled in`);
+    eq(st.jobs.find((j) => j.id === 'brief').state, 'done', `${which}: and the panel shows done`);
+  }
+
+  // --- a note that appears meanwhile: logged as left alone, not as Mako's failure note -----------
+  {
+    const v = tmpVault();
+    const racy = Object.assign({}, fs, { writeFileSync: (f, t, o) => { if (/\.tmp-/.test(String(f)) && !fs.existsSync(path.join(v.root, 'Mako', 'Briefs', '2026-12-18.md'))) fs.writeFileSync(path.join(v.root, 'Mako', 'Briefs', '2026-12-18.md'), 'Blue\'s own\n'); return fs.writeFileSync(f, t, o); } });
+    const logs = [];
+    const notes = dn.createDailyNotes({ fs: racy, now: () => T('2026-12-18T07:30:00'), clock: UTC, openVault: v.open, fetch: fakeFetch({ fail: 'http' }), readUsage: () => USAGE, log: (l) => logs.push(l) });
+    await notes.tick();
+    eq(read(v.root, 'Mako/Briefs/2026-12-18.md'), 'Blue\'s own\n', 'a note written meanwhile stands');
+    assert(logs.some((l) => l.includes('brief (http-error); try 1; a note already existed, so it was left as it is')), 'the log says the note was left as it is');
+    assert(!logs.some((l) => l.includes('brief (http-error)') && l.includes('the note says so')), 'and never claims Mako wrote it');
+  }
+
+  // --- a rate limit's reset already past: at least a minute's wait --------------------------------
+  {
+    const past = make({ now: T('2026-12-18T07:30:00'), fetch: async () => ({ status: 403, ok: false, headers: { get: (k) => (k === 'x-ratelimit-reset' ? String(T('2026-12-18T07:29:00') / 1000) : null) }, json: async () => ({}), text: async () => 'API rate limit exceeded' }) });
+    const st = await past.notes.tick();
+    eq(st.jobs.find((j) => j.id === 'brief').detail, 'rate-limited, try 1, next at 07:31', 'a reset in the past waits a minute (403 with "rate limit" in its body carries the reset too)');
+  }
+
   // --- a restart: the note still waiting is filled in by the new Mako copy -----------------------
   {
     const v = tmpVault();
@@ -248,6 +308,7 @@ function make(opts) {
     await second.notes.tick();
     const text = read(v.root, 'Mako/Briefs/2026-12-18.md');
     assert(text.includes('github: ok') && text.includes('- #52 "PR 52"') && text.includes('late: false'), 'the new copy fills it in, not late (its first try was 07:30)');
+    assert(text.includes('Written at 09:00, after more than one try (GitHub could not be read at first).'), 'a count the new copy never made is not claimed');
     // The next day's run time passed: yesterday's note is no longer tried.
     const v3 = tmpVault();
     const f3 = fakeFetch({ fail: 'network' });
