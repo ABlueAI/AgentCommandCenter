@@ -149,7 +149,8 @@
   // started himself (`in-flight` with another detail), status off, or any settled state goes on at once.
   // Longer than the version probe's own 15 s limit (PROBE_TIMEOUT_MS), so a slow probe still settles.
   const WAIT_LIMIT_MS = 20000;
-  const TIMED_OUT_LOG = '[resume] Claude status was still starting after 20 s, so this pane opens without a status. Reopen this pane to see its status.\n';
+  const TIMED_OUT_LOG = `[resume] Claude status was still starting after ${WAIT_LIMIT_MS / 1000} s, so this pane opens without a status. Reopen this pane to see its status.\n`;
+  const WAITING_LOG = `[resume] waiting for Claude status's start-up check (at most ${WAIT_LIMIT_MS / 1000} s) before opening this pane\n`;
 
   function isStarting(setup) {
     return !setup || (setup.state === 'in-flight' && setup.detail === 'starting');
@@ -160,6 +161,7 @@
     const setT = d.setTimeout || setTimeout;
     const clearT = d.clearTimeout || clearTimeout;
     let latest = null; // null until the first setup state is known: that counts as still starting
+    let gaveUp = false; // a wait ran out once: later launches don't wait the full limit again
     const waiters = [];
 
     function note(setup) {
@@ -171,6 +173,7 @@
 
     function whenSettled(limitMs) {
       if (!isStarting(latest)) return Promise.resolve({ settled: true, state: latest.state });
+      if (gaveUp) return Promise.resolve({ settled: false, state: latest ? latest.state : null });
       const limit = typeof limitMs === 'number' && limitMs >= 0 ? limitMs : WAIT_LIMIT_MS;
       return new Promise((resolve) => {
         let timer = null;
@@ -178,6 +181,7 @@
         waiters.push(finish);
         timer = setT(() => {
           timer = null;
+          gaveUp = true;
           const i = waiters.indexOf(finish);
           if (i !== -1) waiters.splice(i, 1);
           resolve({ settled: false, state: latest ? latest.state : null });
@@ -185,10 +189,10 @@
       });
     }
 
-    return { note, whenSettled, current: () => latest };
+    return { note, whenSettled, current: () => latest, waiting: () => isStarting(latest) && !gaveUp };
   }
 
-  const api = { create, describeRow, folderName, resumableCount, countLabel, createStatusWait, isStarting, WAIT_LIMIT_MS, TIMED_OUT_LOG };
+  const api = { create, describeRow, folderName, resumableCount, countLabel, createStatusWait, isStarting, WAIT_LIMIT_MS, TIMED_OUT_LOG, WAITING_LOG };
   global.ccSessionResumeView = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof window === 'undefined' ? globalThis : window);

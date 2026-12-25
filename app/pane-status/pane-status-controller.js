@@ -278,7 +278,7 @@ function createPaneStatusController(deps) {
     try {
       return await startDiscovery();
     } catch (e) {
-      log(`[pane-status] start-up check failed (${(e && e.code) || 'threw'})`);
+      log(`[pane-status] start-up check failed (${(e && e.code) || 'threw'})`, 'error');
       setSetupState(SETUP_STATE.MALFORMED, 'start-failed');
       return { ok: false, setupState, detail: 'start-failed' };
     }

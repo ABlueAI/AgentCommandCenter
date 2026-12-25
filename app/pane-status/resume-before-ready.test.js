@@ -127,12 +127,17 @@ const ok999 = async () => ({ ok: true, raw: '9.9.9 (Claude Code)' });
     const first = makeController(install, ok999);
     await first.c.install();
     first.c.shutdown();
-    const run = makeController(install, ok999, { net: { createServer: () => { throw new Error('boom'); } } });
+    // The pipe module catches its own createServer throw, so throw from a step start() itself runs:
+    // the pipe name's random suffix (startTransport's cryptoModule.randomBytes).
+    const throwingCrypto = Object.assign(Object.create(crypto), { randomBytes: () => { throw new Error('boom'); } });
+    const run = makeController(install, ok999, { crypto: throwingCrypto });
     let threw = false, res = null;
     try { res = await run.c.start(); } catch { threw = true; }
     assert(!threw, 'start() still never rejects');
-    assert(run.c.getSetupState().state !== 'in-flight', `a throw inside start() leaves a settled state (got ${run.c.getSetupState().state})`);
-    eq(res && res.ok, false, 'and reports it as not ok');
+    eq({ state: run.c.getSetupState().state, detail: run.c.getSetupState().detail }, { state: 'malformed', detail: 'start-failed' },
+      'a throw inside start() ends as malformed/start-failed, never left at in-flight');
+    eq(res && { ok: res.ok, detail: res.detail }, { ok: false, detail: 'start-failed' }, 'and reports it as not ok, with that detail');
+    eq(run.setups[run.setups.length - 1], 'malformed/start-failed', 'and the renderer is told');
     run.c.shutdown();
   }
 
@@ -165,6 +170,15 @@ const ok999 = async () => ({ ok: true, raw: '9.9.9 (Claude Code)' });
     const r = await w.whenSettled(60);
     eq(r, { settled: false, state: 'in-flight' }, 'past the time limit the launch goes on, unsettled');
     assert(Date.now() - t0 < 1000, 'and it did not wait longer than its limit');
+    eq(w.waiting(), false, 'once a wait ran out, nothing counts as waiting any more');
+    const t1 = Date.now();
+    eq(await w.whenSettled(60000), { settled: false, state: 'in-flight' }, 'a later launch does not wait the full limit again');
+    assert(Date.now() - t1 < 1000, 'it goes on at once');
+    const secs = String(waitMod.WAIT_LIMIT_MS / 1000);
+    assert(waitMod.TIMED_OUT_LOG.includes(`after ${secs} s`) && waitMod.WAITING_LOG.includes(`at most ${secs} s`),
+      'both log lines name the real limit');
+    assert(require('../renderer/pane-status-badge').describeSetup({ state: 'in-flight', detail: 'starting' }).title.includes(`at most ${secs} seconds`),
+      'and so does the tooltip');
     assert(/reopen this pane/i.test(waitMod.TIMED_OUT_LOG), `the log line says "reopen this pane" (${waitMod.TIMED_OUT_LOG.trim()})`);
     assert(waitMod.WAIT_LIMIT_MS > 15000, `the limit (${waitMod.WAIT_LIMIT_MS} ms) is longer than the version probe's own 15 s limit`);
   }
@@ -176,6 +190,17 @@ const ok999 = async () => ({ ok: true, raw: '9.9.9 (Claude Code)' });
     assert(/checking Claude status at start-up/.test(d.title) && !/setup or removal/i.test(d.title),
       `its tooltip says it is the start-up check, not a setup (${d.title})`);
     eq(d.action, null, 'and offers no button meanwhile');
+    const failedTitle = badge.describeSetup({ state: 'malformed', detail: 'start-failed' }).title;
+    assert(/could not finish checking Claude status at start-up/.test(failedTitle) && !/could not be read/.test(failedTitle),
+      'a failed start-up check has its own tooltip, not the unreadable-file one');
+    eq(d.detail, 'starting', 'describeSetup keeps the detail: the first read at start-up is all the renderer gets');
+    // End to end through what refresh() returns: main's in-flight push is sent before the window exists.
+    const w = waitMod.createStatusWait({ setTimeout, clearTimeout });
+    w.note(badge.describeSetup({ state: 'in-flight', detail: 'starting' }));
+    eq(w.waiting(), true, 'a first read of in-flight/starting makes a launch wait');
+    const p = w.whenSettled(1000);
+    w.note(badge.describeSetup({ state: 'ready' }));
+    eq(await p, { settled: true, state: 'ready' }, 'and a later ready push releases it');
     eq(badge.describeSetup({ state: 'in-flight', detail: 'install' }).title, 'A setup or removal is in progress. (install)',
       'a setup Blue started keeps its old tooltip');
   }
@@ -185,7 +210,12 @@ const ok999 = async () => ({ ok: true, raw: '9.9.9 (Claude Code)' });
     const app = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
     const code = app.split(/\r?\n/).filter((l) => l.trim().indexOf('//') !== 0).join('\n');
     const launchAt = code.indexOf('async function launch(row, resume)');
-    const body = launchAt === -1 ? '' : code.slice(launchAt, code.indexOf('const resumeView', launchAt));
+    const endAt = launchAt === -1 ? -1 : code.indexOf('const resumeView', launchAt);
+    assert(launchAt !== -1 && endAt !== -1, 'launch() and its end marker are found in app.js');
+    const body = endAt === -1 ? '' : code.slice(launchAt, endAt);
+    assert(body.indexOf('refuseStart') !== -1, 'launch() has its Pause all check');
+    assert(/!waited\.settled\)\s*appendLog\(window\.ccSessionResumeView\.TIMED_OUT_LOG\)/.test(body), 'a wait that ran out logs "Reopen this pane"');
+    assert(/statusWait\.waiting\(\)\)\s*appendLog\(window\.ccSessionResumeView\.WAITING_LOG\)/.test(body), 'a launch that waits says so in Logs first');
     assert(/await\s+statusWait\.whenSettled\(/.test(body), 'the Resume offer\'s launch awaits statusWait.whenSettled');
     assert(body.indexOf('statusWait.whenSettled') < body.indexOf('openInAppTerminal('), 'before it opens the pane');
     assert(body.indexOf('refuseStart') < body.indexOf('statusWait.whenSettled'), 'after the Pause all check');

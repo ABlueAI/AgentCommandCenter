@@ -138,9 +138,14 @@
   const UNVERIFIED_READY_TITLE = 'Pane status is active on a Claude Code version newer than the last one '
     + 'tested with Mako. Status is shown; if badges look wrong, report it. Choose Remove to uninstall the Claude Code hooks.';
 
-  /** PURE. Given a setup state from main, produce the toolbar control's appearance. */
+  // Worker F item 4b. The 20 is session-resume-view.js's WAIT_LIMIT_MS; resume-before-ready.test.js
+  // keeps them equal.
   const STARTING_TITLE = 'Mako is checking Claude status at start-up. A pane you resume now waits for it, at most 20 seconds.';
+  // The start-up check itself failed (a step threw), which is not an unreadable settings file.
+  const START_FAILED_TITLE = 'Mako could not finish checking Claude status at start-up, so every pane shows unknown. '
+    + 'Close Mako and start it again; the Logs tab says which step failed.';
 
+  /** PURE. Given a setup state from main, produce the toolbar control's appearance. */
   function describeSetup(setup) {
     const s = setup || {};
     const key = Object.prototype.hasOwnProperty.call(SETUP_TEXT, s.state) ? s.state : 'disabled';
@@ -149,6 +154,9 @@
     // Worker F item 4b: main's start-up check (in-flight, "starting") is not a setup Blue started.
     if (key === 'in-flight' && detail === 'starting') {
       return { state: key, detail, label: base.label, title: STARTING_TITLE, className: SETUP_CLASS[key], action: null };
+    }
+    if (key === 'malformed' && detail === 'start-failed') {
+      return { state: key, detail, label: base.label, title: START_FAILED_TITLE, className: SETUP_CLASS[key], action: null };
     }
     const baseTitle = key === 'ready' && detail === 'version-unverified' ? UNVERIFIED_READY_TITLE : base.title;
     // A detail is a bounded constant from main; it is appended so a person can quote it into the

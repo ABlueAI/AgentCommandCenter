@@ -1705,6 +1705,7 @@ async function offerResume() {
     // Worker F item 4b: a pane started while main still checks Claude status at start-up never
     // reports, so wait for that check (at most 20 s), then go on and say how to get its status.
     if (statusWait) {
+      if (statusWait.waiting()) appendLog(window.ccSessionResumeView.WAITING_LOG);
       const waited = await statusWait.whenSettled();
       if (!waited.settled) appendLog(window.ccSessionResumeView.TIMED_OUT_LOG);
     }
