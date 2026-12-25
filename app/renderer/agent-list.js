@@ -244,11 +244,29 @@
       && v.every((g) => GROUP_ORDER.includes(g)) && new Set(v).size === v.length;
   }
 
+  // The sidebar's "Open in VSCode" and "Open Terminal" need an open project. With none (a first
+  // start with an empty projects folder, or one that is missing or can't be read) a click used to do
+  // nothing and say nothing; this gives the plain reason and the way to add a project, for the
+  // notice line. `listError` is what main's repo list answered ('missing', 'unreadable', 'failed'),
+  // or '' when the folder was read and held no Git repository. null means: go ahead.
+  const WORKSPACE_ACTION_LABEL = Object.freeze({ vscode: 'Open in VSCode', terminal: 'Open Terminal' });
+  function workspaceActionRefusal(action, { repo, listError } = {}) {
+    const label = WORKSPACE_ACTION_LABEL[action];
+    if (!label) return 'That button is not known to Mako.';
+    if (typeof repo === 'string' && repo) return null;
+    const why = listError === 'unreadable' ? "Mako can't read your projects folder (see Logs)"
+      : listError === 'missing' ? "your projects folder wasn't found"
+        : listError === 'failed' ? "Mako couldn't list your projects (see Logs)"
+          : 'there is no project open yet';
+    return `${label} needs a project, and ${why}. To add one, put the project's folder (a Git `
+      + 'repository) inside your projects folder, or pick another projects folder with 📁 at the top, then click ⟳.';
+  }
+
   const api = {
     MAX_VISIBLE_LIVE, AUTOMATIC_PATTERNS, STATUS, STATUS_ORDER, STATUS_LABEL, GROUP, GROUP_ORDER,
     GROUP_LABEL, OTHER_SUB_LABEL, PROVIDER_LABEL, NEEDS_PANE_STATES,
     pathKey, otherAppOf, automaticPatternOf, providerOf, labelOf, formatDate, shortTitle, buildModel,
-    groupCount, validOpenGroups, mergedPrOf: (wt, prs) => mergedPrOf(wt, indexPrs(prs), prs),
+    groupCount, validOpenGroups, WORKSPACE_ACTION_LABEL, workspaceActionRefusal, mergedPrOf: (wt, prs) => mergedPrOf(wt, indexPrs(prs), prs),
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ccAgentList = api;

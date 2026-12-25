@@ -163,5 +163,27 @@ process.stdout.write('\nremembered groups\n');
   assert(m && JSON.stringify(JSON.parse(m[1].replace(/'/g, '"'))) === JSON.stringify(L.GROUP_ORDER), "main's settings check knows exactly the renderer's groups");
 }
 
+process.stdout.write('\nOpen Terminal and Open in VSCode with no project (worker F item 5)\n');
+{
+  const R = L.workspaceActionRefusal;
+  assert(R('terminal', { repo: 'C:\\Projects\\mako', listError: '' }) === null, 'a project open: the button goes ahead');
+  assert(R('vscode', { repo: '/home/b/mako' }) === null, 'a project open: Open in VSCode goes ahead');
+  const none = R('terminal', { repo: '', listError: '' });
+  assert(/^Open Terminal needs a project, and there is no project open yet\./.test(none), 'no project: Open Terminal says why, by its name');
+  assert(/put the project's folder \(a Git repository\) inside your projects folder/.test(none) && /📁/.test(none) && /⟳/.test(none), 'no project: it says how to add one (folder inside, or 📁, then ⟳)');
+  assert(/^Open in VSCode needs a project/.test(R('vscode', {})), 'no arguments count as no project');
+  assert(/wasn't found/.test(R('terminal', { repo: '', listError: 'missing' })), "a missing projects folder is named as missing");
+  assert(/can't read your projects folder \(see Logs\)/.test(R('terminal', { repo: '', listError: 'unreadable' })), 'an unreadable projects folder is named, with Logs');
+  assert(/couldn't list your projects/.test(R('vscode', { repo: '', listError: 'failed' })), 'a failed list is named');
+  assert(R('terminal', { repo: 42 }) !== null, 'a repo that is not a path string is not a project');
+  assert(R('github', { repo: '/x' }) === 'That button is not known to Mako.', 'an unknown button is refused, not opened');
+  const app = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  assert(/\$\('#openTerminal'\)\.onclick = workspaceAction\('terminal', \(repo\) => cc\.openTerminal\(repo\)\);/.test(app), 'app.js: Open Terminal goes through the refusal check');
+  assert(/\$\('#openVscode'\)\.onclick = workspaceAction\('vscode', \(repo\) => cc\.openVscode\(repo\)\);/.test(app), 'app.js: Open in VSCode goes through the refusal check');
+  assert(/const refusal = window\.ccAgentList\.workspaceActionRefusal\(action, \{ repo: state\.repo, listError: state\.reposError \}\);\s*if \(refusal\) \{ appendLog\(`\[workspace\] \$\{refusal\}\\n`\); if \(shell\) shell\.showNotice\(refusal, 10000\); return; \}/.test(app), 'app.js: a refusal goes to the notice line and Logs, and opens nothing');
+  assert(!/state\.repo && cc\.open(Terminal|Vscode)\(state\.repo\)/.test(app), 'app.js: no silent "state.repo &&" path is left');
+  assert(/catch \(e\) \{ state\.reposError = 'failed';/.test(app) && /state\.reposError = typeof response\.error === 'string' \? response\.error : '';/.test(app), "app.js: the list's failure reason is kept for the notice");
+}
+
 process.stdout.write(`\nagent-list: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

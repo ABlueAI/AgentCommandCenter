@@ -4,6 +4,7 @@
 const $ = (sel) => document.querySelector(sel);
 const state = { repo: '', githubUrl: '', worktrees: [], chosenRole: 'builder', chosenCli: 'claude', hardTask: false, theme: 'obsidian', ttsVoice: '', ttsSpeed: 1, videoModel: 'gemini-2.5-flash-lite', mediaResolution: 'MEDIUM', analysisMode: 'transcript', authority: window.ccAuthorityChoice.DEFAULT_LEVEL };
 // S73: the selected repo's cached pull-request data, and which agent-list groups are open.
+state.reposError = ''; // item 5: why the project list is empty ('missing', 'unreadable', 'failed' or '')
 state.agentPrs = null;
 state.agentPrsNote = ''; // fix four, item 3: why PR data is incomplete, shown atop the agent list
 state.agentGroupsOpen = new Set();
@@ -3200,10 +3201,11 @@ async function refreshRepos() {
   const generation = repoChangeGeneration;
   let response;
   try { response = await cc.listRepos(); }
-  catch (e) { appendLog(`[repositories] list failed: ${e?.message || e}\n`); return; }
+  catch (e) { state.reposError = 'failed'; appendLog(`[repositories] list failed: ${e?.message || e}\n`); return; }
   if (generation !== repoChangeGeneration) return;
-  if (!Array.isArray(response?.repos)) { appendLog('[repositories] list refused: invalid response\n'); return; }
+  if (!Array.isArray(response?.repos)) { state.reposError = 'failed'; appendLog('[repositories] list refused: invalid response\n'); return; }
   const { repos, selectedRepo } = response;
+  state.reposError = typeof response.error === 'string' ? response.error : '';
   const sel = $('#repoSelect');
   sel.innerHTML = '';
   if (repos.length === 0) {
@@ -3851,8 +3853,15 @@ function wireUi() {
     if (dir) { await cc.saveSettings({ projectsRoot: dir }); await refreshRepos(); }
   };
 
-  $('#openVscode').onclick = () => state.repo && cc.openVscode(state.repo);
-  $('#openTerminal').onclick = () => state.repo && cc.openTerminal(state.repo);
+  // Item 5 (worker F): with no project open, these two said nothing; now the notice line gives the
+  // reason and how to add a project (agent-list.js workspaceActionRefusal).
+  const workspaceAction = (action, open) => () => {
+    const refusal = window.ccAgentList.workspaceActionRefusal(action, { repo: state.repo, listError: state.reposError });
+    if (refusal) { appendLog(`[workspace] ${refusal}\n`); if (shell) shell.showNotice(refusal, 10000); return; }
+    open(state.repo);
+  };
+  $('#openVscode').onclick = workspaceAction('vscode', (repo) => cc.openVscode(repo));
+  $('#openTerminal').onclick = workspaceAction('terminal', (repo) => cc.openTerminal(repo));
   $('#openGithub').onclick = () => state.githubUrl && cc.openExternal(state.githubUrl);
 
   // tabs
