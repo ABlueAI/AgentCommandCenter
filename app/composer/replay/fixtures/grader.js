@@ -5,10 +5,15 @@
 // ("lanes=N; models=a,b"; lanes=0 means a no-lanes answer is right, graded with null briefs and model).
 //
 // Modes: --fail-on <text> exits 1 when the task prompt contains <text> (a grader that broke on one
-// card); --bad-answer writes a grade that doesn't fit the schema.
+// card); --fail-while <file> does the same with the text the file holds, while the file is there (a
+// passing failure: the same command works once it's gone); --bad-answer writes a grade that
+// doesn't fit the schema.
 
+const fs = require('node:fs');
 const args = process.argv.slice(2);
-const failOn = args.includes('--fail-on') ? args[args.indexOf('--fail-on') + 1] : null;
+const failWhile = args.includes('--fail-while') ? args[args.indexOf('--fail-while') + 1] : null;
+const failOn = args.includes('--fail-on') ? args[args.indexOf('--fail-on') + 1]
+  : (failWhile && fs.existsSync(failWhile) ? fs.readFileSync(failWhile, 'utf8').trim() : null);
 
 let raw = '';
 process.stdin.setEncoding('utf8');
