@@ -1279,6 +1279,26 @@ test('sync: a pushed private note taken out by hand keeps its newer copy when th
   assert.equal(git(v.bare, 'show', 'main:Mako/Shared/n.md'), 'n', 'the other clone\'s work came through');
 });
 
+// git honours replace refs unless GIT_NO_REPLACE_OBJECTS is set at all (even empty), so drop it.
+function withReplaceRefs() { const e = { ...process.env }; delete e.GIT_NO_REPLACE_OBJECTS; return e; }
+
+test('sync: a credential hidden behind a git replace ref is still found before the push (#895)', async () => {
+  const v = makeVault();
+  const before = git(v.bare, 'rev-parse', 'main');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'key.md'), 'ghp_' + 'k'.repeat(36) + '\n');
+  git(v.vault, 'add', 'Mako/Shared/key.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'by hand');
+  const real = git(v.vault, 'rev-parse', 'HEAD:Mako/Shared/key.md');
+  const clean = spawnSync('git', ['-C', v.vault, 'hash-object', '-w', '--stdin'], { input: 'nothing here\n', encoding: 'utf8' }).stdout.trim();
+  git(v.vault, 'replace', real, clean);
+  // The replace ref works: plain git now shows the clean stand-in for the committed file.
+  assert.equal(spawnSync('git', ['-C', v.vault, 'cat-file', 'blob', 'HEAD:Mako/Shared/key.md'], { encoding: 'utf8', env: withReplaceRefs() }).stdout, 'nothing here\n');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /Refused to push Mako\/Shared\/key\.md: a commit waiting to go to the vault repository holds what looks like a credential/);
+  assert.equal(git(v.bare, 'rev-parse', 'main'), before);
+});
+
 test('sync: a commit made by hand is scanned for credentials and links before it is pushed', async () => {
   const v = makeVault();
   const before = git(v.bare, 'rev-parse', 'main');

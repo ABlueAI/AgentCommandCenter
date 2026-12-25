@@ -31,6 +31,11 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const core = require('./lib/vault-memory-core');
 
+// A replace ref (refs/replace/*, "git replace") makes git show one object in place of another, so
+// the credential scan would read a clean stand-in while the push sends the real file (issue #895).
+// Every git this script starts, the guards and the scan included, reads the objects themselves.
+process.env.GIT_NO_REPLACE_OBJECTS = '1';
+
 const REPO_ROOT = path.resolve(__dirname, '..');
 const LOCK_NAME = 'mako-vault-memory.lock';
 const STATUS_NAME = 'mako-vault-memory-status.json';
