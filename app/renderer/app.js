@@ -2074,11 +2074,11 @@ function brainConvoShow(key, node) {
 // S81 step 2 (V4a, V4d): each node's marks ("No receipt", "Receipt unreadable", "Long run") from
 // the same log read, recomputed every refresh because "Long run" depends on the clock. A read that
 // fails clears them (the column says why), so no node keeps a stale mark.
-function brainMarksShow(conv, records) {
+function brainMarksShow(conv, records, since) {
   if (!brainStage || typeof brainStage.setMarks !== 'function') return;
   const words = new Map();
   try {
-    for (const [id, mark] of conv.paneMarks(records, Date.now())) words.set(id, conv.markWords(mark));
+    for (const [id, mark] of conv.paneMarks(records, Date.now(), since)) words.set(id, conv.markWords(mark));
   } catch {
     brainStage.setMarks(new Map());
     appendLog('[brain] REFUSED: the node marks could not be read (marks-failed)\n');
@@ -2158,7 +2158,7 @@ function brainConvoRefresh() {
       const unreadable = Number.isInteger(res.unreadable) ? res.unreadable : 0;
       // Marks come from the reader's whole-log pane summary, so a pane's mark survives records
       // falling out of the tail; an answer without one falls back to the tail.
-      brainMarksShow(conv, Array.isArray(res.paneRecords) ? res.paneRecords : records);
+      brainMarksShow(conv, Array.isArray(res.paneRecords) ? res.paneRecords : records, Number.isFinite(res.marksSince) ? res.marksSince : undefined); // worker C item 6 (2): the tail, this run's records only
       sharkLogRecords = records;
       sharkStateApply();
       const last = records.length ? records[records.length - 1] : null;

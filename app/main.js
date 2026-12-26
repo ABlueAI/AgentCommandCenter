@@ -192,6 +192,8 @@ const sessionMemoryMod = require('./session-memory');
 // S76: the Composer's event log, read back at start-up into the restart-recovery card's data.
 const { composerStartup } = require('./composer/startup');
 const { createComposerLogIpc } = require('./composer/log-ipc');
+// Worker C item 6 (2): when this Mako started; the brain tab's node marks use only its records.
+const MAKO_RUN_STARTED_AT = Date.now();
 const { createVaultKnows, projectFromDefaultConfig: vaultProjectFromDefaultConfig } = require('./composer/vault-knows');
 const { createTopics } = require('./composer/topics');
 const { createKnowsIpc } = require('./composer/knows-ipc');
@@ -3017,6 +3019,7 @@ ipcMain.handle('usage-read', (e) => usageIpc.handleRead(e));
 // Trusted sender only; the renderer sends nothing. Reads the newest part of the log S76 opened
 // (composerRecovery.log), never writes it. app/composer/log-ipc.js.
 const composerLogIpc = createComposerLogIpc({
+  runStartedAt: MAKO_RUN_STARTED_AT,
   assessSender: (e) => launcherGate.assess(e),
   getLogFile: () => {
     const log = composerRecovery && composerRecovery.log;

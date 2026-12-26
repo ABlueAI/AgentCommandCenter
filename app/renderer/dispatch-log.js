@@ -4,13 +4,13 @@
 //
 // Built from S76's event log, the records `composer-log-read` returns (S81, app/composer/log-ipc.js).
 // One row per `intent` record whose action is start or resume, newest first:
-//   when    the record's time
+//   when    the record's time, shown in the PC's local time (localTime)
 //   who     from the lane's tier: Tier 1 starts by itself (Mako); Tier 2 waited for Blue's "start";
 //           Tier 3 for his safe phrase (A2)
 //   what    the task and lane, the provider, the role and the repo
 //   model   the model and effort
-//   why     the brief's first line (the brief says what the lane is for); "no brief recorded" if the
-//           intent carries none
+//   why     the brief's first line (the brief says what the lane is for), from the lane's first
+//           send when its start carries none (a Claude start); "no brief recorded" if neither has one
 //   now     the lane's latest pane state from later `state` records (its pane is the first pane a
 //           state record ties to that lane after the start or resume, as S76's recovery fold
 //           does), or "not started yet"
@@ -38,6 +38,15 @@
     return s.length > max ? `${s.slice(0, max - 1)}…` : s;
   }
 
+  // Worker C item 6 (3): a record's time in the PC's local time, "YYYY-MM-DD HH:MM", as Blue reads
+  // the clock; a time that can't be read is shown as it came.
+  function localTime(iso) {
+    const d = new Date(typeof iso === 'string' ? iso : NaN);
+    if (Number.isNaN(d.getTime())) return text(iso, 40);
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
   function firstLine(brief) {
     if (typeof brief !== 'string') return '';
     const line = brief.split(/\r?\n/).map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean);
@@ -57,6 +66,7 @@
     // pane ids restart at pty0 on every launch, so a pane the lane had in an earlier run may be
     // handed out again to the resume itself (adapters.js, the resume intent's pane_id).
     const leftBehind = new Map();
+    const needsWhy = new Set(); // rows whose start or resume carried no brief, until a send gives one
     let skipped = 0;
     for (const r of list) {
       if (!r || typeof r !== 'object' || typeof r.kind !== 'string') { skipped += 1; continue; }
@@ -66,6 +76,15 @@
         if (r.action !== 'start' && r.action !== 'resume') {
           // A send or interrupt names the lane's running pane.
           if (r.pane_id && !lanePane.has(key)) { paneLane.set(r.pane_id, key); lanePane.set(key, r.pane_id); }
+          // Worker C item 6 (3): a Claude start carries no brief (adapters.js start); the lane's
+          // words go in with its first send, so the row's why is that send's first line. Only the
+          // lane's current pane counts, and only the first send that has words.
+          const laneRows = byLane.get(key);
+          const last = laneRows && laneRows[laneRows.length - 1];
+          if (r.action === 'send' && last && needsWhy.has(last) && (!r.pane_id || lanePane.get(key) === r.pane_id)) {
+            const w = firstLine(r.brief);
+            if (w) { last.why = w; needsWhy.delete(last); }
+          }
           continue;
         }
         // A start or resume runs in a new pane (S76): the pane a resume names is the old one, so
@@ -97,6 +116,7 @@
           now: 'not started yet',
         };
         rows.push(row);
+        if (!firstLine(r.brief)) needsWhy.add(row);
         if (!byLane.has(key)) byLane.set(key, []);
         byLane.get(key).push(row);
       } else if (r.kind === 'state') {
@@ -134,7 +154,7 @@
     for (const r of log.rows) {
       const li = h(doc, 'li', 'mk-dispatch-row');
       li.setAttribute('data-lane', r.lane);
-      li.appendChild(h(doc, 'span', 'mk-dispatch-when', r.at.replace('T', ' ').replace(/\.\d+Z$|Z$/, ' UTC')));
+      li.appendChild(h(doc, 'span', 'mk-dispatch-when', localTime(r.at)));
       li.appendChild(h(doc, 'span', 'mk-dispatch-what', `${r.action === 'resume' ? 'Resumed' : 'Started'} ${r.task} / ${r.lane}${r.role ? ` (${r.role})` : ''}${r.repo ? ` in ${r.repo}` : ''}`));
       li.appendChild(h(doc, 'span', 'mk-dispatch-model', `${r.provider} ${r.model}, ${r.effort}`));
       li.appendChild(h(doc, 'span', 'mk-dispatch-who', r.who));
@@ -152,5 +172,5 @@
     return frag;
   }
 
-  return { MAX_ROWS, TIER_WHO, STATE_WORDS, buildDispatchLog, renderRows, firstLine };
+  return { MAX_ROWS, TIER_WHO, STATE_WORDS, buildDispatchLog, renderRows, firstLine, localTime };
 });

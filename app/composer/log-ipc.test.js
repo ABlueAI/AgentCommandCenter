@@ -21,7 +21,7 @@ const T0 = Date.parse('2026-12-08T12:00:00Z');
 const rec = (seq, text) => JSON.stringify({ v: 1, seq, at: new Date(T0 + seq * 1000).toISOString(), kind: 'message', from: seq % 2 ? 'blue' : 'composer', text });
 const logText = (n, from = 1) => Array.from({ length: n }, (_, i) => rec(from + i, `message ${from + i}`)).join('\n') + '\n';
 
-function make({ trusted = true, target = { file: FILE }, text = logText(3), statErr, readErr, mtimeMs = 1 } = {}) {
+function make({ trusted = true, target = { file: FILE }, text = logText(3), statErr, readErr, mtimeMs = 1, runStartedAt } = {}) {
   const logs = [];
   const calls = { stat: 0, read: [] };
   const state = { text, mtimeMs };
@@ -41,6 +41,7 @@ function make({ trusted = true, target = { file: FILE }, text = logText(3), stat
       return all.subarray(start, start + length);
     },
     logRefusal: (line) => logs.push(line),
+    ...(runStartedAt !== undefined ? { runStartedAt } : {}),
   });
   return { ipc, logs, calls, state };
 }
@@ -162,6 +163,7 @@ process.stdout.write('\nWiring in main.js and preload.js\n');
   const block = main.slice(main.indexOf('const composerLogIpc'), main.indexOf("ipcMain.handle('composer-log-read'"));
   assert(block.length > 0 && !/\bappend\(|writeSync|writeFile|openSync\(p, '[aw]/.test(block), 'the wiring never writes the log');
   assert(/fs\.openSync\(p, 'r'\)/.test(block), 'the log is opened read-only');
+  assert(/runStartedAt: MAKO_RUN_STARTED_AT,/.test(block) && /const MAKO_RUN_STARTED_AT = Date\.now\(\);/.test(main), 'worker C item 6 (2): marks come from this run\'s records only (the run start is passed in)');
   assert(/readBytes: \(p, start, length\) => \{/.test(block) && /return buf\.subarray\(0, got\);/.test(block), 'readBytes returns only the bytes read, as a Buffer');
 }
 
@@ -331,6 +333,20 @@ process.stdout.write('\nA large log is folded a budget at a time, never all on t
   eq(calls.read[0].start, big.length - TAIL_BYTES, 'the first read of the call is the tail');
   eq(res.ok, true, 'the first read succeeds');
   eq([res.paneRecords, res.paneSummaryPending], [null, true], 'it carries no summary yet and says the summary is pending');
+  assert(!Object.prototype.hasOwnProperty.call(res, 'marksSince'), 'worker C item 6 (2): with no run start, a pending answer has no marksSince');
+  {
+    // The same pending answer with a run start: it names the cut, and the tail's marks follow it.
+    const C = require('../renderer/brain-conversation');
+    const runStart = T0 + 2500;
+    // seq must rise in the log; its time is before the run start, which is what the cut reads.
+    const oldMark = JSON.stringify({ v: 1, seq: 5, at: new Date(T0 + 2000).toISOString(), kind: 'receipt', pane_id: 'pane-b', receipt_state: 'none' });
+    const tailed = Buffer.concat([big, Buffer.from(oldMark + '\n')]);
+    const pr = make({ text: tailed, runStartedAt: runStart }).ipc.handleRead({});
+    eq([pr.paneSummaryPending, pr.marksSince], [true, runStart], 'worker C item 6 (2): a pending answer carries marksSince, the run start');
+    assert(pr.records.some((r) => r.kind === 'receipt' && r.pane_id === 'pane-b'), 'the earlier run\'s receipt is in the tail');
+    eq(C.markWords(C.paneMarks(pr.records, T0 + 10000, pr.marksSince).get('pane-b')), [], 'the tail fallback, cut at marksSince, shows no mark from the earlier run');
+    assert(C.markWords(C.paneMarks(pr.records, T0 + 10000).get('pane-b')).includes('No receipt'), 'without the cut the earlier run\'s mark would show (the control)');
+  }
   assert(foldBytes() <= FOLD_BUDGET_BYTES, `the first read folds at most ${FOLD_BUDGET_BYTES} bytes (folded ${foldBytes()})`);
   assert(res.records.length > 0, 'the tail still comes back, so the conversation draws at once');
   let reads = 1;
@@ -342,6 +358,35 @@ process.stdout.write('\nA large log is folded a budget at a time, never all on t
   ipc.handleRead({});
   eq(calls.read.length, before, 'once caught up, an unchanged file is not read again');
   assert(FOLD_BUDGET_BYTES >= FOLD_CHUNK_BYTES, 'the budget is at least one chunk');
+}
+
+process.stdout.write('\nWorker C item 6 (2): yesterday\'s mark never lands on today\'s pane\n');
+{
+  const C = require('../renderer/brain-conversation');
+  const { createPaneFold } = require('./log-ipc');
+  const at = (seq) => new Date(T0 + seq * 1000).toISOString();
+  const stateRec = (seq, pane, to) => JSON.stringify({ v: 1, seq, at: at(seq), kind: 'state', task_id: 'task-1', pane_id: pane, to });
+  const receiptRec = (seq, pane, rs) => JSON.stringify({ v: 1, seq, at: at(seq), kind: 'receipt', pane_id: pane, receipt_state: rs });
+  // An earlier run (seq 1-2) left pane-1 with "No receipt"; this run starts at seq 10 and its own
+  // pane-1 (pane ids restart each launch) has only a working record.
+  const text = [stateRec(1, 'pane-1', 'turn_ended'), receiptRec(2, 'pane-1', 'none'), stateRec(11, 'pane-2', 'turn_ended'), receiptRec(12, 'pane-2', 'none')].join('\n') + '\n';
+  const { ipc } = make({ text, runStartedAt: T0 + 10 * 1000 });
+  const res = ipc.handleRead({});
+  eq(res.paneRecords.map((r) => [r.pane_id, r.seq]), [['pane-2', 12]], 'the pane summary holds only this run\'s records');
+  eq(C.markWords(C.paneMarks(res.paneRecords, T0 + 20 * 1000).get('pane-1')), [], 'pane-1 shows no mark from the earlier run');
+  eq(C.markWords(C.paneMarks(res.paneRecords, T0 + 20 * 1000).get('pane-2')), ['No receipt'], 'this run\'s own mark stays');
+  // A pane's mark is cleared when it starts (its first record is "starting").
+  const f = createPaneFold();
+  for (const line of [receiptRec(11, 'pane-3', 'unreadable'), stateRec(13, 'pane-3', 'starting')]) f.add(JSON.parse(line));
+  eq(f.records().map((r) => r.kind), [], 'the fold drops a pane\'s receipt once that pane starts again');
+  eq(C.markWords(C.paneMarks(f.records().concat([]), T0).get('pane-3')), [], 'no mark on a pane that just started');
+  const all = [receiptRec(11, 'pane-3', 'none'), stateRec(13, 'pane-3', 'starting')].map((l) => JSON.parse(l));
+  eq(C.markWords(C.paneMarks(all, T0).get('pane-3')), [], 'paneMarks over every record: "starting" clears the mark too');
+  // While the summary is pending, the tail falls back with the run start, so its marks are this run's too.
+  eq(C.markWords(C.paneMarks(JSON.parse('[' + text.trim().split('\n').join(',') + ']'), T0 + 20 * 1000, T0 + 10 * 1000).get('pane-1')), [], 'the tail fallback with marksSince: no mark from the earlier run');
+  let threw = false;
+  try { make({ text, runStartedAt: 'yesterday' }); } catch (e) { threw = /runStartedAt/.test(e.message); }
+  assert(threw, 'a run start that is not a time throws, naming it (never a silent "every record")');
 }
 
 process.stdout.write(`\ncomposer-log-ipc: ${passed} passed, ${failed} failed\n`);

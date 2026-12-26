@@ -110,6 +110,10 @@ process.stdout.write('\nNode marks: receipt unreadable, no receipt, long run (V4
   eq(C.markWords(m.get('p-c')), ['Receipt unreadable'], 'an unreadable receipt shows "Receipt unreadable"');
   const again = C.paneMarks(log.concat([ev(7, 40, { kind: 'state', pane_id: 'p-b', to: 'working' })]), T0 + 41 * MIN);
   eq(C.markWords(again.get('p-b')), [], 'a new turn clears the last turn\'s receipt mark');
+  // Worker C item 6 (2): a pane that starts again has no mark; with a run start, earlier records mark nothing.
+  eq(C.markWords(C.paneMarks(log.concat([ev(7, 40, { kind: 'state', pane_id: 'p-c', to: 'starting' })]), T0 + 41 * MIN).get('p-c')), [], 'a pane that starts again loses the last run\'s receipt mark');
+  eq(C.markWords(C.paneMarks(log, T0 + 95 * MIN, T0 + 25 * MIN).get('p-b')), [], 'records from before this run (its start passed in) mark nothing');
+  eq(C.markWords(C.paneMarks(log, T0 + 95 * MIN, T0 + 25 * MIN).get('p-c')), ['Receipt unreadable'], 'this run\'s records still mark');
   const stay = C.paneMarks([ev(1, 0, { kind: 'state', pane_id: 'p-a', to: 'working' }), ev(2, 50, { kind: 'state', pane_id: 'p-a', to: 'working' })], T0 + 91 * MIN);
   eq(C.markWords(stay.get('p-a')), ['Long run'], 'a repeated working report keeps the run\'s first start');
 
@@ -124,7 +128,7 @@ process.stdout.write('\nNode marks: receipt unreadable, no receipt, long run (V4
   // return (Long run depends on the clock), and a refused read clears them.
   const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
   const refresh = appSrc.slice(appSrc.indexOf('function brainConvoRefresh('));
-  const showAt = refresh.indexOf('brainMarksShow(conv, Array.isArray(res.paneRecords) ? res.paneRecords : records)');
+  const showAt = refresh.indexOf('brainMarksShow(conv, Array.isArray(res.paneRecords) ? res.paneRecords : records, Number.isFinite(res.marksSince) ? res.marksSince : undefined)');
   assert(showAt > 0 && showAt < refresh.indexOf('if (key === brainConvoKey) {'), 'brainConvoRefresh sets the marks before it skips an unchanged log');
   const refused = appSrc.slice(appSrc.indexOf('function brainConvoRefused('), appSrc.indexOf('function brainConvoRefresh('));
   assert(/brainStage\.setMarks\(new Map\(\)\)/.test(refused), 'a refused log read clears the marks');
