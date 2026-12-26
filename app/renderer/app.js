@@ -2496,7 +2496,7 @@ function startBrainStage() {
     if (!brainStage || typeof cc.composerPaneStatus !== 'function') return;
     cc.composerPaneStatus().then((st) => { if (brainStage) brainStage.setComposerState(st && st.state); },
       (e) => {
-        appendLog(`[brain] the Composer pane's state could not be read (${(e && e.message) || 'error'}); Send stays off\n`);
+        appendLog(`[brain] the Composer pane's state could not be read (${refusalKind(e, 'read-failed')}); Send stays off\n`);
         if (brainStage) brainStage.setComposerState('unknown');
       });
   };
