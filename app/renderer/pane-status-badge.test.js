@@ -115,6 +115,55 @@ const doc = { createElement: () => makeEl() };
   assert(badge.update({ state: 'failed' }) === null, 'a view with NO pane id is ignored entirely');
   eq(badge.stateOf('pty1'), 'working', 'and no pane absorbed it');
 
+  // ---- CHANGE ONLY. Main's heartbeat repeats every view every 5 seconds; the Logs line is written
+  // only when a pane's state or reason changed, so 10 panes can't push a real error out of Logs.
+  {
+    const b = badgeMod.createPaneStatusBadge({ document: doc, getPaneElement: () => null, log: () => {} });
+    eq(b.updateAndDiff({ paneId: 'pty9', state: 'working' }).changed, true, 'a pane\'s first view is a change');
+    eq(b.updateAndDiff({ paneId: 'pty9', state: 'working' }).changed, false, 'the same view again is not');
+    eq(b.updateAndDiff({ paneId: 'pty9', state: 'idle' }).changed, true, 'a new state is a change');
+    eq(b.updateAndDiff({ paneId: 'pty9', state: 'unknown', reason: 'no-signal' }).changed, true, 'unknown with a reason is a change');
+    eq(b.updateAndDiff({ paneId: 'pty9', state: 'unknown', reason: 'stale' }).changed, true, 'a new reason alone is a change');
+    eq(b.updateAndDiff({ paneId: 'pty9', state: 'unknown', reason: 'stale' }).changed, false, 'the same reason again is not');
+    eq(b.updateAndDiff({ paneId: 'pty9', state: 'unknown' }).changed, true, 'a reason going away is a change');
+    eq(b.updateAndDiff({ paneId: 'pty9', state: 'bogus' }).changed, false, 'a word main never sends reads as unknown, already shown');
+    eq(b.updateAndDiff({ paneId: 'pty8', state: 'unknown' }).changed, true, 'another pane keeps its own record');
+    eq(b.updateAndDiff({ state: 'failed' }), null, 'a view with no pane id is ignored');
+    eq(b.update({ paneId: 'pty9', state: 'failed' }).state, 'failed', 'update() still returns what is shown');
+    eq(b.updateAndDiff({ paneId: 'pty9', state: 'failed' }).changed, false, 'and counts toward the record');
+    b.forget('pty9');
+    eq(b.updateAndDiff({ paneId: 'pty9', state: 'failed' }).changed, true, 'after forget, the next view is a change again');
+
+    // Size: 10 panes, a heartbeat every 5 seconds for 38 minutes (456 rounds), each pane changing
+    // state 4 times. The same wiring app.js uses (log only when changed) writes 50 lines, not 4,560.
+    const sim = badgeMod.createPaneStatusBadge({ document: doc, getPaneElement: () => null, log: () => {} });
+    let lines = 0, views = 0;
+    const order = ['working', 'idle', 'attention', 'turn ended', 'working'];
+    for (let round = 0; round < 456; round++) {
+      for (let p = 0; p < 10; p++) {
+        const state = order[Math.min(4, Math.floor(round / 100))];
+        const d = sim.updateAndDiff({ paneId: `pty${p}`, state });
+        views++;
+        if (d && d.changed) lines++;
+      }
+    }
+    eq(views, 4560, 'the simulation sends 4,560 heartbeat views');
+    eq(lines, 50, 'and only 50 are logged: each pane\'s first view and its 4 changes');
+  }
+
+  // ---- WIRING. app.js logs a pane's status only when updateAndDiff says it changed.
+  {
+    const fs = require('fs');
+    const path = require('path');
+    const src = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+    const i = src.indexOf('[pane-status] ${view.paneId} ->');
+    assert(i !== -1, 'app.js still writes the pane-status line');
+    const before = src.slice(Math.max(0, i - 600), i);
+    assert(/paneStatusBadge\.updateAndDiff\(view\)/.test(before), 'from updateAndDiff');
+    assert(/diff\s*&&\s*diff\.changed/.test(before), 'and only when it changed');
+    assert(src.indexOf('paneStatusBadge.update(view)') === -1, 'the old every-heartbeat call is gone');
+  }
+
   // ---- DOCKVIEW REPARENTING. The node is dropped; the STATE must survive.
   const moved = makeEl('pane');
   moved.appendChild(makeEl('term-head'));
