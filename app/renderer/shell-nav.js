@@ -89,6 +89,31 @@
   ]);
   const DEFAULT_SHARK_FRAME_RATE = '30';
   const SHARK_COLOURS = Object.freeze(['Dusk', 'Dusk Nebula', 'Orion', 'Carina', 'Helix', 'Veil', 'Pillars', 'Rosette']);
+  // The shark's inner glow (Blue, 2026-12-19: "so i can set the internal glow color and appearance
+  // to be hidden /100% transparent"): its centre and edge colours (shark-renderer.js `hot` and
+  // `deep`) and its strength in percent of Dusk's (`core` 0.75); 0% hides it. Saved as uiSharkGlow;
+  // main.js's validSharkGlow checks the same shape.
+  const DEFAULT_SHARK_GLOW = Object.freeze({ hot: '#ffb04a', deep: '#ff5a6a', strength: 100 });
+  const SHARK_GLOW_MAX = 200;
+  const DUSK_CORE = 0.75;
+  function validSharkGlow(v) {
+    return !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 3
+      && typeof v.hot === 'string' && /^#[0-9a-f]{6}$/.test(v.hot)
+      && typeof v.deep === 'string' && /^#[0-9a-f]{6}$/.test(v.deep)
+      && Number.isInteger(v.strength) && v.strength >= 0 && v.strength <= SHARK_GLOW_MAX;
+  }
+  function normalizeSharkGlow(value) {
+    if (value === undefined || value === null) return { glow: { ...DEFAULT_SHARK_GLOW }, fellBack: false };
+    if (validSharkGlow(value)) return { glow: { hot: value.hot, deep: value.deep, strength: value.strength }, fellBack: false };
+    return { glow: { ...DEFAULT_SHARK_GLOW }, fellBack: true };
+  }
+  // What shark-renderer.js's setLook takes for a checked glow.
+  function sharkGlowLook(glow) {
+    return { hot: glow.hot, deep: glow.deep, core: Math.round(DUSK_CORE * glow.strength) / 100 };
+  }
+  function sharkGlowStrengthText(strength) {
+    return strength === 0 ? '0% (hidden)' : `${strength}%`;
+  }
   function normalizeSharkFrameRate(value) {
     if (value === undefined || value === null) return { rate: DEFAULT_SHARK_FRAME_RATE, fellBack: false };
     if (SHARK_FRAME_RATES.some((r) => r.value === value)) return { rate: value, fellBack: false };
@@ -116,6 +141,12 @@
   function pausedBannerText(since) {
     return `Paused since ${clockTime(since)}.`;
   }
+  // Pause all sends Esc to every working pane, and Resume all lets new panes start again (S19,
+  // process control), so their buttons act only on Blue's own click: a real input event (isTrusted)
+  // of type "click". A mouse click, Enter or Space on the focused button, and Windows' accessibility
+  // tools all give one; el.click() or dispatchEvent from page code does not (issue #834; the same
+  // check as brain-stage.js isBlueClick and the control room's Interrupt, #833).
+  function isBlueClick(e) { return !!e && e.isTrusted === true && e.type === 'click'; }
 
   function normalizeLayout(value) {
     return LAYOUTS.includes(value) ? { layout: value, fellBack: false } : { layout: DEFAULT_LAYOUT, fellBack: value !== undefined && value !== null };
@@ -300,6 +331,8 @@
     if (pausedChoice.fellBack) log('[shell] stored Pause all state not recognised; not paused\n');
     const sharkRateChoice = normalizeSharkFrameRate(stored.uiSharkFrameRate);
     if (sharkRateChoice.fellBack) log('[shell] stored shark frame rate not recognised; using 30 fps\n');
+    const sharkGlowChoice = normalizeSharkGlow(stored.uiSharkGlow);
+    if (sharkGlowChoice.fellBack) log('[shell] stored shark glow not recognised; using Dusk\'s glow\n');
     const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
 
     // Every dependency is checked before the page is touched, so a refusal leaves nothing behind.
@@ -310,7 +343,7 @@
 
     const state = {
       layout: layoutChoice.layout, tab: tabChoice.tab, view: 'tab', paletteOpen: false, returnFocus: null, activeIndex: 0, shown: [],
-      quietSince: quietChoice.since, pausedSince: pausedChoice.since, sharkFrameRate: sharkRateChoice.rate,
+      quietSince: quietChoice.since, pausedSince: pausedChoice.since, sharkFrameRate: sharkRateChoice.rate, sharkGlow: sharkGlowChoice.glow,
     };
 
     // -- header: scope stripe and tab bar ---------------------------------------------------------
@@ -441,6 +474,19 @@
       SHARK_FRAME_RATES.map((r) => h(doc, 'option', { text: r.label, attrs: { value: r.value } })));
     sharkRateSel.value = state.sharkFrameRate;
     const sharkStatus = h(doc, 'p', { className: 'mk-meta', attrs: { id: 'makoSharkStatus', role: 'status', 'aria-live': 'polite' } });
+    const glowHotInput = h(doc, 'input', { attrs: { type: 'color', id: 'makoSharkGlowHot' } });
+    const glowDeepInput = h(doc, 'input', { attrs: { type: 'color', id: 'makoSharkGlowDeep' } });
+    const glowStrengthInput = h(doc, 'input', { attrs: { type: 'range', id: 'makoSharkGlowStrength', min: '0', max: String(SHARK_GLOW_MAX), step: '5' } });
+    const glowStrengthText = h(doc, 'output', { className: 'mk-meta', attrs: { id: 'makoSharkGlowStrengthText', for: 'makoSharkGlowStrength' } });
+    const glowReset = h(doc, 'button', { className: 'mk-btn', text: 'Reset the glow', attrs: { type: 'button', id: 'makoSharkGlowReset' } });
+    const glowStatus = h(doc, 'p', { className: 'mk-meta', attrs: { id: 'makoSharkGlowStatus', role: 'status', 'aria-live': 'polite' } });
+    function showGlowControls() {
+      glowHotInput.value = state.sharkGlow.hot;
+      glowDeepInput.value = state.sharkGlow.deep;
+      glowStrengthInput.value = String(state.sharkGlow.strength);
+      glowStrengthText.textContent = sharkGlowStrengthText(state.sharkGlow.strength);
+    }
+    showGlowControls();
     for (const section of SETTINGS_SECTIONS) {
       const sec = h(doc, 'section', { className: 'mk-settings-section', attrs: { id: `makoSettings-${section.id}`, 'aria-labelledby': `makoSettingsH-${section.id}` } });
       sec.appendChild(h(doc, 'h3', { className: 'mk-overline', text: section.title, attrs: { id: `makoSettingsH-${section.id}` } }));
@@ -473,6 +519,19 @@
         sec.appendChild(rateLabel);
         sec.appendChild(h(doc, 'p', { className: 'mk-meta', text: 'Higher rates use more of the graphics card. The shark holds still under reduced motion and stops drawing when hidden, whatever this says.' }));
         sec.appendChild(sharkStatus);
+        const hotLabel = h(doc, 'label', { className: 'mk-field', attrs: { for: 'makoSharkGlowHot' } }, [doc.createTextNode('Glow colour, centre ')]);
+        hotLabel.appendChild(glowHotInput);
+        sec.appendChild(hotLabel);
+        const deepLabel = h(doc, 'label', { className: 'mk-field', attrs: { for: 'makoSharkGlowDeep' } }, [doc.createTextNode('Glow colour, edge ')]);
+        deepLabel.appendChild(glowDeepInput);
+        sec.appendChild(deepLabel);
+        const strengthLabel = h(doc, 'label', { className: 'mk-field', attrs: { for: 'makoSharkGlowStrength' } }, [doc.createTextNode('Glow strength ')]);
+        strengthLabel.appendChild(glowStrengthInput);
+        sec.appendChild(strengthLabel);
+        sec.appendChild(glowStrengthText);
+        sec.appendChild(h(doc, 'p', { className: 'mk-meta', text: 'The glow inside the shark. 0% hides it (the thinking band, which shows Mako is thinking, stays); 100% is Dusk\'s. Reset the glow puts back Dusk\'s colours and strength.' }));
+        sec.appendChild(glowReset);
+        sec.appendChild(glowStatus);
       } else {
         sec.appendChild(h(doc, 'p', { className: 'mk-meta mk-pending', text: section.pending }));
       }
@@ -640,6 +699,38 @@
       save({ uiSharkFrameRate: r }).then((ok) => { if (!ok) sharkStatus.textContent = 'Not saved: the settings file could not be written. Details in Logs.'; });
       return true;
     }
+    // The shark's inner glow: checked, shown at once on a running shark (deps.onSharkGlow, the same
+    // answers as onSharkFrameRate), and saved unless `save` is false (a range still being dragged).
+    function setSharkGlow(next, opts) {
+      const glow = Object.assign({}, state.sharkGlow, next || {});
+      if (!validSharkGlow(glow)) {
+        showGlowControls();
+        glowStatus.textContent = 'Not changed: that glow is not one Mako can draw.';
+        log('[shell] REFUSED: unknown shark glow; kept the current one\n');
+        return false;
+      }
+      state.sharkGlow = glow;
+      showGlowControls();
+      let outcome = 'applied';
+      if (typeof deps.onSharkGlow === 'function') {
+        try {
+          const res = deps.onSharkGlow(Object.assign({}, glow));
+          outcome = res === 'not-started' ? 'not-started' : res === false ? 'refused' : 'applied';
+        } catch (e) {
+          outcome = 'failed';
+          log(`[shell] REFUSED: the shark could not take the glow (${errorKind(e)})\n`);
+        }
+      }
+      if (outcome === 'refused') log('[shell] REFUSED: the running shark refused the new glow; it keeps its current one\n');
+      const later = opts && opts.save === false ? 'The shark takes it when the brain tab next starts it.' : 'Saved. The shark takes it when the brain tab next starts it.';
+      glowStatus.textContent = outcome === 'applied' ? ''
+        : outcome === 'not-started' ? later
+          : opts && opts.save === false ? 'Not applied: the shark did not take it. Details in Logs.'
+            : 'Saved, but not applied: the shark did not take it. Details in Logs.';
+      if (opts && opts.save === false) return true;
+      save({ uiSharkGlow: Object.assign({}, glow) }).then((ok) => { if (!ok) glowStatus.textContent = 'Not saved: the settings file could not be written. Details in Logs.'; });
+      return true;
+    }
     // A row that gives a switch its effect turns it on here (S18 and S19).
     function enableSwitch(name) {
       const btn = name === 'quiet' ? quietButton : name === 'pause' ? pauseButton : null;
@@ -738,10 +829,22 @@
     settingsClose.addEventListener('click', closeSettings);
     oldLayoutBox.addEventListener('change', () => setLayout(oldLayoutBox.checked ? 'old' : 'tabs'));
     sharkRateSel.addEventListener('change', () => setSharkFrameRate(sharkRateSel.value));
+    glowHotInput.addEventListener('input', () => setSharkGlow({ hot: String(glowHotInput.value).toLowerCase() }, { save: false }));
+    glowHotInput.addEventListener('change', () => setSharkGlow({ hot: String(glowHotInput.value).toLowerCase() }));
+    glowDeepInput.addEventListener('input', () => setSharkGlow({ deep: String(glowDeepInput.value).toLowerCase() }, { save: false }));
+    glowDeepInput.addEventListener('change', () => setSharkGlow({ deep: String(glowDeepInput.value).toLowerCase() }));
+    glowStrengthInput.addEventListener('input', () => setSharkGlow({ strength: Number(glowStrengthInput.value) }, { save: false }));
+    glowStrengthInput.addEventListener('change', () => setSharkGlow({ strength: Number(glowStrengthInput.value) }));
+    glowReset.addEventListener('click', () => setSharkGlow({ ...DEFAULT_SHARK_GLOW }));
     quietButton.addEventListener('click', () => setQuiet(!state.quietSince));
-    pauseButton.addEventListener('click', () => setPaused(!state.pausedSince));
+    // #834: a click from page code is refused and logged; the state stays as it was.
+    const onBlueClick = (what, act) => (e) => {
+      if (!isBlueClick(e)) { log(`[shell] REFUSED: ${what} acts only on your own click (not-blue-click)\n`); return; }
+      act();
+    };
+    pauseButton.addEventListener('click', onBlueClick('Pause all', () => setPaused(!state.pausedSince)));
     quietEnd.addEventListener('click', () => setQuiet(false));
-    pausedResume.addEventListener('click', () => setPaused(false));
+    pausedResume.addEventListener('click', onBlueClick('Resume all', () => setPaused(false)));
     paletteBackdrop.addEventListener('mousedown', (e) => { if (e.target === paletteBackdrop) closePalette(); });
 
     paletteInput.addEventListener('input', () => { state.activeIndex = 0; renderList(); });
@@ -805,8 +908,8 @@
 
     return {
       setTab, setLayout, openPalette, closePalette, openSettings, closeSettings,
-      setQuiet, setPaused, enableSwitch, refreshScope: render, showNotice, setSidebarSection, setSharkFrameRate,
-      getState: () => ({ layout: state.layout, tab: state.tab, view: state.view, paletteOpen: state.paletteOpen, quietSince: state.quietSince, pausedSince: state.pausedSince, sharkFrameRate: state.sharkFrameRate }),
+      setQuiet, setPaused, enableSwitch, refreshScope: render, showNotice, setSidebarSection, setSharkFrameRate, setSharkGlow,
+      getState: () => ({ layout: state.layout, tab: state.tab, view: state.view, paletteOpen: state.paletteOpen, quietSince: state.quietSince, pausedSince: state.pausedSince, sharkFrameRate: state.sharkFrameRate, sharkGlow: Object.assign({}, state.sharkGlow) }),
       visibleCommands: () => state.shown.map((c) => c.label),
       tabs: () => tabIds.slice(),
     };
@@ -825,6 +928,7 @@
   return {
     TABS, TAB_IDS, PARKED_TABS, shownTabs, LAYOUTS, DEFAULT_LAYOUT, DEFAULT_TAB, SHORTCUTS, SETTINGS_SECTIONS,
     SHARK_FRAME_RATES, DEFAULT_SHARK_FRAME_RATE, SHARK_COLOURS, normalizeSharkFrameRate,
-    normalizeLayout, normalizeTab, normalizeSince, quietBannerText, pausedBannerText, nextTabIndex, isPaletteChord, isPushToTalkChord, createPushToTalk, errorKind, rankCommands, createShell, reasonOf,
+    DEFAULT_SHARK_GLOW, SHARK_GLOW_MAX, validSharkGlow, normalizeSharkGlow, sharkGlowLook, sharkGlowStrengthText,
+    normalizeLayout, normalizeTab, normalizeSince, quietBannerText, pausedBannerText, isBlueClick, nextTabIndex, isPaletteChord, isPushToTalkChord, createPushToTalk, errorKind, rankCommands, createShell, reasonOf,
   };
 });

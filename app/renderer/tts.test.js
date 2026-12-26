@@ -393,6 +393,96 @@ section('Latest request wins: stale or stopped generation cannot enqueue audio')
   }
 }
 
+// ══════════════════════════════════════════════════════════════════════════════
+section('#858: empty text while a read plays leaves it alone; a throwing listener is logged');
+// ══════════════════════════════════════════════════════════════════════════════
+
+{
+  // Each wait is capped, so a regression fails a named check instead of hanging the suite.
+  const until = async (cond, label) => {
+    for (let i = 0; i < 1000 && !cond(); i++) await tick();
+    assert(cond(), `(waited for ${label})`);
+    return cond();
+  };
+  const pending = [];
+  currentGenerate = (text) => new Promise((resolve) => pending.push({ text, resolve }));
+  const held = [];
+  playImpl = (el) => { held.push(el); return Promise.resolve(); }; // plays until the test ends it
+  const events = [];
+  window.ccTTS.onStatus((e) => events.push(e));
+  try {
+    const reading = window.ccTTS.speak('a long read.');
+    if (!await until(() => pending.length >= 1, 'the first read to start synthesizing')) throw new Error('no synthesis started');
+    // While it is still synthesizing, text that cleans to nothing changes nothing.
+    await window.ccTTS.speak('───── ⠋ ⠙');
+    assert(!events.some((e) => e.state === 'idle'), 'empty text while a read synthesizes sends no idle status');
+    pending[0].resolve({ audio: new Float32Array([0.1, -0.1]), sampling_rate: 24000 });
+    if (!await until(() => held.length >= 1, 'the first read to play')) throw new Error('no playback started');
+    assert(window.ccTTS.isSpeaking() === true, 'the read is playing');
+    const before = events.length;
+    const pauses = held[0].pauseCalls;
+    await window.ccTTS.speak('╭──╮ ⠹');
+    assert(events.length === before, 'empty text while a read plays sends no status at all');
+    assert(window.ccTTS.isSpeaking() === true && held[0].pauseCalls === pauses, 'the playing read is neither stopped nor marked idle');
+    held[0].fire('ended');
+    await reading;
+    assert(events.at(-1)?.state === 'idle', 'the read reports idle itself once it has finished');
+    const after = events.length;
+    await window.ccTTS.speak('⠋⠙⠹');
+    assert(events.length === after + 1 && events.at(-1).state === 'idle' && events.at(-1).detail === 'nothing to speak',
+      'with nothing reading, empty text still says "nothing to speak"');
+    const stopped = window.ccTTS.speak('stopped read.');
+    if (!await until(() => pending.length >= 2, 'the read that is stopped to start synthesizing')) throw new Error('no synthesis started');
+    window.ccTTS.stop();
+    // Right after Stop, before the stopped read's synthesis settles (its own clean-up hasn't run),
+    // so this sees stop()'s own reset, not the stopped read's (review run 1 on #861).
+    const afterStop = events.length;
+    await window.ccTTS.speak('───');
+    assert(events.length === afterStop + 1 && events.at(-1).detail === 'nothing to speak', 'right after Stop, empty text says "nothing to speak" again');
+    pending[1].resolve({ audio: new Float32Array([0.1, -0.1]), sampling_rate: 24000 });
+    await stopped;
+
+    // An older read that ends as stale doesn't clear a newer read's live state (review run 1 on #861):
+    // read A is still synthesizing when read B starts and plays; A then settles, and empty text
+    // still leaves B alone.
+    const readA = window.ccTTS.speak('read a.');
+    if (!await until(() => pending.length >= 3, 'read A to start synthesizing')) throw new Error('no synthesis started');
+    const readB = window.ccTTS.speak('read b.');
+    if (!await until(() => pending.length >= 4, 'read B to start synthesizing')) throw new Error('no synthesis started');
+    pending[3].resolve({ audio: new Float32Array([0.1, -0.1]), sampling_rate: 24000 });
+    if (!await until(() => held.length >= 2, 'read B to play')) throw new Error('no playback started');
+    pending[2].resolve({ audio: new Float32Array([0.1, -0.1]), sampling_rate: 24000 });
+    await readA;
+    assert(held.length === 2, 'stale read A never plays');
+    const beforeEmpty = events.length;
+    const pausesB = held[1].pauseCalls;
+    await window.ccTTS.speak('⠋ ───');
+    assert(events.length === beforeEmpty, 'after stale read A settles, empty text while B plays sends no status');
+    assert(window.ccTTS.isSpeaking() === true && held[1].pauseCalls === pausesB, 'and read B is neither stopped nor marked idle');
+    held[1].fire('ended');
+    await readB;
+    assert(events.at(-1)?.state === 'idle', 'read B reports idle itself once it has finished');
+  } finally {
+    currentGenerate = null;
+    playImpl = null;
+  }
+
+  const logged = [];
+  const realError = console.error;
+  console.error = (...args) => { logged.push(args.join(' ')); };
+  let threw = false;
+  try {
+    window.ccTTS.onStatus(() => { throw new Error('status line gone'); });
+    try { await window.ccTTS.speak(''); } catch { threw = true; }
+  } finally {
+    console.error = realError;
+    window.ccTTS.onStatus(() => {});
+  }
+  assert(!threw, 'a throwing status listener does not break speak()');
+  assert(logged.length === 1 && /\[tts\] status listener failed on "idle": status line gone/.test(logged[0]),
+    'a throwing status listener is named in the console, once');
+}
+
 // Results
 // ══════════════════════════════════════════════════════════════════════════════
 
