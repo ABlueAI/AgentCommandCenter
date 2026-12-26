@@ -32,6 +32,16 @@ assert(!/openInAppTerminal\(\{[^}]*\bauthority\s*:/.test(app), 'no caller passes
 assert(/state\.authority = a\.level;/.test(app) && /sel\.onchange = \(e\) => \{\n\s*level\.choose\(e\.target\.value\);/.test(app)
   && /createSavedLevel\(\{\n\s*saved: state\.authority,\n\s*save: \(l\) => cc\.saveSettings\(\{ authority: l \}\),\n\s*apply: \(l\) => \{ state\.authority = l; sel\.value = l; \},/.test(app),
   'the level comes from the saved setting at boot and from the toolbar selector');
+// Item 3i (1): the projects folder button: a failed save says so and the repos are not reloaded.
+{
+  const at = app.indexOf("$('#changeRoot').onclick = async () => {");
+  const body = at === -1 ? '' : app.slice(at, app.indexOf('\n  };', at));
+  assert(/try \{ await cc\.saveSettings\(\{ projectsRoot: dir \}\); \}\n\s*catch \{/.test(body), 'the projects folder save is caught');
+  const c = body.indexOf('catch {');
+  const catchBody = body.slice(c, body.indexOf('\n    }', c));
+  assert(/shell\.showNotice\('Could not save the projects folder/.test(catchBody) && /\n\s*return;$/.test(catchBody), 'a failed save shows a notice and stops there');
+  assert(body.indexOf('await refreshRepos();') > c && c > 0, 'the repos are reloaded only after a save that worked');
+}
 assert((app.match(/state\.authority = /g) || []).length === 2, 'nothing else sets the level (the boot read and the selector\'s apply)');
 
 process.stdout.write('\nrenderer: the High launch notice (#503)\n');

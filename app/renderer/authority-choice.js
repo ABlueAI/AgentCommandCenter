@@ -47,7 +47,7 @@
   // applies the level at once; if its save fails, the selector and the level go back to the last
   // level that was saved, and Blue is told in plain words, so Mako never runs at a level it will
   // forget at the next start. A failure that comes back after a newer click is only logged: the
-  // newer click's own save decides. deps: { saved, save(level) -> Promise, apply(level), log(line),
+  // newer click's own save decides; an older save that succeeds still counts as saved. deps: { saved, save(level) -> Promise, apply(level), log(line),
   // notify(text, ms) }. Returns { choose(value) -> Promise<boolean saved>, saved() }.
   function createSavedLevel(deps) {
     const d = deps || {};
@@ -56,6 +56,10 @@
     const notify = typeof d.notify === 'function' ? d.notify : () => {};
     let saved = normalizeLevel(d.saved).level;
     let latest = 0;
+    // Saves are answered in the order they were sent (main writes each one before the next), so
+    // every success newer than the last one recorded is what settings.json holds now, whether or
+    // not a newer click has come since (review run 1 on #1056).
+    let savedTicket = 0;
     function choose(value) {
       const level = normalizeLevel(value).level;
       const ticket = ++latest;
@@ -63,7 +67,7 @@
       let pending;
       try { pending = Promise.resolve(d.save(level)); } catch (e) { pending = Promise.reject(e); }
       return pending.then(() => {
-        if (ticket === latest) saved = level;
+        if (ticket > savedTicket) { savedTicket = ticket; saved = level; }
         return true;
       }, (e) => {
         const why = (e && e.message) || String(e);

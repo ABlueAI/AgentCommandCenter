@@ -74,8 +74,8 @@
    * - a pane in one of the worktrees, or in the primary checkout, gets the repo's name and its
    *   branch from the list (empty when the list names none, never a guess);
    * - a pane with no folder gets an empty repo ("No repo");
-   * - a pane with a folder that is not the selected repo's, or with a folder while no repo is
-   *   selected, gets an empty repo and other: true ("Another repo": a resumed pane of a repo the
+   * - a pane with a folder that is not the selected repo's (the list read), or with a folder while
+   *   no repo is selected, gets an empty repo and other: true ("Another repo": a resumed pane of a repo the
    *   picker doesn't show has a project, just not this one; worker A item 3i (4));
    * - while the list hasn't been read (it is loading, or it failed), a pane with a folder is not
    *   known (known: false), so the caller never claims "No repo" for it and asks again later.
@@ -87,8 +87,9 @@
     const none = { repo: '', branch: '', known: true, other: false };
     const other = { repo: '', branch: '', known: true, other: true };
     if (!o.worktree || typeof o.worktree !== 'string') return none;
-    if (!o.repoPath || !label) return other;
-    if (o.listed !== true) return { repo: '', branch: '', known: false, other: false };
+    if (!o.repoPath) return other;
+    // A repo is selected but the picker has no name for it yet, or its list isn't read: unknown.
+    if (!label || o.listed !== true) return { repo: '', branch: '', known: false, other: false };
     const wt = list.find((w) => w && samePath(w.path, o.worktree));
     if (wt) return { repo: label, branch: typeof wt.branch === 'string' ? wt.branch : '', known: true, other: false };
     if (samePath(o.repoPath, o.worktree)) return { repo: label, branch: typeof o.primaryBranch === 'string' ? o.primaryBranch : '', known: true, other: false };

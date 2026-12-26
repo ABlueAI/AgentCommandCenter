@@ -156,7 +156,8 @@ process.stdout.write('\nwhich project and branch a pane works in (the brain tab,
   eq(H.paneProject({ ...base, worktree: 'C:/Projects/Mako-old' }), other, 'a sibling whose name starts with the repo\'s is not the repo');
   eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs-2' }), other, 'a sibling whose name starts with a worktree\'s is not that worktree');
   eq(H.paneProject({ ...base, worktree: null }), yes('', ''), 'a pane with no folder (the Dockview layout\'s new pane): "No repo"');
-  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs', repoLabel: '' }), other, 'a pane with a folder and no repo selected: "Another repo" (item 3i (4))');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs', repoLabel: '' }), { repo: '', branch: '', known: false, other: false },
+    'a repo selected while the picker has no name for it yet: unknown, never "Another repo" (review run 1 on #1056)');
   eq(H.paneProject({ ...base, worktree: 'C:/Projects/Mako', repoPath: '' }), other, 'no repo path: "Another repo"');
   eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs', worktrees: [null, { path: 7 }] }), other, 'bad list entries are skipped');
   eq(H.paneProject(), yes('', ''), 'no options: "No repo"');

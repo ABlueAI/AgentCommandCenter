@@ -55,6 +55,7 @@ for (const o of otherLaunches) {
 }
 assert(choice.routeLaunch(undefined, 'maximum') === 'local', 'a plain shell (no options) at Maximum launches locally');
 
+let done = false;
 (async () => {
   process.stdout.write('\na failed save puts the level back (item 3i (1))\n');
   const run = (saveResults, saved) => {
@@ -98,6 +99,20 @@ assert(choice.routeLaunch(undefined, 'maximum') === 'local', 'a plain shell (no 
     assert(JSON.stringify(applied) === '["high","minimum"]' && notes.length === 0 && s.saved() === 'minimum', `an older failure after a newer click changes nothing (${JSON.stringify(applied)})`);
   }
   {
+    // Review run 1 on #1056: the first click's save succeeds, the second's fails. settings.json holds
+    // the first click's level, so that is the level to go back to, and the notice names it.
+    let resolveFirst, rejectSecond;
+    const applied = [], notes = [];
+    const pending = [new Promise((res) => { resolveFirst = res; }), new Promise((_, rej) => { rejectSecond = rej; })];
+    let i = 0;
+    const s = choice.createSavedLevel({ saved: 'medium', save: () => pending[i++], apply: (l) => applied.push(l), notify: (t) => notes.push(t) });
+    const a = s.choose('high'); const b = s.choose('minimum');
+    resolveFirst({ ok: true }); await a;
+    rejectSecond(new Error('busy')); await b;
+    assert(JSON.stringify(applied) === '["high","minimum","high"]' && s.saved() === 'high', `an older save that succeeded is what a newer failure goes back to (${JSON.stringify(applied)})`);
+    assert(notes.length === 1 && notes[0].includes('back to High · auto'), `and the notice names it (${notes[0]})`);
+  }
+  {
     // A newer click that fails goes back to the last level that was saved, not to the older click.
     const { s, applied } = run([new Error('a'), new Error('b')], 'medium');
     await s.choose('high'); await s.choose('minimum');
@@ -111,5 +126,8 @@ assert(choice.routeLaunch(undefined, 'maximum') === 'local', 'a plain shell (no 
   assert(threw, 'save and apply are required');
 
   process.stdout.write(`\nauthority-choice: ${passed} passed, ${failed} failed\n`);
+  done = true;
   if (failed) process.exit(1);
 })();
+// The async checks above must reach their end: an await that never settles fails the suite.
+process.on('exit', () => { if (!done) { process.stderr.write('  ✗ FAIL: the async checks never finished\n'); process.exitCode = 1; } });
