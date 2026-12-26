@@ -1780,10 +1780,11 @@ function folderKey(p) {
 handleTrustedIpc('list-worktrees', async (repo) => {
   if (!repo) return [];
   tlog('list-worktrees: git worktree list START');
-  const out = await git(['worktree', 'list', '--porcelain'], repo).catch((error) => {
-    reportIpcRefusal('list-worktrees', helperError(error));
-    return '';
-  });
+  // A Git failure is a refused invoke, never an empty list: [] would read as "No active agents"
+  // and drop the agents already on screen. The renderer keeps the last list and names the failure.
+  let out;
+  try { out = await git(['worktree', 'list', '--porcelain'], repo); }
+  catch (error) { throw new Error(reportIpcRefusal('list-worktrees', helperError(error) + helperDetail(error))); }
   tlog('list-worktrees: git worktree list END');
   const items = [];
   let cur = {};
