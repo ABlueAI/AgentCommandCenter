@@ -289,7 +289,7 @@ function compareWorktree(before, after) {
   if (!ok(before) || !ok(after)) return `${WORKTREE_CHANGED}, or Mako could not tell: its state before or after the review is not on record`;
   if (before.fingerprint === after.fingerprint) return null;
   if (before.head !== after.head) return `${WORKTREE_CHANGED}: HEAD moved from ${sliceWhole(String(before.head), 12)} to ${sliceWhole(String(after.head), 12)}`;
-  if (before.gitdir !== after.gitdir) return `${WORKTREE_CHANGED}: the repository's git folder changed (its refs, config, excludes, attributes or hooks)`;
+  if (before.gitdir !== after.gitdir) return `${WORKTREE_CHANGED}: the repository's git folder changed (its location, refs, config, excludes, attributes or hooks)`;
   const own = (o, k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
   const keys = [...new Set([...Object.keys(before.paths), ...Object.keys(after.paths)])].sort();
   const changed = keys.filter((k) => own(before.paths, k) !== own(after.paths, k));

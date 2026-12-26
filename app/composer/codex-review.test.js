@@ -384,6 +384,20 @@ async function main() {
       assert(rq.records().some((r) => r.kind === 'refusal' && r.code === 'paused'), `${label}: the refusal is recorded`);
       assert(!rq.records().some((r) => r.kind === 'intent' && r.action === 'resume') || rq.records().some((r) => r.kind === 'refusal' && r.code === 'paused'), `${label}: the resume intent is followed by its refusal`);
     }
+    // #801: the same for Pause all pressed while a restart's worktree read waits.
+    for (const [isPaused, label] of [[() => true, 'Pause all pressed during a restart\'s worktree read'], [() => { throw new Error('store gone'); }, 'a pause check that throws after a restart\'s worktree read'], [() => undefined, 'a pause check with no clear answer after a restart\'s worktree read']]) {
+      let pausedNow = false;
+      let reads = 0;
+      const rq = rig({ worktreeState: async () => { if (++reads > 1) { await new Promise((ok) => setTimeout(ok, 1)); pausedNow = true; } return WT(); } });
+      const cq = createCodexAdapter(rq.deps);
+      const pq = await cq.start(SPEC, { brief: BRIEF });
+      rq.live.delete(pq.pane_id);
+      rq.deps.isPaused = () => (pausedNow ? isPaused() : false);
+      await rejects(cq.resume({ task_id: 'task-a', lane_id: 'review' }), /paused|Pause all/, `${label} stops it`);
+      assert(pausedNow, `${label}: the pause came during the restart's worktree read`);
+      assert(rq.calls.filter((x) => x[0] === 'launch').length === 1, `${label}: nothing launched`);
+      assert(rq.records().some((r) => r.kind === 'refusal' && r.code === 'paused'), `${label}: the refusal is recorded`);
+    }
     // A Tier 3 review lane with no brief to re-run is refused before Blue's typed safe phrase is used.
     {
       const r3 = rig({});
@@ -453,6 +467,15 @@ async function main() {
       const rq = rig({ codexVersion: async () => { pausedNow = true; return '0.142.3'; } });
       const real = isPaused;
       rq.deps.isPaused = () => (pausedNow ? real() : false);
+      await rejects(createCodexAdapter(rq.deps).start(SPEC, { brief: BRIEF }), /paused/, `${label} stops the start`);
+      assert(!rq.calls.some((x) => x[0] === 'launch') && rq.records().length === 0, `${label}: nothing launched or recorded`);
+    }
+    // #801: Pause all pressed while the worktree read waits (the read runs several git calls, so it
+    // can take a while on a large worktree): the start is refused the same way, nothing recorded.
+    for (const [isPaused, label] of [[() => true, 'Pause all pressed during the worktree read'], [() => { throw new Error('store gone'); }, 'a pause check that throws after the worktree read'], [() => undefined, 'a pause check with no clear answer after the worktree read']]) {
+      let pausedNow = false;
+      const rq = rig({ worktreeState: async () => { await new Promise((ok) => setTimeout(ok, 1)); pausedNow = true; return WT(); } });
+      rq.deps.isPaused = () => (pausedNow ? isPaused() : false);
       await rejects(createCodexAdapter(rq.deps).start(SPEC, { brief: BRIEF }), /paused/, `${label} stops the start`);
       assert(!rq.calls.some((x) => x[0] === 'launch') && rq.records().length === 0, `${label}: nothing launched or recorded`);
     }
