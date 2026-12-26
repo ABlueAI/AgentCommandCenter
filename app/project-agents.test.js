@@ -476,6 +476,10 @@ if (sharedBlocks.length > 0) {
   assert(reviewer.includes('Two kinds of run are not counted: a single extra delta run on one small last fix')
     && reviewer.includes('and a second review (D-182, AGENTS.md "Codex\'s quota")'),
     'pr-reviewer.md knows the two uncounted runs: the one extra run and the second review (D-182)');
+  assert(reviewer.includes("**Second review (D-182, only while Codex's quota is exhausted):**") &&
+    reviewer.includes('no facts file and no earlier run\'s findings') &&
+    reviewer.includes('It is not the final run: do it as a run 1 audit of the whole diff, with no facts gate'),
+    'pr-reviewer.md gives the second review its own inputs and says it is a run 1 audit, not the final run (D-182 next to D-173)');
 
   assert(flat.includes('**One main chat** (D-155; Blue, 2026-12-17: "i ended the H1 local main chats')
     && flat.includes('There is exactly one at a time, on any PC or in the cloud.')

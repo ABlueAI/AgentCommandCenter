@@ -65,6 +65,11 @@ review (D-182, AGENTS.md "Codex's quota").
   the whole diff on the final head, and the path of a file holding `node scripts/pr-facts.js <PR>`
   for that head. You are a fresh agent: you get no earlier run's findings and none of the
   builder's reasoning. Do the final run as "The final run" below says.
+- **Second review (D-182, only while Codex's quota is exhausted):** the PR number, the TLDR without
+  its review and follow-ups lines, and the path of a file holding the whole diff against `main` on
+  the latest head (AGENTS.md "Codex's quota"); no facts file and no earlier run's findings. It is
+  not the final run: do it as a run 1 audit of the whole diff, with no facts gate and none of the
+  final run's five questions.
 - Nothing else. If something you need isn't in the diff, read it from the repository.
 
 ## Read-only
