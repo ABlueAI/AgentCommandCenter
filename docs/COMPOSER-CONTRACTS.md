@@ -589,8 +589,11 @@ notice that the check is off. It types the message as one bracketed paste into t
 (the host's `write`, the pane's only write site; the pane is not in `ptys`, so the admission
 boundary can't reach it), then Enter on its own after 300 ms (as `admission-pty-boundary.js`
 does), only into the pane that got the paste. Only then is it marked as Blue's: the dispatch
-core's `noteBlueMessage` counts it as Blue speaking (`noteInput 'blue'`, which clears S77's taint)
-and records a `message` event from Blue. A failed write or Enter marks nothing; a mark that fails
+core's `noteBlueMessage` records a `message` event from Blue. It does not clear S77's taint: Send
+can land while the Composer is mid-turn (Claude Code queues the words), so the words reaching the
+pane don't prove that a turn which read a receipt has ended. The taint is cleared only once the
+pane's turn state is known (part (f)); until then a tainted turn's Tier 2 start waits for Blue's
+click on the plan card. A failed write or Enter marks nothing; a mark that fails
 is said with the send. What the pane answers is drawn in part (f).
 
 ## The stand-in server

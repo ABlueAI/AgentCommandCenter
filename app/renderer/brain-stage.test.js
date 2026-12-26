@@ -1221,6 +1221,17 @@ function await_(...fns) { steps.push(...fns); }
     submit(true);
     await tick(); await tick();
     assert(/^Sent\. The safe-phrase check is off/.test(noteS.textContent), 'a notice from main is shown with the send');
+    assert(logsS.some((l) => /with a notice: The safe-phrase check is off/.test(l)), 'and the notice reaches Logs too');
+    sS.setComposerState('running');
+    assert(/^Sent\. The safe-phrase check is off/.test(noteS.textContent), 'a re-read with the pane still running (Blue clicking back into the box) keeps the outcome on screen');
+    let releaseSend;
+    answer = new Promise((r) => { releaseSend = () => r({ ok: true }); });
+    const before = toComposer.length;
+    inputS.value = 'two quick sends';
+    submit(true); submit(true);
+    await tick();
+    eq(toComposer.length, before + 1, 'a second submit while the first is still sending sends nothing');
+    releaseSend(); await tick(); await tick();
     sS.setComposerState('stopped');
     assert(sendS.disabled === true, 'a pane that stopped disables Send again');
     const hostN = new Node('div');

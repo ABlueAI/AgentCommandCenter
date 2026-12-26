@@ -2495,7 +2495,10 @@ function startBrainStage() {
   const readComposerState = () => {
     if (!brainStage || typeof cc.composerPaneStatus !== 'function') return;
     cc.composerPaneStatus().then((st) => { if (brainStage) brainStage.setComposerState(st && st.state); },
-      () => { if (brainStage) brainStage.setComposerState('unknown'); });
+      (e) => {
+        appendLog(`[brain] the Composer pane's state could not be read (${(e && e.message) || 'error'}); Send stays off\n`);
+        if (brainStage) brainStage.setComposerState('unknown');
+      });
   };
   readComposerState();
   const composerInput = document.getElementById('makoMessageInput');

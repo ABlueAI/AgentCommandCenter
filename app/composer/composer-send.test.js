@@ -26,7 +26,7 @@ function rig(over = {}) {
   const safePhrase = {
     checkOutgoingText: async (t) => {
       calls.checked.push(t);
-      if (over.onCheck) over.onCheck();
+      if (over.onCheck) await over.onCheck();
       if (phraseAnswer instanceof Error) throw phraseAnswer;
       return phraseAnswer;
     },
@@ -35,7 +35,7 @@ function rig(over = {}) {
   const send = createComposerSend({
     paneId: () => pane,
     write: over.write || ((id, data) => { calls.writes.push([id, data]); return true; }),
-    sleep: async (ms) => { calls.slept.push(ms); if (over.onSleep) over.onSleep(); },
+    sleep: async (ms) => { calls.slept.push(ms); if (over.onSleep) await over.onSleep(); },
     getSafePhrase: over.getSafePhrase || (() => safePhrase),
     core: () => (over.core === undefined ? core : over.core),
     log: (l) => calls.logs.push(l),
@@ -163,12 +163,61 @@ test('one send at a time', async () => {
   assert.equal(calls.writes.length, 4);
 });
 
+test('a second send while the first waits in the gap before Enter is refused busy, and nothing of it is typed', async () => {
+  let release;
+  const gate = new Promise((res) => { release = res; });
+  const { send, calls } = rig({ onSleep: () => gate });
+  const first = send.send('one');
+  for (let i = 0; i < 20 && calls.slept.length === 0; i++) await Promise.resolve();
+  assert.equal(calls.slept.length, 1, 'the first send is in its gap');
+  assert.equal((await send.send('two')).reason, 'busy');
+  assert.deepEqual(calls.writes, [['pty7', `${PASTE_START}one${PASTE_END}`]], 'only the first paste, no Enter yet');
+  release();
+  assert.equal((await first).ok, true);
+  assert.deepEqual(calls.writes.map((w) => w[1]).filter((x) => x === '\r').length, 1, 'exactly one Enter');
+});
+
+test('a refusal frees Send for the next message', async () => {
+  let n = 0;
+  const sp = { checkOutgoingText: async () => ({ ok: true, checked: true }) };
+  const { send } = rig({ getSafePhrase: () => { if (++n === 1) throw Object.assign(new Error('x'), { code: 'SAFE_PHRASE_NOT_OPENED' }); return sp; } });
+  assert.equal((await send.send('one')).reason, 'phrase_check_failed');
+  assert.equal((await send.send('two')).ok, true, 'not left busy after a refusal');
+});
+
+test('an answer from the check that names no known state holds the message', async () => {
+  for (const phrase of [{ ok: true }, { ok: true, checked: false, state: 'weird' }]) {
+    const { send, calls } = rig({ phrase });
+    const res = await send.send('hello');
+    assert.equal(res.reason, 'phrase_check_failed');
+    assert.match(res.detail, /unexpected answer/);
+    assert.deepEqual(calls.writes, []);
+  }
+});
+
+test('after Enter failed, nothing more goes into that pane until it restarts, so two messages never go as one', async () => {
+  let enterFails = true;
+  const writes = [];
+  const box = rig({ write: (id, data) => { if (data === '\r' && enterFails) throw Object.assign(new Error('x'), { code: 'EPIPE' }); writes.push([id, data]); return true; } });
+  const res = await box.send.send('one');
+  assert.equal(res.reason, 'enter_failed');
+  assert.match(res.detail, /restart the Composer pane/);
+  assert.doesNotMatch(res.detail, /open the pane/, 'no step Blue cannot take');
+  enterFails = false;
+  const held = await box.send.send('two');
+  assert.equal(held.reason, 'leftover_text');
+  assert.equal(writes.length, 1, 'nothing more typed after the first paste');
+  box.setPane('pty9');
+  assert.equal((await box.send.send('three')).ok, true, 'a restarted pane takes messages again');
+  assert.deepEqual(writes.slice(1), [['pty9', `${PASTE_START}three${PASTE_END}`], ['pty9', '\r']]);
+});
+
 test('a write that fails or finds the pane gone is refused, and the words are not marked as Blue\'s', async () => {
   for (const write of [() => false, () => { throw Object.assign(new Error('x'), { code: 'EPIPE' }); }]) {
     const { send, calls } = rig({ write });
     const res = await send.send('hello');
     assert.equal(res.reason, 'write_failed');
-    assert.deepEqual(calls.marks, [], 'no write, no mark: the taint stays for words the Composer never got');
+    assert.deepEqual(calls.marks, [], 'no write, no mark: words the Composer never got are never recorded as Blue\'s');
   }
 });
 

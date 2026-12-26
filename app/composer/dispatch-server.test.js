@@ -266,7 +266,11 @@ async function main() {
     assert(core.noteBlueMessage('c1', 'go on with the plan') === null, 'noteBlueMessage answers null when the record is written');
     const msg = records().filter((x) => x.kind === 'message');
     assert(msg.length === 1 && msg[0].from === 'blue' && msg[0].text === 'go on with the plan', 'the message is recorded as Blue\'s, word for word');
-    assert((await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' })).ok, 'after Blue\'s message the approval stands, as when Blue speaks');
+    // Review run 1 on #971: Send can land while the Composer is mid-turn (Claude Code queues it), so
+    // the words reaching the pane don't prove the turn that holds the receipt has ended. The taint
+    // stays until the pane's turn state is known (part (f)); the start waits for Blue's card.
+    const after = await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' });
+    assert(!after.ok, 'after Blue\'s message the tainted turn still waits for Blue: Send does not clear S77\'s taint');
     let t = null;
     try { core.noteBlueMessage('c1', ''); } catch (e) { t = e; }
     assert(t !== null, 'an empty message is a bug, never recorded');

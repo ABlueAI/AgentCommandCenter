@@ -786,16 +786,20 @@
     box.appendChild(sendNote);
     // S80 part 2c (b): with deps.sendToComposer, Send goes to the Composer pane (main checks it:
     // composer/composer-send.js), enabled only while setComposerState says the pane is running.
-    // Only a real submit (Blue's Enter or click, isTrusted) sends; the text is never shown back in a
+    // Only a real submit (Blue's click on Send, or a key on the focused button: isTrusted) sends
+    // (Enter in the box adds a line); the text is never shown back in a
     // refusal. Without the dep (or with the pane off) Send stays disabled, as before.
     let composerRunning = false;
     let sending = false;
     const SEND_OFF_TITLE = send.getAttribute('title');
     const SEND_OFF_NOTE = sendNote.textContent;
+    let shownRunning = null; // the state the note last described: a re-read with no change keeps a Send's outcome
     function setComposerState(state) {
       composerRunning = typeof d.sendToComposer === 'function' && state === 'running';
       send.disabled = !composerRunning || sending;
       send.setAttribute('title', composerRunning ? 'Send your words to the Composer pane' : SEND_OFF_TITLE);
+      if (shownRunning === composerRunning) return;
+      shownRunning = composerRunning;
       sendNote.textContent = composerRunning ? 'Your words go to the Composer pane, marked as yours. Never type the safe phrase here.' : SEND_OFF_NOTE;
     }
     box.addEventListener('submit', (e) => {
@@ -814,6 +818,7 @@
         if (res && res.ok === true) {
           if (input.value === text) input.value = '';
           sendNote.textContent = res.notice ? `Sent. ${str(res.notice, 300)}` : 'Sent to the Composer.';
+          if (res.notice) log(`[brain] Sent to the Composer with a notice: ${str(res.notice, 300)}\n`);
         } else {
           const why = str((res && (res.detail || res.reason)) || 'no answer', 300);
           sendNote.textContent = `Not sent: ${why}`;
@@ -821,7 +826,7 @@
         }
       }, (err) => {
         sendNote.textContent = `Not sent: ${str((err && err.message) || 'error', 300)}`;
-        log('[brain] Send to the Composer failed\n');
+        log(`[brain] Send to the Composer failed (${str((err && err.message) || 'error', 120)})\n`);
       }).then(() => { sending = false; send.disabled = !composerRunning; });
     });
     convo.appendChild(convoLogHost);

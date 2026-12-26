@@ -5,8 +5,8 @@
 //   send(text)   checks Blue's message, refuses the safe phrase (safe-phrase.js checkOutgoingText),
 //                types it into the running Composer pane as one bracketed paste, then Enter, and then
 //                marks it as Blue's in the dispatch core (core.noteBlueMessage: a `message` record
-//                from Blue in the Composer's event log, and S77's taint cleared, as Blue speaking
-//                clears it). Answers { ok: true, notice? } or { ok: false, reason, detail }, and never
+//                from Blue in the Composer's event log; S77's taint is left as it is, since the
+//                pane may be mid-turn: see dispatch-server.js). Answers { ok: true, notice? } or { ok: false, reason, detail }, and never
 //                echoes the text in a refusal or a log line.
 //
 // Main calls it only from the trusted window (handleTrustedIpc 'composer-send'), and the brain tab
@@ -14,7 +14,7 @@
 // tell a real submit from code in the trusted window, the same limit every trusted call has.
 //
 // Order: the words reach the pane first and are marked as Blue's after, so a write that fails
-// never clears the taint for words the Composer never got. One send at a time.
+// never records words the Composer never got. One send at a time.
 
 const MAX_CHARS = 8000; // contracts.js `message` record: Text(8000)
 // Nothing typed may end the bracketed paste (ESC [ 2 0 1 ~), press Enter or send another key: the
@@ -37,8 +37,10 @@ const REASONS = Object.freeze({
   phrase_check_capped: 'The message is too long for the safe-phrase check to read in full, so it was held',
   pane_changed: 'The Composer pane restarted while the message was checked, so it was not sent',
   write_failed: 'The message could not be typed into the Composer pane',
-  enter_failed: 'The message was pasted into the Composer pane, but Enter could not be pressed, so it is not sent: open the pane and press Enter, or clear it',
+  enter_failed: 'The message was pasted into the Composer pane, but Enter could not be pressed, so it is not sent. Its words are still in the pane\'s input, which Mako does not show yet: restart the Composer pane before you send again',
+  leftover_text: 'The last message is still unsent in the Composer pane\'s input (Enter could not be pressed), and the next one would go out with it: restart the Composer pane first',
 });
+const OFF_STATES = new Set(['missing', 'changed', 'unreadable', 'unavailable']);
 
 /**
  * deps:
@@ -56,6 +58,9 @@ function createComposerSend(deps) {
   }
   const log = (line) => { try { d.log(line); } catch { /* the answer still says it */ } };
   let busy = false;
+  // The pane whose input still holds a paste Enter never reached: nothing more goes into it, or the
+  // next Enter would send both messages as one. A restarted pane has a new id, so it clears.
+  let leftoverIn = null;
 
   function refuse(reason, detail) {
     const words = detail ? `${REASONS[reason]} (${detail})` : REASONS[reason];
@@ -82,6 +87,7 @@ function createComposerSend(deps) {
     // (missing, changed, unreadable, unavailable): a phrase may exist but can't be compared, so the
     // message goes with a visible notice that the check is off (docs/COMPOSER-CONTRACTS.md).
     if (res.state === 'not_set') return { notice: null };
+    if (!OFF_STATES.has(res.state)) return { refusal: refuse('phrase_check_failed', 'unexpected answer') };
     return { notice: `The safe-phrase check is off (${res.reason || res.state || 'no reason'}), so this message was not checked for it.` };
   }
 
@@ -93,6 +99,7 @@ function createComposerSend(deps) {
     if (CONTROL.test(msg)) return refuse('control_characters');
     const id = d.paneId();
     if (!id) return refuse('composer_off');
+    if (leftoverIn === id) return refuse('leftover_text');
     if (busy) return refuse('busy');
     busy = true;
     try {
@@ -109,9 +116,10 @@ function createComposerSend(deps) {
       if (d.paneId() !== id) return refuse('enter_failed', 'the pane restarted');
       let entered = false;
       try { entered = d.write(id, '\r') === true; } catch (e) {
+        leftoverIn = id;
         return refuse('enter_failed', (e && e.code) || 'error');
       }
-      if (!entered) return refuse('enter_failed', 'the pane has ended');
+      if (!entered) { leftoverIn = id; return refuse('enter_failed', 'the pane has ended'); }
       const notices = phrase.notice ? [phrase.notice] : [];
       const core = d.core();
       let why = null;
