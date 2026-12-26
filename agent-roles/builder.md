@@ -1,7 +1,7 @@
 ---
 name: builder
 description: Implements one well-defined coding task end to end inside a single worktree and ships it as a PR. Read-write. Default workhorse role.
-tools: Read, Edit, Write, Grep, Glob, Bash
+tools: Read, Edit, Write, Grep, Glob, Bash, mcp__mako-worker__ask
 model: sonnet
 effort: medium
 permissionMode: default

@@ -152,9 +152,15 @@ function controlledWebFetchLaunch(input) {
 // builder and bare `claude` panes are unfenced by design (docs/PLAN-1.1.md S58, PR #245).
 const WEB_READING_TOOLS = Object.freeze(['WebSearch', 'WebFetch']);
 const NON_WEB_TOOLS = Object.freeze(['Read', 'Grep', 'Glob', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'TodoWrite', 'Bash']);
+// S80 part 2c (d): the one MCP tool that is not web-reading, by its exact name. Mako's own worker
+// server (app/composer/worker-server.js, SERVER_NAME 'mako-worker') has this single tool, which puts
+// a worker's question to Blue over Mako's local pipe (worker-wiring.js) and returns his answer; it
+// fetches nothing. Every other MCP tool, that server's included, still counts as web-reading. It is
+// not in any fenced role's allowlist, so a fenced role still can't declare it.
+const MAKO_LOCAL_TOOLS = Object.freeze(['mcp__mako-worker__ask']);
 
 function isWebReadingTool(t) {
-  return typeof t !== 'string' || NON_WEB_TOOLS.indexOf(t) === -1;
+  return typeof t !== 'string' || (NON_WEB_TOOLS.indexOf(t) === -1 && MAKO_LOCAL_TOOLS.indexOf(t) === -1);
 }
 
 const WEB_FENCE_PROBLEM = Object.freeze({
@@ -385,6 +391,7 @@ module.exports = {
   ROLE_MCP_TOOLS: ROLE_MCP_TOOLS,
   WEB_READING_TOOLS: WEB_READING_TOOLS,
   NON_WEB_TOOLS: NON_WEB_TOOLS,
+  MAKO_LOCAL_TOOLS: MAKO_LOCAL_TOOLS,
   WEB_FENCE_PROBLEM: WEB_FENCE_PROBLEM,
   isWebReadingTool: isWebReadingTool,
   webReadingFenceProblems: webReadingFenceProblems,
