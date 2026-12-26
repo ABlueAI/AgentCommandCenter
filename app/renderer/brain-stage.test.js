@@ -557,17 +557,33 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     assert(/^No task matches/.test(status()), 'the find line says no task matches');
     stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] })]);
     eq(stage.state().findHits, ['f1'], 'the next read marks the node as found');
-    eq([status(), stage.state().focusId], ['1 found; showing Late one', 'f1'], 'and the find line says so, with the match in focus');
+    eq([status(), stage.state().focusId], ['1 found; showing Late one', 'f1'], 'and the find line says so, with the first live match in focus');
     stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] }), pane('f2', 'working', { title: 'Late two', lines: ['lateword too'] })]);
-    stage.focusTask('f2');
+    eq([status(), stage.state().focusId], ['2 found; showing Late one', 'f1'], 'a read with one more match keeps the focused match');
+    // A node Blue picked that doesn't match stays in focus through reads.
+    stage.focusTask('pty3');
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] }), pane('f2', 'working', { title: 'Late two', lines: ['moved on'] })]);
+    eq([status(), stage.state().focusId], ['1 found', 'pty3'], 'a read never takes focus from a node Blue picked');
+    stage.focusTask(null);
     stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] }), pane('f2', 'working', { title: 'Late two', lines: ['lateword too'] })]);
-    eq([status(), stage.state().focusId], ['2 found; showing Late two', 'f2'], 'a read keeps the focused match in focus');
+    eq(stage.state().focusId, null, 'nor brings focus back once the stage was already showing a match');
+    // A notice on the line (a refused click) stays through a read whose matches are the same.
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] }), pane('f2', 'working', { title: 'Late two', lines: ['lateword too'] }), pane('q9', 'attention', { title: 'Late question', lines: QUESTION_LINES })]);
+    cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-1')[0].click();
+    assert(/^Not sent: not-blue/.test(status()), 'a refused click writes its notice on the line');
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] }), pane('f2', 'working', { title: 'Late two', lines: ['lateword too'] }), pane('q9', 'attention', { title: 'Late question', lines: QUESTION_LINES })]);
+    assert(/^Not sent: not-blue/.test(status()), 'and a read with the same matches leaves it there');
+    stage.update([live.pty3]);
+    assert(/^2 found, all finished: /.test(status()), 'once the matching panes close, the line says the matches are finished');
     stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['moved on'] }), pane('f2', 'working', { title: 'Late two', lines: ['moved on'] })]);
     eq(stage.state().findHits, [], 'a read that takes the word away unmarks the nodes');
     assert(/^No task matches/.test(status()), 'and the find line says so too');
     stage.find('');
+    stage.update([live.pty3, pane('q9', 'attention', { title: 'Late question', lines: QUESTION_LINES })]);
+    cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-1')[0].click();
+    stage.update([live.pty3, pane('q9', 'attention', { title: 'Late question', lines: QUESTION_LINES }),  pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] })]);
+    assert(/^Not sent: not-blue/.test(status()), 'with no search, a read never writes the find line over a notice');
     stage.update([live.pty3]);
-    eq(status(), '', 'with no search, a read leaves the find line empty');
     assert(/finished: /.test(byId(host, 'makoConvoCards').textContent), 'finished work is batched into one line');
 
     // Waiting on Blue with no menu Mako can read: a card that says so, with only Open pane.
