@@ -3096,7 +3096,7 @@ function setupSTTControls() {
   let sttRetryTargetId = null;
   let sttReplaceKeptUntil = 0; // a first Dictate press over a kept recording only warns (item 3f)
   const showRetry = (show) => { if (retryBtn) retryBtn.classList.toggle('hidden', !show); };
-  const showStatus = ({ state: st, detail, kept }) => {
+  const showStatus = ({ state: st, detail, kept, log }) => {
     if (st === 'error' && kept === true) {
       // This failure just kept the recording: it belongs to the pane it was locked to.
       sttRetryTargetId = sttDictationTargetId;
@@ -3121,7 +3121,7 @@ function setupSTTControls() {
     if (st === 'error') {
       sttDictationTargetId = null;
       if (detail) appendLog('[stt] ' + detail + '\n');
-    }
+    } else if (log === true && detail) appendLog('[stt] ' + detail + '\n'); // a recovered failure (Codex on bd6dfaa)
     // Last, and after this handler returns: a pending push-to-talk stop calls the engine, which
     // reports 'transcribing' at once; doing it here would let this 'recording' update overwrite it.
     if (pushToTalk) setTimeout(() => pushToTalk.onSttStatus(st), 0);

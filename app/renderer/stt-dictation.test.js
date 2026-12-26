@@ -322,6 +322,30 @@ test('3f (Codex on 33c46a7): the early load\'s WebGPU-to-WASM fallback is said a
   assert.ok(!capture.statuses.slice(second).some((s) => /unavailable — using/.test(s.detail || '')), 'not repeated');
 });
 
+test('3f (Codex on bd6dfaa): an early load that failed is said at the stop and in Logs, even when the load at the stop works', async (t) => {
+  await loadFails(t, true);
+  const capture = await dictation(t);
+  await capture.start();
+  for (let i = 0; i < 10; i++) await new Promise(setImmediate);
+  assert.ok(globalThis.dictationPipelineCalls >= 2, 'both backends failed while recording');
+  assert.equal(capture.statuses.at(-1).state, 'recording', 'nothing is shown while recording');
+  globalThis.dictationPipelineFails = false; // the download works again by the stop
+  const before = capture.statuses.length;
+  assert.equal(await capture.stt.toggle(), 'synthetic transcript');
+  assert.deepEqual(capture.results, ['synthetic transcript']);
+  const after = capture.statuses.slice(before);
+  const logged = after.filter((s) => s.log === true);
+  assert.equal(logged.length, 1, JSON.stringify(after));
+  assert.match(logged[0].detail, /loading the model when recording started failed: .*fixture model load failure.*loaded again at the stop/);
+  assert.ok(after.some((s) => s.state === 'transcribing' && /recording started failed \(.*fixture model load failure/.test(s.detail || '')),
+    'the transcribing status keeps the early failure on screen');
+  // Said once: the next recording, with the model loaded, says nothing about it.
+  await capture.start();
+  const second = capture.statuses.length;
+  assert.equal(await capture.stt.toggle(), 'synthetic transcript');
+  assert.ok(!capture.statuses.slice(second).some((s) => s.log === true || /recording started failed/.test(s.detail || '')), 'not repeated');
+});
+
 test('3f: a stop during the early load waits for that same load and shows its progress', async (t) => {
   await loadFails(t, false);
   let release;
@@ -452,6 +476,12 @@ test('3f: app.js says the recording is kept, refuses a closed pane so it stays k
   kept = false;
   statusCb({ state: 'error', detail: 'no speech' });
   assert.equal(notices.at(-1), 'Dictation failed. Details in Logs.');
+  // Codex on bd6dfaa: a recovered early-load failure (not an error) still reaches Logs; plain progress doesn't.
+  const logCount = logs.length;
+  statusCb({ state: 'loading', detail: 'model ready' });
+  assert.equal(logs.length, logCount, 'progress is not logged');
+  statusCb({ state: 'loading', detail: 'loading the model when recording started failed: x; it loaded again at the stop', log: true });
+  assert.equal(logs.at(-1), '[stt] loading the model when recording started failed: x; it loaded again at the stop\n');
   // (b) a new Dictate press (or Ctrl Space, which presses it) over a kept recording only warns.
   kept = true;
   const before = toggles;

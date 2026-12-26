@@ -68,7 +68,8 @@ let statusCb = null;
 let resultCb = null;
 
 // `kept` is true only on the failure that has just kept a recording for Try again (item 3f).
-function setStatus(state, detail, kept = false) { if (statusCb) try { statusCb({ state, detail, kept }); } catch {} }
+// `log` is true on a status that isn't an error but must still reach Logs (Codex's finding on bd6dfaa).
+function setStatus(state, detail, kept = false, log = false) { if (statusCb) try { statusCb({ state, detail, kept, log }); } catch {} }
 
 // --- model load (lazy; webgpu -> wasm via the tested bootstrap contract) --------
 // Item 3f: where the running load reports to. The load started at recording time reports nowhere
@@ -247,7 +248,14 @@ async function transcribePcm(pcm, captureNote) {
   const model = await ensureModel();
   // The early load's fallback notice stays on screen for the whole transcription.
   const fallback = takeHeldLoadNotice();
-  setStatus('transcribing', `Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)} · ${captureNote}${fallback ? ` · ${fallback.replace(/…$/, '')}` : ''}…`);
+  // Codex's finding on bd6dfaa: the load started at recording time failed, but the load at the
+  // stop worked. That first failure is still said, on screen for the whole transcription and in
+  // Logs, never cleared silently.
+  const earlyFailure = warmFailure;
+  warmFailure = '';
+  const early = earlyFailure ? ` · loading the model when recording started failed (${earlyFailure}); it loaded at the stop` : '';
+  if (earlyFailure) setStatus('loading', `loading the model when recording started failed: ${earlyFailure}; it loaded again at the stop`, false, true);
+  setStatus('transcribing', `Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)} · ${captureNote}${fallback ? ` · ${fallback.replace(/…$/, '')}` : ''}${early}…`);
   const out = await model(pcm, getWhisperTranscriptionOptions());
   return ((out && out.text) || '').trim();
 }
