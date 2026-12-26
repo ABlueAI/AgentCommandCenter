@@ -150,6 +150,15 @@ if (windowLive && S.reducedMotion === true) {
 }
 eq(S.sharkFramesHidden, 0, 'on another tab it draws nothing');
 eq(S.sharkRunningHidden, false, 'and its clock is stopped');
+// Issue #906, with motion forced on (emulated) so the clock is running when main says "away".
+eq(S.awayMotionOn, true, 'issue #906: motion forced on (emulated) for the minimize check');
+if (windowLive) eq(S.sharkRunningBeforeAway, true, 'issue #906: with motion on, the clock runs before the minimize');
+eq(S.sharkFramesAway, 0, 'issue #906: with main saying the window is minimized, it draws nothing');
+eq(S.sharkRunningAway, false, 'issue #906: and its clock is stopped');
+if (windowLive) {
+  eq(S.sharkRunningBack, true, 'issue #906: restored, it runs again');
+  assert(S.sharkFramesBack >= 1, `issue #906: restored, it draws again (${S.sharkFramesBack} frames in 0.3 s)`);
+}
 eq(S.sharkPausedWithView, true, 'the stage\'s Pause freezes the shark too');
 eq(S.stillReduced, true, 'reduced motion forced on (emulated) for the resize check');
 if (windowLive) {

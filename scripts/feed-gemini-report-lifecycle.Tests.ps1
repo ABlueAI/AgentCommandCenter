@@ -81,7 +81,25 @@ if ($env:VS_DOWNLOAD_DURATION) {
     }
 }
 $runDir = Split-Path -Parent $template
-Set-Content -LiteralPath (Join-Path $runDir 'Fake_Test_Video.en.srt') -Value "1`r`n00:00:01,000 --> 00:00:03,500`r`nHello.`r`n" -Encoding ASCII
+if ($env:VS_STUB_LONG_CAPTIONS -eq '1') {
+    # 4,000 captions of about 1,000 characters: too long for the Gemini CLI even packed.
+    $sb = New-Object System.Text.StringBuilder
+    $words = ('word ' * 200).Trim()
+    for ($i = 0; $i -lt 4000; $i++) {
+        $t = [TimeSpan]::FromSeconds($i * 3)
+        $u = [TimeSpan]::FromSeconds($i * 3 + 3)
+        [void]$sb.Append(("{0}`r`n{1:00}:{2:00}:{3:00},000 --> {4:00}:{5:00}:{6:00},000`r`n{7}`r`n`r`n" -f ($i + 1), [Math]::Floor($t.TotalHours), $t.Minutes, $t.Seconds, [Math]::Floor($u.TotalHours), $u.Minutes, $u.Seconds, $words))
+    }
+    [System.IO.File]::WriteAllText((Join-Path $runDir 'Fake_Test_Video.en.srt'), $sb.ToString())
+}
+else {
+    Set-Content -LiteralPath (Join-Path $runDir 'Fake_Test_Video.en.srt') -Value "1`r`n00:00:01,000 --> 00:00:03,500`r`nHello.`r`n" -Encoding ASCII
+}
+if ($env:VS_STUB_BIG_MEDIA -eq '1') {
+    # An audio download one byte over the 20 MB the Gemini CLI attaches (sparse, so it is quick).
+    $fs = [System.IO.File]::Create((Join-Path $runDir 'Fake_Test_Video.mp3'))
+    try { $fs.SetLength(20MB + 1) } finally { $fs.Dispose() }
+}
 if ($env:VS_STUB_BLOCK_REPORT -eq '1') {
     New-Item -ItemType Directory -Path (Join-Path $runDir 'analysis-output.txt') -Force | Out-Null
 }
@@ -125,7 +143,9 @@ function Invoke-Feed {
         [int]$StubExit = 0,
         [string]$ProbeLine = '100|NA',
         [int]$DownloadDuration,
-        [switch]$BlockReport
+        [switch]$BlockReport,
+        [switch]$LongCaptions,
+        [switch]$BigMedia
     )
     $outDir = Join-Path $stubRoot ('out-' + [Guid]::NewGuid().ToString('N'))
     # Read the probe line from an env var: a `function global:` shadow does not reliably see the
@@ -144,9 +164,11 @@ function Invoke-Feed {
     $env:VS_STUB_EXIT = "$StubExit"
     if ($DownloadDuration) { $env:VS_DOWNLOAD_DURATION = "$DownloadDuration" }
     if ($BlockReport) { $env:VS_STUB_BLOCK_REPORT = '1' } else { Remove-Item Env:\VS_STUB_BLOCK_REPORT -ErrorAction SilentlyContinue }
+    if ($LongCaptions) { $env:VS_STUB_LONG_CAPTIONS = '1' } else { Remove-Item Env:\VS_STUB_LONG_CAPTIONS -ErrorAction SilentlyContinue }
+    if ($BigMedia) { $env:VS_STUB_BIG_MEDIA = '1' } else { Remove-Item Env:\VS_STUB_BIG_MEDIA -ErrorAction SilentlyContinue }
     $env:PATH = (($ExtraPathBins + $commonBin) -join ';') + ';' + $savedPath
     try {
-        Write-VideoScoutFixtureEnvironment -OutputRoot $outDir -Names 'VS_STUB_MODE', 'VS_STUB_EXIT', 'VS_STUB_BLOCK_REPORT', 'VS_DOWNLOAD_DURATION'
+        Write-VideoScoutFixtureEnvironment -OutputRoot $outDir -Names 'VS_STUB_MODE', 'VS_STUB_EXIT', 'VS_STUB_BLOCK_REPORT', 'VS_DOWNLOAD_DURATION', 'VS_STUB_LONG_CAPTIONS', 'VS_STUB_BIG_MEDIA'
         $p = @{ OutDir = $outDir } + $Params
         # feed-gemini's terminal-truth backstop finalizes the manifest (refused/error) and then
         # RETHROWS the original failure. That is correct production behavior; catch it here so the
@@ -173,7 +195,7 @@ function Invoke-Feed {
         $env:PATH = $savedPath
         if ($null -eq $savedKey) { Remove-Item Env:\GEMINI_API_KEY -ErrorAction SilentlyContinue }
         else { $env:GEMINI_API_KEY = $savedKey }
-        Remove-Item Env:\VS_STUB_MODE, Env:\VS_STUB_EXIT, Env:\VS_STUB_BLOCK_REPORT, Env:\VS_PROBE_LINE, Env:\VS_DOWNLOAD_DURATION -ErrorAction SilentlyContinue
+        Remove-Item Env:\VS_STUB_MODE, Env:\VS_STUB_EXIT, Env:\VS_STUB_BLOCK_REPORT, Env:\VS_PROBE_LINE, Env:\VS_DOWNLOAD_DURATION, Env:\VS_STUB_LONG_CAPTIONS, Env:\VS_STUB_BIG_MEDIA -ErrorAction SilentlyContinue
         'Start-Job', 'Wait-Job', 'Receive-Job', 'Stop-Job', 'Remove-Job' |
             ForEach-Object { Remove-Item "function:global:$_" -ErrorAction SilentlyContinue }
     }
@@ -250,6 +272,28 @@ Describe 'V5b1 CLI route report lifecycle' {
         $r.Manifest.outcome | Should Be 'completed'
         $r.Manifest.reportFile | Should Be 'analysis-output.txt'
         (Split-Path -Leaf $r.RunDir) | Should Be $rid
+    }
+
+    It 'a transcript report opens with the time range its captions cover' {
+        $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; RunId = (New-RunId) } -StubMode success -StubExit 0
+        $r.Manifest.outcome | Should Be 'completed'
+        (Get-Content -LiteralPath $r.ReportPath -Raw) | Should Match '^Captions covered: 00:00:01 to 00:00:03 \(1 caption, one on each line\)\.\r?\n\r?\nCLI-FALLBACK-ANALYSIS-MARKER'
+    }
+
+    It 'captions too long for the Gemini CLI even packed: refused, no report, Gemini never runs' {
+        $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; RunId = (New-RunId) } -StubMode success -StubExit 0 -LongCaptions
+        $r.Manifest.outcome | Should Be 'refused'
+        $r.Failure | Should Match '^Refusing: these captions are too long for the Gemini CLI to read whole'
+        $r.Output | Should Not Match 'CLI-FALLBACK-ANALYSIS-MARKER'
+        Test-Path -LiteralPath $r.ReportPath | Should Be $false
+    }
+
+    It 'an audio download over 20 MB: refused before the Gemini CLI call, no report' {
+        $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'audio'; RunId = (New-RunId) } -StubMode success -StubExit 0 -BigMedia
+        $r.Manifest.outcome | Should Be 'refused'
+        $r.Failure | Should Match "^Refusing: 'Fake_Test_Video\.mp3' is 20\.1 MB, and the Gemini CLI attaches files only up to 20 MB"
+        $r.Output | Should Not Match 'CLI-FALLBACK-ANALYSIS-MARKER'
+        Test-Path -LiteralPath $r.ReportPath | Should Be $false
     }
 
     It 'CLI direct (node gemini.js) success: report first, then completed manifest pointer' {
