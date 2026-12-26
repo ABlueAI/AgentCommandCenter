@@ -3,6 +3,23 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-25: the control room cleaned up, look A (D-184)
+
+Blue answered his main chat on 2026-12-25; Mako main relayed his words, word for word, in the
+stored prompt of the scheduled cloud worker D (refilled 2026-12-25, 2:10 AM Eastern), so they are
+quoted as relayed (not verified as typed in this session: it can't see that chat). The two looks he
+chose between, the parts, what is kept and what changes are given only as that prompt sums them up
+(not verified as his own words). docs/PLAN-1.1.md row S100 carries them. Merging this PR approves
+the row. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-184: the control room is cleaned up to look A, as a new 1.1 row, S100.** Mako main showed Blue two looks for the control room and asked "A, B or neither"; he chose A. Two or more agents open side by side with tabs, a slim list on the left, one bar on top with a thin blue line under it, plain words with no builders' codes or emoji icons, dark only. It is built in nine parts, (a) to (i), one PR each, in the order the row gives. | "My answers to your questions is option A" (2026-12-25, main chat; relayed) |
+| **It joins 1.1.** Worker D's prompt says so after his answer (builder's reading: Mako main's reading of his answer, not his own words; the scope freeze sends anything new to the 1.2 queue unless Blue says so). Several parts are known faults Blue met in use (a Task that never reaches the agent, a list click that opens nothing, Esc that doesn't close New agent). | Relayed by Mako main (not verified as Blue's own words). |
+| **What changes from earlier decisions, as shown to him with look A:** the blue strip becomes a thin line; the headings Working and Idle become a word on each agent, in the same order; the list can show all projects; Details stays closed on windows narrower than about 1500 pixels; tabs show his own names, never a folder path; buttons that don't work yet (Peek, Ask Mako, Pause, Open agent page) stay hidden until they do. Everything else he decided for the control room is kept, as the row lists. | Relayed by Mako main (not verified as Blue's own words). |
+| **🤖 Claude decided: the row's ID is S100.** S99 is the last two-digit ID and is taken; open PR #934 lets the plan sync and the brain read row IDs with three digits. Until #934 merges, `main`'s plan sync and brain refuse "S100", so this PR waits for it and goes to ready only after merging `main` with #934 in. | Builder's reading of worker D's prompt: "#934 settles row IDs from S99 on: if it isn't on main, take the ID it leaves free and say so." |
+| **🤖 Claude decided: S100 needs S19 and S66, and is `READY`.** Both are done on `main` (S19 `DONE (#741)`; S66 the shared navigation the bar and Settings sit on). Until this PR merges, its parts may be built only as AGENTS.md "Build ahead" allows. | Builder's reading. |
+
 ## 2026-12-24: a second, fresh Claude review while Codex's quota is out (D-182)
 
 Blue said these to his main chat; Mako main relayed them, word for word, in the stored prompt of the
