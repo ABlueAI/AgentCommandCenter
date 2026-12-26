@@ -2175,6 +2175,7 @@ function removesInProgressStore() {
   // The store itself is in agent-remove.js, with its own tests (#817, item 8); its errors name this file.
   return agentRemove.makeRemovesInProgressStore({ file: path.join(app.getPath('userData'), REMOVES_IN_PROGRESS_FILE) });
 }
+const PANE_FOLDER_BEING_REMOVED = 'Not started: Mako is removing the agent in this folder. Wait for Remove to finish, then open the pane in another folder.';
 function folderBeingRemoved(p) {
   if (!removingWorktreeKeys.size || typeof p !== 'string') return false;
   let key;
@@ -3878,6 +3879,9 @@ function startPtyPane(e, opts, id, lane) {
     return { ok: false, error: resumeCheck.reason };
   }
   const resumeSessionId = resumeCheck.sessionId;
+  // Worker B item 9 (1): never a new pane in a folder Remove is working on. This refuses one from
+  // the moment Remove records the folder (onWorktree); Remove's second pane check is a backup.
+  if (folderBeingRemoved(cwd)) return refuse(PANE_FOLDER_BEING_REMOVED);
   // S80 part 2: a Composer lane's pane runs under the session id its adapter minted, never one from
   // the renderer, and only for a role pane; one already running here is refused, not reused.
   const laneSessionId = lane && launch.kind === LAUNCH_KIND.ROLE ? lane.sessionId : null;

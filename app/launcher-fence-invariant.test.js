@@ -502,8 +502,14 @@ const REGIONS = [
     // ordinary pane's launch is as before; for a lane's role pane it adds the receipt Stop hook to the
     // one --settings, which appsOffDefinition then merges with the apps-off switches. Nothing else in
     // the handler changed; app/composer/lane-receipt.test.js pins the new wiring.
-    utf16Length: 23320,
-    sha: 'f973bcf59d65cc3206c643845e6f32528127c25bd2053bb139bc3e04c2f1162e',
+    // Previous pin retained: 23320 / f973bcf59d65cc3206c643845e6f32528127c25bd2053bb139bc3e04c2f1162e
+    // Re-pinned for worker B item 9 (1), 23320 -> 23588 code units: right after the Resume check, two
+    // comment lines and one statement, `if (folderBeingRemoved(cwd)) return refuse(PANE_FOLDER_BEING_REMOVED);`,
+    // so no pane starts in a folder Remove is working on. It only adds a refusal before the admission
+    // claim and the spawn; the fenced-role cwd gate, ptyEnv block, sender gate, classification, claim,
+    // spawn sink and failure cleanup are unchanged. app/remove-pane-start.test.js pins the new wiring.
+    utf16Length: 23588,
+    sha: '30829c0cf32b5e143010971005e36e321e6b59382dbf89f0dee7d95d66c59f4f',
   },
 ];
 

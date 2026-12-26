@@ -570,6 +570,9 @@ async function run({
     const files = again.dirty === 1 ? '1 uncommitted or untracked file' : `${again.dirty} uncommitted or untracked files`;
     refuse(`Not removed: the worktree has ${files}, saved while Mako checked it. Commit it, push it and merge its PR, then remove it again.${note} Worktree: ${worktree}`);
   }
+  // A second look for panes before the first cut, as a backup: main already refuses a new pane in
+  // this folder from onWorktree on (folderBeingRemoved), and from here to Git's remove nothing waits.
+  if (paneInFolder(worktree)) refuse(paneRefusal(worktree));
 
   // 7. The note that a remove is in progress, then unlink every link Git doesn't track, without
   // following it; then Git's own remove, never forced. The note stays only when the folder is left

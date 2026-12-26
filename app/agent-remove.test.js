@@ -497,6 +497,19 @@ function deps(record, over = {}) {
       assert((await rm.removeRecordedAgent(deps(a))).ok === true, 'with the pane closed it is removed');
     }
 
+    // Worker B item 9 (1): a pane opened in the folder while the checks ran is seen just before the
+    // first cut, so nothing is unlinked and the folder stays.
+    {
+      const a = makeAgent();
+      let calls = 0;
+      const res = await rm.removeRecordedAgent(deps(a, { paneInFolder: () => { calls += 1; return calls > 1; } }));
+      assert(res.ok === false && /Close its pane first/.test(res.error) && calls >= 2,
+        `a pane opened during the checks refuses Remove just before the first cut (got ${res.error}, ${calls} pane checks)`);
+      assert(fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink() && notes.size === 0,
+        'and no link is cut, and no in-progress note is left');
+      assert((await rm.removeRecordedAgent(deps(a))).ok === true, 'with that pane closed it is removed');
+    }
+
     // Windows' "is the folder held" check, with a stand-in file system.
     {
       const err = (code) => Object.assign(new Error(code), { code });
