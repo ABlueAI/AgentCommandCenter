@@ -38,8 +38,9 @@ test('all app helper launches use the shared process boundary', () => {
     if (/['"](?:node:)?child_process['"]/.test(source)) direct.push(rel + ' imports child_process');
     if (/['"]@lydell\/node-pty['"]/.test(source) && rel !== 'main.js') direct.push(rel + ' imports node-pty');
     const ptyCalls = source.match(/\bpty\.spawn\s*\(/g) || [];
-    // S96: main.js has two, pty-start's and the apps pane's (pty-env.test.js pins both).
-    if (ptyCalls.length !== (rel === 'main.js' ? 2 : 0)) direct.push(rel + ' has unexpected PTY launches');
+    // S96: main.js has three, pty-start's, the apps pane's and the Composer pane's (S80 part 2c;
+    // pty-env.test.js pins all three).
+    if (ptyCalls.length !== (rel === 'main.js' ? 3 : 0)) direct.push(rel + ' has unexpected PTY launches');
   }
   assert.deepEqual(direct, []);
   const scanned = productionSources(__dirname).map((file) => path.basename(file));

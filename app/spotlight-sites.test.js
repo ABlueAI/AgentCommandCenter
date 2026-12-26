@@ -64,6 +64,7 @@ const TRUSTED_ONLY = {
   'app/renderer/app.js': 'opening prompts are Mako\'s fixed lines (the Reviewer\'s names the block tag main.js returns); the diff and the page report are read as files, marked in main.js',
   'app/composer/stand-in-server.js': 'S75\'s stand-in answers are fixed, made-up states; no worker text',
   'app/composer/worker-server.js': 'the "ask" tool answers a worker with Blue\'s own answer; no untrusted text',
+  'app/composer/composer-pane.js': 'S80 part 2c: the system prompt file is Mako\'s own composer.md, read when Mako starts; no worker text',
   'scripts/gemini-video-sdk.js': 'the prompt is Mako\'s brief plus Blue\'s focus; the video goes by URL as media, never as prompt text',
   'app/spotlight.js': 'the marker itself',
   'scripts/lib/invoke-duration-probe.ps1': 'yt-dlp\'s --print option prints a video\'s duration; no model prompt',
