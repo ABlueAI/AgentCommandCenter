@@ -50,7 +50,9 @@ $argline = $args -join ' '
 $name = if ($argline -match 'audio-format mp3') { 'Fake_Audio.mp3' }
         elseif ($argline -match 'merge-output-format mp4') { 'Fake_Video.mp4' }
         else { 'Fake_Video.en.srt' }
-Set-Content -LiteralPath (Join-Path $runDir $name) -Value ("fake media bytes for " + $name) -Encoding ASCII
+# Captions are a real cue, since the run reads their time lines (lib/compact-captions.ps1).
+$content = if ($name -like '*.srt') { "1`r`n00:00:01,000 --> 00:00:02,000`r`nfake media bytes for $name`r`n" } else { "fake media bytes for " + $name }
+Set-Content -LiteralPath (Join-Path $runDir $name) -Value $content -Encoding ASCII
 # Issue #650: captions that are not UTF-8, so marking them fails and the run must stop before Gemini.
 if ($env:VS_STUB_BAD_UTF8 -eq '1') { [System.IO.File]::WriteAllBytes((Join-Path $runDir $name), [byte[]](0x31, 0x0A, 0xFF, 0xFE, 0x41)) }
 # Optional UNOWNED sibling (never recorded in the manifest) to prove cleanup never scans/globs.
