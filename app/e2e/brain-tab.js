@@ -91,10 +91,8 @@ const SCENARIO = {
     const afterFind = await nodes();
     const hits = afterFind.filter((n) => n.hit);
     ctx.check('2: exactly one node is marked as found', found && hits.length === 1 && afterFind.length === 2, `${await status()} ${JSON.stringify(afterFind)}`);
-    // The find line is written only when the find box changes (brain-stage.js find), not when a
-    // later read of the pane brings the match: so the word is typed again, as Blue would, and the
-    // line is waited for.
-    await m.page.fill('#makoStageFind', FIND_WORD);
+    // The read that brings the match rewrites the find line too (issue #876), so the word is
+    // typed only once and the line is waited for.
     await m.waitFor(() => /^1 found; showing \S/.test((document.getElementById('makoStageFindStatus') || {}).textContent || ''), null, 'the find line', 5000)
       .then(() => true, () => false);
     const said = await status();

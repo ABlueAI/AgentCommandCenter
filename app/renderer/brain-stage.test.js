@@ -552,6 +552,57 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     stage.update([live.pty3]);
     eq(stage.state().tasks.length, 1, 'resumed: the closed panes leave the stage');
     eq(stage.find('store'), ['pty2'], 'a closed pane is still found by Ctrl+F (nothing disappears)');
+    // Issue #876: a later read that brings the word rewrites the find line, without typing again.
+    eq(stage.find('lateword'), [], 'a word no pane shows yet');
+    assert(/^No task matches/.test(status()), 'the find line says no task matches');
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] })]);
+    eq(stage.state().findHits, ['f1'], 'the next read marks the node as found');
+    eq([status(), stage.state().focusId], ['1 found; showing Late one', 'f1'], 'and the find line says so, with the first live match in focus');
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] }), pane('f2', 'working', { title: 'Late two', lines: ['lateword too'] })]);
+    eq([status(), stage.state().focusId], ['2 found; showing Late one', 'f1'], 'a read with one more match keeps the focused match');
+    // A node Blue picked that doesn't match stays in focus through reads.
+    stage.focusTask('pty3');
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] }), pane('f2', 'working', { title: 'Late two', lines: ['moved on'] })]);
+    eq([status(), stage.state().focusId], ['1 found', 'pty3'], 'a read never takes focus from a node Blue picked');
+    stage.focusTask(null);
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] }), pane('f2', 'working', { title: 'Late two', lines: ['lateword too'] })]);
+    eq(stage.state().focusId, null, 'nor brings focus back once the stage was already showing a match');
+    // A notice on the line (a refused click) stays through a read whose matches are the same.
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] }), pane('f2', 'working', { title: 'Late two', lines: ['lateword too'] }), pane('q9', 'attention', { title: 'Late question', lines: QUESTION_LINES })]);
+    cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-1')[0].click();
+    assert(/^Not sent: not-blue/.test(status()), 'a refused click writes its notice on the line');
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] }), pane('f2', 'working', { title: 'Late two', lines: ['lateword too'] }), pane('q9', 'attention', { title: 'Late question', lines: QUESTION_LINES })]);
+    assert(/^Not sent: not-blue/.test(status()), 'and a read with the same matches leaves it there');
+    stage.update([live.pty3]);
+    assert(/^2 found, all finished: /.test(status()), 'once the matching panes close, the line says the matches are finished');
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['moved on'] }), pane('f2', 'working', { title: 'Late two', lines: ['moved on'] })]);
+    eq(stage.state().findHits, [], 'a read that takes the word away unmarks the nodes');
+    assert(/^No task matches/.test(status()), 'and the find line says so too');
+    // Once this search has shown a live match, a match that comes back later still leaves Blue's pick.
+    stage.focusTask('pty3');
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['lateword again'] })]);
+    eq([status(), stage.state().focusId], ['1 found', 'pty3'], 'a match that returns after none never takes focus from Blue\'s pick');
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one renamed', lines: ['lateword again'] })]);
+    eq([status(), stage.state().focusId], ['1 found', 'pty3'], 'a renamed match is read again and still leaves the focus');
+    stage.find('');
+    // Folded groups (more than 8 tasks): the read that brings the first match opens its group; a later
+    // read leaves the open group as it is.
+    const grouped = (word) => ['a1', 'a2', 'a3', 'a4', 'a5'].map((id) => pane(id, 'working', { repo: 'RepoA', lines: [id === 'a5' ? word : 'idle'] }))
+      .concat(['b1', 'b2', 'b3', 'b4', 'b5'].map((id) => pane(id, 'working', { repo: 'RepoB', lines: [id === 'b5' ? 'groupword' : 'idle'] })));
+    stage.update(grouped('idle').map((x) => x.id.startsWith('b') ? Object.assign({}, x, { lines: ['idle'] }) : x));
+    stage.find('groupword');
+    eq(stage.state().findHits, [], 'no pane shows the word yet');
+    stage.update(grouped('idle'));
+    eq([stage.state().focusId, stage.state().expanded], ['b5', 'RepoB'], 'the read that brings the first match opens its folded group');
+    stage.update(grouped('groupword'));
+    eq([stage.state().findHits.length, stage.state().focusId, stage.state().expanded], [2, 'b5', 'RepoB'], 'a later read with a new match leaves focus and the open group');
+    stage.find('');
+    stage.find('');
+    stage.update([live.pty3, pane('q9', 'attention', { title: 'Late question', lines: QUESTION_LINES })]);
+    cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-1')[0].click();
+    stage.update([live.pty3, pane('q9', 'attention', { title: 'Late question', lines: QUESTION_LINES }),  pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] })]);
+    assert(/^Not sent: not-blue/.test(status()), 'with no search, a read never writes the find line over a notice');
+    stage.update([live.pty3]);
     assert(/finished: /.test(byId(host, 'makoConvoCards').textContent), 'finished work is batched into one line');
 
     // Waiting on Blue with no menu Mako can read: a card that says so, with only Open pane.
