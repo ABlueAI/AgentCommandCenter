@@ -549,8 +549,11 @@ async function readArtifact(file, maxBytes, reason) {
   }
 }
 
+// Worker B item 8 (2): the temp folders of runs still going in this Mako (app/claude-video-scout-leftovers.js).
+const activeRunDirs = new Set();
+
 async function analyzeVideo({ url, focus, settings: rawSettings, signal, progress, transcribe, confirm, baseEnv, killTree,
-  verifyPolicy, locate = findTool, run = runProcess, tempRoot = os.tmpdir(), log = warnLine,
+  verifyPolicy, locate = findTool, run = runProcess, tempRoot = os.tmpdir(), log = warnLine, info = () => {},
   removeDir = (dir) => fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }) {
   const checked = normalizeClaudeVideoSettings(rawSettings);
   if (!checked.ok) throw new ScoutError(checked.error);
@@ -566,6 +569,7 @@ async function analyzeVideo({ url, focus, settings: rawSettings, signal, progres
     throw new ScoutError('Claude Code managed settings are present or could not be checked. Subscription-only analysis was refused.');
   }
   const dir = await fs.mkdtemp(path.join(tempRoot, 'mako-claude-video-'));
+  activeRunDirs.add(dir);   // worker B item 8 (2): the start-up sweep never removes a folder in use
   const mediaEnv = { ...env, TEMP: dir, TMP: dir, TMPDIR: dir };
   const claudeEnv = { ...mediaEnv, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', ...APPS_OFF.env };
   const invoke = (exe, args, { input, timeoutMs = 60000, childEnv = mediaEnv } = {}) =>
@@ -602,6 +606,8 @@ async function analyzeVideo({ url, focus, settings: rawSettings, signal, progres
       throw new ScoutError('Video could not be read: use an uploaded video or a finished livestream.');
     }
     validateDuration(source.duration, maxSeconds);
+    // Item 3e: the video's title goes into the Library record (the manifest writer sanitizes it).
+    if (typeof source.title === 'string' && source.title.trim()) info({ title: source.title });
 
     progress('Downloading video…');
     const downloaded = await invokeDownloader(downloadArgs(url, tools.ffmpeg, video, maxSeconds),
@@ -704,13 +710,21 @@ async function analyzeVideo({ url, focus, settings: rawSettings, signal, progres
       return await send(buildMessage(frames, transcript, focus));
     }
     const notes = [];
-    for (const [i, batch] of batches.entries()) {
-      progress(`Sending part ${i + 1} of ${batches.length} (${batch.length} frames) to Claude Code…`);
-      notes.push(await send(buildBatchMessage(batch, i + 1, batches.length, transcript, focus)));
+    try {
+      for (const [i, batch] of batches.entries()) {
+        progress(`Sending part ${i + 1} of ${batches.length} (${batch.length} frames) to Claude Code…`);
+        notes.push(await send(buildBatchMessage(batch, i + 1, batches.length, transcript, focus)));
+      }
+      progress(`Merging ${batches.length} parts into one report with Claude Code…`);
+      return await send(buildMergeMessage(notes, transcript, focus));
+    } catch (err) {
+      // Item 3e: the parts already answered cost subscription usage; a later part or the merge
+      // failing must not throw them away. They go back with the refusal, marked incomplete.
+      if (notes.length) partial = formatPartialReport(notes, batches.length);
+      throw err;
     }
-    progress(`Merging ${batches.length} parts into one report with Claude Code…`);
-    return await send(buildMergeMessage(notes, transcript, focus));
   };
+  let partial = null;
   let report;
   let failure;
   try {
@@ -727,22 +741,41 @@ async function analyzeVideo({ url, focus, settings: rawSettings, signal, progres
   try {
     await removeDir(dir);
   } catch (err) {
+    activeRunDirs.delete(dir);
     const note = `Could not remove Claude Video Scout’s temporary folder ${dir} (${errorLabel(err)}). Delete it by hand.`;
     if (failure) {
       const combined = new ScoutError(`${failure.message} ${note}`);
       combined.cause = failure.cause;
+      if (partial) combined.partial = partial;
       throw combined;
     }
     // The report already cost subscription usage, so keep it and put the warning in front of it.
     progress(note);
     return `> Warning: ${note}\n\n${report}`;
   }
-  if (failure) throw failure;
+  activeRunDirs.delete(dir);
+  if (failure) {
+    if (partial) failure.partial = partial;
+    throw failure;
+  }
   return report;
 }
 
+// Item 3e: the finished parts of a run whose later part (or merge) failed, marked so nobody takes
+// them for a whole report: which parts finished and that they were never merged.
+function formatPartialReport(notes, total) {
+  const done = notes.length;
+  const range = (a, b) => (a === b ? `part ${a}` : `parts ${a} to ${b}`);
+  const finished = range(1, done);
+  const what = done === total
+    ? `All ${total} parts finished, but merging them into one report failed.`
+    : `${finished[0].toUpperCase()}${finished.slice(1)} of ${total} finished; part ${done + 1} failed, so ${range(done + 1, total)} ${done + 1 === total ? 'has' : 'have'} no notes.`;
+  const head = `Incomplete report: ${what} These are the finished parts' notes, not merged and not a whole report.`;
+  return [head, ...notes.map((note, i) => `## Part ${i + 1} of ${total}\n\n${String(note).trim()}`)].join('\n\n');
+}
+
 module.exports = {
-  analyzeVideo, findTool, ScoutError, CANCELLED, ESTIMATE_CANCELLED, errorLabel, runProcess, MAX_TRANSCRIPT_CHARS, CONFIRM_TIMEOUT_MS, MAX_CANDIDATES,
+  analyzeVideo, activeRunDirs, formatPartialReport, findTool, ScoutError, CANCELLED, ESTIMATE_CANCELLED, errorLabel, runProcess, MAX_TRANSCRIPT_CHARS, CONFIRM_TIMEOUT_MS, MAX_CANDIDATES,
   sampleArgs, frameArgs, parseFrameLog, differenceHash, hammingDistance, chooseFrames, planBatches,
   scaledSize, estimateRun, formatEstimate, formatTime, HASH_BYTES,
 };

@@ -33,6 +33,10 @@ const pty = Object.freeze({
 // re-verified by hand every time this file changes.
 const { buildVideoScoutArgs } = require('./video-scout-args');
 const { createClaudeVideoScoutIpc } = require('./claude-video-scout-ipc');
+const claudeVideoScoutMod = require('./claude-video-scout');
+const claudeVideoLeftovers = require('./claude-video-scout-leftovers');
+// Item 3e: a Claude Video Scout run is saved as a Video Scout run (route 'claude') so the Library has it.
+const { createClaudeVideoRunSaver } = require('./claude-video-scout-save');
 // V5b1: MAIN-issued video-scout run identity. main generates the run ID (never the renderer, never
 // from a path, never parsed from terminal output), passes it to feed-gemini.ps1 as -RunId, and keeps
 // a pane->runId registry so a finished pane can open its report in V5b2. See app/video-scout-run-id.js.
@@ -70,6 +74,7 @@ const { createTrustedSenderGate } = require('./trusted-ipc-sender');
 const pageReaderMod = require('./page-reader');
 const spotlight = require('./spotlight');
 const pageReaderBrowser = require('./page-reader-browser');
+const pageReaderLast = require('./page-reader-last');
 const { createUsageIpc } = require('./usage-ipc');
 const { defaultUsageFilePath } = require('./usage/usage-file');
 // FENCE COMPLETION — main-owned launch authority for `pty-start`. Classification happens ONCE here
@@ -316,6 +321,8 @@ const SCRIPTS_DIR = path.join(__dirname, '..', 'scripts'); // new-agent.ps1 etc.
 // feed-gemini.ps1's own default OutDir — now passed explicitly so main is the single owner.
 const VIDEO_SCOUT_RUN_ROOT = 'D:\\Gemini_Video_Review\\downloads';
 const LIBRARY_SCRIPT = path.join(SCRIPTS_DIR, 'video-scout-library.ps1');
+// Item 3e: writes a Claude Video Scout run into the same run root the Library lists.
+const CLAUDE_VIDEO_SAVE_SCRIPT = path.join(SCRIPTS_DIR, 'save-claude-video-scout-run.ps1');
 const LIBRARY_TIMEOUT_MS = 30000;              // fixed timeout: a hung enumeration/read is killed
 const LIBRARY_MAX_BUFFER = 32 * 1024 * 1024;   // bounded stdout/stderr (a 4 MiB report + JSON overhead fits)
 
@@ -775,6 +782,11 @@ const claudeScout = createClaudeVideoScoutIpc({
   trustedSenderGate: createTrustedSenderGate({ entryUrl: ENTRY_URL, getTrustedWindow: () => win }),
   validateVideoUrl, baseEnv: process.env, killTree: processTree.killTree,
   verifyPolicy: () => roleDefinitionResolver.assertNoManagedScope(),
+  saveRun: createClaudeVideoRunSaver({
+    execFile: helpers.execFile, powershellPath: () => helpers.path('powershell'),
+    scriptPath: CLAUDE_VIDEO_SAVE_SCRIPT, runRoot: VIDEO_SCOUT_RUN_ROOT,
+  }),
+  newRunId: () => generateRunId(),
   log: (reason) => {
     const contents = win && !win.isDestroyed() ? win.webContents : null;
     if (contents && !contents.isDestroyed()) contents.send('main-error', reason);
@@ -1293,6 +1305,13 @@ app.whenReady().then(() => {
   }
 
   createWindow();
+  // Worker B item 8 (2): a crashed Claude Video Scout run leaves its temp folder (video included).
+  // Swept once, after the first page has loaded so its lines reach Logs; it never stops Mako.
+  win.webContents.once('did-finish-load', () => {
+    claudeVideoLeftovers.sweepClaudeVideoLeftovers({ inUse: claudeVideoScoutMod.activeRunDirs })
+      .then((result) => { for (const { line, kind } of claudeVideoLeftovers.leftoverLogLines(result)) tlog(line, kind); })
+      .catch((err) => tlog(`[claude-video-scout] the leftover folder sweep failed (${(err && err.code) || 'unexpected error'})`, 'error'));
+  });
 });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 // TURN ADMISSION BUDGET — SHUTDOWN CLOSURE. node-pty's onExit is asynchronous, so a quit that kills the
@@ -2507,6 +2526,8 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
   preparedSandboxes.prepare(sandbox.dir, pageReaderMod.ROLE);
   pageReaderLaunchConfigs.set(sandbox.dir, cfgPath);
   lastPageReaderDir = sandbox.dir;
+  const savedLast = pageReaderLast.recordPrepared(app.getPath('userData'), sandbox.dir);
+  if (!savedLast.ok) tlog(`page-reader-prepare: the folder could not be saved for after a restart (${savedLast.error}); its report can be sent to the Reviewer only until Mako closes`, 'error');
   tlog('page-reader-prepare: ready');
   return { ok: true, dir: sandbox.dir };
 });
@@ -2518,8 +2539,27 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
 ipcMain.handle('page-report-to-reviewer', async (e) => {
   const sender = pageReaderGate.assess(e);
   if (!sender.ok) return { ok: false, error: sender.reason };
-  if (!lastPageReaderDir) return { ok: false, error: 'page-report-no-page-reader' };
-  const src = path.join(lastPageReaderDir, pageReaderMod.REPORT_FILE);
+  // Worker B item 8 (1): after a restart no folder was prepared in this run, so the newest saved one
+  // that really holds a report is used, checked to be inside the outputs folder (page-reader-last.js).
+  let reportDir = lastPageReaderDir;
+  if (!reportDir) {
+    let saved;
+    try {
+      saved = pageReaderLast.savedReportDir({
+        userDataDir: app.getPath('userData'),
+        outputsRoot: outputSandboxRoot(loadSettings().projectsRoot, false),
+        reportFile: pageReaderMod.REPORT_FILE,
+        role: pageReaderMod.ROLE,
+      });
+    } catch (err) {
+      tlog(`page-report-to-reviewer: the outputs folder could not be read (${(err && err.code) || (err && err.message) || 'error'})`, 'error');
+      return { ok: false, error: 'page-report-no-page-reader', hint: 'Mako could not read its outputs folder, so no earlier Page Reader report can be found.' };
+    }
+    for (const line of saved.notices) tlog(line, 'error');
+    if (!saved.ok) return { ok: false, error: saved.error };
+    reportDir = saved.dir;
+  }
+  const src = path.join(reportDir, pageReaderMod.REPORT_FILE);
   let text;
   try {
     const st = fs.lstatSync(src);
