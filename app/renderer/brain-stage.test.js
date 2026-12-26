@@ -966,6 +966,57 @@ function await_(...fns) { steps.push(...fns); }
     const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
     assert(/#makoRightNowDaily\s*\{\s*display:\s*block;\s*list-style:\s*none;\s*padding:\s*0;\s*\}/.test(css), 'the brief and summary list is one line per row (display: block), not the .mk-props grid');
   }
+  // S18 (brief 4.1 item 7): Right now's usage bars, from S11's usage read.
+  process.stdout.write('\nRight now: usage bars\n');
+  {
+    const S = NOW / 1000;
+    const read = (five, week, extra) => Object.assign({ ok: true, state: 'ok', fiveHour: five, sevenDay: week, capturedAt: NOW - MIN }, extra || {});
+    const u = B.usageRows(read({ usedPercentage: 41.4, resetsAt: S + 90 * 60 }, { usedPercentage: 12, resetsAt: S + 3 * 86400 }), NOW);
+    eq(u.rows.map((r) => [r.key, r.pct, r.warn]), [['five', 41, false], ['week', 12, false]], 'two bars, 5-hour then week, with their figures');
+    assert(/^5-hour window: 41% used · resets \S/.test(u.rows[0].text) && !/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/.test(u.rows[0].text.split('resets ')[1]), 'the 5-hour bar names its reset time today, with no day');
+    const weekReset = new Date((S + 3 * 86400) * 1000).toLocaleDateString([], { weekday: 'short' });
+    assert(u.rows[1].text.includes(`resets ${weekReset} `), 'the week bar names its reset day and time');
+    eq([u.note, u.error], ['', false], 'fresh figures under 90%: no note');
+    const hot = B.usageRows(read({ usedPercentage: 93, resetsAt: S + 600 }, { usedPercentage: 140, resetsAt: S + 86400 }), NOW);
+    eq(hot.rows.map((r) => [r.pct, r.warn]), [[93, true], [100, true]], 'at 90% or more the bar warns; a figure over 100 is drawn full');
+    assert(hot.note.startsWith('90% or more used'), 'and the note says what to do');
+    const gone = B.usageRows(read({ usedPercentage: 80, resetsAt: S - 60 }, null), NOW);
+    eq(gone.rows.map((r) => r.pct), [null, null], 'a reset window and a missing one draw no bar');
+    assert(/reset; new figures come/.test(gone.rows[0].text) && /no figures$/.test(gone.rows[1].text), 'and say why in words');
+    const odd = B.usageRows(read({ usedPercentage: 'x', resetsAt: S + 60 }, { usedPercentage: 5, resetsAt: S + 60 }), NOW);
+    assert(odd.error === true && /usage-malformed/.test(odd.rows[0].text) && odd.rows[1].pct === 5, 'an unreadable window is an error, named; the other still shows');
+    const stale = B.usageRows(read({ usedPercentage: 10, resetsAt: S + 3600 }, { usedPercentage: 10, resetsAt: S + 86400 }, { capturedAt: NOW - 40 * MIN }), NOW);
+    assert(/^As of 40 min ago/.test(stale.note), 'figures over 15 minutes old say how old they are');
+    eq(B.usageRows({ ok: false, reason: 'usage-file-unreadable' }, NOW), { rows: [], note: 'Usage could not be read (usage-file-unreadable).', error: true }, 'a failed read is one error line with its reason');
+    eq(B.usageRows({ ok: false, reason: 'Bad <b>' }, NOW).note, 'Usage could not be read (unknown-error).', 'an odd reason is never shown as given');
+    assert(/^No usage yet/.test(B.usageRows({ ok: true, state: 'not-set-up' }, NOW).note), 'no figures saved yet says so');
+    eq(B.usageRows(null, NOW).note, 'Usage: not read yet.', 'before a read: not read yet');
+
+    const hostU = new Node('div');
+    const su = B.createBrainStage({ doc, host: hostU, now: () => NOW, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    su.update({ panes: [] });
+    assert(byId(hostU, 'makoRightUsage').textContent.includes('Usage: not read yet.'), 'Right now shows the usage section before a read');
+    assert(!byId(hostU, 'makoBrainRight').textContent.includes('are in the top bar'), 'the old "in the top bar" line is gone');
+    su.setUsage(read({ usedPercentage: 41, resetsAt: S + 5400 }, { usedPercentage: 95, resetsAt: S + 86400 }));
+    const box = byId(hostU, 'makoRightUsage');
+    const meters = box.all((n) => n.attrs.role === 'meter');
+    eq(meters.map((m) => [m.attrs['aria-label'], m.attrs['aria-valuenow'], m.children[0].style.width]), [['5-hour window', '41', '41%'], ['Week', '95', '95%']], 'each bar is a meter with its name and figure, filled to it');
+    assert(meters[1].children[0].className.includes('mk-usage-warn') && !meters[0].children[0].className.includes('mk-usage-warn'), 'only the bar at 90% or more warns');
+    assert(byId(hostU, 'makoRightUsageNote').className.includes('mk-shark-error'), 'the warning note is drawn as an error');
+    const before = byId(hostU, 'makoRightUsage');
+    su.setUsage(read({ usedPercentage: 41, resetsAt: S + 5400 }, { usedPercentage: 95, resetsAt: S + 86400 }));
+    assert(byId(hostU, 'makoRightUsage') === before, 'the same figures again do not redraw the panel');
+    su.setUsage({ ok: false, reason: 'usage-read-failed' });
+    const failedBox = byId(hostU, 'makoRightUsage');
+    eq(failedBox.all((n) => n.attrs.role === 'meter').length, 0, 'a failed read draws no old bars');
+    assert(failedBox.textContent.includes('could not be read (usage-read-failed)') && byId(hostU, 'makoRightUsageNote').className.includes('mk-shark-error'), 'and says why, as an error');
+    eq(su.state().usage.note, 'Usage could not be read (usage-read-failed).', 'state() reports the usage shown');
+    const appSrc2 = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+    assert(/brainStage\.setUsage\(usage === null \? \{ ok: false, reason: 'usage-read-failed' \} : usage\)/.test(appSrc2), 'app.js gives every 30-second usage read to the stage, a failed one as usage-read-failed');
+    assert(/if \(stallWatch\) \{ stallWatch\.setUsage\(usage\); stallWatch\.tick\(\); \}/.test(appSrc2) && !/^if \(stallWatch\) \{\n  let stallBusy/m.test(appSrc2), 'the read runs even when the stall watch did not start');
+    const css2 = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
+    assert(/\.mk-usage-fill\.mk-usage-warn\s*\{[^}]*--mk-status-needs/.test(css2), 'a warning bar uses the needs-you colour');
+  }
   await new Promise((r) => setImmediate(r));
   process.stdout.write(`\nbrain-stage: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);
