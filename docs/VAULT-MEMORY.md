@@ -166,8 +166,13 @@ Failures are never silent:
   `Mako/System/state/*.jsonl` file it has reported, so a line pushed late from a PC that was offline is
   still reported the next night. A re-run the same night writes the same report.
 - **A tidy whose push fails** rewrites its report on H1 to say so; the next tidy's push carries it.
-- **A failing sync** toasts once, when it starts failing. It doesn't toast again every 15 minutes
-  while the PC is offline.
+- **A failing sync** toasts when it starts failing, again when the kind of failure changes (a
+  refused pull, a refused push, a credential, a conflict; a busy lock is no new kind; a change
+  within an hour of the last toast waits), and again once a day while it keeps failing. It doesn't
+  toast every 15 minutes while the PC is offline. The marker next to the task log
+  (`vault-sync-failing`) keeps the latest kind, since when the sync has been failing, and when you
+  were last told, and the morning check prints "Vault sync on this PC: STILL FAILING since ..."
+  while it is there (the check's own result is still the night's).
 - **The task log** at `%LOCALAPPDATA%\command-center\vault-memory-task.log` keeps the last 500
   lines of each run's output.
 
