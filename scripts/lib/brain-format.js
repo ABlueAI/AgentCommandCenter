@@ -15,7 +15,12 @@ const READ_FAILURES = Object.freeze(['unreadable', 'too-large', 'not-utf8', 'is-
 const TIERS = Object.freeze(['core', 'archive']);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TOPIC = /^[A-Za-z0-9 ._-]{1,64}$/;
-const FACT = /^\s*-\s+\[fact\]\s+(.+?)\s*$/;
+// A fact line's head. The text after it is cut by hand (factBody), not by a regex like
+// `\s+(.+?)\s*$`, which takes quadratic time on a long run of spaces before a last character: a
+// 1 MB note could hold the checker for minutes (S89 follow-up from #882's review run 5).
+const FACT_HEAD = /^\s*-\s+\[fact\]/;
+// What a regex `.` doesn't match: a fact's text and a field's value never hold one.
+const LINE_BREAK = /[\n\r\u2028\u2029]/;
 const MAX_NOTE_BYTES = 1024 * 1024;
 
 function isRealDate(s) {
@@ -71,16 +76,40 @@ function contextStart(rest) {
  * source's note name or URL, are allowed when they pair up. Returns null for a line that isn't a
  * fact, else { text, fields }.
  */
-function readFact(line) {
-  const m = FACT.exec(line);
+/**
+ * The text after `[fact]`, or null when the line isn't a fact: the same fact the regex
+ * `^\s*-\s+\[fact\]\s+(.+?)\s*$` found (its group, trimmed), in linear time. One or more white-space
+ * characters must follow `[fact]`; the text is what is left, trimmed, and holds no line break. A
+ * tail of white space only is a fact with no text when the old regex took one of its characters
+ * as the text (at least two, the second or a later one not a line break), else not a fact.
+ */
+function factBody(line) {
+  const m = FACT_HEAD.exec(line);
   if (!m) return null;
-  const rest = m[1];
+  const tail = line.slice(m[0].length);
+  if (!/^\s/.test(tail)) return null;
+  const body = tail.trim();
+  if (body) return LINE_BREAK.test(body) ? null : body;
+  return /[^\n\r\u2028\u2029]/.test(tail.slice(1)) ? '' : null;
+}
+
+/** One `key: value` part of a fact's context, or null: as `^\s*([a-z_]+)\s*:\s*(.*?)\s*$`, in linear time. */
+function contextField(part) {
+  const m = /^\s*([a-z_]+)\s*:/.exec(part);
+  if (!m) return null;
+  const value = part.slice(m[0].length).trim();
+  return LINE_BREAK.test(value) ? null : [m[1], value];
+}
+
+function readFact(line) {
+  const rest = factBody(line);
+  if (rest === null) return null;
   const fields = {};
   const start = contextStart(rest);
   if (start >= 0) {
     for (const part of rest.slice(start + 1, -1).split(';')) {
-      const kv = /^\s*([a-z_]+)\s*:\s*(.*?)\s*$/.exec(part);
-      if (kv) fields[kv[1]] = kv[2];
+      const kv = contextField(part);
+      if (kv) fields[kv[0]] = kv[1];
     }
   }
   const text = (start >= 0 ? rest.slice(0, start) : rest).trim();
@@ -225,5 +254,5 @@ function checkBrain(dir) {
 module.exports = {
   splitLines,
   TRUST_TIERS, UNFILED_REASONS, READ_FAILURES, TIERS, MAX_NOTE_BYTES, isRealDate, frontMatter,
-  readFact, factProblems, placeOf, checkNote, listNotes, readNote, readNoteResult, checkBrain,
+  readFact, factBody, contextField, factProblems, placeOf, checkNote, listNotes, readNote, readNoteResult, checkBrain,
 };
