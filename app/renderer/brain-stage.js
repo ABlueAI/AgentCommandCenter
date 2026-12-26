@@ -723,7 +723,8 @@
       b.appendChild(h(doc, 'span', 'mk-overline', FLOW_BOXES[id].label));
       flow[id] = h(doc, 'span', 'mk-numeral', '0');
       b.appendChild(flow[id]);
-      b.addEventListener('click', () => { st.flowView = st.flowView === id ? null : id; st.focusId = null; render(); });
+      // An open box whose list an In-focus card covers counts as closed: a click brings the list back.
+      b.addEventListener('click', () => { st.flowView = flowShown() === id ? null : id; st.focusId = null; render(); });
       flowBtn[id] = b;
       strip.appendChild(b);
     }
@@ -770,6 +771,8 @@
     }
 
     function taskById(id) { return st.tasks.find((t) => t.id === id) || null; }
+    // The box whose list the right panel shows now: none while an In-focus card covers it.
+    function flowShown() { return st.flowView && FLOW_BOXES[st.flowView] && !(st.focusId && taskById(st.focusId)) ? st.flowView : null; }
 
     // The one path from a card to a pane: checked against the prompt on screen at click time,
     // and only a digit the menu offered or Esc goes out.
@@ -958,7 +961,8 @@
       }
       right.appendChild(ul);
       const back = h(doc, 'button', 'mk-btn', 'Back to Right now', { type: 'button', 'data-action': 'flowBack' });
-      back.addEventListener('click', () => { st.flowView = null; render(); });
+      // Keyboard focus goes back to the box that was open, not to the top of the page.
+      back.addEventListener('click', () => { const was = st.flowView; st.flowView = null; render(); if (flowBtn[was]) flowBtn[was].focus(); });
       right.appendChild(back);
     }
 
@@ -1130,7 +1134,7 @@
       for (const id of Object.keys(FLOW_BOXES)) {
         const n = st.tasks.filter((x) => FLOW_BOXES[id].states.includes(x.state)).length;
         flow[id].textContent = String(n);
-        flowBtn[id].setAttribute('aria-pressed', st.flowView === id ? 'true' : 'false');
+        flowBtn[id].setAttribute('aria-pressed', flowShown() === id ? 'true' : 'false');
         flowBtn[id].setAttribute('title', `${FLOW_BOXES[id].label}: ${n} ${n === 1 ? 'task' : 'tasks'}. Click to list ${n === 1 ? 'it' : 'them'} in the right panel.`);
       }
 
