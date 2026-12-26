@@ -89,6 +89,19 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   const openAppended = { ...review(60), created_at: ago(60), updated_at: ago(5), body: `## Independent review (Opus)\n\n### pr-reviewer, run 1\n\nReviewed head: ${OLD}\n\nVerdict: no findings\n\n### pr-reviewer, run 3\n\nReviewed head: ${HEX}\n\nVerdict: 1 finding (0 critical, 0 high, 1 medium)` };
   assert(!d.facts(hexPr({ checks: late, comments: [openAppended, named(15, HEX)] }), NOW).reviewDone, 'a clean comment posted between never hides an open run appended later to an older comment');
   assert(!d.facts(hexPr({ checks: late, comments: [named(15, HEX), openAppended] }), NOW).reviewDone, 'the same, whatever order the comments are listed in');
+  // Review run 15 on 37eefe3: three times. An open run naming the head appended 10 minutes ago to an
+  // older comment, and a clean comment posted 30 minutes ago and edited 5 minutes ago: the newest by
+  // posting and the newest by last edit are both the clean one, so a two-comment check missed it.
+  const openAppended10 = { ...openAppended, updated_at: ago(10) };
+  const cleanEdited = { ...named(30, HEX), updated_at: ago(5) };
+  for (const order of [[openAppended10, cleanEdited], [cleanEdited, openAppended10]]) {
+    assert(!d.facts(hexPr({ checks: late, comments: order }), NOW).reviewDone, 'an open run appended between a clean comment\'s posting and its later edit is never hidden');
+  }
+  // With the appended run clean, the same three times close the loop.
+  const cleanAppended10 = { ...openAppended10, body: openAppended10.body.replace('1 finding (0 critical, 0 high, 1 medium)', 'no findings') };
+  assert(d.facts(hexPr({ checks: late, comments: [cleanAppended10, cleanEdited] }), NOW).reviewDone, 'the same three times with every run clean close the loop');
+  // An open comment edited only before the newest clean one was posted is left behind by it.
+  assert(d.facts(hexPr({ checks: late, comments: [{ ...openAppended, updated_at: ago(20) }, named(15, HEX)] }), NOW).reviewDone, 'a clean comment posted after an open run was appended closes the loop');
   assert(!d.mergeList({ open: [pr(2, { checks: late, comments: [review(60)], reactions: [thumb(60)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 2), 'a head pushed after the old passes is not on the Merge list');
   assert(d.mergeList({ open: [pr(3, { checks: late, comments: [review(10)], reactions: [thumb(10)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 3), 'the same PR with its passes after the push is on the Merge list');
   // Codex finding on 1de379a: CI re-run on the same head after its reviews. The latest runs started

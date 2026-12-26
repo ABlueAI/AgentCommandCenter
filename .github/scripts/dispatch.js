@@ -168,13 +168,14 @@ function facts(pr, now) {
   // `updated_at` doesn't say which part of a comment changed, so no one time order finds the newest
   // run: a clean comment edited later can hide a newer one's open finding (review run 13 on 272d695),
   // and an open run appended to an older comment can be hidden by a clean one posted in between (run
-  // 14 on 9554376). The loop is done only when both the newest by when it was posted and the newest by
-  // its last edit leave nothing open; when they differ the PR stays off the list, never listed wrongly.
+  // 14 on 9554376), and with three comments, checking only those two misses an open run appended in
+  // between (run 15 on 37eefe3). The loop is done only when the newest by when it was posted, and every
+  // comment edited after that one was posted (a run may have been appended to it), leave nothing open;
+  // when any of them leaves something open the PR stays off the list.
   const afterHead = reviews.filter((c) => reviewTime(c) > head);
-  const newestBy = (key) => [...afterHead].sort((x, y) => (key(y) - key(x)) || (reviewTime(y) - reviewTime(x)))[0];
-  const newestPosted = newestBy((c) => t(c.created_at));
-  const newestEdited = newestBy(reviewTime);
-  const reviewDone = Boolean(newestPosted) && reviewLeavesNothingOpen(newestPosted.body || '') && reviewLeavesNothingOpen(newestEdited.body || '');
+  const newestPosted = [...afterHead].sort((x, y) => (t(y.created_at) - t(x.created_at)) || (reviewTime(y) - reviewTime(x)))[0];
+  const since = newestPosted ? afterHead.filter((c) => c === newestPosted || reviewTime(c) > t(newestPosted.created_at)) : [];
+  const reviewDone = Boolean(newestPosted) && since.every((c) => reviewLeavesNothingOpen(c.body || ''));
   // Step 0 e: only an agent account's push or comment makes a PR "active"; a comment by ABlueAI is
   // Blue's go-ahead, not a reason to skip it, and a Codex review is not a worker on it (Mako main,
   // 2026-12-23). The head's arrival counts as an agent push: every PR here is an agent PR.
