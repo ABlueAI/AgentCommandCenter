@@ -488,6 +488,25 @@ input:focus { outline: none; border-color: var(--accent); }
 .lib-followup-answer { margin: 0; max-height: 40%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: 'Cascadia Code','Consolas',monospace; font-size: 12.5px; line-height: 1.5; color: var(--text); }
 .lib-followup-answer:empty { display: none; }
 
+/* Agents a reload left running (left-running.js): a box over the page until each is stopped or kept. */
+.left-running {
+  position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 9000;
+  width: min(560px, calc(100vw - 48px)); max-height: calc(100vh - 128px); overflow: auto;
+  background: var(--panel); color: var(--text); border: 1px solid var(--accent);
+  border-radius: 10px; padding: 16px 18px; box-shadow: 0 12px 40px rgba(0, 0, 0, .55);
+}
+.left-running-title { margin: 0 0 6px; font-size: 15px; }
+.left-running-explain { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.left-running-list { list-style: none; margin: 0 0 12px; padding: 0; }
+.left-running-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 6px 0; border-top: 1px solid var(--border);
+}
+.left-running-name { min-width: 0; overflow-wrap: anywhere; }
+.left-running-stopped .left-running-name { color: var(--muted); text-decoration: line-through; }
+.left-running-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.left-running button { cursor: pointer; }
+
 /* ---- Dockview production layout engine ---------------------------------------------------------
    Blue's ADOPT verdict makes Dockview the production pane-layout engine, so these rules are on the
    NORMAL path. They are still fenced in one block at the end of the file.
@@ -870,3 +889,4 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-aq-state { grid-area: state; font-size: 12.5px; }
 .mk-aq-repo { grid-area: repo; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mk-aq-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+

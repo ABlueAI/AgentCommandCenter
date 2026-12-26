@@ -984,6 +984,7 @@ async function openInAppTerminal(opts = {}) {
     if (modeSwitch) modeSwitch.noteExit('the pane closed');
     if (appsPane) appsView.paneClosed(id); // S96: the Connected apps screen says its apps are off
     term.dispose(); pane.remove(); terms.delete(id);
+    if (paneNotes) paneNotes.forget(id);
     agentPaneStatus.delete(id);
     if (needsYouStrip) needsYouStrip.remove(id);
     if (pauseAll) pauseAll.forget(id);
@@ -1006,6 +1007,7 @@ async function openInAppTerminal(opts = {}) {
     try { mouseSelectionFallback.dispose(); } catch {}
     if (copyFlashTimer) { clearTimeout(copyFlashTimer); copyFlashTimer = null; }
     term.dispose(); pane.remove(); terms.delete(id);
+    if (paneNotes) paneNotes.forget(id);
     agentPaneStatus.delete(id);
     if (needsYouStrip) needsYouStrip.remove(id);
     if (pauseAll) pauseAll.forget(id);
@@ -1025,6 +1027,8 @@ async function openInAppTerminal(opts = {}) {
   });
   term.textarea && term.textarea.addEventListener('focus', () => { activeTermId = id; if (controlFocus) controlFocus.select(id); });
   terms.set(id, paneData);
+  // Its name, noted for a page that loads after a reload while it still runs (left-running.js).
+  if (paneNotes) paneNotes.note(id, label);
   brainRefresh();
   aquariumRefresh();
   scheduleAgentRender();
@@ -2712,6 +2716,10 @@ function startAquarium() {
   sync();
 }
 
+// The page's note of each pane's name, which a reload of this window keeps (left-running.js). Main
+// still gives every pane id; the note only names a pane by main's id.
+const paneNotes = window.ccLeftRunning ? window.ccLeftRunning.createPaneNotes(null, (line) => appendLog(line)) : null;
+
 async function boot() {
   // Listen before the first await: main sends its startup notices (credential store, issue #249)
   // once the page has loaded, and ipcRenderer drops a message that arrives with no listener.
@@ -2786,6 +2794,21 @@ async function boot() {
     }
   });
   wireUi();
+  // Agents a reload left running have no pane in this page: list them, each with a Stop
+  // (left-running.js). Not awaited, so the ask adds no wait to start-up; a failed ask is in Logs.
+  if (window.ccLeftRunning && paneNotes && typeof cc.ptyLeftRunning === 'function') {
+    window.ccLeftRunning.createLeftRunning({
+      doc: document, list: () => cc.ptyLeftRunning(), kill: (id) => cc.ptyKill(id), log: appendLog,
+      names: () => paneNotes.read(),
+    }).show().then((r) => {
+      // The notes keep only the panes still live: those main listed, and any this page has opened since.
+      if (r && !r.error) paneNotes.keepOnly([...(r.ids || []), ...terms.keys()]);
+    }).catch((failure) => {
+      // A fixed line in Logs (the page's refusals echo no exception text); the error itself on the console.
+      console.error('[left running]', failure);
+      appendLog("[left running] couldn't list the agents a reload left running (an error in the page; its console has the details)\n");
+    });
+  } else appendLog('[left running] left-running.js or its bridge is missing; agents a reload left running are not listed\n');
   await quickLinksView.load();
   // Pull the controlled run's bounded counts once the bar exists. No-op with no run configured.
   if (admissionView) await admissionView.refresh();

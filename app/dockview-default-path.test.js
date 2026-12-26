@@ -392,7 +392,7 @@ process.stdout.write('\nindex.html ships the EMBEDDED dock and loads no Dockview
   // The High pane's switch to auto mode (`permission-mode-switch.js`, #510), before app.js: +1 on the count above.
   // S95's build mode switch (`build-mode-switch.js`), before app.js: +1 on the count above.
   // S96's Connected apps screen (`apps-view.js`, PR #750): +1 on the count above.
-  assert(scriptTags === 60, `index.html loads exactly 60 <script src> tags — the original 21 plus the CSP block logger (#269), the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator, S73's agent-list model, S19's needs-you strip, Pause all, cheat sheet, stall watch, pane header and right panel, the Video Scout link check, the branch status view and launch crews (S47), S79's safe-phrase view, the High pane's switch to auto mode (#510), and S18's brain stage, shark shape and shark renderer module, S81's brain conversation, and S82's "What Mako knows" panel and dispatch log, S95's build mode switch, and S96's Connected apps screen (found ${scriptTags})`);
+  assert(scriptTags === 61, `index.html loads exactly 61 <script src> tags — the original 21 plus the CSP block logger (#269), the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator, S73's agent-list model, S19's needs-you strip, Pause all, cheat sheet, stall watch, pane header and right panel, the Video Scout link check, the branch status view and launch crews (S47), S79's safe-phrase view, the High pane's switch to auto mode (#510), and S18's brain stage, shark shape and shark renderer module, S81's brain conversation, and S82's "What Mako knows" panel and dispatch log, S95's build mode switch, S96's Connected apps screen, and the list of agents a reload left running (found ${scriptTags})`);
   assert(/<script src="agent-list\.js"><\/script>/.test(indexSrc), 'S73: the added script is exactly the agent-list model');
   assert(/<script src="brain-conversation\.js"><\/script>/.test(indexSrc), 'S81: the added script is exactly the brain conversation module');
   assert(/<script src="video-scout-usage-line\.js"><\/script>/.test(indexSrc),
@@ -533,8 +533,12 @@ process.stdout.write('\nthe terminal launch transaction docks BEFORE it starts a
 
   assert((appCode.match(/cc\.ptyStart\(/g) || []).length === 1,
     'ptyStart appears exactly once in app.js — there is no second terminal implementation');
-  assert((appCode.match(/cc\.ptyKill\(/g) || []).length === 1,
-    'ptyKill appears exactly once in the shared cancellation path');
+  // The second is the list of agents a reload left running (left-running.js), which have no pane in
+  // this page, so no pane's cancellation path can reach them; it is pinned to that one wiring.
+  assert((appCode.match(/cc\.ptyKill\(/g) || []).length === 2,
+    'ptyKill appears exactly twice: the shared cancellation path and the left-running list');
+  assert((appCode.match(/kill: \(id\) => cc\.ptyKill\(id\), log: appendLog,/g) || []).length === 1,
+    'the second ptyKill is the left-running list\'s Stop, and nothing else');
 
   // The pre-PTY rollback must invoke NEITHER. Bounded to its own function body.
   const rbStart = openBody.indexOf('const rollbackLocalPane = () => {');
