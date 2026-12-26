@@ -315,6 +315,9 @@ async function scenarioStage() {
   // The card reads the pane's screen from where it last started working, so the answered request
   // (still on the screen above) is not part of the new card.
   out.oldCommandOnNewCard = await run(`/npm test/.test((document.querySelector('#makoConvoCards article[data-kind=permission]') || {}).textContent || '')`);
+  // A card that just appeared or changed takes no click for half a second (brain-stage.js
+  // SETTLE_MS), as Blue reads it first.
+  await sleep(600);
   // A click on a node opens In focus; Deny there reaches the pane as Esc.
   await run(`document.querySelector('#makoStageField .mk-node[data-task="${ids[0]}"]').click(); true`);
   out.focusState = await run(`(() => { const c = document.querySelector('#makoBrainRight .mk-infocus'); return c ? c.getAttribute('data-state') : null; })()`);

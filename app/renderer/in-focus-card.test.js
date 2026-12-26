@@ -103,5 +103,14 @@ for (const bad of ['<bad id>', 7, '']) {
   assert(refused, `an unusable answer id (${JSON.stringify(bad)}) is refused, not dropped quietly`);
 }
 
+// The question shows over its answers, and an answer's description under its label.
+const qd = C.buildInFocusCard(doc, { state: 'question', question: 'Which colour do you want to use?', answers: [{ id: 'opt-1', label: 'Red', note: 'Warm and bold' }] }, {});
+assert(qd.all((n) => n.className === 'mk-question')[0].textContent === 'Which colour do you want to use?', 'a question card shows the question');
+assert(buttons(qd).filter((b) => b.getAttribute('data-action') === 'answer')[0].textContent === 'RedWarm and bold', 'an answer shows its description line');
+const pq = C.buildInFocusCard(doc, { state: 'permission', question: 'Do you want to proceed?' }, {});
+assert(pq.all((n) => n.className === 'mk-question').length === 1, 'a permission card shows its question too');
+const wq = C.buildInFocusCard(doc, { state: 'working', question: 'stale' }, {});
+assert(wq.all((n) => n.className === 'mk-question').length === 0, 'a working card shows no question');
+
 process.stdout.write(`\nin-focus-card: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

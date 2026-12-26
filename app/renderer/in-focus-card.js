@@ -61,7 +61,7 @@
 
   /**
    * Build the card for one task.
-   * task: { state, title, answers?: [{ id, label, recommended? }], verdict?: 'READY TO MERGE' | 'NOT READY: ...',
+   * task: { state, title, question?, answers?: [{ id, label, note?, recommended? }], verdict?: 'READY TO MERGE' | 'NOT READY: ...',
    *         queued?: true with state 'working' for a pane that is not working (#872), word?: its chip word,
    *         heldBy, repo, role, model, authority, branch, elapsed, latest }
    * handlers: { [actionId]: (task, answerId?, event) => void }, for the actions a row has wired; the
@@ -96,6 +96,8 @@
     }
     card.appendChild(props);
 
+    // What the pane asks, over its answers (the card used to show the answers alone).
+    if ((t.state === 'question' || t.state === 'permission') && text(t.question, 200)) card.appendChild(h(doc, 'p', 'mk-question', text(t.question, 200)));
     if (t.state === 'permission') card.appendChild(h(doc, 'p', 'mk-meta mk-permission-line', PERMISSION_LINE));
     if (t.state === 'finished' && t.verdict) card.appendChild(h(doc, 'p', /^READY TO MERGE/.test(t.verdict) ? 'mk-verdict mk-verdict-ready' : 'mk-verdict', text(t.verdict, 200)));
 
@@ -115,7 +117,9 @@
         // An id that isn't a short plain string is refused, like an unknown state: the caller (S18)
         // sees the error instead of a card quietly missing an answer.
         if (typeof a.id !== 'string' || !/^[A-Za-z0-9_.:-]{1,120}$/.test(a.id)) throw new Error('in-focus-card: an answer id must be 1 to 120 letters, digits or _ . : -');
-        actions.appendChild(button('answer', text(a.label, 60), !!a.recommended, a.id));
+        const b = actions.appendChild(button('answer', text(a.label, 60), !!a.recommended, a.id));
+        // A choice's description line (Claude Code's question menus have one under each choice).
+        if (text(a.note, 160)) b.appendChild(h(doc, 'span', 'mk-meta mk-answer-note', text(a.note, 160)));
       }
     }
     ACTIONS[t.state].forEach(([id, label], i) => actions.appendChild(button(id, label, t.state === 'permission' && i === 0)));

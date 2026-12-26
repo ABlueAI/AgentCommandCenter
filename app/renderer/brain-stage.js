@@ -47,6 +47,8 @@
   const GROUP_MODES = Object.freeze(['repo', 'kind', 'none']);
   const MAX_PROMPT_LINES = 40;
   const MAX_OPTIONS = 6; // the In-focus card shows 6 answers; a longer menu is answered in the pane
+  const MAX_DESC_LINES = 2; // description lines Mako reads under one choice of a question menu
+  const MAX_DESC_CHARS = 400; // a longer description makes the menu one Mako doesn't read
 
   // Pane status (pane-status-protocol.js STATES) -> node state. `exited` leaves the stage (it stays
   // in the history and in Ctrl+F); `unknown` is shown as queued with its own word, never as working.
@@ -89,14 +91,51 @@
     // A live menu is at the bottom of the screen: at most 3 lines after its last option, none of
     // them another reply (a numbered list further up in the agent's answer is not a menu).
     if (recent.length - 1 - end > 3) return null;
-    // Only consecutive option lines count. A menu split by a wrapped line no longer counts up from
-    // 1 and is refused below: the card then offers only "Open pane", never a guessed key.
+    // Option lines, and under each at most MAX_DESC_LINES description lines indented to its
+    // label (Claude Code's question menus draw "❯ 1. Red" over "     Warm and bold", recorded
+    // from v2.1.357 in brain-stage.test.js). Any other line ends the menu, so a menu split by
+    // something else no longer counts up from 1 and is refused below: the card then offers only
+    // "Open pane", never a guessed key.
+    // A description starts at or past its option's label column, so the question line above the
+    // menu (or a line of the agent's answer) is never read as one.
+    const labelAt = (line) => { const m = /[1-9][.)]\s+/.exec(line); return m ? m.index + m[0].length : Infinity; };
+    const indentOf = (line) => line.search(/\S/);
+    const DESC = /^[\s│|]*[^\s│|❯›>]/;
     let start = end;
-    while (start - 1 >= 0 && OPTION.test(recent[start - 1])) start--;
+    const descs = new Map(); // option line index -> its description lines
+    let pending = [];
+    for (let i = end - 1; i >= 0; i--) {
+      const line = recent[i];
+      if (OPTION.test(line)) {
+        if (pending.length && !pending.every((l) => indentOf(l) >= labelAt(line))) break;
+        if (pending.length) descs.set(i, pending.slice().reverse());
+        pending = [];
+        start = i;
+        continue;
+      }
+      if (!DESC.test(line) || pending.length >= MAX_DESC_LINES) break;
+      pending.push(line);
+    }
+    // Lines after the last option are its description only when they too are indented to its
+    // label (and at most 3 lines follow the menu, checked above).
+    const tail = [];
+    for (let i = end + 1; i < recent.length; i++) {
+      if (tail.length < MAX_DESC_LINES && DESC.test(recent[i]) && indentOf(recent[i]) >= labelAt(recent[end])) tail.push(recent[i]);
+      else break;
+    }
+    // A third description line under the last choice is refused like one under any other choice.
+    const after = end + 1 + tail.length;
+    if (tail.length === MAX_DESC_LINES && after < recent.length && DESC.test(recent[after]) && indentOf(recent[after]) >= labelAt(recent[end])) return null;
+    if (tail.length) descs.set(end, tail);
     const options = [];
     for (let i = start; i <= end; i++) {
       const m = OPTION.exec(recent[i]);
-      options.push({ n: Number(m[1]), label: str(m[2].trim(), 80) });
+      if (!m) continue;
+      const desc = (descs.get(i) || []).map((l) => l.replace(/^[\s│|]+|[\s│|]+$/g, '')).filter(Boolean).join(' ');
+      // The approve and widen checks read the whole description, so a longer one than Mako keeps
+      // is refused (no menu) rather than cut before a word that would make it pane-only.
+      if (desc.length > MAX_DESC_CHARS) return null;
+      options.push(desc ? { n: Number(m[1]), label: str(m[2].trim(), 80), desc: str(desc, MAX_DESC_CHARS) } : { n: Number(m[1]), label: str(m[2].trim(), 80) });
     }
     // The menu must count 1, 2, 3 ... with no gaps, or it isn't a menu we can answer.
     if (options.length < 2 || options.length > MAX_OPTIONS) return null;
@@ -131,7 +170,7 @@
     // or asks "Do you want to ...", is treated as a permission request, whatever else the line above
     // it says (a wrapped question can hide "Do you want to"), so the brain tab never approves
     // anything (#410: an approval menu not worded "Yes" was a question with answer buttons).
-    const permission = options.some((o) => approves(o.label)) || ASKS_PERMISSION.test(question);
+    const permission = options.some((o) => approves(o.label) || (!!o.desc && approves(o.desc))) || ASKS_PERMISSION.test(question);
     return { kind: permission ? 'permission' : 'question', question, detail, complete, options };
   }
 
@@ -167,7 +206,7 @@
   // A stable signature of a prompt, so a click is checked against the prompt still on screen.
   function promptSignature(prompt) {
     if (!prompt) return '';
-    return JSON.stringify([prompt.kind, prompt.detail || [], prompt.complete === true, prompt.question, prompt.options.map((o) => [o.n, o.label])]);
+    return JSON.stringify([prompt.kind, prompt.detail || [], prompt.complete === true, prompt.question, prompt.options.map((o) => [o.n, o.label, o.desc || ''])]);
   }
 
   // The first line of a tool request in Claude Code's permission prompt.
@@ -195,8 +234,15 @@
     const s = String(label || '');
     return APPROVING.test(s.replace(LEAD_SYMBOLS, '')) || APPROVING.test(s.replace(LEAD_TAGS, ''));
   }
-  // A question line that asks for permission, however its choices are worded.
-  const ASKS_PERMISSION = /\bdo you want (?:me )?to\b|\b(?:allow|approve|permission|permit|trust)\b/i;
+  // A question line that asks for permission, however its choices are worded. "Do you want to"
+  // counts only at the start of the question or of a sentence in it, so "Which colour do you want to use?" stays a
+  // question; a menu with an approving choice is a permission request whatever its question says.
+  const ASKS_PERMISSION = /(?:^|[.!?:;]\s+)\W*do you want (?:me )?to\b|\b(?:allow|approve|permission|permit|trust)\b/i;
+  // A choice the brain tab won't send: it widens what the agent may do, or approves something,
+  // in its label or in its description line.
+  function inPaneOnly(o) {
+    return widens(o.label) || approves(o.label) || (!!o.desc && (widens(o.desc) || approves(o.desc)));
+  }
   // Kept for the follow-up that brings Allow once back (nothing calls it in this PR): it allows
   // only when the whole request is shown (header to question) and the menu has a plain "Yes".
   function allowOnceOption(prompt) {
@@ -233,8 +279,8 @@
       const n = Number(m[1]);
       const opt = task.prompt.options.find((o) => o.n === n);
       if (!opt) return { ok: false, reason: 'bad-answer' };
-      if (task.prompt.kind === 'permission' || approves(opt.label)) return { ok: false, reason: 'allow-in-pane' };
-      if (widens(opt.label)) return { ok: false, reason: 'widening-option' };
+      if (task.prompt.kind === 'permission' || approves(opt.label) || (!!opt.desc && approves(opt.desc))) return { ok: false, reason: 'allow-in-pane' };
+      if (widens(opt.label) || (!!opt.desc && widens(opt.desc))) return { ok: false, reason: 'widening-option' };
       return { ok: true, keys: String(n) };
     }
     return { ok: false, reason: 'unknown-action' };
@@ -522,7 +568,9 @@
       word: queued ? task.word : '',
       title: task.title,
       // No answer is marked recommended: the pane's own order is not Mako's advice.
-      answers: task.prompt && task.prompt.kind === 'question' ? task.prompt.options.filter((o) => !widens(o.label) && !approves(o.label)).map((o) => ({ id: `opt-${o.n}`, label: o.label })) : [],
+      answers: task.prompt && task.prompt.kind === 'question' ? task.prompt.options.filter((o) => !inPaneOnly(o)).map((o) => (o.desc ? { id: `opt-${o.n}`, label: o.label, note: o.desc } : { id: `opt-${o.n}`, label: o.label })) : [],
+      // What the pane asks, shown over its answers (or over Deny on a permission request).
+      question: task.prompt && task.state === 'needs' ? task.prompt.question || '' : '',
       heldBy: task.holder, repo: task.repo, role: task.role, model: task.model, authority: task.authority, branch: task.branch,
       elapsed: task.since === null ? '' : `${minutes(t - task.since)} min`,
       latest: task.prompt && task.prompt.detail && task.prompt.detail.length ? task.prompt.detail.join(' · ') : task.latest,
@@ -590,7 +638,15 @@
     'bad-answer': 'That isn\'t one of the choices on screen.',
     'unknown-action': 'Open the pane.',
     'not-blue': 'Only your own click answers a card (S81); click the answer yourself, or open the pane.',
+    'card-not-seen': 'Mako hasn\'t drawn this card yet; wait for the next refresh, or open the pane.',
+    'too-soon': 'That card had only just changed, so the click was not sent; read the card, then click again.',
   });
+  // A card that has just appeared or changed takes no click for this long, so a fast second click
+  // or a held Enter meant for the card before it never answers the next one.
+  const SETTLE_MS = 500;
+  // While the mouse button is down on the tab, the periodic redraw waits (so the button under it
+  // isn't rebuilt and the click lost), but never longer than this.
+  const PRESS_HOLD_MS = 2000;
 
   /** S81: only Blue's own click (a real input event, isTrusted, of type "click") answers a card,
    *  permission or question (#716); a synthetic event, an event with no type (#714) or a call from
@@ -674,6 +730,8 @@
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
       briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
+      cardSince: new Map(), // pane id -> { key, at }: when its card last appeared or changed (SETTLE_MS)
+      pressAt: null, redrawWaiting: false, // a mouse button held down on the tab, and a redraw it put off
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
@@ -833,6 +891,9 @@
         task = fresh ? buildTask(fresh, now()) : null;
       }
       let res = keysForAction(action, task, signature, answerId);
+      const since = st.cardSince.get(id);
+      if (res.ok && !since) res = { ok: false, reason: 'card-not-seen' };
+      else if (res.ok && now() - since.at < SETTLE_MS) res = { ok: false, reason: 'too-soon' };
       // One answer per prompt: a second click on the same prompt, before the pane's status moves
       // on, is refused (it would answer a prompt Blue hasn't seen yet).
       const spent = st.spent.get(id);
@@ -908,8 +969,9 @@
         actions.appendChild(h(doc, 'span', 'mk-meta', 'To allow it, open the pane.', { 'data-allow': 'in-pane' }));
       } else {
         for (const o of t.prompt.options) {
-          if (widens(o.label) || approves(o.label)) { actions.appendChild(h(doc, 'span', 'mk-meta', `${o.n}. ${o.label} (in the pane only)`, { 'data-widening': `opt-${o.n}` })); continue; }
-          btn(o.label, false, (e) => (isBlueClick(e) ? act('answer', t.id, sig, `opt-${o.n}`) : refuseNotBlue()), { 'data-action': 'answer', 'data-answer': `opt-${o.n}` });
+          if (inPaneOnly(o)) { actions.appendChild(h(doc, 'span', 'mk-meta', `${o.n}. ${o.label}${o.desc ? ` (${o.desc})` : ''} (in the pane only)`, { 'data-widening': `opt-${o.n}` })); continue; }
+          const b = btn(o.label, false, (e) => (isBlueClick(e) ? act('answer', t.id, sig, `opt-${o.n}`) : refuseNotBlue()), { 'data-action': 'answer', 'data-answer': `opt-${o.n}` });
+          if (o.desc) b.appendChild(h(doc, 'span', 'mk-meta mk-answer-note', o.desc));
         }
       }
       btn('Open pane', false, () => openPane(t.id), { 'data-action': 'openPane' });
@@ -1178,6 +1240,9 @@
 
     function draw() {
       const t = now();
+      // The settle time counts from when a card is drawn, not from when its data came in (a
+      // refresh can wait while the mouse button is down).
+      noteCards(t);
       // Live line and counts
       if (st.paused) liveLine.textContent = `Paused · last updated ${st.frozenAt ? clock(st.frozenAt) : 'never'}`;
       else liveLine.textContent = st.updatedAt === null ? 'Live · waiting for the first update' : `Live · updated ${Math.max(0, Math.round((t - st.updatedAt) / 1000))} seconds ago`;
@@ -1263,9 +1328,58 @@
           showFindHits(hits, !focusOpen);
         }
       }
-      render();
+      refresh();
       return true;
     }
+
+    // When each pane's card (its In-focus state, prompt and place in the card list) last appeared,
+    // changed or moved (SETTLE_MS). The place counts the cards draw() puts above it, so a card that
+    // moves up under the pointer when the one above it leaves takes no click until it settles.
+    function noteCards(t) {
+      const live = new Set();
+      const slot = new Map();
+      for (const task of orderTasks(st.tasks)) {
+        if (task.state === 'needs' && (task.prompt || task.status === 'attention')) slot.set(task.id, slot.size);
+      }
+      for (const task of st.tasks) {
+        live.add(task.id);
+        const place = slot.has(task.id) ? slot.get(task.id) : '-';
+        const key = `${focusState(task)}|${task.since}|${promptSignature(task.prompt)}|${place}`;
+        const was = st.cardSince.get(task.id);
+        if (!was || was.key !== key) st.cardSince.set(task.id, { key, at: t });
+      }
+      for (const id of Array.from(st.cardSince.keys())) if (!live.has(id)) st.cardSince.delete(id);
+    }
+
+    // A redraw that Blue didn't ask for (a refresh) waits while a mouse button is down on the tab,
+    // so the button he is pressing isn't rebuilt under him and his click lost; it runs right after
+    // the click (pointerup, then a task later) or after PRESS_HOLD_MS if the release is never seen.
+    function refresh() {
+      if (st.pressAt !== null && now() - st.pressAt < PRESS_HOLD_MS) { st.redrawWaiting = true; return; }
+      st.pressAt = null;
+      st.redrawWaiting = false;
+      render();
+    }
+    function released() {
+      if (st.pressAt === null) return;
+      st.pressAt = null;
+      if (!st.redrawWaiting) return;
+      // After the click event, which follows pointerup in the same task.
+      setTimeout(() => { if (st.redrawWaiting && st.pressAt === null && !st.paused) { st.redrawWaiting = false; render(); } }, 0);
+    }
+    root.addEventListener('pointerdown', (e) => { if (!e || e.button === undefined || e.button === 0) st.pressAt = now(); }, true);
+    for (const target of [root, typeof doc.addEventListener === 'function' ? doc : null]) {
+      if (!target) continue;
+      for (const type of ['pointerup', 'pointercancel']) target.addEventListener(type, released, true);
+    }
+    // A held Enter or Space repeats its key; a repeat never presses a card's button (the first
+    // press still does), so holding the key can't answer the card that replaces this one.
+    root.addEventListener('keydown', (e) => {
+      if (e && e.repeat === true && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar')) {
+        const tg = e.target;
+        if (tg && tg.tagName === 'BUTTON' && typeof e.preventDefault === 'function') e.preventDefault();
+      }
+    }, true);
 
     // The find line for an active find's hits, and (when moveFocus) the focus on the first live
     // match, with its folded group opened. Returns the live match shown, or null.
@@ -1379,7 +1493,7 @@
         if (valid) for (const [id, words] of marks) if (words.length) next.set(id, words.slice());
         const same = (a, b) => JSON.stringify(Array.from(a)) === JSON.stringify(Array.from(b));
         // Redraw only on a change: a redraw every refresh would keep moving keyboard focus.
-        if (!same(next, st.marks)) { st.marks = next; if (!st.paused) render(); }
+        if (!same(next, st.marks)) { st.marks = next; if (!st.paused) refresh(); }
         return valid;
       },
       // S84: the job state lines for "Right now", as [{ text, error }] from knows-panel.js's
@@ -1388,7 +1502,7 @@
         const valid = Array.isArray(lines) && lines.length > 0 && lines.length <= 6
           && lines.every((l) => l && typeof l.text === 'string' && l.text.length > 0 && l.text.length <= 400 && typeof l.error === 'boolean');
         const next = valid ? lines.map((l) => ({ text: l.text, error: l.error })) : [{ text: 'Brief and summary: state unreadable (daily-malformed).', error: true }];
-        if (JSON.stringify(next) !== JSON.stringify(st.daily)) { st.daily = next; if (!st.paused && !st.focusId) render(); }
+        if (JSON.stringify(next) !== JSON.stringify(st.daily)) { st.daily = next; if (!st.paused && !st.focusId) refresh(); }
         return valid;
       },
       // S18: the right panel's brief and merges (brain-right.js read). A malformed answer is refused
@@ -1400,7 +1514,7 @@
           brief: { state: 'error', reason: 'right-malformed', detail: '' },
           merges: { ok: false, reason: 'right-malformed', total: 0, items: [], sources: {} },
         };
-        if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
+        if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) refresh(); }
         return valid;
       },
       state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null, right: st.right }),
