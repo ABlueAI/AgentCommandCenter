@@ -337,9 +337,9 @@ function createBrainRight(deps) {
     const t = now();
     if (t - planTry < GIT_EVERY_MS) return plan;
     planTry = t;
+    if (typeof d.readPlan !== 'function') return setPlan({ ok: false, reason: 'plan-not-wired' });
     let text;
     try {
-      if (typeof d.readPlan !== 'function') throw Object.assign(new Error('no readPlan'), { code: 'not-wired' });
       text = await withLimit(GIT_TIMEOUT_MS, d.readPlan(PLAN_PATH));
     } catch (e) {
       const said = e && typeof e.stderrExcerpt === 'string' ? oneLine(e.stderrExcerpt.split(/\r?\n/).find((l) => l.trim()) || '', 120) : '';

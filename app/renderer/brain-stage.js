@@ -602,8 +602,12 @@
     }
     const merges = { ok: m.ok, total: m.total, items, sources };
     if (!m.ok) merges.reason = textOk(m.reason, 80) ? m.reason : 'merges-not-read';
-    const plan = planModel(data.plan);
-    if (plan === null) return null;
+    // A malformed plan is named in the Inbox only: the brief and merges it came with still show.
+    // An answer with no plan at all that is app.js's own refusal (the same error in the brief and
+    // the merges) carries that error to the Inbox, so a failed read never looks like "not read yet".
+    let plan = planModel(data.plan);
+    if (plan === null) plan = { ok: false, total: 0, items: [], reason: 'plan-malformed' };
+    else if (data.plan === undefined && brief.state === 'error' && !merges.ok && brief.reason === merges.reason) plan.reason = merges.reason;
     return { brief, merges, plan };
   }
 
@@ -614,7 +618,7 @@
   function planModel(p) {
     if (p === undefined) return { ok: false, total: 0, items: [], reason: 'plan-not-read' };
     if (!p || typeof p.ok !== 'boolean' || !Number.isInteger(p.total) || p.total < 0 || !Array.isArray(p.items) || p.items.length > 200) return null;
-    if (!p.ok) return { ok: false, total: 0, items: [], reason: textOk(p.reason, 200) ? p.reason : 'plan-not-read' };
+    if (!p.ok) return { ok: false, total: 0, items: [], reason: textOk(p.reason, 200) ? p.reason : 'plan-reason-unreadable' };
     if (p.items.length > p.total || (p.at !== null && typeof p.at !== 'string')) return null;
     const items = [];
     for (const it of p.items) {

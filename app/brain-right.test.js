@@ -327,7 +327,7 @@ function make(over) {
     assert(/maxBuffer: 32 \* 1024 \* 1024/.test(line), 'main.js gives the brain tab\'s git reads a 32 MiB output buffer');
     const planLine = main.split(/\r?\n/).find((l) => /^\s*readPlan: async \(path\) => runHelper\('git', \['show', `origin\/main:\$\{path\}`\]/.test(l)) || '';
     assert(planLine !== '', 'main.js reads the plan with git show from origin/main (no fetch)');
-    assert(/timeout: 30000/.test(planLine) && /windowsHide: true/.test(planLine) && /cwd: __dirname/.test(planLine), 'with a time limit, no window, in this checkout');
+    assert(/timeout: 30000/.test(planLine) && /windowsHide: true/.test(planLine) && /cwd: __dirname/.test(planLine) && /maxBuffer: 8 \* 1024 \* 1024/.test(planLine), 'with a time limit, no window, in this checkout, with an 8 MiB buffer');
   }
   {
     // The page's bridge sends no arguments.
@@ -519,9 +519,10 @@ function make(over) {
     eq([a.plan.ok, a.plan.total, a.plan.items], [true, 2, [{ id: 'S02', title: 'Two' }, { id: 'S04', title: 'Four' }]], 'only the READY rows are listed, in plan order, with their bold titles');
     eq(a.plan.at, new Date(NOW).toISOString(), 'with the time of the read');
     eq(m.gitCalls.some((c) => c[0] === 'show'), false, 'the merges\' git calls are not used for it');
+    m.advance(60 * 1000);
     await m.r.read();
     eq(asked.length, 1, 'a read a minute later uses the last answer');
-    m.advance(GIT_EVERY_MS);
+    m.advance(GIT_EVERY_MS - 60 * 1000);
     await m.r.read();
     eq(asked.length, 2, 'and it is read again after 5 minutes');
   }
@@ -543,6 +544,16 @@ function make(over) {
     eq((await m.r.read()).plan.total, 2, 'the next good read lists them again');
   }
   {
+    let calls = 0;
+    const m = make({ deps: { readPlan: async () => { calls++; throw Object.assign(new Error('x'), { code: 'ETIMEDOUT' }); } } });
+    eq((await m.r.read()).plan.reason, 'git-failed (ETIMEDOUT)', 'a git failure with no words of its own is named by its code');
+    await m.r.read();
+    eq(calls, 1, 'a failed read is not tried again before 5 minutes');
+    m.advance(GIT_EVERY_MS);
+    await m.r.read();
+    eq([calls, m.logs.filter((l) => /plan's ready rows/.test(l)).length], [2, 1], 'the same failure again is tried after 5 minutes and logged once');
+  }
+  {
     const m = make({ deps: { readPlan: async () => PLAN_HEAD + planRow('S01', 'One', 'MAYBE') } });
     const a = await m.r.read();
     eq([a.plan.ok, a.plan.reason], [false, 'plan-unreadable (unknown status "MAYBE")'], 'a row the plan sync refuses is named, not counted as an empty inbox');
@@ -555,7 +566,7 @@ function make(over) {
   {
     const m = make({ deps: { readPlan: undefined } });
     const a = await m.r.read();
-    eq([a.plan.ok, a.plan.reason], [false, 'git-failed (not-wired)'], 'no readPlan given: named, never an empty inbox');
+    eq([a.plan.ok, a.plan.reason], [false, 'plan-not-wired'], 'no readPlan given: named as a wiring fault, never an empty inbox');
   }
   {
     let rows = '';

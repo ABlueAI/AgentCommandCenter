@@ -536,14 +536,20 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     eq([inboxCount(), inboxNote().textContent, inboxItem().getAttribute('title')], ['0', 'No plan row is ready to start', ''], 'and says so, with no stale hover');
     eq(stage.setRight(withPlan({ ok: false, at: null, total: 0, items: [], reason: 'plan-unreadable (unknown status "MAYBE")' })), true, 'a failed plan read is a valid answer');
     assert(inboxCount() === '–' && inboxNote().textContent === 'Plan not read (plan-unreadable (unknown status "MAYBE"))' && inboxNote().className.includes('mk-shark-error'), 'and is named as a failure, with its reason');
-    eq(stage.setRight(withPlan({ ok: true, at: null, total: 1, items: [{ id: 'X1', title: 'bad' }] })), false, 'a row ID that is not Sxx is refused');
-    assert(inboxNote().textContent.includes('right-malformed') && inboxCount() === '–', 'and the Inbox names the refusal');
-    eq(stage.setRight(withPlan({ ok: true, at: null, total: 0, items: [{ id: 'S01', title: 'x' }] })), false, 'more rows listed than counted is refused');
-    eq(stage.setRight(withPlan({ ok: true, at: null, total: 1, items: [{ id: 'S01', title: '' }] })), false, 'a row with no title is refused');
-    eq(stage.setRight(withPlan('nope')), false, 'a plan that is not an object is refused');
-    eq(stage.state().right.plan.reason, 'right-malformed', 'the refusal is kept in the state');
+    stage.setRight(withPlan({ ok: true, at: null, total: 1, items: [{ id: 'X1', title: 'bad' }] }));
+    assert(inboxNote().textContent.includes('plan-malformed') && inboxNote().className.includes('mk-shark-error') && inboxCount() === '–', 'a row ID that is not Sxx is named as a malformed plan, in the error colour');
+    assert(byId(host, 'makoRightMerges').textContent.includes('Nothing merged'), 'and the merges it came with still show');
+    for (const [bad, label] of [[{ ok: true, at: null, total: 0, items: [{ id: 'S01', title: 'x' }] }, 'more rows listed than counted'], [{ ok: true, at: null, total: 1, items: [{ id: 'S01', title: '' }] }, 'a row with no title'], ['nope', 'a plan that is not an object']]) {
+      stage.setRight(withPlan(bad));
+      eq(stage.state().right.plan.reason, 'plan-malformed', `${label} is refused as a malformed plan`);
+    }
+    stage.setRight(withPlan({ ok: false, at: null, total: 0, items: [], reason: '' }));
+    assert(inboxNote().textContent.includes('plan-reason-unreadable') && inboxNote().className.includes('mk-shark-error'), 'a failure with an unreadable reason still shows as a failure');
     stage.setRight(empty({}));
     eq(stage.state().right.plan.reason, 'plan-not-read', 'an answer with no plan resets it to "not read"');
+    // app.js's own refusal (brainRightRefresh's refused(): no plan, the same error in the brief and merges).
+    stage.setRight({ ok: true, brief: { state: 'error', reason: 'read-failed: Error', detail: '' }, merges: { ok: false, reason: 'read-failed: Error', total: 0, items: [], sources: {} } });
+    assert(inboxNote().textContent === 'Plan not read (read-failed: Error)' && inboxNote().className.includes('mk-shark-error'), 'a failed read of the whole panel is named in the Inbox too, in the error colour');
     eq(B.inboxWords({ ok: true, total: 2, items: [{ id: 'S02', title: 'Two' }, { id: 'S04', title: 'Four' }] }), { count: '2', note: 'Ready to start: S02, S04', error: false, title: 'S02: Two\nS04: Four' }, 'inboxWords: a short list is named whole');
 
     // Ctrl+F finds a node and focuses it.
