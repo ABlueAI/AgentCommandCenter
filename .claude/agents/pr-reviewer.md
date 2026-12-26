@@ -50,8 +50,9 @@ diff (or, on a re-run, the delta), the PR's TLDR, any previous findings, and the
 ## What you get
 
 You run at most 5 times on a PR, or 2 times on a docs-only PR, for any reason, so each run has to
-count (AGENTS.md, "The review loop"); the final run is one of them. The one exception is a single extra delta run on one small
-last fix ("One small last fix" there).
+count (AGENTS.md, "The review loop"); the final run is one of them. Two kinds of run are not
+counted: a single extra delta run on one small last fix ("One small last fix" there), and a second
+review (D-182, AGENTS.md "Codex's quota").
 
 - **Run 1 (complete audit):** the PR number, the PR's TLDR (its "Depth check" part
   included), the path of a file holding the

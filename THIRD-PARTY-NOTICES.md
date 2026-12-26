@@ -69,6 +69,14 @@ noise articles, compare the `hash` and `noise` functions with `hash3` and `vnois
 match and carry an MIT header, add a row to the table above with the shader's link, year and
 holder, and the licence text under `LICENSES/`.
 
+Second try, 2026-12-24: still **not confirmed**. With both sites open to the cloud session, Shadertoy
+answered with a check for human visitors, and iquilezles.org's `robots.txt` asks AI agents not to
+read it, so neither was read further. (The one article an agent's fetch tool returned from a stored
+copy, "morenoise", showed neither these functions nor a licence.) A person has to do this check, in
+an ordinary browser (BLUE-CHECKLIST.md step 122): https://www.shadertoy.com/view/4sfGzS should be that shader (the link is from
+the agent's memory, not verified; the title on the page must match). What settles it is the comment
+at the top of its code (licence, year, holder) and its `hash` and `noise` functions.
+
 ## Adapted code (`app/composer/`)
 
 Code ported from another project into one of Mako's own files. The file's header comment names what
