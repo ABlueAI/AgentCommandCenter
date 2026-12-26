@@ -1103,6 +1103,56 @@ function await_(...fns) { steps.push(...fns); }
     const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
     assert(/#makoRightNowDaily\s*\{\s*display:\s*block;\s*list-style:\s*none;\s*padding:\s*0;\s*\}/.test(css), 'the brief and summary list is one line per row (display: block), not the .mk-props grid');
   }
+  // S80 part 2c (b): Send to the Composer pane, only with the dep, only while the pane runs, only on
+  // Blue's own submit; a refusal says why and never shows the text back.
+  process.stdout.write('\nS80 part 2c (b): Send to the Composer pane\n');
+  {
+    const tick = () => new Promise((r) => setImmediate(r));
+    const hostS = new Node('div');
+    const toComposer = [];
+    let answer = { ok: true };
+    const logsS = [];
+    const sS = B.createBrainStage({ doc, host: hostS, log: (l) => logsS.push(l), now: () => NOW, inFocus: F, readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+      sendToComposer: (text) => { toComposer.push(text); return Promise.resolve(answer); } });
+    const sendS = byId(hostS, 'makoMessageSend');
+    const inputS = byId(hostS, 'makoMessageInput');
+    const noteS = byId(hostS, 'makoMessageNote');
+    const box = byId(hostS, 'makoMessageBox');
+    const submit = (trusted) => box.fire('submit', { isTrusted: trusted, type: 'submit', preventDefault() {} });
+    assert(sendS.disabled === true, 'Send stays disabled until the Composer pane is said to run');
+    inputS.value = 'plan the tidy';
+    submit(true);
+    eq(toComposer, [], 'with the pane not running nothing is sent');
+    sS.setComposerState('off');
+    assert(sendS.disabled === true && /S51/.test(noteS.textContent), 'off: still disabled, with the old note');
+    sS.setComposerState('running');
+    assert(sendS.disabled === false && /marked as yours/.test(noteS.textContent), 'running: Send is enabled and says the words are marked as Blue\'s');
+    submit(false);
+    eq(toComposer, [], 'a submit from code (not isTrusted) sends nothing');
+    assert(/not-blue/.test(noteS.textContent), 'and says not-blue');
+    submit(true);
+    await tick(); await tick();
+    eq(toComposer, ['plan the tidy'], 'Blue\'s own submit sends the box\'s words');
+    eq(inputS.value, '', 'the box is cleared once sent');
+    assert(/Sent to the Composer/.test(noteS.textContent), 'and says it was sent');
+    answer = { ok: false, reason: 'phrase_in_talk_box', detail: 'That looks like the safe phrase, so it was not sent to Mako.' };
+    inputS.value = 'my secret words';
+    submit(true);
+    await tick(); await tick();
+    eq(inputS.value, 'my secret words', 'a refused message stays in the box');
+    assert(/^Not sent: That looks like the safe phrase/.test(noteS.textContent) && !noteS.textContent.includes('secret'), 'the refusal says why and never shows the text');
+    assert(logsS.every((l) => !l.includes('secret')), 'no log line holds the text');
+    answer = { ok: true, notice: 'The safe-phrase check is off (unavailable), so this message was not checked for it.' };
+    submit(true);
+    await tick(); await tick();
+    assert(/^Sent\. The safe-phrase check is off/.test(noteS.textContent), 'a notice from main is shown with the send');
+    sS.setComposerState('stopped');
+    assert(sendS.disabled === true, 'a pane that stopped disables Send again');
+    const hostN = new Node('div');
+    const sN = B.createBrainStage({ doc, host: hostN, log: () => {}, now: () => NOW, inFocus: F, readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    sN.setComposerState('running');
+    assert(byId(hostN, 'makoMessageSend').disabled === true, 'without sendToComposer, Send stays disabled even if told the pane runs');
+  }
   process.stdout.write('\nissue #873: with a measured stage, a row is packed inside it and its lines end on the nodes\n');
   {
     // Sizes as the browser would give them: a 526 x 404 stage field (1280 wide, right panel open)

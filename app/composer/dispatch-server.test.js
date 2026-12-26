@@ -258,6 +258,20 @@ async function main() {
     assert(t !== null, 'an unknown input source is a bug, never treated as Blue');
   }
   {
+    // S80 part 2c (b): Blue's message from Send counts as Blue speaking and is recorded as his.
+    const { core, records } = rig();
+    const id = await plan(core, 'c1', [LANE({ tier: 2 })]);
+    core.approve({ caller_id: 'c1', plan_id: id, lane_id: 'l1', kind: 'start' });
+    core.noteInput('c1', 'worker');
+    assert(core.noteBlueMessage('c1', 'go on with the plan') === null, 'noteBlueMessage answers null when the record is written');
+    const msg = records().filter((x) => x.kind === 'message');
+    assert(msg.length === 1 && msg[0].from === 'blue' && msg[0].text === 'go on with the plan', 'the message is recorded as Blue\'s, word for word');
+    assert((await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' })).ok, 'after Blue\'s message the approval stands, as when Blue speaks');
+    let t = null;
+    try { core.noteBlueMessage('c1', ''); } catch (e) { t = e; }
+    assert(t !== null, 'an empty message is a bug, never recorded');
+  }
+  {
     const { core } = rig({ lastMessage: () => undefined });
     const id = await plan(core, 'c1', [LANE({ tier: 2 })]);
     core.approve({ caller_id: 'c1', plan_id: id, lane_id: 'l1', kind: 'start' });

@@ -554,6 +554,45 @@ Found along the way:
   forced to default"), whatever `--permission-mode`, `--allowedTools` or the settings say. The pane
   runs in default mode anyway, and keeps the scrub on (AGENTS.md "Security rules").
 
+### The Composer pane's start (S80 part 2c (a))
+
+`composer/composer-pane.js` builds the line above and keeps the pane running: `composerLaunchArgs`
+is `--restricted`, `--tools Read,Grep,Glob,Agent`, `--strict-mcp-config` with an `--mcp-config` that
+names only `mako-dispatch`, `--settings` (`composerSettings`: allow `mcp__mako-dispatch__*`, deny
+Edit, Write, NotebookEdit, Bash, PowerShell, WebFetch, WebSearch and the safe-phrase file,
+`denyInsteadOfPrompting`; the pane-status hooks are not in it yet, so the brain tab sees no
+turn state from this pane until a later part adds them),
+`--add-dir` for the vault, `--model claude-opus-5-5`, `--effort high`, `--session-id` and
+`--append-system-prompt-file` for `composer.md`. Each start is a fresh pane id, dispatch token and
+session id; an exit revokes the token at once and restarts it after 2, 10 and 30 seconds, and a
+fourth exit within 10 minutes stops it with the reason in Logs. It is off unless settings.json holds
+`"composerPaneOn": true`, a key the window can't save (any program running as Blue can still edit
+the file: an off switch, not a lock). `composer/composer-pane-host.js` is main's side: each start
+writes the settings file and a copy of `composer.md` (read once when Mako starts) to a fresh folder
+in user data, spawns Claude Code itself with no shell, in the Mako folder, with the scrubbed
+environment and the pane's dispatch reference, and removes the folder at the exit (and, at its first
+start, any start folder an earlier run left). main starts it
+with Mako and stops it before quit. The pane is not one of the window's panes: no `pty-write`
+reaches it, and its output goes to the window as `pty-data`, which nothing draws yet.
+
+### Send to the Composer pane (S80 part 2c (b))
+
+`composer/composer-send.js` is the one path from the brain tab's message box to the Composer pane,
+through the trusted-window call `composer-send` (and `composer-pane-status`, so the box enables Send
+only while the pane runs; the box sends only on Blue's own submit, `isTrusted`). It refuses an
+empty message, one over 8,000 characters (the `message` record's cap) or one with a control
+character apart from tab and newline (so nothing ends the paste or presses a key), and one sent
+while the last is still going. Then `safe-phrase.js` `checkOutgoingText`: the phrase is refused
+`phrase_in_talk_box` and never echoed; a check that fails, throws or read only part of the
+message holds it; no phrase ever set sends it; a phrase that can't be compared sends it with a
+notice that the check is off. It types the message as one bracketed paste into the running pane
+(the host's `write`, the pane's only write site; the pane is not in `ptys`, so the admission
+boundary can't reach it), then Enter on its own after 300 ms (as `admission-pty-boundary.js`
+does), only into the pane that got the paste. Only then is it marked as Blue's: the dispatch
+core's `noteBlueMessage` counts it as Blue speaking (`noteInput 'blue'`, which clears S77's taint)
+and records a `message` event from Blue. A failed write or Enter marks nothing; a mark that fails
+is said with the send. What the pane answers is drawn in part (f).
+
 ## The stand-in server
 
 `node app/composer/stand-in-server.js` runs a mock dispatch server over stdio, so S81's brain tab

@@ -212,6 +212,9 @@ const { createHelloVerifier } = require('./composer/windows-hello');
 const { createLaneLauncher } = require('./composer/lane-launch');
 const { createLanePtyStart } = require('./composer/lane-pty-start');
 const { createLanePaneCalls } = require('./composer/lane-pane-calls');
+const { createComposerPane } = require('./composer/composer-pane');
+const { createComposerPaneHost } = require('./composer/composer-pane-host');
+const { createComposerSend } = require('./composer/composer-send');
 const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
 const { workerDenyRules } = require('./composer/dispatch-policy');
 const { createReceiptStore } = require('./composer/receipt-store');
@@ -624,6 +627,17 @@ function noteCredential(line) { tlog(line); credentialNotices.push(line); }
 function flushCredentialNotices(send) {
   while (credentialNotices.length) send(credentialNotices.shift());
 }
+// S80 part 2c (b), from Mako main's look at #947: the Composer pane starts right after createWindow,
+// before the page has loaded, when sendMainLog drops a line, so a failed start said nothing in Logs.
+// Until the page has loaded, its lines are printed and queued with their kind, and createWindow sends
+// them once it has (as credentialNotices above).
+let mainPageLoaded = false;
+const composerStartupLines = [];
+function composerLine(line, kind = 'routine') {
+  if (mainPageLoaded) { tlog(line, kind); return; }
+  console.log(line);
+  composerStartupLines.push({ line, kind });
+}
 // A bounded reason for an unreadable store: a short error code or a fixed phrase, never the error's
 // own message (a JSON parse message quotes the file's text).
 function secureStoreReason(err) {
@@ -859,6 +873,11 @@ function createWindow() {
   win.webContents.once('did-finish-load', () => flushCredentialNotices((line) => {
     if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
   }));
+  // The Composer pane's start-up lines (composerLine) likewise.
+  win.webContents.once('did-finish-load', () => {
+    mainPageLoaded = true;
+    while (composerStartupLines.length) { const { line, kind } = composerStartupLines.shift(); sendMainLog(line, kind); }
+  });
   win.loadFile(ENTRY_PATH);
 
   // --- Navigation lockdown (AUDIT #3 / electronegativity LIMIT_NAVIGATION HIGH) -----------------
@@ -1293,6 +1312,8 @@ app.whenReady().then(() => {
   }
 
   createWindow();
+  // S80 part 2c (a): the Composer pane starts with Mako when its setting is on (composerPane below).
+  composerPane.start();
 });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 // TURN ADMISSION BUDGET — SHUTDOWN CLOSURE. node-pty's onExit is asynchronous, so a quit that kills the
@@ -1318,7 +1339,8 @@ let paneTreesKilledOnShutdown = false;
 function killPaneTreesOnShutdown() {
   if (paneTreesKilledOnShutdown) return;
   paneTreesKilledOnShutdown = true;
-  processTree.killTreesSync([...ptys.values(), ...pendingPaneKills].map((p) => p.pid));
+  // S80 part 2c (a): the Composer pane is not in `ptys` (composerPaneHost below), so it is added here.
+  processTree.killTreesSync([...ptys.values(), ...pendingPaneKills].map((p) => p.pid).concat(composerPaneHost.pids()));
   for (const p of pendingPaneKills) finishPendingPaneKill(p);
   // S08: after the kill, so recording can never block it. The panes' exits arrive later, through the
   // event loop, so the open records still read `mako-closed` rather than `exited`.
@@ -3415,7 +3437,8 @@ function refusePty(channel, reason) {
 // pty-start naming it, with nothing but the terminal size. lane-pty-start.js checks the sender,
 // claims the request once, builds the opts in main (lane-pty-opts.js) and starts the pane through
 // startPtyPane below, so every check an ordinary pane passes runs on those opts too. The core that
-// calls lanes.launch is composerApp below, which nothing starts yet (#839's TLDR), so no request is made.
+// calls lanes.launch is composerApp below, started by the Composer pane (composerPane below, S80 part
+// 2c; #733 merged without a launch line), which is off unless settings.json says "composerPaneOn": true.
 const lanes = createLaneLauncher({
   requestPane: (msg) => {
     if (!win || win.isDestroyed()) return { ok: false, reason: 'no window to open it in' };
@@ -3456,8 +3479,8 @@ const lanePtyStart = createLanePtyStart({
 // S80 part 2, step 3c: the one Composer, built from the launcher above (composer/composer-app.js):
 // LLM Guard on the injection detector and the masker, the dispatch core with `launch: lanes.launch`,
 // and the dispatch pipe serving only that core. Nothing builds or starts it at Mako's start-up:
-// composerApp.start() is called only when the Composer pane is about to start, which waits for
-// #733's launch line. Step 4a wires the write path and the pane's state (lanePaneCalls above), and
+// composerApp.start() is called only when the Composer pane is about to start (composer/composer-pane.js,
+// S80 part 2c; #733 merged without a launch line; composerPane below starts it, off by default). Step 4a wires the write path and the pane's state (lanePaneCalls above), and
 // step 4b the receipt read (laneReceiptStore below; each lane pane's MAKO_RECEIPT_FILE and Stop hook
 // come from laneReceiptPart in startPtyPane).
 function composerEventKind(event) {
@@ -3564,6 +3587,53 @@ handleTrustedIpc('composer-detector-status', () => composerApp.detectorStatus())
 // S80 part 2: Blue's approval from the plan card, its own fixed IPC call (sender checked first).
 // composerApp.approve checks every field and answers a refusal; nothing draws the card yet (S81).
 handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));
+// S80 part 2c (a): the one Composer pane (composer/composer-pane.js decides and restarts,
+// composer/composer-pane-host.js prepares and spawns). Off unless settings.json holds
+// "composerPaneOn": true. Its pane is not in `ptys`, so no pty-write from the window reaches it:
+// only composer-send below does. Its output goes to the window as pty-data, which nothing draws yet.
+let composerRoleSource = null;
+let composerRoleError = null;
+try { composerRoleSource = fs.readFileSync(path.join(__dirname, 'composer', 'composer.md')); }
+catch (error) { composerRoleError = (error && error.code) || 'error'; }
+const composerPaneHost = createComposerPaneHost({
+  fs, composerDir: path.join(__dirname, 'composer'), roleSource: composerRoleSource, roleSourceError: composerRoleError,
+  userDataDir: () => app.getPath('userData'), makoDir: () => path.join(__dirname, '..'),
+  vaultDir: () => loadSettings().vaultDir || '',
+  resolveNode: () => helpers.resolve('node'), resolveClaude: () => helpers.resolve('claude'),
+  randomHex: () => crypto.randomBytes(8).toString('hex'), reserveId: () => 'pty' + (++nextPaneId),
+  buildEnv: (dispatchEnv) => buildPtyEnv({ baseEnv: process.env, fencedRole: false, videoScout: false, paneStatusEnv: {}, composerDispatch: dispatchEnv }),
+  spawn: (exe, args, opts) => pty.spawn(exe, args, opts),
+  track: (id, child) => child.onData((data) => { if (win && !win.isDestroyed()) win.webContents.send('pty-data', { id, data }); }),
+  // As finishPendingPaneKill: the tree kill first, then the pane's own kill, a failure logged,
+  // and skipped when the pane's exit arrived first (isAlive false).
+  killTree: (child, isAlive) => processTree.killTree(child.pid, () => {
+    if (!isAlive()) return;
+    try { child.kill(); } catch (error) { tlog(`[composer] the Composer pane could not be ended (${(error && error.code) || 'error'})`, 'error'); }
+  }),
+  exited: (id, code) => composerPane.onExit(id, code),
+  log: (line) => composerLine(line, 'error'),
+});
+const composerPane = createComposerPane({
+  readSettings: () => loadSettings(), composerApp, platform: process.platform,
+  reservePaneId: () => composerPaneHost.reservePaneId(), mintSessionId: () => crypto.randomUUID(),
+  prepare: () => composerPaneHost.prepare(), startPane: (req) => composerPaneHost.startPane(req),
+  endPane: (id) => composerPaneHost.endPane(id),
+  log: (line) => composerLine(line, 'error'), info: (line) => composerLine(line),
+});
+// The tree kill on quit (killPaneTreesOnShutdown) ends its process; this runs before that exit
+// arrives, so a closing Mako never restarts it.
+app.on('before-quit', () => { composerPane.stop(); });
+// S80 part 2c (b): Send from the brain tab's message box (composer/composer-send.js: the safe-phrase
+// check, one bracketed paste into the running pane, then marked as Blue's in the dispatch core).
+const composerSend = createComposerSend({
+  paneId: () => { const st = composerPane.status(); return st.state === 'running' ? st.paneId : null; },
+  // The pane's only write site is the host's (it is not in `ptys`, so the admission boundary,
+  // which writes only to panes in `ptys`, can't reach it, and it is enrolled in no admission budget).
+  write: composerPaneHost.write, sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  getSafePhrase, core: () => composerApp.core(), log: (line) => tlog(line, 'error'),
+});
+handleTrustedIpc('composer-send', (text) => composerSend.send(text));
+handleTrustedIpc('composer-pane-status', () => ({ state: composerPane.status().state }));
 
 // ---- S96: THE APPS PANE ----------------------------------------------------------------------
 // Claude Code in a Mako-owned folder with only the apps ticked for the selected project, their read

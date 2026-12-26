@@ -552,8 +552,9 @@
    *         onKeys(paneId, keys) -> Promise<{ok, reason?}> (the only path to a pane),
    *         readPane(paneId) -> the pane's input for buildTask now (checked at every click),
    *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows"),
-   *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one) }
-   * Returns { update(inputs), find(query), focusFind(), focusTask(id), state() }.
+   *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one),
+   *         sendToComposer(text) -> Promise<{ok, notice?} | {ok: false, reason, detail}> (S80 part 2c (b)) }
+   * Returns { update(inputs), find(query), focusFind(), focusTask(id), setComposerState(state), state() }.
    */
   function refusal(kind) { const e = new Error(`brain-stage: ${kind}`); e.kind = kind; return e; }
 
@@ -783,7 +784,46 @@
     box.appendChild(input);
     box.appendChild(send);
     box.appendChild(sendNote);
-    box.addEventListener('submit', (e) => { e.preventDefault(); });
+    // S80 part 2c (b): with deps.sendToComposer, Send goes to the Composer pane (main checks it:
+    // composer/composer-send.js), enabled only while setComposerState says the pane is running.
+    // Only a real submit (Blue's Enter or click, isTrusted) sends; the text is never shown back in a
+    // refusal. Without the dep (or with the pane off) Send stays disabled, as before.
+    let composerRunning = false;
+    let sending = false;
+    const SEND_OFF_TITLE = send.getAttribute('title');
+    const SEND_OFF_NOTE = sendNote.textContent;
+    function setComposerState(state) {
+      composerRunning = typeof d.sendToComposer === 'function' && state === 'running';
+      send.disabled = !composerRunning || sending;
+      send.setAttribute('title', composerRunning ? 'Send your words to the Composer pane' : SEND_OFF_TITLE);
+      sendNote.textContent = composerRunning ? 'Your words go to the Composer pane, marked as yours. Never type the safe phrase here.' : SEND_OFF_NOTE;
+    }
+    box.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!composerRunning || sending) return;
+      if (!e || e.isTrusted !== true) {
+        sendNote.textContent = 'Not sent: not-blue. Only your own Enter or click sends to the Composer.';
+        log('[brain] REFUSED: a Send that was not Blue\'s own (not-blue)\n');
+        return;
+      }
+      const text = input.value;
+      sending = true;
+      send.disabled = true;
+      sendNote.textContent = 'Sending...';
+      Promise.resolve().then(() => d.sendToComposer(text)).then((res) => {
+        if (res && res.ok === true) {
+          if (input.value === text) input.value = '';
+          sendNote.textContent = res.notice ? `Sent. ${str(res.notice, 300)}` : 'Sent to the Composer.';
+        } else {
+          const why = str((res && (res.detail || res.reason)) || 'no answer', 300);
+          sendNote.textContent = `Not sent: ${why}`;
+          log(`[brain] Send to the Composer refused (${str((res && res.reason) || 'no answer', 40)})\n`);
+        }
+      }, (err) => {
+        sendNote.textContent = `Not sent: ${str((err && err.message) || 'error', 300)}`;
+        log('[brain] Send to the Composer failed\n');
+      }).then(() => { sending = false; send.disabled = !composerRunning; });
+    });
     convo.appendChild(convoLogHost);
     convo.appendChild(cards);
     convo.appendChild(convoNote);
@@ -1356,7 +1396,7 @@
 
     render();
     return {
-      update, find, setSharkView,
+      update, find, setSharkView, setComposerState,
       sharkView: () => st.sharkView,
       focusFind: () => { findBox.focus(); if (typeof findBox.select === 'function') findBox.select(); },
       focusTask: (id) => { st.focusId = id; render(); },
