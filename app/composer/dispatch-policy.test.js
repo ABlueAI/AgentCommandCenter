@@ -2,7 +2,7 @@
 // Run: node app/composer/dispatch-policy.test.js
 //
 // S77: the dispatch server's pure checks (dispatch-policy.js). Model-free: the model rule (Haiku and
-// Fable refused, unknown models refused, Opus 5.5 max asks), the tier gates (Tier 2 waits for
+// Fable refused, unknown models refused, Opus 5.6 max asks), the tier gates (Tier 2 waits for
 // "start", Tier 3 refused until S79's phrase check exists), the injection guard, the lane check, the
 // 3-agent count, and the guards that must be tested, not just declared: a Tier 1 or 2 worker's write
 // to .github/, .claude/ or a key file is denied, and a write outside the lane's declared files stops
@@ -17,7 +17,7 @@ function assert(cond, label) {
   else { process.stderr.write('  x FAIL: ' + label + '\n'); failed++; }
 }
 const code = (r) => (r ? r.code : null);
-const lane = (o) => ({ lane_id: 'l1', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1, files: [], ...o });
+const lane = (o) => ({ lane_id: 'l1', provider: 'claude', model: 'opus-5.6', effort: 'high', tier: 1, files: [], ...o });
 
 process.stdout.write('Model rule\n');
 assert(code(p.modelRule(lane({ model: 'haiku-5.5' }))) === 'model_not_allowed', 'Haiku is refused');
@@ -26,14 +26,16 @@ assert(code(p.modelRule(lane({ model: 'claude-haiku-4' }))) === 'model_not_allow
 assert(code(p.modelRule(lane({ provider: 'codex', model: 'gpt-fable' }))) === 'model_not_allowed', 'a Fable name under Codex is refused too');
 assert(code(p.modelRule(lane({ model: 'qwen-3' }))) === 'model_not_allowed', 'a model the rule does not list is refused (allowlist)');
 assert(code(p.modelRule(lane({ model: 'gpt-5' }))) === 'model_not_allowed', 'a Codex model on a Claude lane is refused');
-assert(p.modelRule(lane({ model: 'opus-5.5', effort: 'high' })) === null, 'Opus 5.5 high passes');
-assert(p.modelRule(lane({ model: 'opus-5.5', effort: 'xhigh' })) === null, 'Opus 5.5 xhigh passes');
-assert(p.modelRule(lane({ model: 'sonnet-5.5', effort: 'medium' })) === null, 'Sonnet 5.5 passes');
+assert(p.modelRule(lane({ model: 'opus-5.6', effort: 'high' })) === null, 'Opus 5.6 high passes');
+assert(p.modelRule(lane({ model: 'opus-5.6', effort: 'xhigh' })) === null, 'Opus 5.6 xhigh passes');
+assert(p.modelRule(lane({ model: 'sonnet-5.6', effort: 'medium' })) === null, 'Sonnet 5.6 passes');
+assert(code(p.modelRule(lane({ model: 'opus-5.5' }))) === 'model_not_allowed', 'Opus 5.5 is refused: the agents stay on 5.6 (D-186, question 50)');
+assert(code(p.modelRule(lane({ model: 'sonnet-5.5' }))) === 'model_not_allowed', 'Sonnet 5.5 is refused: the agents stay on 5.6 (D-186, question 50)');
 assert(p.modelRule(lane({ provider: 'codex', model: 'gpt-5.5-codex' })) === null, 'a GPT model on a Codex lane passes');
-assert(code(p.modelRule(lane({ effort: 'max' }))) === 'model_needs_ask', 'Opus 5.5 at max asks Blue first');
+assert(code(p.modelRule(lane({ effort: 'max' }))) === 'model_needs_ask', 'Opus 5.6 at max asks Blue first');
 assert(code(p.modelRule(lane({ effort: 'max' }), { max: false })) === 'model_needs_ask', 'max with no approval still asks');
-assert(p.modelRule(lane({ effort: 'max' }), { max: true }) === null, 'Opus 5.5 at max passes once Blue approved it');
-assert(p.modelRule(lane({ model: 'sonnet-5.5', effort: 'max' })) === null, 'Sonnet at max does not ask (the rule names Opus 5.5 max)');
+assert(p.modelRule(lane({ effort: 'max' }), { max: true }) === null, 'Opus 5.6 at max passes once Blue approved it');
+assert(p.modelRule(lane({ model: 'sonnet-5.6', effort: 'max' })) === null, 'Sonnet at max does not ask (the rule names Opus 5.6 max)');
 
 process.stdout.write('Tiers\n');
 assert(p.tierGate(lane({ tier: 1 })) === null, 'Tier 1 starts by itself');

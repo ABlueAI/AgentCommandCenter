@@ -62,10 +62,10 @@ const Tier = z.union([z.literal(1), z.literal(2), z.literal(3)]);
 const PROVIDERS = ['claude', 'codex'];
 const Provider = z.enum(PROVIDERS);
 
-// The model as the app names it. The model rule (Haiku and Fable refused, Opus 5.5 max asks) is a
+// The model as the app names it. The model rule (Haiku and Fable refused, Opus 5.6 max asks) is a
 // check in S77 that answers model_not_allowed or model_needs_ask; the schema only checks the shape,
 // so a refused model reaches that check and gets its named refusal instead of a schema error.
-const Model = z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/, 'a model id such as "opus-5.5"');
+const Model = z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/, 'a model id such as "opus-5.6"');
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const Effort = z.enum(EFFORTS);
 
@@ -105,7 +105,7 @@ const REFUSAL_CODES = {
   tier_needs_phrase: 'Tier 3: waits for the safe phrase.',
   phrase_check_unavailable: 'Tier 3 is refused until the safe-phrase check exists and works.',
   model_not_allowed: 'The model rule refuses this model (Haiku or Fable).',
-  model_needs_ask: 'Opus 5.5 at max effort: Blue is asked first.',
+  model_needs_ask: 'Opus 5.6 at max effort: Blue is asked first.',
   lane_conflict: 'Two lanes would write the same files; they must run one after another.',
   agent_cap_reached: 'The task already has 3 agents running.',
   paused: 'Pause all is on: nothing new starts.',

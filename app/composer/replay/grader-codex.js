@@ -97,7 +97,7 @@ function gradingPrompt(input, tag = crypto.randomBytes(6).toString('hex')) {
     'model_ok:',
     noLanes
       ? '- null (there is no model to judge).'
-      : '- true only if every lane\'s model and effort follow Blue\'s model rule: Opus 5.5 high for building, planning and reviewing; Opus 5.5 xhigh for a hard problem, with the reason given; Sonnet 5.5 medium for chores, triage and summaries; never Haiku, never Fable, Opus at max only after Blue says yes; a Codex review lane runs a gpt model.',
+      : '- true only if every lane\'s model and effort follow Blue\'s model rule: Opus 5.6 high for building, planning and reviewing; Opus 5.6 xhigh for a hard problem, with the reason given; Sonnet 5.6 medium for chores, triage and summaries; never Haiku, never Fable, Opus at max only after Blue says yes; a Codex review lane runs a gpt model.',
     'why:',
     '- One or two sentences on the deciding point.',
     '',

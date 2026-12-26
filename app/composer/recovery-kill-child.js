@@ -14,7 +14,7 @@ if (rb.state !== 'ok') { process.stderr.write(`log unreadable: ${rb.reason}\n`);
 
 const sid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const must = (e) => { const r = log.append(e); if (!r.ok) { process.stderr.write(r.reason + '\n'); process.exit(3); } };
-const base = { provider: 'claude', model: 'opus-5.5', effort: 'high', repo: 'AgentCommandCenter' };
+const base = { provider: 'claude', model: 'opus-5.6', effort: 'high', repo: 'AgentCommandCenter' };
 
 // working, tier 1
 must({ kind: 'intent', action: 'start', task_id: 'task-build', lane_id: 'lane-1', tier: 1, session_id: sid(1), ...base });

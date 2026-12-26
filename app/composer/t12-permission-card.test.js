@@ -79,12 +79,12 @@ const PERMISSION_LINES = [
       const live = new Map();
       const a = createClaudeAdapter({
         log, records: [], fencedRoles: new Set(),
-        launch: async () => { live.set('pane-1', { pane_id: 'pane-1', state: 'working', since: '2026-12-22T00:00:00Z', model: 'opus-5.5', effort: 'high', tier: 1 }); return { ok: true, pane_id: 'pane-1' }; },
+        launch: async () => { live.set('pane-1', { pane_id: 'pane-1', state: 'working', since: '2026-12-22T00:00:00Z', model: 'opus-5.6', effort: 'high', tier: 1 }); return { ok: true, pane_id: 'pane-1' }; },
         write: (id, data) => { writes.push([id, data]); return { ok: true }; },
         status: (id) => live.get(id) || null, lastMessage: () => undefined,
         mintSessionId: () => '00000000-0000-4000-8000-000000000001', isPaused: () => false,
       });
-      await a.start({ task_id: 'task-a', lane_id: 'lane-1', repo: 'AgentCommandCenter', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1 });
+      await a.start({ task_id: 'task-a', lane_id: 'lane-1', repo: 'AgentCommandCenter', provider: 'claude', model: 'opus-5.6', effort: 'high', tier: 1 });
       live.get('pane-1').state = 'needs_you'; // the pane now shows a permission prompt
       const r = await a.interrupt('pane-1');
       assert.deepEqual(r, { pane_id: 'pane-1', sent: 'esc' });

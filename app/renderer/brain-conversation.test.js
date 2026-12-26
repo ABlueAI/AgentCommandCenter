@@ -45,7 +45,7 @@ process.stdout.write('\nThe conversation from the event log (V2)\n');
   const entries = C.conversation(FIXTURES.events);
   eq(entries.map((e) => e.type), ['message', 'worker', 'worker', 'refusal', 'receipt', 'line', 'line', 'line'], 'every fixture record becomes one entry, in order');
   eq([entries[0].from, entries[0].text], ['blue', 'the transcript shows up way after I let go of the key'], 'Blue\'s message is drawn as he wrote it');
-  assert(/^Starting lane-1 on opus-5\.5 high, Tier 1$/.test(entries[1].text), 'a start intent names the lane, model, effort and tier');
+  assert(/^Starting lane-1 on opus-5\.6 high, Tier 1$/.test(entries[1].text), 'a start intent names the lane, model, effort and tier');
   assert(/thread_not_sendable/.test(entries[3].text), 'a refusal names its code');
   eq(entries.slice(5).map((e) => e.text), ['Pause all on (button)', 'Resume all (by phrase)', 'You dropped lane-1 of task-voice-fix'], 'Pause all, Resume all and a drop are lines');
   eq(entries[4].receipt_state, 'unreadable', 'an unreadable receipt is its own entry');
@@ -137,7 +137,7 @@ process.stdout.write('\nThe plan card (V3)\n');
   const r = C.planCard(PLAN_IN, PLAN_OUT);
   assert(r.ok, 'the fixture plan renders');
   const card = r.card;
-  eq(card.rows.map((x) => [x.lane_id, x.model, x.effort, x.tier]), [['lane-1', 'opus-5.5', 'high', 1], ['lane-2', 'sonnet-5.5', 'medium', 1]], 'one row per lane with its model, effort and tier');
+  eq(card.rows.map((x) => [x.lane_id, x.model, x.effort, x.tier]), [['lane-1', 'opus-5.6', 'high', 1], ['lane-2', 'sonnet-5.6', 'medium', 1]], 'one row per lane with its model, effort and tier');
   eq(card.rows[1].after, ['lane-1'], 'the "runs after" order is kept');
   eq(card.lane_check_ok, true, 'the lane check passes');
   eq(card.agent_count, 2, 'the agent count comes from the answer');
@@ -183,9 +183,9 @@ process.stdout.write('\nThe plan card (V3)\n');
   eq(C.startAllCalls(wc, new Map([['lane-1', 'done'], ['lane-2', 'done'], ['lane-3', 'done'], ['lane-4', 'done'], ['lane-5', 'done']])).reason, 'nothing-to-start', 'a Map of states works, and nothing left says so');
 
   // Edit
-  const e1 = C.editCall(PLAN_IN, 'lane-1', 'model', 'sonnet-5.5', {});
-  eq([e1.ok, e1.call.tool, e1.call.args.lanes[0].model], [true, 'propose_plan', 'sonnet-5.5'], 'Edit becomes a new propose_plan call, so the server checks it again');
-  eq(PLAN_IN.lanes[0].model, 'opus-5.5', 'Edit never changes the plan it was given');
+  const e1 = C.editCall(PLAN_IN, 'lane-1', 'model', 'sonnet-5.6', {});
+  eq([e1.ok, e1.call.tool, e1.call.args.lanes[0].model], [true, 'propose_plan', 'sonnet-5.6'], 'Edit becomes a new propose_plan call, so the server checks it again');
+  eq(PLAN_IN.lanes[0].model, 'opus-5.6', 'Edit never changes the plan it was given');
   eq(C.editCall(PLAN_IN, 'lane-1', 'tier', '2', {}).call.args.lanes[0].tier, 2, 'a tier typed as text is read as a number');
   eq(C.editCall(PLAN_IN, 'lane-1', 'tier', 4, {}).reason, 'bad-value', 'tier 4 is refused');
   eq(C.editCall(PLAN_IN, 'lane-1', 'effort', 'ludicrous', {}).reason, 'bad-value', 'an unknown effort is refused');
@@ -193,7 +193,7 @@ process.stdout.write('\nThe plan card (V3)\n');
   eq(C.editCall(PLAN_IN, 'lane-1', 'files', 'C:\\Windows\\x', {}).reason, 'bad-value', 'a path outside the repository is refused');
   eq(C.editCall(PLAN_IN, 'lane-1', 'does', 'line\u001b[2Jbreak', {}).reason, 'bad-value', 'control characters in text are refused');
   eq(C.editCall(PLAN_IN, 'lane-1', 'lane_id', 'x', {}).reason, 'not-editable', 'the lane id is not editable');
-  eq(C.editCall(PLAN_IN, 'lane-1', 'model', 'sonnet-5.5', { 'lane-1': 'running' }).reason, 'already-started', 'a started lane is not edited');
+  eq(C.editCall(PLAN_IN, 'lane-1', 'model', 'sonnet-5.6', { 'lane-1': 'running' }).reason, 'already-started', 'a started lane is not edited');
 
   // Why?
   eq(C.whyAnswer(card), { ok: true, show: PLAN_IN.why }, 'Why? shows the split\'s reason when Mako gave one');
@@ -342,7 +342,7 @@ process.stdout.write('\nDOM: the plan card\n');
   const asked = [];
   const el = C.renderPlanCard(doc, card, { onStart: (id, c) => calls.push(['start', id, c]), onStartAll: (c) => calls.push(['all', c]), onEdit: (id) => calls.push(['edit', id]), onWhy: (q) => asked.push(q) }, {});
   eq(el.all((n) => n.tagName === 'LI').map((n) => n.attrs['data-lane']), ['lane-1', 'lane-2'], 'one list item per lane');
-  assert(/Claude opus-5\.5 high · Tier 1 · Building/.test(el.textContent), 'each row shows provider, model, effort, tier and the reason');
+  assert(/Claude opus-5\.6 high · Tier 1 · Building/.test(el.textContent), 'each row shows provider, model, effort, tier and the reason');
   assert(/Writes: app\/renderer\/stt-bootstrap\.js/.test(el.textContent), 'and the files it writes');
   assert(/Runs after lane-1/.test(el.textContent), 'and what it runs after');
   const btn = (action, lane) => el.all((n) => n.attrs['data-action'] === action && (!lane || n.attrs['data-lane'] === lane))[0];

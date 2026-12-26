@@ -23,7 +23,7 @@ process.stdin.on('end', () => {
   const taskId = (/task_id "([^"]+)"/.exec(stdin) || [])[1] || 'unknown';
   const answers = {
     card: { task_id: taskId, title: 'Fake card', repo: 'AgentCommandCenter', lanes: [{
-      lane_id: 'lane-1', does: 'A read-only study of the named files.', provider: 'claude', model: 'opus-5.5',
+      lane_id: 'lane-1', does: 'A read-only study of the named files.', provider: 'claude', model: 'opus-5.6',
       effort: 'high', model_reason: 'Planning work: the model rule.', files: [], check: 'A short note with sources.',
       tier: 1, context: 'The task text and the files it names.' }] },
     'no-lanes': { kind: 'no_lanes', task_id: taskId, reply: 'Answered from STATUS.md: nothing to start.' },

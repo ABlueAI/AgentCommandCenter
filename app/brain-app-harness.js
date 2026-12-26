@@ -443,7 +443,7 @@ async function scenarioKnows() {
   // and the evening summary), as the app's start-up check does.
   const daily = await harnessDaily.tick();
   control.logRecords = [
-    { v: 1, seq: 1, at: '2026-12-09T09:00:00Z', kind: 'intent', action: 'start', task_id: 'video', lane_id: 'lane-a', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 2, brief: DISPATCH_BRIEF, repo: 'AgentCommandCenter' },
+    { v: 1, seq: 1, at: '2026-12-09T09:00:00Z', kind: 'intent', action: 'start', task_id: 'video', lane_id: 'lane-a', provider: 'claude', model: 'opus-5.6', effort: 'high', tier: 2, brief: DISPATCH_BRIEF, repo: 'AgentCommandCenter' },
     { v: 1, seq: 2, at: '2026-12-09T09:00:05Z', kind: 'state', task_id: 'video', lane_id: 'lane-a', pane_id: 'pane-a', to: 'working' },
   ];
   await open('knows', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain' });

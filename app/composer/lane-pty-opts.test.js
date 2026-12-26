@@ -31,17 +31,17 @@ const PTY_LAUNCH_FIELDS = setFromMain('PTY_LAUNCH_FIELDS');
 const ROOT = process.platform === 'win32' ? 'C:\\Projects\\AgentCommandCenter' : '/projects/AgentCommandCenter';
 const SESSION = '0f8fad5b-d9cb-469f-a165-70867728950e';
 function fields(extra) {
-  return { provider: 'claude', repo: 'AgentCommandCenter', model: 'opus-5.5', effort: 'high', tier: 1, role: 'builder', task_id: 't1', lane_id: 'l1', session_id: SESSION, resume: false, ...(extra || {}) };
+  return { provider: 'claude', repo: 'AgentCommandCenter', model: 'opus-5.6', effort: 'high', tier: 1, role: 'builder', task_id: 't1', lane_id: 'l1', session_id: SESSION, resume: false, ...(extra || {}) };
 }
 function deps(extra) {
   return { repoDir: (name) => (name === 'AgentCommandCenter' ? ROOT : null), validRoles: VALID_ROLES, fencedRoles: FENCED_ROLES, ...(extra || {}) };
 }
 
-test('opus-5.5 and sonnet-5.5 become the launcher names pty-start accepts', () => {
+test('opus-5.6 and sonnet-5.6 become the launcher names pty-start accepts', () => {
   assert.deepEqual(lanePtyOpts(fields(), deps()), {
     ok: true, opts: { agent: 'claude', role: 'builder', model: 'opus', effort: 'high', cwd: ROOT }, sessionId: SESSION, resume: false, tier: 1,
   });
-  assert.equal(lanePtyOpts(fields({ model: 'sonnet-5.5', effort: 'medium' }), deps()).opts.model, 'sonnet');
+  assert.equal(lanePtyOpts(fields({ model: 'sonnet-5.6', effort: 'medium' }), deps()).opts.model, 'sonnet');
 });
 
 test('every translated model and effort is in main.js VALID_MODELS and VALID_EFFORTS (no invalid-launch-model)', () => {
@@ -58,8 +58,8 @@ test('the opts hold only fields pty-start already accepts from a pane', () => {
   assert.equal('session_id' in r.opts || 'sessionId' in r.opts || 'resumeSessionId' in r.opts, false);
 });
 
-test('a model outside Opus 5.5 and Sonnet 5.5 is refused, never mapped (no Haiku, no Fable, no bare alias)', () => {
-  for (const m of ['haiku-4.5', 'fable-5.2', 'opus', 'sonnet', 'opus-5.6', 'claude-opus-5-5', '', undefined, 'constructor', 'toString', '__proto__']) {
+test('a model outside Opus 5.6 and Sonnet 5.6 is refused, never mapped (no Haiku, no Fable, no bare alias)', () => {
+  for (const m of ['haiku-4.5', 'fable-5.2', 'opus', 'sonnet', 'opus-5.5', 'sonnet-5.5', 'claude-opus-5-6', '', undefined, 'constructor', 'toString', '__proto__']) {
     assert.deepEqual(lanePtyOpts(fields({ model: m }), deps()), { ok: false, reason: REASON.MODEL }, String(m));
   }
 });
@@ -143,7 +143,7 @@ test('missing dependencies are a programming error, refused loudly', () => {
 test('a request lane-launch.js accepts and claims translates as it was asked', () => {
   let n = 0;
   const lanes = createLaneLauncher({ requestPane: () => true, randomId: () => (++n).toString(16).padStart(32, '0'), setTimer: () => null, clearTimer: () => {} });
-  lanes.launch(fields({ model: 'sonnet-5.5', role: null }));
+  lanes.launch(fields({ model: 'sonnet-5.6', role: null }));
   const claimed = lanes.claim('1'.padStart(32, '0'));
   const r = lanePtyOpts(claimed, deps());
   assert.equal(r.ok, true);
