@@ -137,7 +137,7 @@ push" or "one more review run", so those are not listed here.
 
 **At H1:**
 
-- [Step 54](#from-the-mako-11-decision-sheet-2026-11-16), the H1 setup day (1.5 to 3 hours). No record shows it done.
+- [Step 54](#from-the-mako-11-decision-sheet-2026-11-16), the H1 setup day: done (your word, 2026-12-22: "the H1 setup day is done"); only its proof check is left, and an agent does that from a pane on H1.
 - ~~[Step 80](#from-the-h1-commander-pr-282), the commander, once S67's PR (#289) merges.~~ Replaced by
   the scheduled workers (D-129, PR #671); step 115 turns it off.
 - [Step 105](#from-your-decisions-of-2026-12-06-pr-439), a separate Windows user for agents and
@@ -158,12 +158,7 @@ push" or "one more review run", so those are not listed here.
 
 - **The Composer role prompt and the replay's test set** (S80 and S86; you signed the scope on
   2026-12-06, PR #424, and approved role prompt v3 and the test set on 2026-12-07, D-124): role
-  prompt v3, and the 10 test tasks with their answer key, are in a private folder on your PC, outside the vault and the repo (D-124 rec 1). On S80's day the
-  test set is re-based on a frozen snapshot and you confirm the swaps (about 10 minutes), and after
-  the first replay you score 3 calibration cards (about 10 minutes). You approved them on 2026-12-07 (D-124), and S80 has
-  started (PR #733) and waits for nothing from you (your words, 2026-12-22, on PR #729: "S80 has
-  started and waits for nothing from me."). The two short tasks above happen inside S80's own
-  session and don't hold it. Hand the test set to S86's session too. Never on GitHub.
+  prompt v3, and the 10 test tasks with their answer key, are in a private folder on your PC, outside the vault and the repo (D-124 rec 1). The test set was re-based on a frozen snapshot, you confirmed the swaps ("Swaps OK, all 8.", 2026-12-22), and you scored the 3 calibration cards on 2026-12-24 (their result is in docs/decisions/OSS-composer.md). You approved both on 2026-12-07 (D-124), and S80 has started (PR #733) and waits for nothing from you (your words, 2026-12-22, on PR #729: "S80 has started and waits for nothing from me."). Hand the test set to S86's session too. Never on GitHub.
 - **The Composer scout report and study material** (S49, `NEEDS BLUE (the vault material the
   write-ups need)`): they are in your vault, so hand them to the session that writes S49's audit
   and records, in that session, never on GitHub. S49's hands-on VM trial is covered by your S86
@@ -207,7 +202,7 @@ step 115 turns the commander off.
    your verdict on PR #209's OSS record for S48, is done (2026-11-24); merge PR #209 to adopt it.
 3. **Step 54**, the H1 setup day (1.5 to 3 hours). H1 is the PC Mako is to run on unattended. It
    takes in the step 43 re-run and the step 25 tick, and S44 and S48 (the vault memory and its
-   nightly tidy) wait on it; S48 no longer waits on the schedule (2026-11-18).
+   nightly tidy) wait on it; S48 no longer waits on the schedule (2026-11-18). *Step 54 done (your word, 2026-12-22; D-185); only its proof check is left, and nothing waits for it.*
 4. **Step 15**, the voice check on the new Electron. S36 moves Electron to 42.11.16, so if that has
    merged, check on that version.
 5. **Step 35, then step 49**, after PR #170 (the account fix follows it): the agent token in Mako,
@@ -1370,6 +1365,7 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
   - *Done when:* you tell an agent H1 is set up and what the two folded-in checks showed. It checks
     what it can from a pane on H1 (`gh api user --jq .login` gives an agent login, Mako's build
     label matches `main`), ticks this with the date.
+    *Done on your word, 2026-12-22 ("the H1 setup day is done"; D-185). Nothing waits for it any more. An agent still checks the login and the build label from a pane on H1, then ticks this.*
 - **55. ~~H1 trial part 2: the aquarium.~~ Not needed for 1.1.** *Closed by the PR for issue #728
   (2026-12-23): D-163 moved the aquarium to the 1.2 queue, and that PR hides its tab, so there is
   nothing to try in 1.1. Not a passed check: no agent asks Blue for it in 1.1. If 1.2 brings the
@@ -2427,6 +2423,13 @@ refusal until it is done.
   - *Done when:* you tell any agent "step 120 done" with whether the clone test worked. It ticks
     this with the date.
 
+## From the PR for words that had no home (D-185)
+
+- [ ] **123. Switch off the laptop's morning brief and merge board.** **About 5 minutes** (builder's estimate), after one night in which Duet's morning brief and its pre-merge check both arrived. You agreed on 2026-12-21 ("agreed I will do that.") because Duet takes over both. If Duet doesn't do them reliably, leave both on.
+  - Ask Mako main for the two names, then turn both off in the desktop app's scheduled tasks.
+  - This is a set-up step, not a PC check (D-095).
+  - *Done when:* you tell any agent "step 123 done". It checks that neither ran the next morning and ticks this with the date.
+
 ## Coming up this month (the runner will ask when it gets there)
 
 You can start on the first one now, which saves time later.
@@ -2523,6 +2526,7 @@ You can start on the first one now, which saves time later.
 - **2027-01-15:** the target for Mako 1.1, with all of 1.1 within 60 days of 2026-11-17 (your
   decision, 2026-11-22; it was "about 2026-12-13 to 2027-01-13"). Nothing is cut for it; step 17
   (the token audit) is the last step before the release.
+- **2027-01-04:** Mako main tells you whether Fable is worth using now, and for which build ("You need to let me know when Claude Fable will be good to use", 2026-12-21; D-185). The date is the day after your double usage ends, by Mako main's note (not verified).
 - **By 2027-01-14:** renew the `ABlueAgent` classic token (`public_repo` only, step 14), a week
   before it expires on 2027-01-21. Signed in as `ABlueAgent`, it is listed on
   https://github.com/settings/tokens. Make the new token by step 14's
