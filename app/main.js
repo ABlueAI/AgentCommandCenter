@@ -7,6 +7,7 @@ const { app, BrowserWindow, ipcMain, shell, dialog, session, safeStorage, clipbo
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
+const settingsFile = require('./settings-file');
 const helpers = require('./helper-programs');
 const gitHardening = require('./git-hardening');
 const ghHardening = require('./gh-hardening');
@@ -549,21 +550,13 @@ function settingsError(message) {
   sendMainLog(message);
   return new Error(message);
 }
+// settings.json is read and written whole through app/settings-file.js (a save writes a temporary
+// file, flushes it and renames it over the old one, so a crash mid-save can't leave a torn file).
 function readSettings(file) {
-  // Only a missing directory entry is first run. A failed read after this check is a refusal.
-  try { fs.lstatSync(file); }
-  catch (error) {
-    if (error.code === 'ENOENT') return null;
-    throw settingsError('Cannot read settings.json. Restore access to the file and try again.');
-  }
-  let text;
-  try { text = fs.readFileSync(file, 'utf8'); }
-  catch { throw settingsError('Cannot read settings.json. Restore access to the file and try again.'); }
-  let settings;
-  try { settings = JSON.parse(text); }
-  catch { throw settingsError('Invalid settings.json. Recover the file and try again.'); }
-  if (!validSettingsShape(settings)) throw settingsError('Invalid settings.json. Recover the file and try again.');
-  return settings;
+  return settingsFile.readSettingsFile(file, { fs, validShape: validSettingsShape, err: settingsError });
+}
+function writeSettings(file, settings, existed) {
+  settingsFile.writeSettingsFile(file, settings, existed, { fs, err: settingsError, log: (line) => tlog(line, 'error') });
 }
 // One shape check for what is read and what is written, so a save can never produce a file that
 // the next read refuses.
@@ -1529,8 +1522,7 @@ handleTrustedIpc('save-settings', async (partial) => {
   const settings = { ...before, ...partial };
   if (!validSettingsShape(settings)) throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
   // A concurrent first save must not replace a file that appeared after our missing-file check.
-  try { fs.writeFileSync(file, JSON.stringify(settings, null, 2), { flag: current ? 'w' : 'wx' }); }
-  catch { throw settingsError('Cannot save settings.json. Check access to the file and try again.'); }
+  writeSettings(file, settings, !!current);
   // S19: quiet hours just ended, so show the toasts they held (each only if its pane still waits).
   if (Object.hasOwn(partial, 'uiQuietSince') && !isQuietSince(partial.uiQuietSince) && isQuietSince(before.uiQuietSince)) {
     paneStatusNotifications.releaseHeld();
@@ -3061,9 +3053,8 @@ function saveVaultDir(dir) {
   const file = settingsPath();
   const current = readSettings(file);
   const settings = { ...(current ?? defaultSettings()), vaultDir: dir };
-  if (!validSettingsShape(settings)) throw settingsError('Invalid settings.json. Recover the file and try again.');
-  try { fs.writeFileSync(file, JSON.stringify(settings, null, 2), { flag: current ? 'w' : 'wx' }); }
-  catch { throw settingsError('Cannot save settings.json. Check access to the file and try again.'); }
+  if (!validSettingsShape(settings)) throw settingsError(settingsFile.MESSAGES.invalid(file));
+  writeSettings(file, settings, !!current);
 }
 // ---- S84: the morning brief (7:30) and the evening summary (22:00) -----------------------------
 // Fixed timed jobs, never a model (app/composer/daily-notes.js, docs/COMPOSER-BRIEFS.md). They read
