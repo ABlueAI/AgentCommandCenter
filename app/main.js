@@ -3068,6 +3068,9 @@ const dailyNotes = createDailyNotes({
   openVault: () => vaultKnows.openVault(),
   fetch: globalThis.fetch,
   readUsage: () => readUsageFile(fs, dailyUsageFile),
+  // GitHub's waiting retry times, kept across a restart; in Mako's own data folder, never the vault.
+  // Read at the first check, after the app is ready, when userData is final.
+  retryFile: () => path.join(app.getPath('userData'), 'daily-notes-retries.json'),
   log: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
 });
 // Started in the one app.whenReady() handler and stopped in the one will-quit handler, above.
