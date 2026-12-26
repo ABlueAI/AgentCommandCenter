@@ -52,6 +52,9 @@ function fakeFetch(answer) {
   f.calls = calls;
   return f;
 }
+// The merges' own GitHub reads (the closed-PR listing), apart from the Runner line's events read.
+const pulls = (f) => f.calls.filter((c) => /\/pulls\?/.test(c.url)).length;
+const mergeLogs = (m) => m.logs.filter((l) => /merges/.test(l)).length;
 function make(over) {
   const v = over.vault || vault();
   const store = over.store || createMergeHistoryStore({ userDataDir: freshDir() });
@@ -178,7 +181,7 @@ function make(over) {
     eq(m.gitCalls[0].slice(0, 4), ['log', '-z', '--first-parent', '--merges'], 'git reads first-parent merges');
     eq(m.gitCalls[0][m.gitCalls[0].length - 1], 'origin/main', 'of origin/main, with no fetch');
     assert(!m.gitCalls[0].some((a) => /^(fetch|pull)$/.test(a)), 'git never fetches');
-    eq(fetch.calls.length, 1, 'GitHub is read once');
+    eq(pulls(fetch), 1, 'GitHub\'s closed PRs are read once');
     assert(!/authorization/i.test(JSON.stringify(fetch.calls[0].opts.headers)), 'with no Authorization header');
     if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
       assert(fetch.calls[0].opts.signal instanceof AbortSignal, 'and with a time limit, so a stalled connection can\'t hold the panel');
@@ -190,13 +193,13 @@ function make(over) {
     // Rarely: a second read within the intervals runs neither source again.
     m.advance(60 * 1000);
     await m.r.read();
-    eq([m.gitCalls.length, fetch.calls.length], [1, 1], 'a read a minute later runs neither git nor GitHub again');
+    eq([m.gitCalls.length, pulls(fetch)], [1, 1], 'a read a minute later runs neither git nor GitHub again');
     m.advance(GIT_EVERY_MS);
     await m.r.read();
-    eq([m.gitCalls.length, fetch.calls.length], [2, 1], `git again after ${GIT_EVERY_MS / 60000} minutes, GitHub not yet`);
+    eq([m.gitCalls.length, pulls(fetch)], [2, 1], `git again after ${GIT_EVERY_MS / 60000} minutes, GitHub not yet`);
     m.advance(GITHUB_EVERY_MS);
     await m.r.read();
-    eq(fetch.calls.length, 2, `GitHub again after ${GITHUB_EVERY_MS / 60000} minutes`);
+    eq(pulls(fetch), 2, `GitHub again after ${GITHUB_EVERY_MS / 60000} minutes`);
 
     // A restart (a new reader on the same store) still lists them while both sources fail.
     const again = make({ store: m.store, gitError: Object.assign(new Error('x'), { code: 'ENOENT' }), fetch: fakeFetch({ status: 500, body: {} }) });
@@ -204,12 +207,12 @@ function make(over) {
     eq(after.merges.items.map((i) => i.number), [751, 741, 745], 'after a restart the stored merges still show');
     eq(after.merges.sources.git, { ok: false, at: null, reason: 'git-failed (ENOENT)' }, 'git\'s failure is named');
     eq([after.merges.sources.github.ok, after.merges.sources.github.reason], [false, 'http-error'], 'and GitHub\'s');
-    eq(again.logs.length, 2, 'each failure is logged once');
+    eq(mergeLogs(again), 2, 'each failure is logged once');
     const noRef = make({ gitError: Object.assign(new Error('x'), { code: 128, stderrExcerpt: "\nfatal: bad revision 'origin/main'\n" }) });
     eq((await noRef.r.read()).merges.sources.git.reason, "git-failed (128: fatal: bad revision 'origin/main')", 'git\'s own reason is shown with its exit code');
     again.advance(GITHUB_EVERY_MS);
     await again.r.read();
-    eq(again.logs.length, 2, 'the same failure again is not logged again');
+    eq(mergeLogs(again), 2, 'the same failure again is not logged again');
   }
   {
     // Codex P2 on b507ce0: the listing is read page by page, and an incomplete one says so.
@@ -221,13 +224,13 @@ function make(over) {
     // Two full pages of recent closed PRs, then a page that reaches before the week.
     const pages = [closedPage(1, new Date(NOW - DAY).toISOString()), closedPage(2, new Date(NOW - 2 * DAY).toISOString()), closedPage(3, new Date(NOW - 9 * DAY).toISOString())];
     let calls = 0;
-    const paged = async (url) => { const p = Number(/[?&]page=(\d+)/.exec(url)[1]); calls += 1; return { status: 200, ok: true, headers: { get: () => null }, json: async () => pages[p - 1] || [] }; };
+    const paged = async (url) => { if (!/\/pulls\?/.test(url)) return { status: 200, ok: true, headers: { get: () => null }, json: async () => [] }; const p = Number(/[?&]page=(\d+)/.exec(url)[1]); calls += 1; return { status: 200, ok: true, headers: { get: () => null }, json: async () => pages[p - 1] || [] }; };
     const out = await make({ fetch: paged }).r.read();
     eq([calls, out.merges.sources.github.ok], [3, true], 'pages are read until one reaches before the week');
     eq(out.merges.items.map((i) => i.number).sort(), [1100, 1200], 'a merge on the second page is listed');
     // Every page full and recent: the listing stops at the cap and says it is partial.
     let n2 = 0;
-    const endless = async (url) => { n2 += 1; const p = Number(/[?&]page=(\d+)/.exec(url)[1]); return { status: 200, ok: true, headers: { get: () => null }, json: async () => closedPage(10 + p, new Date(NOW - DAY).toISOString()) }; };
+    const endless = async (url) => { if (!/\/pulls\?/.test(url)) return { status: 200, ok: true, headers: { get: () => null }, json: async () => [] }; n2 += 1; const p = Number(/[?&]page=(\d+)/.exec(url)[1]); return { status: 200, ok: true, headers: { get: () => null }, json: async () => closedPage(10 + p, new Date(NOW - DAY).toISOString()) }; };
     const part = await make({ fetch: endless }).r.read();
     eq(n2, GITHUB_PAGES, `at most ${GITHUB_PAGES} pages are read`);
     assert(part.merges.sources.github.ok === false && /^partial/.test(part.merges.sources.github.reason), 'an incomplete listing is named partial, never a complete read');
@@ -481,6 +484,94 @@ function make(over) {
     eq([out.merges.sources.git.ok, m.store.list().records.length], [true, 1200], '1,200 merges are all recorded');
     eq(out.merges.total, 7 * 24 + 1, 'and the panel counts only the week\'s (one an hour, both ends counted)');
     assert(ms < 5000, `in one read of ${ms} ms (under 5 s)`);
+  }
+
+  section('the Runner line: the agent account\'s pushes in the public events');
+  {
+    const { RUNNER_EVERY_MS } = require('./brain-right');
+    const iso = (ms) => new Date(ms).toISOString();
+    const ev = (type, login, ago, ref) => ({ type, actor: { login }, created_at: iso(NOW - ago), payload: ref ? { ref } : {} });
+    const MIN = 60000;
+    const events = [
+      ev('PushEvent', 'ABlueAgent', 12 * MIN, 'refs/heads/claude/s18-runner-line'),
+      ev('IssueCommentEvent', 'ABlueAgent', 13 * MIN),
+      ev('PushEvent', 'someone-else', 5 * MIN, 'refs/heads/fork-branch'),
+      ev('PushEvent', 'ABlueAgent', 40 * MIN, 'refs/heads/claude/older'),
+      ev('PushEvent', 'ABlueAgent', 70 * MIN, 'refs/heads/claude/oldest'),
+    ];
+    const answer = (url) => (/\/events\?/.test(url) ? events : []);
+    const f = async (url, opts) => { f.calls.push({ url, opts }); return { status: 200, ok: true, headers: { get: () => null }, json: async () => answer(url) }; };
+    f.calls = [];
+    const m = make({ fetch: f });
+    const out = await m.r.read();
+    const evCalls = () => f.calls.filter((c) => /\/events\?/.test(c.url));
+    eq(evCalls().length, 1, 'one page of the repository\'s events is read');
+    assert(/\/repos\/ABlueAI\/AgentCommandCenter\/events\?per_page=100&page=1$/.test(evCalls()[0].url), 'this repository\'s public events, one page of 100');
+    assert(!/authorization/i.test(JSON.stringify(evCalls()[0].opts.headers)), 'with no Authorization header');
+    eq(out.runner.ok, true, 'the read is good');
+    eq(out.runner.at, iso(NOW), 'with its time');
+    eq(out.runner.lastPushAt, iso(NOW - 12 * MIN), 'the newest push by an agent login, not by anyone else');
+    eq(out.runner.lastPushBranch, 'claude/s18-runner-line', 'its branch, without refs/heads/');
+    eq(out.runner.pushesLastHour, 2, 'pushes by an agent login in the last hour only');
+    eq(out.runner.hourCounted, true, 'a page shorter than 100 holds every event: the hour is whole');
+    eq(out.runner.lookedBackTo, iso(NOW - 70 * MIN), 'and how far back the page reached');
+    m.advance(RUNNER_EVERY_MS - 1);
+    await m.r.read();
+    eq(evCalls().length, 1, `not read again within ${RUNNER_EVERY_MS / 60000} minutes`);
+    m.advance(1);
+    await m.r.read();
+    eq(evCalls().length, 2, `read again after ${RUNNER_EVERY_MS / 60000} minutes`);
+  }
+  {
+    // A full page that doesn't reach an hour back: the hour's count is a floor, and says so.
+    const iso = (ms) => new Date(ms).toISOString();
+    const full = Array.from({ length: 100 }, (_, i) => ({ type: 'PushEvent', actor: { login: 'ABlueAgent' }, created_at: iso(NOW - i * 1000), payload: { ref: 'refs/heads/x\u202ey' } }));
+    const out = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? full : []) }) }).r.read();
+    eq([out.runner.pushesLastHour, out.runner.hourCounted], [100, false], 'a full page within the hour is counted as a floor');
+    eq(out.runner.lastPushBranch, 'x y', 'a branch name is cleaned of invisible direction marks');
+    eq(out.runner.wholePage, false, 'a full page is not every event');
+    // A full page that reaches past an hour: the count is whole, and only the hour's pushes count
+    // (one exactly 60 minutes old included).
+    const reach = Array.from({ length: 100 }, (_, i) => ({ type: i % 2 ? 'IssueCommentEvent' : 'PushEvent', actor: { login: 'ABlueAgent' }, created_at: iso(NOW - i * 60000), payload: { ref: 'refs/heads/z' } }));
+    const rr = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? reach : []) }) }).r.read();
+    eq([rr.runner.pushesLastHour, rr.runner.hourCounted, rr.runner.wholePage], [31, true, false], 'a full page reaching past an hour counts the hour whole, the push at 60 minutes included');
+    // One event with no readable time on a short page: skipped, and the count is no longer whole.
+    const mixed = [{ type: 'PushEvent', actor: { login: 'ABlueAgent' }, created_at: iso(NOW - 60000), payload: {} }, { type: 'PushEvent', actor: { login: 'ABlueAgent' }, created_at: 'nope' }];
+    const mx = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? mixed : []) }) }).r.read();
+    eq([mx.runner.ok, mx.runner.pushesLastHour, mx.runner.hourCounted, mx.runner.wholePage], [true, 1, false, false], 'an unreadable event makes the count a floor and the page not whole');
+    // No agent push on the page: none, and the page's reach.
+    const quiet = [{ type: 'WatchEvent', actor: { login: 'a-stranger' }, created_at: iso(NOW - 3 * 3600000) }];
+    const q = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? quiet : []) }) }).r.read();
+    eq([q.runner.ok, q.runner.lastPushAt, q.runner.pushesLastHour], [true, null, 0], 'no agent push: none, with a good read');
+    eq(q.runner.wholePage, true, 'and a short, readable page is every event');
+    // A page whose events carry no readable time is a bad answer, never "no push".
+    const junk = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? [{ type: 'PushEvent' }] : []) }) }).r.read();
+    eq([junk.runner.ok, junk.runner.reason], [false, 'bad-response'], 'events with no time are refused as bad-response');
+  }
+  {
+    // A failure is named, logged once, and the last good read is kept with its time.
+    const iso = (ms) => new Date(ms).toISOString();
+    const { RUNNER_EVERY_MS } = require('./brain-right');
+    let fail = false;
+    const good = [{ type: 'PushEvent', actor: { login: 'ABlueAgent' }, created_at: iso(NOW - 60000), payload: { ref: 'refs/heads/claude/a' } }];
+    const f = async (url) => {
+      if (/\/events\?/.test(url) && fail) return { status: 403, ok: false, headers: { get: (k) => (k === 'x-ratelimit-remaining' ? '0' : null) }, json: async () => ({}), text: async () => '' };
+      return { status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? good : []) };
+    };
+    const m = make({ fetch: f });
+    await m.r.read();
+    fail = true;
+    m.advance(RUNNER_EVERY_MS);
+    const out = await m.r.read();
+    eq([out.runner.ok, out.runner.reason], [false, 'rate-limited'], 'a rate limit is named');
+    eq([out.runner.at, out.runner.lastPushAt], [iso(NOW), iso(NOW - 60000)], 'the last good read is kept with its time');
+    m.advance(RUNNER_EVERY_MS);
+    await m.r.read();
+    eq(m.logs.filter((l) => /Runner line/.test(l)).length, 1, 'the same failure is logged once');
+    const none = await make({ fetch: async () => { throw new TypeError('fetch failed'); } }).r.read();
+    eq(none.runner, { ok: false, at: null, reason: 'network-error' }, 'a first read that fails has no numbers, only its reason');
+    const noFetch = await make({ deps: { fetch: undefined } }).r.read();
+    eq(noFetch.runner.reason, 'no-fetch', 'no fetch is named');
   }
 
   section('time limits');
