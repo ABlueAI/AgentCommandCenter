@@ -667,7 +667,7 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
       btnA().click();
       const stopA = byId(hostA, 'makoBriefAloudStop');
       assert(stopA && stopA.disabled === true && /voice controls/.test(stopA.getAttribute('title')), 'with no stop path, Stop is off and says where Stop is');
-      // A late rejection of an older read never marks a newer one failed.
+      // A later failure of the newest read is said too (an older read's is ignored: the Stop block above).
       sA.setVoice({ state: 'idle' });
       speakAs = 'reject';
       btnA().click();
@@ -683,8 +683,10 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
       // app.js wires the brain tab's voice path to tts.js, and refuses by name before it has loaded.
       const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
       const start = appSrc.slice(appSrc.indexOf('function startBrainStage'), appSrc.indexOf('function startBrainStage') + 6000);
-      assert(/onSpeak: \(text\) => \{[\s\S]{0,600}?throw new Error\(m && m\.phase === 'failed' \? 'voice-engine-failed' : 'voice-engine-starting'\)[\s\S]{0,80}?return window\.ccTTS\.speak\(text\);/.test(start), 'startBrainStage passes onSpeak: refused by name until the voice engine loads, then window.ccTTS.speak');
-      assert(/onStopSpeak: \(\) => \{[^\n]*window\.ccTTS\.stop\(\)/.test(start), 'and onStopSpeak: window.ccTTS.stop');
+      assert(/onSpeak: \(text\) => brainReadAloud\(text\),/.test(start) && /onStopSpeak: \(\) => brainReadAloudStop\(\),/.test(start), 'startBrainStage passes onSpeak and onStopSpeak');
+      const readFn = appSrc.slice(appSrc.indexOf('function brainReadAloud(text)'), appSrc.indexOf('function brainReadAloudStop()') + 200);
+      assert(/throw new Error\(m && m\.phase === 'failed' \? 'voice-engine-failed' : 'voice-engine-starting'\)[\s\S]{0,80}?return window\.ccTTS\.speak\(text\);/.test(readFn), 'brainReadAloud: refused by name until the voice engine loads, then window.ccTTS.speak');
+      assert(/function brainReadAloudStop\(\) \{[\s\S]{0,120}?window\.ccTTS\.stop\(\);/.test(readFn), 'brainReadAloudStop: window.ccTTS.stop');
       assert(/tts\.onStatus\([\s\S]{0,900}?if \(brainStage\) brainStage\.setVoice\(\{ state: st, detail \}\);/.test(appSrc), 'the voice status reaches the brain tab (setVoice)');
     }
     // Codex P2 on b507ce0: a redraw keeps where Blue had scrolled the open brief and the panel.

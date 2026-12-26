@@ -2448,17 +2448,10 @@ function startBrainStage() {
       onOpenPane: (id) => aquariumRevealPane(id, 'brain-open'),
       // S82: the shark opens "What Mako knows" (V9); brain-stage.js calls this on Blue's click only.
       onShark: () => knowsToggle(),
-      // S18: the morning brief's "Read it aloud" goes through the panes' one voice path (tts.js).
-      // A voice engine that hasn't started is refused by name; tts.js shows its own later failures.
-      onSpeak: (text) => {
-        if (!window.ccTTS) {
-          const m = audioModules.get('tts');
-          appendLog(`[tts] voice engine unavailable: ${m && m.phase === 'failed' ? m.detail : 'module is still starting'}\n`);
-          throw new Error(m && m.phase === 'failed' ? 'voice-engine-failed' : 'voice-engine-starting');
-        }
-        return window.ccTTS.speak(text);
-      },
-      onStopSpeak: () => { if (!window.ccTTS) throw new Error('voice-engine-starting'); window.ccTTS.stop(); },
+      // S18: the morning brief's "Read it aloud" and its Stop (brainReadAloud, defined with the
+      // voice controls below, so this surface names no voice module itself).
+      onSpeak: (text) => brainReadAloud(text),
+      onStopSpeak: () => brainReadAloudStop(),
       // The stage view picker (the shark, stars and glow, or stars only): redraw a running shark at
       // once (the renderer asks the clock for a frame, so it shows under reduced motion too), and
       // save it. A shark not started yet takes it when it starts (startShark).
@@ -3167,6 +3160,22 @@ function setupSTTControls() {
     appendLog(action.log); // pane id + char count only, by construction — never the text
     if (action.deliver) ptyWriteChunked(targetId, text + ' ');
   });
+}
+
+// S18: the brain tab's "Read it aloud" goes through the panes' one voice path (tts.js). A voice
+// engine that hasn't started is refused by name; a failure after the start reaches the stage through
+// the tts.onStatus handler below (brainStage.setVoice).
+function brainReadAloud(text) {
+  if (!window.ccTTS) {
+    const m = audioModules.get('tts');
+    appendLog(`[tts] voice engine unavailable: ${m && m.phase === 'failed' ? m.detail : 'module is still starting'}\n`);
+    throw new Error(m && m.phase === 'failed' ? 'voice-engine-failed' : 'voice-engine-starting');
+  }
+  return window.ccTTS.speak(text);
+}
+function brainReadAloudStop() {
+  if (!window.ccTTS) throw new Error('voice-engine-starting');
+  window.ccTTS.stop();
 }
 
 // Populate + wire the Kokoro TTS controls (voice, speed, stop, status) once the module is up.
