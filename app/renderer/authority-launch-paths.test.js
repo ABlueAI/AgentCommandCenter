@@ -15,8 +15,10 @@ function assert(condition, label) {
   else { process.stderr.write(`  ✗ FAIL: ${label}\n`); failed += 1; }
 }
 
-const app = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
-const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+// Line endings are normalized: a Windows checkout (.gitattributes text=auto) has CRLF, and the
+// checks below match whole lines with \n.
+const app = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
 
 process.stdout.write('\nrenderer: every pane start sends the level Blue picked\n');
 // Every launch and resume path funnels through openInAppTerminal (New agent, Resume and Start fresh,
