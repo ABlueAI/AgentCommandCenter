@@ -1,9 +1,13 @@
 'use strict';
-// Run: node app/composer/replay/replay-cli.js --test-set <file> --out <report.json>
+// Run: node app/composer/replay/replay-cli.js --test-set <file> --out <report.json> [--result <result.json>]
 //
 // S85: runs the offline replay (replay.js) and writes the pass-bar report as JSON, with the text
-// form on stdout. Exit 0 on PASS, 1 on FAIL or INCOMPLETE, 2 on a usage or test-set error, 3 when
-// the replay itself crashed (no report).
+// form on stdout. Exit 0 on PASS, 1 on FAIL or INCOMPLETE, 2 on a usage, test-set or saved-result
+// error, 3 when the replay itself crashed or stopped (no report).
+//
+// --result (S80) saves every answer and grade as the replay goes. Given again with the same test
+// set, it resumes: the answers and grades already there are kept, and only what is missing or
+// failed is planned or graded (so Blue's 3 calibration cards, added later, cost 3 grades).
 //
 // Privacy guard: a test set marked "private" (Blue's real tasks and answer key) and its report must
 // sit outside this repository, which is public. The CLI refuses either path inside it rather than
@@ -18,19 +22,60 @@ const replay = require('./replay');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 
+const FLAGS = { '--test-set': 'testSet', '--out': 'out', '--result': 'result' };
+// Windows paths are case-insensitive, so two spellings of one file are the same file.
+const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a !== '--test-set' && a !== '--out') throw new Error(`unknown argument: ${a}`);
+    if (!Object.prototype.hasOwnProperty.call(FLAGS, a)) throw new Error(`unknown argument: ${a}`);
     const v = argv[i + 1];
     if (typeof v !== 'string' || v.startsWith('--')) throw new Error(`${a} needs a value`);
-    out[a === '--test-set' ? 'testSet' : 'out'] = path.resolve(v);
+    out[FLAGS[a]] = path.resolve(v);
     i++;
   }
   if (!out.testSet) throw new Error('--test-set is required');
   if (!out.out) throw new Error('--out is required');
+  if (out.result && (samePath(out.result, out.out) || samePath(out.result, out.testSet))) {
+    throw new Error('--result must be its own file, not the report or the test set');
+  }
   return out;
+}
+
+// Writes a file whole or not at all: a stop mid-write leaves the last saved result readable. On
+// Windows a virus scanner or the search indexer can hold the file for a moment and refuse the
+// rename, so a refused rename is tried again a few times before the error is thrown.
+const RENAME_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+function writeFileWhole(file, text) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, text);
+  for (let attempt = 1; ; attempt++) {
+    try { fs.renameSync(tmp, file); return; }
+    catch (e) {
+      if (attempt >= 5 || !RENAME_RETRY_CODES.has(e.code)) {
+        try { fs.rmSync(tmp, { force: true }); } catch { /* the rename's error is the one to report */ }
+        throw e;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100 * attempt);
+    }
+  }
+}
+
+// Reads a saved result for --result: null when the file isn't there yet (a first run), the checked
+// result to resume from otherwise. Throws with the reason when it can't be used.
+function readSaved(set, file, log) {
+  let raw;
+  try { raw = fs.readFileSync(file, 'utf8'); }
+  catch (e) {
+    if (e.code === 'ENOENT') return null;
+    throw new Error(`saved result not readable: ${file} (${e.code || e.message})`);
+  }
+  let data;
+  try { data = JSON.parse(raw); }
+  catch (e) { throw new Error(`saved result is not JSON: ${file} (${e.message})`); }
+  return replay.checkSaved(set, data, { log });
 }
 
 // Real paths where they exist, so a link into the repository counts as inside it. A path that does
@@ -105,6 +150,13 @@ function privacyRefusal(set, opts, repoRoot = REPO_ROOT) {
   if (vault) return `a private test set's role prompt must stay outside the Obsidian vault (${vault})`;
   vault = checking(REPORT, () => vaultRoot(opts.out));
   if (vault) return `a private test set's report must be written outside the Obsidian vault (${vault})`;
+  // The saved result holds every answer the planner gave, so it is as private as the test set.
+  if (opts.result) {
+    const RESULT = `the saved result (${opts.result})`;
+    if (checking(RESULT, () => isInside(opts.result, repoRoot))) return 'a private test set\'s saved result must be written outside the repository';
+    vault = checking(RESULT, () => vaultRoot(opts.result));
+    if (vault) return `a private test set's saved result must be written outside the Obsidian vault (${vault})`;
+  }
   return null;
 }
 
@@ -119,7 +171,27 @@ async function main(argv) {
   try { refusal = privacyRefusal(set, opts); }
   catch (e) { refusal = e.message; }
   if (refusal) { process.stderr.write(`replay: refused: ${refusal}\n`); return 2; }
-  const result = await replay.runReplay(set, { log: (m) => process.stderr.write(`  ${m}\n`) });
+  const log = (m) => process.stderr.write(`  ${m}\n`);
+  let prior = null;
+  let save = null;
+  if (opts.result) {
+    try { prior = readSaved(set, opts.result, log); }
+    catch (e) { process.stderr.write(`replay: ${e.message}\n`); return 2; }
+    if (prior) log(`resuming from ${opts.result}`);
+    try { fs.mkdirSync(path.dirname(opts.result), { recursive: true }); }
+    catch (e) { process.stderr.write(`replay: can't make the saved result's folder: ${e.message}\n`); return 2; }
+    save = (data) => {
+      try { writeFileWhole(opts.result, JSON.stringify(data, null, 2) + '\n'); }
+      catch (e) { throw new replay.ReplayError(`could not save the result to ${opts.result} (${e.code || e.message})`); }
+    };
+  }
+  let result;
+  try { result = await replay.runReplay(set, { log, prior, save }); }
+  catch (e) {
+    if (!(e instanceof replay.ReplayError)) throw e;
+    process.stderr.write(`replay: stopped: ${e.message}\n`);
+    return 3;
+  }
   const report = replay.passBarReport(result);
   fs.mkdirSync(path.dirname(opts.out), { recursive: true });
   fs.writeFileSync(opts.out, JSON.stringify(report, null, 2) + '\n');
@@ -134,4 +206,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, privacyRefusal, isInside, vaultRoot, main, REPO_ROOT };
+module.exports = { parseArgs, privacyRefusal, isInside, vaultRoot, writeFileWhole, main, REPO_ROOT };

@@ -64,6 +64,21 @@ assert(f.all((n) => n.className === 'mk-verdict mk-verdict-ready').length === 1,
 const nf = C.buildInFocusCard(doc, Object.assign({ state: 'finished', verdict: 'NOT READY: waiting for Codex\'s pass' }, base), {});
 assert(nf.all((n) => n.className === 'mk-verdict').length === 1, 'a NOT READY line is shown without the ready style');
 
+process.stdout.write('\na pane that is not working (#872)\n');
+{
+  const chipOf = (card) => card.all((n) => typeof n.className === 'string' && n.className.startsWith('mk-chip'))[0];
+  const qd = C.buildInFocusCard(doc, Object.assign({ state: 'working', queued: true, word: 'Status unknown' }, base), {});
+  eq(chipOf(qd).textContent, 'Status unknown', 'the chip says the node\'s own word');
+  assert(!chipOf(qd).textContent.includes('Working'), 'never "Working"');
+  eq([chipOf(qd).className, chipOf(qd).getAttribute('data-token')], ['mk-chip mk-chip-idle', 'status-idle'], 'in the queued colour');
+  eq(qd.getAttribute('data-queued'), 'true', 'the card says it is queued');
+  eq(labels(qd).slice(0, 5), ['Peek', 'Ask Mako', 'Open pane', 'Pause', 'Interrupt (Esc)'], 'it keeps the working layout\'s buttons (brief 4.4 has no queued layout)');
+  eq(chipOf(C.buildInFocusCard(doc, Object.assign({ state: 'working', queued: true }, base), {})).textContent, 'Queued', 'with no word, it says Queued');
+  eq(chipOf(C.buildInFocusCard(doc, Object.assign({ state: 'working', queued: true, word: 'x'.repeat(200) }, base), {})).textContent.length, 60, 'a long word is cut to 60 characters');
+  eq(chipOf(C.buildInFocusCard(doc, Object.assign({ state: 'working', queued: 'yes', word: 'Queued' }, base), {})).textContent, 'Working', 'only queued: true counts');
+  eq(chipOf(C.buildInFocusCard(doc, Object.assign({ state: 'finished', queued: true, word: 'Queued' }, base), {})).textContent, 'Finished', 'queued changes only the working layout');
+}
+
 process.stdout.write('\nproperties, untrusted text and refusals\n');
 const names = q.all((n) => n.tagName === 'DT').map((n) => n.textContent);
 eq(names, ['Held by', 'Repo', 'Role', 'Model', 'Authority', 'Branch', 'Elapsed', 'Latest'], 'the properties in the brief\'s order');

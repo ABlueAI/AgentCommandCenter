@@ -63,6 +63,11 @@ one row each, with the role, the folder and when Mako closed:
 - **Start fresh** opens the same role in the same folder with a new conversation.
 - **Not now** (or **Dismiss**, on a row whose folder is gone) stops offering them.
 
+So the offer isn't missed on another screen, a banner at the top of every screen and tab ("Mako
+closed with Claude panes open.") says how many panes can be resumed, such as "1 pane to resume".
+Its button opens the list with the first Resume button focused. Rows whose folder is gone aren't
+counted, and the banner goes once every row is answered.
+
 Only the newest batch is offered: all the panes from the last time Mako closed with Claude panes
 open. Older ones are not offered again. A resumed pane is recorded again under the same session ID
 (Claude Code keeps it when resuming), so if it is still open the next time Mako closes, it is

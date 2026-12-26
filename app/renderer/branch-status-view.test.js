@@ -52,6 +52,7 @@ for (const [label, res, reason] of [
   ['not authorized', { ok: false, error: 'not-authorized' }, /not in Mako’s list of repos and worktrees/],
   ['a launcher-check reason', { ok: false, error: 'forbidden-char' }, /a character Mako refuses/],
   ['listing failed', { ok: false, error: 'enumeration-failed', detail: 'git-worktree-list C:\\r: fatal' }, /could not list the repos[^\n]*\ngit-worktree-list/],
+  ['a folder Mako is removing', { ok: false, error: 'agent-being-removed' }, /Mako is removing this agent/],
   ['unknown reason', { ok: false, error: 'something-new' }, /something-new/],
   ['no answer', undefined, /no answer/],
   ['ok but a count missing', { ok: true, head: 'b', staged: 0 }, /could not read/],

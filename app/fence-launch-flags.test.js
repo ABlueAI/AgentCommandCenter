@@ -36,7 +36,10 @@ const roles = [...fencedRoles[1].matchAll(/'([^']+)'/g)].map((match) => match[1]
 assert.ok(roles.includes('web-scout') && roles.includes(pageReaderMod.ROLE));
 const VALID_ROLE_NAMES = new Set([...roles, 'builder', 'reviewer']);
 const rawBuild = vm.runInNewContext(main.slice(start, end) + '\nbuildAgentCommand;', {
+  connectorLaunch: require('./connector-launch'),
   sessionMemoryMod: require('./session-memory'),
+  ROLE_ARG_ENV: 'MAKO_LAUNCH_ROLE_ARG',
+  ROLE_SETTINGS_ENV: 'MAKO_LAUNCH_ROLE_SETTINGS',
   AGENT_CMD: { claude: 'claude', codex: 'codex' },
   VALID_ROLES: VALID_ROLE_NAMES,
   VALID_MODELS: new Set(),
@@ -49,7 +52,9 @@ const rawBuild = vm.runInNewContext(main.slice(start, end) + '\nbuildAgentComman
   openingPromptArg: require('./opening-prompt').openingPromptArg,
 });
 // The Page Reader's per-launch MCP config path is pty-start's seventh argument (Codex review of #687).
-const build = (opts, launch, webFetch) => rawBuild(opts, launch, webFetch, undefined, undefined, undefined, path.join(__dirname, 'fixture-mcp.json'));
+// S96: pty-start hands every Claude launch an apps-off definition (main.js appsOffDefinition).
+const OFF_DEF = Object.freeze({ ok: true, roleArg: null, settingsArg: 'apps-off', appsOff: true, appsOffFlags: ['--strict-mcp-config'] });
+const build = (opts, launch, webFetch, definition = OFF_DEF) => rawBuild(opts, launch, webFetch, undefined, undefined, definition, path.join(__dirname, 'fixture-mcp.json'));
 
 function rules(command, flag) {
   const matches = [...command.matchAll(new RegExp(' --' + flag + ' ([\\s\\S]*?)(?= --|$)', 'g'))];
@@ -106,8 +111,30 @@ test('S79: every Claude pane carries the safe-phrase deny rules in its one --dis
   }
   // An opening prompt is never swallowed by the list.
   const withPrompt = build({ initialPrompt: 'Read the plan' }, { kind: 'role', role: 'builder', fenced: false });
-  assert.ok(/ --disallowedTools '[^']+' --agent builder "Read the plan"$/.test(withPrompt), withPrompt);
+  assert.ok(/ --disallowedTools '[^']+' --agent builder "Read the plan" --strict-mcp-config --settings \$env:MAKO_LAUNCH_ROLE_SETTINGS$/.test(withPrompt), withPrompt);
   assert.equal(build({ cli: 'codex' }, { kind: 'cli', cli: 'codex' }).includes('disallowedTools'), false, 'a Codex pane has no Claude deny list');
+});
+
+test('S96: every Claude launch the builder makes has apps off, and one without the switches refuses', () => {
+  const launches = [
+    ...[...VALID_ROLE_NAMES].map((role) => ({ kind: 'role', role, fenced: roles.includes(role) })),
+    { kind: 'cli', cli: 'claude' },
+    { kind: 'cli', cli: 'claude', permissionMode: 'auto' },
+  ];
+  for (const launch of launches) {
+    const command = build({}, launch, controlledWebFetchLaunch({ fenced: launch.fenced === true, role: launch.role || null, controlled: false }));
+    assert.equal([...command.matchAll(/ --strict-mcp-config(?= |$)/g)].length, 1, `${launch.role || launch.cli}: exactly one --strict-mcp-config (${command})`);
+    assert.equal([...command.matchAll(/ --settings /g)].length, 1, `${launch.role || launch.cli}: exactly one --settings (${command})`);
+    assert.ok(command.includes(' --settings $env:MAKO_LAUNCH_ROLE_SETTINGS'), `${launch.role || launch.cli}: the settings come from main's own variable`);
+    for (const missing of [null, { ok: true }, { ...OFF_DEF, appsOff: false }, { ...OFF_DEF, settingsArg: '' }, { ...OFF_DEF, appsOffFlags: undefined }]) {
+      assert.throws(() => build({}, launch, null, missing), /apps-off settings missing/, `${launch.role || launch.cli}: no apps-off definition refuses`);
+    }
+  }
+  // A Codex, Gemini or shell pane starts no Claude Code, so it gets no Claude flags at all.
+  assert.equal(build({ cli: 'codex' }, { kind: 'cli', cli: 'codex' }, null, null), 'codex');
+  assert.equal(build({}, { kind: 'shell' }, null, null), undefined);
+  // The legacy no-classification call (unit callers only) still adds the strict flag.
+  assert.ok(build({ cli: 'claude' }, null, null, null).includes(' --strict-mcp-config'));
 });
 
 test('current fence docs point to the implemented navigation and path checks', () => {

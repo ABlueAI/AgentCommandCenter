@@ -9,6 +9,12 @@
   so the job's library loading, the native launch, the closed stdin, the nonzero-exit refusal and
   the deadline are all exercised. No network and no real yt-dlp.
 #>
+# The probe tests below time real job and process start-ups against fixed limits (60 s for the
+# closed-stdin case, 25 s for the deadline case). Beside three other suites that start processes of
+# their own, each start-up took 35 to 43 s on CI's Windows runner and failed those limits on PRs that
+# don't touch Video Scout (issue #911), so when run-pester.ps1 runs suites in parallel this one must
+# have the processor to itself, as the account-guard suite does (issue #509).
+# run-pester: run alone
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here 'invoke-duration-probe.ps1')
 . (Join-Path (Split-Path -Parent $here) 'test-fixtures\video-scout-native-stub.ps1')

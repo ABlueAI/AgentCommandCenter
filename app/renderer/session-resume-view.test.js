@@ -33,9 +33,26 @@ const row = (o) => Object.assign({
 
 // describeRow
 {
-  const t = view.describeRow(row(), roleLabel);
-  assert(t.label === 'Builder · repo-fix' && t.detail === 'Mako closed 2026-10-27 10:05 UTC' && t.title === 'D:\\Workspace\\repo-fix' && t.warnings.length === 0,
+  const t = view.describeRow(row(), roleLabel, 'America/New_York');
+  assert(t.label === 'Builder · repo-fix' && t.detail === 'Mako closed 2026-10-27 06:05' && t.title === 'D:\\Workspace\\repo-fix' && t.warnings.length === 0,
     'a builder row reads "Builder · <folder>", when Mako closed, and the full path as its tooltip');
+  // Local time, never UTC (worker D item 3e): a fixed zone each, so the test is the same on every PC.
+  assert(view.localTime('2026-10-27T10:05:00.000Z', 'UTC') === '2026-10-27 10:05'
+    && view.localTime('2026-10-27T10:05:00.000Z', 'Asia/Tokyo') === '2026-10-27 19:05'
+    && view.localTime('2026-12-31T23:30:00.000Z', 'America/Los_Angeles') === '2026-12-31 15:30'
+    && view.localTime('2027-01-01T02:30:00.000Z', 'America/New_York') === '2026-12-31 21:30'
+    && view.localTime('2026-10-27T04:30:00.000Z', 'America/New_York') === '2026-10-27 00:30',
+  'the stop time is shown in the given zone, the date included');
+  {
+    const d = view.describeRow(row(), roleLabel).detail;
+    const at = new Date('2026-10-27T10:05:00.000Z');
+    const pad = (n) => String(n).padStart(2, '0');
+    const own = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
+    assert(!/UTC/.test(d) && d === `Mako closed ${own}`, `with no zone given, the PC's own clock is used (got ${JSON.stringify(d)})`);
+  }
+  assert(view.describeRow(row({ stoppedAt: 'not a time' }), roleLabel).detail === 'Mako closed unknown time'
+    && view.describeRow(row({ stoppedAt: undefined }), roleLabel).detail === 'Mako closed unknown time',
+  'a stop time that is not a time reads "unknown time"');
   assert(view.describeRow(row({ role: null, stopReason: 'unknown' }), roleLabel).label === 'Claude · repo-fix'
     && view.describeRow(row({ stopReason: 'unknown' }), roleLabel).detail.startsWith('Mako stopped unexpectedly'),
   'a bare claude pane reads "Claude", and a crash says so');
@@ -164,6 +181,36 @@ async function testChoices() {
     finish(true);
     await resuming;
     assert(wv.rows().length === 0, 'the pending Resume still completes');
+  }
+
+  // The first screen's "N panes to resume" button follows the offer: its count after every change,
+  // with a row whose folder is gone not counted (it can only be dismissed).
+  {
+    assert(view.countLabel(1) === '1 pane to resume' && view.countLabel(3) === '3 panes to resume', 'the button reads "1 pane to resume" or "N panes to resume"');
+    assert(view.resumableCount(null) === 0 && view.resumableCount([row({ worktreeMissing: true })]) === 0, 'nothing resumable counts zero');
+    const countHost = new Stub('div');
+    const counts = [];
+    const cv = view.create({
+      document: doc, host: countHost, roleLabel,
+      onResume: async () => true, onFresh: async () => true, onDismiss: () => {},
+      onCount: (n) => counts.push(n),
+    });
+    cv.render([row({ sessionId: 'c1' }), row({ sessionId: 'c2' }), row({ sessionId: 'gone', worktreeMissing: true })]);
+    assert(counts[counts.length - 1] === 2, 'two resumable rows and one with no folder count 2');
+    const cbtn = (label) => countHost.all('BUTTON').find((b) => b.textContent === label);
+    await cbtn('Resume').onclick();
+    assert(counts[counts.length - 1] === 1, 'after one Resume the count is 1');
+    cbtn('Not now').onclick();
+    assert(counts[counts.length - 1] === 0, '"Not now" clears the count to 0');
+    const failHost = new Stub('div');
+    const fv = view.create({
+      document: doc, host: failHost, roleLabel,
+      onResume: async () => false, onFresh: async () => true, onDismiss: () => {},
+      onCount: (n) => counts.push(n),
+    });
+    fv.render([row({ sessionId: 'f1' })]);
+    await failHost.all('BUTTON').find((b) => b.textContent === 'Resume').onclick();
+    assert(counts[counts.length - 1] === 1, 'a Resume that fails to start keeps the row counted');
   }
 
   process.stdout.write(`\nsession-resume-view: ${passed} passed, ${failed} failed\n`);

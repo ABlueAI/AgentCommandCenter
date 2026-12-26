@@ -1,0 +1,345 @@
+'use strict';
+// Run: node app/renderer/apps-view.test.js
+//
+// S96: the Connected apps screen (apps-view.js) and the header's apps tag (pane-header.js), with a
+// fake DOM and a fake main. The window sends only the repository to open a pane; labels from main
+// reach the DOM only as text.
+
+const { createAppsView, DRIVE_FOLDER_URL, CONNECTORS_URL, NO_PANE, PANE_CLOSED, PANE_RUNNING } = require('./apps-view');
+const H = require('./pane-header');
+
+let passed = 0, failed = 0;
+function assert(condition, label) {
+  if (condition) { process.stdout.write(`  ✓ ${label}\n`); passed += 1; }
+  else { process.stderr.write(`  ✗ FAIL: ${label}\n`); failed += 1; }
+}
+
+class Element {
+  constructor(tag, id = '') {
+    this.tagName = String(tag).toUpperCase(); this.id = id; this.children = []; this.attributes = {};
+    this.className = ''; this._text = ''; this.value = ''; this.disabled = false; this.checked = false; this.type = '';
+    this.listeners = {};
+  }
+  set textContent(v) { this._text = String(v == null ? '' : v); this.children = []; }
+  get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join('') : this._text; }
+  set innerHTML(_v) { throw new Error('innerHTML is never used'); }
+  setAttribute(n, v) { this.attributes[n] = String(v); }
+  getAttribute(n) { return Object.prototype.hasOwnProperty.call(this.attributes, n) ? this.attributes[n] : null; }
+  appendChild(c) { this.children.push(c); return c; }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  fire(type, event = {}) { for (const fn of this.listeners[type] || []) fn({ preventDefault() {}, ...event }); }
+  walk() { return this.children.flatMap((c) => [c, ...c.walk()]); }
+  querySelectorAll(sel) {
+    if (sel === 'input[type="checkbox"]') return this.walk().filter((e) => e.tagName === 'INPUT' && e.type === 'checkbox');
+    return [];
+  }
+}
+function makeDocument() {
+  const ids = {};
+  for (const [id, tag] of Object.entries({ appsProject: 'div', appsList: 'div', appsDriveLink: 'input', appsPaneOpen: 'button', appsStatus: 'div', appsConnectorsLink: 'button' })) ids[id] = new Element(tag, id);
+  return { ids, getElementById: (id) => ids[id] || null, createElement: (tag) => new Element(tag) };
+}
+const settle = () => new Promise((r) => setImmediate(r));
+const FOLDER = '1AbCdEfGhIjKlMnOpQrStUv';
+
+function harness(over = {}) {
+  const document = makeDocument();
+  const calls = { get: [], save: [], open: [] };
+  const main = {
+    choice: { ok: true, state: 'ok', notice: null, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: true }], driveFolderId: FOLDER },
+    saveResult: null,
+    openResult: { ok: true, id: 5, apps: ['Google Drive'] },
+  };
+  let repo = 'C:\\Projects\\shop';
+  const view = createAppsView({
+    document,
+    api: {
+      get: async (r) => { calls.get.push(r); return main.choice; },
+      save: async (req) => { calls.save.push(req); return main.saveResult || { ok: true, apps: main.choice.apps.map((a) => ({ ...a, ticked: req.apps.includes(a.id) })), driveFolderId: req.driveFolderLink ? FOLDER : null }; },
+    },
+    getRepo: () => repo,
+    openPane: async (r) => { calls.open.push(r); return main.openResult; },
+    log: () => {},
+    ...over,
+  });
+  // index.html starts the controls disabled.
+  document.ids.appsPaneOpen.disabled = true; document.ids.appsDriveLink.disabled = true;
+  view.mount();
+  return { view, document, calls, main, setRepo: (r) => { repo = r; } };
+}
+
+(async () => {
+  {
+    const t = harness();
+    assert(t.document.ids.appsPaneOpen.disabled && t.document.ids.appsDriveLink.disabled, 'mount: the controls stay off until the choice is read');
+    {
+      // Boot can mount after the first refresh: the controls stay on.
+      const lateDoc = makeDocument();
+      lateDoc.ids.appsPaneOpen.disabled = true;
+      const late = createAppsView({ document: lateDoc, api: { get: async () => ({ ok: true, state: 'none', apps: [], driveFolderId: null }), save: async () => ({ ok: true, apps: [] }) },
+        getRepo: () => 'C:\\Projects\\shop', openPane: async () => ({ ok: true }), log: () => {} });
+      await late.refresh();
+      late.mount();
+      assert(!lateDoc.ids.appsPaneOpen.disabled, 'mount: a mount after the first refresh leaves the controls on');
+    }
+    await t.view.refresh();
+    const boxes = t.document.ids.appsList.querySelectorAll('input[type="checkbox"]');
+    assert(boxes.length === 1 && boxes[0].checked && boxes[0].getAttribute('data-app') === 'google-drive', 'refresh: one tick box per known app, ticked as saved');
+    assert(t.document.ids.appsList.textContent === 'Google Drive', 'refresh: the app\'s name');
+    assert(t.document.ids.appsDriveLink.value === DRIVE_FOLDER_URL + FOLDER, 'refresh: the saved folder as a link');
+    assert(t.document.ids.appsProject.textContent === 'For shop' && !t.document.ids.appsPaneOpen.disabled, 'refresh: names the selected project and enables the button');
+
+    // Open: the window sends the repository only.
+    t.document.ids.appsPaneOpen.fire('click');
+    await settle(); await settle();
+    assert(t.calls.open.length === 1 && t.calls.open[0] === 'C:\\Projects\\shop' && t.calls.save.length === 0, 'open: only the repository goes to main, and an unchanged link is not saved again');
+    assert(/Apps pane open/.test(t.document.ids.appsStatus.textContent) && /ok/.test(t.document.ids.appsStatus.className), 'open: the status says the pane is open');
+
+    // An edited link is saved first, then the pane opens.
+    t.document.ids.appsDriveLink.value = `https://drive.google.com/drive/folders/${FOLDER}x`;
+    t.document.ids.appsPaneOpen.fire('click');
+    await settle(); await settle(); await settle();
+    assert(t.calls.save.length === 1 && t.calls.open.length === 2, 'open: an edited link is saved, then the pane opens');
+
+    // A refusal from main is shown in plain words.
+    t.main.openResult = { ok: false, error: 'Claude Code 2.1.300 is older than 2.1.357. Update Claude Code to open the apps pane.' };
+    t.document.ids.appsPaneOpen.fire('click');
+    await settle(); await settle();
+    assert(/older than 2\.1\.357/.test(t.document.ids.appsStatus.textContent) && /error/.test(t.document.ids.appsStatus.className), 'open: main\'s refusal is shown');
+
+    // Unticking saves.
+    boxes[0].checked = false;
+    boxes[0].fire('change');
+    await settle(); await settle();
+    assert(t.calls.save.at(-1).apps.length === 0 && /Apps are off/.test(t.document.ids.appsStatus.textContent), 'tick: unticking saves apps off');
+    // Enter in the link saves.
+    t.document.ids.appsDriveLink.value = FOLDER;
+    t.document.ids.appsDriveLink.fire('keydown', { key: 'Enter' });
+    await settle(); await settle();
+    assert(t.calls.save.at(-1).driveFolderLink === FOLDER, 'link: Enter saves it');
+    // While a save runs, every control is disabled, so a second change can't be made and dropped
+    // (Codex's P2 on PR #750); they come back once main answers.
+    {
+      let finish;
+      const slow = harness({ api: { get: async () => t.main.choice, save: () => new Promise((r) => { finish = r; }) } });
+      await slow.view.refresh();
+      const slowBoxes = slow.document.ids.appsList.querySelectorAll('input[type="checkbox"]');
+      slowBoxes[0].checked = false;
+      slowBoxes[0].fire('change');
+      await settle();
+      assert(slowBoxes[0].disabled && slow.document.ids.appsDriveLink.disabled && slow.document.ids.appsPaneOpen.disabled,
+        'save: the boxes, the link and the button are disabled while a save runs');
+      finish({ ok: true, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }], driveFolderId: FOLDER });
+      await settle(); await settle();
+      assert(!slowBoxes[0].disabled && !slow.document.ids.appsDriveLink.disabled && !slow.document.ids.appsPaneOpen.disabled,
+        'save: the controls come back once main answers');
+    }
+    // A save still waiting for project A when project B is selected never touches B's screen
+    // (Codex's P2 on 8d7e8ee2: B's folder link turned into A's, and B's next save sent A's folder).
+    {
+      const B_FOLDER = '1ZyXwVuTsRqPoNmLkJiHgFe';
+      let finish;
+      const choices = {
+        'C:\\Projects\\shop': { ok: true, state: 'ok', apps: [{ id: 'google-drive', label: 'Google Drive', ticked: true }], driveFolderId: FOLDER },
+        'C:\\Projects\\other': { ok: true, state: 'ok', apps: [{ id: 'google-drive', label: 'Google Drive', ticked: true }], driveFolderId: B_FOLDER },
+      };
+      const sent = [];
+      const two = harness({ api: {
+        get: async (r) => choices[r],
+        save: (req) => { sent.push(req); if (sent.length === 1) return new Promise((r) => { finish = r; }); return Promise.resolve({ ok: true, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: req.apps.length > 0 }], driveFolderId: B_FOLDER }); },
+      } });
+      await two.view.refresh();
+      const boxA = two.document.ids.appsList.querySelectorAll('input[type="checkbox"]')[0];
+      boxA.checked = false;
+      boxA.fire('change');
+      await settle();
+      two.setRepo('C:\\Projects\\other');
+      await two.view.refresh(); await settle();
+      const boxB = two.document.ids.appsList.querySelectorAll('input[type="checkbox"]')[0];
+      assert(!boxB.disabled && two.document.ids.appsDriveLink.value.endsWith(B_FOLDER), 'project change: B gets its own controls and folder while A\'s save waits');
+      finish({ ok: true, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }], driveFolderId: FOLDER });
+      await settle(); await settle();
+      assert(two.document.ids.appsDriveLink.value.endsWith(B_FOLDER) && !/Saved/.test(two.document.ids.appsStatus.textContent),
+        'project change: A\'s late answer leaves B\'s folder link and status alone');
+      boxB.checked = false;
+      boxB.fire('change');
+      await settle(); await settle();
+      assert(sent.length === 2 && sent[1].repo === 'C:\\Projects\\other' && sent[1].driveFolderLink.endsWith(B_FOLDER),
+        'project change: B\'s next save sends B\'s own folder');
+    }
+    // A refused save says why and reads the choice again.
+    t.main.saveResult = { ok: false, error: 'Only your own click in Mako changes which apps a project may use.' };
+    const before = t.calls.get.length;
+    boxes[0].fire('change');
+    await settle(); await settle(); await settle();
+    assert(t.calls.get.length === before + 1, 'save: a refusal reloads the saved choice');
+    assert(/Only your own click/.test(t.document.ids.appsStatus.textContent) && /error/.test(t.document.ids.appsStatus.className),
+      'save: the refusal is still shown after the reload');
+  }
+  {
+    const t = harness();
+    t.main.choice = { ok: true, state: 'damaged', notice: 'The saved apps choice for this project is damaged.', apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }], driveFolderId: null };
+    await t.view.refresh();
+    assert(/damaged/.test(t.document.ids.appsStatus.textContent) && /warn/.test(t.document.ids.appsStatus.className), 'refresh: a damaged choice says so');
+    t.main.choice = { ok: false, error: 'The apps pane opens only for the project selected in Mako.' };
+    await t.view.refresh();
+    assert(t.document.ids.appsPaneOpen.disabled && /selected in Mako/.test(t.document.ids.appsStatus.textContent), 'refresh: a refused read disables the button');
+    t.setRepo('');
+    await t.view.refresh();
+    assert(t.document.ids.appsPaneOpen.disabled && t.document.ids.appsProject.textContent === 'Select a project first.', 'refresh: no project, no button');
+  }
+  {
+    // Labels from main are text, never markup; an odd id is dropped.
+    const t = harness();
+    t.main.choice = { ok: true, state: 'ok', apps: [{ id: 'google-drive', label: '<img src=x onerror=alert(1)>', ticked: false }, { id: 'Bad Id', label: 'x', ticked: true }], driveFolderId: null };
+    await t.view.refresh();
+    const boxes = t.document.ids.appsList.querySelectorAll('input[type="checkbox"]');
+    assert(boxes.length === 1 && t.document.ids.appsList.textContent === '<img src=x onerror=alert(1)>', 'render: labels are plain text; a malformed id is skipped');
+  }
+
+  // ---- Blue's first use, in his order (2026-12-22): tick first, then paste, then Open -------------
+  {
+    const t = harness();
+    t.main.choice = { ok: true, state: 'none', notice: null, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }], driveFolderId: null };
+    await t.view.refresh();
+    assert(/in any order/.test(t.document.ids.appsStatus.textContent), 'first use: a new project says the three steps work in any order');
+    const [box] = t.document.ids.appsList.querySelectorAll('input[type="checkbox"]');
+    box.checked = true; box.fire('change');
+    await settle(); await settle();
+    assert(box.checked && t.calls.save.length === 0, 'first use: ticking Google Drive before the link keeps the tick and sends nothing yet');
+    assert(/^Next: paste the link/.test(t.document.ids.appsStatus.textContent) && !/error/.test(t.document.ids.appsStatus.className),
+      'first use: the screen says the next step, not a red refusal');
+    t.document.ids.appsPaneOpen.fire('click');
+    await settle(); await settle();
+    assert(t.calls.open.length === 0 && t.calls.save.length === 0 && /^Next: paste the link/.test(t.document.ids.appsStatus.textContent),
+      'first use: Open before the link says the next step and opens nothing');
+    t.document.ids.appsDriveLink.value = `https://drive.google.com/drive/folders/${FOLDER}`; // pasted, no Enter
+    t.document.ids.appsPaneOpen.fire('click');
+    for (let i = 0; i < 5; i += 1) await settle();
+    assert(t.calls.save.length === 1 && t.calls.save[0].apps.join() === 'google-drive' && t.calls.save[0].driveFolderLink.endsWith(FOLDER),
+      'first use: Open saves the tick and the pasted link together');
+    assert(t.calls.open.length === 1 && /Apps pane open/.test(t.document.ids.appsStatus.textContent), 'first use: then the pane opens');
+  }
+  // The other order: paste first, then tick, then Open.
+  {
+    const t = harness();
+    t.main.choice = { ok: true, state: 'none', notice: null, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }], driveFolderId: null };
+    await t.view.refresh();
+    t.document.ids.appsDriveLink.value = `https://drive.google.com/drive/folders/${FOLDER}`;
+    const [box] = t.document.ids.appsList.querySelectorAll('input[type="checkbox"]');
+    box.checked = true; box.fire('change');
+    for (let i = 0; i < 4; i += 1) await settle();
+    assert(t.calls.save.length === 1 && t.calls.save[0].apps.join() === 'google-drive', 'other order: paste then tick saves both');
+    t.document.ids.appsPaneOpen.fire('click');
+    for (let i = 0; i < 4; i += 1) await settle();
+    assert(t.calls.open.length === 1 && t.calls.save.length === 1, 'other order: Open opens without saving again');
+  }
+  // The screen's two lines about the Google account (index.html).
+  {
+    const html = require('fs').readFileSync(require('path').join(__dirname, 'index.html'), 'utf8');
+    assert(/id="appsDriveFirst"[^>]*>First link Google Drive in your Claude account: <button id="appsConnectorsLink"[^>]*>claude\.ai\/customize\/connectors<\/button>/.test(html),
+      'screen: says Google Drive must be linked in Claude first, with the address as a link');
+    // Below the Agents block (Mako main's test, 2026-12-23), so "+ New" stays where it was.
+    assert(html.indexOf('id="newAgent"') !== -1 && html.indexOf('id="appsTitle"') > html.indexOf('id="agentList"')
+      && html.indexOf('id="quickLinksTitle"') < html.indexOf('id="newAgent"'), 'screen: Connected apps sits below the Agents block');
+    assert(/id="appsDriveAccount"[^>]*>Link the agents' own Google account there, not yours: the pane can read everything in the linked account\.</.test(html),
+      'screen: says to link the agents\' own Google account, because the pane can read everything in it');
+    const shown = ['appsDriveFirst', 'appsDriveAccount', 'appsProject'].map((id) => {
+      const m = new RegExp(`id="${id}"[^>]*>([^<]*)<`).exec(html);
+      return m ? m[1] : '';
+    });
+    assert(shown.every((t) => !/checks|verif/i.test(t)), 'screen: never says Mako checks which account is linked');
+  }
+
+  // ---- off means off, and the screen says whether a pane is open (Mako main's test, 2026-12-23) ----
+  {
+    const closedCalls = [];
+    const t = harness({ closePanes: (ids) => closedCalls.push(ids) });
+    await t.view.refresh();
+    assert(t.document.ids.appsStatus.textContent === NO_PANE, 'screen: a ticked app with no apps pane open says no pane has it (after a restart too)');
+    t.main.openResult = { ok: true, id: 'pty5', apps: ['Google Drive'] };
+    await t.view.open();
+    assert(/Apps pane open/.test(t.document.ids.appsStatus.textContent), 'screen: an open pane says so');
+    await t.view.refresh();
+    assert(/Apps pane open/.test(t.document.ids.appsStatus.textContent), 'screen: a refresh with the pane still open keeps saying so');
+    t.main.saveResult = { ok: true, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }], driveFolderId: null, closedPanes: ['pty5'] };
+    t.document.ids.appsList.walk().find((e) => e.type === 'checkbox').checked = false;
+    await t.view.save();
+    assert(closedCalls.length === 1 && closedCalls[0].join() === 'pty5', 'off: the tiles of the panes main closed are closed');
+    assert(t.document.ids.appsStatus.textContent === 'Saved. Apps are off for this project, and its open apps pane was closed.',
+      'off: unticking the last app says the open pane was closed');
+    assert(!t.view.paneClosed('pty5'), 'off: a pane main closed is no longer counted as open');
+  }
+  {
+    const t = harness();
+    await t.view.refresh();
+    t.main.openResult = { ok: true, id: 'pty6', apps: ['Google Drive'] };
+    await t.view.open();
+    assert(t.view.paneClosed('pty6') && t.document.ids.appsStatus.textContent === `${PANE_CLOSED} ${NO_PANE}`,
+      'screen: closing the last apps pane says its apps are off, never "Apps pane open"');
+    assert(!t.view.paneClosed('pty6') && !t.view.paneClosed('pty99'), 'screen: a pane closed twice, or never an apps pane, changes nothing');
+  }
+  {
+    // Review run 9's lows: a reloaded window has lost the tile of a pane main still runs, and a
+    // link-only save with a pane open says the open pane keeps what it started with.
+    const t = harness();
+    t.main.choice = { ...t.main.choice, paneOpen: true };
+    await t.view.refresh();
+    assert(t.document.ids.appsStatus.textContent === PANE_RUNNING, 'screen: after a reload, a pane main still runs is named, never "no apps pane is open"');
+    t.main.choice = { ...t.main.choice, paneOpen: false };
+    t.main.openResult = { ok: true, id: 'pty7', apps: ['Google Drive'] };
+    await t.view.open();
+    t.main.saveResult = { ok: true, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: true }], driveFolderId: 'ZyXwVuTsRqPoNmLkJiHg', closedPanes: [] };
+    t.document.ids.appsDriveLink.value = `${DRIVE_FOLDER_URL}ZyXwVuTsRqPoNmLkJiHg`;
+    await t.view.save();
+    assert(t.document.ids.appsStatus.textContent === 'Saved. The open apps pane keeps the apps and Drive folder it started with; open a new one to use the change.',
+      'screen: a save that changes only the folder link, with a pane open, says the pane keeps the folder it started with');
+  }
+  {
+    const opened = [];
+    const t = harness({ openLink: async (url) => { opened.push(url); return { ok: true }; } });
+    t.document.ids.appsConnectorsLink.fire('click');
+    await settle();
+    assert(opened.length === 1 && opened[0] === CONNECTORS_URL && CONNECTORS_URL === 'https://claude.ai/customize/connectors', 'screen: the connectors address opens in the browser on a click');
+    const bad = harness({ openLink: async () => ({ ok: false }) });
+    bad.document.ids.appsConnectorsLink.fire('click');
+    await settle(); await settle();
+    assert(/couldn't open the link/.test(bad.document.ids.appsStatus.textContent), 'screen: a link that won\'t open says so');
+  }
+
+  // ---- the header tag -----------------------------------------------------------------------------
+  {
+    const off = H.describeAppsTag({ startsClaude: true });
+    assert(off.text === 'apps off' && /apps-off/.test(off.cls), 'header: a pane that starts Claude Code says "apps off"');
+    // Blue's first use, 2026-12-22: Codex panes said "apps off", though Mako turns nothing off there.
+    assert(H.describeAppsTag({}) === null && H.describeAppsTag({ startsClaude: 'yes' }) === null, 'header: a pane that starts no Claude Code gets no apps tag');
+    const sc = H.startsClaude;
+    assert(sc({ cli: 'claude' }) && sc({ role: 'builder', cli: 'claude' }) && sc({ role: 'video-scout', claudeVideoScout: true }),
+      'header: a bare Claude pane, a role and the Claude Video Scout start Claude Code');
+    assert(!sc({ cli: 'codex' }) && !sc({ cli: 'gemini' }) && !sc({ cli: null }) && !sc({}) && !sc({ role: 'video-scout', videoScout: true }),
+      'header: Codex, Gemini, a shell and the Gemini Video Scout do not (no "apps off" there)');
+    {
+      const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+      assert(/startsClaude: window\.ccPaneHeader\.startsClaude\(\{ cli, role, videoScout: opts\.videoScout === true, claudeVideoScout: !!claudeVideoScout \}\)/.test(appSrc)
+        && /\.\.\.\(appsTag \? \[appsTag\] : \[\]\)/.test(appSrc), 'header: app.js asks startsClaude and mounts no tag when there is none');
+    }
+    const starting = H.describeAppsTag({ appsPane: true });
+    assert(starting.text === 'apps: starting' && /apps-on/.test(starting.cls), 'header: an apps pane says it is starting');
+    const on = H.describeAppsTag({ appsPane: true, apps: ['Google Drive'] });
+    assert(on.text === 'apps: Google Drive (if linked)', 'header: an apps pane names its apps');
+    assert(H.describeAppsTag({ appsPane: 'true', apps: ['Google Drive'], startsClaude: true }).text === 'apps off', 'header: only a strict apps pane shows apps on');
+    const tag = new Element('span'); tag.className = 'pane-tag apps-tag apps-on'; tag.textContent = 'apps: starting';
+    const head = { querySelector: (sel) => (sel === '.apps-tag' ? tag : null) };
+    assert(H.markApps(head, ['Google Drive']) && tag.textContent === 'apps: Google Drive (if linked)' && /apps-on/.test(tag.className), 'header: main\'s answer names the apps');
+    assert(H.markApps(head, []) && tag.textContent === 'apps off' && /apps-off/.test(tag.className), 'header: no apps from main reads "apps off"');
+    assert(H.markApps(head, ['a\u001b[31mb']) && tag.textContent === 'apps: a [31mb (if linked)', 'header: control characters never reach the tag');
+  }
+
+  process.stdout.write(`\napps-view: ${passed} passed, ${failed} failed\n`);
+  process.exit(failed ? 1 : 0);
+})().catch((e) => {
+  failed += 1;
+  process.stderr.write(`  ✗ FAIL: threw ${e && e.stack}\n`);
+  process.stdout.write(`\napps-view: ${passed} passed, ${failed} failed\n`);
+  process.exit(1);
+});

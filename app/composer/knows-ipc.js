@@ -16,12 +16,18 @@
 //                          it is not in main.js's SETTING_KEYS)
 //   topics-phrase(text) -> "new topic: ..." / "close topic ..." typed by Blue (topics.js)
 //
+// Each open topic's sessions carry their state as Mako's start-up read it (`ledger`, topics.js
+// withLedger over S76's recovery card, d.ledger()). A recovery card that can't be read is named on
+// the topic (and logged once), never shown as "not on the card"; one read from a log with torn or
+// corrupt records carries their count, so a missing session isn't stated as "was not running".
+//
 // A refusal is returned with its reason and logged once per reason and detail (the panel polls, so a
 // repeat of the same refusal is not logged again; a new detail is), never thrown
 // at the page, so the panel always has something to show. Pure apart from the injected calls;
 // main.js wires it (knows-ipc.test.js).
 
 const { obsidianUri } = require('./vault-knows');
+const { withLedger } = require('./topics');
 const { sliceWhole } = require('../slice-whole');
 
 const REPO_DECISIONS_URL = 'https://github.com/ABlueAI/AgentCommandCenter/blob/main/docs/DECISIONS.md';
@@ -73,6 +79,37 @@ function createKnowsIpc(deps) {
     }
   }
 
+  // The recovery card's rows for withLedger. No ledger dep, a card the start-up couldn't read, or a
+  // ledger call that throws -> { ok: false, reason }, which the panel names on each topic.
+  function ledgerTasks() {
+    const refuse = (reason) => {
+      note('knows-read', { ok: false, reason: 'ledger-unreadable', detail: reason });
+      return { ok: false, reason };
+    };
+    if (typeof d.ledger !== 'function') return refuse('the restart record is not wired');
+    try {
+      const r = d.ledger();
+      if (r && r.ok === true && Array.isArray(r.tasks)) {
+        return { ok: true, tasks: r.tasks, problems: Number.isInteger(r.problems) && r.problems > 0 ? r.problems : 0 };
+      }
+      return refuse(r && typeof r.reason === 'string' ? sliceWhole(r.reason, 200) : 'the restart record could not be read');
+    } catch (e) {
+      return refuse(`the restart record could not be read (${e && e.message ? sliceWhole(e.message, 160) : 'unknown'})`);
+    }
+  }
+  // Adds `ledger` to every open topic that lists sessions: { ok: true, sessions: withLedger(...) }
+  // or { ok: false, reason }. A closed topic or one with no sessions gets none.
+  function withSessions(list) {
+    if (!list || list.ok !== true || !Array.isArray(list.topics)) return list;
+    if (!list.topics.some((t) => t && t.state !== 'done' && Array.isArray(t.sessions) && t.sessions.length)) return list;
+    const l = ledgerTasks();
+    const topics = list.topics.map((t) => {
+      if (!t || t.state === 'done' || !Array.isArray(t.sessions) || !t.sessions.length) return t;
+      return { ...t, ledger: l.ok ? { ok: true, sessions: withLedger(t, l.tasks), problems: l.problems } : { ok: false, reason: l.reason } };
+    });
+    return { ...list, topics };
+  }
+
   // S84's job states. A missing or throwing job module is named, never shown as "no brief yet".
   function dailyStatus() {
     if (!d.daily || typeof d.daily.status !== 'function') return { ok: false, reason: 'daily-notes-missing' };
@@ -92,7 +129,7 @@ function createKnowsIpc(deps) {
     return guarded('knows-read', () => {
       if (what === 'daily') return { ok: true, daily: dailyStatus() };
       // Each topic's Open button opens its note, so the links the list shows are served.
-      const topics = d.knows.serveTopicLinks(d.topics.list());
+      const topics = withSessions(d.knows.serveTopicLinks(d.topics.list()));
       if (what === 'topics') return { ok: true, topics };
       const knows = d.knows.overview();
       if (!knows.ok) return knows; // the vault itself: "vault not readable" with the path and reason

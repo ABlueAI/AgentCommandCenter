@@ -5,8 +5,17 @@
   Removes the sibling folder ..\<repo>-<task>, but only when:
     - the worktree has no uncommitted changes and no untracked files, and
     - every commit in it is on a remote branch.
-  Files Git ignores (build output, node_modules, a local .env) are not checked and are deleted with
-  the folder, as Git's own `worktree remove` does.
+  Files Git ignores (build output, node_modules, a local .env) are not checked here and are deleted
+  with the folder, as Git's own `worktree remove` does. When Mako runs it, Mako refuses first
+  (app/agent-remove.js, checkOldAgentFolder): any ignored file other than packages, caches and logs,
+  a lock, and an open Mako pane; and it passes -IgnoredDigest, so this script refuses (code 3) when
+  Git's list of ignored paths changed after that check. A link or junction inside the folder that Git
+  doesn't track (such as a node_modules junction to the main copy) is cut first, on its own and
+  never followed, so the files it points at stay (issue #810). A worktree that Git itself won't
+  remove because of submodules (a checked-out submodule, or a `modules` folder that
+  `git submodule deinit` left in its Git folder) and a folder inside it that holds its own .git
+  (another repository) are refused with code 3 before any link is cut, and a folder that is itself
+  a junction or link is refused before Git runs in it.
   If either check finds work, or a check cannot run, nothing is removed: the script writes one
   plain-words reason to stderr, naming the counts, and exits with code 3 (a check that cannot run
   throws, exit code 1). There is no force option: Git's own `worktree remove` runs without its
@@ -18,7 +27,13 @@
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Task,
-    [string]$GitExe = "git"
+    [string]$GitExe = "git",
+    # Mako passes the SHA-256 of the paths Git ignores, as app/agent-remove.js read them when it
+    # refused the files it won't delete (ignoredDigest). Right before the first link is cut, this
+    # script reads them again and refuses if they changed, so a file saved meanwhile is not deleted.
+    [string]$IgnoredDigest = '',
+    # How many ignored paths Mako saw, named in the refusal when the digests differ.
+    [int]$IgnoredCount = -1
 )
 $ErrorActionPreference = "Stop"
 
@@ -31,6 +46,10 @@ if ($Task -cmatch '^(con|prn|aux|nul|com[0-9]|lpt[0-9])\z') {
     throw "Task name '$Task' is a Windows reserved device name, so Git cannot create the branch agent/$Task. Choose another name."
 }
 
+if ($IgnoredDigest -and $IgnoredDigest -cnotmatch '^[0-9a-f]{64}\z') {
+    throw "IgnoredDigest must be 64 lowercase hex characters, so nothing was removed."
+}
+
 $repoRoot = (& $GitExe rev-parse --show-toplevel 2>$null)
 if ($LASTEXITCODE -ne 0 -or -not $repoRoot) { throw "Not inside a git repository. cd into your project repo first." }
 
@@ -38,6 +57,11 @@ $repoName     = Split-Path $repoRoot -Leaf
 $worktreePath = Join-Path (Split-Path $repoRoot -Parent) "$repoName-$Task"
 
 if (-not (Test-Path $worktreePath)) { throw "No worktree found at: $worktreePath" }
+# The agent's folder itself must be a real folder, not a junction or link: Git and the link walk below
+# would otherwise act on whatever it points at.
+if (((Get-Item -LiteralPath $worktreePath -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+    throw "Not removed: $worktreePath is itself a junction or link, not a worktree folder, so nothing was removed. Remove the link itself with: cmd /c rmdir `"$worktreePath`""
+}
 
 # The worktree's files are written by an agent, so Git must not be steered from inside it. Two guards:
 #  1. The worktree must belong to THIS repository: its common Git directory must be the repository's
@@ -81,8 +105,137 @@ if ($dirtyCount -gt 0 -or $unpushedCount -gt 0) {
     exit 3
 }
 
+# Links inside the folder that Git doesn't track (a packages junction such as node_modules pointing
+# at the main copy, or a symbolic link an agent made): each is cut on its own, never followed, before
+# Git's remove (issue #810). By issue #810's reading of Git for Windows 2.54's notes (not verified
+# here), 2.54 no longer follows a junction when it deletes a work tree; an older Git may follow one
+# and delete the files it points at. The walk never goes
+# inside a link. A link Git tracks is left to Git, which removes the link itself. Any link the dirty
+# check above would have counted (untracked, not ignored) has already stopped the remove, so every
+# link cut here is one Git ignores.
+# `-s` gives each entry as "<mode> <object> <stage><TAB><path>"; mode 160000 is a submodule (a gitlink).
+$trackedLines = @(& $GitExe -c core.fsmonitor=false -C $worktreePath ls-files -s -z)
+if ($LASTEXITCODE -ne 0) { throw "Could not list the worktree's tracked files, so nothing was removed: $worktreePath" }
+$tracked = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+$gitlinks = New-Object 'System.Collections.Generic.List[string]'
+foreach ($entry in (($trackedLines -join '') -split "`0")) {
+    if ($entry -eq '') { continue }
+    $tab = $entry.IndexOf("`t")
+    if ($tab -lt 0) { throw "Could not read the worktree's tracked files, so nothing was removed: $worktreePath" }
+    $entryPath = $entry.Substring($tab + 1)
+    # Only a checked-out submodule (its folder has a `.git`) counts, as in Git: an unpopulated
+    # gitlink, which a plain `git worktree add` leaves, doesn't stop Git's remove (review run 5).
+    if ($entry.StartsWith('160000 ')) {
+        $subGit = Join-Path (Join-Path $worktreePath ($entryPath -replace '/', '\')) '.git'
+        if ([System.IO.File]::Exists($subGit) -or [System.IO.Directory]::Exists($subGit)) { $gitlinks.Add($entryPath) }
+    }
+    [void]$tracked.Add(($entryPath -replace '/', '\'))
+}
+# Git's own remove refuses a worktree that has submodules: a checked-out gitlink in its index, or a
+# `modules` folder in its Git directory, which `git submodule deinit` leaves behind (Git's
+# validate_no_submodules in builtin/worktree.c; review run 4 on PR #821). Refuse on the same
+# condition here, before any link is cut, so a refusal by Git never comes after the cut.
+$modulesDir = (& $GitExe -c core.fsmonitor=false -C $worktreePath rev-parse --path-format=absolute --git-path modules)
+if ($LASTEXITCODE -ne 0 -or -not $modulesDir) { throw "Could not read the worktree's Git directory, so nothing was removed: $worktreePath" }
+if ($gitlinks.Count -gt 0 -or [System.IO.Directory]::Exists(([string]$modulesDir).Trim())) {
+    $named = if ($gitlinks.Count -gt 0) { " ($($gitlinks -join ', '))" } else { '' }
+    # One line, path last, like the refusals above.
+    [Console]::Error.WriteLine(
+        "Not removed: the worktree has Git submodules$named, and Git doesn't remove a worktree with submodules, " +
+        "so nothing was removed or cut. Save any work in them, cut any links in the folder first (cmd /c rmdir on each), " +
+        "then delete the folder and run git worktree prune. Worktree: $worktreePath")
+    exit 3
+}
+$rootFull = [System.IO.Path]::GetFullPath($worktreePath).TrimEnd('\', '/')
+$links = New-Object 'System.Collections.Generic.List[System.IO.FileSystemInfo]'
+$nestedRepos = New-Object 'System.Collections.Generic.List[string]'
+try {
+    $pending = New-Object 'System.Collections.Generic.Stack[System.IO.DirectoryInfo]'
+    $pending.Push((New-Object System.IO.DirectoryInfo $rootFull))
+    while ($pending.Count -gt 0) {
+        foreach ($item in $pending.Pop().GetFileSystemInfos()) {
+            $relative = $item.FullName.Substring($rootFull.Length).TrimStart('\', '/')
+            if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                if (-not $tracked.Contains($relative)) { $links.Add($item) }
+            } elseif ($item -is [System.IO.DirectoryInfo] -and $relative -ne '.git') {
+                # A folder with its own `.git` is a submodule Git checked out, or another repository.
+                # The parent's ls-files lists none of its files, so its tracked links would look
+                # untracked here: refuse below, before anything is cut (Codex's P2 on 8dcbc61).
+                $innerGit = Join-Path $item.FullName '.git'
+                if ([System.IO.File]::Exists($innerGit) -or [System.IO.Directory]::Exists($innerGit)) { $nestedRepos.Add($relative) }
+                else { $pending.Push($item) }
+            }
+        }
+    }
+} catch {
+    throw "Could not check the worktree for links, so nothing was removed: $worktreePath ($($_.Exception.Message))"
+}
+if ($nestedRepos.Count -gt 0) {
+    # One line, path last, like the refusal above. A folder with its own `.git` that is no submodule
+    # (an ignored clone) is refused as well: its links can't be told apart from its tracked files.
+    [Console]::Error.WriteLine(
+        "Not removed: the worktree has another repository inside it ($($nestedRepos -join ', ')), " +
+        "so nothing was removed or cut. Move that folder out of the worktree, then remove the worktree again. Worktree: $worktreePath")
+    exit 3
+}
+if ($IgnoredDigest) {
+    # The ignored paths again, in Git's order, as app/agent-remove.js read them (readStatus): read as
+    # UTF-8, so a non-ASCII name hashes the same. A difference refuses, never deletes.
+    $previousEncoding = [Console]::OutputEncoding
+    # If UTF-8 can't be set (no console), a non-ASCII name hashes differently and the check below
+    # refuses: never a deletion. The refusal then says the encoding could not be set.
+    $encodingNote = ''
+    try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false }
+    catch { $encodingNote = " (PowerShell could not read Git's output as UTF-8, so a name with non-English letters may differ only in how it was read: $($_.Exception.Message))" }
+    try {
+        $ignoredLines = @(& $GitExe -c core.fsmonitor=false -C $worktreePath status --porcelain=v1 -z --untracked-files=all --ignored=matching --ignore-submodules=all)
+        $ignoredExit = $LASTEXITCODE
+    } finally {
+        # Putting the old encoding back can fail the same way; the script ends soon after either way.
+        try { [Console]::OutputEncoding = $previousEncoding } catch { }
+    }
+    if ($ignoredExit -ne 0) { throw "Could not check the worktree for files Git ignores, so nothing was removed: $worktreePath" }
+    # PowerShell splits native output into lines, so a newline in a name is put back with -join.
+    $ignoredPaths = @((($ignoredLines -join "`n") -split "`0") | Where-Object { $_.StartsWith('!! ') } | ForEach-Object { $_.Substring(3) })
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $hash = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes(($ignoredPaths -join "`n"))) } finally { $sha.Dispose() }
+    $seenDigest = -join ($hash | ForEach-Object { $_.ToString('x2') })
+    if ($seenDigest -cne $IgnoredDigest) {
+        # One line, path last, like the refusals above.
+        # What the script sees, so a late save can be told from a difference in reading the names.
+        $shown = @($ignoredPaths | Select-Object -First 3) -join ', '
+        if ($ignoredPaths.Count -gt 3) { $shown += ", and $($ignoredPaths.Count - 3) more" }
+        if (-not $shown) { $shown = 'none' }
+        $sawText = if ($IgnoredCount -ge 0) { "Mako saw $IgnoredCount" } else { 'Mako did not say how many it saw' }
+        [Console]::Error.WriteLine(
+            "Not removed: the files Git ignores in the worktree changed while Mako checked it, so nothing was removed or cut. " +
+            "$sawText; this check sees $($ignoredPaths.Count): $shown.$encodingNote " +
+            "If nothing was saved there and this repeats, remove the folder by hand. Worktree: $worktreePath")
+        exit 3
+    }
+}
+$cut = New-Object 'System.Collections.Generic.List[string]'
+foreach ($link in $links) {
+    try {
+        # Deleting a link deletes the link alone: a directory link with a non-recursive delete (Windows
+        # RemoveDirectory on the link), a file link with a file delete. Neither reads the target.
+        if ($link -is [System.IO.DirectoryInfo]) { [System.IO.Directory]::Delete($link.FullName, $false) }
+        else { [System.IO.File]::Delete($link.FullName) }
+    } catch {
+        $done = if ($cut.Count -gt 0) { " These links were already cut: $($cut -join ', ')." } else { '' }
+        throw ("Could not cut the link $($link.FullName), so Git's remove did not run.$done " +
+            "Remove that link with: cmd /c rmdir `"$($link.FullName)`" (or del for a file link), then run this again. " +
+            "($($_.Exception.Message))")
+    }
+    $cut.Add($link.FullName)
+}
+
 & $GitExe -c core.fsmonitor=false worktree remove $worktreePath
-if ($LASTEXITCODE -ne 0) { throw "Could not remove the worktree." }
+if ($LASTEXITCODE -ne 0) {
+    $done = if ($cut.Count -gt 0) { " Its links were already cut, so recreate any you still need: $($cut -join ', ')." } else { '' }
+    throw "Could not remove the worktree.$done"
+}
+foreach ($path in $cut) { Write-Host "Cut the link $path (its target was left alone)" }
 
 Write-Host "Removed worktree: $worktreePath (files Git ignores, such as build output, were deleted with it)" -ForegroundColor Green
 Write-Host "Branch agent/$Task still exists. When you're sure it's merged, delete it with:" -ForegroundColor Yellow

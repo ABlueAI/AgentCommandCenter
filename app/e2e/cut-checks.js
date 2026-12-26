@@ -5,7 +5,8 @@
 // them (issue #388). Each scenario starts the REAL Mako (app/main.js through the pinned Electron,
 // as S72's first-window smoke does) as the dev copy, drives its real window with Playwright's
 // `_electron.launch`, and checks what Blue would have looked at. The scenarios are in
-// cut-check-scenarios.js; each names the checklist steps it covers.
+// cut-check-scenarios.js; each names the checklist steps it covers, or the plan rows whose "Done
+// when" it checks in the running app.
 //
 // Isolation. Every scenario gets a fresh `mako-e2e-*` temporary folder. isolated-profile.js (loaded
 // with `-r` before main.js) points Electron's appData and home into it, and the child's USERPROFILE,
@@ -62,6 +63,15 @@ function parseArgs(argv) {
     } else throw new Error(`unknown argument: ${a}`);
   }
   return out;
+}
+
+// What a scenario covers: the cut checklist steps it stands in for, or the plan rows whose "Done
+// when" it checks in the running app (S62, D-168's audit).
+function coverage(s) {
+  const parts = [];
+  if (s.steps.length) parts.push(`checklist step${s.steps.length > 1 ? 's' : ''} ${s.steps.join(', ')}`);
+  if (Array.isArray(s.rows) && s.rows.length) parts.push(`plan row${s.rows.length > 1 ? 's' : ''} ${s.rows.join(', ')}`);
+  return parts.join('; ');
 }
 
 // The run's verdict from the scenario results; pure, so app/e2e-cut-checks.test.js checks it.
@@ -217,6 +227,9 @@ function createContext(id, root, opts) {
       if (lo.softwareGl) env.MAKO_E2E_SOFTWARE_GL = '1'; else delete env.MAKO_E2E_SOFTWARE_GL;
       if (lo.fakeMedia) env.MAKO_E2E_FAKE_MEDIA = '1'; else delete env.MAKO_E2E_FAKE_MEDIA;
       if (claudeLog) env.MAKO_E2E_CLAUDE_LOG = claudeLog; else delete env.MAKO_E2E_CLAUDE_LOG;
+      // A scenario may answer GitHub's closed-PR listing from its own fixture file (lo.githubPulls,
+      // isolated-profile.js); without it every api.github.com read is refused.
+      if (lo.githubPulls) env.MAKO_E2E_GITHUB_PULLS = lo.githubPulls; else delete env.MAKO_E2E_GITHUB_PULLS;
       const args = ['-r', PRELOAD, APP_DIR];
       if (instance === 'dev') args.push('--dev-instance');
       if (ctx.cancelled) throw new Error('the scenario timed out; no new launch');
@@ -303,7 +316,7 @@ function createContext(id, root, opts) {
 
 async function runScenario(s, opts) {
   const result = { id: s.id, steps: s.steps, title: s.title, checks: [], error: null, skipped: null };
-  process.stdout.write(`\n${s.id}: ${s.title} (checklist step${s.steps.length > 1 ? 's' : ''} ${s.steps.join(', ')})\n`);
+  process.stdout.write(`\n${s.id}: ${s.title} (${coverage(s)})\n`);
   const skip = typeof s.skipReason === 'function' ? s.skipReason() : null;
   if (skip) { result.skipped = skip; process.stdout.write(`    - skipped: ${skip}\n`); return result; }
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-e2e-'));
@@ -347,7 +360,7 @@ async function main() {
   catch (e) { process.stderr.write(`cut-checks: ${e.message}\n`); process.exit(2); }
   const { SCENARIOS } = require('./cut-check-scenarios.js');
   if (opts.list) {
-    for (const s of SCENARIOS) process.stdout.write(`${s.id}\tsteps ${s.steps.join(', ')}\t${s.title}\n`);
+    for (const s of SCENARIOS) process.stdout.write(`${s.id}\t${coverage(s)}\t${s.title}\n`);
     return 0;
   }
   let chosen = SCENARIOS;
@@ -373,11 +386,14 @@ async function main() {
   return v.ok ? 0 : 1;
 }
 
+// Exported before main() runs: a scenario's run is called before main's first await, so a scenario
+// that reaches this file's exports before its own first await (video-scout-close-cleans-up calls
+// programFiles64() at once) would otherwise find them empty when it runs first, as with --only.
+module.exports = { programFiles64, parseArgs, verdict, oneLine, createContext, runScenario, PRELOAD };
+
 if (require.main === module) {
   main().then((code) => process.exit(code), (e) => {
     process.stderr.write(`cut-checks crashed: ${(e && e.stack) || e}\n`);
     process.exit(1);
   });
 }
-
-module.exports = { programFiles64, parseArgs, verdict, oneLine, createContext, runScenario, PRELOAD };

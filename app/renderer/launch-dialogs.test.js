@@ -113,6 +113,7 @@ function renderer(ipc = {}) {
       ccAgentTokenView: require('./agent-token-view'),
       ccAudioModuleHealth: { createAudioModuleHealth: noop },
       ccQuickLinksView: { createQuickLinksView: noop },
+      ccAppsView: { createAppsView: () => ({ mount: noop, refresh: noop, paneClosed: noop }) },
       ccUsageView: { createUsageView: noop },
       ccPaneMaximize: { createPaneMaximizer: () => ({ handlePaneClosed: noop }) },
       ccClipboardConsumer: require('./clipboard-consumer'),
@@ -789,6 +790,24 @@ test('S19: a saved pause is restored before boot wires a launch control or await
   assert.equal(source.split('connectPauseAll();').length, 2, 'and connected once');
 });
 
+// #836: the pause hold follows the shell's own state. A 'mako-shell-change' event anyone can dispatch,
+// with pausedSince cleared in its detail, lifts nothing while the shell is still paused; Blue's own
+// Resume all click (which changes the shell's state, shell-nav.js onBlueClick) still lifts it.
+test('#836: a forged shell event cannot lift the pause hold; the shell state change does', () => {
+  const app = renderer({});
+  app.run(`
+    globalThis.shellListeners = []; globalThis.pauseCalls = []; globalThis.fakeShellState = { pausedSince: '2026-12-24T10:00:00.000Z' };
+    window.addEventListener = (type, fn) => { if (type === 'mako-shell-change') shellListeners.push(fn); };
+    shell = { getState: () => ({ pausedSince: fakeShellState.pausedSince }), enableSwitch: () => {} };
+    pauseAll = { setPaused: (since, opts) => { pauseCalls.push(since); } };
+    connectPauseAll();
+    for (const fn of shellListeners) fn({ detail: { pausedSince: null } });
+  `);
+  assert.deepEqual(app.run('JSON.stringify(pauseCalls)'), JSON.stringify(['2026-12-24T10:00:00.000Z', '2026-12-24T10:00:00.000Z']), 'the forged event keeps the hold on');
+  app.run(`fakeShellState.pausedSince = null; for (const fn of shellListeners) fn({ detail: { pausedSince: '2026-12-24T10:00:00.000Z' } });`);
+  assert.equal(app.run('pauseCalls[pauseCalls.length - 1]'), null, 'once the shell itself is resumed, the hold lifts, whatever the detail says');
+});
+
 // Codex on 270eeef: in the classic grid, another pane maximized keeps the jump's pane at display:none,
 // so the Needs you chip and F8 give the grid back before focusing it.
 function stripRenderer() {
@@ -825,4 +844,51 @@ test('S19: the Needs you jump keeps a maximize on the same pane, and nothing whe
   assert.equal(app.run("focusPaneFromStrip('pty1')"), true);
   assert.deepEqual(JSON.parse(app.run('JSON.stringify(restores)')), [], 'nothing is restored');
   assert.deepEqual(JSON.parse(app.run('JSON.stringify(focused)')), ['pty2', 'pty1']);
+});
+
+// The first screen's "N panes to resume" button (#resumeBanner; Blue, 2026-12-23: "there is
+// nothing to resume"). Its click must focus a Resume button, never the offer's "Not now".
+function resumeApp() {
+  const app = renderer();
+  app.run('globalThis.logs = []; appendLog = (line) => logs.push(line);');
+  const tab = app.control('.tab[data-tab="terminals"]');
+  let clicks = 0;
+  tab.onclick = () => { clicks++; };
+  tab.click = () => tab.onclick();
+  const host = app.control('#resumeHost');
+  const selectors = new Map();
+  host.querySelector = (sel) => selectors.get(sel) || null;
+  return { app, host, selectors, clicks: () => clicks };
+}
+
+test('the resume banner is hidden at 0 and names the count otherwise', () => {
+  const { app } = resumeApp();
+  app.run('showResumeBanner(0)');
+  assert.equal(app.control('#resumeBanner').hidden, true);
+  assert.equal(app.control('#resumeBannerBtn').textContent, '');
+  app.run('showResumeBanner(1)');
+  assert.equal(app.control('#resumeBanner').hidden, false);
+  assert.equal(app.control('#resumeBannerBtn').textContent, '1 pane to resume');
+  app.run('showResumeBanner(3)');
+  assert.equal(app.control('#resumeBannerBtn').textContent, '3 panes to resume');
+});
+
+test('the resume banner opens Terminals and focuses the first enabled Resume button', () => {
+  const { app, selectors, clicks } = resumeApp();
+  const resume = new Element('button');
+  resume.scrollIntoView = noop;
+  selectors.set('.resume-row button.accent:not([disabled])', resume);
+  assert.equal(app.run('openResumeOffer()'), true);
+  assert.equal(clicks(), 1, 'the Terminals tab button is pressed');
+  assert.equal(resume.focused, true);
+});
+
+test('the resume banner says why when no Resume button can be pressed', () => {
+  const { app, selectors } = resumeApp();
+  selectors.set('.resume-row button.accent', new Element('button'));
+  assert.equal(app.run('openResumeOffer()'), false);
+  assert.match(app.run('logs.join("")'), /\[resume\] a pane is still starting/);
+  selectors.clear();
+  assert.equal(app.run('openResumeOffer()'), false);
+  assert.match(app.run('logs.join("")'), /\[resume\] nothing left to resume/);
 });

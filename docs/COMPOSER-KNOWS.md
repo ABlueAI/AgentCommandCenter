@@ -19,16 +19,25 @@ The app reads the vault from one setting, `vaultDir` in Mako's `settings.json`.
 |---|---|
 | Today's brief | `Mako/Briefs/<YYYY-MM-DD>.md` (local date), written by S84's 7:30 job (docs/COMPOSER-BRIEFS.md). Before it runs the panel says no brief yet. Under it, each job's state: done, late, failed with its reason, or missed |
 | Evening summary | `Mako/Summaries/<YYYY-MM-DD>.md`, written by S84's 22:00 job: today's, else yesterday's |
-| Recent decisions | S48's rollup `Mako/Decisions.md` (`- <date> · <decision> · [[note\|title]]`; struck lines skipped), and the `## <date>: <title>` headings of this repo's docs/DECISIONS.md. Newest first |
-| Recent session notes | `Mako/Tasks/<year-month>/*.md` (S48's task notes), newest first by file name |
+| Recent decisions | S48's rollup `Mako/Projects/<project>/Decisions.md` (`- <date> · <decision> · [[note\|title]]`; struck lines skipped), and the `## <date>: <title>` headings of this repo's docs/DECISIONS.md. Newest first |
+| Recent session notes | `Mako/Projects/<project>/Tasks/<year-month>/*.md` (S48's task notes), newest first by file name |
 | What Mako is unsure of | Bullets under an `## Unsure` heading, and lines that say "not verified", in the 30 newest task notes and every topic note |
 | Search | Plain text, case-insensitive, over every `.md` file in the vault |
 
+`<project>` is the folder S48 files this app's own repository under (D-169, docs/VAULT-MEMORY.md
+"The vault's layout"): the `projects` map's entry for `ABlueAI/AgentCommandCenter` in each PC's
+`vault-memory.json`, else `AgentCommandCenter`. The panel reads no other project's folder for its
+lists. A project folder S48 hasn't written yet shows "No vault notes yet for <project>" in the
+decisions and session-notes sections; a `vault-memory.json` that can't be read, a project name that
+isn't one folder name, or a project folder that is a link or a file shows "can't be read" with the
+reason and is listed under the panel, never shown as an empty list (issue #743). The search still
+covers the whole vault folder Blue chose, as before.
+
 How the reader stays safe:
 
-- **No links followed.** It never follows a symlink or junction: each folder from the vault down to the file is checked, `Mako/` and `Mako/Tasks/` included, and a link it meets is listed under the panel.
+- **No links followed.** It never follows a symlink or junction: each folder from the vault down to the file is checked, `Mako/` and the project's folder and `Tasks/` included, and a link it meets is listed under the panel.
 - **Folders skipped.** It skips dot folders (`.obsidian`, `.git`, `.trash`).
-- **Bounded.** It reads only `.md` files of at most 512 KiB. A search stops at 50 results, 5,000 files, 64 MiB or 800 ms, and says which limit stopped it. The panel's walk of `Mako/Tasks/` stops at 5,000 files or 800 ms and takes the newest folders and notes first, so a limit drops the oldest.
+- **Bounded.** It reads only `.md` files of at most 512 KiB. A search stops at 50 results, 5,000 files, 64 MiB or 800 ms, and says which limit stopped it. The panel's walk of the project's `Tasks/` stops at 5,000 files or 800 ms and takes the newest folders and notes first, so a limit drops the oldest.
 - **Nothing hidden.** A file it can't read is listed under the panel, never skipped silently; past the first ten, the rest are counted.
 - **Links checked.** A line opens only if the panel was shown it. The file is checked again inside the vault's real path, then opened in Obsidian (`obsidian://open?path=`). The repo's decisions log opens at its fixed GitHub URL.
 

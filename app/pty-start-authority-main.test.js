@@ -761,8 +761,8 @@ process.exitCode = 1;
       'and receives the main-issued WebFetch mode `disabled`');
     // The fence hook reaches a fenced pane only through --settings, so the command must name both
     // main-issued variables and the settings must carry the deployed hook as its one PreToolUse hook.
-    assert(cmd.includes('--agents $env:MAKO_LAUNCH_ROLE_ARG --settings $env:MAKO_LAUNCH_ROLE_SETTINGS'),
-      'the fenced command passes the checked role and its hook settings');
+    assert(cmd.includes('--strict-mcp-config --agents $env:MAKO_LAUNCH_ROLE_ARG --settings $env:MAKO_LAUNCH_ROLE_SETTINGS'),
+      'the fenced command passes apps off, the checked role and its hook settings');
     // Undo encodeRoleArg's Windows argv quoting (backslashes doubled before a quote, then an escaped quote).
     const decode = (v) => JSON.parse(String(v).replace(/(\\+)"/g, (m, bs) => '\\'.repeat((bs.length - 1) / 2) + '"'));
     let settings = null;
@@ -772,6 +772,12 @@ process.exitCode = 1;
       && typeof pre[0].hooks[0].command === 'string' && pre[0].hooks[0].command.includes(HOOK_FWD)
       && Object.keys(settings.hooks).join() === 'PreToolUse',
     'the settings carry exactly one PreToolUse hook, the deployed fence hook');
+    // S96: the same one --settings carries the apps-off switches and the safe-phrase rules.
+    assert(settings && settings.disableClaudeAiConnectors === true && settings.syncClaudeAiPlugins === false
+      && !('allowedMcpServers' in settings) && settings.disableAllHooks === false
+      && settings.permissions.deny.includes('Read(//**/mako-safe-phrase.json)')
+      && env.ENABLE_CLAUDEAI_MCP_SERVERS === 'false',
+    'S96: the fenced pane starts with connected apps off (settings switches and the environment switch)');
     let roleDef = null;
     try { roleDef = decode(env.MAKO_LAUNCH_ROLE_ARG); } catch { roleDef = null; }
     assert(roleDef && roleDef['web-scout'] && typeof roleDef['web-scout'].prompt === 'string' && Array.isArray(roleDef['web-scout'].tools),
@@ -810,8 +816,14 @@ process.exitCode = 1;
     const denies = [...cmd.matchAll(/--disallowedTools (\S+)/g)].map((x) => x[1]);
     assert(denies.length === 1 && denies[0] === "'Read(//**/mako-safe-phrase.json),Edit(//**/mako-safe-phrase.json)'",
       'and carries NO fence denials — it is deliberately unfenced; only the safe-phrase file rules (S79)');
-    assert(cmd.indexOf('--settings') === -1 && !('MAKO_LAUNCH_ROLE_SETTINGS' in record.spawnArgs.at(-1).env),
-      'and gets no hook settings');
+    // S96: its one --settings holds only the apps-off switches and the safe-phrase rules, no hook.
+    const bDecode = (v) => JSON.parse(String(v).replace(/(\\+)"/g, (m, bs) => '\\'.repeat((bs.length - 1) / 2) + '"'));
+    let bSettings = null;
+    try { bSettings = bDecode(record.spawnArgs.at(-1).env.MAKO_LAUNCH_ROLE_SETTINGS); } catch { bSettings = null; }
+    assert([...cmd.matchAll(/--settings /g)].length === 1 && bSettings && !('hooks' in bSettings)
+      && bSettings.disableClaudeAiConnectors === true && bSettings.syncClaudeAiPlugins === false
+      && cmd.includes(' --strict-mcp-config ') && record.spawnArgs.at(-1).env.ENABLE_CLAUDEAI_MCP_SERVERS === 'false',
+      'and gets no hook settings, only apps off (S96)');
     const env = record.spawnArgs[record.spawnArgs.length - 1].env;
     assert(cmd.includes('--agents $env:MAKO_LAUNCH_ROLE_ARG')
       && env.MAKO_LAUNCH_ROLE_ARG.includes('sonnet') && !env.MAKO_LAUNCH_ROLE_ARG.includes('opus'),
@@ -834,7 +846,7 @@ process.exitCode = 1;
     assert(!suppliedId.ok && record.ptySpawns === before, 'a renderer-supplied sessionId is refused');
     const started = await startPane(goodEvent, { role: 'builder', cli: 'claude', cwd: REPO });
     assert(started.ok && record.ptySpawns === before + 1, 'a builder pane launches');
-    const m = lastCmd().match(new RegExp("claude --disallowedTools 'Read\\(//\\*\\*/mako-safe-phrase\\.json\\),Edit\\(//\\*\\*/mako-safe-phrase\\.json\\)' --agent builder --agents \\$env:MAKO_LAUNCH_ROLE_ARG --session-id (" + UUID + ')$'));
+    const m = lastCmd().match(new RegExp("claude --disallowedTools 'Read\\(//\\*\\*/mako-safe-phrase\\.json\\),Edit\\(//\\*\\*/mako-safe-phrase\\.json\\)' --agent builder --strict-mcp-config --agents \\$env:MAKO_LAUNCH_ROLE_ARG --settings \\$env:MAKO_LAUNCH_ROLE_SETTINGS --session-id (" + UUID + ')$'));
     assert(m !== null, 'its command ends with a main-minted --session-id UUID');
     const sid = m && m[1];
     let mem = readMem();
@@ -847,7 +859,7 @@ process.exitCode = 1;
     assert(rec && typeof rec.stoppedAt === 'string' && rec.stopReason === 'exited', 'the process exit closes the record as `exited`');
 
     await startPane(goodEvent, { role: null, cli: 'claude', cwd: REPO });
-    const m2 = lastCmd().match(new RegExp("-Command claude --disallowedTools 'Read\\(//\\*\\*/mako-safe-phrase\\.json\\),Edit\\(//\\*\\*/mako-safe-phrase\\.json\\)' --session-id (" + UUID + ')$'));
+    const m2 = lastCmd().match(new RegExp("-Command claude --disallowedTools 'Read\\(//\\*\\*/mako-safe-phrase\\.json\\),Edit\\(//\\*\\*/mako-safe-phrase\\.json\\)' --strict-mcp-config --settings \\$env:MAKO_LAUNCH_ROLE_SETTINGS --session-id (" + UUID + ')$'));
     assert(m2 !== null && m2[1] !== sid, 'a bare claude CLI pane gets its own fresh session ID');
     rec = readMem().records.find((r) => r.sessionId === (m2 && m2[1]));
     assert(rec && rec.role === null && rec.cli === 'claude', 'and is recorded with no role');
@@ -912,7 +924,7 @@ process.exitCode = 1;
     const before = record.ptySpawns;
     const res = await startPane(goodEvent, { role: 'builder', cli: 'claude', cwd: REPO, resumeSessionId: SID });
     assert(res && res.ok === true && record.ptySpawns === before + 1, 'an offered builder session resumes in its folder');
-    assert(lastCmd().endsWith('--agents $env:MAKO_LAUNCH_ROLE_ARG --resume ' + SID) && lastCmd().indexOf('--session-id') === -1,
+    assert(lastCmd().endsWith('--agents $env:MAKO_LAUNCH_ROLE_ARG --settings $env:MAKO_LAUNCH_ROLE_SETTINGS --resume ' + SID) && lastCmd().indexOf('--session-id') === -1,
       'its command ends with --resume <the recorded ID>, and mints no new --session-id');
     let r = readMem().records.find((x) => x.sessionId === SID);
     assert(r && r.paneId === res.id && r.stoppedAt === null && r.stopReason === null && r.startedAt === stopped.startedAt,
@@ -1144,7 +1156,9 @@ process.exitCode = 1;
     const lastCmd = () => record.spawnArgs[record.spawnArgs.length - 1].args.join(' ');
     const sessionSuffix = ' --session-id [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$';
     // A role pane also carries its checked definition, after the mode and any opening prompt.
-    const roleSuffix = String.raw` --agents \$env:MAKO_LAUNCH_ROLE_ARG` + sessionSuffix;
+    // S96: apps off (the strict flag and the one --settings) sits just before the role text.
+    const roleSuffix = String.raw` --strict-mcp-config --agents \$env:MAKO_LAUNCH_ROLE_ARG --settings \$env:MAKO_LAUNCH_ROLE_SETTINGS` + sessionSuffix;
+    const bareSuffix = String.raw` --strict-mcp-config --settings \$env:MAKO_LAUNCH_ROLE_SETTINGS` + sessionSuffix;
     for (const [level, mode] of [['minimum', 'plan'], ['medium', 'acceptEdits'], ['high', 'auto']]) {
       // S79: the safe-phrase file's rules close the level's one deny list.
       const phraseRules = String.raw`Read\(//\*\*/mako-safe-phrase\.json\),Edit\(//\*\*/mako-safe-phrase\.json\)`;
@@ -1160,7 +1174,7 @@ process.exitCode = 1;
       await startPane(goodEvent, { role: null, cli: 'claude', cwd: REPO, authority: level });
       assert(record.ptySpawns === before + 1 && / claude --allowedTools '/.test(' ' + lastCmd()) && lastCmd().indexOf('--permission-mode ' + mode) !== -1,
         `a bare claude pane at ${level} launches with --permission-mode ${mode}`);
-      assert(new RegExp('claude' + toolArgs + ' --permission-mode ' + mode + sessionSuffix).test(lastCmd()),
+      assert(new RegExp('claude' + toolArgs + ' --permission-mode ' + mode + bareSuffix).test(lastCmd()),
         'bare Claude mode ' + mode + ' precedes the final session ID');
     }
     {

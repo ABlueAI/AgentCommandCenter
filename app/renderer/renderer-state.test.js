@@ -35,6 +35,7 @@ class Element {
   set className(value) { this.classes = new Set(value.split(' ')); }
   setAttribute(name, value) { if (name === 'data-act') this.dataset.act = value; (this.attrs ||= {})[name] = value; }
   getAttribute(name) { return this.attrs && name in this.attrs ? this.attrs[name] : null; }
+  removeAttribute(name) { if (this.attrs) delete this.attrs[name]; }
   set innerHTML(value) { this.textContent = value; }
   set textContent(value) {
     this.children = [];
@@ -134,6 +135,7 @@ function setup(overrides = {}, windowExtras = {}) {
     ccAgentList: require('./agent-list'),
     ccBrainStage: require('./brain-stage'),
     ccQuickLinksView: { createQuickLinksView: () => ({ load: noop }) },
+    ccAppsView: { createAppsView: () => ({ mount: noop, refresh: noop, paneClosed: noop }) },
     ccUsageView: { createUsageView: () => ({}) },
     ...windowExtras,
   };
@@ -156,6 +158,7 @@ function setup(overrides = {}, windowExtras = {}) {
     onClaudeVideoScoutEvent: noop,
     onMainError: noop,
     onMainInfo: noop,
+    onWindowAway: noop,
     clipboardWrite: async (text) => { clipboard.push(text); return { ok: true }; },
     ...overrides,
   };
@@ -251,10 +254,12 @@ test('S73 the agent list groups by status, keeps groups closed, and re-renders w
   const prs = deferred();
   const saved = [];
   let prCalls = 0;
+  const removedById = [];
   const env = setup({
     listWorktrees: async () => trees,
     agentPrs: () => { prCalls++; return prs.promise; },
     saveSettings: async (patch) => { saved.push(patch); return { ok: true }; },
+    removeAgent: async (req) => { removedById.push(req); return { ok: true }; },
   });
   await env.evaluate("onRepoChange('R')");
   const list = env.document.querySelector('#agentList');
@@ -266,6 +271,22 @@ test('S73 the agent list groups by status, keeps groups closed, and re-renders w
   assert.equal(live.querySelectorAll('.agent-row').length, 13, 'all 13 live rows are in the list (the rest scroll)');
   assert.equal(grid.children.length, 13, 'the grid shows only live agents');
   assert.match(list.textContent, /“My <b>agent<\/b>”/, 'a typed name shows in quotation marks, as text');
+  // Issue #405: an agent with a record (Mako's own worktrees folder, not <repo>-<task>) can be removed,
+  // from its row and its card, and Remove sends only its id.
+  const namedRow = live.querySelectorAll('.agent-row').find((r) => /My <b>agent/.test(r.textContent));
+  const namedX = namedRow.querySelector('.x');
+  assert.equal(namedX.getAttribute('disabled'), null, 'a recorded agent\'s row has a working Remove');
+  namedX.onclick();
+  assert.notEqual(namedX.getAttribute('disabled'), null, 'Remove is disabled while it runs');
+  namedX.onclick();   // a second click while the first runs sends nothing
+  await nextTurn();
+  const namedCard = grid.querySelectorAll('.card').find((c) => /My <b>agent/.test(c.textContent));
+  const namedRm = namedCard.querySelectorAll('[data-act]').find((b) => b.dataset.act === 'rm');
+  assert.equal(namedRm.getAttribute('disabled'), null, 'and so does its card');
+  namedRm.onclick();
+  await nextTurn();
+  assert.equal(JSON.stringify(removedById), JSON.stringify([{ repo: 'R', id: 'abcdefgh' }, { repo: 'R', id: 'abcdefgh' }]),
+    'Remove sends { repo, id } for a recorded agent, from the row and the card');
   const heads = list.querySelectorAll('.agent-group-head');
   assert.deepEqual(heads.map((h) => h.textContent), ['▸Automatic1', '▸Other apps1'], 'collapsed groups with counts; empty groups are not shown');
   assert.equal(list.querySelectorAll('.agent-group-body').length, 0, 'closed groups render no rows');
@@ -308,7 +329,7 @@ test('S73 a pane-status push moves its agent under "Needs you"', async () => {
   const paneStatus = {
     ccPaneStatus: { onView: (fn) => views.push(fn), onSetupState: noop },
     ccPaneStatusBadge: {
-      createPaneStatusBadge: () => ({ update: () => null }),
+      createPaneStatusBadge: () => ({ update: () => null, updateAndDiff: () => null }),
       createSetupControl: () => ({ render: noop, refresh: async () => ({}) }),
     },
   };
@@ -332,7 +353,7 @@ test('S47 x S73 a rebuilt row and card keep their branch status without a new gi
   const paneStatus = {
     ccPaneStatus: { onView: (fn) => views.push(fn), onSetupState: noop },
     ccPaneStatusBadge: {
-      createPaneStatusBadge: () => ({ update: () => null }),
+      createPaneStatusBadge: () => ({ update: () => null, updateAndDiff: () => null }),
       createSetupControl: () => ({ render: noop, refresh: async () => ({}) }),
     },
   };
@@ -373,7 +394,7 @@ test('S73 a repeated pane-status view rebuilds nothing, and a real change keeps 
   const paneStatus = {
     ccPaneStatus: { onView: (fn) => views.push(fn), onSetupState: noop },
     ccPaneStatusBadge: {
-      createPaneStatusBadge: () => ({ update: () => null }),
+      createPaneStatusBadge: () => ({ update: () => null, updateAndDiff: () => null }),
       createSetupControl: () => ({ render: noop, refresh: async () => ({}) }),
     },
   };
@@ -665,6 +686,21 @@ test('#234 failed repository and agent refreshes are visible', async () => {
   await env.evaluate('refreshAgents()');
   assert.match(list.textContent, /No agents yet/, 'the next successful refresh clears the failure');
   assert.match(grid.textContent, /No active agents/);
+
+  // Worker F queue item 8: a failure after a good list keeps that list and names the failure.
+  env.cc.listWorktrees = async () => [{ path: 'A', branch: 'main' }, { path: 'W/one', branch: 'agent/one' }];
+  await env.evaluate('refreshAgents()');
+  assert.doesNotMatch(list.textContent, /Could not list agents/, 'a good list has no failure note');
+  env.cc.listWorktrees = async () => { throw new Error('list-worktrees refused: exit-128'); };
+  await env.evaluate('refreshAgents()');
+  assert.match(list.textContent, /Could not list agents for A; see Logs/, 'the sidebar names the failure');
+  assert.match(list.textContent, /agent\/one/, 'and keeps the last good list');
+  assert.match(grid.textContent, /Could not list agents for A; see Logs/, 'the grid names the failure');
+  assert.match(grid.textContent, /agent\/one/, 'and keeps the last good cards');
+  assert.doesNotMatch(list.textContent + grid.textContent, /No agents yet|No active agents/);
+  env.cc.listWorktrees = async () => [{ path: 'A', branch: 'main' }, { path: 'W/one', branch: 'agent/one' }];
+  await env.evaluate('refreshAgents()');
+  assert.doesNotMatch(list.textContent + grid.textContent, /Could not list agents/, 'the next good refresh clears the note');
 });
 
 test('#235 long-running terminals do not render hidden history and SDK usage still reaches Logs', async () => {

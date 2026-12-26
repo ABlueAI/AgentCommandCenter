@@ -105,6 +105,23 @@ assert(lanes.maxItems === c.MAX_LANES && lanes.items.additionalProperties === fa
 const brief = c.toJsonSchema(c.TOOLS.send_brief.input).properties.brief;
 assert(brief.minLength === 200 && brief.maxLength === 600, 'send_brief brief: 200 to 600 characters in JSON Schema');
 
+process.stdout.write('\nThe plan\'s assumptions (S80, D-161)\n');
+{
+  const base = JSON.parse(JSON.stringify(valid.tools.propose_plan.input));
+  const withAsm = (a) => c.TOOLS.propose_plan.input.safeParse(Object.assign(JSON.parse(JSON.stringify(base)), { assumptions: a })).success;
+  assert(c.TOOLS.propose_plan.input.safeParse(base).success, 'a plan with no assumptions is still valid');
+  assert(withAsm(['The push-to-talk delay is in the renderer, not the driver.']), 'a plan with one assumption is valid');
+  assert(withAsm(Array.from({ length: c.MAX_ASSUMPTIONS }, (_, i) => `assumption ${i}`)), `up to ${c.MAX_ASSUMPTIONS} assumptions are valid`);
+  assert(!withAsm(Array.from({ length: c.MAX_ASSUMPTIONS + 1 }, (_, i) => `assumption ${i}`)), 'one more is refused');
+  assert(!withAsm(['']), 'an empty assumption is refused');
+  assert(!withAsm(['x'.repeat(301)]), 'an assumption over 300 characters is refused');
+  assert(!withAsm('one line, not a list'), 'assumptions that are not a list are refused');
+  assert(!withAsm([42]), 'an assumption that is not text is refused');
+  const js = c.toJsonSchema(c.TOOLS.propose_plan.input).properties.assumptions;
+  assert(js && js.maxItems === c.MAX_ASSUMPTIONS && js.items.maxLength === 300 && js.items.minLength === 1, 'the cap reaches the JSON Schema the client sees');
+  assert(!c.toJsonSchema(c.TOOLS.propose_plan.input).required.includes('assumptions'), 'and the field is optional there too');
+}
+
 process.stdout.write('\nNo tool takes its caller\'s identity as an argument (V4)\n');
 const IDENTITY = /^(caller|caller_id|from_pane|as_pane|token|session|session_id|identity|tier_override|authority)$/;
 for (const name of EXPECTED_TOOLS) {

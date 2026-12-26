@@ -80,7 +80,7 @@ function buildMcpToolFilter(tools, allowed) {
 
 // ---- Mako's app list ---------------------------------------------------------------------------
 
-// Every name below comes from public pages, not from Blue's PC (not verified on a live
+// Every Drive name below comes from public pages, not from Blue's PC (not verified on a live
 // connector). Blue's main chat confirms them on his PC before first use; a correction changes only
 // this entry and docs/CONNECTED-APPS.md.
 const GOOGLE_DRIVE = deepFreeze({
@@ -116,7 +116,52 @@ const GOOGLE_DRIVE = deepFreeze({
   ],
 });
 
-const APPS = Object.freeze([GOOGLE_DRIVE]);
+// Canva (S99's second app; D-172 "Google Drive first, then Canva"). Like Drive, every name below
+// comes from public pages, not from Blue's PC (not verified on a live connector): Canva's own MCP
+// server names its tools with hyphens, and the claude.ai connector is assumed to be called
+// "Canva". Blue's main chat confirms them on his PC before first use; a wrong name only refuses.
+// Canva has no folder rule: a design made from a candidate goes into Blue's own Canva projects,
+// which only he sees until he shares it (not verified: a Canva team account may differ;
+// Blue's main chat checks it with the names). Editing, moving, commenting, exporting and importing are
+// never allowed: they change a design others may see, put a copy outside Canva or bring outside
+// content in.
+const CANVA = deepFreeze({
+  id: 'canva',
+  label: 'Canva',
+  serverUrl: 'https://mcp.canva.com/mcp',
+  serverName: 'claude.ai Canva',
+  source: 'claudeai',
+  toolPrefix: 'mcp__claude_ai_Canva__',
+  readTools: [
+    'search-designs',
+    'get-design',
+    'get-design-pages',
+    'get-design-content',
+    'get-export-formats',
+    'list-folder-items',
+    'search-folders',
+    'list-comments',
+    'list-replies',
+  ],
+  draftTools: ['generate-design', 'create-design-from-candidate'],
+  argRules: [],
+  neverTools: [
+    'export-design',
+    'comment-on-design',
+    'reply-to-comment',
+    'upload-asset-from-url',
+    'import-design-from-url',
+    'create-folder',
+    'move-item-to-folder',
+    'resize-design',
+    'start-editing-transaction',
+    'perform-editing-operations',
+    'commit-editing-transaction',
+    'cancel-editing-transaction',
+  ],
+});
+
+const APPS = Object.freeze([GOOGLE_DRIVE, CANVA]);
 
 const PANE_LIST_VERSION = 1;
 const PANE_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;

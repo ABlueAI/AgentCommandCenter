@@ -367,6 +367,11 @@ Describe 'NAME' {
         $guard | Should Match ('(?m)^\s*#\s*run-pester:\s*' + 'run alone\b')
     }
 
+    It 'keeps the Video Scout process suite, whose probe start-ups are timed, running alone (issue #911)' {
+        $probe = Get-Content -LiteralPath (Join-Path (Join-Path $here 'lib') 'invoke-video-scout-process.Tests.ps1') -Raw
+        $probe | Should Match ('(?m)^\s*#\s*run-pester:\s*' + 'run alone\b')
+    }
+
     It 'names a suite still running, with the last lines it printed' {
         $run = Invoke-ParallelRunnerFixture -ThrottleLimit 2 -NoteSeconds 1 -Suites @{
             'slow.Tests.ps1' = "Describe 'slow' { It 'prints, then waits' { Write-Host 'marker-before-the-wait'; Start-Sleep -Seconds 4; 1 | Should Be 1 } }"

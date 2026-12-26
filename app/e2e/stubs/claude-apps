@@ -1,0 +1,3 @@
+#!/bin/sh
+# S96: the non-Windows twin of claude-apps.cmd.
+exec node "$(dirname "$0")/claude-apps-stub.js" "$@"

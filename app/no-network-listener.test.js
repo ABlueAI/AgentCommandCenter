@@ -66,6 +66,9 @@ const ALLOWED = {
   'composer/dispatch-pipe.js': { 'server factory': 2, 'listen call': 1 },
   // The Composer's MCP shim: a CLIENT that connects to the dispatch pipe; it never listens.
   'composer/dispatch-shim.js': { 'network module': 1 },
+  // S77's MCP Inspector rig: passes `net` to dispatch-pipe.js's listener above (a pipe name, never a
+  // port) and listens on nothing itself; the app never loads it (composer/inspector-rig.test.js).
+  'composer/inspector-rig.js': { 'network module': 1 },
 };
 
 // Test code is excluded: test files, test harnesses and fixtures, and the e2e driver (Playwright

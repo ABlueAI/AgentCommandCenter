@@ -53,11 +53,18 @@ let voice = 'am_michael';
 let speed = 1.0;
 let speaking = false;
 let requestId = 0;     // monotonic cancellation token; only latest may enqueue
+let liveRequest = 0;   // the request still loading, synthesizing or playing (0: none; #858)
 let statusCb = null;
 let activeDevice = '';
 
 // --- status -------------------------------------------------------------------
-function setStatus(state, detail) { if (statusCb) try { statusCb({ state, detail }); } catch {} }
+// A listener that throws (the status line, the Stop button, the shark's Speaking state) is named in
+// the console, so the broken control shows up in DevTools; speech itself goes on (#858).
+function setStatus(state, detail) {
+  if (!statusCb) return;
+  try { statusCb({ state, detail }); }
+  catch (e) { console.error(`[tts] status listener failed on "${state}": ${(e && e.message) || e}`); }
+}
 
 // --- text cleaning: turn rendered terminal text into speakable prose ----------
 // Strips ANSI, box-drawing, spinners, and tool/bullet markers; drops noise lines;
@@ -131,7 +138,7 @@ function makeQueue(mine) {
     getPlaybackRate: () => speed,
     onError: (reason) => {
       // The queue's single failure path; only the owning (latest) request may show it,
-      // and nothing later overwrites it with idle (see the outcome check in speak()).
+      // and nothing later overwrites it with idle (see the outcome check in speakText()).
       if (mine === requestId) { speaking = false; setStatus('error', 'speech playback failed: ' + reason); }
     },
   });
@@ -140,8 +147,17 @@ function makeQueue(mine) {
 // --- speak / stop -------------------------------------------------------------
 async function speak(rawText) {
   const text = cleanText(rawText);
-  if (!text) { setStatus('idle', 'nothing to speak'); return; }
+  // Text that cleans to nothing (only box-drawing or spinner characters) says "nothing to speak"
+  // only when nothing is reading: a read still loading, synthesizing or playing keeps going and
+  // keeps its status, so the status line, Stop and the shark never say idle while the voice plays (#858).
+  if (!text) { if (liveRequest === 0) setStatus('idle', 'nothing to speak'); return; }
   const mine = ++requestId;
+  liveRequest = mine;
+  try { await speakText(text, mine); }
+  finally { if (liveRequest === mine) liveRequest = 0; }
+}
+
+async function speakText(text, mine) {
   disposeActiveQueue(); // latest request wins: silence and settle the old queue now
   speaking = false;
   try {
@@ -192,6 +208,7 @@ async function speak(rawText) {
 
 function stop() {
   requestId++;
+  liveRequest = 0;
   speaking = false;
   disposeActiveQueue(); // immediately pauses the active element and clears the queue
   setStatus('idle');

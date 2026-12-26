@@ -23,7 +23,9 @@ const FIELD_MAX = 200;
 const PANE_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
 
 // The most any pane list may allow. A list can only narrow this: a list that names any other
-// tool, another server or source, or a draft tool without its folder rule is refused as damaged,
+// tool (each app is held to its own entry), another server or source, or a tool without exactly
+// the argument rules its entry names (Drive's create_file needs parentId; Canva's drafts carry
+// none) is refused as damaged,
 // so an edited list file can never widen what Mako allows. It is a fixed copy of the read and
 // draft tools in app/connector-policy.js (the guard has no dependencies); app/connector-guard.test.js
 // fails if the two ever differ.
@@ -45,6 +47,26 @@ const CEILING = Object.freeze([
     ]),
     // Tools that must carry exactly these argument rules (by argument name).
     requiredArgs: Object.freeze([Object.freeze({ tool: 'mcp__claude_ai_Google_Drive__create_file', args: Object.freeze(['parentId']) })]),
+  }),
+  Object.freeze({
+    id: 'canva',
+    serverName: 'claude.ai Canva',
+    source: 'claudeai',
+    tools: Object.freeze([
+      'mcp__claude_ai_Canva__search-designs',
+      'mcp__claude_ai_Canva__get-design',
+      'mcp__claude_ai_Canva__get-design-pages',
+      'mcp__claude_ai_Canva__get-design-content',
+      'mcp__claude_ai_Canva__get-export-formats',
+      'mcp__claude_ai_Canva__list-folder-items',
+      'mcp__claude_ai_Canva__search-folders',
+      'mcp__claude_ai_Canva__list-comments',
+      'mcp__claude_ai_Canva__list-replies',
+      'mcp__claude_ai_Canva__generate-design',
+      'mcp__claude_ai_Canva__create-design-from-candidate',
+    ]),
+    // No Canva tool carries an argument rule, so a Canva tool in a list must have none.
+    requiredArgs: Object.freeze([]),
   }),
 ]);
 

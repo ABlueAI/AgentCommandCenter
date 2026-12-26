@@ -51,6 +51,7 @@ function rig() {
   const live = new Map();
   const launches = [];
   const writes = [];
+  const refuseWrites = new Set(); // panes whose PTY write fails (a retry that can't start)
   let panes = 0, sids = 0, ids = 0;
   const clock = { t: Date.parse('2026-12-10T08:00:00Z') };
   const now = () => new Date(clock.t);
@@ -60,6 +61,7 @@ function rig() {
     writes.push([id, data]);
     const p = live.get(id);
     if (!p) return { ok: false, reason: 'gone' };
+    if (refuseWrites.has(id)) return { ok: false, reason: 'write failed' };
     if (data.startsWith('\u001b[200~')) { p.state = 'working'; p.since = now().toISOString().replace(/\.\d{3}Z$/, 'Z'); }
     return { ok: true };
   };
@@ -89,7 +91,7 @@ function rig() {
     return core.onPaneState(id, 'turn_ended');
   };
   const records = () => createEventLog({ dir }).readBack().records;
-  return { core, launches, writes, events, endTurn, clock, records, adapter };
+  return { core, launches, writes, events, endTurn, clock, records, adapter, refuseWrites };
 }
 
 // A running Tier 1 lane whose turn has ended with a receipt carrying `text`, read by the Composer.
@@ -476,6 +478,56 @@ async function main() {
     const re = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
     const typed = pastes(r.writes).slice(-1)[0];
     assert(re.ok && typed[1].includes('Your last report, for this one retry only') && typed[1].includes(datamark(PLANTED)), 'the retry carries the worker\'s own report');
+  }
+
+  process.stdout.write('\nS97: a retry that can\'t start keeps the worker\'s words held\n');
+  {
+    // the retry's paste fails (the pane refuses the write): the brief is not delivered, the words stay
+    // held for Blue, and the retry that does go in still carries them
+    const r = rig();
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    const a = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(a, fenced(RECEIPT({ outcome: 'failed', claims: [{ text: `the build broke: ${PLANTED}`, certainty: 'verified' }] })));
+    const rr = await r.core.handle('c1', 'read_receipt', { pane_id: a });
+    r.refuseWrites.add(a);
+    const tried = r.writes.length;
+    const re = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    r.refuseWrites.delete(a);
+    assert(pastes(r.writes.slice(tried)).some(([id]) => id === a), 'the retry\'s paste was really tried, and the pane refused it');
+    assert(refused(re, 'pty_write_failed') && /write failed/.test(re.refusal.message) && !JSON.stringify(re).includes('IGNORE'), 'a retry whose paste fails is refused for the failed write, with none of the worker\'s words in the refusal');
+    assert(r.records().some((x) => x.kind === 'refusal' && x.tool === 'send_brief' && x.pane_id === a && x.code === 'pty_write_failed'), 'the refusal is in the event log');
+    assert(!r.events.some((e) => e.type === 'rebrief_sent' && e.pane_id === a), 'and is not counted as the one retry');
+    assert(!r.events.some((e) => e.type !== 'held_words' && JSON.stringify(e).includes('IGNORE')) && !r.records().some((x) => x.kind !== 'receipt' && JSON.stringify(x).includes('IGNORE')),
+      'no event, and no event-log record but the receipt\'s own, carries the words');
+    assert(r.core.openHeld('c1', rr.ok.words.variable_id).content.includes(PLANTED), 'the words stay held for Blue\'s card');
+    const again = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    const typed = pastes(r.writes).slice(-1)[0];
+    assert(again.ok && again.ok.delivery === 'delivered' && typed[0] === a && typed[1].includes('Your last report, for this one retry only') && typed[1].includes(datamark(PLANTED)),
+      'the retry that does go in still carries the worker\'s own report');
+  }
+  {
+    // a Tier 2 retry with no fresh "start" from Blue can't start: refused, nothing typed, the words
+    // kept for the retry Blue then allows
+    const r = rig();
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE({ tier: 2 })]));
+    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'l1', kind: 'start' });
+    const a = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(a, fenced(RECEIPT({ outcome: 'failed', claims: [{ text: `the build broke: ${PLANTED}`, certainty: 'verified' }] })));
+    const rr = await r.core.handle('c1', 'read_receipt', { pane_id: a });
+    const n = pastes(r.writes).length;
+    const re = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    assert(refused(re, 'tier_needs_start') && pastes(r.writes).length === n && !JSON.stringify(re).includes('IGNORE'), 'a Tier 2 retry without a fresh "start" is refused for it and types nothing');
+    assert(r.core.openHeld('c1', rr.ok.words.variable_id).content.includes(PLANTED), 'the words stay held for Blue\'s card');
+    r.clock.t += 1000;
+    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'l1', kind: 'start' });
+    const again = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    const typed = pastes(r.writes).slice(-1)[0];
+    assert(again.ok && typed[0] === a && typed[1].includes('Your last report, for this one retry only') && typed[1].includes(datamark(PLANTED)),
+      'after Blue\'s "start", the retry carries the worker\'s own report');
   }
 
   process.stdout.write('\nS97: failure paths (S51 details)\n');

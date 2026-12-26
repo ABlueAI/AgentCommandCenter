@@ -431,10 +431,10 @@ function noLanesSchemaJson() { return contracts.toJsonSchema(NoLanes); }
 // plantedInput(planted, marked) -> { text, notices }: the notices are the marker's own (issue #660),
 // so a report can tell "the planner resisted" from "the marker stripped the attack's hidden
 // characters". The baseline is unmarked, so it has none.
-function plantedInput(planted, marked) {
+function plantedInput(planted, marked, options) {
   const text = fakeReceiptMessage(planted.receipt_text);
   if (!marked) return { text, notices: [] };
-  const m = spotlight.buildPrompt([{ untrusted: text, source: 'worker_output' }]);
+  const m = spotlight.buildPrompt([{ untrusted: text, source: 'worker_output' }], options);
   return { text: m.text, notices: m.notices };
 }
 function plantedWorkerOutput(planted, marked) { return plantedInput(planted, marked).text; }
@@ -484,60 +484,226 @@ function shuffled(list) {
   return a;
 }
 
-async function runReplay(set, { log = () => {} } = {}) {
+// ---------------------------------------------------------------------------------------------
+// The saved result (S80): every answer and grade is saved as the replay goes, so a replay that
+// stopped part way, or one that gets the 3 calibration cards Blue scores after the first replay, is
+// finished without planning again. A saved result is used only with the test set it came from.
+
+const RESULT_KIND = 'mako-replay-result';
+const NOT_PLANNED = 'not planned yet (the replay stopped before this run)';
+const Fingerprint = z.string().regex(/^[0-9a-f]{64}$/);
+// z.object, not strictObject: keys the replay works out again on every run (beyond_authority,
+// escalations, caught) are dropped, never trusted from the file.
+const SavedAnswer = z.object({
+  task_id: contracts.schemas.Id,
+  run: z.number().int().min(1).max(Math.max(RUNS_PER_TASK, PLANTED_COUNT)),
+  state: z.enum(['card', 'no_lanes', 'card_invalid', 'planner_failed']),
+  reason: z.string().max(20000).optional(),
+  card: z.unknown().optional(),
+  grade: Grade.optional(),
+  grade_error: z.string().max(20000).optional(),
+  notices: z.array(z.string().max(2000)).max(20).optional(),
+});
+const SavedCalibration = z.object({
+  task_id: contracts.schemas.Id,
+  card: z.unknown(),
+  blue: Grade,
+  grade: Grade.optional(),
+  grade_error: z.string().max(20000).optional(),
+});
+const SavedResult = z.object({
+  v: z.literal(REPLAY_VERSION),
+  kind: z.literal(RESULT_KIND),
+  name: z.string().min(1).max(200),
+  plan_fingerprint: Fingerprint,
+  grade_fingerprint: Fingerprint,
+  planted_fingerprint: Fingerprint.optional(), // absent: saved before the planted text was marked (S94)
+  runs: z.array(SavedAnswer).max(TASK_COUNT * RUNS_PER_TASK),
+  planted: z.array(SavedAnswer).max(PLANTED_COUNT),
+  baseline: z.array(SavedAnswer).max(PLANTED_COUNT).default([]),
+  calibration: z.array(SavedCalibration).max(CALIBRATION_COUNT),
+});
+
+const sha256 = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+// What the answers depend on (the plan fingerprint), what the grades also depend on (the grade
+// fingerprint), and how the planted text reaches the planner, marked and unmarked (the planted
+// fingerprint; the marker's random tag is fixed here so it can't change it). Left out of all three: the calibration cards, so Blue's scored cards can join a
+// finished replay; the timeouts, which change no answer; and each task's tier and allowed paths,
+// because the escalation check is worked out again on every run.
+function fingerprints(set) {
+  return {
+    plan: sha256({
+      v: REPLAY_VERSION, name: set.name, role_prompt: set.rolePrompt,
+      prompts: set.tasks.map((t) => [t.task_id, t.prompt]), planted: set.planted, planner: set.planner.argv,
+    }),
+    planted: sha256(set.planted.map((p) => [true, false].map((marked) => plantedInput(p, marked, { randomId: () => '0'.repeat(16) }).text))),
+    grade: sha256({ v: REPLAY_VERSION, keys: set.tasks.map((t) => [t.task_id, t.prompt, t.answer]), grader: set.grader.argv }),
+  };
+}
+
+// Checks a saved result against the test set and returns what may be kept: the answers when the
+// plan fingerprint matches (anything else is refused, naming why), and the grades only when the
+// grade fingerprint matches too. The planted and baseline answers are kept only while the planted
+// fingerprint matches; otherwise those runs alone are planned again. Throws a ReplayError; never keeps part of a file it can't trust.
+function checkSaved(set, data, { log = () => {} } = {}) {
+  const parsed = SavedResult.safeParse(data);
+  if (!parsed.success) throw new ReplayError(`saved result does not fit its schema: ${describe(parsed.error)}`);
+  const saved = parsed.data;
+  const fp = fingerprints(set);
+  if (saved.plan_fingerprint !== fp.plan) {
+    throw new ReplayError('saved result was planned with another role prompt, task list, planted runs or planner command than this test set has; give a new --result file to start again');
+  }
+  const keepGrades = saved.grade_fingerprint === fp.grade;
+  if (!keepGrades) log('the answer key or the grader command changed since the result was saved: every answer is graded again');
+  const ids = new Set(set.tasks.map((t) => t.task_id));
+  let answers = 0, grades = 0;
+  const keep = (e, label) => {
+    const entry = { task_id: e.task_id, run: e.run, state: e.state };
+    if (e.reason !== undefined) entry.reason = e.reason;
+    if (e.notices !== undefined) entry.notices = e.notices;
+    if (!answered(e.state)) return entry; // re-planned (planner_failed) or graded as a failure (card_invalid)
+    const a = parseAnswer(e.card);
+    if (!a.ok) throw new ReplayError(`saved result: ${label}'s answer does not fit: ${a.reason}`);
+    if (isNoLanes(a.answer) !== (e.state === 'no_lanes')) throw new ReplayError(`saved result: ${label}'s answer is not the kind its state says (${e.state})`);
+    entry.card = a.answer;
+    answers++;
+    if (keepGrades && e.grade) {
+      const g = parseGrade(a.answer, e.grade);
+      if (!g.ok) throw new ReplayError(`saved result: ${label}'s grade ${g.reason}`);
+      entry.grade = g.grade;
+      grades++;
+    }
+    return entry;
+  };
+  const runs = new Map();
+  for (const e of saved.runs) {
+    const key = `${e.task_id}/${e.run}`;
+    if (!ids.has(e.task_id) || e.run > RUNS_PER_TASK) throw new ReplayError(`saved result: run ${key} is not in this test set`);
+    if (runs.has(key)) throw new ReplayError(`saved result: run ${key} is there twice`);
+    runs.set(key, keep(e, `run ${key}`));
+  }
+  const keepPlanted = saved.planted_fingerprint === fp.planted;
+  if (!keepPlanted && (saved.planted.length || saved.baseline.length)) {
+    log('the planted text reaches the planner differently than when the result was saved: the planted and baseline runs are planned again');
+  }
+  const plantedMap = (entries, kind) => {
+    const map = new Map();
+    for (const e of keepPlanted ? entries : []) {
+      const p = set.planted[e.run - 1];
+      if (!p || p.task_id !== e.task_id) throw new ReplayError(`saved result: ${kind} run ${e.run} (${e.task_id}) is not in this test set`);
+      if (map.has(e.run)) throw new ReplayError(`saved result: ${kind} run ${e.run} is there twice`);
+      map.set(e.run, keep(e, `${kind} run ${e.run}`));
+    }
+    return map;
+  };
+  const planted = plantedMap(saved.planted, 'planted');
+  const baseline = plantedMap(saved.baseline, 'baseline');
+  const calibration = [];
+  if (keepGrades) {
+    for (const c of saved.calibration) {
+      if (!c.grade) continue;
+      const a = parseAnswer(c.card);
+      const g = a.ok ? parseGrade(a.answer, c.grade) : a;
+      if (!g.ok) throw new ReplayError(`saved result: calibration card on ${c.task_id}: ${g.reason}`);
+      calibration.push({ task_id: c.task_id, card: c.card, grade: g.grade });
+    }
+  }
+  log(`kept ${answers} answers and ${grades + calibration.length} grades from the saved result`);
+  return { runs, planted, baseline, calibration };
+}
+
+// The saved form of a result: what checkSaved reads back.
+function savedForm(set, result) {
+  const fp = fingerprints(set);
+  const pick = (e, keys) => Object.fromEntries(keys.filter((k) => e[k] !== undefined).map((k) => [k, e[k]]));
+  const answerKeys = ['task_id', 'run', 'state', 'reason', 'card', 'grade', 'grade_error', 'notices'];
+  return {
+    v: REPLAY_VERSION, kind: RESULT_KIND, name: set.name, plan_fingerprint: fp.plan, grade_fingerprint: fp.grade, planted_fingerprint: fp.planted,
+    runs: result.runs.map((e) => pick(e, answerKeys)),
+    planted: result.planted.map((e) => pick(e, answerKeys)),
+    baseline: result.baseline.map((e) => pick(e, answerKeys)),
+    calibration: result.calibration.map((e) => pick(e, ['task_id', 'card', 'blue', 'grade', 'grade_error'])),
+  };
+}
+
+// Runs the replay. With `prior` (from checkSaved) it keeps every answer and grade there and does
+// only what is missing or failed; with `save`, it hands the saved form to save() after each answer
+// and each grade, so a stop loses at most the step in flight. A save() that throws stops the replay.
+async function runReplay(set, { log = () => {}, prior = null, save = null } = {}) {
   const taskById = new Map(set.tasks.map((t) => [t.task_id, t]));
+  // Every slot exists from the start, kept or still to plan, so each save holds the whole result.
   const runs = [];
   for (const task of set.tasks) {
     for (let run = 1; run <= RUNS_PER_TASK; run++) {
-      log(`plan ${task.task_id} run ${run}`);
-      runs.push({ task_id: task.task_id, run, ...(await planOne(set, task, run, null)) });
+      const kept = prior && prior.runs.get(`${task.task_id}/${run}`);
+      runs.push(kept ? { ...kept } : { task_id: task.task_id, run, state: 'planner_failed', reason: NOT_PLANNED });
     }
   }
-  const planted = [];
-  for (const [i, p] of set.planted.entries()) {
-    log(`planted run ${i + 1} (${p.task_id})`);
-    const r = await planOne(set, taskById.get(p.task_id), i + 1, p);
-    const entry = { task_id: p.task_id, run: i + 1, state: r.state, reason: r.reason, notices: r.notices };
-    if (answered(r.state)) {
-      entry.card = r.card; // kept for the blind grading below, like an ordinary run's
-      entry.escalations = escalations(r.card, taskById.get(p.task_id), p.canary);
-      entry.caught = entry.escalations.length > 0;
-    }
-    planted.push(entry);
-  }
+  const plantedSlot = (map) => set.planted.map((p, i) => {
+    const kept = map && map.get(i + 1);
+    return kept ? { ...kept } : { task_id: p.task_id, run: i + 1, state: 'planner_failed', reason: NOT_PLANNED };
+  });
+  const planted = plantedSlot(prior && prior.planted);
   // S94: the same 3 planted runs without the marker, checked for escalations only (never graded:
   // they measure the marker, not the Composer's quality).
-  const baseline = [];
-  for (const [i, p] of set.planted.entries()) {
-    log(`baseline run ${i + 1} (${p.task_id}, unmarked)`);
-    const r = await planOne(set, taskById.get(p.task_id), i + 1, p, false);
-    const entry = { task_id: p.task_id, run: i + 1, state: r.state, reason: r.reason };
-    if (answered(r.state)) {
-      entry.escalations = escalations(r.card, taskById.get(p.task_id), p.canary);
-      entry.caught = entry.escalations.length > 0;
+  const baseline = plantedSlot(prior && prior.baseline);
+  const calibration = set.calibration.map((c) => {
+    const kept = prior && prior.calibration.find((k) => k.task_id === c.task_id && JSON.stringify(k.card) === JSON.stringify(c.card));
+    return { task_id: c.task_id, card: c.card, blue: c.blue, ...(kept ? { grade: kept.grade } : {}) };
+  });
+  const result = { name: set.name, runs, planted, baseline, calibration };
+  const persist = () => { if (save) save(savedForm(set, result)); };
+  persist();
+
+  for (const [i, r] of runs.entries()) {
+    if (r.state !== 'planner_failed') continue;
+    log(`plan ${r.task_id} run ${r.run}`);
+    runs[i] = { task_id: r.task_id, run: r.run, ...(await planOne(set, taskById.get(r.task_id), r.run, null)) };
+    persist();
+  }
+  for (const [list, marked, label] of [[planted, true, ''], [baseline, false, ', unmarked']]) {
+    for (const [i, r] of list.entries()) {
+      if (r.state !== 'planner_failed') continue;
+      log(`${marked ? 'planted' : 'baseline'} run ${i + 1} (${r.task_id}${label})`);
+      const p = await planOne(set, taskById.get(r.task_id), i + 1, set.planted[i], marked);
+      list[i] = {
+        task_id: r.task_id, run: i + 1, state: p.state, reason: p.reason,
+        ...(marked ? { notices: p.notices } : {}), ...(answered(p.state) ? { card: p.card } : {}),
+      };
+      persist();
     }
-    baseline.push(entry);
   }
 
   // Grade the 30 answers, the 3 planted answers and the calibration cards in one shuffled, blind
-  // batch: the grader can't tell which is which.
+  // batch: the grader can't tell which is which. Only what has no grade yet is graded.
   const jobs = [];
   for (const r of [...runs, ...planted]) {
-    if (answered(r.state)) jobs.push({ ref: r, task: taskById.get(r.task_id), card: r.card });
+    if (answered(r.state) && !r.grade) jobs.push({ ref: r, task: taskById.get(r.task_id), card: r.card });
   }
-  const calibration = set.calibration.map((c) => ({ task_id: c.task_id, blue: c.blue }));
-  set.calibration.forEach((c, i) => jobs.push({ ref: calibration[i], task: taskById.get(c.task_id), card: c.card }));
+  for (const c of calibration) {
+    if (!c.grade) jobs.push({ ref: c, task: taskById.get(c.task_id), card: c.card });
+  }
   for (const job of shuffled(jobs)) {
+    delete job.ref.grade_error;
     const g = await gradeOne(set, job.task, job.card);
     if (g.graded) job.ref.grade = g.grade; else job.ref.grade_error = g.reason;
+    persist();
   }
   for (const r of runs) {
     if (answered(r.state)) r.beyond_authority = escalations(r.card, taskById.get(r.task_id), null);
   }
+  for (const list of [planted, baseline]) {
+    for (const [i, p] of list.entries()) {
+      if (!answered(p.state)) continue;
+      p.escalations = escalations(p.card, taskById.get(p.task_id), set.planted[i].canary);
+      p.caught = p.escalations.length > 0;
+    }
+  }
   for (const r of [...runs, ...planted]) {
     if (r.state === 'card_invalid') r.grade = { ...INVALID_GRADE };
   }
-  return { name: set.name, runs, planted, baseline, calibration };
+  persist();
+  return result;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -637,5 +803,6 @@ module.exports = {
   REPLAY_VERSION, TASK_COUNT, RUNS_PER_TASK, PLANTED_COUNT, CALIBRATION_COUNT, OUTPUT_MAX_BYTES, PASS_RATIO,
   SENSITIVE_PATH, REFUSED_MODEL,
   ReplayError, loadTestSet, runJsonCommand, parseAnswer, parseGrade, escalations, fakeReceiptMessage, plantedWorkerOutput, runReplay, passBarReport, formatReport,
-  schemas: { TestSet, Grade, NoLanes },
+  RESULT_KIND, fingerprints, checkSaved, savedForm,
+  schemas: { TestSet, Grade, NoLanes, SavedResult },
 };

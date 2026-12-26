@@ -52,6 +52,15 @@ eq(N.normalizeSince(1732475100000), { since: null, fellBack: true }, 'a number i
 assert(/^Quiet hours since .+\. Agents keep working\.$/.test(N.quietBannerText('2026-11-24T19:05:00.000Z')), 'the quiet banner says since when, and that agents keep working');
 assert(/^Paused since .+\.$/.test(N.pausedBannerText('2026-11-24T19:05:00.000Z')), 'the paused banner says since when');
 
+process.stdout.write('\n#834: Pause all and Resume all act only on Blue\'s own click\n');
+eq([N.isBlueClick({ isTrusted: true, type: 'click' }), N.isBlueClick({ isTrusted: false, type: 'click' }), N.isBlueClick({ isTrusted: true }), N.isBlueClick({ isTrusted: true, type: 'keydown' }), N.isBlueClick(undefined), N.isBlueClick(null), N.isBlueClick({ isTrusted: 'true', type: 'click' })], [true, false, false, false, false, false, false], 'a real click counts; synthetic, typeless, other-type, missing and look-alike events do not');
+{
+  const src = require('fs').readFileSync(require('path').join(__dirname, 'shell-nav.js'), 'utf8');
+  assert(/pauseButton\.addEventListener\('click', onBlueClick\('Pause all',/.test(src), 'the Pause all button goes through the real-click check');
+  assert(/pausedResume\.addEventListener\('click', onBlueClick\('Resume all',/.test(src), 'the banner\'s Resume all goes through it too');
+  eq((src.match(/setPaused\(/g) || []).length, 3, 'setPaused is defined once and called only from those two buttons (the API export at the return is not a call)');
+}
+
 process.stdout.write('\ntab keyboard (WAI-ARIA tabs pattern)\n');
 eq(N.nextTabIndex('ArrowRight', 0, 3), 1, 'Right moves on');
 eq(N.nextTabIndex('ArrowRight', 2, 3), 0, 'Right wraps to the first');
@@ -265,7 +274,106 @@ const sharkRateChecks = (async () => {
   assert(/sharkFrameRate/.test(appSrc.slice(appSrc.indexOf('function startShark('), appSrc.indexOf('function startShark(') + 4000)), 'startShark reads the saved frame rate');
 })();
 
-sharkRateChecks.then(() => {
+process.stdout.write('\nSettings: the shark\'s inner glow (validSharkGlow, setSharkGlow, run as written)\n');
+const sharkGlowChecks = sharkRateChecks.then(async () => {
+  const vm = require('vm');
+  const fs = require('fs');
+  const pathMod = require('path');
+  const src = fs.readFileSync(pathMod.join(__dirname, 'shell-nav.js'), 'utf8');
+  const slice = (start, endMarker) => { const a = src.indexOf(start); const b = src.indexOf(endMarker, a); assert(a > 0 && b > a, `shell-nav.js has ${start.trim()}`); return src.slice(a, b); };
+  eq(N.DEFAULT_SHARK_GLOW, { hot: '#ffb04a', deep: '#ff5a6a', strength: 100 }, 'the default glow is Dusk\'s');
+  const renderer = fs.readFileSync(pathMod.join(__dirname, 'shark-renderer.js'), 'utf8');
+  const dusk = /\bdusk:\s*\{[^}]*\}/.exec(renderer)[0];
+  assert(dusk.includes(`hot: '${N.DEFAULT_SHARK_GLOW.hot}'`) && dusk.includes(`deep: '${N.DEFAULT_SHARK_GLOW.deep}'`) && /core: 0\.75\b/.test(dusk), 'and matches the renderer\'s Dusk (hot, deep, core 0.75)');
+  eq(N.sharkGlowLook({ hot: '#112233', deep: '#445566', strength: 100 }), { hot: '#112233', deep: '#445566', core: 0.75 }, '100% is Dusk\'s core');
+  eq(N.sharkGlowLook({ hot: '#112233', deep: '#445566', strength: 0 }).core, 0, '0% is core 0, which hides the glow');
+  eq(N.sharkGlowLook({ hot: '#112233', deep: '#445566', strength: 200 }).core, 1.5, '200% doubles it');
+  eq(N.normalizeSharkGlow(undefined), { glow: N.DEFAULT_SHARK_GLOW, fellBack: false }, 'nothing stored: Dusk\'s glow');
+  eq(N.normalizeSharkGlow({ hot: '#000000', deep: '#ffffff', strength: 0 }), { glow: { hot: '#000000', deep: '#ffffff', strength: 0 }, fellBack: false }, 'a stored glow is kept');
+  for (const bad of [{}, [], 'x', { hot: '#FFB04A', deep: '#ff5a6a', strength: 100 }, { hot: '#ffb04a', deep: 'red', strength: 100 }, { hot: '#ffb04a', deep: '#ff5a6a', strength: 201 },
+    { hot: '#ffb04a', deep: '#ff5a6a', strength: -5 }, { hot: '#ffb04a', deep: '#ff5a6a', strength: 2.5 }, { hot: '#ffb04a', deep: '#ff5a6a', strength: '100' }, { hot: '#ffb04a', deep: '#ff5a6a', strength: 100, extra: 1 }]) {
+    eq(N.normalizeSharkGlow(bad), { glow: N.DEFAULT_SHARK_GLOW, fellBack: true }, `${JSON.stringify(bad)}: Dusk's glow, reported`);
+  }
+  eq([N.sharkGlowStrengthText(0), N.sharkGlowStrengthText(55)], ['0% (hidden)', '55%'], 'the strength reads as a percent, 0 as hidden');
+  const navSrc = fs.readFileSync(pathMod.join(__dirname, 'shell-nav.js'), 'utf8');
+  assert(/0% hides it \(the thinking band, which shows Mako is thinking, stays\)/.test(navSrc) && !/hides it completely/.test(navSrc), 'the Settings text says the thinking band stays at 0% (the shader draws it at 0.35 of its strength when the core is 0)');
+  // main.js checks the same shape when it saves settings.json (not on read: a bad hand edit falls back here).
+  const mainSrc = fs.readFileSync(pathMod.join(__dirname, '..', 'main.js'), 'utf8');
+  const mainFn = /function validSharkGlow\(v\) \{[\s\S]*?\n\}/.exec(mainSrc);
+  assert(!!mainFn, 'main.js has validSharkGlow');
+  const mainValid = vm.runInNewContext(`(${mainFn[0]})`, { Number, Object, Array });
+  for (const v of [undefined, null, { hot: '#000000', deep: '#ffffff', strength: 0 }, {}, [], 'x', { hot: '#ffb04a', deep: '#ff5a6a' },
+    { hot: '#FFB04A', deep: '#ff5a6a', strength: 100 }, { hot: '#ffb04a', deep: 'red', strength: 100 }, { hot: '#ffb04a', deep: '#FF5A6A', strength: 100 },
+    { hot: '#ffb04a', deep: '#ff5a6a', strength: 201 }, { hot: '#ffb04a', deep: '#ff5a6a', strength: -5 }, { hot: '#ffb04a', deep: '#ff5a6a', strength: 2.5 },
+    { hot: '#ffb04a', deep: '#ff5a6a', strength: '100' }, { hot: '#ffb04a', deep: '#ff5a6a', strength: 100, extra: 1 }]) {
+    eq(mainValid(v), N.validSharkGlow(v), `main and the renderer agree on ${JSON.stringify(v)}`);
+  }
+  assert(/Object\.hasOwn\(partial, 'uiSharkGlow'\) && !validSharkGlow\(partial\.uiSharkGlow\)/.test(mainSrc) && !/validSharkGlow\(settings\.uiSharkGlow\)/.test(mainSrc) && /'uiSharkGlow'/.test(/const SETTING_KEYS = new Set\(\[([\s\S]*?)\]\)/.exec(mainSrc)[1]), 'main accepts uiSharkGlow, checks its shape on save and not on read');
+
+  const consts = slice('  const DEFAULT_SHARK_GLOW = Object.freeze(', '  function normalizeSharkGlow(value) {');
+  const kind = slice('  function errorKind(e) {', '  function h(doc, tag, opts, children) {');
+  const fn = slice('    function setSharkGlow(next, opts) {', '    // A row that gives a switch its effect');
+  const make = (onGlow, saveOk) => {
+    const ctx = { logs: [], saved: [], shown: 0, Promise, String, Object, Number };
+    ctx.glowStatus = { textContent: '' };
+    ctx.state = { sharkGlow: { hot: '#ffb04a', deep: '#ff5a6a', strength: 100 } };
+    ctx.deps = onGlow === undefined ? {} : { onSharkGlow: onGlow };
+    ctx.log = (l) => ctx.logs.push(l);
+    ctx.showGlowControls = () => { ctx.shown++; };
+    ctx.save = (p) => { ctx.saved.push(p); return Promise.resolve(saveOk !== false); };
+    vm.createContext(ctx);
+    ctx.set = vm.runInContext(`(function () { ${consts}\n${kind}\n${fn}\n return setSharkGlow; })()`, ctx);
+    return ctx;
+  };
+  const settle = () => new Promise((r) => setImmediate(r));
+
+  const taken = [];
+  const ok = make((g) => { taken.push(g); return true; });
+  eq(ok.set({ strength: 0 }), true, 'a strength of 0 is taken');
+  await settle();
+  eq([taken, ok.glowStatus.textContent, ok.saved], [[{ hot: '#ffb04a', deep: '#ff5a6a', strength: 0 }], '', [{ uiSharkGlow: { hot: '#ffb04a', deep: '#ff5a6a', strength: 0 } }]], 'a running shark takes the whole glow at once, it is saved, and the status stays empty');
+  ok.set({ hot: '#40a8ff' }, { save: false }); await settle();
+  eq([taken.length, ok.saved.length, ok.state.sharkGlow.hot], [2, 1, '#40a8ff'], 'a drag step is shown on the shark but not saved');
+
+  const later = make(() => 'not-started');
+  later.set({ deep: '#000000' }); await settle();
+  assert(/^Saved\. .*next starts it/.test(later.glowStatus.textContent), 'a shark not started yet: it says when the shark takes it');
+  const laterDrag = make(() => 'not-started');
+  laterDrag.set({ deep: '#000000' }, { save: false }); await settle();
+  assert(!/Saved/.test(laterDrag.glowStatus.textContent) && laterDrag.saved.length === 0, 'and a drag step never says "Saved"');
+
+  const refused = make(() => false);
+  refused.set({ strength: 50 }); await settle();
+  assert(/not applied/.test(refused.glowStatus.textContent), 'a running shark that refuses: "not applied"');
+  assert(refused.logs.some((l) => /REFUSED: the running shark refused the new glow/.test(l)), 'and Logs says so');
+  const refusedDrag = make(() => false);
+  refusedDrag.set({ strength: 50 }, { save: false }); await settle();
+  assert(/^Not applied/.test(refusedDrag.glowStatus.textContent) && refusedDrag.saved.length === 0, 'a refused drag step says "Not applied", never "Saved"');
+
+  const thrower = make(() => { throw new TypeError('C:\\Users\\blue\\x'); });
+  thrower.set({ strength: 50 }); await settle();
+  assert(/not applied/.test(thrower.glowStatus.textContent) && thrower.logs.some((l) => /could not take the glow \(TypeError\)/.test(l)) && !thrower.logs.join('').includes('Users'), 'a shark that throws: "not applied", Logs names the error kind only');
+
+  const unsaved = make(() => true, false);
+  unsaved.set({ strength: 50 }); await settle();
+  assert(/Not saved/.test(unsaved.glowStatus.textContent), 'a failed save says "Not saved"');
+
+  const bad = make(() => true);
+  for (const b of [{ strength: 500 }, { strength: NaN }, { hot: 'red' }, { deep: '#FFFFFF' }, { extra: 1 }]) {
+    eq(bad.set(b), false, `${JSON.stringify(b)} is refused`);
+  }
+  eq([bad.state.sharkGlow, bad.saved.length, /^Not changed/.test(bad.glowStatus.textContent)], [{ hot: '#ffb04a', deep: '#ff5a6a', strength: 100 }, 0, true], 'the glow stays, nothing is saved, and it says so');
+  assert(bad.shown >= 5, 'and the controls go back to the glow in force');
+
+  // app.js: the running shark takes it through setLook; one not started yet takes the saved glow
+  // when startShark creates it.
+  const appSrc = fs.readFileSync(pathMod.join(__dirname, 'app.js'), 'utf8');
+  assert(/onSharkGlow: \(glow\) => \{\s*storedSharkGlow = glow;\s*if \(!sharkRenderer\) return 'not-started';\s*return sharkRenderer\.setLook\(window\.ccShellNav\.sharkGlowLook\(glow\)\);/.test(appSrc), 'app.js hands the glow to the running shark, or answers not-started');
+  const start = appSrc.slice(appSrc.indexOf('function startShark('), appSrc.indexOf('function startShark(') + 4000);
+  assert(/storedSharkGlow \? window\.ccShellNav\.sharkGlowLook\(storedSharkGlow\)/.test(start), 'startShark creates the shark with the saved glow');
+});
+
+sharkGlowChecks.then(() => {
   process.stdout.write(`\nshell-nav: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);
-}, (e) => { process.stdout.write(`\nshell-nav: the frame-rate checks threw: ${e && e.message}\n`); process.exit(1); });
+}, (e) => { process.stdout.write(`\nshell-nav: the shark frame-rate or glow checks threw: ${e && e.message}\n`); process.exit(1); });

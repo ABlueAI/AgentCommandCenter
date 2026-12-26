@@ -5,7 +5,9 @@
   // properties list. S19 wires three of the card's actions:
   //   * Open pane and Terminal focus the pane (no write);
   //   * Interrupt (Esc) sends one Esc to that one pane (process control: a second review), only from
-  //     the working card, and logs it. Nothing is killed.
+  //     the working card and only on Blue's own click (a real input event, isTrusted, of type
+  //     "click"; issue #827 item 6, the same check as brain-stage.js isBlueClick), and logs it.
+  //     A synthetic event or a call from code is refused and logged. Nothing is killed.
   // Every other action stays disabled with the card's own "not wired yet" reason (the Composer, S46
   // and S18 bring them).
   //
@@ -17,6 +19,10 @@
 
   const CARD_STATE = Object.freeze({ attention: 'question', working: 'working', 'turn ended': 'finished' });
   const ESC = '\u001b';
+
+  /** Only Blue's own click counts: a real input event (isTrusted) of type "click", never a
+   *  synthetic event, an event with no type or a call from code (#827 item 6). */
+  function isBlueClick(e) { return !!e && e.isTrusted === true && e.type === 'click'; }
 
   function cardState(status) { return Object.hasOwn(CARD_STATE, status) ? CARD_STATE[status] : null; }
 
@@ -53,7 +59,8 @@
       return {
         openPane: open,
         terminal: open,
-        interrupt: () => {
+        interrupt: (_task, _answerId, e) => {
+          if (!isBlueClick(e)) { log(`[control-focus] refused to interrupt ${paneId}: only your own click sends Esc (not-blue-click)\n`); return; }
           if (status.get(paneId) !== 'working') { log(`[control-focus] refused to interrupt ${paneId}: it is not working (not-working)\n`); render(); return; }
           try { deps.write(paneId, ESC); log(`[control-focus] Esc requested for ${paneId} (Interrupt; delivery not confirmed); nothing killed\n`); }
           catch { log(`[control-focus] Esc could not be sent to ${paneId} (write-failed)\n`); }
@@ -125,7 +132,7 @@
     return { select, noteView, forget, render, selected: () => current };
   }
 
-  const api = { CARD_STATE, ESC, cardState, createControlFocus };
+  const api = { CARD_STATE, ESC, cardState, isBlueClick, createControlFocus };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccControlFocus = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

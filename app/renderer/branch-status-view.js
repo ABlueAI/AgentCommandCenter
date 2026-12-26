@@ -35,6 +35,7 @@ const ERROR_WORDS = Object.freeze({
   'not-absolute': 'the worktree path is not absolute',
   'traversal': 'the worktree path has a .. part',
   'ipc-failed': 'Mako could not ask its main process',
+  'agent-being-removed': 'Mako is removing this agent',
 });
 
 // The first `max` code units of text, one fewer if the cut would split a surrogate pair, so a cut

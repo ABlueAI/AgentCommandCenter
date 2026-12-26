@@ -43,6 +43,8 @@
   const EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
   const MAX_LANES = 8;
   const MAX_FILES_PER_LANE = 50;
+  const MAX_ASSUMPTIONS = 10; // contracts.js MAX_ASSUMPTIONS: propose_plan's assumptions (S80, D-161)
+  const ASSUMPTION_MAX = 300;
 
   const MAX_AGENTS = 3; // V3 "Fan-out": at most 3 agents at once per task
   const LONG_RUN_MS = 90 * 60 * 1000; // V4d
@@ -225,6 +227,10 @@
     const ids = input.lanes.map((l) => l.lane_id);
     if (new Set(ids).size !== ids.length) return refuse('plan-lane: two lanes share an id');
     for (const l of input.lanes) for (const a of l.after || []) if (!ids.includes(a) || a === l.lane_id) return refuse(`plan-lane: ${l.lane_id} runs after an unknown lane`);
+    // S80 (D-161): the plan's assumptions, optional; a malformed list refuses the card, never a part.
+    const asm = input.assumptions;
+    if (asm !== undefined && (!Array.isArray(asm) || asm.length > MAX_ASSUMPTIONS
+      || !asm.every((a) => typeof a === 'string' && a.trim() && a.length <= ASSUMPTION_MAX))) return refuse('plan-assumptions');
     const lc = isObj(output.lane_check) ? output.lane_check : null;
     if (!lc || typeof lc.ok !== 'boolean' || !Array.isArray(lc.conflicts)) return refuse('plan-lane-check-missing');
 
@@ -281,6 +287,7 @@
         title: str(input.title, 200),
         repo: str(input.repo, 100),
         why: typeof input.why === 'string' && input.why ? str(input.why, 1000) : null,
+        assumptions: Array.isArray(asm) ? asm.map((a) => str(a, ASSUMPTION_MAX)) : [],
         agent_count: Number.isInteger(output.agent_count) ? output.agent_count : rows.length,
         lane_check_ok: lc.ok && !blocked.size,
         notes,
@@ -431,6 +438,17 @@
     head.appendChild(h(doc, 'span', 'mk-meta', `${card.repo || 'No repo'} · ${card.rows.length} lane${card.rows.length === 1 ? '' : 's'} · ${card.agent_count} agent${card.agent_count === 1 ? '' : 's'}`));
     el.appendChild(head);
     el.appendChild(h(doc, 'h3', 'mk-card-title', card.title));
+    // The plan's assumptions (S80, D-161): each one on its own line, or one line saying there are none,
+    // never an empty section.
+    const asmList = Array.isArray(card.assumptions) ? card.assumptions : [];
+    const asmBox = h(doc, 'section', 'mk-plan-assumptions', null, { 'data-assumptions': String(asmList.length) });
+    asmBox.appendChild(h(doc, 'p', 'mk-meta mk-plan-assumptions-head', asmList.length ? 'Assumptions:' : 'No assumptions given.'));
+    if (asmList.length) {
+      const ul = h(doc, 'ul', 'mk-plan-assumption-list');
+      for (const a of asmList) ul.appendChild(h(doc, 'li', 'mk-meta mk-plan-assumption', a));
+      asmBox.appendChild(ul);
+    }
+    el.appendChild(asmBox);
     const status = h(doc, 'p', 'mk-meta mk-plan-status', '', { 'aria-live': 'polite', 'data-plan-status': '' });
     const say = (t) => { status.textContent = t; };
     // Call a wired handler and show its refusal or rejection on the card; say so when it isn't wired.

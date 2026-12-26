@@ -15,15 +15,38 @@
     return typeof p === 'string' && p ? p.split(/[\\/]/).filter(Boolean).pop() || p : 'unknown folder';
   }
 
+  // A stored ISO time as Blue's own clock shows it ("2026-10-27 06:05"), never UTC. `timeZone` is
+  // only for the tests (a fixed zone); the app leaves it out, so the PC's own zone is used. A value
+  // that isn't a time reads "unknown time".
+  function localTime(iso, timeZone) {
+    const ms = typeof iso === 'string' ? Date.parse(iso) : NaN;
+    if (!Number.isFinite(ms)) return 'unknown time';
+    const opts = { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+    if (timeZone) opts.timeZone = timeZone;
+    const parts = {};
+    for (const p of new Intl.DateTimeFormat('en-CA', opts).formatToParts(new Date(ms))) parts[p.type] = p.value;
+    return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+  }
+
   // The words for one row. `roleLabel` maps a role to its display name (app.js's ROLES).
-  function describeRow(row, roleLabel) {
+  function describeRow(row, roleLabel, timeZone) {
     const who = row.role ? roleLabel(row.role) : 'Claude';
-    const when = typeof row.stoppedAt === 'string' ? row.stoppedAt.slice(0, 16).replace('T', ' ') + ' UTC' : 'unknown time';
+    const when = localTime(row.stoppedAt, timeZone);
     const how = row.stopReason === 'unknown' ? 'Mako stopped unexpectedly' : 'Mako closed';
     const warnings = [];
     if (row.worktreeMissing) warnings.push('Its folder no longer exists, so it can\'t be resumed.');
     else if (row.mayBeExpired) warnings.push('Claude Code may have deleted this conversation (cleanupPeriodDays, 30 days by default).');
     return { label: `${who} · ${folderName(row.worktree)}`, detail: `${how} ${when}`, title: row.worktree || '', warnings };
+  }
+
+  // The first screen's button (Blue, 2026-12-23: "there is nothing to resume", because the offer was
+  // only on the Terminals screen). It counts the rows that can still be resumed: a row whose folder
+  // is gone can only be dismissed, so it isn't counted. Zero means no button.
+  function resumableCount(rows) {
+    return Array.isArray(rows) ? rows.filter((r) => r && !r.worktreeMissing).length : 0;
+  }
+  function countLabel(n) {
+    return n === 1 ? '1 pane to resume' : `${n} panes to resume`;
   }
 
   // host: the empty #resumeHost element. onResume and onFresh can resolve false to keep the offer.
@@ -34,6 +57,9 @@
     const roleLabel = typeof d.roleLabel === 'function' ? d.roleLabel : (r) => r;
     const onResume = d.onResume, onFresh = d.onFresh, onDismiss = d.onDismiss;
     const onLaunchError = d.onLaunchError;
+    // Called with the resumable count after every change to the offer, so the first screen's button
+    // always matches the rows still offered.
+    const onCount = typeof d.onCount === 'function' ? d.onCount : null;
     let rows = [];
     const pending = new Set();
     const failed = new Set();
@@ -80,6 +106,7 @@
     }
 
     function draw() {
+      if (onCount) onCount(resumableCount(rows));
       host.textContent = '';
       if (rows.length === 0) { host.className = 'resume-host hidden'; return; }
       host.className = 'resume-host';
@@ -127,7 +154,7 @@
     return { render, rows: () => rows.slice() };
   }
 
-  const api = { create, describeRow, folderName };
+  const api = { create, describeRow, folderName, localTime, resumableCount, countLabel };
   global.ccSessionResumeView = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof window === 'undefined' ? globalThis : window);

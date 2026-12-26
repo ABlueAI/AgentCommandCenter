@@ -7,7 +7,8 @@
 //
 // Run: node app/composer/dispatch-shim.js
 //   MAKO_DISPATCH_PIPE   the pipe name (dispatch-pipe.js buildPipeName)
-//   MAKO_DISPATCH_TOKEN  this pane's token (64 hex characters); removed from the environment once read
+//   MAKO_DISPATCH_TOKEN  this pane's token (64 hex characters); removed from the environment once read,
+//                        with the pane's MAKO_DISPATCH_PANE_REF it was expanded from (composer-wiring.js)
 //
 // A missing or malformed variable, or a pipe that can't be reached, exits non-zero with the reason
 // on stderr (Claude Code shows the server as failed), never a silent stand-in.
@@ -24,6 +25,8 @@ function main() {
   const pipeName = process.env.MAKO_DISPATCH_PIPE;
   const token = process.env.MAKO_DISPATCH_TOKEN;
   delete process.env.MAKO_DISPATCH_TOKEN;
+  // S80: the pane's own copy, which the --mcp-config expands into MAKO_DISPATCH_TOKEN (composer-wiring.js).
+  delete process.env.MAKO_DISPATCH_PANE_REF;
   if (!isPipeName(pipeName)) fail('MAKO_DISPATCH_PIPE is missing or not a Mako dispatch pipe');
   if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) fail('MAKO_DISPATCH_TOKEN is missing or malformed');
   const socket = net.connect(pipeName);
