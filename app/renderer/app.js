@@ -2565,6 +2565,15 @@ function connectPauseAll() {
   shell.enableSwitch('pause');
 }
 
+// S19: turn on the shell's Quiet hours switch. Its effect lives in main: while uiQuietSince is set,
+// pane pop-ups are held and shown when it ends if their pane still waits (main.js isQuiet,
+// pane-status-notifications.js); the taskbar dot still shows. Read aloud and dictation are Blue's own
+// clicks and never read the quiet state, so they work as usual. A manual switch only; no schedule.
+function connectQuietHours() {
+  if (!shell) return;
+  if (!shell.enableSwitch('quiet')) appendLog('[shell] REFUSED: the Quiet hours switch could not be turned on\n');
+}
+
 // ---- S20: the aquarium tab (aquarium.js, on aquarium-engine.js) -----------------------------------
 // One creature per live pane, in its pane-status colour; a click on a creature or its crew row opens
 // that pane in the control room. The aquarium reads each pane's id, title, repo, role and
@@ -2747,6 +2756,7 @@ async function boot() {
   // offerResume(), so a pause saved from the last run holds before any launch control can be used
   // (Codex, 270eeef).
   connectPauseAll();
+  connectQuietHours();
   bindPushToTalk();
   if (s && s.ttsVoice) state.ttsVoice = s.ttsVoice;
   if (s && s.ttsSpeed) state.ttsSpeed = s.ttsSpeed;

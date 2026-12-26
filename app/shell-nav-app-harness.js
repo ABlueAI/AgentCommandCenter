@@ -18,7 +18,7 @@ const PRELOAD_FILE = path.join(__dirname, 'preload.js');
 const STEP_TIMEOUT_MS = 30000;
 
 const ipc = { saves: [], ptyStart: 0, reserves: 0, ptyIds: [], writes: [], kills: [], dismissed: [], terminals: [] };
-const control = { settings: {}, gate: null, release: () => {}, repos: [], saveFail: false, worktrees: [], ptyOk: false, resumeRows: null, savePreference: null, usage: null, buildMode: null };
+const control = { settings: {}, gate: null, release: () => {}, repos: [], saveFail: false, saveFailQuiet: false, worktrees: [], ptyOk: false, resumeRows: null, savePreference: null, usage: null, buildMode: null };
 const remote = [];
 const consoleErrors = [];
 let win = null;
@@ -395,7 +395,7 @@ async function trustedClick(selector) {
 }
 
 async function scenarioTopBar() {
-  // The usage chip on every tab, the two switches (shown, disabled until S18 and S19), and the
+  // The usage chip on every tab, the two switches (shown, and on once Mako has started), and the
   // banners on every tab and in the old layout, restored after a restart.
   await open('topBar', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'brain', uiShowAquarium: true, uiPausedSince: '2026-11-24T19:05:00.000Z', uiQuietSince: 'not-a-time' });
   await run(`window.__t.waitFor(() => document.documentElement.getAttribute('data-mako-layout') === 'tabs')`);
@@ -413,9 +413,9 @@ async function scenarioTopBar() {
       out.usageOnTab[tab] = t.shown('#usagePanel') && document.getElementById('usagePanel').parentNode.id === 'makoStatusSlot';
       out.pausedOnTab[tab] = t.shown('#makoPausedBanner');
     }
+    // S19 turns Pause all and Quiet hours on late in boot, after the shell starts: wait for both (or time out).
+    await t.waitFor(() => document.getElementById('makoPauseAll').disabled === false && document.getElementById('makoQuiet').disabled === false, 5000);
     out.quietDisabled = document.getElementById('makoQuiet').disabled;
-    // S19 turns Pause all on late in boot, after the shell starts: wait for it (or time out).
-    await t.waitFor(() => document.getElementById('makoPauseAll').disabled === false, 5000);
     out.pauseDisabled = document.getElementById('makoPauseAll').disabled;
     // Quiet hours on (as S18 and S19 will do), on every tab.
     shell.setQuiet(true);
@@ -453,6 +453,17 @@ async function scenarioTopBar() {
   r.pausedAfterResume = await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000).then((ok) => !ok)`);
   await run(`window.__t.sleep(50)`); // the save from that click reaches main before ipc.saves is read
   r.saves = ipc.saves.slice();
+  // A quiet-hours click whose save fails puts the switch back and says so (main holds pop-ups by
+  // the saved value, so the screen must not show a state main doesn't have).
+  control.saveFailQuiet = true;
+  r.quietSaveFail = await run(`(async () => {
+    const t = window.__t;
+    document.getElementById('makoQuiet').click();
+    const back = await t.waitFor(() => document.getElementById('makoQuiet').getAttribute('aria-pressed') === 'false' && !t.shown('#makoQuietBanner'), 3000);
+    return { back, quietSince: shell.getState().quietSince, notice: document.getElementById('makoNotice').textContent, noticeShown: t.shown('#makoNotice'),
+      logged: t.log().includes('could not save settings (uiQuietSince): save-failed') };
+  })()`);
+  control.saveFailQuiet = false;
   await park();
   return r;
 }
@@ -906,6 +917,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('save-settings', (_e, partial) => {
     ipc.saves.push(partial);
     if (control.saveFail && partial && 'uiLayout' in partial) throw new Error('EPERM: harness write refused');
+    if (control.saveFailQuiet && partial && 'uiQuietSince' in partial) throw new Error('EPERM: harness write refused');
     return control.savePreference?.(partial) ?? { ...control.settings, ...partial };
   });
   ipcMain.handle('list-repos', () => ({ repos: control.repos.slice(), selectedRepo: control.repos[0] || '' }));

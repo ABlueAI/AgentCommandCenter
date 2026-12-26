@@ -67,7 +67,7 @@
     Object.freeze({ id: 'general', title: 'Today\'s settings' }),
     Object.freeze({ id: 'shortcuts', title: 'Shortcuts' }),
     Object.freeze({ id: 'shark', title: 'Shark' }),
-    Object.freeze({ id: 'quiet', title: 'Quiet hours', pending: 'A manual switch in the top bar. It is turned on once the brain tab (S18) and the control room (S19) make alerts and voice honour it; a schedule is for 1.2.' }),
+    Object.freeze({ id: 'quiet', title: 'Quiet hours', pending: 'A manual switch in the top bar. While it is on, pop-ups wait and show when it ends, if their agent still needs you; the taskbar dot, read aloud and dictation work as usual. There is no schedule yet.' }),
     Object.freeze({ id: 'repos', title: 'Repos and emblems', pending: 'The emblem rail on the left switches repos. Uploading your own emblem image waits for Blue\'s go (design brief question 10).' }),
     Object.freeze({ id: 'voice', title: 'Voice', pending: 'Voice and speed are set in the control room\'s terminal bar for now.' }),
     Object.freeze({ id: 'keys', title: 'Keys', pending: 'Keys are stored from the banners at the top of the window for now.' }),
@@ -377,7 +377,7 @@
     const statusSlot = h(doc, 'div', { className: 'mk-status', attrs: { id: 'makoStatusSlot' } });
     const quietButton = h(doc, 'button', {
       className: 'mk-btn mk-quiet', text: 'Quiet hours',
-      attrs: { type: 'button', id: 'makoQuiet', 'aria-pressed': 'false', disabled: '', title: 'Quiet hours: S18 and S19 make alerts and voice honour this switch, and enable it' },
+      attrs: { type: 'button', id: 'makoQuiet', 'aria-pressed': 'false', disabled: '', title: 'Quiet hours: ready once Mako has started' },
     });
     const pauseButton = h(doc, 'button', {
       className: 'mk-btn mk-pause', text: 'Pause all',
@@ -654,10 +654,20 @@
 
     // The one quiet state and the one paused state. S18 and S19 read them (getState, and the
     // 'mako-shell-change' event) and give them their effect.
+    // Main holds pop-ups by the saved value, so a save that fails puts the switch back (unless it
+    // changed again meanwhile) and says so: the screen never shows a quiet state main doesn't have.
     function setQuiet(on) {
-      state.quietSince = on ? (state.quietSince || new Date(now()).toISOString()) : null;
+      const before = state.quietSince;
+      const next = on ? (state.quietSince || new Date(now()).toISOString()) : null;
+      state.quietSince = next;
       render();
-      save({ uiQuietSince: state.quietSince });
+      save({ uiQuietSince: next }).then((ok) => {
+        if (ok || state.quietSince !== next) return;
+        state.quietSince = before;
+        render();
+        emitChange();
+        showNotice(`Quiet hours not ${next ? 'turned on' : 'ended'}: the settings file could not be written, so pop-ups would not follow it. Details in Logs.`, 0);
+      });
       emitChange();
       return state.quietSince;
     }
