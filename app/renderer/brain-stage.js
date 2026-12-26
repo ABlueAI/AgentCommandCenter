@@ -618,7 +618,7 @@
       tasks: [], history: new Map(), mode: 'repo', expanded: null, focusId: null, paused: false,
       updatedAt: null, frozenAt: null, findQuery: '', findHits: [], notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
-      archived: new Map(), // S18 Archive: pane id -> the time its ended turn began, when Blue archived it
+      archived: new Map(), // S18 Archive: pane id -> { since: its archived turn's start, idleSince: the idle reminder's time, once seen }
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
       briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
@@ -762,8 +762,23 @@
     // pane starts a new turn the mark is dropped and the task shows again; once it is closed the
     // mark is dropped too (the task stays in the finished line and Ctrl+F, and a pane that later
     // reports with the same id is shown). Nothing is sent to the pane.
+    // Claude Code's idle reminder (a `Notification` about a minute after a turn ends with no input,
+    // pane-status-freshness.js) moves a finished pane to needs you with no new turn. The mark holds
+    // across that one event only: a needs-you report with no prompt readable on screen, after the
+    // archived turn and within IDLE_REMINDER_MS of it. Anything else, a prompt on screen included,
+    // drops the mark, so a real question or permission prompt is never hidden by an archive.
+    const IDLE_REMINDER_MS = 3 * 60 * 1000;
+    function isIdleReminder(task, mark) {
+      return task.state === 'needs' && task.status === 'attention' && !task.prompt
+        && task.since !== null && mark.since !== null && task.since > mark.since
+        && task.since - mark.since <= IDLE_REMINDER_MS
+        && (mark.idleSince === null || mark.idleSince === task.since);
+    }
     function isArchived(task) {
-      return st.archived.has(task.id) && task.state === 'ended' && st.archived.get(task.id) === task.since;
+      const mark = st.archived.get(task.id);
+      if (!mark) return false;
+      if (task.state === 'ended') return mark.idleSince === null && mark.since === task.since;
+      return isIdleReminder(task, mark);
     }
     function archiveTask(id) {
       const task = taskById(id);
@@ -772,11 +787,11 @@
       // view's out-of-date card never archives a pane that has started a new turn.
       const cur = st.history.get(id);
       if (task.state !== 'ended' || !cur || cur.state !== 'ended' || cur.since !== task.since) { notice('Not archived: only a task whose turn ended can be archived (not-finished).'); render(); return { ok: false, reason: 'not-finished' }; }
-      st.archived.set(task.id, task.since);
+      st.archived.set(task.id, { since: task.since, idleSince: null });
       st.tasks = st.tasks.filter((t) => t.id !== task.id);
       st.findHits = st.findHits.filter((x) => x !== task.id);
       if (st.focusId === task.id) st.focusId = null;
-      notice(`Archived ${task.title}: off the stage, still in Ctrl+F. It comes back when that pane starts a new turn.`);
+      notice(`Archived ${task.title}: off the stage, still in Ctrl+F. It comes back when that pane starts a new turn or asks you something.`);
       render();
       return { ok: true };
     }
@@ -1178,6 +1193,7 @@
       for (const id of Array.from(st.archived.keys())) {
         const b = built.find((x) => x.id === id);
         if (!b || !isArchived(b)) st.archived.delete(id);
+        else if (b.state === 'needs') st.archived.get(id).idleSince = b.since;
       }
       st.tasks = built.filter((b) => b.state !== 'exited' && !isArchived(b));
       st.updatedAt = t;

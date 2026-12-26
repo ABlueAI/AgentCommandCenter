@@ -833,6 +833,57 @@ process.stdout.write('\nArchive: a finished task leaves the stage, stays in the 
   assert(/^Not archived: .*\(not-finished\)/.test(statusA()), 'Archive on a card whose pane started working again is refused, and says why');
   assert(logsA.some((l) => /Not archived: .*not-finished/.test(l)), 'and the refusal is logged');
   assert(nodeOf('busy1') !== null, 'the working task stays on the stage');
+
+  // Worker B's last look on 0558d9b: Claude Code's idle reminder (a Notification about a minute
+  // after a turn ends, no new turn) moves the pane to needs you. The archive holds across that one
+  // event; a prompt on screen, a later event or a reminder long after the turn brings it back.
+  const T0 = NOW + 10 * MIN;
+  const ended = () => pane('idle1', 'turn ended', { title: 'Tidy the notes', statusSince: T0 });
+  const reminder = (at, extra) => pane('idle1', 'attention', Object.assign({ title: 'Tidy the notes', statusSince: at, lines: ['> '] }, extra || {}));
+  const archiveIdle1 = () => {
+    liveA.idle1 = ended();
+    pushA();
+    nodeOf('idle1').click();
+    cardA().all((n) => n.attrs['data-action'] === 'archive')[0].click();
+    eq(nodeOf('idle1'), null, 'idle1 archived');
+  };
+  archiveIdle1();
+  liveA.idle1 = reminder(T0 + MIN);
+  pushA();
+  pushA();
+  eq(nodeOf('idle1'), null, 'the idle reminder a minute later keeps the archived task off the stage');
+  assert(finishedA().includes('Tidy the notes'), 'and the finished line still names it');
+  liveA.idle1 = reminder(T0 + 2 * MIN);
+  pushA();
+  assert(nodeOf('idle1') !== null, 'a second needs-you event is not absorbed: the task comes back');
+  // A real prompt on screen is never hidden, even as the first event after the archived turn.
+  delete liveA.idle1; pushA();
+  archiveIdle1();
+  liveA.idle1 = reminder(T0 + MIN, { lines: PERMISSION_LINES });
+  pushA();
+  assert(nodeOf('idle1') !== null, 'a needs-you report with a permission prompt on screen brings the task back');
+  // A needs-you report long after the archived turn is not the idle reminder.
+  delete liveA.idle1; pushA();
+  archiveIdle1();
+  liveA.idle1 = reminder(T0 + 10 * MIN);
+  pushA();
+  assert(nodeOf('idle1') !== null, 'a needs-you report ten minutes after the turn brings the task back');
+  // After the reminder, a new turn brings it back, and the same ended time is not hidden again.
+  delete liveA.idle1; pushA();
+  archiveIdle1();
+  liveA.idle1 = reminder(T0 + MIN);
+  pushA();
+  eq(nodeOf('idle1'), null, 'reminder absorbed again');
+  liveA.idle1 = pane('idle1', 'working', { title: 'Tidy the notes', statusSince: T0 + 2 * MIN });
+  pushA();
+  assert(nodeOf('idle1') !== null, 'a new turn after the reminder brings it back');
+  // A failed pane (needs, but not attention) is never treated as the reminder.
+  delete liveA.idle1; pushA();
+  archiveIdle1();
+  liveA.idle1 = pane('idle1', 'failed', { title: 'Tidy the notes', statusSince: T0 + MIN });
+  pushA();
+  assert(nodeOf('idle1') !== null, 'a failed report brings the archived task back');
+  eq(sentA, [], 'still nothing sent to any pane');
 }
 
 {
