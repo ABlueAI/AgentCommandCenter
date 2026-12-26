@@ -891,11 +891,20 @@ app.whenReady().then(() => {
           sessionMemoryNoticesSent.add(lease.reason);
           sessionStartupNotice(`Session memory refused [${lease.reason}]: the old Mako is still closing after ${Math.round((lease.waitedMs || 0) / 1000)} seconds, or another Mako is open on this profile, so session history and Resume are off for this run. Close every Mako window, then open Mako again.`);
         }
+        // The records, the Resume offer and the Composer's read-back first, once the lease is set,
+        // then the Composer pane, which needs that read-back's event log (start-up held it back).
+        startSessionMemoryOwner();
+        composerPane.start();
         // S96, after the wait: the apps' files are cleared only by the Mako that now holds the lock.
         if (appsProfileHeld()) { const cleared = appsPaneController().clearLive(); if (!cleared.ok) sessionStartupNotice(`apps pane: ${cleared.error}`); }
         else sessionStartupNotice(`apps pane: ${appsProfileBusy()} The connected apps' files were left as they are.`);
-        startSessionMemoryOwner();
         return lease;
+      })
+      // A throw after the wait is said in main-error, and the wait still settles, so the Resume
+      // offer answers instead of failing.
+      .catch((error) => {
+        sessionStartupNotice(`[session-memory] start-up after the profile lock wait failed (${sessionMemoryMod.errorCause(error)}); restart Mako if session history or Resume is missing`);
+        return sessionMemoryLease;
       })
       .finally(() => { sessionMemoryLeaseWait = null; });
   }
@@ -1300,7 +1309,9 @@ app.whenReady().then(() => {
 
   createWindow();
   // S80 part 2c (a): the Composer pane starts with Mako when its setting is on (composerPane below).
-  composerPane.start();
+  // While the profile lock is still being waited for, the Composer's event log isn't open yet, so
+  // the wait starts it once the lock is known (Mako start-up fix (1)).
+  if (!sessionMemoryLeaseWait) composerPane.start();
 });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 // TURN ADMISSION BUDGET — SHUTDOWN CLOSURE. node-pty's onExit is asynchronous, so a quit that kills the

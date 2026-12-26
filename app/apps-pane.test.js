@@ -448,6 +448,20 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
       && /\n        else sessionStartupNotice\(`apps pane: \$\{appsProfileBusy\(\)\} The connected apps' files were left as they are\.`\);/.test(waitThen)
       && waitThen.indexOf('sessionMemoryLease = lease;') < waitThen.indexOf('clearLive()'),
       'wiring: after a lock wait, the apps\' files are cleared only once the lock is known, and only while it is held');
+    // Run 1 MEDIUM (pr-test-analyzer): the owner's work runs inside the wait's handler, after the lease
+    // is set, and a throw there is caught before the wait settles, so the Resume offer still answers.
+    const setAt = waitThen.indexOf('sessionMemoryLease = lease;');
+    const ownerAt = waitThen.indexOf('startSessionMemoryOwner();');
+    assert(setAt !== -1 && ownerAt > setAt && ownerAt < waitThen.indexOf('clearLive()'),
+      'wiring: after a lock wait, the crash recovery runs once the lease is set, before the apps\' clean-up');
+    // Run 1 MEDIUM (pr-reviewer): the Composer pane, which needs the event log the owner opens, is
+    // held back at start-up during a wait and started by the wait, after the owner's work.
+    assert(waitThen.indexOf('composerPane.start();') > ownerAt && /\n  if \(!sessionMemoryLeaseWait\) composerPane\.start\(\);\n\}\);/.test(ready)
+      && (main.match(/composerPane\.start\(\);/g) || []).length === 2,
+      'wiring: after a lock wait, the Composer pane starts once its event log is open, not before');
+    const tail = ready.slice(ready.indexOf('.then((lease) => {'), ready.indexOf('.finally(() => { sessionMemoryLeaseWait = null; });'));
+    assert(/\n      \.catch\(\(error\) => \{\n        sessionStartupNotice\(/.test(tail.slice(tail.lastIndexOf('return lease;'))),
+      'wiring: a throw after the lock wait is said in main-error and still settles the wait');
     const busyFn = main.slice(main.indexOf('function appsProfileBusy() {'), main.indexOf('function appsProfileHeld()'));
     assert(/'session-memory-profile-waiting'\) \{\n    return 'Mako is still waiting for the Mako that was just closed/.test(busyFn),
       'wiring: during the lock wait, apps are refused with "still waiting", not "another Mako is open"');

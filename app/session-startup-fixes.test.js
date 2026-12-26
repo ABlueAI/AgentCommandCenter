@@ -17,9 +17,11 @@ const {
   createSessionMemoryStore, MAX_RECORDS, STOP_REASON, REASON, acquireProfileLease, acquireProfileLeaseWithRetry, PROFILE_WAIT_MS,
 } = require('./session-memory');
 const { offerView } = require('./session-resume');
-const { createProcessTreeKiller } = require('./process-tree');
+const { createProcessTreeKiller, pidIsRunning } = require('./process-tree');
 
 let passed = 0, failed = 0;
+// Every check this file makes; fewer means the run stopped early (see the end of the file).
+const EXPECTED_CHECKS = 52;
 function assert(cond, label) {
   if (cond) { process.stdout.write('  ✓ ' + label + '\n'); passed++; }
   else { process.stderr.write('  x FAIL: ' + label + '\n'); failed++; }
@@ -79,7 +81,16 @@ async function main() {
       process.stdout.write(l.ok ? 'held\\n' : 'not-held\\n');
       setTimeout(() => { if (l.ok) l.release(); process.exit(0); }, 1000);
     `], { stdio: ['ignore', 'pipe', 'inherit'] });
-    await new Promise((resolve) => holder.stdout.once('data', resolve));
+    // Run 1 MEDIUM (pr-test-analyzer): settle on the helper's first line, its exit, an error or a
+    // timeout, so a helper that dies early fails here instead of ending the run as a quiet pass.
+    const first = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve('timeout'), 15000);
+      const done = (v) => { clearTimeout(timer); resolve(v); };
+      holder.stdout.once('data', (d) => done(String(d).trim()));
+      holder.once('exit', (c) => done(`exit ${c}`));
+      holder.once('error', (e) => done(`error ${e && e.code}`));
+    });
+    assert(first === 'held', `the other process holds the lock (it said: ${first})`);
     assert(acquireProfileLease(dir).reason === REASON.PROFILE_BUSY, 'the lock is busy while the other process holds it');
     let ticks = 0;
     const ticker = setInterval(() => { ticks++; }, 50);
@@ -240,25 +251,48 @@ async function main() {
   {
     const { k, logs } = killer({ isRunning: (pid) => pid === 12 });
     k.killTreesSync([11, 12, 13]);
-    assert(logs.length === 1 && /FAILED for 1 of 3 pane\(s\); still running: PID 12;/.test(logs[0].line) && logs[0].kind === 'error',
+    assert(logs.length === 1 && /FAILED \(128\) for 1 of 3 pane\(s\); still running when checked: PID 12;/.test(logs[0].line) && logs[0].kind === 'error',
       'exit 128 with one shell still running is a failure naming that PID, not "already exited"');
     assert(!/already exited/.test(logs[0].line), 'it does not say "already exited"');
   }
   {
     const { k, logs } = killer({ isRunning: () => false });
     k.killTreesSync([11, 12]);
-    assert(logs.length === 1 && /stopped or already exited \(2 pane\(s\); each checked\)/.test(logs[0].line) && logs[0].kind !== 'error',
-      'when every shell is gone it says so, as routine');
+    assert(logs.length === 1 && logs[0].line === '[process-tree] shutdown: already exited (2 pane(s))' && logs[0].kind !== 'error',
+      'exit 128 with every shell gone keeps taskkill\'s own routine line');
+  }
+  {
+    // Run 1 MEDIUM (silent-failure-hunter): any other taskkill failure stays a failure, with its code,
+    // even when every shell is gone (their child processes were not checked).
+    for (const err of [{ code: 'ETIMEDOUT' }, { status: 1 }, { code: 'taskkill-not-found' }]) {
+      const { k, logs } = killer({ isRunning: () => false, execFileSync: () => { throw Object.assign(new Error('x'), err); } });
+      k.killTreesSync([11, 12]);
+      const want = String(err.code || err.status);
+      assert(logs.length === 1 && logs[0].kind === 'error' && logs[0].line.includes(`taskkill FAILED (${want}) for 2 pane(s)`)
+        && /child processes were not checked/.test(logs[0].line) && !/already exited|stopped or/.test(logs[0].line),
+        `taskkill ${want} with no shell left is an error naming the code, never routine`);
+    }
   }
   {
     const { k, logs } = killer({ isRunning: (pid) => pid !== 11, execFileSync: () => { throw Object.assign(new Error('x'), { status: 1 }); } });
     k.killTreesSync([11, 12, 13]);
-    assert(/FAILED for 2 of 3 pane\(s\); still running: PID 12, PID 13;/.test(logs[0].line), 'a taskkill error names every shell still running');
+    assert(/FAILED \(1\) for 2 of 3 pane\(s\); still running when checked: PID 12, PID 13;/.test(logs[0].line), 'a taskkill error names its code and every shell still running');
   }
   {
     const { k, logs } = killer({ isRunning: () => { throw Object.assign(new Error('x'), { code: 'ENOSYS' }); } });
     k.killTreesSync([11, 12]);
-    assert(/could not be checked \(ENOSYS\)/.test(logs[0].line) && logs[0].kind === 'error', 'a check that fails is logged as an error, never as stopped');
+    assert(/FAILED \(128\) for 2 pane\(s\) and they could not be checked \(ENOSYS\)/.test(logs[0].line) && logs[0].kind === 'error', 'a check that fails is logged as an error, never as stopped');
+  }
+  {
+    // Run 1 MEDIUM (silent-failure-hunter): the built-in check reads only ESRCH as gone; EPERM is
+    // running, and any other error is thrown, so it reaches the "could not be checked" error line.
+    const thrower = (code) => () => { throw Object.assign(new Error('x'), { code }); };
+    assert(pidIsRunning(5, thrower('ESRCH')) === false, 'ESRCH: the process is gone');
+    assert(pidIsRunning(5, thrower('EPERM')) === true, 'EPERM: it exists but is not ours, so running');
+    assert(pidIsRunning(5, () => true) === true, 'no error: running');
+    let threw = null;
+    try { pidIsRunning(5, thrower('EINVAL')); } catch (e) { threw = e.code; }
+    assert(threw === 'EINVAL', 'any other error is thrown, never read as "not running"');
   }
   {
     // One pane: unchanged (taskkill's own answer is about that one process).
@@ -273,13 +307,15 @@ async function main() {
     const deadPid = Number(dead.stdout);
     const { k, logs } = killer({});
     k.killTreesSync([process.pid, deadPid]);
-    assert(new RegExp(`still running: PID ${process.pid};`).test(logs[0].line) && !logs[0].line.includes(`PID ${deadPid}`),
+    assert(new RegExp(`still running when checked: PID ${process.pid};`).test(logs[0].line) && !logs[0].line.includes(`PID ${deadPid}`),
       'the default check finds a running PID and not an exited one');
   }
 }
 
 main().catch((e) => { failed++; process.stderr.write('  x FAIL: threw ' + (e && e.stack) + '\n'); }).finally(() => {
   try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch { /* best effort */ }
+  // Run 1 MEDIUM (pr-test-analyzer): a run that stopped early is a failure, not a short pass.
+  if (passed + failed < EXPECTED_CHECKS) { failed++; process.stderr.write(`  x FAIL: only ${passed + failed} of ${EXPECTED_CHECKS} checks ran\n`); }
   process.stdout.write('\nsession-startup-fixes: ' + passed + ' passed, ' + failed + ' failed\n');
   process.exit(failed ? 1 : 0);
 });
