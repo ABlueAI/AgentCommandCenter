@@ -945,6 +945,81 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
   eq(logs.filter((l) => /REFUSED/.test(l)), [], 'and nothing is refused along the way');
 }
 
+process.stdout.write('\nDOM: the right panel\'s Category state, after a "group by kind" group is clicked (brief 4.1)\n');
+{
+  const host = new Node('div');
+  const live = {};
+  for (let i = 0; i < 9; i++) live[`b${i}`] = pane(`b${i}`, 'working', { title: `Build ${i}`, role: 'builder' });
+  live.r0 = pane('r0', 'idle', { title: 'Review queued', role: 'reviewer' });
+  live.r1 = pane('r1', 'attention', { title: 'Review asks', role: 'reviewer', lines: QUESTION_LINES, statusSince: NOW - 9 * MIN });
+  live.r2 = pane('r2', 'working', { title: 'Review stuck', role: 'reviewer', lastOutputAt: NOW - 25 * MIN });
+  const opened = [];
+  const stage = B.createBrainStage({
+    doc, host, log: () => {}, now: () => NOW, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: () => Promise.resolve({ ok: true }), onOpenPane: (id) => opened.push(id),
+  });
+  stage.update(Object.values(live));
+  const rightEl = () => byId(host, 'makoBrainRight');
+  const groupOf = (key) => host.all((n) => n.attrs['data-group'] === key)[0];
+  assert(byId(host, 'makoRightNow') !== null && byId(host, 'makoCategory') === null, 'grouped by repo: the panel shows Right now');
+  // A fanned-out repo group is not a category: Right now stays.
+  groupOf('AgentCommandCenter').click();
+  assert(byId(host, 'makoCategory') === null && byId(host, 'makoRightNow') !== null, 'a fanned-out repo group leaves Right now in the panel');
+  const sel = byId(host, 'makoStageGroup');
+  sel.value = 'kind'; sel.fire('change');
+  assert(byId(host, 'makoRightNow') !== null, 'switching to "group by kind" alone keeps Right now');
+  groupOf('reviewer').click();
+  assert(byId(host, 'makoCategory') !== null && byId(host, 'makoRightNow') === null, 'a clicked kind group opens the Category state');
+  eq(byId(host, 'makoCategoryTitle').textContent, 'reviewer · 3 tasks', 'its title names the kind and its count');
+  const rows = byId(host, 'makoCategory').children;
+  eq(rows.map((r) => r.attrs['data-task']), ['r1', 'r2', 'r0'], 'its tasks in the stage\'s urgency order: needs you (oldest first, the stalled one too), then queued');
+  eq(rows.map((r) => r.attrs['data-state']), ['needs', 'needs', 'idle'], 'each row carries its state');
+  assert(rows.every((r) => r.children[0].className === 'mk-node-dot' && r.className.includes(`mk-node-${r.attrs['data-state']}`)), 'each row has a state dot in the node\'s colours');
+  assert(rows[0].textContent.includes('Needs you') && rows[1].textContent.includes('Stalled') && rows[2].textContent.includes('Queued'), 'each row says its state in words');
+  assert(rows.every((r) => !/builder|Build /.test(r.textContent)), 'only that kind\'s tasks are listed');
+  // The one action: open the task's In-focus card.
+  rows[0].click();
+  const card = rightEl().children[0];
+  eq(card && card.getAttribute('data-state'), 'question', 'a click on a row opens that task\'s In-focus card');
+  card.all((n) => n.attrs['data-action'] === 'backToRightNow')[0].click();
+  assert(byId(host, 'makoCategory') !== null, 'leaving In focus goes back to the Category it came from');
+  // A refresh keeps the Category state while the group stays fanned out.
+  stage.update(Object.values(live));
+  assert(byId(host, 'makoCategory') !== null, 'a stage refresh keeps the Category state');
+  // The kind's tasks end: the Category state goes away, never an empty list.
+  const saved = { r0: live.r0, r1: live.r1, r2: live.r2 };
+  delete live.r0; delete live.r1; delete live.r2;
+  stage.update(Object.values(live));
+  assert(stage.state().tasks.length > 8, 'still more than 8 tasks, so the groups stay and only the empty kind is tested');
+  assert(byId(host, 'makoCategory') === null && byId(host, 'makoRightNow') !== null, 'with no task of that kind left, the panel shows Right now, not an empty Category');
+  Object.assign(live, saved);
+  stage.update(Object.values(live));
+  assert(byId(host, 'makoCategory') !== null && groupOf('reviewer') === undefined, 'tasks of that kind back: the panel follows the stage, where the group is still fanned out');
+  // Back to Right now folds the group on the stage too.
+  rightEl().all((n) => n.attrs['data-action'] === 'categoryBack')[0].click();
+  assert(byId(host, 'makoRightNow') !== null && byId(host, 'makoCategory') === null, 'Back to Right now shows Right now');
+  assert(groupOf('reviewer') !== undefined, 'and folds the group on the stage');
+  // A fanned-out kind group, clicked again on the stage, folds and the panel shows Right now.
+  groupOf('reviewer').click();
+  assert(byId(host, 'makoCategory') !== null && groupOf('reviewer') === undefined, 'a click fans the group out again (its tasks are nodes) and opens Category');
+  host.all((n) => n.attrs['data-task'] === 'r1' && n.className.split(' ')[0] === 'mk-node')[0].click();
+  eq(rightEl().children[0].getAttribute('data-state'), 'question', 'a fanned-out task node opens In focus over the Category');
+  rightEl().children[0].all((n) => n.attrs['data-action'] === 'backToRightNow')[0].click();
+  assert(byId(host, 'makoCategory') !== null, 'and back to the Category again');
+  // Ctrl+F in "group by kind" fans the found task's kind out and opens its card; Back lands on that Category.
+  rightEl().all((n) => n.attrs['data-action'] === 'categoryBack')[0].click();
+  stage.find('Review asks');
+  eq(rightEl().children[0].getAttribute('data-state'), 'question', 'Ctrl+F opens the found task\'s In-focus card');
+  rightEl().children[0].all((n) => n.attrs['data-action'] === 'backToRightNow')[0].click();
+  eq(byId(host, 'makoCategory') && byId(host, 'makoCategory').getAttribute('data-kind'), 'reviewer', 'and Back from it lands on the Category of the kind Ctrl+F fanned out');
+  // Fewer than 9 tasks: no groups, so no Category state even in "by kind".
+  for (let i = 0; i < 9; i++) delete live[`b${i}`];
+  stage.update(Object.values(live));
+  assert(byId(host, 'makoCategory') === null && byId(host, 'makoRightNow') !== null, '8 tasks or fewer: no groups, so Right now');
+  eq(opened, [], 'nothing opened a pane by itself');
+}
+
 process.stdout.write('\nDOM: an In-focus answer acts only on Blue\'s own click (#716, #714)\n');
 {
   const host = new Node('div');
