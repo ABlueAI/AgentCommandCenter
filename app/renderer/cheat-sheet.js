@@ -11,7 +11,7 @@
   // IIFE, like the other renderer modules: classic <script> files share one global scope.
 
   const MAX_ROWS = 64;
-  const PHRASES_NOTE = 'Spoken phrases come with the Composer (S51). Sensitive phrases stay in your password manager and never appear here.';
+  const PHRASES_NOTE = 'Spoken phrases aren\'t ready yet: they come with the Composer. Sensitive phrases stay in your password manager and never appear here.';
 
   function el(doc, tag, opts) {
     const n = doc.createElement(tag);
