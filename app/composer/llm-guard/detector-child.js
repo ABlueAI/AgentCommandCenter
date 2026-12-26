@@ -14,11 +14,12 @@
 //
 // Defender's settings: blocking on (blockHighRisk), the model required (requireTier2: a model that
 // can't load is a fatal line, never a quiet pattern-only check), and the optional LLM review (Tier 3)
-// and SFE preprocessor off, so no text leaves this process.
+// and SFE preprocessor off, so no text leaves this process. The model's verdict is Defender's
+// multi-head rule at its High preset (MULTIHEAD in prompt-injection.js; Blue, 2026-12-26, issue #854).
 
 const { sliceWhole } = require('../../slice-whole');
 const readline = require('node:readline');
-const { DEFENDER, CHUNK_CHARS } = require('./prompt-injection');
+const { DEFENDER, MULTIHEAD, CHUNK_CHARS } = require('./prompt-injection');
 
 const MAX_INPUTS = 32;
 const MAX_INPUT_CHARS = CHUNK_CHARS;
@@ -68,6 +69,7 @@ async function main() {
     defense = createPromptDefense({
       blockHighRisk: true, requireTier2: true, enableTier1: true, enableTier2: true, enableTier3: false,
       useSfe: false, annotateBoundary: false,
+      tier2Config: { multihead: { mainThreshold: MULTIHEAD.mainThreshold, auxThreshold: MULTIHEAD.auxThreshold } },
     });
     await defense.warmupTier2();
   } catch (e) {
