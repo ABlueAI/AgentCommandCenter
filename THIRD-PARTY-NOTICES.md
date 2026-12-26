@@ -57,9 +57,12 @@ file's header comment names what was taken and what Mako changed. Record:
 | `app/hidden-ascii-scanner.test.js` | The 2 tests of LlamaFirewall `LlamaFirewall/tests/test_hidden_ascii_scanner.py` (sha256 `cd3f96ac16e77447b4844aa410b8631a292db2aa53c6a0d74034383d2a4f1277`), ported with their inputs and checks (S94) | MIT ([text](LICENSES/MIT-LlamaFirewall.txt)) | Copyright (c) Meta Platforms, Inc. and affiliates | [meta-llama/PurpleLlama@55ff24c](https://github.com/meta-llama/PurpleLlama/tree/55ff24c1baa317094bdde042c77bf5aac01eec84/LlamaFirewall) |
 | `app/goal-loop/stop-hook.js` | Anthropic `ralph-loop` plugin, `plugins/ralph-loop/hooks/stop-hook.sh` (1.0.1), ported one-for-one to JavaScript (S47; record: [docs/decisions/OSS-symvibe.md](docs/decisions/OSS-symvibe.md)); Mako's changes are the required, bounded iteration cap and a message for a state file missing a field | Apache-2.0 ([text](LICENSES/Apache-2.0.txt)) | No copyright line or NOTICE file upstream; author: Anthropic (`plugin.json`) | [anthropics/claude-plugins-official@30202c7, `plugins/ralph-loop`](https://github.com/anthropics/claude-plugins-official/tree/30202c767cfaf325212b3921ab484f83adaec850/plugins/ralph-loop) |
 | `app/goal-loop/goal-state.js` | The state-file layout only of `plugins/ralph-loop/scripts/setup-ralph-loop.sh` (1.0.1); the checks and the code are Mako's own (S47) | Apache-2.0 ([text](LICENSES/Apache-2.0.txt)) | No copyright line or NOTICE file upstream; author: Anthropic (`plugin.json`) | [anthropics/claude-plugins-official@30202c7, `plugins/ralph-loop`](https://github.com/anthropics/claude-plugins-official/tree/30202c767cfaf325212b3921ab484f83adaec850/plugins/ralph-loop) |
+| `app/renderer/brain-map/brain.js` | The star glow, the slow wobble and the halo: bertrandmbanwi/Jarvis `jarvisOrbRenderer.js`, ported into the brain map Blue approved (S98; record: [docs/decisions/OSS-star-map.md](docs/decisions/OSS-star-map.md)). The rule that joins near stars with lines: the three.js r170 `webgl_buffergeometry_drawrange` example, computed once and not every frame. Its `snoise`, `perm` and `m9`: 3D simplex noise from webgl-noise (`src/noise3D.glsl`), shortened | MIT ([Jarvis](LICENSES/MIT-jarvis-orb.txt), [three.js](LICENSES/MIT-three.js.txt), [webgl-noise](LICENSES/MIT-webgl-noise.txt)) | Copyright (c) 2026 bertrandmbanwi; Copyright © 2010-2023 three.js authors; Copyright (C) 2011 Ashima Arts and Stefan Gustavson | [bertrandmbanwi/Jarvis@d17d396](https://github.com/bertrandmbanwi/Jarvis/tree/d17d396404515a14b8cc511dba550a107d7a53e2); [mrdoob/three.js, tag r170](https://github.com/mrdoob/three.js/tree/r170); npm `webgl-noise` 0.0.1 (the text compared; [ashima/webgl-noise](https://github.com/ashima/webgl-noise)) |
+| `app/renderer/brain-map/nebula.jpg` | The Orion Nebula, ESO picture eso1723a, made smaller, its stars removed, recoloured to violet and blue by a script written with AI help (no AI picture generator); S98; record: [docs/decisions/OSS-star-map.md](docs/decisions/OSS-star-map.md). **The credit "ESO/G. Beccari, CC BY 4.0" must stay visible wherever the picture is shown**; the map draws it in its lower left corner. ESO does not endorse Mako | CC-BY-4.0 ([note](LICENSES/CC-BY-4.0-nebula-photo.txt), [licence](https://creativecommons.org/licenses/by/4.0/)) | ESO/G. Beccari | [eso1723a](https://www.eso.org/public/images/eso1723a/) |
 
 **Shark noise (not confirmed).** `app/renderer/shark-renderer.js` is Blue's approved design's own
-code (S18, docs/DECISIONS.md D-162). Its shader functions `hash3` and `vnoise` (a hash and 3D value
+code (S18, docs/DECISIONS.md D-162), and `app/renderer/brain-map/shark.js` is the brain map's copy of it
+(S98). Its shader functions `hash3` and `vnoise` (a hash and 3D value
 noise, used by `fbm`) are credited on the approved page to Inigo Quilez's 3D value noise, under MIT.
 That source and licence are **not verified**: the session that ported the code (PR #725) could not
 reach a primary source (Shadertoy and iquilezles.org are outside its network). The credit stays in
@@ -268,17 +271,20 @@ The test treats CRLF as LF for JavaScript, CSS and plain text; it hashes binary 
 | `app/renderer/vendor/xterm.css` | `854a7c0fb70e8b1a083c16797ab827299fb18744f5ad34f227b48337e33293c6` |
 | `app/renderer/vendor/xterm.js` | `14903579ff54664cd72f8e8699e6961a6272c21863ec1c3b118cdc8af5d4a972` |
 | `LICENSES/Apache-2.0.txt` | `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` |
+| `LICENSES/CC-BY-4.0-nebula-photo.txt` | `f1c418a8a9832e500c9829f59fe8a88d78ee0677bd563a61613b7020da4a1972` |
 | `LICENSES/GPL-3.0.txt` | `3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986` |
 | `LICENSES/MIT-ccmcp.txt` | `1569098068ccdc1b6b6817d44531f9892a8918d5a46e06b0a9623918d4a3f510` |
 | `LICENSES/MIT-clawed-abode.txt` | `239ec04a831038a10b4bad8c4b603118033b168dfc5783abb2183a3b71c51fd6` |
 | `LICENSES/MIT-agent-framework.txt` | `646f8936b8ddcd14e13e578ff6857e368780b0d1a4f6066bee89211923a373e2` |
 | `LICENSES/MIT-ECC.txt` | `326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2` |
 | `LICENSES/MIT-LlamaFirewall.txt` | `da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93` |
+| `LICENSES/MIT-jarvis-orb.txt` | `e8023149496a153cb8da46473a876e4fec440dc378f42b978df1bf10d15af9ee` |
 | `LICENSES/MIT-kokoro-bundle.txt` | `01fa396390f296fc111c9c6d4e88b0719d6fe0cbeaa3bb1dc276d49feba9e64e` |
 | `LICENSES/MIT-llm-guard.txt` | `31dcbe8e380febbbe677c74631d0d84108bb48fc9de5f8ac2cac5c9862741822` |
 | `LICENSES/MIT-pixel-agents.txt` | `20729e3cb9d06d64cdf78d43070ead3eae96e67a5b35b1aa35b5520906cb8ab5` |
 | `LICENSES/MIT-ui-ux-pro-max.txt` | `738f69dfa83db5c347c678fb9d90e560877059f0de93a327c39001bff92dc014` |
 | `LICENSES/MIT-three.js.txt` | `852e0e8699169bf9f6fdc6bda3e682d078dcbc738b5d33e74df594721bff271d` |
+| `LICENSES/MIT-webgl-noise.txt` | `bdafce1bb01517c9ae6c4f3620c01340790b5e9d039ae9e356347d1174250916` |
 | `LICENSES/MIT-xterm.js.txt` | `647680a4785240f888d42260bf7b7b6c121fca920712ca84d5d80e698d806e7a` |
 | `LICENSES/OFL-1.1-CascadiaCode.txt` | `82c05d6c53dfa0c9025985c19e371810020b74ed2c61d51d370f2a8ab2506d52` |
 | `LICENSES/OFL-1.1-Inter.txt` | `262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a` |

@@ -1,0 +1,542 @@
+{
+ "about": "Every change made to the files Blue approved on 2026-12-24 when they moved into Mako (S98). \"changes\" are [in Mako, approved] pairs; app/brain-map-approved.test.js undoes each one and checks the SHA-256 of what comes back. \"approved\" is the approved file itself. \"approvedMasked\" is the approved file with its private names replaced by the \"/* private: ... */\" notes seen below: the session that moved the code in checked the file itself first, and its own checksum is left out because it could be used to test guesses at those names. The approved page made its shark from Mako's shark-renderer.js with a script, v2/patch-shark.mjs: a change with that name in third place was made by it, and \"approvedPatched\" is the SHA-256 of what the script writes.",
+ "files": {
+  "nebula.js": {
+   "approvedFrom": "v2/src/nebula.js",
+   "approved": "fb47df02657383d40542654aaa0533cb3bb1f543267b4e6c085f71b3b5b9baca",
+   "changes": [
+    [
+     "import * as THREE from '../vendor/three/three.module.min.js';",
+     "import * as THREE from 'three';"
+    ]
+   ]
+  },
+  "brain.js": {
+   "approvedFrom": "v2/src/brain.js",
+   "approved": "b51936e3fe52ea1548756aadbd4d63456aa384ca1a6c07cc3d0d9ae1b0a45c1a",
+   "changes": [
+    [
+     "// Neighbour lines: the three.js \"drawrange\" example (MIT, r170), computed once and not every frame.\n// snoise below: 3D simplex noise by Ian McEwan, Ashima Arts, and Stefan Gustavson (MIT, webgl-noise). THIRD-PARTY-NOTICES.md.\n",
+     "// Neighbour lines: the three.js \"drawrange\" example (MIT, r170), computed once and not every frame.\n"
+    ],
+    [
+     "import * as THREE from '../vendor/three/three.module.min.js';",
+     "import * as THREE from 'three';"
+    ],
+    [
+     "  // faint lines from a project to its own agents and folders (one Map of id to star, not a search per deep folder: S98, #848)\n  const seg = [], segH = [], lc = [], who = [], ids = new Map(); for (const s of stars) if (!ids.has(s.id)) ids.set(s.id, s); for (const s of stars) if (s.kind === 'folder' || s.kind === 'agent') { const a = (s.deep && ids.get(`${s.root}/${s.path.split('/')[0]}`)) || s.parent;",
+     "  // faint lines from a project to its own agents and folders\n  const seg = [], segH = [], lc = [], who = []; for (const s of stars) if (s.kind === 'folder' || s.kind === 'agent') { const a = (s.deep && stars.find((x) => x.id === `${s.root}/${s.path.split('/')[0]}`)) || s.parent;"
+    ]
+   ]
+  },
+  "data.js": {
+   "approvedFrom": "v2/src/data.js",
+   "approvedMasked": "7c0af1059eba5022eaaa11f6b2516e604759450a2f84e33b6d6d3e188de30d78",
+   "changes": [
+    [
+     "import { SHAPE } from './shark-shape-B3.js';",
+     "import SHAPE from './shark-shape-B3.json';"
+    ],
+    [
+     "export const NAMES = Object.create(null); // the name you gave each folder (one may be called \"constructor\", so no built-in names): read from settings on your PC (app/brain-map.js)",
+     "export const NAMES = { /* private: folder names */ };"
+    ],
+    [
+     "export const FIRST = {}; // a new map starts empty; the + adds your projects",
+     "export const FIRST = { /* private: folder names */ };"
+    ],
+    [
+     "const r = use.root ? data.roots.findIndex((x) => x.id === use.root) : -1, error = use.root ? (r < 0 ? 'its folder is not in the settings any more' : data.roots[r].error ?? 'its files are not read yet') : '', empty = !error && (r < 0 || !data.files.some((f) => f[0] === r)), name",
+     "const r = use.root ? data.roots.findIndex((x) => x.id === use.root) : -1, empty = r < 0, name"
+    ],
+    [
+     "tint: empty ? '#ffffff' : TINTS[slot.key], empty, error, note: r < 0 ? '' : data.roots[r].note || '', root",
+     "tint: empty ? '#ffffff' : TINTS[slot.key], empty, root"
+    ],
+    [
+     "if (empty || error) continue;",
+     "if (empty) continue;"
+    ]
+   ]
+  },
+  "map.js": {
+   "approvedFrom": "v2/src/map.js",
+   "approvedMasked": "b2d1f8a529e1c4b61d009c9c1e0da24ce45db4d41b2caef8d6979b004b7b6396",
+   "changes": [
+    [
+     "import * as THREE from '../vendor/three/three.module.min.js';\nimport { create as createShark } from './shark.js'; import { SHAPE } from './shark-shape-B3.js'; import { openPage } from './page.js';",
+     "import * as THREE from 'three';\nimport './shark.js'; import SHAPE from './shark-shape-B3.json';"
+    ],
+    [
+     "// mountBrainMap draws the map inside `host` (a positioned box). api: { data, save, file, addFolder }, Mako's guarded\n// calls (app/brain-map.js). tasks: [[name, state word, colour, star id]]. page.js gives the map a page of its own there.\nexport async function mountBrainMap({ host, api, tasks = [], look = '' }) {\nconst page = await openPage(host), addEventListener = page.listen, cx = (e) => e.clientX - page.box().left, cy = (e) => e.clientY - page.box().top; let { width: innerWidth, height: innerHeight } = page.size();\nconst $ = (id) => page.root.getElementById(id), quiet = matchMedia('(prefers-reduced-motion: reduce)').matches, args = new URLSearchParams(look ? { look } : {});",
+     "const $ = (id) => document.getElementById(id), quiet = matchMedia('(prefers-reduced-motion: reduce)').matches, args = new URLSearchParams(location.search);"
+    ],
+    [
+     "let data; try { data = await api.data(); if (data?.ok !== true) throw new Error(data?.error || 'Mako did not answer'); } catch (e) { fail('The map could not read its projects: ' + e.message); throw e; }\nif (page.closed()) throw new Error('the map was closed while it was opening');\nObject.assign(NAMES, data.state?.names);",
+     "let data; try { data = await (await fetch('/data')).json(); } catch { fail('The map\\'s small server is not answering. Close this page and open the map again.'); throw new Error('no data'); }"
+    ],
+    [
+     "let left = Promise.resolve(true); page.atClose(() => { if (saveT) left = saveNow(); clearTimeout(toastT); neb.U.map.value.dispose(); drawn.dispose(); engine.dispose(); });\nif (args.get('look') === 'in') go(null);",
+     "if (args.get('look') === 'in') go(null);"
+    ],
+    [
+     "let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;\nconst saveNow = async () => { clearTimeout(saveT); saveT = 0; try { const r = await api.save({ slots, places, names: { ...NAMES } }); if (r?.ok !== true) throw new Error(r?.error || 'Mako did not answer'); return true; } catch (e) { toast('Could not save this change (' + e.message + '). It will be gone after a restart.'); return false; } };\nconst save = () => { clearTimeout(saveT); saveT = setTimeout(saveNow, 250); };\n// main reads only the projects on the map, so a change to them is saved first and then read again\nconst reread = async () => { if (!(await saveNow())) return false; try { const next = await api.data(); if (next?.ok !== true) throw new Error(next?.error || 'Mako did not answer'); data = next; return true; } catch (e) { toast('Could not read the projects again: ' + e.message); return false; } };",
+     "let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;\nconst save = () => { clearTimeout(saveT); saveT = setTimeout(async () => { try { const r = await fetch('/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slots, places }) }); if (!r.ok) throw 0; } catch { toast('Could not save this change. It will be gone after a restart.'); } }, 250); };"
+    ],
+    [
+     "engine = createShark({",
+     "engine = window.ccSharkRenderer.create({"
+    ],
+    [
+     "makeNebula(new URL('./nebula.jpg', import.meta.url).href, (e) => { if (e instanceof Error) fail('The nebula picture did not load.'); page.body.dataset.ready = Math.round(performance.now()); })",
+     "makeNebula('nebula.jpg', (e) => { if (e instanceof Error) fail('The nebula picture did not load.'); document.body.dataset.ready = Math.round(performance.now()); })"
+    ],
+    [
+     "(k) => fail('The picture stopped (' + k + '). Close the map and open it again.')",
+     "(k) => fail('The picture stopped (' + k + '). Reload the page.')"
+    ],
+    [
+     "const tagKey = (s) => [s.name, s.kids?.length, !!s.error, !!s.empty].join('|'); // what a name on the map was made from\nfunction layNames() {",
+     "function layNames() {"
+    ],
+    [
+     "const edge = $('file').hidden || innerWidth <= 900 ? innerWidth : $('file').getBoundingClientRect().left - page.box().left;",
+     "const edge = $('file').hidden || innerWidth <= 900 ? innerWidth : $('file').getBoundingClientRect().left;"
+    ],
+    [
+     "className: 'name ' + s.kind + (s.empty ? ' empty' : '') }, s.name); t.key = tagKey(s); if (s.kind === 'project') t.append(el('small', { textContent: s.error ? 'Cannot be read' : s.empty ?",
+     "className: 'name ' + s.kind + (s.empty ? ' empty' : '') }, s.name); if (s.kind === 'project') t.append(el('small', { textContent: s.empty ?"
+    ],
+    [
+     "// the tasks it was given, off until you switch them on\nconst TASKS = tasks.map(",
+     "// sample tasks: made up, off until you switch them on\nconst TASKS = [/* private: three samples */].map("
+    ],
+    [
+     "onBody = () => outside && engine.hitShark(last[0] + page.box().left, last[1] + page.box().top);",
+     "onBody = () => outside && engine.hitShark(...last);"
+    ],
+    [
+     "drag = { x: cx(e), y: cy(e), yaw: goal.yaw,",
+     "drag = { x: e.clientX, y: e.clientY, yaw: goal.yaw,"
+    ],
+    [
+     "canvas.addEventListener('pointermove', (e) => { last = [cx(e), cy(e)]; if (drag) { const dx = cx(e) - drag.x, dy = cy(e) - drag.y;",
+     "canvas.addEventListener('pointermove', (e) => { last = [e.clientX, e.clientY]; if (drag) { const dx = e.clientX - drag.x, dy = e.clientY - drag.y;"
+    ],
+    [
+     "const d = drag; drag = null; last = [cx(e), cy(e)]; if (d",
+     "const d = drag; drag = null; last = [e.clientX, e.clientY]; if (d"
+    ],
+    [
+     "if (e.key === 'Escape') { if (page.root.activeElement === $('q'))",
+     "if (e.key === 'Escape') { if (document.activeElement === $('q'))"
+    ],
+    [
+     "if (e.key === '/' && page.root.activeElement?.tagName !== 'INPUT')",
+     "if (e.key === '/' && document.activeElement?.tagName !== 'INPUT')"
+    ],
+    [
+     "  if (focus.error) { box.append(el('p', { textContent: `Mako could not read this project: ${focus.error}` })); return; }\n  if (focus.note) box.append(el('p', { className: 'sub', textContent: focus.note }));\n  if (focus.empty) { box.append(",
+     "  if (focus.empty) { box.append("
+    ],
+    [
+     "try { const r = await api.file(s.id), t = r?.ok === true ? r.text : r?.error || 'Could not read it: Mako did not answer.'; if (mine === reading) pre.textContent = t || '(This file is empty.)'; } catch (e) { if (mine === reading) pre.textContent = 'Could not read it: ' + e.message; }",
+     "try { const t = await (await fetch('/file?id=' + encodeURIComponent(s.id))).text(); if (mine === reading) pre.textContent = t || '(This file is empty.)'; } catch { if (mine === reading) pre.textContent = 'Could not read it: the map\\'s small server is not answering.'; }"
+    ],
+    [
+     "function askName(x, y, done, start = '') {",
+     "function askName(x, y, done) {"
+    ],
+    [
+     "i.value = start; i.onkeydown = (e) => { if (e.key === 'Enter' && i.value.trim()) { closeMenu(); done(i.value.trim()); } }; $('menu').append(i); i.focus(); i.select(); }\n// Mako's own folder window opens; only a folder picked there can join the map\nasync function askFolder(x, y, done) { let r; try { r = await api.addFolder(); } catch (e) { r = { ok: false, error: e.message }; } if (r?.cancelled) return; if (r?.ok !== true) return toast(r?.error || 'Mako did not answer.'); if (Object.values(slots).some((q) => q?.root === r.id)) return toast('That folder is on the map already.'); if (!data.roots.some((q) => q.id === r.id)) data.roots.push({ id: r.id, kind: r.kind }); askName(x, y, (name) => { NAMES[r.id] = name; done(r.id); }, NAMES[r.id] || r.id); }",
+     "i.onkeydown = (e) => { if (e.key === 'Enter' && i.value.trim()) { closeMenu(); done(i.value.trim()); } }; $('menu').append(i); i.focus(); }"
+    ],
+    [
+     "const put = async (u) => { const free = SLOTS.find((q) => !slots[q.key]); if (!free) return toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`); slots[free.key] = u; changed((await reread()) && `${nameOf(u)} is on the map.`); };",
+     "const put = (u) => { slots[free.key] = u; changed(`${nameOf(u)} is on the map.`); };"
+    ],
+    [
+     "save(); if (msg) toast(msg, undo); }",
+     "save(); toast(msg, undo); }"
+    ],
+    [
+     "function changed(msg, undo) { if (page.closed()) return; clearNames();",
+     "function changed(msg, undo) { clearNames();"
+    ],
+    [
+     "() => put({ root: id })]), ['Choose a folder…', () => askFolder(x, y, (id) => put({ root: id }))], ['New empty project',",
+     "() => put({ root: id })]), ['New empty project',"
+    ],
+    [
+     "const link = async (id) => { slots[s.slot] = { root: id, name }; changed((await reread()) && `${name} is linked.`); }; if (!u.root) items.push(['Link a folder', () => showMenu(x, y, `Folder for ${name}`, [...roots.map((id) => [NAMES[id] || id, () => link(id)]), ['Choose a folder…', () => askFolder(x, y, link)]])]);",
+     "if (!u.root && roots.length) items.push(['Link a folder', () => showMenu(x, y, `Folder for ${name}`, roots.map((id) => [NAMES[id] || id, () => { slots[s.slot] = { root: id, name }; changed(`${name} is linked.`); }]))]);"
+    ],
+    [
+     "changed(`${name} is off the map. Its files are untouched.`, async () => { if (slots[s.slot]) return toast('Another project has that place now. Press + to add this one again.'); slots[s.slot] = u; changed((await reread()) && `${name} is back.`); }); }",
+     "changed(`${name} is off the map. Its files are untouched.`, () => { slots[s.slot] = u; changed(`${name} is back.`); }); }"
+    ],
+    [
+     "canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); const s = pick(cx(e), cy(e)); if (s) starMenu(s, cx(e), cy(e)); else addMenu(cx(e), cy(e)); });",
+     "canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); const s = pick(e.clientX, e.clientY); if (s) starMenu(s, e.clientX, e.clientY); else addMenu(e.clientX, e.clientY); });"
+    ],
+    [
+     "if (!e.composedPath()[0].closest?.('.menu, #add, #view, #dots')) closeMenu(); }, true);",
+     "if (!e.target.closest?.('.menu, #add, #view, #dots')) closeMenu(); }, true);"
+    ],
+    [
+     "const q = $(id).getBoundingClientRect(), p = page.box(); return [q.left - p.left, q.bottom - p.top + 6]; };",
+     "const q = $(id).getBoundingClientRect(); return [q.left, q.bottom + 6]; };"
+    ],
+    [
+     "press('tasks', false, (v) => { tasksOn = v; }); $('tasks').hidden = !TASKS.length;",
+     "press('tasks', false, (v) => { tasksOn = v; });"
+    ],
+    [
+     "addEventListener('resize', (box) => { innerWidth = box.width; innerHeight = box.height; engine.resize();",
+     "addEventListener('resize', () => { engine.resize();"
+    ],
+    [
+     "function tick(now) { if (page.closed()) return; requestAnimationFrame(tick); if (!page.shown()) { prev = now; return; } const dt",
+     "function tick(now) { requestAnimationFrame(tick); const dt"
+    ],
+    [
+     "page.body.dataset.fps =",
+     "document.body.dataset.fps ="
+    ],
+    [
+     "requestAnimationFrame(tick);\n// ---- the list of files is read again while the map is open; you stay where you are\nasync function refresh() {\n  let next; try { next = await api.data(); if (next?.ok !== true) throw new Error(next?.error || 'Mako did not answer'); } catch (e) { toast('Could not read the projects again: ' + e.message); return false; }\n  if (page.closed() || next.stamp === data.stamp) return false; data = next; const at = focus?.id, open1 = chosen?.id, top = $('file').scrollTop, text = $('file').dataset.is === 'text'; hover = null; rebuild();\n  for (const [id, t] of tags) { const s = byId.get(id); if (!s || tagKey(s) !== t.key) { t.remove(); tags.delete(id); } }\n  if (at && !byId.get(at)) { go(outside ? 'shark' : null); return true; } focus = at ? byId.get(at) : null; chosen = open1 ? byId.get(open1) || null : null; if (!text) { showList(); $('file').scrollTop = top; } relight(); trail(); return true;\n}\npage.every(30000, refresh); if (!stars.length) toast('No projects yet. Press + to add one.');\nconst brain = {",
+     "requestAnimationFrame(tick);\nwindow.brain = {"
+    ],
+    [
+     "byId: (id) => byId.get(id), still() { sway.t = 0; }, boxes: () => boxes, hitBody: (x, y) => { const p = page.box(); return engine.hitShark(x + p.left, y + p.top); }, refresh, page, dispose() { page.close(); return left; } };",
+     "byId: (id) => byId.get(id), still() { sway.t = 0; }, boxes: () => boxes };"
+    ],
+    [
+     "const s = byId.get(args.get('look')); if (s) go(s); }\nreturn brain;\n}",
+     "const s = byId.get(args.get('look')); if (s) go(s); }"
+    ],
+    [
+     "onError: (k) => { if (k !== 'webgl-context-lost') stopped('The picture stopped (' + k + '). Close the map and open it again.'); }",
+     "onError: (k) => fail('The picture stopped (' + k + '). Close the map and open it again.')"
+    ],
+    [
+     "let dirty = true, broken = false; // the pace below: something changed since the last frame; the picture stopped for good (S98, #848)\nlet focus = null, hover = null, chosen = null,",
+     "let focus = null, hover = null, chosen = null,"
+    ],
+    [
+     "const outDist = () => Math.max(16.8, 9.13 / (HALF * (innerWidth / innerHeight)))",
+     "const outDist = () => Math.max(16.8, 8.1 / (HALF * (innerWidth / innerHeight)))"
+    ],
+    [
+     "function relight() {\n  wake(); if (!drawn) return;",
+     "function relight() {\n  if (!drawn) return;"
+    ],
+    [
+     "const makeTasks = (list) => list.map(([n, w, c, id]) => { const e = el('div', { className: 'task', hidden: true }, el('i'), el('span', {}, n + ', ', el('b', { textContent: w }))); e.style.setProperty('--c', c); $('names').append(e); return { e, id }; });\nlet TASKS = makeTasks(tasks);\n// setTasks(list): the live tasks, in the same form as `tasks`; the old rings go, the new ones show at their stars\nfunction setTasks(list) { if (!Array.isArray(list) || !list.every((t) => Array.isArray(t) && t.length === 4 && t.every((v) => typeof v === 'string'))) throw new Error('setTasks: a list of [name, state word, colour, star id]'); for (const { e } of TASKS) e.remove(); TASKS = makeTasks(list); $('tasks').hidden = !TASKS.length; wake(); }",
+     "const TASKS = tasks.map(([n, w, c, id]) => { const e = el('div', { className: 'task', hidden: true }, el('i'), el('span', {}, n + ', ', el('b', { textContent: w }))); e.style.setProperty('--c', c); $('names').append(e); return { e, id }; });"
+    ],
+    [
+     "function askName(x, y, done, start = '', title = 'Name the new project') { showMenu(x, y, title, []); const i = el('input', { placeholder: 'Type a name, then Enter', maxLength: 40, ariaLabel: title });",
+     "function askName(x, y, done, start = '') { showMenu(x, y, 'Name the new project', []); const i = el('input', { placeholder: 'Type a name, then Enter', maxLength: 40, ariaLabel: 'Name of the new project' });"
+    ],
+    [
+     "// A project moves with its small stars: each saved place shifts by the same offset as the project's own (S98, #848).\nconst slotAt = (k) => SLOTS.find((q) => q.key === k);\nconst shift = (u, from, to) => { if (!u?.root) return; const a = slotAt(from).at, b = slotAt(to).at; for (const id of Object.keys(places)) if (id.startsWith(u.root + '/')) places[id] = places[id].map((v, i) => +(v + b[i] - a[i]).toFixed(4)); };\nfunction moveTo(from, to) { if (from === to || !slots[from] || !slotAt(to)) return; const a = slots[from], b = slots[to] || null; shift(a, from, to); shift(b, to, from); slots[to] = a; slots[from] = b;\n  if (focus?.id === `slot:${from}`) focus = { id: `slot:${to}` }; else if (focus?.id === `slot:${to}`) focus = { id: `slot:${from}` }; changed(`${nameOf(a)} is at ${slotAt(to).title} now${b ? `, and ${nameOf(b)} took its old place` : ''}.`); }\n// Where a new project goes: the free places first; a taken one moves its project to the first free place.\nfunction askPlace(x, y, name, done) { const free = SLOTS.filter((q) => !slots[q.key]); if (!free.length) return toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`);\n  showMenu(x, y, `Where should ${name} go?`, [...free.map((q) => [q.title, () => done(q.key)]), ...SLOTS.filter((q) => slots[q.key]).map((q) => [`${q.title} (${nameOf(slots[q.key])} moves to ${free[0].title})`, () => done(q.key)])]); }\nfunction addMenu(x, y) {\n  const free = SLOTS.find((q) => !slots[q.key]); if (!free) return showMenu(x, y, `All ${SLOTS.length} places are taken. Take a project off the map first.`, []);\n  const put = (u) => askPlace(x, y, nameOf(u), async (key) => { const free = SLOTS.find((q) => !slots[q.key]); if (!free) return toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`); if (slots[key]) { shift(slots[key], key, free.key); slots[free.key] = slots[key]; } slots[key] = u; changed((await reread()) && `${nameOf(u)} is on the map.`); });",
+     "function addMenu(x, y) {\n  const free = SLOTS.find((q) => !slots[q.key]); if (!free) return showMenu(x, y, `All ${SLOTS.length} places are taken. Take a project off the map first.`, []);\n  const put = async (u) => { const free = SLOTS.find((q) => !slots[q.key]); if (!free) return toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`); slots[free.key] = u; changed((await reread()) && `${nameOf(u)} is on the map.`); };"
+    ],
+    [
+     "  if (u.root && s.error && api.relink) items.push(['Find its folder again', async () => { let r; try { r = await api.relink(u.root); } catch (e) { r = { ok: false, error: e.message }; } if (r?.cancelled) return; if (r?.ok !== true) return toast(r?.error || 'Mako did not answer.'); const k = data.roots.find((q) => q.id === u.root); if (k) k.kind = r.kind; changed((await reread()) && `${name} has its folder again.`); }]);\n  items.push(['Move to…', () => showMenu(x, y, `Move ${name} to`, SLOTS.filter((q) => q.key !== s.slot).map((q) => [q.title + (slots[q.key] ? ` (swap with ${nameOf(slots[q.key])})` : ''), () => moveTo(s.slot, q.key)]))]);\n  items.push(['Rename', () => askName(x, y, (n) => { slots[s.slot] = { ...u, name: n }; if (u.root) NAMES[u.root] = n; changed(`${name} is called ${n} now.`); }, name, `Rename ${name}`)]);\n  items.push(['Take off the map', () => { slots[s.slot] = null;",
+     "  items.push(['Take off the map', () => { slots[s.slot] = null;"
+    ],
+    [
+     "press('tasks', false, (v) => { tasksOn = v; wake(); });",
+     "press('tasks', false, (v) => { tasksOn = v; });"
+    ],
+    [
+     "press('names-on', namesOn, (v) => { namesOn = v; pref.set('names', v ? 'on' : 'off'); wake(); });",
+     "press('names-on', namesOn, (v) => { namesOn = v; pref.set('names', v ? 'on' : 'off'); });"
+    ],
+    [
+     "engine.resize(); if (!focus) goal.d = outside ? outDist() : homeDist(); wake(); });",
+     "engine.resize(); if (!focus) goal.d = outside ? outDist() : homeDist(); });"
+    ],
+    [
+     "let prev = performance.now(), frames = 0, mark = prev;\n// The pace (S98, #848): `fps` frames a second (shark-shape.js's FRAME_RATES; 'max' and 'auto' are every frame the\n// display gives), up to 60 while the camera flies or Blue drags; under reduced motion a frame only when something\n// changed. pause() stops drawing; a lost graphics context waits to come back; a draw that throws stops the loop once.\nconst RATES = ['30', '60', '120', '144', 'max', 'auto']; let fps = '30', held = false, lastDraw = -1e9, lost = false, lostT = 0; const sharkIn = { state: 'idle', voice: 0 };\nfunction wake() { dirty = true; }\nconst flying = () => !!drag || Math.abs(cam.d / goal.d - 1) > 0.002 || cam.t.distanceTo(goal.t) > 0.002 || Math.abs(cam.yaw - goal.yaw) > 0.0005 || Math.abs(cam.pitch - goal.pitch) > 0.0005 || Math.abs(sharkA - (sharkOn ? 1 : 0)) > 0.002;\nconst gap = (moving) => { const f = fps === 'max' || fps === 'auto' ? Infinity : Number(fps); return 1000 / (moving ? Math.max(f, 60) : f); };\nfunction setFrameRate(v) { if (!RATES.includes(String(v))) return false; fps = String(v); wake(); return true; }\nconst pause = () => { held = true; }, resume = () => { held = false; wake(); };\nfunction stopped(m) { if (broken) return; broken = true; fail(m); }\ncanvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost = true; clearTimeout(lostT); lostT = setTimeout(() => { if (!lost || broken) return; fail('The graphics card stopped drawing the map.'); $('stop').append(el('button', { textContent: 'Try again', onclick: () => { $('stop').hidden = true; try { engine.renderer.forceContextRestore(); } catch (err) { stopped('The map could not draw again (' + err.message + '). Close the map and open it again.'); } } })); }, 5000); });\ncanvas.addEventListener('webglcontextrestored', () => { lost = false; clearTimeout(lostT); if (!broken) $('stop').hidden = true; wake(); });\nfunction tick(now) { if (page.closed() || broken) return; requestAnimationFrame(tick); if (!page.shown() || held || lost) { prev = now; return; } const moving = flying(); if (quiet && !dirty && !moving) { prev = now; return; } if (now - lastDraw < gap(moving) - 2) return; lastDraw = now; dirty = false; const dt = Math.min(100, now - prev); prev = now;\n  try { engine.draw({ state: sharkIn.state, dt, voice: sharkIn.voice, motion: !quiet }); } catch (e) { stopped('The picture stopped (' + (e.kind || e.message) + '). Close the map and open it again.'); return; } layNames(); layTasks(); frames++; if (now - mark > 1000) { page.body.dataset.fps = Math.round(frames * 1000 / (now - mark)); frames = 0; mark = now; } }\n// setShark({ state, voice }): Mako's own state for the shark, and how loud it speaks (0 to 1)\nfunction setShark({ state, voice } = {}) { if (state !== undefined) { if (typeof state !== 'string' || !state) throw new Error('setShark: state is a word'); sharkIn.state = state; } if (voice !== undefined) { if (!Number.isFinite(voice)) throw new Error('setShark: voice is a number'); sharkIn.voice = clamp(voice, 0, 1); } wake(); }",
+     "let prev = performance.now(), frames = 0, mark = prev;\nfunction tick(now) { if (page.closed()) return; requestAnimationFrame(tick); if (!page.shown()) { prev = now; return; } const dt = Math.min(100, now - prev); prev = now; engine.draw({ state: 'idle', dt, voice: 0, motion: !quiet }); layNames(); layTasks(); frames++; if (now - mark > 1000) { page.body.dataset.fps = Math.round(frames * 1000 / (now - mark)); frames = 0; mark = now; } }"
+    ],
+    [
+     "hitBody: (x, y) => { const p = page.box(); return engine.hitShark(x + p.left, y + p.top); }, refresh, page, setFrameRate, pause, resume, setTasks, setShark, moveTo, get fps() { return fps; },",
+     "hitBody: (x, y) => { const p = page.box(); return engine.hitShark(x + p.left, y + p.top); }, refresh, page,"
+    ],
+    [
+     "i.onkeydown = (e) => { if (e.key === 'Enter' && i.value.trim()) { e.preventDefault(); /* the Enter must not also press the next menu's first button */ closeMenu(); done(i.value.trim()); } };",
+     "i.onkeydown = (e) => { if (e.key === 'Enter' && i.value.trim()) { closeMenu(); done(i.value.trim()); } };"
+    ],
+    [
+     "// mountBrainMap draws the map inside `host` (a positioned box). api: { data, save, file, addFolder, relink }, Mako's guarded",
+     "// mountBrainMap draws the map inside `host` (a positioned box). api: { data, save, file, addFolder }, Mako's guarded"
+    ],
+    [
+     "let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;\nconst lastAt = Object.assign(Object.create(null), data.state?.last); // the place each folder last held, so its saved stars move with it when it comes back elsewhere (S98, #848); no built-in names in it: a folder may be called \"constructor\"\nconst remember = () => { for (const [k, u] of Object.entries(slots)) if (u?.root) lastAt[u.root] = k; };",
+     "let slots = data.state?.slots ?? structuredClone(FIRST), places = data.state?.places ?? {}, stars, byId, drawn, saveT;"
+    ],
+    [
+     "const saveNow = async () => { clearTimeout(saveT); saveT = 0; remember(); try { const r = await api.save({ slots, places, names: { ...NAMES }, last: { ...lastAt } });",
+     "const saveNow = async () => { clearTimeout(saveT); saveT = 0; try { const r = await api.save({ slots, places, names: { ...NAMES } });"
+    ],
+    [
+     "(e) => { wake(); if (e instanceof Error) fail('The nebula picture did not load.'); pa",
+     "(e) => { if (e instanceof Error) fail('The nebula picture did not load.'); pa"
+    ],
+    [
+     "if (slots[key]) { shift(slots[key], key, free.key); slots[free.key] = slots[key]; } if (u.root && lastAt[u.root] && lastAt[u.root] !== key) shift(u, lastAt[u.root], key); slots[key] = u;",
+     "if (slots[key]) { shift(slots[key], key, free.key); slots[free.key] = slots[key]; } slots[key] = u;"
+    ],
+    [
+     "const link = async (id) => { if (lastAt[id] && lastAt[id] !== s.slot) shift({ root: id }, lastAt[id], s.slot); slots[s.slot] = { root: id, name };",
+     "const link = async (id) => { slots[s.slot] = { root: id, name };"
+    ],
+    [
+     "onclick: () => { $('stop').hidden = true; clearTimeout(lostT); lostT = setTimeout(() => { if (lost && !broken) { fail('The graphics card still does not draw the map. Close the map and open it again.'); } }, 5000); try { engine.renderer.forceContextRestore(); }",
+     "onclick: () => { $('stop').hidden = true; try { engine.renderer.forceContextRestore(); }"
+    ],
+    [
+     "if (!['idle', 'listening', 'thinking', 'speaking'].includes(state)) throw new Error('setShark: state is idle, listening, thinking or speaking');",
+     "if (typeof state !== 'string' || !state) throw new Error('setShark: state is a word');"
+    ],
+    [
+     "try { if (!loseExt) throw new Error('this window cannot ask for it'); loseExt.restoreContext(); }",
+     "try { engine.renderer.forceContextRestore(); }"
+    ],
+    [
+     "function wake() { dirty = true; }\n// kept from the start: a lost context gives out no extension, so \"Try again\" could not ask for it then\nconst loseExt = (() => { try { return engine.renderer.getContext().getExtension('WEBGL_lose_context'); } catch { return null; } })();",
+     "function wake() { dirty = true; }"
+    ],
+    [
+     "HINT = 'No projects yet. Press + to add one.'; // it stays until there is a project (S98, #848)\nconst hint = () => { const t = $('toast'); if (stars.some((s) => s.kind === 'project')) { if (t.textContent === HINT) t.hidden = true; return; } if (!t.hidden && t.textContent !== HINT) return; clearTimeout(toastT); t.textContent = HINT; t.hidden = false; };\nconst ",
+     ""
+    ],
+    [
+     "= true; hint(); }, undo ",
+     "= true; }, undo "
+    ],
+    [
+     "fresh); hint();\nconst",
+     "fresh); if (!stars.length) toast('No projects yet. Press + to add one.');\nconst"
+    ],
+    [
+     "else hint(); ",
+     ""
+    ],
+    [
+     "focus.root ? 'Its folder has no files the map shows yet, so its star stays white.' : ",
+     ""
+    ],
+    [
+     "// gone: what a menu still does when it is closed without a choice. A folder picked in Windows' window joins the map with\n// its own name and the first free place, also when its name or place box is closed (S98, #848).\nlet gone = null;\nfunction closeMenu() { const g = gone; gone = null; if (g) setTimeout(g);",
+     "function closeMenu() {"
+    ],
+    [
+     "() => { gone = null; closeMen",
+     "() => { closeMen"
+    ],
+    [
+     ", kept = null) { showMenu(x, y, title, []); gone = kept",
+     ") { showMenu(x, y, title, [])"
+    ],
+    [
+     "tton */ gone = null; closeMen",
+     "tton */ closeMen"
+    ],
+    [
+     ", undefined, () => done(r.id, true)",
+     ""
+    ],
+    [
+     ", kept = false",
+     ""
+    ],
+    [
+     "if (kept) gone = () => done(free[0].key); ",
+     ""
+    ],
+    [
+     ", how) => { const place =",
+     ") => askPlace(x, y, nameOf(u),"
+    ],
+    [
+     ";\n    if (how !== 'now') return askPlace(x, y, nameOf(u), place, how === 'kept'); const free = SLOTS.find((q) => !slots[q.key]); return free ? place(free.key) : toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`); }",
+     ")"
+    ],
+    [
+     ", closed) => put({ root: id }, closed ? 'now' : 'kept'))], ['New empty project', () => askName(x, y, (name) => put({ name }))], ...(freeRoots().length ? [['Forget a folder…', () => showMenu(x, y, 'Forget which folder? Its files are untouched.', freeRoots().map((id) => [NAMES[id] || id, () => forget(id)])), true]] : [])",
+     ") => put({ root: id }))], ['New empty project', () => askName(x, y, (name) => put({ name }))]"
+    ],
+    [
+     "// Forget a folder that is off the map: Mako lets go of it, with its name and its stars' places. Its files are untouched (S98, #848).\nasync function forget(id) { const n = NAMES[id] || id; if (Object.values(slots).some((q) => q?.root === id)) return toast(`${n} is on the map. Take it off first.`);\n  clearTimeout(saveT); saveT = 0; remember(); const keep = Object.fromEntries(Object.entries(places).filter(([k]) => !k.startsWith(id + '/'))), names = { ...NAMES }, last = { ...lastAt }; delete names[id]; delete last[id];\n  let r; try { r = await api.save({ slots, places: keep, names, last, forget: [id] }); } catch (e) { r = { ok: false, error: e.message }; } if (r?.ok !== true) return toast(`Could not forget ${n} (${r?.error || 'Mako did not answer'}).`);\n  places = keep; delete NAMES[id]; delete lastAt[id]; changed((await reread()) && `Mako forgot the folder ${n}. Its files are untouched.`); }\n",
+     ""
+    ],
+    [
+     "!gone && !$('menu').querySelector('input')) closeMenu(); if (!$('hits').hidden) find(); else hits = []; // a menu or Find list held the old stars (S98, #848)\n  if (",
+     ""
+    ],
+    [
+     "if (u.root && Object.values(slots).some((q) => q?.root === u.root)) return toast('That folder is on the map already.');  ",
+     ""
+    ],
+    [
+     "Object.values(slots).some((q) => q?.root === id)) return toast('That folder is on the map already.'); if (",
+     ""
+    ]
+   ]
+  },
+  "shark.js": {
+   "approvedFrom": "app/renderer/shark-renderer.js at da3e6800",
+   "approved": "e2283bef5ab8fec7dc05558cd0747572674af7c8ccdc87b9be23169233a5fb19",
+   "approvedPatched": "6cca11a935fef34ccc1e31aa74f4a521eb208099388123f0903a5e1459caa3fd",
+   "changes": [
+    [
+     "'../vendor/three/three.module.min.js'",
+     "'./vendor/three/three.module.min.js'"
+    ],
+    [
+     "'../vendor/three/addons/postprocessing/EffectComposer.js'",
+     "'./vendor/three/addons/postprocessing/EffectComposer.js'"
+    ],
+    [
+     "'../vendor/three/addons/postprocessing/RenderPass.js'",
+     "'./vendor/three/addons/postprocessing/RenderPass.js'"
+    ],
+    [
+     "'../vendor/three/addons/postprocessing/UnrealBloomPass.js'",
+     "'./vendor/three/addons/postprocessing/UnrealBloomPass.js'"
+    ],
+    [
+     "'../vendor/three/addons/postprocessing/OutputPass.js'",
+     "'./vendor/three/addons/postprocessing/OutputPass.js'"
+    ],
+    [
+     "// S98: the brain map's own copy of shark-renderer.js, with the changes the map Blue approved needs\n// (approved-changes.json).\n//\n// S18: the shark renderer, the approved design's drawing code",
+     "// S18: the shark renderer, the approved design's drawing code"
+    ],
+    [
+     "// It exports create() and publishes nothing on window: Mako's own shark does that.\n",
+     "// It publishes `window.ccSharkRenderer.create(deps)` and fires `mako-shark-renderer-ready`.\n"
+    ],
+    [
+     "float fr = pow(1.0 - ndv, 2.4)*mix(1.0, 0.22, step(vEdge, 0.999));",
+     "float fr = pow(1.0 - ndv, 2.4);",
+     "v2/patch-shark.mjs"
+    ],
+    [
+     "smoothstep(4.5, 2.0, -mv.z/3.2)",
+     "smoothstep(4.5, 2.0, -mv.z)",
+     "v2/patch-shark.mjs"
+    ],
+    [
+     "smoothstep(16.0, 6.0, -mv.z/3.2)",
+     "smoothstep(16.0, 6.0, -mv.z)",
+     "v2/patch-shark.mjs"
+    ],
+    [
+     "update(dt); d.before(dt, { U, shark, bloom, layers, bg, dust, shellVS, shellMat }); composer.render(dt);",
+     "update(dt); placeCamera(); composer.render(dt);",
+     "v2/patch-shark.mjs"
+    ],
+    [
+     "if (drawn) composer.render(0);",
+     "if (drawn) { placeCamera(); composer.render(0); }",
+     "v2/patch-shark.mjs"
+    ],
+    [
+     "const quality = 1.5;",
+     "const quality = 1;",
+     "v2/patch-shark.mjs"
+    ],
+    [
+     "if (0) canvas.addEventListener('pointerdown', e => { if (e.button !== 0) return; drag =",
+     "canvas.addEventListener('pointerdown', e => { if (e.button !== 0) return; drag =",
+     "v2/patch-shark.mjs"
+    ],
+    [
+     "if (0) canvas.addEventListener('wheel'",
+     "canvas.addEventListener('wheel'",
+     "v2/patch-shark.mjs"
+    ],
+    [
+     "if (0) canvas.addEventListener('dblclick', () => { cam.yaw",
+     "canvas.addEventListener('dblclick', () => { cam.yaw",
+     "v2/patch-shark.mjs"
+    ],
+    [
+     "return { scene, camera, renderer, U, draw, resize,",
+     "return { draw, resize,",
+     "v2/patch-shark.mjs"
+    ],
+    [
+     "export { create }; // not published on window: Mako's own shark keeps window.ccSharkRenderer",
+     "window.ccSharkRenderer = Object.freeze({ create, STATES: Object.freeze(STATES.slice()), LOOKS: Object.freeze(LOOKS) });\nwindow.dispatchEvent(new Event('mako-shark-renderer-ready'));"
+    ],
+    [
+     "// A create that throws after the canvas joined the page takes the canvas out again (main's 4d40d404).\nfunction create(deps) {\n  const undo = { release: null };\n  try { return build(deps, undo); } catch (e) {\n    try { if (undo.release) undo.release(); } catch { /* the reason create failed is thrown below */ }\n    throw e;\n  }\n}\n// Why a setLook() call is refused (\"water must be a number from 0 to 1\"), or null when it is fine (main's 4d40d404, d4b0a08a).\n// water, nebula and sparkles are shares; the other numbers are multipliers (the looks use 0.1 to 2).\nconst HEX = /^#[0-9a-f]{6}$/i;\nconst COLOUR_KEYS = ['shell', 'edge', 'hot', 'deep', 'mist'];\nconst PATHS = ['cruise', 'loop', 'eight'];\nconst RANGES = { water: [0, 1], nebula: [0, 1], sparkles: [0, 1], pectoral: [0.1, 4], eye: [0.1, 4] };\nfunction lookProblem(n) {\n  if (typeof n !== 'object' || Array.isArray(n)) return 'a look must be a name or an object of settings';\n  if (n.look !== undefined && !Object.hasOwn(LOOKS, n.look)) return 'look is not one of the looks';\n  for (const k of KEYS) {\n    if (k === 'shape' || n[k] === undefined) continue;\n    if (COLOUR_KEYS.includes(k)) { if (typeof n[k] !== 'string' || !HEX.test(n[k])) return `${k} must be a colour like #2a66ff`; continue; }\n    if (k === 'path') { if (!PATHS.includes(n[k])) return `path must be one of ${PATHS.join(', ')}`; continue; }\n    const [lo, hi] = RANGES[k] || [0, 4];\n    if (!Number.isFinite(n[k]) || n[k] < lo || n[k] > hi) return `${k} must be a number from ${lo} to ${hi}`;\n  }\n  if (n.show !== undefined) {\n    if (n.show === null || typeof n.show !== 'object' || Array.isArray(n.show)) return 'show must be an object of switches';\n    for (const k of Object.keys(SHOW)) if (n.show[k] !== undefined && typeof n.show[k] !== 'boolean') return `show.${k} must be true or false`;\n  }\n  return null;\n}\nfunction build(deps, undo",
+     "function create(deps"
+    ],
+    [
+     ", vertex, fragment) => {\n  const one = (s) => `${gl.getShaderParameter(s, gl.COMPILE_STATUS) ? 'compiled' : 'did not compile'}, ${gl.getShaderInfoLog(s) || 'no log'}`;\n  try { console.error(`shark-renderer: shader-failed: ${gl.getProgramInfoLog(program) || 'no log'} | vertex: ${one(vertex)} | fragment: ${one(fragment)}`); } catch { /* the kind below still reports it */ }\n  if (typeof d.onError === 'function') d.onError('shader-failed');\n};\nundo.release = () => { canvas.remove(); renderer.dispose(); ",
+     ") => {\n  try { console.error(`shark-renderer: shader-failed: ${gl.getProgramInfoLog(program) || ''}`); } catch { /* the kind below still reports it */ }\n  if (typeof d.onError === 'function') d.onError('shader-failed');\n"
+    ],
+    [
+     ", drawFailed = false",
+     ""
+    ],
+    [
+     "// setSize clears the canvas, so draw again. This runs outside the clock's own try, so a draw that\n  // throws here is reported the same way, never left as a blank stage; after a draw that failed (here\n  // or in the clock, which reports its own) there is no redraw, so one failure is reported once (main's d4b0a08a).\n  if (drawn && !drawFailed) {\n    try { composer.render(0); } catch (e) {\n      drawFailed = true;\n      if (typeof d.onError !== 'function') throw e;\n      console.error('shark-renderer: draw-failed in resize:', e);   // the map shows only the kind\n      d.onError('draw-failed');\n    }\n  }",
+     "if (drawn) composer.render(0);   // setSize clears the canvas"
+    ],
+    [
+     "?? {});\n  const problem = lookProblem(n);\n  if (problem) { if (typeof d.log === 'function') d.log(`[shark] REFUSED: the look was not changed: ${problem}\\n`); return false; }\n  if (n.look !== undefined) { for (const k of LOOK_KEYS) S[k] = LOOKS[n.look][k]; S.name = LOOKS[n.look].name; }\n  for (const k of KEYS) if (k !== 'shape' && n[k] !== undefined) S[k] = n[k];\n  if (n.show) for (const k of Object.keys(show)) if (n.show[k] !== undefined",
+     "|| {});\n  if (n.look !== undefined) { if (!Object.hasOwn(LOOKS, n.look)) return false; for (const k of LOOK_KEYS) S[k] = LOOKS[n.look][k]; S.name = LOOKS[n.look].name; }\n  for (const k of KEYS) if (k !== 'shape' && n[k] !== undefined) S[k] = n[k];\n  if (n.show) for (const k of Object.keys(show)) if (typeof n.show[k] === 'boolean'"
+    ],
+    [
+     ", shader-failed and\n// draw-failed (a redraw in resize() that throws)",
+     " and shader-failed"
+    ],
+    [
+     "// a draw that throws marks drawFailed, so resize() does not draw and report it again (main's d4b0a08a)\n  try { update(dt); d.before(dt, { U, shark, bloom, layers, bg, dust, shellVS, shellMat }); composer.render(dt); } catch (e) { drawFailed = true; throw e; }",
+     "update(dt); d.before(dt, { U, shark, bloom, layers, bg, dust, shellVS, shellMat }); composer.render(dt);"
+    ]
+   ]
+  },
+  "brain-map.css": {
+   "approvedFrom": "v2/web/style.css",
+   "approved": "3714acbe735f4944e63cb73b13bb3adaf88f7631df2ea28c558366dd2dc634f4",
+   "changes": [
+    [
+     "#page{all:initial;display:block;position:absolute;inset:0;contain:strict;container-type:size;overflow:hidden;background:#04060f;",
+     "html,body{margin:0;height:100%;overflow:hidden;background:#04060f;"
+    ],
+    [
+     "width:430px;max-width:92cqw;max-height:60cqh;",
+     "width:430px;max-width:92vw;max-height:60vh;"
+    ],
+    [
+     "max-height:calc(100cqh - 110px);width:360px;max-width:calc(100cqw - 32px);",
+     "max-height:calc(100vh - 110px);width:360px;max-width:calc(100vw - 32px);"
+    ],
+    [
+     "@container (max-width:900px){#trail",
+     "@media (max-width:900px){#trail"
+    ]
+   ]
+  }
+ },
+ "markup": {
+  "approvedFrom": "v2/web/index.html, its <body> without the script tag",
+  "approved": "b2e109bf7756c13c1a01ab10034e545f25e3419c2764f52ae0ac8cffb258c128",
+  "changes": [
+   [
+    ">Tasks<",
+    ">Sample tasks<"
+   ]
+  ]
+ }
+}

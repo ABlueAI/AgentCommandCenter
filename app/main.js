@@ -197,6 +197,7 @@ const { createTopics } = require('./composer/topics');
 const { createKnowsIpc } = require('./composer/knows-ipc');
 const { createDailyNotes, readUsageFile } = require('./composer/daily-notes');
 const { createBrainRight } = require('./brain-right');
+const { createBrainMap } = require('./brain-map');
 const { createMergeHistoryStore } = require('./merge-history');
 let stopDailyNotes = null; // S84: set when the jobs' check starts (app.whenReady below)
 const sessionResume = require('./session-resume');
@@ -3136,6 +3137,35 @@ handleTrustedIpc('brain-right-read', () => {
   }
   return brainRight.read();
 });
+
+// ---- S98: the brain map: your projects' files as stars, read only -----------------------------
+// app/brain-map.js. Trusted sender only. It lists git-tracked files, vault notes and plain folders' names of the folders
+// Blue picked in main's own folder window, returns the text of a file on that list, and writes only
+// brain-map.json beside settings.json.
+let brainMap = null;
+function theBrainMap() {
+  if (!brainMap) {
+    brainMap = createBrainMap({
+      fs,
+      stateFile: path.join(app.getPath('userData'), 'brain-map.json'),
+      execFile: (file, args, options, callback) => {
+        if (file !== 'git') throw new Error(`the brain map runs only git, not ${String(file)}`);
+        return helpers.execFile(helpers.path('git'), args, options, callback);
+      },
+      getVaultDir: () => loadSettings().vaultDir || '',
+      chooseFolder: async () => {
+        const r = await dialog.showOpenDialog(win, { title: 'Choose a project folder for the map', properties: ['openDirectory'] });
+        return r.canceled ? null : r.filePaths[0];
+      },
+    });
+  }
+  return brainMap;
+}
+handleTrustedIpc('brain-map-data', () => theBrainMap().data());
+handleTrustedIpc('brain-map-save', (state) => theBrainMap().save(state));
+handleTrustedIpc('brain-map-file', (id) => theBrainMap().file(id));
+handleTrustedIpc('brain-map-add-folder', () => theBrainMap().addFolder());
+handleTrustedIpc('brain-map-relink', (id) => theBrainMap().relink(id));
 
 // ---- IPC: ABlueAgent GitHub token (S06; safeStorage, same rules as the Gemini key) ---------------
 // Trusted sender only. The renderer can learn whether a token is stored and save or clear one; the
