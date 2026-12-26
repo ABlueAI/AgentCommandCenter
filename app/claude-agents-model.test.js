@@ -30,6 +30,12 @@ function modelOf(text) {
   return { model: lines[0].replace(/^model\s*:\s*/, '').trim() };
 }
 
+// The one comparison both tests use: a parse result is fine only with no error and the pinned ID.
+function problemOf(result) {
+  if (result.error) return result.error;
+  return result.model === PINNED ? null : `model: ${result.model}`;
+}
+
 const files = fs.readdirSync(AGENTS).filter((f) => f.endsWith('.md')).sort();
 
 test('the scan finds the seven subagent files', () => {
@@ -39,9 +45,9 @@ test('the scan finds the seven subagent files', () => {
   }
 });
 test('every subagent file names its model by the full Opus 5.5 ID', () => {
-  const wrong = files.map((f) => [f, modelOf(fs.readFileSync(path.join(AGENTS, f), 'utf8'))])
-    .filter(([, r]) => r.error || r.model !== PINNED)
-    .map(([f, r]) => `${f}: ${r.error || `model: ${r.model}`}`);
+  const wrong = files.map((f) => [f, problemOf(modelOf(fs.readFileSync(path.join(AGENTS, f), 'utf8')))])
+    .filter(([, p]) => p !== null)
+    .map(([f, p]) => `${f}: ${p}`);
   assert.deepEqual(wrong, [], `each .claude/agents/*.md must say "model: ${PINNED}"`);
 });
 test('the check refuses a short alias, a missing line and two lines', () => {
@@ -50,6 +56,11 @@ test('the check refuses a short alias, a missing line and two lines', () => {
   assert.deepEqual(modelOf('---\nname: x\n---\nbody'), { error: '0 model lines' });
   assert.deepEqual(modelOf('---\nmodel: a\nmodel: b\n---\n'), { error: '2 model lines' });
   assert.deepEqual(modelOf('no frontmatter'), { error: 'no frontmatter' });
+  // The comparison itself refuses a short alias, another version and each parse error.
+  assert.equal(problemOf(modelOf('---\nmodel: opus\n---\n')), 'model: opus');
+  assert.equal(problemOf(modelOf('---\nmodel: claude-opus-5-6\n---\n')), 'model: claude-opus-5-6');
+  assert.equal(problemOf(modelOf('---\nname: x\n---\n')), '0 model lines');
+  assert.equal(problemOf(modelOf('---\nmodel: claude-opus-5-5\n---\n')), null);
 });
 
 process.stdout.write(`\nclaude-agents-model.test.js: ${passed} passed, ${failed} failed\n`);

@@ -92,7 +92,7 @@ for (const [name, licence] of Object.entries(PRE_READY)) {
     `${name} has exactly Read, Grep and Glob (got ${JSON.stringify(parsed.tools)})`);
   assert(parsed.disallowedTools.length === 0 && Object.keys(parsed.events).length === 0,
     `${name} declares no hooks or disallowedTools`);
-  assert(parsed.scalars.model === 'opus', `${name} runs on opus (got ${parsed.scalars.model})`);
+  assert(parsed.scalars.model === 'claude-opus-5-5', `${name} runs on claude-opus-5-5 (#1018) (got ${parsed.scalars.model})`);
   const keys = Object.keys(parsed.scalars).sort();
   assert(JSON.stringify(keys) === '["description","model","name","omitClaudeMd","tools"]',
     `${name} declares only name, description, tools, model and omitClaudeMd (got ${JSON.stringify(keys)}), so no permissionMode, mcpServers or skills`);
@@ -609,8 +609,8 @@ if (sharedBlocks.length > 0) {
 
   const reviewerText = fs.readFileSync(path.join(agentsDir, 'pr-reviewer.md'), 'utf8').replace(/\r\n/g, '\n');
   const rp = parseRoleFrontmatter(reviewerText);
-  assert(rp.ok && rp.scalars.model === 'opus' && rp.scalars.effort === 'high',
-    `pr-reviewer runs on opus at effort high (got ${rp.ok ? rp.scalars.model + '/' + rp.scalars.effort : 'unparsed'})`);
+  assert(rp.ok && rp.scalars.model === 'claude-opus-5-5' && rp.scalars.effort === 'high',
+    `pr-reviewer runs on claude-opus-5-5 at effort high (got ${rp.ok ? rp.scalars.model + '/' + rp.scalars.effort : 'unparsed'})`);
   assert(rp.ok && JSON.stringify(Object.keys(rp.scalars).sort()) === '["description","effort","model","name","tools"]',
     'pr-reviewer declares only name, description, tools, model and effort, so no permissionMode, mcpServers or skills');
   assert(rp.ok && JSON.stringify(rp.tools.slice().sort()) === JSON.stringify(['Glob', 'Grep', 'Read'])
@@ -667,8 +667,8 @@ if (sharedBlocks.length > 0) {
     assert(parsed.toolsDeclared && JSON.stringify(parsed.tools.slice().sort()) === JSON.stringify(['Glob', 'Grep', 'Read'])
       && parsed.disallowedTools.length === 0 && Object.keys(parsed.events).length === 0,
       `${name} has exactly Read, Grep and Glob and no hooks`);
-    assert(parsed.scalars.model === 'opus' && JSON.stringify(Object.keys(parsed.scalars).sort()) === '["description","model","name","tools"]',
-      `${name} runs on opus and declares only name, description, tools and model`);
+    assert(parsed.scalars.model === 'claude-opus-5-5' && JSON.stringify(Object.keys(parsed.scalars).sort()) === '["description","model","name","tools"]',
+      `${name} runs on claude-opus-5-5 and declares only name, description, tools and model`);
     const desc = parsed.scalars.description || '';
     assert(desc.includes('On demand only') && desc.includes('Not for automatic use.') && !/proactively|must be used|automatically activated/i.test(desc),
       `${name}'s description says it runs on demand and never starts itself`);
