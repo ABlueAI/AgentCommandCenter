@@ -679,6 +679,52 @@ function deps(record, over = {}) {
       }
     }
 
+    // Issue #767: the refusal above for a link at a tracked path, proved on its own. The block above
+    // accepts either refusal, because on Windows without core.symlinks Git sees a junction as a
+    // changed path and the dirty check refuses first. Here the link is a real symlink that Git
+    // records as a link (mode 120000) and status calls clean, so only the tracked-link refusal can
+    // stop the remove. On Windows that needs the right to make symlinks (CI's runner has it); a
+    // Windows PC without it says so and skips, but CI never skips.
+    {
+      const target = path.join(top, 'tracked-symlink-target');
+      fs.mkdirSync(target);
+      fs.writeFileSync(path.join(target, 'keep.txt'), 'keep');
+      const a = makeAgent();
+      const at = path.join(a.worktree, 'linkdir');
+      let made = true;
+      try { fs.symlinkSync(target, at, 'dir'); }
+      catch (e) {
+        if (process.platform === 'win32' && e && e.code === 'EPERM' && !process.env.CI) {
+          made = false;
+          process.stdout.write('  - skipped: this Windows account can\'t make symlinks (EPERM), so the tracked-symlink case (#767) did not run here; CI runs it\n');
+        } else throw e;
+      }
+      if (made) {
+        // core.symlinks on for this case only (Git for Windows defaults it off), then back as it was.
+        // Exit 1 means the key isn't set; any other Git failure is thrown.
+        const before = (() => { try { return runGit(['config', '--local', '--get', 'core.symlinks'], repo).trim(); } catch (e) { if (e && e.status === 1) return null; throw e; } })();
+        runGit(['config', '--local', 'core.symlinks', 'true'], repo);
+        try {
+          runGit(['add', 'linkdir'], a.worktree);
+          runGit(['-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'a tracked symlink'], a.worktree);
+          const mode = runGit(['ls-files', '--stage', '--', 'linkdir'], a.worktree).split(' ')[0];
+          assert(mode === '120000', `Git records the symlink as a link, mode 120000 (got ${mode || 'nothing'})`);
+          const status = runGit(['status', '--porcelain=v1', '--ignored=matching', '--untracked-files=all'], a.worktree);
+          assert(!/linkdir/.test(status), `status calls the tracked symlink clean, so no other refusal can come first (got ${JSON.stringify(status)})`);
+          const head = runGit(['rev-parse', 'HEAD'], a.worktree).trim();
+          const res = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head], platform: 'win32' }));
+          assert(res.ok === false && /a link or junction sits at a path Git tracks \(linkdir\)/.test(res.error),
+            `on Windows a tracked symlink is refused for being at a tracked path, by name (got ${res.error})`);
+          assert(fs.existsSync(a.worktree) && fs.lstatSync(at).isSymbolicLink() && fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink()
+            && fs.existsSync(path.join(target, 'keep.txt')) && fs.existsSync(sentinel),
+            'and nothing is cut: the folder, both links and both targets are untouched');
+        } finally {
+          if (before === null) runGit(['config', '--local', '--unset', 'core.symlinks'], repo);
+          else runGit(['config', '--local', 'core.symlinks', before], repo);
+        }
+      }
+    }
+
     // The walk stops at its limit.
     {
       const d = path.join(top, 'walk');
