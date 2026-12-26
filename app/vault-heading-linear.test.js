@@ -68,5 +68,5 @@ test('parseNote files the lines under a long, spaced heading, fast', () => {
   assert.deepEqual(parsed.bullets(('summary' + ' '.repeat(100000) + 'x')), ['one']);
 });
 
-console.log(`\n${passed} passed, ${failed} failed`);
+console.log(`\nvault-heading-linear: ${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;
