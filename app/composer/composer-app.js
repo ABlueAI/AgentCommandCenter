@@ -23,6 +23,11 @@
 //   composer.approve(input)   Blue's own click on the plan card (main.js's composer-approve, its own
 //                        fixed IPC call): { caller_id, plan_id, lane_id, kind } checked here, then the
 //                        core's approve; answers { ok: true } or { ok: false, code, reason }, never throws
+//   composer.openHeld(input)  S97: Blue opens a worker's held words on the card (main.js's
+//                        composer-open-held, its own fixed IPC call): { caller_id, variable_id } checked
+//                        here, then the core's openHeld; answers { ok: true, source, content } or
+//                        { ok: false, code, reason }, never throws. The words go only to Blue's window,
+//                        never to the Composer, and its Logs line names the code only
 //
 // Nothing here runs at Mako's start-up: main.js calls start() only when the Composer pane is about to
 // start, which waits for #733's launch line (#839's TLDR). A build that fails is named in status() and
@@ -51,6 +56,7 @@ const { createComposerWiring } = require('./composer-wiring');
 const { createDispatchMcpServer } = require('./dispatch-server');
 const { sliceWhole } = require('../slice-whole');
 const { schemas: { Id } } = require('./contracts');
+const { VAR_ID_RE } = require('./trust-labels');
 
 const REQUIRED = ['log', 'makeGuard', 'getEventLog', 'getSafePhrase', 'launch', 'mintSessionId', 'repos', 'buildMode', 'sleep', 'notify', 'onEvent', 'onNotDelivered'];
 const REASONS = Object.freeze({
@@ -231,6 +237,32 @@ function createComposerApp(deps) {
     return { ok: true };
   }
 
+  // S97: Blue opens a worker's held words (the core's openHeld, app-only). The renderer is the
+  // trusted window (main.js checks the sender first), but the two fields are still checked before
+  // the core sees them. The words are a worker's own, so they are answered to Blue's window only and
+  // never written to Logs: a refusal is named there by its code, never by the words or the id.
+  const OPEN_HELD_KEYS = ['caller_id', 'variable_id'];
+  function openHeld(input) {
+    const no = (code, why2) => {
+      log(`[composer] held words could not be opened (${code})`);
+      return { ok: false, code, reason: why2 };
+    };
+    if (!built) return no('not_started', reason || 'the Composer is not started');
+    const a = input && typeof input === 'object' && !Array.isArray(input) ? input : null;
+    if (!a || Object.keys(a).some((k) => !OPEN_HELD_KEYS.includes(k))) return no('bad_request', 'opening held words takes caller_id and variable_id only');
+    if (!Id.safeParse(a.caller_id).success) return no('bad_request', 'the request names no Composer pane');
+    if (typeof a.variable_id !== 'string' || !VAR_ID_RE.test(a.variable_id)) return no('bad_request', 'the request names no held words');
+    let held;
+    try {
+      held = built.composer.core.openHeld(a.caller_id, a.variable_id);
+    } catch (e) {
+      return no(typeof (e && e.code) === 'string' ? sliceWhole(e.code, 40) : 'open_failed', why(e));
+    }
+    if (!held || typeof held.content !== 'string') return no('open_failed', 'the store gave no words for that reference');
+    if (typeof held.source !== 'string') return no('open_failed', 'the store gave no source for those words');
+    return { ok: true, source: held.source, content: held.content };
+  }
+
   const needBuilt = (name) => {
     if (!built) throw new Error(`composer app: ${name} before start() (${reason || 'not started'})`);
     return built.wiring;
@@ -248,6 +280,7 @@ function createComposerApp(deps) {
     core: () => (built ? built.composer.core : null),
     onPaneState,
     approve,
+    openHeld,
     retryDetector,
     detectorStatus: () => (built ? built.composer.detectorStatus() : { state: 'not_started', reason }),
   };

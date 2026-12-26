@@ -3561,6 +3561,9 @@ const composerApp = createComposerApp({
 // label, not a channel). Neither takes an argument from the renderer.
 handleTrustedIpc('composer-detector-retry', () => composerApp.retryDetector());
 handleTrustedIpc('composer-detector-status', () => composerApp.detectorStatus());
+// S97: Blue opens a worker's held words on the card, its own fixed IPC call (sender checked first).
+// composerApp.openHeld checks both fields; the words go to this window only, never to the Composer.
+handleTrustedIpc('composer-open-held', (input) => composerApp.openHeld(input));
 // S80 part 2: Blue's approval from the plan card, its own fixed IPC call (sender checked first).
 // composerApp.approve checks every field and answers a refusal; nothing draws the card yet (S81).
 handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));
