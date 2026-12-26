@@ -20,6 +20,8 @@ const ERROR_WORDS = Object.freeze({
   'git-status-too-large': 'too many changed files to count',
   'git-status-timed-out': 'git status took too long',
   'git-status-unparseable': 'git status gave output Mako could not read',
+  'git-config-check-failed': 'Mako could not check the folder’s git settings, so it did not show the result',
+  'git-config-changed': 'the folder’s git settings changed while Mako read it, so it did not show the result; it reads it again on the next refresh',
   'branch-status-invalid-input': 'bad request',
   'not-authorized': 'not in Mako’s list of repos and worktrees under your projects folder',
   'unresolved-path': 'the worktree folder is missing',
@@ -33,7 +35,17 @@ const ERROR_WORDS = Object.freeze({
   'not-absolute': 'the worktree path is not absolute',
   'traversal': 'the worktree path has a .. part',
   'ipc-failed': 'Mako could not ask its main process',
+  'agent-being-removed': 'Mako is removing this agent',
 });
+
+// The first `max` code units of text, one fewer if the cut would split a surrogate pair, so a cut
+// emoji never leaves a lone half that shows as U+FFFD in Logs (issue #639). The renderer runs with
+// `nodeIntegration: false` and can't load app/slice-whole.js, so this is its copy; the view's test
+// checks the two agree.
+function sliceWhole(text, max) {
+  const cut = String(text).slice(0, max);
+  return /[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
 
 function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
 function isCount(n) { return Number.isInteger(n) && n >= 0; }
@@ -115,7 +127,7 @@ function createBranchStatusPoller(deps) {
     let answers;
     let failure = null;
     try { answers = await deps.ask(batch); }
-    catch (e) { failure = String((e && e.message) || e).slice(0, 300); }
+    catch (e) { failure = sliceWhole((e && e.message) || e, 300); }
     batch.forEach((path, i) => {
       let view;
       if (failure !== null) {
@@ -144,7 +156,7 @@ function createBranchStatusPoller(deps) {
   return { refresh, isRunning: () => running };
 }
 
-const api = { describeBranchStatus, loadingView, errorView, createBranchStatusPoller, STATE, ERROR_WORDS };
+const api = { describeBranchStatus, loadingView, errorView, createBranchStatusPoller, sliceWhole, STATE, ERROR_WORDS };
 global.branchStatusView = api;
 if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof window === 'undefined' ? globalThis : window);

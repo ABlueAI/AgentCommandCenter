@@ -9,18 +9,21 @@
   center launches agents into many different repos, user scope is the right default.
 
   Fenced roles (web-scout, operator, source-scout, page-reader) reference a PreToolUse hook via the
-  placeholder __CC_HOOK__. This script deploys scripts/hooks/fence-write.js to
-  ~/.claude/hooks/ and fills that placeholder with its absolute path as it deploys each
-  role file. So the committed source stays portable; the deployed copies are
+  placeholders __CC_NODE__ and __CC_HOOK__. This script deploys scripts/hooks/fence-write.js to
+  ~/.claude/hooks/ and fills __CC_HOOK__ with its absolute path as it deploys each
+  role file. __CC_NODE__ becomes the absolute path of node.exe, found in the fixed
+  Program Files install folders and never through PATH (#587), so a program that
+  merely sits earlier on PATH can never stand in for the hook's interpreter. So the committed source stays portable; the deployed copies are
   machine-correct.
 
   Deployment is deterministic and fail-closed. The deployed role bytes depend only on
-  the tracked role content and the installed hook path, never on the checkout's line
+  the tracked role content, the installed hook path and node.exe's install path, never on the checkout's line
   endings or on Windows PowerShell 5.1's default (ANSI) encoding:
-    Phase A (no destination writes): byte-read the hook (refuse if missing or
+    Phase A (no destination writes): find node.exe (refuse if no fixed install
+      folder has it); byte-read the hook (refuse if missing or
       unreadable); take the role files sorted ordinally by filename; refuse a UTF-8 BOM,
       malformed UTF-8 or a lone CR; normalize line endings to CRLF; replace every
-      __CC_HOOK__; encode as UTF-8 without BOM; keep everything in memory.
+      __CC_NODE__ and __CC_HOOK__; encode as UTF-8 without BOM; keep everything in memory.
     Phase B: write the hook byte-for-byte (never normalized: the app compares it with
       its own checkout's hook hash) and the prepared roles, then re-read every written
       file and refuse on any byte mismatch.
@@ -37,12 +40,30 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+function Get-SyncRolesNodePath {
+    <# #587: the forward-slash absolute path of node.exe in a fixed Program Files install folder
+       (the Windows installer's own, as app/helper-programs.js looks it up), never a PATH search.
+       Throws, naming the folders it looked in, when none has it. #>
+    param([string[]]$ProgramRoots = @($env:ProgramW6432, $env:ProgramFiles, ${env:ProgramFiles(x86)}))
+    $tried = @()
+    $skipped = 0
+    foreach ($root in $ProgramRoots) {
+        if ([string]::IsNullOrWhiteSpace($root) -or $root -notmatch '^[A-Za-z]:[\\/]') { $skipped++; continue }
+        $candidate = Join-Path (Join-Path $root 'nodejs') 'node.exe'
+        $tried += $candidate
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return ($candidate -replace '\\', '/') }
+    }
+    $where = if ($tried.Count -gt 0) { $tried -join ', ' } else { 'no usable Program Files folder is set' }
+    throw "sync-roles: refused - node.exe was not found in a fixed Node.js install folder ($where; $skipped Program Files setting(s) empty or not a drive path). Install Node.js with its Windows installer, then run this again. No destination was changed."
+}
+
 function ConvertTo-DeployedRoleBytes {
     <# Pure: tracked role source bytes -> deployed role bytes. Throws (naming only the file,
        never its content) on a UTF-8 BOM, malformed UTF-8 or a lone CR. #>
     param(
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][byte[]]$SourceBytes,
         [Parameter(Mandatory = $true)][string]$HookPathForward,
+        [Parameter(Mandatory = $true)][string]$NodePathForward,
         [Parameter(Mandatory = $true)][string]$Name
     )
     if ($SourceBytes.Length -ge 3 -and $SourceBytes[0] -eq 0xEF -and $SourceBytes[1] -eq 0xBB -and $SourceBytes[2] -eq 0xBF) {
@@ -55,7 +76,7 @@ function ConvertTo-DeployedRoleBytes {
         throw "sync-roles: refused $Name - role source contains a lone CR (carriage return without line feed)."
     }
     $text = $text.Replace("`r`n", "`n").Replace("`n", "`r`n")
-    $text = $text.Replace('__CC_HOOK__', $HookPathForward)
+    $text = $text.Replace('__CC_NODE__', $NodePathForward).Replace('__CC_HOOK__', $HookPathForward)
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     return , ([byte[]]$utf8NoBom.GetBytes($text))
 }
@@ -83,6 +104,9 @@ function Invoke-SyncRoles {
     $src = Join-Path $PSScriptRoot "..\agent-roles"
     if (-not (Test-Path -LiteralPath $src -PathType Container)) { throw "agent-roles/ not found next to scripts/. Run from the repo." }
 
+    # #587: the hook's interpreter is an absolute path; no destination has been touched yet, so a refusal here changes nothing.
+    $nodePathFwd = Get-SyncRolesNodePath
+
     $hookSrc  = Join-Path $PSScriptRoot "hooks\fence-write.js"
     if (-not (Test-Path -LiteralPath $hookSrc -PathType Leaf)) {
         throw "sync-roles: refused - write-fence hook source not found at $hookSrc. No destination was changed."
@@ -104,7 +128,7 @@ function Invoke-SyncRoles {
     foreach ($name in $names) {
         try { $raw = [System.IO.File]::ReadAllBytes((Join-Path $src $name)) }
         catch { throw "sync-roles: refused $name - role source could not be read. No destination was changed." }
-        try { $bytes = ConvertTo-DeployedRoleBytes -SourceBytes $raw -HookPathForward $hookPathFwd -Name $name }
+        try { $bytes = ConvertTo-DeployedRoleBytes -SourceBytes $raw -HookPathForward $hookPathFwd -NodePathForward $nodePathFwd -Name $name }
         catch { throw ($_.Exception.Message + ' No destination was changed.') }
         $prepared += , (New-Object psobject -Property @{ Name = $name; BaseName = [IO.Path]::GetFileNameWithoutExtension($name); Bytes = $bytes })
     }

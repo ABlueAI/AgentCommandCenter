@@ -33,6 +33,8 @@ on 2026-12-07 (issue #305); each row still open says how to check it.
    `.claude/agents/` (the reviewers), docs/RUNNER.md, docs/SWEEPER.md, this file, `.github/`
    (CI, CODEOWNERS, the PR template), the scripts that make CI run every suite
    (scripts/run-pester.ps1, app/test-reachability.test.js, scripts/test-reachability.Tests.ps1),
+   `scripts/brain.js` with its check `app/brain.test.js` (the brief and packs every session reads
+   first, R2),
    and docs/DECISIONS.md entries that change the rules or this lane. In any test that reads those
    files (app/project-agents.test.js, app/runner-proposal.test.js and app/ci-hygiene.test.js among
    them), a Codex PR may add asserts but never removes or loosens one, and it never removes a test
@@ -40,7 +42,7 @@ on 2026-12-07 (issue #305); each row still open says how to check it.
    the checks that grade its own work (Blue, docs/DECISIONS.md 2026-11-25, "Codex's lane,
    reworded"). A Codex PR that changes `.claude/settings.json` or `.claude/hooks/` (the guards
    behind hard rules 1 to 3) says so in a 🔴 line of its TLDR. A Codex PR that touches a sensitive area gets `security-reviewer` on review run 1
-   (item 5), and its security findings are fixed as item 6 says. Claude builds the UI and Codex
+   (item 5) and the final security check (AGENTS.md step 3, D-156), and its security findings are fixed as item 6 says. Claude builds the UI and Codex
    does the smaller tasks and the reviews (Blue, 2026-11-21). Blue gave Codex S52 and S53
    (2026-11-16), S63 and S54 (2026-11-21) by name; a `blue`-lane row needs his PC, so he starts
    Codex on it himself.
@@ -81,7 +83,8 @@ on 2026-12-07 (issue #305); each row still open says how to check it.
    `ABlueAgent`" shows it can't (today: not verified; assume yes). The delta run
    after each fix push a Claude session makes on a Codex PR (item 6) is posted the same way. Codex's
    own pass (AGENTS.md hard rule 9) isn't needed while its code-review quota is exhausted (D-091,
-   Blue, 2026-11-27; AGENTS.md "How work flows" step 3, "Codex's quota").
+   Blue, 2026-11-27; AGENTS.md "How work flows" step 3, "Codex's quota"); Claude's second, fresh
+   review (D-182) is needed instead.
 6. **Fixes on Codex's PRs.** Claude fixes every Codex PR (Blue, 2026-11-27, D-092: "Yes, Claude
    fixes all"). Codex keeps building new tasks; it gets no fix requests, and Blue no longer pastes
    fixes into the Codex app or comments "Claude fixes #N". After an Opus review with an open high
@@ -103,7 +106,7 @@ on 2026-12-07 (issue #305); each row still open says how to check it.
    fixed the same way, and Blue is also told at once (AGENTS.md "How a CRITICAL finding is
    handled"). The PR goes to NEEDS BLUE instead, with title and severity only, and nobody pushes
    until Blue answers, only when the PR changes anything under `.claude/`, `.github/` or
-   `agent-roles/`, or AGENTS.md, CLAUDE.md, docs/SWEEPER.md, docs/RUNNER.md or this file (sensitive
+   `agent-roles/`, or AGENTS.md, CLAUDE.md, docs/SWEEPER.md, docs/RUNNER.md, `scripts/brain.js` or this file (sensitive
    areas the task didn't authorize Claude to push to, AGENTS.md "Deciding without asking" and
    "Sensitive areas"; the same files the docs-only record PR definition kept out), or when the session's
    own prompt forbids pushing to a `codex/` branch (the runner's, which leaves Codex PRs to the

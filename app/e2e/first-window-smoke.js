@@ -1,5 +1,5 @@
 'use strict';
-// Run: node app/e2e/first-window-smoke.js [--app <dir>] [--expect-fail] [--artifacts <dir>] [--brain-tab]
+// Run: node app/e2e/first-window-smoke.js [--app <dir>] [--expect-fail] [--artifacts <dir>] [--brain-tab] [--apps-pane]
 //
 // S72: the e2e smoke test. Playwright's `_electron.launch` starts the real Mako (app/main.js,
 // through the repository's own pinned Electron) and checks that its first window loads:
@@ -24,12 +24,24 @@
 // Playwright marks its Electron support experimental. So every failure, Playwright's own included,
 // fails the run visibly with the step that failed; nothing is retried or skipped. A hard timer
 // kills Electron and fails the run if anything hangs. With --artifacts, a screenshot (when a window
-// exists) and a JSON report are written to that folder on the machine that ran it; CI doesn't upload
-// them yet (an S72 follow-up), so in CI the log's failure lines are the record.
+// exists) and a JSON report are written to that folder on the machine that ran it. CI's e2e job
+// uploads that folder as the e2e-artifacts artifact only when one of its steps failed; after a pass
+// the log is the record.
+//
+// On Mako itself (not the broken fixtures) it also runs the numbered PC checks in runPcChecks: the
+// window's security preferences, the Quick Links bundle, the window icon, and (S95) the build mode
+// switch drawn in the top bar, disabled and reading "Build mode: not readable" with no repository.
 //
 // `--brain-tab` (S85, the brain tab's Playwright set-up for S81 and S82 to build on) also opens the
 // Brain tab from the shared navigation (S66) after boot and checks that it is selected and its panel
 // shows, with no uncaught error, then clicks back to the control room, which the dev copy remembers.
+// S81 adds three checks there, from an event log seeded in the temporary profile (two `message`
+// records, the last from Blue): the conversation column draws Blue's line, the shark's state word
+// reads Thinking (a message from Blue waits on Mako, docs/COMPOSER-V1.md S2), and Ctrl F puts the
+// keyboard in the stage's find box.
+//
+// `--apps-pane` (S96) selects a seeded project and, after boot, drives the Connected apps screen and
+// the apps pane with a stand-in Claude Code (app/e2e/apps-pane-smoke.js says what it checks).
 //
 // `--expect-fail` inverts the exit code (0 only when the smoke check FAILED). CI uses it on the
 // broken fixture apps in app/e2e/fixtures/ on every run, so the job keeps proving it can fail.
@@ -38,9 +50,27 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createHash } = require('crypto');
+
+// S81: the event log the --brain-tab run seeds (docs/COMPOSER-CONTRACTS.md, EventRecord).
+const SEEDED_BLUE_TEXT = 'Smoke check: draw this line from Blue.';
+const SEEDED_LOG = Object.freeze([
+  { v: 1, seq: 1, at: '2026-12-09T00:00:00Z', kind: 'message', from: 'composer', text: 'Ready when you are.' },
+  { v: 1, seq: 2, at: '2026-12-09T00:00:05Z', kind: 'message', from: 'blue', text: SEEDED_BLUE_TEXT },
+]);
+// S18: the morning brief the --brain-tab run seeds in a temporary vault; its first line must show in
+// the right panel, and the rest stays one click away.
+const RIGHT_PANEL_WIDTHS = Object.freeze([1280, 1600, 1920]);
+const SEEDED_BRIEF_FIRST = 'Smoke check: merge #741 first, it is marked ready.';
+function seededBrief(date) {
+  return ['---', 'mako-note: brief', `date: ${date}`, `ran_at: ${date} 07:30`, '---', `# Morning brief, ${date}`, '', SEEDED_BRIEF_FIRST,
+    'Usage: not read (the smoke has no usage file).', '', '## Merged overnight', '- #745 "S81: T12 guard tests"', '- #741 "S19: pane status after a restart"',
+    '', '## Waits on you', '- nothing'].join('\n') + '\n';
+}
+const localDay = (t) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
 const { pathToFileURL } = require('url');
 const { CONFIG_FILENAME } = require('../quick-links-store');
 const { isIsolated } = require('./smoke-profile');
+const appsPaneSmoke = require('./apps-pane-smoke');
 
 const APP_DIR_DEFAULT = path.resolve(__dirname, '..');
 const LAUNCH_TIMEOUT_MS = 60000;   // Electron start to first window (cold Windows runners are slow)
@@ -66,11 +96,12 @@ const SPEECH_RUNTIME_DIRS = ['../node_modules/@huggingface/transformers/dist/', 
 const SPEECH_RUNTIME_FILES = ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm'];
 
 function parseArgs(argv) {
-  const out = { appDir: APP_DIR_DEFAULT, expectFail: false, artifactsDir: null, brainTab: false };
+  const out = { appDir: APP_DIR_DEFAULT, expectFail: false, artifactsDir: null, brainTab: false, appsPane: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--expect-fail') out.expectFail = true;
     else if (a === '--brain-tab') out.brainTab = true;
+    else if (a === '--apps-pane') out.appsPane = true;
     else if (a === '--app' || a === '--artifacts') {
       const v = argv[i + 1];
       if (typeof v !== 'string' || v.startsWith('--')) throw new Error(`${a} needs a value`);
@@ -105,6 +136,20 @@ function verdict(obs) {
       if (obs.brainTabSelected !== true) failures.push(`brain tab: #makoTab-brain is not selected after a click${obs.brainTabError ? ` (${obs.brainTabError})` : ''}`);
       if (obs.brainPanel !== true) failures.push('brain tab: #makoPanel-brain is not visible');
       if (obs.backToControl !== true) failures.push('brain tab: the Control room tab was not selected again afterwards (the dev copy would reopen on Brain)');
+      if (obs.s81Wanted && obs.convoDrawn !== true) failures.push(`brain tab (S81): the seeded event log's line from Blue was not drawn in the conversation (${obs.convoError || 'not found'})`);
+      if (obs.s81Wanted && obs.sharkThinking !== true) failures.push(`brain tab (S81): the shark's state word is "${obs.sharkWord}", not Thinking, after a message from Blue`);
+      if (obs.s81Wanted && obs.sharkSpeaking !== true) failures.push(`brain tab (S81): the shark did not say Speaking while Mako's voice played, then Thinking after it (${obs.sharkSpeakingError || 'not checked'})`);
+      if (obs.s81Wanted && obs.ctrlFFind !== true) failures.push(`brain tab (S81): Ctrl F did not put the keyboard in the stage's find box (${obs.ctrlFError || 'focus elsewhere'})`);
+      if (obs.s81Wanted && obs.rightBrief !== true) failures.push(`brain tab (S18): the seeded brief's first line is not in the right panel (${obs.rightBriefError || 'not found'})`);
+      if (obs.s81Wanted && obs.rightBriefRest !== true) failures.push(`brain tab (S18): one click did not show the rest of the brief (${obs.rightBriefRestError || 'not found'})`);
+      if (obs.s81Wanted && obs.rightMerges !== true) failures.push(`brain tab (S18): "Merged this week" was never read (${obs.rightMergesError || 'still "not read yet"'})`);
+      if (obs.s81Wanted && obs.rightFits !== true) failures.push(`brain tab (S18): a line in the right panel is wider than the panel (${obs.rightFitsError || 'never checked'})`);
+    }
+    // `appsPaneJudged` is set once the run is over, so the gate before the checks isn't failed by
+    // checks that haven't run yet.
+    if (obs.appsPaneWanted && (obs.appsPaneJudged || Array.isArray(obs.appsPaneFailures))) {
+      if (!Array.isArray(obs.appsPaneFailures)) failures.push('apps pane: the checks did not run');
+      else failures.push(...obs.appsPaneFailures);
     }
     for (const e of obs.pageErrors || []) failures.push(`uncaught page error: ${e}`);
     if (obs.speechRuntime !== true) {
@@ -208,12 +253,27 @@ async function runPcChecks({ electronApp, page, appDir, step }) {
     const actualHash = createHash('sha256').update(fs.readFileSync(expectedIcon)).digest('hex');
     if (actualHash !== MAKO_ICON_SHA256) throw new Error('app/assets/mako.ico SHA-256 differs from the approved icon');
   });
+
+  // S95: the build mode switch is drawn in the control room's top bar (#makoStatusSlot, next to
+  // Pause all). The smoke profile selects no repository, so the switch must show that it can't read
+  // a mode and stay disabled: never a mode it didn't read, and never full tilt.
+  await step('Step S95 — build mode switch in the top bar', async () => {
+    const timeout = UI_TIMEOUT_MS;
+    const chip = page.locator('#makoStatusSlot #makoBuildMode');
+    await chip.waitFor({ state: 'visible', timeout });
+    const text = String(await chip.textContent({ timeout }) || '').trim();
+    if (text !== 'Build mode: not readable') throw new Error(`with no repository selected the switch must read "Build mode: not readable", saw "${text.slice(0, 80)}"`);
+    if (!await chip.isDisabled({ timeout })) throw new Error('with no repository selected the switch must be disabled');
+    const dialogs = await page.locator('#makoBuildModeDialog').count();
+    if (dialogs !== 1) throw new Error(`expected one build mode dialog, found ${dialogs}`);
+  });
 }
 
 async function run(opts) {
   const started = Date.now();
   const expectedUrl = entryUrlFor(opts.appDir);
-  const obs = { expectedUrl, pageErrors: [], stepErrors: [], brainTabWanted: opts.brainTab === true };
+  const obs = { expectedUrl, pageErrors: [], stepErrors: [], brainTabWanted: opts.brainTab === true, appsPaneWanted: opts.appsPane === true };
+  let appsPrepared = null;
   const stepError = (step, e) => obs.stepErrors.push({ step, error: oneLine(e) });
   const step = async (name, check) => {
     if (obs.hardTimeout) return;
@@ -254,8 +314,24 @@ async function run(opts) {
       if (checkPcSteps) {
         const projectsRoot = path.join(profile, 'projects');
         fs.mkdirSync(projectsRoot);
-        fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ projectsRoot, selectedRepo: '' }));
+        // S96: the apps pane run selects a seeded project, which its screen is for.
+        if (obs.appsPaneWanted) appsPrepared = appsPaneSmoke.prepareAppsPaneProfile(profile);
+        const settings = { projectsRoot, selectedRepo: appsPrepared ? appsPrepared.repo : '' };
+        if (obs.brainTabWanted) {
+          // S18: a temporary vault with today's morning brief (Mako/Briefs/<date>.md, as S84 writes it).
+          const vaultDir = path.join(profile, 'vault');
+          const today = localDay(new Date());
+          fs.mkdirSync(path.join(vaultDir, 'Mako', 'Briefs'), { recursive: true });
+          fs.writeFileSync(path.join(vaultDir, 'Mako', 'Briefs', `${today}.md`), seededBrief(today));
+          settings.vaultDir = vaultDir;
+        }
+        fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify(settings));
         fs.writeFileSync(path.join(userData, CONFIG_FILENAME), JSON.stringify({ schemaVersion: 1, entries: [] }));
+        if (obs.brainTabWanted) {
+          // S81: the Composer's event log (S76), read back at start-up and drawn by the brain tab.
+          fs.mkdirSync(path.join(userData, 'composer'));
+          fs.writeFileSync(path.join(userData, 'composer', 'event-log.jsonl'), SEEDED_LOG.map((r) => JSON.stringify(r)).join('\n') + '\n');
+        }
       }
     } catch (e) { stepError('preparing the temporary profile', e); return; }
     const env = { ...process.env, MAKO_FIRST_WINDOW_SMOKE_PROFILE: profile,
@@ -305,6 +381,98 @@ async function run(opts) {
       } catch (e) { obs.brainTabSelected = false; obs.brainTabError = oneLine(e); }
       try { obs.brainPanel = await page.locator('#makoPanel-brain').isVisible(); }
       catch (e) { stepError('checking #makoPanel-brain', e); }
+      if (checkPcSteps) {
+        obs.s81Wanted = true;
+        // S81: the seeded log is drawn (the brain tab reads it every 5 s while it shows).
+        try {
+          await page.waitForFunction((text) => [...document.querySelectorAll('#makoConvoLog [data-entry="message"][data-from="blue"] .mk-msg-text')]
+            .some((n) => n.textContent === text), SEEDED_BLUE_TEXT, { timeout: 15000 });
+          obs.convoDrawn = true;
+        } catch (e) { obs.convoDrawn = false; obs.convoError = oneLine(e); }
+        try {
+          await page.waitForFunction(() => { const n = document.getElementById('makoSharkState'); return !!n && n.textContent === 'Thinking'; }, null, { timeout: 15000 });
+          obs.sharkThinking = true;
+        } catch (e) {
+          obs.sharkThinking = false;
+          try { obs.sharkWord = await page.evaluate(() => { const n = document.getElementById('makoSharkState'); return n ? n.textContent : null; }); } catch { /* reported as not Thinking */ }
+        }
+        // S81: Speaking on Mako's voice status (the status tts.js's listener passes on; real speech
+        // needs the voice model's first-run download, so the status is fed here), then back to
+        // Thinking once the voice ends.
+        try {
+          const fed = await page.evaluate(() => { if (typeof sharkVoiceStatus !== 'function') return false; sharkVoiceStatus('speaking'); return true; });
+          if (!fed) throw new Error('sharkVoiceStatus is not on the page');
+          await page.waitForFunction(() => { const n = document.getElementById('makoSharkState'); return !!n && n.textContent === 'Speaking'; }, null, { timeout: 5000 });
+          await page.evaluate(() => sharkVoiceStatus('idle'));
+          await page.waitForFunction(() => { const n = document.getElementById('makoSharkState'); return !!n && n.textContent === 'Thinking'; }, null, { timeout: 5000 });
+          obs.sharkSpeaking = true;
+        } catch (e) { obs.sharkSpeaking = false; obs.sharkSpeakingError = oneLine(e); }
+        try {
+          await page.locator('#makoPanel-brain').click({ position: { x: 5, y: 5 } });
+          await page.keyboard.press('Control+F');
+          await page.waitForFunction(() => document.activeElement && document.activeElement.id === 'makoStageFind', null, { timeout: 5000 });
+          obs.ctrlFFind = true;
+        } catch (e) { obs.ctrlFFind = false; obs.ctrlFError = oneLine(e); }
+        // S18: the brief's own first line and this week's merges in the right panel (brain-right.js).
+        // The first answer can wait for git (30 s limit) and GitHub (20 s limit), hence 60 s.
+        try {
+          await page.waitForFunction((text) => { const n = document.getElementById('makoRightBrief'); return !!n && n.textContent.includes(text); }, SEEDED_BRIEF_FIRST, { timeout: 60000 });
+          obs.rightBrief = true;
+        } catch (e) {
+          obs.rightBrief = false;
+          try { obs.rightBriefError = await page.evaluate(() => { const n = document.getElementById('makoRightBrief'); return n ? n.textContent.slice(0, 200) : 'no #makoRightBrief'; }); } catch { obs.rightBriefError = oneLine(e); }
+        }
+        try {
+          await page.locator('#makoBriefMore').click({ timeout: 5000 });
+          await page.waitForFunction(() => { const n = document.getElementById('makoBriefRest'); return !!n && n.textContent.includes('S19: pane status after a restart'); }, null, { timeout: 5000 });
+          obs.rightBriefRest = true;
+        } catch (e) { obs.rightBriefRest = false; obs.rightBriefRestError = oneLine(e); }
+        try {
+          // Any answer counts (a list, "nothing merged", or a source named as not read): the runner's
+          // checkout may have no origin/main, and GitHub may be out of reach.
+          await page.waitForFunction(() => { const n = document.getElementById('makoRightMerges'); return !!n && n.textContent.length > 0 && !n.textContent.includes('not read yet'); }, null, { timeout: 30000 });
+          // A source that can't be read is fine here; the store itself failing in a fresh profile is not.
+          const text = await page.evaluate(() => document.getElementById('makoRightMerges').textContent);
+          if (/could not be listed/.test(text)) throw new Error(text.slice(0, 200));
+          obs.rightMerges = true;
+        } catch (e) { obs.rightMerges = false; obs.rightMergesError = oneLine(e); }
+        // S18 (Mako main's look on aeea7b4): at 1280, 1600 and 1920 wide, no line in the right panel
+        // is wider than the panel or cut off inside it (the state lines once were, in a grid).
+        try {
+          const bad = [];
+          for (const width of RIGHT_PANEL_WIDTHS) {
+            await page.setViewportSize({ width, height: 900 });
+            const found = await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => {
+              const panel = document.getElementById('makoBrainRight');
+              if (!panel) { resolve({ width: window.innerWidth, error: 'no #makoBrainRight' }); return; }
+              const edge = panel.getBoundingClientRect();
+              const over = [];
+              if (panel.scrollWidth > panel.clientWidth + 1) over.push(`the panel scrolls sideways (${panel.scrollWidth} > ${panel.clientWidth})`);
+              for (const n of panel.querySelectorAll('*')) {
+                const r = n.getBoundingClientRect();
+                if (!r.width || !n.textContent.trim()) continue;
+                const cut = n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).overflowX !== 'visible';
+                if (r.right > edge.right + 1 || r.left < edge.left - 1 || cut) over.push(`${n.tagName.toLowerCase()}${n.id ? `#${n.id}` : ''} "${n.textContent.trim().slice(0, 60)}" (${Math.round(r.left)} to ${Math.round(r.right)}, panel ${Math.round(edge.left)} to ${Math.round(edge.right)})`);
+              }
+              resolve({ width: window.innerWidth, over: over.slice(0, 3), lines: panel.querySelectorAll('#makoRightNowDaily li').length });
+            }))));
+            if (found.error) bad.push(`${width}: ${found.error}`);
+            else if (found.width !== width) bad.push(`${width}: the page is ${found.width} wide, not ${width}`);
+            else if (!found.lines) bad.push(`${width}: no brief and summary state line to measure`);
+            else if (found.over.length) bad.push(`${width}: ${found.over.join('; ')}`);
+          }
+          obs.rightFits = bad.length === 0;
+          if (bad.length) obs.rightFitsError = bad.join(' | ').slice(0, 600);
+        } catch (e) { obs.rightFits = false; obs.rightFitsError = oneLine(e); }
+        // The picture of the brain tab, its right panel open, for the PR (CI keeps e2e-artifacts once
+        // its upload step is on main).
+        if (opts.artifactsDir) {
+          try {
+            fs.mkdirSync(opts.artifactsDir, { recursive: true });
+            await page.screenshot({ path: path.join(opts.artifactsDir, 'brain-right.png'), timeout: 10000 });
+          } catch (e) { stepError('taking the brain tab\'s picture', e); }
+        }
+      }
       // Back to the control room: the dev copy remembers the tab, and the next run's #repoSelect
       // check needs the control room's top bar.
       try {
@@ -342,7 +510,12 @@ async function run(opts) {
         }));
         if (!isIsolated(observed, { profile, userData })) throw new Error('the dev copy is outside the smoke fixture');
       });
-      if (verdict(obs).ok) await runPcChecks({ electronApp, page, appDir: opts.appDir, step });
+      if (verdict(obs).ok && !obs.appsPaneWanted) await runPcChecks({ electronApp, page, appDir: opts.appDir, step });
+      if (obs.appsPaneWanted && appsPrepared) {
+        await step('the apps pane checks', async () => {
+          obs.appsPaneFailures = await appsPaneSmoke.runAppsPaneChecks({ electronApp, page, userData, prepared: appsPrepared, artifactsDir: opts.artifactsDir });
+        });
+      }
     }
     await new Promise((r) => setTimeout(r, SETTLE_MS));
     if (checkPcSteps && !obs.hardTimeout) {
@@ -355,6 +528,7 @@ async function run(opts) {
 
   await Promise.race([body, hard]);
   clearTimeout(hardTimer);
+  obs.appsPaneJudged = true;
   obs.unhandled = unhandledRejections.slice();
   if (obs.hardTimeout && !electronApp) {
     process.stderr.write('  ! the hard timeout fired before Electron finished launching; a dev copy may still be running\n');
@@ -365,7 +539,7 @@ async function run(opts) {
     try {
       fs.mkdirSync(opts.artifactsDir, { recursive: true });
       if (page) {
-        const shot = opts.brainTab ? 'brain-tab.png' : 'first-window.png';
+        const shot = opts.brainTab ? 'brain-tab.png' : opts.appsPane ? 'apps-pane-closed.png' : 'first-window.png';
         try { await page.screenshot({ path: path.join(opts.artifactsDir, shot), timeout: 10000 }); }
         catch (e) { result.screenshotError = oneLine(e); }
       }
@@ -402,11 +576,28 @@ async function run(opts) {
     screenshotError: result.screenshotError || null, artifactsError: result.artifactsError || null,
     killError: result.killError || null, unhandledSeen: obs.unhandled.length,
   };
-  if (opts.artifactsDir && !result.artifactsError) {
-    try { fs.writeFileSync(path.join(opts.artifactsDir, opts.brainTab ? 'brain-tab-report.json' : 'smoke-report.json'), JSON.stringify(report, null, 2) + '\n'); }
-    catch (e) { report.artifactsError = oneLine(e); }
-  }
   return report;
+}
+
+// The report file is written once, from main(), after withLateRejections, so it always holds the
+// final verdict, late rejections included (issue #624). It records the app's verdict, not the exit
+// code: under --expect-fail a passing app is "ok": true and exits 1. A failed write is kept as
+// artifactsError and printed.
+// When writeReport writes no report (the artifacts folder already failed, or the write did), a report
+// left by an earlier run in the same folder is removed, so that run's old verdict isn't left standing
+// (issue #637). A run killed or crashed before writeReport still leaves it (a follow-up). A missing file is fine, and so is a "folder" that is a file (ENOTDIR: nothing
+// can be under it); any other failed removal joins artifactsError. Only that one file, never recursive.
+function writeReport(opts, report) {
+  if (!opts.artifactsDir) return report;
+  const file = path.join(opts.artifactsDir, opts.brainTab ? 'brain-tab-report.json' : opts.appsPane ? 'apps-pane-report.json' : 'smoke-report.json');
+  let error = report.artifactsError || null;
+  if (!error) {
+    try { fs.writeFileSync(file, JSON.stringify(report, null, 2) + '\n'); return report; }
+    catch (e) { error = oneLine(e); }
+  }
+  try { fs.rmSync(file, { force: true }); }
+  catch (e) { if (e.code !== 'ENOTDIR') error = `${error}; could not remove ${file}, so whatever is there is NOT this run's report: ${oneLine(e)}`; }
+  return error === report.artifactsError ? report : Object.assign({}, report, { artifactsError: error });
 }
 
 async function main() {
@@ -416,8 +607,8 @@ async function main() {
   // One turn of the event loop lets Node report any rejection left from the run before it is judged.
   const ran = await run(opts);
   await new Promise((r) => setImmediate(r));
-  const report = withLateRejections(ran, unhandledRejections, ran.unhandledSeen);
-  const name = path.basename(opts.appDir) + (opts.brainTab ? ', brain tab' : '');
+  const report = writeReport(opts, withLateRejections(ran, unhandledRejections, ran.unhandledSeen));
+  const name = path.basename(opts.appDir) + (opts.brainTab ? ', brain tab' : '') + (opts.appsPane ? ', apps pane' : '');
   if (report.ok) process.stdout.write(`first-window smoke (${name}): PASS in ${report.durationMs} ms, title "${report.title}"\n`);
   else {
     process.stdout.write(`first-window smoke (${name}): FAIL in ${report.durationMs} ms\n`);
@@ -440,6 +631,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  parseArgs, verdict, titleShowsBoot, entryUrlFor, BOOTED_TITLE, HARD_TIMEOUT_MS, recordUnhandledRejection, unhandledRejections, withLateRejections, exitCodeFor, runPcChecks,
+  parseArgs, verdict, titleShowsBoot, entryUrlFor, BOOTED_TITLE, HARD_TIMEOUT_MS, recordUnhandledRejection, unhandledRejections, withLateRejections, writeReport, exitCodeFor, runPcChecks,
   SPEECH_RUNTIME_DIRS, SPEECH_RUNTIME_FILES,
 };

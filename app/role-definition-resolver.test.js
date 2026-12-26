@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const NODE_FWD = process.execPath.replace(/\\/g, '/'); // #587: deployed roles name node by absolute path
 const { createRoleDefinitionResolver, REASON, ROLE_ARG_ENV, ROLE_SETTINGS_ENV,
   DEFAULT_MANAGED_PATHS, DEFAULT_MANAGED_REGISTRY_KEYS } = require('./role-definition-resolver');
 
@@ -167,7 +168,7 @@ section('All shipped roles resolve and serialize');
     for (const file of fs.readdirSync(source).filter((name) => name.endsWith('.md') && name !== 'README.md')) {
       const role = path.basename(file, '.md');
       const sourceText = fs.readFileSync(path.join(source, file), 'utf8');
-      const deployed = sourceText.replace('__CC_HOOK__', path.join(home, 'hook-file.js').replaceAll('\\', '/'));
+      const deployed = sourceText.replace('__CC_NODE__', NODE_FWD).replace('__CC_HOOK__', path.join(home, 'hook-file.js').replaceAll('\\', '/'));
       fs.writeFileSync(path.join(agents, file), deployed);
       const resolved = resolver.resolve({ role });
       assert(resolved.ok && !/\s/.test(resolved.roleArg), role + ' produces one whitespace-free native argument');

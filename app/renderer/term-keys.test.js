@@ -75,16 +75,20 @@ assert(keys.resolveKey(null, 'claude').handled === false, 'a missing event is ig
   let pastes = 0;
   let prevented = 0;
   let pasteEvent;
+  let blueInput = 0;
   vm.runInNewContext(handler, {
     term: { attachCustomKeyEventHandler: (fn) => { onKey = fn; } },
     paneCli: 'claude',
     window: { ccTermKeys: { ...keys, handlePasteKey: (e, paste) => { pasteEvent = e; return keys.handlePasteKey(e, paste); } } },
     clip: { pasteIntoPty: async () => { pastes++; } },
     clipboardFailed: () => { throw new Error('clipboard failed'); },
+    // #510: the pane's note that Blue gave input, which stops its switch to auto mode.
+    noteBlueInput: () => { blueInput++; },
   });
   const event = { type: 'keydown', code: 'KeyV', ctrlKey: true, preventDefault: () => { prevented++; } };
   assert(onKey(event) === false && pasteEvent === event && pastes === 1 && prevented === 1,
     'the renderer terminal key handler uses handlePasteKey and consumes Ctrl+V after one paste');
+  assert(blueInput === 1, 'the paste counts once as Blue\'s input, so it stops a switch to auto mode (#510)');
 }
 
 process.stdout.write(`\nterm-keys: ${passed} passed, ${failed} failed\n`);

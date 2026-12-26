@@ -55,7 +55,14 @@ An agent keeps working until its stated done-condition is met, then stops, with 
 
 **Recommended: ADOPT the official mechanisms.** Claude panes get a Stop hook carrying the
 done-condition and a required iteration cap, written in Node rather than bash so it runs on Windows,
-with ralph-loop's state-file and promise idea pattern-mined (not its script vendored). Codex panes
+with ralph-loop's stop-hook script (anthropics/claude-plugins-official `plugins/ralph-loop`, Apache-2.0,
+at `30202c767cfaf325212b3921ab484f83adaec850`) ported to Node one-for-one and credited (FORK, D-125);
+Mako's only change is the required iteration cap. Upstream has no tests, so S47 writes its own. (The commit, licence and "no tests" were
+checked by S47's piece 2 PR on 2026-12-22, verified: a fetch of that commit holds
+`plugins/ralph-loop/LICENSE`, the Apache License 2.0, no NOTICE file, and no test file under
+`plugins/ralph-loop/`. The port is `app/goal-loop/stop-hook.js`; docs/GOAL-LOOP.md says what it does. The port goes beyond
+"Mako's only change" above in two small ways: the cap is also bounded at 200, and it adds one
+message where upstream fails silently.) Codex panes
 use `/goal`. Mako shows the iteration count; the cap is never unlimited. Writing a hook into a pane's
 settings touches `.claude/` and process control, both sensitive areas (AGENTS.md), so that PR gets
 `security-reviewer` and a second review.

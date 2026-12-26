@@ -1,5 +1,5 @@
-# Dependencies
-node_modules/
+# Dependencies (no trailing slash, so a symlink named node_modules is ignored too)
+node_modules
 
 # Build output
 dist/
@@ -40,3 +40,9 @@ app/renderer/vendor/transformers.web.min.js
 
 # Local Firefox preset names and URLs
 quick-links-presets.json
+
+# S47 goal loops: a pane's loop state (app/goal-loop/goal-state.js) and its temp files.
+.claude/ralph-loop.local.md*
+
+# Python caches (the UI UX Pro Max skill writes them when its search runs).
+__pycache__/

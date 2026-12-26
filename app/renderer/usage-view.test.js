@@ -81,6 +81,10 @@ process.stdout.write('\nsummarize\n');
   assert(ns.showSetup && ns.note === 'No usage yet: set up (step 41) or wait for a Claude reply', 'no file: the setup button, and a note that doesn\'t claim it isn\'t set up');
   const dev = summarize({ ok: true, state: 'not-set-up' }, NOW);
   assert(!dev.showSetup && dev.note.includes('dev copy'), 'dev copy (no setup line): no setup button, and says where to set it up');
+  // #593: the usual copy that can't build a safe line says why, not "dev copy".
+  const noNode = summarize({ ok: true, state: 'not-set-up', setupUnavailable: 'node-not-found' }, NOW);
+  assert(!noNode.showSetup && noNode.note === 'No usage yet: Set up unavailable (node-not-found; see Logs)', `no node.exe: no button, and the reason instead of the dev-copy note (${noNode.note})`);
+  eq(summarize({ ok: true, state: 'not-set-up', setupUnavailable: '<b>x</b>' }, NOW).note, 'No usage yet: Set up unavailable (unknown-error; see Logs)', 'an unexpected setup reason is bounded');
 
   const bad = summarize({ ok: false, reason: 'usage-file-malformed', setupLine: 'x' }, NOW);
   eq(bad.note, 'Usage unavailable (usage-file-malformed)', 'a refusal is shown with its reason');

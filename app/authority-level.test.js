@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   LEVEL, LEVELS, PERMISSION_MODE, ALLOWED_TOOLS, DISALLOWED_TOOLS, CLOUD_SESSION_URL, REASON,
-  applyAuthority, permissionModeArg, authorityArgs,
+  applyAuthority, permissionModeArg, authorityArgs, modeToSwitchTo,
 } = require('./authority-level');
 
 let passed = 0, failed = 0;
@@ -19,6 +19,7 @@ function assert(cond, label) {
 
 const roleBuilder = { ok: true, kind: 'role', role: 'builder', cli: null, fenced: false, videoScout: false };
 const roleReviewer = { ok: true, kind: 'role', role: 'reviewer', cli: null, fenced: false, videoScout: false };
+const roleScout = { ok: true, kind: 'role', role: 'codebase-scout', cli: null, fenced: false, videoScout: false };
 const roleWebScout = { ok: true, kind: 'role', role: 'web-scout', cli: null, fenced: true, videoScout: false };
 const cliClaude = { ok: true, kind: 'cli', role: null, cli: 'claude', fenced: false, videoScout: false };
 const cliCodex = { ok: true, kind: 'cli', role: null, cli: 'codex', fenced: false, videoScout: false };
@@ -144,6 +145,26 @@ process.stdout.write('\nS31: EXPLICIT TOOL SETS\n');
     }
     const docsText = fs.readFileSync(path.join(__dirname, '..', 'docs', 'AUTHORITY-LEVELS.md'), 'utf8');
     assert(docsText.includes('`' + PHRASE_DENY_RULES.join(',') + '`'), 'the docs name the exact safe-phrase rules');
+
+    // #643: the Windows E2E check for checklist step 40 writes out what each level passes to a
+    // Claude pane (EXPECTED_LEVEL_ARGS). It must match what authorityArgs builds, so a change to a
+    // level here fails npm test, not only the E2E job.
+    const { EXPECTED_LEVEL_ARGS } = require('./e2e/cut-check-scenarios');
+    const expectedText = (want) => ` --allowedTools '${want.allowed}' --disallowedTools '${want.disallowed}' --permission-mode ${want.mode}`;
+    const builtFor = (level) => authorityArgs(applyAuthority(roleBuilder, level), PHRASE_DENY_RULES);
+    // The one comparison: the loop below and the planted drifts both go through it.
+    const tableMatches = (level, want) => builtFor(level) === expectedText(want);
+    assert(Object.keys(EXPECTED_LEVEL_ARGS).sort().join() === [LEVEL.MINIMUM, LEVEL.MEDIUM, LEVEL.HIGH].sort().join(),
+      'the E2E step-40 table names exactly the three local levels');
+    for (const [level, want] of Object.entries(EXPECTED_LEVEL_ARGS)) {
+      assert(tableMatches(level, want), `${level}: the E2E step-40 table expects what authorityArgs builds (built ${JSON.stringify(builtFor(level))})`);
+    }
+    // Drifts the check must catch, one per field: a table entry that no longer matches authorityArgs.
+    const highRow = EXPECTED_LEVEL_ARGS[LEVEL.HIGH];
+    for (const [field, value] of [['mode', 'acceptEdits'], ['allowed', 'Read(/**),TodoWrite'], ['disallowed', `Edit,${highRow.disallowed}`]]) {
+      assert(!tableMatches(LEVEL.HIGH, Object.assign({}, highRow, { [field]: value })), `planted drift: High's ${field} changed in the table only is caught`);
+    }
+    assert(Object.values(EXPECTED_LEVEL_ARGS).every(Object.isFrozen), 'every row of the E2E step-40 table is frozen, so no suite can change what another reads');
   }
   // S79: extra deny rules join the level's one --disallowedTools list, never a second one.
   const extra = ['Read(//**/x.json)', 'Edit(//**/x.json)'];
@@ -202,6 +223,36 @@ process.stdout.write('\nDOCUMENTED PERMISSION BEHAVIOR\n');
   // Claude Code version and what was seen for Minimum and High.
   assert(/Claude Code applies both lists under the scrub\s+\(\*\*verified\*\* 2026-12-08, Claude Code 2\.1\.339,[\s\S]*?Minimum's lists the Write tool wasn't there[\s\S]*?High's lists the file was written/.test(docs),
     'the docs record allow- and deny-rule behavior under the scrub as verified, with how it was checked');
+}
+
+process.stdout.write('\n#510: THE MODE THE RENDERER SWITCHES A PANE TO AFTER START\n');
+{
+  const at = (launch, level) => applyAuthority(launch, level);
+  for (const launch of [roleReviewer, roleScout]) {
+    const applied = at(launch, 'high');
+    assert(applied.permissionMode === 'auto' && modeToSwitchTo(applied) === null,
+      `${launch.role} at High: launched with High's mode but never switched (read-only, #517)`);
+  }
+  for (const launch of [cliClaude, roleBuilder, roleReviewer, roleScout]) {
+    const name = launch.cli || launch.role;
+    const readOnly = launch === roleReviewer || launch === roleScout;
+    assert(modeToSwitchTo(at(launch, 'high')) === (readOnly ? null : 'auto'), `${name} at High: ${readOnly ? 'no switch (read-only)' : 'switched to auto'}`);
+    assert(modeToSwitchTo(at(launch, 'medium')) === null, `${name} at Medium: no switch (its tool lists hold, #503)`);
+    assert(modeToSwitchTo(at(launch, 'minimum')) === null, `${name} at Minimum: no switch (plan mode would change how it works)`);
+    assert(modeToSwitchTo(at(launch, null)) === null, `${name} with no level sent: no switch`);
+  }
+  for (const [name, launch] of [['a fenced role', roleWebScout], ['codex', cliCodex], ['gemini', cliGemini], ['a shell', shell], ['Video Scout', video]]) {
+    const applied = at(launch, 'high');
+    assert(applied.ok !== false && modeToSwitchTo(applied) === null, `${name} at High: no switch`);
+  }
+  // Built by hand, past applyAuthority: the re-checks still hold.
+  assert(modeToSwitchTo(Object.assign({}, cliClaude, { permissionMode: 'auto', fenced: true })) === null, 'a fenced launch carrying auto anyway: no switch');
+  assert(modeToSwitchTo(Object.assign({}, cliClaude, { permissionMode: 'auto', videoScout: true })) === null, 'a Video Scout launch carrying auto anyway: no switch');
+  assert(modeToSwitchTo(Object.assign({}, cliClaude, { permissionMode: 'bypassPermissions' })) === null, 'a mode outside the table: no switch');
+  assert(modeToSwitchTo(Object.assign({}, cliClaude, { permissionMode: 'plan' })) === null, 'plan: no switch');
+  assert(modeToSwitchTo(null) === null && modeToSwitchTo(undefined) === null, 'no launch: no switch');
+  assert(modeToSwitchTo(Object.assign({}, roleReviewer, { permissionMode: 'auto' })) === null, 'a reviewer launch carrying auto by hand: still no switch');
+  assert(modeToSwitchTo(Object.assign({}, roleBuilder, { permissionMode: 'auto' })) === 'auto', 'a builder launch carrying auto: switched (only the read-only roles are skipped)');
 }
 
 process.stdout.write(`\nauthority-level: ${passed} passed, ${failed} failed\n`);

@@ -138,9 +138,9 @@ gate. 🔴 The gated download needs a Hugging Face account, which is a new accou
 
 | Option | Licence, maker, country | Maintenance | China check | What it adds | Verdict |
 |---|---|---|---|---|---|
-| **Microsoft FIDES** (information-flow control) | MIT, Microsoft, US ([microsoft/fides](https://github.com/microsoft/fides), verified) | Tutorial repo; shipped as experimental middleware in `agent-framework-core` 1.26.0 of 2026-11-12, Python 3.11 or later, weekly releases (verified: [PyPI](https://pypi.org/pypi/agent-framework-core/json)) | Pass (no model) | The only maintained CaMeL-style implementation found: integrity and confidentiality labels that propagate, a check before each tool call (block, ask or allow), and a variable store that hides untrusted text from the planner. It "stops all prompt injection attacks in AgentDojo" with policy checks on (not verified (search excerpt): [arXiv 2505.23643](https://arxiv.org/abs/2505.23643)). | PATTERN-MINE: Mako is JavaScript on Claude Code, so taking a Python agent framework would be a re-platform (builder's reading). |
+| **Microsoft FIDES** (information-flow control) | MIT, Microsoft, US ([microsoft/fides](https://github.com/microsoft/fides), verified) | Tutorial repo; shipped as experimental middleware in `agent-framework-core` 1.26.0 of 2026-11-12, Python 3.11 or later, weekly releases (verified: [PyPI](https://pypi.org/pypi/agent-framework-core/json)) | Pass (no model) | The only maintained CaMeL-style implementation found: integrity and confidentiality labels that propagate, a check before each tool call (block, ask or allow), and a variable store that hides untrusted text from the planner. It "stops all prompt injection attacks in AgentDojo" with policy checks on (not verified (search excerpt): [arXiv 2505.23643](https://arxiv.org/abs/2505.23643)). | FORK (a port of a named core, D-126, 2026-12-07; see "Verdicts"): only the label core and its tests are ported to JavaScript, so the Python framework is never taken (it was PATTERN-MINE, since taking the framework would be a re-platform). |
 | **Claude Code's own defenses** | Anthropic, US; already in use | Current | Pass | Permission modes, deny rules, hooks, the sandboxed Bash tool, WebFetch reading a page through a separate model call, and trust prompts (verified: [code.claude.com/docs/en/security](https://code.claude.com/docs/en/security)). Non-interactive `-p` runs show no trust prompt (verified: same page), so routines rely on deny rules and hooks. | ADOPT (already in use): every row below builds on it. |
-| **Design patterns** (Beurer-Kellner et al. 2025; Willison's dual LLM and "lethal trifecta") | Papers and essays | – | Pass | The vocabulary for each entry point: action-selector, plan-then-execute, map-reduce, dual LLM, code-then-execute, context minimization (not verified (search excerpt): [arXiv 2506.08837](https://arxiv.org/abs/2506.08837)); and the rule that private data, untrusted content and a way to send data out must never meet in one agent (not verified (search excerpt): [simonwillison.net, 2025-06-16](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/)). | PATTERN-MINE. |
+| **Design patterns** (Beurer-Kellner et al. 2025; Willison's dual LLM and "lethal trifecta") | Papers and essays | – | Pass | The vocabulary for each entry point: action-selector, plan-then-execute, map-reduce, dual LLM, code-then-execute, context minimization (not verified (search excerpt): [arXiv 2506.08837](https://arxiv.org/abs/2506.08837)); and the rule that private data, untrusted content and a way to send data out must never meet in one agent (not verified (search excerpt): [simonwillison.net, 2025-06-16](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/)). | No verdict: vocabulary for S92 to S94 (D-125, D-126, 2026-12-07; it was PATTERN-MINE). |
 | NVIDIA NeMo Guardrails | Apache-2.0, NVIDIA, US | v0.25.0 of 2026-11-19 (verified: PyPI) | Pass on the pieces checked (its jailbreak detector uses Snowflake's `arctic-embed-m-long`, verified: source; the base model of that v1 model was not checked, and Arctic v2 fails, see the brain record) | A rail language; its local pieces target jailbreaks, not injected instructions (builder's reading); its LLM rails need an API. | Not used. |
 | MELON (masked re-execution) | Research paper | – | Pass | Detects an injected action by re-running with Blue's task hidden: 0.32% attack success on AgentDojo (not verified (search excerpt): [arXiv 2502.05174](https://arxiv.org/abs/2502.05174)), at about twice the model calls (builder's reading). | Not used in 1.1; a 1.2 idea. |
 | Rebuff, Vigil, Invariant Guardrails | Apache-2.0 | Rebuff archived 2025-05-16 (verified: repo); Vigil "alpha" (verified: README); Invariant Guardrails 0.3.5 of 2025-07-28, nothing since (verified: PyPI) | – | Nothing the above don't cover; Rebuff needs OpenAI and Pinecone keys. | Not used. |
@@ -189,22 +189,114 @@ Total: 6.5 days without D4, 8 with it (builder's reading).
 
 ## Verdicts
 
-- **CaMeL: PATTERN-MINE** into Sxx-new-D1; never install its research code. 🤖 builder's default
-  (D-090).
-- **FIDES: PATTERN-MINE** alongside CaMeL (its label propagation and "block, ask or allow" check
-  map onto the Composer's tiers). 🤖 builder's default (D-090).
+- **FIDES: FORK (a port of a named core).** S92's one main source is FIDES in
+  microsoft/agent-framework (MIT), `python/packages/core/agent_framework/security.py` at
+  `3ed51591a9646c47822003546e7d618495e74a27` (marked experimental upstream). S92 ports only
+  `ContentLabel`, `IntegrityLabel`, `ConfidentialityLabel`, `combine_labels`,
+  `check_confidentiality_allowed`, `ContentVariableStore`, `VariableReferenceContent`,
+  `store_untrusted_content` and the block, ask or allow decision in
+  `PolicyEnforcementFunctionMiddleware`, with credit. It also ports the matching test classes from
+  `python/packages/core/tests/test_security.py` at `9be7dedadc1506aeb6425546926e4459f7439f49`
+  (`TestContentLabel`, `TestCombineLabels`, `TestContentVariableStore`,
+  `TestVariableReferenceContent`, `TestStoreUntrustedContent`, `TestTieredLabelPropagation`,
+  `TestMaxAllowedConfidentiality`, `TestCheckConfidentialityAllowed`, and the decision cases of
+  `TestPolicyEnforcementMiddleware`). The framework middleware, MCP proxy and quarantined-LLM client
+  are not taken, and the Python framework never runs. The code and its tests are pinned at two
+  different commits, as the 2026-12-07 audit relayed them; S92's PR checks that the tests at
+  `9be7ded` match the code at `3ed5159` before porting either, and pins both at one commit if they
+  differ. (D-125, D-126; replaces PATTERN-MINE, 2026-12-07.)
+  **S92's pin check (2026-12-10):** `security.py` is byte-identical at both commits (sha256
+  `afed3237…4160`), and `test_security.py` differs between them only in type-checker comments
+  (`ty: ignore[unresolved-attribute]` against `ty: ignore[missing-attribute]`), so code and tests
+  are both pinned at `3ed5159` (verified: both files fetched from raw.githubusercontent.com at each
+  commit and compared with `sha256sum` and `diff`, S92's PR). The port is
+  `app/composer/trust-labels.js` with its tests in `app/composer/trust-labels.test.js`, credited in
+  THIRD-PARTY-NOTICES.md; no package is installed, so the pin-and-scan step has nothing to install
+  (China-origin check: pass, the code ships no model).
+- **CaMeL and the design patterns** (Beurer-Kellner et al., Willison): **no verdict** (vocabulary
+  for S92 to S94). CaMeL's code is an unmaintained research artifact (its README, at `f083b6b`).
+  (D-125, D-126; replaces PATTERN-MINE, 2026-12-07.)
 - **Spotlighting: BUILD FRESH** as Sxx-new-D2 (a technique with no maintained free library).
   🤖 builder's default (D-090).
 - **LLM Guard: not adopted** (archived 2026-07-09; a BAAI default model). Its detector role goes to
   D4 and its secret masking to `detect-secrets` or S48's scanner. 🤖 builder's default (D-090);
-  🔴 it departs from a project Blue named, so Blue can overrule.
-- **LlamaFirewall: PATTERN-MINE** its hidden-Unicode scanner into D2; AlignmentCheck excluded (a
-  paid API by default). **Prompt Guard 2: PROTOTYPE** as optional D4, only if Blue accepts the
+  🔴 it departs from a project Blue named, so Blue can overrule. For S93 this is superseded by
+  [OSS-llm-guard.md](OSS-llm-guard.md): a FORK of LLM Guard's Secrets scanner (named parts, with
+  their tests) for the secret masking, and, since 2026-12-22 (D-170, Blue: "S93: swap the detector
+  to Defender"), `@stackone/defender` adopted whole for the injection detector.
+- **LlamaFirewall: FORK (a port)** of `LlamaFirewall/src/llamafirewall/scanners/hidden_ascii_scanner.py`
+  at `55ff24c1baa317094bdde042c77bf5aac01eec84` (MIT) and its 2 tests in
+  `LlamaFirewall/tests/test_hidden_ascii_scanner.py` into D2 (S94), credited; AlignmentCheck stays
+  excluded (a paid API by default). It catches only Unicode tag characters (U+E0000 to U+E007F);
+  S94 adds zero-width, bidirectional-control and variation-selector checks as Mako's own, with
+  their own tests. (D-125, D-126; replaces PATTERN-MINE, 2026-12-07.) Ported in S94 (PR #649) as
+  `app/hidden-ascii-scanner.js` and its test, from the files at that commit (verified: their sha256,
+  recorded in each file's header and in THIRD-PARTY-NOTICES.md). **Prompt Guard 2: PROTOTYPE** as optional D4, only if Blue accepts the
   licence and the account. 🤖 builder's default (D-090).
-- **Claude Code's own defenses: ADOPT** (in use); **design patterns: PATTERN-MINE**. 🤖 builder's
-  default (D-090).
+- **Claude Code's own defenses: ADOPT** (in use). 🤖 builder's default (D-090). The design
+  patterns: see CaMeL above.
 - **NeMo Guardrails, MELON, Rebuff, Vigil, Invariant Guardrails, Snyk Agent Scan: not used.** 🤖
   builder's default (D-090).
+
+## S97: hide worker words by default (2026-12-18, D-161)
+
+Added by a Claude cloud session (agent account) on 2026-12-18. Nothing was installed or run; the
+files below were read as data on 2026-12-18 from raw.githubusercontent.com and github.com.
+
+**The gap.** S92 (PR #651) ports FIDES's labels and its block, ask or allow decision, but not its
+default of keeping untrusted text out of the planner's context, so once the Composer reads a
+receipt, its conversation is tagged untrusted and every later brief waits for Blue. S97 ports the
+missing half.
+
+| Source | Licence, maker | What S97 takes | Verified |
+|---|---|---|---|
+| **FIDES** in microsoft/agent-framework, `python/packages/core/agent_framework/security.py` at `e48a96ed0026881e20c1cace1cf514922aca7390` | MIT, Microsoft, US | Hide-by-default: `LabelTrackingFunctionMiddleware` has `auto_hide_untrusted: bool = True` ("Enabled by default") with `hide_threshold` UNTRUSTED, and stores the hidden text through `ContentVariableStore` and `VariableReferenceContent` (lines 725, 812, 2097 to 2174 and 3086 to 3087 at that commit). The main source. | Licence: the repo's LICENSE at that commit. Path, lines and defaults: the file at that commit. The commit's date is not verified (its page shows none). |
+| **OpenAPPA**, github.com/archestra-ai/OpenAPPA, `appa-engine/src/shape.rs` at `ae368d0933119a0f4fa7eb0ddf77f64d89050dd3` | MIT, Archestra Inc. | A named reference (no verdict, D-126): its fixed-answers-only rule, taken as a listed part under FIDES: what crosses from untrusted data to the planner is a boolean, a bounded number, a bounded decimal or a closed choice, and free strings are refused ("the adversary who wrote what the child read can only select among declared values, never carry free text"). Written as Mako's own JavaScript; no code is taken. | Licence: LICENSE.md at that commit. Path and rule: the file at that commit. |
+| **CaMeL**, github.com/google-research/camel-prompt-injection | Apache-2.0, Google | Plan-then-execute: fix the plan before reading risky text (S92 already applies it to plans). Vocabulary only, as in "Verdicts" above. | Licence: its LICENSE file. |
+
+**Verdicts** (🤖 builder's default, D-090; Blue's merge of the D-161 PR approves them):
+
+- **FIDES's hide-by-default: FORK (a port of a named part)**, onto S92's port, pinned at `e48a96e`
+  and credited, as D-126 requires in a security path. The part is the hide-by-default path of
+  `LabelTrackingFunctionMiddleware` (`auto_hide_untrusted`, `hide_threshold`, `_should_hide`,
+  `_hide_item`), with the tests for that part in `python/packages/core/tests/test_security.py` at
+  the same commit. S97's builder names those test classes at its depth check (not verified here
+  which ones they are); if upstream has none for this part, the part is recorded as BUILD FRESH
+  with Mako's own tests instead. This amends S92's verdict above ("The framework middleware ...
+  are not taken") for this named part only.
+  **Mako differs on purpose in one place:** FIDES's `_should_hide` stops hiding once the context
+  is already tagged untrusted ("no point hiding if context is already tainted"; verified: the file
+  at `e48a96e`, lines 2779 to 2795). Mako keeps hiding every worker's words regardless, so one
+  stray untrusted read can't open the door to the rest. The S97 PR checks that the label core at
+  `e48a96e` still matches S92's port at `3ed5159`, and records any difference.
+- **OpenAPPA: a named reference for S97, no verdict (D-126), not installed.** Its one rule is a listed
+  part under FIDES, written as Mako's own JavaScript and covered by S97's measured tests. It is Rust, a preview ("OpenAPPA is a
+  preview and an RFC"; verified: its README), about four months old (its CHANGELOG starts at 0.1.0
+  on 2026-08-18; verified), and its Claude Code route runs a local listener on 127.0.0.1:8787
+  (verified: `appa-runtime/README.md` and `appa-runtime/src/main.rs` at `ae368d0`), which AGENTS.md
+  lists as a sensitive area (network listeners) and S77's design rules out ("no localhost port"). Its own published results are not taken as evidence for Mako
+  (not verified).
+- **CaMeL: no verdict** (vocabulary, unchanged).
+- **Mako's own, not copied:** a failed worker's own words may go back only to that same worker for
+  its one retry (V3a), never to the Composer or another lane.
+
+**What the S97 PR found** (PR #722, 2026-12-19). The upstream tests for the hide-by-default part
+exist: `TestAutomaticHiding` in `python/packages/core/tests/test_security.py` at `e48a96e`
+(line 2661 onward; verified: the file at that commit), so the part is a FORK, not BUILD FRESH.
+Ported: `test_untrusted_result_auto_hidden`, `test_trusted_result_not_hidden`,
+`test_auto_hide_disabled`, `test_variable_metadata_tracking`, `test_list_variables` and
+`test_multiple_calls_accumulate_variables` (`app/composer/held-words.test.js`); not ported: the
+thread-local and `inspect_variable` cases, whose code Mako doesn't take. The label core S92 ported
+is unchanged between `3ed5159` and `e48a96e`: the source of `IntegrityLabel`,
+`ConfidentialityLabel`, `ContentLabel`, `combine_labels`, `check_confidentiality_allowed`,
+`ContentVariableStore`, `VariableReferenceContent`, `store_untrusted_content`,
+`_canonical_principals` and `_parse_tool_security_policy` is identical at both (verified: Python's
+`ast` source of each, compared on 2026-12-19); the middleware's decision methods were not compared.
+
+**Proof for Mako** is S97's own tests (docs/PLAN-1.1.md, S97's row): worker text never in the
+Composer's context, a held value used as an instruction still stops for Blue, the stop count on 30
+ordinary actions, and Mako's own planted-text attack run. The makers' test results are not proof
+for Mako.
 
 ## Still to verify (before any row builds on it)
 
@@ -213,4 +305,7 @@ Total: 6.5 days without D4, 8 with it (builder's reading).
 - The current Llama 4 Community License text and whether a Hugging Face account counts as a new
   account for Blue (D4 only).
 - Whether datamarking helps or hurts Claude Opus 5.5 and Gemini on Mako's real prompts: D2's tests
-  measure it on planted text before it is turned on everywhere.
+  measure it on planted text before it is turned on everywhere. S94 (PR #649) turned it on with the
+  fixture replay only (a stand-in planner, no model): the replay's unmarked baseline runs and its
+  Spotlighting bar are there for Blue's real replay set to measure it on Claude (S80, S86); Gemini
+  is not measured yet.

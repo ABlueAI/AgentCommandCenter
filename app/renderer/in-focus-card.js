@@ -24,6 +24,10 @@
     working: Object.freeze({ token: 'status-working', word: 'Working' }),
     finished: Object.freeze({ token: 'status-ended', word: 'Finished' }),
   });
+  // Issue #872: a pane that is not working (queued, or its status unknown) keeps the working
+  // layout's buttons, the nearest of the brief's four (4.4), but its chip says the node's own word
+  // in the queued colour, never "Working".
+  const QUEUED_CHIP = Object.freeze({ token: 'status-idle', word: 'Queued', cls: 'idle' });
 
   // Properties, in the brief's order.
   const PROPERTIES = Object.freeze([
@@ -58,8 +62,10 @@
   /**
    * Build the card for one task.
    * task: { state, title, answers?: [{ id, label, recommended? }], verdict?: 'READY TO MERGE' | 'NOT READY: ...',
+   *         queued?: true with state 'working' for a pane that is not working (#872), word?: its chip word,
    *         heldBy, repo, role, model, authority, branch, elapsed, latest }
-   * handlers: { [actionId]: (task, answerId?) => void }, for the actions a row has wired.
+   * handlers: { [actionId]: (task, answerId?, event) => void }, for the actions a row has wired; the
+   * click event is passed on so a caller can check it was Blue's own click (S81).
    * An unknown state is refused (throws), never drawn as another state.
    */
   function buildInFocusCard(doc, task, handlers) {
@@ -72,8 +78,12 @@
 
     const head = h(doc, 'div', 'mk-card-head');
     head.appendChild(h(doc, 'p', 'mk-overline', 'In focus'));
-    const chip = h(doc, 'span', `mk-chip mk-chip-${t.state}`, CHIP[t.state].word);
-    chip.setAttribute('data-token', CHIP[t.state].token);
+    const queued = t.state === 'working' && t.queued === true;
+    const chip = queued
+      ? h(doc, 'span', `mk-chip mk-chip-${QUEUED_CHIP.cls}`, text(t.word, 60) || QUEUED_CHIP.word)
+      : h(doc, 'span', `mk-chip mk-chip-${t.state}`, CHIP[t.state].word);
+    chip.setAttribute('data-token', queued ? QUEUED_CHIP.token : CHIP[t.state].token);
+    if (queued) card.setAttribute('data-queued', 'true');
     head.appendChild(chip);
     card.appendChild(head);
     card.appendChild(h(doc, 'h3', 'mk-card-title', text(t.title, 200) || 'Untitled task'));
@@ -95,7 +105,7 @@
       b.setAttribute('type', 'button');
       b.setAttribute('data-action', id);
       const fn = hs[id];
-      if (typeof fn === 'function') b.addEventListener('click', () => fn(t, answerId));
+      if (typeof fn === 'function') b.addEventListener('click', (e) => fn(t, answerId, e));
       else { b.disabled = true; b.setAttribute('title', NOT_WIRED); }
       return b;
     };
@@ -117,5 +127,5 @@
     return card;
   }
 
-  return { STATES, CHIP, PROPERTIES, ACTIONS, FOOTER, PERMISSION_LINE, NOT_WIRED, buildInFocusCard };
+  return { STATES, CHIP, QUEUED_CHIP, PROPERTIES, ACTIONS, FOOTER, PERMISSION_LINE, NOT_WIRED, buildInFocusCard };
 });

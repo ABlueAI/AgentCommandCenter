@@ -1,7 +1,7 @@
 # CI: the gates a contributor runs locally, on GitHub's Windows machines.
 #   app tests   -> `npm test` in app/ (the full node + Electron chain)
 #   PowerShell  -> scripts/run-pester.ps1 (every *.Tests.ps1, Pester 3.4.0)
-#   e2e smoke   -> app/e2e/first-window-smoke.js (S72) and app/e2e/cut-checks.js (S74); not a required check
+#   e2e smoke   -> app/e2e/first-window-smoke.js (S72), app/e2e/cut-checks.js (S74), app/e2e/screen-fixes.js, app/e2e/remove-agent.js (#405), app/e2e/brain-tab.js (S18) and app/e2e/brain-card-answer.js (S18); not a required check
 # Read-only token. This workflow never merges, approves, labels or pushes anything.
 # Actions are pinned to full commit SHAs (tag in the trailing comment); app/ci-hygiene.test.js
 # fails if a `uses:` line is not. The two job names are required checks on main: don't rename them.
@@ -115,12 +115,57 @@ jobs:
         working-directory: app
         timeout-minutes: 5
         run: node e2e/first-window-smoke.js --brain-tab --artifacts e2e-artifacts
+      # S96: the Connected apps screen and the apps pane, with a stand-in Claude Code (no connector).
+      - name: Apps pane smoke on Mako
+        working-directory: app
+        timeout-minutes: 5
+        run: node e2e/first-window-smoke.js --apps-pane --artifacts e2e-artifacts
+      # Fix four: the four screen fixes in the real Mako (whole notes, the shark click, Finished
+      # without gh, a crew pane's task), with made-up notes and agents; a picture of each goes to
+      # e2e-artifacts (app/e2e/screen-fixes.js), which the last step keeps only when a step failed.
+      - name: Screen fixes (fix four)
+        working-directory: app
+        timeout-minutes: 6
+        run: node e2e/screen-fixes.js --artifacts e2e-artifacts
+      # Issue #405 (PR #764): Remove pressed in the real Mako, with a throwaway repository and five
+      # agents (a clean one with a packages junction, an open pane, a locked one, a .env, a .asar);
+      # the disk is checked after each (app/e2e/remove-agent.js).
+      - name: Remove an agent, on disk (issue #405)
+        working-directory: app
+        timeout-minutes: 6
+        run: node e2e/remove-agent.js --artifacts e2e-artifacts
+      # S18: two real shell panes show as live nodes on the brain tab, Ctrl F finds one by what it
+      # printed, and a closed pane leaves the stage but is still found (app/e2e/brain-tab.js).
+      - name: Brain tab live nodes (S18)
+        working-directory: app
+        timeout-minutes: 5
+        run: node e2e/brain-tab.js --artifacts e2e-artifacts
       # S74: the PC checks Blue cut on 2026-12-01 (D-095), as far as a runner can (issue #388). Each
       # scenario starts the real Mako dev copy in its own temporary profile; a skipped scenario fails here.
       - name: Cut PC checks (S74)
         working-directory: app
         timeout-minutes: 12
         run: node e2e/cut-checks.js --artifacts e2e-artifacts
+      # S18: pane status set up from its button, a stub Claude pane asks a question, and Blue's click
+      # on the brain tab's card sends that one key to the pane (app/e2e/brain-card-answer.js).
+      - name: Brain tab card answer (S18)
+        working-directory: app
+        timeout-minutes: 5
+        run: node e2e/brain-card-answer.js --artifacts e2e-artifacts
+      # The e2e screenshots and reports, kept 14 days, only when an earlier step of this job failed
+      # (Blue, 2026-12-23: "yes, only save failures"); after a pass nothing is uploaded. Anyone can
+      # open them (a public repository): they show only each run's temporary profile and made-up test
+      # data. upload-artifact needs no permission beyond the job's. A job that failed before any step
+      # wrote a picture (npm ci, a negative control) has no folder: that is a warning here, so the step
+      # that really failed stays the only red one.
+      - name: Keep the e2e pictures and reports
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts
+          path: app/e2e-artifacts/
+          retention-days: 14
+          if-no-files-found: warn
 
   pester:
     name: PowerShell tests (Windows)

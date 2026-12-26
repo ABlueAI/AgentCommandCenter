@@ -25,7 +25,7 @@ Questions 1 to 15 come from the hand-over (its Part 3). Questions 16 to 18 came 
 | 5 | **Violet for "held by Blue"** has no value. | **`#9466ff`** (section 3.1): 4.82:1 on the brain surface, darker than the status red, blue and grey (verified by computation, section 3.1). |
 | 6 | **No control-room design exists.** Only its colours and parts are set. | **The layout in section 5.1**, modelled on Paperclip's first image and A's shell. **Blue looks at it (a screenshot from S19's draft PR) before S19 builds past its frame.** |
 | 7 | **Three.js version.** The shark was tuned on 0.160.0. | **Pin `three` 0.160.0 exactly**, unless the scan finds a problem; a newer version needs a re-check of the bloom look. |
-| 8 | **The shark shape file is only in the private vault.** | **This PR adds it** as `app/assets/shark/shark-shape-B3.json`, in its own commit (geometry and settings only). Merging approves it; the commit can be dropped if Blue says no. The lab page's renderer code is not added. |
+| 8 | **The shark shape file is only in the private vault.** | **This PR adds it** as `app/assets/shark/shark-shape-B3.json`, in its own commit (geometry and settings only). Merging approves it; the commit can be dropped if Blue says no. The lab page's renderer code is not added. **Updated 2026-12-19 (D-162):** Blue approved adding it ("I don't see any problem with putting the drawing code into Mako in the public repo."); `app/renderer/shark-renderer.js` is that code (PR #725). |
 | 9 | **Pause all, quiet hours, usage and the shared In-focus card: S66, or S18 and S19?** | **S66 builds the top-bar pieces and the shared card; S18 and S19 fill them** (section 8). The plan rows change to match in this PR. |
 | 10 | **Repo emblem image upload.** Blue asked for it (2026-11-10) and A has it; no sheet item names it. | **In 1.1, in S66 with the emblem rail**, as part of the UI overhaul (it passes the 1.1 test). Blue confirms before the 2026-12-01 freeze. |
 | 11 | **Aquarium look.** Only "green-ish" and A's aquarium colours exist; the H1 trial (checklist step 55, by 2026-11-27) is not done. | **Three species: builder, reviewer and scout.** S20 waits for the trial result before it draws them. |
@@ -185,7 +185,8 @@ Font Licence, not verified here: check each font's licence file at pin time) and
 - **Radius:** 4 (status chips, shortcut hints, authority tags), 7 (buttons, sidebar items, inputs), 12
   (cards), 14 (message box), full (emblems, dots).
 - **Sizes:** scope stripe 22, emblem rail 68, emblem 42, tab bar 50, sidebar 238 (196 when narrow),
-  right panel 272 (228 when narrow), conversation max width about 760, brain stage height 360. The
+  right panel 272 (228 when narrow), conversation max width about 760, brain stage height
+  `clamp(360px, 47vh, 620px)` (360 until 2026-12-19; taller for the approved shark, PR #725). The
   layout stretches from 1440 × 900 down to the narrow widths.
 
 ### 3.5 Components (one set, shared by all tabs; S66 builds them)
@@ -214,7 +215,8 @@ command palette. Each has a focus ring (2 px `focus`), a hover state and a disab
    held for your digest. Agents keep working. Only urgent items break through." with **End now**.
 2. **Pause-all banner** (S66's, every tab, while paused): a thin amber line "Paused since 14:05" with
    **Resume all**.
-3. **The stage**, 360 px tall on the `stage-glow` background: the shark in the middle, task nodes
+3. **The stage**, `clamp(360px, 47vh, 620px)` tall, filled by the shark's own deep water (it was 360 px
+   on the `stage-glow` background until PR #725): the shark in the middle, task nodes
    around it (4.2), the stage's own live line and **Pause** (freezes this view's updates and motion,
    not the agents: "Live · updated 2 seconds ago" or "Paused · last updated 2:55 PM"), the counts
    ("Waiting on you 2 · On agents 4 · Ready 2"), and a small voice meter: "Hold Ctrl Space to talk.
@@ -373,8 +375,8 @@ the last good shape, logged, never silent.
 
 **Colours: Dusk** by default, with the nebula family (Dusk, Dusk Nebula, Orion, Carina, Helix, Veil,
 Pillars, Rosette) to pick from in Settings; each sets shell, edge, core hot, core deep and nebula gas.
-Only Dusk's values are in this brief; the other seven come with the lab page's values when Blue adds
-them. Water: **deep**.
+Only Dusk's values are in this brief; the lab page's looks (15, the nebula family included) came with
+its code in PR #725 (`LOOKS` in `app/renderer/shark-renderer.js`). Water: **deep**.
 
 Default settings:
 
@@ -500,7 +502,7 @@ Blue's standing ask: state his own time up front and keep manual testing short.
 | Needs-you alerts | Mako's own S05 alerts | In Mako |
 | Usage figures | Mako's own S11 usage panel (Claude Code's status line data) | In Mako |
 | Command palette widget | Not chosen: S66 looks for a maintained, dependency-light palette first (OSS first) and records the options, or builds a small one on the combobox pattern | S66 decides and records it |
-| Design rules and checks | UI UX Pro Max, core skill folder, pinned at `4f2dbb6` | **Not installed here** (question 14): a follow-up PR installs it at `.claude/skills/ui-ux-pro-max/`, flagged sensitive; its plugin, command-line tool and `stack` folder are never installed (2026-11-16). Blue: "make sure we use UI UX Pro Max as well." |
+| Design rules and checks | UI UX Pro Max, core skill folder, pinned at `4f2dbb6` | **Installed by the follow-up for issue #734** (not in PR #253; question 14) at `.claude/skills/ui-ux-pro-max/`, flagged sensitive, checked by `app/ui-ux-pro-max-pin.test.js` and recorded in docs/decisions/OSS-ui-ux-pro-max.md; its plugin, command-line tool and `stack` folder are never installed (2026-11-16). Blue: "make sure we use UI UX Pro Max as well." |
 
 ## 11. Not in 1.1
 

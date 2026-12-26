@@ -12,7 +12,7 @@ each piece does, and the signals it reads:
 | Taskbar badge | A red dot on Mako's taskbar button while any pane waits; its description gives the count (Windows only) | pane status in main | `app/needs-you-taskbar.js` |
 | Toasts | Silent; held during quiet hours and shown when they end if the pane still waits | pane status, `uiQuietSince` | `app/pane-status/pane-status-notifications.js` |
 | Pause all | One Esc to each working pane, once; nothing killed; waiting, idle and status-less panes untouched; new panes refused until Resume all, which sends nothing | pane status, S66's paused state | `app/renderer/pause-all.js` |
-| Stall watch | "stalled" in the pane header after 20 minutes of silence while working, or 5 failed turns in a row; "waiting for reset at hh:mm" when a usage window is full | PTY output, pane status, S11's usage figures | `app/renderer/stall-watch.js` |
+| Stall watch | "stalled" in the pane header after 20 minutes of silence while working, or 5 failed turns in a row (cleared once a retry clearly works); "waiting for reset at hh:mm" when a usage window is full | PTY output, pane status, S11's usage figures | `app/renderer/stall-watch.js` |
 | Pane header tags | The branch, and for Claude panes the authority it started at (read-only for fenced roles) | the worktree list, the launch | `app/renderer/pane-header.js` |
 | Right panel | In the three-tab layout, on a window at least 1280 px wide (hidden below, so the panes keep the room): S66's In-focus card for the selected pane; Open pane, Terminal and Interrupt (one Esc) are wired, the rest stay disabled with their reason | pane status | `app/renderer/control-focus.js` |
 | Cheat sheet | The "?" button and a palette command list S66's one shortcut list; spoken phrases come with the Composer; sensitive phrases never appear | `SHORTCUTS` in `shell-nav.js` | `app/renderer/cheat-sheet.js` |
@@ -24,6 +24,10 @@ Builder's reading of the signals (no Blue decision behind them):
   question card for both.
 - A "failed try" is a `failed` status (Claude Code's `StopFailure` hook). The count goes back to 0
   when a turn ends normally or the pane is idle.
+- A pane with failed tries that is still `working`, and fresh, more than 3 minutes after its retry
+  began has recovered: a `working` status ages out 2 minutes after the last hook event, so that
+  proves a later tool call. It stops showing "stalled" on tries in both tabs; the count stays, so a
+  new `failed` stalls it again, and a normal turn end or idle resets both.
 - A usage stop is a 5-hour or weekly window at 100% or more with its reset still ahead.
 - A status that only aged out (`unknown`, reason `stale`: no new hook event for 2 minutes,
   `app/pane-status/pane-status-freshness.js`) is not a change. Every piece above keeps the pane's last
@@ -57,4 +61,24 @@ nothing, so a failure would show in normal use and can be fixed afterwards. Wind
 renderer (`app/shell-nav-app-integration.test.js`) with main stubbed and counts writes, starts and
 kills at the IPC boundary; `app/renderer/launch-dialogs.test.js` checks that every launch and resume
 path refuses while paused. They can't show the toast, the taskbar dot, F8 against a live terminal,
-an Esc reaching a real Claude pane, or a resumed pane's status after a restart.
+or an Esc reaching a real Claude pane.
+
+A pane's status after a restart is covered by `app/pane-status/control-room-restart.test.js`. It
+runs the real pane-status controller twice on the same folders, after a clean quit and after a run
+that never shut down, sends hooks through the second run's real pipe, and feeds what it publishes
+into the real Needs you strip and taskbar badge. A resumed pane starts as `unknown`/`no-signal`,
+never with the state it had before the restart, and stays so past the staleness bound until Claude
+Code reports; a hook with a token from the run before is refused; and the resumed pane's own hooks
+then drive the strip and the badge as usual. It doesn't start a real `claude --resume` or run in Electron, it doesn't feed the pane header's
+status badge (`app/renderer/pane-status-badge.js`, which shows the same views), and a crash
+in the middle of a settings write is the recovery tests' job (`app/pane-status/pane-status-recovery.test.js`).
+
+The real app's side of it is the `claude-panes-stub` scenario in `app/e2e/cut-check-scenarios.js`,
+which Windows CI's e2e runs. It quits the real Mako with two Claude panes open, starts it again,
+resumes one pane and starts the other fresh, and checks in the real window that both panes are open
+(each in its own tab, read by clicking it, since Dockview keeps only the shown tab in the page) and that the agent card shows a real branch status, not "status unavailable". It then does the same
+restart in the stable copy, the one Blue runs (the dev copy's pane-status controller is a stub that
+sends no view), and checks that each pane's header shows its own status badge with the true state:
+`unknown`, because the pane was opened without the hooks, which the test profile never sets up. It
+saves pictures of each view. A badge driven by real hooks after a restart is not covered there: the
+stub `claude` runs no hooks.

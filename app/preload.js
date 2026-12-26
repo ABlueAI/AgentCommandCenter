@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('cc', {
 
   // agents
   newAgent: (a) => ipcRenderer.invoke('new-agent', a),
+  // S73: cached pull-request data for the agent list (one gh call per repo every few minutes).
+  agentPrs: (repo) => ipcRenderer.invoke('agent-prs', repo),
   removeAgent: (a) => ipcRenderer.invoke('remove-agent', a),
   reviewDiff: (a) => ipcRenderer.invoke('review-diff', a),
   // S47: the branch status (ahead/behind, changed files) of a list of worktrees, in the same order;
@@ -38,6 +40,10 @@ contextBridge.exposeInMainWorld('cc', {
   safePhraseSet: (phrase, confirm) => ipcRenderer.invoke('safe-phrase-set', phrase, confirm),
   safePhraseReset: (phrase, confirm) => ipcRenderer.invoke('safe-phrase-reset', phrase, confirm),
   safePhraseApprove: (scope, phrase) => ipcRenderer.invoke('safe-phrase-approve', scope, phrase),
+  // S95: the build mode switch. The mode in force for one rail repository, and Blue's switch
+  // ({ repo, mode, ends }; off and full tilt need an end date).
+  buildModeGet: (repo) => ipcRenderer.invoke('build-mode-get', repo),
+  buildModeSet: (payload) => ipcRenderer.invoke('build-mode-set', payload),
 
   // one-click launchers
   openVscode: (p) => ipcRenderer.invoke('open-vscode', p),
@@ -52,8 +58,26 @@ contextBridge.exposeInMainWorld('cc', {
   quickLinksPresetsList: () => ipcRenderer.invoke('quick-links-presets-list'),
   quickLinksPresetOpen: (id) => ipcRenderer.invoke('quick-links-preset-open', id),
 
+  // S47 piece 1 (invoke-only): the checked launch-crew presets. There is no crew-launch channel: the
+  // renderer starts each pane through newAgent and the PTY channels, which main checks as usual.
+  crewPresetsList: () => ipcRenderer.invoke('crew-presets-list'),
+
   // S11 usage panel (invoke-only): validated plan-usage numbers from the status-line snapshot.
   usageRead: () => ipcRenderer.invoke('usage-read'),
+  // S81: the brain tab's conversation; read-only, no arguments (app/composer/log-ipc.js).
+  composerLogRead: () => ipcRenderer.invoke('composer-log-read'),
+  // S82: "What Mako knows" and Topics (app/composer/knows-ipc.js). No path is ever sent: a link is
+  // one the panel was shown, and the vault folder is chosen in main's own folder picker.
+  knowsRead: () => ipcRenderer.invoke('knows-read'),
+  knowsTopics: () => ipcRenderer.invoke('knows-read', 'topics'),
+  // S84: the morning brief's and evening summary's states, for the brain tab's "Right now".
+  knowsDaily: () => ipcRenderer.invoke('knows-read', 'daily'),
+  // S18: the brain tab's right panel: the brief's words and this week's merges (app/brain-right.js).
+  brainRightRead: () => ipcRenderer.invoke('brain-right-read'),
+  knowsSearch: (query) => ipcRenderer.invoke('knows-search', query),
+  knowsOpen: (link) => ipcRenderer.invoke('knows-open', link),
+  knowsChooseVault: () => ipcRenderer.invoke('knows-choose-vault'),
+  topicsPhrase: (text) => ipcRenderer.invoke('topics-phrase', text),
 
   // in-app terminals (node-pty)
   openTerminalLink: (u) => ipcRenderer.invoke('open-terminal-link', u),
@@ -61,6 +85,21 @@ contextBridge.exposeInMainWorld('cc', {
   ptyReserve: () => ipcRenderer.invoke('pty-reserve'),
   ptyRelease: (id) => ipcRenderer.send('pty-release', id),
   ptyStart: (id, opts) => ipcRenderer.invoke('pty-start', opts, id),
+  // S80 part 2: a Composer lane's pane. Main asks with only a request id (composer-lane-open); the
+  // pane names it back to pty-start with nothing but its size, and main builds the launch itself.
+  ptyStartLane: (id, requestId, size) => ipcRenderer.invoke('pty-start', { cols: size && size.cols, rows: size && size.rows }, id, requestId),
+  onComposerLaneOpen: (cb) => ipcRenderer.on('composer-lane-open', (_e, p) => cb(p)),
+  // S80 part 2, step 5: LLM Guard's "Try again" button and its warning's state; no arguments.
+  composerDetectorRetry: () => ipcRenderer.invoke('composer-detector-retry'),
+  composerDetectorStatus: () => ipcRenderer.invoke('composer-detector-status'),
+  // S80 part 2: Blue's approval click on the plan card; only these four fields are sent.
+  composerApprove: (a) => ipcRenderer.invoke('composer-approve', {
+    caller_id: a && a.caller_id, plan_id: a && a.plan_id, lane_id: a && a.lane_id, kind: a && a.kind,
+  }),
+  // S96: connected apps. Main checks every call; the open needs Blue's own click in this window.
+  appsChoiceGet: (repo) => ipcRenderer.invoke('apps-choice-get', repo),
+  appsChoiceSave: (req) => ipcRenderer.invoke('apps-choice-save', req),
+  appsPaneOpen: (id, req) => ipcRenderer.invoke('apps-pane-open', id, req),
   claudeVideoScoutRun: (req) => ipcRenderer.invoke('claude-video-scout-run', req),
   claudeVideoScoutTranscript: (req) => ipcRenderer.invoke('claude-video-scout-transcript', req),
   claudeVideoScoutConfirm: (req) => ipcRenderer.invoke('claude-video-scout-confirm', req),
@@ -107,6 +146,9 @@ contextBridge.exposeInMainWorld('cc', {
   onMainError: (cb) => ipcRenderer.on('main-error', (_e, m) => cb(m)),
   // S31: routine main-process lines (main-log-level.js), shown as "[main]" rather than "[main error]".
   onMainInfo: (cb) => ipcRenderer.on('main-info', (_e, m) => cb(m)),
+  // Issue #906: true while Mako's window is minimized or hidden (document.hidden misses a minimize
+  // on Windows). Receive only; the value is one boolean.
+  onWindowAway: (cb) => ipcRenderer.on('window-away', (_e, away) => cb(away === true)),
 });
 
 // ---- Dockview layout bridge --------------------------------------------------------------------

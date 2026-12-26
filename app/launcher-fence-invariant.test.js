@@ -300,10 +300,17 @@ const REGIONS = [
     // role still gets `not-authorized` (pty-start-authority-main.test.js, "#528"). Containment and
     // the order of the checks are unchanged.
     // Previous pin retained: 3643 / 6f7ad0e06bd87f5a1d130c3c92f8d405618eb99708536ae016b871d2792a726e
+    // Re-pinned for the fence and Page Reader hardening (#687, Codex review): right after the sandbox
+    // is spent, a Page Reader pane takes the MCP config page-reader-prepare wrote for that sandbox alone
+    // (takePageReaderLaunchConfig) and is refused as `page-reader-config-missing` without one. Only
+    // those five lines and the `let pageReaderConfig = null;` declaration (inside this region) are
+    // added; containment and the order of the checks are unchanged (the wiring assertions below pin
+    // them).
+    // Previous pin retained: 4065 / bc28e7afffac1fe065495117b06ddd234e265d53fc53d0defe2e0bc8cacbedc0
     start: "const refuse = (reason) => refuseLaunch('Pane launch', reason);",
     end: '// S09: a resume request',
-    utf16Length: 4065,
-    sha: 'bc28e7afffac1fe065495117b06ddd234e265d53fc53d0defe2e0bc8cacbedc0',
+    utf16Length: 4391,
+    sha: '207c7661ec4cfb9bee8a9b029ebf212ca33cf5af94515bf8c089ae37a2681e5a',
   },
   {
     name: 'ptyEnv block',
@@ -331,9 +338,14 @@ const REGIONS = [
     // Re-pinned after merging main: main's page-reader pin (421) plus the role-definition line (+32).
     // Previous pins: 302 / fc8deeab...; branch 334 / def093a0...; main 421 / 0341bc5c...
     start: 'const fencedRole = launch.fenced;',
+    // Re-pinned for S80 part 2, step 4b (#839, a lane pane's receipt), 453 -> 487 code units: one
+    // buildPtyEnv argument, `laneReceipt: laneReceipt.env,`, which is undefined for every pane but a
+    // Composer lane's. buildPtyEnv emits MAKO_RECEIPT_FILE only for an unfenced, non-Video-Scout,
+    // non-apps pane and only as a path receipt-hook.isReceiptFile accepts (pty-env.test.js).
+    // Previous pin retained: 453 / ef7d4bf80686b6cb4e08a968ca6536b97a6bc18131840790a27c011b26afa40d
     end: 'let p;',
-    utf16Length: 453,
-    sha: 'ef7d4bf80686b6cb4e08a968ca6536b97a6bc18131840790a27c011b26afa40d',
+    utf16Length: 487,
+    sha: 'ca27e148b51f01df947075ce3437d3c7db374ff318591c84686a4efd3ff92036',
   },
   {
     name: 'pty-start handler',
@@ -342,7 +354,7 @@ const REGIONS = [
     // pane-status enrolment, admission claim, command construction or spawn. The IPC event parameter
     // is consequently `e` rather than `_e`, which moves this region's own start anchor.
     // Previous pin retained: 13566 / da784a2e5c6be38e4daecc0e7fdfaf1f404aacfa5aac2cd01c8f6c2e2235fad9
-    start: "ipcMain.handle('pty-start', (e, opts, id) => {",
+    start: "ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {",
     end: "ipcMain.on('pty-write'",
     // RE-PINNED when Experiment A was retired and production pane status landed. The handler now
     // enrolls the pane through the production controller instead of the prototype's envForPane().
@@ -428,10 +440,70 @@ const REGIONS = [
     // Previous pin retained: 18711 / bc1869068294ab6d1b71e8ba4249ed73e22852b4a1d82d0fbdb64dadd2c15afe
     // Review run 1 of #497: a builder bug's refusal keeps the error's name and message as one bounded
     // Logs detail. Branch pin before it: 19535 / 013404279c6738e78a30f751a97825f617d7b6e555cd3000cfe52f87aa664c2a
-    // Re-pinned for issue #528: only the fenced-gate change pinned above.
+    // Re-pinned for issues #528 and #510 together (the `main` merge after #530), 19832 -> 20708 code units (#528's 20254 plus #510's 454).
+    // #528 (merged in #530): only the fenced-gate change pinned above. #510: the success return becomes
+    // `{ ok: true, id, switchMode }`, where `switchMode = modeToSwitchTo(launch)` (app/authority-level.js:
+    // 'auto' only for an unfenced Claude pane at High that is not a read-only role, else null), plus its
+    // comment and one bounded log line naming that mode. Only the reply to the renderer changes for #510:
+    // the sender gate, classification, admission claim, command, ptyEnv block, spawn sink, failure
+    // cleanup and exit path are unchanged, and the env scrub stays on (asserted below).
+    // authority-launch-paths.test.js pins the new wiring.
     // Previous pin retained: 19832 / ac56703f92a0ae6adb15a3b79109cf6f623946efb02388936f8a85728ea53cd8
-    utf16Length: 20254,
-    sha: '6188fd34a45ff635b53ffed0854fd51c4aec456366ca39cbd8f0da76621d0e86',
+    // Re-pinned for issue #596 item 2 (comment accuracy only), 20708 -> 20780 code units: the #510
+    // comment above `switchMode` now adds that the pane is neither a read-only role nor Video Scout, as
+    // modeToSwitchTo already checks. Measured before the pin changed: this handler failed at
+    // 20780 !== 20708 plus its hash, every other region passed, and the handler with its `//` comment
+    // lines removed is identical to main b9e8f66's.
+    // Previous pin retained: 20708 / 0ecf01bcd690cdd34d6c2c2d5c6bf0722e53fd8ddad4f1e79e44cb80293aab62
+    // Re-pinned for the fence and Page Reader hardening (#687, Codex review), 20780 -> 21124 code
+    // units: the fenced-role cwd gate change above, the `let pageReaderConfig = null;` declaration, and
+    // buildAgentCommand's new last argument, `pageReaderConfig`. Nothing else in the handler changed.
+    // Previous pin retained: 20780 / 998e29a20205f52e30c693232c47ea8678117aeeb45f1b8340362b5698a77165
+    // Re-pinned for "Closing Mako with several agents open can crash it" (node-pty 1.2.0-beta.19),
+    // 21124 -> 21740 code units: onData sets `paneHasPrinted`, and onExit takes `exit` and, for a pane
+    // that never printed, logs paneExitBeforeOutputLine (app/pane-exit-note.js) and sends it on
+    // main-error, because beta.19 ends a failed ConPTY start as an exit where beta.12 threw to
+    // uncaughtException. That line comes after the explicit-close guard; the sender gate,
+    // classification, admission claim, command, ptyEnv block, spawn sink and failure cleanup are
+    // unchanged (app/pane-exit-note.test.js pins the new wiring).
+    // Previous pin retained: 21124 / 58f4ebe5feb6f7a5f2bb1c271bae97a66cf86e2cef71010ab5a4fef4e6ed4ae1
+    // Re-pinned for S80 part 2, step 3b (#839, a Composer lane's pane), 21740 -> 22820 code units.
+    // The handler's body moved, unchanged, into `function startPtyPane(e, opts, id, lane)`, and the
+    // `ipcMain.handle('pty-start', ...)` dispatcher (this region's new start anchor, so the hash covers
+    // it) first checks the sender with launcherGate, refusing with the gate's own reason as the launch
+    // authority did (ipc-gate-coverage.test.js reads it), then sends a call with no fourth argument to
+    // startPtyPane with `lane` null, exactly as before, and a call naming
+    // a lane request to app/composer/lane-pty-start.js, which checks the sender, claims the request
+    // once, builds the opts in main and calls startPtyPane with them. Inside the body, two additions:
+    // after the resume check, `laneSessionId` (the lane's adapter-minted UUID, only for a role pane)
+    // with a `lane-session-running` refusal for one already running, and `|| laneSessionId` in the
+    // claudeSessionId choice ahead of the S08 mint. The sender gate, classification, fenced-role cwd
+    // gate, resume check, admission claim, WebFetch decision, command, ptyEnv block, spawn sink, failure
+    // cleanup and exit path are unchanged; app/composer/lane-pty-start.test.js pins the new wiring.
+    // Previous pin retained: 21740 / c6b85279fcf12c6f1cfabcb5b801335c901b242fee01befb098c1705f95412ea
+    // Previous pin retained: 22820 / dd443864b8bae8bec94b89b04290c7b1c407353c66febd1eb553c635f9ba1bec (#839 before main's S96 merge)
+    // Re-pinned for S96 (connected apps off at every launch), 21740 -> 21945 code units: one comment
+    // line and two statements just before the admission claim, `definition = appsOffDefinition(launch,
+    // definition);` and its visible refusal. appsOffDefinition (outside this region) merges the
+    // apps-off switches into the launch's one --settings (app/connector-launch.js). Nothing else in
+    // the handler changed; the S96 assertions at the end of this file pin the new wiring.
+    // Previous pin retained: 21740 / c6b85279fcf12c6f1cfabcb5b801335c901b242fee01befb098c1705f95412ea (main after #815; S96's 205 code units added on top)
+    // Previous pin retained: 21945 / 59253cc8183abc4eea3d4941d08a0d59ad5a2b094c5c64c2a80ad344f5477842 (main after #750)
+    // Re-pinned for #839's merge of main after #750 (S96), 22820 -> 23025 code units: both changes
+    // above together and nothing else. The handler is #839's startPtyPane with S96's two statements
+    // (`definition = appsOffDefinition(launch, definition);` and its visible refusal) just before the
+    // admission claim, so a Composer lane's pane gets the apps-off settings like any other launch.
+    // Previous pin retained: 23025 / 512a097d892a09d7b45aad684448eeae8bc8fe1852b6afc996d448faff157af3 (#839 after main's S96 merge)
+    // Re-pinned for S80 part 2, step 4b (#839, a lane pane's receipt), 23025 -> 23320 code units:
+    // just before S96's appsOffDefinition, one comment line and three statements, `const laneReceipt =
+    // laneReceiptPart(lane, launch, id, definition);`, its visible refusal, and `definition =
+    // laneReceipt.definition;`, plus the ptyEnv block's one new argument above. laneReceiptPart
+    // (outside this region) returns the definition unchanged for every pane with no lane, so an
+    // ordinary pane's launch is as before; for a lane's role pane it adds the receipt Stop hook to the
+    // one --settings, which appsOffDefinition then merges with the apps-off switches. Nothing else in
+    // the handler changed; app/composer/lane-receipt.test.js pins the new wiring.
+    utf16Length: 23320,
+    sha: 'f973bcf59d65cc3206c643845e6f32528127c25bd2053bb139bc3e04c2f1162e',
   },
 ];
 
@@ -557,15 +629,33 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
     'an unfenced role definition is resolved after its folder is authorized');
 }
 
+// PAGE READER per-launch config (#687, Codex review) — pinned as wiring so a future re-pin cannot drop
+// it with the hash. The config is taken only after the sandbox is spent, only by the page-reader role, a
+// missing one refuses, and the builder gets it as its last argument rather than a shared path.
+{
+  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {", 'pty-start handler');
+  const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
+  const consumeAt = handler.indexOf("if (!preparedSandboxes.consume(sandbox.dir, launch.role)) return refuse('not-authorized');");
+  const takeAt = handler.indexOf("if (launch.role === pageReaderMod.ROLE) {\n      pageReaderConfig = takePageReaderLaunchConfig(sandbox.dir);\n      if (!pageReaderConfig) return refuse('page-reader-config-missing');\n    }");
+  assert(consumeAt !== -1 && takeAt > consumeAt && takeAt < handler.indexOf('definition = ptyStartAuthority.authorizeRole('),
+    'Page Reader: the per-launch config is taken after the sandbox is spent, before the role definition, and a missing one refuses');
+  assert((handler.match(/takePageReaderLaunchConfig\(/g) || []).length === 1 && !/opts\.pageReader/.test(handler),
+    'Page Reader: the handler takes the config once and never from the renderer');
+  const builder = src.slice(mustFind(src, 'function buildAgentCommand(', 'buildAgentCommand'),
+    mustFind(src, '// Video-scout: download a video', 'buildAgentCommand end'));
+  assert(builder.indexOf('pageReaderMod.pageReaderCliArgs(pageReaderConfig)') !== -1 && !/pageReaderMcpConfigPath/.test(src),
+    'Page Reader: the builder uses the per-launch config; no shared config path is left in main');
+}
+
 // CONTROLLED WEBFETCH content assertions — pinned as wiring so a future re-pin cannot drop them with the
 // hash. The grant is decided only after the admission claim, only from main-owned values, and the
 // command is built exactly once, after that decision.
 {
-  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id) => {", 'pty-start handler');
+  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {", 'pty-start handler');
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
   const claimAt = handler.indexOf('admissionPaneClaimed = admissionLaunch.controlled === true;');
   const decideAt = handler.indexOf('const webFetch = controlledWebFetchLaunch({');
-  const buildAt = handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition)');
+  const buildAt = handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig)');
   assert(claimAt !== -1 && decideAt > claimAt && buildAt > decideAt,
     'WebFetch: the claim, then the grant decision, then the command — in that order');
   assert((handler.match(/buildAgentCommand\(/g) || []).length === 1,
@@ -582,11 +672,11 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
 // the hash. The session ID is minted in main, after the WebFetch decision, only for Claude panes; it is
 // recorded only after a successful spawn; and the command builder accepts only a UUID.
 {
-  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id) => {", 'pty-start handler');
+  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {", 'pty-start handler');
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
-  const mintAt = handler.indexOf('const claudeSessionId = resumeSessionId\n    || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === \'claude\'))\n      ? crypto.randomUUID() : null);');
+  const mintAt = handler.indexOf('const claudeSessionId = resumeSessionId || laneSessionId\n    || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === \'claude\'))\n      ? crypto.randomUUID() : null);');
   assert(mintAt !== -1 && mintAt > handler.indexOf('const webFetch = controlledWebFetchLaunch({')
-    && mintAt < handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition)'),
+    && mintAt < handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig)'),
     'S08: the session ID is main-minted (crypto.randomUUID) for role and claude CLI panes, before the command');
   assert((handler.match(/opts\.sessionId|opts\[/g) || []).length === 0,
     'S08: the handler never reads a session ID (or any computed field) from the renderer');
@@ -616,7 +706,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
     'S09: a resumed record is reopened only after a successful spawn');
   assert(handler.indexOf('if (rec.ok || resumeSessionId) paneSessions.set(id, claudeSessionId);') > resumeAt,
     'S09: a resumed session counts as running even if its record could not be reopened');
-  assert(handler.indexOf('if (claudeSessionId) stopPaneSession(id, sessionMemoryMod.STOP_REASON.EXITED, claudeSessionId);') > handler.indexOf('p.onExit(() => {'),
+  assert(handler.indexOf('if (claudeSessionId) stopPaneSession(id, sessionMemoryMod.STOP_REASON.EXITED, claudeSessionId);') > handler.indexOf('p.onExit((exit) => {') && handler.indexOf('p.onExit((exit) => {') !== -1,
     'S08: the process exit closes only the session this launch started, as `exited`');
   // The three call sites outside pty-start. Each runs AFTER its kill, so recording can never block one.
   const kill = src.slice(mustFind(src, "ipcMain.on('pty-kill'", 'pty-kill'), src.indexOf('\n});', src.indexOf("ipcMain.on('pty-kill'")));
@@ -660,6 +750,22 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   const promptAt = builder.indexOf('cmd += openingPromptArg(initialPrompt);');
   assert(builder.indexOf('const authority = authorityArgs(launch, safePhraseMod.PHRASE_DENY_RULES);') !== -1 && builder.indexOf('cmd += authority;') !== -1 && builder.indexOf('cmd += authority;') < promptAt,
     'S10/S31: in a role command the mode and tool lists come before the opening prompt');
+}
+
+// S96 APPS OFF wiring. Exactly one apps-off call, after the role definition is final and before the
+// admission claim, the command and the environment; a refusal returns before anything is claimed.
+{
+  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id, laneRequestId) => {", 'pty-start handler');
+  const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
+  const offAt = handler.indexOf('definition = appsOffDefinition(launch, definition);');
+  assert((handler.match(/appsOffDefinition\(/g) || []).length === 1 && offAt !== -1
+    && offAt > handler.indexOf('definition = ptyStartAuthority.authorizeRole({ role: launch.role }, false);')
+    && offAt < handler.indexOf('const admissionLaunch = prepareAdmissionPaneLaunch({')
+    && offAt < handler.indexOf('buildAgentCommand(opts, launch')
+    && offAt < handler.indexOf('const ptyEnv = buildPtyEnv({'),
+  'S96: one appsOffDefinition call, after the role definition and before the claim, command and environment');
+  assert(handler.indexOf('if (!definition.ok) return refuse(definition.reason);', offAt) === offAt + 'definition = appsOffDefinition(launch, definition);'.length + 3,
+    'S96: an apps-off refusal returns at once, visibly');
 }
 
 process.stdout.write(`\nlauncher-fence-invariant: ${passed} passed, ${failed} failed\n`);

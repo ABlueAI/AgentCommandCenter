@@ -58,11 +58,15 @@
     }
     if (result.state === 'not-set-up') {
       // No file can also mean set up but no Claude reply yet, so this doesn't claim "not set up".
-      // Without a setup line (the dev copy) there is nothing to copy here.
+      // Without a setup line there is nothing to copy here: the dev copy, or the usual copy when it
+      // can't build a safe line (#593: no node.exe found, say), which says why instead.
       const canSetUp = typeof result.setupLine === 'string';
+      const unavailable = !canSetUp && result.setupUnavailable !== undefined;
       return {
         five: { text: '5h –', title: '', warn: false }, week: { text: 'Week –', title: '', warn: false },
-        note: canSetUp ? 'No usage yet: set up (step 41) or wait for a Claude reply' : 'No usage yet (dev copy: set up from your usual copy)',
+        note: canSetUp ? 'No usage yet: set up (step 41) or wait for a Claude reply'
+          : unavailable ? `No usage yet: Set up unavailable (${boundedReason(result.setupUnavailable)}; see Logs)`
+            : 'No usage yet (dev copy: set up from your usual copy)',
         warn: false, showSetup: canSetUp,
       };
     }

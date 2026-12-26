@@ -130,6 +130,11 @@ const ui = {
   appendLog() {},
   sttNotice() {},
   pushToTalk: null,
+  // S18 and S81's brain tab: setupSTTControls hands the listening state to the shark through
+  // sharkStateApply (tested in brain-conversation.test.js); here it only records the calls.
+  sharkListening: false,
+  sharkApplied: [],
+  sharkStateApply() { ui.sharkApplied.push(ui.sharkListening); },
 };
 runInNewContext(`${setupControls}\nsetupSTTControls();`, ui);
 
@@ -241,6 +246,10 @@ for (decoderFails of [true, false]) {
   assert(contexts.at(-1)?.closes === 1, `a ${outcome} decode closes its AudioContext once`);
   if (decoderFails) assert(status.textContent.includes('undecodable capture'), 'the decode failure remains visible');
 }
+
+// S81: every dictation status reaches the shark; recording is Listening, anything else is not.
+assert(ui.sharkApplied.includes(true), 'a recording hands Listening to the shark (sharkStateApply)');
+assert(ui.sharkApplied.at(-1) === false, 'once recording ends, the shark is no longer Listening');
 
 // ══════════════════════════════════════════════════════════════════════════════
 process.stdout.write(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);

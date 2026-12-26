@@ -23,8 +23,9 @@ const { parseRoleFrontmatter } = require('./role-frontmatter');
 
 // The dormant-but-catastrophic set. `Bash` gives a shell the path fence cannot gate (its input is a
 // command string, not a file path); `Glob` and `NotebookEdit` reach paths the matcher does not cover.
-// Kept as its own list for two reasons: it is the main-issued `--disallowedTools` denial (defense in
-// depth at the CLI), and it keeps its specific refusal reason. ALLOWED_TOOLS below already excludes it.
+// Kept as its own list for two reasons: it heads the main-issued `--disallowedTools` denial
+// (CLI_DENIED_TOOLS below, defense in depth at the CLI), and it keeps its specific refusal reason.
+// ALLOWED_TOOLS below already excludes it.
 const FORBIDDEN_TOOLS = Object.freeze(['Bash', 'Glob', 'NotebookEdit']);
 
 // Tools whose invocation carries a filesystem path and therefore MUST be covered by the fence
@@ -43,6 +44,14 @@ const PATH_CAPABLE_TOOLS = Object.freeze(['Read', 'Write', 'Edit', 'MultiEdit'])
 // below requires coverage for, and the only non-filesystem entries are the two web tools. Adding a
 // tool here is a policy change that needs its own review.
 const ALLOWED_TOOLS = Object.freeze(['Read', 'Write', 'Edit', 'MultiEdit', 'WebSearch', 'WebFetch']);
+
+// THE FENCED LAUNCH'S CLI DENIAL (#270). main.js passes this list as `--disallowedTools` to every fenced
+// role launch, so the CLI itself refuses the tools this file refuses at declaration and names above:
+// FORBIDDEN_TOOLS, the Windows shell (`PowerShell`), content search (`Grep`) and delegation (`Agent`,
+// and its older name `Task`). A declaration check alone proves only what the role file says; this list
+// holds even if a deployed role file drifts after the check. A tool name the CLI doesn't know is an
+// inert rule. Kept separate from FORBIDDEN_TOOLS so each declared tool keeps its own refusal reason.
+const CLI_DENIED_TOOLS = Object.freeze(FORBIDDEN_TOOLS.concat(['PowerShell', 'Grep', 'Agent', 'Task']));
 
 // S15 PAGE READER (Blue's verdict 2026-11-03: ADOPT Playwright MCP). The ONLY MCP tools any fenced
 // role may declare, granted to `page-reader` by role IDENTITY and to no other role. The same role must
@@ -236,6 +245,9 @@ function webReadingFenceProblems(input) {
 
 const REASON = Object.freeze({
   PLACEHOLDER: 'fence-policy-unsubstituted-hook-placeholder',
+  NODE_NOT_ABSOLUTE: 'fence-policy-hook-interpreter-not-absolute-node',
+  NODE_FILE_MISSING: 'fence-policy-hook-interpreter-file-missing',
+  NODE_NOT_CANONICAL: 'fence-policy-hook-interpreter-not-canonical',
   PARSE: 'fence-policy-declaration-unparseable',
   IDENTITY_MISMATCH: 'fence-policy-identity-mismatch',
   TOOLS_ABSENT: 'fence-policy-tools-not-declared',
@@ -252,8 +264,20 @@ const REASON = Object.freeze({
   MATCHER_COVERAGE: 'fence-policy-matcher-does-not-cover-declared-tools',
 });
 
-// `node "<absolute path>"` and nothing else. A bare `node path` or an extra argument refuses.
-const COMMAND_FORM = /^node\s+"(.+)"$/;
+// `"<absolute node path>" "<absolute hook path>"` and nothing else (#587). A bare `node "path"`, which
+// the shell would look up through PATH, or an extra argument refuses. The interpreter is the one
+// sync-roles.ps1 found in a fixed install folder and wrote into the deployed file.
+const COMMAND_FORM = /^"([^"]+)"\s+"(.+)"$/;
+// The retired form: a bare program name first. Recognised only to say why it refuses.
+const BARE_NODE_FORM = /^node\s+"(.+)"$/;
+// An absolute local path to node.exe (Windows) or node (elsewhere): a drive letter or a leading slash,
+// forward or back slashes, no dot segment, no character a path can't hold.
+const NODE_PATH_WIN = /^[A-Za-z]:[\\/](?:[^"\\/:*?<>|]+[\\/])*node\.exe$/i;
+const NODE_PATH_POSIX = /^\/(?:[^"\\:*?<>|/]+\/)*node$/;   // a segment never holds a slash: no ambiguity to backtrack on
+function isAbsoluteNodePath(p, platform) {
+  const form = platform === 'win32' ? NODE_PATH_WIN : NODE_PATH_POSIX;
+  return form.test(p) && !p.split(/[\\/]/).some((seg) => seg === '.' || seg === '..');
+}
 // Plain alternation only. Any other regex metacharacter refuses rather than being interpreted.
 // Underscores and digits are literal in a regex; they allow the page-reader's `mcp__...` tool names.
 const MATCHER_FORM = /^[A-Za-z0-9_]+(\|[A-Za-z0-9_]+)*$/;
@@ -261,10 +285,12 @@ const MATCHER_FORM = /^[A-Za-z0-9_]+(\|[A-Za-z0-9_]+)*$/;
 function refuse(reason) { return { ok: false, reason: reason }; }
 
 /**
- * assertFencedRoleDefinition({ role, text, canonicalHookPath, trackedHookSha256, fsx, hashFile, platform })
+ * assertFencedRoleDefinition({ role, text, canonicalHookPath, canonicalNodePath, trackedHookSha256, fsx, hashFile, platform })
  *   -> { ok:true, hookPath, tools, matcher } | { ok:false, reason }
  *
- * `canonicalHookPath` and `trackedHookSha256` are MAIN-ISSUED. The renderer supplies neither.
+ * `canonicalHookPath`, `canonicalNodePath` and `trackedHookSha256` are MAIN-ISSUED. The renderer supplies none of them.
+ * `canonicalNodePath` is the node.exe main finds in helper-programs' fixed install folders (#587), or
+ * null when it finds none; the deployed role file must name exactly that file.
  */
 function assertFencedRoleDefinition(input) {
   const inp = input || {};
@@ -275,7 +301,7 @@ function assertFencedRoleDefinition(input) {
   const fold = (p) => (platform === 'win32' ? String(p).toLowerCase() : String(p));
 
   // A deployed file still carrying the placeholder was never processed by sync-roles.ps1.
-  if (typeof text === 'string' && text.indexOf('__CC_HOOK__') !== -1) return refuse(REASON.PLACEHOLDER);
+  if (typeof text === 'string' && (text.indexOf('__CC_HOOK__') !== -1 || text.indexOf('__CC_NODE__') !== -1)) return refuse(REASON.PLACEHOLDER);
 
   const parsed = parseRoleFrontmatter(text);
   if (!parsed.ok) return refuse(REASON.PARSE);
@@ -316,26 +342,42 @@ function assertFencedRoleDefinition(input) {
   // command anywhere else in the file (PostToolUse, a comment, another event) counts for nothing.
   let owning = null;
   let owningHookPath = null;
+  let owningNodePath = null;
   let sawCommandShaped = false;
+  let sawBareNode = false;
   for (const entry of pre) {
     for (const h of entry.hooks) {
       if (h.type !== 'command') continue;
-      const cm = COMMAND_FORM.exec(String(h.command).trim());
-      if (!cm) continue;
+      const command = String(h.command).trim();
+      const cm = COMMAND_FORM.exec(command);
+      if (!cm) {
+        if (BARE_NODE_FORM.test(command)) sawBareNode = true;
+        continue;
+      }
       sawCommandShaped = true;
-      let real = cm[1];
-      try { real = fsx.realpathSync(cm[1]); } catch (e) { /* not resolvable: compare literally */ }
+      let real = cm[2];
+      try { real = fsx.realpathSync(cm[2]); } catch (e) { /* not resolvable: compare literally */ }
       // The EXACT canonical deployed path. A different file that merely happens to be named
       // fence-write.js is NOT accepted — basename proves nothing about content or provenance.
-      if (fold(real) === fold(canonicalReal)) { owning = entry; owningHookPath = real; break; }
+      if (fold(real) === fold(canonicalReal)) { owning = entry; owningHookPath = real; owningNodePath = cm[1]; break; }
     }
     if (owning) break;
   }
   if (!owning) {
-    return refuse(sawCommandShaped ? REASON.HOOK_PATH_NOT_CANONICAL : REASON.HOOK_NOT_IN_PRETOOLUSE);
+    if (sawCommandShaped) return refuse(REASON.HOOK_PATH_NOT_CANONICAL);
+    return refuse(sawBareNode ? REASON.NODE_NOT_ABSOLUTE : REASON.HOOK_NOT_IN_PRETOOLUSE);
   }
 
+  // #587: the program that runs the hook must be named by an absolute path, so nothing placed earlier
+  // on PATH (or in a working folder) can stand in for it; and it must be the very file main itself
+  // found in the fixed install folders, not any node.exe a role file happens to point at.
+  if (!isAbsoluteNodePath(owningNodePath, platform)) return refuse(REASON.NODE_NOT_ABSOLUTE);
+
   if (!fsx.existsSync(owningHookPath)) return refuse(REASON.HOOK_FILE_MISSING);
+  if (!fsx.existsSync(owningNodePath)) return refuse(REASON.NODE_FILE_MISSING);
+  if (typeof inp.canonicalNodePath !== 'string' || inp.canonicalNodePath === '') return refuse(REASON.NODE_NOT_CANONICAL);
+  const realOf = (p) => { try { return fsx.realpathSync(p); } catch (e) { return p; } };
+  if (fold(realOf(owningNodePath)) !== fold(realOf(inp.canonicalNodePath))) return refuse(REASON.NODE_NOT_CANONICAL);
 
   // CONTENT identity, not basename identity: the deployed hook must be byte-identical to the tracked
   // scripts/hooks/fence-write.js this build ships.
@@ -369,6 +411,7 @@ function assertFencedRoleDefinition(input) {
 
 module.exports = {
   ALLOWED_TOOLS: ALLOWED_TOOLS,
+  CLI_DENIED_TOOLS: CLI_DENIED_TOOLS,
   CONTROLLED_WEBFETCH: CONTROLLED_WEBFETCH,
   controlledWebFetchProblems: controlledWebFetchProblems,
   controlledWebFetchLaunch: controlledWebFetchLaunch,

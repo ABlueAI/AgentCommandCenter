@@ -64,7 +64,9 @@ they carry a **PreToolUse hook** (`scripts/hooks/fence-write.js`) that **hard-de
 Write/Edit outside the session cwd**. The launcher runs them in a dedicated sandbox
 (`<projectsRoot>/.command-center/outputs/<role>-<timestamp>`), so they cannot touch any
 repo no matter what their prompt says. The hook deploys to `~/.claude/hooks/` and its
-absolute path is injected in place of the `__CC_HOOK__` placeholder by `sync-roles.ps1` —
+absolute path is injected in place of the `__CC_HOOK__` placeholder by `sync-roles.ps1`, and the
+absolute path of `node.exe` (found in `Program Files\nodejs`, never through PATH, #587) in place of
+`__CC_NODE__` —
 so **these roles only enforce after a `sync-roles.ps1` run** (don't hand-copy the .md).
 
 `page-reader` (S15) also routes its two Playwright MCP tools through the same hook: navigation only to

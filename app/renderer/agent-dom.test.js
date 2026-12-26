@@ -5,7 +5,7 @@
 // labels) as INERT TEXT — an <img onerror>/<script>/quote/& payload can never become a live DOM
 // element (AUDIT-REPORT.md finding #1).
 
-const { el, buildTermPane, buildAgentRow, buildAgentCard, applyBranchStatus } = require('./agent-dom');
+const { el, buildTermPane, buildAgentRow, buildAgentCard, buildGroupHeader, buildListHeading, applyBranchStatus } = require('./agent-dom');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -115,6 +115,34 @@ function noLiveInjection(root, label) {
   assert(card.querySelectorAll('.row').length === 3, 'card keeps its 3 button rows');
   const acts = card.querySelectorAll('[data-act]').map((b) => b.getAttribute('data-act')).join(',');
   assert(acts === 'claude,codex,gemini,review,scout,code,term,rm', 'card data-act set + order unchanged');
+}
+
+// --- S73: status dot, quoted name / date label, provider badge, group headers ---------------------
+{
+  const row = buildAgentRow(doc, { status: 'needs', label: { quoted: `\u201c${XSS}\u201d`, date: null, title: QUOTES }, name: 'fallback', path: AMP, provider: 'codex' });
+  noLiveInjection(row, 'S73 agent row');
+  assert(row.querySelector('.agent-quoted').textContent === `\u201c${XSS}\u201d`, 'the quoted name is the literal payload text in its own span');
+  assert(row.querySelector('.name').textContent === `\u201c${XSS}\u201d ${QUOTES}`, 'then the title, as text');
+  assert(row.querySelector('.dot').classList.contains('st-needs') && row.querySelector('.dot').getAttribute('title') === 'Needs you', 'the dot carries the status colour and names it');
+  assert(row.querySelector('.agent-badge').textContent === 'Codex' && row.querySelector('.agent-badge').classList.contains('codex'), 'a Codex badge');
+  const dated = buildAgentRow(doc, { status: 'idle', label: { quoted: null, date: '3 Dec', title: XSS }, path: 'p' });
+  noLiveInjection(dated, 'S73 dated row');
+  assert(dated.querySelector('.agent-date').textContent === '3 Dec' && dated.querySelector('.name').textContent === `3 Dec · ${XSS}`, 'a dated row: the date, then the title');
+  assert(!dated.querySelector('.agent-badge'), 'no provider: no badge');
+  assert(!buildAgentRow(doc, { status: 'bogus', colorClass: 'x', name: 'n', path: 'p', provider: 'gemini' }).querySelector('.agent-badge'), 'an unknown provider draws no badge');
+  const card = buildAgentCard(doc, { status: 'working', label: { quoted: null, date: null, title: XSS }, branchText: 'b', path: AMP, provider: 'claude' });
+  noLiveInjection(card, 'S73 agent card');
+  assert(card.querySelector('.card-name').textContent === XSS && card.querySelector('.agent-badge').textContent === 'Claude', 'the card shows the label and the badge as text');
+  assert(card.querySelectorAll('[data-act]').length === 8, 'the card keeps its 8 action buttons');
+  const head = buildGroupHeader(doc, { id: 'automatic', label: XSS, count: 5, open: false });
+  noLiveInjection(head, 'group header');
+  assert(head.tagName === 'BUTTON' && head.getAttribute('type') === 'button', 'a group header is a real button');
+  assert(head.getAttribute('aria-expanded') === 'false' && head.getAttribute('data-group') === 'automatic', 'closed: aria-expanded="false"');
+  assert(buildGroupHeader(doc, { id: 'finished', label: 'Finished', count: 2, open: true }).getAttribute('aria-expanded') === 'true', 'open: aria-expanded="true"');
+  assert(head.querySelector('.count').textContent === '5' && head.querySelector('.label').textContent === XSS, 'label and count are text');
+  const heading = buildListHeading(doc, { status: 'needs', label: XSS, count: 2 });
+  noLiveInjection(heading, 'list heading');
+  assert(heading.classList.contains('st-needs') && heading.querySelector('.label').textContent === XSS, 'a status heading is text');
 }
 
 // --- buildTermPane (role badge + cli badge) --------------------------------------------------------

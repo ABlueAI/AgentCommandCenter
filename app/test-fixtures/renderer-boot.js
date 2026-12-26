@@ -56,6 +56,7 @@ class Terminal {
   loadAddon() {}
   open() {}
   onData() {}
+  onKey() { return { dispose() {} }; } // #510: the pane listens for Blue's keys to stop the mode switch
   onResize() {}
   attachCustomKeyEventHandler() {}
   onSelectionChange() { return { dispose: noop }; }
@@ -80,7 +81,7 @@ async function bootRenderer({ cc, admission }) {
   const context = vm.createContext({
     document, Terminal,
     cc: {
-      onMainError: noop, onMainInfo: noop, onPtyData: noop, onPtyExit: noop, onClaudeVideoScoutEvent: noop,
+      onMainError: noop, onMainInfo: noop, onWindowAway: noop, onPtyData: noop, onPtyExit: noop, onClaudeVideoScoutEvent: noop,
       getSettings: async () => ({ authority: 'medium' }), saveSettings: async () => ({ ok: true }),
       getGeminiKeyStatus: async () => ({ ok: true }), getAgentTokenStatus: async () => ({ ok: true }),
       listRepos: async () => ({ repos: [] }), quickLinksPresetsList: async () => ({ ok: true, presets: [] }),
@@ -95,10 +96,12 @@ async function bootRenderer({ cc, admission }) {
       createShell: () => ({
         refreshScope: noop, enableSwitch: noop, showNotice: noop, setTab: noop, openSettings: noop, closeSettings: noop,
         getState: () => ({ layout: 'tabs', tab: 'control', pausedSince: null, quietSince: null }),
+        // #728: the tabs this run shows (the aquarium is hidden by default).
+        tabs: () => ['brain', 'control'],
       }),
       createPushToTalk: () => ({}),
     },
-    ccEmblemRail: { createEmblemRail: () => ({ render: noop }) },
+    ccEmblemRail: { createEmblemRail: () => ({ render: noop, setFavourites: noop }) },
     addEventListener: noop, setTimeout: noop, setInterval: noop,
     // main's renderer keeps its pane-ID sequence in the window's session storage (#331).
     sessionStorage: (() => {

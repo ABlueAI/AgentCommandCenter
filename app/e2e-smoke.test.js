@@ -61,6 +61,7 @@ assert(smoke.titleShowsBoot('Mako (dev) · abc1234') && smoke.titleShowsBoot('Ma
   const v = smoke.verdict(Object.assign({}, good, { unhandled: ['Process failed to launch!'] }));
   assert(v.failures.includes('unhandled rejection: Process failed to launch!'), 'an unhandled rejection is reported by name');
   const src = read('app', 'e2e', 'first-window-smoke.js');
+  assert(/RIGHT_PANEL_WIDTHS = Object\.freeze\(\[1280, 1600, 1920\]\)/.test(src) && /for \(const width of RIGHT_PANEL_WIDTHS\)/.test(src), 'S18: the right panel is measured at 1280, 1600 and 1920 wide');
   const mainBlock = src.slice(src.indexOf('if (require.main === module) {'));
   assert(mainBlock.indexOf("process.on('unhandledRejection', recordUnhandledRejection);") !== -1
     && mainBlock.indexOf("process.on('unhandledRejection'") < mainBlock.indexOf('main()'),
@@ -77,8 +78,58 @@ assert(smoke.titleShowsBoot('Mako (dev) · abc1234') && smoke.titleShowsBoot('Ma
     'a rejection after the verdict turns a pass into a named failure');
   const counted = smoke.withLateRejections({ ok: false, failures: ['unhandled rejection: a'], unhandledSeen: 1 }, ['a'], 1);
   assert(counted.failures.length === 1, 'a rejection the verdict already counted is not counted twice');
-  assert(/const ran = await run\(opts\);\s*\n\s*await new Promise\(\(r\) => setImmediate\(r\)\);\s*\n\s*const report = withLateRejections\(ran, unhandledRejections, ran\.unhandledSeen\);/
-    .test(src.replace(/\r\n/g, '\n')), 'main() waits one turn, then adds late rejections before printing and exiting');
+  assert(/const ran = await run\(opts\);\s*\n\s*await new Promise\(\(r\) => setImmediate\(r\)\);\s*\n\s*const report = writeReport\(opts, withLateRejections\(ran, unhandledRejections, ran\.unhandledSeen\)\);/
+    .test(src.replace(/\r\n/g, '\n')), 'main() waits one turn, then adds late rejections and writes the report file before printing and exiting');
+  // Issue #624: the report file holds the final verdict, written once after the late rejections.
+  {
+    const os = require('os');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'smoke-report-'));
+    try {
+      const final = smoke.writeReport({ artifactsDir: dir }, lateRun);
+      const written = JSON.parse(fs.readFileSync(path.join(dir, 'smoke-report.json'), 'utf8'));
+      assert(final === lateRun && written.ok === false
+        && written.failures.includes('unhandled rejection after the verdict: closing failed'),
+      'the written report carries the late rejection and "ok": false');
+      smoke.writeReport({ artifactsDir: dir, brainTab: true }, passed);
+      assert(JSON.parse(fs.readFileSync(path.join(dir, 'brain-tab-report.json'), 'utf8')).ok === true,
+        'the brain-tab run writes its own report file');
+      const noDir = smoke.writeReport({ artifactsDir: null }, passed);
+      assert(noDir === passed, 'without --artifacts nothing is written and the report is unchanged');
+      const blocked = smoke.writeReport({ artifactsDir: path.join(dir, 'smoke-report.json') }, passed);
+      assert(typeof blocked.artifactsError === 'string' && blocked.artifactsError !== '' && passed.artifactsError === undefined,
+        'a failed write is kept as artifactsError on a copy of the report, not swallowed');
+      assert(!/could not remove/.test(blocked.artifactsError),
+        'a "folder" that is a file has no earlier report under it to remove, so only the write failure is kept');
+      // Issue #637: when no report is written, an earlier run's report in the same folder is removed,
+      // so an old "ok": true is never left standing for this run.
+      const stale = JSON.stringify({ ok: true, failures: [] });
+      fs.writeFileSync(path.join(dir, 'smoke-report.json'), stale);
+      const earlier = { ok: false, failures: ['x'], artifactsError: 'earlier' };
+      const skipped = smoke.writeReport({ artifactsDir: dir }, earlier);
+      assert(skipped === earlier && !fs.existsSync(path.join(dir, 'smoke-report.json')),
+        'a run whose artifacts folder already failed writes no report and removes the earlier run\'s (issue #637)');
+      assert(fs.existsSync(path.join(dir, 'brain-tab-report.json')), 'the other run\'s report in the same folder is left alone');
+      assert(smoke.writeReport({ artifactsDir: dir }, earlier) === earlier, 'with no earlier report there, the skip is unchanged');
+      fs.writeFileSync(path.join(dir, 'smoke-report.json'), stale);
+      const unwritable = { ok: true, failures: [], unhandledSeen: 1n };
+      const failedWrite = smoke.writeReport({ artifactsDir: dir }, unwritable);
+      assert(typeof failedWrite.artifactsError === 'string' && failedWrite.artifactsError !== '' && !fs.existsSync(path.join(dir, 'smoke-report.json')),
+        'a write that fails keeps its error and removes the earlier run\'s report (issue #637)');
+      fs.rmSync(path.join(dir, 'brain-tab-report.json'), { force: true });
+      fs.mkdirSync(path.join(dir, 'brain-tab-report.json')); // a folder where the report would go: removing it fails
+      const stuck = smoke.writeReport({ artifactsDir: dir, brainTab: true }, earlier);
+      assert(stuck !== earlier && stuck.artifactsError.startsWith(`earlier; could not remove ${path.join(dir, 'brain-tab-report.json')}, so whatever is there is NOT this run's report: `) && earlier.artifactsError === 'earlier'
+        && fs.existsSync(path.join(dir, 'brain-tab-report.json')),
+        'a removal that fails is added to artifactsError on a copy, naming the file and saying it is not this run\'s report, and nothing else is removed');
+      const bothFail = smoke.writeReport({ artifactsDir: dir, brainTab: true }, passed);
+      assert(typeof bothFail.artifactsError === 'string' && !bothFail.artifactsError.startsWith('null')
+        && /^[^;]+; could not remove .*NOT this run's report: /.test(bothFail.artifactsError) && passed.artifactsError === undefined,
+        'a failed write followed by a failed removal keeps the write\'s own error first, then the removal\'s');
+      const runAt = src.indexOf('async function run('), writeAt = src.indexOf('function writeReport(');
+      assert(runAt >= 0 && writeAt > runAt && !/report\.json/.test(src.slice(runAt, writeAt)),
+        'run() itself names no report file; only writeReport, after it, does');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
   // The exit code: the #443 case (the only failure is an unhandled rejection) is the expected result
   // under --expect-fail, and a failure otherwise.
   const onlyRejection = { ok: false, failures: ['unhandled rejection: Process failed to launch!'] };
@@ -117,6 +168,31 @@ process.stdout.write('\nthe brain tab (S85)\n');
   assert(!smoke.verdict(wanted).ok, 'fails when the brain tab was never checked');
   assert(smoke.verdict(good).ok === true, 'the plain smoke run does not look at the brain tab');
   assert(smoke.parseArgs(['--brain-tab']).brainTab === true && smoke.parseArgs([]).brainTab === false, '--brain-tab parses');
+  // S96: the apps pane run, and its verdict only once the run is over (the gate before its checks
+  // must not fail on checks that haven't run).
+  assert(smoke.parseArgs(['--apps-pane']).appsPane === true && smoke.parseArgs([]).appsPane === false, '--apps-pane parses');
+  {
+    const base = { windowOpened: true, url: 'u', expectedUrl: 'u', bridge: true, title: 'Mako (dev) 1.0.0 · b@c', repoPicker: true, speechRuntime: true, appsPaneWanted: true };
+    assert(smoke.verdict(base).ok === true, 'S96: before the apps checks run, the gate is not failed by them');
+    assert(smoke.verdict(Object.assign({}, base, { appsPaneJudged: true })).failures.includes('apps pane: the checks did not run'), 'S96: a run that never reached the apps checks fails');
+    assert(smoke.verdict(Object.assign({}, base, { appsPaneJudged: true, appsPaneFailures: ['apps pane: x'] })).failures.includes('apps pane: x'), 'S96: an apps check failure fails the run');
+    assert(smoke.verdict(Object.assign({}, base, { appsPaneJudged: true, appsPaneFailures: [] })).ok === true, 'S96: passes when every apps check passes');
+  }
+  // S81: on Mako itself the brain-tab run also checks the seeded conversation, the shark's Thinking
+  // word and Ctrl F; each must be seen to pass, so a check that never ran fails the run too.
+  const s81 = Object.assign({}, wanted, { brainTabSelected: true, brainPanel: true, backToControl: true, s81Wanted: true });
+  // S18 adds the right panel's three checks: the seeded brief's first line, its rest one click away,
+  // and "Merged this week" read. S81 adds the shark's Speaking on Mako's voice status.
+  const allPass = { convoDrawn: true, sharkThinking: true, sharkSpeaking: true, ctrlFFind: true, rightBrief: true, rightBriefRest: true, rightMerges: true, rightFits: true };
+  assert(smoke.verdict(Object.assign({}, s81, allPass)).ok === true, 'S81 and S18: passes when all eight brain-tab checks pass');
+  for (const k of Object.keys(allPass)) {
+    assert(!smoke.verdict(Object.assign({}, s81, allPass, { [k]: false })).ok, `fails when ${k} failed`);
+    const missing = Object.assign({}, s81, allPass);
+    delete missing[k];
+    assert(!smoke.verdict(missing).ok, `fails when ${k} was never checked`);
+  }
+  const src = read('app', 'e2e', 'first-window-smoke.js');
+  assert(/from: 'blue', text: SEEDED_BLUE_TEXT/.test(src) && /seq: 2/.test(src), 'S81: the seeded log ends with a message from Blue (the Thinking check depends on it)');
 }
 
 process.stdout.write('\nthe arguments\n');
@@ -148,7 +224,11 @@ const controls = smokeRuns.filter((r) => r.includes('--expect-fail'));
 assert(controls.some((r) => r.includes('e2e/fixtures/exits-on-start')) && controls.some((r) => r.includes('e2e/fixtures/never-boots')),
   'both negative controls run with --expect-fail');
 const real = smokeRuns.filter((r) => !r.includes('--expect-fail'));
-const plain = real.filter((r) => !r.includes('--brain-tab'));
+const plain = real.filter((r) => !r.includes('--brain-tab') && !r.includes('--apps-pane'));
+// S96: the apps pane check runs once, on Mako itself, after the plain check.
+const appsRuns = real.filter((r) => r.includes('--apps-pane'));
+assert(appsRuns.length === 1 && !appsRuns[0].includes('--app ') && smokeRuns.indexOf(appsRuns[0]) > smokeRuns.indexOf(plain[0]),
+  'S96: the apps pane check runs once, on Mako itself, after the plain check');
 const brain = real.filter((r) => r.includes('--brain-tab'));
 assert(plain.length === 1 && !plain[0].includes('--app'), 'the real check runs once, on Mako itself, without --expect-fail');
 assert(brain.length === 1 && !brain[0].includes('--app'), 'S85: the brain-tab check runs once, on Mako itself, without --expect-fail');
@@ -159,7 +239,15 @@ assert(plain.length === 1 && brain.length === 1 && smokeRuns.indexOf(plain[0]) <
 const stepTimeouts = [...job.matchAll(/^        timeout-minutes: (\d+)$/gm)];
 // S74 adds its cut-check step (app/e2e-cut-checks.test.js pins it); it needs its own timeout too.
 const cutRuns = runs.filter((r) => r.includes('e2e/cut-checks.js'));
-assert(stepTimeouts.length === smokeRuns.length + cutRuns.length, 'every smoke step has its own timeout');
+// Fix four adds its screen-fixes step (app/e2e-screen-fixes.test.js pins it); it has its own timeout too.
+const screenRuns = runs.filter((r) => r.includes('e2e/screen-fixes.js'));
+// Issue #405 adds its Remove step (app/e2e-remove-agent.test.js pins it); it has its own timeout too.
+const removeRuns = runs.filter((r) => r.includes('e2e/remove-agent.js'));
+// S18 adds its brain-tab step (app/e2e-brain-tab.test.js pins it); it has its own timeout too.
+const brainRuns = runs.filter((r) => r.includes('e2e/brain-tab.js'));
+// S18 adds its brain card answer step (app/e2e-brain-card-answer.test.js pins it); it has its own timeout too.
+const cardRuns = runs.filter((r) => r.includes('e2e/brain-card-answer.js'));
+assert(stepTimeouts.length === smokeRuns.length + cutRuns.length + screenRuns.length + removeRuns.length + brainRuns.length + cardRuns.length, 'every smoke step has its own timeout');
 
 process.stdout.write('\nthe Playwright pin\n');
 const pkg = JSON.parse(read('app', 'package.json'));

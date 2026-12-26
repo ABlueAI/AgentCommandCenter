@@ -107,7 +107,7 @@ async function main() {
     assert(/s\.safePhraseDigest = digest; saveSecure\(s\)/.test(main), 'the digest on record lives in secure.json');
     // Start-up runs before the window exists: the safe phrase's lines go through noteCredential then
     // (queued for main-error), so a hash changed while Mako was closed still reaches Logs.
-    assert(/function safePhraseLine\(line\) \{\s*if \(win && !win\.isDestroyed\(\)\) tlog\(line, 'error'\);\s*else noteCredential\(line\);\s*\}/.test(main), 'before the window exists, a safe-phrase line is queued through noteCredential');
+    assert(/function safePhraseLine\(line\) \{\s*if \(win && !win\.isDestroyed\(\)\) tlog\(line, safePhraseKind\(line\)\);\s*else noteCredential\(line\);\s*\}/.test(main), 'before the window exists, a safe-phrase line is queued through noteCredential (and after, its label comes from safePhraseKind)');
     assert(/log: safePhraseLine,\s*warn: safePhraseLine,/.test(main), 'both the log and the change warning use it');
     assert(/catch \(err\) \{\s*safePhraseOpenError = secureStoreReason\(err\);/.test(main) && /if \(!safePhrase && safePhraseOpenError\)/.test(main), 'a failed open keeps its reason, and the channels report it');
     const preload = fs.readFileSync(path.join(__dirname, 'preload.js'), 'utf8');

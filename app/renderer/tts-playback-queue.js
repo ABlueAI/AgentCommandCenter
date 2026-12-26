@@ -22,6 +22,8 @@
 //   - every object URL is revoked exactly once on completion, stop, replacement,
 //     failure, or a stale enqueue after finish.
 
+import { sliceWhole } from './slice-whole.js';
+
 export function createPlaybackQueue({ createAudio, createObjectUrl, revokeObjectUrl, getPlaybackRate, onError }) {
   const entries = [];
   let nextIndex = 0;
@@ -108,7 +110,7 @@ export function createPlaybackQueue({ createAudio, createObjectUrl, revokeObject
       releaseUrl(entry);
       if (finished || active !== me) return;
       active = null;
-      reportError('play-rejected: ' + String((e && e.message) || e).slice(0, 120));
+      reportError('play-rejected: ' + sliceWhole(String((e && e.message) || e), 120));
       finalize('failed');
     });
   }

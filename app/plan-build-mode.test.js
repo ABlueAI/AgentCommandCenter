@@ -2,7 +2,7 @@
 // Run: node app/plan-build-mode.test.js
 //
 // Pins what the D-117 plan change adds (docs/DECISIONS.md, 2026-12-08, D-117), so a later edit can't
-// silently drop what the plan relies on: S95 "Build mode switch" is a sensitive READY row that waits
+// silently drop what the plan relies on: S95 "Build mode switch" is a sensitive live row (READY, IN PROGRESS or DONE; A1-3) that waits
 // for S77, S78 and S94 (last in lane A); its row and "S95 details" keep the three modes' settings,
 // the end-date rule and the safe fallback; D-117 is logged with Blue's words and marks the hand-off's numbers as not his; and
 // docs/decisions/OSS-build-mode.md records Claude Squad as PATTERN-MINE, with its AGPL-3.0 licence as
@@ -29,9 +29,12 @@ const row = parsePlan(planText).find((s) => s.id === 'S95') || {};
 process.stdout.write('\nS95: the build mode switch (D-117)\n');
 assert(row.title === 'Build mode switch', 'S95 is the "Build mode switch" row');
 assert(row.sensitive === true, 'S95 is marked sensitive');
-assert(row.status && row.status.kind === 'ready', 'S95 is READY');
+// A1-3 (docs/audits/A1-scoped-audit-2026-12.md): the row moves on in normal work (claimed, then
+// built), so this pins only that it stays a live row: READY, IN PROGRESS or DONE, never dropped,
+// held or waiting on Blue without a PR that changes this line.
+assert(row.status && ['ready', 'running', 'done'].includes(row.status.kind), 'S95 is READY, IN PROGRESS or DONE (A1-3)');
 assert(row.needs === 'S77, S78, S94 (lane A order)', 'S95 needs S77 and S78, and comes last in lane A, after S94 (one writer per file set)');
-assert(/Lane A \(S76, S77, S78, S79, S80, S83, then S91 to S94 from\s+2026-12-06, then S95 from 2026-12-09\)/.test(planText), 'the lane A order lists S95 last');
+assert(/Lane A \(S76, S77, S78, S79, S80, S83, then S91 to S94 from\s+2026-12-06, then S95 from 2026-12-09,\s+with\s+S97\s+between\s+S92\s+and\s+S93\s+from\s+2026-12-18;/.test(planText), 'the lane A order lists S95 last (S97 sits between S92 and S93, D-161)');
 const session = flat(row.session || '');
 for (const part of [
   'lanes (0 / up to 2 / up to 6)',
@@ -62,9 +65,17 @@ for (const place of ['"Build lanes" pacing', 'its "The sweeper" ("and hourly")',
 assert(flat(details).includes('if it can\'t read the mode, it starts no new lane and says so in the evening merge list, never carrying on in the last mode it read'),
   'the reader outside the app refuses visibly');
 assert(/\| Lanes running \| 0 \| up to 2 \| up to 6 \|/.test(details), 'the settings table keeps the lane counts');
-assert(flat(details).includes('from 2026-12-17 the main chat runs steady by hand (at most 2 lanes, under about 50% of each window)'),
-  'until S95, steady is run by hand from 2026-12-17');
-assert(flat(details).includes('"steady by hand since 2026-12-17"'), 'and the evening merge list says so');
+// Issue #622 (follow-up from PR #541, pr-test-analyzer run 1): the table's other rows are pinned too.
+for (const [line, why] of [
+  ['| New work a lane takes | none (open PRs wait) | its own PRs, then `READY` rows whose Needs are met | the full lane queue (AGENTS.md "Build lanes") |', 'what a lane takes in each mode'],
+  ['| Build-ahead depth | 0 | 1 level | 2 levels |', 'the build-ahead depth (D-115, D-116)'],
+  ['| Bundling | no | no | up to 5 issues |', 'bundling only at full tilt (D-116)'],
+  ['| PR sweeper | every 6 hours | every 6 hours | hourly |', 'the sweeper\'s cadence'],
+  ['| Usage target per 5-hour window | none | under about 50% | about 95% |', 'the usage target'],
+]) assert(details.split('\n').includes(line), `the settings table keeps ${why}`);
+assert(flat(details).includes('from 2026-12-13 the main chat runs steady by hand (at most 2 lanes, under about 50% of each window)'),
+  'until S95, steady is run by hand from 2026-12-13 (D-131)');
+assert(flat(details).includes('"steady by hand since 2026-12-13"'), 'and the evening merge list says so');
 assert(flat(details).includes('Auto-yes from Claude Squad is not a mode setting') && flat(details).includes('no mode widens them'),
   'no mode widens what a pane may do on its own (S10, S79)');
 assert(flat(planText).includes('From 2026-12-09 (PR #541; proposed, pending Blue): the build mode switch (S95; D-117). The freeze\'s default for it is the 1.2 queue'), '"Mako 1.1 scope" lists S95, pending Blue, and says the default is 1.2');
@@ -90,6 +101,18 @@ const oss = read('docs', 'decisions', 'OSS-build-mode.md');
 assert(/PATTERN-MINE: "adopt the pattern \.\.\. from Claude Squad"/.test(oss), "the record quotes Blue's PATTERN-MINE verdict");
 assert(/AGPL-3\.0/.test(oss) && /no code is taken/.test(oss), 'Claude Squad is AGPL-3.0, so no code is taken');
 for (const other of ['Vibe Kanban', 'Crystal']) assert(oss.includes(`**${other}**`), `the record weighs ${other}`);
+
+process.stdout.write('\nThe OSS record: D-125 sources note (issue #561)\n');
+const sourcesAt = oss.indexOf('## Sources (D-125, 2026-12-09)');
+const sources = flat(oss.slice(sourcesAt).split('\n## ')[0]);
+assert(sourcesAt >= 0 && sources.startsWith('## Sources (D-125'), 'the record has a "Sources (D-125" section');
+assert(/Main source:\*\* Claude Squad/.test(sources) && /v1\.0\.20/.test(sources), 'it names Claude Squad as the one main source and the release read');
+assert(/Design taken, not code/.test(sources) && /not verified/.test(sources), 'it says the design is taken, not code');
+// S95's depth check pinned the commit (PR #667): the tag and its full commit SHA, and how it was checked.
+assert(/Pin \(S95, PR #667/.test(sources) && /`v1\.0\.20`, commit `[0-9a-f]{40}`/.test(sources) && /\*\*verified\*\*: `git ls-remote/.test(sources), 'S95 pinned Claude Squad to a full commit SHA and says how it checked it');
+assert(/Measured test \(D-125 item 3\)/.test(sources) && /D-114, D-115 and D-116/.test(sources) && /steady by hand/.test(sources), "it gives S95's measured test, with today's by-hand pacing as the baseline");
+assert(/at least as good as that baseline/.test(sources) && !/beat that baseline/.test(sources), "it uses D-125's \"at least as good\" bar, not a stricter one");
+assert(!/its auto-yes\)/.test(sources) && /auto-yes is not taken as a mode setting \(D-117\)/.test(sources) && /builder's reading beyond D-117's two listed parts/.test(sources), 'part 3 does not name auto-yes as its source (issue #603)');
 
 process.stdout.write(`\nplan-build-mode: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

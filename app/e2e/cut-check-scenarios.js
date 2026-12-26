@@ -1,7 +1,8 @@
 'use strict';
 // S74 (a): the cut-check scenarios run by app/e2e/cut-checks.js. Each names the BLUE-CHECKLIST.md
 // steps it covers (the 16 PC checks Blue cut on 2026-12-01, D-095; issue #388's table) and checks
-// what Blue would have looked at, as far as a GitHub Windows runner can. What a runner can't do (a
+// what Blue would have looked at, as far as a GitHub Windows runner can; a few instead name the plan
+// rows whose "Done when" they check in the running app (`rows`, such as S62's restart check). What a runner can't do (a
 // real microphone, Claude sign-in, real hooks) stays in the PR's "not covered" line and in S74 (b).
 //
 // Every scenario gets `ctx` from cut-checks.js: its own temporary folders (ctx.paths), seeds
@@ -54,6 +55,14 @@ async function stubOpenExternal(m) {
 // Chromium's page-load permission probes, which media-permission-policy.js denies by design. A
 // policy-error (the policy itself threw) is never excused.
 const EXPECTED_MAIN_ERRORS = [/^\[main error\] \[audio-permission\] denied check: (?!policy-error\b)[a-z-]+( \([a-z-]+\))?$/];
+// S73: the agent list asks `gh` for pull-request data in the background whenever a repository is
+// selected. A test profile has no gh sign-in, so Mako says so once per repository by design (the
+// failure is cached for 5 minutes) and the list works without it. Only that exact line is excused,
+// and only once per repository: a repeat is reported by mainErrors() like any other line.
+// A test profile has no gh sign-in, and its repositories have no origin on github.com: main says once
+// per repository what of the PR data it could not read (fix four, item 3, main.js fetchAgentPrsWithoutGh).
+// Only the reason a test repository gives (no fetched default branch, GitHub unreachable) is excused.
+const NO_PR_DATA = /^\[main error\] \[TIMING \+\d+ms\] agent-prs: PR data for ([^\s()]+) is incomplete: [^\r\n]* \(git: (?:ok|no-default-branch, [^;\r\n]*); GitHub: network-error\)$/;
 // Wait until at least `count` links were handed to the stub (or 5 seconds pass), and return them all.
 async function waitForOpened(opened, count) {
   const end = Date.now() + 5000;
@@ -65,7 +74,20 @@ async function waitForOpened(opened, count) {
 async function mainErrors(m, alsoExpected) {
   const log = await m.log();
   const ok = EXPECTED_MAIN_ERRORS.concat(alsoExpected || []);
-  return log.split(/\r?\n/).filter((l) => l.startsWith('[main error]') && !ok.some((re) => re.test(l)));
+  const prDataSaid = new Set();
+  return log.split(/\r?\n/).filter((l) => {
+    if (!l.startsWith('[main error]') || ok.some((re) => re.test(l))) return false;
+    const noPrData = NO_PR_DATA.exec(l);
+    if (noPrData && !prDataSaid.has(noPrData[1])) { prDataSaid.add(noPrData[1]); return false; }
+    return true;
+  });
+}
+
+// Two paths name the same folder. .native expands Windows 8.3 short names (the runner's temp
+// folder has one).
+function samePath(a, b) {
+  const f = (p) => { try { p = fs.realpathSync.native(p); } catch { /* compare as given */ } return process.platform === 'win32' ? p.toLowerCase() : p; };
+  return typeof a === 'string' && typeof b === 'string' && f(a) === f(b);
 }
 
 function sessionRecord(sessionId, worktree, ageMs, extra) {
@@ -78,6 +100,19 @@ function sessionRecord(sessionId, worktree, ageMs, extra) {
 }
 
 // ---- the scenarios ----------------------------------------------------------------------------------
+
+// Step 40: what each local authority level passes to a Claude pane (AGENTS.md "Authority levels";
+// docs/AUTHORITY-LEVELS.md, whose table #457 changed to path-scoped rules). Written out here, not
+// read from authority-level.js, so a change there has to change this check too. Every level also
+// denies the safe-phrase hash file (S79, docs/COMPOSER-CONTRACTS.md "The safe phrase"), in the
+// pane's one list. app/authority-level.test.js checks this table against authorityArgs() in the
+// ordinary suite, so a drift fails `npm test` and not only the Windows E2E job (#643).
+const PHRASE = 'Read(//**/mako-safe-phrase.json),Edit(//**/mako-safe-phrase.json)';
+const EXPECTED_LEVEL_ARGS = Object.freeze({
+  minimum: Object.freeze({ mode: 'plan', allowed: 'Read(/**),TodoWrite', disallowed: `Edit,Write,NotebookEdit,${PHRASE}` }),
+  medium: Object.freeze({ mode: 'acceptEdits', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: PHRASE }),
+  high: Object.freeze({ mode: 'auto', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: PHRASE }),
+});
 
 const SCENARIOS = [
   {
@@ -125,7 +160,7 @@ const SCENARIOS = [
   {
     id: 'three-tab-shell',
     steps: [81],
-    title: 'the three tabs, Ctrl K to Logs, Esc, a repo emblem, and the old-layout setting held after a restart',
+    title: 'the two tabs (the aquarium hidden, #728), Ctrl K to Logs, Esc, a repo emblem, and the old-layout setting held after a restart',
     async run(ctx) {
       const alpha = ctx.repo('alpha');
       const beta = ctx.repo('beta');
@@ -136,8 +171,11 @@ const SCENARIOS = [
         tab: document.documentElement.getAttribute('data-mako-tab'),
         selected: (document.querySelector('[role=tab][aria-selected=true]') || {}).id || null,
       }));
-      ctx.check('it opens in the three-tab layout on the control room', JSON.stringify(await root()) === JSON.stringify({ layout: 'tabs', tab: 'control', selected: 'makoTab-control' }), JSON.stringify(await root()));
-      for (const t of ['brain', 'aquarium', 'control']) {
+      ctx.check('it opens in the tab layout on the control room', JSON.stringify(await root()) === JSON.stringify({ layout: 'tabs', tab: 'control', selected: 'makoTab-control' }), JSON.stringify(await root()));
+      // #728: the aquarium tab is hidden by default (D-163), so only two tabs are there.
+      const tabIds = await m.page.evaluate(() => Array.from(document.querySelectorAll('[role=tab]')).map((b) => b.getAttribute('data-mako-tab')));
+      ctx.check('the tab bar holds the brain tab and the control room, with no aquarium', JSON.stringify(tabIds) === JSON.stringify(['brain', 'control']), JSON.stringify(tabIds));
+      for (const t of ['brain', 'control']) {
         await m.page.click(`#makoTab-${t}`);
         const r = await root();
         const panelShown = await m.page.locator(`[role=tabpanel][aria-labelledby="makoTab-${t}"]`).first().isVisible();
@@ -281,6 +319,133 @@ const SCENARIOS = [
       ctx.check('Logs say nothing is offered', !/\[resume\] \d+ Claude pane\(s\) were open/.test(log));
       ctx.check('Logs show the offer step read session memory', !/\[resume\] could not read what to offer/.test(log));
       ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
+    },
+  },
+  // S62's "Done when" in the running app (docs/DECISIONS.md, worker E's line approved with #738: a
+  // later audit judges S62 "in the running app, not only by a passing test"). Three merges are
+  // seeded into S62's store (merge-history.json beneath userData) with PR numbers no real merge has,
+  // so only the store can list them. The test copy is cut off from GitHub and CI's checkout has no
+  // origin/main, so GitHub's closed-PR listing is answered from a fixture of three more merges
+  // (isolated-profile.js, MAKO_E2E_GITHUB_PULLS; review run 3 on #856): on each start the app reads
+  // it through brain-right.js's real GitHub path and records those merges itself. The brain tab
+  // lists every merge once; after a restart on the same settings folder, which reads and records
+  // the same fixture merges again, the same merges are listed, each still once, and the file holds
+  // each seeded and each fixture merge once. A start where GitHub isn't read fails visibly.
+  {
+    id: 'merge-history-after-restart',
+    steps: [],
+    rows: ['S62'],
+    title: 'the brain tab lists each merge once, and the same merges once each after a restart (S62)',
+    async run(ctx) {
+      const repo = ctx.repo('alpha');
+      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo });
+      const store = path.join(ctx.userData(), 'merge-history.json');
+      const hour = 60 * 60 * 1000;
+      const seeded = [9000001, 9000002, 9000003].map((number, i) => ({
+        repo: 'ABlueAI/AgentCommandCenter',
+        number,
+        mergeSha: String(i + 1).repeat(40),
+        mergedAt: new Date(Date.now() - (i + 1) * hour).toISOString(),
+        title: `S62: e2e seeded merge ${i + 1}`,
+        branch: `claude/s62-e2e-seed-${i + 1}`,
+        session: 'S62',
+        recordedAt: new Date(Date.now() - (i + 1) * hour).toISOString(),
+      })).reverse();
+      ctx.writeJson(store, { version: 1, records: seeded });
+      // GitHub's answer, in its own shape (only the fields brain-right.js reads).
+      const fixture = [9000011, 9000012, 9000013].map((number, i) => ({
+        number,
+        title: `S62: e2e GitHub merge ${i + 1}`,
+        merge_commit_sha: String.fromCharCode(97 + i).repeat(40),
+        merged_at: new Date(Date.now() - (i + 4) * hour).toISOString(),
+        updated_at: new Date(Date.now() - (i + 4) * hour).toISOString(),
+        base: { ref: 'main' },
+        head: { ref: `claude/s62-e2e-github-${i + 1}` },
+      }));
+      const pulls = path.join(ctx.paths.root, 'github-pulls.json');
+      ctx.writeJson(pulls, fixture);
+
+      // The brain tab's "Merged this week" once main has answered (both sources tried), every merge
+      // shown ("Show all" when there are more than five), as PR numbers in the order listed.
+      const listed = async (m, when) => {
+        await m.page.click('#makoTab-brain');
+        const answered = await m.waitFor(() => {
+          const n = document.getElementById('makoRightMerges');
+          return !!n && n.textContent.length > 0 && !n.textContent.includes('not read yet');
+        // brain-right.js answers once git and GitHub were tried. GitHub's answer is the local fixture
+        // (at once) and git fails fast where there is no origin/main, as on CI; 60 s leaves room
+        // for a slow runner inside the scenario's own limit (review run 3 on #856, LOW).
+        }, null, `the merge list ${when}`, 60000).then(() => true, () => false);
+        const text = await m.page.evaluate(() => (document.getElementById('makoRightMerges') || {}).textContent || '');
+        ctx.check(`${when}, the brain tab's "Merged this week" has an answer`, answered, text.slice(0, 200));
+        ctx.check(`${when}, the store itself was read (no "could not be listed")`, !/could not be listed/.test(text), text.slice(0, 200));
+        const read = await m.page.$$eval('#makoRightMerges [data-source]', (ns) => ns.map((n) => n.textContent));
+        const github = await m.page.$$eval('#makoRightMerges [data-source="github"]', (ns) => ns.map((n) => n.textContent));
+        ctx.check(`${when}, Mako read GitHub's listing (the fixture) through its own path ("GitHub: read")`, github.length === 1 && /: read /.test(github[0]), JSON.stringify(read));
+        const more = m.page.locator('#makoMergesMore');
+        if (await more.count() && (await more.getAttribute('aria-expanded')) === 'false') {
+          await more.click();
+          await m.waitFor(() => (document.getElementById('makoMergesMore') || {}).getAttribute?.('aria-expanded') === 'true', null, `Show all ${when}`).catch(() => {});
+        }
+        return m.page.$$eval('#makoRightMergeList li[data-pr]', (ns) => ns.map((n) => ({ pr: Number(n.getAttribute('data-pr')), text: n.textContent })));
+      };
+      const onceEach = (items) => {
+        const seen = new Map();
+        for (const it of items) seen.set(it.pr, (seen.get(it.pr) || 0) + 1);
+        return Array.from(seen).filter(([, n]) => n !== 1).map(([pr, n]) => `#${pr} x${n}`);
+      };
+
+      let m = await ctx.launch({ githubPulls: pulls });
+      const before = await listed(m, 'on the first start');
+      for (const s of seeded) {
+        const rows = before.filter((it) => it.pr === s.number);
+        ctx.check(`on the first start #${s.number} (seeded) is listed once, with its title`, rows.length === 1 && rows[0].text.includes(s.title), JSON.stringify(rows));
+      }
+      for (const f of fixture) {
+        const rows = before.filter((it) => it.pr === f.number);
+        ctx.check(`on the first start #${f.number} (from GitHub) is listed once, with its title`, rows.length === 1 && rows[0].text.includes(f.title), JSON.stringify(rows));
+      }
+      ctx.check('on the first start no merge is listed twice', onceEach(before).length === 0, onceEach(before).join(', '));
+      ctx.check('no uncaught page error on the first start', m.pageErrors.length === 0, m.pageErrors.join(' | '));
+      await m.close();
+
+      let file = null;
+      try { file = ctx.readJson(store); } catch (e) { file = { error: e.message }; }
+      const recs = Array.isArray(file && file.records) ? file.records : [];
+      for (const s of seeded) {
+        const r = recs.filter((x) => x.number === s.number);
+        ctx.check(`merge-history.json holds #${s.number} once, with its merge commit`, r.length === 1 && r[0].mergeSha === s.mergeSha, JSON.stringify(r).slice(0, 200));
+      }
+      for (const f of fixture) {
+        const r = recs.filter((x) => x.number === f.number);
+        ctx.check(`merge-history.json holds #${f.number} (recorded by the app from GitHub) once, with its merge commit`, r.length === 1 && r[0].mergeSha === f.merge_commit_sha, JSON.stringify(r).slice(0, 200));
+      }
+      const keys = recs.map((x) => `${String(x.repo).toLowerCase()}#${x.number}`);
+      ctx.check('merge-history.json holds no merge twice', new Set(keys).size === keys.length, `${keys.length} records, ${new Set(keys).size} distinct`);
+
+      m = await ctx.launch({ githubPulls: pulls });
+      const after = await listed(m, 'after a restart');
+      // Only merges well inside the 7-day window: one near its edge may rightly drop off between
+      // the two reads, which recompute the window each time.
+      const inside = new Set(recs.filter((x) => Date.parse(x.mergedAt) > Date.now() - 6 * 24 * hour).map((x) => x.number));
+      const missing = before.filter((b) => inside.has(b.pr) && !after.some((a) => a.pr === b.pr)).map((b) => `#${b.pr}`);
+      ctx.check('after a restart every merge listed before (and under 6 days old) is still listed', missing.length === 0, missing.join(', '));
+      for (const s of seeded) {
+        const rows = after.filter((it) => it.pr === s.number);
+        ctx.check(`after a restart #${s.number} (seeded) is listed once`, rows.length === 1 && rows[0].text.includes(s.title), JSON.stringify(rows));
+      }
+      for (const f of fixture) {
+        const rows = after.filter((it) => it.pr === f.number);
+        ctx.check(`after a restart #${f.number} (from GitHub, recorded again) is listed once`, rows.length === 1 && rows[0].text.includes(f.title), JSON.stringify(rows));
+      }
+      ctx.check('after a restart no merge is listed twice', onceEach(after).length === 0, onceEach(after).join(', '));
+      ctx.check('no uncaught page error after a restart', m.pageErrors.length === 0, m.pageErrors.join(' | '));
+      await m.close();
+      let again = null;
+      try { again = ctx.readJson(store).records; } catch (e) { again = []; }
+      const keys2 = again.map((x) => `${String(x.repo).toLowerCase()}#${x.number}`);
+      ctx.check('after the restart merge-history.json still holds each merge once', new Set(keys2).size === keys2.length
+        && seeded.concat(fixture).every((s) => again.filter((x) => x.number === s.number).length === 1), `${keys2.length} records, ${new Set(keys2).size} distinct`);
     },
   },
   {
@@ -470,11 +635,6 @@ const SCENARIOS = [
       const repo = ctx.agentWorktree(main, 'e2e-task');
       const memory = path.join(ctx.userData(), 'session-memory.json');
       const records = () => (fs.existsSync(memory) ? ctx.readJson(memory).records : []);
-      const samePath = (a, b) => {
-        // .native expands Windows 8.3 short names (the runner's temp folder has one).
-        const f = (p) => { try { p = fs.realpathSync.native(p); } catch { /* compare as given */ } return process.platform === 'win32' ? p.toLowerCase() : p; };
-        return typeof a === 'string' && typeof b === 'string' && f(a) === f(b);
-      };
       const argAfter = (argv, flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
       const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
       const waitCalls = async (n) => {
@@ -488,7 +648,25 @@ const SCENARIOS = [
         while (!(rec = records().find(pred)) && Date.now() < end) await new Promise((r) => setTimeout(r, 150));
         return rec;
       };
+      // S19 (2026-12-23): the agent's row and card show its real branch status, not "status
+      // unavailable". Every request failed on Blue's PC ("execFile is not defined" in main's handler)
+      // while every unit test passed, so this reads it from the real window. One changed file makes
+      // the expected text exact. A picture of the Agents view goes to --artifacts, pass or fail.
+      fs.writeFileSync(path.join(repo, 'e2e-change.txt'), 'changed\n');
       let m = await ctx.launch();
+      await openView(m, 'agents');
+      const branchShown = await m.waitFor(() => {
+        const nodes = [...document.querySelectorAll('#agentGrid .branch-status')];
+        return nodes.length > 0 && nodes.every((n) => !['loading', 'error'].includes(n.getAttribute('data-state')));
+      }, null, 'the agent\'s branch status').then(() => true, () => false);
+      const branchNodes = await m.page.$$eval('.branch-status', (ns) => ns.map((n) => ({ state: n.getAttribute('data-state'), text: n.textContent, title: n.getAttribute('title') })));
+      if (ctx.opts.artifactsDir) {
+        fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-branch-status.png'), timeout: 10000 });
+      }
+      ctx.check('the agent card shows a real branch status, not "status unavailable"', branchShown
+        && branchNodes.length > 0 && branchNodes.every((n) => n.state !== 'error' && !/status unavailable/.test(n.text)), JSON.stringify(branchNodes));
+      ctx.check('it counts the agent\'s one changed file', branchNodes.some((n) => /1 changed/.test(n.text)), JSON.stringify(branchNodes));
       const setLevel = async (level) => {
         await openView(m, 'terminals');
         await m.page.selectOption('#authoritySelect', level);
@@ -498,18 +676,9 @@ const SCENARIOS = [
         await m.page.click('#agentGrid [data-act="claude"]');
       };
 
-      // Step 40: what each local level passes to the pane (AGENTS.md "Authority levels";
-      // docs/AUTHORITY-LEVELS.md, whose table #457 changed to path-scoped rules), and step 39:
-      // the session record each pane leaves. Written out here, not read from authority-level.js,
-      // so a change there has to change this check too. Every level also denies the safe-phrase
-      // hash file (S79, docs/COMPOSER-CONTRACTS.md "The safe phrase"), in the pane's one list.
-      const PHRASE = 'Read(//**/mako-safe-phrase.json),Edit(//**/mako-safe-phrase.json)';
-      const LOCAL = {
-        minimum: { mode: 'plan', allowed: 'Read(/**),TodoWrite', disallowed: `Edit,Write,NotebookEdit,${PHRASE}` },
-        medium: { mode: 'acceptEdits', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: PHRASE },
-        high: { mode: 'auto', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: PHRASE },
-      };
-      for (const [level, want] of Object.entries(LOCAL)) {
+      // Step 40: what each local level passes to the pane (EXPECTED_LEVEL_ARGS above), and step
+      // 39: the session record each pane leaves.
+      for (const [level, want] of Object.entries(EXPECTED_LEVEL_ARGS)) {
         await setLevel(level);
         const before = calls().length;
         await openClaude();
@@ -576,7 +745,41 @@ const SCENARIOS = [
         JSON.stringify(leftOpen.map((r) => r.stopReason)));
 
       m = await ctx.launch();
-      await openView(m, 'terminals');
+      // The first screen, before any click, shows "2 panes to resume" (Blue, 2026-12-23: "there is
+      // nothing to resume", when the offer was only on the Terminals screen). Its click opens the offer.
+      const bannerUp = await m.waitFor(() => {
+        const b = document.getElementById('resumeBanner');
+        const btn = document.getElementById('resumeBannerBtn');
+        return !!b && !b.hidden && b.offsetParent !== null && !!btn && btn.textContent === '2 panes to resume';
+      }, null, 'the first screen\'s resume button').then(() => true, () => false);
+      ctx.check('the first screen shows "2 panes to resume" before any click', bannerUp,
+        await m.page.evaluate(() => { const b = document.getElementById('resumeBanner'); return b ? `hidden=${b.hidden} text=${b.textContent.trim()}` : 'no #resumeBanner'; }));
+      // Its click works from the brain tab and from Settings, and focuses a Resume button, never the
+      // offer's "Not now" (Enter there would dismiss both panes for good).
+      const where = () => m.page.evaluate(() => {
+        const t = document.querySelector('.tab.active');
+        const f = document.activeElement;
+        return `tab=${document.documentElement.getAttribute('data-mako-tab')} view=${document.documentElement.getAttribute('data-mako-view')} screen=${t ? t.dataset.tab : 'none'} focus=${f ? f.textContent : 'none'}`;
+      });
+      const landed = () => m.waitFor(() => {
+        const root = document.documentElement;
+        const t = document.querySelector('.tab[data-tab="terminals"]');
+        const f = document.activeElement;
+        return root.getAttribute('data-mako-view') !== 'settings' && root.getAttribute('data-mako-tab') !== 'brain'
+          && !!t && t.classList.contains('active') && !!f && f.textContent === 'Resume' && !!f.closest('#resumeHost .resume-row');
+      }, null, 'the offer after the button').then(() => true, () => false);
+      const bannerShown = () => m.waitFor(() => {
+        const b = document.getElementById('resumeBanner');
+        return !!b && !b.hidden && b.offsetParent !== null;
+      }, null, 'the resume button').then(() => true, () => false);
+      await m.page.click('#makoTab-brain');
+      ctx.check('on the brain tab the resume button still shows', await bannerShown(), await where());
+      await m.page.click('#resumeBannerBtn');
+      ctx.check('clicking it from the brain tab opens Terminals with a Resume button focused, not "Not now"', await landed(), await where());
+      await m.page.click('#makoSettingsOpen');
+      ctx.check('with Settings open the resume button still shows', await bannerShown(), await where());
+      await m.page.click('#resumeBannerBtn');
+      ctx.check('clicking it from Settings closes Settings and opens Terminals with a Resume button focused', await landed(), await where());
       const rowsUp = await m.waitFor(() => document.querySelectorAll('#resumeHost button').length >= 4, null, 'the offer')
         .then(() => true, () => false);
       ctx.check('after a restart the offer lists both panes', rowsUp, JSON.stringify(await m.page.$$eval('#resumeHost button', (ns) => ns.map((n) => n.textContent))));
@@ -597,18 +800,260 @@ const SCENARIOS = [
       const otherId = ids.find((x) => x !== resumedId);
       ctx.check('Start fresh opens the other one with a new --session-id and no --resume',
         !!fresh && UUID.test(freshId || '') && !ids.includes(freshId) && argAfter(fresh.argv, '--resume') === undefined, fresh ? fresh.argv.join(' ') : 'no call');
+      const bannerGone = await m.waitFor(() => document.getElementById('resumeBanner').hidden === true, null, 'the resume button going away')
+        .then(() => true, () => false);
+      ctx.check('once both are answered the first screen\'s resume button is gone', bannerGone,
+        await m.page.evaluate(() => document.getElementById('resumeBannerBtn').textContent));
       const answered = await waitRecord((r) => r.sessionId === otherId && r.offered === true);
       ctx.check('Start fresh stops offering the old session', !!answered, JSON.stringify(records().find((r) => r.sessionId === otherId)));
       const reopened = await waitRecord((r) => r.sessionId === resumedId && r.stoppedAt === null);
       ctx.check('the resumed session\'s record is open again', !!reopened, JSON.stringify(records().find((r) => r.sessionId === resumedId)));
+      // S19 (2026-12-23): after the restart, both panes are open in the real window and the agent card
+      // still shows a real branch status. Each pane's status badge is checked in the stable copy below:
+      // the dev copy's pane-status controller is a stub that sends no view (app/instance-profile.js).
+      // Pictures of each view go to --artifacts, pass or fail.
+      // Panes are Dockview tabs, and Dockview keeps only the shown tab's content in the page, so each
+      // pane is read by clicking its tab. A tab whose content is not a Claude pane (the Library) is skipped.
+      const PANES = '#terminalGrid .term-pane, #terminalDock .term-pane';
+      const readPanes = async () => {
+        const out = [];
+        const tabs = await m.page.$$('.dv-tab');
+        // The old grid layout has no tabs: every pane is in the page, so one read takes them all.
+        for (const tab of (tabs.length ? tabs : [null])) {
+          if (tab) { await tab.click(); await new Promise((r) => setTimeout(r, 300)); }
+          const shown = await m.page.$$eval('.term-pane', (ps) => ps.filter((p) => p.offsetParent !== null).map((p) => {
+            const b = p.querySelector('.pane-status-badge');
+            return { name: ((p.querySelector('.name') || {}).textContent || ''),
+              badge: b ? { state: b.getAttribute('data-pane-status'), title: b.getAttribute('title') } : null };
+          }));
+          out.push(...shown.filter((x) => /^claude · /.test(x.name)));
+        }
+        return { tabs: tabs.length, panes: out };
+      };
+      const paneFacts = async () => ({
+        anywhere: await m.page.$$eval('.term-pane', (ns) => ns.map((n) => `${(n.querySelector('.name') || {}).textContent || '?'}@${(n.parentElement || {}).id || (n.parentElement || {}).className || '?'}`)),
+        stubCalls: calls().length,
+        log: ((await m.log()).match(/^\[(pty|resume|pane-status)[^\n]*/gm) || []).slice(-12),
+      });
+      await openView(m, 'terminals');
+      await m.waitFor((sel) => document.querySelectorAll(sel).length >= 1, PANES, 'a pane after the restart').catch(() => {});
+      const devPanes = await readPanes();
+      if (ctx.opts.artifactsDir) {
+        fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-after-restart-panes.png'), timeout: 10000 });
+      }
+      ctx.check('after the restart both panes are open, each in its own tab (the resumed one and the fresh one)', devPanes.panes.length === 2,
+        JSON.stringify({ devPanes, facts: await paneFacts() }));
+      await openView(m, 'agents');
+      const branchAgain = await m.waitFor(() => {
+        const nodes = [...document.querySelectorAll('#agentGrid .branch-status')];
+        return nodes.length > 0 && nodes.every((n) => !['loading', 'error'].includes(n.getAttribute('data-state')));
+      }, null, 'the agent\'s branch status after the restart').then(() => true, () => false);
+      const branchAfter = await m.page.$$eval('#agentGrid .branch-status', (ns) => ns.map((n) => ({ state: n.getAttribute('data-state'), text: n.textContent, title: n.getAttribute('title') })));
+      if (ctx.opts.artifactsDir) {
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-after-restart-agents.png'), timeout: 10000 });
+      }
+      ctx.check('after the restart the agent card still shows a real branch status, not "status unavailable"', branchAgain
+        && branchAfter.length > 0 && branchAfter.every((n) => n.state !== 'error' && !/status unavailable/.test(n.text)), JSON.stringify(branchAfter));
+      ctx.check('after the restart it still counts the agent\'s one changed file', branchAfter.some((n) => /1 changed/.test(n.text)), JSON.stringify(branchAfter));
       // A test profile holds no ABlueAgent token, and Mako says so once on an agent pane (S06).
       const NO_TOKEN = /^\[main error\] Agent pane started WITHOUT the ABlueAgent token: /;
       ctx.check('Logs warn once that the agent pane has no ABlueAgent token (none in a test profile)',
         ((await m.log()).match(/Agent pane started WITHOUT the ABlueAgent token/g) || []).length === 1);
       const errs = await mainErrors(m, [NO_TOKEN]);
       ctx.check('no other [main error] line in Logs', errs.length === 0, errs.join(' | '));
+      await m.close();
+
+      // S19 (2026-12-23): the same restart in the stable copy, the one Blue runs, whose real
+      // pane-status controller gives every pane a view. With the hooks not set up in this profile,
+      // the true state of each resumed or restarted pane is `unknown`, because it was opened without
+      // them (pane-status-controller.js refuseEnrollment). A pane with no badge, or with a state
+      // carried over from before the restart, fails here.
+      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: main, authority: 'medium' }, 'stable');
+      const stableMemory = path.join(ctx.userData('stable'), 'session-memory.json');
+      const stableRecords = () => (fs.existsSync(stableMemory) ? ctx.readJson(stableMemory).records : []);
+      m = await ctx.launch({ instance: 'stable' });
+      await setLevel('medium');
+      const sBase = calls().length;
+      await openClaude();
+      await waitCalls(sBase + 1);
+      await openClaude();
+      const sTwo = (await waitCalls(sBase + 2)).slice(sBase);
+      const sIds = sTwo.map((c) => argAfter(c.argv, '--session-id'));
+      ctx.check('stable: two Claude panes are open', sTwo.length === 2 && sIds.every((x) => UUID.test(x || '')), JSON.stringify(sIds));
+      await m.close();
+      ctx.check('stable: closing Mako with them open records "mako-closed"',
+        stableRecords().filter((r) => sIds.includes(r.sessionId) && r.stopReason === 'mako-closed').length === 2, JSON.stringify(stableRecords().map((r) => r.stopReason)));
+      m = await ctx.launch({ instance: 'stable' });
+      await openView(m, 'terminals');
+      const sOffer = await m.waitFor(() => document.querySelectorAll('#resumeHost button').length >= 4, null, 'the stable offer')
+        .then(() => true, () => false);
+      ctx.check('stable: after a restart the offer lists both panes', sOffer, JSON.stringify(await m.page.$$eval('#resumeHost button', (ns) => ns.map((n) => n.textContent))));
+      if (sOffer) {
+        const sAfter = calls().length;
+        await m.page.locator('#resumeHost button:text-is("Resume")').first().click();
+        await waitCalls(sAfter + 1);
+        await m.page.locator('#resumeHost button:text-is("Start fresh")').first().click();
+        await waitCalls(sAfter + 2);
+      }
+      await m.waitFor((sel) => document.querySelectorAll(sel).length >= 1, PANES, 'a stable pane after the restart').catch(() => {});
+      const stablePanes = await readPanes();
+      const badges = stablePanes.panes.map((x) => x.badge);
+      if (ctx.opts.artifactsDir) {
+        fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-stable-after-restart.png'), timeout: 10000 });
+      }
+      ctx.check('stable: after the restart each of the two panes shows its own status badge', badges.length === 2 && badges.every(Boolean),
+        JSON.stringify({ stablePanes, facts: await paneFacts() }));
+      ctx.check('stable: each badge says what is true: unknown, because the pane was opened without the hooks',
+        badges.length === 2 && badges.every((b) => b && b.state === 'unknown' && /opened while pane status was not on/.test(b.title || '')), JSON.stringify(badges));
+      const sErrs = await mainErrors(m, [NO_TOKEN]);
+      ctx.check('stable: no [main error] line in Logs beyond the token warning', sErrs.length === 0, sErrs.join(' | '));
+    },
+  },
+  {
+    // Issue #388: the one part of cut step 73 a runner can do. Step 73 asked Blue to "close its pane
+    // while it is downloading" and check "that no mako-claude-video- folder is left in %TEMP%". The
+    // real chain runs here: the pane's ✕, the cancel IPC, main's abort, taskkill on the downloader's
+    // tree and the folder's removal. Only the helper programs are stubs (stubs/video-tools-stub.cs).
+    id: 'video-scout-close-cleans-up',
+    steps: [73],
+    title: 'closing a Claude Video Scout pane while it downloads stops the downloader and leaves no mako-claude-video- folder',
+    skipReason: () => (process.platform === 'win32' ? null : 'needs Windows: Video Scout finds its tools only at fixed .exe paths, and the stub is compiled with Windows PowerShell'),
+    async run(ctx) {
+      const helpers = require('../helper-programs.js');
+      const build = path.join(ctx.paths.root, 'stub-build');
+      fs.mkdirSync(build, { recursive: true });
+      const exe = path.join(build, 'video-tools-stub.exe');
+      const source = path.join(__dirname, 'stubs', 'video-tools-stub.cs');
+      // Single quotes in PowerShell take the paths literally; a quote inside one is doubled.
+      const q = (p) => `'${p.replace(/'/g, "''")}'`;
+      const r = helpers.spawnSync(helpers.path('powershell'), ['-NoProfile', '-NonInteractive', '-Command',
+        `$ErrorActionPreference = 'Stop'; Add-Type -Path ${q(source)} -OutputAssembly ${q(exe)} -OutputType ConsoleApplication`],
+      { encoding: 'utf8', timeout: 120000, windowsHide: true });
+      if (!ctx.check('Windows PowerShell compiled the stub helper program', r.status === 0 && fs.existsSync(exe),
+        `exit ${r.status}: ${String(r.stderr || r.stdout || (r.error && r.error.message) || '').slice(0, 300)}`)) return;
+      // The first fixed paths app/helper-programs.js looks at: claude under the scenario's own
+      // USERPROFILE (ctx.launch points it there), the others under the scenario's own first Program
+      // Files root (programRoot below), so a yt-dlp or FFmpeg installed on the PC is never run.
+      // FFmpeg is only looked up, never run: the run is closed during the download.
+      const programRoot = path.join(ctx.paths.root, 'program-files');
+      const claudeDir = path.join(ctx.paths.home, '.local', 'bin');
+      const ytDir = path.join(programRoot, 'yt-dlp');
+      const ffDir = path.join(programRoot, 'FFmpeg', 'bin');
+      const stubs = [[claudeDir, 'claude'], [ytDir, 'yt-dlp'], [ffDir, 'ffprobe'], [ffDir, 'ffmpeg']];
+      for (const [dir, name] of stubs) {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.copyFileSync(exe, path.join(dir, `${name}.exe`));
+      }
+      // The same lookup main makes, with the folders ctx.launch gives it (cut-checks.js, programRoot):
+      // each tool must be a stub, and Git must still be found outside the scenario's folder.
+      const env = Object.fromEntries(Object.entries(process.env)
+        .filter(([k]) => !/^(ProgramW6432|ProgramFiles|ProgramFiles\(x86\))$/i.test(k)));
+      Object.assign(env, { USERPROFILE: ctx.paths.home, LOCALAPPDATA: ctx.paths.local, APPDATA: ctx.paths.appData,
+        ProgramW6432: programRoot, ProgramFiles: programRoot, 'ProgramFiles(x86)': require('./cut-checks.js').programFiles64() });
+      const lookup = helpers.createHelperPrograms({ env });
+      const found = stubs.map(([dir, name]) => [name, path.join(dir, `${name}.exe`), lookup.path(name)]);
+      if (!ctx.check('Mako finds the stub copy of each Video Scout tool first', found.every(([, want, got]) => samePath(want, got)),
+        JSON.stringify(found))) return;
+      const git = lookup.resolve('git');
+      if (!ctx.check('Mako still finds the real Git, outside the scenario folder', git.ok && !samePath(path.dirname(path.dirname(path.dirname(git.exe))), programRoot),
+        JSON.stringify(git))) return;
+      const stubCalls = () => [claudeDir, ytDir, ffDir].flatMap((dir) => {
+        const file = path.join(dir, 'video-stub.log');
+        if (!fs.existsSync(file)) return [];
+        // Only whole lines: a stub may be half-way through writing the last one.
+        const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+        lines.pop();
+        return lines.filter(Boolean).map((l) => {
+          const [name, pid, cwd, args] = l.split('\t');
+          return { name, pid: Number(pid), cwd, args: args || '' };
+        });
+      });
+      const temp = path.join(ctx.paths.root, 'temp');
+      fs.mkdirSync(temp, { recursive: true });
+      const runFolders = () => fs.readdirSync(temp).filter((n) => n.startsWith('mako-claude-video-'));
+
+      const repo = ctx.repo('alpha');
+      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo });
+      const m = await ctx.launch({ tempDir: temp, programRoot });
+      // os.tmpdir() reads TEMP and TMP, as app.getPath('temp') does; require isn't a global there.
+      const tmpdir = await m.app.evaluate(({ app }) => app.getPath('temp'));
+      ctx.check('the copy uses the scenario\'s own temporary folder', samePath(tmpdir, temp), tmpdir);
+      await m.waitFor(() => typeof document.getElementById('newAgent').onclick === 'function', null, 'New agent');
+      await m.page.click('#newAgent');
+      await m.page.click('.role-choices .choice[data-role="video-scout"]');
+      await m.page.selectOption('#videoProviderSelect', 'claude');
+      await m.page.fill('#taskName', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ');
+      await m.page.click('#modalCreate');
+
+      // Wait for the stub downloader's line in the log (the download has `-o`; the lookup has --simulate).
+      let download = null;
+      for (const until = Date.now() + STEP_MS; !download && Date.now() < until;) {
+        download = stubCalls().find((c) => c.name === 'yt-dlp' && !/--simulate/.test(c.args) && / -o /.test(` ${c.args} `)) || null;
+        if (!download) await new Promise((res) => setTimeout(res, 200));
+      }
+      const paneText = () => m.page.evaluate(() => Array.from(document.querySelectorAll('.term-pane'))
+        .map((p) => p.textContent).join(' | ').slice(-600));
+      if (!ctx.check('the run reached the download (the stub yt-dlp was started without --simulate)', !!download,
+        `stub calls ${JSON.stringify(stubCalls())}; panes: ${await paneText()}`)) return;
+      const calls = stubCalls();
+      ctx.check('Video Scout checked the Claude sign-in first (claude auth status --json)',
+        calls.some((c) => c.name === 'claude' && /\bauth status --json\b/.test(c.args)), JSON.stringify(calls));
+      const folders = runFolders();
+      ctx.check('one mako-claude-video- folder exists while it downloads', folders.length === 1, JSON.stringify(folders));
+      ctx.check('the downloader works inside it', folders.length === 1 && samePath(download.cwd, path.join(temp, folders[0], 'download')), download.cwd);
+
+      // Only a downloader still running proves the close stops it, so check that first. ESRCH alone
+      // means gone; any other error (a bad process ID) fails the check instead of passing it.
+      const alive = (pid) => {
+        try { process.kill(pid, 0); return true; } catch (e) {
+          if (e.code === 'EPERM') return true;
+          if (e.code === 'ESRCH') return false;
+          throw e;
+        }
+      };
+      if (!ctx.check('the stub downloader is still running before the close', Number.isInteger(download.pid) && download.pid > 0 && alive(download.pid),
+        JSON.stringify(download))) return;
+      let partial = false;
+      for (const until = Date.now() + STEP_MS; !partial && Date.now() < until;) {
+        partial = fs.existsSync(path.join(download.cwd, 'video.mp4.part'));
+        if (!partial) await new Promise((res) => setTimeout(res, 200));
+      }
+      if (!ctx.check('its partial download is in the run folder', partial, download.cwd)) return;
+
+      // What Blue would do: open the Terminals view and click the Video Scout pane's ✕.
+      await openView(m, 'terminals');
+      const scoutPanes = m.page.locator('.term-pane', { has: m.page.locator('.term-head', { hasText: 'Video Scout' }) });
+      if (!ctx.check('one Video Scout pane is open', (await scoutPanes.count()) === 1, await paneText())) return;
+      await scoutPanes.first().locator('.term-head .x').first().click();
+      let state = null;
+      for (const until = Date.now() + STEP_MS; Date.now() < until;) {
+        state = { folders: runFolders(), downloaderAlive: alive(download.pid) };
+        if (state.folders.length === 0 && !state.downloaderAlive) break;
+        await new Promise((res) => setTimeout(res, 200));
+      }
+      ctx.check('closing the pane stops the stub downloader (its process is gone)', state && !state.downloaderAlive, JSON.stringify(state));
+      ctx.check('no mako-claude-video- folder is left in the temporary folder', state && state.folders.length === 0, JSON.stringify(state));
+      const panes = await scoutPanes.count();
+      ctx.check('the pane is gone', panes === 0, `${panes} pane(s)`);
+      ctx.check('nothing was sent to Claude (claude ran only for its sign-in check)',
+        stubCalls().filter((c) => c.name === 'claude').every((c) => /\bauth status --json\b/.test(c.args)), JSON.stringify(stubCalls()));
+      // One line says the downloader's tree was stopped. On main today it is a [main error] line,
+      // because "killed" is one of Logs' error words; #792 (issue #776) makes it a routine [main] line
+      // that names Video Scout. Either form, exactly once, so this check holds whichever merges
+      // first. Only that line is excused from the [main error] check below; nothing else is.
+      const KILLED = /^\[main error\] \[TIMING \+\d+ms\] \[process-tree\] pane close: tree killed for 1 pane\(s\)$/;
+      const STOPPED = /^\[main\] \[TIMING \+\d+ms\] \[process-tree\] Video Scout: process tree stopped for 1 process$/;
+      const log = await m.log();
+      const killLines = log.split(/\r?\n/).filter((l) => KILLED.test(l) || STOPPED.test(l));
+      ctx.check('Logs say the downloader\'s process tree was stopped, once ("[process-tree] pane close: tree killed for 1 pane(s)", or after #776 "[process-tree] Video Scout: process tree stopped for 1 process")',
+        killLines.length === 1, log.slice(-400));
+      const errs = await mainErrors(m, [KILLED]);
+      ctx.check('no other [main error] line in Logs (a cancel by the user is not an error)', errs.length === 0, errs.join(' | '));
+      ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
     },
   },
 ];
 
-module.exports = { SCENARIOS, EXPECTED_MAIN_ERRORS, EXPECTED_BUNDLE, EXPECTED_ROUTINES_URL, sessionRecord, stubOpenExternal, openView, mainErrors };
+module.exports = { SCENARIOS, EXPECTED_LEVEL_ARGS, EXPECTED_MAIN_ERRORS, NO_PR_DATA, EXPECTED_BUNDLE, EXPECTED_ROUTINES_URL, sessionRecord, stubOpenExternal, openView, mainErrors };

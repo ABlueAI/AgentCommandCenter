@@ -220,6 +220,70 @@ process.stdout.write('\nA log that will not open\n');
   assert(!bad.ok && /EBUSY/.test(bad.reason), 'a log that cannot be opened for writing is refused with the reason');
   assert(log.append(STATE).ok && createEventLog({ dir, now: clock }).readBack().problems.length === 0, 'and leaves no false empty line behind');
 }
+process.stdout.write('\nArchiving a log that has grown (issue #618)\n');
+{
+  const dir = freshDir();
+  const seen = [];
+  const log = createEventLog({ dir, now: clock, onProblem: (p) => seen.push(p) });
+  assert(log.archive().ok === false, 'archive before readBack is refused');
+  log.readBack();
+  log.append(START); log.append(STATE);
+  const before = fs.readFileSync(path.join(dir, LOG_FILE), 'utf8');
+  const rb = createEventLog({ dir, now: clock }).readBack();
+  assert(rb.size === Buffer.byteLength(before, 'utf8'), 'readBack reports the log\'s size in bytes');
+  const done = log.archive();
+  assert(done.ok && path.basename(done.archivedTo) === 'event-log.2026-12-07T01-00-00-000Z.jsonl' && path.dirname(done.archivedTo) === dir,
+    'archive moves the log to event-log.<UTC time>.jsonl in the same folder');
+  assert(fs.readFileSync(done.archivedTo, 'utf8') === before && !fs.existsSync(path.join(dir, LOG_FILE)), 'the archive holds every byte of the old log, and the log file is gone until the next append');
+  const next = log.append(STATE);
+  assert(next.ok && next.record.seq === 1, 'the next append starts a new file at seq 1');
+  const fresh = createEventLog({ dir, now: clock }).readBack();
+  assert(fresh.state === 'ok' && fresh.records.length === 1 && fresh.problems.length === 0, 'a read-back of the new file sees only the new record, with no problem');
+  assert(parseLogText(fs.readFileSync(done.archivedTo, 'utf8')).records.length === 2, 'and the archive still reads back as 2 records');
+  // The same name twice (two archives in one millisecond) never overwrites the first.
+  const again = log.archive();
+  assert(again.ok === false && /already exists/.test(again.reason) && seen.some((p) => p.kind === PROBLEM.ARCHIVE_FAILED),
+    'a second archive at the same instant is refused and reported, never overwriting the first');
+  assert(log.append(STATE).ok, 'and the log is still usable after the refused archive');
+}
+{
+  // A log that ends in a torn line: the torn fragment goes to the archive with the rest, and the new file starts clean.
+  const dir = freshDir();
+  const log = createEventLog({ dir, now: clock });
+  log.readBack();
+  log.append(START);
+  fs.appendFileSync(path.join(dir, LOG_FILE), '{"v":1,"seq":3');
+  const torn = log.readBack();
+  assert(torn.problems.length === 1 && torn.problems[0].kind === PROBLEM.TORN, 'the log ends in a torn fragment before the archive');
+  const done = log.archive();
+  assert(done.ok && fs.readFileSync(done.archivedTo, 'utf8').endsWith('{"v":1,"seq":3'), 'the archive keeps the torn fragment as evidence');
+  assert(log.append(STATE).ok, 'the first append after the archive works');
+  const fresh = createEventLog({ dir, now: clock }).readBack();
+  assert(fresh.records.length === 1 && fresh.problems.length === 0, 'the new file has exactly that record and no problem: the fragment did not leak into it');
+}
+{
+  // A rename that fails leaves the log as it was, usable, with the reason reported.
+  const dir = freshDir();
+  const seen = [];
+  const failing = { ...fs, renameSync() { throw Object.assign(new Error('file is in use'), { code: 'EBUSY' }); } };
+  const log = createEventLog({ dir, fs: failing, now: clock, onProblem: (p) => seen.push(p) });
+  log.readBack();
+  log.append(START);
+  const res = log.archive();
+  assert(res.ok === false && /EBUSY/.test(res.reason) && seen.some((p) => p.kind === PROBLEM.ARCHIVE_FAILED && /EBUSY/.test(p.reason)),
+    'a failing rename is refused with the reason and reported as archive_failed');
+  assert(log.append(STATE).ok && createEventLog({ dir, now: clock }).readBack().records.length === 2, 'the log keeps its records and its seq after a failed archive');
+  // A disk that won't answer whether the archive name is free: refused, never a guess.
+  const deaf = { ...fs, statSync(p, ...rest) {
+    if (/event-log\.2026/.test(String(p))) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+    return fs.statSync(p, ...rest);
+  } };
+  const bad = createEventLog({ dir: freshDir(), fs: deaf, now: clock });
+  bad.readBack();
+  bad.append(START);
+  const refused = bad.archive();
+  assert(refused.ok === false && /EACCES/.test(refused.reason) && bad.append(STATE).ok, 'an archive that cannot check its target name is refused with the reason, and the log stays usable');
+}
 let threw = null;
 try { createEventLog({}); } catch (e) { threw = e; }
 assert(threw && /needs a dir/.test(threw.message), 'a log with no folder is refused at creation');

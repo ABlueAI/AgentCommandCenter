@@ -71,7 +71,7 @@ code { font-family: var(--mono); color: var(--accent-2); }
   display: flex; flex-direction: column; padding: 12px; gap: 16px; overflow-y: auto;
 }
 .group { display: flex; flex-direction: column; gap: 6px; }
-.group.grow { flex: 1; min-height: 0; }
+.group.grow { flex: 1; min-height: 220px; }
 .group-title {
   display: flex; align-items: center; justify-content: space-between;
   text-transform: uppercase; font-size: 10.5px; letter-spacing: .8px;
@@ -123,6 +123,48 @@ select {
 .branch-status[data-state="conflict"],
 .branch-status[data-state="error"] { color: var(--danger); }
 
+/* ---- S73: the agent list grouped by status (agent-list.js) ----
+   Rows have one fixed height so the live area shows exactly --agent-live-max rows (set from
+   agent-list.js MAX_VISIBLE_LIVE) plus the --agent-live-heads status headings above the last of
+   them, and scrolls for the rest. The cap ends at that last row's bottom edge (no trailing gap), so
+   the next row or heading starts just below it and none of it shows. */
+.agent-list { --agent-row-h: 32px; --agent-row-gap: 6px; --agent-head-h: 18px; }
+.agent-row { box-sizing: border-box; height: var(--agent-row-h); flex: 0 0 auto; }
+.agent-live {
+  display: flex; flex-direction: column; gap: var(--agent-row-gap); overflow-y: auto; flex: 0 0 auto;
+  max-height: calc(var(--agent-live-max, 8) * (var(--agent-row-h) + var(--agent-row-gap))
+    + var(--agent-live-heads, 0) * (var(--agent-head-h) + var(--agent-row-gap)) - var(--agent-row-gap));
+}
+.dot.st-needs { background: var(--mk-status-needs, #f2606b); }
+.dot.st-working { background: var(--mk-status-working, #6fa8ff); }
+.dot.st-idle { background: var(--mk-status-idle, #8796ba); }
+.agent-heading {
+  height: var(--agent-head-h, 18px); flex: 0 0 auto; display: flex; align-items: center; gap: 6px; padding: 0 2px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--mk-ink-faint, var(--muted));
+}
+.agent-heading.st-needs .label { color: var(--mk-status-needs, #f2606b); }
+.agent-heading .count, .agent-group-head .count { font-variant-numeric: tabular-nums; color: var(--mk-ink-muted, var(--muted)); }
+.agent-quoted { color: var(--mk-ink, var(--text)); font-weight: 600; }
+.agent-date { color: var(--mk-ink-muted, var(--muted)); font-variant-numeric: tabular-nums; }
+.agent-badge {
+  flex: 0 0 auto; font-size: 10px; line-height: 14px; padding: 0 5px; border-radius: 4px;
+  border: 1px solid var(--mk-line-strong, var(--border)); color: var(--mk-ink-muted, var(--muted));
+}
+.agent-badge.claude { color: var(--claude); border-color: var(--claude); }
+.agent-badge.codex { color: var(--codex); border-color: var(--codex); }
+.agent-prs-note { font-size: 12px; line-height: 1.35; padding: 4px 6px; flex: 0 0 auto; overflow-wrap: anywhere; }
+.agent-group { display: flex; flex-direction: column; gap: var(--agent-row-gap); flex: 0 0 auto; }
+.agent-group-head {
+  display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; padding: 5px 6px;
+  background: transparent; border: 1px solid transparent; border-radius: 7px; color: var(--mk-ink-muted, var(--muted));
+  font-size: 11.5px; font-weight: 600;
+}
+.agent-group-head:hover { background: var(--mk-surface-hover, var(--panel-2)); color: var(--mk-ink, var(--text)); }
+.agent-group-head:focus-visible { outline: 2px solid var(--mk-focus, var(--accent-2)); outline-offset: 2px; }
+.agent-group-head .label { flex: 1; }
+.agent-group-head .chev { width: 10px; }
+.agent-group-body { display: flex; flex-direction: column; gap: var(--agent-row-gap); padding-left: 8px; }
+
 /* ---- compact Quick Links sidebar ---- */
 .quick-links-list { display: flex; flex-direction: column; gap: 5px; }
 .quick-links-list .ql-open { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -135,6 +177,23 @@ select {
 .quick-links-actions { display: flex; justify-content: flex-end; gap: 5px; }
 .quick-links-status { min-height: 15px; color: var(--muted); font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }
 .quick-links-status.ql-error { color: var(--danger); }
+
+/* ---- S96: Connected apps (sidebar) ---- */
+.connected-apps { display: flex; flex-direction: column; gap: 5px; }
+.apps-project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apps-list { display: flex; flex-direction: column; gap: 3px; }
+.apps-row { display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+.apps-row input { margin: 0; accent-color: var(--accent); }
+.apps-folder { color: var(--muted); font-size: 10.5px; }
+.apps-link { width: 100%; min-width: 0; box-sizing: border-box; }
+.apps-status { min-height: 15px; color: var(--muted); font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.apps-status-ok { color: var(--accent); }
+.apps-status-warn { color: var(--mk-composer-ink, #f0c060); }
+.apps-status-error { color: var(--danger); }
+.apps-status-hint { color: var(--fg, inherit); }
+.apps-note { margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; user-select: text; }
+.apps-note-warn { color: var(--mk-composer-ink, #f0c060); }
+.apps-link-button { padding: 0; border: 0; background: none; color: var(--accent-2); font: inherit; text-decoration: underline; cursor: pointer; }
 
 /* ---- controlled-run turn admission bar (Terminals tab) ----
    The host is EMPTY unless a controlled run is configured, and an empty flex/blank div occupies no
@@ -202,6 +261,33 @@ input:focus { outline: none; border-color: var(--accent); }
 .card .title { font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .card .meta { color: var(--muted); font-size: 11.5px; font-family: var(--mono); word-break: break-all; }
 .card .row { display: flex; gap: 6px; }
+/* S73: live cards first, then the cards of each group open in the sidebar; one fixed card height, two
+   columns (four when wide), so at most --agent-live-max (8) cards are in view and the rest scroll
+   inside the grid. The height fits the title, the path line, S47's branch-status line and the three
+   button rows at the fixed line height below (220px of content, 2px spare; agent-list-app-integration.test.js
+   checks no line is squeezed). */
+.agent-grid {
+  --agent-card-h: 222px; --agent-grid-cols: 2;
+  grid-template-columns: repeat(var(--agent-grid-cols), minmax(0, 1fr)); grid-auto-rows: auto;
+  max-height: calc(var(--agent-live-max, 8) / var(--agent-grid-cols) * (var(--agent-card-h) + 12px) + 16px);
+  /* 16px top padding + the rows + their gaps + 12px bottom padding is exactly that cap, so 8 cards
+     don't scroll and a ninth row starts just below the edge. */
+  padding-bottom: 12px;
+}
+@media (min-width: 1400px) { .agent-grid { --agent-grid-cols: 4; } }
+.agent-grid .card { box-sizing: border-box; height: var(--agent-card-h); min-height: 0; overflow: hidden; }
+/* An open sidebar group's name above its cards, after the live cards: a full-width row of its own,
+   shorter than a card, so a heading never adds a ninth card to the view. */
+.agent-grid > .empty { grid-column: 1 / -1; }
+.agent-grid .agent-grid-heading { grid-column: 1 / -1; height: 18px; display: flex; align-items: center; gap: 6px; padding: 0 2px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--mk-ink-faint, var(--muted)); }
+.agent-grid .card .title { min-width: 0; }
+.agent-grid .card .card-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-grid .card .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; word-break: normal; }
+/* The card's text lines and its buttons get one fixed line height, so the card's content is the same height
+   whatever the platform's fonts (Segoe UI and Consolas on Windows run taller than Linux fonts). */
+.agent-grid .card .title, .agent-grid .card .meta, .agent-grid .card .branch-status,
+.agent-grid .card .row button { line-height: 16px; }
 
 /* ---- in-app terminals ---- */
 .term-bar { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--border); }
@@ -252,6 +338,9 @@ input:focus { outline: none; border-color: var(--accent); }
 .role-choices { flex-wrap: wrap; }
 .role-choices .choice { font-size: 12px; padding: 8px 6px; flex: 1 1 30%; }
 .modal-opt { margin-top: 4px; }
+/* S47 piece 1: the crew picker row in the New Agent dialog. */
+.crew-pick { display: flex; gap: 8px; align-items: center; }
+.crew-pick select { flex: 1; min-width: 0; }
 .modal-opt .check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 12.5px; cursor: pointer; }
 .modal-opt .check input { accent-color: var(--accent); }
 .modal-opt select { margin-bottom: 6px; }
@@ -474,6 +563,14 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-settings-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; max-width: 760px; }
 .mk-settings-section { max-width: 760px; padding: 16px 0; border-top: 1px solid var(--mk-line, var(--border)); }
 .mk-check { display: inline-flex; align-items: center; gap: 8px; font: 500 13.5px/20px var(--mk-sans); cursor: pointer; }
+.mk-check[hidden] { display: none; }
+.mk-field { display: flex; align-items: center; gap: 8px; margin: 8px 0; font: 500 13.5px/20px var(--mk-sans); }
+.mk-field select:focus-visible { outline: 2px solid var(--mk-focus, var(--accent-2)); outline-offset: 2px; }
+/* The shark's glow controls: the colour swatch shows the colour itself (the plain input style's
+   padding left no room for it), and the slider keeps the focus ring. */
+.mk-field input[type="color"] { width: 48px; height: 30px; padding: 2px; cursor: pointer; }
+.mk-field input[type="range"] { padding: 0; border: 0; background: transparent; width: 220px; }
+.mk-field input[type="color"]:focus-visible, .mk-field input[type="range"]:focus-visible { outline: 2px solid var(--mk-focus, var(--accent-2)); outline-offset: 2px; }
 .mk-shortcuts { border-collapse: collapse; font: 400 13.5px/20px var(--mk-sans); }
 .mk-shortcuts th, .mk-shortcuts td { text-align: left; padding: 4px 16px 4px 0; border-bottom: 1px solid var(--mk-line, var(--border)); }
 .mk-shortcuts th { font: 600 11px/14px var(--mk-sans); letter-spacing: 0.12em; text-transform: uppercase; color: var(--mk-ink-faint, var(--muted)); }
@@ -510,6 +607,9 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-emblem-5 { background-color: var(--mk-emblem-5); } .mk-emblem-6 { background-color: var(--mk-emblem-6); }
 .mk-emblem-7 { background-color: var(--mk-emblem-7); } .mk-emblem-8 { background-color: var(--mk-emblem-8); }
 .mk-emblem-dot { position: absolute; top: -2px; right: -2px; width: 12px; height: 12px; border-radius: 50%; background: var(--mk-status-needs); border: 2px solid var(--mk-surface-sunken); }
+/* S73 (D-100): a favourite repo's emblem carries a small star at its lower left. */
+.mk-emblem-star { position: absolute; bottom: -3px; left: -3px; width: 16px; height: 16px; border-radius: 50%; background: var(--mk-surface-sunken); color: var(--mk-ink); font: 600 11px/16px var(--mk-sans); }
+.mk-emblem-star::before { content: "\2605"; }
 
 /* Shared components (brief 3.5): card, status chip, properties list, primary button. */
 .mk-card { background: var(--mk-surface-raised); color: var(--mk-ink); border: 1px solid var(--mk-line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
@@ -520,6 +620,7 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-chip { font: 600 12px/16px var(--mk-sans); padding: 1px 6px; border-radius: 4px; border: 1px solid currentColor; }
 .mk-chip-question, .mk-chip-permission { color: var(--mk-status-needs); }
 .mk-chip-working { color: var(--mk-status-working); }
+.mk-chip-idle { color: var(--mk-status-idle); }
 .mk-chip-finished { color: var(--mk-status-ended); }
 .mk-props { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font: 400 12.5px/18px var(--mk-sans); }
 .mk-prop-name { color: var(--mk-ink-muted); }
@@ -533,6 +634,11 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-btn-primary:hover { background: var(--mk-accent); filter: brightness(1.1); }
 /* Top-bar status pieces and the banners. The usage chip is today's S11 panel, moved into the shell. */
 .mk-status { display: flex; align-items: center; gap: 8px; }
+/* S95: the build mode switch (build-mode-switch.js); its tone says how far from steady it is. It
+   stays on one line and never shrinks, so the top bar never cuts it off. */
+.mk-build-mode { white-space: nowrap; flex-shrink: 0; }
+.mk-build-mode[data-tone="hot"] { color: var(--mk-status-working); }
+.mk-build-mode[data-tone="warn"], .mk-build-mode[data-tone="bad"] { color: var(--mk-status-needs); }
 .mk-status .usage-panel { margin-right: 4px; color: var(--mk-ink-muted); }
 .mk-status .usage-panel.usage-warn { color: var(--mk-status-needs); }
 .mk-status .usage-window { font: 600 12.5px/18px var(--mk-mono); font-variant-numeric: tabular-nums; }
@@ -570,6 +676,11 @@ input:focus { outline: none; border-color: var(--accent); }
 .pane-tag { padding: 0 6px; border-radius: 4px; border: 1px solid var(--mk-line, var(--border)); color: var(--mk-ink-muted, var(--muted)); font: 500 11px/16px var(--mk-mono, monospace); white-space: nowrap; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
 .auth-high { color: var(--mk-composer-ink, #f0c060); }
 .auth-unknown { color: var(--mk-status-needs, #ff6b6b); }
+/* #510: Mako couldn't switch a High pane to auto mode. */
+.auth-unconfirmed { color: var(--mk-status-needs, #ff6b6b); border-color: currentColor; }
+/* S96: the apps tag. Off is quiet; on is loud, so an apps pane is never mistaken for another. */
+.apps-off { opacity: 0.75; }
+.apps-on { color: var(--mk-composer-ink, #f0c060); border-color: currentColor; font-weight: 600; max-width: 32ch; }
 
 /* S19: the panes and the right panel. The panel shows only in the three-tab layout's control room,
    on a window at least 1280 px wide. */
@@ -641,6 +752,106 @@ input:focus { outline: none; border-color: var(--accent); }
 /* S54: the estimate's Send / Cancel bar in a Claude Video Scout pane. */
 .claude-video-confirm { display: flex; gap: 8px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--border); }
 #claudeVideoSettingsHost { display: grid; grid-template-columns: 1fr 110px; gap: 4px 10px; align-items: center; margin: 6px 0; }
+
+/* ---- S18: the brain tab (brain-stage.js; docs/DESIGN-BRIEF-1.1.md section 4) ---------------------- */
+.mk-brain { display: flex; gap: 16px; min-height: 100%; }
+.mk-brain-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.mk-brain-right { width: 272px; flex: none; display: flex; flex-direction: column; gap: 8px; border-left: 1px solid var(--mk-line); padding-left: 16px; }
+@media (max-width: 1280px) { .mk-brain-right { width: 228px; } }
+/* S18: the brief's own lines and this week's merges in "Right now" (brain-stage.js renderBrief, renderMerges). */
+.mk-brain-right { overflow-y: auto; min-height: 0; }
+.mk-right-line { font: 400 13px/19px var(--mk-sans); color: var(--mk-ink, var(--text)); margin: 2px 0; overflow-wrap: anywhere; }
+.mk-right-list { list-style: none; margin: 0; padding: 0; }
+.mk-right-more { align-self: flex-start; margin-top: 4px; }
+.mk-right-rest { max-height: 40vh; overflow-y: auto; }
+/* The brief's and summary's state lines are sentences, not name/value pairs: one per row, never cut
+   off by .mk-props' max-content column (Mako main's look on aeea7b4). */
+#makoRightNowDaily { display: block; list-style: none; padding: 0; }
+.mk-right-merged { color: var(--mk-ink-muted, var(--muted)); font-style: italic; }
+.mk-stage { border: 1px solid var(--mk-line); border-radius: 12px; padding: 12px; background: var(--mk-surface-sunken); }
+.mk-stage-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mk-stage-live { flex: 1 1 12em; }
+.mk-input, .mk-select, .mk-message-input { background: var(--mk-surface-sunken); color: var(--mk-ink); border: 1px solid var(--mk-line-strong); border-radius: 7px; padding: 4px 8px; font: 500 13.5px/20px var(--mk-sans); }
+.mk-input:focus-visible, .mk-select:focus-visible, .mk-message-input:focus-visible, .mk-node:focus-visible, .mk-shark-slot:focus-visible { outline: 2px solid var(--mk-focus); outline-offset: 2px; }
+/* The shark's canvas fills the stage, behind the lines, the nodes and the "Mako" label: the host is
+   the field's one in-flow block, and in-flow blocks paint below positioned siblings, so no z-index
+   is needed (the Dockview block's guard allows none here). It takes drag, wheel zoom and
+   double-click reset where nothing sits over it (shark-renderer.js). */
+.mk-stage-field { position: relative; height: clamp(360px, 47vh, 620px); }
+.mk-shark-host { position: static; width: 100%; height: 100%; overflow: hidden; border-radius: 10px; }
+.mk-shark-canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+.mk-shark-canvas:active { cursor: grabbing; }
+.mk-shark-canvas.mk-shark-over { cursor: pointer; }
+.mk-shark-slot { position: absolute; left: 50%; bottom: 2px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 0; background: none; border: none; color: var(--mk-ink); }
+.mk-shark-mark { font: 600 22px/28px var(--mk-sans); }
+.mk-node { position: absolute; transform: translate(-50%, -50%); display: grid; grid-template-columns: auto 1fr; column-gap: 6px; align-items: center; width: max-content; max-width: 220px; overflow: hidden; transition-property: background-color, color, border-color; background: var(--mk-surface-raised); color: var(--mk-ink); border: 1px solid var(--mk-line); border-radius: 7px; padding: 4px 8px; text-align: left; cursor: pointer; font: 500 13.5px/20px var(--mk-sans); }
+.mk-node:hover { background: var(--mk-surface-hover); }
+.mk-node-empty { position: absolute; left: 0; top: 4%; transform: none; width: 20%; border: none; background: none; text-align: left; cursor: default; }
+.mk-node-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--mk-status-idle); grid-row: span 2; }
+.mk-node > * { min-width: 0; }
+.mk-node-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mk-node-sub { font: 400 12.5px/18px var(--mk-sans); color: var(--mk-ink-muted); }
+.mk-node-mark { font: 500 12px/16px var(--mk-sans); color: var(--mk-status-needs); }
+.mk-node-preview { font: 400 12px/16px var(--mk-sans); color: var(--mk-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.mk-node-needs .mk-node-dot { width: 12px; height: 12px; background: var(--mk-status-needs); box-shadow: 0 0 0 4px rgba(242, 96, 107, 0.25); }
+.mk-node-needs .mk-node-sub { color: var(--mk-status-needs); }
+.mk-node-working .mk-node-dot { background: var(--mk-status-working); }
+.mk-node-ended .mk-node-dot { background: var(--mk-status-ended); }
+.mk-node-held .mk-node-dot { background: var(--mk-status-held); }
+.mk-node-focus, .mk-node-hit { border-color: var(--mk-focus); }
+.mk-flow-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.mk-flow-item { border: 1px solid var(--mk-line); border-radius: 7px; padding: 8px 12px; }
+.mk-flow-item .mk-overline, .mk-flow-item .mk-numeral { margin: 0; }
+.mk-numeral { font: 600 15px/20px var(--mk-mono); font-variant-numeric: tabular-nums; }
+.mk-convo { max-width: 760px; display: flex; flex-direction: column; gap: 12px; padding: 0 24px; }
+.mk-convo-cards { display: flex; flex-direction: column; gap: 12px; }
+/* S81: the drawn conversation (brain-conversation.js renderEntries). */
+.mk-convo-history { max-height: 420px; overflow-y: auto; }
+/* S82: "What Mako knows" over the right side of the brain tab, and the control room's Topics and
+   dispatch log (knows-panel.js, dispatch-log.js). */
+.mk-brain { position: relative; }
+.mk-knows { position: absolute; top: 0; right: 0; bottom: 0; width: min(440px, 48%); overflow-y: auto; padding: 16px; background: var(--mk-surface-raised, var(--panel)); border-left: 1px solid var(--mk-line, var(--border)); box-shadow: -8px 0 24px rgba(0, 0, 0, 0.25); }
+.mk-knows[hidden] { display: none; }
+.mk-knows-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.mk-knows-section { margin: 0 0 16px; }
+.mk-knows-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.mk-knows-list > li { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.mk-knows-list > li.mk-topic { flex-wrap: wrap; }
+.mk-topic-ledger { flex-basis: 100%; margin: 2px 0 0 12px; }
+.mk-knows-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mk-knows-unsure .mk-knows-text { font-style: italic; }
+.mk-knows-heading .mk-knows-text { font-weight: 600; margin-top: 6px; }
+.mk-knows-more .mk-knows-text { font-style: italic; }
+.mk-knows-search, .mk-topic-phrase { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.mk-knows-query, .mk-topic-input { flex: 1; min-width: 160px; }
+.mk-control-dispatch { padding: 12px 16px; border-bottom: 1px solid var(--mk-line, var(--border)); max-height: 45%; overflow-y: auto; }
+.mk-dispatch-list { list-style: none; margin: 0; padding: 0; }
+.mk-dispatch-row { display: grid; grid-template-columns: 11em 1fr; gap: 2px 12px; padding: 4px 0; border-bottom: 1px solid var(--mk-line, var(--border)); }
+.mk-dispatch-row > span:not(.mk-dispatch-when) { grid-column: 2; }
+.mk-convo-log { display: flex; flex-direction: column; gap: 8px; }
+.mk-msg { max-width: 85%; border-radius: 12px; padding: 8px 12px; border: 1px solid var(--mk-line); }
+.mk-msg .mk-overline, .mk-msg-text { margin: 0; }
+.mk-msg-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.mk-msg-blue { align-self: flex-end; background: var(--mk-composer); border-color: var(--mk-composer-line); }
+.mk-msg-mako { align-self: flex-start; background: var(--mk-surface-raised); }
+.mk-card-small { padding: 8px 12px; gap: 4px; }
+.mk-card-small .mk-meta { margin: 0; overflow-wrap: anywhere; }
+.mk-card-alert { border-color: var(--mk-status-needs); }
+.mk-convo-line { margin: 0; }
+.mk-question { margin: 0; font: 600 18px/24px var(--mk-sans); }
+.mk-message-box { background: var(--mk-composer); border: 1px solid var(--mk-composer-line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.mk-message-input { background: transparent; border: none; resize: vertical; }
+.mk-message-input::placeholder { color: var(--mk-composer-placeholder); }
+.mk-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.mk-chip-mode { border: 1px solid var(--mk-composer-line); color: var(--mk-composer-ink); border-radius: 4px; padding: 0 6px; font: 500 12.5px/18px var(--mk-sans); }
+.mk-shark-note { max-width: 260px; text-align: center; font-size: 11px; line-height: 14px; }
+.mk-shark-error { color: var(--mk-status-needs); }
+.mk-message-box .mk-btn-primary { align-self: flex-end; }
+.mk-stage-lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.mk-line { stroke-width: 1; vector-effect: non-scaling-stroke; }
+.mk-line-tracking { stroke: var(--mk-status-working); stroke-opacity: 0.3; }
+.mk-line-waiting { stroke: var(--mk-status-needs); stroke-dasharray: 3 7; }
+.mk-prompt-detail { margin: 0; font: 400 12.5px/19px var(--mk-mono); color: var(--mk-ink-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* S20: the aquarium tab (aquarium.js): the tank and its crew list, in the aquarium's colour set. */
 .mk-aq { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }

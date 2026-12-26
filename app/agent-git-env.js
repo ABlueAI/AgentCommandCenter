@@ -31,6 +31,10 @@
 // from his PC after S06.
 
 const AGENT_LOGIN = 'ABlueAgent';
+// 344505663 is ABlueAgent's numeric GitHub user ID, which GitHub needs in a noreply address to link
+// commits to the account. Source: GitHub's REST API, read 2026-12-10 with this one command:
+//   gh api repos/ABlueAI/AgentCommandCenter/collaborators/ABlueAgent/permission --jq .user.id
+// PR #121 first took it from GitHub's get_me for the account (issue #164).
 const AGENT_NOREPLY_EMAIL = '344505663+ABlueAgent@users.noreply.github.com';
 const GH_HELPER = '!gh auth git-credential';
 
