@@ -68,6 +68,15 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   const runOneOnly = { ...review(10), body: `## Independent review (Opus)\n\n### pr-reviewer, run 1\n\nReviewed head: ${OLD}\n\nVerdict: 1 finding (0 critical, 0 high, 1 medium)\n\n### pr-reviewer, run 2\n\nVerdict: no findings` };
   assert(d.facts(hexPr({ comments: [runOneOnly] }), NOW).reviewDone, 'run 1\'s head is never read for run 2: with no head of its own, run 2 counts as posted after the head arrived');
   assert(d.facts(hexPr({ checks: late, comments: [bold(named(60, HEX))] }), NOW).reviewedHead === false, 'a review naming the head still has to postdate the head\'s arrival');
+  // Codex finding on bb9c1cd: run 1 on an older head, posted before this head arrived (60 minutes ago;
+  // the head's first check started 30 minutes ago), and a clean run 2 naming this head appended to the
+  // same comment 10 minutes ago. GitHub keeps the comment's created_at and moves its updated_at.
+  const appended = { ...twoRuns(OLD, HEX), created_at: ago(60), updated_at: ago(10) };
+  const ap = d.facts(hexPr({ checks: late, comments: [appended] }), NOW);
+  assert(ap.reviewedHead && ap.reviewDone, 'a clean run naming the head, appended to an older comment after the head arrived, covers it');
+  assert(!d.facts(hexPr({ checks: late, comments: [{ ...appended, updated_at: ago(45) }] }), NOW).reviewDone, 'an appended run naming the head still has to be edited in after the head arrived');
+  assert(!d.facts(hexPr({ checks: late, comments: [{ ...twoRuns(HEX, OLD), created_at: ago(60), updated_at: ago(10) }] }), NOW).reviewDone, 'an edit never makes a comment whose newest run names another commit cover the head');
+  assert(!d.facts(hexPr({ checks: late, comments: [{ ...review(60), updated_at: ago(10) }] }), NOW).reviewDone, 'a review naming no head is still timed by when it was posted, whatever its later edits');
   assert(!d.mergeList({ open: [pr(2, { checks: late, comments: [review(60)], reactions: [thumb(60)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 2), 'a head pushed after the old passes is not on the Merge list');
   assert(d.mergeList({ open: [pr(3, { checks: late, comments: [review(10)], reactions: [thumb(10)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 3), 'the same PR with its passes after the push is on the Merge list');
   // Codex finding on 1de379a: CI re-run on the same head after its reviews. The latest runs started

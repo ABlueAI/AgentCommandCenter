@@ -156,12 +156,16 @@ function facts(pr, now) {
   const namedHead = (c) => reviewedHeadOf(c.body);
   const reviews = (pr.comments || []).filter((c) => c.user && isAgentLogin(c.user.login) && /^#{1,3}\s*Independent review \(Opus\)/m.test(c.body || ''))
     .filter((c) => { const n = namedHead(c); return !n || (headSha && headSha.startsWith(n)); });
-  const reviewedHead = reviews.some((c) => t(c.created_at) > head);
+  // When the comment's newest run names this head, the time that counts is the comment's last edit:
+  // a run appended to an older comment keeps its first `created_at`, but GitHub moves `updated_at`
+  // (Codex finding on bb9c1cd). A run naming no head is still timed by when the comment was posted.
+  const reviewTime = (c) => (namedHead(c) ? Math.max(t(c.created_at), t(c.updated_at || c.created_at)) : t(c.created_at));
+  const reviewedHead = reviews.some((c) => reviewTime(c) > head);
   // The loop is finished only when the newest review since the head leaves no high or medium finding
   // open, read as reviewLeavesNothingOpen below says (a "none open" line, clean counts, or a builder's
   // response answering each counted one). A review that found some and was never followed by a fix
   // push or such an answer keeps the PR on the work list (Codex finding on b9a0da0).
-  const newestReview = reviews.filter((c) => t(c.created_at) > head).sort((x, y) => t(y.created_at) - t(x.created_at))[0];
+  const newestReview = reviews.filter((c) => reviewTime(c) > head).sort((x, y) => reviewTime(y) - reviewTime(x))[0];
   const reviewDone = Boolean(newestReview) && reviewLeavesNothingOpen(newestReview.body || '');
   // Step 0 e: only an agent account's push or comment makes a PR "active"; a comment by ABlueAI is
   // Blue's go-ahead, not a reason to skip it, and a Codex review is not a worker on it (Mako main,
