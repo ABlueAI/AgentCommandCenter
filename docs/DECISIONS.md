@@ -1,5 +1,18 @@
 # Decisions log
 
+## 2026-12-23: the phrases "pause all" and "resume all" get a plan row (proposed, pending Blue)
+
+Issue #768 (opened by `ABlueAgent` while checking recently merged items for PR #763) found that no
+plan row names the spoken phrase Blue approved with the Pause all button. This entry records where
+it goes. The plan's side is row S81 and the change log in docs/PLAN-1.1.md, so this is a
+`plan-change` PR; merging it approves it and the readings below. 🤖 marks lines that are the
+builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **Already decided (2026-11-16):** "pause all" is in 1.1 with a matching phrase. docs/COMPOSER-V1.md "V10" (signed 2026-12-06, D-104) specifies the button "and the phrase "pause all"", and "Resume all (button or phrase)". This entry changes neither. | The 2026-11-16 decision sheet's line "A "pause all" button in the control room in 1.1, with a matching phrase": "Yes (no words relayed)." |
+| **🤖 Claude decided: the phrases go into row S81, in the brain tab's talk-or-type box.** S19 (the control room, `DONE`, PR #741) shipped the button only, and docs/CONTROL-ROOM.md says "spoken phrases come with the Composer". S81 builds the box where Blue's typed or spoken words arrive, and it is still `IN PROGRESS`, so its builder adds them. A message that is only the phrase does what the button does, handled by the app, not by the Composer's model; capital letters, spaces around it and one final full stop still count, since dictation adds them; the phrase in a longer message, or in text from a pane, a receipt or the Composer, pauses nothing; a pause or resume that fails shows the failure naming the phrase and keeps the text; the cheat sheet lists both phrases. | Builder's reading of issue #768's suggested home and of V10; not in 1.1's scope as a new item, since Blue put it there on 2026-11-16. |
+
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 

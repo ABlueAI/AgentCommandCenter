@@ -116,6 +116,25 @@ for (const re of [/V14's wake notice carries only checked receipt fields/, /`wai
 // the one the shipped view exports, so a rename can't leave the row pointing at nothing.
 assert(/`window\.ccSafePhraseView\.askForLane`/.test(planText.split('\n').find((l) => l.startsWith('| S81 |')) || ''),
   'S81 row names window.ccSafePhraseView.askForLane (issue #597)');
+// Issue #768: the phrases "pause all" and "resume all" (decision sheet 2026-11-16, COMPOSER-V1 V10) live in
+// S81's row, so a later rewrite can't drop them again the way S19 shipped the button alone.
+const s81Session = field('S81', 'session');
+const s81Done = field('S81', 'doneWhen');
+for (const [what, re] of [
+  ['both phrases', /the phrases "pause all" and "resume all"/],
+  ['the app handles them, not the Composer', /is handled by the app and sent to no pane and not to the Composer/],
+  ['the dictated form still counts', /capital letters, spaces around it and one final full stop still count; anything longer doesn't/],
+  ['a failed pause is shown, not swallowed', /a pause or resume that fails or is refused shows the failure in the brain tab and the Logs tab, naming the phrase/],
+  ['the cheat sheet', /the cheat sheet lists both phrases/],
+]) assert(re.test(s81Session), `S81's row states ${what} (issue #768)`);
+for (const [what, re] of [
+  ['typed phrase pauses with the banner', /Typing "pause all" alone in the talk-or-type box pauses exactly as the button does, with the same "Paused since HH:MM" banner, and "resume all" resumes/],
+  ['dictated phrase pauses', /a dictated "Pause all\." \(a stand-in Ctrl Space transcript\) pauses the same way/],
+  ['no pane write, no Composer send', /the phrase message reaches no pane write and no Composer send/],
+  ['other text pauses nothing', /the phrase inside a longer message, or in text from a pane, a receipt or the Composer, pauses nothing/],
+  ['a failure is shown', /a pause or resume that fails shows the failure naming the phrase and keeps the text/],
+  ['the cheat sheet', /the cheat sheet lists both phrases \(tested\)/],
+]) assert(re.test(s81Done), `S81's done-when tests ${what} (issue #768)`);
 const phraseView = require(path.join(repoRoot, 'app', 'renderer', 'safe-phrase-view.js'));
 assert(typeof phraseView.askForLane === 'function' && globalThis.ccSafePhraseView === phraseView,
   'safe-phrase-view.js sets global ccSafePhraseView with an askForLane function, the call S81\'s row names');
