@@ -239,6 +239,7 @@ const WaitInput = z.strictObject({
 });
 const WaitOutput = z.strictObject({
   timed_out: z.boolean(),
+  blue_spoke: z.boolean(), // S80 part 2c (f), V14 item 1: the wait ended because Blue sent a message
   statuses: z.array(PaneStatus).max(MAX_LANES),
 });
 
@@ -505,7 +506,7 @@ const TOOLS = {
     output: ReadStatusOutput,
   },
   wait: {
-    description: 'Wait until any of the given panes changes state, or the timeout passes.',
+    description: 'Wait until any of the given panes changes state, Blue sends a message (blue_spoke), or the timeout passes.',
     input: WaitInput,
     output: WaitOutput,
   },

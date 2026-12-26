@@ -36,10 +36,13 @@
 //                        refused (no phraseGate) and no Tier 3 lane is resumed
 //   repos, buildMode, worktreeOf, sleep, now, randomId, onEvent  as createDispatchCore takes them
 //   onNotDelivered(info) the red "brief not delivered" node (send-path.js)
+//   composerPaneCalls    optional (S80 part 2c (f)): { write, status } on the Composer pane itself,
+//                        for the wake notice (wake-path.js); absent, each notice is refused not_wired
 
 const { createClaudeAdapter } = require('./adapters');
 const { guardAdapter } = require('./llm-guard/guard');
 const { createSendPath } = require('./send-path');
+const { createWakePath } = require('./wake-path');
 const { createDispatchCore } = require('./dispatch-server');
 const { dispatchHooks } = require('./safe-phrase');
 
@@ -95,6 +98,13 @@ function createComposerCore(deps) {
     onEvent: d.onEvent,
   };
   for (const n of ['now', 'randomId', 'worktreeOf']) if (typeof d[n] === 'function') coreDeps[n] = d[n];
+  // S80 part 2c (f): the wake notice's own send path, once the app gives the Composer pane's write
+  // and state (composerPaneCalls: { write, status }); until then the core refuses each notice visibly.
+  if (d.composerPaneCalls) {
+    const cp = d.composerPaneCalls;
+    if (typeof cp.write !== 'function' || typeof cp.status !== 'function') throw new TypeError('composer core: composerPaneCalls needs write and status');
+    coreDeps.wake = createWakePath({ write: cp.write, status: cp.status, sleep: d.sleep, log: d.log, onNotDelivered: d.onNotDelivered, isPaused });
+  }
   if (hooks) {
     coreDeps.phraseGate = hooks.phraseGate;
     coreDeps.phraseUsed = hooks.phraseUsed;
