@@ -316,7 +316,14 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   and its worker's write to one is refused even if declared. `workerDenyRules(tier)` builds the
   Claude Code deny rules for a worker's `--settings` from the same list (a test checks every entry
   has one and that no glob is broader than the check; the short-name rule is check-only; the rule
-  syntax is not verified against a live Claude Code, S80 checks it).
+  syntax is not verified against a live Claude Code, S80 checks it). `workerCommandRules(lane)`
+  (S80 part 2c (g), docs/COMPOSER-V1.md "The tiers in full") gives every worker, Tier 3 included,
+  deny rules for merging, reviewing, pushing to `main` or `master` and force-pushing, in Bash and
+  PowerShell (they hold every rule of the repository's own `.claude/settings.json` deny list; a test
+  reads that file); and a Tier 1 lane that declares files gets the fixed list as allow rules:
+  `npm test`, `git add`, `git commit`, `gh pr create --draft`, and `git push` to the lane's own
+  branch, named exactly (no branch known, or `main`: no push rule, so the push asks). Anything else
+  asks. These match command text; the wall is GitHub's protection of `main`.
 - `send-path.js`: the checked send path. One send per pane at a time. A pane waiting on Blue or
   still working gets nothing typed: the brief is `queued_waiting_on_you` and delivered once its turn
   ends, but not while Pause all is on and never into a stopped lane (its queued brief is dropped
@@ -365,8 +372,10 @@ A lane's pane (part 2a): the adapter's `launch` keeps the lane's fields in main 
 request id (`composer/lane-launch.js`) and sends the window only that id (`composer-lane-open`); the
 renderer opens a plain Claude pane and calls `pty-start` with the terminal size and the id as its
 fourth argument (`laneRequestId`); main builds the launch from its own copy (`composer/lane-pty-opts.js`,
-`composer/lane-pty-start.js`). The lane's worker carries `workerDenyRules(tier)` and the receipt Stop
-hook in its `--settings`. Until main makes a git worktree per lane (part 2b), every lane is refused
+`composer/lane-pty-start.js`). The lane's worker carries `workerDenyRules(tier)`,
+`workerCommandRules(lane)` and the receipt Stop hook in its `--settings`. The launch passes only the
+lane's tier, so the fixed command list stays empty (every command asks) until the launch also
+carries the lane's files and branch. Until main makes a git worktree per lane (part 2b), every lane is refused
 as `lane-worktree-not-wired`; at Maximum every lane is refused by name, and no cloud session is
 opened for it. The detector's Try again is its own fixed IPC call (`composer-detector-retry`, with
 `composer-detector-status`).
@@ -553,6 +562,28 @@ Found along the way:
 - **`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` forces the permission mode to default** ("Permission mode
   forced to default"), whatever `--permission-mode`, `--allowedTools` or the settings say. The pane
   runs in default mode anyway, and keeps the scrub on (AGENTS.md "Security rules").
+
+### The Composer pane's start (S80 part 2c (a))
+
+`composer/composer-pane.js` builds the line above and keeps the pane running: `composerLaunchArgs`
+is `--restricted`, `--tools Read,Grep,Glob,Agent`, `--strict-mcp-config` with an `--mcp-config` that
+names only `mako-dispatch`, `--settings` (`composerSettings`: allow `mcp__mako-dispatch__*`, deny
+Edit, Write, NotebookEdit, Bash, PowerShell, WebFetch, WebSearch and the safe-phrase file,
+`denyInsteadOfPrompting`; the pane-status hooks are not in it yet, so the brain tab sees no
+turn state from this pane until a later part adds them),
+`--add-dir` for the vault, `--model claude-opus-5-5`, `--effort high`, `--session-id` and
+`--append-system-prompt-file` for `composer.md`. Each start is a fresh pane id, dispatch token and
+session id; an exit revokes the token at once and restarts it after 2, 10 and 30 seconds, and a
+fourth exit within 10 minutes stops it with the reason in Logs. It is off unless settings.json holds
+`"composerPaneOn": true`, a key the window can't save (any program running as Blue can still edit
+the file: an off switch, not a lock). `composer/composer-pane-host.js` is main's side: each start
+writes the settings file and a copy of `composer.md` (read once when Mako starts) to a fresh folder
+in user data, spawns Claude Code itself with no shell, in the Mako folder, with the scrubbed
+environment and the pane's dispatch reference, and removes the folder at the exit (and, at its first
+start, any start folder an earlier run left). main starts it
+with Mako and stops it before quit. The pane is not one of the window's panes: no `pty-write`
+reaches it, and its output goes to the window as `pty-data`, which nothing draws yet (Send is part
+(b)).
 
 ## The stand-in server
 

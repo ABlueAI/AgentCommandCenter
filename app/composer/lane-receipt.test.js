@@ -8,8 +8,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./lane-receipt');
-const { workerDenyRules } = require('./dispatch-policy');
+const { laneReceiptLaunch, withStopHook, withDenyRules, withAllowRules, receiptFileFor, RECEIPTS_FOLDER } = require('./lane-receipt');
+const { workerDenyRules, workerCommandRules } = require('./dispatch-policy');
 const { FILE_ENV, isReceiptFile, receiptHookSettings } = require('./receipt-hook');
 const { createReceiptStore } = require('./receipt-store');
 
@@ -135,6 +135,37 @@ test('withDenyRules refuses settings or rules it can\'t merge', () => {
   assert.throws(() => withDenyRules({}, [''],), TypeError);
 });
 
+// S80 part 2c (g): the fixed command list and the never-run commands in a lane's --settings.
+test('withAllowRules adds a Tier 1 build\'s fixed command list, and the never-run commands are denied for every tier', () => {
+  const lane = { tier: 1, files: ['app/x.js'], branch: 'claude/lane-1' };
+  const c = workerCommandRules(lane);
+  const settings = withAllowRules(withDenyRules({ permissions: { allow: ['Read'] } }, [...workerDenyRules(1), ...c.deny]), c.allow);
+  assert.equal(settings.permissions.allow[0], 'Read', 'a rule already there is kept');
+  for (const rule of ['Bash(npm test)', 'Bash(git commit:*)', 'Bash(git push origin claude/lane-1)', 'Bash(gh pr create --draft:*)']) assert.ok(settings.permissions.allow.includes(rule), rule);
+  for (const rule of ['Bash(gh pr merge:*)', 'Bash(git push origin main:*)', 'Edit(**/.claude/**)']) assert.ok(settings.permissions.deny.includes(rule), rule);
+  // What main.js gets today: a lane with only its tier (lane-pty-start.js) asks for every command.
+  for (const tier of [1, 2, 3]) {
+    const only = workerCommandRules(Object.freeze({ sessionId: null, tier }));
+    assert.deepEqual(only.allow, [], `a lane known only by its tier (${tier}) gets no allow rule`);
+    const s = withAllowRules(withDenyRules(undefined, [...workerDenyRules(tier), ...only.deny]), only.allow);
+    assert.equal(s.permissions.allow, undefined, 'and its settings carry no allow list');
+    assert.ok(s.permissions.deny.includes('Bash(gh pr merge:*)') && s.permissions.deny.includes('PowerShell(git push origin main:*)'), `Tier ${tier} never merges or pushes to main`);
+  }
+  const off = require('../connector-launch').appsOffLaunch({ settings, denyRules: [] });
+  for (const rule of c.allow) assert.ok(off.settings.permissions.allow.includes(rule), `the apps-off merge keeps ${rule}`);
+  for (const rule of c.deny) assert.ok(off.settings.permissions.deny.includes(rule), `the apps-off merge keeps ${rule}`);
+});
+
+test('withAllowRules refuses settings or rules it can\'t merge, and a rule that is also denied', () => {
+  assert.throws(() => withAllowRules([], ['Bash(npm test)']), TypeError);
+  assert.throws(() => withAllowRules({ permissions: [] }, ['Bash(npm test)']), TypeError);
+  assert.throws(() => withAllowRules({ permissions: { allow: 'x' } }, ['Bash(npm test)']), TypeError);
+  assert.throws(() => withAllowRules({}, ['']), TypeError);
+  assert.throws(() => withAllowRules({}, 'Bash(npm test)'), TypeError);
+  assert.throws(() => withAllowRules({ permissions: { deny: ['Bash(npm test)'] } }, ['Bash(npm test)']), TypeError, 'an allow rule a deny would silently override');
+  assert.deepEqual(withAllowRules({ a: 1 }, []), { a: 1 }, 'an empty list adds nothing');
+});
+
 test('the apps-off merge keeps a lane worker\'s deny rules', () => {
   const connectorLaunch = require('../connector-launch');
   const hook = laneReceiptLaunch({ receiptsDir: WIN_DIR, paneId: 'pty3', nodePath: NODE, hookPath: HOOK }).settings;
@@ -160,7 +191,7 @@ test('main.js gives a lane\'s pane, and only it, the receipt file and Stop hook'
   assert.match(fn, /launch\.kind !== LAUNCH_KIND\.ROLE \|\| launch\.fenced === true \|\| launch\.videoScout === true\) return \{ ok: false/, 'a lane that isn\'t an unfenced role pane refuses');
   assert.match(fn, /laneReceiptLaunch\(\{ receiptsDir: dir, paneId: id, nodePath: node\.exe, hookPath: receiptHookPath\(\) \}\)/);
   assert.match(fn, /withStopHook\(/);
-  assert.match(fn, /withDenyRules\(\n\s+withStopHook\(definition && definition\.settings \? definition\.settings : undefined, r\.settings\),\n\s+workerDenyRules\(lane\.tier\)\)/, 'the tier\'s deny rules join the same settings');
+  assert.match(fn, /const commands = workerCommandRules\(lane\);\n\s+const settings = withAllowRules\(withDenyRules\(\n\s+withStopHook\(definition && definition\.settings \? definition\.settings : undefined, r\.settings\),\n\s+\[\.\.\.workerDenyRules\(lane\.tier\), \.\.\.commands\.deny\]\), commands\.allow\);/, 'the tier\'s deny rules, the never-run commands and the fixed command list join the same settings (S80 part 2c (g))');
   assert.match(fn, /if \(lane\.tier !== 1 && lane\.tier !== 2 && lane\.tier !== 3\) return \{ ok: false, reason: 'lane-tier-missing' \};/, 'a lane with no tier refuses');
   assert.match(fn, /return \{ ok: false, reason: 'lane-receipt-failed' \};/, 'a failure refuses the launch, never a worker with no receipt');
   assert.match(main, /readStore: \(paneId, since\) => laneReceiptStore\(\)\.read\(paneId, since\),/, 'the pane calls read through the store');

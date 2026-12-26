@@ -137,6 +137,44 @@ process.stdout.write('Worker deny rules\n');
   assert(!p.isSensitivePath('app/tokenizer.js') && !edits.has('**/token*') && !edits.has('**/secret*'), 'the deny globs are no broader than the check (app/tokenizer.js is neither)');
 }
 
+process.stdout.write('Worker command rules (S80 part 2c (g))\n');
+{
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const repoDeny = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '.claude', 'settings.json'), 'utf8')).permissions.deny;
+  for (const tier of [1, 2, 3]) {
+    const r = p.workerCommandRules({ tier, files: ['app/x.js'], branch: 'claude/lane-1' });
+    assert(repoDeny.every((x) => r.deny.includes(x)), `Tier ${tier}: every rule of the repository's own deny list is on the worker's deny list`);
+    for (const x of ['Bash(gh pr merge:*)', 'PowerShell(gh pr merge:*)', 'Bash(git push origin main:*)', 'Bash(git push origin master:*)',
+      'Bash(git push --force-with-lease:*)', 'Bash(git push --mirror:*)', 'PowerShell(git push -f:*)']) {
+      assert(r.deny.includes(x), `Tier ${tier}: a worker never runs ${x}`);
+    }
+  }
+  const build = p.workerCommandRules({ tier: 1, files: ['app/x.js'], branch: 'claude/lane-1' });
+  for (const x of ['Bash(npm test)', 'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(gh pr create --draft:*)',
+    'Bash(git push origin claude/lane-1)', 'Bash(git push -u origin claude/lane-1)', 'PowerShell(git push origin claude/lane-1)', 'PowerShell(npm test)']) {
+    assert(build.allow.includes(x), `a Tier 1 build lane runs ${x} without asking`);
+  }
+  assert(build.allow.length === 12, 'a Tier 1 build lane gets exactly the fixed list (6 commands, in both shells)');
+  assert(!build.allow.some((x) => /gh pr (create(?! --draft)|ready|merge)|gh api|git push origin main|git checkout|git reset|rm /.test(x)), 'nothing past the fixed list is allowed (no ready, merge, gh api, checkout, reset or rm)');
+  assert(!build.allow.some((x) => build.deny.includes(x)), 'no command is both allowed and denied');
+  assert(p.workerCommandRules({ tier: 1, files: [], branch: 'claude/lane-1' }).allow.length === 0, 'a read-only Tier 1 lane (no files) asks for every command');
+  assert(p.workerCommandRules({ tier: 2, files: ['app/x.js'], branch: 'claude/lane-1' }).allow.length === 0, 'a Tier 2 lane asks for every command');
+  assert(p.workerCommandRules({ tier: 3, files: ['app/x.js'], branch: 'claude/lane-1' }).allow.length === 0, 'a Tier 3 lane asks for every command');
+  const noBranch = p.workerCommandRules({ tier: 1, files: ['app/x.js'] });
+  assert(noBranch.allow.length === 8 && !noBranch.allow.some((x) => x.includes('git push')), 'a build lane whose branch is not known gets no push rule, so its push asks');
+  for (const b of ['main', 'MAIN', 'master', 'HEAD', 'claude/x y', 'a:main', 'claude/*', '+main', '-f', 'a..b', 'x/', 'x.lock', '', 'a"b', 'a\nb', 7]) {
+    let threw = false;
+    try { p.workerCommandRules({ tier: 1, files: ['app/x.js'], branch: b }); } catch (e) { threw = e instanceof TypeError; }
+    assert(threw, `a branch the push rule can't name safely is refused (${JSON.stringify(b)})`);
+  }
+  for (const t of [0, 4, '1', undefined]) {
+    let threw = false;
+    try { p.workerCommandRules({ tier: t, files: [] }); } catch (e) { threw = e instanceof TypeError; }
+    assert(threw, `a lane without a valid tier gets no rules (${JSON.stringify(t)})`);
+  }
+}
+
 process.stdout.write('Every refusal uses a contract code\n');
 {
   const all = [p.modelRule(lane({ model: 'haiku-5.5' })), p.tierGate(lane({ tier: 2 })), p.injectionGuard(2, {}), p.agentCap(5),
