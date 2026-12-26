@@ -84,5 +84,5 @@ const { MODEL_TO_PTY } = require('./composer/lane-pty-opts');
   assert(CLI_MODEL_IDS[MODEL_TO_PTY['sonnet-5.5']] === 'claude-sonnet-5-5', 'a Composer lane asked for sonnet-5.5 starts claude-sonnet-5-5');
 }
 
-process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+process.stdout.write(`\nlaunch-model-ids: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);
