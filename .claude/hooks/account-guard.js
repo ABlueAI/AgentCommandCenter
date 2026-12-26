@@ -24,7 +24,9 @@
 //      top, the PowerShell word scan: a PowerShell script that names a guarded command's words
 //      anywhere, in any order or case, gets the login check, fail-closed; see psWordScan), for
 //        commands that require the login check: `gh pr create` (and its alias
-//          `gh pr new`), `gh pr ready` and `git push`;
+//          `gh pr new`), `gh pr ready` and `git push`, and a `gh api` write (any method but GET or
+//          HEAD, or a body flag) to a branch or file address (`git/refs`, `contents/...`,
+//          `branches/...`, `merge-upstream`), which counts as a push: 'gh api push';
 //        review and merge commands (blocked under any login, without asking gh who you are):
 //          `gh pr review`, `gh pr merge`, and a `gh api` call that writes (an explicit
 //          `-X`/`--method` POST or PUT, or any body flag `-f -F --field --raw-field --input`, which
@@ -62,6 +64,10 @@
 //      git reads (GIT_DIR, GIT_CONFIG_*, HOME and so on). A destination is checked under every name
 //      git could give it (`heads/main`, `@`, a remote.<name>.push or push.default=upstream mapping).
 //      Redirections (`> file`, `2>&1`) are never read as push arguments.
+//      A 'gh api push' to main (a `heads/main` ref, a `branches/main` address, a file write with
+//      `branch=main` or with no branch, which writes the default branch), or one whose branch the hook
+//      can't read (a variable, gh's `{branch}` placeholder, an `--input` body, a field read from a
+//      file), exits 2 under every login, as a push to main does.
 //   6. One work budget covers input, nested parsing and subprocess checks. Exhaustion or an internal
 //      error exits 2 with a reason on stderr.
 //   7. Every shell call gets a verdict (issue #85): hook input that isn't JSON, has no tool name, or
@@ -93,13 +99,18 @@
 // word scan refuses that form),
 // `pwsh -EncodedCommand`, `pwsh -File` and a script piped into
 // pwsh's standard input, in PowerShell a guarded command whose words appear only as fragments
-// (`'g' + 'it'`, `[char]103`, base64; whole words held in a variable or an array, as in `gh @a`,
+// (`'g' + 'it'`, `[char]103`, base64; whole words held in a variable or an array, as in `git @a`,
 // are found by the word scan, but get only the login check, so a review or merge command found
-// that way alone is not blocked under an agent login), scripts or npm scripts that push, merge or review,
-// `gh api` calls that create PRs, `gh api` whose endpoint or method comes from a shell variable or a
-// file (`gh api "$URL"`, `--input` bodies are matched by the flag, not their content), `gh api`
-// reached through a gh alias (gh's own options `-R`, `--repo` and `--hostname` before `api` or `pr` are
-// read, in any order, so `gh -R x api` is guarded; issue #271), a GraphQL mutation read from
+// that way alone is not blocked under an agent login; `gh @a` is refused under every login, as
+// any gh subcommand the hook can't read is), scripts or npm scripts that push, merge or review,
+// `gh api` calls that create PRs, a review or merge `gh api` call whose endpoint or method comes from a
+// shell variable or a file (`gh api "$URL"`, `--input` bodies are matched by the flag, not their content;
+// any other write whose endpoint holds a variable or a command substitution (`"$R/issues/5/comments"`
+// included), or a branch or file write with a variable method or an `--input` body, is refused instead),
+// GraphQL mutations that move a ref (`createRef`, `updateRef`, `createCommitOnBranch`), `gh repo sync`
+// (a gh alias or extension, `gh <word>` with a word that isn't gh's own, is refused under every login;
+// gh's own options `-R`, `--repo` and `--hostname` before `api` or `pr` are read, in any order, so
+// `gh -R x api` is guarded; issue #271), a GraphQL mutation read from
 // a file (`-F query=@mutation.graphql`), `curl` or SDK calls to
 // api.github.com with a token, and tools other than Bash and PowerShell (GitHub MCP tools:
 // .claude/settings.json denies the ones whose names were checked; every Bash deny rule there has a
@@ -127,7 +138,7 @@ class ScanLimit extends Error {}
 function scanWork() {
   return {
     remaining: MAX_WORK, deadline: performance.now() + HOOK_WORK_MS,
-    depths: new WeakMap(), pipelineInputs: new WeakMap(), pushes: [],
+    depths: new WeakMap(), pipelineInputs: new WeakMap(), pushes: [], apiPushes: [],
     // Push facts decide() checks after the login: directory changes seen anywhere in the command; a
     // push found only by the text or word scan, or a git call whose subcommand is a variable; a push
     // whose own environment assignments could change what git reads.
@@ -396,6 +407,16 @@ function classifyGitAlias(rest, j, before, depth, work) {
 }
 // gh flags that take a separate value, before or after `pr`.
 const GH_VALUE_OPTS = new Set(['-R', '--repo', '--hostname']);
+// gh's own top-level commands and help topics (`gh help`, gh 2.x), with the short names gh builds into
+// them (`ext`, `extensions`, `cs`, `at`). Any other word after `gh` may be an alias or an extension,
+// which can stand for `gh api` or `gh pr merge`; `co` is left out because it is a configurable alias
+// (`gh alias set co ... --clobber` can redefine it), not one of gh's commands.
+const GH_COMMANDS = new Set(['accessibility', 'actions', 'agent-task', 'alias', 'api', 'at', 'attestation', 'auth', 'browse',
+  'cache', 'codespace', 'cs', 'ext', 'extensions', 'completion', 'config', 'copilot', 'environment', 'exit-codes', 'extension', 'formatting',
+  'gist', 'gpg-key', 'help', 'issue', 'label', 'mintty', 'org', 'pr', 'preview', 'project', 'reference', 'release',
+  'repo', 'ruleset', 'run', 'search', 'secret', 'ssh-key', 'status', 'variable', 'version', 'workflow']);
+// The hit for a gh alias or extension (a subcommand that isn't gh's own): refused under every login (decide).
+const OPAQUE_GH_HIT = 'gh alias or extension';
 const SEPARATORS = new Set([';', '&', '|', '\n', '\r', '(', ')']);
 
 // Heredocs (`cat <<'EOF'` ... `EOF`): their bodies are data, not commands, and may hold unbalanced
@@ -587,6 +608,7 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
         if (s[j] === '$' && s[j + 1] === '(') {
           const close = matchParen(s, j + 2, ctx);
           sub(s.slice(j + 2, close));
+          text += '$()'; // kept as a marker, as outside quotes, so a word built from it reads as unread
           j = close;
           continue;
         }
@@ -595,6 +617,7 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
           if (close === -1) ctx.unbalanced = true;
           const stop = close === -1 ? s.length : close;
           sub(s.slice(j + 1, stop));
+          text += '``';
           j = stop;
           continue;
         }
@@ -1104,19 +1127,111 @@ const GRAPHQL_MUTATIONS = ['mergePullRequest', 'mergeBranch', 'enqueuePullReques
   'addPullRequestReview', 'submitPullRequestReview', 'dismissPullRequestReview'];
 const GRAPHQL_REVIEW_MERGE = new RegExp(`\\b(?:${GRAPHQL_MUTATIONS.join('|')})\\b`);
 
+// A repository's branch and file addresses (REST): a write to one moves a branch or commits to it, as a
+// push does. `git/refs` (create, update or delete a ref), `contents/<path>` (create, update or delete a
+// file), `branches/<name>/...` (rename, protection and the like) and `merge-upstream` (sync a fork's
+// branch), after `repos/OWNER/REPO/` or `repositories/ID/`. The git object routes (`git/blobs`,
+// `git/trees`, `git/commits`, `git/tags`) only create objects and move no branch, so they are left alone.
+const API_REPO_PREFIX = /^(?:repos\/[^/]+\/[^/]+|repositories\/[^/]+)\//;
+const API_BRANCH_KIND = /^(git\/refs(?:\/.*)?|contents(?:\/.*)?|branches\/.+|merge-upstream)$/;
+// The same words anywhere in a route, for a route that isn't in the plain shape above.
+const API_BRANCH_WORDS = /(^|\/)(git\/refs|refs|contents|branches|merge-upstream)(\/|$)/;
+// A review or merge address (the always-blocked routes classifyGhApi checks).
+const API_REVIEW_MERGE_ROUTE = /(^|\/)reviews(\/|$)|(^|\/)pulls\/[^/]*\/merge$|(^|\/)merges$|(^|\/)ccr\/auto_merge$/;
+// A value the hook can't read: a shell variable or substitution, gh's `{branch}` placeholder (the
+// current git branch) or a field read from a file (`-F ref=@file`).
+const API_UNREAD_VALUE = /[$`{}]|^@/;
+// A branch or file address anywhere in a command's text (for an endpoint held in a variable).
+const API_BRANCH_TEXT = /\b(?:refs|contents|branches|merge-upstream)\b/i;
+// `-F` turns these into JSON types (null, a boolean, a number), which GitHub may read as "no branch".
+const API_TYPED_VALUE = /^(?:null|true|false|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)$/;
+
+// The route of an endpoint: host and leading slashes dropped, query and fragment cut, percent-decoded.
+// null when it can't be decoded.
+function apiRoute(endpoint) {
+  const raw = endpoint.replace(/^https?:\/\/[^/]+\//i, '').replace(/^\/+/, '').split(/[?#]/)[0];
+  try { return decodeURIComponent(raw); } catch { return null; }
+}
+
+// For a write: null when the endpoint is not a branch or file address; otherwise the branch it lands
+// on, '' when that can't be read (refused, as an unread push is), or false for a tag ref (no branch).
+function apiWriteBranch(endpoint, fields, input) {
+  const dynamic = /[$`]/.test(endpoint);
+  const decoded = apiRoute(endpoint);
+  if (decoded === null) return '';
+  const route = decoded.replace(/\/+$/, '');
+  const lower = route.toLowerCase();
+  if (dynamic) {
+    if (API_BRANCH_WORDS.test(lower)) return '';
+    // A review or merge address after the variable (`"$R/pulls/5/merge"`): 'dynamic', so the always-blocked
+    // review and merge checks below refuse it under every login with their own message.
+    const literal = lower.replace(/[$`][^/]*/g, '');
+    if (API_REVIEW_MERGE_ROUTE.test(literal)) return 'dynamic';
+    // Any other write whose endpoint holds a variable is unread, whatever its literal part names: a variable
+    // can hold `.../contents/x?` ahead of a literal `/issues`, so `"$R/issues/5/comments"` is refused too.
+    return '';
+  }
+  const prefix = API_REPO_PREFIX.exec(route);
+  const rest = prefix ? route.slice(prefix[0].length) : null;
+  const kindMatch = rest !== null && API_BRANCH_KIND.exec(rest.toLowerCase());
+  // Not the plain shape (an empty or dot segment, another spelling) but naming these words: unread.
+  if (!kindMatch) return API_BRANCH_WORDS.test(lower) ? '' : null;
+  // Empty or dot segments, a query string (a second place to name the branch), or a placeholder or
+  // variable after the repository: unread.
+  if (/(^|\/)\.{0,2}(\/|$)/.test(rest) || /[?#]/.test(endpoint) || /[{}]/.test(rest)) return '';
+  const field = (key) => {
+    if (input) return ''; // with --input, gh sends -f and -F as the query; the body comes from the file
+    if (!Object.hasOwn(fields, key)) return undefined;
+    const f = fields[key];
+    if (f.count > 1 || API_UNREAD_VALUE.test(f.value) || (f.typed && API_TYPED_VALUE.test(f.value))) return '';
+    return f.value;
+  };
+  const named = (ref) => {
+    if (ref === undefined || ref === '') return '';
+    const r = ref.replace(/^refs\//, '');
+    if (r.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) return '';
+    if (r.startsWith('tags/')) return false;
+    return r.replace(/^heads\//, '');
+  };
+  const kind = kindMatch[1].toLowerCase();
+  if (kind.startsWith('git/refs')) {
+    const ref = rest.slice('git/refs'.length).replace(/^\//, '');
+    return ref ? named(ref) : named(field('ref'));
+  }
+  if (kind.startsWith('branches/')) return rest.slice('branches/'.length).split('/')[0] || '';
+  // contents/<path> with no branch field writes the default branch, which is main.
+  if (kind.startsWith('contents')) { const b = field('branch'); return b === undefined ? 'main' : named(b); }
+  return named(field('branch')); // merge-upstream: the branch field is required
+}
+
 // The arguments after `gh api`: 'gh api review' or 'gh api merge' for a write to a review or merge
-// endpoint, else null. A GET with no body, and any other endpoint, is left alone.
-function classifyGhApi(args) {
+// endpoint, 'gh api push' for a write to a branch or file address (recorded in work.apiPushes for
+// decide), else null. A GET with no body, and any other endpoint, is left alone.
+function classifyGhApi(args, work, opaque = false) {
   let method = null;
+  const positional = [];
   let body = false;
+  let input = false; // a --input body: its fields can't be read
   let endpoint = null;
+  const fields = {};
+  const field = (value, typed) => {
+    const v = String(value ?? '');
+    const eq = v.indexOf('=');
+    if (eq <= 0) return;
+    const key = v.slice(0, eq);
+    const prev = fields[key];
+    fields[key] = { value: v.slice(eq + 1), typed, count: (prev ? prev.count : 0) + 1 };
+  };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       const name = eq === -1 ? a : a.slice(0, eq);
-      if (name === '--method') method = eq === -1 ? args[i + 1] : a.slice(eq + 1);
+      const value = eq === -1 ? args[i + 1] : a.slice(eq + 1);
+      if (name === '--method') method = value;
       if (API_BODY_OPTS.has(name)) body = true;
+      if (name === '--input') input = true;
+      else if (API_BODY_OPTS.has(name)) field(value, name === '--field');
       if (eq === -1 && API_VALUE_OPTS.has(name)) i++;
     } else if (a.startsWith('-') && a.length > 1) {
       for (let j = 1; j < a.length; j++) {
@@ -1124,23 +1239,70 @@ function classifyGhApi(args) {
         if (!API_VALUE_OPTS.has(flag)) continue;
         const value = j + 1 === a.length ? args[++i] : a.slice(j + 1).replace(/^=/, '');
         if (flag === '-X') method = value;
-        if (API_BODY_OPTS.has(flag)) body = true;
+        if (API_BODY_OPTS.has(flag)) { body = true; field(value, flag === '-F'); }
         break; // the first value-taking short flag consumes the rest of the group
       }
-    } else if (endpoint === null) {
-      endpoint = a;
+    } else {
+      positional.push(a);
+      if (endpoint === null) endpoint = a;
     }
   }
   if (endpoint === null) return null;
+  // Opaque (a gh subcommand the hook can't read, or not gh's own): each word may be the endpoint, and
+  // the method may come from the alias, so it counts as unread; the first hit wins.
+  if (opaque) {
+    for (const candidate of positional) {
+      const hit = classifyGhApiEndpoint(candidate, '$', fields, input, args, work, true);
+      if (hit) return hit;
+    }
+    return null;
+  }
   const verb = (method ? String(method) : body ? 'POST' : 'GET').toUpperCase();
-  if (verb !== 'POST' && verb !== 'PUT') return null;
+  return classifyGhApiEndpoint(endpoint, verb, fields, input, args, work, false);
+}
+
+// One endpoint of a gh api call, with its verb: the review and merge check, then the branch check.
+// `opaque`: a branch or file address is recorded as unread, whatever branch it names.
+function classifyGhApiEndpoint(endpoint, verb, fields, input, args, work, opaque) {
   const route = endpoint.replace(/^https?:\/\/[^/]+\//i, '').replace(/^\/+/, '').split(/[?#]/)[0].replace(/\/+$/, '').toLowerCase();
+  // The review and merge check runs first, so a branch or file address that also spells a review or
+  // merge route is still refused under every login. A method the hook can't read (a variable) counts as
+  // POST or PUT here, and the route is also read with its variables and substitutions taken out, so a
+  // variable after the last word (`.../merge$X`) is still read as a merge.
+  const reviewMerge = apiReviewMergeHit(verb, route, args);
+  if (reviewMerge) {
+    if (work && /[$`]/.test(endpoint)) work.apiDynamicWrite = true;
+    return reviewMerge;
+  }
+  // A branch or file write counts as a push: the login check, and main refused (decide). A method the
+  // hook can't read (a variable) counts as a write.
+  if (verb !== 'GET' && verb !== 'HEAD') {
+    const branch = apiWriteBranch(endpoint, fields, input);
+    // 'dynamic' (a review or merge route after a variable) that the check above didn't refuse is unread,
+    // as any other write with a variable endpoint is: the exception is never wider than the block.
+    if (branch !== null) {
+      if (work) work.apiPushes.push({ branch: branch === 'dynamic' || opaque ? '' : branch, route: route.slice(0, 120) });
+      return 'gh api push';
+    }
+  }
+  return null;
+}
+
+// 'gh api review' or 'gh api merge' for a POST or PUT (or a method held in a variable) to a review or
+// merge route, a GraphQL review or merge mutation included; else null.
+function apiReviewMergeHit(verb, route, args) {
+  const unreadVerb = /[$`]/.test(verb);
+  if (verb !== 'POST' && verb !== 'PUT' && !unreadVerb) return null;
   if (route === 'graphql') {
     const m = GRAPHQL_REVIEW_MERGE.exec(args.join(' '));
     return m ? (/review/i.test(m[0]) ? 'gh api review' : 'gh api merge') : null;
   }
-  if (/(^|\/)reviews(\/|$)/.test(route)) return 'gh api review';
-  if (/(^|\/)pulls\/[^/]+\/merge$/.test(route) || /(^|\/)merges$/.test(route) || /(^|\/)ccr\/auto_merge$/.test(route)) return 'gh api merge';
+  const routes = [route];
+  if (/[$`]/.test(route)) routes.push(route.replace(/\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|\$[a-z0-9_]*/gi, ''));
+  for (const r of routes) {
+    if (/(^|\/)reviews(\/|$)/.test(r)) return 'gh api review';
+    if (/(^|\/)pulls\/[^/]*\/merge$/.test(r) || /(^|\/)merges$/.test(r) || /(^|\/)ccr\/auto_merge$/.test(r)) return 'gh api merge';
+  }
   return null;
 }
 
@@ -1263,7 +1425,33 @@ function classifySimpleCommand(words, depth, mode, work) {
   }
   if (prog === 'gh') {
     let j = skipOptions(rest, 0, GH_VALUE_OPTS);
-    if (rest[j] === 'api') return classifyGhApi(rest.slice(j + 1));
+    if (rest[j] === 'api') return classifyGhApi(rest.slice(j + 1), work);
+    // A subcommand the hook can't read (a variable or substitution), or one that isn't gh's own (an
+    // alias or extension may stand for `api`): its arguments are read as gh api's too, so a branch or
+    // file write, or a review or merge, in them still counts (final security check 5 on #979).
+    // Read opaquely (final security check 6 on #979): the alias may supply the method, the body and the
+    // start of the endpoint, so the method counts as unread, every word is tried as the endpoint, any
+    // branch or file address is unread (refused under every login), the words after a later literal
+    // `api` are read the same way, and the whole command goes to the text check. gh matches its own
+    // command names with case kept, so `gh API` is not gh's `api`.
+    if (j < rest.length && (/[$@`]/.test(rest[j]) || !GH_COMMANDS.has(rest[j]))) {
+      if (work) work.apiDynamicWrite = true;
+      let hit = classifyGhApi(rest.slice(j + 1), work, true);
+      for (let k = j + 1; !hit && k < rest.length; k++) {
+        if (rest[k] === 'api') hit = classifyGhApi(rest.slice(k + 1), work, true);
+      }
+      if (hit) return hit;
+      // Whatever else it holds, the alias or extension's own text (its method, endpoint and body, a
+      // branch or file address, a `gh pr merge`) can't be read here, so the call is refused under every
+      // login (review run 8 on #979, issues #1053 and #1038). Refused, not allowed: stricter than before.
+      if (work) work.opaqueGh = String(rest[j]).replace(/[^\x20-\x7e]/g, '').slice(0, 60) || 'a word built by a substitution';
+      return OPAQUE_GH_HIT;
+    }
+    // `gh extension exec <name>` runs an extension by name: as opaque as `gh <name>`.
+    if (['extension', 'extensions', 'ext'].includes(rest[j]) && rest[skipOptions(rest, j + 1, GH_VALUE_OPTS)] === 'exec') {
+      if (work) work.opaqueGh = `${rest[j]} exec`;
+      return OPAQUE_GH_HIT;
+    }
     if (rest[j] !== 'pr') return null;
     j = skipOptions(rest, j + 1, GH_VALUE_OPTS);
     if (rest[j] === 'create' || rest[j] === 'new') return 'gh pr create';
@@ -1326,7 +1514,7 @@ function rawScanAll(command, work) {
       const api = /\bapi\s+/i.exec(args);
       if (api) {
         const [apiArgs] = splitCommands(args.slice(api.index + api[0].length), 0, scanContext(work));
-        const hit = apiArgs && classifyGhApi(apiArgs);
+        const hit = apiArgs && classifyGhApi(apiArgs, work);
         if (hit) hits.push(hit);
       }
     }
@@ -1336,8 +1524,10 @@ function rawScanAll(command, work) {
 // Several guarded commands can share one Bash call (`git push && gh pr merge 5`). A review or merge
 // command wins over a login-dependent one, so an allowed `git push` under an agent login can never
 // let a merge or review in the same call through; otherwise the first hit is returned.
+// A gh alias or extension is refused under every login through work.opaqueGh, so any other hit names the
+// command first (a word-scan hit keeps its note).
 function pickHit(hits) {
-  return hits.find((h) => ALWAYS_BLOCKED.has(h)) || hits[0] || null;
+  return hits.find((h) => ALWAYS_BLOCKED.has(h)) || hits.find((h) => h !== OPAQUE_GH_HIT) || hits[0] || null;
 }
 function rawScan(command) {
   return pickHit(rawScanAll(command, scanWork()));
@@ -1406,6 +1596,9 @@ function psWordScan(text) {
     const mutation = GRAPHQL_REVIEW_MERGE_WORDS.filter((m) => w.has(m));
     if (write && (w.has('reviews') || mutation.some((m) => m.includes('review')))) hits.push('gh api review');
     if (write && (w.has('merge') || w.has('merges') || w.has('auto_merge') || mutation.some((m) => !m.includes('review')))) hits.push('gh api merge');
+    // A branch or file address with any write word (DELETE and PATCH too): the login check.
+    const anyWrite = write || w.has('delete') || w.has('patch') || [...w].some((x) => /^-(?:xdelete|xpatch)$/.test(x));
+    if (anyWrite && ['refs', 'contents', 'branches', 'merge-upstream'].some((x) => w.has(x))) hits.push('gh api push');
   }
   return hits.map((h) => h + PS_WORDS_NOTE);
 }
@@ -1427,6 +1620,16 @@ function scanCommand(command, depth, mode, work) {
     const hit = classifySimpleCommand(words, work.depths.get(words), mode, work);
     if (hit) hits.push(hit);
     if (ALWAYS_BLOCKED.has(hit)) return hit;
+    // A command substitution inside a word stays in it as a `$()` or two-backtick marker, which reads as
+    // unread in a push's or an endpoint's arguments. Bash expands an empty one to nothing, so the same words
+    // are classified again with the markers taken out (`"gh$(true)" pr merge 5` runs `gh pr merge 5`), and
+    // both results count.
+    if (mode === 'bash' && words.some((w) => typeof w === 'string' && (w.includes('$()') || w.includes('``')))) {
+      const bare = words.map((w) => (typeof w === 'string' ? w.split('$()').join('').split('``').join('') : w));
+      const again = classifySimpleCommand(bare, work.depths.get(words), mode, work);
+      if (again) hits.push(again);
+      if (ALWAYS_BLOCKED.has(again)) return again;
+    }
   }
   // When the parser met an unclosed quote the text scan also runs, even if the parse found a
   // login-dependent command, because a review or merge command may be hiding behind the quote.
@@ -1440,6 +1643,7 @@ function scanCommand(command, depth, mode, work) {
     charge(work, 2 * script.length);
     const words = psWordScan(script);
     if (words.includes('git push' + PS_WORDS_NOTE)) work.wordScanPush = true;
+    if (words.includes('gh api push' + PS_WORDS_NOTE)) work.wordScanApiPush = true;
     hits.push(...words);
   }
   return pickHit(hits);
@@ -1715,6 +1919,11 @@ function runAsTextRefusal(match) {
     'separate tool call (put a commit whose message names such a word in an earlier call, or reword it)';
 }
 
+const WORD_SCAN_API_NOTICE =
+  'Account guard: this PowerShell command names a gh api write to a branch or file address that the guard could ' +
+  'not read, so its branch was not checked. If it writes one, write it as a plain `gh api` call with the endpoint ' +
+  'and branch spelled out so the guard can check it; writes to main are refused.';
+
 const WORD_SCAN_PUSH_NOTICE =
   'Account guard: this PowerShell command contains the words "git" and "push" but no push the guard could ' +
   'read, so no push destination was checked. If it pushes, write the push as a plain `git push <remote> <branch>` ' +
@@ -1743,7 +1952,12 @@ function decide(input, getLogin = readGhLogin, sources = {}, work = scanWork()) 
     work.aliasLookup = aliasCwd ? (name, gitOpts) => readAlias(name, gitOpts, aliasCwd) : () => ({ error: 'the hook input has no usable cwd' });
     work.aliasBudget = GIT_ALIAS_LOOKUPS;
     work.aliasCache = new Map();
-    const hit = scanCommand(command, 0, mode, work);
+    let hit = scanCommand(command, 0, mode, work);
+    // A gh api write whose endpoint is a variable, in a command that names a branch or file address: unread.
+    if (work.apiDynamicWrite && (API_BRANCH_TEXT.test(command) || API_BRANCH_TEXT.test(command.replace(/["'\\`]/g, '')))) {
+      work.apiPushes.push({ branch: '', route: 'an endpoint held in a variable' });
+      if (!hit || !ALWAYS_BLOCKED.has(hit)) hit = hit || 'gh api push';
+    }
     if (!hit) return { exitCode: 0, checked: false };
 
     // Review and merge commands are blocked under any login, without calling gh.
@@ -1757,6 +1971,29 @@ function decide(input, getLogin = readGhLogin, sources = {}, work = scanWork()) 
     const login = typeof result?.login === 'string' ? result.login : null;
     if (login?.toLowerCase() === BLOCKED_LOGIN.toLowerCase()) {
       return { exitCode: 2, checked, stderr: `${BLOCK_MESSAGE}\n(Command matched: ${hit}.)` };
+    }
+    // A gh alias or extension (a subcommand that isn't gh's own, or one held in a variable): its own text
+    // can't be read, so the call is refused under every login.
+    if (work.opaqueGh || hit === OPAQUE_GH_HIT) {
+      return { exitCode: 2, checked, stderr: `${BLOCK_PREFIX} gh command refused because "${work.opaqueGh || 'a word'}" is not one of gh's own commands (or is held in a variable), so the alias or extension it may run, and any branch, file, review or merge it writes, can't be read. Run the gh command it stands for, spelled out.` };
+    }
+    // A gh api write to a branch or file address is a push: main is refused under every login, and so
+    // is one whose branch the hook can't read (a variable, a placeholder, a --input body or a file field).
+    for (const write of work.apiPushes) {
+      if (write.branch === '') {
+        return { exitCode: 2, checked, stderr: `${BLOCK_PREFIX} gh api write refused because the address or branch it writes to can't be read (${write.route}); spell the endpoint and the branch out in the command itself, with no variable or substitution.` };
+      }
+      if (write.branch !== false && write.branch.toLowerCase() === 'main') {
+        return { exitCode: 2, checked, stderr: `${BLOCK_PREFIX} gh api write refused because writes to main are blocked, as pushes to main are (${write.route}).` };
+      }
+    }
+    // A branch write named by the PowerShell word scan: refused next to a form that runs text or a program
+    // even when the command also holds a readable write (as a word-scan push is); found by the word scan
+    // alone, otherwise allowed with a notice below.
+    const wordScanApiOnly = work.wordScanApiPush && !work.apiPushes.length;
+    const apiRunsText = work.wordScanApiPush ? runsTextOrProgram(command) : null;
+    if (apiRunsText) {
+      return { exitCode: 2, checked, stderr: `${BLOCK_PREFIX} gh api write refused because the same PowerShell command contains "${apiRunsText}", which can run text or a program, so a branch write in it can't be read. Run the gh api call on its own, with its endpoint and branch spelled out.` };
     }
     // A push the scan saw but couldn't read (found only by the text scan, or next to a git call whose
     // subcommand is a variable) can't have its destination checked: refused visibly.
@@ -1792,6 +2029,9 @@ function decide(input, getLogin = readGhLogin, sources = {}, work = scanWork()) 
         charge: (size) => charge(work, size),
       });
       charge(work);
+    }
+    if (wordScanApiOnly && !work.pushes.length) {
+      return { exitCode: 0, checked, systemMessage: WORD_SCAN_API_NOTICE };
     }
     if (result?.appToken === true) {
       return {
