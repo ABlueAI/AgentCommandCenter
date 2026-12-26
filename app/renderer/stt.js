@@ -15,7 +15,8 @@
 //
 // First use downloads the large-v3-turbo model from Hugging Face (WebGPU fp16 ~1.6 GB;
 // WASM q8 ~1.1 GB) with
-// visible, throttled progress in the Dictate status; Chromium caches it thereafter.
+// visible, throttled progress in the Dictate status; Chromium caches it thereafter. Item 3f: the load
+// starts when recording starts; its progress is held back only until the stop (loadReporter).
 // ES module; exposes a small API on window.ccSTT for the classic app.js.
 
 import { pipeline, env } from '../node_modules/@huggingface/transformers/dist/transformers.min.js';
@@ -55,29 +56,66 @@ let videoBusy = false;
 let videoCancelled = false; // set when the Video Scout pane is closed mid-transcription
 let videoOwner = null;      // the Video Scout pane whose audio is being transcribed
 let busy = false;       // transcribing
+// Item 3f: the last recording whose transcription failed (16 kHz mono Float32 PCM), kept ONLY in
+// this renderer's memory so "Try again" can transcribe it once the speech model loads. It is never
+// written to disk, logged or sent anywhere but the local Whisper pipeline, and is dropped when a
+// new recording starts or the retry succeeds.
+let lastCapture = null;
+let warmFailure = '';
+// Said on every failure that keeps a recording (stt.js status detail and app.js's notice).
+const KEPT_NOTE = 'The recording is kept in memory: press Try again in the control room once the problem is fixed.';   // why the load started at recording time failed (shown if stop fails too)
 let statusCb = null;
 let resultCb = null;
 
-function setStatus(state, detail) { if (statusCb) try { statusCb({ state, detail }); } catch {} }
+// `kept` is true only on the failure that has just kept a recording for Try again (item 3f).
+// `log` is true on a status that isn't an error but must still reach Logs (Codex's finding on bd6dfaa).
+function setStatus(state, detail, kept = false, log = false) { if (statusCb) try { statusCb({ state, detail, kept, log }); } catch {} }
 
 // --- model load (lazy; webgpu -> wasm via the tested bootstrap contract) --------
+// Item 3f: where the running load reports to. The load started at recording time reports nowhere
+// (the recording status stays on screen); a later caller that joins it (the stop, Try again,
+// Video Scout) takes its progress and its WebGPU-to-WASM fallback notice from then on.
+let loadReporter = () => {};
+// Codex's finding on 33c46a7: the load started at recording time reports nowhere, so its WebGPU-to-
+// WASM fallback notice is kept here and said by the next caller (the stop, Try again, Video Scout),
+// even when that load had already finished. Never dropped silently.
+let heldLoadNotice = '';
+const warmReporter = (state, detail) => {
+  if (state === 'loading' && / unavailable — using /.test(detail || '')) heldLoadNotice = detail;
+};
+function takeHeldLoadNotice() { const n = heldLoadNotice; heldLoadNotice = ''; return n; }
 async function ensureModel(reportStatus = setStatus) {
+  if (reportStatus !== warmReporter && heldLoadNotice) reportStatus('loading', heldLoadNotice);
   if (asr) return asr;
+  loadReporter = reportStatus;
   if (loading) return loading;
+  const report = (...args) => loadReporter(...args);
   loading = (async () => {
-    reportStatus('loading', `first use downloads the speech model (WebGPU ${WHISPER_DOWNLOADS.webgpu}; WASM ${WHISPER_DOWNLOADS.wasm})…`);
+    report('loading', `first use downloads the speech model (WebGPU ${WHISPER_DOWNLOADS.webgpu}; WASM ${WHISPER_DOWNLOADS.wasm})…`);
     // createWhisperLoader: webgpu-then-wasm with a VISIBLE fallback status, throttled
     // download progress on both attempts, falsy-result-is-failure, and a combined
     // both-backends error. activeDevice is set only after a pipeline actually resolves.
     const model = await loadWhisper({
-      onStatus: reportStatus,
+      onStatus: report,
       onSelected: (device) => { activeDevice = device; },
     });
     asr = model;
-    reportStatus('loading', `model ready — Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)}`);
+    report('loading', `model ready — Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)}`);
     return asr;
   })();
   try { return await loading; } finally { loading = null; }
+}
+
+// Item 3f: start loading the speech model as soon as recording starts, so the words are not
+// waiting on a 1 GB first download (or a failed one) when Blue stops speaking. Its progress is
+// not shown while recording (the recording status stays on screen). If the load is still running at
+// the stop, the stop joins it and reports its progress and its failure; if it already failed, the
+// stop loads again and reports this reason with its own, so it is never dropped.
+function warmModel() {
+  if (asr || loading) return;
+  warmFailure = '';
+  heldLoadNotice = '';
+  ensureModel(warmReporter).catch((e) => { warmFailure = describeTranscriptionError(e); heldLoadNotice = ''; });
 }
 
 // --- audio helpers ------------------------------------------------------------
@@ -145,6 +183,9 @@ async function start() {
       });
       recorder.start();
       recording = { stream, recorder, chunks, stopped };
+      lastCapture = null;
+      warmFailure = '';
+      warmModel();
     }
   } catch (e) {
     const reason = String((e && e.message) || e).slice(0, 160);
@@ -184,31 +225,98 @@ async function stopAndTranscribe() {
     if (blob.size > 0) {
       const pcm = await toPcm16k(blob);
       const capture = assertUsableCapture(analyzePcm(pcm, 16000));
-      const model = await ensureModel();
       const captureNote = capture.quality === 'clipping'
         ? 'capture clipping detected'
         : `capture ${capture.durationSeconds.toFixed(1)}s`;
-      setStatus('transcribing', `Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)} · ${captureNote}…`);
-      const out = await model(pcm, getWhisperTranscriptionOptions());
-      text = ((out && out.text) || '').trim();
+      // Item 3f: from here a failure is the model's, not the capture's, so the recording is kept.
+      lastCapture = pcm;
+      text = await transcribePcm(pcm, captureNote);
     } else {
       // Nothing was captured, so nothing was recognised: name the capture, not the speech.
       throw new Error('the recorder delivered no audio data; check the selected microphone and try again');
     }
     if (!text) throw new Error('No speech was recognized. Try again.');
   } catch (e) {
-    // Bounded, honest failure. The bootstrap's combined error already names BOTH
-    // attempted backends with their reasons; anything else is a transcription failure.
-    busy = false;
-    setStatus('error', describeTranscriptionError(e));
-    return '';
+    return failTranscription(e);
   }
+  return finishTranscription(text) ? text : '';
+}
+
+// Load the model (or wait for the load started at recording time) and transcribe one capture.
+async function transcribePcm(pcm, captureNote) {
+  if (loading) setStatus('transcribing', 'waiting for the speech model to finish loading…');
+  const model = await ensureModel();
+  // The early load's fallback notice stays on screen for the whole transcription.
+  const fallback = takeHeldLoadNotice();
+  // Codex's finding on bd6dfaa: the load started at recording time failed, but the load at the
+  // stop worked. That first failure is still said, on screen for the whole transcription and in
+  // Logs, never cleared silently.
+  const earlyFailure = warmFailure;
+  warmFailure = '';
+  const early = earlyFailure ? ` · loading the model when recording started failed (${earlyFailure}); it loaded at the stop` : '';
+  if (earlyFailure) setStatus('loading', `loading the model when recording started failed: ${earlyFailure}; it loaded again at the stop`, false, true);
+  setStatus('transcribing', `Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)} · ${captureNote}${fallback ? ` · ${fallback.replace(/…$/, '')}` : ''}${early}…`);
+  const out = await model(pcm, getWhisperTranscriptionOptions());
+  return ((out && out.text) || '').trim();
+}
+
+function failTranscription(e) {
+  // Bounded, honest failure. The bootstrap's combined error already names BOTH
+  // attempted backends with their reasons; anything else is a transcription failure.
   busy = false;
+  // "No speech was recognized" would repeat on a retry, so only a model failure keeps it.
+  if (e && e.message === 'No speech was recognized. Try again.') lastCapture = null;
+  let detail = describeTranscriptionError(e);
+  if (warmFailure && !detail.includes(warmFailure)) detail += ` (Loading the model when recording started also failed: ${warmFailure})`;
+  if (lastCapture) detail += ` ${KEPT_NOTE}`;
+  warmFailure = '';
+  setStatus('error', detail, lastCapture !== null);
+  return '';
+}
+
+// The transcript text goes ONLY to the onResult consumer (app.js delivers it to the locked pane
+// and returns true only when the words reached a pane). It is never logged or included in any
+// status detail from here. Item 3f (Mako main's look at a4e66b0): the kept recording is dropped
+// only after delivery; a refused delivery (the pane closed meanwhile) keeps it for Try again,
+// which then delivers to the pane in focus. Returns whether the words were delivered.
+const DELIVERY_REFUSED = 'The words could not be typed: their pane is no longer open.';
+function finishTranscription(text) {
+  busy = false;
+  warmFailure = '';
+  let delivered = false;
+  if (text && resultCb) {
+    try { delivered = resultCb(text) === true; } catch (e) {
+      setStatus('error', `${DELIVERY_REFUSED} ${describeUnexpectedFailure(e)} ${KEPT_NOTE}`, true);
+      return false;
+    }
+  }
+  if (!delivered) {
+    setStatus('error', `${DELIVERY_REFUSED} ${KEPT_NOTE}`, true);
+    return false;
+  }
+  lastCapture = null;
   setStatus('idle');
-  // The transcript text goes ONLY to the onResult consumer (app.js delivers it to the
-  // locked pane). It is never logged or included in any status detail from here.
-  if (text && resultCb) { try { resultCb(text); } catch {} }
-  return text;
+  return true;
+}
+
+// Item 3f: transcribe the kept recording again (the "Try again" button). Refuses while anything
+// else uses the microphone or Whisper; the result goes to the same onResult consumer.
+async function retryLast() {
+  if (!lastCapture) return { ok: false, reason: 'no recording is kept' };
+  if (starting || recording || busy) return { ok: false, reason: 'dictation is busy' };
+  if (videoBusy) { setStatus('error', VIDEO_BUSY_STATUS); return { ok: false, reason: 'video' }; }
+  busy = true;
+  setStatus('transcribing', 'trying the kept recording again…');
+  let text = '';
+  try {
+    text = await transcribePcm(lastCapture, 'kept recording');
+    if (!text) throw new Error('No speech was recognized. Try again.');
+  } catch (e) {
+    failTranscription(e);
+    return { ok: false, reason: 'failed' };
+  }
+  if (!finishTranscription(text)) return { ok: false, reason: 'not delivered' };
+  return { ok: true };
 }
 
 // Once recording starts, the next press stops, transcribes and emits the text.
@@ -228,7 +336,8 @@ async function transcribeVideoPcm(bytes, onProgress, owner = null) {
   videoOwner = owner;
   try {
     const model = await ensureModel((_state, detail) => onProgress(detail));
-    onProgress(`Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)}`);
+    const fallback = takeHeldLoadNotice(); // already said through onProgress by ensureModel
+    onProgress(`Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)}${fallback ? ` · ${fallback.replace(/…$/, '')}` : ''}`);
     const options = getVideoWhisperOptions(pcm.length);
     const result = await transcribeInWindows(pcm, (window) => model(window, options), () => videoCancelled);
     if (result.cancelled) return { ok: false, error: 'cancelled', detail: 'transcription stopped: the run was cancelled' };
@@ -261,6 +370,8 @@ window.ccSTT = {
   transcribeVideoPcm,
   cancelVideoTranscription,
   toggle,
+  retryLast,
+  hasRetry: () => lastCapture !== null,
   isStarting: () => starting,
   isRecording: () => recording !== null,
   isBusy: () => busy,
