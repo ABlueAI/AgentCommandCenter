@@ -27,6 +27,24 @@ const { OFF_ENV, OFF_ENV_KEY, APPS_PANE_ENV } = require('./connector-launch');
 // for the lane pane main names, as one path receipt-hook.isReceiptFile accepts, and never for a fenced
 // role, Video Scout or the apps pane.
 const { FILE_ENV: RECEIPT_FILE_ENV_KEY, isReceiptFile } = require('./composer/receipt-hook');
+// S80 part 2b: a Composer lane worker's write check (composer/write-hook.js reads these two names:
+// the write route's pipe and the pane's own `lane-writer` token, from composer/write-wiring.js
+// openPane). Reserved for EVERY pane, so no ambient or inherited spelling reaches one; emitted only
+// for the lane pane main names, both or neither, as a pipe name the hook accepts and a token of 64
+// lower-case hex characters, and never for a fenced role, Video Scout or the apps pane. Neither name
+// looks like a credential, so the subprocess scrub leaves them for the hook.
+const { PIPE_ENV: LANE_WRITE_PIPE_ENV_KEY, REF_ENV: LANE_WRITE_REF_ENV_KEY, isWritePipeName } = require('./composer/write-hook');
+const LANE_WRITE_ENV_KEYS = Object.freeze([LANE_WRITE_PIPE_ENV_KEY, LANE_WRITE_REF_ENV_KEY]);
+// S80 part 2b, step 4: a Composer lane worker's own "ask" token (composer/ask-wiring.js openPane),
+// which the lane's --mcp-config hands to the shim. Reserved for EVERY pane; emitted only for the lane
+// pane main names, as 64 lower-case hex characters, never for a fenced role, Video Scout, the apps
+// pane or a pane that also holds the Composer's own token, so one pane never holds both kinds.
+const { ASK_PANE_REF_ENV: LANE_ASK_REF_ENV_KEY, ASK_ENV_NAMES: LANE_ASK_ENV_KEYS, MCP_CONFIG_ENV: LANE_MCP_CONFIG_ENV_KEY } = require('./composer/ask-wiring');
+// S80 part 2b, step 4 (fifth piece): that lane pane's `--mcp-config` text (main.js laneReceiptPart puts
+// it on the role definition as laneMcpConfigArg). Reserved for EVERY pane, so no ambient spelling can
+// add an MCP server to a launch; emitted only together with the ask token above, as a bounded string,
+// so a pane never gets the worker's server without its own token, nor the token without the server.
+const LANE_MCP_CONFIG_MAX = 8000;
 
 // Blue-approved Tier 1 allowlist, 2026-08-25. Matching is ASCII-case-insensitive because every
 // approved name is ASCII and Unicode case folding would admit non-Windows-equivalent aliases. A
@@ -142,7 +160,7 @@ function omitReservedWindowsEnv(baseEnv, reservedNames) {
  * safeStorage supplies no valid key, preventing ambient fallback in both absent-value cases. The
  * controlled-WebFetch mode and page-reader policy names are owned for every pane, emitted or not.
  */
-function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane, laneReceipt }) {
+function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane, laneReceipt, laneWriter, laneAsker }) {
   const mainIssued = { [SUBPROCESS_SCRUB_ENV_KEY]: '1' };
   // S96: apps off, unless this is the apps pane (strictly true, from main's own launch only).
   if (appsPane === true) Object.assign(mainIssued, APPS_PANE_ENV);
@@ -184,6 +202,22 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
   if (fencedRole !== true && videoScout !== true && appsPane !== true && isReceiptFile(receiptFile)) {
     mainIssued[RECEIPT_FILE_ENV_KEY] = receiptFile;
   }
+  const writePipe = laneWriter && typeof laneWriter === 'object' ? laneWriter[LANE_WRITE_PIPE_ENV_KEY] : undefined;
+  const writeRef = laneWriter && typeof laneWriter === 'object' ? laneWriter[LANE_WRITE_REF_ENV_KEY] : undefined;
+  if (fencedRole !== true && videoScout !== true && appsPane !== true
+    && isWritePipeName(writePipe) && typeof writeRef === 'string' && COMPOSER_TOKEN_RE.test(writeRef)) {
+    mainIssued[LANE_WRITE_PIPE_ENV_KEY] = writePipe;
+    mainIssued[LANE_WRITE_REF_ENV_KEY] = writeRef;
+  }
+  const askRef = laneAsker && typeof laneAsker === 'object' ? laneAsker[LANE_ASK_REF_ENV_KEY] : undefined;
+  if (fencedRole !== true && videoScout !== true && appsPane !== true && !(COMPOSER_PANE_REF_ENV_KEY in mainIssued)
+    && typeof askRef === 'string' && COMPOSER_TOKEN_RE.test(askRef)) {
+    mainIssued[LANE_ASK_REF_ENV_KEY] = askRef;
+    const mcpConfigArg = roleDefinition && roleDefinition.laneMcpConfigArg;
+    if (typeof mcpConfigArg === 'string' && mcpConfigArg && mcpConfigArg.length <= LANE_MCP_CONFIG_MAX) {
+      mainIssued[LANE_MCP_CONFIG_ENV_KEY] = mcpConfigArg;
+    }
+  }
   const reservedNames = [...new Set([
     ...Object.keys(mainIssued),
     ...PANE_STATUS_ENV_KEYS,
@@ -194,6 +228,9 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
     ROLE_ARG_ENV, ROLE_SETTINGS_ENV,
     ...COMPOSER_DISPATCH_ENV_KEYS,
     RECEIPT_FILE_ENV_KEY,
+    ...LANE_WRITE_ENV_KEYS,
+    ...LANE_ASK_ENV_KEYS,
+    LANE_MCP_CONFIG_ENV_KEY,
     OFF_ENV_KEY,
     ...(appsPane === true ? Object.keys(APPS_PANE_ENV) : []),
   ])];
@@ -206,10 +243,10 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
  * `fencedRole` is computed in main from the standing predicate:
  *   !opts.videoScout && opts.role && FENCED_ROLES.has(opts.role)
  */
-function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane, laneReceipt }) {
+function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane, laneReceipt, laneWriter, laneAsker }) {
   const source = baseEnv && typeof baseEnv === 'object' ? baseEnv : {};
   const { mainIssued, reservedNames } = buildMainIssuedEnv({
-    videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane, laneReceipt,
+    videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane, laneReceipt, laneWriter, laneAsker,
   });
   // S96: the apps pane starts from the same Tier 1 allowlist as a fenced role (no tokens, no git
   // identity, nothing ambient beyond what Windows and Claude Code need).
@@ -230,6 +267,10 @@ function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv
 const api = {
   PANE_STATUS_ENV_KEYS,
   COMPOSER_DISPATCH_ENV_KEYS,
+  LANE_WRITE_ENV_KEYS,
+  LANE_ASK_ENV_KEYS,
+  LANE_MCP_CONFIG_ENV_KEY,
+  LANE_MCP_CONFIG_MAX,
   FENCED_ENV_ALLOWLIST,
   copyAllowedWindowsEnv,
   omitReservedWindowsEnv,

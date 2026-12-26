@@ -211,8 +211,10 @@ const safePhraseMod = require('./composer/safe-phrase');
 const { createHelloVerifier } = require('./composer/windows-hello');
 const { createLaneLauncher } = require('./composer/lane-launch');
 const { createLanePtyStart } = require('./composer/lane-pty-start');
+const { freshBase: freshLaneBase, isCommitId } = require('./composer/lane-base');
 const { createLanePaneCalls } = require('./composer/lane-pane-calls');
-const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
+const { laneReceiptLaunch, laneWriteHookSettings, withStopHook, withPreToolUseHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
+const { MCP_CONFIG_ENV: LANE_MCP_CONFIG_ENV } = require('./composer/ask-wiring');
 const { workerDenyRules } = require('./composer/dispatch-policy');
 const { createReceiptStore } = require('./composer/receipt-store');
 const { createComposerApp } = require('./composer/composer-app');
@@ -379,7 +381,12 @@ function appsOffDefinition(launch, definition) {
       denyRules: safePhraseMod.PHRASE_DENY_RULES,
     });
     const settingsArg = encodeRoleArg(off.settings);
-    if (settingsArg.length + ((definition && definition.roleArg) || '').length > 24000) return { ok: false, reason: 'apps-off-settings-too-long' };
+    // PowerShell expands each `$env:` into claude's one command line: the role text, these settings and
+    // a lane's `--mcp-config` (S80 part 2b) together stay well under Windows' 32,767-character limit.
+    if (settingsArg.length + ((definition && definition.roleArg) || '').length
+      + ((definition && typeof definition.laneMcpConfigArg === 'string' && definition.laneMcpConfigArg) || '').length > 24000) {
+      return { ok: false, reason: 'apps-off-settings-too-long' };
+    }
     return { ...(definition || { ok: true, roleArg: null }), settingsArg, appsOff: true, appsOffFlags: off.flags.slice() };
   } catch (error) {
     tlog(`pty-start: apps-off settings refused (${boundedDetail((error && error.message) || 'no message')})`);
@@ -453,6 +460,14 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     // config already carries it, and the one `--settings` with the off switches. A role launch without
     // them refuses (command-build-failed), never starts with apps on.
     cmd += appsOffArgs(launch, definition, pageArgs);
+    // S80 part 2b: a Composer lane's worker gets its one Mako server, `mako-worker` (its "ask" tool),
+    // from main.js laneReceiptPart, never a renderer field. `--mcp-config` takes several values, so it
+    // goes after the opening prompt and right before `--settings`, which every Claude Code launch
+    // carries (appsOffArgs throws without it) and which ends its list. Apps off's
+    // `--strict-mcp-config` still lets a server named in the launch's own `--mcp-config` load.
+    if (definition && typeof definition.laneMcpConfigArg === 'string' && definition.laneMcpConfigArg) {
+      cmd += ' --mcp-config $env:' + LANE_MCP_CONFIG_ENV;
+    }
     if (definition && definition.roleArg) cmd += ' --agents $env:' + ROLE_ARG_ENV;
     if (definition && definition.settingsArg) cmd += ' --settings $env:' + ROLE_SETTINGS_ENV;
     const prefix = launch?.fenced === true && launch.role === 'web-scout' ? webScoutFenceLogPrefix() : '';
@@ -2006,15 +2021,27 @@ ipcMain.handle('new-agent', async (e, req) => {
     if (!agentRecordsMod.PROVIDERS.includes(req.provider)) return refuse('unknown agent CLI.');
     provider = req.provider;
   }
-  const id = agentStorage.makeAgentId();
-  const taskCheck = validateTask(id);
-  if (!taskCheck.ok || !agentStorage.isAgentId(id)) return refuse(`internal error: generated id refused (${taskCheck.error || 'bad id'}).`);
   // S73's own message for each reason a repository is not known (settings, projects folder, not a
   // repository), then #330's canonical repository-root authorization, whose real path is used.
   const known = knownRepo(req.repo);
   if (!known.ok) return refuse(known.error);
   const repo = launcherAuthorizer.authorize(known.repo, { repoRootsOnly: true });
   if (!repo.ok) return refuse(repo.reason);
+  return makeAgentWorktree(repo, { name, taskText, provider }, refuse);
+});
+
+// The one path that makes an agent's worktree (#330, S73): the New agent dialog's handler above, and
+// a Composer lane's pane (S80 part 2b, makeLaneWorktree below), so both get the same generated id,
+// Mako's own worktree folder, new-agent.ps1, the check against `git worktree list` and a record.
+// `repo` is launcherAuthorizer's answer for a repository root; `refuse(reason, detail)` answers.
+async function makeAgentWorktree(repo, { name, taskText, provider, base }, refuse) {
+  // S80 part 2c (e): a Composer lane passes the commit it starts from (composer/lane-base.js); the
+  // New agent dialog passes none, so new-agent.ps1 keeps its own default. Only a full commit id is
+  // handed on, so nothing else ever reaches the script as -Base.
+  if (base !== undefined && !isCommitId(base)) return refuse('worktree-base-invalid');
+  const id = agentStorage.makeAgentId();
+  const taskCheck = validateTask(id);
+  if (!taskCheck.ok || !agentStorage.isAgentId(id)) return refuse(`internal error: generated id refused (${taskCheck.error || 'bad id'}).`);
   let settings;
   try { settings = loadSettings(); } catch (error) { return refuse((error && error.message) || 'settings unreadable.'); }
   const rootRes = agentWorktreeRoot(settings);
@@ -2032,6 +2059,7 @@ ipcMain.handle('new-agent', async (e, req) => {
   try {
     await runHelper('powershell', [
       '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', id, '-WorktreePath', worktree, '-GitExe', helpers.path('git'),
+      ...(base !== undefined ? ['-Base', base] : []),
     ], { cwd: repo.dir, windowsHide: true });
   } catch (error) {
     return refuse('worktree-creation-failed',
@@ -2069,7 +2097,7 @@ ipcMain.handle('new-agent', async (e, req) => {
   }
   tlog('new-agent: END ok');
   return warning ? { ok: true, worktree: tree, branch, id, warning } : { ok: true, worktree: tree, branch, id };
-});
+}
 
 // Tear down an agent's worktree (branch is preserved by the script).
 handleTrustedIpc('remove-agent', async (req) => {
@@ -3446,16 +3474,43 @@ const lanePaneCalls = createLanePaneCalls({
 });
 const lanePtyStart = createLanePtyStart({
   lanes,
-  onStarted: (paneId, fields) => lanePaneCalls.noteLanePane(paneId, fields),
+  onStarted: (paneId, fields, where) => lanePaneCalls.noteLanePane(paneId, fields, where),
   senderRefusal: (e) => ipcSenderRefusal('pty-start', e),
   repoDir: (name) => (railRepoNames().includes(name) ? path.join(loadSettings().projectsRoot, name) : null),
   validRoles: VALID_ROLES,
   fencedRoles: FENCED_ROLES,
   start: startPtyPane,
-  // Per-lane worktrees come with S80 part 2b; until then every lane is refused by name.
-  worktrees: false,
+  // S80 part 2b: each lane's pane starts in its own new worktree, never the shared checkout.
+  makeWorktree: makeLaneWorktree,
+  // S80 part 2b: the lane runs at Blue's stored authority level (S10), read in main, never sent by
+  // the renderer; pty-start's applyAuthority turns it into the permission mode as for any pane.
+  authorityLevel: () => loadSettings().authority,
   log: (line) => tlog(line, 'error'),
 });
+// S80 part 2b: a Composer lane's own git worktree, made by the New agent dialog's path
+// (makeAgentWorktree), so it shows in the agent list with its name, and Remove takes it away as it
+// does any agent Mako made (issue #405). `repoDir` is the rail repository's folder from main's own
+// lookup (lane-pty-opts.js); it is checked again as a known repository and authorized as a root.
+// The answer is { ok: true, dir } or { ok: false, reason }, whose reason lane-pty-start.js logs.
+async function makeLaneWorktree(repoDir, fields) {
+  const known = knownRepo(repoDir);
+  if (!known.ok) return { ok: false, reason: known.code || 'unknown-repo' };
+  const repo = launcherAuthorizer.authorize(known.repo, { repoRootsOnly: true });
+  if (!repo.ok) return { ok: false, reason: repo.reason };
+  // S80 part 2c (e): the lane starts from its remote's default branch, fetched now, never from the
+  // local copy. A remote that can't be read or fetched refuses the lane with its reason.
+  const fresh = await freshLaneBase((args) => runHelper('git', args,
+    { cwd: repo.dir, windowsHide: true, timeout: 60000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }));
+  if (!fresh.ok) {
+    refuseLaunch('Composer lane worktree', fresh.reason, boundedDetail(fresh.detail));
+    return { ok: false, reason: fresh.reason };
+  }
+  tlog(`[composer] lane ${fields && typeof fields.lane_id === 'string' ? fields.lane_id : '?'} starts from origin/${fresh.branch} at ${fresh.commit.slice(0, 12)}`);
+  const label = validateDisplayName(`Composer lane ${fields && typeof fields.lane_id === 'string' ? fields.lane_id : ''}`.trim());
+  const made = await makeAgentWorktree(repo, { name: label.ok ? label.name : null, taskText: null, provider: 'claude', base: fresh.commit },
+    (reason, detail) => refuseLaunch('Composer lane worktree', reason, detail));
+  return made && made.ok ? { ok: true, dir: made.worktree } : { ok: false, reason: (made && made.error) || 'worktree-creation-failed' };
+}
 // S80 part 2, step 3c: the one Composer, built from the launcher above (composer/composer-app.js):
 // LLM Guard on the injection detector and the masker, the dispatch core with `launch: lanes.launch`,
 // and the dispatch pipe serving only that core. Nothing builds or starts it at Mako's start-up:
@@ -3489,9 +3544,40 @@ function receiptHookPath() {
   receiptHookCopy = file;
   return file;
 }
+// S80 part 2b, step 3c: the lane worker's PreToolUse write check (composer/write-hook.js), read once
+// at start-up and run from its own copy in user data, exactly as the receipt hook is. Missing or
+// unreadable: every lane's launch refuses visibly (lane-receipt-failed, with the reason in Logs).
+const WRITE_HOOK = path.join(__dirname, 'composer', 'write-hook.js');
+let writeHookSource = null;
+let writeHookSourceError = null;
+try { writeHookSource = fs.readFileSync(WRITE_HOOK); }
+catch (error) { writeHookSourceError = (error && error.code) || 'error'; }
+let writeHookCopy = null;
+function writeHookPath() {
+  // Reused only while its bytes are still the ones read at start-up (review run 1 on #917): a copy
+  // changed or replaced in user data after an earlier lane is never handed to a later one.
+  if (writeHookCopy && writeHookSource) {
+    let same = false;
+    try { same = fs.readFileSync(writeHookCopy).equals(writeHookSource); } catch { same = false; }
+    if (same) return writeHookCopy;
+    tlog(`[composer] the write hook's copy ${writeHookCopy} changed or is gone; a fresh copy is made`, 'error');
+    writeHookCopy = null;
+  }
+  if (!writeHookSource || !writeHookSource.length) throw new Error(`write-hook.js could not be read at start-up (${writeHookSourceError || 'empty'})`);
+  const dir = path.join(app.getPath('userData'), 'mako-write-hook');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `write-hook-${crypto.randomBytes(8).toString('hex')}.js`);
+  fs.writeFileSync(file, writeHookSource, { flag: 'wx' });
+  writeHookCopy = file;
+  return file;
+}
+// S80 part 2b: the dispatch shim a lane worker's `mako-worker` server runs. Mako runs from its source
+// folder, so Claude Code's node can read it there (it loads dispatch-pipe.js and the MCP SDK beside
+// it, so it can't run from a lone copy in user data as the hooks do).
+const DISPATCH_SHIM = path.join(__dirname, 'composer', 'dispatch-shim.js');
 // startPtyPane's receipt part: for a lane's pane only (an unfenced role pane with a tier), the role
-// definition with the receipt Stop hook and the tier's worker deny rules added to its one --settings
-// (every hook and rule already there kept) and the
+// definition with the receipt Stop hook, the write check's PreToolUse hook (S80 part 2b) and the
+// tier's worker deny rules added to its one --settings (every hook and rule already there kept) and the
 // pane's MAKO_RECEIPT_FILE for buildPtyEnv. A record left from an earlier run under the same pane id
 // is removed first. Any other pane gets its definition back unchanged and no receipt file.
 function laneReceiptPart(lane, launch, id, definition) {
@@ -3507,10 +3593,18 @@ function laneReceiptPart(lane, launch, id, definition) {
     try { fs.unlinkSync(r.file); } catch (error) { if (!error || error.code !== 'ENOENT') throw error; }
     // The lane's tier picks its worker's deny rules (dispatch-policy.js workerDenyRules): the
     // safe-phrase file for every tier, and the sensitive paths for Tier 1 and 2.
+    // S80 part 2b: the write check's hook goes into the same settings; its token is minted later in
+    // startPtyPane (laneWriter), once the launch can no longer be refused before the spawn.
     const settings = withDenyRules(
-      withStopHook(definition && definition.settings ? definition.settings : undefined, r.settings),
+      withPreToolUseHook(
+        withStopHook(definition && definition.settings ? definition.settings : undefined, r.settings),
+        laneWriteHookSettings({ nodePath: node.exe, hookPath: writeHookPath() })),
       workerDenyRules(lane.tier));
-    return { ok: true, definition: { ...(definition || { ok: true, roleArg: null }), settings }, env: r.env };
+    // S80 part 2b, step 4: the worker's `--mcp-config` (ask-wiring.js workerMcpConfig): the dispatch
+    // shim, started from Node's full path, on the workers' ask listener's pipe, with no token in it.
+    // It throws before the Composer has started, which refuses the lane here.
+    const laneMcpConfigArg = encodeRoleArg(composerApp.workerMcpConfig({ nodePath: node.exe, shimPath: DISPATCH_SHIM }));
+    return { ok: true, definition: { ...(definition || { ok: true, roleArg: null }), settings, laneMcpConfigArg }, env: r.env };
   } catch (error) {
     tlog(`[composer] lane receipt refused: ${boundedDetail(`${(error && error.name) || 'Error'}: ${(error && error.message) || 'no message'}`)}`, 'error');
     return { ok: false, reason: 'lane-receipt-failed' };
@@ -3541,6 +3635,8 @@ const composerApp = createComposerApp({
     : null),
   getSafePhrase,
   paneCalls: { write: lanePaneCalls.write, status: lanePaneCalls.status, readReceipt: lanePaneCalls.readReceipt },
+  // S80 part 2b: each lane pane's own worktree, so a worker's write is checked against it.
+  worktreeOf: (paneId) => lanePaneCalls.worktreeOf(paneId),
   launch: (req) => lanes.launch(req),
   mintSessionId: () => crypto.randomUUID(),
   fencedRoles: FENCED_ROLES,
@@ -3967,6 +4063,25 @@ function startPtyPane(e, opts, id, lane) {
     }
     if (run) args.push('-Command', run);
   }
+  // S80 part 2b, step 3c: a lane's pane gets its own write token for the PreToolUse write check that
+  // laneReceiptPart put in its settings. Without one every write the worker tries is blocked, so the
+  // launch refuses instead, and hands back the admission claim as a failed spawn does.
+  const laneWriter = lane ? composerApp.openLaneWriter(id) : null;
+  if (laneWriter && laneWriter.ok !== true) {
+    closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
+    return refuseLaunch('Pane launch', 'lane-writer-refused',
+      boundedDetail(`${laneWriter.reason || 'no reason'}: ${laneWriter.detail || 'no detail'}`));
+  }
+  // S80 part 2b, step 4: and its own "ask" token, so its worker can put a question to Blue as a card
+  // through the workers' ask listener (ask-wiring.js). Without one the lane refuses, handing back
+  // both the write token and the admission claim.
+  const laneAsker = lane ? composerApp.openLaneAsker(id) : null;
+  if (laneAsker && laneAsker.ok !== true) {
+    composerApp.closeLaneWriter(id);
+    closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
+    return refuseLaunch('Pane launch', 'lane-asker-refused',
+      boundedDetail(`${laneAsker.reason || 'no reason'}: ${laneAsker.detail || 'no detail'}`));
+  }
 
   // PRODUCTION PANE STATUS — enroll this pane and carry its per-pane token into the PTY environment.
   // This is the ONLY place a token leaves main: Claude Code inherits it, and hands it to the reporter,
@@ -4008,6 +4123,8 @@ function startPtyPane(e, opts, id, lane) {
     agentGitToken,
     roleDefinition: definition,
     laneReceipt: laneReceipt.env,
+    laneWriter: laneWriter ? laneWriter.env : undefined,
+    laneAsker: laneAsker ? laneAsker.env : undefined,
   });
   let p;
   const envMode = fencedRole ? 'fenced-tier-1' : 'unfenced-current';
@@ -4036,6 +4153,9 @@ function startPtyPane(e, opts, id, lane) {
     // CLASSIC layout a failed start only logs, so the slot stayed bound to a pane with no process and
     // every later Claude pane silently got no status until the app restarted.
     paneStatus.releasePane(id);
+    // S80 part 2b: no worker will hold the lane's write token, so it stops working now.
+    if (laneWriter) composerApp.closeLaneWriter(id);
+    if (laneAsker) composerApp.closeLaneAsker(id);
     // A durable pre-spawn claim exists but no process does. Close the run and void its remainder; the
     // already-persisted claim is never transferred to another pane.
     closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
@@ -4098,6 +4218,10 @@ function startPtyPane(e, opts, id, lane) {
     if (claudeSessionId) stopPaneSession(id, sessionMemoryMod.STOP_REASON.EXITED, claudeSessionId);
     // PANE STATUS: publish `exited` first, while the pane is still addressable, then revoke its token.
     paneStatus.notePaneExit(id);
+    // S80 part 2b: the lane worker is gone, so its write token is revoked with it.
+    if (laneWriter) composerApp.closeLaneWriter(id);
+    // Its ask token too, which also closes any question it left open.
+    if (laneAsker) composerApp.closeLaneAsker(id);
     // The controlled pane's process is gone: close the run. Any unused allowance is VOIDED here and is
     // never transferred to another pane. Consumed admissions stay consumed.
     if (admissionEnabled && admissionBudget.enabled) admissionBudget.notePaneExit(id);
@@ -4172,6 +4296,10 @@ function retirePtyPane(id, stopReason) {
   startedPaneIds.delete(id);
   // S96: an apps pane's list goes at once, so the guard refuses any call still in flight.
   releaseAppsPane(id);
+  // S80 part 2b: a lane pane's write token goes too (false, and nothing done, for any other pane).
+  composerApp.closeLaneWriter(id);
+  // And its ask token, with any question it left open (false, and nothing done, for any other pane).
+  composerApp.closeLaneAsker(id);
   const p = ptys.get(id);
   // S06: kill the pane's process tree first (taskkill /T needs the live shell), then pty.kill().
   if (p) {

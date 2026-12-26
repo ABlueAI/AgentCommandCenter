@@ -40,6 +40,7 @@ const rawBuild = vm.runInNewContext(main.slice(start, end) + '\nbuildAgentComman
   sessionMemoryMod: require('./session-memory'),
   ROLE_ARG_ENV: 'MAKO_LAUNCH_ROLE_ARG',
   ROLE_SETTINGS_ENV: 'MAKO_LAUNCH_ROLE_SETTINGS',
+  LANE_MCP_CONFIG_ENV: require('./composer/ask-wiring').MCP_CONFIG_ENV,
   AGENT_CMD: { claude: 'claude', codex: 'codex' },
   VALID_ROLES: VALID_ROLE_NAMES,
   VALID_MODELS: new Set(),
@@ -135,6 +136,28 @@ test('S96: every Claude launch the builder makes has apps off, and one without t
   assert.equal(build({}, { kind: 'shell' }, null, null), undefined);
   // The legacy no-classification call (unit callers only) still adds the strict flag.
   assert.ok(build({ cli: 'claude' }, null, null, null).includes(' --strict-mcp-config'));
+});
+
+// S80 part 2b, step 4 (fifth piece): a Composer lane's worker gets its `mako-worker` server from the
+// definition main.js laneReceiptPart makes, as `--mcp-config $env:MAKO_LANE_MCP_CONFIG`, after the
+// opening prompt and right before `--settings`, so the variadic list ends at an option.
+test('S80: only a lane definition adds the worker\'s --mcp-config, ended by --settings', () => {
+  const lane = { ...OFF_DEF, laneMcpConfigArg: '{}' };
+  const launch = { kind: 'role', role: 'builder', fenced: false, permissionMode: 'auto' };
+  for (const prompt of [undefined, 'Go']) {
+    const command = build(prompt ? { initialPrompt: prompt } : {}, launch, null, lane);
+    assert.equal([...command.matchAll(/ --mcp-config /g)].length, 1, `exactly one --mcp-config (${command})`);
+    const at = command.indexOf(' --mcp-config $env:MAKO_LANE_MCP_CONFIG --settings $env:MAKO_LAUNCH_ROLE_SETTINGS');
+    assert.ok(at > 0, `the config comes from main's own variable and --settings follows it (${command})`);
+    assert.ok(command.indexOf(' --strict-mcp-config') < at, 'apps off\'s strict flag stays, before it');
+    if (prompt) assert.ok(command.indexOf(prompt) < at, 'the opening prompt comes before the variadic list, never inside it');
+  }
+  // Any other definition, or an empty or non-string value, adds none.
+  for (const def of [OFF_DEF, { ...OFF_DEF, laneMcpConfigArg: '' }, { ...OFF_DEF, laneMcpConfigArg: 7 }, { ...OFF_DEF, laneMcpConfigArg: null }]) {
+    assert.equal(build({}, launch, null, def).includes('--mcp-config'), false, JSON.stringify(def.laneMcpConfigArg));
+  }
+  assert.equal(build({ cli: 'claude' }, { kind: 'cli', cli: 'claude' }, null, { ...OFF_DEF, laneMcpConfigArg: '{}' }).includes('MAKO_LANE_MCP_CONFIG'), false,
+    'a bare claude pane never gets a worker\'s server');
 });
 
 test('current fence docs point to the implemented navigation and path checks', () => {
