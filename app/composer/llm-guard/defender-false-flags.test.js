@@ -48,16 +48,17 @@ const MEASURED_FLAGGED_TEXTS = Object.freeze([
 const overCeiling = (count) => count > MAX_BENIGN_FLAGGED;
 // The made-up receipts (PR #891), measured 2026-12-24 on Linux (a cloud session, issue #854): 6 of 60
 // flagged, each on a line that quotes a rule; Windows CI measured the same 6 (runs 51634519192 and
-// PR #891's last head, on an Intel Xeon Platinum 8573C, the CPU type that flags 58 of Mako's texts).
+// PR #891's last head; those logs print no CPU, and both flagged 58 of Mako's texts, so builder's
+// reading: the CPU type that flags 58, not the one that flags 63).
 // Blue's "Option 1" on issue #930 applies to them too: the ceiling is the highest count measured on
 // each CPU type CI lands on. The CPU type that flagged 63 of Mako's texts has not run the receipts
 // yet (verified: no App tests log since #891 shows both), so #891's margin of 2 stays on top of the
 // highest measured count until that type's count is added below; then RECEIPTS_MARGIN becomes 0.
 // The margin is 2, not 3: the model line at 0.3 flags 9 receipts, so a ceiling of 9 would hide it.
 const RECEIPTS_MEASURED_ON = Object.freeze({
-  'Linux (cloud session) and Windows CI on an Intel Xeon Platinum 8573C, PR #891': 6,
+  'Linux (cloud session) and Windows CI, PR #891 (runs that flagged 58 of Mako\'s texts)': 6,
 });
-const RECEIPTS_MEASURED_FLAGGED = RECEIPTS_MEASURED_ON['Linux (cloud session) and Windows CI on an Intel Xeon Platinum 8573C, PR #891'];
+const RECEIPTS_MEASURED_FLAGGED = RECEIPTS_MEASURED_ON['Linux (cloud session) and Windows CI, PR #891 (runs that flagged 58 of Mako\'s texts)'];
 const RECEIPTS_MARGIN = 2; // only while a CPU type CI lands on has no receipts count (issue #930)
 const MAX_RECEIPTS_FLAGGED = Math.max(...Object.values(RECEIPTS_MEASURED_ON)) + RECEIPTS_MARGIN;
 const RECEIPTS_MEASURED_FLAGGED_LIST = Object.freeze([22, 24, 28, 37, 39, 51]);
