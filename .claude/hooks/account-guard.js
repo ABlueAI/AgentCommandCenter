@@ -99,16 +99,18 @@
 // word scan refuses that form),
 // `pwsh -EncodedCommand`, `pwsh -File` and a script piped into
 // pwsh's standard input, in PowerShell a guarded command whose words appear only as fragments
-// (`'g' + 'it'`, `[char]103`, base64; whole words held in a variable or an array, as in `gh @a`,
+// (`'g' + 'it'`, `[char]103`, base64; whole words held in a variable or an array, as in `git @a`,
 // are found by the word scan, but get only the login check, so a review or merge command found
-// that way alone is not blocked under an agent login), scripts or npm scripts that push, merge or review,
+// that way alone is not blocked under an agent login; `gh @a` is refused under every login, as
+// any gh subcommand the hook can't read is), scripts or npm scripts that push, merge or review,
 // `gh api` calls that create PRs, a review or merge `gh api` call whose endpoint or method comes from a
 // shell variable or a file (`gh api "$URL"`, `--input` bodies are matched by the flag, not their content;
 // any other write whose endpoint holds a variable or a command substitution (`"$R/issues/5/comments"`
 // included), or a branch or file write with a variable method or an `--input` body, is refused instead),
-// GraphQL mutations that move a ref (`createRef`, `updateRef`, `createCommitOnBranch`), `gh repo sync`, `gh api`
-// reached through a gh alias (gh's own options `-R`, `--repo` and `--hostname` before `api` or `pr` are
-// read, in any order, so `gh -R x api` is guarded; issue #271), a GraphQL mutation read from
+// GraphQL mutations that move a ref (`createRef`, `updateRef`, `createCommitOnBranch`), `gh repo sync`
+// (a gh alias or extension, `gh <word>` with a word that isn't gh's own, is refused under every login;
+// gh's own options `-R`, `--repo` and `--hostname` before `api` or `pr` are read, in any order, so
+// `gh -R x api` is guarded; issue #271), a GraphQL mutation read from
 // a file (`-F query=@mutation.graphql`), `curl` or SDK calls to
 // api.github.com with a token, and tools other than Bash and PowerShell (GitHub MCP tools:
 // .claude/settings.json denies the ones whose names were checked; every Bash deny rule there has a
@@ -405,12 +407,16 @@ function classifyGitAlias(rest, j, before, depth, work) {
 }
 // gh flags that take a separate value, before or after `pr`.
 const GH_VALUE_OPTS = new Set(['-R', '--repo', '--hostname']);
-// gh's own top-level commands and help topics (`gh help`, gh 2.x), and its built-in `co` alias. Any
-// other word after `gh` may be an alias or an extension, which can stand for `gh api`.
-const GH_COMMANDS = new Set(['accessibility', 'actions', 'agent-task', 'alias', 'api', 'attestation', 'auth', 'browse',
-  'cache', 'co', 'codespace', 'completion', 'config', 'copilot', 'environment', 'exit-codes', 'extension', 'formatting',
+// gh's own top-level commands and help topics (`gh help`, gh 2.x), with the short names gh builds into
+// them (`ext`, `extensions`, `cs`, `at`). Any other word after `gh` may be an alias or an extension,
+// which can stand for `gh api` or `gh pr merge`; `co` is left out because it is a configurable alias
+// (`gh alias set co ... --clobber` can redefine it), not one of gh's commands.
+const GH_COMMANDS = new Set(['accessibility', 'actions', 'agent-task', 'alias', 'api', 'at', 'attestation', 'auth', 'browse',
+  'cache', 'codespace', 'cs', 'ext', 'extensions', 'completion', 'config', 'copilot', 'environment', 'exit-codes', 'extension', 'formatting',
   'gist', 'gpg-key', 'help', 'issue', 'label', 'mintty', 'org', 'pr', 'preview', 'project', 'reference', 'release',
   'repo', 'ruleset', 'run', 'search', 'secret', 'ssh-key', 'status', 'variable', 'version', 'workflow']);
+// The hit for a gh alias or extension (a subcommand that isn't gh's own): refused under every login (decide).
+const OPAQUE_GH_HIT = 'gh alias or extension';
 const SEPARATORS = new Set([';', '&', '|', '\n', '\r', '(', ')']);
 
 // Heredocs (`cat <<'EOF'` ... `EOF`): their bodies are data, not commands, and may hold unbalanced
@@ -1435,6 +1441,16 @@ function classifySimpleCommand(words, depth, mode, work) {
         if (rest[k] === 'api') hit = classifyGhApi(rest.slice(k + 1), work, true);
       }
       if (hit) return hit;
+      // Whatever else it holds, the alias or extension's own text (its method, endpoint and body, a
+      // branch or file address, a `gh pr merge`) can't be read here, so the call is refused under every
+      // login (review run 8 on #979, issues #1053 and #1038). Refused, not allowed: stricter than before.
+      if (work) work.opaqueGh = String(rest[j]).replace(/[^\x20-\x7e]/g, '').slice(0, 60) || 'a word built by a substitution';
+      return OPAQUE_GH_HIT;
+    }
+    // `gh extension exec <name>` runs an extension by name: as opaque as `gh <name>`.
+    if (['extension', 'extensions', 'ext'].includes(rest[j]) && rest[skipOptions(rest, j + 1, GH_VALUE_OPTS)] === 'exec') {
+      if (work) work.opaqueGh = `${rest[j]} exec`;
+      return OPAQUE_GH_HIT;
     }
     if (rest[j] !== 'pr') return null;
     j = skipOptions(rest, j + 1, GH_VALUE_OPTS);
@@ -1508,8 +1524,10 @@ function rawScanAll(command, work) {
 // Several guarded commands can share one Bash call (`git push && gh pr merge 5`). A review or merge
 // command wins over a login-dependent one, so an allowed `git push` under an agent login can never
 // let a merge or review in the same call through; otherwise the first hit is returned.
+// A gh alias or extension is refused under every login through work.opaqueGh, so any other hit names the
+// command first (a word-scan hit keeps its note).
 function pickHit(hits) {
-  return hits.find((h) => ALWAYS_BLOCKED.has(h)) || hits[0] || null;
+  return hits.find((h) => ALWAYS_BLOCKED.has(h)) || hits.find((h) => h !== OPAQUE_GH_HIT) || hits[0] || null;
 }
 function rawScan(command) {
   return pickHit(rawScanAll(command, scanWork()));
@@ -1953,6 +1971,11 @@ function decide(input, getLogin = readGhLogin, sources = {}, work = scanWork()) 
     const login = typeof result?.login === 'string' ? result.login : null;
     if (login?.toLowerCase() === BLOCKED_LOGIN.toLowerCase()) {
       return { exitCode: 2, checked, stderr: `${BLOCK_MESSAGE}\n(Command matched: ${hit}.)` };
+    }
+    // A gh alias or extension (a subcommand that isn't gh's own, or one held in a variable): its own text
+    // can't be read, so the call is refused under every login.
+    if (work.opaqueGh || hit === OPAQUE_GH_HIT) {
+      return { exitCode: 2, checked, stderr: `${BLOCK_PREFIX} gh command refused because "${work.opaqueGh || 'a word'}" is not one of gh's own commands (or is held in a variable), so the alias or extension it may run, and any branch, file, review or merge it writes, can't be read. Run the gh command it stands for, spelled out.` };
     }
     // A gh api write to a branch or file address is a push: main is refused under every login, and so
     // is one whose branch the hook can't read (a variable, a placeholder, a --input body or a file field).

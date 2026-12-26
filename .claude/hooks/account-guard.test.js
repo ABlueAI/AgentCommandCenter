@@ -1152,7 +1152,11 @@ process.stdout.write('\npush destinations (review run 1 on #324)\n');
     // allowed with a visible notice. The other word-scan hits still get only the login check.
     const wordPushOk = (v) => (v.exitCode === 2 && /form the guard cannot read/.test(v.stderr || ''))
       || (v.exitCode === 0 && /no push destination was checked/.test(v.systemMessage || ''));
-    if (want === W('git push')
+    // Review run 8 on #979 (deliberate change): `gh @a` is a gh subcommand the hook can't read, so it is
+    // refused under every login.
+    const opaqueGh = /\bgh @/.test(cmd);
+    if (opaqueGh ? agentV.exitCode === 2 && /is not one of gh's own commands/.test(agentV.stderr || '')
+      : want === W('git push')
       ? wordPushOk(agentV)
       : agentV.exitCode === 0 && !agentV.stderr && !agentV.systemMessage) wordsAgent++;
   }
@@ -1818,9 +1822,30 @@ process.stdout.write('\ngh api writes to a branch or file address count as a pus
     const v = guard.decide(bash(cmd), agent);
     assert(v.exitCode === 2 && v.checked === false, `${JSON.stringify(cmd)}: refused as a review or merge`);
   }
-  // gh's own commands, and opaque calls that name no branch or file address, are left alone.
-  for (const cmd of ['gh repo view o/r', 'gh run list -L 5', 'gh issue list --label x', 'gh release view v1', 'gh myext --help', 'gh $X repos/o/r/issues/5/comments -f body=x', 'gh Repo view', 'gh myext list --limit 5']) {
+  // gh's own commands, and the short names gh builds into them, are left alone.
+  for (const cmd of ['gh repo view o/r', 'gh run list -L 5', 'gh issue list --label x', 'gh release view v1', 'gh ext list', 'gh extension list', 'gh extensions list', 'gh cs list', 'gh at verify a.tgz -R o/r', 'gh -R o/r issue view 5', 'gh --version']) {
     assert(guard.findGuardedCommand(cmd) === null, `${JSON.stringify(cmd)} -> not guarded`);
+  }
+  // Review run 8 on #979 (issues #1053 and #1038): an alias or extension's own text can't be read, so a
+  // gh subcommand that isn't gh's own (or one held in a variable) is refused under every login, even
+  // when its visible words name no branch, file, review or merge. `co` is a configurable alias, and
+  // `gh extension exec` runs an extension by name.
+  for (const cmd of ['gh myext --help', 'gh $X repos/o/r/issues/5/comments -f body=x', 'gh Repo view', 'gh myext list --limit 5',
+    'gh myalias 5', 'gh myalias', 'gh -R o/r myalias 5', 'gh co 5', 'gh "$X" 5', 'gh $(printf x) 5',
+    'gh extension exec myext 5', 'gh ext exec myext', 'gh extensions -R o/r exec myext']) {
+    assert(guard.findGuardedCommand(cmd) === 'gh alias or extension', `${JSON.stringify(cmd)} -> guarded (opaque gh subcommand)`);
+    for (const login of ['ABlueAgent', 'mako-agents[bot]', 'someone-else']) {
+      const v = guard.decide(bash(cmd), () => ({ login }));
+      assert(v.exitCode === 2 && /is not one of gh's own commands/.test(v.stderr), `${JSON.stringify(cmd)}: refused under ${login} (opaque gh subcommand)`);
+    }
+    const app = guard.decide(bash(cmd), () => ({ appToken: true }));
+    assert(app.exitCode === 2 && /is not one of gh's own commands/.test(app.stderr), `${JSON.stringify(cmd)}: refused with an App token too`);
+    assert(guard.decide(bash(cmd), blue).exitCode === 2, `${JSON.stringify(cmd)}: blocked under ABlueAI`);
+  }
+  // In PowerShell too.
+  for (const cmd of ['gh myalias 5', 'gh co 5', 'gh ext exec myext']) {
+    const v = guard.decide(pwsh(cmd), agent);
+    assert(v.exitCode === 2 && /is not one of gh's own commands/.test(v.stderr), `${JSON.stringify(cmd)}: refused under ABlueAgent (PowerShell)`);
   }
   {
     const v = guard.decide(bash('gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=1'), () => ({ error: 'gh is not installed or not on PATH' }));
