@@ -68,6 +68,20 @@ const CEILING = Object.freeze([
     // No Canva tool carries an argument rule, so a Canva tool in a list must have none.
     requiredArgs: Object.freeze([]),
   }),
+  Object.freeze({
+    id: 'google-calendar',
+    serverName: 'claude.ai Google Calendar',
+    source: 'claudeai',
+    // Read only: Calendar has no draft tool.
+    tools: Object.freeze([
+      'mcp__claude_ai_Google_Calendar__list_calendars',
+      'mcp__claude_ai_Google_Calendar__list_events',
+      'mcp__claude_ai_Google_Calendar__search_events',
+      'mcp__claude_ai_Google_Calendar__get_event',
+      'mcp__claude_ai_Google_Calendar__suggest_time',
+    ]),
+    requiredArgs: Object.freeze([]),
+  }),
 ]);
 
 class Broken extends Error {}

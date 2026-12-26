@@ -161,7 +161,28 @@ const CANVA = deepFreeze({
   ],
 });
 
-const APPS = Object.freeze([GOOGLE_DRIVE, CANVA]);
+// Google Calendar (S99's fourth app, read only; the row: "Calendar (read only) comes after Canva",
+// by the main chat's task, not by Blue's words). Like Drive, every name below comes from public
+// pages (Google's MCP reference for calendarmcp.googleapis.com, read through a web search's summary
+// on 2026-12-24; the page itself could not be opened from the cloud session), not from Blue's PC
+// (not verified on a live connector), and the claude.ai connector is assumed to be called "Google
+// Calendar". Blue's main chat confirms them on his PC before first use; a wrong name only refuses.
+// Read only: no draft tool. Making, changing, deleting or answering an event is never allowed: each
+// one changes Blue's calendar, and making or answering one emails other people.
+const GOOGLE_CALENDAR = deepFreeze({
+  id: 'google-calendar',
+  label: 'Google Calendar',
+  serverUrl: 'https://calendarmcp.googleapis.com/mcp/v1',
+  serverName: 'claude.ai Google Calendar',
+  source: 'claudeai',
+  toolPrefix: 'mcp__claude_ai_Google_Calendar__',
+  readTools: ['list_calendars', 'list_events', 'search_events', 'get_event', 'suggest_time'],
+  draftTools: [],
+  argRules: [],
+  neverTools: ['create_event', 'update_event', 'delete_event', 'respond_to_event'],
+});
+
+const APPS = Object.freeze([GOOGLE_DRIVE, CANVA, GOOGLE_CALENDAR]);
 
 const PANE_LIST_VERSION = 1;
 const PANE_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;

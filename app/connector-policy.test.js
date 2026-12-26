@@ -150,8 +150,8 @@ test('the schema keeps upstream’s limits: non-empty names of at most 500, at m
   assert.equal(mcpToolFilterSchema.safeParse({ allowed: ['a'] }).success, false);
 });
 
-test('Google Drive and Canva are the only apps, and Drive\'s names live in one entry', () => {
-  assert.deepEqual(APPS.map((app) => app.id), ['google-drive', 'canva']);
+test('Google Drive, Canva and Google Calendar are the only apps, and Drive\'s names live in one entry', () => {
+  assert.deepEqual(APPS.map((app) => app.id), ['google-drive', 'canva', 'google-calendar']);
   const drive = getApp('google-drive');
   assert.equal(drive.label, 'Google Drive');
   assert.equal(drive.serverUrl, 'https://drivemcp.googleapis.com/mcp/v1');
@@ -270,7 +270,7 @@ test('docs/CONNECTED-APPS.md names the same Drive entry as the code', () => {
 
 test('neverToolDenyRules lists exactly the never-allowed tools of every app', () => {
   const { neverToolDenyRules } = require('./connector-policy');
-  assert.deepEqual(neverToolDenyRules(), [...NEVER.map((tool) => DRIVE + tool), ...CANVA_NEVER.map((tool) => CANVA + tool)].sort());
+  assert.deepEqual(neverToolDenyRules(), [...NEVER.map((tool) => DRIVE + tool), ...CANVA_NEVER.map((tool) => CANVA + tool), ...CAL_NEVER.map((tool) => CAL + tool)].sort());
 });
 
 // ---- Canva (S99's second app) ------------------------------------------------------------------
@@ -387,4 +387,91 @@ test('docs/CONNECTED-APPS.md names the same Canva entry as the code', () => {
   for (const tool of [...canva.readTools, ...canva.draftTools, ...canva.neverTools]) {
     assert.ok(doc.includes(`\`${tool}\``), tool);
   }
+});
+
+// ---- Google Calendar (S99's fourth app, read only) ---------------------------------------------
+
+const CAL = 'mcp__claude_ai_Google_Calendar__';
+const CAL_READ = ['list_calendars', 'list_events', 'search_events', 'get_event', 'suggest_time'];
+const CAL_NEVER = ['create_event', 'update_event', 'delete_event', 'respond_to_event'];
+
+test("Google Calendar's names live in one entry: read tools only, no draft tool, no argument rule", () => {
+  const cal = getApp('google-calendar');
+  assert.equal(cal.label, 'Google Calendar');
+  assert.equal(cal.serverUrl, 'https://calendarmcp.googleapis.com/mcp/v1');
+  assert.equal(cal.serverName, 'claude.ai Google Calendar');
+  assert.equal(cal.source, 'claudeai');
+  assert.equal(cal.toolPrefix, CAL);
+  assert.equal(mcpToolId(cal.serverName, 'x'), `${CAL}x`, 'the prefix follows from the server name');
+  assert.deepEqual([...cal.readTools], CAL_READ);
+  assert.deepEqual([...cal.draftTools], [], 'Calendar is read only');
+  assert.deepEqual([...cal.neverTools], CAL_NEVER);
+  assert.deepEqual([...cal.argRules], []);
+  assert.ok(Object.isFrozen(cal) && Object.isFrozen(cal.readTools) && Object.isFrozen(cal.draftTools) && Object.isFrozen(cal.neverTools));
+});
+
+test('no allowed Calendar tool can make, change, delete or answer an event, or name a guest', () => {
+  for (const tool of CAL_READ) {
+    assert.doesNotMatch(tool, /create|update|delete|respond|move|patch|insert|import|quick_add|share|invite|send|clear|watch/, tool);
+  }
+  for (const tool of CAL_NEVER) assert.equal(CAL_READ.includes(tool), false, tool);
+});
+
+test('the wrapper allows exactly the Calendar read tools, and refuses every other', () => {
+  for (const tool of CAL_READ) assert.equal(isToolAllowed(CAL + tool), true, tool);
+  for (const tool of [...CAL_NEVER, 'quick_add_event', 'move_event', 'patch_event', 'insert_event', 'brand_new_tool', '']) {
+    assert.equal(isToolAllowed(CAL + tool), false, tool);
+  }
+});
+
+test('look-alike Calendar tool names are refused', () => {
+  const tricks = [
+    `${CAL}list-events`, // hyphen for underscore
+    `${CAL}List_Events`,
+    `${CAL}list_events `,
+    `${CAL}list_еvents`, // Cyrillic e
+    `${CAL}list_events\u200b`,
+    `${CAL}../create_event`,
+    `${CAL}__proto__`,
+    'mcp__claude_ai_google_calendar__list_events',
+    'mcp__claude_ai_Google_Calеndar__list_events', // Cyrillic e in the server
+    'mcp__Google_Calendar__list_events',
+    'mcp__claude_ai_Google_Calendar_list_events',
+    `${DRIVE}list_events`, // a Calendar tool under Drive's prefix
+    `${CAL}search_files`, // a Drive tool under Calendar's prefix
+    `${CAL}search-designs`, // a Canva tool under Calendar's prefix
+  ];
+  for (const tool of tricks) assert.equal(isToolAllowed(tool), false, JSON.stringify(tool));
+});
+
+test('buildPaneList gives Calendar its read tools only, with no argument rules, and needs no folder', () => {
+  const list = buildPaneList({ apps: ['google-calendar'], paneId: 'pane-5', logFile: LOG });
+  assert.equal(list.apps.length, 1);
+  const [app] = list.apps;
+  assert.equal(app.id, 'google-calendar');
+  assert.equal(app.serverName, 'claude.ai Google Calendar');
+  assert.equal(app.source, 'claudeai');
+  assert.deepEqual(app.tools.map((tool) => [tool.name, tool.action, tool.args]), CAL_READ.map((tool) => [CAL + tool, 'read', []]));
+  assert.equal(app.tools.some((tool) => tool.action !== 'read'), false, 'no draft tool');
+});
+
+test('buildPaneList with all three apps keeps each to its own tools, and Drive still needs its folder', () => {
+  const list = buildPaneList({ apps: ['google-drive', 'canva', 'google-calendar'], driveFolderId: FOLDER, paneId: 'pane-6', logFile: LOG });
+  assert.deepEqual(list.apps.map((app) => app.id), ['google-drive', 'canva', 'google-calendar']);
+  assert.ok(list.apps[2].tools.every((tool) => tool.name.startsWith(CAL)));
+  assert.ok(list.apps[0].tools.every((tool) => !tool.name.startsWith(CAL)) && list.apps[1].tools.every((tool) => !tool.name.startsWith(CAL)));
+  assert.throws(() => buildPaneList({ apps: ['google-calendar', 'google-drive'], paneId: 'pane-6', logFile: LOG }), /folder id/);
+  assert.throws(() => buildPaneList({ apps: ['google-calendar', 'google-calendar'], paneId: 'pane-6', logFile: LOG }), /twice/);
+  for (const id of ['Google-Calendar', 'google-calendar ', 'calendar', 'google_calendar', 'gооgle-calendar']) {
+    assert.throws(() => buildPaneList({ apps: [id], paneId: 'pane-6', logFile: LOG }), /doesn't know/, id);
+  }
+});
+
+test('docs/CONNECTED-APPS.md names the same Calendar entry as the code', () => {
+  const doc = require('node:fs').readFileSync(path.join(__dirname, '..', 'docs', 'CONNECTED-APPS.md'), 'utf8');
+  const cal = getApp('google-calendar');
+  for (const value of [cal.id, cal.label, cal.serverUrl, cal.serverName, cal.source, cal.toolPrefix]) {
+    assert.ok(doc.includes(`\`${value}\``), value);
+  }
+  for (const tool of [...cal.readTools, ...cal.neverTools]) assert.ok(doc.includes(`\`${tool}\``), tool);
 });
