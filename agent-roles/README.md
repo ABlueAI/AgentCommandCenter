@@ -13,7 +13,7 @@ center drives — not just this repo.
 
 | Role | Model | effort | Tools | Read-only? | Color | Runs on |
 |---|---|---|---|---|---|---|
-| `builder` | sonnet (Opus override for hard tasks) | medium | Read, Edit, Write, Grep, Glob, Bash | No | orange | Claude |
+| `builder` | opus (Blue, 2026-12-26, D-187) | medium | Read, Edit, Write, Grep, Glob, Bash | No | orange | Claude |
 | `reviewer` | opus | high | Read, Grep, Glob | **Yes** | green | Claude (ideally a different model than built the code) |
 | `codebase-scout` | sonnet | low | Read, Grep, Glob | **Yes** | cyan | Claude |
 | `web-scout` | sonnet | medium | WebSearch, WebFetch, Read, Write | Repo: yes | cyan | Claude (text) / **Gemini (video)** |
