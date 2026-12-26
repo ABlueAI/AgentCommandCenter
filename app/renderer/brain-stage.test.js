@@ -852,6 +852,189 @@ process.stdout.write('\nS81 node marks: setMarks shows the Composer log\'s words
   eq(previews().length, 0, 'no grouping: single nodes carry no preview');
 }
 
+process.stdout.write('\nArchive: a finished task leaves the stage, stays in the history, comes back on a new turn\n');
+{
+  const hostA = new Node('div');
+  const sentA = [];
+  const logsA = [];
+  const liveA = {
+    done1: pane('done1', 'turn ended', { title: 'Write the report' }),
+    busy1: pane('busy1', 'working', { title: 'Build the stage' }),
+  };
+  const sA = B.createBrainStage({
+    doc, host: hostA, log: (l) => logsA.push(l), now: () => NOW, inFocus: F,
+    readPane: (id) => liveA[id] || null,
+    onKeys: (id, keys) => { sentA.push([id, keys]); return Promise.resolve({ ok: true }); },
+    onOpenPane: () => {},
+  });
+  const pushA = () => sA.update(Object.values(liveA));
+  const nodeOf = (id) => hostA.all((n) => n.className.includes('mk-node') && n.attrs['data-task'] === id)[0] || null;
+  const cardA = () => byId(hostA, 'makoBrainRight').children[0];
+  const statusA = () => byId(hostA, 'makoStageFindStatus').textContent;
+  const countsA = () => byId(hostA, 'makoStageCounts').textContent;
+  const finishedA = () => { const l = hostA.all((n) => (n.className || '').includes('mk-finished-line'))[0]; return l ? l.textContent : ''; };
+  pushA();
+  nodeOf('done1').click();
+  eq(cardA().getAttribute('data-state'), 'finished', 'a pane whose turn ended opens the finished card');
+  const arch = cardA().all((n) => n.attrs['data-action'] === 'archive')[0];
+  assert(arch && arch.disabled === false && arch.getAttribute('title') !== F.NOT_WIRED, 'Archive is wired on the finished card');
+  // The working card has no Archive: only the finished layout offers it.
+  nodeOf('busy1').click();
+  eq(cardA().all((n) => n.attrs['data-action'] === 'archive').length, 0, 'a working card has no Archive');
+  nodeOf('done1').click();
+  assert(/Ready 1$/.test(countsA()), 'before Archive the finished task counts as Ready');
+  const firstArch = cardA().all((n) => n.attrs['data-action'] === 'archive')[0];
+  firstArch.click();
+  eq(nodeOf('done1'), null, 'after Archive the task has no node on the stage');
+  assert(/Ready 0$/.test(countsA()), 'and it leaves the Ready count, as the stage does');
+  eq(finishedA(), '1 finished: Write the report', 'the finished line counts it once and names it');
+  // The same card's Archive clicked again: the task is no longer on the stage, and that is said.
+  firstArch.click();
+  assert(/^Not archived: that task is no longer on the stage \(not-on-stage\)/.test(statusA()), 'a second Archive on the same card is refused with its own reason');
+  assert(logsA.some((l) => /Not archived: .*not-on-stage/.test(l)), 'and the refusal is logged');
+  assert(nodeOf('busy1') !== null, 'the other task stays');
+  assert(byId(hostA, 'makoRightNow') !== null, 'the right panel goes back to Right now');
+  assert(logsA.some((l) => /Archived Write the report: off the stage, still in Ctrl\+F/.test(l)), 'the notice said what happened and that Ctrl+F still finds it');
+  eq(sentA, [], 'nothing is sent to the pane');
+  eq(sA.state().tasks.map((t) => t.id), ['busy1'], 'the archived task is out of the live tasks');
+  assert(hostA.all((n) => (n.className || '').includes('mk-finished-line'))[0].textContent.includes('Write the report'), 'the finished line names it (still in the history)');
+  // Refreshes on the same ended turn keep it archived.
+  pushA();
+  pushA();
+  eq(nodeOf('done1'), null, 'a refresh on the same ended turn keeps it off the stage');
+  eq(sA.find('report'), ['done1'], 'Ctrl+F still finds the archived task');
+  assert(/all finished: Write the report/.test(statusA()), 'and says it is finished, not on the stage');
+  eq(sA.state().focusId, null, 'finding it does not open a card for a task that is off the stage');
+  sA.find('');
+  // A new turn: the pane works again, then ends again later; it shows each time.
+  liveA.done1 = pane('done1', 'working', { title: 'Write the report', statusSince: NOW - MIN });
+  pushA();
+  assert(nodeOf('done1') !== null, 'once the pane starts a new turn its node comes back');
+  eq(finishedA(), '', 'and the finished line no longer names it');
+  liveA.done1 = pane('done1', 'turn ended', { title: 'Write the report', statusSince: NOW });
+  pushA();
+  assert(nodeOf('done1') !== null, 'and its next ended turn is shown, not archived');
+  // A new ended turn reported straight after the archived one (no working status in between).
+  nodeOf('done1').click();
+  cardA().all((n) => n.attrs['data-action'] === 'archive')[0].click();
+  eq(nodeOf('done1'), null, 'archived again');
+  liveA.done1 = pane('done1', 'turn ended', { title: 'Write the report', statusSince: NOW + MIN });
+  pushA();
+  assert(nodeOf('done1') !== null, 'an ended turn that began later is a new turn: it shows');
+  // A closed pane drops its mark; a pane reopened with the same id later is not hidden.
+  nodeOf('done1').click();
+  cardA().all((n) => n.attrs['data-action'] === 'archive')[0].click();
+  const saved = liveA.done1;
+  delete liveA.done1;
+  pushA();
+  liveA.done1 = saved;
+  pushA();
+  assert(nodeOf('done1') !== null, 'after the pane closes the mark is gone, so the same id is shown again');
+  // A paused view: Archive still works, and the mark holds until the view resumes.
+  nodeOf('done1').click();
+  const pauseA = byId(hostA, 'makoStagePause');
+  pauseA.click();
+  cardA().all((n) => n.attrs['data-action'] === 'archive')[0].click();
+  eq(nodeOf('done1'), null, 'Archive works while the view is paused');
+  pushA();
+  pauseA.click();
+  pushA();
+  eq(nodeOf('done1'), null, 'and after Resume the same ended turn stays archived');
+  // A paused view whose card is out of date: the pane started a new turn during the pause.
+  liveA.done1 = pane('done1', 'working', { title: 'Write the report', statusSince: NOW + 90000 });
+  pushA();
+  liveA.done1 = pane('done1', 'turn ended', { title: 'Write the report', statusSince: NOW + 100000 });
+  pushA();
+  nodeOf('done1').click();
+  pauseA.click();
+  liveA.done1 = pane('done1', 'working', { title: 'Write the report', statusSince: NOW + 110000 });
+  pushA();
+  cardA().all((n) => n.attrs['data-action'] === 'archive')[0].click();
+  assert(/^Not archived: .*\(not-finished\)/.test(statusA()), 'while paused, Archive checks the pane as last reported: a new turn is refused');
+  assert(nodeOf('done1') !== null, 'and the task stays on the paused stage');
+  assert(!/Write the report/.test(finishedA()), 'and the finished line does not name a pane that is working');
+  pauseA.click();
+  pushA();
+  // A task that is no longer finished when Archive is clicked is refused, and the refusal is said.
+  liveA.done1 = pane('done1', 'working', { title: 'Write the report', statusSince: NOW + 2 * MIN });
+  pushA();
+  nodeOf('done1').click();
+  eq(cardA().getAttribute('data-state'), 'working', 'the pane is working again');
+  liveA.busy1 = pane('busy1', 'turn ended', { title: 'Build the stage' });
+  pushA();
+  nodeOf('busy1').click();
+  const stale = cardA().all((n) => n.attrs['data-action'] === 'archive')[0];
+  liveA.busy1 = pane('busy1', 'working', { title: 'Build the stage', statusSince: NOW + 3 * MIN });
+  pushA();
+  stale.click();
+  assert(/^Not archived: .*\(not-finished\)/.test(statusA()), 'Archive on a card whose pane started working again is refused, and says why');
+  assert(logsA.some((l) => /Not archived: .*not-finished/.test(l)), 'and the refusal is logged');
+  assert(nodeOf('busy1') !== null, 'the working task stays on the stage');
+
+  // Worker B's last look on 0558d9b: Claude Code's idle reminder (a Notification about a minute
+  // after a turn ends, no new turn) moves the pane to needs you. The archive holds across that one
+  // event; a prompt on screen, a later event or a reminder long after the turn brings it back.
+  const T0 = NOW + 10 * MIN;
+  const ended = () => pane('idle1', 'turn ended', { title: 'Tidy the notes', statusSince: T0 });
+  const reminder = (at, extra) => pane('idle1', 'attention', Object.assign({ title: 'Tidy the notes', statusSince: at, lines: ['> '] }, extra || {}));
+  const archiveIdle1 = () => {
+    liveA.idle1 = ended();
+    pushA();
+    nodeOf('idle1').click();
+    cardA().all((n) => n.attrs['data-action'] === 'archive')[0].click();
+    eq(nodeOf('idle1'), null, 'idle1 archived');
+  };
+  archiveIdle1();
+  liveA.idle1 = reminder(T0 + MIN);
+  pushA();
+  pushA();
+  eq(nodeOf('idle1'), null, 'the idle reminder a minute later keeps the archived task off the stage');
+  assert(finishedA().includes('Tidy the notes'), 'and the finished line still names it');
+  liveA.idle1 = reminder(T0 + 2 * MIN);
+  pushA();
+  assert(nodeOf('idle1') !== null, 'a second needs-you event is not absorbed: the task comes back');
+  // A real prompt on screen is never hidden, even as the first event after the archived turn.
+  delete liveA.idle1; pushA();
+  archiveIdle1();
+  liveA.idle1 = reminder(T0 + MIN, { lines: PERMISSION_LINES });
+  pushA();
+  assert(nodeOf('idle1') !== null, 'a needs-you report with a permission prompt on screen brings the task back');
+  // A needs-you report long after the archived turn is not the idle reminder.
+  delete liveA.idle1; pushA();
+  archiveIdle1();
+  liveA.idle1 = reminder(T0 + 10 * MIN);
+  pushA();
+  assert(nodeOf('idle1') !== null, 'a needs-you report ten minutes after the turn brings the task back');
+  // After the reminder, a new turn brings it back, and the same ended time is not hidden again.
+  delete liveA.idle1; pushA();
+  archiveIdle1();
+  liveA.idle1 = reminder(T0 + MIN);
+  pushA();
+  eq(nodeOf('idle1'), null, 'reminder absorbed again');
+  liveA.idle1 = pane('idle1', 'working', { title: 'Tidy the notes', statusSince: T0 + 2 * MIN });
+  pushA();
+  assert(nodeOf('idle1') !== null, 'a new turn after the reminder brings it back');
+  // A failed pane (needs, but not attention) is never treated as the reminder.
+  delete liveA.idle1; pushA();
+  archiveIdle1();
+  liveA.idle1 = pane('idle1', 'failed', { title: 'Tidy the notes', statusSince: T0 + MIN });
+  pushA();
+  assert(nodeOf('idle1') !== null, 'a failed report brings the archived task back');
+  // Run 3's finding: a new turn seen while the view is paused drops the mark, so a later
+  // needs-you with no readable prompt is shown after Resume, not taken for the idle reminder.
+  delete liveA.idle1; pushA();
+  archiveIdle1();
+  pauseA.click();
+  liveA.idle1 = pane('idle1', 'working', { title: 'Tidy the notes', statusSince: T0 + 30000 });
+  pushA();
+  liveA.idle1 = reminder(T0 + MIN);
+  pushA();
+  pauseA.click();
+  pushA();
+  assert(nodeOf('idle1') !== null, 'after a pause that saw a new turn, a needs-you report is shown');
+  eq(sentA, [], 'still nothing sent to any pane');
+}
+
 {
   process.stdout.write('\nscreenLines: a pane\'s lines from its terminal screen (#235: no parsed copy)\n');
   const { isChrome } = require('./pty-parser');

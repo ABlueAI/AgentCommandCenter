@@ -671,6 +671,7 @@
       tasks: [], history: new Map(), mode: 'repo', expanded: null, focusId: null, paused: false,
       updatedAt: null, frozenAt: null, findQuery: '', findHits: [], findKey: '', notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
+      archived: new Map(), // S18 Archive: pane id -> { since: its archived turn's start, idleSince: the idle reminder's time, once seen }
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
       briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
@@ -808,6 +809,46 @@
 
     function taskById(id) { return st.tasks.find((t) => t.id === id) || null; }
 
+    // S18 (brief 4.4): Archive takes a finished task off the stage; it stays in the history, so
+    // Ctrl+F and the finished line still name it. Only a pane whose turn ended can be archived (a
+    // closed pane has already left the stage). Archiving is kept for that one ended turn: once the
+    // pane starts a new turn the mark is dropped and the task shows again; once it is closed the
+    // mark is dropped too (the task stays in the finished line and Ctrl+F, and a pane that later
+    // reports with the same id is shown). Nothing is sent to the pane.
+    // Claude Code's idle reminder (a `Notification` about a minute after a turn ends with no input,
+    // pane-status-freshness.js) moves a finished pane to needs you with no new turn. The mark holds
+    // across that one event only: a needs-you report with no prompt readable on screen, after the
+    // archived turn and within IDLE_REMINDER_MS of it. Anything else, a prompt on screen included,
+    // drops the mark, so a real question or permission prompt is never hidden by an archive.
+    const IDLE_REMINDER_MS = 3 * 60 * 1000;
+    function isIdleReminder(task, mark) {
+      return task.state === 'needs' && task.status === 'attention' && !task.prompt
+        && task.since !== null && mark.since !== null && task.since > mark.since
+        && task.since - mark.since <= IDLE_REMINDER_MS
+        && (mark.idleSince === null || mark.idleSince === task.since);
+    }
+    function isArchived(task) {
+      const mark = st.archived.get(task.id);
+      if (!mark) return false;
+      if (task.state === 'ended') return mark.idleSince === null && mark.since === task.since;
+      return isIdleReminder(task, mark);
+    }
+    function archiveTask(id) {
+      const task = taskById(id);
+      if (!task) { notice('Not archived: that task is no longer on the stage (not-on-stage).'); render(); return { ok: false, reason: 'not-on-stage' }; }
+      // The pane as last reported (st.history keeps updating while the view is paused), so a paused
+      // view's out-of-date card never archives a pane that has started a new turn.
+      const cur = st.history.get(id);
+      if (task.state !== 'ended' || !cur || cur.state !== 'ended' || cur.since !== task.since) { notice('Not archived: only a task whose turn ended can be archived (not-finished).'); render(); return { ok: false, reason: 'not-finished' }; }
+      st.archived.set(task.id, { since: task.since, idleSince: null });
+      st.tasks = st.tasks.filter((t) => t.id !== task.id);
+      st.findHits = st.findHits.filter((x) => x !== task.id);
+      if (st.focusId === task.id) st.focusId = null;
+      notice(`Archived ${task.title}: off the stage, still in Ctrl+F. It comes back when that pane starts a new turn or asks you something.`);
+      render();
+      return { ok: true };
+    }
+
     // The one path from a card to a pane: checked against the prompt on screen at click time,
     // and only a digit the menu offered or Esc goes out.
     // The check is against the pane as it is now (deps.readPane), not the stage's last snapshot,
@@ -935,6 +976,7 @@
         let card;
         try {
           card = d.inFocus.buildInFocusCard(doc, focusTask(task, now()), {
+            archive: () => archiveTask(task.id),
             deny: (_t, _a, e) => (isBlueClick(e) ? act('deny', task.id, sig) : refuseNotBlue()),
             answer: (_t, answerId, e) => (isBlueClick(e) ? act('answer', task.id, sig, answerId) : refuseNotBlue()),
             // #836: Interrupt sends Esc, so it takes Blue's own click too, like the control room's (#833).
@@ -1233,7 +1275,7 @@
       if (st.tasks.length && st.tasks.every((x) => x.status === 'unknown')) {
         cards.appendChild(h(doc, 'p', 'mk-meta mk-status-note', 'Pane status isn\'t reporting, so the stage can\'t show who needs you. Check "Claude status" in the control room\'s terminal bar.', { id: 'makoStatusNote' }));
       }
-      const finished = Array.from(st.history.values()).filter((x) => x.state === 'exited');
+      const finished = Array.from(st.history.values()).filter((x) => x.state === 'exited' || isArchived(x));
       if (finished.length) cards.appendChild(h(doc, 'p', 'mk-meta mk-finished-line', `${finished.length} finished: ${finished.slice(-4).map((x) => x.title).join(', ')}`));
       renderRight();
     }
@@ -1245,8 +1287,16 @@
       // A pane that is gone entirely (closed) is finished: it leaves the stage, stays in history.
       const liveIds = new Set(built.map((b) => b.id));
       for (const [id, old] of st.history) if (!liveIds.has(id) && old.state !== 'exited') st.history.set(id, Object.assign({}, old, { state: 'exited', word: 'Closed' }));
+      // An archive mark lasts only while its pane stays on the same ended turn, or its one idle
+      // reminder (isArchived). Checked on every report, a paused view's included, so a new turn
+      // seen during a pause drops the mark before a later prompt could pass for the reminder.
+      for (const id of Array.from(st.archived.keys())) {
+        const b = built.find((x) => x.id === id);
+        if (!b || !isArchived(b)) st.archived.delete(id);
+        else if (b.state === 'needs') st.archived.get(id).idleSince = b.since;
+      }
       if (st.paused) return false;
-      st.tasks = built.filter((b) => b.state !== 'exited');
+      st.tasks = built.filter((b) => b.state !== 'exited' && !isArchived(b));
       st.updatedAt = t;
       // An active find is searched again on every read; when its matches change (a pane that
       // prints the word was read after Blue typed it), the find line says so too (#876).
