@@ -489,7 +489,7 @@
       const acts = h(doc, 'div', 'mk-card-actions');
       if (!st || st === 'approved') {
         const start = st
-          ? h(doc, 'button', 'mk-btn', 'Start again', { type: 'button', 'data-action': 'start', 'data-lane': r.lane_id, title: 'Give this lane a fresh start: Mako uses a start up when the lane launches, and one given before a worker\'s report was read no longer counts' })
+          ? h(doc, 'button', 'mk-btn', 'Start again', { type: 'button', 'data-action': 'start', 'data-lane': r.lane_id, title: 'Give this lane a fresh start: Mako uses a start up when the lane launches, and one given before a worker\'s report was read no longer counts. On a lane that is running or failed, it also lets the Composer\'s next brief to that lane through' })
           : h(doc, 'button', 'mk-btn mk-btn-primary', 'Start', { type: 'button', 'data-action': 'start', 'data-lane': r.lane_id });
         start.addEventListener('click', (e) => {
           if (!isBlueClick(e)) { say(refusalWords('not-blue')); return; }
@@ -541,8 +541,8 @@
 
   /**
    * S80 part 2c (c): one plan from main's composer-plans-read (app/composer/plan-cards.js) turned into
-   * what renderPlanCard needs: the card, the lanes Blue already approved (drawn "approved", with no
-   * second Start), and handlers whose Start and Start all send Blue's approval ("start") for exactly
+   * what renderPlanCard needs: the card, the lanes Blue already approved (drawn "approved", with
+   * "Start again" for a fresh approval of that lane only), and handlers whose Start and Start all send Blue's approval ("start") for exactly
    * the lanes the card asked for, one call per lane. approve(fields) is preload's composerApprove; a
    * refusal it answers ({ ok: false, code }) is shown on the card. onApproved() runs after each
    * approval main accepted, so the caller can redraw. An approval starts nothing by itself: the

@@ -133,6 +133,9 @@ async function main() {
     assert(byId['plan-t'].trusted === true && byId['plan-t'].untrusted_source === null, 'a plan the core labelled trusted reads as trusted');
     assert(byId['plan-u'].trusted === false && byId['plan-u'].untrusted_source === 'worker', 'an untrusted plan keeps its source');
     assert(byId['plan-n'].trusted === false, 'a plan with no label reads as untrusted, never trusted');
+    tr.note({ type: 'plan_proposed', caller_id: 'pty1', plan_id: 'plan-s', plan, answer: { ...answer, plan_id: 'plan-s' }, trust: { trusted: false, source: 'w'.repeat(59) + '\u{1F988}tail' } });
+    const cut = tr.read().plans.find((p) => p.plan_id === 'plan-s').untrusted_source;
+    assert(cut === 'w'.repeat(59), 'a long source is cut at 60 without leaving half of a character (sliceWhole, #648)');
   }
 
   process.stdout.write('End to end: the Composer proposes, Blue sees the card, his click approves\n');
@@ -174,6 +177,7 @@ async function main() {
     const row1 = el2.all((n) => n.tagName === 'LI' && n.attrs['data-lane'] === 'l1')[0];
     const again1 = row1.all((n) => n.attrs['data-action'] === 'start');
     assert(row1.attrs['data-state'] === 'approved' && /State: approved/.test(row1.textContent) && again1.length === 1 && again1[0].textContent === 'Start again' && !row1.all((n) => n.attrs['data-action'] === 'edit').length, 'redrawn, the approved lane says so, offers only "Start again" and no Edit');
+    assert(/running or failed/.test(again1[0].attrs.title) && /next brief/.test(again1[0].attrs.title), '"Start again" says it also lets the Composer\'s next brief to a running or failed lane through');
 
     const allBtn = el2.all((n) => n.attrs['data-action'] === 'startAll')[0];
     allBtn.fire('click', TRUSTED);

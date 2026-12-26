@@ -11,6 +11,8 @@
 // never written to Logs, and drawn only as text. Plans live as long as this run of Mako: after a
 // restart the core no longer knows them, so a card for one could only be refused.
 
+const { sliceWhole } = require('../slice-whole');
+
 const MAX_PLANS = 10;
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const isId = (v) => typeof v === 'string' && ID_RE.test(v);
@@ -32,7 +34,7 @@ function createPlanCards(opts = {}) {
       // The plan's S92 label: trusted only when the core said so; anything else reads as untrusted.
       const t = isObj(event.trust) ? event.trust : {};
       const trusted = t.trusted === true;
-      const source = !trusted && typeof t.source === 'string' && t.source ? t.source.slice(0, 60) : null;
+      const source = !trusted && typeof t.source === 'string' && t.source ? sliceWhole(t.source, 60) : null;
       plans.set(event.plan_id, { caller_id: event.caller_id, plan_id: event.plan_id, input: copy(event.plan), output: copy(event.answer), trusted, untrusted_source: source, approved: new Set() });
       while (plans.size > max) plans.delete(plans.keys().next().value);
       return true;

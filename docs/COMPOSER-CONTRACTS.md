@@ -596,7 +596,10 @@ another can be approved once that lane is approved (the core still holds its sta
 lane has finished). An approved lane is drawn "approved", with "Start again" in place of Start
 (Start all never re-approves): the core uses an approval up when the lane starts, and one given
 before the Composer read a worker's report no longer counts for a Tier 2 lane (S77), so Blue's
-"Start again" gives the fresh one the core then asks for. The approval starts
+"Start again" gives the fresh one the core then asks for. On a lane already running or failed, the
+same click also lets the Composer's next brief to that lane through (one written after it read a
+worker's report, or a re-brief after a failure): it is Blue's own approval, the input the core's
+Tier 2 check waits for, and its hover text says so. The approval starts
 nothing by itself: the Composer still calls `start_pane`, which the core checks again (a Tier 2
 lane passes only after the approval). Not wired yet: the Composer isn't told of the approval (it
 learns only when its `start_pane` passes), Edit and Why?'s question say "not-wired", and a lane's
