@@ -1201,8 +1201,9 @@ function apiWriteBranch(endpoint, fields, input) {
 // The arguments after `gh api`: 'gh api review' or 'gh api merge' for a write to a review or merge
 // endpoint, 'gh api push' for a write to a branch or file address (recorded in work.apiPushes for
 // decide), else null. A GET with no body, and any other endpoint, is left alone.
-function classifyGhApi(args, work) {
+function classifyGhApi(args, work, opaque = false) {
   let method = null;
+  const positional = [];
   let body = false;
   let input = false; // a --input body: its fields can't be read
   let endpoint = null;
@@ -1235,12 +1236,28 @@ function classifyGhApi(args, work) {
         if (API_BODY_OPTS.has(flag)) { body = true; field(value, flag === '-F'); }
         break; // the first value-taking short flag consumes the rest of the group
       }
-    } else if (endpoint === null) {
-      endpoint = a;
+    } else {
+      positional.push(a);
+      if (endpoint === null) endpoint = a;
     }
   }
   if (endpoint === null) return null;
+  // Opaque (a gh subcommand the hook can't read, or not gh's own): each word may be the endpoint, and
+  // the method may come from the alias, so it counts as unread; the first hit wins.
+  if (opaque) {
+    for (const candidate of positional) {
+      const hit = classifyGhApiEndpoint(candidate, '$', fields, input, args, work, true);
+      if (hit) return hit;
+    }
+    return null;
+  }
   const verb = (method ? String(method) : body ? 'POST' : 'GET').toUpperCase();
+  return classifyGhApiEndpoint(endpoint, verb, fields, input, args, work, false);
+}
+
+// One endpoint of a gh api call, with its verb: the review and merge check, then the branch check.
+// `opaque`: a branch or file address is recorded as unread, whatever branch it names.
+function classifyGhApiEndpoint(endpoint, verb, fields, input, args, work, opaque) {
   const route = endpoint.replace(/^https?:\/\/[^/]+\//i, '').replace(/^\/+/, '').split(/[?#]/)[0].replace(/\/+$/, '').toLowerCase();
   // The review and merge check runs first, so a branch or file address that also spells a review or
   // merge route is still refused under every login. A method the hook can't read (a variable) counts as
@@ -1258,7 +1275,7 @@ function classifyGhApi(args, work) {
     // 'dynamic' (a review or merge route after a variable) that the check above didn't refuse is unread,
     // as any other write with a variable endpoint is: the exception is never wider than the block.
     if (branch !== null) {
-      if (work) work.apiPushes.push({ branch: branch === 'dynamic' ? '' : branch, route: route.slice(0, 120) });
+      if (work) work.apiPushes.push({ branch: branch === 'dynamic' || opaque ? '' : branch, route: route.slice(0, 120) });
       return 'gh api push';
     }
   }
@@ -1406,8 +1423,17 @@ function classifySimpleCommand(words, depth, mode, work) {
     // A subcommand the hook can't read (a variable or substitution), or one that isn't gh's own (an
     // alias or extension may stand for `api`): its arguments are read as gh api's too, so a branch or
     // file write, or a review or merge, in them still counts (final security check 5 on #979).
-    if (j < rest.length && (/[$@`]/.test(rest[j]) || !GH_COMMANDS.has(rest[j].toLowerCase()))) {
-      const hit = classifyGhApi(rest.slice(j + 1), work);
+    // Read opaquely (final security check 6 on #979): the alias may supply the method, the body and the
+    // start of the endpoint, so the method counts as unread, every word is tried as the endpoint, any
+    // branch or file address is unread (refused under every login), the words after a later literal
+    // `api` are read the same way, and the whole command goes to the text check. gh matches its own
+    // command names with case kept, so `gh API` is not gh's `api`.
+    if (j < rest.length && (/[$@`]/.test(rest[j]) || !GH_COMMANDS.has(rest[j]))) {
+      if (work) work.apiDynamicWrite = true;
+      let hit = classifyGhApi(rest.slice(j + 1), work, true);
+      for (let k = j + 1; !hit && k < rest.length; k++) {
+        if (rest[k] === 'api') hit = classifyGhApi(rest.slice(k + 1), work, true);
+      }
       if (hit) return hit;
     }
     if (rest[j] !== 'pr') return null;
