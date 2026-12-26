@@ -23,21 +23,30 @@ up to date, on its own: "#169: a new small PR with only the lost-account guide, 
 
 ## Steps
 
-1. **Confirm it is gone.** From a cloud session (which can't read `users/ABlueAgent`: it answers
-   403, verified by such a call on 2026-12-26), read the account's permission here:
-   `gh api repos/ABlueAI/AgentCommandCenter/collaborators/ABlueAgent/permission --jq .permission`.
+1. **Confirm it is gone.** Read the account's permission from a login that isn't `ABlueAgent`
+   (the evening digest's own check, a read-only session as `ABlueAI`, or a pane acting as
+   `mako-agents[bot]`): a session acting as the lost account can't vouch for itself. The read is
+   `gh api repos/ABlueAI/AgentCommandCenter/collaborators/ABlueAgent/permission --jq .permission`
+   (a cloud session can't read `users/ABlueAgent`: it answers 403, verified by such a call on
+   2026-12-26).
    - A 404 with the message "ABlueAgent is not a user" means the account is gone (a deleted login
      answers so, verified; a suspended one, not verified for this call).
-   - `write` or `admin` means it exists. But a suspended account may still read as `write` (not
-     verified), so also check whether the repository's events show no `ABlueAgent` write in the last
-     24 hours (`gh api "repos/ABlueAI/AgentCommandCenter/events?per_page=100"`), and whether its
-     pushes or comments fail with a 403 that names a suspension.
+   - For a session acting as `ABlueAgent`, a 401 on any call, or a 403 on a push or comment that
+     names a suspension, also means it is gone, whatever the permission read says. That failed
+     write decides: a suspended account may still read as `write` (not verified).
+   - `write` or `admin`, with writes working, means it exists. The repository's events showing no
+     `ABlueAgent` write in the last 24 hours
+     (`gh api "repos/ABlueAI/AgentCommandCenter/events?per_page=100"`) is only a hint: a quiet day or
+     paused routines look the same, and one page of 100 events may not reach 24 hours back. The
+     digest leads with the LOST line only on the 404; on a suspension it may show only its
+     no-writes line, so a failed write as above is the test.
    - Any other answer, or a rate-limit or abuse-detection message, is not this runbook: stop GitHub
      writes, tell Blue (`NOT READY: GitHub rate limit` for a rate limit, AGENTS.md "Agent-account
      pacing"), and don't retry in a loop.
    - Blue can also open the account's sign-in page in a separate browser profile (never his everyday
      one, and never the Mako Firefox profile, hard rule 8) and see GitHub's suspended-account page.
-2. **Stop what depends on it.** On claude.ai/code/routines, pause the **Mako all-day runner**, the
+2. **Stop what depends on it.** On claude.ai/code/routines, first write down which routines are
+   on (the all-day runner may already be off), then pause the **Mako all-day runner**, the
    **Mako PR sweeper** and the scheduled cloud workers (**Mako worker A** to **F**; the six names
    are builder's reading from worker B's own routine, check them on the routines page), and read
    each back paused. Leave the **Mako evening digest** on: it only reads, and it reports
@@ -46,8 +55,8 @@ up to date, on its own: "#169: a new small PR with only the lost-account guide, 
    left running keeps failing against GitHub and can trip rate limits on whatever it still reaches.
 3. **Use the one ticket.** If a Support ticket about `ABlueAgent` is open, Blue replies in it. If
    none is, Blue files one appeal, once, from the account's sign-in page or GitHub Support. An agent
-   never does this. The date goes in a `Decisions:` PR's docs/DECISIONS.md entry, never the ticket's
-   ID or contents.
+   never does this. Blue keeps the appeal's date with his own notes (never the ticket's ID or
+   contents): no PR can be opened while the account is down, and the date is a fact, not a decision.
 4. **Leave open PRs as they are.** A PR opened by `ABlueAgent` stays open with its branch, but no
    session can act on it while the account is down. Nobody re-opens it as `ABlueAI` (hard rule 3).
    If the GitHub App `mako-agents` is wired for local panes by then (Blue said on 2026-11-15 that it
@@ -55,10 +64,11 @@ up to date, on its own: "#169: a new small PR with only the lost-account guide, 
    pane acting as `mako-agents[bot]` may open a replacement PR from the same branch, with the same
    title (an `Sxx:` title keeps its claim), saying "replaces #N (opened by the lost agent account)"
    in its TLDR, and runs the review again on it: a review posted by the lost account no longer
-   counts. Blue checks that first PR's author, pusher and review author on the PR page before he
-   approves it.
-5. **Record it.** A `Decisions:` PR records what Blue decided, with his words and the date, and any
-   step Blue must do goes into BLUE-CHECKLIST.md. STATUS.md is left to the PR sweeper's status PR
+   counts. Blue checks the replacement PR's author, the pusher of its latest commit and its review's
+   author on the PR page before he approves it.
+5. **Record it once the account is back.** A `Decisions:` PR then records what Blue decided during
+   the outage, with his words and the dates (the appeal's included), and any step Blue must do goes
+   into BLUE-CHECKLIST.md. STATUS.md is left to the PR sweeper's status PR
    (AGENTS.md "The shared brain"), which writes it once the sweeper runs again.
 
 ## What stays down until the account is back
@@ -75,7 +85,8 @@ up to date, on its own: "#169: a new small PR with only the lost-account guide, 
 1. Blue changes nothing on the account until the ticket is closed.
 2. Check step 1's permission read returns `write` and a test write (one comment on an agent's own
    open PR) works.
-3. Resume the routines one at a time on claude.ai/code/routines, the PR sweeper first and the
-   all-day runner and workers last, reading each back, and watch the first fires against the
+3. Resume, one at a time on claude.ai/code/routines, only the routines step 2 wrote down as on
+   (turning on one that was off, such as the all-day runner, needs Blue's word, docs/RUNNER.md):
+   the PR sweeper first and the all-day runner and workers last, reading each back, and watch the first fires against the
    pacing budget (AGENTS.md "Agent-account pacing": 24 pushes and 120 writes an hour).
-4. Record the date in a `Decisions:` PR, as step 5 says.
+4. Record the outage in a `Decisions:` PR, as step 5 says.
