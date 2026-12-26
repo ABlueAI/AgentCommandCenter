@@ -552,6 +552,8 @@
    *         onKeys(paneId, keys) -> Promise<{ok, reason?}> (the only path to a pane),
    *         readPane(paneId) -> the pane's input for buildTask now (checked at every click),
    *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows"),
+   *         onSpeak(text) and onStopSpeak() (S18: the brief's Read it aloud and its Stop; either may
+   *         throw a plain reason, onSpeak may return a promise; setVoice() then hears the voice's status),
    *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one) }
    * Returns { update(inputs), find(query), focusFind(), focusTask(id), state() }.
    */
@@ -601,6 +603,14 @@
 
   // S18: the right panel's helpers.
   const MERGES_SHOWN = 5;
+  // S18: what the brief's read-aloud line says for each voice state (tts.js setStatus).
+  const VOICE_WORDS = {
+    starting: 'Starting the voice.',
+    loading: 'Loading the voice model; the first read can take a while.',
+    ready: 'Voice model loaded.',
+    synthesizing: 'Preparing the voice.',
+    speaking: 'Reading aloud.',
+  };
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const pad2 = (n) => String(n).padStart(2, '0');
   function localDay(ms) { const t = new Date(ms); return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`; }
@@ -674,7 +684,9 @@
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
       briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
-      briefAloudError: null, // S18: why the last "Read it aloud" click didn't start, until the next click
+      // S18: the brief's "Read it aloud": the latest click's number, whether its read is live, the
+      // voice's state for it, and why it failed (until the next click).
+      aloud: { seq: 0, live: false, state: 'idle', error: null, announce: false },
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
@@ -1046,33 +1058,71 @@
     function briefAloud(box, b) {
       const row = h(doc, 'p', 'mk-meta mk-right-aloud', `Saved to your vault (Mako/Briefs/${b.date}.md) · `, { id: 'makoBriefSaved' });
       const btn = h(doc, 'button', 'mk-btn mk-right-more', 'Read it aloud', { type: 'button', id: 'makoBriefAloud', 'data-action': 'briefAloud' });
+      const a = st.aloud;
       if (typeof d.onSpeak !== 'function') {
         btn.disabled = true;
         btn.setAttribute('title', 'Read aloud isn\'t connected on this screen.');
       } else {
-        btn.setAttribute('title', 'Read the morning brief aloud (Stop is in the voice controls).');
+        btn.setAttribute('title', 'Read the morning brief aloud.');
         btn.addEventListener('click', () => {
           const words = [`Morning brief, ${b.date}.`, ...b.head, ...b.rest];
           if (b.cut) words.push(`And ${b.cut} more line${b.cut === 1 ? '' : 's'} in the note itself.`);
-          let failed = null;
+          // Each click owns the read until the next one: a late answer from an older read is ignored.
+          const mine = ++a.seq;
+          a.error = null; a.live = true; a.state = 'starting';
+          const fail = (e) => {
+            if (mine !== a.seq) return;
+            const reason = refusalOf(e);
+            a.error = reason; a.live = false; a.announce = true;
+            const raw = e && typeof e.message === 'string' ? e.message : String(e);
+            log(`[brain] REFUSED: the brief was not read aloud (${reason})${reason === 'speak-failed' ? `: ${str(raw, 200)}` : ''}\n`);
+            render();
+          };
           try {
             const r = d.onSpeak(words.join('\n\n'));
-            if (r && typeof r.then === 'function') {
-              r.then(() => {}, (e) => { st.briefAloudError = refusalOf(e); log(`[brain] REFUSED: the brief was not read aloud (${st.briefAloudError})\n`); render(); });
-            }
-          } catch (e) { failed = refusalOf(e); }
-          st.briefAloudError = failed;
-          if (failed) log(`[brain] REFUSED: the brief was not read aloud (${failed})\n`);
+            if (r && typeof r.then === 'function') r.then(() => {}, fail);
+          } catch (e) { fail(e); return; }
           render();
         });
       }
       row.appendChild(btn);
+      // While the read this button started runs, say what the voice is doing, with Stop beside it
+      // (the voice controls' own Stop is in the control room).
+      if (a.live && a.state !== 'idle') {
+        row.appendChild(h(doc, 'span', '', ' '));
+        const stop = h(doc, 'button', 'mk-btn mk-right-more', 'Stop', { type: 'button', id: 'makoBriefAloudStop', 'data-action': 'briefAloudStop' });
+        if (typeof d.onStopSpeak !== 'function') { stop.disabled = true; stop.setAttribute('title', 'Stop isn\'t connected on this screen; use the voice controls.'); }
+        else stop.addEventListener('click', () => { a.live = false; try { d.onStopSpeak(); } catch (e) { a.error = refusalOf(e); a.announce = true; log(`[brain] REFUSED: the read-aloud did not stop (${a.error})\n`); } render(); });
+        row.appendChild(stop);
+      }
       box.appendChild(row);
-      if (st.briefAloudError) box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Not read aloud (${st.briefAloudError}). The voice engine's own status and the log say more.`, { id: 'makoBriefAloudNote', role: 'alert' }));
+      if (a.live && a.state !== 'idle') box.appendChild(h(doc, 'p', 'mk-meta', VOICE_WORDS[a.state] || 'Reading aloud.', { id: 'makoBriefAloudState' }));
+      if (a.error) {
+        // An alert only on the redraw right after the failure, so later redraws don't repeat it.
+        const attrs = { id: 'makoBriefAloudNote' };
+        if (a.announce) attrs.role = 'alert';
+        a.announce = false;
+        box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Not read aloud (${a.error}). The log says more.`, attrs));
+      }
     }
     function refusalOf(e) {
       const m = e && typeof e.message === 'string' ? e.message : '';
       return /^[a-z][a-z0-9-]{0,40}$/.test(m) ? m : 'speak-failed';
+    }
+    // The voice engine's status (tts.js onStatus, through app.js) for a read this tab started. tts.js
+    // reports a failure after the start only here, never by a rejection, so this is how it reaches
+    // the button. A status while no read of this tab's is live is not this tab's and is left alone.
+    function voiceStatus(v) {
+      const a = st.aloud;
+      const state = v && typeof v.state === 'string' ? v.state : '';
+      if (!a.live || !state) return false;
+      if (state === 'error') {
+        a.live = false; a.error = 'voice-failed'; a.announce = true;
+        log(`[brain] REFUSED: the brief was not read aloud (voice-failed): ${str(v.detail, 200)}\n`);
+      } else if (state === 'idle') { a.live = false; a.state = 'idle'; }
+      else a.state = state;
+      render();
+      return true;
     }
 
     // Past 7:30 with no note for today, the brief is missing, not still coming.
@@ -1441,6 +1491,8 @@
         if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
         return valid;
       },
+      // S18: the voice engine's status, for the brief's Read it aloud (true when it was this tab's read).
+      setVoice: (v) => voiceStatus(v),
       state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null, right: st.right }),
       root, sharkHost, convoLogHost, knowsHost, sharkClicked,
     };

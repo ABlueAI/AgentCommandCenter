@@ -2458,6 +2458,7 @@ function startBrainStage() {
         }
         return window.ccTTS.speak(text);
       },
+      onStopSpeak: () => { if (!window.ccTTS) throw new Error('voice-engine-starting'); window.ccTTS.stop(); },
       // The stage view picker (the shark, stars and glow, or stars only): redraw a running shark at
       // once (the renderer asks the clock for a frame, so it shows under reduced motion too), and
       // save it. A shark not started yet takes it when it starts (startShark).
@@ -3202,6 +3203,8 @@ function setupTTSControls() {
     if (stopBtn) stopBtn.classList.toggle('hidden', st !== 'speaking' && st !== 'synthesizing' && st !== 'loading');
     if (st === 'error' && detail) appendLog('[tts] ' + detail + '\n');
     if (st === 'ready' && detail) appendLog('[tts] engine ready: ' + detail + '\n');
+    // S18: the brain tab's Read it aloud hears the same status, so a failure after the start shows there.
+    if (brainStage) brainStage.setVoice({ state: st, detail });
     sharkVoiceStatus(st);
   });
 }

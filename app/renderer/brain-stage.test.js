@@ -602,6 +602,25 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
         },
       });
       eq(sA.setRight(rightData), true, 'a stage with a voice path takes the same answer');
+      {
+        // Stop beside a live read, and a brief with no folded rest and one line cut.
+        const hostS = new Node('div');
+        const saidS = [];
+        let stops = 0;
+        let late = null;
+        const sS = B.createBrainStage({ doc, host: hostS, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {},
+          onSpeak: (t) => { saidS.push(t); return new Promise((res, rej) => { late = rej; }); }, onStopSpeak: () => { stops += 1; } });
+        sS.setRight({ ok: true, brief: { state: 'ok', date: '2026-12-18', head: ['Only line.'], rest: [], cut: 1 }, merges: rightData.merges });
+        byId(hostS, 'makoBriefAloud').click();
+        eq(saidS[0], 'Morning brief, 2026-12-18.\n\nOnly line.\n\nAnd 1 more line in the note itself.', 'a brief with no folded rest reads its lines, and one cut line in the singular');
+        const lateFirst = late;
+        byId(hostS, 'makoBriefAloud').click();
+        lateFirst(new Error('voice-engine-failed'));
+        byId(hostS, 'makoBriefAloudStop').click();
+        eq(stops, 1, 'Stop beside the read stops the voice');
+        assert(!byId(hostS, 'makoBriefAloudStop') && !byId(hostS, 'makoBriefAloudState'), 'and the read is no longer shown as live');
+        await_(() => { assert(!byId(hostS, 'makoBriefAloudNote'), 'an older read\'s late failure does not mark the newer read failed'); });
+      }
       const btnA = () => byId(hostA, 'makoBriefAloud');
       eq([btnA().disabled, btnA().textContent], [false, 'Read it aloud'], 'with a voice path the button is on');
       btnA().click();
@@ -618,6 +637,9 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
       const note = byId(hostA, 'makoBriefAloudNote');
       assert(note && note.className.includes('mk-shark-error') && note.textContent.includes('Not read aloud (voice-engine-starting)'), 'a voice engine that has not started is said under the button');
       eq(note.getAttribute('role'), 'alert', 'as an alert, so a screen reader says it too (ECC accessibility: live updates)');
+      sA.setRight(JSON.parse(JSON.stringify(Object.assign({}, rightData, { merges: Object.assign({}, rightData.merges, { total: 7 }) }))));
+      sA.setDaily([{ text: 'Morning brief 07:30: done.', error: false }]);
+      assert(byId(hostA, 'makoBriefAloudNote') && byId(hostA, 'makoBriefAloudNote').getAttribute('role') === null, 'a later redraw keeps the note but does not announce it again');
       assert(logsA.some((l) => l.includes('REFUSED: the brief was not read aloud (voice-engine-starting)')), 'and logged');
       speakAs = 'odd';
       btnA().click();
@@ -625,6 +647,28 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
       speakAs = 'ok';
       btnA().click();
       assert(!byId(hostA, 'makoBriefAloudNote'), 'the next read that starts clears the error');
+      // tts.js reports a failure after the start only through its status (setVoice from app.js).
+      eq(byId(hostA, 'makoBriefAloudState').textContent, 'Starting the voice.', 'a read that started says so under the button');
+      eq(sA.setVoice({ state: 'loading', detail: 'English' }), true, 'the voice status of this tab\'s read is taken');
+      assert(byId(hostA, 'makoBriefAloudState').textContent.startsWith('Loading the voice model'), 'loading the model is said');
+      sA.setVoice({ state: 'speaking', detail: 'English' });
+      eq(byId(hostA, 'makoBriefAloudState').textContent, 'Reading aloud.', 'and speaking');
+      sA.setVoice({ state: 'error', detail: 'could not load the voice model: boom' });
+      const vnote = byId(hostA, 'makoBriefAloudNote');
+      assert(vnote && vnote.textContent.includes('Not read aloud (voice-failed)') && vnote.getAttribute('role') === 'alert', 'a voice failure after the start is said under the button, as an alert');
+      assert(logsA.some((l) => l.includes('(voice-failed): could not load the voice model: boom')), 'and logged with the engine\'s own words');
+      assert(!byId(hostA, 'makoBriefAloudState') && !byId(hostA, 'makoBriefAloudStop'), 'a failed read shows no state line and no Stop');
+      eq(sA.setVoice({ state: 'error', detail: 'a pane\'s read' }), false, 'a status with no read of this tab\'s live is not taken');
+      btnA().click();
+      sA.setVoice({ state: 'speaking' });
+      sA.setVoice({ state: 'idle' });
+      assert(!byId(hostA, 'makoBriefAloudState') && !byId(hostA, 'makoBriefAloudNote'), 'a read that ends leaves no state line and no error');
+      eq(sA.setVoice({ state: 'error', detail: 'later' }), false, 'and a status after it is not this tab\'s');
+      btnA().click();
+      const stopA = byId(hostA, 'makoBriefAloudStop');
+      assert(stopA && stopA.disabled === true && /voice controls/.test(stopA.getAttribute('title')), 'with no stop path, Stop is off and says where Stop is');
+      // A late rejection of an older read never marks a newer one failed.
+      sA.setVoice({ state: 'idle' });
       speakAs = 'reject';
       btnA().click();
       // The rejection lands after this step; a step queued now runs once it has.
@@ -634,6 +678,14 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
         eq(sA.setRight({ ok: true, brief: { state: 'none', days: 7 }, merges: rightData.merges }), true, 'no brief');
         assert(!byId(hostA, 'makoBriefAloud') && !byId(hostA, 'makoBriefSaved'), 'with no brief there is nothing to read aloud');
       });
+    }
+    {
+      // app.js wires the brain tab's voice path to tts.js, and refuses by name before it has loaded.
+      const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+      const start = appSrc.slice(appSrc.indexOf('function startBrainStage'), appSrc.indexOf('function startBrainStage') + 6000);
+      assert(/onSpeak: \(text\) => \{[\s\S]{0,600}?throw new Error\(m && m\.phase === 'failed' \? 'voice-engine-failed' : 'voice-engine-starting'\)[\s\S]{0,80}?return window\.ccTTS\.speak\(text\);/.test(start), 'startBrainStage passes onSpeak: refused by name until the voice engine loads, then window.ccTTS.speak');
+      assert(/onStopSpeak: \(\) => \{[^\n]*window\.ccTTS\.stop\(\)/.test(start), 'and onStopSpeak: window.ccTTS.stop');
+      assert(/tts\.onStatus\([\s\S]{0,900}?if \(brainStage\) brainStage\.setVoice\(\{ state: st, detail \}\);/.test(appSrc), 'the voice status reaches the brain tab (setVoice)');
     }
     // Codex P2 on b507ce0: a redraw keeps where Blue had scrolled the open brief and the panel.
     byId(host, 'makoBriefRest').scrollTop = 120;
