@@ -1818,6 +1818,17 @@ gh pr create #'`, 'gh pr create'],
   for (const [cmd, want] of spelled) {
     assert(guard.findGuardedCommand(cmd) === want, `#840: the text scan reads ${JSON.stringify(cmd)} as ${want}`);
   }
+  // The spelled words sit inside the unclosed quote, so the parser reads them as text and only the
+  // joined text scan finds them (each returns null with that scan removed; review run 3's MEDIUM).
+  // Bash refuses to run each of them (an unclosed double quote).
+  const joinedOnly = [
+    ['echo "a; g\\h pr merge 5', 'gh pr merge'],
+    ['echo "a; gh pr mer\\\nge 5', 'gh pr merge'],
+    ['echo "a; gi\'\'t pu' + 'sh origin HEAD', 'git pu' + 'sh'],
+  ];
+  for (const [cmd, want] of joinedOnly) {
+    assert(guard.findGuardedCommand(cmd) === want, `#840: only the joined text scan reads ${JSON.stringify(cmd)} as ${want}`);
+  }
   // Each of the walk's conditions on its own.
   const holds = [
     [`\${x#'a}`, true], [`\${x#"a}`, true], ['${x#`a}', true], ['echo ${x', true],
