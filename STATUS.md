@@ -6,11 +6,12 @@ Written by the PR sweeper's Job D (docs/SWEEPER.md) on every status PR, at most 
 history below stays the record. The Log below is the coverage record Job D reads, not this section.
 
 - **Merged since the last status (verified: GitHub's REST API, read 2026-12-26 about 06:40 UTC,
-  PR sweeper):** 32 PRs, all merged by ABlueAI: 25 on 2026-12-25 between 01:47 and 03:03 UTC
+  PR sweeper):** 33 PRs, all merged by ABlueAI: 26 on 2026-12-25 between 01:47 and 03:03 UTC
   (among them #733 and #839, S80's Composer pane and its wiring; #884, S99's Canva; #844, the
   second review rule's sweeper side; #874, S95 marked DONE) and 7 on 2026-12-26 between 06:22 and
-  06:25 UTC (#891, #881, #883, #887, #909, #925 and #929). S80, S99, S18, S93, S97, S89 and S62
-  stay `IN PROGRESS` on `main`: this fire didn't check their "Done when" (not verified).
+  06:25 UTC (#891, #881, #883, #887, #909, #925 and #929). S80, S99, S18, S93, S97 and S62 stay
+  `IN PROGRESS` on `main`, and S89 stays `READY` after its part 1 (#882): this fire didn't check
+  their "Done when" (not verified).
 - **Open PRs (verified: REST, this fire):** 123 open, 48 of them marked ready (READY TO MERGE not
   re-checked this fire), 23 with `waits-for-merge`, 10 with `builds-ahead`.
 - **Moved by this fire (verified: its pushes):** `main` merged into #1022, #1021, #946 and #973
@@ -63,10 +64,10 @@ made-up receipts (sensitive); PR #881: S18, a card's answer reaches the pane, en
 line follows a later read; PR #909: Fix #906, the shark stops while the window is minimized; PR
 #925: Fix #895, a git replace ref can't hide a file from the push scan (sensitive); PR #929: part
 of #817, Remove says when its note can't be cleared (summaries: builder's reading of their titles;
-verified: GitHub's REST API, read 2026-12-26 about 06:40 UTC, shows twenty-five merged 2026-12-25
+verified: GitHub's REST API, read 2026-12-26 about 06:40 UTC, shows twenty-six merged 2026-12-25
 between 01:47 and 03:03 UTC and seven merged 2026-12-26 between 06:22 and 06:25 UTC, all by
-ABlueAI). S80, S99, S18, S93, S97, S89 and S62 stay `IN PROGRESS`, their "Done when" not checked
-by this fire. #889, the second status PR of 2026-12-24, merged and is not counted; #931, the third,
+ABlueAI). S80, S99, S18, S93, S97 and S62 stay `IN PROGRESS`, and S89 stays `READY` after its
+part 1 (#882), their "Done when" not checked by this fire. #889, the second status PR of 2026-12-24, merged and is not counted; #931, the third,
 never merged and is replaced by this PR. This fire also merged `main` into #1022, #1021, #946 and
 #973 (Job B) and removed the waits on #1021, #946 and #973.
 
