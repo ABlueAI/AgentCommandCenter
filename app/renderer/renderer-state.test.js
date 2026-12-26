@@ -158,6 +158,7 @@ function setup(overrides = {}, windowExtras = {}) {
     onClaudeVideoScoutEvent: noop,
     onMainError: noop,
     onMainInfo: noop,
+    onWindowAway: noop,
     clipboardWrite: async (text) => { clipboard.push(text); return { ok: true }; },
     ...overrides,
   };
@@ -328,7 +329,7 @@ test('S73 a pane-status push moves its agent under "Needs you"', async () => {
   const paneStatus = {
     ccPaneStatus: { onView: (fn) => views.push(fn), onSetupState: noop },
     ccPaneStatusBadge: {
-      createPaneStatusBadge: () => ({ update: () => null }),
+      createPaneStatusBadge: () => ({ update: () => null, updateAndDiff: () => null }),
       createSetupControl: () => ({ render: noop, refresh: async () => ({}) }),
     },
   };
@@ -352,7 +353,7 @@ test('S47 x S73 a rebuilt row and card keep their branch status without a new gi
   const paneStatus = {
     ccPaneStatus: { onView: (fn) => views.push(fn), onSetupState: noop },
     ccPaneStatusBadge: {
-      createPaneStatusBadge: () => ({ update: () => null }),
+      createPaneStatusBadge: () => ({ update: () => null, updateAndDiff: () => null }),
       createSetupControl: () => ({ render: noop, refresh: async () => ({}) }),
     },
   };
@@ -393,7 +394,7 @@ test('S73 a repeated pane-status view rebuilds nothing, and a real change keeps 
   const paneStatus = {
     ccPaneStatus: { onView: (fn) => views.push(fn), onSetupState: noop },
     ccPaneStatusBadge: {
-      createPaneStatusBadge: () => ({ update: () => null }),
+      createPaneStatusBadge: () => ({ update: () => null, updateAndDiff: () => null }),
       createSetupControl: () => ({ render: noop, refresh: async () => ({}) }),
     },
   };

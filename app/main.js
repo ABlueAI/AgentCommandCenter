@@ -7,6 +7,7 @@ const { app, BrowserWindow, ipcMain, shell, dialog, session, safeStorage, clipbo
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
+const settingsFile = require('./settings-file');
 const helpers = require('./helper-programs');
 const gitHardening = require('./git-hardening');
 const ghHardening = require('./gh-hardening');
@@ -549,21 +550,13 @@ function settingsError(message) {
   sendMainLog(message);
   return new Error(message);
 }
+// settings.json is read and written whole through app/settings-file.js (a save writes a temporary
+// file, flushes it and renames it over the old one, so a crash mid-save can't leave a torn file).
 function readSettings(file) {
-  // Only a missing directory entry is first run. A failed read after this check is a refusal.
-  try { fs.lstatSync(file); }
-  catch (error) {
-    if (error.code === 'ENOENT') return null;
-    throw settingsError('Cannot read settings.json. Restore access to the file and try again.');
-  }
-  let text;
-  try { text = fs.readFileSync(file, 'utf8'); }
-  catch { throw settingsError('Cannot read settings.json. Restore access to the file and try again.'); }
-  let settings;
-  try { settings = JSON.parse(text); }
-  catch { throw settingsError('Invalid settings.json. Recover the file and try again.'); }
-  if (!validSettingsShape(settings)) throw settingsError('Invalid settings.json. Recover the file and try again.');
-  return settings;
+  return settingsFile.readSettingsFile(file, { fs, validShape: validSettingsShape, err: settingsError });
+}
+function writeSettings(file, settings, existed) {
+  settingsFile.writeSettingsFile(file, settings, existed, { fs, err: settingsError, log: (line) => tlog(line, 'error') });
 }
 // One shape check for what is read and what is written, so a save can never produce a file that
 // the next read refuses.
@@ -822,6 +815,20 @@ function createWindow() {
     claudeScout.shutdown();
   });
   win.webContents.on('destroyed', () => { claudeScout.shutdown(); });
+  // Issue #906: a minimize on Windows leaves the page's document.hidden false, so the page can't
+  // tell it is out of sight. Main tells it on every minimize, restore, hide and show, and after each
+  // load, as one boolean (window-away: minimized or not visible), and the shark stops drawing.
+  // Measured on Blue's Windows laptop, 2026-12-24, in a real Electron window: restoring after a
+  // minimize from full screen (F11) sends enter-full-screen and focus but no restore, and from
+  // maximized it sends restore and maximize. So main also sends on the full-screen, maximize and
+  // focus events, or the shark would stay frozen after F11.
+  const WINDOW_AWAY_EVENTS = ['minimize', 'restore', 'hide', 'show', 'enter-full-screen', 'leave-full-screen', 'maximize', 'unmaximize', 'focus'];
+  const sendWindowAway = () => {
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+    win.webContents.send('window-away', win.isMinimized() || !win.isVisible());
+  };
+  for (const ev of WINDOW_AWAY_EVENTS) win.on(ev, sendWindowAway);
+  win.webContents.on('did-finish-load', sendWindowAway);
   // S96: real input in Mako's own window (delivered by the operating system, never by a page
   // script) is the only thing that lets the apps pane open or its choice change (app/apps-pane.js).
   win.webContents.on('input-event', (_event, input) => { appsPaneController().noteInput(input); });
@@ -1515,8 +1522,7 @@ handleTrustedIpc('save-settings', async (partial) => {
   const settings = { ...before, ...partial };
   if (!validSettingsShape(settings)) throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
   // A concurrent first save must not replace a file that appeared after our missing-file check.
-  try { fs.writeFileSync(file, JSON.stringify(settings, null, 2), { flag: current ? 'w' : 'wx' }); }
-  catch { throw settingsError('Cannot save settings.json. Check access to the file and try again.'); }
+  writeSettings(file, settings, !!current);
   // S19: quiet hours just ended, so show the toasts they held (each only if its pane still waits).
   if (Object.hasOwn(partial, 'uiQuietSince') && !isQuietSince(partial.uiQuietSince) && isQuietSince(before.uiQuietSince)) {
     paneStatusNotifications.releaseHeld();
@@ -2154,29 +2160,12 @@ const removingWorktreeKeys = new Set();
 const runningRemoves = new Set();
 // Removes in progress, kept in main's own file in userData (never beside the agent's folder, where
 // an agent could plant one): a note found on a later click means that remove was interrupted.
-// Read and written whole and synchronously; a read or write failure refuses the remove, visibly.
+// Read and written whole and synchronously; a read or write failure refuses the remove, visibly,
+// naming the file's full path.
 const REMOVES_IN_PROGRESS_FILE = 'agent-removes-in-progress.json';
 function removesInProgressStore() {
-  const file = path.join(app.getPath('userData'), REMOVES_IN_PROGRESS_FILE);
-  const read = () => {
-    let text;
-    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e && e.code === 'ENOENT') return []; throw e; }
-    const data = JSON.parse(text);
-    if (!data || data.version !== 1 || !Array.isArray(data.folders) || !data.folders.every((f) => typeof f === 'string')) {
-      throw new Error(`${REMOVES_IN_PROGRESS_FILE} is not in the expected form`);
-    }
-    return data.folders;
-  };
-  const write = (folders) => {
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, folders }, null, 2));
-    fs.renameSync(tmp, file);
-  };
-  return {
-    has: (key) => read().includes(key),
-    mark: (key) => { const f = read(); if (!f.includes(key)) write([...f, key]); },
-    clear: (key) => { const f = read(); if (f.includes(key)) write(f.filter((k) => k !== key)); },
-  };
+  // The store itself is in agent-remove.js, with its own tests (#817, item 8); its errors name this file.
+  return agentRemove.makeRemovesInProgressStore({ file: path.join(app.getPath('userData'), REMOVES_IN_PROGRESS_FILE) });
 }
 function folderBeingRemoved(p) {
   if (!removingWorktreeKeys.size || typeof p !== 'string') return false;
@@ -3064,9 +3053,8 @@ function saveVaultDir(dir) {
   const file = settingsPath();
   const current = readSettings(file);
   const settings = { ...(current ?? defaultSettings()), vaultDir: dir };
-  if (!validSettingsShape(settings)) throw settingsError('Invalid settings.json. Recover the file and try again.');
-  try { fs.writeFileSync(file, JSON.stringify(settings, null, 2), { flag: current ? 'w' : 'wx' }); }
-  catch { throw settingsError('Cannot save settings.json. Check access to the file and try again.'); }
+  if (!validSettingsShape(settings)) throw settingsError(settingsFile.MESSAGES.invalid(file));
+  writeSettings(file, settings, !!current);
 }
 // ---- S84: the morning brief (7:30) and the evening summary (22:00) -----------------------------
 // Fixed timed jobs, never a model (app/composer/daily-notes.js, docs/COMPOSER-BRIEFS.md). They read
