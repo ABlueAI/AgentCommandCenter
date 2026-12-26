@@ -605,9 +605,15 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
   // Bash reads a word as an assignment only when its name, `[`, `+` and `=` are unquoted. This splitter
   // drops quotes and escapes, so a word whose name part was quoted or escaped (`"A[b/gh"`, `A\=b/gh`)
   // could look like an assignment here while bash runs it as a program path. Such a word sends the
-  // call to the text scan (final security check 1 on #838).
+  // call to the text scan (final security check 1 on #838). A word stays open to this until it holds
+  // its assignment `=`, so a quote after a `+` or a subscript counts too (`A+"="b`, `a[0]\=b`;
+  // review run 4 and final security check 2 on #838).
   let quotedLead = false;
-  const markQuoted = () => { if (word === null || /^[A-Za-z_][A-Za-z0-9_]*$/.test(word)) quotedLead = true; };
+  const markQuoted = () => {
+    if (quotedLead) return;
+    if (word !== null) charge(ctx.work, word.length);
+    if (word === null || assignName(word) === null) quotedLead = true;
+  };
   const endWord = () => {
     if (word === null) return;
     if (quotedLead && (assignName(word) !== null || OPEN_SUBSCRIPT.test(word))) ctx.unbalanced = true;
@@ -748,8 +754,10 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
     // A subscript (`a[...]`): in an assignment bash reads it as one bracketed unit, so a separator,
     // quote, backslash, `#` or space inside it is text to bash but not to this splitter
     // (`a[x;y]=1 cmd`). If one appears before the matching `]`, the call goes to the text scan
-    // (review run 2 on #838). The split itself is unchanged, so nothing it found is lost.
-    if (c === '[' && word !== null && /^[A-Za-z_][A-Za-z0-9_]*$/.test(word) && !ctx.unbalanced) {
+    // (review run 2 on #838). A second subscript (`a[0][x y]`) is scanned too, though bash reads it as
+    // plain text, since the guard would otherwise read its words as an assignment (final security
+    // check 2 on #838). The split itself is unchanged, so nothing it found is lost.
+    if (c === '[' && word !== null && !ctx.unbalanced && subscriptLead(word, ctx.work)) {
       let depth = 0;
       let k = i;
       for (; k < s.length; k++) {
@@ -1318,6 +1326,14 @@ function assignName(w) {
   }
   if (w[k] === '+') k++;
   return w[k] === '=' ? m[0] : null;
+}
+// A word that a `[` right after it would open a subscript in, as far as this guard reads it: a name,
+// or a name with subscripts and no assignment `=` yet (`a`, `a[0]`, `a[b[0]]`).
+function subscriptLead(w, work) {
+  if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(w)) return true;
+  if (!OPEN_SUBSCRIPT.test(w)) return false;
+  charge(work, w.length);
+  return assignName(w) === null;
 }
 // A word that opens a subscript and doesn't close it (the splitter cut it at a space).
 const OPEN_SUBSCRIPT = /^[A-Za-z_][A-Za-z0-9_]*\[/;

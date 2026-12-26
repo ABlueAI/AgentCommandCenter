@@ -297,11 +297,21 @@ for (const [cmd, want] of [
   ['"A+=b/gh" pr create )', 'gh pr create'],
   ["echo $'\\c\\\\0/gh' pr create )", 'gh pr create'],
   ["echo $'\\c\\'' gh pr merge", 'gh pr merge'],
+  // Review run 4 and final security check 2 on #838: a quote or escape after a `+` or a subscript,
+  // before the `=`, and a second subscript holding a space. Bash 5.2 runs a stub program for each
+  // without the `)` (checked 2026-12-26); each returned null on c668fe4.
+  ['A+"="b/gh pr create )', 'gh pr create'],
+  ['A+\\=b/gh pr create )', 'gh pr create'],
+  ['a[0]"="b/gh pr create )', 'gh pr create'],
+  ['a[0]\\=b/gh pr create )', 'gh pr create'],
+  ["a[0]'+='b/gh pr create )", 'gh pr create'],
+  ['a[0][x/gh pr create y]=1 )', 'gh pr create'],
+  ['a[b[0]][x/gh pr create y]=1 )', 'gh pr create'],
 ]) {
   assert(guard.findGuardedCommand(cmd) === want, `${JSON.stringify(cmd)} -> ${want} (a quoted name part, or \\c in $'...')`);
 }
 // Quotes after the `=`, and quoted words that aren't assignment-shaped, are read as before.
-for (const cmd of ['X="a b" git status', '"$HOME"/bin/x --y', "A='x y' B=$'\\t' npm test"]) {
+for (const cmd of ['X="a b" git status', '"$HOME"/bin/x --y', "A='x y' B=$'\\t' npm test", 'a[0]="v" A+="w" npm test', 'echo foo"bar"=baz']) {
   assert(guard.findGuardedCommand(cmd) === null, `${JSON.stringify(cmd)} -> not guarded`);
 }
 
