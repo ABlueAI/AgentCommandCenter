@@ -576,6 +576,24 @@ with Mako and stops it before quit. The pane is not one of the window's panes: n
 reaches it, and its output goes to the window as `pty-data`, which nothing draws yet (Send is part
 (b)).
 
+### The Composer's replies (S80 part 2c (f), second piece)
+
+The Composer pane's `--settings` carry one `Stop` hook, `composer/reply-hook.js`, added with
+`withStopHook` before the connected-apps switches: `"<node>" "<reply-hook.js>" "<reply file>"`, the
+reply file being `reply.json` in that start's own folder (`<userData>/mako-composer-pane/start-*/`;
+an argument, not an environment variable, so no other pane can inherit it). Like the receipt hook,
+whose `buildRecord` and `writeRecord` it uses, it reads only `hook_event_name` and
+`last_assistant_message`, writes one record atomically (a message over 16 KiB as `oversize`), exits
+0 and prints nothing. A path with `"`, `%`, `!`, `^`, `&`, `|`, `<`, `>`, `` ` `` or `$` refuses the start, as
+a lane's receipt hook does. main's reply watch (`composer/composer-reply.js`) checks the running
+pane's file once a second and adds each new reply to the event log as a `message` record from
+`composer`, which the brain tab draws as Mako's; a reply over 8000 characters is cut whole and says
+the rest is in the raw terminal. A turn with no final message, an oversize one and a damaged file
+are drawn as a notice that sends Blue to the raw terminal; an event log that refuses the record is
+named in Logs and tried again. When the pane exits, its file is read once more before its folder is
+removed. The reply's words never go to Logs. Not verified yet: that Claude Code runs a `Stop` hook
+from `--settings` under `--restricted` (S80's live check).
+
 ## The stand-in server
 
 `node app/composer/stand-in-server.js` runs a mock dispatch server over stdio, so S81's brain tab

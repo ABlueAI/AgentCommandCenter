@@ -1,0 +1,200 @@
+'use strict';
+
+// S80 part 2c (f), second piece: the Composer pane's own replies reach the brain tab.
+// reply-hook.js (the Composer pane's Stop hook) writes each turn's final message to the start
+// folder's reply.json; composer-reply.js (main) reads it and appends one `message` record from
+// `composer` to the event log, which brain-conversation.js already draws.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const hook = require('./reply-hook');
+const { createReplyWatch, MAX_REPLY_FILE_BYTES, CUT_NOTE } = require('./composer-reply');
+const { createEventLog } = require('./event-log');
+const conv = require('../renderer/brain-conversation');
+
+function tmpStart() {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-reply-'));
+  const dir = path.join(base, 'mako-composer-pane', 'start-ab12cd34');
+  fs.mkdirSync(dir, { recursive: true });
+  return { base, dir, file: path.join(dir, 'reply.json') };
+}
+
+test('isReplyFile takes only reply.json in a Composer start folder', () => {
+  assert.equal(hook.isReplyFile('C:\\Users\\b\\AppData\\Roaming\\Mako\\mako-composer-pane\\start-ab12\\reply.json'), true);
+  assert.equal(hook.isReplyFile('/home/b/.config/Mako/mako-composer-pane/start-ab12/reply.json'), true);
+  assert.equal(hook.isReplyFile('/home/b/.config/Mako/mako-receipts/pty3.receipt.json'), false);
+  assert.equal(hook.isReplyFile('relative/mako-composer-pane/start-ab12/reply.json'), false);
+  assert.equal(hook.isReplyFile('/x/mako-composer-pane/start-ab12/../start-cd/reply.json'), false);
+  assert.equal(hook.isReplyFile('/x/mako-composer-pane/start-ab12/reply.json\n'), false);
+  assert.equal(hook.isReplyFile(undefined), false);
+});
+
+test('replyHookCommand quotes three plain absolute paths and refuses anything that could end the quoting', () => {
+  const cmd = hook.replyHookCommand('/usr/bin/node', '/app/composer/reply-hook.js', '/u/mako-composer-pane/start-ab/reply.json');
+  assert.equal(cmd, '"/usr/bin/node" "/app/composer/reply-hook.js" "/u/mako-composer-pane/start-ab/reply.json"');
+  assert.throws(() => hook.replyHookCommand('/usr/bin/no"de', '/a/reply-hook.js', '/u/mako-composer-pane/start-ab/reply.json'), /plain absolute path/);
+  assert.throws(() => hook.replyHookCommand('/usr/bin/node', '/a/%PATH%/reply-hook.js', '/u/mako-composer-pane/start-ab/reply.json'), /plain absolute path/);
+  assert.throws(() => hook.replyHookCommand('/usr/bin/node', '/a/reply-hook.js', '/u/elsewhere/reply.json'), /reply file/);
+  const s = hook.replyHookSettings(cmd);
+  assert.deepEqual(s, { hooks: { Stop: [{ hooks: [{ type: 'command', command: cmd, timeout: 5 }] }] } });
+});
+
+test('the hook, run as Claude Code runs it, writes the turn\'s final message and nothing else from the payload', () => {
+  const { base, file } = tmpStart();
+  const payload = JSON.stringify({ hook_event_name: 'Stop', last_assistant_message: 'Two lanes: docs and tests.', transcript_path: '/secret/t.jsonl', prompt: 'p' });
+  const r = spawnSync(process.execPath, [path.join(__dirname, 'reply-hook.js'), file], { input: payload, encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, '');
+  assert.equal(r.stderr, '');
+  const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(Object.keys(rec).sort(), ['at', 'message', 'state', 'v']);
+  assert.equal(rec.message, 'Two lanes: docs and tests.');
+  assert.equal(rec.state, 'text');
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('the hook writes nothing for a file outside a Composer start folder, and nothing for a non-Stop event', () => {
+  const { base, dir } = tmpStart();
+  const outside = path.join(base, 'reply.json');
+  let r = spawnSync(process.execPath, [path.join(__dirname, 'reply-hook.js'), outside], { input: JSON.stringify({ hook_event_name: 'Stop', last_assistant_message: 'x' }), encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.equal(fs.existsSync(outside), false);
+  const file = path.join(dir, 'reply.json');
+  r = spawnSync(process.execPath, [path.join(__dirname, 'reply-hook.js'), file], { input: JSON.stringify({ hook_event_name: 'SubagentStop', last_assistant_message: 'x' }), encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.equal(fs.existsSync(file), false);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+function openLog() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-reply-log-'));
+  let t = Date.parse('2026-12-26T12:00:00.000Z');
+  const log = createEventLog({ dir, fs, now: () => new Date(t += 1000), onProblem: () => {} });
+  assert.equal(log.readBack().state, 'ok');
+  return { dir, log };
+}
+
+function watchFor(file, log, logged) {
+  return createReplyWatch({ fs, file: () => file, append: (e) => log.append(e), log: (l) => logged.push(l) });
+}
+
+test('a reply in the file becomes one message from the Composer in the event log, drawn as Mako\'s', () => {
+  const { base, file } = tmpStart();
+  const { dir, log } = openLog();
+  const logged = [];
+  const w = watchFor(file, log, logged);
+  assert.equal(w.check(), 'none', 'no file yet: nothing');
+  hook.writeRecord(fs, file, { v: 1, at: '2026-12-26T12:00:01.123Z', state: 'text', message: 'Plan ready: one lane.' });
+  assert.equal(w.check(), 'appended');
+  assert.equal(w.check(), 'same', 'the same reply is not added twice');
+  hook.writeRecord(fs, file, { v: 1, at: '2026-12-26T12:00:09.456Z', state: 'text', message: 'Started lane docs.' });
+  assert.equal(w.check(), 'appended');
+  const back = createEventLog({ dir, fs, onProblem: () => {} }).readBack();
+  const msgs = back.records.filter((r) => r.kind === 'message');
+  assert.deepEqual(msgs.map((m) => [m.from, m.text]), [['composer', 'Plan ready: one lane.'], ['composer', 'Started lane docs.']]);
+  const entries = conv.conversation(back.records, 0);
+  assert.deepEqual(entries.map((e) => [e.type, e.from, e.text]), [['message', 'composer', 'Plan ready: one lane.'], ['message', 'composer', 'Started lane docs.']]);
+  assert.deepEqual(logged, []);
+  fs.rmSync(base, { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a reply over the record\'s 8000 characters is cut whole and says where the rest is', () => {
+  const { base, file } = tmpStart();
+  const { dir, log } = openLog();
+  const w = watchFor(file, log, []);
+  hook.writeRecord(fs, file, { v: 1, at: '2026-12-26T12:00:01.000Z', state: 'text', message: `${'a'.repeat(7990)}😀${'b'.repeat(500)}` });
+  assert.equal(w.check(), 'appended');
+  const rec = createEventLog({ dir, fs, onProblem: () => {} }).readBack().records.find((r) => r.kind === 'message');
+  assert.ok(rec.text.length <= 8000);
+  assert.ok(rec.text.endsWith(CUT_NOTE));
+  assert.ok(!/[\ud800-\udbff]$/.test(rec.text.slice(0, rec.text.length - CUT_NOTE.length)), 'no lone half of an emoji');
+  fs.rmSync(base, { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a reply the hook could not hand over is drawn as a visible notice, never dropped', () => {
+  const { base, file } = tmpStart();
+  const { dir, log } = openLog();
+  const w = watchFor(file, log, []);
+  hook.writeRecord(fs, file, { v: 1, at: '2026-12-26T12:00:01.000Z', state: 'oversize', bytes: 40000 });
+  assert.equal(w.check(), 'appended');
+  hook.writeRecord(fs, file, { v: 1, at: '2026-12-26T12:00:02.000Z', state: 'missing' });
+  assert.equal(w.check(), 'appended');
+  const texts = createEventLog({ dir, fs, onProblem: () => {} }).readBack().records.filter((r) => r.kind === 'message').map((r) => r.text);
+  assert.match(texts[0], /over 16 KiB.*raw terminal/);
+  assert.match(texts[1], /no final message.*raw terminal/);
+  fs.rmSync(base, { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a damaged or oversized reply file is named in Logs once and drawn as a notice', () => {
+  const { base, file } = tmpStart();
+  const { dir, log } = openLog();
+  const logged = [];
+  const w = watchFor(file, log, logged);
+  fs.writeFileSync(file, '{not json');
+  assert.equal(w.check(), 'appended');
+  assert.equal(w.check(), 'same');
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], /reply could not be read/);
+  fs.writeFileSync(file, 'x'.repeat(MAX_REPLY_FILE_BYTES + 1));
+  assert.equal(w.check(), 'appended');
+  assert.equal(logged.length, 2);
+  const texts = createEventLog({ dir, fs, onProblem: () => {} }).readBack().records.filter((r) => r.kind === 'message').map((r) => r.text);
+  assert.equal(texts.length, 2);
+  for (const t of texts) assert.match(t, /could not be read.*raw terminal/);
+  fs.rmSync(base, { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('an event log that refuses the record is named in Logs, and the reply is tried again next time', () => {
+  const { base, file } = tmpStart();
+  const logged = [];
+  let refuse = true;
+  const appended = [];
+  const w = createReplyWatch({ fs, file: () => file, append: (e) => { if (refuse) return { ok: false, reason: 'the event log is not open' }; appended.push(e); return { ok: true }; }, log: (l) => logged.push(l) });
+  hook.writeRecord(fs, file, { v: 1, at: '2026-12-26T12:00:01.000Z', state: 'text', message: 'hello' });
+  assert.equal(w.check(), 'refused');
+  assert.match(logged[0], /not added to the conversation.*not open/);
+  assert.ok(!logged[0].includes('hello'), 'the reply\'s words never reach Logs');
+  refuse = false;
+  assert.equal(w.check(), 'appended');
+  assert.deepEqual(appended, [{ kind: 'message', from: 'composer', text: 'hello' }]);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('no Composer pane running: the watch reads nothing; a new start folder starts fresh', () => {
+  const a = tmpStart();
+  const b = tmpStart();
+  let current = null;
+  const appended = [];
+  const w = createReplyWatch({ fs, file: () => current, append: (e) => { appended.push(e.text); return { ok: true }; }, log: () => {} });
+  assert.equal(w.check(), 'none');
+  current = a.file;
+  hook.writeRecord(fs, a.file, { v: 1, at: '2026-12-26T12:00:01.000Z', state: 'text', message: 'first pane' });
+  assert.equal(w.check(), 'appended');
+  current = b.file;
+  // The restarted pane's first reply may carry the same time to the millisecond: it is still new.
+  hook.writeRecord(fs, b.file, { v: 1, at: '2026-12-26T12:00:01.000Z', state: 'text', message: 'second pane' });
+  assert.equal(w.check(), 'appended');
+  // A last read of an ended pane's file (the host calls it before the folder goes).
+  hook.writeRecord(fs, a.file, { v: 1, at: '2026-12-26T12:00:05.000Z', state: 'text', message: 'last words of the first' });
+  assert.equal(w.check(a.file), 'appended');
+  assert.deepEqual(appended, ['first pane', 'second pane', 'last words of the first']);
+  for (const s of [a, b]) fs.rmSync(s.base, { recursive: true, force: true });
+});
+
+test('main.js wires it: one watch on the running pane\'s file, a tick, and a last read when a pane ends', () => {
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
+  assert.equal((main.match(/createReplyWatch\(\{/g) || []).length, 1);
+  assert.match(main, /file: \(\) => composerPaneHost\.replyFile\(\)/);
+  assert.match(main, /composerRecovery\.log\.append\(event\)/);
+  assert.match(main, /replyEnded: \(id, file\) => \{ composerReplies\.check\(file\); composerReplies\.forget\(file\); \}/);
+  assert.match(main, /setInterval\(\(\) => \{ composerReplies\.check\(\); \}, COMPOSER_REPLY_TICK_MS\)\.unref\(\);/);
+});

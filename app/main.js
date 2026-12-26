@@ -214,6 +214,7 @@ const { createLanePtyStart } = require('./composer/lane-pty-start');
 const { createLanePaneCalls } = require('./composer/lane-pane-calls');
 const { createComposerPane } = require('./composer/composer-pane');
 const { createComposerPaneHost } = require('./composer/composer-pane-host');
+const { createReplyWatch } = require('./composer/composer-reply');
 const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
 const { workerDenyRules } = require('./composer/dispatch-policy');
 const { createReceiptStore } = require('./composer/receipt-store');
@@ -3597,8 +3598,19 @@ const composerPaneHost = createComposerPaneHost({
     try { child.kill(); } catch (error) { tlog(`[composer] the Composer pane could not be ended (${(error && error.code) || 'error'})`, 'error'); }
   }),
   exited: (id, code) => composerPane.onExit(id, code),
+  replyEnded: (id, file) => { composerReplies.check(file); composerReplies.forget(file); },
   log: (line) => tlog(line, 'error'),
 });
+// S80 part 2c (f): the Composer's replies, from its own Stop hook (composer/reply-hook.js), into its
+// event log as `message` records from `composer`, which the brain tab draws (brain-conversation.js).
+// Reads nothing while no Composer pane runs (replyFile() is null).
+const composerReplies = createReplyWatch({
+  fs, file: () => composerPaneHost.replyFile(),
+  append: (event) => (composerRecovery && composerRecovery.log ? composerRecovery.log.append(event) : { ok: false, reason: 'the event log is not open' }),
+  log: (line) => tlog(line, 'error'),
+});
+const COMPOSER_REPLY_TICK_MS = 1000;
+setInterval(() => { composerReplies.check(); }, COMPOSER_REPLY_TICK_MS).unref();
 const composerPane = createComposerPane({
   readSettings: () => loadSettings(), composerApp, platform: process.platform,
   reservePaneId: () => composerPaneHost.reservePaneId(), mintSessionId: () => crypto.randomUUID(),
