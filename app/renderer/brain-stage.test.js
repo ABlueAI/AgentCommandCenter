@@ -880,6 +880,127 @@ process.stdout.write('\nS81 node marks: setMarks shows the Composer log\'s words
   eq(threw, 'chrome-filter-missing', 'no noise filter: refuses instead of passing noise through');
 }
 
+process.stdout.write('\nS18: Open PR finds the PR on the pane\'s own branch (prLinkFor)\n');
+{
+  const GH = 'https://github.com/ABlueAI/AgentCommandCenter';
+  const WTS = [{ path: 'C:/Users/blue/repos/acc-wt/s18-x', branch: 'claude/s18-x' }, { path: 'C:/Users/blue/repos/acc-wt/det', branch: '(detached)' }];
+  const PRS = [
+    { number: 900, headRefName: 'claude/s18-x', state: 'CLOSED' },
+    { number: 910, headRefName: 'claude/s18-x', state: 'MERGED' },
+    { number: 920, headRefName: 'claude/s18-x', state: 'OPEN', isCrossRepository: true }, // a fork's PR never counts
+    { number: 930, headRefName: 'claude/other', state: 'OPEN' },
+  ];
+  const base = { worktree: 'c:\\Users\\Blue\\repos\\acc-wt\\s18-x\\', repo: 'C:\\Users\\blue\\repos\\acc', worktrees: WTS, prs: PRS, githubUrl: GH };
+  const link = (over) => B.prLinkFor(Object.assign({}, base, over));
+  eq(link({}), { ok: true, url: `${GH}/pull/910`, number: 910 }, 'a Windows path in either case and slash style finds the worktree; the merged PR beats the closed one; a fork\'s open PR is skipped');
+  eq(link({ prs: PRS.concat([{ number: 940, headRefName: 'claude/s18-x', state: 'OPEN' }]) }).number, 940, 'an open PR on the branch comes first');
+  eq(link({ prs: [{ number: 800, headRefName: 'claude/s18-x', state: 'CLOSED' }, { number: 850, headRefName: 'claude/s18-x', state: 'CLOSED' }] }).number, 850, 'among closed ones, the newest');
+  eq(link({ prs: [{ number: 910, headRefName: 'claude/s18-x', state: 'MERGED' }, { number: 950, headRefName: 'claude/s18-x', state: 'CLOSED' }] }).number, 910, 'a merged PR beats a newer closed one');
+  eq(link({ githubUrl: `${GH}/` }).url, `${GH}/pull/910`, 'a trailing slash on the link is dropped');
+  eq(link({ worktree: undefined }).reason, 'no-folder', 'a pane with no folder has no PR');
+  eq(link({ repo: '' }).reason, 'no-repo-selected', 'no project selected: refused');
+  eq(link({ worktree: 'C:/Users/blue/repos/acc' }).reason, 'main-folder', 'a pane in the project\'s own folder (+ Shell) has no PR of its own');
+  eq(link({ worktree: 'C:/Users/blue/repos/other-wt/a' }).reason, 'another-repo', 'a folder not in the selected project\'s agent list is refused, never matched by name');
+  eq(link({ worktrees: [] }).reason, 'another-repo', 'a read but empty worktree list matches no folder');
+  eq(link({ worktrees: [], prs: null }).reason, 'prs-not-read', 'while the lists are unread (no PR list yet) it says so, never "pick its project"');
+  eq(link({ worktree: 'C:/Users/blue/repos/acc-wt/det' }).reason, 'no-branch', 'a detached folder matches no PR');
+  eq(link({ prs: null }).reason, 'prs-not-read', 'the PR list not read yet: refused, not "no PR"');
+  eq(link({ prs: [{ number: 930, headRefName: 'claude/other', state: 'OPEN' }] }).reason, 'no-pr', 'no PR from this branch: refused');
+  eq(link({ prs: [], prsNote: 'Open PRs could not be read from GitHub' }).reason, 'prs-incomplete', 'an incomplete list (main\'s note) says the PR may be missing, never "none opened"');
+  eq(link({ prsNote: 'Open PRs could not be read from GitHub' }).number, 910, 'and a PR it does hold still opens');
+  eq(link({ prs: [{ number: -1, headRefName: 'claude/s18-x', state: 'OPEN' }, { number: '7', headRefName: 'claude/s18-x', state: 'OPEN' }] }).reason, 'no-pr', 'a malformed PR number is never used');
+  for (const bad of ['', 'git@github.com:ABlueAI/AgentCommandCenter', 'http://github.com/a/b', 'https://github.com.evil.example/a/b', 'https://github.com/a/b/pull/1', 'https://github.com/a/b?x=1', 'javascript:alert(1)', null]) {
+    eq(link({ githubUrl: bad }).reason, 'no-github-link', `a link that is not a plain https GitHub repository is refused (${JSON.stringify(bad)})`);
+  }
+  for (const r of ['agents-not-read', 'failed', 'prs-incomplete', 'no-folder', 'no-repo-selected', 'main-folder', 'another-repo', 'no-branch', 'prs-not-read', 'no-pr', 'no-github-link', 'open-failed', 'not-blue', 'view-paused', 'pane-closed']) {
+    assert(typeof B.OPEN_PR_TEXT[r] === 'string' && B.OPEN_PR_TEXT[r].length > 10, `the reason ${r} has its words`);
+  }
+}
+
+process.stdout.write('\nDOM: the finished card\'s Open PR opens the pane\'s PR on Blue\'s own click only (S18)\n');
+{
+  const host = new Node('div');
+  const asked = [];
+  const logs = [];
+  let answer = { ok: true, number: 910 };
+  const live = { f1: pane('f1', 'turn ended', { title: 'Write the report' }) };
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: () => Promise.resolve({ ok: true }),
+    onOpenPane: () => {},
+    onOpenPr: (id) => { asked.push(id); return typeof answer === 'function' ? answer() : Promise.resolve(answer); },
+  });
+  stage.update(Object.values(live));
+  host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'f1')[0].click();
+  const btn = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'openPr')[0];
+  const status = () => byId(host, 'makoStageFindStatus').textContent;
+  assert(btn() && btn().disabled !== true, 'a finished pane\'s card has Open PR, wired (no longer "Not wired yet")');
+  btn().click();
+  btn().fire('click', { isTrusted: false, type: 'click' });
+  btn().fire('click', { isTrusted: true });
+  assert(/^Not opened: not-blue/.test(status()), 'a click from code opens nothing and says why');
+  await_(() => {
+    eq(asked, [], 'a synthetic or untyped click never asks the app to open a link');
+    btn().userClick();
+  }, () => {
+    eq(asked, ['f1'], 'Blue\'s own click asks for this pane\'s PR');
+    eq(status(), 'Opening PR #910 for Write the report in your browser.', 'and the find line names the PR');
+    assert(logs.some((l) => /Opening PR #910/.test(l)), 'and Logs has it');
+    answer = { ok: false, reason: 'no-pr' };
+    btn().userClick();
+  }, () => {
+    assert(/^Not opened: no-pr\. No PR has been opened from this pane's branch yet\./.test(status()), 'no PR: said in words, never silent');
+    answer = { ok: false, reason: '<img src=x>' };
+    btn().userClick();
+  }, () => {
+    assert(/^Not opened: open-failed\./.test(status()), 'an unknown reason from the app is shown as open-failed, never echoed');
+    answer = () => Promise.reject(new Error('boom'));
+    btn().userClick();
+  }, () => {
+    assert(/^Not opened: failed\. Open PR failed inside Mako/.test(status()), 'a failure inside Mako says so, not that the browser failed');
+    assert(logs.some((l) => /REFUSED: Open PR failed \(boom\)/.test(l)), 'and Logs has its cause');
+    answer = () => { throw new Error('sync boom'); };
+    btn().userClick();
+  }, () => {
+    assert(logs.some((l) => /REFUSED: Open PR failed \(sync boom\)/.test(l)), 'a throw before any promise is caught and logged too');
+    answer = { ok: true }; // no number: not proof that a PR opened
+    btn().userClick();
+  }, () => {
+    assert(/^Not opened: open-failed\./.test(status()), 'an answer without a PR number is not taken as opened');
+  });
+  // Without the bridge it stays disabled.
+  const host2b = new Node('div');
+  const s2 = B.createBrainStage({ doc, host: host2b, now: () => NOW, inFocus: F, readPane: (id) => live[id] || null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+  s2.update(Object.values(live));
+  host2b.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'f1')[0].click();
+  const b2 = byId(host2b, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'openPr')[0];
+  assert(b2 && b2.disabled === true, 'without an onOpenPr bridge Open PR stays disabled with its reason');
+}
+
+process.stdout.write('\nDOM: Open PR waits while the view is paused (S18)\n');
+{
+  const host = new Node('div');
+  const asked = [];
+  const live = { f2: pane('f2', 'turn ended', { title: 'Tidy the vault' }) };
+  const stage = B.createBrainStage({
+    doc, host, now: () => NOW, inFocus: F, readPane: (id) => live[id] || null,
+    onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+    onOpenPr: (id) => { asked.push(id); return Promise.resolve({ ok: true, number: 5 }); },
+  });
+  stage.update(Object.values(live));
+  host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'f2')[0].click();
+  const pauseBtn = byId(host, 'makoStagePause');
+  assert(pauseBtn, 'the stage has its pause button');
+  if (pauseBtn) pauseBtn.click();
+  const btn = byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'openPr')[0];
+  btn.userClick();
+  await_(() => {
+    eq(asked, [], 'a paused view opens nothing');
+    assert(/^Not opened: view-paused/.test(byId(host, 'makoStageFindStatus').textContent), 'and says so');
+  });
+}
+
 process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 on 06450b6)\n');
 {
   // A stub that tracks the focused element as a browser does: removing it (or a parent) from the
