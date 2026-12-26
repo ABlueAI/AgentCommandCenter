@@ -252,6 +252,15 @@ function fakeGit(over = {}) {
   assert(rows.includes('What it waits for, on main: S18 IN PROGRESS (#725); S82 IN PROGRESS (#540)'), 'what the row waits for comes with each blocker\'s status on main');
   assert(/S80 NEEDS BLUE \(Blue starts it\), open PR #733 \(draft\) \("brain tab"\)/.test(rows), 'a row that names a row with the same title start ("Brain tab") shares ground, with its open claim PR');
   assert(/S81 IN PROGRESS \(#500\) \(names S18; "brain tab"\)/.test(rows) && !/; S66 /.test(rows) && !/S82 IN PROGRESS \(#540\) \(/.test(rows), 'rows already in its Needs and finished rows are not listed again as sharing ground');
+  // A change to only a row's Auth or Lane cell is a row change (Codex's finding on #770).
+  for (const [from, to, what] of [['| High | windows | S66 |', '| High | cloud | S66 |', 'Lane'], ['| High | windows | S66 |', '| Medium | windows | S66 |', 'Auth']]) {
+    const lanePlan = basePlan.replace(from, to);
+    const t2 = fakeGit({ [`diff --name-only ${BASE} ${HEAD}`]: 'docs/PLAN-1.1.md\n', [`show ${BASE}:docs/PLAN-1.1.md`]: basePlan, [`show ${HEAD}:docs/PLAN-1.1.md`]: lanePlan, 'show origin/main:docs/PLAN-1.1.md': basePlan });
+    const out2 = facts.collect(900, { gh: g.gh, git: t2.git, now: NOW });
+    const i2 = out2.indexOf('## Plan rows this PR adds or changes');
+    const rows2 = out2.slice(i2, out2.indexOf('\n## ', i2 + 3));
+    assert(i2 >= 0 && lanePlan !== basePlan && rows2.includes('- S18 · IN PROGRESS (#725) · Brain tab') && !rows2.includes('It changes no row'), `a change to only S18's ${what} cell lists S18 as changed`);
+  }
   const rep = sec('Older lines the new text may replace');
   assert(rep.includes('docs/DESIGN-BRIEF-1.1.md:3: "never a task\'s state (scope S3)."') || rep.includes("docs/DESIGN-BRIEF-1.1.md:3: \"The shark shows only its own state, never a task's state (scope S3).\""), 'an older "never" line sharing the new row\'s words is a candidate, with its file and line (wrapped prose joined)');
   assert(!rep.includes('The header is never red') && !rep.includes('Not verified here'), 'a line with no shared words, and boilerplate repeated three times, are not candidates');

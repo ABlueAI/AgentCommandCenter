@@ -110,7 +110,8 @@ function planRows(text) {
   for (const r of otherTables(text)) if (!byId.has(r.id)) byId.set(r.id, r);
   return byId;
 }
-const rowText = (r) => [r.session, r.title, r.doneWhen, r.needs].filter(Boolean).join(' ');
+// Every cell a row has, Auth and Lane included (Codex on #770: a lane change alone is a row change).
+const rowText = (r) => JSON.stringify([r.session, r.title, r.doneWhen, r.auth, r.lane, r.needs]);
 const named = (r) => new Set(rowIds([r.session, r.needs].filter(Boolean).join(' ')).filter((id) => id !== r.id));
 
 const NEGATION = /\b(no|never|not|none|nothing|without|only)\b/i;
