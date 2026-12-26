@@ -71,6 +71,7 @@ function trustedIpc(overrides) {
   const ipc = createLibraryIpc({
     entryUrl: ENTRY, getTrustedWindow: () => w.win, runLibraryAction,
     getRunIdForPane: o.getRunIdForPane || (() => undefined), logRefusal: () => {},
+    ...('runRoot' in o ? { runRoot: o.runRoot } : { runRoot: 'D:\\Gemini_Video_Review\\downloads' }),
   });
   return { ipc, calls, ev: evt(w) };
 }
@@ -143,6 +144,28 @@ runAsyncSuite('library-ipc', async () => {
     const result = await ipc.handleOpenReport(ev, 'pty1');
     assert(result.ok && result.status === 'incomplete' && result.reportStatus === 'incomplete' && result.text === null,
       'a read without an available status returns no report content');
+  }
+
+  // --- List: a missing Video Scout folder is named, with main's own fixed root (worker D 3c) ---
+  {
+    const missing = async () => ({ ok: true, rootExists: false, total: 0, capExceeded: false, entries: [], invalid: [] });
+    const { ipc, ev } = trustedIpc({ runLibraryAction: missing });
+    const res = await listAndAccept(ipc, ev);
+    assert(res.ok === true && res.rootExists === false && res.entries.length === 0,
+      'a missing folder is a successful, empty list that says rootExists false');
+    assert(res.rootPath === 'D:\\Gemini_Video_Review\\downloads',
+      'and carries main\'s fixed Video Scout folder, so the Library can name it');
+    const noRoot = trustedIpc({ runLibraryAction: missing, runRoot: undefined });
+    const r2 = await listAndAccept(noRoot.ipc, noRoot.ev);
+    assert(r2.ok === true && r2.rootExists === false && r2.rootPath === null,
+      'with no root given to it, the payload says the folder is missing without a path (never a guess)');
+    const present = trustedIpc();
+    const r3 = await listAndAccept(present.ipc, present.ev);
+    assert(!('rootPath' in r3), 'a folder that exists sends no path at all');
+    let threw = false;
+    try { createLibraryIpc({ entryUrl: ENTRY, getTrustedWindow: () => ({}), runLibraryAction: async () => ({}), getRunIdForPane: () => {}, runRoot: 42 }); }
+    catch { threw = true; }
+    assert(threw, 'a runRoot that is not a string is refused when the boundary is built');
   }
 
   // --- List: path-free projection + opaque handles ---

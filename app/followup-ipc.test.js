@@ -105,8 +105,27 @@ runAsyncSuite('followup-ipc', async () => {
     assert(result.ok && result.attempts === 1 &&
       Object.values(result.usage).every((value) => value === null),
     'missing provider metadata yields an explicit attempt count and unknown token counts');
-    assert(counters.logs.length === 1 && counters.logs[0].endsWith('attempts=1 prompt=? output=? total=?'),
+    assert(counters.logs.length === 1 && counters.logs[0].endsWith('attempts=1 prompt=? output=? total=? finish=UNKNOWN'),
       'absent token counts are logged as unknown');
+    assert(result.finishReason === 'UNKNOWN', 'a child that names no finish reason is UNKNOWN, never assumed STOP');
+  }
+
+  // ── why the answer ended (worker D 3c): a bounded word, never the provider's raw string ───────
+  {
+    for (const [given, expected] of [
+      ['STOP', 'STOP'], ['MAX_TOKENS', 'MAX_TOKENS'], ['SAFETY', 'SAFETY'], ['RECITATION', 'RECITATION'],
+      ['OTHER', 'OTHER'], ['<b>made up</b>', 'UNRECOGNIZED'], [42, 'UNKNOWN'], [null, 'UNKNOWN'],
+    ]) {
+      const { ipc, counters, ev } = makeIpc({
+        runFollowupChild: async () => ({ ...GOOD_CHILD, finishReason: given }),
+      });
+      const r = await ipc.handleAsk(ev, LIB_REQ());
+      assert(r.ok === true && r.finishReason === expected,
+        `a child finish reason ${JSON.stringify(given)} reaches the renderer as ${expected}`);
+      assert(counters.logs.some((l) => l.endsWith(` finish=${expected}`)) &&
+        !counters.logs.some((l) => l.includes('made up')),
+        `the log line names ${expected} and never the raw provider text`);
+    }
   }
 
   // ── sender gate ────────────────────────────────────────────────────────────────────────────
@@ -127,7 +146,8 @@ runAsyncSuite('followup-ipc', async () => {
     assert(counters.children.length === 1 && counters.children[0].report === GOOD_READ.text,
       'the child received the re-read text (never renderer-held text — the request cannot even carry it)');
     assert(r.model === FOLLOWUP_MODEL && r.attempts === 1 && r.usage.totalTokens === 15, 'the result carries fixed model + bounded usage');
-    assert(Object.keys(r).sort().join(',') === 'answer,attempts,model,ok,usage', 'the success payload has exactly the bounded fields');
+    assert(Object.keys(r).sort().join(',') === 'answer,attempts,finishReason,model,ok,usage', 'the success payload has exactly the bounded fields');
+    assert(r.finishReason === 'STOP', 'a normal answer carries finishReason STOP');
   }
   {
     const { ipc, counters, ev } = makeIpc();
