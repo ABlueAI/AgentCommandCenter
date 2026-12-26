@@ -13,7 +13,7 @@ center drives — not just this repo.
 
 | Role | Model | effort | Tools | Read-only? | Color | Runs on |
 |---|---|---|---|---|---|---|
-| `builder` | sonnet (Opus override for hard tasks) | medium | Read, Edit, Write, Grep, Glob, Bash | No | orange | Claude |
+| `builder` | opus (Blue, 2026-12-26, D-187) | medium | Read, Edit, Write, Grep, Glob, Bash | No | orange | Claude |
 | `reviewer` | opus | high | Read, Grep, Glob | **Yes** | green | Claude (ideally a different model than built the code) |
 | `codebase-scout` | sonnet | low | Read, Grep, Glob | **Yes** | cyan | Claude |
 | `web-scout` | sonnet | medium | WebSearch, WebFetch, Read, Write | Repo: yes | cyan | Claude (text) / **Gemini (video)** |
@@ -35,9 +35,8 @@ launcher provides the diff (`git diff main...<branch>`) as its opening input.
 - **Frontmatter = stable identity:** `name`, `description`, `tools`, `model`/`effort`
   defaults, `permissionMode`, `color`, and the system prompt (the file body).
 - **Launch flags = per-spawn routing:** the launcher overlays `--model` / `--effort` /
-  `--permission-mode` per task. The builder's *"Opus override for difficulty-7+"* is the
-  launcher passing `--model claude-opus-4-8` at spawn — one `builder.md`, dialed up when
-  the task warrants it.
+  `--permission-mode` per task. The builder runs on Opus (D-187); the launcher may still pass
+  `--model` at spawn, over one `builder.md`.
 
 Launch a role as a top-level session in a worktree:
 
@@ -92,7 +91,7 @@ launch the fenced roles (`fence-policy-hook-content-not-tracked-identity`), visi
 ## Open items (still to verify when building)
 
 - Precedence when both frontmatter `effort` and a launch-time `--effort` flag are set
-  (test before relying on launch-time override for the builder's hard-task dial-up).
+  (test before relying on a launch-time override for the builder).
 - Live-confirm the fence fires when launched via `claude --agent web-scout` (frontmatter
   hooks are documented to apply; verify once by asking it to write outside the sandbox).
 - Optional: extend the same fence to keep the **builder** inside its worktree.

@@ -1352,6 +1352,13 @@ you upgrade (step 8).
     licence, year, holder and link; or, if the licence doesn't allow this use, has told you before
     changing any code. It ticks this with the date.
 
+- [ ] **124. Re-copy the agent roles after PR #1030 merges.** **About 2 minutes**, on each PC, the
+  first time you open Mako after the merge. Mako reads roles from the copy in your profile, so a
+  Builder pane keeps Sonnet until the copy is refreshed (D-187).
+  - In PowerShell, from the Mako checkout after pulling `main`: `.\scripts\sync-roles.ps1`.
+  - *Done when:* in a new Builder pane, `/model` shows Opus. An agent ticks this with the date once
+    you tell it what `/model` showed on each PC.
+
 ## From the Mako 1.1 decision sheet (2026-11-16)
 
 Steps 54 to 61 come from the sheet you signed on 2026-11-16, and steps 62 and 63 from your

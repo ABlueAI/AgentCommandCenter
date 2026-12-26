@@ -3,6 +3,25 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-26: Claude 5.6, Opus builds, the test-only draft (D-186 to D-188)
+
+Blue answered questions 50, 51 and 52 in his main chat on 2026-12-26, about 1:33 AM Eastern, with
+"A, A, A". Mako main relayed his words and what each letter meant, as the questions were put to him,
+in the stored prompt of the scheduled cloud worker F (item 0, added 2026-12-26, 1:45 AM Eastern), so
+they are quoted as relayed (not verified as typed in this session, which can't see that chat). The
+meanings in the left column are the prompt's, not Blue's own words. AGENTS.md ("Who does what" and
+"How work flows" step 6), the "Models" paragraph of docs/PLAN-1.1.md, the model quote in
+docs/COMMANDER.md and `agent-roles/builder.md` carry them, and BLUE-CHECKLIST.md step 124 re-copies
+the roles on each PC; merging this PR approves that
+wording. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-186: Mako's agents stay on the 5.6 models, not back to 5.5, and the old rule is updated to match.** The model rule in AGENTS.md "Who does what" now reads Opus 5.6 for building, planning and the reviewer subagents, Sonnet 5.6 for triage, chores and summaries, and Opus 5.6 at max effort still asks Blue first. Never Haiku unless he asks, never Fable and no API credits are unchanged. It replaces the 5.5 model names of the 2026-11-16 model rule. | Question 50: "A" (as put to him: agents "stay on 5.6", "We update the old rule to match"). |
+| **D-187: a Builder agent started in Mako runs on Opus, not Sonnet.** `agent-roles/builder.md` says `model: opus`, which starts Opus 5.6 (builder's reading of issue #737: Claude Code's short names now start the 5.6 models). | Question 51: "A". |
+| **D-188: finished PRs are tested together on GitHub's Windows machines, through one draft PR that exists only for testing and is never merged, not on Blue's laptop.** AGENTS.md "How work flows" step 6: a draft whose title starts with "TEST ONLY" is only ever tested; no builder, lane, sweeper or runner reviews it, marks it ready or merges it. | Question 52: "A". |
+| **🤖 Claude decided: nothing else rides along.** Other files that still name the 5.5 models (the scheduled tasks' records in docs/RUNNER.md and docs/SWEEPER.md, the Composer's model check, PRs #824, #1015, #1017 and #1019) are changed in their own PRs, as worker F's prompt orders, not here. | Builder's reading of the prompt. |
+
 ## 2026-12-24: a second, fresh Claude review while Codex's quota is out (D-182)
 
 Blue said these to his main chat; Mako main relayed them, word for word, in the stored prompt of the

@@ -807,7 +807,7 @@ process.exitCode = 1;
     const projectRoles = path.join(REPO, '.claude', 'agents');
     fs.mkdirSync(projectRoles, { recursive: true });
     const builderText = fs.readFileSync(path.join(AGENTS, 'builder.md'), 'utf8');
-    fs.writeFileSync(path.join(projectRoles, 'builder.md'), builderText.replace('model: sonnet', 'model: opus'));
+    fs.writeFileSync(path.join(projectRoles, 'builder.md'), builderText.replace('model: opus', 'model: sonnet'));
     await startPane(goodEvent, { role: 'builder', cli: 'claude', cwd: REPO });
     assert(record.ptySpawns === before + 1, 'BUILDER IS UNAFFECTED: it launches from a non-sandbox cwd');
     const cmd = record.spawnArgs[record.spawnArgs.length - 1].args.join(' ');
@@ -826,7 +826,7 @@ process.exitCode = 1;
       'and gets no hook settings, only apps off (S96)');
     const env = record.spawnArgs[record.spawnArgs.length - 1].env;
     assert(cmd.includes('--agents $env:MAKO_LAUNCH_ROLE_ARG')
-      && env.MAKO_LAUNCH_ROLE_ARG.includes('sonnet') && !env.MAKO_LAUNCH_ROLE_ARG.includes('opus'),
+      && env.MAKO_LAUNCH_ROLE_ARG.includes('opus') && !env.MAKO_LAUNCH_ROLE_ARG.includes('sonnet'),
       'the command receives the checked user role even with a valid project definition present');
     assert(cmd.indexOf('--allowedTools') === -1
       && !Object.keys(env).some((k) => k.toUpperCase() === 'BLUE_HELM_CONTROLLED_WEBFETCH_MODE'),

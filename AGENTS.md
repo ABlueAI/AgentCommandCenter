@@ -355,7 +355,8 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      below ("none" for an empty part, and a short note at the end of the same line when a PR needs a
      fix first). In a
      PR's own TLDR, it goes at the end of the "Ready to merge" line.
-6. Blue merges. Nobody and nothing else does.
+6. Blue merges. Nobody and nothing else does. A draft whose title starts with "TEST ONLY" is only ever
+   tested: no builder, lane, sweeper or runner reviews it, marks it ready or merges it (D-188).
 
 ### The review loop
 
@@ -841,11 +842,11 @@ account stays clear of GitHub's abuse detection.
   workers run in full tilt until Wednesday 2026-12-30, 1:00 PM Eastern (D-174, D-175), then in the
   mode their stored prompt names, else steady.
 - **Claude Code**: primary builder, and the builder of the UI sessions (S66 and S18 to S20; Blue,
-  2026-11-16 and 2026-11-21). Model rule (Blue, 2026-11-16): Opus 5.5 for building and planning,
-  and for the reviewer subagents; Sonnet 5.5 for triage, chores and summaries; never Haiku unless
-  Blue asks; never Fable ("Never fable while it is so expensive and requiring API until this is
-  resolved"). Mako passes the effort level on every launch and asks Blue only before Opus 5.5 at max
-  effort. No API credits, ever, and no third-party model routing.
+  2026-11-16 and 2026-11-21). Model rule (Blue, 2026-11-16; 5.6 from 2026-12-26, D-186): Opus 5.6
+  for building and planning, and for the reviewer subagents; Sonnet 5.6 for triage, chores and
+  summaries; never Haiku unless Blue asks; never Fable ("Never fable while it is so expensive and
+  requiring API until this is resolved"). Mako passes the effort level on every launch and asks
+  Blue only before Opus 5.6 at max effort. No API credits, ever, and no third-party model routing.
 - **Reviewer subagent** (`.claude/agents/pr-reviewer.md`, Claude Opus): the required independent
   review on every PR, run by the builder before it marks the PR ready (for Codex's and Dependabot's
   PRs, by a Claude cloud session under the agent account; step 3). Opus at `effort: high`.
