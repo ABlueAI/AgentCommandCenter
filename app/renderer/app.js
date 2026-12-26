@@ -2210,7 +2210,8 @@ function brainConvoRefresh() {
 // Start all send Blue's approval through `cc.composerApprove` on his own click only. Redrawn only
 // when the plan or its approvals changed, so a click's answer on the card isn't wiped by a refresh.
 let brainPlanBusy = false;
-let brainPlanAgain = false; // a redraw asked for while a read was running: run once more after it
+let brainPlanAgain = false; // a refresh asked for while a read was running: run once more after it
+let brainPlanCarry = false; // the next redraw is the one Start all asked for: keep the card's last line
 let brainPlanKey = '';
 let brainPlanHost = null;
 function brainPlanHostEl() {
@@ -2255,7 +2256,7 @@ function brainPlanRefresh() {
       if (brainPlanKey === `bad:${rec.plan_id}`) return;
       const key = `plan:${rec.plan_id}:${Array.isArray(rec.approved) ? rec.approved.join(',') : ''}`;
       if (key === brainPlanKey) return;
-      const view = conv.planCardFrom(rec, (a) => cc.composerApprove(a), () => { brainPlanKey = ''; setTimeout(brainPlanRefresh, 0); });
+      const view = conv.planCardFrom(rec, (a) => cc.composerApprove(a), (laneId, fromAll) => { brainPlanKey = ''; brainPlanCarry = fromAll === true; setTimeout(brainPlanRefresh, 0); });
       if (!view.ok) {
         brainPlanLine(host, `bad:${rec.plan_id}`, `This plan can't be drawn (${view.reason}). Nothing from it starts.`, `[brain] REFUSED: a plan card could not be drawn (${view.reason})\n`);
         return;
@@ -2265,9 +2266,11 @@ function brainPlanRefresh() {
         brainPlanLine(host, `bad:${rec.plan_id}`, `This plan can't be drawn (draw-failed). Nothing from it starts.`, `[brain] REFUSED: a plan card could not be drawn (draw-failed: ${brainConvoErrorKind(e)})\n`);
         return;
       }
-      // The same plan redrawn after an approval keeps what its card last said (a later lane's
-      // refusal, or who waits for their turn), so Blue still sees it.
-      const old = host.firstChild && host.firstChild.getAttribute && host.firstChild.getAttribute('data-plan') === rec.plan_id ? host.firstChild.querySelector('[data-plan-status]') : null;
+      // The redraw Start all asked for keeps what the card last said (a later lane's refusal, or who
+      // waits for their turn), so Blue still sees it; any other redraw starts with a clean line.
+      const carry = brainPlanCarry;
+      brainPlanCarry = false;
+      const old = carry && host.firstChild && host.firstChild.getAttribute && host.firstChild.getAttribute('data-plan') === rec.plan_id ? host.firstChild.querySelector('[data-plan-status]') : null;
       const said = old ? old.textContent : '';
       brainPlanKey = key;
       host.replaceChildren(el);
@@ -2279,7 +2282,9 @@ function brainPlanRefresh() {
     })
     .finally(() => {
       brainPlanBusy = false;
-      if (brainPlanAgain) { brainPlanAgain = false; brainPlanKey = ''; setTimeout(brainPlanRefresh, 0); }
+      // The key is left as it is: an approval already cleared it, and a plain tick must not redraw
+      // (and log again) a failure line that hasn't changed.
+      if (brainPlanAgain) { brainPlanAgain = false; setTimeout(brainPlanRefresh, 0); }
     });
 }
 // S82: "What Mako knows" (V9) and Topics (V13), from `cc.knowsRead` (main's knows-ipc.js), drawn by

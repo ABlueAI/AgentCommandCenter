@@ -172,7 +172,8 @@ async function main() {
     const again = C.planCardFrom(cards.read().plans[0], approve);
     const el2 = C.renderPlanCard(doc, again.card, again.handlers, again.started);
     const row1 = el2.all((n) => n.tagName === 'LI' && n.attrs['data-lane'] === 'l1')[0];
-    assert(row1.attrs['data-state'] === 'approved' && /State: approved/.test(row1.textContent) && !row1.all((n) => n.attrs['data-action'] === 'start').length, 'redrawn, the approved lane says so and has no second Start');
+    const again1 = row1.all((n) => n.attrs['data-action'] === 'start');
+    assert(row1.attrs['data-state'] === 'approved' && /State: approved/.test(row1.textContent) && again1.length === 1 && again1[0].textContent === 'Start again' && !row1.all((n) => n.attrs['data-action'] === 'edit').length, 'redrawn, the approved lane says so, offers only "Start again" and no Edit');
 
     const allBtn = el2.all((n) => n.attrs['data-action'] === 'startAll')[0];
     allBtn.fire('click', TRUSTED);
@@ -240,6 +241,38 @@ async function main() {
     assert(redraws === 1, 'one redraw for the lane that was approved');
   }
 
+  process.stdout.write('An approval a worker\'s report used up: Start again gives a fresh one\n');
+  {
+    const { core, cards, launches, approve, approvals } = coreRig();
+    await core.handle('pty1', 'propose_plan', PLAN([LANE(), LANE({ lane_id: 'l2', files: ['app/b.js'] })]));
+    const rec = cards.read().plans[0];
+    const v = C.planCardFrom(rec, approve);
+    const el = C.renderPlanCard(doc, v.card, v.handlers, v.started);
+    el.all((n) => n.attrs['data-action'] === 'startAll')[0].fire('click', TRUSTED);
+    for (let i = 0; i < 8; i++) await tick();
+    assert(approvals.length === 2, 'Blue approves both lanes up front');
+    const s1 = await core.handle('pty1', 'start_pane', { plan_id: rec.plan_id, lane_id: 'l1' });
+    assert(s1.ok, 'the first lane starts');
+    await core.handle('pty1', 'read_receipt', { pane_id: s1.ok.pane_id });
+    assert(refused(await core.handle('pty1', 'start_pane', { plan_id: rec.plan_id, lane_id: 'l2' }), 'runtime_mode_escalation_denied'), 'once the Composer has read a worker\'s report, the earlier approval no longer counts for the Tier 2 lane');
+    const v2 = C.planCardFrom(cards.read().plans[0], approve);
+    const el2 = C.renderPlanCard(doc, v2.card, v2.handlers, v2.started);
+    const again = el2.all((n) => n.attrs['data-action'] === 'start' && n.attrs['data-lane'] === 'l2')[0];
+    assert(again && again.textContent === 'Start again', 'the card still offers that lane a Start, so Blue is never left without one');
+    const allAgain = el2.all((n) => n.attrs['data-action'] === 'startAll')[0];
+    allAgain.fire('click', TRUSTED);
+    for (let i = 0; i < 4; i++) await tick();
+    assert(approvals.length === 2, 'Start all never re-approves a lane already approved');
+    again.fire('click', SYNTHETIC);
+    for (let i = 0; i < 4; i++) await tick();
+    assert(approvals.length === 2, 'a synthetic click on Start again sends nothing');
+    again.fire('click', TRUSTED);
+    for (let i = 0; i < 4; i++) await tick();
+    assert(approvals.length === 3 && approvals[2].lane_id === 'l2' && approvals[2].kind === 'start', 'Blue\'s own click sends a fresh start for that lane');
+    const s2 = await core.handle('pty1', 'start_pane', { plan_id: rec.plan_id, lane_id: 'l2' });
+    assert(s2.ok && launches.length === 2, 'and the lane then starts');
+  }
+
   process.stdout.write('app.js brainPlanRefresh, run as written\n');
   await (async () => {
     const vm = require('vm');
@@ -255,13 +288,14 @@ async function main() {
     parent.appendChild(logHost);
     parent.insertBefore = (n) => { parent.appendChild(n); n.isConnected = true; return n; };
     const { core, cards, approve, approvals } = coreRig();
-    await core.handle('pty1', 'propose_plan', PLAN([LANE(), LANE({ lane_id: 'l2', files: ['app/b.js'] })]));
+    await core.handle('pty1', 'propose_plan', PLAN([LANE(), LANE({ lane_id: 'l2', files: ['app/b.js'] }), LANE({ lane_id: 'l3', files: ['app/c.js'] })]));
+    let approveNow = approve;
     const timers = [];
     const ctx = { window: { ccBrainConversation: C }, document: doc, logs: [], Promise, Error, String, Number, Array, Map, Object, JSON,
       setTimeout: (fn) => { timers.push(fn); return timers.length; } };
     ctx.appendLog = (l) => ctx.logs.push(l);
     let answer = () => cards.read();
-    ctx.cc = { composerPlansRead: () => Promise.resolve(answer()), composerApprove: (a) => approve(a) };
+    ctx.cc = { composerPlansRead: () => Promise.resolve(answer()), composerApprove: (a) => approveNow(a) };
     ctx.brainStage = { convoLogHost: logHost };
     vm.createContext(ctx);
     const refresh = vm.runInContext(`(function () { ${appSrc.slice(from, to)}
@@ -283,10 +317,17 @@ async function main() {
     await settle(); await runTimers();
     assert(approvals.length === 1 && approvals[0].lane_id === 'l1', 'a real click reaches composerApprove with that lane');
     assert(card() !== first && card().all((n) => n.attrs['data-lane'] === 'l1' && n.attrs['data-state'] === 'approved').length === 1, 'and the card is redrawn with the lane approved');
-    assert(card().querySelector('[data-plan-status]').textContent === 'Not started (some_code)', 'keeping what the card last said');
-    first.all((n) => n.attrs['data-action'] === 'start' && n.attrs['data-lane'] === 'l2')[0].fire('click', SYNTHETIC);
+    assert(card().querySelector('[data-plan-status]').textContent === '', 'a single Start\'s redraw starts with a clean status line');
+    const second = card();
+    second.all((n) => n.attrs['data-action'] === 'start' && n.attrs['data-lane'] === 'l2')[0].fire('click', SYNTHETIC);
     await settle();
     assert(approvals.length === 1, 'a synthetic click sends nothing');
+    approveNow = (a) => (a.lane_id === 'l3' ? approve({ ...a, plan_id: 'plan-gone' }) : approve(a));
+    second.all((n) => n.attrs['data-action'] === 'startAll')[0].fire('click', TRUSTED);
+    await settle(); await runTimers();
+    assert(approvals.length === 3 && card() !== second, 'Start all approves l2, is refused on l3, and redraws once');
+    assert(/Not started \(unknown_plan\)/.test(card().querySelector('[data-plan-status]').textContent), 'the redraw Start all asked for keeps the later lane\'s refusal in view');
+    approveNow = approve;
     answer = () => ({ ok: true, plans: [{ ...cards.read().plans[0], plan_id: 'plan-z', output: { ...cards.read().plans[0].output, plan_id: 'plan-z', task_id: 'task-z' } }] });
     ctx.logs.length = 0;
     refresh(); await settle(); refresh(); await settle(); refresh(); await settle();

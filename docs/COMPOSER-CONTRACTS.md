@@ -590,16 +590,18 @@ the newest under the conversation (`renderer/brain-conversation.js` `planCardFro
 `renderPlanCard`, text only). Start and Start all act only on Blue's own click and send
 `composer-approve` with `kind: "start"`, one call per lane the card asked for; a refusal's code is
 shown on the card. Start all sends its approvals one after another, stops at the first refusal,
-and asks for one redraw after the loop, which keeps what the card last said. A lane that runs after
+and asks for one redraw after the loop, which keeps what the card last said (any other redraw starts
+with a clean status line). A lane that runs after
 another can be approved once that lane is approved (the core still holds its start until the earlier
-lane has finished). An approved lane is drawn "approved", with no second Start. The approval starts
+lane has finished). An approved lane is drawn "approved", with "Start again" in place of Start
+(Start all never re-approves): the core uses an approval up when the lane starts, and one given
+before the Composer read a worker's report no longer counts for a Tier 2 lane (S77), so Blue's
+"Start again" gives the fresh one the core then asks for. The approval starts
 nothing by itself: the Composer still calls `start_pane`, which the core checks again (a Tier 2
 lane passes only after the approval). Not wired yet: the Composer isn't told of the approval (it
 learns only when its `start_pane` passes), Edit and Why?'s question say "not-wired", and a lane's
-running or finished state isn't drawn on the card. The "approved" mark is never taken back, though
-the core uses an approval up when the lane starts: a lane that later needs a fresh "start" (a
-re-brief after a failure, or a brief after untrusted text) shows no Start on this card until lane
-state is drawn. Plans live for this run of Mako only; a card
+running or finished state isn't drawn on the card. The card doesn't see when an approval was used
+up, so "Start again" shows on every approved lane until lane state is drawn. Plans live for this run of Mako only; a card
 from before a restart can't exist, since the core no longer knows its plan.
 
 ## The stand-in server

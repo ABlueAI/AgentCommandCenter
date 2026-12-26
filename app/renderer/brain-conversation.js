@@ -304,8 +304,12 @@
     return Object.prototype.hasOwnProperty.call(started, id) ? started[id] : null;
   }
 
-  function laneReady(card, row, started) {
-    if (stateOf(started, row.lane_id)) return 'already-started';
+  // again: Blue's own Start on a lane the card already shows approved. The core uses an approval up
+  // when the lane starts, and a worker's report read since makes it count no more for a Tier 2 lane
+  // (S77), so the card offers "Start again" for a fresh one; Start all never re-approves.
+  function laneReady(card, row, started, again) {
+    const own = stateOf(started, row.lane_id);
+    if (own && !(again && own === 'approved')) return 'already-started';
     if (row.blocked) return 'lane-conflict';
     if (!card.lane_check_ok) return 'lane-check-failed';
     // A lane Blue already approved counts as on its way: the core checks `after` again when the
@@ -322,7 +326,7 @@
     if (!card || !Array.isArray(card.rows)) return refuse('no-card');
     const row = card.rows.find((r) => r.lane_id === laneId);
     if (!row) return refuse('unknown-lane');
-    const why = laneReady(card, row, started);
+    const why = laneReady(card, row, started, true);
     if (why) return refuse(why);
     if (running(card, started) >= MAX_AGENTS) return refuse('agent-cap');
     return { ok: true, calls: [{ tool: 'start_pane', args: { plan_id: card.plan_id, lane_id: row.lane_id } }] };
@@ -483,8 +487,10 @@
       if (r.blocked) li.appendChild(h(doc, 'p', 'mk-meta mk-plan-blocked', `Blocked: ${r.blocked}`, { 'data-blocked': 'true' }));
       li.appendChild(h(doc, 'p', 'mk-meta mk-plan-state', st ? `State: ${st}` : (r.blocked ? 'State: blocked' : 'State: proposed')));
       const acts = h(doc, 'div', 'mk-card-actions');
-      if (!st) {
-        const start = h(doc, 'button', 'mk-btn mk-btn-primary', 'Start', { type: 'button', 'data-action': 'start', 'data-lane': r.lane_id });
+      if (!st || st === 'approved') {
+        const start = st
+          ? h(doc, 'button', 'mk-btn', 'Start again', { type: 'button', 'data-action': 'start', 'data-lane': r.lane_id, title: 'Give this lane a fresh start: Mako uses a start up when the lane launches, and one given before a worker\'s report was read no longer counts' })
+          : h(doc, 'button', 'mk-btn mk-btn-primary', 'Start', { type: 'button', 'data-action': 'start', 'data-lane': r.lane_id });
         start.addEventListener('click', (e) => {
           if (!isBlueClick(e)) { say(refusalWords('not-blue')); return; }
           const res = startCall(card, r.lane_id, started);
@@ -492,6 +498,8 @@
           callHandler('onStart', [r.lane_id, res.calls], say);
         });
         acts.appendChild(start);
+      }
+      if (!st) {
         const edit = h(doc, 'button', 'mk-btn', 'Edit', { type: 'button', 'data-action': 'edit', 'data-lane': r.lane_id });
         edit.addEventListener('click', (e) => {
           if (!isBlueClick(e)) { say(refusalWords('not-blue')); return; }
@@ -550,7 +558,8 @@
     const laneIds = card.rows.map((r) => r.lane_id);
     const approved = Array.isArray(record.approved) ? record.approved.filter((id) => laneIds.includes(id)) : [];
     const started = new Map(approved.map((id) => [id, 'approved']));
-    const redraw = (laneId) => { if (typeof onApproved === 'function') { try { onApproved(laneId); } catch { /* a redraw failure is the caller's to report */ } } };
+    // fromAll: the redraw Start all asks for after its loop, which keeps what the card said.
+    const redraw = (laneId, fromAll) => { if (typeof onApproved === 'function') { try { onApproved(laneId, fromAll === true); } catch { /* a redraw failure is the caller's to report */ } } };
     const one = (laneId, quiet) => Promise.resolve()
       .then(() => approve({ caller_id: record.caller_id, plan_id: card.plan_id, lane_id: laneId, kind: 'start' }))
       .then((r) => {
@@ -575,10 +584,10 @@
         let last = null;
         for (const id of ids) {
           const r = await one(id, true);
-          if (!r.ok) { if (last) redraw(last); return r; }
+          if (!r.ok) { if (last) redraw(last, true); return r; }
           last = id;
         }
-        redraw(last);
+        redraw(last, true);
         return { ok: true };
       },
     };
