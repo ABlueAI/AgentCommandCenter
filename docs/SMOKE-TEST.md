@@ -14,7 +14,7 @@ A manual pass to confirm everything works. Check a box when it passes; for a fai
 ## B. Roles (New Agent modal)
 - [ ] Modal shows all 9: Builder / Reviewer / Codebase / Web Scout / Source / Operator / 🎥 Video / Page / Plain.
 - [ ] **Builder** → creates a worktree in `%LOCALAPPDATA%\Mako\worktrees` on branch `agent/<id>` (a generated id; the optional name shows in the list in quotation marks); pane shows the orange 🔨 badge; runs `claude --agent builder`.
-- [ ] Builder **"Hard task"** checkbox → command includes `--model opus --effort xhigh`.
+- [ ] Builder **"Hard task"** checkbox → command includes `--model claude-opus-5-5 --effort xhigh` (#737: the full name, so it starts Opus 5.5).
 - [ ] **Plain** → CLI sub-picker appears; launches a bare claude/codex/gemini.
 - [ ] Re-use a name you used before → a new id, a new worktree and branch (names never pick the folder).
 
