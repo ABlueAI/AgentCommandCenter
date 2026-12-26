@@ -1009,11 +1009,54 @@ test('check: a PC whose sync has not pulled the night\'s report reads it from th
   const bad = await run(['check'], { config: cfg });
   assert.equal(bad.code, 1);
   assert.match(bad.out, /nightly report says "failed"/);
-  // A fetch that fails says so, never "the tidy didn't run".
+  // A fetch that keeps failing (no network yet) is tried again, then says "couldn't check" (exit 4),
+  // never "the tidy didn't run" or NOT OK.
   git(pc2, 'remote', 'set-url', 'origin', path.join(v.root, 'gone.git'));
-  const gone = await run(['check'], { config: cfg });
-  assert.equal(gone.code, 1);
-  assert.match(gone.out, /no nightly report for \S+ on this PC, and the vault repository could not be fetched/);
+  const slept = [];
+  const gone = await run(['check'], { config: cfg }, { deps: { sleep: async (ms) => { slept.push(ms); } } });
+  assert.equal(gone.code, 4, gone.out + gone.err);
+  assert.match(gone.out, /COULDN'T CHECK: the \S+ report isn't on this PC, and the vault repository could not be fetched/);
+  assert.match(gone.out, /tried for about 2 minutes/);
+  assert.doesNotMatch(gone.out, /NOT OK|tidy didn't run|the next check looks again/);
+  // It says what covers the gap: no later check looks at this night again.
+  assert.match(gone.out, /No later check looks at this night again: once online, read the newest note in Mako\/System\/Nightly, or run `node scripts\/vault-memory\.js check --date \d{4}-\d{2}-\d{2}`/);
+  assert.deepEqual(slept, Array(8).fill(15000), '9 tries, 15 seconds apart: about 2 minutes');
+  // A fetch that hangs can't stretch the wait: no new try starts after 2.5 minutes.
+  let clockNow = 0;
+  let capTries = 0;
+  const capped = await run(['check'], { config: cfg }, { deps: { clock: () => clockNow, sleep: async () => { capTries++; clockNow += 100000; } } });
+  assert.equal(capped.code, 4, capped.out);
+  assert.equal(capTries, 2, 'tries at 0 s, 100 s and 200 s; none after the 150-second cap');
+  // A sync that takes the lock between tries leaves it "couldn't check", never NOT OK.
+  const lockFile = path.join(pc2, '.git', 'mako-vault-memory.lock');
+  let held = 0;
+  const locked = await run(['check'], { config: cfg }, { deps: { sleep: async () => { held++; fs.writeFileSync(lockFile, '{}'); } } });
+  fs.rmSync(lockFile, { force: true });
+  assert.equal(locked.code, 4, locked.out);
+  assert.match(locked.out, /COULDN'T CHECK: .*could not be fetched/);
+  assert.doesNotMatch(locked.out, /NOT OK|a vault sync was running/);
+  // A sync that pulls the report during the wait ends the retries at once; the report is read.
+  const nightlyDir = path.join(pc2, 'Mako', 'System', 'Nightly');
+  const pulledFile = path.join(nightlyDir, `${core.localDate(NOON)}.md`);
+  let pulls = 0;
+  const pulled = await run(['check'], { config: cfg }, { deps: { sleep: async () => { pulls++; fs.mkdirSync(nightlyDir, { recursive: true }); fs.writeFileSync(pulledFile, '---\nresult: ok\n---\n'); } } });
+  fs.rmSync(pulledFile, { force: true });
+  assert.equal(pulls, 1, 'one wait, then the pulled report ends the retries');
+  assert.equal(pulled.code, 0, pulled.out);
+  // The network comes up on the third try: the report is read from the repository.
+  const realOrigin = v.bare;
+  let tries = 0;
+  const late = await run(['check'], { config: cfg }, { deps: { sleep: async () => { tries++; if (tries === 2) git(pc2, 'remote', 'set-url', 'origin', realOrigin); } } });
+  assert.equal(late.code, 1, late.out);
+  assert.match(late.out, /nightly report says "failed"/, 'the third try reads the failed night from the repository');
+  assert.equal(tries, 2);
+  // A couldn't-check together with a real problem (this PC's push failed) is NOT OK (exit 1).
+  git(pc2, 'remote', 'set-url', 'origin', path.join(v.root, 'gone.git'));
+  const statusFile = path.join(pc2, '.git', 'mako-vault-memory-status.json');
+  fs.writeFileSync(statusFile, JSON.stringify({ night: core.localDate(NOON), pushed: false }));
+  const both = await run(['check'], { config: cfg });
+  assert.equal(both.code, 1, both.out);
+  assert.match(both.out, /NOT OK: .*could not push.*could not be fetched/);
 });
 
 test('check: a vault it cannot look in says why, never "the tidy didn\'t run"; a busy lock is waited for (#812)', async () => {

@@ -22,6 +22,7 @@ function Get-MvToastText {
     switch ($Kind) {
         'tidy-failed' { return @('Mako vault memory: nightly tidy failed', "Read tonight's note in the vault's Mako/System/Nightly folder.") }
         'check-failed' { return @('Mako vault memory: last night''s tidy is missing or failed', 'Read the newest note in the vault''s Mako/System/Nightly folder.') }
+        'check-unreachable' { return @('Mako vault memory: couldn''t check last night''s tidy', 'The vault repository couldn''t be reached, so nothing is known about the night. Once online, read the newest note in Mako/System/Nightly.') }
         'sync-failed' { return @('Mako vault memory: the vault sync is failing', 'Your edits stay on this PC until it works. See the vault memory task log.') }
         'note-failed' { return @('Mako vault memory: a task note failed', 'The agent''s message says why; the next nightly note lists it.') }
         'node-missing' { return @('Mako vault memory could not start', 'Node.js was not found for the scheduled task. See docs/VAULT-MEMORY.md.') }
