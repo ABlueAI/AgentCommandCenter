@@ -3,6 +3,32 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-26: Blue's answers of 2026-12-08 stand (D-118)
+
+Blue answered a list of questions (items A to K) in his desktop main chat on 2026-12-08; PR #544
+was to record them and closed unmerged. On 2026-12-26 he confirmed them in a comment by `ABlueAI`
+on #544, unedited (its created and updated times match; verified: GitHub's REST API, read
+2026-12-26 about 08:45 UTC), and asked for them to be recorded here, in PR #545. The item texts
+in the left column are #544's summary of the 2026-12-08 hand-off (not Blue's words). These are
+decisions of 2026-12-08: an entry decided after that date (such as D-139) wins where it differs,
+and Blue's 2026-12-26 words win over both, as the 🤖 line at the end says. 🤖 marks lines that are
+the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-118: yes to every item except F.** | "My 2026-12-08 answers stand: yes to all except F." (2026-12-26, on #544); "yes to all except F" (2026-12-08, relayed) |
+| **D-118 A to C: the supervisor moves to H1** as a desktop scheduled task that starts and messages the cloud lanes. | as above |
+| **D-118 D: Web Scout searches without asking** (issue #389), and fetching a page still asks. PR #545 builds it. | "D is yes: Web Scout may search without asking me each time, and fetching a page still asks." (2026-12-26) |
+| **D-118 E: a session deletes its own fired one-off routines** (issue #422). | as above; "#546: my yes stays on issue #422 until the next change that makes the rulebook shorter." (2026-12-26) |
+| **D-118 G: Mako main copies the vault material** (the Composer role prompt, its test set and the OSS stocktake rows) into the repo, after a check that nothing private goes with them. | as above |
+| **D-118 H: no night schedule for the PR sweeper;** the build modes set its speed. | as above |
+| **D-118 I: PR #226 is closed,** replaced by the build lanes and the PR sweeper. | as above; "Close these unmerged and keep their branches: #544, #546, #226, #169, #342, #632 and #170." (2026-12-26) |
+| **D-118 J: Mako main drafts the private-file list for issue #280,** and Blue ticks it. | as above |
+| **Not decided: F** (issue #442, which programs run as the H1 agent user). | "yes to all except F" |
+| **D-118 K: full tilt ended 2026-12-12,** not 2026-12-16; D-131 already records it. | "Let's plan to change the full tilt schedule to end Saturday, December 12th" (2026-12-08, relayed) |
+| **#169 and #170.** #169's lost-account guide comes back as a new small PR, brought up to date; #170 comes back after the 1.1 release as a fresh PR. | "#169: a new small PR with only the lost-account guide, brought up to date." "#170: after the 1.1 release, as a fresh PR. Record that in the plan." (2026-12-26) |
+| **🤖 Claude decided: what is in force.** D (Web Scout search) is in force once PR #545 merges; H (no night sweeper schedule) and I (#226 closed) are already done. A to C are not in force: D-139 (2026-12-17, decided after these answers) retired the local scheduled ticks on H1, and D-155 dropped the H1 commander, so the supervisor stays Mako main, the one main chat (builder's reading, taken as the default under D-090; Blue's comment on a PR saying otherwise wins). E is not in force yet: it waits for the next change that makes the rulebook shorter, as Blue's 2026-12-26 words say. G and J are work for Mako main, recorded here, not built. This entry puts no new rule in force. | Builder's reading. |
+
 ## 2026-12-24: a second, fresh Claude review while Codex's quota is out (D-182)
 
 Blue said these to his main chat; Mako main relayed them, word for word, in the stored prompt of the
