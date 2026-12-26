@@ -767,6 +767,7 @@ input:focus { outline: none; border-color: var(--accent); }
 /* The brief's and summary's state lines are sentences, not name/value pairs: one per row, never cut
    off by .mk-props' max-content column (Mako main's look on aeea7b4). */
 #makoRightNowDaily { display: block; list-style: none; padding: 0; }
+#makoActivity { display: block; list-style: none; padding: 0; }
 .mk-right-merged { color: var(--mk-ink-muted, var(--muted)); font-style: italic; }
 .mk-stage { border: 1px solid var(--mk-line); border-radius: 12px; padding: 12px; background: var(--mk-surface-sunken); }
 .mk-stage-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
