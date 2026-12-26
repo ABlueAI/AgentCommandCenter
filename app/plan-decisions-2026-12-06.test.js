@@ -72,6 +72,15 @@ for (const need of ['S80', 'S81', 'S82', 'S88']) {
   assert(new RegExp(`(^|, )${need}\\b`).test(field('S87', 'needs')), `S87 needs ${need}`);
 }
 assert(field('S88', 'session').includes('zizmor') && field('S88', 'session').includes('gitleaks'), 'S88 names zizmor and gitleaks');
+// The run limits that keep S87 and S88 safe once a worker may start them (READY since D-185).
+for (const limit of ['never with real credentials (canary values only)', 'no GitHub writes (a local bare remote)',
+  'no API credits', 'no China-origin model', 'Findings private (hard rule 6)']) {
+  assert(flat(field('S87', 'session')).includes(limit), `S87 keeps its limit: ${limit}`);
+}
+for (const part of ['OSV-Scanner', 'npm audit signatures', 'an Electron settings test',
+  'Findings from the history run stay private', "Making a check required is Blue's"]) {
+  assert(flat(field('S88', 'session')).includes(part), `S88 keeps: ${part}`);
+}
 
 // S28 and S60 (D-107): one PR, never started by a cloud runner that can't read the vault draft.
 assert(field('S60', 'statusText') === 'DROPPED (folded into S28 by PR #439)', 'S60 is folded into S28');

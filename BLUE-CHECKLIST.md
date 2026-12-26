@@ -202,7 +202,7 @@ step 115 turns the commander off.
    your verdict on PR #209's OSS record for S48, is done (2026-11-24); merge PR #209 to adopt it.
 3. **Step 54**, the H1 setup day (1.5 to 3 hours). H1 is the PC Mako is to run on unattended. It
    takes in the step 43 re-run and the step 25 tick, and S44 and S48 (the vault memory and its
-   nightly tidy) wait on it; S48 no longer waits on the schedule (2026-11-18).
+   nightly tidy) wait on it; S48 no longer waits on the schedule (2026-11-18). *Step 54 done (your word, 2026-12-22; D-185); only its proof check is left, and nothing waits for it.*
 4. **Step 15**, the voice check on the new Electron. S36 moves Electron to 42.11.16, so if that has
    merged, check on that version.
 5. **Step 35, then step 49**, after PR #170 (the account fix follows it): the agent token in Mako,
@@ -2526,6 +2526,7 @@ You can start on the first one now, which saves time later.
 - **2027-01-15:** the target for Mako 1.1, with all of 1.1 within 60 days of 2026-11-17 (your
   decision, 2026-11-22; it was "about 2026-12-13 to 2027-01-13"). Nothing is cut for it; step 17
   (the token audit) is the last step before the release.
+- **2027-01-04:** Mako main tells you whether Fable is worth using now, and for which build ("You need to let me know when Claude Fable will be good to use", 2026-12-21; D-185). The date is the day after your double usage ends, by Mako main's note (not verified).
 - **By 2027-01-14:** renew the `ABlueAgent` classic token (`public_repo` only, step 14), a week
   before it expires on 2027-01-21. Signed in as `ABlueAgent`, it is listed on
   https://github.com/settings/tokens. Make the new token by step 14's
@@ -2544,4 +2545,3 @@ You can start on the first one now, which saves time later.
   says "Board: synced" before you delete the old token. Tell Claude the new expiry date (never the
   token) so it moves this reminder. If it lapses, every Plan sync run fails visibly until it is
   replaced.
-- **2027-01-04:** Mako main tells you whether Fable is worth using now, and for which build ("You need to let me know when Claude Fable will be good to use", 2026-12-21; D-185). The date is the day after your double usage ends, by Mako main's note (not verified).

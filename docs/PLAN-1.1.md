@@ -870,7 +870,7 @@ relayed by Mako main and not verified by the session that wrote this.
   From 2026-12-18 (D-161, PR #713), S97 sits between S92 and S93 ("S97 details").
   S86's acceptance day waits for all four, because they change the Composer's claim handling and
   prompts (from Codex's review of PR #439).
-- **S87 and S88** wait on the stocktake's row text, which isn't in the repo.
+- **S87 and S88** carry the stocktake's row text since D-185 (2026-12-25): S88 waits only for S01, and S87 waits for S80, S81, S82 and S88.
 - **In 1.1** (🔴 🤖 Claude decided): S91 to S94 are scope-freeze exceptions in Blue's words; S87
   to S90 are read as in 1.1 on the same decisions, so all eight hold the release (S59). Blue moves
   any of them to the 1.2 queue on PR #439 if he wants.
