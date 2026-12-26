@@ -879,7 +879,11 @@ process.stdout.write('\n-- production main-process wiring --\n');
   const spawnMatches = mainSrc.match(/\bpty\.spawn\(/g) || [];
   // S96: two sinks, each with its own environment from buildPtyEnv: pty-start, and the apps pane
   // (apps-pane-open), which starts Claude Code directly with the apps pane's Tier 1 environment.
-  assert(spawnMatches.length === 2, 'main.js has exactly two pty.spawn sinks: pty-start and the apps pane');
+  assert(spawnMatches.length === 3, 'main.js has exactly three pty.spawn sinks: pty-start, the apps pane and the Composer pane');
+  const composerSink = mainSrc.slice(mainSrc.indexOf('const composerPaneHost = createComposerPaneHost({'), mainSrc.indexOf('const composerPane = createComposerPane({'));
+  assert(/buildEnv: \(dispatchEnv\) => buildPtyEnv\(\{ baseEnv: process\.env, fencedRole: false, videoScout: false, paneStatusEnv: \{\}, composerDispatch: dispatchEnv \}\),/.test(composerSink)
+    && /spawn: \(exe, args, opts\) => pty\.spawn\(exe, args, opts\),/.test(composerSink) && (composerSink.match(/\bpty\.spawn\(/g) || []).length === 1,
+  'S80 part 2c: the Composer pane sink gets its env from buildPtyEnv (scrubbed, no token, only its dispatch reference)');
   const appsSink = mainSrc.slice(mainSrc.indexOf("handleTrustedIpc('apps-pane-open'"), mainSrc.indexOf("ipcMain.handle('pty-reserve'"));
   assert(/const env = buildPtyEnv\(\{ baseEnv: process\.env, fencedRole: false, videoScout: false, paneStatusEnv: \{\}, appsPane: true \}\);/.test(appsSink)
     && /pty\.spawn\(prepared\.exe, prepared\.args, \{[^}]*env \}\)/.test(appsSink) && (appsSink.match(/\bpty\.spawn\(/g) || []).length === 1,
