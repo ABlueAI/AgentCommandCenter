@@ -552,6 +552,22 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     stage.update([live.pty3]);
     eq(stage.state().tasks.length, 1, 'resumed: the closed panes leave the stage');
     eq(stage.find('store'), ['pty2'], 'a closed pane is still found by Ctrl+F (nothing disappears)');
+    // Issue #876: a later read that brings the word rewrites the find line, without typing again.
+    eq(stage.find('lateword'), [], 'a word no pane shows yet');
+    assert(/^No task matches/.test(status()), 'the find line says no task matches');
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] })]);
+    eq(stage.state().findHits, ['f1'], 'the next read marks the node as found');
+    eq([status(), stage.state().focusId], ['1 found; showing Late one', 'f1'], 'and the find line says so, with the match in focus');
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] }), pane('f2', 'working', { title: 'Late two', lines: ['lateword too'] })]);
+    stage.focusTask('f2');
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['printed lateword'] }), pane('f2', 'working', { title: 'Late two', lines: ['lateword too'] })]);
+    eq([status(), stage.state().focusId], ['2 found; showing Late two', 'f2'], 'a read keeps the focused match in focus');
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['moved on'] }), pane('f2', 'working', { title: 'Late two', lines: ['moved on'] })]);
+    eq(stage.state().findHits, [], 'a read that takes the word away unmarks the nodes');
+    assert(/^No task matches/.test(status()), 'and the find line says so too');
+    stage.find('');
+    stage.update([live.pty3]);
+    eq(status(), '', 'with no search, a read leaves the find line empty');
     assert(/finished: /.test(byId(host, 'makoConvoCards').textContent), 'finished work is batched into one line');
 
     // Waiting on Blue with no menu Mako can read: a card that says so, with only Open pane.

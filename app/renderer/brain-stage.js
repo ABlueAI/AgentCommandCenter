@@ -1149,9 +1149,36 @@
       if (st.paused) return false;
       st.tasks = built.filter((b) => b.state !== 'exited');
       st.updatedAt = t;
-      if (st.findQuery) st.findHits = findTasks(st.tasks, st.findQuery).map((x) => x.id);
+      // Issue #876: a read that brings a match (or takes one away) rewrites the find line too, so it
+      // never says "No task matches." beside a node marked as found. It moves the stage's focus only
+      // when the focused node is no longer a live match; keyboard focus stays where it is.
+      if (st.findQuery) {
+        st.findHits = findTasks(st.tasks, st.findQuery).map((x) => x.id);
+        showFind(findTasks(Array.from(st.history.values()), st.findQuery), true);
+      }
       render();
       return true;
+    }
+
+    // Writes the find line for `hits` (live and finished) and returns the live match shown, if any.
+    // With keepFocus, a focused node that is still a live match stays the one shown.
+    function showFind(hits, keepFocus) {
+      const liveHits = hits.filter((x) => st.tasks.some((t) => t.id === x.id));
+      const live = (keepFocus && liveHits.find((x) => x.id === st.focusId)) || liveHits[0];
+      if (live) {
+        // A typed find always shows its first live match; a read moves focus only when it must.
+        if (!keepFocus || st.focusId !== live.id) {
+          st.focusId = live.id;
+          // Open the folded group that holds it.
+          if (st.tasks.length > MAX_NODES && st.mode !== 'none') st.expanded = st.mode === 'repo' ? (live.repo || 'No repo') : (live.kind || 'shell');
+        }
+        findStatus.textContent = `${hits.length} found; showing ${live.title}`;
+      } else if (hits.length) {
+        findStatus.textContent = `${hits.length} found, all finished: ${hits[0].title}`;
+      } else {
+        findStatus.textContent = 'No task matches.';
+      }
+      return live;
     }
 
     // Typing searches as you go and keeps keyboard focus in the find box; Enter (or a caller passing
@@ -1161,17 +1188,7 @@
       const hits = findTasks(Array.from(st.history.values()), st.findQuery);
       st.findHits = hits.map((x) => x.id);
       if (!st.findQuery) { findStatus.textContent = ''; render(); return []; }
-      const live = hits.find((x) => st.tasks.some((t) => t.id === x.id));
-      if (live) {
-        st.focusId = live.id;
-        // Open the folded group that holds it.
-        if (st.tasks.length > MAX_NODES && st.mode !== 'none') st.expanded = st.mode === 'repo' ? (live.repo || 'No repo') : (live.kind || 'shell');
-        findStatus.textContent = `${hits.length} found; showing ${live.title}`;
-      } else if (hits.length) {
-        findStatus.textContent = `${hits.length} found, all finished: ${hits[0].title}`;
-      } else {
-        findStatus.textContent = 'No task matches.';
-      }
+      const live = showFind(hits, false);
       render();
       const node = live ? field.querySelector(`[data-task="${live.id.replace(/[^A-Za-z0-9_-]/g, '')}"]`) : null;
       if (opts && opts.focusNode === true && node && typeof node.focus === 'function') node.focus();
