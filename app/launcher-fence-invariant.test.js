@@ -722,7 +722,12 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
     'S08: shutdown closes open records as `mako-closed`, after the synchronous tree kill');
   const readyAt = mustFind(src, 'app.whenReady().then(() => {', 'whenReady');
   const ready = src.slice(readyAt, src.indexOf('createMediaPermissionHandlers(', readyAt));
-  assert(ready.indexOf('sessionMemoryCall(() => sessionMemory().closeOpen(sessionMemoryMod.STOP_REASON.UNKNOWN));') !== -1,
+  // Mako start-up fix (1): the recovery runs in startSessionMemoryOwner, which start-up calls once
+  // the profile lock is known (at once, or after its wait for a closing Mako).
+  const ownerAt = mustFind(src, 'function startSessionMemoryOwner() {', 'session memory owner start');
+  const owner = src.slice(ownerAt, src.indexOf('\n}', ownerAt));
+  assert(owner.indexOf('sessionMemoryCall(() => sessionMemory().closeOpen(sessionMemoryMod.STOP_REASON.UNKNOWN));') !== -1
+    && (ready.match(/startSessionMemoryOwner\(\);/g) || []).length === 2,
     'S08: at startup, records left open are closed as `unknown`');
   const call = src.slice(mustFind(src, 'function sessionMemoryCall(fn) {', 'sessionMemoryCall'), src.indexOf('\n}', src.indexOf('function sessionMemoryCall(fn) {')));
   assert(call.indexOf('try {') !== -1 && call.indexOf('catch (e)') !== -1,

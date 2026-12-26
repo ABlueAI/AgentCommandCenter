@@ -44,6 +44,7 @@ const RESUMABLE_STOPS = new Set([STOP_REASON.MAKO_CLOSED, STOP_REASON.UNKNOWN]);
 
 const REASON = Object.freeze({
   PROFILE_BUSY: 'session-memory-profile-in-use',
+  PROFILE_WAITING: 'session-memory-profile-waiting',
   PROFILE_LOCK_FAILED: 'session-memory-profile-lock-failed',
   FULL: 'session-memory-open-record-limit',
   READ_FAILED: 'session-memory-read-failed',
@@ -89,6 +90,29 @@ function acquireProfileLease(userDataDir) {
   return { ok: true, release: () => db.close() };
 }
 
+// Mako start-up fix (1): a Mako that was just closed can still hold the lock while it stops its
+// panes, so one busy answer doesn't mean a second copy is running. Try again every `everyMs` for up
+// to `waitMs` (about 10 seconds), never blocking: each try is the same no-wait lock, and the wait
+// between tries is a timer. Resolves with the lease, or with the last refusal plus `waitedMs`.
+// `acquire` and `sleep` are for the tests.
+const PROFILE_WAIT_MS = 10000;
+const PROFILE_RETRY_EVERY_MS = 250;
+async function acquireProfileLeaseWithRetry(userDataDir, {
+  waitMs = PROFILE_WAIT_MS, everyMs = PROFILE_RETRY_EVERY_MS, acquire = acquireProfileLease,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), clock = () => Date.now(),
+} = {}) {
+  const startedAt = clock();
+  let tries = 0;
+  for (;;) {
+    const lease = acquire(userDataDir);
+    tries++;
+    if (lease.ok || lease.reason !== REASON.PROFILE_BUSY) return { ...lease, tries };
+    const waited = clock() - startedAt;
+    if (waited >= waitMs) return { ...lease, tries, waitedMs: waited };
+    await sleep(Math.min(everyMs, waitMs - waited));
+  }
+}
+
 function isSessionId(v) { return typeof v === 'string' && UUID_RE.test(v); }
 
 function boundedText(v) {
@@ -118,6 +142,16 @@ function isFinished(r) {
   return !RESUMABLE_STOPS.has(r.stopReason) || r.offered === true;
 }
 
+// The latest of some ISO times, ignoring anything that isn't one; null if none is.
+function latestTime(values) {
+  let best = null;
+  for (const v of values) {
+    if (!isIsoTime(v)) continue;
+    if (best === null || Date.parse(v) > Date.parse(best)) best = new Date(Date.parse(v)).toISOString();
+  }
+  return best;
+}
+
 function isIsoTime(v) { return typeof v === 'string' && v.length <= 40 && !Number.isNaN(Date.parse(v)); }
 
 function validRecord(r) {
@@ -134,7 +168,7 @@ function validRecord(r) {
     const d = checkDoneWhen(r.doneWhen);
     if (!d.ok || d.doneWhen !== r.doneWhen) return false;
   }
-  for (const k of ['lastActiveAt', 'archivedAt']) if (r[k] !== undefined && r[k] !== null && !isIsoTime(r[k])) return false;
+  for (const k of ['lastActiveAt', 'archivedAt', 'lastAliveAt']) if (r[k] !== undefined && r[k] !== null && !isIsoTime(r[k])) return false;
   if (r.stoppedAt === null) return r.stopReason === null;
   return isIsoTime(r.stoppedAt) && STOP_REASONS.has(r.stopReason);
 }
@@ -151,7 +185,7 @@ function parseText(text) {
   return { ok: true, records: doc.records };
 }
 
-function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Date() } = {}) {
+function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Date(), onDropped = () => {} } = {}) {
   if (typeof userDataDir !== 'string' || !userDataDir) {
     throw new Error('session-memory: userDataDir is required');
   }
@@ -161,7 +195,7 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
     let stat;
     try { stat = fsImpl.lstatSync(filePath); }
     catch (error) {
-      if (error && error.code === 'ENOENT') return { ok: true, records: [] };
+      if (error && error.code === 'ENOENT') return { ok: true, records: [], writtenAt: null };
       return refuse(REASON.READ_FAILED);
     }
     if (stat.isSymbolicLink()) return refuse(REASON.REPARSE_POINT);
@@ -170,7 +204,10 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
     let text;
     try { text = fsImpl.readFileSync(filePath, 'utf8'); }
     catch { return refuse(REASON.READ_FAILED); }
-    return parseText(text);
+    const parsed = parseText(text);
+    // When this file was last written: Mako was alive then, with every still-open record open.
+    if (parsed.ok) parsed.writtenAt = Number.isFinite(stat.mtimeMs) ? new Date(stat.mtimeMs).toISOString() : null;
+    return parsed;
   }
 
   function write(records) {
@@ -198,7 +235,7 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
   function update(change) {
     const cur = read();
     if (!cur.ok) return cur;
-    const next = change(cur.records.map((r) => Object.assign({}, r)));
+    const next = change(cur.records.map((r) => Object.assign({}, r)), cur);
     if (!next.ok) return next;
     if (next.changed) {
       const w = write(next.records);
@@ -221,16 +258,25 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
       stopReason: null,
       owner,
     };
-    return update((records) => {
+    const res = update((records) => {
       if (records.some((r) => r.sessionId === sessionId)) return refuse(REASON.DUPLICATE_SESSION_ID);
-      if (records.length === MAX_RECORDS) {
-        const oldestClosed = records.findIndex((r) => r.stoppedAt !== null);
-        if (oldestClosed < 0) return refuse(REASON.FULL);
-        records.splice(oldestClosed, 1);
+      // Mako start-up fix (2): at the limit, the oldest finished record goes first (one that will
+      // never be offered again). Only when none is finished does the oldest closed one go, and if
+      // that one was still offered for Resume, the result says so, for main to log.
+      let dropped = null;
+      if (records.length >= MAX_RECORDS) {
+        let at = records.findIndex(isFinished);
+        if (at < 0) at = records.findIndex((r) => r.stoppedAt !== null);
+        if (at < 0) return refuse(REASON.FULL);
+        const [gone] = records.splice(at, 1);
+        dropped = { sessionId: gone.sessionId, resumable: !isFinished(gone) };
       }
       records.push(rec);
-      return { ok: true, changed: true, records };
+      return { ok: true, changed: true, records, dropped };
     });
+    // Told only once the write has succeeded, so nothing is reported as dropped that is still there.
+    if (res.ok && res.dropped) onDropped({ ...res.dropped });
+    return res;
   }
 
   // Closes one record. Stopping an unknown or already-stopped session changes nothing, so an exit
@@ -247,13 +293,25 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
     });
   }
 
-  // Closes every open record: at shutdown with `mako-closed`, at startup with `unknown`.
+  // Closes every open record: at shutdown with `mako-closed`, at startup with `unknown`. Every record
+  // closed in one call gets the same stoppedAt, which resumeOffer uses to find one Mako run.
+  // Mako start-up fix (3): a record found open at start-up was never seen to stop, so stoppedAt (the
+  // time Mako opened again) is not when it stopped. It also gets `lastAliveAt`: the latest time the
+  // session is known to have been alive (its start, its last activity, or the file's last write,
+  // when Mako was running with it open). It is left out when none of those can be read.
   function closeOpen(reason) {
     if (!STOP_REASONS.has(reason)) return refuse(REASON.BAD_STOP_REASON);
-    return update((records) => {
+    return update((records, cur) => {
       const at = now().toISOString();
       let n = 0;
-      for (const r of records) if (r.stoppedAt === null) { r.stoppedAt = at; r.stopReason = reason; n++; }
+      for (const r of records) {
+        if (r.stoppedAt !== null) continue;
+        r.stoppedAt = at; r.stopReason = reason; n++;
+        if (reason === STOP_REASON.UNKNOWN) {
+          const alive = latestTime([r.startedAt, r.lastActiveAt, cur && cur.writtenAt]);
+          if (alive) r.lastAliveAt = alive; else delete r.lastAliveAt;
+        }
+      }
       return { ok: true, changed: n > 0, records, closed: n };
     });
   }
@@ -304,6 +362,7 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
       r.paneId = boundedPaneId(paneId);
       r.stoppedAt = null;
       r.stopReason = null;
+      delete r.lastAliveAt;
       delete r.offered;
       delete r.archivedAt;
       return { ok: true, changed: true, records };
@@ -355,6 +414,6 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
 }
 
 module.exports = {
-  acquireProfileLease, errorCause, createSessionMemoryStore, isSessionId, FILENAME, VERSION, MAX_RECORDS, STOP_REASON, RESUMABLE_STOPS, REASON,
+  acquireProfileLease, acquireProfileLeaseWithRetry, PROFILE_WAIT_MS, errorCause, createSessionMemoryStore, isSessionId, FILENAME, VERSION, MAX_RECORDS, STOP_REASON, RESUMABLE_STOPS, REASON,
   OWNERS, DEFAULT_OWNER, MAX_DONE_WHEN_LENGTH, checkDoneWhen, isFinished,
 };

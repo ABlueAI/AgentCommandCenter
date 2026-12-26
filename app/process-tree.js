@@ -37,6 +37,11 @@ function createProcessTreeKiller(deps) {
   const execFile = deps && deps.execFile;
   const execFileSync = deps && deps.execFileSync;
   const log = (deps && deps.log) || (() => {});
+  // Mako start-up fix (4): whether a PID still names a live process (signal 0 only tests; it kills
+  // nothing). EPERM means it exists but isn't ours to signal. Injected in the tests.
+  const isRunning = (deps && deps.isRunning) || ((pid) => {
+    try { process.kill(pid, 0); return true; } catch (e) { return !!(e && e.code === 'EPERM'); }
+  });
   if (typeof platform !== 'string') throw new Error('process-tree: platform must be a string.');
   if (typeof execFile !== 'function' || typeof execFileSync !== 'function') {
     throw new Error('process-tree: execFile and execFileSync must be functions.');
@@ -108,7 +113,20 @@ function createProcessTreeKiller(deps) {
       execFileSync(resolveTaskkill(), p.args, Object.assign({ timeout: timeoutMs || 5000, stdio: 'ignore' }, opts));
       note('shutdown', count, null);
     } catch (err) {
-      note('shutdown', count, err);
+      if (count === 1) { note('shutdown', count, err); return; }
+      // Mako start-up fix (4): with several panes, taskkill's one exit code (128 when any PID was
+      // already gone) can't say whether the others stopped, so each shell is checked, and any still
+      // running is named by its PID.
+      const pids = [];
+      for (let i = 3; i < p.args.length; i += 2) pids.push(Number(p.args[i]));
+      let still;
+      try { still = pids.filter((pid) => isRunning(pid)); }
+      catch (checkErr) {
+        log(`[process-tree] shutdown: taskkill reported a problem for ${count} pane(s) and they could not be checked (${String((checkErr && checkErr.code) || 'error').slice(0, 40)}); pty.kill() only`, 'error');
+        return;
+      }
+      if (still.length === 0) log(`[process-tree] shutdown: process trees stopped or already exited (${count} pane(s); each checked)`);
+      else log(`[process-tree] shutdown: taskkill FAILED for ${still.length} of ${count} pane(s); still running: PID ${still.join(', PID ')}; falling back to pty.kill() only`, 'error');
     }
   }
 
