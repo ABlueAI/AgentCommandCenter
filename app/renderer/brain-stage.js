@@ -616,7 +616,7 @@
 
     const st = {
       tasks: [], history: new Map(), mode: 'repo', expanded: null, focusId: null, paused: false,
-      updatedAt: null, frozenAt: null, findQuery: '', findHits: [], findKey: '', findLive: false, notice: '', spent: new Map(),
+      updatedAt: null, frozenAt: null, findQuery: '', findHits: [], findKey: '', findShown: false, notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
@@ -1152,20 +1152,20 @@
       // Issue #876: a read that changes what the search matches rewrites the find line too, so it
       // never says "No task matches." beside a node marked as found. A read whose matches are the
       // same leaves the line alone, so a notice written there (a refused click) stays. A read moves
-      // the stage's focus only when it brings the first live match; a node Blue picked stays.
+      // the stage's focus only while this search has never shown a live match; once it has, a node
+      // Blue picked (or "Back to Right now") stays, until he types a new search.
       if (st.findQuery) {
-        const hadLive = st.findLive;
         st.findHits = findTasks(st.tasks, st.findQuery).map((x) => x.id);
         const hits = findTasks(Array.from(st.history.values()), st.findQuery);
-        if (findKey(hits) !== st.findKey) showFind(hits, hadLive ? 'keep' : 'first');
+        if (findKey(hits) !== st.findKey) showFind(hits, st.findShown ? 'keep' : 'first');
       }
       render();
       return true;
     }
 
-    // What the find line was last written from: every match, and which of them are live.
+    // What the find line was last written from: every match, its title, and whether it is live.
     function findKey(hits) {
-      return hits.map((x) => `${x.id}${st.tasks.some((t) => t.id === x.id) ? '+' : '-'}`).join(' ');
+      return JSON.stringify(hits.map((x) => [x.id, x.title, st.tasks.some((t) => t.id === x.id)]));
     }
 
     // Writes the find line for `hits` (live and finished) and returns the live match shown, if any.
@@ -1174,10 +1174,10 @@
     function showFind(hits, focusMode) {
       st.findKey = findKey(hits);
       const liveHits = hits.filter((x) => st.tasks.some((t) => t.id === x.id));
-      st.findLive = liveHits.length > 0;
       let live = null;
       if (focusMode === 'first' && liveHits.length) {
         live = liveHits[0];
+        st.findShown = true;
         st.focusId = live.id;
         // Open the folded group that holds it.
         if (st.tasks.length > MAX_NODES && st.mode !== 'none') st.expanded = st.mode === 'repo' ? (live.repo || 'No repo') : (live.kind || 'shell');
@@ -1195,9 +1195,10 @@
     // { focusNode: true }) moves focus to the first live match.
     function find(query, opts) {
       st.findQuery = str(query, 120);
+      st.findShown = false;
       const hits = findTasks(Array.from(st.history.values()), st.findQuery);
       st.findHits = hits.map((x) => x.id);
-      if (!st.findQuery) { st.findKey = ''; st.findLive = false; findStatus.textContent = ''; render(); return []; }
+      if (!st.findQuery) { st.findKey = ''; findStatus.textContent = ''; render(); return []; }
       const live = showFind(hits, 'first');
       render();
       const node = live ? field.querySelector(`[data-task="${live.id.replace(/[^A-Za-z0-9_-]/g, '')}"]`) : null;

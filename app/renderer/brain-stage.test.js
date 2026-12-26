@@ -578,6 +578,25 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['moved on'] }), pane('f2', 'working', { title: 'Late two', lines: ['moved on'] })]);
     eq(stage.state().findHits, [], 'a read that takes the word away unmarks the nodes');
     assert(/^No task matches/.test(status()), 'and the find line says so too');
+    // Once this search has shown a live match, a match that comes back later still leaves Blue's pick.
+    stage.focusTask('pty3');
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one', lines: ['lateword again'] })]);
+    eq([status(), stage.state().focusId], ['1 found', 'pty3'], 'a match that returns after none never takes focus from Blue\'s pick');
+    stage.update([live.pty3, pane('f1', 'working', { title: 'Late one renamed', lines: ['lateword again'] })]);
+    eq([status(), stage.state().focusId], ['1 found', 'pty3'], 'a renamed match is read again and still leaves the focus');
+    stage.find('');
+    // Folded groups (more than 8 tasks): the read that brings the first match opens its group; a later
+    // read leaves the open group as it is.
+    const grouped = (word) => ['a1', 'a2', 'a3', 'a4', 'a5'].map((id) => pane(id, 'working', { repo: 'RepoA', lines: [id === 'a5' ? word : 'idle'] }))
+      .concat(['b1', 'b2', 'b3', 'b4', 'b5'].map((id) => pane(id, 'working', { repo: 'RepoB', lines: [id === 'b5' ? 'groupword' : 'idle'] })));
+    stage.update(grouped('idle').map((x) => x.id.startsWith('b') ? Object.assign({}, x, { lines: ['idle'] }) : x));
+    stage.find('groupword');
+    eq(stage.state().findHits, [], 'no pane shows the word yet');
+    stage.update(grouped('idle'));
+    eq([stage.state().focusId, stage.state().expanded], ['b5', 'RepoB'], 'the read that brings the first match opens its folded group');
+    stage.update(grouped('groupword'));
+    eq([stage.state().findHits.length, stage.state().focusId, stage.state().expanded], [2, 'b5', 'RepoB'], 'a later read with a new match leaves focus and the open group');
+    stage.find('');
     stage.find('');
     stage.update([live.pty3, pane('q9', 'attention', { title: 'Late question', lines: QUESTION_LINES })]);
     cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-1')[0].click();
