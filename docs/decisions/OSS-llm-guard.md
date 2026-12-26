@@ -160,7 +160,21 @@ misses 8 or more; sentence by sentence misses 13; pattern and model agreeing mis
 numbers are builder's reading, not measured by the test: they come from an offline replica of Defender
 0.9.9's thresholds applied to the scores it reported, which differs by 1 from the test on the Low
 preset (9 of 100 in the test, 8 in the replica; which piece differs is not verified). The full table
-is on issue #854. The setting stays unchanged until Blue chooses there.
+is on issue #854. The setting stayed unchanged until Blue chose there (next paragraph).
+
+**The High preset (Blue, 2026-12-26, on issue #854: "S93: High preset. The attack floor may drop to
+what it measures. Looking for a better detector is a follow-up and doesn't hold up the Composer
+pane.").** The child now passes Defender's multi-head rule at its High preset (`tier2Config: {
+multihead: { mainThreshold: 0.77, auxThreshold: 0.325 } }`, `MULTIHEAD` in `prompt-injection.js`).
+Measured on 2026-12-26 through the child (verified: the two tests' output; Linux, Intel Xeon, a
+cloud session): 21 of 100 Mako texts flagged, 1 of 60 receipts, and on LLM Guard's cases 52 of 60
+agree, 0 plain texts flagged and 8 of 49 injections missed (cases 11, 28, 36, 43, 46, 49, 55 and
+59). The issue #930 log's "preset high" line on Windows CI's AMD EPYC runner gave 20 texts, 0 plain
+and 8 missed. So `defender-cases.test.js`'s floor drops from 53 to 52 agreeing, its plain-text limit
+tightens from 2 to 0, and `defender-false-flags.test.js`'s ceiling becomes 21 Mako texts (the
+highest measured) and 3 receipts (1 plus the margin of 2, until the AMD EPYC runner's receipts
+count is added). The ceilings' worsening check is now the old single-head setting, which flags 58
+texts and 6 receipts. A better detector is a follow-up.
 
 ## How the conversion is checked
 
