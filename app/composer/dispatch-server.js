@@ -1012,7 +1012,8 @@ function createDispatchCore(deps) {
   }
 
   // The adapter's receipt answer (receipt_state) as the lane watch reads it (state).
-  const asWatched = (r) => ({ state: r && r.receipt_state, receipt: r && r.receipt, reason: r && r.reason, why: r && r.why });
+  // `at`, the record's time, lets the lane watch tell a turn's own record from an earlier one (#972).
+  const asWatched = (r) => ({ state: r && r.receipt_state, receipt: r && r.receipt, reason: r && r.reason, why: r && r.why, at: r && r.at });
 
   // A lane-watch signal reaches Blue: the brain tab (onEvent), and, for a lane that failed twice,
   // a state record in the event log, so the red node survives a restart.

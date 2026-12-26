@@ -71,7 +71,7 @@ function createLaneWatch(deps) {
         firstBriefAt: null, turnStart: null, turnOpen: false, turnHandled: false, excused: false,
         idleSince: null, unknownSince: null, unknownTold: false, readErrorTold: false,
         failures: 0, lastFailure: null, laneFailedTold: false,
-        goodReceipt: false, doneCounted: false, longRunTold: false, failedStreak: 0, streakTold: false, resetAt: null, gone: false,
+        goodReceipt: false, doneCounted: false, manualSince: null, longRunTold: false, failedStreak: 0, streakTold: false, resetAt: null, gone: false,
         recent: [], // the last state events: { seq, state, ms }
       });
     }
@@ -120,6 +120,7 @@ function createLaneWatch(deps) {
     l.turnOpen = true;
     l.turnHandled = false;
     l.doneCounted = false;
+    l.manualSince = null;
     l.excused = false;
     l.idleSince = null;
     l.unknownSince = null;
@@ -152,7 +153,22 @@ function createLaneWatch(deps) {
   function onState(paneId, state) {
     const l = lane(paneId);
     const e = remember(l, state);
+    // #972 (Codex's P2): a turn that starts after the lane's last turn was counted, with no brief
+    // (Blue typed into the lane), is a new, unbriefed turn: the old done receipt no longer finishes
+    // the lane, the turn is mid-turn until it ends, and only a done receipt written after it started
+    // finishes the lane again. Nothing about it is ever the worker's failure.
+    if (state === 'working' && l.turnOpen && l.turnHandled) openUnbriefed(l, e.ms);
     applyState(l, state, e.ms);
+  }
+  function openUnbriefed(l, ms) {
+    l.manualSince = ms;
+    l.turnStart = new Date(ms).toISOString(); // a reader that passes the turn's start skips older records
+    l.turnHandled = false;
+    l.doneCounted = false;
+    l.idleSince = null;
+    l.unknownSince = null;
+    l.unknownTold = false;
+    l.readErrorTold = false;
   }
   function applyState(l, state, ms) {
     if (EXCUSING_STATES.has(state)) l.excused = true;
@@ -238,6 +254,18 @@ function createLaneWatch(deps) {
     // failure. Blue is told once per turn and the next read counts the turn.
     if (r.state === 'unreadable' && r.why === 'read_error') {
       if (!l.readErrorTold) { l.readErrorTold = true; out.push({ type: 'receipt_unreadable', pane_id: paneId, ...detail }); }
+      return out;
+    }
+    // #972: an unbriefed turn, read once it has ended (and past the grace time for a missing
+    // record), is counted with no failure, whatever its record says. It finishes the lane only with
+    // a done receipt whose time is at or after the turn's start: an earlier turn's record, or one
+    // with no time, never does.
+    if (l.manualSince !== null) {
+      if (!ended(l, nowMs)) return out;
+      if (r.state === 'none' && (r.why === 'not_received' || r.why === 'earlier_turn') && !pastGrace(l, nowMs)) return out;
+      const at = typeof r.at === 'string' ? Date.parse(r.at) : NaN;
+      l.turnHandled = true;
+      l.doneCounted = done && Number.isFinite(at) && at >= l.manualSince;
       return out;
     }
     let reason = null;

@@ -58,6 +58,7 @@ function rig(opts) {
     },
     status: (id) => { if (o.statusThrows && o.statusThrows(id)) throw new Error('pane-status unreadable'); return live.get(id) || null; },
     lastMessage: (id) => (o.lastMessage ? o.lastMessage(id) : undefined),
+    ...(o.readReceipt ? { readReceipt: (id) => o.readReceipt(id) } : {}),
     mintSessionId: () => `00000000-0000-4000-8000-${String(++sids).padStart(12, '0')}`,
     isPaused: () => false,
   });
@@ -252,6 +253,44 @@ async function main() {
     assert(refused(await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'b' }), 'lane_conflict'), 'counted done, then a status that can\'t be read: the lane after it waits');
     unreadable = false;
     assert((await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'b' })).ok, 'counted done and ended: the lane after it starts (the control)');
+  }
+  {
+    // #972 (Codex's P2): a turn Blue types into the lane after its done receipt was counted. Gone
+    // mid-turn, the lane is not finished and Blue is told; the turn's end is counted with the
+    // record it wrote: only a done record from that turn finishes the lane again.
+    const FULL_DONE = { v: 1, outcome: 'done', files_changed: [], tests: [], open_questions: [], claims: [] };
+    let rec = { state: 'ok', receipt: FULL_DONE, at: '2026-12-08T08:00:00.000Z' };
+    const { core, live, events, advance } = rig({ readReceipt: () => rec });
+    const id = await plan(core, 'c1', [LANE({ lane_id: 'a', files: ['a.js'] }), LANE({ lane_id: 'b', files: ['b.js'], after: ['a'] })]);
+    const pa = (await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'a' })).ok.pane_id;
+    await core.handle('c1', 'send_brief', { pane_id: pa, ...BRIEF });
+    live.get(pa).state = 'turn_ended';
+    await core.onPaneState(pa, 'turn_ended');
+    advance(16 * 1000); await core.tickWatch();
+    advance(60 * 1000);
+    live.get(pa).state = 'working';
+    await core.onPaneState(pa, 'working');
+    live.get(pa).state = 'gone';
+    await core.onPaneState(pa, 'gone');
+    assert(refused(await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'b' }), 'lane_conflict'), '#972: done, then a turn typed by Blue whose pane went away: the lane after it waits');
+    assert(events.some((e) => e.type === 'warning' && /went away before its turn was counted/.test((e.warnings || []).join(' '))), '#972: and Blue is told its pane went away mid-turn');
+    // The pane comes back and that turn ends; its Stop never wrote a new record (the old one is read).
+    live.get(pa).state = 'turn_ended';
+    await core.onPaneState(pa, 'turn_ended');
+    advance(16 * 1000); await core.tickWatch();
+    assert(refused(await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'b' }), 'lane_conflict'), '#972: that turn ended with only the earlier turn\'s done record: the lane after it still waits');
+    assert(!events.some((e) => e.type === 'rebrief_allowed' || e.type === 'lane_failed'), '#972: and it is never the worker\'s failure');
+    // Blue types again; this turn writes its own done record.
+    advance(60 * 1000);
+    live.get(pa).state = 'working';
+    await core.onPaneState(pa, 'working');
+    advance(30 * 1000);
+    rec = { state: 'ok', receipt: FULL_DONE, at: '2026-12-08T08:03:00.000Z' };
+    live.get(pa).state = 'turn_ended';
+    await core.onPaneState(pa, 'turn_ended');
+    advance(16 * 1000); await core.tickWatch();
+    const b = await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'b' });
+    assert(b.ok, `#972: a done record written in that turn finishes the lane, and the lane after it starts (${JSON.stringify(b.refusal)})`);
   }
   {
     // A lane stopped by the write check is not finished, even with a done receipt.
