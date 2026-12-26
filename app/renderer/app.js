@@ -2,6 +2,8 @@
 // No Node here by design; this file is pure UI + IPC calls.
 
 const $ = (sel) => document.querySelector(sel);
+// A refused click says why beside its control (click-refusal.js, loaded before this file).
+const clickRefusal = window.ccClickRefusal;
 const state = { repo: '', githubUrl: '', worktrees: [], chosenRole: 'builder', chosenCli: 'claude', hardTask: false, theme: 'obsidian', ttsVoice: '', ttsSpeed: 1, videoModel: 'gemini-2.5-flash-lite', mediaResolution: 'MEDIUM', analysisMode: 'transcript', authority: window.ccAuthorityChoice.DEFAULT_LEVEL };
 // S73: the selected repo's cached pull-request data, and which agent-list groups are open.
 state.agentPrs = null;
@@ -3759,6 +3761,9 @@ function updateKeyBanner(status) {
   const hasKey = status && status.hasKey;
   $('#keyBanner').classList.toggle('hidden', !!hasKey);
   $('#keyStored').classList.toggle('hidden', !hasKey);
+  // An old refusal never comes back beside a row that is shown again (click-refusal.js).
+  clickRefusal.clear($('#geminiKeyStatus'));
+  clickRefusal.clear($('#geminiKeyClearStatus'));
 }
 
 // ---- ABlueAgent token banner (S06) ------------------------------------------
@@ -3767,6 +3772,7 @@ function updateAgentTokenBanner(status) {
   const hasToken = !!(status && status.ok && status.hasToken);
   $('#agentTokenBanner').classList.toggle('hidden', hasToken);
   $('#agentTokenStored').classList.toggle('hidden', !hasToken);
+  clickRefusal.clear($('#agentTokenClearStatus'));
 }
 
 // ---- logs -------------------------------------------------------------------
@@ -3851,14 +3857,15 @@ function wireUi() {
     };
   }
   $('#refresh').onclick = refreshRepos;
-  $('#changeRoot').onclick = async () => {
-    const dir = await cc.pickFolder();
-    if (dir) { await cc.saveSettings({ projectsRoot: dir }); await refreshRepos(); }
-  };
+  // A failed pick or save leaves the old folder showing and says why beside 📁 (click-refusal.js).
+  $('#changeRoot').onclick = () => clickRefusal.changeProjectsRoot({
+    pickFolder: () => cc.pickFolder(), saveRoot: (dir) => cc.saveSettings({ projectsRoot: dir }),
+    refresh: refreshRepos, status: $('#rootStatus'), log: appendLog,
+  });
 
-  $('#openVscode').onclick = () => state.repo && cc.openVscode(state.repo);
-  $('#openTerminal').onclick = () => state.repo && cc.openTerminal(state.repo);
-  $('#openGithub').onclick = () => state.githubUrl && cc.openExternal(state.githubUrl);
+  $('#openVscode').onclick = () => clickRefusal.needRepo(state.repo, alert) && cc.openVscode(state.repo);
+  $('#openTerminal').onclick = () => clickRefusal.needRepo(state.repo, alert) && cc.openTerminal(state.repo);
+  $('#openGithub').onclick = () => clickRefusal.needRepo(state.repo, alert) && state.githubUrl && cc.openExternal(state.githubUrl);
 
   // tabs
   document.querySelectorAll('.tab').forEach((t) => {
@@ -3885,25 +3892,18 @@ function wireUi() {
   $('#newTermShell').onclick = () => openInAppTerminal({ worktree: state.repo || undefined });
 
   // Gemini key banner
-  $('#geminiKeySave').onclick = async () => {
-    const key = $('#geminiKeyInput').value.trim();
-    if (!key) { $('#geminiKeyInput').focus(); return; }
-    const r = await cc.setGeminiKey(key);
-    if (r && r.ok) {
-      $('#geminiKeyInput').value = '';
-      updateKeyBanner({ hasKey: true });
-    } else {
-      appendLog(`[key] save failed: ${(r && r.error) || 'unknown error'}\n`);
-    }
-  };
+  // A refusal shows its reason beside Save and keeps what was typed; the key is never shown or logged.
+  $('#geminiKeySave').onclick = () => clickRefusal.saveSecret({
+    input: $('#geminiKeyInput'), store: (key) => cc.setGeminiKey(key), status: $('#geminiKeyStatus'),
+    onSaved: () => updateKeyBanner({ hasKey: true }), log: appendLog, tag: 'key',
+  });
   $('#geminiKeyInput').onkeydown = (e) => { if (e.key === 'Enter') $('#geminiKeySave').click(); };
   $('#geminiKeyChange').onclick = () => updateKeyBanner({ hasKey: false });
-  $('#geminiKeyClear').onclick = async () => {
-    // Issue #161: a refused or failed clear leaves the banner as it was and says why.
-    const r = await cc.clearGeminiKey();
-    if (r && r.ok) updateKeyBanner({ hasKey: false });
-    else appendLog(`[key] clear failed: ${(r && r.error) || 'unknown error'}\n`);
-  };
+  // Issue #161: a refused or failed clear leaves "Key ✓" as it was and says why beside it.
+  $('#geminiKeyClear').onclick = () => clickRefusal.clearSecret({
+    remove: () => cc.clearGeminiKey(), status: $('#geminiKeyClearStatus'),
+    onCleared: () => updateKeyBanner({ hasKey: false }), log: appendLog, tag: 'key',
+  });
 
   // ABlueAgent token banner (S06). The token is sent once to main and never read back.
   $('#agentTokenSave').onclick = async () => {
@@ -3940,16 +3940,15 @@ function wireUi() {
   };
   $('#agentTokenInput').onkeydown = (e) => { if (e.key === 'Enter') $('#agentTokenSave').click(); };
   $('#agentTokenChange').onclick = () => agentTokenStatusCheck.update({ ok: true, hasToken: false });
-  $('#agentTokenClear').onclick = async () => {
-    const r = await cc.clearAgentToken();
-    if (r && r.ok) agentTokenStatusCheck.update({ ok: true, hasToken: false });
-    else appendLog(`[agent token] clear failed: ${(r && r.error) || 'unknown error'}\n`);
-  };
+  $('#agentTokenClear').onclick = () => clickRefusal.clearSecret({
+    remove: () => cc.clearAgentToken(), status: $('#agentTokenClearStatus'),
+    onCleared: () => agentTokenStatusCheck.update({ ok: true, hasToken: false }), log: appendLog, tag: 'agent token',
+  });
 
   // new-agent modal
   $('#newAgent').onclick = openModal;
   $('#modalCancel').onclick = closeModal;
-  $('#modalCreate').onclick = createAgent;
+  $('#modalCreate').onclick = () => trackAgentCreate(createAgent());
   // S47 piece 1: start the crew picked in the dialog (launch-crew.js).
   if ($('#crewLaunch')) $('#crewLaunch').onclick = launchPickedCrew;
   if ($('#crewSelect')) $('#crewSelect').onchange = showPickedCrew;
@@ -4263,8 +4262,33 @@ function releaseVideoSubmission() {
   $('#modalCreate').disabled = false;
 }
 
+// The New agent window's keys (click-refusal.js): Esc closes it unless an agent is being created,
+// and Tab stays inside it. Registered on window's capture phase only while it is open.
+// "Being created" belongs to one opening of the window: a start whose window already closed
+// (a worktree agent closes it at once) never holds Esc in the next opening.
+let modalOpening = 0;
+const creatingIn = new Map();
+function trackAgentCreate(run) {
+  const id = modalOpening;
+  creatingIn.set(id, (creatingIn.get(id) || 0) + 1);
+  return Promise.resolve(run).finally(() => {
+    const left = (creatingIn.get(id) || 1) - 1;
+    if (left > 0) creatingIn.set(id, left); else creatingIn.delete(id);
+  });
+}
+let modalKeys = null;
+function newModalKeys() {
+  return clickRefusal.createModalKeys({
+    root: { querySelectorAll: (sel) => $('#modal').querySelectorAll(sel), contains: (node) => $('#modal').contains(node) },
+    isOpen: () => !$('#modal').classList.contains('hidden'),
+    isBusy: () => !!videoSubmission || creatingIn.has(modalOpening),
+    close: () => closeModal(),
+    doc: document,
+  });
+}
 function openModal() {
   if (!state.repo) { alert('Pick a repo first (set your projects root with 📁).'); return; }
+  if ($('#modal').classList.contains('hidden')) modalOpening++;
   releaseVideoSubmission();
   $('#taskName').value = '';
   const agentTaskText = $('#agentTaskText');
@@ -4315,10 +4339,14 @@ function openModal() {
   $('#terminalGrid').style.pointerEvents = 'none';
   for (const t of terms.values()) { try { t.term.blur(); } catch {} }
   $('#modal').classList.remove('hidden');
+  if (!modalKeys) modalKeys = newModalKeys();
+  window.removeEventListener('keydown', modalKeys, true);
+  window.addEventListener('keydown', modalKeys, true);
   $('#taskName').focus();
 }
 function closeModal() {
   releaseVideoSubmission();
+  if (modalKeys) window.removeEventListener('keydown', modalKeys, true);
   $('#modal').classList.add('hidden');
   $('#terminalGrid').style.pointerEvents = '';
 }
