@@ -347,14 +347,13 @@ agent_logins: ABlueAgent, mako-agents[bot]
 
 ### Pause and resume (Blue's)
 
-- **Pause:** claude.ai/code/routines > **Mako all-day runner** > switch it off. Then open
-  claude.ai/code and stop any runner session still working (a paused task doesn't stop a run
-  already going). Its PRs keep their locks, which expire on their own.
-- **Resume:** switch it back on. The next :07 fire picks up where things stopped.
-- **Pause for a night** (the runner and the PR sweeper together): docs/SWEEPER.md "Pause for a
-  night" (Blue tells Mako main "pause tonight", or pauses both routines himself; "resume", or
-  un-pausing both and then telling Mako main "full sweep", brings them back and sweeps the pause's
-  merges).
+- **The all-day runner is off for good** (the scheduled workers build, D-129): nothing turns it
+  back on, "resume" included. Its PRs keep their locks, which expire on their own.
+- **Pause for a night, or any stop:** docs/SWEEPER.md "Pause for a night" (D-173). Blue tells Mako
+  main "pause tonight", which pauses the six scheduled workers and the PR sweeper, or pauses those
+  seven himself, and stops Claude Duet in its own chat; "resume", or un-pausing them and then
+  telling Mako main "full sweep", brings them back and sweeps the pause's merges. A paused task
+  doesn't stop a run already going: stop one still working on claude.ai/code.
 - Leave **Mako evening digest** on; it only reads. Mako's own Pause and Resume buttons come in S11.
 - Agents never pause, resume, edit or create these tasks on their own; the main chat applies
   changes when Blue asks.

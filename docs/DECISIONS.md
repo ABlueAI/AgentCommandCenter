@@ -54,6 +54,23 @@ already run this way. 🤖 marks lines that are the builder's, not Blue's.
 | **D-175: full tilt ends Wednesday 2026-12-30 at 1:00 PM Eastern.** After it the scheduled cloud workers run in the mode their stored prompt names, else steady. | "we run full tilt till wednesday 12/30 at 1pm EST" (2026-12-23, main chat; relayed) |
 | **🤖 Claude decided: the 1 PM end is applied by hand.** The top-bar switch keeps whole days only (a mode holds through its end day, Eastern), so it can't hold a 1 PM end. Mako main ends full tilt by hand at that time; PR #667 adds no time to the switch. | Builder's reading of D-175 and S95's whole-day end dates. |
 
+## 2026-12-22: one full last look on the final version; pause stops every builder (D-173)
+
+Blue wrote this on 2026-12-22 to his main chat, after he caught problems in a PR marked ready
+(relayed in the stored prompt of the one-off routine "One-off: repair 1, what agents see and one
+last look", 2026-12-23 04:08 UTC; not verified as typed). His main chat measured 50 real misses
+and proposed two repair jobs; this is job 1, in PR #762 (the brief in parts) and the PR that adds
+this entry. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-173: the run that clears a PR is a full, fresh look, with facts from a script.** The last review run before a PR is marked ready reads the whole diff on the final head, by an agent that saw no earlier run and no author reasoning. It replaces the last delta run, within the caps, never an extra run. It answers five questions with its own evidence: is it plugged in, did it keep its promises (the row's "Done when", the depth check, Blue's words), does it still fit today, what happens at real size, and what nobody tried. Its facts come from `node scripts/pr-facts.js <PR>`. A pause names every routine that starts work: the six scheduled workers and the PR sweeper, with Claude Duet stopped in its own chat; "resume" never switches the old all-day runner on. The rulebook ends shorter. | "how is this getting missed ... we need to put a system in place to prevent this. this has happened 10+ times in the last week. we are clearly missing a step. search OSS opportunities to prevent this or create for a better review process. something is off and we arent addressing the root cause." Then, to the two repair jobs: "Yes, start both" (2026-12-22, relayed). On the rulebook: "Yes, all three" (2026-12-17), read as the next rule change making it shorter. |
+| **The proof question is settled: #770 is finished with the reviewer as it is now.** No more proof rounds; the proof's numbers stay in the PR's TLDR as measured, the weak ones included. | Asked in his main chat on 2026-12-23, "Should worker D finish #770 with the reviewer as it is now?", Blue answered "finish 770" (relayed in the stored prompt of the routine "Mako worker D"; not verified as typed). |
+| **🤖 Claude decided: the one extra delta run after the last run allowed may clear a PR.** "Never an extra run" above means the full last look never adds a run past the cap. When a PR has used its last run allowed (run 2, or run 5), the one extra delta run that "One small last fix" (D-090) gives may still clear it, as AGENTS.md "The review loop" says; it is not replaced by one more full run. The final security check on a sensitive PR is unchanged. | New: Blue never discussed this. Builder's reading of D-090 and D-173 together: without it, a PR at its cap could never be marked ready. |
+| **🤖 Claude decided: Blue's review bodies are NOT READ by the facts script.** `pr-facts.js` reads issue comments and inline comments, not review bodies: this project's settings deny `gh api .../pulls/<n>/reviews`, and the script doesn't go around a deny rule. It says so in its output. | Builder's reading of `.claude/settings.json`. |
+| **🤖 Claude decided: a comment changed after posting is not quoted as Blue's.** GitHub's REST API shows that a comment changed, not who changed it, and AGENTS.md counts only a comment of Blue's that no one else edited, so the script prints NOT READ for it. | Builder's reading of AGENTS.md "Deciding without asking". |
+| **🤖 Claude decided: the proof run gave each reviewer only the PR's title and diff.** A PR's body may have been edited after Blue's comments, and REST keeps no history of it, so neither reviewer got a TLDR; both read the same `main`. | Builder's reading of docs/HARNESS-CHANGES.md ("fix the inputs before the first run"). |
+
 ## 2026-12-22: worker E's plan-row audit (proposed, pending Blue)
 
 Blue, 2026-12-22, on PR #674 (a comment by `ABlueAI`): "Treat a plan row marked IN PROGRESS whose PR
