@@ -1890,6 +1890,12 @@ function startShell(settings) {
   storedSharkView = settings ? settings.uiSharkView : undefined;
   // shell-nav.js reports a bad stored glow in Logs; here it only falls back to Dusk's.
   storedSharkGlow = window.ccShellNav && typeof window.ccShellNav.normalizeSharkGlow === 'function' ? window.ccShellNav.normalizeSharkGlow(settings ? settings.uiSharkGlow : undefined).glow : null;
+  // S81: the saved look (uiSharkLook), checked the same way; with no glow saved, the look's own glow.
+  storedSharkLook = window.ccShellNav && typeof window.ccShellNav.normalizeSharkLook === 'function' ? window.ccShellNav.normalizeSharkLook(settings ? settings.uiSharkLook : undefined).look : null;
+  // A bad saved glow also gives the look's own (shell-nav.js reports it), so drawing and Settings agree.
+  const glowFellBack = window.ccShellNav && typeof window.ccShellNav.normalizeSharkGlow === 'function' && settings && settings.uiSharkGlow !== undefined && settings.uiSharkGlow !== null
+    && window.ccShellNav.normalizeSharkGlow(settings.uiSharkGlow).fellBack;
+  if (storedSharkLook && (!settings || settings.uiSharkGlow === undefined || settings.uiSharkGlow === null || glowFellBack)) storedSharkGlow = window.ccShellNav.sharkLookGlow(storedSharkLook);
   try {
     shell = window.ccShellNav.createShell({
       doc: document, win: window, tokens: window.ccUiTokens,
@@ -1909,7 +1915,15 @@ function startShell(settings) {
       onSharkGlow: (glow) => {
         storedSharkGlow = glow;
         if (!sharkRenderer) return 'not-started';
-        return sharkRenderer.setLook(window.ccShellNav.sharkGlowLook(glow));
+        return sharkRenderer.setLook(window.ccShellNav.sharkGlowLook(glow, storedSharkLook));
+      },
+      // S81: the Settings page's look (the colour family), with that look's own glow: drawn at once
+      // on a running shark; one not started yet takes both when it starts.
+      onSharkLook: (look, glow) => {
+        storedSharkLook = look;
+        storedSharkGlow = glow;
+        if (!sharkRenderer) return 'not-started';
+        return sharkRenderer.setLook({ look, ...window.ccShellNav.sharkGlowLook(glow, look) });
       },
     });
   } catch (e) {
@@ -2346,6 +2360,9 @@ let storedSharkView;
 // The saved inner glow (uiSharkGlow, checked by shell-nav.js's normalizeSharkGlow), or null before
 // startShell has read it (the shark then draws Dusk's glow).
 let storedSharkGlow = null;
+// The saved look (uiSharkLook, a shark-renderer.js LOOKS id checked by shell-nav.js's
+// normalizeSharkLook), or null before startShell has read it (the shark then draws Dusk).
+let storedSharkLook = null;
 // The shark renderer's show switches for a stage view, or null for a value not on the list.
 function sharkViewShow(view) {
   return window.ccBrainStage ? window.ccBrainStage.sharkViewShow(view) : null;
@@ -2366,7 +2383,8 @@ function startShark(shape) {
         // The stage view Blue picked (brain-stage.js SHARK_VIEWS): the shark, or only its stars and glow.
         // and the inner glow set on the Settings page.
         look: {
-          ...(storedSharkGlow ? window.ccShellNav.sharkGlowLook(storedSharkGlow) : {}),
+          ...(storedSharkLook ? { look: storedSharkLook } : {}),
+          ...(storedSharkGlow ? window.ccShellNav.sharkGlowLook(storedSharkGlow, storedSharkLook) : {}),
           show: sharkViewShow(brainStage.sharkView()) || { shark: true, glow: true, stars: true },
         },
         onError: (kind) => { if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); },

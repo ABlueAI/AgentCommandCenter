@@ -1435,6 +1435,19 @@ const LEDGER = 'admission-ledger.json';
         assert(otherSave.theme === 'obsidian', 'and saving another key still works');
         fs.writeFileSync(settingsPath, savedText);
       }
+      {
+        // S81: the shark's look, one of the colour family's ids, checked on save.
+        const savedText = fs.readFileSync(settingsPath, 'utf8');
+        for (const [value, what] of [['blend', 'a renderer look outside the colour family'], ['Orion', 'a name instead of an id'], ['', 'an empty string'], [3, 'a number'], [null, 'null'], [['dusk'], 'a list']]) {
+          let err;
+          try { await saveSettings(trusted, { uiSharkLook: value }); } catch (e) { err = e; }
+          assert(err && /invalid-setting-value/.test(err.message) && fs.readFileSync(settingsPath, 'utf8') === savedText,
+            `uiSharkLook: ${what} is refused with invalid-setting-value and nothing is written`);
+        }
+        const okLook = await saveSettings(trusted, { uiSharkLook: 'orion', uiSharkGlow: { hot: '#ffd1e8', deep: '#ff3fa4', strength: 100 } });
+        assert(okLook.uiSharkLook === 'orion' && okLook.uiSharkGlow.hot === '#ffd1e8', 'a look on the list saves, with its glow in the same save');
+        fs.writeFileSync(settingsPath, savedText);
+      }
 
       allowReviewGit = true;
       const reviewDiff = r.record.handled.get('review-diff');

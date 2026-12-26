@@ -216,9 +216,30 @@ process.stdout.write('\nthe stage view: hide the shark (the saved view, a pick, 
   eq(V.glowSetRunning, true, 'a glow set on the Settings page is taken');
   eq(V.glowAfterSet, { hot: '#40a8ff', deep: '#7a3cff', core: 1.13 }, 'and reaches the running drawing at once (150% of Dusk\'s 0.75)');
   eq(V.glowStatusRunning, '', 'with no "next starts it" note, since the shark is running');
+  eq(V.lookSetRunning, true, 'S81: a look picked on the Settings page is taken');
+  eq(V.lookAfterSet, { name: 'Rosette', shell: '#4a2fc8', hot: '#ffd6a0', deep: '#ff4f7a', core: 0.9 }, 'and the running drawing switches to Rosette with Rosette\'s own glow at once');
+  eq(V.lookStatusRunning, '', 'with no "next starts it" note');
+  eq(V.lookGlowRunning, true, 'a glow change after it is taken');
+  eq(V.lookGlowAfter, { name: 'Rosette', core: 0.45 }, 'and keeps the look: 50% of Rosette\'s 0.9');
   eq(V.savesAfterPick, [{ uiSharkView: 'glow' }], 'and is saved as uiSharkView');
   assert(V.failBanner && V.failBanner.hidden === false && /Could not save the stage view/.test(V.failBanner.text), `a failed save shows the save-error banner (got ${JSON.stringify(V.failBanner)})`);
   eq(V.failLog, true, 'and Logs say which setting failed');
+}
+
+process.stdout.write('\nS81: a saved shark look comes back after a restart\n');
+{
+  const L = (report.scenarios || {}).sharkLookSaved || {};
+  const o = L.orion || {}; const b = L.badGlow || {}; const u = L.unknown || {};
+  eq(o.started, true, 'the shark starts with uiSharkLook saved');
+  eq(o.drawn, { name: 'Orion', hot: '#ffd1e8', deep: '#ff3fa4', core: 0.8 }, 'a saved Orion is drawn as Orion with its own glow (none saved)');
+  eq([o.list, o.state], ['orion', 'orion'], 'and the Colours list and the shell start on Orion');
+  eq(o.glow, o.ownGlow, 'and the glow controls start on Orion\'s own glow');
+  eq([o.lookLine, o.glowLine], [false, false], 'with no fallback line in Logs');
+  eq(b.drawn, { name: 'Veil', hot: '#ff8fd0', deep: '#7a3cff', core: 0.7 }, 'a bad saved glow gives the look\'s own glow in the drawing, not Dusk\'s');
+  eq(b.glow, b.ownGlow, 'and in the glow controls, so the two agree');
+  eq([b.list, b.glowLine, b.lookLine], ['veil', true, false], 'and Logs say the saved glow was not recognised');
+  eq(u.drawn && u.drawn.name, 'Dusk', 'an unknown saved look falls back to Dusk');
+  eq([u.list, u.state, u.lookLine], ['dusk', 'dusk', true], 'with the list on Dusk and a Logs line');
 }
 
 process.stdout.write(`\nbrain-app-integration: ${passed} passed, ${failed} failed\n`);

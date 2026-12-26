@@ -77,8 +77,8 @@
 
   // S81: the Shark section (design brief 7, COMPOSER-V1 S1). The frame rates are shark-shape.js's
   // (a test keeps the two lists the same); 30 fps is the default. The colour family is Dusk and
-  // seven nebula looks; their values are in shark-renderer.js (LOOKS) since PR #725, but choosing one
-  // here waits for Blue's answer on the looks setting, so the others stay shown and disabled.
+  // seven nebula looks, the approved page's own (shark-renderer.js LOOKS, since PR #725); Dusk is the
+  // default. Picking one is saved as uiSharkLook (its id) and puts the glow back to that look's own.
   const SHARK_FRAME_RATES = Object.freeze([
     Object.freeze({ value: '30', label: '30 fps (default)' }),
     Object.freeze({ value: '60', label: '60 fps' }),
@@ -89,13 +89,37 @@
   ]);
   const DEFAULT_SHARK_FRAME_RATE = '30';
   const SHARK_COLOURS = Object.freeze(['Dusk', 'Dusk Nebula', 'Orion', 'Carina', 'Helix', 'Veil', 'Pillars', 'Rosette']);
+  // Each look's id in shark-renderer.js and the part of it the glow controls start from: its glow's
+  // centre and edge colours (`hot`, `deep`) and strength (`core`). shell-nav.test.js checks these
+  // against shark-renderer.js's LOOKS, and main.js's SHARK_LOOK_IDS against the ids.
+  const SHARK_LOOKS = Object.freeze([
+    Object.freeze({ id: 'dusk', name: 'Dusk', hot: '#ffb04a', deep: '#ff5a6a', core: 0.75 }),
+    Object.freeze({ id: 'duskneb', name: 'Dusk Nebula', hot: '#ffb04a', deep: '#ff5a6a', core: 0.8 }),
+    Object.freeze({ id: 'orion', name: 'Orion', hot: '#ffd1e8', deep: '#ff3fa4', core: 0.8 }),
+    Object.freeze({ id: 'carina', name: 'Carina', hot: '#ffc070', deep: '#e2486a', core: 0.85 }),
+    Object.freeze({ id: 'helix', name: 'Helix', hot: '#ff9a4a', deep: '#d8325a', core: 0.8 }),
+    Object.freeze({ id: 'veil', name: 'Veil', hot: '#ff8fd0', deep: '#7a3cff', core: 0.7 }),
+    Object.freeze({ id: 'pillars', name: 'Pillars', hot: '#ffcc80', deep: '#c86a3a', core: 0.8 }),
+    Object.freeze({ id: 'rosette', name: 'Rosette', hot: '#ffd6a0', deep: '#ff4f7a', core: 0.9 }),
+  ]);
+  const DEFAULT_SHARK_LOOK = 'dusk';
+  function sharkLookOf(id) { return SHARK_LOOKS.find((l) => l.id === id) || null; }
+  function normalizeSharkLook(value) {
+    if (value === undefined || value === null) return { look: DEFAULT_SHARK_LOOK, fellBack: false };
+    if (typeof value === 'string' && sharkLookOf(value)) return { look: value, fellBack: false };
+    return { look: DEFAULT_SHARK_LOOK, fellBack: true };
+  }
+  // A look's own glow, as the glow controls hold it (100% is the look's own strength).
+  function sharkLookGlow(id) {
+    const l = sharkLookOf(id) || sharkLookOf(DEFAULT_SHARK_LOOK);
+    return { hot: l.hot, deep: l.deep, strength: 100 };
+  }
   // The shark's inner glow (Blue, 2026-12-19: "so i can set the internal glow color and appearance
   // to be hidden /100% transparent"): its centre and edge colours (shark-renderer.js `hot` and
-  // `deep`) and its strength in percent of Dusk's (`core` 0.75); 0% hides it. Saved as uiSharkGlow;
-  // main.js's validSharkGlow checks the same shape.
-  const DEFAULT_SHARK_GLOW = Object.freeze({ hot: '#ffb04a', deep: '#ff5a6a', strength: 100 });
+  // `deep`) and its strength in percent of the chosen look's (`core`; Dusk's is 0.75); 0% hides it.
+  // Saved as uiSharkGlow; main.js's validSharkGlow checks the same shape.
+  const DEFAULT_SHARK_GLOW = Object.freeze(sharkLookGlow(DEFAULT_SHARK_LOOK));
   const SHARK_GLOW_MAX = 200;
-  const DUSK_CORE = 0.75;
   function validSharkGlow(v) {
     return !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 3
       && typeof v.hot === 'string' && /^#[0-9a-f]{6}$/.test(v.hot)
@@ -107,9 +131,10 @@
     if (validSharkGlow(value)) return { glow: { hot: value.hot, deep: value.deep, strength: value.strength }, fellBack: false };
     return { glow: { ...DEFAULT_SHARK_GLOW }, fellBack: true };
   }
-  // What shark-renderer.js's setLook takes for a checked glow.
-  function sharkGlowLook(glow) {
-    return { hot: glow.hot, deep: glow.deep, core: Math.round(DUSK_CORE * glow.strength) / 100 };
+  // What shark-renderer.js's setLook takes for a checked glow on a look (Dusk when none is named).
+  function sharkGlowLook(glow, lookId) {
+    const l = sharkLookOf(lookId) || sharkLookOf(DEFAULT_SHARK_LOOK);
+    return { hot: glow.hot, deep: glow.deep, core: Math.round(l.core * glow.strength) / 100 };
   }
   function sharkGlowStrengthText(strength) {
     return strength === 0 ? '0% (hidden)' : `${strength}%`;
@@ -331,8 +356,15 @@
     if (pausedChoice.fellBack) log('[shell] stored Pause all state not recognised; not paused\n');
     const sharkRateChoice = normalizeSharkFrameRate(stored.uiSharkFrameRate);
     if (sharkRateChoice.fellBack) log('[shell] stored shark frame rate not recognised; using 30 fps\n');
-    const sharkGlowChoice = normalizeSharkGlow(stored.uiSharkGlow);
-    if (sharkGlowChoice.fellBack) log('[shell] stored shark glow not recognised; using Dusk\'s glow\n');
+    const sharkLookChoice = normalizeSharkLook(stored.uiSharkLook);
+    if (sharkLookChoice.fellBack) log('[shell] stored shark look not recognised; using Dusk\n');
+    // No glow saved: the look's own. A bad one: also the look's own, reported (a look brings its glow).
+    let sharkGlowChoice = stored.uiSharkGlow === undefined || stored.uiSharkGlow === null
+      ? { glow: sharkLookGlow(sharkLookChoice.look), fellBack: false } : normalizeSharkGlow(stored.uiSharkGlow);
+    if (sharkGlowChoice.fellBack) {
+      sharkGlowChoice = { glow: sharkLookGlow(sharkLookChoice.look), fellBack: true };
+      log('[shell] stored shark glow not recognised; using the look\'s own glow\n');
+    }
     const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
 
     // Every dependency is checked before the page is touched, so a refusal leaves nothing behind.
@@ -344,6 +376,7 @@
     const state = {
       layout: layoutChoice.layout, tab: tabChoice.tab, view: 'tab', paletteOpen: false, returnFocus: null, activeIndex: 0, shown: [],
       quietSince: quietChoice.since, pausedSince: pausedChoice.since, sharkFrameRate: sharkRateChoice.rate, sharkGlow: sharkGlowChoice.glow,
+      sharkLook: sharkLookChoice.look,
     };
 
     // -- header: scope stripe and tab bar ---------------------------------------------------------
@@ -468,8 +501,9 @@
     const oldLayoutBox = h(doc, 'input', { attrs: { type: 'checkbox', id: 'makoOldLayout' } });
     const layoutStatus = h(doc, 'p', { className: 'mk-meta', attrs: { id: 'makoLayoutStatus', role: 'status', 'aria-live': 'polite' } });
     const sharkColourSel = h(doc, 'select', { attrs: { id: 'makoSharkColours' } },
-      SHARK_COLOURS.map((name, i) => h(doc, 'option', { text: i === 0 ? name : `${name} (no values yet)`, attrs: i === 0 ? { value: name } : { value: name, disabled: '' } })));
-    sharkColourSel.value = SHARK_COLOURS[0];
+      SHARK_LOOKS.map((l) => h(doc, 'option', { text: l.id === DEFAULT_SHARK_LOOK ? `${l.name} (default)` : l.name, attrs: { value: l.id } })));
+    sharkColourSel.value = state.sharkLook;
+    const lookStatus = h(doc, 'p', { className: 'mk-meta', attrs: { id: 'makoSharkLookStatus', role: 'status', 'aria-live': 'polite' } });
     const sharkRateSel = h(doc, 'select', { attrs: { id: 'makoSharkFrameRate' } },
       SHARK_FRAME_RATES.map((r) => h(doc, 'option', { text: r.label, attrs: { value: r.value } })));
     sharkRateSel.value = state.sharkFrameRate;
@@ -513,7 +547,8 @@
         const colourLabel = h(doc, 'label', { className: 'mk-field', attrs: { for: 'makoSharkColours' } }, [doc.createTextNode('Colours ')]);
         colourLabel.appendChild(sharkColourSel);
         sec.appendChild(colourLabel);
-        sec.appendChild(h(doc, 'p', { className: 'mk-meta mk-pending', text: 'The shark draws in Dusk. The approved page\'s other looks are in the renderer; choosing one here waits for Blue\'s answer on the looks setting.' }));
+        sec.appendChild(h(doc, 'p', { className: 'mk-meta', text: 'The approved shark\'s looks: Dusk and seven nebula looks. A look sets the shark\'s colours and puts its glow back to the look\'s own; the glow controls below change it from there.' }));
+        sec.appendChild(lookStatus);
         const rateLabel = h(doc, 'label', { className: 'mk-field', attrs: { for: 'makoSharkFrameRate' } }, [doc.createTextNode('Frame rate ')]);
         rateLabel.appendChild(sharkRateSel);
         sec.appendChild(rateLabel);
@@ -529,7 +564,7 @@
         strengthLabel.appendChild(glowStrengthInput);
         sec.appendChild(strengthLabel);
         sec.appendChild(glowStrengthText);
-        sec.appendChild(h(doc, 'p', { className: 'mk-meta', text: 'The glow inside the shark. 0% hides it (the thinking band, which shows Mako is thinking, stays); 100% is Dusk\'s. Reset the glow puts back Dusk\'s colours and strength.' }));
+        sec.appendChild(h(doc, 'p', { className: 'mk-meta', text: 'The glow inside the shark. 0% hides it (the thinking band, which shows Mako is thinking, stays); 100% is the look\'s own. Reset the glow puts back the look\'s own colours and strength.' }));
         sec.appendChild(glowReset);
         sec.appendChild(glowStatus);
       } else {
@@ -731,6 +766,39 @@
       save({ uiSharkGlow: Object.assign({}, glow) }).then((ok) => { if (!ok) glowStatus.textContent = 'Not saved: the settings file could not be written. Details in Logs.'; });
       return true;
     }
+    // The shark's look (S81, the colour family): checked, drawn at once on a running shark
+    // (deps.onSharkLook(look, glow), the same answers as onSharkGlow) with the look's own glow, and
+    // saved with that glow, so the glow controls and the shark always agree.
+    function setSharkLook(id) {
+      if (!sharkLookOf(id)) {
+        sharkColourSel.value = state.sharkLook;
+        lookStatus.textContent = 'Not changed: that look is not one Mako can draw.';
+        log('[shell] REFUSED: unknown shark look; kept the current one\n');
+        return false;
+      }
+      const glow = sharkLookGlow(id);
+      state.sharkLook = id;
+      state.sharkGlow = glow;
+      sharkColourSel.value = id;
+      showGlowControls();
+      glowStatus.textContent = '';
+      let outcome = 'applied';
+      if (typeof deps.onSharkLook === 'function') {
+        try {
+          const res = deps.onSharkLook(id, Object.assign({}, glow));
+          outcome = res === 'not-started' ? 'not-started' : res === false ? 'refused' : 'applied';
+        } catch (e) {
+          outcome = 'failed';
+          log(`[shell] REFUSED: the shark could not take the look (${errorKind(e)})\n`);
+        }
+      }
+      if (outcome === 'refused') log('[shell] REFUSED: the running shark refused the new look; it keeps its current one\n');
+      lookStatus.textContent = outcome === 'applied' ? ''
+        : outcome === 'not-started' ? 'Saved. The shark takes it when the brain tab next starts it.'
+          : 'Saved, but not applied: the shark did not take it. Details in Logs.';
+      save({ uiSharkLook: id, uiSharkGlow: Object.assign({}, glow) }).then((ok) => { if (!ok) lookStatus.textContent = 'Not saved: the settings file could not be written. Details in Logs.'; });
+      return true;
+    }
     // A row that gives a switch its effect turns it on here (S18 and S19).
     function enableSwitch(name) {
       const btn = name === 'quiet' ? quietButton : name === 'pause' ? pauseButton : null;
@@ -835,7 +903,8 @@
     glowDeepInput.addEventListener('change', () => setSharkGlow({ deep: String(glowDeepInput.value).toLowerCase() }));
     glowStrengthInput.addEventListener('input', () => setSharkGlow({ strength: Number(glowStrengthInput.value) }, { save: false }));
     glowStrengthInput.addEventListener('change', () => setSharkGlow({ strength: Number(glowStrengthInput.value) }));
-    glowReset.addEventListener('click', () => setSharkGlow({ ...DEFAULT_SHARK_GLOW }));
+    glowReset.addEventListener('click', () => setSharkGlow(sharkLookGlow(state.sharkLook)));
+    sharkColourSel.addEventListener('change', () => setSharkLook(sharkColourSel.value));
     quietButton.addEventListener('click', () => setQuiet(!state.quietSince));
     // #834: a click from page code is refused and logged; the state stays as it was.
     const onBlueClick = (what, act) => (e) => {
@@ -908,8 +977,8 @@
 
     return {
       setTab, setLayout, openPalette, closePalette, openSettings, closeSettings,
-      setQuiet, setPaused, enableSwitch, refreshScope: render, showNotice, setSidebarSection, setSharkFrameRate, setSharkGlow,
-      getState: () => ({ layout: state.layout, tab: state.tab, view: state.view, paletteOpen: state.paletteOpen, quietSince: state.quietSince, pausedSince: state.pausedSince, sharkFrameRate: state.sharkFrameRate, sharkGlow: Object.assign({}, state.sharkGlow) }),
+      setQuiet, setPaused, enableSwitch, refreshScope: render, showNotice, setSidebarSection, setSharkFrameRate, setSharkGlow, setSharkLook,
+      getState: () => ({ layout: state.layout, tab: state.tab, view: state.view, paletteOpen: state.paletteOpen, quietSince: state.quietSince, pausedSince: state.pausedSince, sharkFrameRate: state.sharkFrameRate, sharkGlow: Object.assign({}, state.sharkGlow), sharkLook: state.sharkLook }),
       visibleCommands: () => state.shown.map((c) => c.label),
       tabs: () => tabIds.slice(),
     };
@@ -928,6 +997,7 @@
   return {
     TABS, TAB_IDS, PARKED_TABS, shownTabs, LAYOUTS, DEFAULT_LAYOUT, DEFAULT_TAB, SHORTCUTS, SETTINGS_SECTIONS,
     SHARK_FRAME_RATES, DEFAULT_SHARK_FRAME_RATE, SHARK_COLOURS, normalizeSharkFrameRate,
+    SHARK_LOOKS, DEFAULT_SHARK_LOOK, normalizeSharkLook, sharkLookGlow,
     DEFAULT_SHARK_GLOW, SHARK_GLOW_MAX, validSharkGlow, normalizeSharkGlow, sharkGlowLook, sharkGlowStrengthText,
     normalizeLayout, normalizeTab, normalizeSince, quietBannerText, pausedBannerText, isBlueClick, nextTabIndex, isPaletteChord, isPushToTalkChord, createPushToTalk, errorKind, rankCommands, createShell, reasonOf,
   };
