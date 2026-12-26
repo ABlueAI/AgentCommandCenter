@@ -799,6 +799,11 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-node-ended .mk-node-dot { background: var(--mk-status-ended); }
 .mk-node-held .mk-node-dot { background: var(--mk-status-held); }
 .mk-node-focus, .mk-node-hit { border-color: var(--mk-focus); }
+/* S18: the right panel's Category state: one row per task, its state dot (the node's colours) and words. */
+.mk-cat-list { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.mk-cat-item { display: flex; align-items: center; gap: 8px; width: 100%; }
+.mk-cat-item .mk-node-dot { flex: none; }
+.mk-cat-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mk-flow-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .mk-flow-item { border: 1px solid var(--mk-line); border-radius: 7px; padding: 8px 12px; }
 .mk-flow-item .mk-overline, .mk-flow-item .mk-numeral { margin: 0; }
