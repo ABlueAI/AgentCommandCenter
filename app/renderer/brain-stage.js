@@ -674,6 +674,7 @@
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
       briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
+      briefAloudError: null, // S18: why the last "Read it aloud" click didn't start, until the next click
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
@@ -1024,6 +1025,7 @@
         return p;
       };
       for (const line of b.head) box.appendChild(briefLine('mk-right-line', line));
+      briefAloud(box, b);
       if (!b.rest.length) return;
       const remaining = b.rest.length + b.cut;
       const more = h(doc, 'button', 'mk-btn mk-right-more', st.briefOpen ? 'Show less' : `Show the whole brief (${remaining} more line${remaining === 1 ? '' : 's'})`, { type: 'button', id: 'makoBriefMore', 'data-action': 'briefMore', 'aria-expanded': st.briefOpen ? 'true' : 'false', 'aria-controls': 'makoBriefRest' });
@@ -1035,6 +1037,42 @@
       if (b.cut) rest.appendChild(h(doc, 'p', 'mk-meta', `and ${b.cut} more lines in the note itself (Mako/Briefs/${b.date}.md).`));
       box.appendChild(rest);
       briefRestEl = rest;
+    }
+
+    // S18 (brief 4.1 item 5): "Saved to your vault · Read it aloud". The button reads the whole brief
+    // the panel holds (its first lines and the folded rest, open or not) through the app's one voice
+    // path (deps.onSpeak, window.ccTTS.speak); a failure to start is said under it and logged, never
+    // dropped. Lines the panel didn't read from the note are named, not guessed.
+    function briefAloud(box, b) {
+      const row = h(doc, 'p', 'mk-meta mk-right-aloud', `Saved to your vault (Mako/Briefs/${b.date}.md) · `, { id: 'makoBriefSaved' });
+      const btn = h(doc, 'button', 'mk-btn mk-right-more', 'Read it aloud', { type: 'button', id: 'makoBriefAloud', 'data-action': 'briefAloud' });
+      if (typeof d.onSpeak !== 'function') {
+        btn.disabled = true;
+        btn.setAttribute('title', 'Read aloud isn\'t connected on this screen.');
+      } else {
+        btn.setAttribute('title', 'Read the morning brief aloud (Stop is in the voice controls).');
+        btn.addEventListener('click', () => {
+          const words = [`Morning brief, ${b.date}.`, ...b.head, ...b.rest];
+          if (b.cut) words.push(`And ${b.cut} more line${b.cut === 1 ? '' : 's'} in the note itself.`);
+          let failed = null;
+          try {
+            const r = d.onSpeak(words.join('\n\n'));
+            if (r && typeof r.then === 'function') {
+              r.then(() => {}, (e) => { st.briefAloudError = refusalOf(e); log(`[brain] REFUSED: the brief was not read aloud (${st.briefAloudError})\n`); render(); });
+            }
+          } catch (e) { failed = refusalOf(e); }
+          st.briefAloudError = failed;
+          if (failed) log(`[brain] REFUSED: the brief was not read aloud (${failed})\n`);
+          render();
+        });
+      }
+      row.appendChild(btn);
+      box.appendChild(row);
+      if (st.briefAloudError) box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Not read aloud (${st.briefAloudError}). The voice engine's own status and the log say more.`, { id: 'makoBriefAloudNote' }));
+    }
+    function refusalOf(e) {
+      const m = e && typeof e.message === 'string' ? e.message : '';
+      return /^[a-z][a-z0-9-]{0,40}$/.test(m) ? m : 'speak-failed';
     }
 
     // Past 7:30 with no note for today, the brief is missing, not still coming.

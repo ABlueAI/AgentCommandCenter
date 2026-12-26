@@ -2448,6 +2448,16 @@ function startBrainStage() {
       onOpenPane: (id) => aquariumRevealPane(id, 'brain-open'),
       // S82: the shark opens "What Mako knows" (V9); brain-stage.js calls this on Blue's click only.
       onShark: () => knowsToggle(),
+      // S18: the morning brief's "Read it aloud" goes through the panes' one voice path (tts.js).
+      // A voice engine that hasn't started is refused by name; tts.js shows its own later failures.
+      onSpeak: (text) => {
+        if (!window.ccTTS) {
+          const m = audioModules.get('tts');
+          appendLog(`[tts] voice engine unavailable: ${m && m.phase === 'failed' ? m.detail : 'module is still starting'}\n`);
+          throw new Error(m && m.phase === 'failed' ? 'voice-engine-failed' : 'voice-engine-starting');
+        }
+        return window.ccTTS.speak(text);
+      },
       // The stage view picker (the shark, stars and glow, or stars only): redraw a running shark at
       // once (the renderer asks the clock for a frame, so it shows under reduced motion too), and
       // save it. A shark not started yet takes it when it starts (startShark).

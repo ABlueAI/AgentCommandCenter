@@ -582,6 +582,58 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     brief = byId(host, 'makoRightBrief');
     assert(brief.textContent.includes('Rest line 6') && brief.textContent.includes('and 2 more lines in the note itself'), 'one click shows the rest, and names what was cut');
     eq(byId(host, 'makoBriefMore').getAttribute('aria-expanded'), 'true', 'the button says it is open');
+    // S18 (brief 4.1 item 5): "Saved to your vault · Read it aloud". This stage has no voice path.
+    assert(byId(host, 'makoBriefSaved').textContent.includes('Saved to your vault (Mako/Briefs/2026-12-18.md)'), 'the brief names the vault note it was read from');
+    const aloudOff = byId(host, 'makoBriefAloud');
+    assert(aloudOff && aloudOff.disabled === true && /isn't connected/.test(aloudOff.getAttribute('title')), 'with no voice path, Read it aloud is off and says why');
+    {
+      const said = [];
+      const logsA = [];
+      let speakAs = 'ok';
+      const hostA = new Node('div');
+      const sA = B.createBrainStage({
+        doc, host: hostA, now: () => NOW, inFocus: F, log: (l) => logsA.push(l), onKeys: () => ({ ok: true }), onOpenPane: () => {},
+        onSpeak: (text) => {
+          said.push(text);
+          if (speakAs === 'throw') throw new Error('voice-engine-starting');
+          if (speakAs === 'odd') throw new Error('Something <odd> happened');
+          if (speakAs === 'reject') return Promise.reject(new Error('voice-engine-failed'));
+          return Promise.resolve();
+        },
+      });
+      eq(sA.setRight(rightData), true, 'a stage with a voice path takes the same answer');
+      const btnA = () => byId(hostA, 'makoBriefAloud');
+      eq([btnA().disabled, btnA().textContent], [false, 'Read it aloud'], 'with a voice path the button is on');
+      btnA().click();
+      eq(said.length, 1, 'one click reads once');
+      const words = said[0].split('\n\n');
+      eq(words[0], 'Morning brief, 2026-12-18.', 'it starts with what and which day');
+      eq(words.slice(1, 4), rightData.brief.head, 'then the first lines, in order');
+      eq(words.slice(4, 10), rest, 'then the folded rest, though the brief is folded');
+      eq(words[10], 'And 2 more lines in the note itself.', 'and it names the lines the panel did not read, not guessed');
+      eq(words.length, 11, 'and nothing else');
+      assert(!byId(hostA, 'makoBriefAloudNote'), 'a read that started shows no error');
+      speakAs = 'throw';
+      btnA().click();
+      const note = byId(hostA, 'makoBriefAloudNote');
+      assert(note && note.className.includes('mk-shark-error') && note.textContent.includes('Not read aloud (voice-engine-starting)'), 'a voice engine that has not started is said under the button');
+      assert(logsA.some((l) => l.includes('REFUSED: the brief was not read aloud (voice-engine-starting)')), 'and logged');
+      speakAs = 'odd';
+      btnA().click();
+      assert(byId(hostA, 'makoBriefAloudNote').textContent.includes('(speak-failed)'), 'an error message that is not a plain reason is shown as speak-failed, never quoted');
+      speakAs = 'ok';
+      btnA().click();
+      assert(!byId(hostA, 'makoBriefAloudNote'), 'the next read that starts clears the error');
+      speakAs = 'reject';
+      btnA().click();
+      // The rejection lands after this step; a step queued now runs once it has.
+      await_(() => {
+        assert(byId(hostA, 'makoBriefAloudNote') && byId(hostA, 'makoBriefAloudNote').textContent.includes('(voice-engine-failed)'), 'a read that fails later is said too');
+        assert(logsA.some((l) => l.includes('REFUSED: the brief was not read aloud (voice-engine-failed)')), 'and logged');
+        eq(sA.setRight({ ok: true, brief: { state: 'none', days: 7 }, merges: rightData.merges }), true, 'no brief');
+        assert(!byId(hostA, 'makoBriefAloud') && !byId(hostA, 'makoBriefSaved'), 'with no brief there is nothing to read aloud');
+      });
+    }
     // Codex P2 on b507ce0: a redraw keeps where Blue had scrolled the open brief and the panel.
     byId(host, 'makoBriefRest').scrollTop = 120;
     byId(host, 'makoBrainRight').scrollTop = 40;
