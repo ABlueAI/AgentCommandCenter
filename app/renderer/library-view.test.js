@@ -150,5 +150,23 @@ function entry(o) {
     'the meta panel never exposes raw offsets, filenames, or paths for a multi-slice run');
 }
 
+// ── the empty list says why (worker D 3c): a missing folder is named, not "no runs yet" ────────
+{
+  const PATH = 'D:\\Gemini_Video_Review\\downloads';
+  const m = LV.emptyListMessage({ scanError: '', entryCount: 0, rootExists: false, rootPath: PATH });
+  assert(m.includes('does not exist yet') && m.includes(PATH) && !/No Video Scout runs found yet/.test(m),
+    'a missing Video Scout folder is named with its path, not shown as "No Video Scout runs found yet."');
+  const m2 = LV.emptyListMessage({ scanError: '', entryCount: 0, rootExists: false, rootPath: null });
+  assert(m2.includes('does not exist yet') && !m2.includes('null'), 'with no path from main it still says the folder is missing');
+  assert(LV.emptyListMessage({ scanError: '', entryCount: 0, rootExists: true }) === 'No Video Scout runs found yet.',
+    'an existing, empty folder keeps "No Video Scout runs found yet."');
+  assert(LV.emptyListMessage({ scanError: '', entryCount: 3, rootExists: true }) === 'No runs match the current filters.',
+    'runs hidden by filters keep their message');
+  assert(LV.emptyListMessage({ scanError: 'Scan failed.', entryCount: 0, rootExists: false, rootPath: PATH }) === 'Scan failed.',
+    'a failed scan still shows its own error first');
+  assert(LV.emptyListMessage({ scanError: '', entryCount: 0 }) === 'No Video Scout runs found yet.',
+    'before any answer from main (rootExists not known) nothing is claimed missing');
+}
+
 process.stdout.write(`\nlibrary-view: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
