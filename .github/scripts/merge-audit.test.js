@@ -420,7 +420,7 @@ const merged = '2026-10-18T18:18:40Z';
     const api = fakeApi({
       associated: { t1: [73], t2: [74] },
       prs: {
-        73: { base: 'main', merged_at: merged, author: HUMAN, merged_by: HUMAN, commits: ['t1'] },
+        73: { base: 'main', merged_at: merged, author: HUMAN, merged_by: 'helper', commits: ['t1'] },
         74: { base: 'main', merged_at: merged, author: HUMAN, merged_by: 'intruder', commits: ['t2'] },
       },
     });
@@ -429,6 +429,36 @@ const merged = '2026-10-18T18:18:40Z';
     let err = null;
     try { await auditPush({ shas: ['t1', 't2'], human: HUMAN, api }); } catch (e) { err = e; }
     assert(err && Array.isArray(err.problems) && err.problems.some((p) => /PR #74 was merged by intruder/.test(p)), 'a PR after the failed one is still checked and its alert kept');
+    assert(err && /#73/.test(err.message) && err.problems.some((p) => /PR #73 was merged by helper/.test(p)), 'a PR whose reviews could not be read still gets its merged-by check, and the error names it');
+  }
+  {
+    // Issue #966: the fallback PR list fails. The commit that needed it is unchecked, not a direct push,
+    // and the alert already found for the other commit's PR is kept.
+    const api = fakeApi({
+      associated: { x1: [76] },
+      prs: { 76: { base: 'main', merged_at: merged, author: HUMAN, merged_by: 'intruder', commits: ['x1'] } },
+    });
+    api.recentPrsIntoMain = async () => { throw new Error('API down'); };
+    let err = null;
+    try { await auditPush({ shas: ['x1', 'x2'], human: HUMAN, api }); } catch (e) { err = e; }
+    assert(err && /list of pull requests merged into main/.test(err.message) && /x2/.test(err.message), 'the error names the PR list lookup and the commit that needed it');
+    eq(err && err.problems, ['PR #76 was merged by intruder, not ABlueAI.'], 'the other PR\'s alert is kept, and the unchecked commit is not called a direct push');
+  }
+  {
+    // A GitHub answer of an unexpected shape (no PR author) is a check that couldn't be made; the other PRs' alerts stay.
+    const api = fakeApi({
+      associated: { y1: [77], y2: [78] },
+      prs: {
+        77: { base: 'main', merged_at: merged, author: HUMAN, merged_by: 'intruder', commits: ['y1'] },
+        78: { base: 'main', merged_at: merged, author: HUMAN, merged_by: HUMAN, commits: ['y2'] },
+      },
+    });
+    const getPr = api.getPr;
+    api.getPr = async (n) => (n === 78 ? { user: null, merged_by: { login: HUMAN } } : getPr(n));
+    let err = null;
+    try { await auditPush({ shas: ['y1', 'y2'], human: HUMAN, api }); } catch (e) { err = e; }
+    assert(err && /PR #78 could not be checked/.test(err.message), 'a PR answer with no author fails the audit, naming the PR');
+    assert(err && Array.isArray(err.problems) && err.problems.some((p) => /PR #77 was merged by intruder/.test(p)), 'the alert found for the other PR is kept');
   }
   {
     // Issue #966: a commit whose PR lookup fails is named as unchecked, and a direct push next to it still alerts.

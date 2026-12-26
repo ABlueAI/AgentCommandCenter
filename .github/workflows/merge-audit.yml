@@ -8,9 +8,10 @@
 #          off main). A push like that can carry no new commits, so the pushed commits can't show it;
 #          the event's forced flag and its before and after commits do. If they can't be checked,
 #          the run fails.
-#   ALERT  a check could not be made (a GitHub lookup failed). The run fails and opens its own
-#          issue, so a push nobody could check is never only a red run (issue #967); the alerts
-#          found before the failure are kept (issue #966).
+#   ALERT  a check could not be made (a GitHub lookup failed, or the push event lacked what the
+#          history check needs). The run fails and opens its own issue, so a push nobody could
+#          check is never only a red run (issue #967); the alerts found before the failure are
+#          kept (issue #966).
 #   ALERT  a pull request from an agent account merged without Blue's approval
 #   ALERT  a pull request was merged by anyone other than Blue
 #   ALERT  an agent account submitted an APPROVED review on a pull request that Blue (ABlueAI)

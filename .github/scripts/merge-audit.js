@@ -91,7 +91,8 @@ async function auditPush({ shas, human, agents = AGENT_LOGINS, api }) {
   for (const number of mergedPrs.keys()) {
     const gotPr = await attempt(`PR #${number}`, () => api.getPr(number));
     const gotReviews = await attempt(`the reviews of PR #${number}`, () => api.prReviews(number));
-    if (gotPr.ok) {
+    if (!gotPr.ok) continue;
+    try {
       const full = gotPr.value;
       const mergedBy = full.merged_by && full.merged_by.login;
       if (mergedBy !== human) problems.push(`PR #${number} was merged by ${mergedBy || 'unknown'}, not ${human}.`);
@@ -113,6 +114,9 @@ async function auditPush({ shas, human, agents = AGENT_LOGINS, api }) {
           }
         }
       }
+    } catch (e) {
+      // An answer of an unexpected shape (no author, say) is a check that couldn't be made, not a pass.
+      errors.push(`PR #${number} could not be checked: ${(e && e.message) || e}`);
     }
   }
 
@@ -196,7 +200,7 @@ function alertBody({ problems, errors, human, push }) {
   lines.push('', `Push: ${push}`);
   lines.push(problems.length
     ? 'Check docs/SETUP-GUARDRAILS.md. If this was you on purpose, close this issue with a note.'
-    : 'Re-run the failed "Merge audit" run from the Actions tab. If it passes, close this issue with a note; if it fails again, check docs/SETUP-GUARDRAILS.md.');
+    : 'If a GitHub lookup failed, re-run the failed "Merge audit" run from the Actions tab; if it passes, close this issue with a note. Otherwise, or if it fails again, check docs/SETUP-GUARDRAILS.md.');
   return lines.join('\n');
 }
 
