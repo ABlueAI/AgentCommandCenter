@@ -145,10 +145,24 @@ The deterministic answerer is a stand-in for a reader: it shows the tools work a
 before-and-after comparison repeatable. Whether a session that reads the results does better is
 what the real run on Blue's PC shows.
 
+## The sample of facts
+
+S89's "Done when" asks for a sample of 20 facts, each with a source and dates. The pass's PR may
+give no content, so `node scripts/brain-sample.js <brain folder>` draws the sample and prints only
+places and fixed words: a first line `sample 20 of <total> facts, seed <seed>: <n> of 20 carry a
+source and dates`, then one line per drawn fact, `complete` or what it lacks (`no source`, `no start
+date`, `bad end date`, `no trust tier`), with its note's path and line. It draws from the same facts
+the checker counts, without repeats, by a seeded shuffle; when `--seed` is left out it picks one at
+random and prints it, so anyone with the folder can draw the same sample again (`--seed <seed>`) and
+open those lines. `--size N` draws another number of facts; `--json` prints the same as JSON. It
+exits 0 when every drawn fact is complete, 1 when one isn't or there are no facts, 2 when it can't
+read the folder or an argument is wrong.
+
 ## What S89 still needs after this
 
 - The pass itself over Blue's vault (on his PC, after S48 and checklist step 56), writing notes in
   this format, with the checker's counts in its PR.
-- A sample of 20 facts, each with a source and dates (the checker's report covers every fact).
+- A sample of 20 facts, each with a source and dates: `scripts/brain-sample.js`'s first line and
+  seed in the pass's PR (the checker's report covers every fact).
 - Blue's word that the topics read right (checklist step 108).
 - The recall test on his real questions: before and after, with the verdict.
