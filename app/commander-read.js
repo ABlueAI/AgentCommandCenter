@@ -96,7 +96,20 @@ function summarize({ pulls, claimIssues, events, eventsReachedHourBack, now }) {
 }
 
 class ReadError extends Error {
-  constructor(code, status) { super(code); this.code = code; this.status = status; }
+  // resetAt: for rate-limited, the time (ms) GitHub says its limit resets, from x-ratelimit-reset or
+  // Retry-After; 0 when GitHub gave none.
+  constructor(code, status, resetAt) { super(code); this.code = code; this.status = status; this.resetAt = Number.isFinite(resetAt) && resetAt > 0 ? resetAt : 0; }
+}
+
+// The reset time a rate-limited answer gives: Retry-After (seconds from now) first, then
+// x-ratelimit-reset (seconds since 1970). -> ms, or 0 when neither is a plain number.
+function rateLimitReset(res, now) {
+  const get = (k) => (res && res.headers && typeof res.headers.get === 'function' ? res.headers.get(k) : null);
+  const after = String(get('retry-after') || '').trim();
+  if (/^\d{1,6}$/.test(after)) return now + Number(after) * 1000;
+  const reset = String(get('x-ratelimit-reset') || '').trim();
+  if (/^\d{9,11}$/.test(reset)) return Number(reset) * 1000;
+  return 0;
 }
 
 async function getJson(fetchImpl, url) {
@@ -109,11 +122,12 @@ async function getJson(fetchImpl, url) {
     throw new ReadError('network-error', 0);
   }
   if (res.status === 429 || (res.status === 403 && res.headers && res.headers.get && res.headers.get('x-ratelimit-remaining') === '0')) {
-    throw new ReadError('rate-limited', res.status);
+    throw new ReadError('rate-limited', res.status, rateLimitReset(res, Date.now()));
   }
   if (res.status === 403) {
     const text = await res.text().catch(() => '');
-    throw new ReadError(/rate limit|abuse/i.test(text) ? 'rate-limited' : 'http-error', 403);
+    if (/rate limit|abuse/i.test(text)) throw new ReadError('rate-limited', 403, rateLimitReset(res, Date.now()));
+    throw new ReadError('http-error', 403);
   }
   if (!res.ok) throw new ReadError('http-error', res.status);
   let data;
@@ -164,4 +178,4 @@ if (require.main === module) main();
 
 // getJson, getAll and API are shared with S84's daily notes (composer/daily-notes.js), which read the
 // same public API with no token.
-module.exports = { summarize, lockExpiries, read, getJson, getAll, ReadError, ERRORS, REPO, API, MAX_LIST_PAGES };
+module.exports = { summarize, lockExpiries, read, getJson, getAll, ReadError, ERRORS, REPO, API, MAX_LIST_PAGES, rateLimitReset };
