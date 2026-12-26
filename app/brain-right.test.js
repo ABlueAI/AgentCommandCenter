@@ -521,6 +521,8 @@ function make(over) {
     const throws = { list: () => { throw Object.assign(new Error('x'), { code: 'EBUSY' }); }, recordMerges: () => ({ ok: true }), recordMerge: () => ({ ok: true }) };
     const t = (await make({ store: throws }).r.read()).history;
     eq([t.ok, t.reason], [false, 'store-failed (EBUSY)'], 'a store that throws is named as store-failed');
+    const blank = { list: () => ({ ok: true, records: [{ repo: REPO, number: 7, mergeSha: sha('9'), mergedAt: new Date(NOW - 30 * DAY).toISOString(), title: '\u0007 \u200b', branch: null, session: null }] }), recordMerges: () => ({ ok: true }), recordMerge: () => ({ ok: true }) };
+    eq((await make({ store: blank }).r.read()).history.sessions[0].merges[0].title, null, 'a title of only blanks and control characters is sent as unknown, not as an empty string');
     const none = (await make({ store: createMergeHistoryStore({ userDataDir: freshDir() }) }).r.read()).history;
     eq([none.ok, none.total, none.sessions], [true, 0, []], 'an empty store is an empty history, read ok');
   }

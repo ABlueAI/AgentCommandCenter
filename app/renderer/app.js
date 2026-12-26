@@ -2525,10 +2525,15 @@ function brainDailyRefresh() {
 // S18: the brief's own words and this week's merges in "Right now", from brain-right-read (main's
 // brain-right.js: the vault's brief note, git and, at most every 30 minutes, GitHub's public API).
 // A failed read is an error in both sections, never an empty panel.
+// S62's merged-work history rides in the same answer (setHistory) and fails the same way.
 let brainRightBusy = false;
 let brainRightMalformedLogged = false;
+let brainHistoryMalformedLogged = false;
 function brainRightRefresh() {
   if (!brainStage || typeof brainStage.setRight !== 'function' || brainRightBusy) return;
+  // S62: the merged-work history comes in the same answer; a failed read names it there too.
+  const historyRefused = (reason) => { if (typeof brainStage.setHistory === 'function') brainStage.setHistory({ ok: false, reason, total: 0, sessionCount: 0, sessions: [] }); };
+  if (typeof cc.brainRightRead !== 'function') historyRefused('right-module-missing');
   const refused = (reason) => ({ ok: true,
     brief: { state: 'error', reason, detail: '' },
     merges: { ok: false, reason, total: 0, items: [], sources: {} } });
@@ -2540,11 +2545,15 @@ function brainRightRefresh() {
       const ok = brainStage.setRight(r);
       if (!ok && !brainRightMalformedLogged) appendLog('[brain] REFUSED: the right panel\'s data was malformed (right-malformed)\n');
       brainRightMalformedLogged = !ok;
+      const hOk = typeof brainStage.setHistory !== 'function' || brainStage.setHistory(r && r.ok === true ? r.history : { ok: false, reason: 'right-malformed', total: 0, sessionCount: 0, sessions: [] });
+      if (!hOk && !brainHistoryMalformedLogged) appendLog('[brain] REFUSED: the merged-work history was malformed (history-malformed)\n');
+      brainHistoryMalformedLogged = !hOk;
     })
     .catch((e) => {
       // The error's kind only: app.js never echoes an exception's text (dockview-default-path.test.js).
       const why = String((e && e.name) || 'Error').replace(/[^A-Za-z]/g, '').slice(0, 40);
       brainStage.setRight(refused(`read-failed: ${why}`));
+      historyRefused(`read-failed: ${why}`);
       appendLog(`[brain] REFUSED: the brief and this week's merges could not be read (read-failed: ${why})\n`);
     })
     .finally(() => { brainRightBusy = false; });

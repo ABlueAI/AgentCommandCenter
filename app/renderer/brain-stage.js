@@ -601,6 +601,10 @@
 
   // S18: the right panel's helpers.
   const MERGES_SHOWN = 5;
+  // S62: the most sessions and merges per session one history may hold. They equal HISTORY_SESSIONS and
+  // HISTORY_PER_SESSION in app/brain-right.js (brain-stage.test.js checks they match).
+  const HISTORY_MAX_SESSIONS = 300;
+  const HISTORY_MAX_PER_SESSION = 10;
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const pad2 = (n) => String(n).padStart(2, '0');
   function localDay(ms) { const t = new Date(ms); return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`; }
@@ -617,6 +621,27 @@
   function localMs(stamp) {
     const [y, mo, dd, hh, mm] = stamp.split(/[- :]/).map(Number);
     return new Date(y, mo - 1, dd, hh, mm).getTime();
+  }
+
+  // S62's tree (issue #878), from brain-right.js's `history`: every recorded merge of this repository
+  // by plan session. -> the checked model, or null when it is malformed.
+  function historyModel(y) {
+    if (!y || typeof y.ok !== 'boolean' || !Number.isInteger(y.total) || y.total < 0 || !Array.isArray(y.sessions) || y.sessions.length > HISTORY_MAX_SESSIONS) return null;
+    const sessionCount = y.sessionCount === undefined ? y.sessions.length : y.sessionCount;
+    if (!Number.isInteger(sessionCount) || sessionCount < y.sessions.length) return null;
+    const sessions = [];
+    for (const s of y.sessions) {
+      if (!s || !textOk(s.id, 20) || !Number.isInteger(s.count) || s.count < 1 || typeof s.lastMergedAt !== 'string' || !Array.isArray(s.merges) || s.merges.length > HISTORY_MAX_PER_SESSION || s.merges.length > s.count) return null;
+      const list = [];
+      for (const it of s.merges) {
+        if (!it || !Number.isInteger(it.number) || it.number <= 0 || typeof it.mergedAt !== 'string' || (it.title !== null && !textOk(it.title, 400))) return null;
+        list.push({ number: it.number, title: it.title, mergedAt: it.mergedAt });
+      }
+      sessions.push({ id: s.id, count: s.count, lastMergedAt: s.lastMergedAt, merges: list });
+    }
+    const out = { ok: y.ok, total: y.total, sessionCount, sessions };
+    if (!y.ok) out.reason = textOk(y.reason, 80) ? y.reason : 'history-not-read';
+    return out;
   }
 
   // The shape brain-right.js read() answers, checked field by field. -> the model, or null.
@@ -654,28 +679,7 @@
     }
     const merges = { ok: m.ok, total: m.total, items, sources };
     if (!m.ok) merges.reason = textOk(m.reason, 80) ? m.reason : 'merges-not-read';
-    // S62's tree (issue #878): optional, so an answer without it shows "not read yet"; one that is
-    // there but malformed refuses the whole answer, like the rest.
-    let history = null;
-    if (data.history !== undefined) {
-      const y = data.history;
-      if (!y || typeof y.ok !== 'boolean' || !Number.isInteger(y.total) || y.total < 0 || !Array.isArray(y.sessions) || y.sessions.length > 300) return null;
-      const sessionCount = y.sessionCount === undefined ? y.sessions.length : y.sessionCount;
-      if (!Number.isInteger(sessionCount) || sessionCount < y.sessions.length) return null;
-      const sessions = [];
-      for (const s of y.sessions) {
-        if (!s || !textOk(s.id, 20) || !Number.isInteger(s.count) || s.count < 1 || typeof s.lastMergedAt !== 'string' || !Array.isArray(s.merges) || s.merges.length > 10 || s.merges.length > s.count) return null;
-        const list = [];
-        for (const it of s.merges) {
-          if (!it || !Number.isInteger(it.number) || it.number <= 0 || typeof it.mergedAt !== 'string' || (it.title !== null && !textOk(it.title, 400))) return null;
-          list.push({ number: it.number, title: it.title, mergedAt: it.mergedAt });
-        }
-        sessions.push({ id: s.id, count: s.count, lastMergedAt: s.lastMergedAt, merges: list });
-      }
-      history = { ok: y.ok, total: y.total, sessionCount, sessions };
-      if (!y.ok) history.reason = textOk(y.reason, 80) ? y.reason : 'history-not-read';
-    }
-    return { brief, merges, history };
+    return { brief, merges };
   }
 
   function createBrainStage(deps) {
@@ -693,9 +697,9 @@
       updatedAt: null, frozenAt: null, findQuery: '', findHits: [], findKey: '', notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
+      mergeHistory: null, historyOpen: false, historySession: null, // S62: the merged-work history (setHistory), its fold and the one session open
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
       briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
-      historyOpen: false, historySession: null, // S62: the history's fold and the one session opened in it
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
@@ -1110,7 +1114,7 @@
       right.appendChild(h(doc, 'p', 'mk-overline', 'Merged-work history'));
       const box = h(doc, 'div', 'mk-right-merges', null, { id: 'makoRightHistory' });
       right.appendChild(box);
-      const y = st.right ? st.right.history : null;
+      const y = st.mergeHistory;
       if (!y) { box.appendChild(h(doc, 'p', 'mk-meta', 'Merged-work history: not read yet.')); return; }
       if (!y.ok) { box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `The merged-work history could not be read (${y.reason}).`)); return; }
       if (!y.total) { box.appendChild(h(doc, 'p', 'mk-meta', 'No merges recorded yet.')); return; }
@@ -1443,6 +1447,16 @@
       },
       // S84: the job state lines for "Right now", as [{ text, error }] from knows-panel.js's
       // dailyLines. Anything else is refused (false) and shown as an error line, never dropped.
+      // S62: the merged-work history from brain-right-read's `history`. undefined is "not read yet";
+      // a malformed one is refused (false) and shown as an error, never dropped.
+      setHistory: (data) => {
+        const next = data === undefined ? null : historyModel(data);
+        const valid = data === undefined || next !== null;
+        const shown = valid ? next : { ok: false, reason: 'history-malformed', total: 0, sessionCount: 0, sessions: [] };
+        if (JSON.stringify(shown) !== JSON.stringify(st.mergeHistory)) { st.mergeHistory = shown; if (!st.paused && !st.focusId) render(); }
+        return valid;
+      },
+      historyCaps: () => ({ sessions: HISTORY_MAX_SESSIONS, perSession: HISTORY_MAX_PER_SESSION }),
       setDaily: (lines) => {
         const valid = Array.isArray(lines) && lines.length > 0 && lines.length <= 6
           && lines.every((l) => l && typeof l.text === 'string' && l.text.length > 0 && l.text.length <= 400 && typeof l.error === 'boolean');
@@ -1458,7 +1472,6 @@
         const shown = valid ? next : {
           brief: { state: 'error', reason: 'right-malformed', detail: '' },
           merges: { ok: false, reason: 'right-malformed', total: 0, items: [], sources: {} },
-          history: { ok: false, reason: 'right-malformed', total: 0, sessionCount: 0, sessions: [] },
         };
         if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
         return valid;

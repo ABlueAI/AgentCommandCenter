@@ -1,6 +1,6 @@
 'use strict';
 // S18: the data behind the brain tab's right panel ("Right now"): the morning brief's own words and
-// what merged this week. Main process only; the page gets it through the trusted `brain-right-read`
+// what merged this week, plus S62's merged-work history by plan session. Main process only; the page gets it through the trusted `brain-right-read`
 // channel (main.js) and draws it with textContent (brain-stage.js setRight).
 //
 // The brief: S84's note, Mako/Briefs/<date>.md in Blue's vault (daily-notes.js writes it at 7:30).
@@ -341,7 +341,8 @@ function createBrainRight(deps) {
         id: s.id,
         count: s.count,
         lastMergedAt: s.lastMergedAt,
-        merges: s.merges.slice(0, HISTORY_PER_SESSION).map((m) => ({ number: m.number, title: m.title === null ? null : oneLine(m.title, 200), mergedAt: m.mergedAt })),
+        // A title that is only blanks or control characters is sent as unknown (null), never as ''.
+        merges: s.merges.slice(0, HISTORY_PER_SESSION).map((m) => ({ number: m.number, title: m.title === null ? null : oneLine(m.title, 200) || null, mergedAt: m.mergedAt })),
       })),
     };
   }

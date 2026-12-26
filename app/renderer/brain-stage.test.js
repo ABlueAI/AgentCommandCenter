@@ -609,15 +609,14 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     const m2 = byId(host, 'makoRightMerges');
     assert(m2.textContent.includes('Nothing merged in the last 7 days.') && m2.textContent.includes('(git): read '), 'with a source read, an empty week is "nothing merged", and the source says when it was read');
 
-    // S62 (issue #878): the merged-work history, every recorded merge by plan session.
-    assert(byId(host, 'makoRightHistory').textContent.includes('Merged-work history: not read yet.'), 'an answer with no history says it is not read yet');
+    // S62 (issue #878): the merged-work history, every recorded merge by plan session (setHistory).
+    assert(byId(host, 'makoRightHistory').textContent.includes('Merged-work history: not read yet.'), 'before any read the history says it is not read yet');
     const iso = (days) => new Date(NOW - days * 86400000).toISOString();
-    const withHistory = (history) => Object.assign(JSON.parse(JSON.stringify(rightData)), { history });
     const hist = { ok: true, total: 14, sessionCount: 3, sessions: [
       { id: 'S62', count: 12, lastMergedAt: iso(1), merges: Array.from({ length: 10 }, (_, i) => ({ number: 900 - i, title: `S62: part ${i}`, mergedAt: iso(1 + i) })) },
       { id: 'other', count: 1, lastMergedAt: iso(3), merges: [{ number: 880, title: null, mergedAt: iso(3) }] },
     ] };
-    eq(stage.setRight(withHistory(hist)), true, 'a history is a valid part of the answer');
+    eq(stage.setHistory(hist), true, 'setHistory takes brain-right.js\'s history');
     let hb = byId(host, 'makoRightHistory');
     assert(hb.textContent.includes('14 merges recorded, in 3 plan sessions'), 'the folded history counts every merge and session');
     eq([byId(host, 'makoRightHistoryList'), byId(host, 'makoHistoryMore').getAttribute('aria-expanded')], [null, 'false'], 'and is folded at first');
@@ -631,22 +630,40 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     byId(host, 'makoRightHistoryList').children[1].children[0].click();
     inner = byId(host, 'makoRightHistorySession');
     eq([inner.children.length, inner.children[0].textContent.startsWith('#880 (title not known)')], [1, true], 'opening another session closes the first');
-    const again = withHistory(hist); again.merges.sources.git.at = iso(-0.001);
-    stage.setRight(again);
+    stage.setRight(rightData);
+    const again = JSON.parse(JSON.stringify(hist)); again.total = 15; again.sessions[1].count = 2;
+    stage.setHistory(again);
     eq([byId(host, 'makoHistoryMore').getAttribute('aria-expanded'), !!byId(host, 'makoRightHistorySession')], ['true', true], 'a later read keeps the history open where Blue left it');
-    eq(stage.setRight(withHistory({ ok: false, reason: 'merge-history-invalid', total: 0, sessions: [] })), true, 'a history the store could not give is a valid answer');
+    eq(stage.setHistory({ ok: false, reason: 'merge-history-invalid', total: 0, sessions: [] }), true, 'a history the store could not give is a valid answer');
     assert(byId(host, 'makoRightHistory').textContent.includes('could not be read (merge-history-invalid)'), 'and is named as an error, not shown as empty');
-    stage.setRight(withHistory({ ok: true, total: 0, sessionCount: 0, sessions: [] }));
+    stage.setHistory({ ok: false, total: 0, sessions: [] });
+    assert(byId(host, 'makoRightHistory').textContent.includes('could not be read (history-not-read)'), 'a failure with no reason still says it failed');
+    stage.setHistory({ ok: true, total: 0, sessionCount: 0, sessions: [] });
     assert(byId(host, 'makoRightHistory').textContent.includes('No merges recorded yet.'), 'an empty store says so');
+    // The renderer's caps are main's (brain-right.js), and an answer right at them is taken.
+    const R = require('../brain-right');
+    eq(stage.historyCaps(), { sessions: R.HISTORY_SESSIONS, perSession: R.HISTORY_PER_SESSION }, 'the renderer\'s history caps equal brain-right.js\'s');
+    const atCap = (sessions, per) => ({ ok: true, total: sessions * per, sessionCount: sessions, sessions: Array.from({ length: sessions }, (_, i) => ({ id: `S${i}`, count: per, lastMergedAt: iso(1), merges: Array.from({ length: per }, (_, j) => ({ number: i * 100 + j + 1, title: 't', mergedAt: iso(1) })) })) });
+    eq(stage.setHistory(atCap(R.HISTORY_SESSIONS, R.HISTORY_PER_SESSION)), true, 'a history at both caps is taken');
+    const one = { id: 'S1', count: 1, lastMergedAt: iso(1), merges: [] };
     for (const [label, bad] of [
+      ['one session over the cap', atCap(R.HISTORY_SESSIONS + 1, 1)],
+      ['one merge over the per-session cap', atCap(1, R.HISTORY_PER_SESSION + 1)],
       ['a session with no id', { ok: true, total: 1, sessions: [{ count: 1, lastMergedAt: iso(1), merges: [] }] }],
-      ['more merges than the session counts', { ok: true, total: 1, sessions: [{ id: 'S1', count: 1, lastMergedAt: iso(1), merges: [{ number: 1, title: 'a', mergedAt: iso(1) }, { number: 2, title: 'b', mergedAt: iso(1) }] }] }],
-      ['a sessionCount below the sessions sent', { ok: true, total: 1, sessionCount: 0, sessions: [{ id: 'S1', count: 1, lastMergedAt: iso(1), merges: [] }] }],
-      ['a merge with no number', { ok: true, total: 1, sessions: [{ id: 'S1', count: 1, lastMergedAt: iso(1), merges: [{ title: 'a', mergedAt: iso(1) }] }] }],
+      ['a session with no merges counted', { ok: true, total: 1, sessions: [Object.assign({}, one, { count: 0 })] }],
+      ['a session with no newest time', { ok: true, total: 1, sessions: [Object.assign({}, one, { lastMergedAt: 5 })] }],
+      ['more merges than the session counts', { ok: true, total: 1, sessions: [Object.assign({}, one, { merges: [{ number: 1, title: 'a', mergedAt: iso(1) }, { number: 2, title: 'b', mergedAt: iso(1) }] })] }],
+      ['a sessionCount below the sessions sent', { ok: true, total: 1, sessionCount: 0, sessions: [one] }],
+      ['a negative total', { ok: true, total: -1, sessions: [] }],
+      ['an ok that is not true or false', { ok: 'yes', total: 0, sessions: [] }],
+      ['a merge with no number', { ok: true, total: 1, sessions: [Object.assign({}, one, { merges: [{ title: 'a', mergedAt: iso(1) }] })] }],
+      ['an empty title', { ok: true, total: 1, sessions: [Object.assign({}, one, { merges: [{ number: 1, title: '', mergedAt: iso(1) }] })] }],
     ]) {
-      eq(stage.setRight(withHistory(bad)), false, `${label} is refused`);
+      eq(stage.setHistory(bad), false, `${label} is refused`);
     }
-    assert(byId(host, 'makoRightHistory').textContent.includes('right-malformed'), 'and a refused answer shows the history as an error too');
+    assert(byId(host, 'makoRightHistory').textContent.includes('could not be read (history-malformed)'), 'and a refused history is shown as an error');
+    eq(stage.setHistory(undefined), true, 'an answer with no history is valid');
+    assert(byId(host, 'makoRightHistory').textContent.includes('Merged-work history: not read yet.'), 'and shows it as not read yet');
 
     // Ctrl+F finds a node and focuses it.
     eq(stage.find('store'), ['pty2'], 'Ctrl+F finds a node by title');
