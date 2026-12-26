@@ -1332,12 +1332,19 @@
       return true;
     }
 
-    // When each pane's card (its In-focus state and prompt) last appeared or changed (SETTLE_MS).
+    // When each pane's card (its In-focus state, prompt and place in the card list) last appeared,
+    // changed or moved (SETTLE_MS). The place counts the cards draw() puts above it, so a card that
+    // moves up under the pointer when the one above it leaves takes no click until it settles.
     function noteCards(t) {
       const live = new Set();
+      const slot = new Map();
+      for (const task of orderTasks(st.tasks)) {
+        if (task.state === 'needs' && (task.prompt || task.status === 'attention')) slot.set(task.id, slot.size);
+      }
       for (const task of st.tasks) {
         live.add(task.id);
-        const key = `${focusState(task)}|${task.since}|${promptSignature(task.prompt)}`;
+        const place = slot.has(task.id) ? slot.get(task.id) : '-';
+        const key = `${focusState(task)}|${task.since}|${promptSignature(task.prompt)}|${place}`;
         const was = st.cardSince.get(task.id);
         if (!was || was.key !== key) st.cardSince.set(task.id, { key, at: t });
       }

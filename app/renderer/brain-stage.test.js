@@ -1100,6 +1100,51 @@ process.stdout.write('\nDOM: a card that just changed takes no click; a held key
   }, () => { eq(sent[1], ['w1', '\u001b'], 'Blue\'s own click on Interrupt sends Esc (a keyboard or accessibility click is a trusted click too)'); });
 }
 
+process.stdout.write('\nDOM: a card that moves up under the pointer (the one above it left) takes no click until it settles\n');
+{
+  const host = new Node('div');
+  const sent = [];
+  let clock = NOW;
+  const live = {
+    q1: pane('q1', 'attention', { title: 'Pick a store', lines: QUESTION_LINES, statusSince: NOW - 9 * MIN }),
+    q2: pane('q2', 'attention', { title: 'Pick a cache', lines: ['Which cache?', '❯ 1. Memory', '  2. Disk'], statusSince: NOW - 3 * MIN }),
+  };
+  const stage = B.createBrainStage({
+    doc, host, now: () => clock, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: (id, keys) => { sent.push([id, keys]); return Promise.resolve({ ok: true }); },
+    onOpenPane: () => {},
+  });
+  const status = () => byId(host, 'makoStageFindStatus').textContent;
+  const qCards = () => host.all((n) => n.tagName === 'ARTICLE' && n.attrs['data-kind'] === 'question');
+  stage.update(Object.values(live));
+  clock += 2000;
+  eq(qCards().map((c) => c.attrs['data-task']), ['q1', 'q2'], 'two question cards, the longest-waiting first');
+  // q1 leaves (its pane moves on); q2's card moves up into the place Blue was about to click.
+  live.q1 = pane('q1', 'working', { title: 'Pick a store' });
+  stage.update(Object.values(live));
+  clock += 200;
+  eq(qCards().map((c) => c.attrs['data-task']), ['q2'], 'q2 is now the top card');
+  qCards()[0].all((n) => n.attrs['data-answer'] === 'opt-1')[0].userClick();
+  assert(/^Not sent: too-soon/.test(status()), 'a click 0.2 s after the card moved up is refused as too-soon');
+  await_(() => {
+    eq(sent, [], 'and nothing reached q2');
+    clock += 400;
+    qCards()[0].all((n) => n.attrs['data-answer'] === 'opt-2')[0].userClick();
+  }, () => {
+    eq(sent, [['q2', '2']], 'once it has settled in its new place, Blue\'s click answers it');
+    // A refresh that leaves every card where it was keeps their settle times.
+    clock += 2000;
+    live.q3 = pane('q3', 'attention', { title: 'Pick a disk', lines: ['Which disk?', '❯ 1. C', '  2. D'], statusSince: NOW + 5 * MIN });
+    stage.update(Object.values(live));
+    clock += 100;
+    eq(qCards().map((c) => c.attrs['data-task']), ['q2', 'q3'], 'a new card below q2 leaves q2 in place');
+    qCards()[0].all((n) => n.attrs['data-answer'] === 'opt-1')[0].userClick();
+  }, () => {
+    assert(!/too-soon/.test(status()), 'q2, which did not move, is not held by the card added below it');
+  });
+}
+
 process.stdout.write('\nDOM: the In-focus Interrupt sends Esc only on Blue\'s own click (#836)\n');
 {
   const host = new Node('div');
