@@ -214,8 +214,8 @@ const { createLanePtyStart } = require('./composer/lane-pty-start');
 const { createLanePaneCalls } = require('./composer/lane-pane-calls');
 const { createComposerPane } = require('./composer/composer-pane');
 const { createComposerPaneHost } = require('./composer/composer-pane-host');
-const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
-const { workerDenyRules } = require('./composer/dispatch-policy');
+const { laneReceiptLaunch, withStopHook, withDenyRules, withAllowRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
+const { workerDenyRules, workerCommandRules } = require('./composer/dispatch-policy');
 const { createReceiptStore } = require('./composer/receipt-store');
 const { createComposerApp } = require('./composer/composer-app');
 const { createInjectionDetector } = require('./composer/llm-guard/detector');
@@ -3512,10 +3512,14 @@ function laneReceiptPart(lane, launch, id, definition) {
     const r = laneReceiptLaunch({ receiptsDir: dir, paneId: id, nodePath: node.exe, hookPath: receiptHookPath() });
     try { fs.unlinkSync(r.file); } catch (error) { if (!error || error.code !== 'ENOENT') throw error; }
     // The lane's tier picks its worker's deny rules (dispatch-policy.js workerDenyRules): the
-    // safe-phrase file for every tier, and the sensitive paths for Tier 1 and 2.
-    const settings = withDenyRules(
+    // safe-phrase file for every tier, and the sensitive paths for Tier 1 and 2. S80 part 2c (g):
+    // every lane also never merges, pushes to main or force-pushes (workerCommandRules(lane).deny),
+    // and a Tier 1 build runs its fixed command list without asking (.allow). The lane here carries
+    // only its tier (lane-pty-start.js), so today .allow is empty and every command asks.
+    const commands = workerCommandRules(lane);
+    const settings = withAllowRules(withDenyRules(
       withStopHook(definition && definition.settings ? definition.settings : undefined, r.settings),
-      workerDenyRules(lane.tier));
+      [...workerDenyRules(lane.tier), ...commands.deny]), commands.allow);
     return { ok: true, definition: { ...(definition || { ok: true, roleArg: null }), settings }, env: r.env };
   } catch (error) {
     tlog(`[composer] lane receipt refused: ${boundedDetail(`${(error && error.name) || 'Error'}: ${(error && error.message) || 'no message'}`)}`, 'error');
