@@ -1,9 +1,11 @@
 'use strict';
-// S18: the data behind the brain tab's right panel ("Right now"): the morning brief's own words and
-// what merged this week. Main process only; the page gets it through the trusted `brain-right-read`
+// S18: the data behind the brain tab's right panel ("Right now"): the morning brief's and the
+// evening summary's own words, and what merged this week. Main process only; the page gets it through the trusted `brain-right-read`
 // channel (main.js) and draws it with textContent (brain-stage.js setRight).
 //
 // The brief: S84's note, Mako/Briefs/<date>.md in Blue's vault (daily-notes.js writes it at 7:30).
+// The evening summary (S18, design brief 4.1 item 5): S84's other note, Mako/Summaries/<date>.md,
+// written at 22:00, read the same way with its own names (summary-not-readable, summary-too-large).
 // Today's note, else the newest of the last BRIEF_DAYS days, so before 7:30 the panel shows
 // yesterday's with its date. Its first BRIEF_HEAD lines are shown (fewer when the last would be a
 // bare heading), with the note's own ran_at time; the rest (up to BRIEF_REST
@@ -37,6 +39,13 @@ const MINUTE = 60 * 1000;
 const DAY = 24 * 60 * MINUTE;
 const WEEK_MS = 7 * DAY;
 const BRIEF_DIR = 'Mako/Briefs';
+const SUMMARY_DIR = 'Mako/Summaries';
+// The two daily notes: their folder, the note's own title line (not repeated) and the prefix of their
+// refusal reasons.
+const DAILY = Object.freeze({
+  brief: Object.freeze({ dir: BRIEF_DIR, title: /^Morning brief, \d{4}-\d{2}-\d{2}$/, prefix: 'brief' }),
+  summary: Object.freeze({ dir: SUMMARY_DIR, title: /^Evening summary, \d{4}-\d{2}-\d{2}$/, prefix: 'summary' }),
+});
 const BRIEF_DAYS = 7;
 const BRIEF_HEAD = 3;
 const BRIEF_REST = 120;
@@ -123,32 +132,36 @@ function createBrainRight(deps) {
   }
 
   // -> { state: 'ok', date, head, rest, cut } | { state: 'none', days } | { state: 'error', reason, detail, date? }
-  function readBrief() {
+  function readBrief() { return readDaily(DAILY.brief); }
+  function readSummary() { return readDaily(DAILY.summary); }
+
+  function readDaily(spec) {
+    const notReadable = `${spec.prefix}-not-readable`;
     let v;
     try { v = d.openVault(); } catch (e) { return { state: 'error', reason: 'vault-not-readable', detail: errCode(e) }; }
     if (!v || v.ok !== true) return { state: 'error', reason: oneLine((v && v.reason) || 'vault-not-readable', 60), detail: oneLine((v && v.detail) || '', 160) };
-    const chain = linkFree(v.root, BRIEF_DIR);
+    const chain = linkFree(v.root, spec.dir);
     if (chain === 'missing') return { state: 'none', days: BRIEF_DAYS };
-    if (chain) return { state: 'error', reason: 'brief-not-readable', detail: oneLine(chain, 160) };
+    if (chain) return { state: 'error', reason: notReadable, detail: oneLine(chain, 160) };
     const t = new Date(now());
     for (let back = 0; back < BRIEF_DAYS; back += 1) {
       // Calendar days, not 24-hour steps, so a clock change can't skip or repeat a day.
       const date = localDate(new Date(t.getFullYear(), t.getMonth(), t.getDate() - back, 12).getTime());
-      const file = nodePath.join(v.root, ...BRIEF_DIR.split('/'), `${date}.md`);
+      const file = nodePath.join(v.root, ...spec.dir.split('/'), `${date}.md`);
       let st;
       try { st = fs.lstatSync(file); } catch (e) {
         if (e && e.code === 'ENOENT') continue;
-        return { state: 'error', reason: 'brief-not-readable', date, detail: errCode(e) };
+        return { state: 'error', reason: notReadable, date, detail: errCode(e) };
       }
-      if (st.isSymbolicLink()) return { state: 'error', reason: 'brief-not-readable', date, detail: 'a link, not followed' };
-      if (!st.isFile()) return { state: 'error', reason: 'brief-not-readable', date, detail: 'not a file' };
-      if (st.size > BRIEF_MAX_BYTES) return { state: 'error', reason: 'brief-too-large', date, detail: `${st.size} bytes, over ${BRIEF_MAX_BYTES}` };
+      if (st.isSymbolicLink()) return { state: 'error', reason: notReadable, date, detail: 'a link, not followed' };
+      if (!st.isFile()) return { state: 'error', reason: notReadable, date, detail: 'not a file' };
+      if (st.size > BRIEF_MAX_BYTES) return { state: 'error', reason: `${spec.prefix}-too-large`, date, detail: `${st.size} bytes, over ${BRIEF_MAX_BYTES}` };
       let text;
-      try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return { state: 'error', reason: 'brief-not-readable', date, detail: errCode(e) }; }
+      try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return { state: 'error', reason: notReadable, date, detail: errCode(e) }; }
       const raw = stripFrontMatter(text).split(/\r?\n/)
         .map((r) => ({ text: noteLine(r), heading: HEADING_RE.test(r) }))
         // The note's own title repeats the date the panel already shows.
-        .filter((l) => l.text && !/^Morning brief, \d{4}-\d{2}-\d{2}$/.test(l.text));
+        .filter((l) => l.text && !spec.title.test(l.text));
       // A heading never ends the head with nothing under it (Mako main's look on aeea7b4: a bare
       // "Merged overnight" as the third line): it moves to the rest with its lines.
       let headLen = Math.min(BRIEF_HEAD, raw.length);
@@ -324,7 +337,7 @@ function createBrainRight(deps) {
     return out;
   }
 
-  // -> { ok: true, brief, merges: { ok, total, items, since, sources, reason? } }. One read at a time:
+  // -> { ok: true, brief, summary, merges: { ok, total, items, since, sources, reason? } }. One read at a time:
   // a second call while one runs gets the same answer.
   function read() {
     if (busy) return busy;
@@ -334,16 +347,18 @@ function createBrainRight(deps) {
       // shows "not read yet" until then.
       let brief;
       try { brief = readBrief(); } catch (e) { brief = { state: 'error', reason: 'internal-error', detail: errCode(e) }; }
+      let summary;
+      try { summary = readSummary(); } catch (e) { summary = { state: 'error', reason: 'internal-error', detail: errCode(e) }; }
       const since = now() - WEEK_MS;
       await refresh('git', GIT_EVERY_MS, fromGit, since);
       await refresh('github', GITHUB_EVERY_MS, fromGitHub, since);
       const merges = Object.assign(weekMerges(since), { since: new Date(since).toISOString(), sources: sources() });
-      return { ok: true, brief, merges };
+      return { ok: true, brief, summary, merges };
     })().finally(() => { busy = null; });
     return busy;
   }
 
-  return { read, readBrief };
+  return { read, readBrief, readSummary };
 }
 
 // fetch with a time limit: a stalled connection aborts, and getJson reports it as network-error.

@@ -2522,15 +2522,16 @@ function brainDailyRefresh() {
     .finally(() => { brainDailyBusy = false; });
 }
 
-// S18: the brief's own words and this week's merges in "Right now", from brain-right-read (main's
+// S18: the brief's and the evening summary's own words and this week's merges in "Right now", from brain-right-read (main's
 // brain-right.js: the vault's brief note, git and, at most every 30 minutes, GitHub's public API).
-// A failed read is an error in both sections, never an empty panel.
+// A failed read is an error in every section (brief, evening summary, merges), never an empty panel.
 let brainRightBusy = false;
 let brainRightMalformedLogged = false;
 function brainRightRefresh() {
   if (!brainStage || typeof brainStage.setRight !== 'function' || brainRightBusy) return;
   const refused = (reason) => ({ ok: true,
     brief: { state: 'error', reason, detail: '' },
+    summary: { state: 'error', reason, detail: '' },
     merges: { ok: false, reason, total: 0, items: [], sources: {} } });
   if (typeof cc.brainRightRead !== 'function') { brainStage.setRight(refused('right-module-missing')); return; }
   brainRightBusy = true;

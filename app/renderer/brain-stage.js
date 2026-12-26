@@ -620,9 +620,9 @@
   }
 
   // The shape brain-right.js read() answers, checked field by field. -> the model, or null.
-  function rightModel(data) {
-    if (!data || data.ok !== true || !data.brief || !data.merges) return null;
-    const b = data.brief;
+  // One daily note's answer (the brief or the evening summary, brain-right.js readDaily), or null.
+  function dailyModel(b) {
+    if (!b) return null;
     let brief;
     if (b.state === 'ok' && DATE_RE.test(b.date) && linesOk(b.head, 10) && linesOk(b.rest, 200) && Number.isInteger(b.cut) && b.cut >= 0) {
       brief = { state: 'ok', date: b.date, head: b.head.slice(), rest: b.rest.slice(), cut: b.cut };
@@ -636,6 +636,17 @@
       brief = { state: 'error', reason: b.reason, detail: String(b.detail || '').slice(0, 200) };
       if (DATE_RE.test(b.date || '')) brief.date = b.date;
     } else return null;
+    return brief;
+  }
+
+  function rightModel(data) {
+    if (!data || data.ok !== true || !data.brief || !data.merges) return null;
+    const brief = dailyModel(data.brief);
+    if (!brief) return null;
+    // S18: the evening summary (design brief 4.1 item 5). An answer without one says it wasn't read;
+    // a malformed one refuses the whole answer, as a malformed brief does.
+    let summary = { state: 'error', reason: 'summary-not-read', detail: '' };
+    if (data.summary !== undefined) { summary = dailyModel(data.summary); if (!summary) return null; }
     const m = data.merges;
     const sources = {};
     for (const key of ['git', 'github']) {
@@ -654,7 +665,7 @@
     }
     const merges = { ok: m.ok, total: m.total, items, sources };
     if (!m.ok) merges.reason = textOk(m.reason, 80) ? m.reason : 'merges-not-read';
-    return { brief, merges };
+    return { brief, summary, merges };
   }
 
   function createBrainStage(deps) {
@@ -672,8 +683,8 @@
       updatedAt: null, frozenAt: null, findQuery: '', findHits: [], findKey: '', notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
-      right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
-      briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
+      right: null, // S18: the brief's and the evening summary's words, and this week's merges (setRight, from brain-right.js)
+      briefOpen: false, mergesOpen: false, summaryOpen: false, // S18: the "show the rest" toggles, kept across redraws
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
@@ -918,15 +929,23 @@
     }
 
     // S18 (Codex P2 on b507ce0): the stage redraws every few seconds, so the panel's and the open
-    // brief's scroll positions are kept across a redraw.
+    // brief's and the open evening summary's scroll positions are kept across a redraw.
     let briefRestEl = null;
     let briefRestScroll = 0;
+    let summaryRestEl = null;
+    let summaryRestScroll = 0;
     function renderRight() {
       const panelScroll = right.scrollTop || 0;
       briefRestScroll = briefRestEl ? (briefRestEl.scrollTop || 0) : 0;
+      summaryRestScroll = summaryRestEl ? (summaryRestEl.scrollTop || 0) : 0;
       briefRestEl = null;
+      summaryRestEl = null;
       while (right.firstChild) right.removeChild(right.firstChild);
-      try { drawRight(); } finally { right.scrollTop = panelScroll; if (briefRestEl) briefRestEl.scrollTop = briefRestScroll; }
+      try { drawRight(); } finally {
+        right.scrollTop = panelScroll;
+        if (briefRestEl) briefRestEl.scrollTop = briefRestScroll;
+        if (summaryRestEl) summaryRestEl.scrollTop = summaryRestScroll;
+      }
     }
     function drawRight() {
       const task = st.focusId ? taskById(st.focusId) : null;
@@ -975,6 +994,7 @@
       for (const l of dailyLines) daily.appendChild(h(doc, 'li', l.error ? 'mk-meta mk-shark-error' : 'mk-meta', l.text));
       right.appendChild(daily);
       renderBrief();
+      renderSummary();
       renderMerges();
       right.appendChild(h(doc, 'p', 'mk-meta', 'Usage and its reset time are in the top bar.'));
     }
@@ -1035,6 +1055,42 @@
       if (b.cut) rest.appendChild(h(doc, 'p', 'mk-meta', `and ${b.cut} more lines in the note itself (Mako/Briefs/${b.date}.md).`));
       box.appendChild(rest);
       briefRestEl = rest;
+    }
+
+    // S18: the evening summary's own first lines, the rest one click away (brain-right.js readSummary).
+    // Its done, late or missed state is in "Brief and summary" above (S84), so this shows only its words.
+    function renderSummary() {
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Evening summary'));
+      const box = h(doc, 'div', 'mk-right-brief', null, { id: 'makoRightSummary' });
+      right.appendChild(box);
+      const b = st.right ? st.right.summary : null;
+      if (!b) { box.appendChild(h(doc, 'p', 'mk-meta', 'Evening summary: not read yet.')); return; }
+      if (b.state === 'error') {
+        box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Evening summary not read (${b.reason}${b.detail ? `: ${b.detail}` : ''})${b.date ? `, ${b.date}` : ''}.`));
+        return;
+      }
+      if (b.state === 'none') {
+        box.appendChild(h(doc, 'p', 'mk-meta', `No evening summary in the vault's Mako/Summaries folder in the last ${b.days} days. Mako writes it at 10:00 PM while it runs.`));
+        return;
+      }
+      const at = b.ranAt ? b.ranAt.slice(11).split(':').map(Number) : null;
+      const when = at ? `, as of ${clock12(at[0], at[1])}` : '';
+      const t = new Date(now());
+      const yesterday = localDay(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1, 12).getTime());
+      const label = b.date === localDay(now()) ? `Tonight's summary${when}` : b.date === yesterday ? `Last night's summary, ${b.date}${when}` : `The latest summary, ${b.date}${when}`;
+      box.appendChild(h(doc, 'p', 'mk-meta', label, { id: 'makoSummaryAsOf' }));
+      for (const line of b.head) box.appendChild(h(doc, 'p', 'mk-right-line', line));
+      if (!b.rest.length) return;
+      const remaining = b.rest.length + b.cut;
+      const more = h(doc, 'button', 'mk-btn mk-right-more', st.summaryOpen ? 'Show less' : `Show the whole summary (${remaining} more line${remaining === 1 ? '' : 's'})`, { type: 'button', id: 'makoSummaryMore', 'data-action': 'summaryMore', 'aria-expanded': st.summaryOpen ? 'true' : 'false', 'aria-controls': 'makoSummaryRest' });
+      more.addEventListener('click', () => { st.summaryOpen = !st.summaryOpen; render(); });
+      box.appendChild(more);
+      if (!st.summaryOpen) return;
+      const rest = h(doc, 'div', 'mk-right-rest', null, { id: 'makoSummaryRest' });
+      for (const line of b.rest) rest.appendChild(h(doc, 'p', 'mk-right-line', line));
+      if (b.cut) rest.appendChild(h(doc, 'p', 'mk-meta', `and ${b.cut} more lines in the note itself (Mako/Summaries/${b.date}.md).`));
+      box.appendChild(rest);
+      summaryRestEl = rest;
     }
 
     // Past 7:30 with no note for today, the brief is missing, not still coming.
@@ -1398,6 +1454,7 @@
         const valid = next !== null;
         const shown = valid ? next : {
           brief: { state: 'error', reason: 'right-malformed', detail: '' },
+          summary: { state: 'error', reason: 'right-malformed', detail: '' },
           merges: { ok: false, reason: 'right-malformed', total: 0, items: [], sources: {} },
         };
         if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
