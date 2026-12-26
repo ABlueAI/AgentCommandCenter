@@ -15,7 +15,7 @@ async function test(name, fn) {
 
 const SESSION = '0f8fad5b-d9cb-469f-a165-70867728950e';
 function req(extra) {
-  return { provider: 'claude', repo: 'AgentCommandCenter', model: 'opus-5.5', effort: 'high', tier: 1, role: 'builder', task_id: 't1', lane_id: 'l1', session_id: SESSION, resume: false, ...(extra || {}) };
+  return { provider: 'claude', repo: 'AgentCommandCenter', model: 'opus-5.6', effort: 'high', tier: 1, role: 'builder', task_id: 't1', lane_id: 'l1', session_id: SESSION, resume: false, ...(extra || {}) };
 }
 
 function rig(opts) {
@@ -59,7 +59,7 @@ function code(fn) {
     assert.ok(!JSON.stringify(r.asked[0]).includes('opus'));
     assert.equal(r.lanes.pending(), 1);
     const fields = r.lanes.claim(r.asked[0].request_id);
-    assert.equal(fields.model, 'opus-5.5');
+    assert.equal(fields.model, 'opus-5.6');
     assert.equal(fields.role, 'builder');
     assert.ok(Object.isFrozen(fields));
     r.lanes.started(r.asked[0].request_id, 'pane-7');
@@ -155,7 +155,7 @@ function code(fn) {
       [{ provider: 'codex' }, /not wired/],
       [{ repo: '../etc' }, /repository name/],
       [{ repo: 'C:\\x' }, /repository name/],
-      [{ model: 'Opus 5.5; rm' }, /model/],
+      [{ model: 'Opus 5.6; rm' }, /model/],
       [{ effort: 'ultra' }, /effort/],
       [{ tier: 4 }, /tier/],
       [{ tier: '1' }, /tier/],
@@ -211,7 +211,7 @@ function code(fn) {
       log, records: [], launch: r.lanes.launch, write: () => ({ ok: true }), status: () => null,
       lastMessage: () => undefined, mintSessionId: () => SESSION, fencedRoles: new Set(), isPaused: () => false,
     });
-    const started = adapter.start({ provider: 'claude', repo: 'AgentCommandCenter', model: 'opus-5.5', effort: 'high', tier: 1, task_id: 't1', lane_id: 'l1', role: 'builder' });
+    const started = adapter.start({ provider: 'claude', repo: 'AgentCommandCenter', model: 'opus-5.6', effort: 'high', tier: 1, task_id: 't1', lane_id: 'l1', role: 'builder' });
     await new Promise((res) => setImmediate(res));
     assert.equal(r.asked.length, 1, 'the adapter asked for one pane');
     const fields = r.lanes.claim(r.asked[0].request_id);

@@ -84,7 +84,7 @@ function rig(opts) {
   return { core, live, launches, writes, events, records, log };
 }
 
-const LANE = (o) => ({ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build',
+const LANE = (o) => ({ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.6', effort: 'high', model_reason: 'a build',
   files: ['app/a.js'], check: 'tests pass', tier: 1, context: 'the brief', ...o });
 const PLAN = (lanes, o) => ({ task_id: 'task-a', title: 'A task', repo: 'AgentCommandCenter', lanes, ...o });
 const BRIEF = { brief: 'x'.repeat(220), done_checks: ['the tests pass'] };
@@ -128,7 +128,7 @@ async function main() {
   {
     const { core, launches } = rig();
     const id = await plan(core, 'c1', [LANE({ effort: 'max' })]);
-    assert(refused(await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' }), 'model_needs_ask') && launches.length === 0, 'Opus 5.5 at max asks first and launches nothing');
+    assert(refused(await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' }), 'model_needs_ask') && launches.length === 0, 'Opus 5.6 at max asks first and launches nothing');
     core.approve({ caller_id: 'c1', plan_id: id, lane_id: 'l1', kind: 'max' });
     assert((await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' })).ok, 'it starts once Blue approved max');
   }

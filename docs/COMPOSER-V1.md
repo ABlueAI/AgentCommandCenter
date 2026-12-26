@@ -40,8 +40,8 @@ to check). Build estimates are planning guesses until the first PRs measure them
 - Blue's word is the approval, in three tiers (A2). Merging stays Blue's alone.
 - The dispatch tools and the safe-phrase check live in the app's code. Local Mako panes only; never
   `claude --bg`; the Agent SDK chat route is ruled out.
-- Model rule: Opus 5.5 for building and planning, Sonnet 5.5 for triage and chores, no Haiku unless
-  Blue asks, never Fable; Mako passes the effort on every launch and asks only before Opus 5.5 at max.
+- Model rule: Opus 5.6 for building and planning, Sonnet 5.6 for triage and chores, no Haiku unless
+  Blue asks, never Fable; Mako passes the effort on every launch and asks only before Opus 5.6 at max.
   No China-origin models.
 - No usage caps and no automatic stop; Blue pauses by hand (Pause all).
 - Fan-out on by default, at most 3 agents at once per task, more on request (review subagents
@@ -82,7 +82,7 @@ re-scout's verdicts to it.
 ## V1. One persistent Composer pane, locked down
 
 - The app starts one Claude Code pane when it opens and keeps it running. Blue never opens it by hand.
-  Opus 5.5 at high effort, in the Mako repo folder.
+  Opus 5.6 at high effort, in the Mako repo folder.
 - **Launch line** (re-scout item 3, agreed): `--restricted` (removes command-running and web tools), a
   `--tools` allowlist (read tools, the dispatch tools, its Sonnet helper), `--strict-mcp-config` with
   `--mcp-config` naming only the dispatch server, `--settings` carrying the deny rules and status hooks
@@ -91,7 +91,7 @@ re-scout's verdicts to it.
   against the installed Claude Code before relying on it.
 - File edits, the shell and web tools are blocked outright, not "ask". Build tests: subagents of the
   pane inherit the restriction; whether `--settings` can carry `permissions.denyInsteadOfPrompting`.
-- It reads the vault index and `STATUS.md` before any task. A Sonnet 5.5 subagent sorts small asks
+- It reads the vault index and `STATUS.md` before any task. A Sonnet 5.6 subagent sorts small asks
   first (which repo, question or task, how urgent). It answers small questions itself and splits only
   work that needs a worker. Long-term memory lives in the vault, not the chat; compaction is Claude
   Code's own.
@@ -126,8 +126,8 @@ re-scout's verdicts to it.
 - **Split** only when the pieces touch different files or can be checked separately; each lane is one
   PR. **Lane check:** no two lanes write the same files; if they would, they run one after another and
   the card says so.
-- **Models** by the model rule: build and plan on Opus 5.5 high; hard problems Opus 5.5 xhigh with a
-  reason; chores and summaries Sonnet 5.5 medium; Opus 5.5 max only after asking. Every node and card
+- **Models** by the model rule: build and plan on Opus 5.6 high; hard problems Opus 5.6 xhigh with a
+  reason; chores and summaries Sonnet 5.6 medium; Opus 5.6 max only after asking. Every node and card
   shows its model.
 - **Fan-out:** at most 3 agents at once per task, lanes and their subagents together; workers' subagents
   may not start more (one level). Review subagents (V14 item 3) don't count toward the 3. The app counts lanes; subagents are watched through Claude Code's
@@ -160,7 +160,7 @@ from a tool argument; no open localhost port.
 
 **Every call is checked in the main process, blocking, before anything happens:**
 - **Tier:** 1 starts; 2 waits for "start"/"start all"; 3 waits for the safe phrase.
-- **Model rule:** Haiku and Fable refused; Opus 5.5 max asks Blue first.
+- **Model rule:** Haiku and Fable refused; Opus 5.6 max asks Blue first.
 - **Lane check** and the **3-agent count**.
 - **The launcher's existing guards:** authority level, worktree, fence and environment scrub.
 - **Checked send path** (re-scout item 4): one new path on top of the raw PTY write. It refuses while

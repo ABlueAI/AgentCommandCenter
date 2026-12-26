@@ -18,13 +18,13 @@ const eq = (a, b, label) => assert(JSON.stringify(a) === JSON.stringify(b), `${l
 let seq = 0;
 const at = (m) => `2026-12-09T09:${String(m).padStart(2, '0')}:00.000Z`;
 const rec = (m, r) => ({ v: 1, seq: (seq += 1), at: at(m), ...r });
-const intent = (m, action, lane, extra) => rec(m, { kind: 'intent', action, task_id: 'video', lane_id: lane, provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1, ...extra });
+const intent = (m, action, lane, extra) => rec(m, { kind: 'intent', action, task_id: 'video', lane_id: lane, provider: 'claude', model: 'opus-5.6', effort: 'high', tier: 1, ...extra });
 const PAD = `\n${'Context for the worker, kept short in the list but long enough for the brief schema. '.repeat(3)}`;
 const BRIEF_A = `# Add SRT captions to Video Scout\nFiles: app/video-scout.js\nDone when: tests pass${PAD}`;
 const FIXTURE = [
   intent(1, 'start', 'lane-a', { brief: BRIEF_A, repo: 'AgentCommandCenter', role: 'builder' }),
   rec(2, { kind: 'state', task_id: 'video', lane_id: 'lane-a', pane_id: 'pane-1', to: 'working' }),
-  intent(3, 'start', 'lane-b', { tier: 2, model: 'sonnet-5.5', effort: 'medium', brief: `Review the captions PR for missing tests and report back${PAD}` }),
+  intent(3, 'start', 'lane-b', { tier: 2, model: 'sonnet-5.6', effort: 'medium', brief: `Review the captions PR for missing tests and report back${PAD}` }),
   rec(4, { kind: 'state', task_id: 'video', lane_id: 'lane-b', pane_id: 'pane-2', to: 'needs_you' }),
   intent(5, 'send', 'lane-a', { pane_id: 'pane-1', brief: `Also cover the empty transcript case please${PAD}` }),
   rec(6, { kind: 'state', pane_id: 'pane-1', to: 'gone' }),
@@ -43,7 +43,7 @@ for (const r of FIXTURE) {
 process.stdout.write('dispatch-log: who started what, when, with which model, and why\n');
 const log = L.buildDispatchLog(FIXTURE);
 eq(log.rows.map((r) => [r.action, r.lane, r.at]), [['resume', 'lane-a', at(7)], ['start', 'lane-b', at(3)], ['start', 'lane-a', at(1)]], 'starts and resumes only, newest first');
-eq([log.rows[2].model, log.rows[2].effort, log.rows[2].provider], ['opus-5.5', 'high', 'claude'], 'the model and effort');
+eq([log.rows[2].model, log.rows[2].effort, log.rows[2].provider], ['opus-5.6', 'high', 'claude'], 'the model and effort');
 eq(log.rows[2].why, 'Add SRT captions to Video Scout', "why: the brief's first line, heading mark removed");
 eq(log.rows[1].why, 'Review the captions PR for missing tests and report back', 'a one-line brief');
 eq(log.rows[0].why, 'no brief recorded', 'a resume with no brief says so');
@@ -95,7 +95,7 @@ process.stdout.write('dispatch-log: limits and bad records\n');
   eq([bad.rows.length, bad.skipped], [1, 4], 'records it can not read are counted');
   eq(L.buildDispatchLog('nope'), { rows: [], skipped: 0, more: 0 }, 'not a list: nothing, no throw');
   const many = [];
-  for (let i = 0; i < L.MAX_ROWS + 5; i += 1) many.push({ v: 1, seq: i + 1, at: at(1), kind: 'intent', action: 'start', task_id: 't', lane_id: `l${i}`, provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1 });
+  for (let i = 0; i < L.MAX_ROWS + 5; i += 1) many.push({ v: 1, seq: i + 1, at: at(1), kind: 'intent', action: 'start', task_id: 't', lane_id: `l${i}`, provider: 'claude', model: 'opus-5.6', effort: 'high', tier: 1 });
   const capped = L.buildDispatchLog(many);
   eq([capped.rows.length, capped.more, capped.rows[0].lane], [L.MAX_ROWS, 5, `l${L.MAX_ROWS + 4}`], 'at most MAX_ROWS rows, the newest kept, the rest counted');
   eq(L.firstLine(`${'x'.repeat(300)}\nmore`).length, 160, 'a long first line is cut');

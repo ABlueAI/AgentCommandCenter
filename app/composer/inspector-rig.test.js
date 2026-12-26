@@ -24,7 +24,7 @@ function withTimeout(promise, ms, what) {
 }
 
 const SHIM = path.join(__dirname, 'dispatch-shim.js');
-const LANE = (o) => ({ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build',
+const LANE = (o) => ({ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.6', effort: 'high', model_reason: 'a build',
   files: ['app/a.js'], check: 'tests pass', tier: 1, context: 'the brief', ...o });
 const PLAN = (lanes, o) => ({ task_id: 'task-a', title: 'A task', repo: 'AgentCommandCenter', lanes, ...o });
 

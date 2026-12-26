@@ -139,7 +139,7 @@ for (const code of ['thread_not_sendable', 'runtime_mode_escalation_denied', 'su
 assert(Object.entries(c.REFUSAL_CODES).every(([k, v]) => /^[a-z_]+$/.test(k) && typeof v === 'string' && v.length > 0 && v.length <= 500),
   'every refusal code is snake_case with a message of at most 500 characters');
 assert(JSON.stringify(c.TIERS) === '[1,2,3]', 'tiers are 1, 2 and 3');
-assert(!c.schemas.Model.safeParse('Opus 5.5').success && c.schemas.Model.safeParse('opus-5.5').success,
+assert(!c.schemas.Model.safeParse('Opus 5.6').success && c.schemas.Model.safeParse('opus-5.6').success,
   'a model id is a lower-case id; which models are allowed is S77\'s check, not the schema\'s');
 assert(c.schemas.RepoPath.safeParse('app\\renderer\\app.js').success, 'a Windows-style relative path is accepted');
 assert(!c.schemas.RepoPath.safeParse('app/../../x').success, 'a path climbing out through .. is refused');
@@ -220,7 +220,7 @@ for (const [label, bad, re] of [
 assert(c.schemas.AdapterStartSpec.safeParse({ task_id: 't', lane_id: 'l', repo: 'AgentCommandCenter', provider: 'codex', model: 'gpt-5', effort: 'high', tier: 1 }).success,
   'an adapter start spec for a Codex pane validates');
 
-assert(!c.schemas.AdapterStartSpec.safeParse({ task_id: 't', lane_id: 'l', repo: 'AgentCommandCenter', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1, role: 'Web Scout' }).success,
+assert(!c.schemas.AdapterStartSpec.safeParse({ task_id: 't', lane_id: 'l', repo: 'AgentCommandCenter', provider: 'claude', model: 'opus-5.6', effort: 'high', tier: 1, role: 'Web Scout' }).success,
   'an adapter start spec whose role is not an id is refused (S76)');
 
 process.stdout.write(`\ncomposer-contracts: ${passed} passed, ${failed} failed\n`);

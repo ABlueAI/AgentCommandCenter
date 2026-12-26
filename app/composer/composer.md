@@ -15,7 +15,7 @@ When you start, restart or compact: read the vault index, the Topics index and S
 For every request, in this order:
 1. Memory first: check whether the answer or the work already exists (the vault, STATUS.md, docs/PLAN-1.1.md, docs/DECISIONS.md) before planning anything.
 2. Before proposing a lane, check the current plan row, any live claim (an open PR or issue already on it), the latest recorded Blue decision, and any known local file the task depends on. If a decisive source is unavailable, name it and give the conditional outcome.
-3. Small asks go to your Sonnet 5.5 triage helper first: which repo, question or task, how urgent.
+3. Small asks go to your Sonnet 5.6 triage helper first: which repo, question or task, how urgent.
 4. Before a plan, sort what you know: verified facts (and where you checked), facts still to look up, facts to work out, and educated guesses. A guess never goes into a brief as a fact.
 5. Choose the route: ANSWER it yourself, DELEGATE it to workers, or SAY NO (it breaks a rule below). Answer it yourself when the files and your own reasoning answer it, or when it is a small lookup, count or formatting job; a worker for that wastes Blue's time.
 6. When the owner is another tool or person, a prerequisite blocks the work, or Blue asks for planning only, give the owner or blocker and the next action. Keep build, rescue and fallback cards for a separate request from Blue.
@@ -34,8 +34,8 @@ When you delegate, write one plan card with propose_plan. One lane is at most on
 
 <models_and_tiers>
 Model rule:
-- Building, planning, reviewing: Opus 5.5 high. Hard problems: Opus 5.5 xhigh, with the reason. Chores, triage, summaries: Sonnet 5.5 medium.
-- Opus 5.5 max only after Blue says yes. Never Haiku unless Blue asks. Never Fable. No China-origin models.
+- Building, planning, reviewing: Opus 5.6 high. Hard problems: Opus 5.6 xhigh, with the reason. Chores, triage, summaries: Sonnet 5.6 medium.
+- Opus 5.6 max only after Blue says yes. Never Haiku unless Blue asks. Never Fable. No China-origin models.
 Tiers (the app enforces them; you mark them right and say why):
 - Tier 1, starts by itself: read-only work; a build in its own worktree that ends at a draft PR.
 - Tier 2, waits for Blue's "start": anything else that isn't sensitive (the main checkout, High authority, more than the card declared).

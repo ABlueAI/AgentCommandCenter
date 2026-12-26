@@ -376,7 +376,7 @@ async function main() {
       const coreEvents = [];
       const core = tier3Core(path.join(dir, 'events'), sp.dispatchHooks(s), coreEvents);
       const plan = await core.core.handle('c1', 'propose_plan', { task_id: 'task-s79', title: 'A Tier 3 task', repo: 'AgentCommandCenter',
-        lanes: [{ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build', files: ['app/a.js'], check: 'tests pass', tier: 3, context: 'the brief' }] });
+        lanes: [{ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.6', effort: 'high', model_reason: 'a build', files: ['app/a.js'], check: 'tests pass', tier: 3, context: 'the brief' }] });
       const planId = plan.ok.plan_id;
       const before = await core.core.handle('c1', 'start_pane', { plan_id: planId, lane_id: 'l1' });
       assert(before.refusal && before.refusal.code === 'tier_needs_phrase' && core.launches.length === 0, 'the real core refuses the Tier 3 start before the phrase');

@@ -12,7 +12,7 @@
 //   1. checks the sender first (main's own ipcSenderRefusal), so an untrusted call spends nothing;
 //   2. takes from the renderer only the terminal size (cols, rows), never a launch field;
 //   3. claims the request once (lanes.claim) and turns its fields into pty-start's words
-//      (lanePtyOpts: opus-5.5 -> opus, the folder from main's own rail lookup, fenced roles refused);
+//      (lanePtyOpts: opus-5.6 -> opus, the folder from main's own rail lookup, fenced roles refused);
 //   4. starts the pane through main's ordinary start path (`start`), so every one of pty-start's
 //      checks runs on those main-built opts: classification, the folder authorizer, the role
 //      definition, the admission claim and the environment scrub;

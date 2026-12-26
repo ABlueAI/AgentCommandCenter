@@ -17,7 +17,7 @@ register these same schemas with the MCP SDK, so a tool can't drift from its con
   argument (V4: the caller's identity comes from the per-pane token). A test checks it.
 - **Shapes only.** The schemas decide nothing about tiers, models, lanes or panes. Those checks are
   S77's (dispatch server) and S78's (receipts), and they answer with the refusal codes below. A
-  model id, for example, only has to look like one ("opus-5.5"); refusing Haiku and Fable is S77's
+  model id, for example, only has to look like one ("opus-5.6"); refusing Haiku and Fable is S77's
   `model_not_allowed`, so a refused model gets its named refusal, not a schema error.
 - **Version 1.** Receipts and event records carry `v: 1`; a different version is refused.
 
@@ -78,7 +78,7 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 | `runtime_mode_escalation_denied` | the injection guard: the turn's newest input came from a worker, a receipt or a web page |
 | `tier_needs_start`, `tier_needs_phrase` | Tier 2 waits for "start"; Tier 3 for the safe phrase |
 | `phrase_check_unavailable` | Tier 3 while the safe-phrase check doesn't exist or doesn't work |
-| `model_not_allowed`, `model_needs_ask` | the model rule: Haiku or Fable; Opus 5.5 at max |
+| `model_not_allowed`, `model_needs_ask` | the model rule: Haiku or Fable; Opus 5.6 at max |
 | `lane_conflict`, `agent_cap_reached` | the lane check; the 3-agent count |
 | `paused` | Pause all is on |
 | `launcher_guard_denied` | the launcher's guards (authority, worktree, fence, environment scrub) |
@@ -300,8 +300,8 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
 The real server, in the main process, on the same eight schemas as the stand-in. Five files in
 `app/composer/`:
 
-- `dispatch-policy.js`: the pure checks. Model rule: an allowlist (`opus-5.5` and `sonnet-5.5` for
-  Claude, `gpt-*` for Codex); Haiku, Fable and anything unlisted are `model_not_allowed`; Opus 5.5 at
+- `dispatch-policy.js`: the pure checks. Model rule: an allowlist (`opus-5.6` and `sonnet-5.6` for
+  Claude, `gpt-*` for Codex); Haiku, Fable and anything unlisted are `model_not_allowed`; Opus 5.6 at
   `max` is `model_needs_ask` until Blue approves it. Tiers: 1 starts; 2 is `tier_needs_start` until
   Blue's "start"; 3 is `phrase_check_unavailable` while S79's phrase check can't run (with its
   reason), and `tier_needs_phrase` until Blue types the phrase for that lane. Injection guard: once a worker, a receipt or a web page is the newest input
@@ -535,7 +535,7 @@ line is S80's next PR; the replay's planner already uses the same lock-down
 | `--settings <file>` | Applied under `--restricted`: its deny rule refused a Read. In print mode a settings file that fails validation is silently ignored (the help text), so the app must write valid JSON and check that it took effect | Carries the deny rules, the status hooks and the allow rules below |
 | `permissions.denyInsteadOfPrompting` | A key 2.1.355 knows (its program's own text: "where prompts are switched off (denyInsteadOfPrompting) or the host app cannot answer, it is refused"). A `--settings` file carrying it still applied its deny rule, so it rides in `--settings`. Its effect in an interactive pane is not verified: print mode refuses every prompt anyway | Checked in a live pane when the line is wired |
 | `--add-dir <vault>` | A note in the added folder was readable | As specified |
-| `--model` | Full names run what they say: `claude-opus-5-5` ran Opus 5.5 and `claude-sonnet-5-5` ran Sonnet 5.5. The aliases don't: `opus` ran `claude-opus-5-6` and `sonnet` ran `claude-sonnet-5-6` | `claude-opus-5-5`; the triage helper `claude-sonnet-5-5` |
+| `--model` | Full names run what they say: `claude-opus-5-5` ran Opus 5.5 and `claude-sonnet-5-5` ran Sonnet 5.5. The aliases don't: `opus` ran `claude-opus-5-6` and `sonnet` ran `claude-sonnet-5-6` | `claude-opus-5-6`; the triage helper `claude-sonnet-5-6` (5.6 since Blue's answer to question 50, 2026-12-26) |
 | `--effort high` | Accepted | As specified |
 | `--session-id <uuid>` | The init record carries the id given | As S76's adapter uses it |
 | `--append-system-prompt-file <file>` | Accepted and applied: a probe role's marker word came back. It is not in `--help`'s option list; the help names it only under `--bare` | Appends `app/composer/composer.md` |

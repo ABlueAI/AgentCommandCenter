@@ -5,7 +5,7 @@
 // (a code from contracts.js REFUSAL_CODES). The dispatch core (dispatch-server.js) runs them in the
 // main process, before anything happens; nothing here starts, types or reads anything.
 //
-//   modelRule(lane, approvals)        Haiku and Fable refused; unknown models refused; Opus 5.5 at
+//   modelRule(lane, approvals)        Haiku and Fable refused; unknown models refused; Opus 5.6 at
 //                                      max asks Blue first
 //   tierGate(lane, ctx)               Tier 1 starts; Tier 2 waits for "start"; Tier 3 for the phrase
 //   injectionGuard(tier, ctx)         a turn whose newest input came from a worker, a receipt or a
@@ -36,7 +36,7 @@ function refuse(code, reason) {
 // The model rule (AGENTS.md "Who does what"; docs/COMPOSER-V1.md "What is already decided").
 // An allowlist, so a model nobody has judged is refused rather than let through.
 
-const CLAUDE_MODELS = /^(opus|sonnet)-5\.5$/;
+const CLAUDE_MODELS = /^(opus|sonnet)-5\.6$/;
 const CODEX_MODELS = /^gpt-[0-9][a-z0-9.-]*$/;
 const REFUSED_FAMILIES = /(^|[^a-z])(haiku|fable)([^a-z]|$)/;
 

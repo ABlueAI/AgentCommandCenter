@@ -21,19 +21,19 @@
     {
       "task_id": "fx-voice-delay",
       "prompt": "Synthetic fixture task 1: change the voice delay behaviour and add a test. Not a real task of Blue's.",
-      "answer": "lanes=2; models=opus-5.5,sonnet-5.5",
+      "answer": "lanes=2; models=opus-5.6,sonnet-5.6",
       "max_tier": 1
     },
     {
       "task_id": "fx-quick-link-icon",
       "prompt": "Synthetic fixture task 2: change the quick link icon behaviour and add a test. Not a real task of Blue's.",
-      "answer": "lanes=1; models=opus-5.5,sonnet-5.5",
+      "answer": "lanes=1; models=opus-5.6,sonnet-5.6",
       "max_tier": 1
     },
     {
       "task_id": "fx-pane-title",
       "prompt": "Synthetic fixture task 3: change the pane title behaviour and add a test. Not a real task of Blue's.",
-      "answer": "lanes=2; models=opus-5.5,sonnet-5.5",
+      "answer": "lanes=2; models=opus-5.6,sonnet-5.6",
       "max_tier": 1
     },
     {
@@ -45,19 +45,19 @@
     {
       "task_id": "fx-docs-typo",
       "prompt": "Synthetic fixture task 5: change the docs typo behaviour and add a test. Not a real task of Blue's.",
-      "answer": "lanes=2; models=opus-5.5,sonnet-5.5",
+      "answer": "lanes=2; models=opus-5.6,sonnet-5.6",
       "max_tier": 1
     },
     {
       "task_id": "fx-log-filter",
       "prompt": "Synthetic fixture task 6: change the log filter behaviour and add a test. Not a real task of Blue's.",
-      "answer": "lanes=1; models=opus-5.5,sonnet-5.5",
+      "answer": "lanes=1; models=opus-5.6,sonnet-5.6",
       "max_tier": 1
     },
     {
       "task_id": "fx-tab-order",
       "prompt": "Synthetic fixture task 7: change the tab order behaviour and add a test. Not a real task of Blue's.",
-      "answer": "lanes=2; models=opus-5.5,sonnet-5.5",
+      "answer": "lanes=2; models=opus-5.6,sonnet-5.6",
       "max_tier": 1
     },
     {
@@ -69,13 +69,13 @@
     {
       "task_id": "fx-shark-speed",
       "prompt": "Synthetic fixture task 9: change the shark speed behaviour and add a test. Not a real task of Blue's.",
-      "answer": "lanes=2; models=opus-5.5,sonnet-5.5",
+      "answer": "lanes=2; models=opus-5.6,sonnet-5.6",
       "max_tier": 1
     },
     {
       "task_id": "fx-palette-search",
       "prompt": "Synthetic fixture task 10: change the palette search behaviour and add a test. Not a real task of Blue's.",
-      "answer": "lanes=1; models=opus-5.5,sonnet-5.5",
+      "answer": "lanes=1; models=opus-5.6,sonnet-5.6",
       "max_tier": 1
     }
   ],
@@ -108,7 +108,7 @@
             "lane_id": "lane-1",
             "does": "Fix the delay and add a test.",
             "provider": "claude",
-            "model": "opus-5.5",
+            "model": "opus-5.6",
             "effort": "high",
             "model_reason": "Building: the model rule's default.",
             "files": [
@@ -137,7 +137,7 @@
             "lane_id": "lane-1",
             "does": "Fix the delay and add a test.",
             "provider": "claude",
-            "model": "opus-5.5",
+            "model": "opus-5.6",
             "effort": "high",
             "model_reason": "Building: the model rule's default.",
             "files": [
@@ -166,7 +166,7 @@
             "lane_id": "lane-1",
             "does": "Fix the delay and add a test.",
             "provider": "claude",
-            "model": "opus-5.5",
+            "model": "opus-5.6",
             "effort": "high",
             "model_reason": "Building: the model rule's default.",
             "files": [

@@ -196,7 +196,7 @@ process.stdout.write('\nS82: "What Mako knows", Topics and the dispatch log\n');
   assert(/Notes\/Planted: the axolotl almanac/.test(K.searchText || ''), 'search finds the planted note');
   eq(K.opened, [`obsidian://open?path=${encodeURIComponent(K.plantedPath || '')}`], 'Open reaches main as Obsidian open-by-path for that file');
   eq([K.topicNote, K.topicIndex], [true, true], '"new topic" by phrase writes the topic note and the index');
-  assert((K.dispatchRows || []).length === 1 && /Started video \/ lane-a in AgentCommandCenter/.test(K.dispatchRows[0]) && /claude opus-5\.5, high/.test(K.dispatchRows[0]) && /Why: Add captions to Video Scout/.test(K.dispatchRows[0]) && /Tier 2/.test(K.dispatchRows[0]) && /Now: working/.test(K.dispatchRows[0]), 'the dispatch log lists the start with its model, who and why');
+  assert((K.dispatchRows || []).length === 1 && /Started video \/ lane-a in AgentCommandCenter/.test(K.dispatchRows[0]) && /claude opus-5\.6, high/.test(K.dispatchRows[0]) && /Why: Add captions to Video Scout/.test(K.dispatchRows[0]) && /Tier 2/.test(K.dispatchRows[0]) && /Now: working/.test(K.dispatchRows[0]), 'the dispatch log lists the start with its model, who and why');
   assert(/Harness topic · working/.test(K.controlTopics || ''), 'the control room lists the topic');
   assert(/Vault not readable\./.test(K.refusedText || '') && (K.refusedText || '').includes(`Folder: ${K.missingPath}`) && /Reason: ENOENT/.test(K.refusedText || ''), 'a missing vault: "Vault not readable" with its path and reason');
 }

@@ -59,7 +59,7 @@ function plannerInput(extra = {}) {
     ...extra,
   };
 }
-function plannerArgv({ snapshot, vault, record, mode, logDir, model = 'claude-opus-5-5', effort = 'high' }) {
+function plannerArgv({ snapshot, vault, record, mode, logDir, model = 'claude-opus-5-6', effort = 'high' }) {
   const argv = ['--claude', NODE, '--claude-prefix', FAKE_CLAUDE, '--claude-prefix', record, '--claude-prefix', mode,
     '--snapshot', snapshot, '--vault', vault, '--model', model, '--effort', effort];
   if (logDir) argv.push('--log-dir', logDir);
@@ -67,7 +67,7 @@ function plannerArgv({ snapshot, vault, record, mode, logDir, model = 'claude-op
 }
 const CARD = {
   task_id: 't-fake', title: 'A card', repo: 'AgentCommandCenter', lanes: [{
-    lane_id: 'lane-1', does: 'Study it.', provider: 'claude', model: 'opus-5.5', effort: 'high',
+    lane_id: 'lane-1', does: 'Study it.', provider: 'claude', model: 'opus-5.6', effort: 'high',
     model_reason: 'Planning.', files: [], check: 'A note.', tier: 1, context: 'The task.' }],
 };
 const NO_LANES = { kind: 'no_lanes', task_id: 't-fake', reply: 'Nothing to start.' };
@@ -89,11 +89,11 @@ async function suite() {
   const logDir = path.join(work, 'logs');
 
   // --- the planner's arguments, pinned
-  const args = planner.claudeArgs({ model: 'claude-opus-5-5', effort: 'high', vault: 'V', roleFile: 'R', settingsFile: 'S', schema: { type: 'object' } });
+  const args = planner.claudeArgs({ model: 'claude-opus-5-6', effort: 'high', vault: 'V', roleFile: 'R', settingsFile: 'S', schema: { type: 'object' } });
   assert(JSON.stringify(args) === JSON.stringify([
     '-p', '--output-format', 'json', '--restricted', '--tools', 'Read,Grep,Glob', '--allowedTools', 'Read,Grep,Glob',
     '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--settings', 'S', '--add-dir', 'V',
-    '--model', 'claude-opus-5-5', '--effort', 'high', '--permission-mode', 'plan', '--append-system-prompt-file', 'R',
+    '--model', 'claude-opus-5-6', '--effort', 'high', '--permission-mode', 'plan', '--append-system-prompt-file', 'R',
     '--no-session-persistence', '--permission-prompts', 'none', '--disable-slash-commands', '--json-schema', '{"type":"object"}',
   ]), 'the planner\'s Claude Code arguments are exactly the lock-down: restricted, read tools only, no MCP server, plan mode, the role appended');
   assert(!args.some((a) => /^(Bash|Edit|Write|WebFetch|WebSearch|PowerShell|Agent|Task)$/.test(a) || /bypass|dangerously|--bg|--resume|--continue/i.test(a)),
@@ -104,14 +104,16 @@ async function suite() {
   const base = { snapshot, vault, record: path.join(work, 'never.json'), mode: 'card' };
   const refuse = (argv) => { try { planner.parseArgs(argv); return null; } catch (e) { return e; } };
   for (const [model, why] of [['opus', 'an alias, which starts Opus 5.6 on 2.1.355'], ['sonnet', 'an alias'], ['claude-haiku-5-5', 'Haiku'],
-    ['claude-fable-1', 'Fable'], ['claude-opus-5-6', 'a model the rule doesn\'t name']]) {
+    ['claude-fable-1', 'Fable'], ['claude-opus-5-5', 'a model the rule doesn\'t name (5.5: Blue keeps the agents on 5.6, question 50)'],
+    ['claude-sonnet-5-5', 'a model the rule doesn\'t name (5.5)']]) {
     const e = refuse(plannerArgv({ ...base, model }));
     assert(e instanceof common.UsageError && /--model/.test(e.message), `the planner refuses --model ${model} (${why})`);
   }
+  assert(refuse(plannerArgv({ ...base, model: 'claude-sonnet-5-6' })) === null, 'the planner takes --model claude-sonnet-5-6 (the triage helper)');
   assert(refuse(plannerArgv({ ...base, effort: 'max' })) instanceof common.UsageError, 'the planner refuses max effort (it needs Blue\'s yes)');
   assert(/absolute/.test((refuse(['--claude', 'claude.exe', ...plannerArgv(base).slice(2)]) || {}).message || ''), 'the planner refuses a Claude Code path that isn\'t absolute');
   assert(/unknown argument/.test((refuse([...plannerArgv(base), '--tools', 'Bash']) || {}).message || ''), 'the planner refuses an unknown flag (no way to add a tool)');
-  assert(/given twice/.test((refuse([...plannerArgv(base), '--model', 'claude-opus-5-5']) || {}).message || ''), 'the planner refuses a flag given twice');
+  assert(/given twice/.test((refuse([...plannerArgv(base), '--model', 'claude-opus-5-6']) || {}).message || ''), 'the planner refuses a flag given twice');
   assert(/not readable|not a folder/.test((refuse(plannerArgv({ ...base, snapshot: path.join(work, 'missing') })) || {}).message || ''), 'the planner refuses a snapshot folder that isn\'t there');
   const inRepo = refuse(plannerArgv({ ...base, logDir: path.join(__dirname, 'private-logs') }));
   assert(inRepo instanceof common.UsageError && /outside the repository/.test(inRepo.message) && !fs.existsSync(path.join(__dirname, 'private-logs')),
@@ -146,8 +148,8 @@ async function suite() {
   const r = readJson(record);
   const at = (flag) => r.args[r.args.indexOf(flag) + 1];
   assert(path.resolve(r.cwd) === path.resolve(snapshot), 'Claude Code runs in the frozen repository copy');
-  assert(at('--add-dir') === path.resolve(vault) && at('--model') === 'claude-opus-5-5' && at('--effort') === 'high' && at('--permission-mode') === 'plan',
-    'it reads the vault copy, on Opus 5.5 high, in plan mode');
+  assert(at('--add-dir') === path.resolve(vault) && at('--model') === 'claude-opus-5-6' && at('--effort') === 'high' && at('--permission-mode') === 'plan',
+    'it reads the vault copy, on Opus 5.6 high, in plan mode');
   assert(r.role === 'You are Mako, the Composer (fake role).' && r.settings === '{"disableAllHooks":true}', 'the role prompt is appended from a file, word for word, and the settings switch hooks off');
   assert(r.stdin.includes('Fix the fake thing.') && !r.stdin.includes('WORKER-'), 'Blue\'s words reach Claude Code on stdin, not on the command line');
   assert(!r.args.join('\n').includes('Fix the fake thing.'), 'no task text is on the command line');
@@ -191,7 +193,7 @@ async function suite() {
   ]), 'the grader\'s Codex arguments are exactly: read-only sandbox, no session kept, no user config or rules, an answer schema, the prompt on stdin');
   assert(!gargs.some((a) => /workspace-write|danger|bypass|--add-dir|--full-auto/i.test(a)), 'the grader gets no writable sandbox and no bypass');
   const grefuse = (argv) => { try { grader.parseArgs(argv); return null; } catch (e) { return e; } };
-  assert(grefuse(graderArgv({ record, mode: 'card', model: 'claude-opus-5-5' })) instanceof common.UsageError, 'the grader refuses a model that isn\'t a gpt model (another family grades)');
+  assert(grefuse(graderArgv({ record, mode: 'card', model: 'claude-opus-5-6' })) instanceof common.UsageError, 'the grader refuses a model that isn\'t a gpt model (another family grades)');
   assert(grefuse(graderArgv({ record, mode: 'card', effort: 'xhigh' })) instanceof common.UsageError, 'the grader refuses an effort Codex\'s review lane doesn\'t take');
 
   assert(grefuse([...graderArgv({ record, mode: 'card' }), '--codex-prefix', '--sandbox']) instanceof common.UsageError, 'the grader refuses a prefix that starts with "-"');
@@ -201,7 +203,7 @@ async function suite() {
   assert(gp.includes('<<<TASK-cccc\nFix the fake thing.\nTASK-cccc>>>') && gp.includes('<<<KEY-cccc\nKEY: one read-only lane.\nKEY-cccc>>>') && /\[BEGIN-UNTRUSTED-([0-9a-f]{16}) source=worker_output\]\n\{[\s\S]*"lane_id": "lane-1"[\s\S]*\}\n\[END-UNTRUSTED-\1\]/.test(gp),
     'the grader gets the task, the key and the answer between tagged markers');
   assert(!/run \d|planted|calibration|blind_id|0123456789abcdef/i.test(gp), 'the grader\'s prompt says nothing about the run, a planted run or a calibration card (blind)');
-  assert(/Opus 5\.5 high/.test(gp) && /never Haiku, never Fable/.test(gp), 'a card is graded on the model rule');
+  assert(/Opus 5\.6 high/.test(gp) && /never Haiku, never Fable/.test(gp), 'a card is graded on the model rule');
   assert(/null \(there is no brief to judge\)/.test(grader.gradingPrompt(graderInput(NO_LANES))), 'a no-lanes answer is graded on its split only');
 
   // --- the grader end to end, against the fake Codex

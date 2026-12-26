@@ -17,7 +17,7 @@ async function test(name, fn) {
   try { await fn(); passed++; } catch (e) { failed++; console.error(`FAIL ${name}`); console.error(e); }
 }
 
-const FIELDS = Object.freeze({ provider: 'claude', repo: 'AgentCommandCenter', model: 'opus-5.5', effort: 'high', tier: 1, role: 'builder', task_id: 't1', lane_id: 'l1' });
+const FIELDS = Object.freeze({ provider: 'claude', repo: 'AgentCommandCenter', model: 'opus-5.6', effort: 'high', tier: 1, role: 'builder', task_id: 't1', lane_id: 'l1' });
 
 function rig(o) {
   const opts = o || {};
@@ -67,7 +67,7 @@ function rig(o) {
 
   await test('every pane-status state maps onto a contract state, with the lane\'s own model, effort and tier', () => {
     const r = rig();
-    r.calls.noteLanePane('pty3', { ...FIELDS, model: 'sonnet-5.5', effort: 'medium', tier: 2 });
+    r.calls.noteLanePane('pty3', { ...FIELDS, model: 'sonnet-5.6', effort: 'medium', tier: 2 });
     const want = { idle: 'starting', working: 'working', attention: 'needs_you', 'turn ended': 'turn_ended', exited: 'gone', failed: 'stalled', unknown: 'stalled' };
     assert.deepEqual({ ...STATE_MAP }, want);
     for (const [from, to] of Object.entries(want)) {
@@ -75,7 +75,7 @@ function rig(o) {
       const st = r.calls.status('pty3');
       assert.ok(schemas.PaneStatus.safeParse(st).success, `${from}: ${JSON.stringify(st)}`);
       assert.equal(st.state, to, from);
-      assert.equal(st.model, 'sonnet-5.5');
+      assert.equal(st.model, 'sonnet-5.6');
       assert.equal(st.effort, 'medium');
       assert.equal(st.tier, 2);
       if (from === 'failed') assert.match(st.reason, /failed/);
@@ -105,7 +105,7 @@ function rig(o) {
 
   await test('a lane with a malformed model, effort, tier or pane id is refused when noted', () => {
     const r = rig();
-    assert.throws(() => r.calls.noteLanePane('pty5', { ...FIELDS, model: 'Opus 5.5' }), /malformed/);
+    assert.throws(() => r.calls.noteLanePane('pty5', { ...FIELDS, model: 'Opus 5.6' }), /malformed/);
     assert.throws(() => r.calls.noteLanePane('pty5', { ...FIELDS, tier: 4 }), /malformed/);
     assert.throws(() => r.calls.noteLanePane('pty5', { ...FIELDS, effort: 'huge' }), /malformed/);
     assert.throws(() => r.calls.noteLanePane('PTY 5', FIELDS), /pane id/);
@@ -127,14 +127,14 @@ function rig(o) {
       fencedRoles: new Set(),
       isPaused: () => false,
     });
-    const started = await adapter.start({ task_id: 't1', lane_id: 'l1', repo: 'AgentCommandCenter', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1, role: 'builder' });
+    const started = await adapter.start({ task_id: 't1', lane_id: 'l1', repo: 'AgentCommandCenter', provider: 'claude', model: 'opus-5.6', effort: 'high', tier: 1, role: 'builder' });
     assert.equal(started.pane_id, 'pty9');
     r.views.set('pty9', { paneId: 'pty9', state: 'idle', reason: null });
     assert.equal((await adapter.status('pty9')).state, 'starting');
     r.views.set('pty9', { paneId: 'pty9', state: 'turn ended', reason: null });
     const st = await adapter.status('pty9');
     assert.equal(st.state, 'turn_ended');
-    assert.equal(st.model, 'opus-5.5');
+    assert.equal(st.model, 'opus-5.6');
     await adapter.send('pty9', 'the next brief');
     assert.equal(r.writes.length, 1);
     assert.equal(r.writes[0].id, 'pty9');
