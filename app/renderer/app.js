@@ -990,7 +990,7 @@ async function openInAppTerminal(opts = {}) {
     if (stallWatch) stallWatch.forget(id);
     if (controlFocus) controlFocus.forget(id);
     if (terms.size === 0) showTermEmpty();
-    brainRefresh();
+    brainRefresh({ force: true });
     aquariumRefresh();
     scheduleAgentRender();
   };
@@ -1012,7 +1012,7 @@ async function openInAppTerminal(opts = {}) {
     if (stallWatch) stallWatch.forget(id);
     if (controlFocus) controlFocus.forget(id);
     if (terms.size === 0) showTermEmpty();
-    brainRefresh();
+    brainRefresh({ force: true });
     aquariumRefresh();
     scheduleAgentRender();
   };
@@ -1025,7 +1025,9 @@ async function openInAppTerminal(opts = {}) {
   });
   term.textarea && term.textarea.addEventListener('focus', () => { activeTermId = id; if (controlFocus) controlFocus.select(id); });
   terms.set(id, paneData);
-  brainRefresh();
+  // The stage keeps a pane in its history only once it has drawn it, so a pane opened while the
+  // brain tab is hidden is drawn into it at once; a close then finds it and lists it as finished.
+  if (brainStageOnScreen()) brainRefreshSoon(); else brainRefresh({ force: true });
   aquariumRefresh();
   scheduleAgentRender();
 
@@ -2006,8 +2008,10 @@ function brainNoteStatus(view) {
       if (t.brain.workMarker) t.brain.workMarker.dispose();
       t.brain.workMarker = t.term.registerMarker(0) || null;
     }
+    // Only a changed state or reason redraws the stage: a heartbeat that repeats the status (one per
+    // pane every 5 seconds) changes nothing on it, and the 5-second timer below moves the clocks.
+    brainRefreshSoon();
   }
-  brainRefresh();
 }
 function brainInput(id) {
   const t = terms.get(id);
@@ -2032,18 +2036,38 @@ function brainOutputParsed(id) {
   if (!brainStage || brainOutputTimer !== null) return;
   const s = brainStatus.get(id);
   if (!s || s.state !== 'attention') return;
-  brainOutputTimer = setTimeout(() => { brainOutputTimer = null; brainRefresh(); }, 100);
+  brainOutputTimer = setTimeout(() => { brainOutputTimer = null; brainRefreshSoon(); }, 100);
 }
 function brainInputs() {
   const out = [];
   for (const id of terms.keys()) { const p = brainInput(id); if (p) out.push(p); }
   return out;
 }
-function brainRefresh() {
+// A redraw reads up to 400 screen rows per pane, so it runs only while the brain tab is on screen.
+// brainRefreshSoon joins the events of one 16 ms frame (status changes, a pane opened) into one
+// redraw; it uses a timer, not requestAnimationFrame, which stops while the window is covered though
+// the page still counts as shown. While the tab is hidden it only marks the stage out of date, and
+// showing the tab (mako-shell-change) or the window (visibilitychange) redraws it once.
+// brainRefresh() redraws at once (the timers, the tab being shown); { force: true } redraws even
+// while hidden, so a pane closed off-screen still joins the stage's finished list.
+let brainRefreshFrame = null;
+let brainStageStale = false;
+function brainStageOnScreen() { return !document.hidden && brainTabShowing(); }
+function brainRefresh(opts) {
   if (!brainStage) return;
+  if (!(opts && opts.force) && !brainStageOnScreen()) { brainStageStale = true; return; }
+  if (brainRefreshFrame !== null) { clearTimeout(brainRefreshFrame); brainRefreshFrame = null; }
+  brainStageStale = false;
   try { brainStage.update(brainInputs()); }
   catch { appendLog('[brain] REFUSED: the stage could not update (update-failed)\n'); }
 }
+function brainRefreshSoon() {
+  if (!brainStage) return;
+  if (!brainStageOnScreen()) { brainStageStale = true; return; }
+  if (brainRefreshFrame !== null) return;
+  brainRefreshFrame = setTimeout(() => { brainRefreshFrame = null; brainRefresh(); }, 16);
+}
+document.addEventListener('visibilitychange', () => { if (brainStageStale && brainStageOnScreen()) brainRefresh(); });
 // S81: the drawn conversation (docs/COMPOSER-V1.md V2) from the Composer's event log, read through
 // `cc.composerLogRead` (read-only, main's app/composer/log-ipc.js) and drawn by
 // brain-conversation.js as text only. One read in flight at a time; the column is redrawn only
@@ -2972,8 +2996,9 @@ if (needsYouStrip) {
 if (paneStatusBadge) {
   window.ccPaneStatus.onView((view) => {
     // The stall watch counts a failed try first, so the brain tab's refresh below already sees it.
-    // A recovery repaints the headers at once, not on the next 30-second tick, so both tabs clear together.
-    if (stallWatch && stallWatch.noteView(view) && stallWatch.recovered(view.paneId)) stallWatch.tick();
+    // A recovery repaints the headers at once, not on the next 30-second tick, and redraws the brain
+    // tab (a recovery can come on a heartbeat that repeats "working"), so both tabs clear together.
+    if (stallWatch && stallWatch.noteView(view) && stallWatch.recovered(view.paneId)) { stallWatch.tick(); brainRefreshSoon(); }
     brainNoteStatus(view);
     aquariumNoteStatus(view);
     if (view && typeof view.paneId === 'string' && view.paneId) {
