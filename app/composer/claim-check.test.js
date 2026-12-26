@@ -609,15 +609,25 @@ function fakeRun(answers, calls) {
         // told to read instead, has the same content, so only the location tells them apart.
         const copy = path.join(root, 'moved-git');
         fs.cpSync(path.join(repo, '.git'), copy, { recursive: true, verbatimSymlinks: true });
-        const real = fs.realpathSync(path.join(repo, '.git'));
+        // .native on both sides: on Windows the temp folder can be an 8.3 short name (RUNNER~1),
+        // which fs.realpathSync keeps and git expands, so the prefix would never match.
+        const real = fs.realpathSync.native(path.join(repo, '.git'));
+        const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+        let swapped = 0;
         const moved = (args) => {
           if (!(args.includes('rev-parse') && args.includes('--git-common-dir'))) return undefined;
           return execFileSync('git', ['-C', repo, ...args.slice(2)], { stdio: 'pipe' }).toString().split(/\r?\n/)
-            .map((l) => { const r = fs.existsSync(l) ? fs.realpathSync(l) : l; return r.startsWith(real) ? copy + r.slice(real.length) : l; }).join('\n');
+            .map((l) => {
+              const r = fs.existsSync(l) ? fs.realpathSync.native(l) : l;
+              if (!fold(r).startsWith(fold(real))) return l;
+              swapped += 1;
+              return copy + r.slice(real.length);
+            }).join('\n');
         };
         const swapRun = async (cmd, args, opts) => { const r = moved(args); return r === undefined ? run(cmd, args, opts) : r; };
         const here = await read();
         const there = await cc.readWorktreeState({ run: swapRun, dir: repo, env: process.env });
+        assert(swapped > 0, `the fixture is armed: git's paths were pointed at the copy (${swapped} swapped)`);
         assert(there.state === 'ok' && there.head === here.head, `the moved git folder reads (${there.reason || 'ok'})`);
         assert(/git folder changed \(its location/.test(cmp(here, there) || ''), `a worktree pointed at a copy of its git folder is caught (${cmp(here, there)})`);
         assert(cmp(here, await read()) === null, 'and the same location read again is not');
