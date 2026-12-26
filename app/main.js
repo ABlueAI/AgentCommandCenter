@@ -822,6 +822,20 @@ function createWindow() {
     claudeScout.shutdown();
   });
   win.webContents.on('destroyed', () => { claudeScout.shutdown(); });
+  // Issue #906: a minimize on Windows leaves the page's document.hidden false, so the page can't
+  // tell it is out of sight. Main tells it on every minimize, restore, hide and show, and after each
+  // load, as one boolean (window-away: minimized or not visible), and the shark stops drawing.
+  // Measured on Blue's Windows laptop, 2026-12-24, in a real Electron window: restoring after a
+  // minimize from full screen (F11) sends enter-full-screen and focus but no restore, and from
+  // maximized it sends restore and maximize. So main also sends on the full-screen, maximize and
+  // focus events, or the shark would stay frozen after F11.
+  const WINDOW_AWAY_EVENTS = ['minimize', 'restore', 'hide', 'show', 'enter-full-screen', 'leave-full-screen', 'maximize', 'unmaximize', 'focus'];
+  const sendWindowAway = () => {
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+    win.webContents.send('window-away', win.isMinimized() || !win.isVisible());
+  };
+  for (const ev of WINDOW_AWAY_EVENTS) win.on(ev, sendWindowAway);
+  win.webContents.on('did-finish-load', sendWindowAway);
   // S96: real input in Mako's own window (delivered by the operating system, never by a page
   // script) is the only thing that lets the apps pane open or its choice change (app/apps-pane.js).
   win.webContents.on('input-event', (_event, input) => { appsPaneController().noteInput(input); });
@@ -2154,29 +2168,12 @@ const removingWorktreeKeys = new Set();
 const runningRemoves = new Set();
 // Removes in progress, kept in main's own file in userData (never beside the agent's folder, where
 // an agent could plant one): a note found on a later click means that remove was interrupted.
-// Read and written whole and synchronously; a read or write failure refuses the remove, visibly.
+// Read and written whole and synchronously; a read or write failure refuses the remove, visibly,
+// naming the file's full path.
 const REMOVES_IN_PROGRESS_FILE = 'agent-removes-in-progress.json';
 function removesInProgressStore() {
-  const file = path.join(app.getPath('userData'), REMOVES_IN_PROGRESS_FILE);
-  const read = () => {
-    let text;
-    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e && e.code === 'ENOENT') return []; throw e; }
-    const data = JSON.parse(text);
-    if (!data || data.version !== 1 || !Array.isArray(data.folders) || !data.folders.every((f) => typeof f === 'string')) {
-      throw new Error(`${REMOVES_IN_PROGRESS_FILE} is not in the expected form`);
-    }
-    return data.folders;
-  };
-  const write = (folders) => {
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, folders }, null, 2));
-    fs.renameSync(tmp, file);
-  };
-  return {
-    has: (key) => read().includes(key),
-    mark: (key) => { const f = read(); if (!f.includes(key)) write([...f, key]); },
-    clear: (key) => { const f = read(); if (f.includes(key)) write(f.filter((k) => k !== key)); },
-  };
+  // The store itself is in agent-remove.js, with its own tests (#817, item 8); its errors name this file.
+  return agentRemove.makeRemovesInProgressStore({ file: path.join(app.getPath('userData'), REMOVES_IN_PROGRESS_FILE) });
 }
 function folderBeingRemoved(p) {
   if (!removingWorktreeKeys.size || typeof p !== 'string') return false;

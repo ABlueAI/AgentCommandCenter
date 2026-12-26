@@ -69,6 +69,49 @@ const HELD_RETRY_STEP_MS = 250;
 // Mako's agent list reads merged PRs at most every 5 minutes, and GitHub's own data can lag behind.
 const MERGED_LIST_AGE_TEXT = 'Mako\'s list of merged PRs can be up to 20 minutes old: if its PR merged just now, try again later.';
 
+// Added when a remove that stopped before it changed anything could not clear its in-progress note.
+const NOTE_LEFT_TEXT = 'Mako could not clear its note that this remove was in progress, so the next Remove of this folder will say an earlier remove was interrupted; every check still runs.';
+
+/**
+ * Main's store of removes in progress: one JSON file in Mako's userData ({ version: 1, folders: [] }),
+ * read and written whole and synchronously. A read or write failure throws, naming the file's full
+ * path, so the remove that needed it refuses visibly (#817, items 7 and 8).
+ */
+function makeRemovesInProgressStore({ file, fsImpl = nodeFs, pid = process.pid } = {}) {
+  if (typeof file !== 'string' || !file) throw new Error('makeRemovesInProgressStore: file is required');
+  const read = () => {
+    let text;
+    try { text = fsImpl.readFileSync(file, 'utf8'); }
+    catch (e) {
+      if (e && e.code === 'ENOENT') return [];
+      throw new Error(`${file} could not be read (${(e && e.code) || (e && e.message) || 'error'})`);
+    }
+    let data;
+    try { data = JSON.parse(text); }
+    catch (e) { throw new Error(`${file} is not valid JSON (${(e && e.message) || 'parse error'})`); }
+    if (!data || data.version !== 1 || !Array.isArray(data.folders) || !data.folders.every((f) => typeof f === 'string')) {
+      throw new Error(`${file} is not in the expected form`);
+    }
+    return data.folders;
+  };
+  const write = (folders) => {
+    const tmp = `${file}.${pid}.tmp`;
+    try {
+      fsImpl.writeFileSync(tmp, JSON.stringify({ version: 1, folders }, null, 2));
+      fsImpl.renameSync(tmp, file);
+    } catch (e) {
+      try { fsImpl.rmSync(tmp, { force: true }); } catch { /* best effort: the error below is what is said */ }
+      throw new Error(`${file} could not be written (${(e && e.code) || (e && e.message) || 'error'})`);
+    }
+  };
+  return {
+    file,
+    has: (key) => read().includes(key),
+    mark: (key) => { const f = read(); if (!f.includes(key)) write([...f, key]); },
+    clear: (key) => { const f = read(); if (f.includes(key)) write(f.filter((k) => k !== key)); },
+  };
+}
+
 class Refusal extends Error {}
 function refuse(message) { throw new Refusal(message); }
 function listed(names) {
@@ -275,6 +318,7 @@ async function removeRecordedAgent(deps) {
     if (progress.unlinked.length) {
       text += ` Mako had already unlinked these links in the folder (their targets untouched): ${listed(progress.unlinked.map((u) => u.rel))}.`;
     }
+    if (progress.noteLeft) text += ` ${NOTE_LEFT_TEXT} (${progress.noteLeft})`;
     return { ok: false, error: text };
   }
 }
@@ -410,7 +454,7 @@ async function run({
   const noteKey = folderKey(recorded);
   let interrupted;
   try { interrupted = inProgress.has(noteKey) === true; }
-  catch (e) { refuse(`Not removed: Mako's record of removes in progress could not be read (${errorText(e)}).`); }
+  catch (e) { refuse(`Not removed: Mako's record of removes in progress could not be read (${errorText(e)}). It lists removes that never finished; if it is damaged, move it aside and press Remove again.`); }
   let note = '';
   if (interrupted) {
     let present = true;
@@ -421,8 +465,11 @@ async function run({
     try { stillListed = (listWorktrees(repoDir) || []).some((w) => folderKey(pathImpl.resolve(w.path)) === noteKey); } catch { stillListed = null; }
     if (!present && stillListed === false) {
       // Finished by hand: the folder is gone and Git no longer lists it, so the note goes.
-      try { inProgress.clear(noteKey); } catch { /* said below either way */ }
-      refuse(`Not removed: the folder ${recorded} no longer exists and Git no longer lists it, so there is nothing left to remove. (An earlier remove of it was interrupted; Mako has cleared its note of that.)`);
+      let clearError = null;
+      try { inProgress.clear(noteKey); } catch (e) { clearError = e; }
+      refuse(`Not removed: the folder ${recorded} no longer exists and Git no longer lists it, so there is nothing left to remove. (An earlier remove of it was interrupted; ${clearError
+        ? `Mako could not clear its note of that (${errorText(clearError)}), so the next Remove of it says this again.`
+        : 'Mako has cleared its note of that.'})`);
     }
     if (!present || !gitLink) {
       const links = present ? await linksOrNull(recorded, { fsImpl, pathImpl }) : [];
@@ -551,13 +598,16 @@ async function run({
   // part removed.
   try { inProgress.mark(noteKey); }
   catch (e) { refuse(`Not removed: Mako could not note that the remove started (${errorText(e)}).`); }
-  const clearNote = () => { try { inProgress.clear(noteKey); return true; } catch { return false; } };
+  // Returns null once cleared, else the store's reason (its file and error code), so it is said.
+  const clearNote = () => { try { inProgress.clear(noteKey); return null; } catch (e) { return errorText(e) || 'error'; } };
   try { await cutAndRemove(); }
   catch (e) {
-    if (!(e instanceof PartlyRemoved)) clearNote();
+    // A note that can't be cleared is said, so the next click's "interrupted" isn't a surprise (#817, item 6).
+    if (!(e instanceof PartlyRemoved)) { const why = clearNote(); if (why) progress.noteLeft = why; }
     throw e;
   }
-  if (!clearNote()) return { ok: true, worktree, note: 'Mako could not clear its note that this remove was in progress.' };
+  const why = clearNote();
+  if (why) return { ok: true, worktree, note: `Mako could not clear its note that this remove was in progress (${why}).` };
   return { ok: true, worktree };
 
   async function cutAndRemove() {
@@ -637,7 +687,7 @@ async function checkOld({
 }
 
 module.exports = {
-  MAX_UNMERGED_COMMITS, MAX_WALK_ENTRIES, MERGED_LIST_AGE_TEXT, INTERRUPTED_NOTE,
+  MAX_UNMERGED_COMMITS, MAX_WALK_ENTRIES, MERGED_LIST_AGE_TEXT, INTERRUPTED_NOTE, NOTE_LEFT_TEXT, makeRemovesInProgressStore,
   removeRecordedAgent, findLinks, walkTree, isStrictlyInside, checkNoLinkBetween, unlinkOnly, restoreLinks,
   checkNotHeld, isDisposableIgnored, lockedWorktrees, byHandSteps, checkOldAgentFolder, ignoredDigest,
 };
