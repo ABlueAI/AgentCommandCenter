@@ -67,6 +67,10 @@ function offerView(records, deps) {
         startedAt: r.startedAt,
         stoppedAt: r.stoppedAt,
         stopReason: r.stopReason,
+        // The model and effort it was started with (null: the defaults), so Resume and Start fresh
+        // pass them again. Older records have neither.
+        model: typeof r.model === 'string' ? r.model : null,
+        effort: typeof r.effort === 'string' ? r.effort : null,
         worktreeMissing: missing,
         mayBeExpired: now().getTime() - Date.parse(r.stoppedAt) > days * DAY_MS,
       };
