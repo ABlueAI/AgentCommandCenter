@@ -77,6 +77,13 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(!d.facts(hexPr({ checks: late, comments: [{ ...appended, updated_at: ago(45) }] }), NOW).reviewDone, 'an appended run naming the head still has to be edited in after the head arrived');
   assert(!d.facts(hexPr({ checks: late, comments: [{ ...twoRuns(HEX, OLD), created_at: ago(60), updated_at: ago(10) }] }), NOW).reviewDone, 'an edit never makes a comment whose newest run names another commit cover the head');
   assert(!d.facts(hexPr({ checks: late, comments: [{ ...review(60), updated_at: ago(10) }] }), NOW).reviewDone, 'a review naming no head is still timed by when it was posted, whatever its later edits');
+  // Review run 13 on 272d695: a newer comment naming the head leaves a MEDIUM open (posted 15 minutes
+  // ago); an older clean comment naming the head (posted 20 minutes ago) is edited later (5 minutes ago).
+  const openNewer = { ...named(15, HEX), body: `## Independent review (Opus)\n\nReviewed head: ${HEX}\n\nVerdict: 1 finding (0 critical, 0 high, 1 medium)` };
+  const cleanOlderEdited = { ...named(20, HEX), updated_at: ago(5) };
+  assert(!d.facts(hexPr({ checks: late, comments: [cleanOlderEdited, openNewer] }), NOW).reviewDone, 'an older clean comment edited after a newer one that leaves a MEDIUM open never hides that MEDIUM');
+  assert(!d.facts(hexPr({ checks: late, comments: [openNewer, cleanOlderEdited] }), NOW).reviewDone, 'the same, whatever order the comments are listed in');
+  assert(d.facts(hexPr({ checks: late, comments: [{ ...openNewer, created_at: ago(25) }, cleanOlderEdited] }), NOW).reviewDone, 'a clean comment posted after the one with the MEDIUM still closes the loop');
   assert(!d.mergeList({ open: [pr(2, { checks: late, comments: [review(60)], reactions: [thumb(60)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 2), 'a head pushed after the old passes is not on the Merge list');
   assert(d.mergeList({ open: [pr(3, { checks: late, comments: [review(10)], reactions: [thumb(10)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 3), 'the same PR with its passes after the push is on the Merge list');
   // Codex finding on 1de379a: CI re-run on the same head after its reviews. The latest runs started

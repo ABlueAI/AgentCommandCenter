@@ -165,7 +165,10 @@ function facts(pr, now) {
   // open, read as reviewLeavesNothingOpen below says (a "none open" line, clean counts, or a builder's
   // response answering each counted one). A review that found some and was never followed by a fix
   // push or such an answer keeps the PR on the work list (Codex finding on b9a0da0).
-  const newestReview = reviews.filter((c) => reviewTime(c) > head).sort((x, y) => reviewTime(y) - reviewTime(x))[0];
+  // The newest is the one posted last (`created_at`): the last edit only decides whether a comment
+  // counts as after the head, so an older clean comment edited later never hides a newer review that
+  // leaves a finding open (review run 13 on 272d695).
+  const newestReview = reviews.filter((c) => reviewTime(c) > head).sort((x, y) => (t(y.created_at) - t(x.created_at)) || (reviewTime(y) - reviewTime(x)))[0];
   const reviewDone = Boolean(newestReview) && reviewLeavesNothingOpen(newestReview.body || '');
   // Step 0 e: only an agent account's push or comment makes a PR "active"; a comment by ABlueAI is
   // Blue's go-ahead, not a reason to skip it, and a Codex review is not a worker on it (Mako main,
