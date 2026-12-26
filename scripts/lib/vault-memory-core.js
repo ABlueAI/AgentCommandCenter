@@ -167,14 +167,21 @@ function isKey(key) {
 }
 
 // A project's folder name: one path part, no "..", so a project folder is never inside another.
+// Windows rewrites some names (#808): a trailing dot is dropped ("Mako." is the folder "Mako"),
+// and the device names (CON, PRN, AUX, NUL, COM0 to COM9, LPT0 to LPT9), with or without an
+// extension, name no folder at all. Such a project would land in another project's folder, or
+// nowhere, so it is refused on every PC.
+const WINDOWS_DEVICE_RE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
+
 function isProject(name) {
-  return PROJECT_RE.test(String(name)) && !String(name).includes('..');
+  const n = String(name);
+  return PROJECT_RE.test(n) && !n.includes('..') && !n.endsWith('.') && !WINDOWS_DEVICE_RE.test(n);
 }
 
 // The project a note belongs to: the one given, else the PR's repository name.
 function projectFor({ project, pr }) {
   if (project !== undefined && project !== null && project !== '') {
-    if (!isProject(project)) throw new Error('A project name may use letters, digits, ".", "_" and "-" only (at most 64, no "..").');
+    if (!isProject(project)) throw new Error('A project name may use letters, digits, ".", "_" and "-" only (at most 64, no "..", no "." at the end, and not a Windows device name such as CON or NUL).');
     return String(project);
   }
   const p = pr ? parsePrUrl(pr) : null;

@@ -13,7 +13,7 @@ is S48 in [docs/PLAN-1.1.md](PLAN-1.1.md), and the open-source record is
 |---|---|---|
 | **Task note** (`node scripts/vault-memory.js note`) | The PC where an agent finished a task | Pulls, then writes one note per finished task to its project's `Mako/Projects/<project>/Tasks/<year-month>/`. The note is keyed by the task's PR (or `--task <id>`), so running it again updates the same note, and it replaces a note the tidy wrote for that PR. It then commits that file, pulls with rebase and pushes. |
 | **Nightly tidy** (`tidy`, scheduled task "Mako vault tidy", 02:17) | H1 | Pulls the vault. Writes a note for every PR merged in the configured repositories that has none yet (each repository keeps its own place); this covers cloud sessions, which don't write to the vault. Rebuilds each project's `Memory.md`, `Decisions.md` and `Handoff.md` from that project's notes only. Writes `Mako/System/Nightly/<date>.md`. Commits `Mako/` and pushes. |
-| **Morning check** (`check`, scheduled task "Mako vault check", 07:43) | H1, and the PC Blue edits the vault on (it reads the report the sync pulled), so a failed night toasts on the PC he uses | Fails if today's nightly report is missing, failed, or couldn't be pushed. On a PC whose sync hasn't pulled the report yet (after a night asleep, the check and the sync start together on waking), it fetches and reads the report from the vault repository instead, without changing the PC's files or branch; a fetch that fails says so, never "the tidy didn't run" (issue #812). |
+| **Morning check** (`check`, scheduled task "Mako vault check", 07:43) | H1, and the PC Blue edits the vault on (it reads the report the sync pulled), so a failed night toasts on the PC he uses | Fails if today's nightly report is missing, failed, or couldn't be pushed. On a PC whose sync hasn't pulled the report yet (after a night asleep, the check and the sync start together on waking), it fetches and reads the report from the vault repository instead, without changing the PC's files or branch; a fetch that fails says so, never "the tidy didn't run" (issue #812). A failed fetch is tried again every 15 seconds for about 2 minutes, for a laptop that wakes before its Wi-Fi is up; if it still fails, the check exits 4 and the toast says "couldn't check last night's tidy", not "missing or failed". |
 | **Sync** (`sync`, scheduled task "Mako vault sync", every 15 minutes and at sign-in) | The PC Blue edits the vault on | Commits every changed text note under `Mako/` (`.md`, `.canvas`, `.base`, `.json`, `.jsonl`, `.txt`) and the vault's own files (`AGENTS.md`, `CLAUDE.md`, `.gitignore`; S13's `Mako index.md` stays local, since it links private notes), pulls with rebase only when the remote has something new, and pushes, so his edits there reach H1 and the cloud. Nothing else is ever committed: his private notes, every picture, video and other file, and `Mako/Briefs/` and `Mako/Summaries/` stay on his PCs, and the sync says how many files it left out. |
 | **Recall** (`recall <words> --project <name>`) | Any PC, or a cloud session's read-only clone | Keyword search over `Mako/Shared/` and that one project's folder, never another project's or anything outside `Mako/`: every word must match, and results are ranked by how often the words appear, then newest first. A search with no hit is logged as a *recall miss*. |
 | **Scan** (`scan`) | Before a vault's first commit | Lists files under `Mako/` and the vault's own files that look like they hold a credential, reading every file in full (binary and UTF-16 ones too). |
@@ -52,7 +52,9 @@ everything else                              Blue's private notes: never committ
 ```
 
 A project's name is its folder name: letters, digits, `.`, `_` and `-`, at most 64, one path
-part. A note with a PR goes in the project named after the PR's repository (`AgentCommandCenter`),
+part, never ending in `.` and never a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to
+`COM9`, `LPT0` to `LPT9`, with or without an extension), since Windows would put such a folder
+somewhere else or nowhere. A note with a PR goes in the project named after the PR's repository (`AgentCommandCenter`),
 unless the config's `projects` map names another folder for that repository (for example
 `{"ABlueAI/AgentCommandCenter": "Mako"}`, in each PC's `vault-memory.json`, so set it the same on
 every PC), or the note gives `--project`. The tidy and an agent's note use the same rule. A note without a PR
@@ -159,7 +161,7 @@ Failures are never silent:
   wrapper (`scripts/vault-memory-task.ps1`) shows a toast. Task Scheduler's "Last Run Result" is
   non-zero.
 - **A missed night** is found two ways. The 07:43 check toasts if today's report is missing or
-  failed. The next tidy also reports a night with no report as a problem, once, and lists it after
+  failed (or, with a separate toast, if it couldn't reach the vault repository to look). The next tidy also reports a night with no report as a problem, once, and lists it after
   that as an earlier gap. A merged PR whose note can't be written is reported the same way: once
   as a problem, then as already reported.
 - **Each logged failure and recall miss is reported once.** The tidy counts the lines of each
@@ -187,6 +189,10 @@ Toasts carry fixed text only, never a path, a title or vault text.
   the PC's newer copy and delete it. The fix the message gives is `git reset --soft @{u}`, which
   keeps the files on the PC. A pull may bring in the removal of a non-note file once this clone's
   own HEAD no longer has it, so another PC can take one out of the vault repository.
+- **Replace refs.** A replace ref (`git replace`) makes git show one file's contents in place of
+  another's, so the scan could read a clean stand-in while the push sends the real file. Every git
+  `scripts/vault-memory.js` starts reads the stored objects themselves (`GIT_NO_REPLACE_OBJECTS=1`),
+  so the scan reads what the push sends (issue #895).
 - **A file taken out here that the vault repository still holds.** If a file was taken out of this
   clone (`git rm --cached`) but the remote still holds it and has new commits, a pull would check
   the remote's copy out over the PC's newer one and then delete it. The pull is refused while such
@@ -198,10 +204,15 @@ Toasts carry fixed text only, never a path, a title or vault text.
 - **Incoming changes to what runs.** Before any pull, the scripts fetch and list what would come
   in. If any of it touches a Git file (`.gitignore`, `.gitattributes` or `.gitmodules`) under
   `Mako/`, or the vault's own top-level `AGENTS.md`, `CLAUDE.md` or `.gitignore`, nothing is
-  pulled, the run fails and Blue is told. Only Blue changes those files, so a change to one
-  arriving from GitHub is checked by him first: if it is his own, he runs
-  `git pull --rebase --autostash` in the vault once by hand (BLUE-CHECKLIST.md step 56, "Refused
-  to pull"). That hand pull is only for those files.
+  pulled, the run fails and Blue is told. A Git file under `Mako/` is also a file the sync never
+  carries ("File types" below), so it is refused as one first and is removed from `mako-vault`,
+  never pulled by hand. Only Blue changes the top-level files, so a change to one arriving from
+  GitHub is checked by him first: if it is his own, he runs the
+  `git rebase --autostash <commit>` the message gives, in the vault, once by hand
+  (BLUE-CHECKLIST.md step 56, "Refused to pull"). This check runs after every other guard on the
+  pull, and the message names the very commit they all passed, so the hand step takes in nothing
+  they haven't checked; a plain `git pull` would fetch again and skip them. It is only for those
+  files.
 - **Incoming files outside `Mako/`.** A pull that would bring in any file outside `Mako/` and the
   vault's own files (`.obsidian/`, where Obsidian runs community plug-ins, `.gitattributes` and
   `.gitmodules` included) is refused the same way, before anything is pulled. Blue's private
@@ -223,7 +234,13 @@ Toasts carry fixed text only, never a path, a title or vault text.
 - **Links.** A pull that would bring in a symbolic link or a submodule is refused before anything
   is pulled, and every file the scripts write is checked first: if any folder on the way, or the
   file itself, is a link, the write is refused and Blue is told. A link could otherwise send a
-  note onto his private notes or anywhere on the PC. Remove the link from `mako-vault`.
+  note onto his private notes or anywhere on the PC. Remove the link from `mako-vault`. A link
+  already in the vault folder on a PC (one made by hand or by an app, never committed) is refused
+  too: the sync won't scan or stage a changed note that is or goes through one ("Refused to
+  sync: ... are or go through a link"), a pull won't bring a file in through one ("go through a
+  link already in the vault folder on this PC"), and the tidy won't read its state or logs
+  through one. Each run refuses again until Blue removes that link from the vault folder on that
+  PC; nothing in `mako-vault` needs changing.
 - **Where the vault can be.** The vault must be the top of a Git clone. The scripts refuse a
   folder inside this public repository, and a clone whose remote is this repository; every
   `scripts/vault-memory.js` run also refuses a clone with any remote URL (fetch or push, on any

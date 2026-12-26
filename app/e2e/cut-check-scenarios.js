@@ -1173,6 +1173,95 @@ const SCENARIOS = [
       ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
     },
   },
+  // S74 (Blue, 2026-12-22, on #674: "build them in a new PR"; his most-clicked controls with no
+  // real-window test): hide and show the shark. The brain tab's shark draws only while that tab is
+  // showing and the window is visible (app.js startShark, brief 3.6). Here the tabs are clicked for
+  // real and Settings is opened: the shark's clock counts every frame it draws, so a
+  // hidden shark that keeps drawing (a GPU cost Blue never sees) or a shown one that stays still
+  // (a blank stage) fails. The frame counts are read from the clock's own state(); the rule (no
+  // frame while hidden, frames again once shown) is written out here, not read from shark-shape.js.
+  // Not covered: a real GPU (CI draws with Chromium's software WebGL), reduced motion (one still
+  // frame per state; shark-shape.test.js covers it with no window), and a minimized window: on
+  // Windows CI (#905's first run) a real minimize left document.hidden false and the shark still
+  // drew, so that check waits for the app fix (issue #906).
+  {
+    id: 'shark-hide-and-show',
+    steps: [],
+    rows: ['S74'],
+    title: 'hide and show the shark by real clicks: it draws on the brain tab, stops on the control room and in Settings, and draws again each time it shows (S74)',
+    async run(ctx) {
+      const repo = ctx.repo('alpha');
+      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo });
+      // Long enough for a 30 fps clock to draw several frames even on a slow software-GL runner.
+      const WATCH_MS = 1500;
+      const MIN_FRAMES_SHOWN = 3;
+      const m = await ctx.launch({ softwareGl: true });
+      const clock = () => m.page.evaluate(() => {
+        // `sharkClock` is app.js's top-level binding; null until the brain tab first shows.
+        const c = typeof sharkClock !== 'undefined' && sharkClock ? sharkClock.state() : null;
+        const canvas = document.querySelector('.mk-shark-canvas');
+        return {
+          clock: c,
+          hidden: document.hidden,
+          tab: document.documentElement.getAttribute('data-mako-tab'),
+          canvasShown: !!canvas && canvas.offsetParent !== null,
+          reduced: !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches),
+        };
+      });
+      const watch = async () => {
+        const a = await clock();
+        await new Promise((r) => setTimeout(r, WATCH_MS));
+        const b = await clock();
+        const drawn = a.clock && b.clock ? b.clock.frames - a.clock.frames : null;
+        return { drawn, before: a, after: b };
+      };
+      const detail = (w) => JSON.stringify({ drawn: w.drawn, after: w.after });
+      const drawing = (w) => typeof w.drawn === 'number' && w.drawn >= MIN_FRAMES_SHOWN && w.after.clock.running === true && !w.after.clock.failed;
+      const still = (w) => w.drawn === 0 && w.after.clock && w.after.clock.running === false && !w.after.clock.failed;
+
+      const first = await clock();
+      ctx.check('it opens on the control room, and the shark has not started (no WebGL until the brain tab shows)', first.tab === 'control' && first.clock === null, JSON.stringify(first));
+
+      await m.page.click('#makoTab-brain');
+      const started = await m.waitFor(() => typeof sharkClock !== 'undefined' && !!sharkClock, null, 'the shark clock', STEP_MS)
+        .then(() => true, () => false);
+      const startNote = started ? '' : await m.page.evaluate(() => (document.querySelector('.mk-shark-note, [data-mako-shark-note]') || {}).textContent || '');
+      ctx.check('clicking the brain tab starts the shark (the renderer drew with software WebGL)', started, startNote || (await m.log()).slice(-400));
+      if (!started) return;
+      const reduced = (await clock()).reduced;
+      ctx.check('the runner does not ask for reduced motion (that holds the shark still on purpose)', reduced === false, String(reduced));
+      if (reduced) return;
+      const w1 = await watch();
+      ctx.check(`on the brain tab the shark draws (at least ${MIN_FRAMES_SHOWN} frames in ${WATCH_MS} ms) and its canvas shows`, drawing(w1) && w1.after.canvasShown, detail(w1));
+
+      await m.page.click('#makoTab-control');
+      await m.waitFor(() => document.documentElement.getAttribute('data-mako-tab') === 'control', null, 'the control room');
+      const w2 = await watch();
+      ctx.check(`on the control room the shark draws nothing (0 frames in ${WATCH_MS} ms) and its clock is stopped`, still(w2), detail(w2));
+
+      await m.page.click('#makoTab-brain');
+      await m.waitFor(() => document.documentElement.getAttribute('data-mako-tab') === 'brain', null, 'the brain tab again');
+      const w3 = await watch();
+      ctx.check('back on the brain tab it draws again', drawing(w3) && w3.after.canvasShown, detail(w3));
+
+      await m.page.click('#makoSettingsOpen');
+      await m.waitFor(() => { const s = document.getElementById('makoSettings'); return !!s && !s.hidden; }, null, 'the Settings page')
+        .catch(() => { /* the check below says what it saw */ });
+      const w4 = await watch();
+      ctx.check('with the Settings page open the shark draws nothing', still(w4), detail(w4));
+      await m.page.click('#makoTab-brain');
+      await m.waitFor(() => { const s = document.getElementById('makoSettings'); return !s || s.hidden; }, null, 'Settings closed by the brain tab')
+        .catch(() => { /* the check below says what it saw */ });
+      const w5 = await watch();
+      ctx.check('clicking the brain tab from Settings shows the shark drawing again', drawing(w5) && w5.after.canvasShown, detail(w5));
+
+      const sharkLines = (await m.log()).split(/\r?\n/).filter((l) => /^\[shark\] REFUSED/.test(l));
+      ctx.check('no "[shark] REFUSED" line in Logs', sharkLines.length === 0, sharkLines.join(' | '));
+      const errs = await mainErrors(m);
+      ctx.check('no [main error] line in Logs (beyond the ones the harness expects)', errs.length === 0, errs.join(' | '));
+      ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
+    },
+  },
 ];
 
 module.exports = { SCENARIOS, EXPECTED_LEVEL_ARGS, EXPECTED_MAIN_ERRORS, NO_PR_DATA, EXPECTED_BUNDLE, EXPECTED_ROUTINES_URL, sessionRecord, stubOpenExternal, openView, mainErrors };
