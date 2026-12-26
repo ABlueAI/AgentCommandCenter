@@ -4500,6 +4500,13 @@ async function runClaudeVideoInPane(id, url, focus, settings) {
   try {
     const result = await cc.claudeVideoScoutRun({ id, url, focus, settings });
     writeClaudeVideoPane(id, result.ok ? '\n' + result.report : `Claude Video Scout refused: ${result.error}`);
+    // Item 3e: the parts that finished before a later part failed, marked incomplete in their text.
+    if (!result.ok && typeof result.partial === 'string' && result.partial) writeClaudeVideoPane(id, '\n' + result.partial);
+    if (result.saved) {
+      writeClaudeVideoPane(id, result.saved.ok
+        ? (result.ok ? 'Saved to the Library.' : 'Saved to the Library as a failed run.')
+        : `Not saved to the Library: ${result.saved.error}`);
+    }
   } catch {
     writeClaudeVideoPane(id, 'Claude Video Scout could not communicate with Mako.');
   }
