@@ -95,6 +95,18 @@ process.stdout.write('\ntasks: states, stall watch, usage stop\n');
   eq(B.buildTask(pane('pty3', 'turn ended'), NOW).state, 'ended', 'turn ended');
   eq([B.buildTask(pane('pty4', 'unknown'), NOW).state, B.buildTask(pane('pty4', 'unknown'), NOW).word], ['idle', 'Status unknown'], 'unknown is queued grey, with its own word, never working');
   eq(B.buildTask(pane('pty5', 'exited'), NOW).state, 'exited', 'exited leaves the stage');
+  // S80 (D-161 follow-up 1): a fixture receipt with outcome `failed` shows "Failed" on its node, never "Turn ended".
+  {
+    const f = B.buildTask(pane('pty6', 'turn ended', { receiptOutcome: 'failed' }), NOW);
+    eq([f.state, f.word, f.receiptFailed], ['ended', 'Failed', true], 'a turn that ended with a failed receipt shows Failed, never Turn ended');
+    eq(B.buildTask(pane('pty6', 'turn ended', { receiptOutcome: 'done' }), NOW).word, 'Turn ended', 'a done receipt keeps Turn ended');
+    eq(B.buildTask(pane('pty6', 'turn ended'), NOW).word, 'Turn ended', 'no receipt keeps Turn ended');
+    eq(B.buildTask(pane('pty6', 'turn ended', { receiptOutcome: 'FAILED' }), NOW).word, 'Turn ended', 'only the exact contract value counts');
+    const w = B.buildTask(pane('pty6', 'working', { receiptOutcome: 'failed' }), NOW);
+    eq([w.state, w.word, w.receiptFailed], ['working', 'Working', undefined], 'an earlier turn\'s failed receipt never marks a pane that is working again');
+    const h = B.buildTask(pane('pty6', 'turn ended', { receiptOutcome: 'failed', held: true }), NOW);
+    eq([h.state, h.word], ['held', 'Held by Blue'], 'Held by Blue still wins over a failed turn');
+  }
   eq([B.buildTask(pane('pty6', 'failed'), NOW).state, B.buildTask(pane('pty6', 'failed'), NOW).word], ['needs', 'Failed'], 'failed needs you');
   eq(B.buildTask(pane('pty7', 'working', { held: true }), NOW).state, 'held', 'held by Blue');
   eq(B.buildTask({ title: 'no id' }, NOW), null, 'no id: no task');
@@ -206,6 +218,89 @@ process.stdout.write('\nurgency order and layout: higher = more urgent\n');
   assert(placed.every((p) => p.x < 0.4 || p.x > 0.6), 'the middle stays clear for the shark');
 }
 
+process.stdout.write('\nissue #873: every node is drawn inside the stage, and none covers another\n');
+{
+  const G = B.NODE_GAP;
+  eq(G, 8, 'nodes in a row keep an 8-pixel gap');
+  // Codex on #883: three 220-pixel nodes in one row of an 800-pixel stage (x 0.06, 0.62 and 0.94).
+  const three = B.packRow([{ c: 48, w: 220 }, { c: 496, w: 220 }, { c: 752, w: 220 }], 800, G);
+  eq(three, [0, 352, 580], 'three wide nodes in a row: inside the stage and apart (0..220, 352..572, 580..800)');
+  eq(B.packRow([{ c: 300, w: 100 }, { c: 500, w: 100 }], 800, G), [250, 450], 'nodes clear of the edges and of each other stay centred where they were');
+  eq(B.packRow([{ c: 400, w: 1000 }], 500, G), [0], 'a node wider than the stage starts at its left edge (the CSS caps it at 220 pixels)');
+  eq(B.packRow([{ c: NaN, w: 100 }], 500, G), [200], 'no centre: in the middle, never NaN in the style');
+  eq(B.packRow([], 500, G), [], 'an empty row');
+  // Every row the layout makes, at stage widths from 300 to 1100 pixels and node widths up to the
+  // CSS's 220: each node inside the stage, and no two overlapping while the row fits at all.
+  const mk = (n, state) => Array.from({ length: n }, (_, i) => B.buildTask(pane(`n${state}${i}`, state), NOW));
+  const sets = [mk(2, 'working'), mk(1, 'attention'), mk(3, 'working'), [...mk(4, 'working'), ...mk(4, 'attention')], mk(8, 'working'), [...mk(3, 'idle'), ...mk(2, 'turn ended'), ...mk(3, 'working')]];
+  const check = (pack) => {
+    const bad = [];
+    let checked = 0;
+    for (const tasks of sets) {
+      const rows = new Map();
+      for (const p of B.layoutItems(B.stageItems(tasks, 'repo', null))) { if (!rows.has(p.y)) rows.set(p.y, []); rows.get(p.y).push(p); }
+      for (const row of rows.values()) {
+        row.sort((x, y) => x.x - y.x);
+        for (const W of [300, 526, 800, 1100]) {
+          for (const w of [60, 176, 220]) {
+            const lefts = pack(row.map((p) => ({ c: p.x * W, w })), W);
+            const fits = row.length * w + (row.length - 1) * G <= W;
+            lefts.forEach((l, i) => {
+              checked += 1;
+              if (l < -0.01 || l + w > W + 0.01) bad.push(`${row.length} in a row, node ${i} of width ${w} on ${W}: ${l.toFixed(1)}..${(l + w).toFixed(1)}`);
+              if (fits && i && l < lefts[i - 1] + w - 0.01) bad.push(`${row.length} in a row on ${W}, width ${w}: node ${i} overlaps node ${i - 1}`);
+              if (!fits && i && !(l > lefts[i - 1] + 0.01)) bad.push(`${row.length} in a row on ${W}, width ${w}: node ${i} lies wholly under node ${i - 1}`);
+            });
+          }
+        }
+      }
+    }
+    return { bad, checked };
+  };
+  const now = check((items, W) => B.packRow(items, W, G));
+  eq(now.checked, 360, 'every node of every row was checked (30 tasks, 4 stage widths, 3 node widths)');
+  eq(now.bad, [], 'no node reaches past the stage, none overlaps its neighbour in a row that fits, and in one that does not each starts right of the one before');
+  // Review run 3 on #883: a row wider than the stage spreads its overlap evenly, never stacking
+  // nodes at the same left (4 x 176 pixels on 526 used to give 0, 0, 166, 350).
+  const spread = (n, w, W) => B.packRow(Array.from({ length: n }, (_, k) => { const f = k / (n - 1); return { c: (f < 0.5 ? 0.06 + f * 0.68 : 0.62 + (f - 0.5) * 0.64) * W, w }; }), W, G).map((x) => Math.round(x * 10) / 10);
+  eq(spread(4, 176, 526), [0, 116.7, 233.3, 350], 'four 176-pixel nodes on 526: the overlap is spread evenly, each node inside');
+  const mixed = B.packRow([{ c: 31.6, w: 60 }, { c: 151, w: 220 }, { c: 382.4, w: 220 }, { c: 494.4, w: 220 }], 526, G);
+  assert(mixed.every((l, i) => l >= 0 && l + [60, 220, 220, 220][i] <= 526.01 && (!i || l > mixed[i - 1] + 0.01)), `mixed widths 60, 220, 220, 220 on 526: each left strictly greater than the one before, all inside (${mixed.map((x) => x.toFixed(1)).join(', ')})`);
+  assert(mixed[1] >= 60 * 0.4, 'and the narrow first node keeps part of itself uncovered');
+  // Review run 5 on #883: any widths from 60 to 220 pixels, 2 to 8 nodes, on 300 to 1100 pixels
+  // (a fixed seed, so the check is the same every run).
+  let seed = 873;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const rows = [[[220, 220, 220, 60, 220, 60], 526]];
+  for (let k = 0; k < 400; k++) { const m = 2 + Math.floor(rnd() * 7); rows.push([Array.from({ length: m }, () => 60 + Math.floor(rnd() * 161)), 300 + Math.floor(rnd() * 801)]); }
+  const badRows = [];
+  for (const [ws, W] of rows) {
+    const ls = B.packRow(ws.map((wi, i) => ({ c: ((i + 0.5) / ws.length) * W, w: wi })), W, G);
+    if (!ls.every((l, i) => l >= -0.01 && l + ws[i] <= W + 0.01 && (!i || l > ls[i - 1] + 0.01))) badRows.push(`${ws.join('/')} on ${W}: ${ls.map((x) => x.toFixed(1)).join(', ')}`);
+  }
+  eq(badRows, [], 'any widths (401 rows, 6 x 220/220/220/60/220/60 on 526 included): each left strictly greater than the one before, every node inside the stage');
+  const eight = spread(8, 220, 526);
+  assert(eight.every((l, i) => l >= 0 && l + 220 <= 526.01 && (!i || l > eight[i - 1])), `eight 220-pixel nodes on 526: each left strictly greater than the one before, all inside (${eight.join(', ')})`);
+  const old = check((items) => items.map((it) => it.c - it.w / 2));
+  assert(old.checked === 360 && old.bad.some((x) => /\.\.\d/.test(x) && !/overlaps/.test(x)), `the same check fails on the old centring (${old.bad.length} problems, e.g. ${old.bad[0]})`);
+  // The E2E check on #883: a row too wide for the stage narrows its nodes to an equal share instead
+  // of overlapping them, so each node's centre is its own.
+  eq(B.fitWidth(3, 526, G), 170, 'three nodes on 526 pixels: 170 each ((526 - 2 x 8) / 3)');
+  eq(B.fitWidth(4, 526, G), 125, 'four on 526: 125 each, rounded down (125.5)');
+  eq(B.fitWidth(1, 300, G), 300, 'one node: the whole stage');
+  eq(B.fitWidth(0, 300, G), 300, 'no count reads as one, never a division by zero');
+  eq(B.fitWidth(50, 100, G), 0, 'never below zero');
+  for (const [n, W] of [[2, 300], [3, 526], [4, 526], [8, 1100], [6, 800]]) {
+    const fw = B.fitWidth(n, W, G);
+    const ls = B.packRow(Array.from({ length: n }, (_, i) => ({ c: ((i + 0.5) / n) * W, w: fw })), W, G);
+    assert(ls.every((l, i) => l >= 0 && l + fw <= W + 0.01 && (!i || l >= ls[i - 1] + fw + G - 0.01)), `${n} nodes narrowed to ${fw} on ${W}: inside the stage and apart (${ls.map((x) => x.toFixed(1)).join(', ')})`);
+  }
+  const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
+  assert(/\.mk-node \{[^}]*max-width: 220px; overflow: hidden;/.test(css) && /\.mk-node > \* \{ min-width: 0; \}/.test(css), 'a narrowed node clips its own text (no line spills onto a neighbour or catches its clicks)');
+  assert(/\.mk-node \{[^}]*width: max-content; max-width: 220px;/.test(css), 'a node is as wide as its label (up to 220 pixels), not squeezed by its place near the right edge');
+  assert(/\.mk-node \{[^}]*transition-property: background-color, color, border-color;/.test(css), 'a node never slides when it is packed: only its colours transition, not left or transform (the global button transition would)');
+}
+
 process.stdout.write('\nmore than 8 tasks: groups, fan out, no grouping\n');
 {
   const many = [];
@@ -312,6 +407,18 @@ process.stdout.write('\nIn-focus mapping\n');
   eq([B.focusState(perm), B.focusState(q), B.focusState(B.buildTask(pane('w', 'working'), NOW)), B.focusState(B.buildTask(pane('e', 'turn ended'), NOW))], ['permission', 'question', 'working', 'finished'], 'each task maps to one of the card\'s four states');
   eq(B.focusTask(q, NOW).answers.map((a) => a.id), ['opt-1', 'opt-2', 'opt-3'], 'question answers become opt-<n> ids the card accepts');
   assert(/waiting 5 min · asks Do you want to proceed\?$/.test(B.hoverLine(perm)), 'hover: title · state waiting n min · asks the question');
+  // #872: a queued or status-unknown pane is not shown as Working on the In-focus card.
+  const idle = B.focusTask(B.buildTask(pane('i1', 'idle'), NOW), NOW);
+  eq([idle.state, idle.queued, idle.word], ['working', true, 'Queued'], 'a queued pane: working layout, chip "Queued"');
+  const unk = B.focusTask(B.buildTask(pane('u1', 'unknown'), NOW), NOW);
+  eq([unk.state, unk.queued, unk.word], ['working', true, 'Status unknown'], 'a status-unknown pane: chip "Status unknown"');
+  const odd = B.focusTask(B.buildTask(pane('u2', 'weird-state'), NOW), NOW);
+  eq([odd.queued, odd.word], [true, 'Status unknown'], 'an unrecognised status: chip "Status unknown"');
+  const reset = B.focusTask(B.buildTask(pane('r1', 'idle', { usageResetAt: NOW + 30 * MIN }), NOW), NOW);
+  assert(reset.queued === true && /^Waiting for reset at /.test(reset.word), 'a queued pane waiting for its usage reset: chip "Waiting for reset at ..."');
+  const work = B.focusTask(B.buildTask(pane('w2', 'working'), NOW), NOW);
+  eq([work.state, work.queued, work.word], ['working', false, ''], 'a working pane still says Working');
+  eq([B.focusTask(perm, NOW).queued, B.focusTask(B.buildTask(pane('e2', 'turn ended'), NOW), NOW).queued], [false, false], 'needs-you and finished tasks are never queued');
 }
 
 // ---- DOM ------------------------------------------------------------------------------------------
@@ -369,6 +476,12 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
 
   push();
   eq(byAttr(host, 'data-task', 'pty3').filter((n) => n.className.includes('mk-node')).length, 1, 'one node per live pane');
+  {
+    // With no layout (this fake DOM has no sizes) the CSS centring stands: each node on its point.
+    const drawn = host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task']);
+    assert(drawn.length > 0 && drawn.every((n) => /%$/.test(n.style.left) && /%$/.test(n.style.top) && n.style.transform === undefined),
+      'issue #873: with no measured stage, every node keeps its point and the CSS centring');
+  }
   eq(byId(host, 'makoStageCounts').textContent, 'Waiting on you 2 · On agents 1 · Ready 0', 'the counts line');
   const lineKinds = byId(host, 'makoStageLines').children.map((l) => l.attrs['data-line']).sort();
   eq(lineKinds, ['needs', 'needs', 'working'], 'a line from the shark to every node that isn\'t queued');
@@ -511,6 +624,54 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     eq(!!nodeOf('pty2').focused, true, 'Enter moves keyboard focus to the match');
     findBox.fire('keydown', { key: 'Escape', preventDefault() {} });
     eq([findBox.value, status()], ['', ''], 'Escape in the box clears the search');
+    // #876: a word typed before the pane that prints it is read: the next read updates the find line.
+    eq(stage.find('harbour'), [], 'a word no pane shows yet finds nothing');
+    assert(/^No task matches/.test(status()), 'and the find line says so');
+    stage.update([live.pty1, Object.assign({}, live.pty2, { lines: ['Shopping at the harbour store'] }), live.pty3]);
+    eq(stage.state().findHits, ['pty2'], 'the next read marks the pane that now prints the word');
+    eq([status(), stage.state().focusId], ['1 found; showing Pick a store', 'pty2'], 'and the find line names it, with the node in focus');
+    stage.update([live.pty1, Object.assign({}, live.pty2, { lines: ['Shopping at the harbour store'] }), live.pty3]);
+    eq(status(), '1 found; showing Pick a store', 'a read with the same matches leaves the line as it is');
+    stage.update([live.pty1, live.pty2, live.pty3]);
+    assert(/^No task matches/.test(status()) && stage.state().findHits.length === 0, 'when the word goes away, the line says no match again');
+    // #887 review run 1: the focus moves to a new match from another node, stays on a live match,
+    // a matching pane that closes changes the line, and a notice survives a read with the same matches.
+    const harbour = (p, text) => Object.assign({}, p, { lines: [text] });
+    stage.focusTask('pty3');
+    eq(stage.find('harbour'), [], 'with the focus on another node, the word finds nothing yet');
+    stage.update([live.pty1, harbour(live.pty2, 'Shopping at the harbour store'), live.pty3]);
+    eq([stage.state().findHits, stage.state().focusId], [['pty2'], 'pty3'], 'a read marks the new match but leaves the focus on the node Blue clicked');
+    eq(status(), '1 found: Pick a store; press Enter in the box to show it', 'and the find line names the match without saying it is shown');
+    findBox.value = 'harbour';
+    findBox.fire('keydown', { key: 'Enter', preventDefault() {} });
+    eq(stage.state().focusId, 'pty2', 'Enter in the box still moves the focus to the match');
+    stage.focusTask('pty1');
+    findBox.fire('input');
+    eq(stage.state().focusId, 'pty2', 'typing in the box still moves the focus to the match');
+    findBox.value = '';
+    // With nothing in focus, a read may put the first live match in focus.
+    stage.find('');
+    stage.update([live.pty1, live.pty2, live.pty3]);
+    stage.focusTask(null);
+    eq(stage.find('harbour'), [], 'with nothing in focus, the word finds nothing yet');
+    stage.update([live.pty1, harbour(live.pty2, 'Shopping at the harbour store'), live.pty3]);
+    eq([stage.state().focusId, status()], ['pty2', '1 found; showing Pick a store'], 'with nothing in focus, the read puts the new match in focus');
+    stage.update([live.pty1, harbour(live.pty2, 'Shopping at the harbour store'), harbour(live.pty3, 'Building the harbour page')]);
+    eq(stage.state().findHits.slice().sort(), ['pty2', 'pty3'], 'a second pane that prints the word joins the matches');
+    eq([stage.state().focusId, status()], ['pty2', '2 found; showing Pick a store'], 'and the focus stays on the live match it was on');
+    const permNow = cardOf('permission');
+    assert(permNow, 'a permission card is still on the stage for the notice check');
+    permNow.all((n) => n.attrs['data-action'] === 'deny')[0].click();
+    assert(/^Not sent: not-blue/.test(status()), 'a refused click puts its notice on the find line');
+    stage.update([live.pty1, harbour(live.pty2, 'Shopping at the harbour store'), harbour(live.pty3, 'Building the harbour page')]);
+    assert(/^Not sent: not-blue/.test(status()), 'a read with the same matches leaves the notice in place');
+    stage.update([live.pty1, harbour(live.pty3, 'Building the harbour page')]);
+    eq([stage.state().focusId, status()], ['pty3', '2 found; showing Build the stage'], 'when the shown match closes, the line and the focus move to the live one');
+    stage.update([live.pty1]);
+    eq(stage.state().findHits.slice().sort(), ['pty2', 'pty3'], 'closed panes stay found');
+    assert(/^2 found, all finished: /.test(status()), 'and with every match closed, the line says "all finished", not "showing"');
+    stage.update([live.pty1, live.pty2, live.pty3]);
+    stage.find('');
 
     // Pause freezes the view, not the agents, and its cards send nothing.
     byId(host, 'makoStagePause').click();
@@ -569,6 +730,59 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
   threw = '';
   try { B.createBrainStage({ doc, host, onKeys: () => {}, onOpenPane: () => {} }); } catch (e) { threw = e.message; }
   eq(threw, 'brain-stage: in-focus-card-missing', 'no In-focus card module: refuses to mount');
+}
+
+process.stdout.write('\nThe stage view: hide the shark, keep its stars and glow, or only its stars (Blue, 2026-12-19 and 2026-12-23)\n');
+{
+  eq(B.SHARK_VIEWS.map((v) => [v.value, v.label]), [['shark', 'Shark, stars and glow'], ['glow', 'Stars and glow'], ['stars', 'Stars only']], 'three choices, in plain words');
+  eq(B.sharkViewShow('shark'), { shark: true, glow: true, stars: true }, 'the shark: every layer');
+  eq(B.sharkViewShow('glow'), { shark: false, glow: true, stars: true }, 'stars and glow: the shark hidden');
+  eq(B.sharkViewShow('stars'), { shark: false, glow: false, stars: true }, 'stars only: the shark and the glow hidden');
+  eq(B.sharkViewShow('none'), null, 'anything else has no switches');
+  eq(B.normalizeSharkView(undefined), { view: 'shark', fellBack: false }, 'nothing saved: the shark, with no complaint');
+  eq(B.normalizeSharkView('stars'), { view: 'stars', fellBack: false }, 'a saved choice is kept');
+  eq(B.normalizeSharkView('hidden'), { view: 'shark', fellBack: true }, 'an unknown saved value falls back to the shark, and says so');
+  const host = new Node('div');
+  const logs = [];
+  const picked = [];
+  let shark = 0;
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+    onShark: () => { shark += 1; },
+    sharkView: 'stars', onSharkView: (v) => picked.push(v),
+  });
+  const sel = byId(host, 'makoStageLook');
+  assert(sel && sel.tagName === 'SELECT' && sel.getAttribute('aria-label') === 'What the stage shows', 'the brain tab\'s top bar has the picker, with a name');
+  eq(sel.value, 'stars', 'it opens on the saved choice');
+  eq(byId(host, 'makoBrain').getAttribute('data-shark-view'), 'stars', 'and the stage is marked with it');
+  sel.value = 'glow'; sel.fire('change');
+  eq(picked, ['glow'], 'a pick goes to app.js (which redraws the shark and saves it)');
+  eq([stage.sharkView(), byId(host, 'makoBrain').getAttribute('data-shark-view')], ['glow', 'glow'], 'and the stage takes it');
+  eq(stage.setSharkView('none'), false, 'a value not on the list is refused');
+  eq([sel.value, stage.sharkView(), picked.length], ['glow', 'glow', 1], 'the picker goes back and nothing is sent');
+  assert(logs.some((l) => /REFUSED: that is not one of the stage views \(bad-shark-view\)/.test(l)), 'the refusal is logged');
+  // With the shark hidden, "What Mako knows" still opens with one visible click: the Mako button.
+  const mako = byId(host, 'makoShark');
+  assert(mako && mako.disabled === false, 'the Mako button stays on with the shark hidden');
+  mako.userClick();
+  eq(shark, 1, 'one click on it opens "What Mako knows"');
+  // A pick app.js could not take is shown, never silent.
+  const host3 = new Node('div');
+  const logs3 = [];
+  const s3 = B.createBrainStage({
+    doc, host: host3, log: (l) => logs3.push(l), now: () => NOW, inFocus: F,
+    readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+    sharkView: 'hidden', onSharkView: () => { throw new Error('boom'); },
+  });
+  eq(byId(host3, 'makoStageLook').value, 'shark', 'an unknown saved value opens on the shark');
+  eq(s3.setSharkView('stars'), false, 'a pick app.js throws on reports false');
+  assert(/shark-view-failed/.test(byId(host3, 'makoStageFindStatus').textContent), 'and says so on the stage');
+  assert(logs3.some((l) => /REFUSED: the stage view did not change \(shark-view-failed\): boom/.test(l)), 'and Logs get the reason');
+  eq([byId(host3, 'makoStageLook').value, s3.sharkView(), byId(host3, 'makoBrain').getAttribute('data-shark-view')], ['shark', 'shark', 'shark'], 'the picker, the stage and its mark stay on the view in force');
+  const logs4 = [];
+  B.createBrainStage({ doc, host: new Node('div'), log: (l) => logs4.push(l), now: () => NOW, inFocus: F, readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {}, sharkView: 42 });
+  assert(logs4.some((l) => /stored shark view not recognised; showing the shark/.test(l)), 'a bad saved value is logged');
 }
 
 process.stdout.write('\nS81 node marks: setMarks shows the Composer log\'s words on nodes (V4a, V4d)\n');
@@ -758,6 +972,35 @@ process.stdout.write('\nDOM: an In-focus answer acts only on Blue\'s own click (
   }, () => { eq(sent, [['q1', '2']], 'Blue\'s own click on an In-focus answer reaches the pane as its digit'); });
 }
 
+process.stdout.write('\nDOM: the In-focus Interrupt sends Esc only on Blue\'s own click (#836)\n');
+{
+  const host = new Node('div');
+  const sent = [];
+  const logs = [];
+  const live = { w1: pane('w1', 'working', { title: 'Build the stage' }) };
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: (id, keys) => { sent.push([id, keys]); return Promise.resolve({ ok: true }); },
+    onOpenPane: () => {},
+  });
+  stage.update(Object.values(live));
+  host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'w1')[0].click();
+  const intr = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'interrupt')[0];
+  assert(intr(), 'a working pane in focus shows Interrupt');
+  intr().click();
+  intr().fire('click', { isTrusted: false, type: 'click' });
+  intr().fire('click', { isTrusted: true });
+  intr().fire('click', { isTrusted: true, type: 'keydown' });
+  assert(/^Not sent: not-blue/.test(byId(host, 'makoStageFindStatus').textContent), 'a click from code says why, never silent');
+  assert(/Interrupt \(Esc\)/.test(byId(host, 'makoStageFindStatus').textContent), 'and names Interrupt, not a card answer');
+  eq(logs.filter((l) => /REFUSED: an Interrupt that was not Blue's own click \(not-blue\)/.test(l)).length, 4, 'and each of the four is logged as an Interrupt');
+  await_(() => {
+    eq(sent, [], 'a synthetic, untyped or keydown Interrupt sends no Esc');
+    intr().userClick();
+  }, () => { eq(sent, [['w1', '\u001b']], 'Blue\'s own click on Interrupt sends Esc to the pane'); });
+}
+
 // Small sequential runner for the promise-based clicks.
 function await_(...fns) { steps.push(...fns); }
 (async () => {
@@ -859,6 +1102,59 @@ function await_(...fns) { steps.push(...fns); }
   {
     const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
     assert(/#makoRightNowDaily\s*\{\s*display:\s*block;\s*list-style:\s*none;\s*padding:\s*0;\s*\}/.test(css), 'the brief and summary list is one line per row (display: block), not the .mk-props grid');
+  }
+  process.stdout.write('\nissue #873: with a measured stage, a row is packed inside it and its lines end on the nodes\n');
+  {
+    // Sizes as the browser would give them: a 526 x 404 stage field (1280 wide, right panel open)
+    // and 160 x 44 nodes (three of them and their gaps fit: 496 pixels). The fake DOM has none, so they are added here and taken away after.
+    const sizes = { clientWidth: (n) => (n.className === 'mk-stage-field' ? 526 : 0), clientHeight: (n) => (n.className === 'mk-stage-field' ? 404 : 0),
+      offsetWidth: (n) => (n.className.split(' ')[0] === 'mk-node' ? 160 : 0), offsetHeight: (n) => (n.className.split(' ')[0] === 'mk-node' ? 44 : 0) };
+    for (const [k, f] of Object.entries(sizes)) Object.defineProperty(Node.prototype, k, { configurable: true, get() { return f(this); } });
+    try {
+      const host = new Node('div');
+      const live = { w1: pane('w1', 'working', { title: 'One' }), w2: pane('w2', 'working', { title: 'Two' }), w3: pane('w3', 'working', { title: 'Three' }) };
+      const stage = B.createBrainStage({ doc, host, now: () => NOW, inFocus: F, readPane: (id) => live[id] || null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+      stage.update(Object.values(live));
+      const nodes = host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'])
+        .map((n) => ({ id: n.attrs['data-task'], l: (parseFloat(n.style.left) / 100) * 526, t: (parseFloat(n.style.top) / 100) * 404, tr: n.style.transform }))
+        .sort((a, b) => a.l - b.l);
+      const box = JSON.stringify(nodes.map((n) => [n.id, Math.round(n.l), Math.round(n.l + 160)]));
+      eq(nodes.length, 3, 'three nodes in one row');
+      assert(nodes.every((n) => n.tr === 'none' && n.l >= -0.1 && n.l + 160 <= 526.1 && n.t >= -0.1 && n.t + 44 <= 404.1), `each node is inside the stage, placed by its measured box (${box})`);
+      assert(nodes.every((n, i) => !i || n.l >= nodes[i - 1].l + 160 + B.NODE_GAP - 0.1), `and no node covers its neighbour (${box})`);
+      const lines = byId(host, 'makoStageLines').children;
+      assert(lines.length === 3 && nodes.every((n) => lines.some((l) => Math.abs((parseFloat(l.attrs.x2) / 100) * 526 - (n.l + 80)) < 0.1 && Math.abs((parseFloat(l.attrs.y2) / 100) * 404 - (n.t + 22)) < 0.1)),
+        `each line from the shark ends on its node's centre (${lines.map((l) => `${l.attrs.x2},${l.attrs.y2}`).join(' ')})`);
+    } finally {
+      for (const k of Object.keys(sizes)) delete Node.prototype[k];
+    }
+  }
+  process.stdout.write('\nissue #873: a row too wide for the stage narrows its nodes, so none covers another (E2E item 5)\n');
+  {
+    // 200-pixel nodes, three in a row on 526 pixels (616 with gaps): each is narrowed to 170, and a
+    // node's measured width follows its max-width, as the browser's would.
+    const width = (n) => { const m = parseFloat(n.style && n.style.maxWidth); return Number.isFinite(m) ? Math.min(200, m) : 200; };
+    const sizes = { clientWidth: (n) => (n.className === 'mk-stage-field' ? 526 : 0), clientHeight: (n) => (n.className === 'mk-stage-field' ? 404 : 0),
+      offsetWidth: (n) => (n.className.split(' ')[0] === 'mk-node' ? width(n) : 0), offsetHeight: (n) => (n.className.split(' ')[0] === 'mk-node' ? 44 : 0) };
+    for (const [k, f] of Object.entries(sizes)) Object.defineProperty(Node.prototype, k, { configurable: true, get() { return f(this); } });
+    try {
+      const host = new Node('div');
+      const live = { w1: pane('w1', 'working', { title: 'One' }), w2: pane('w2', 'working', { title: 'Two' }), w3: pane('w3', 'working', { title: 'Three' }) };
+      const stage = B.createBrainStage({ doc, host, now: () => NOW, inFocus: F, readPane: (id) => live[id] || null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+      stage.update(Object.values(live));
+      const nodes = host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'])
+        .map((n) => ({ mw: n.style.maxWidth, w: width(n), l: (parseFloat(n.style.left) / 100) * 526 }))
+        .sort((a, b) => a.l - b.l);
+      const box = JSON.stringify(nodes.map((n) => [Math.round(n.l), Math.round(n.l + n.w)]));
+      eq(nodes.map((n) => n.mw), ['170px', '170px', '170px'], 'each node of the overflowing row is narrowed to 170 pixels');
+      assert(nodes.every((n, i) => n.l >= -0.1 && n.l + n.w <= 526.1 && (!i || n.l >= nodes[i - 1].l + nodes[i - 1].w + B.NODE_GAP - 0.1)), `inside the stage and none covers its neighbour, so each centre is its own node's (${box})`);
+      // Fewer panes later: the narrowing is undone, so the nodes get their own width back.
+      stage.update([live.w1]);
+      const one = host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task']);
+      eq(one.map((n) => n.style.maxWidth), [''], 'a row that fits again is not narrowed');
+    } finally {
+      for (const k of Object.keys(sizes)) delete Node.prototype[k];
+    }
   }
   await new Promise((r) => setImmediate(r));
   process.stdout.write(`\nbrain-stage: ${passed} passed, ${failed} failed\n`);
