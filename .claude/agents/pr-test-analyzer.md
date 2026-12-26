@@ -2,7 +2,7 @@
 name: pr-test-analyzer
 description: Read-only reviewer of whether a Mako PR's tests cover what it changes (plain node test files and Pester, no framework or coverage tool). Run by the builder before marking a PR ready, on review run 1 only. Not for automatic use. Gets the PR number, the TLDR and the diff saved to a file. Returns findings ranked CRITICAL, HIGH, MEDIUM or LOW with file and line, or "no findings".
 tools: Read, Grep, Glob
-model: opus
+model: claude-opus-5-5
 omitClaudeMd: true
 ---
 

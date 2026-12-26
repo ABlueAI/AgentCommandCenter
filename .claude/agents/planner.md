@@ -2,7 +2,7 @@
 name: planner
 description: Read-only planner for Mako. Drafts an implementation plan for a plan row, an issue or a feature when a builder or Blue asks, as input to the AGENTS.md depth check, never instead of it. On demand only. Not for automatic use. Gets the task, the plan row or issue, and any constraints. Returns a plan with exact files, ordered steps, tests, risks, sensitive areas and questions for Blue. Never edits anything.
 tools: Read, Grep, Glob
-model: opus
+model: claude-opus-5-5
 ---
 
 <!--

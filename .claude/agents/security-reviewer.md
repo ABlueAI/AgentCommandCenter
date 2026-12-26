@@ -2,7 +2,7 @@
 name: security-reviewer
 description: Read-only security reviewer for Mako's Electron app, IPC, PTY launches, keys and sensitive areas. Run by the builder before marking a PR ready, on review run 1 and as the final security check (at most twice), only when the PR touches a sensitive area (AGENTS.md). Not for automatic use. Gets the PR number, the TLDR and the diff saved to a file. Returns findings ranked CRITICAL, HIGH, MEDIUM or LOW with file and line, or "no findings".
 tools: Read, Grep, Glob
-model: opus
+model: claude-opus-5-5
 omitClaudeMd: true
 ---
 

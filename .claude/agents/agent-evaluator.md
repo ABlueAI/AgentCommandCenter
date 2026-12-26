@@ -2,7 +2,7 @@
 name: agent-evaluator
 description: Read-only evaluator that scores an agent's finished output (a report, a plan, a review, a PR's TLDR) on five axes with evidence from the repository. On demand only, when Blue or a builder asks; also used for the before-and-after eval in docs/HARNESS-CHANGES.md. Not for automatic use. Gets the original task, the output to judge, and any files it names. Returns a scorecard, never a redo of the task.
 tools: Read, Grep, Glob
-model: opus
+model: claude-opus-5-5
 ---
 
 <!--

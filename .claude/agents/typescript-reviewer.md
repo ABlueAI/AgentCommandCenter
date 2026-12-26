@@ -2,7 +2,7 @@
 name: typescript-reviewer
 description: Read-only JavaScript and TypeScript reviewer for Mako's Node and Electron code (async mistakes, child_process, paths, error handling, Windows). Run by the builder before marking a PR ready, on review run 1 only and only when the PR changes JS or TS files. Not for automatic use. Gets the PR number, the TLDR and the diff saved to a file. Returns findings ranked CRITICAL, HIGH, MEDIUM or LOW with file and line, or "no findings".
 tools: Read, Grep, Glob
-model: opus
+model: claude-opus-5-5
 omitClaudeMd: true
 ---
 
