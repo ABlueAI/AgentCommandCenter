@@ -192,7 +192,7 @@ if (sharedBlocks.length > 0) {
     'AGENTS.md freezes the 1.1 scope from 2026-12-01');
   assert(flat.includes('Opus 5.6 for building and planning') && flat.includes('Sonnet 5.6 for triage, chores and summaries') &&
     flat.includes('asks Blue only before Opus 5.6 at max effort') && !flat.includes('Opus 5.5 for building') &&
-    flat.includes('A draft titled "TEST ONLY" is only ever tested, never reviewed, marked ready or merged (D-188)') &&
+    flat.includes('A draft whose title starts with "TEST ONLY" is only ever tested: no builder, lane, sweeper or runner reviews it, marks it ready or merges it (D-188)') &&
     flat.includes('never Haiku unless Blue asks') && flat.includes('never Fable') && flat.includes('No API credits, ever') &&
     !flat.includes('Sonnet for routine work, Opus for hard problems'),
     'AGENTS.md carries the model rule and drops the old Sonnet/Opus split');

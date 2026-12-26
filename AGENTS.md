@@ -355,8 +355,8 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      below ("none" for an empty part, and a short note at the end of the same line when a PR needs a
      fix first). In a
      PR's own TLDR, it goes at the end of the "Ready to merge" line.
-6. Blue merges. Nobody and nothing else does. A draft titled "TEST ONLY" is only ever tested, never
-   reviewed, marked ready or merged (D-188).
+6. Blue merges. Nobody and nothing else does. A draft whose title starts with "TEST ONLY" is only ever
+   tested: no builder, lane, sweeper or runner reviews it, marks it ready or merges it (D-188).
 
 ### The review loop
 
