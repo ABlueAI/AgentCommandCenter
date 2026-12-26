@@ -565,8 +565,8 @@ room (S19). The cloud runner's `parallel_cap` in docs/RUNNER.md is not lifted (B
 the builder reads "no cap" as covering Mako's local panes. D-108 (2026-12-06) later set the cloud
 runner's cap to 4 ("Parallel work" above).
 
-**Models.** Opus 5.6 for building and planning; Sonnet 5.6 for triage, chores and summaries; never
-Haiku unless Blue asks (5.6 from 2026-12-26, D-186). Mako passes the effort level on every launch and
+**Models** (5.6 from 2026-12-26, D-186). Opus 5.6 for building and planning; Sonnet 5.6 for triage,
+chores and summaries; never Haiku unless Blue asks. Mako passes the effort level on every launch and
 asks only before Opus 5.6 at max effort. No Fable ("Never fable while it is so expensive and requiring API until this is
 resolved"). On 2026-12-21 Blue said the Composer would be built with Fable, and on 2026-12-22: "no
 fable this week we have 2x usage lets save that for another time." (D-164). The rule above stays;

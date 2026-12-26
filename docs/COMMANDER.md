@@ -320,8 +320,8 @@ Step 80 holds the steps; this is what they do and why.
 - **The task:** a desktop scheduled task named "Mako command tick", hourly, created or started at
   about :10 past the hour (or set to :10 if the app takes a time; D-108), so each tick lands in the
   :07 to :25 window, in the folder
-  `D:\Mako\command`, model Sonnet 5.6 (it only reads, counts and starts; AGENTS.md model rule, D-186:
-  "Sonnet 5.6 for triage, chores and summaries"; the runner fires it starts build on the routine's
+  `D:\Mako\command`, model Sonnet 5.5 (it only reads, counts and starts; AGENTS.md model
+  rule, now 5.6 by D-186: "Sonnet 5.6 for triage, chores and summaries"; the runner fires it starts build on the routine's
   own model), permission mode Auto (Blue, 2026-12-06, D-109; it was default), with this prompt:
   `Run one Mako command tick: run git fetch --quiet origin main, then read the "Tick prompt (verbatim)" block in docs/COMMANDER.md with git show origin/main:docs/COMMANDER.md and follow it.`
 - **The digest switched on**, with its connectors removed (it only reads GitHub), as docs/RUNNER.md
