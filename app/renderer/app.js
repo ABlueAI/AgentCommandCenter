@@ -3090,17 +3090,38 @@ function installSTTUnavailableControl() {
 function setupSTTControls() {
   const stt = window.ccSTT; if (!stt) return;
   const micBtn = $('#sttMic');
-  const showStatus = ({ state: st, detail }) => {
+  // Item 3f: "Try again" transcribes the last recording stt.js kept in memory after the speech
+  // model failed, for the pane that recording was locked to.
+  const retryBtn = $('#sttRetry');
+  let sttRetryTargetId = null;
+  let sttReplaceKeptUntil = 0; // a first Dictate press over a kept recording only warns (item 3f)
+  const showRetry = (show) => { if (retryBtn) retryBtn.classList.toggle('hidden', !show); };
+  const showStatus = ({ state: st, detail, kept, log }) => {
+    if (st === 'error' && kept === true) {
+      // This failure just kept the recording: it belongs to the pane it was locked to.
+      sttRetryTargetId = sttDictationTargetId;
+      showRetry(true);
+    } else if (st === 'error' && typeof stt.hasRetry === 'function' && stt.hasRetry()) {
+      // Another failure (a new Dictate click refused before recording) while a recording is still
+      // kept: the kept words keep their own pane, never the pane of the click that failed.
+      showRetry(true);
+    } else if (st === 'recording' || st === 'idle' || st === 'error') {
+      sttRetryTargetId = null;
+      showRetry(false);
+    }
     if (st === 'recording') sttNotice(`Recording for pane ${sttDictationTargetId || '?'}. Let go of Ctrl Space (or press Stop) to type it.`, 0);
     else if (st === 'transcribing') sttNotice('Transcribing…', 0);
-    else if (st === 'error') sttNotice('Dictation failed. Details in Logs.', 8000);
+    else if (st === 'error' && typeof stt.hasRetry === 'function' && stt.hasRetry()) {
+      // Item 3f: the notice says plainly that the words are not lost, and where Try again is.
+      sttNotice('Dictation failed. Recording kept: press Try again in the control room. Details in Logs.', 15000);
+    } else if (st === 'error') sttNotice('Dictation failed. Details in Logs.', 8000);
     else if (st === 'idle') sttNotice('', 0);
     const el = $('#sttStatus'); if (el) el.textContent = (st && st !== 'idle') ? (st + (detail ? ' — ' + detail : '')) : '';
     if (micBtn) { micBtn.textContent = st === 'recording' ? '⏺ Stop' : '🎤 Dictate'; micBtn.classList.toggle('rec', st === 'recording'); }
     if (st === 'error') {
       sttDictationTargetId = null;
       if (detail) appendLog('[stt] ' + detail + '\n');
-    }
+    } else if (log === true && detail) appendLog('[stt] ' + detail + '\n'); // a recovered failure (Codex on bd6dfaa)
     // Last, and after this handler returns: a pending push-to-talk stop calls the engine, which
     // reports 'transcribing' at once; doing it here would let this 'recording' update overwrite it.
     if (pushToTalk) setTimeout(() => pushToTalk.onSttStatus(st), 0);
@@ -3130,13 +3151,51 @@ function setupSTTControls() {
       if (stt.isRecording()) return runToggle(); // second click: stop + one finalized transcript
       if (stt.isBusy()) { appendLog('[stt] still transcribing the previous dictation…\n'); sttNotice('Still typing the last dictation. Try again in a moment.', 6000); return false; }
       if (!activeTermId || !terms.has(activeTermId)) { appendLog('[stt] click into an agent pane first, then 🎤.\n'); sttNotice('Dictation needs a pane: click into an agent pane in the control room first.', 8000); return false; }
+      // Item 3f: a new recording drops the kept one (stt.js start), so never silently. Ctrl Space
+      // works on every tab while Try again sits in the control room: the first press only says so,
+      // and a second press within 10 seconds records the new one.
+      if (typeof stt.hasRetry === 'function' && stt.hasRetry()) {
+        if (!(sttReplaceKeptUntil > Date.now())) {
+          sttReplaceKeptUntil = Date.now() + 10000;
+          appendLog('[stt] a new dictation was held: a recording is kept for Try again\n');
+          sttNotice('A recording is kept for Try again in the control room. Press Dictate or Ctrl Space again within 10 seconds to record a new one instead; the kept one is then dropped.', 10000);
+          return false;
+        }
+        appendLog('[stt] the kept recording is dropped for a new dictation (pressed again)\n');
+      }
+      sttReplaceKeptUntil = 0;
       // Lock the destination NOW, before the microphone is requested: however long the
       // permission prompt or model load takes, and whatever pane is clicked meanwhile, the
       // finished transcript goes here or is refused visibly.
       sttDictationTargetId = activeTermId;
       const paneRole = (terms.get(sttDictationTargetId) || {}).role || 'shell';
       appendLog(`[stt] dictation requested — locked to pane ${sttDictationTargetId} (${paneRole})\n`);
-      return runToggle(); // first click: recording starts once the microphone opens (model loads at stop time)
+      return runToggle(); // first click: recording starts once the microphone opens (item 3f: the model starts loading then too)
+    };
+  }
+  if (retryBtn && !retryBtn.dataset.sttWired && typeof stt.retryLast === 'function') {
+    retryBtn.dataset.sttWired = '1';
+    retryBtn.onclick = () => {
+      if (!stt.hasRetry()) { showRetry(false); return false; }
+      if (stt.isStarting() || stt.isRecording() || stt.isBusy()) {
+        appendLog('[stt] try again refused: dictation is busy\n');
+        sttNotice('Dictation is busy. Try again when it finishes.', 6000);
+        return false;
+      }
+      // The kept words go to the pane they were spoken for. If that pane has closed, Blue's own
+      // Try again click is the new lock: they go to the pane in focus now, and the log says so
+      // (an exception to stt-target-lock.js's "or nowhere", which applies to the recording itself).
+      let target = sttRetryTargetId && terms.has(sttRetryTargetId) ? sttRetryTargetId : null;
+      if (!target && activeTermId && terms.has(activeTermId)) target = activeTermId;
+      if (!target) {
+        appendLog('[stt] try again refused: no pane is open for the kept recording\n');
+        sttNotice('Try again needs a pane: click into an agent pane first.', 8000);
+        return false;
+      }
+      sttDictationTargetId = target;
+      appendLog(`[stt] trying the kept recording again — locked to pane ${target}${target === sttRetryTargetId ? '' : ' (its first pane has closed)'}\n`);
+      Promise.resolve(stt.retryLast()).catch(reportToggleFailure);
+      return true;
     };
   }
   stt.onStatus(showStatus);
@@ -3149,7 +3208,9 @@ function setupSTTControls() {
       charCount: (text || '').length,
     });
     appendLog(action.log); // pane id + char count only, by construction — never the text
-    if (action.deliver) ptyWriteChunked(targetId, text + ' ');
+    if (!action.deliver) return false; // stt.js keeps the recording and shows Try again (item 3f)
+    ptyWriteChunked(targetId, text + ' ');
+    return true;
   });
 }
 
