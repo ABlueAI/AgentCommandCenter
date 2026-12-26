@@ -1,7 +1,7 @@
 # CI: the gates a contributor runs locally, on GitHub's Windows machines.
 #   app tests   -> `npm test` in app/ (the full node + Electron chain)
 #   PowerShell  -> scripts/run-pester.ps1 (every *.Tests.ps1, Pester 3.4.0)
-#   e2e smoke   -> app/e2e/first-window-smoke.js (S72), app/e2e/cut-checks.js (S74), app/e2e/screen-fixes.js, app/e2e/remove-agent.js (#405), app/e2e/brain-tab.js (S18) and app/e2e/quiet-hours.js; not a required check
+#   e2e smoke   -> app/e2e/first-window-smoke.js (S72), app/e2e/cut-checks.js (S74), app/e2e/screen-fixes.js, app/e2e/remove-agent.js (#405), app/e2e/brain-tab.js (S18), app/e2e/brain-card-answer.js (S18) and app/e2e/quiet-hours.js; not a required check
 # Read-only token. This workflow never merges, approves, labels or pushes anything.
 # Actions are pinned to full commit SHAs (tag in the trailing comment); app/ci-hygiene.test.js
 # fails if a `uses:` line is not. The two job names are required checks on main: don't rename them.
@@ -152,6 +152,12 @@ jobs:
         working-directory: app
         timeout-minutes: 12
         run: node e2e/cut-checks.js --artifacts e2e-artifacts
+      # S18: pane status set up from its button, a stub Claude pane asks a question, and Blue's click
+      # on the brain tab's card sends that one key to the pane (app/e2e/brain-card-answer.js).
+      - name: Brain tab card answer (S18)
+        working-directory: app
+        timeout-minutes: 5
+        run: node e2e/brain-card-answer.js --artifacts e2e-artifacts
       # The e2e screenshots and reports, kept 14 days, only when an earlier step of this job failed
       # (Blue, 2026-12-23: "yes, only save failures"); after a pass nothing is uploaded. Anyone can
       # open them (a public repository): they show only each run's temporary profile and made-up test
