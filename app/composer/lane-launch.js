@@ -8,6 +8,8 @@
 //   const lanes = createLaneLauncher({ requestPane, now, setTimer, clearTimer, randomId, ttlMs });
 //   lanes.launch(req)            the adapter's launch(req): resolves { ok, pane_id | reason }
 //   lanes.claim(requestId)       pty-start's read of a request: its fixed fields, once
+//   lanes.live(requestId)        pty-start's check, after an awaited step and before any spawn,
+//                                that its claimed request is still open (throws expired otherwise)
 //   lanes.started(requestId, paneId)   pty-start's answer once the pane runs
 //   lanes.failed(requestId, reason)    pty-start's answer when it refuses or the spawn fails
 //   lanes.pending()              how many requests wait (for the status line and the tests)
@@ -145,6 +147,16 @@ function createLaneLauncher(deps) {
     return entry.fields;
   }
 
+  // A claimed request that is still open, checked again right before the spawn: making a lane's
+  // worktree is awaited, and the request may expire meanwhile (Codex, #917). An expired request is
+  // settled as expired here and throws, so no pane is started for a launch the adapter already
+  // saw fail.
+  function live(id) {
+    const entry = check(id);
+    if (entry.state !== 'claimed') throw new LaneLaunchError('not_claimed');
+    return true;
+  }
+
   function started(id, paneId) {
     const entry = check(id);
     if (entry.state !== 'claimed') throw new LaneLaunchError('not_claimed');
@@ -163,7 +175,7 @@ function createLaneLauncher(deps) {
     settle(id, { ok: false, reason: why }, 'answered');
   }
 
-  return { launch, claim, started, failed, pending: () => open.size };
+  return { launch, claim, live, started, failed, pending: () => open.size };
 }
 
 module.exports = { createLaneLauncher, LaneLaunchError, REFUSALS, DEFAULT_TTL_MS };

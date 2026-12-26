@@ -276,6 +276,23 @@ function rig(o) {
     assert.ok(at < main.indexOf('const lanePtyStart = createLanePtyStart({'));
   });
 
+  // S80 part 2b: the lane's own worktree, for the dispatch core's worktreeOf.
+  await test('worktreeOf answers a lane pane\'s worktree, null for none or for a pane no lane started; a bad folder is refused', () => {
+    const r = rig();
+    const WT = process.platform === 'win32' ? 'D:\\Mako\\worktrees\\acc-1' : '/srv/mako/worktrees/acc-1';
+    r.calls.noteLanePane('pty2', FIELDS, { worktree: WT });
+    r.calls.noteLanePane('pty3', FIELDS);
+    r.calls.noteLanePane('pty4', FIELDS, { worktree: null });
+    assert.equal(r.calls.worktreeOf('pty2'), WT);
+    assert.equal(r.calls.worktreeOf('pty3'), null);
+    assert.equal(r.calls.worktreeOf('pty4'), null);
+    assert.equal(r.calls.worktreeOf('pty9'), null);
+    for (const bad of ['relative/wt', `${WT}\n`, 7, '']) {
+      assert.throws(() => r.calls.noteLanePane('pty5', FIELDS, { worktree: bad }), /worktree/, JSON.stringify(bad));
+    }
+    assert.equal(r.calls.isLanePane('pty5'), false, 'a refused pane is not noted');
+  });
+
   console.log(`lane-pane-calls: ${passed} passed, ${failed} failed`);
   if (failed) process.exitCode = 1;
 })();

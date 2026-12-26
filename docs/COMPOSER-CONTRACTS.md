@@ -359,16 +359,47 @@ Built in `app/main.js` by S80 part 2a (PR #839), not started: `composer/composer
 listener, the pane's token (minted in memory, kept out of files and other panes' environments), its
 `--mcp-config`, the dispatch core with the Claude adapter on the launcher, Blue's approvals
 (`composer-approve`) and the pane states. Nothing calls its `start()` until the Composer pane's launch
-line (S80 part 1, PR #733). The workers' PreToolUse writes come with S80 part 2b.
+line (S80 part 1, PR #733). The workers' PreToolUse writes come with S80 part 2b. `composer/write-hook.js` is a lane
+worker's PreToolUse hook for Write, Edit, MultiEdit and NotebookEdit. It sends only the written
+path, as one JSON-RPC call (`mako/write_check`), with the pane's own write token (`MAKO_WRITE_PIPE`,
+`MAKO_WRITE_REF`), and allows the write only on main's `{"allowed":true}`. A refusal, and every case
+where no answer comes (no variables, no pipe, a closed, malformed or error answer, nothing within 4
+seconds), blocks it with exit 2 and one reason line. `composer/write-route.js` is main's side: served
+by its own instance of `dispatch-pipe.js` with its own token registry (role `lane-writer`), it takes
+exactly that one call per connection, asks `onWorkerWrite` for the token's pane, and refuses when
+the core throws or answers oddly. The listener starts with the Composer (if it can't open, the
+Composer doesn't start), main mints each lane pane's write token in `startPtyPane` (revoked on exit,
+close and a failed spawn), and `laneReceiptPart` puts the hook, run from a copy in user data that is
+replaced if its bytes change, in the lane's `--settings`. Any end of the hook other than its own
+answer (a throw, an unhandled rejection, still running 8 seconds after its code began running; the 2-second margin before Claude Code's
+10-second timeout covers the process's own start-up) exits 2. Writes
+made through Bash aren't seen by the hook, and a hook that can't start at all fails open (Claude
+Code's rule), which the receipt's files-changed check still catches.
+
+The workers' ask listener (`composer/ask-wiring.js`, part 2b) is a third instance of the named-pipe
+listener, with its own token registry, started with the Composer. Main gives each lane pane its own
+ask token (`MAKO_ASK_PANE_REF`, revoked as the write token is) and an `--mcp-config` naming the
+`mako-worker` server (Node, Mako's own `composer/dispatch-shim.js`, the ask pipe and no token; the
+token is read from the pane's environment as `${MAKO_ASK_PANE_REF}`). Not verified: that Claude Code
+expands that variable in an `--mcp-config` given on the command line; if it doesn't, the shim
+refuses a malformed token, so the ask fails closed. Proving it needs a real lane worker started on
+Windows, which waits for the Composer's launch line to start lanes (part 2c).
 
 A lane's pane (part 2a): the adapter's `launch` keeps the lane's fields in main under a single-use
 request id (`composer/lane-launch.js`) and sends the window only that id (`composer-lane-open`); the
 renderer opens a plain Claude pane and calls `pty-start` with the terminal size and the id as its
 fourth argument (`laneRequestId`); main builds the launch from its own copy (`composer/lane-pty-opts.js`,
 `composer/lane-pty-start.js`). The lane's worker carries `workerDenyRules(tier)` and the receipt Stop
-hook in its `--settings`. Until main makes a git worktree per lane (part 2b), every lane is refused
-as `lane-worktree-not-wired`; at Maximum every lane is refused by name, and no cloud session is
-opened for it. The detector's Try again is its own fixed IPC call (`composer-detector-retry`, with
+hook in its `--settings`. Each lane starts in its own git worktree, made by `makeLaneWorktree` in
+main through the New agent dialog's own path (`makeAgentWorktree`), so it shows in the agent list as
+"Composer lane <id>"; a worktree that can't be made refuses the lane as `lane-worktree-failed`.
+Making it is awaited and may outlast the request's 60 s expiry, so main checks the request again
+(`lanes.live`) before the spawn: an expired one starts no pane (`lane-request-expired`), and Logs
+name the worktree it left, which stays in the agent list.
+(`lane-worktree-not-wired` is still the refusal when no worktree maker is given.) A lane runs at the
+authority level Blue last picked in Mako (Medium when none is saved), read by main, never sent by
+the renderer; at Maximum, or an unknown level, every lane is refused by name before any worktree is
+made, and no cloud session is opened for it. The detector's Try again is its own fixed IPC call (`composer-detector-retry`, with
 `composer-detector-status`).
 
 ## Receipts, ask and the lane watch (S78)
@@ -451,8 +482,8 @@ Tier 1 work goes on by itself; a plan or brief that names the held words waits f
 Wired in `app/main.js` by S80 part 2a (PR #839), not started (as above): each lane worker's
 `MAKO_RECEIPT_FILE` and receipt Stop hook in its `--settings`, `readReceipt` for the Claude adapter
 (through `composer/lane-pane-calls.js`, reading from the last write that went in, not through
-`receiptReader`), and `tickWatch()` every 5 s on main's timer. Still to wire (S80 part 2b): the
-workers' listener and their tokens, and the `onToolResult` and `onUsageLimit` feeds. Not verified: which hook reports a failed tool call (Claude Code's
+`receiptReader`), and `tickWatch()` every 5 s on main's timer. Still to wire (S80 part 2c): the
+`onToolResult` and `onUsageLimit` feeds. Not verified: which hook reports a failed tool call (Claude Code's
 `PostToolUseFailure`, if it has one) and where a usage stop's reset time can be read; S80 checks
 both against the installed Claude Code before wiring them.
 

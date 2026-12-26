@@ -1,5 +1,7 @@
 'use strict';
 
+const path = require('node:path');
+
 // S80 part 2, step 4a: the calls the Composer's Claude adapter makes on a lane's running pane
 // (adapters.js `write(pane_id, data)` and `status(pane_id)`), on main's own pieces.
 //
@@ -88,17 +90,30 @@ function createLanePaneCalls(deps) {
   const now = typeof d.now === 'function' ? d.now : () => Date.now();
   const iso = () => new Date(now()).toISOString().replace(/(\.\d{3})\d*Z$/, '$1Z');
   if (d.readStore !== undefined && typeof d.readStore !== 'function') throw new TypeError('lane pane calls: readStore must be a function');
-  // paneId -> { model, effort, tier, state, since, fed, wroteAt }
+  // paneId -> { model, effort, tier, state, since, fed, wroteAt, worktree }
   const lanes = new Map();
 
-  function noteLanePane(paneId, fields) {
+  // S80 part 2b: `where.worktree` is the lane's own git worktree (lane-pty-start.js, made by main), so
+  // the dispatch core can place a worker's write path inside it (worktreeOf). Optional; a malformed
+  // folder is refused, never stored.
+  function noteLanePane(paneId, fields, where) {
     if (!schemas.Id.safeParse(paneId).success) throw new TypeError('lane pane calls: a lane pane needs a pane id');
     const f = fields || {};
     const picked = { model: f.model, effort: f.effort, tier: f.tier };
     // The request was checked by lane-launch.js; checked again here so a status answer always fits.
     const ok = schemas.PaneStatus.pick({ model: true, effort: true, tier: true }).safeParse(picked);
     if (!ok.success) throw new TypeError('lane pane calls: the lane\'s model, effort or tier is malformed');
-    lanes.set(paneId, { ...ok.data, state: null, since: null, fed: null, wroteAt: null });
+    let worktree = null;
+    if (where !== undefined && where !== null) {
+      const w = where.worktree;
+      if (w !== undefined && w !== null) {
+        if (typeof w !== 'string' || !(path.isAbsolute(w) || path.win32.isAbsolute(w)) || /[\x00-\x1f\x7f]/.test(w)) {
+          throw new TypeError('lane pane calls: the lane\'s worktree is not an absolute folder');
+        }
+        worktree = w;
+      }
+    }
+    lanes.set(paneId, { ...ok.data, state: null, since: null, fed: null, wroteAt: null, worktree });
   }
 
   function write(paneId, data) {
@@ -152,7 +167,8 @@ function createLanePaneCalls(deps) {
     return r;
   }
 
-  const api = { noteLanePane, write, status, stateChange, isLanePane: (id) => lanes.has(id) };
+  const worktreeOf = (id) => { const lane = lanes.get(id); return lane ? lane.worktree : null; };
+  const api = { noteLanePane, write, status, stateChange, isLanePane: (id) => lanes.has(id), worktreeOf };
   if (typeof d.readStore === 'function') api.readReceipt = readReceipt;
   return Object.freeze(api);
 }

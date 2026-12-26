@@ -137,6 +137,8 @@ class SocketTransport {
  *   serve(identity) returns an MCP server (createDispatchMcpServer) for that caller
  *   log(line)       never receives a token or a message body
  *   now()           optional clock for the rate limits (tests); Date.now by default
+ *   maxPerCaller    optional: live connections one caller may hold at once, 1 by default (the
+ *                   Composer's one MCP connection); the write route's per-write hooks allow a few
  */
 function createDispatchPipe(deps) {
   const d = deps || {};
@@ -149,12 +151,16 @@ function createDispatchPipe(deps) {
   const onFatal = typeof d.onFatal === 'function' ? d.onFatal : () => {};
   const handshakeMs = Number.isInteger(d.handshakeMs) ? d.handshakeMs : HANDSHAKE_MS;
   const allowConnect = createRateWindow(MAX_CONNECTS_PER_SECOND, d.now);
+  if (d.maxPerCaller !== undefined && !(Number.isInteger(d.maxPerCaller) && d.maxPerCaller >= 1 && d.maxPerCaller <= MAX_CONNECTIONS)) {
+    throw new Error(`dispatch-pipe: maxPerCaller must be a whole number from 1 to ${MAX_CONNECTIONS}`);
+  }
+  const maxPerCaller = d.maxPerCaller === undefined ? 1 : d.maxPerCaller;
 
   let server = null;
   let live = 0;
   let unauthenticated = 0;
   const sockets = new Set(); // every open connection, so stop() can end them
-  const liveCallers = new Map(); // caller_id -> its socket
+  const liveCallers = new Map(); // caller_id -> the Set of its live sockets
   const counters = { refused: 0, served: 0 };
 
   function refuse(socket, why) {
@@ -203,9 +209,17 @@ function createDispatchPipe(deps) {
       } catch { token = undefined; }
       const identity = d.tokens.resolve(token);
       if (!identity) { refuse(socket, 'unknown token'); return; }
-      if (liveCallers.has(identity.caller_id)) { refuse(socket, `caller ${identity.caller_id} already has a live connection`); return; }
-      liveCallers.set(identity.caller_id, socket);
-      socket.once('close', () => { if (liveCallers.get(identity.caller_id) === socket) liveCallers.delete(identity.caller_id); });
+      const held = liveCallers.get(identity.caller_id) || new Set();
+      if (held.size >= maxPerCaller) {
+        refuse(socket, maxPerCaller === 1 ? `caller ${identity.caller_id} already has a live connection` : `caller ${identity.caller_id} already has ${held.size} live connections`);
+        return;
+      }
+      held.add(socket);
+      liveCallers.set(identity.caller_id, held);
+      socket.once('close', () => {
+        held.delete(socket);
+        if (held.size === 0 && liveCallers.get(identity.caller_id) === held) liveCallers.delete(identity.caller_id);
+      });
       counters.served += 1;
       const transport = new SocketTransport(socket, buf.subarray(nl + 1), () => {
         counters.refused += 1;
@@ -259,12 +273,12 @@ function createDispatchPipe(deps) {
     return new Promise((resolve) => s.close(() => resolve()));
   }
 
-  // Ends a caller's live connection (its token was revoked, or its pane was replaced).
+  // Ends every live connection of a caller (its token was revoked, or its pane was replaced).
   function dropCaller(callerId) {
-    const sock = liveCallers.get(callerId);
-    if (!sock) return false;
+    const held = liveCallers.get(callerId);
+    if (!held || held.size === 0) return false;
     log(`[dispatch] connection of ${callerId} ended by the app`);
-    try { sock.destroy(); } catch { /* gone */ }
+    for (const sock of [...held]) { try { sock.destroy(); } catch { /* gone */ } }
     return true;
   }
 
