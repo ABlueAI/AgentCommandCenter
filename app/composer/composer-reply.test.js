@@ -5,7 +5,6 @@
 // folder's reply.json; composer-reply.js (main) reads it and appends one `message` record from
 // `composer` to the event log, which brain-conversation.js already draws.
 
-const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -17,6 +16,11 @@ const { createReplyWatch, MAX_REPLY_FILE_BYTES, CUT_NOTE } = require('./composer
 const { createEventLog } = require('./event-log');
 const conv = require('../renderer/brain-conversation');
 
+const queue = [];
+let passed = 0;
+let failed = 0;
+const test = (name, fn) => queue.push([name, fn]);
+
 function tmpStart() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-reply-'));
   const dir = path.join(base, 'mako-composer-pane', 'start-ab12cd34');
@@ -25,9 +29,9 @@ function tmpStart() {
 }
 
 test('isReplyFile takes only reply.json in a Composer start folder', () => {
-  assert.equal(hook.isReplyFile('C:\\Users\\b\\AppData\\Roaming\\Mako\\mako-composer-pane\\start-ab12\\reply.json'), true);
-  assert.equal(hook.isReplyFile('/home/b/.config/Mako/mako-composer-pane/start-ab12/reply.json'), true);
-  assert.equal(hook.isReplyFile('/home/b/.config/Mako/mako-receipts/pty3.receipt.json'), false);
+  assert.equal(hook.isReplyFile('D:\\MakoData\\Mako\\mako-composer-pane\\start-ab12\\reply.json'), true);
+  assert.equal(hook.isReplyFile('/srv/mako-data/Mako/mako-composer-pane/start-ab12/reply.json'), true);
+  assert.equal(hook.isReplyFile('/srv/mako-data/Mako/mako-receipts/pty3.receipt.json'), false);
   assert.equal(hook.isReplyFile('relative/mako-composer-pane/start-ab12/reply.json'), false);
   assert.equal(hook.isReplyFile('/x/mako-composer-pane/start-ab12/../start-cd/reply.json'), false);
   assert.equal(hook.isReplyFile('/x/mako-composer-pane/start-ab12/reply.json\n'), false);
@@ -198,3 +202,12 @@ test('main.js wires it: one watch on the running pane\'s file, a tick, and a las
   assert.match(main, /replyEnded: \(id, file\) => \{ composerReplies\.check\(file\); composerReplies\.forget\(file\); \}/);
   assert.match(main, /setInterval\(\(\) => \{ composerReplies\.check\(\); \}, COMPOSER_REPLY_TICK_MS\)\.unref\(\);/);
 });
+
+(async () => {
+  for (const [name, fn] of queue) {
+    try { await fn(); passed += 1; process.stdout.write(`  ✓ ${name}\n`); }
+    catch (e) { failed += 1; process.stdout.write(`  x FAIL: ${name}\n    ${e && e.stack ? e.stack.split('\n').slice(0, 3).join('\n    ') : e}\n`); }
+  }
+  process.stdout.write(`\ncomposer-reply: ${passed} passed, ${failed} failed\n`);
+  process.exit(failed ? 1 : 0);
+})();
