@@ -158,6 +158,7 @@ function setup(overrides = {}, windowExtras = {}) {
     onClaudeVideoScoutEvent: noop,
     onMainError: noop,
     onMainInfo: noop,
+    onWindowAway: noop,
     clipboardWrite: async (text) => { clipboard.push(text); return { ok: true }; },
     ...overrides,
   };
@@ -328,7 +329,7 @@ test('S73 a pane-status push moves its agent under "Needs you"', async () => {
   const paneStatus = {
     ccPaneStatus: { onView: (fn) => views.push(fn), onSetupState: noop },
     ccPaneStatusBadge: {
-      createPaneStatusBadge: () => ({ update: () => null }),
+      createPaneStatusBadge: () => ({ update: () => null, updateAndDiff: () => null }),
       createSetupControl: () => ({ render: noop, refresh: async () => ({}) }),
     },
   };
@@ -352,7 +353,7 @@ test('S47 x S73 a rebuilt row and card keep their branch status without a new gi
   const paneStatus = {
     ccPaneStatus: { onView: (fn) => views.push(fn), onSetupState: noop },
     ccPaneStatusBadge: {
-      createPaneStatusBadge: () => ({ update: () => null }),
+      createPaneStatusBadge: () => ({ update: () => null, updateAndDiff: () => null }),
       createSetupControl: () => ({ render: noop, refresh: async () => ({}) }),
     },
   };
@@ -393,7 +394,7 @@ test('S73 a repeated pane-status view rebuilds nothing, and a real change keeps 
   const paneStatus = {
     ccPaneStatus: { onView: (fn) => views.push(fn), onSetupState: noop },
     ccPaneStatusBadge: {
-      createPaneStatusBadge: () => ({ update: () => null }),
+      createPaneStatusBadge: () => ({ update: () => null, updateAndDiff: () => null }),
       createSetupControl: () => ({ render: noop, refresh: async () => ({}) }),
     },
   };
@@ -685,6 +686,21 @@ test('#234 failed repository and agent refreshes are visible', async () => {
   await env.evaluate('refreshAgents()');
   assert.match(list.textContent, /No agents yet/, 'the next successful refresh clears the failure');
   assert.match(grid.textContent, /No active agents/);
+
+  // Worker F queue item 8: a failure after a good list keeps that list and names the failure.
+  env.cc.listWorktrees = async () => [{ path: 'A', branch: 'main' }, { path: 'W/one', branch: 'agent/one' }];
+  await env.evaluate('refreshAgents()');
+  assert.doesNotMatch(list.textContent, /Could not list agents/, 'a good list has no failure note');
+  env.cc.listWorktrees = async () => { throw new Error('list-worktrees refused: exit-128'); };
+  await env.evaluate('refreshAgents()');
+  assert.match(list.textContent, /Could not list agents for A; see Logs/, 'the sidebar names the failure');
+  assert.match(list.textContent, /agent\/one/, 'and keeps the last good list');
+  assert.match(grid.textContent, /Could not list agents for A; see Logs/, 'the grid names the failure');
+  assert.match(grid.textContent, /agent\/one/, 'and keeps the last good cards');
+  assert.doesNotMatch(list.textContent + grid.textContent, /No agents yet|No active agents/);
+  env.cc.listWorktrees = async () => [{ path: 'A', branch: 'main' }, { path: 'W/one', branch: 'agent/one' }];
+  await env.evaluate('refreshAgents()');
+  assert.doesNotMatch(list.textContent + grid.textContent, /Could not list agents/, 'the next good refresh clears the note');
 });
 
 test('#235 long-running terminals do not render hidden history and SDK usage still reaches Logs', async () => {
