@@ -683,7 +683,7 @@
       updatedAt: null, frozenAt: null, findQuery: '', findHits: [], findKey: '', notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
-      right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
+      right: null, // S18: the brief's and the evening summary's words, and this week's merges (setRight, from brain-right.js)
       briefOpen: false, mergesOpen: false, summaryOpen: false, // S18: the "show the rest" toggles, kept across redraws
     };
 
@@ -929,15 +929,23 @@
     }
 
     // S18 (Codex P2 on b507ce0): the stage redraws every few seconds, so the panel's and the open
-    // brief's scroll positions are kept across a redraw.
+    // brief's and the open evening summary's scroll positions are kept across a redraw.
     let briefRestEl = null;
     let briefRestScroll = 0;
+    let summaryRestEl = null;
+    let summaryRestScroll = 0;
     function renderRight() {
       const panelScroll = right.scrollTop || 0;
       briefRestScroll = briefRestEl ? (briefRestEl.scrollTop || 0) : 0;
+      summaryRestScroll = summaryRestEl ? (summaryRestEl.scrollTop || 0) : 0;
       briefRestEl = null;
+      summaryRestEl = null;
       while (right.firstChild) right.removeChild(right.firstChild);
-      try { drawRight(); } finally { right.scrollTop = panelScroll; if (briefRestEl) briefRestEl.scrollTop = briefRestScroll; }
+      try { drawRight(); } finally {
+        right.scrollTop = panelScroll;
+        if (briefRestEl) briefRestEl.scrollTop = briefRestScroll;
+        if (summaryRestEl) summaryRestEl.scrollTop = summaryRestScroll;
+      }
     }
     function drawRight() {
       const task = st.focusId ? taskById(st.focusId) : null;
@@ -1082,6 +1090,7 @@
       for (const line of b.rest) rest.appendChild(h(doc, 'p', 'mk-right-line', line));
       if (b.cut) rest.appendChild(h(doc, 'p', 'mk-meta', `and ${b.cut} more lines in the note itself (Mako/Summaries/${b.date}.md).`));
       box.appendChild(rest);
+      summaryRestEl = rest;
     }
 
     // Past 7:30 with no note for today, the brief is missing, not still coming.

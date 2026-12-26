@@ -1116,8 +1116,19 @@ function await_(...fns) { steps.push(...fns); }
     eq(byId(hostS, 'makoSummaryRest'), null, 'the rest is closed at first');
     more.click();
     eq(byId(hostS, 'makoSummaryRest').all((n) => n.className === 'mk-right-line').map((n) => n.textContent), ['Waits on you', '#838'], 'a click opens the rest');
+    // A redraw keeps where Blue had scrolled the open summary (as the brief's, Codex P2 on b507ce0).
+    byId(hostS, 'makoSummaryRest').scrollTop = 90;
+    eq(sS.setRight({ ok: true, brief, summary, merges: { ok: true, total: 0, items: [], sources: { git: { ok: true, at: new Date(at).toISOString(), reason: null } } } }), true, 'a later read redraws the panel');
+    eq(byId(hostS, 'makoSummaryRest').scrollTop, 90, 'and keeps the open summary\'s scroll position');
     assert(/and 3 more lines in the note itself \(Mako\/Summaries\/2026-12-23\.md\)/.test(byId(hostS, 'makoSummaryRest').textContent), 'and names the note for what was cut');
-    eq(byId(hostS, 'makoBriefRest'), null, 'the brief\'s own toggle is separate');
+    // The two toggles are separate, both ways: a brief with a rest of its own.
+    const briefOk = { state: 'ok', date: '2026-12-23', head: ['Brief first.'], rest: ['Brief rest.'], cut: 0 };
+    sS.setRight({ ok: true, brief: briefOk, summary, merges: noMerges });
+    assert(byId(hostS, 'makoSummaryRest') !== null && byId(hostS, 'makoBriefRest') === null, 'the summary open leaves the brief closed');
+    byId(hostS, 'makoSummaryMore').click();
+    byId(hostS, 'makoBriefMore').click();
+    assert(byId(hostS, 'makoBriefRest') !== null && byId(hostS, 'makoSummaryRest') === null, 'the brief open leaves the summary closed');
+    byId(hostS, 'makoBriefMore').click();
     sS.setRight({ ok: true, brief, summary: Object.assign({}, summary, { date: '2026-12-22', ranAt: '2026-12-22 22:00' }), merges: noMerges });
     eq(byId(hostS, 'makoSummaryAsOf').textContent, 'Last night\'s summary, 2026-12-22, as of 10:00 PM', 'last night\'s is named as such');
     sS.setRight({ ok: true, brief, summary: { state: 'ok', date: '2026-12-19', head: ['Old.'], rest: [], cut: 0 }, merges: noMerges });
@@ -1130,6 +1141,13 @@ function await_(...fns) { steps.push(...fns); }
     eq(err && err.textContent, 'Evening summary not read (summary-too-large: 70000 bytes, over 65536), 2026-12-23.', 'a refused summary is named as an error');
     eq(sS.setRight({ ok: true, brief, summary: { state: 'ok', date: 'tonight', head: [], rest: [], cut: 0 }, merges: noMerges }), false, 'a malformed summary refuses the answer');
     assert(/right-malformed/.test(byId(hostS, 'makoRightSummary').textContent), 'and the summary section says so');
+    // app.js's refused answer (a failed or missing read) names its reason in the summary section too.
+    const failed = (reason) => ({ ok: true, brief: { state: 'error', reason, detail: '' }, summary: { state: 'error', reason, detail: '' }, merges: { ok: false, reason, total: 0, items: [], sources: {} } });
+    eq(sS.setRight(failed('read-failed: Error')), true, 'a refused read is a valid answer');
+    eq(byId(hostS, 'makoRightSummary').textContent, 'Evening summary not read (read-failed: Error).', 'and the summary names the failed read, not "not read"');
+    const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+    const refusedSrc = /const refused = \(reason\) => \(\{[\s\S]*?merges:/.exec(appSrc);
+    assert(refusedSrc && /summary: \{ state: 'error', reason, detail: '' \}/.test(refusedSrc[0]), 'app.js\'s refused answer carries the summary\'s reason');
   }
   // The state lines are sentences in a plain list, not the two-column name/value grid that cut them off.
   {

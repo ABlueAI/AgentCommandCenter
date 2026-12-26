@@ -1,6 +1,6 @@
 'use strict';
-// S18: the data behind the brain tab's right panel ("Right now"): the morning brief's own words and
-// what merged this week. Main process only; the page gets it through the trusted `brain-right-read`
+// S18: the data behind the brain tab's right panel ("Right now"): the morning brief's and the
+// evening summary's own words, and what merged this week. Main process only; the page gets it through the trusted `brain-right-read`
 // channel (main.js) and draws it with textContent (brain-stage.js setRight).
 //
 // The brief: S84's note, Mako/Briefs/<date>.md in Blue's vault (daily-notes.js writes it at 7:30).

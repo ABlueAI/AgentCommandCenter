@@ -187,6 +187,43 @@ function make(over) {
     const out = await make({ vault: v }).r.read();
     eq([out.summary.state, out.summary.reason, out.summary.detail], ['error', 'summary-not-readable', 'not a file'], 'a folder named like a summary is refused by name');
   }
+  {
+    // Before tonight's is written, the newest earlier summary shows with its date.
+    const v = vault();
+    const t = new Date(NOW);
+    const yesterday = localDate(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1, 12).getTime());
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Summaries'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Summaries', `${yesterday}.md`), `# Evening summary, ${yesterday}\nLast night.`);
+    const out = await make({ vault: v }).r.read();
+    eq([out.summary.state, out.summary.date, out.summary.head], ['ok', yesterday, ['Last night.']], 'the newest earlier summary shows with its date');
+  }
+  {
+    // A Summaries folder that is a link, and a summary note that is a link, are refused; a target is never read.
+    const v = vault();
+    const other = freshDir();
+    fs.writeFileSync(path.join(other, `${localDate(NOW)}.md`), 'OUTSIDE TEXT');
+    fs.mkdirSync(path.join(v.root, 'Mako'));
+    let linked = true;
+    try { fs.symlinkSync(other, path.join(v.root, 'Mako', 'Summaries'), 'junction'); } catch { linked = false; }
+    if (linked) {
+      const out = await make({ vault: v }).r.read();
+      assert(out.summary.state === 'error' && out.summary.reason === 'summary-not-readable' && /link, not followed/.test(out.summary.detail) && !JSON.stringify(out).includes('OUTSIDE TEXT'), 'a Summaries folder that is a link is refused, not followed');
+    } else {
+      assert(true, 'a Summaries folder that is a link: links can\'t be made here, skipped on this machine');
+    }
+    const w = vault();
+    const outside = path.join(freshDir(), 'secret.md');
+    fs.writeFileSync(outside, 'OUTSIDE TEXT');
+    fs.mkdirSync(path.join(w.root, 'Mako', 'Summaries'), { recursive: true });
+    linked = true;
+    try { fs.symlinkSync(outside, path.join(w.root, 'Mako', 'Summaries', `${localDate(NOW)}.md`), 'file'); } catch { linked = false; }
+    if (linked) {
+      const out = await make({ vault: w }).r.read();
+      assert(out.summary.state === 'error' && out.summary.reason === 'summary-not-readable' && out.summary.detail === 'a link, not followed' && !JSON.stringify(out).includes('OUTSIDE TEXT'), 'a summary note that is a link is refused, and its target is not read');
+    } else {
+      assert(true, 'a summary note that is a link: links can\'t be made here, skipped on this machine');
+    }
+  }
   assert(typeof make({}).r.readSummary === 'function', 'readSummary is offered beside readBrief');
 
   section('this week\'s merges: git, GitHub and the store');
