@@ -18,7 +18,7 @@ const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
 const FROM = '// Apps panes by Mako pane id, for the close path.';
 const UNTIL = "ipcMain.handle('pty-reserve'";
 
-function harness({ gesture = true, prepared = null, spawnThrows = null, closeDuringPrepare = false, releaseFails = false } = {}) {
+function harness({ gesture = true, prepared = null, spawnThrows = null, closeDuringPrepare = false, releaseFails = false, profileHeld = true, lease = null } = {}) {
   const calls = { prepare: 0, release: [], errors: [], logs: [], spawn: 0 };
   const pendingPaneIds = new Set(['pty1']);
   const ptys = new Map();
@@ -35,7 +35,7 @@ function harness({ gesture = true, prepared = null, spawnThrows = null, closeDur
       return releaseFails ? { ok: false, error: 'Mako couldn\'t remove every file of the closed apps pane (EBUSY).' } : { ok: true, released: true };
     },
     getChoice: () => ({}),
-    saveChoice: () => ({}),
+    saveChoice: () => { calls.save = (calls.save || 0) + 1; return { ok: true }; },
   };
   const child = { onData() {}, onExit(fn) { child.exit = fn; } };
   const context = {
@@ -57,12 +57,13 @@ function harness({ gesture = true, prepared = null, spawnThrows = null, closeDur
     win: { isDestroyed: () => false, webContents: { send: (channel, line) => { if (channel === 'main-error') calls.errors.push(line); } } },
     boundedDetail: (t) => String(t || '').split(/\r?\n/)[0].slice(0, 200),
     process: { env: {} },
+    sessionMemoryLease: lease || (profileHeld ? { ok: true } : { ok: false, reason: 'session-memory-profile-in-use' }),
   };
   const first = main.indexOf(FROM);
   const last = main.indexOf(UNTIL, first);
   if (first < 0 || last < first) throw new Error('main.js apps pane section not found');
   vm.runInNewContext(main.slice(first, last), context, { filename: 'main.js' });
-  return { calls, context, pendingPaneIds, ptys, child, open: (id = 'pty1') => handlers.get('apps-pane-open')(id, { repo: 'C:\\p', cols: 80, rows: 24 }) };
+  return { calls, context, pendingPaneIds, ptys, child, open: (id = 'pty1') => handlers.get('apps-pane-open')(id, { repo: 'C:\\p', cols: 80, rows: 24 }), save: (req) => handlers.get('apps-choice-save')(req) };
 }
 
 (async () => {
@@ -121,6 +122,39 @@ function harness({ gesture = true, prepared = null, spawnThrows = null, closeDur
     const close = t.calls.release.at(-1);
     assert(close && close.key === 'apps-pty1' && close.opts && close.opts.retry === false,
       'close: the pass before the kill releases with no blocking retries');
+  }
+  {
+    // Queue item 9: a second Mako on the same profile (no profile lock) opens no apps pane and saves
+    // no app choice, and says why in plain words; the Mako holding the lock does both.
+    const t = harness({ profileHeld: false });
+    const r = await t.open();
+    assert(!r.ok && /Another Mako is already open on this profile/.test(r.error) && t.calls.prepare === 0 && t.calls.spawn === 0,
+      'no profile lock: the apps pane is refused before prepare, nothing started');
+    assert(!t.pendingPaneIds.has('pty1') && t.calls.errors.some((l) => /Another Mako/.test(l)), 'no profile lock: the reserved pane is dropped and main-error says why');
+    const s = await t.save({ repo: 'C:\\p', apps: [] });
+    assert(!s.ok && /Another Mako is already open on this profile/.test(s.error) && /not saved/.test(s.error) && !t.calls.save,
+      'no profile lock: an app choice is refused before the controller saves anything');
+    const held = harness();
+    const hs = await held.save({ repo: 'C:\\p', apps: [] });
+    assert(hs.ok && held.calls.save === 1, 'with the profile lock: the save reaches the controller');
+  }
+  {
+    // Run 1's MEDIUM: a lock that failed for another reason (no other Mako) says so, with its cause,
+    // never "Another Mako is already open".
+    const t = harness({ lease: { ok: false, reason: 'session-memory-profile-lock-failed', cause: 'EACCES' } });
+    const r = await t.open();
+    assert(!r.ok && /couldn't take this profile's lock \(EACCES\)/.test(r.error) && !/Another Mako/.test(r.error) && t.calls.spawn === 0,
+      'lock failed for another reason: the apps pane is refused with that reason and its cause');
+    const s = await t.save({ repo: 'C:\\p', apps: [] });
+    assert(!s.ok && /couldn't take this profile's lock \(EACCES\)/.test(s.error) && !/Another Mako/.test(s.error) && !t.calls.save,
+      'lock failed for another reason: the save is refused with that reason');
+    const n = harness({ lease: null, profileHeld: false });
+    n.context.sessionMemoryLease = null;
+    const nr = await n.open();
+    assert(!nr.ok && /couldn't take this profile's lock, so/.test(nr.error), 'no lease at all: refused as a failed lock, not as another Mako');
+    const sm = require('./session-memory.js');
+    assert(sm.REASON.PROFILE_BUSY === 'session-memory-profile-in-use' && main.includes(`sessionMemoryLease?.reason === '${sm.REASON.PROFILE_BUSY}'`),
+      'the busy reason main.js checks is session memory\'s own PROFILE_BUSY');
   }
   process.stdout.write(`apps-pane-open-ipc: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exitCode = 1;
