@@ -82,6 +82,10 @@ function Invoke-MvVaultTask {
     $marker = Join-Path (Split-Path -Parent $LogPath) 'vault-sync-failing'
     if ($code -ne 0) {
         $kind = @{ Tidy = 'tidy-failed'; Check = 'check-failed'; Sync = 'sync-failed' }[$Mode]
+        # Exit 4 from the check: the vault repository couldn't be reached for about 2 minutes (a PC
+        # that woke before its network), so nothing is known about the night: its own toast. Node's
+        # own exit 4 (an internal error) prints no COULDN'T CHECK line, so it keeps check-failed.
+        if ($Mode -eq 'Check' -and $code -eq 4 -and (@($r.Output) -match "COULDN'T CHECK").Count -gt 0) { $kind = 'check-unreachable' }
         if ($Mode -eq 'Sync' -and (Test-Path -LiteralPath $marker)) {
             $lines += '    sync still failing (toast already shown)'
         }

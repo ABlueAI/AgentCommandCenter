@@ -23,13 +23,21 @@
 //   Every command also takes --vault <folder> (else the set-up's config file) and --config <file>.
 //
 // Exit codes: 0 done · 1 failed (and Blue is told: a toast on Windows, and the next nightly report)
-//             2 wrong use · 3 vault memory isn't set up on this PC (BLUE-CHECKLIST.md step 56).
+//             2 wrong use · 3 vault memory isn't set up on this PC (BLUE-CHECKLIST.md step 56)
+//             4 (check only) couldn't check: the report isn't on this PC and the vault repository
+//               couldn't be fetched for about 2 minutes (a PC that woke before its network was up);
+//               the task toasts "couldn't check", not "missing or failed".
 
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const core = require('./lib/vault-memory-core');
+
+// A replace ref (refs/replace/*, "git replace") makes git show one object in place of another, so
+// the credential scan would read a clean stand-in while the push sends the real file (issue #895).
+// Every git this script starts, the guards and the scan included, reads the objects themselves.
+process.env.GIT_NO_REPLACE_OBJECTS = '1';
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const LOCK_NAME = 'mako-vault-memory.lock';
@@ -226,6 +234,27 @@ function refuseLinkedPath(vault, rel) {
   }
 }
 
+// The first part of rel (a folder on the way, or the file itself) that is a link on this PC, or
+// null when there is none or the path isn't there yet.
+function linkOnPath(vault, rel) {
+  let at = vault;
+  for (const part of String(rel).split('/')) {
+    at = path.join(at, part);
+    let st;
+    try { st = fs.lstatSync(at); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e; }
+    if (st.isSymbolicLink()) return part;
+  }
+  return null;
+}
+
+// Read a vault file the scripts rely on (state, a report), refusing a link on the way as the
+// writes do: a link could have the tidy or the check read a file outside Mako/ (#808).
+function readVaultText(vault, rel) {
+  const part = linkOnPath(vault, rel);
+  if (part) throw Object.assign(new Error(`Refused to read ${rel}: it goes through a link (${part}), which vault memory never follows. Remove the link from the vault folder.`), { stage: 'link' });
+  return fs.readFileSync(path.join(vault, ...rel.split('/')), 'utf8');
+}
+
 function writeVaultFile(vault, rel, text) {
   const full = path.join(vault, ...rel.split('/'));
   refuseLinkedPath(vault, rel);
@@ -252,9 +281,15 @@ function readJsonl(vault, prefix, base = {}) {
   const bad = [];
   const counts = {};
   if (!fs.existsSync(dir)) return { entries, bad, counts };
+  // A linked state folder is never listed: the names of files outside the vault would reach the
+  // nightly report, which the sync carries to the vault repository.
+  if (linkOnPath(vault, core.STATE_DIR)) { bad.push(`${core.STATE_DIR} goes through a link and was not read; remove the link from the vault folder`); return { entries, bad, counts }; }
   for (const name of fs.readdirSync(dir).sort()) {
     if (!name.startsWith(prefix) || !name.endsWith('.jsonl')) continue;
-    const lines = fs.readFileSync(path.join(dir, name), 'utf8').split(/\r?\n/);
+    let text;
+    try { text = readVaultText(vault, `${core.STATE_DIR}/${name}`); }
+    catch (e) { if (e.stage !== 'link') throw e; bad.push(`${core.STATE_DIR}/${name} goes through a link and was not read; remove the link from the vault folder`); continue; }
+    const lines = text.split(/\r?\n/);
     if (lines.length && lines[lines.length - 1] === '') lines.pop();
     counts[name] = lines.length;
     const seen = Number.isInteger(base[name]) ? base[name] : 0;
@@ -360,10 +395,6 @@ function pullGuarded(vault) {
   if (leftIn.length) {
     throw Object.assign(new Error(`Refused to pull: ${leftIn.length} incoming change(s) are files the sync never carries (${leftIn.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}): not a note type, or in Mako/Briefs or Mako/Summaries, which each PC writes for itself. Nothing was pulled. Remove them from the vault repository (docs/VAULT-MEMORY.md, "Who reads what").`), { stage: 'guard' });
   }
-  const blocked = incoming.filter(core.isProtectedPath);
-  if (blocked.length) {
-    throw Object.assign(new Error(`Refused to pull: ${blocked.length} incoming change(s) touch files only Blue changes by hand (${blocked.slice(0, 5).join(', ')}). Nothing was pulled. Check those commits in the vault repository; if they are Blue's own, run "git pull --rebase --autostash" in the vault once by hand (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
-  }
   // A file the upstream tree still holds but this clone's HEAD doesn't (taken out here by hand with
   // "git rm --cached", or never committed here) and that is on this PC: the rebase checks out the
   // upstream copy over it (an ignored file is overwritten without a word), then replays the commit
@@ -377,11 +408,26 @@ function pullGuarded(vault) {
   if (atRisk.length) {
     throw Object.assign(new Error(`Refused to pull: ${atRisk.length} file(s) the vault repository still holds are only on this PC now (taken out of this clone, or never committed here), and pulling would overwrite this PC's copy and then delete it. Nothing was pulled or pushed. To see them, run "git diff --no-renames --name-only --diff-filter=D '@{u}' HEAD" in the vault. Move those files out of the vault folder, let one sync run, then move them back (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
   }
-  const rebase = git(vault, ['rebase', '--autostash', '--quiet', upstream]);
+  // An incoming path that goes through a link already on this PC (a folder Blue or an app linked
+  // by hand, never committed) would have the rebase write outside Mako/, so it is refused too.
+  const viaLink = incoming.filter((p) => linkOnPath(vault, p));
+  if (viaLink.length) {
+    throw Object.assign(new Error(`Refused to pull: ${viaLink.length} incoming change(s) go through a link already in the vault folder on this PC (${viaLink.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}), so pulling could write outside Mako/. Nothing was pulled. Remove the link from the vault folder (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
+  }
+  // Last, once every other guard has passed on exactly these commits: the files only Blue changes
+  // by hand. The way past it he is given rebases onto the commit checked here, never a new pull,
+  // so nothing that arrives later skips the guards above (#808).
+  const checked = upstream; // already a commit id (rev-parse of @{u} above), so later fetches don't move it
+  const blocked = incoming.filter(core.isProtectedPath);
+  if (blocked.length) {
+    throw Object.assign(new Error(`Refused to pull: ${blocked.length} incoming change(s) touch files only Blue changes by hand (${blocked.slice(0, 5).join(', ')}). Nothing was pulled. Check those commits in the vault repository; if they are Blue's own, run "git rebase --autostash ${checked}" in the vault once by hand: it takes in exactly the commits every other guard just passed (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard', checked });
+  }
+  const rebase = git(vault, ['rebase', '--autostash', '--quiet', checked]);
   if (rebase.status !== 0) {
     const abort = git(vault, ['rebase', '--abort']);
     const left = abort.status === 0 ? '' : ` The rebase could not be aborted either (${firstLine(abort.stderr)}); run "git rebase --abort" in the vault.`;
-    throw Object.assign(new Error(`git pull failed (nothing was forced; the commit stays local): ${firstLine(rebase.stderr || rebase.stdout)}.${left}`), { stage: 'pull' });
+    // To resolve it by hand, Blue rebases onto the same checked commit, never a fresh pull (#808).
+    throw Object.assign(new Error(`git pull failed (nothing was forced; the commit stays local): ${firstLine(rebase.stderr || rebase.stdout)}.${left} To resolve it by hand, run "git rebase --autostash ${checked}" in the vault (the commit every guard passed), keep the right side and finish with "git rebase --continue".`), { stage: 'pull', checked });
   }
   refuseUnmerged(vault, 'Pulled, but putting back the uncommitted changes conflicted (Git keeps them in its stash)');
   return true;
@@ -542,6 +588,12 @@ function syncPaths(vault, rels, message) {
     if (gone.length * 2 > tracked) {
       throw Object.assign(new Error(`Refused to sync: it would remove ${gone.length} of the ${tracked} synced files (was the Mako folder renamed or moved?). Nothing was committed or pushed. If you meant to remove them, run "git add -A Mako; git commit -m 'Remove notes'" in the vault once, and the next sync pushes it (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
     }
+  }
+  // A link already in Mako/ (made by hand or by an app, never committed yet) is refused before
+  // anything is scanned or staged: git would commit it as a link, and the scan would follow it (#808).
+  const linked = keep.filter((rel) => linkOnPath(vault, rel));
+  if (linked.length) {
+    throw Object.assign(new Error(`Refused to sync: ${linked.length} changed file(s) are or go through a link (${linked.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}), which vault memory never carries. Nothing was committed or pushed. Remove the link from the vault folder (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
   }
   for (const rel of keep) {
     const full = path.join(vault, rel);
@@ -764,7 +816,17 @@ async function cmdTidy(opts, deps) {
     const stateFull = path.join(vault, ...core.TIDY_STATE_FILE.split('/'));
     let state = {};
     if (fs.existsSync(stateFull)) {
-      try { state = JSON.parse(fs.readFileSync(stateFull, 'utf8')); } catch { state = null; }
+      try { state = JSON.parse(readVaultText(vault, core.TIDY_STATE_FILE)); }
+      catch (e) {
+        // A linked state file stops the tidy here, before any harvest or write: its own write
+        // would be refused at the end anyway. This PC's status says so for the morning check.
+        if (e.stage === 'link') {
+          problem(e.message);
+          fs.writeFileSync(statusFile, JSON.stringify({ night: today, lastRunAt: now.toISOString(), result: 'failed', pushed: false, failures }, null, 2));
+          throw e;
+        }
+        state = null;
+      }
       if (!isObject(state)) { state = {}; problem(`${core.TIDY_STATE_FILE} was unreadable and was reset.`); }
     }
     const local = readStatus(vault) || {};
@@ -1049,7 +1111,7 @@ function cmdScan(opts, deps) {
 // (issue #812: after a night asleep, the check and the sync start together on waking). Fetches
 // only (the working files and the branch stay as they are) and reads the upstream branch.
 // Returns { text } when found, { missing: true } when the repository doesn't have it either, or
-// { error } when it couldn't be looked for.
+// { error } when it couldn't be looked for ({ error, unreachable: true } when the fetch failed).
 async function upstreamNightly(vault, rel, deps, localFile) {
   const remotes = git(vault, ['remote']);
   if (remotes.status !== 0) return { error: `the vault's remotes could not be listed: ${firstLine(remotes.stderr)}` };
@@ -1062,8 +1124,9 @@ async function upstreamNightly(vault, rel, deps, localFile) {
     return await withLockAsync(vault, deps, async () => {
       // A sync that held the lock may have pulled the report meanwhile: no fetch needed then.
       if (fs.existsSync(localFile)) return { local: true };
-      const fetched = git(vault, ['fetch', '--quiet', 'origin']);
-      if (fetched.status !== 0) return { error: `the vault repository could not be fetched to look for it: ${firstLine(fetched.stderr || fetched.stdout)}` };
+      // A short timeout: a fetch that hangs on a half-up network mustn't hold the check for minutes.
+      const fetched = git(vault, ['fetch', '--quiet', 'origin'], { timeout: CHECK_FETCH_TIMEOUT_MS });
+      if (fetched.status !== 0) return { error: `the vault repository could not be fetched to look for it: ${firstLine(fetched.stderr || fetched.stdout)}`, unreachable: true };
       const ref = git(vault, ['rev-parse', '--verify', '--quiet', `${upstream}^{commit}`]);
       if (ref.status !== 0) return { error: `the fetch brought no ${upstream.slice('refs/remotes/'.length)} to read the report from` };
       const tree = git(vault, ['ls-tree', '--name-only', upstream, '--', rel]);
@@ -1075,8 +1138,33 @@ async function upstreamNightly(vault, rel, deps, localFile) {
     });
   } catch (e) {
     if (e.stage !== 'lock') throw e;
-    return { error: 'a vault sync was running, so the vault repository could not be looked in; the next check, or the sync itself, brings the report' };
+    return { error: 'a vault sync was running, so the vault repository could not be looked in; the next check, or the sync itself, brings the report', lock: true };
   }
+}
+
+// A laptop that wakes before its Wi-Fi is up runs the check with no network: a failed fetch is
+// tried again every 15 seconds, 9 tries in all (about 2 minutes), with the lock let go between
+// tries so a sync isn't held up. Each fetch gets 20 seconds, and no new try starts after 2.5
+// minutes, so a fetch that hangs can't stretch the wait. Still failing: "couldn't check" (exit 4),
+// never "missing or failed". A sync that takes the lock between tries (one that came back
+// unreachable) leaves it "couldn't check" too: nothing more is known about the night.
+const CHECK_FETCH_TRIES = 9;
+const CHECK_FETCH_RETRY_MS = 15000;
+const CHECK_FETCH_TIMEOUT_MS = 20000;
+const CHECK_FETCH_TOTAL_MS = 150000;
+async function upstreamNightlyRetried(vault, rel, deps, localFile) {
+  const started = deps.clock();
+  let remote;
+  let lastUnreachable = null;
+  for (let attempt = 1; ; attempt++) {
+    remote = await upstreamNightly(vault, rel, deps, localFile);
+    if (remote.unreachable) lastUnreachable = remote;
+    else if (remote.lock && lastUnreachable) remote = lastUnreachable;
+    if (!remote.unreachable || attempt >= CHECK_FETCH_TRIES || fs.existsSync(localFile)) break;
+    if (deps.clock() - started >= CHECK_FETCH_TOTAL_MS) break;
+    await deps.sleep(CHECK_FETCH_RETRY_MS);
+  }
+  return remote;
 }
 
 async function cmdCheck(opts, deps) {
@@ -1090,11 +1178,13 @@ async function cmdCheck(opts, deps) {
   const nightlyFile = path.join(vault, ...core.NIGHTLY_DIR.split('/'), `${today}.md`);
   let text = null;
   let fromRepo = false;
+  let unreachable = null;
   if (fs.existsSync(nightlyFile)) text = fs.readFileSync(nightlyFile, 'utf8');
   else {
-    const remote = await upstreamNightly(vault, rel, deps, nightlyFile);
+    const remote = await upstreamNightlyRetried(vault, rel, deps, nightlyFile);
     // The sync may have pulled it while the check waited for the lock.
     if (fs.existsSync(nightlyFile)) text = fs.readFileSync(nightlyFile, 'utf8');
+    else if (remote.unreachable) unreachable = `the ${today} report isn't on this PC, and ${remote.error} (tried for about 2 minutes)`;
     else if (remote.error) problems.push(`no nightly report for ${today} on this PC, and ${remote.error}`);
     else if (remote.missing) problems.push(`no nightly report for ${today}: the tidy didn't run or didn't finish`);
     else { text = remote.text; fromRepo = true; }
@@ -1105,7 +1195,8 @@ async function cmdCheck(opts, deps) {
   }
   const local = readStatus(vault);
   if (local && local.night === today && local.pushed === false) problems.push(`the ${today} tidy could not push to the vault repository`);
-  if (problems.length) { deps.out(`Vault memory check ${today}: NOT OK: ${problems.join('; ')}.\n`); return 1; }
+  if (problems.length) { deps.out(`Vault memory check ${today}: NOT OK: ${[...problems, ...(unreachable ? [unreachable] : [])].join('; ')}.\n`); return 1; }
+  if (unreachable) { deps.out(`Vault memory check ${today}: COULDN'T CHECK: ${unreachable}. No later check looks at this night again: once online, read the newest note in Mako/System/Nightly, or run \`node scripts/vault-memory.js check --date ${today}\`.\n`); return 4; }
   deps.out(`Vault memory check ${today}: ok${fromRepo ? ' (read from the vault repository; the next sync brings the report to this PC)' : ''}.\n`);
   return 0;
 }
@@ -1119,7 +1210,7 @@ function cmdRecall(opts, deps) {
   // An agent reads Mako/Shared and its own project's folder, and no other project's; Blue's
   // private notes outside Mako/ are never read (Blue, 2026-12-22, on PR #411; D-142).
   if (!opts.project) throw new UsageError('Give your project with --project <name>: recall reads Mako/Shared and that project\'s folder only.');
-  if (!core.isProject(opts.project)) throw new UsageError('A project name may use letters, digits, ".", "_" and "-" only (at most 64, no "..").');
+  if (!core.isProject(opts.project)) throw new UsageError('A project name may use letters, digits, ".", "_" and "-" only (at most 64, no "..", no "." at the end, and not a Windows device name such as CON or NUL).');
   const scope = [core.SHARED_DIR, core.projectDir(opts.project)];
   const files = scope.flatMap((d) => readNotes(vault, d));
   let r;
@@ -1155,6 +1246,7 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   const d = {
     env: process.env,
     now: () => new Date(),
+    clock: () => Date.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     fetch: globalThis.fetch,
     out: (s) => process.stdout.write(s),
@@ -1180,5 +1272,8 @@ if (require.main === module) {
   main().then((code) => { process.exitCode = code; });
 }
 
+// #808's link guards, for the tests (a line of their own, so it merges beside other exports).
+module.exports.linkOnPath = linkOnPath;
+module.exports.readVaultText = readVaultText;
 // Issue #894's git runner and its limit, for the tests (a line of their own, so it merges beside other exports).
 Object.assign(module.exports, { git, GIT_MAX_BUFFER });
