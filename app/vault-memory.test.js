@@ -1720,6 +1720,21 @@ test('sync: a tracked-files listing that fails gives git\'s reason, never an emp
   assert.equal((src.match(/could not be listed \(\$\{(reason|listing\.reason|outsideReason)\}\)/g) || []).length, 3);
 });
 
+test('every git command a message or the doc gives quotes @{u}, so PowerShell runs it as written (issue #814)', () => {
+  // PowerShell reads a bare @{ as the start of a hash literal, so "git reset --soft @{u}" typed
+  // there fails. Each command shown to Blue writes it '@{u}' (or '@{u}..HEAD').
+  const root = path.join(__dirname, '..');
+  for (const rel of ['scripts/vault-memory.js', 'docs/VAULT-MEMORY.md']) {
+    const text = fs.readFileSync(path.join(root, rel), 'utf8');
+    const bare = text.split(/\r?\n/).map((line, i) => ({ line, n: i + 1 })).filter(({ line }) => /(^|[^'])@\{u\}/.test(line));
+    assert.deepEqual(bare.map(({ n }) => `${rel}:${n}`), [], `${rel} gives @{u} unquoted`);
+  }
+  // The refusals still name the commands Blue runs.
+  const src = fs.readFileSync(path.join(root, 'scripts', 'vault-memory.js'), 'utf8');
+  assert.match(src, /git reset --soft '@\{u\}'/);
+  assert.match(src, /git log --name-only '@\{u\}\.\.HEAD'/);
+});
+
 // ---------------------------------------------------------------- run
 
 (async () => {
