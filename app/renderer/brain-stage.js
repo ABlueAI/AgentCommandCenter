@@ -654,7 +654,28 @@
     }
     const merges = { ok: m.ok, total: m.total, items, sources };
     if (!m.ok) merges.reason = textOk(m.reason, 80) ? m.reason : 'merges-not-read';
-    return { brief, merges };
+    // S62's tree (issue #878): optional, so an answer without it shows "not read yet"; one that is
+    // there but malformed refuses the whole answer, like the rest.
+    let history = null;
+    if (data.history !== undefined) {
+      const y = data.history;
+      if (!y || typeof y.ok !== 'boolean' || !Number.isInteger(y.total) || y.total < 0 || !Array.isArray(y.sessions) || y.sessions.length > 300) return null;
+      const sessionCount = y.sessionCount === undefined ? y.sessions.length : y.sessionCount;
+      if (!Number.isInteger(sessionCount) || sessionCount < y.sessions.length) return null;
+      const sessions = [];
+      for (const s of y.sessions) {
+        if (!s || !textOk(s.id, 20) || !Number.isInteger(s.count) || s.count < 1 || typeof s.lastMergedAt !== 'string' || !Array.isArray(s.merges) || s.merges.length > 10 || s.merges.length > s.count) return null;
+        const list = [];
+        for (const it of s.merges) {
+          if (!it || !Number.isInteger(it.number) || it.number <= 0 || typeof it.mergedAt !== 'string' || (it.title !== null && !textOk(it.title, 400))) return null;
+          list.push({ number: it.number, title: it.title, mergedAt: it.mergedAt });
+        }
+        sessions.push({ id: s.id, count: s.count, lastMergedAt: s.lastMergedAt, merges: list });
+      }
+      history = { ok: y.ok, total: y.total, sessionCount, sessions };
+      if (!y.ok) history.reason = textOk(y.reason, 80) ? y.reason : 'history-not-read';
+    }
+    return { brief, merges, history };
   }
 
   function createBrainStage(deps) {
@@ -674,6 +695,7 @@
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
       briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
+      historyOpen: false, historySession: null, // S62: the history's fold and the one session opened in it
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
@@ -976,6 +998,7 @@
       right.appendChild(daily);
       renderBrief();
       renderMerges();
+      renderHistory();
       right.appendChild(h(doc, 'p', 'mk-meta', 'Usage and its reset time are in the top bar.'));
     }
 
@@ -1078,6 +1101,42 @@
         if (s.ok) box.appendChild(h(doc, 'p', 'mk-meta', `${name}: read ${shortTime(s.at)}`, { 'data-source': key }));
         else box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `${name}: not read (${s.reason})${s.at ? `; last read ${shortTime(s.at)}` : ''}`, { 'data-source': key }));
       }
+    }
+
+    // S62 (issue #878): every merge the store kept, by plan session (merge-history.js buildTree, read
+    // in brain-right.js). Folded at first; open, it lists the sessions newest first, and a session
+    // opens to its newest merges. Only one session is open at a time.
+    function renderHistory() {
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Merged-work history'));
+      const box = h(doc, 'div', 'mk-right-merges', null, { id: 'makoRightHistory' });
+      right.appendChild(box);
+      const y = st.right ? st.right.history : null;
+      if (!y) { box.appendChild(h(doc, 'p', 'mk-meta', 'Merged-work history: not read yet.')); return; }
+      if (!y.ok) { box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `The merged-work history could not be read (${y.reason}).`)); return; }
+      if (!y.total) { box.appendChild(h(doc, 'p', 'mk-meta', 'No merges recorded yet.')); return; }
+      box.appendChild(h(doc, 'p', 'mk-meta', `${y.total} merge${y.total === 1 ? '' : 's'} recorded, in ${y.sessionCount} plan session${y.sessionCount === 1 ? '' : 's'}`));
+      const fold = h(doc, 'button', 'mk-btn mk-right-more', st.historyOpen ? 'Hide the history' : 'Show by plan session', { type: 'button', id: 'makoHistoryMore', 'data-action': 'historyMore', 'aria-expanded': st.historyOpen ? 'true' : 'false', 'aria-controls': 'makoRightHistoryList' });
+      fold.addEventListener('click', () => { st.historyOpen = !st.historyOpen; render(); });
+      box.appendChild(fold);
+      if (!st.historyOpen) return;
+      const ul = h(doc, 'ul', 'mk-right-list', null, { id: 'makoRightHistoryList' });
+      for (const s of y.sessions) {
+        const open = st.historySession === s.id;
+        const li = h(doc, 'li', 'mk-right-line', null, { 'data-session': s.id });
+        const name = s.id === 'other' ? 'Other (no plan session)' : s.id;
+        const btn = h(doc, 'button', 'mk-btn mk-right-more', `${name} · ${s.count} merge${s.count === 1 ? '' : 's'} · last ${shortDay(s.lastMergedAt)}`, { type: 'button', 'data-action': 'historySession', 'aria-expanded': open ? 'true' : 'false' });
+        btn.addEventListener('click', () => { st.historySession = open ? null : s.id; render(); });
+        li.appendChild(btn);
+        if (open) {
+          const inner = h(doc, 'ul', 'mk-right-list', null, { id: 'makoRightHistorySession' });
+          for (const it of s.merges) inner.appendChild(h(doc, 'li', 'mk-right-line', `#${it.number} ${it.title === null ? '(title not known)' : it.title} · ${shortDay(it.mergedAt)}`, { 'data-pr': String(it.number) }));
+          if (s.count > s.merges.length) inner.appendChild(h(doc, 'li', 'mk-meta', `and ${s.count - s.merges.length} older`));
+          li.appendChild(inner);
+        }
+        ul.appendChild(li);
+      }
+      if (y.sessionCount > y.sessions.length) ul.appendChild(h(doc, 'li', 'mk-meta', `and ${y.sessionCount - y.sessions.length} older sessions`));
+      box.appendChild(ul);
     }
 
     // render() rebuilds the nodes, the cards and the right panel, and it runs every few seconds; a
@@ -1399,6 +1458,7 @@
         const shown = valid ? next : {
           brief: { state: 'error', reason: 'right-malformed', detail: '' },
           merges: { ok: false, reason: 'right-malformed', total: 0, items: [], sources: {} },
+          history: { ok: false, reason: 'right-malformed', total: 0, sessionCount: 0, sessions: [] },
         };
         if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
         return valid;

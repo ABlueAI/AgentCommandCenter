@@ -1,8 +1,9 @@
 # Merged-work history and tree (S62)
 
 `app/merge-history.js` keeps one record per pull request merged into a repository's `main`, and
-builds the tree the brain tab's history and Ctrl+F read (docs/DESIGN-BRIEF-1.1.md: finished work
-"stays in the history and in Ctrl+F"). It is data only: no IPC, no UI, and it starts no process.
+builds the tree the brain tab's "Merged-work history" shows (docs/DESIGN-BRIEF-1.1.md: finished
+work "stays in the history and in Ctrl+F"). Ctrl+F doesn't search merges yet (issue #878). It is
+data only: no IPC, no UI, and it starts no process; `app/brain-right.js` reads it for the brain tab.
 
 ## Where it lives
 
@@ -65,3 +66,8 @@ caller: app/brain-right.js (S18, behind the `brain-right-read` channel) runs it 
 `tree()` returns repositories, then plan sessions (merges with no `Sxx:` title go under `other`),
 then merges, newest first at every level. Each repository and session node carries its merge count
 and newest merge time, so a folded node still says how much is under it.
+
+The brain tab's right panel shows it as "Merged-work history" (issue #878): folded, it counts every
+merge and session; "Show by plan session" lists this repository's sessions newest first, and a
+session opens to its newest 10 merges. Each read sends at most 300 sessions (`HISTORY_SESSIONS` and
+`HISTORY_PER_SESSION` in app/brain-right.js); the counts cover all of them.

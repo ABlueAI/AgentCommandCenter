@@ -9,7 +9,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createBrainRight, stripFrontMatter, BRIEF_HEAD, BRIEF_REST, GIT_EVERY_MS, GITHUB_EVERY_MS } = require('./brain-right');
+const { createBrainRight, stripFrontMatter, BRIEF_HEAD, BRIEF_REST, GIT_EVERY_MS, GITHUB_EVERY_MS, HISTORY_SESSIONS, HISTORY_PER_SESSION } = require('./brain-right');
 const { createMergeHistoryStore, FILENAME } = require('./merge-history');
 
 let passed = 0, failed = 0;
@@ -481,6 +481,48 @@ function make(over) {
     eq([out.merges.sources.git.ok, m.store.list().records.length], [true, 1200], '1,200 merges are all recorded');
     eq(out.merges.total, 7 * 24 + 1, 'and the panel counts only the week\'s (one an hour, both ends counted)');
     assert(ms < 5000, `in one read of ${ms} ms (under 5 s)`);
+  }
+
+  section('the merged-work history: S62\'s tree, by plan session (issue #878)');
+  {
+    // Every recorded merge of this repository, older than a week too, grouped by session, newest first.
+    const store = createMergeHistoryStore({ userDataDir: freshDir() });
+    store.recordMerges([
+      { repo: REPO, number: 600, mergeSha: sha('a'), mergedAt: new Date(NOW - 40 * DAY).toISOString(), title: 'S62: the store', branch: null },
+      { repo: REPO, number: 601, mergeSha: sha('b'), mergedAt: new Date(NOW - 2 * DAY).toISOString(), title: 'S62: the tree', branch: null },
+      { repo: REPO, number: 602, mergeSha: sha('c'), mergedAt: new Date(NOW - 10 * DAY).toISOString(), title: 'Fix #9: a typo', branch: null },
+      { repo: 'someone/else', number: 603, mergeSha: sha('d'), mergedAt: new Date(NOW - DAY).toISOString(), title: 'S01: theirs', branch: null },
+    ]);
+    const h = (await make({ store }).r.read()).history;
+    eq([h.ok, h.total, h.sessionCount], [true, 3, 2], 'all three of this repository\'s merges are counted, old ones included, and the other repository\'s is left out');
+    eq(h.sessions.map((s) => [s.id, s.count]), [['S62', 2], ['other', 1]], 'sessions come newest first, a title with no "Sxx:" under "other"');
+    eq(h.sessions[0].merges.map((m) => m.number), [601, 600], 'and each session\'s merges newest first');
+    eq(h.sessions[0].lastMergedAt, new Date(NOW - 2 * DAY).toISOString(), 'a session says when its newest merge was');
+  }
+  {
+    // At real size the read stays small: counts cover everything, the lists are cut.
+    const store = createMergeHistoryStore({ userDataDir: freshDir() });
+    const many = [];
+    for (let i = 0; i < HISTORY_SESSIONS + 5; i++) many.push({ repo: REPO, number: 1000 + i, mergeSha: (1000 + i).toString(16).padStart(40, 'e'), mergedAt: new Date(NOW - (i + 1) * 60000).toISOString(), title: `S${100 + i}: row`, branch: null });
+    for (let i = 0; i < HISTORY_PER_SESSION + 3; i++) many.push({ repo: REPO, number: 2000 + i, mergeSha: (2000 + i).toString(16).padStart(40, 'f'), mergedAt: new Date(NOW - i * 1000).toISOString(), title: 'S62: part', branch: null });
+    store.recordMerges(many);
+    const h = (await make({ store }).r.read()).history;
+    eq([h.total, h.sessionCount, h.sessions.length], [many.length, HISTORY_SESSIONS + 6, HISTORY_SESSIONS], 'every merge and session is counted, at most HISTORY_SESSIONS sessions are sent');
+    const s62 = (await make({ store }).r.read()).history.sessions.find((s) => s.id === 'S62');
+    eq([s62 && s62.count, s62 && s62.merges.length], [HISTORY_PER_SESSION + 3, HISTORY_PER_SESSION], 'a session counts all its merges and sends its newest HISTORY_PER_SESSION');
+  }
+  {
+    // A damaged store or one that throws is named in the history too, never shown as empty.
+    const dir = freshDir();
+    fs.writeFileSync(path.join(dir, FILENAME), '{ not json');
+    const h = (await make({ store: createMergeHistoryStore({ userDataDir: dir }) }).r.read()).history;
+    eq([h.ok, h.total, h.sessions], [false, 0, []], 'a damaged store gives no history');
+    assert(typeof h.reason === 'string' && h.reason.startsWith('merge-history-'), 'and names the store\'s reason');
+    const throws = { list: () => { throw Object.assign(new Error('x'), { code: 'EBUSY' }); }, recordMerges: () => ({ ok: true }), recordMerge: () => ({ ok: true }) };
+    const t = (await make({ store: throws }).r.read()).history;
+    eq([t.ok, t.reason], [false, 'store-failed (EBUSY)'], 'a store that throws is named as store-failed');
+    const none = (await make({ store: createMergeHistoryStore({ userDataDir: freshDir() }) }).r.read()).history;
+    eq([none.ok, none.total, none.sessions], [true, 0, []], 'an empty store is an empty history, read ok');
   }
 
   section('time limits');

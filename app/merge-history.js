@@ -3,7 +3,8 @@
 // S62 merged-work history: a main-owned record of every pull request merged into a repository's
 // main branch, kept once per merge and stored beneath Electron userData so it survives a restart,
 // plus the tree view of that history (repository, then plan session, then merges) that the brain
-// tab's history (S18) and Ctrl+F read. Data only: no IPC, no UI and no process is started here.
+// tab's "Merged-work history" shows (brain-right.js; Ctrl+F doesn't search it yet, issue #878).
+// Data only: no IPC, no UI and no process is started here.
 //
 // Where merges come from: the local clone's first-parent merge commits on main
 // (`git log -z --first-parent --merges --format=<GIT_LOG_FORMAT> <ref>`), whose subjects GitHub writes as

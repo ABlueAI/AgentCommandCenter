@@ -609,6 +609,45 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     const m2 = byId(host, 'makoRightMerges');
     assert(m2.textContent.includes('Nothing merged in the last 7 days.') && m2.textContent.includes('(git): read '), 'with a source read, an empty week is "nothing merged", and the source says when it was read');
 
+    // S62 (issue #878): the merged-work history, every recorded merge by plan session.
+    assert(byId(host, 'makoRightHistory').textContent.includes('Merged-work history: not read yet.'), 'an answer with no history says it is not read yet');
+    const iso = (days) => new Date(NOW - days * 86400000).toISOString();
+    const withHistory = (history) => Object.assign(JSON.parse(JSON.stringify(rightData)), { history });
+    const hist = { ok: true, total: 14, sessionCount: 3, sessions: [
+      { id: 'S62', count: 12, lastMergedAt: iso(1), merges: Array.from({ length: 10 }, (_, i) => ({ number: 900 - i, title: `S62: part ${i}`, mergedAt: iso(1 + i) })) },
+      { id: 'other', count: 1, lastMergedAt: iso(3), merges: [{ number: 880, title: null, mergedAt: iso(3) }] },
+    ] };
+    eq(stage.setRight(withHistory(hist)), true, 'a history is a valid part of the answer');
+    let hb = byId(host, 'makoRightHistory');
+    assert(hb.textContent.includes('14 merges recorded, in 3 plan sessions'), 'the folded history counts every merge and session');
+    eq([byId(host, 'makoRightHistoryList'), byId(host, 'makoHistoryMore').getAttribute('aria-expanded')], [null, 'false'], 'and is folded at first');
+    byId(host, 'makoHistoryMore').click();
+    let rows = byId(host, 'makoRightHistoryList').children;
+    eq(rows.map((r) => r.attrs['data-session'] || r.textContent), ['S62', 'other', 'and 1 older sessions'], 'opened, it lists the sessions newest first, and names the ones not sent');
+    assert(rows[0].textContent.startsWith('S62 · 12 merges · last ') && rows[1].textContent.startsWith('Other (no plan session) · 1 merge · last '), 'each session line says its count and its newest merge');
+    rows[0].children[0].click();
+    let inner = byId(host, 'makoRightHistorySession');
+    eq([inner.children.length, inner.children[0].textContent.startsWith('#900 S62: part 0'), inner.children[10].textContent], [11, true, 'and 2 older'], 'a session opens to its newest merges and counts the older ones');
+    byId(host, 'makoRightHistoryList').children[1].children[0].click();
+    inner = byId(host, 'makoRightHistorySession');
+    eq([inner.children.length, inner.children[0].textContent.startsWith('#880 (title not known)')], [1, true], 'opening another session closes the first');
+    const again = withHistory(hist); again.merges.sources.git.at = iso(-0.001);
+    stage.setRight(again);
+    eq([byId(host, 'makoHistoryMore').getAttribute('aria-expanded'), !!byId(host, 'makoRightHistorySession')], ['true', true], 'a later read keeps the history open where Blue left it');
+    eq(stage.setRight(withHistory({ ok: false, reason: 'merge-history-invalid', total: 0, sessions: [] })), true, 'a history the store could not give is a valid answer');
+    assert(byId(host, 'makoRightHistory').textContent.includes('could not be read (merge-history-invalid)'), 'and is named as an error, not shown as empty');
+    stage.setRight(withHistory({ ok: true, total: 0, sessionCount: 0, sessions: [] }));
+    assert(byId(host, 'makoRightHistory').textContent.includes('No merges recorded yet.'), 'an empty store says so');
+    for (const [label, bad] of [
+      ['a session with no id', { ok: true, total: 1, sessions: [{ count: 1, lastMergedAt: iso(1), merges: [] }] }],
+      ['more merges than the session counts', { ok: true, total: 1, sessions: [{ id: 'S1', count: 1, lastMergedAt: iso(1), merges: [{ number: 1, title: 'a', mergedAt: iso(1) }, { number: 2, title: 'b', mergedAt: iso(1) }] }] }],
+      ['a sessionCount below the sessions sent', { ok: true, total: 1, sessionCount: 0, sessions: [{ id: 'S1', count: 1, lastMergedAt: iso(1), merges: [] }] }],
+      ['a merge with no number', { ok: true, total: 1, sessions: [{ id: 'S1', count: 1, lastMergedAt: iso(1), merges: [{ title: 'a', mergedAt: iso(1) }] }] }],
+    ]) {
+      eq(stage.setRight(withHistory(bad)), false, `${label} is refused`);
+    }
+    assert(byId(host, 'makoRightHistory').textContent.includes('right-malformed'), 'and a refused answer shows the history as an error too');
+
     // Ctrl+F finds a node and focuses it.
     eq(stage.find('store'), ['pty2'], 'Ctrl+F finds a node by title');
     eq(stage.state().focusId, 'pty2', 'and puts it in focus');
