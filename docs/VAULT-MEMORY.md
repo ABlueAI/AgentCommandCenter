@@ -11,7 +11,7 @@ is S48 in [docs/PLAN-1.1.md](PLAN-1.1.md), and the open-source record is
 
 | Piece | Where it runs | What it does |
 |---|---|---|
-| **Task note** (`node scripts/vault-memory.js note`) | The PC where an agent finished a task | Pulls, then writes one note per finished task to its project's `Mako/Projects/<project>/Tasks/<year-month>/`. The note is keyed by the task's PR (or `--task <id>`), so running it again updates the same note, and it replaces a note the tidy wrote for that PR. It then commits that file, pulls with rebase and pushes. |
+| **Task note** (`node scripts/vault-memory.js note`) | The PC where an agent finished a task | Commits Blue's changed notes under `Mako/` ("Vault edits on <PC> before a task note", with the sync's guards), pulls, then writes one note per finished task to its project's `Mako/Projects/<project>/Tasks/<year-month>/`. The note is keyed by the task's PR (or `--task <id>`), so running it again updates the same note, and it replaces a note the tidy wrote for that PR. It then commits that file, pulls with rebase and pushes. |
 | **Nightly tidy** (`tidy`, scheduled task "Mako vault tidy", 02:17) | H1 | Pulls the vault. Writes a note for every PR merged in the configured repositories that has none yet (each repository keeps its own place); this covers cloud sessions, which don't write to the vault. Rebuilds each project's `Memory.md`, `Decisions.md` and `Handoff.md` from that project's notes only. Writes `Mako/System/Nightly/<date>.md`. Commits `Mako/` and pushes. |
 | **Morning check** (`check`, scheduled task "Mako vault check", 07:43) | H1, and the PC Blue edits the vault on (it reads the report the sync pulled), so a failed night toasts on the PC he uses | Fails if today's nightly report is missing, failed, or couldn't be pushed. On a PC whose sync hasn't pulled the report yet (after a night asleep, the check and the sync start together on waking), it fetches and reads the report from the vault repository instead, without changing the PC's files or branch; a fetch that fails says so, never "the tidy didn't run" (issue #812). |
 | **Sync** (`sync`, scheduled task "Mako vault sync", every 15 minutes and at sign-in) | The PC Blue edits the vault on | Commits every changed text note under `Mako/` (`.md`, `.canvas`, `.base`, `.json`, `.jsonl`, `.txt`) and the vault's own files (`AGENTS.md`, `CLAUDE.md`, `.gitignore`; S13's `Mako index.md` stays local, since it links private notes), pulls with rebase only when the remote has something new, and pushes, so his edits there reach H1 and the cloud. Nothing else is ever committed: his private notes, every picture, video and other file, and `Mako/Briefs/` and `Mako/Summaries/` stay on his PCs, and the sync says how many files it left out. |
@@ -223,7 +223,18 @@ Toasts carry fixed text only, never a path, a title or vault text.
   Blue meant it, he commits the removal once by hand (step 56 says how).
 - **No pull when nothing is new.** The rebase's autostash takes uncommitted typing out of an open
   note and puts it back, so a note open in Obsidian could vanish or go back for a moment. The pull
-  step runs only when the remote has new commits.
+  step runs only when the remote has new commits. Before a task note pulls, Blue's edits to synced
+  files are committed first (with the sync's guards), so the autostash doesn't hold them.
+- **An edit left in the stash.** A note saved while the rebase runs can stop the autostash from
+  going back: Git then exits 0, leaves no file unmerged and keeps the other edit only in its stash.
+  Every pull compares `refs/stash` before and after; if it changed, the run stops as a conflict
+  (the note's toast, the sync's failure toast, or a problem in the tidy's nightly note), nothing is
+  pushed, and the message says to run `git stash list`, then `git stash pop` in the vault to put
+  the edit back. If the pop refuses or shows a conflict, Git keeps the entry: merge the edit into
+  its note by hand (fix any conflict markers, then `git add` the note), then `git stash drop` that
+  entry. The stash entry is remembered in the clone's `.git` folder, so every later sync, note and
+  tidy stops the same way until that entry has left the stash (unresolved conflicts are reported
+  first, with their own advice); a stash entry Blue made himself doesn't count.
 - **Links.** A pull that would bring in a symbolic link or a submodule is refused before anything
   is pulled, and every file the scripts write is checked first: if any folder on the way, or the
   file itself, is a link, the write is refused and Blue is told. A link could otherwise send a
