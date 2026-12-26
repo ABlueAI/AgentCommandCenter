@@ -29,7 +29,7 @@ function main(argv, io) {
   try { r = run(o); } catch (e) { io.err(`brain-recall: ${e.message}\n`); return 2; }
   if (o.json) io.out(`${JSON.stringify(r, null, 2)}\n`);
   else {
-    const side = (n, a) => (n ? `; ${n.read} notes read, ${n.skipped} skipped` : '; a session\'s answers file') + `; ${a} of ${r.total} answered`;
+    const side = (n, a) => (n ? `; ${n.read} notes read, ${n.skipped} skipped${n.leftOut ? `, ${n.leftOut} in the brain folder left out` : ''}` : '; a session\'s answers file') + `; ${a} of ${r.total} answered`;
     const lines = [
       `before (plain search): ${r.before} of ${r.total} right and sourced${side(r.notes.before, r.answered.before)}`,
       `after (the brain): ${r.after} of ${r.total} right and sourced${side(r.notes.after, r.answered.after)}`,
