@@ -1,7 +1,8 @@
 'use strict';
 // S74 (a): the cut-check scenarios run by app/e2e/cut-checks.js. Each names the BLUE-CHECKLIST.md
 // steps it covers (the 16 PC checks Blue cut on 2026-12-01, D-095; issue #388's table) and checks
-// what Blue would have looked at, as far as a GitHub Windows runner can. What a runner can't do (a
+// what Blue would have looked at, as far as a GitHub Windows runner can; a few instead name the plan
+// rows whose "Done when" they check in the running app (`rows`, such as S62's restart check). What a runner can't do (a
 // real microphone, Claude sign-in, real hooks) stays in the PR's "not covered" line and in S74 (b).
 //
 // Every scenario gets `ctx` from cut-checks.js: its own temporary folders (ctx.paths), seeds
@@ -318,6 +319,133 @@ const SCENARIOS = [
       ctx.check('Logs say nothing is offered', !/\[resume\] \d+ Claude pane\(s\) were open/.test(log));
       ctx.check('Logs show the offer step read session memory', !/\[resume\] could not read what to offer/.test(log));
       ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
+    },
+  },
+  // S62's "Done when" in the running app (docs/DECISIONS.md, worker E's line approved with #738: a
+  // later audit judges S62 "in the running app, not only by a passing test"). Three merges are
+  // seeded into S62's store (merge-history.json beneath userData) with PR numbers no real merge has,
+  // so only the store can list them. The test copy is cut off from GitHub and CI's checkout has no
+  // origin/main, so GitHub's closed-PR listing is answered from a fixture of three more merges
+  // (isolated-profile.js, MAKO_E2E_GITHUB_PULLS; review run 3 on #856): on each start the app reads
+  // it through brain-right.js's real GitHub path and records those merges itself. The brain tab
+  // lists every merge once; after a restart on the same settings folder, which reads and records
+  // the same fixture merges again, the same merges are listed, each still once, and the file holds
+  // each seeded and each fixture merge once. A start where GitHub isn't read fails visibly.
+  {
+    id: 'merge-history-after-restart',
+    steps: [],
+    rows: ['S62'],
+    title: 'the brain tab lists each merge once, and the same merges once each after a restart (S62)',
+    async run(ctx) {
+      const repo = ctx.repo('alpha');
+      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo });
+      const store = path.join(ctx.userData(), 'merge-history.json');
+      const hour = 60 * 60 * 1000;
+      const seeded = [9000001, 9000002, 9000003].map((number, i) => ({
+        repo: 'ABlueAI/AgentCommandCenter',
+        number,
+        mergeSha: String(i + 1).repeat(40),
+        mergedAt: new Date(Date.now() - (i + 1) * hour).toISOString(),
+        title: `S62: e2e seeded merge ${i + 1}`,
+        branch: `claude/s62-e2e-seed-${i + 1}`,
+        session: 'S62',
+        recordedAt: new Date(Date.now() - (i + 1) * hour).toISOString(),
+      })).reverse();
+      ctx.writeJson(store, { version: 1, records: seeded });
+      // GitHub's answer, in its own shape (only the fields brain-right.js reads).
+      const fixture = [9000011, 9000012, 9000013].map((number, i) => ({
+        number,
+        title: `S62: e2e GitHub merge ${i + 1}`,
+        merge_commit_sha: String.fromCharCode(97 + i).repeat(40),
+        merged_at: new Date(Date.now() - (i + 4) * hour).toISOString(),
+        updated_at: new Date(Date.now() - (i + 4) * hour).toISOString(),
+        base: { ref: 'main' },
+        head: { ref: `claude/s62-e2e-github-${i + 1}` },
+      }));
+      const pulls = path.join(ctx.paths.root, 'github-pulls.json');
+      ctx.writeJson(pulls, fixture);
+
+      // The brain tab's "Merged this week" once main has answered (both sources tried), every merge
+      // shown ("Show all" when there are more than five), as PR numbers in the order listed.
+      const listed = async (m, when) => {
+        await m.page.click('#makoTab-brain');
+        const answered = await m.waitFor(() => {
+          const n = document.getElementById('makoRightMerges');
+          return !!n && n.textContent.length > 0 && !n.textContent.includes('not read yet');
+        // brain-right.js answers once git and GitHub were tried. GitHub's answer is the local fixture
+        // (at once) and git fails fast where there is no origin/main, as on CI; 60 s leaves room
+        // for a slow runner inside the scenario's own limit (review run 3 on #856, LOW).
+        }, null, `the merge list ${when}`, 60000).then(() => true, () => false);
+        const text = await m.page.evaluate(() => (document.getElementById('makoRightMerges') || {}).textContent || '');
+        ctx.check(`${when}, the brain tab's "Merged this week" has an answer`, answered, text.slice(0, 200));
+        ctx.check(`${when}, the store itself was read (no "could not be listed")`, !/could not be listed/.test(text), text.slice(0, 200));
+        const read = await m.page.$$eval('#makoRightMerges [data-source]', (ns) => ns.map((n) => n.textContent));
+        const github = await m.page.$$eval('#makoRightMerges [data-source="github"]', (ns) => ns.map((n) => n.textContent));
+        ctx.check(`${when}, Mako read GitHub's listing (the fixture) through its own path ("GitHub: read")`, github.length === 1 && /: read /.test(github[0]), JSON.stringify(read));
+        const more = m.page.locator('#makoMergesMore');
+        if (await more.count() && (await more.getAttribute('aria-expanded')) === 'false') {
+          await more.click();
+          await m.waitFor(() => (document.getElementById('makoMergesMore') || {}).getAttribute?.('aria-expanded') === 'true', null, `Show all ${when}`).catch(() => {});
+        }
+        return m.page.$$eval('#makoRightMergeList li[data-pr]', (ns) => ns.map((n) => ({ pr: Number(n.getAttribute('data-pr')), text: n.textContent })));
+      };
+      const onceEach = (items) => {
+        const seen = new Map();
+        for (const it of items) seen.set(it.pr, (seen.get(it.pr) || 0) + 1);
+        return Array.from(seen).filter(([, n]) => n !== 1).map(([pr, n]) => `#${pr} x${n}`);
+      };
+
+      let m = await ctx.launch({ githubPulls: pulls });
+      const before = await listed(m, 'on the first start');
+      for (const s of seeded) {
+        const rows = before.filter((it) => it.pr === s.number);
+        ctx.check(`on the first start #${s.number} (seeded) is listed once, with its title`, rows.length === 1 && rows[0].text.includes(s.title), JSON.stringify(rows));
+      }
+      for (const f of fixture) {
+        const rows = before.filter((it) => it.pr === f.number);
+        ctx.check(`on the first start #${f.number} (from GitHub) is listed once, with its title`, rows.length === 1 && rows[0].text.includes(f.title), JSON.stringify(rows));
+      }
+      ctx.check('on the first start no merge is listed twice', onceEach(before).length === 0, onceEach(before).join(', '));
+      ctx.check('no uncaught page error on the first start', m.pageErrors.length === 0, m.pageErrors.join(' | '));
+      await m.close();
+
+      let file = null;
+      try { file = ctx.readJson(store); } catch (e) { file = { error: e.message }; }
+      const recs = Array.isArray(file && file.records) ? file.records : [];
+      for (const s of seeded) {
+        const r = recs.filter((x) => x.number === s.number);
+        ctx.check(`merge-history.json holds #${s.number} once, with its merge commit`, r.length === 1 && r[0].mergeSha === s.mergeSha, JSON.stringify(r).slice(0, 200));
+      }
+      for (const f of fixture) {
+        const r = recs.filter((x) => x.number === f.number);
+        ctx.check(`merge-history.json holds #${f.number} (recorded by the app from GitHub) once, with its merge commit`, r.length === 1 && r[0].mergeSha === f.merge_commit_sha, JSON.stringify(r).slice(0, 200));
+      }
+      const keys = recs.map((x) => `${String(x.repo).toLowerCase()}#${x.number}`);
+      ctx.check('merge-history.json holds no merge twice', new Set(keys).size === keys.length, `${keys.length} records, ${new Set(keys).size} distinct`);
+
+      m = await ctx.launch({ githubPulls: pulls });
+      const after = await listed(m, 'after a restart');
+      // Only merges well inside the 7-day window: one near its edge may rightly drop off between
+      // the two reads, which recompute the window each time.
+      const inside = new Set(recs.filter((x) => Date.parse(x.mergedAt) > Date.now() - 6 * 24 * hour).map((x) => x.number));
+      const missing = before.filter((b) => inside.has(b.pr) && !after.some((a) => a.pr === b.pr)).map((b) => `#${b.pr}`);
+      ctx.check('after a restart every merge listed before (and under 6 days old) is still listed', missing.length === 0, missing.join(', '));
+      for (const s of seeded) {
+        const rows = after.filter((it) => it.pr === s.number);
+        ctx.check(`after a restart #${s.number} (seeded) is listed once`, rows.length === 1 && rows[0].text.includes(s.title), JSON.stringify(rows));
+      }
+      for (const f of fixture) {
+        const rows = after.filter((it) => it.pr === f.number);
+        ctx.check(`after a restart #${f.number} (from GitHub, recorded again) is listed once`, rows.length === 1 && rows[0].text.includes(f.title), JSON.stringify(rows));
+      }
+      ctx.check('after a restart no merge is listed twice', onceEach(after).length === 0, onceEach(after).join(', '));
+      ctx.check('no uncaught page error after a restart', m.pageErrors.length === 0, m.pageErrors.join(' | '));
+      await m.close();
+      let again = null;
+      try { again = ctx.readJson(store).records; } catch (e) { again = []; }
+      const keys2 = again.map((x) => `${String(x.repo).toLowerCase()}#${x.number}`);
+      ctx.check('after the restart merge-history.json still holds each merge once', new Set(keys2).size === keys2.length
+        && seeded.concat(fixture).every((s) => again.filter((x) => x.number === s.number).length === 1), `${keys2.length} records, ${new Set(keys2).size} distinct`);
     },
   },
   {

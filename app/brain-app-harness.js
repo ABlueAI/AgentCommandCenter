@@ -104,9 +104,15 @@ async function open(name, settings) {
 // The stage view picker (hide the shark): the saved view reaches the renderer when it starts, a
 // pick reaches the drawing and the save, and a failed save shows the save-error banner.
 async function scenarioSharkView() {
-  await open('sharkView', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain', uiSharkView: 'stars' });
+  await open('sharkView', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain', uiSharkView: 'stars', uiSharkGlow: { hot: '#40a8ff', deep: '#7a3cff', strength: 0 } });
   const out = {};
   out.started = await run(`window.__t.waitFor(() => typeof sharkRenderer !== 'undefined' && !!sharkRenderer, 15000)`);
+  // The inner glow saved on the Settings page: the shark starts with it (0% hides it), and a change
+  // there reaches the running drawing at once.
+  out.glowAtStart = out.started ? await run(`(() => { const s = sharkRenderer.settings(); return { hot: s.hot, deep: s.deep, core: s.core }; })()`) : null;
+  out.glowSetRunning = await run(`shell ? shell.setSharkGlow({ strength: 150 }) : 'no-shell'`);
+  out.glowAfterSet = out.started ? await run(`(() => { const s = sharkRenderer.settings(); return { hot: s.hot, deep: s.deep, core: s.core }; })()`) : null;
+  out.glowStatusRunning = await run(`document.getElementById('makoSharkGlowStatus').textContent`);
   out.pickerAtStart = await run(`document.getElementById('makoStageLook').value`);
   out.showAtStart = out.started ? await run(`sharkRenderer.settings().show`) : null;
   control.saves = [];
@@ -182,6 +188,28 @@ async function scenarioStage() {
     await run(`document.getElementById('makoTab-brain').click(); true`);
     await sleep(300);
     out.sharkRunningShown = await run(`sharkClock.state().running`);
+    // Issue #906: main says the window is minimized (the 'window-away' channel main.js sends on
+    // minimize, restore, hide and show), and the clock stops; it says restored, and it runs again.
+    // Motion is forced on first (Windows CI asks for reduced motion, where the clock has already
+    // stopped after its still frame, so a stop would prove nothing); the reduced-motion change
+    // wakes the clock. The same debugger forces reduced motion on further down.
+    const dbg = win.webContents.debugger;
+    dbg.attach('1.3');
+    await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    await sleep(300);
+    out.awayMotionOn = await run(`!window.matchMedia('(prefers-reduced-motion: reduce)').matches`);
+    out.sharkRunningBeforeAway = await run(`sharkClock.state().running`);
+    win.webContents.send('window-away', true);
+    await sleep(300);
+    const a0 = await run(`sharkClock.state().frames`);
+    await sleep(700);
+    out.sharkFramesAway = (await run(`sharkClock.state().frames`)) - a0;
+    out.sharkRunningAway = await run(`sharkClock.state().running`);
+    const b0 = await run(`sharkClock.state().frames`);
+    win.webContents.send('window-away', false);
+    await sleep(300);
+    out.sharkRunningBack = await run(`sharkClock.state().running`);
+    out.sharkFramesBack = (await run(`sharkClock.state().frames`)) - b0;
     // The stage's Pause freezes the shark too.
     await run(`document.getElementById('makoStagePause').click(); true`);
     out.sharkPausedWithView = await run(`sharkClock.state().paused`);
@@ -189,8 +217,7 @@ async function scenarioStage() {
     // Reduced motion, forced on whatever this machine asks for: the clock draws one still frame and
     // stops. A window resize clears the canvas (setSize), so it must wake the clock for a new still
     // frame, or the shark vanishes until something else happens.
-    const dbg = win.webContents.debugger;
-    dbg.attach('1.3');
+    // (the debugger was attached for the issue #906 step above)
     await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await sleep(300);
     out.stillReduced = await run(`window.matchMedia('(prefers-reduced-motion: reduce)').matches`);
@@ -401,8 +428,8 @@ function makeKnowsVault() {
   put(`Mako/Briefs/${today}.md`, '# Morning brief\n- First: the harness brief line\n');
   // Dated today: the panel shows the 12 newest decisions, the app's own docs/DECISIONS.md included,
   // so a fixed past date drops off the list as the real log grows.
-  put('Mako/Decisions.md', `- ${today} · The harness decision line\n`);
-  put('Mako/Tasks/2026-12/2026-12-08 A-1 Harness task.md', '---\ntitle: Harness task note\ndate: 2026-12-08\n---\n\n## Unsure\n- The harness unsure line\n');
+  put('Mako/Projects/AgentCommandCenter/Decisions.md', `- ${today} · The harness decision line\n`);
+  put('Mako/Projects/AgentCommandCenter/Tasks/2026-12/2026-12-08 A-1 Harness task.md', '---\ntitle: Harness task note\ndate: 2026-12-08\n---\n\n## Unsure\n- The harness unsure line\n');
   put('Notes/Planted.md', 'the axolotl almanac\n');
   knowsFixture.root = root;
   knowsFixture.dir = vault;

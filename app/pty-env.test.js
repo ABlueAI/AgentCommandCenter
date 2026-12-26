@@ -521,6 +521,10 @@ process.stdout.write('\n-- main-issued reservation drift matrix --\n');
           'BLUE_HELM_CONTROLLED_WEBFETCH_MODE',
           'BLUE_HELM_PAGE_READER_POLICY',
           'MAKO_LAUNCH_ROLE_ARG', 'MAKO_LAUNCH_ROLE_SETTINGS',
+          // S80 part 2: the Composer's dispatch names are owned by every pane, issued or not.
+          'MAKO_DISPATCH_PIPE', 'MAKO_DISPATCH_TOKEN', 'MAKO_DISPATCH_PANE_REF',
+          // S80 part 2, step 4b: a lane pane's receipt file, owned by every pane, issued or not.
+          'MAKO_RECEIPT_FILE',
         ])];
         if (!Object.keys(mainIssued).every((name) => reservedNames.includes(name))
           || JSON.stringify(reservedNames) !== JSON.stringify(expectedReserved)) {
@@ -945,6 +949,27 @@ process.stdout.write('\n-- production main-process wiring --\n');
     'a malformed value cannot displace a valid Windows environment entry');
   deepEqual(copyAllowedWindowsEnv(null), {}, 'missing environment copies no allowlisted keys');
   deepEqual(omitReservedWindowsEnv(null), {}, 'missing environment and reserved list produce an empty copy');
+}
+
+// S80 part 2, step 4b: MAKO_RECEIPT_FILE, a Composer lane's receipt file (composer/receipt-hook.js).
+// Emitted only for the pane main names, only as a path the hook accepts, and never for a fenced role,
+// Video Scout or the apps pane; reserved for every pane, so no ambient spelling reaches one.
+{
+  const file = 'C:\\Users\\blue\\AppData\\Roaming\\mako\\mako-receipts\\pty3.receipt.json';
+  const ambient = { MAKO_RECEIPT_FILE: 'C:\\evil\\mako-receipts\\x.receipt.json', mako_receipt_file: 'C:\\evil2', PATH: 'p' };
+  const lane = buildPtyEnv({ baseEnv: ambient, fencedRole: false, videoScout: false, paneStatusEnv: {}, laneReceipt: { MAKO_RECEIPT_FILE: file } });
+  assert(lane.MAKO_RECEIPT_FILE === file && !Object.prototype.hasOwnProperty.call(lane, 'mako_receipt_file'),
+    'a lane pane gets exactly main\'s receipt file, and no ambient spelling survives');
+  const plain = buildPtyEnv({ baseEnv: ambient, fencedRole: false, videoScout: false, paneStatusEnv: {} });
+  assert(!Object.keys(plain).some((n) => /^mako_receipt_file$/i.test(n)), 'an ordinary pane has no receipt file, ambient or not');
+  for (const [label, extra] of [['a fenced role', { fencedRole: true }], ['Video Scout', { videoScout: true }], ['the apps pane', { appsPane: true }]]) {
+    const env = buildPtyEnv({ baseEnv: ambient, fencedRole: false, videoScout: false, paneStatusEnv: {}, ...extra, laneReceipt: { MAKO_RECEIPT_FILE: file } });
+    assert(!Object.keys(env).some((n) => /^mako_receipt_file$/i.test(n)), `${label} never gets a receipt file`);
+  }
+  for (const bad of ['relative\\mako-receipts\\pty3.receipt.json', 'C:\\other\\pty3.receipt.json', 'C:\\x\\mako-receipts\\..\\pty3.receipt.json', 'C:\\x\\mako-receipts\\pty3.receipt.json\n', 7, null]) {
+    const env = buildPtyEnv({ baseEnv: ambient, fencedRole: false, videoScout: false, paneStatusEnv: {}, laneReceipt: { MAKO_RECEIPT_FILE: bad } });
+    assert(!Object.keys(env).some((n) => /^mako_receipt_file$/i.test(n)), `a receipt file the hook would refuse is not emitted (${JSON.stringify(bad)})`);
+  }
 }
 
 process.stdout.write(`\npty-env: ${passed} passed, ${failed} failed, ${skipped} skipped\n`);

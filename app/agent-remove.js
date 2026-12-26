@@ -66,6 +66,49 @@ const HELD_RETRY_STEP_MS = 250;
 // Mako's agent list reads merged PRs at most every 5 minutes, and GitHub's own data can lag behind.
 const MERGED_LIST_AGE_TEXT = 'Mako\'s list of merged PRs can be up to 20 minutes old: if its PR merged just now, try again later.';
 
+// Added when a remove that stopped before it changed anything could not clear its in-progress note.
+const NOTE_LEFT_TEXT = 'Mako could not clear its note that this remove was in progress, so the next Remove of this folder will say an earlier remove was interrupted; every check still runs.';
+
+/**
+ * Main's store of removes in progress: one JSON file in Mako's userData ({ version: 1, folders: [] }),
+ * read and written whole and synchronously. A read or write failure throws, naming the file's full
+ * path, so the remove that needed it refuses visibly (#817, items 7 and 8).
+ */
+function makeRemovesInProgressStore({ file, fsImpl = nodeFs, pid = process.pid } = {}) {
+  if (typeof file !== 'string' || !file) throw new Error('makeRemovesInProgressStore: file is required');
+  const read = () => {
+    let text;
+    try { text = fsImpl.readFileSync(file, 'utf8'); }
+    catch (e) {
+      if (e && e.code === 'ENOENT') return [];
+      throw new Error(`${file} could not be read (${(e && e.code) || (e && e.message) || 'error'})`);
+    }
+    let data;
+    try { data = JSON.parse(text); }
+    catch (e) { throw new Error(`${file} is not valid JSON (${(e && e.message) || 'parse error'})`); }
+    if (!data || data.version !== 1 || !Array.isArray(data.folders) || !data.folders.every((f) => typeof f === 'string')) {
+      throw new Error(`${file} is not in the expected form`);
+    }
+    return data.folders;
+  };
+  const write = (folders) => {
+    const tmp = `${file}.${pid}.tmp`;
+    try {
+      fsImpl.writeFileSync(tmp, JSON.stringify({ version: 1, folders }, null, 2));
+      fsImpl.renameSync(tmp, file);
+    } catch (e) {
+      try { fsImpl.rmSync(tmp, { force: true }); } catch { /* best effort: the error below is what is said */ }
+      throw new Error(`${file} could not be written (${(e && e.code) || (e && e.message) || 'error'})`);
+    }
+  };
+  return {
+    file,
+    has: (key) => read().includes(key),
+    mark: (key) => { const f = read(); if (!f.includes(key)) write([...f, key]); },
+    clear: (key) => { const f = read(); if (f.includes(key)) write(f.filter((k) => k !== key)); },
+  };
+}
+
 class Refusal extends Error {}
 function refuse(message) { throw new Refusal(message); }
 function listed(names) {
@@ -254,6 +297,7 @@ async function removeRecordedAgent(deps) {
     if (progress.unlinked.length) {
       text += ` Mako had already unlinked these links in the folder (their targets untouched): ${listed(progress.unlinked.map((u) => u.rel))}.`;
     }
+    if (progress.noteLeft) text += ` ${NOTE_LEFT_TEXT} (${progress.noteLeft})`;
     return { ok: false, error: text };
   }
 }
@@ -285,22 +329,83 @@ async function linksOrNull(dir, opts) {
   try { return await findLinks(dir, opts); } catch { return null; }
 }
 
-/** Status of the worktree: { dirty, kept } (kept: ignored paths Remove may not delete). */
+/**
+ * Status of the worktree: { dirty, kept, ignored } (kept: ignored paths Remove may not delete;
+ * ignored: every ignored path Git names, in Git's order).
+ */
 async function readStatus(inTree) {
   const status = await inTree(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=all']);
   const entries = status.split('\0');
   let dirty = 0;
   const kept = [];
+  const ignored = [];
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     if (!entry) continue;
     const code = entry.slice(0, 2);
     const rel = entry.slice(3);
-    if (code === '!!') { if (!isDisposableIgnored(rel)) kept.push(rel); continue; }
+    if (code === '!!') { ignored.push(rel); if (!isDisposableIgnored(rel)) kept.push(rel); continue; }
     dirty += 1;
     if (code[0] === 'R' || code[0] === 'C') i += 1;   // a rename or copy is followed by its old path
   }
-  return { dirty, kept };
+  return { dirty, kept, ignored };
+}
+
+/**
+ * The ignored paths Git names, as one SHA-256 (hex) of the paths in Git's order joined by "\n".
+ * scripts/remove-agent.ps1 works out the same digest right before it cuts a link, and refuses when it
+ * differs: a file Git ignores saved after Mako's check (an .env, an export) is refused, not deleted.
+ */
+function ignoredDigest(paths) {
+  return require('crypto').createHash('sha256').update((paths || []).join('\n'), 'utf8').digest('hex');
+}
+
+// The refusal for ignored files Remove would delete, shared by both remove paths.
+function keptText(kept, worktree, note = '') {
+  return `Not removed: the worktree has files Git ignores that Remove would delete: ${listed(kept)}. Move them or delete them yourself, then remove it again.${note} Worktree: ${worktree}`;
+}
+
+/**
+ * The worktree's Git, hardened (app/git-hardening.js, issue #366), and the check that its Git
+ * directory is the repository's own. Returns { git, inTree } for every later call.
+ */
+async function hardenedTreeGit(rawGit, worktree, repoDir, { env, folderKey, realpath }) {
+  const listing = await rawGit(['-C', worktree, ...gitHardening.CONFIG_LIST_ARGS], repoDir, gitHardening.gitEnv(env));
+  if (!gitHardening.commandScopeApplied(listing)) {
+    refuse('Not removed: Git ignored its command-line config, so Mako can\'t run it safely in the agent\'s folder (Git 2.31 or later is needed).');
+  }
+  const hardenedEnv = gitHardening.worktreeGitEnv(env, listing);
+  const git = (args, cwd) => rawGit(args, cwd, hardenedEnv);
+  const inTree = (args) => git(['-c', 'core.fsmonitor=false', '-C', worktree, ...args], repoDir);
+  const repoCommon = await git(['rev-parse', '--path-format=absolute', '--git-common-dir'], repoDir);
+  const treeCommon = await inTree(['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  if (!repoCommon || folderKey(realpath(treeCommon.trim())) !== folderKey(realpath(repoCommon.trim()))) {
+    refuse(`Not removed: ${worktree} is not a worktree of this repository (its Git directory is elsewhere).`);
+  }
+  return { git, inTree };
+}
+
+// Locked: Git refuses its remove, so it is refused before any link is touched.
+async function refuseIfLocked(git, worktree, repoDir, { folderKey, realpath }) {
+  const worktreeList = await git(['worktree', 'list', '--porcelain', '-z'], repoDir);
+  const want = folderKey(worktree);
+  if (lockedWorktrees(worktreeList, (p) => { try { return folderKey(realpath(p)); } catch { return folderKey(p); } }).has(want)) {
+    refuse(`Not removed: Git has locked this worktree. Unlock it with "git worktree unlock ${worktree}" in the repository if nothing still needs it, then remove it again.`);
+  }
+  return want;
+}
+
+// Local edits Git hides from status (skip-worktree "S", assume-unchanged: a lower-case tag):
+// `git worktree remove` doesn't see them either, so they are refused by name.
+async function refuseIfHidden(inTree, worktree, note = '') {
+  const hidden = (await inTree(['ls-files', '-v', '-z'])).split('\0').filter((l) => l.length > 2 && (l[0] === 'S' || /[a-z]/.test(l[0]))).map((l) => l.slice(2));
+  if (hidden.length) {
+    refuse(`Not removed: Git is told to look away from these tracked files (skip-worktree or assume-unchanged), so their local edits would be lost without a word: ${listed(hidden)}. Run "git update-index --no-skip-worktree --no-assume-unchanged <file>" for each, commit what changed, then remove it again.${note} Worktree: ${worktree}`);
+  }
+}
+
+function paneRefusal(worktree) {
+  return `Not removed: a Mako pane is open in this agent's folder. Close its pane first, then remove it again. Worktree: ${worktree}`;
 }
 
 async function run({
@@ -328,7 +433,7 @@ async function run({
   const noteKey = folderKey(recorded);
   let interrupted;
   try { interrupted = inProgress.has(noteKey) === true; }
-  catch (e) { refuse(`Not removed: Mako's record of removes in progress could not be read (${errorText(e)}).`); }
+  catch (e) { refuse(`Not removed: Mako's record of removes in progress could not be read (${errorText(e)}). It lists removes that never finished; if it is damaged, move it aside and press Remove again.`); }
   let note = '';
   if (interrupted) {
     let present = true;
@@ -339,8 +444,11 @@ async function run({
     try { stillListed = (listWorktrees(repoDir) || []).some((w) => folderKey(pathImpl.resolve(w.path)) === noteKey); } catch { stillListed = null; }
     if (!present && stillListed === false) {
       // Finished by hand: the folder is gone and Git no longer lists it, so the note goes.
-      try { inProgress.clear(noteKey); } catch { /* said below either way */ }
-      refuse(`Not removed: the folder ${recorded} no longer exists and Git no longer lists it, so there is nothing left to remove. (An earlier remove of it was interrupted; Mako has cleared its note of that.)`);
+      let clearError = null;
+      try { inProgress.clear(noteKey); } catch (e) { clearError = e; }
+      refuse(`Not removed: the folder ${recorded} no longer exists and Git no longer lists it, so there is nothing left to remove. (An earlier remove of it was interrupted; ${clearError
+        ? `Mako could not clear its note of that (${errorText(clearError)}), so the next Remove of it says this again.`
+        : 'Mako has cleared its note of that.'})`);
     }
     if (!present || !gitLink) {
       const links = present ? await linksOrNull(recorded, { fsImpl, pathImpl }) : [];
@@ -375,18 +483,7 @@ async function run({
   });
   if (!registered) refuse(`Not removed: ${worktree} is not a worktree of this repository.`);
   // The worktree's config, read with the base hardening, so each program it names can be emptied.
-  const listing = await rawGit(['-C', worktree, ...gitHardening.CONFIG_LIST_ARGS], repoDir, gitHardening.gitEnv(env));
-  if (!gitHardening.commandScopeApplied(listing)) {
-    refuse('Not removed: Git ignored its command-line config, so Mako can\'t run it safely in the agent\'s folder (Git 2.31 or later is needed).');
-  }
-  const hardenedEnv = gitHardening.worktreeGitEnv(env, listing);
-  const git = (args, cwd) => rawGit(args, cwd, hardenedEnv);
-  const inTree = (args) => git(['-c', 'core.fsmonitor=false', '-C', worktree, ...args], repoDir);
-  const repoCommon = await git(['rev-parse', '--path-format=absolute', '--git-common-dir'], repoDir);
-  const treeCommon = await inTree(['rev-parse', '--path-format=absolute', '--git-common-dir']);
-  if (!repoCommon || folderKey(realpath(treeCommon.trim())) !== folderKey(realpath(repoCommon.trim()))) {
-    refuse(`Not removed: ${worktree} is not a worktree of this repository (its Git directory is elsewhere).`);
-  }
+  const { git, inTree } = await hardenedTreeGit(rawGit, worktree, repoDir, { env, folderKey, realpath });
 
   // 3. No submodule: Git would run in its folder under that folder's own config, outside the
   // hardening above, and its files would be lost with the folder. Refused before any status call.
@@ -399,25 +496,15 @@ async function run({
     refuse(`Not removed: the worktree has a submodule (${shown}), and Mako won't run Git inside it. To remove this agent's folder by hand, ${steps}`);
   }
   // Locked: Git refuses its remove, so it is refused here, before any link is touched.
-  const worktreeList = await git(['worktree', 'list', '--porcelain', '-z'], repoDir);
-  const want = folderKey(worktree);
-  if (lockedWorktrees(worktreeList, (p) => { try { return folderKey(realpath(p)); } catch { return folderKey(p); } }).has(want)) {
-    refuse(`Not removed: Git has locked this worktree. Unlock it with "git worktree unlock ${worktree}" in the repository if nothing still needs it, then remove it again.`);
-  }
+  const want = await refuseIfLocked(git, worktree, repoDir, { folderKey, realpath });
 
   // 4. No uncommitted or untracked file (--ignore-submodules=all: never a Git run in a submodule),
   // nor a file Git ignores apart from packages, caches and log files. --ignored=matching names a
   // folder an ignore pattern matches once, without listing inside it (a real node_modules stays
   // quick), so an ignored folder is allowed only by its own name (DISPOSABLE_IGNORED).
-  const keptText = (kept) => `Not removed: the worktree has files Git ignores that Remove would delete: ${listed(kept)}. Move them or delete them yourself, then remove it again.${note} Worktree: ${worktree}`;
   const { dirty, kept } = await readStatus(inTree);
-  if (kept.length) refuse(keptText(kept));
-  // Local edits Git hides from status (skip-worktree "S", assume-unchanged: a lower-case tag):
-  // `git worktree remove` doesn't see them either, so they are refused by name.
-  const hidden = (await inTree(['ls-files', '-v', '-z'])).split('\0').filter((l) => l.length > 2 && (l[0] === 'S' || /[a-z]/.test(l[0]))).map((l) => l.slice(2));
-  if (hidden.length) {
-    refuse(`Not removed: Git is told to look away from these tracked files (skip-worktree or assume-unchanged), so their local edits would be lost without a word: ${listed(hidden)}. Run "git update-index --no-skip-worktree --no-assume-unchanged <file>" for each, commit what changed, then remove it again.${note} Worktree: ${worktree}`);
-  }
+  if (kept.length) refuse(keptText(kept, worktree, note));
+  await refuseIfHidden(inTree, worktree, note);
 
   // 5. Every commit on HEAD held by a merged PR or the remote's default branch.
   let defaultRef;
@@ -458,7 +545,7 @@ async function run({
 
   // 6. Not in use: no Mako pane open in the folder, no link at a tracked path (Windows), and no
   // other program holding the folder (Windows). All before any link is cut.
-  if (paneInFolder(worktree)) refuse(`Not removed: a Mako pane is open in this agent's folder. Close its pane first, then remove it again. Worktree: ${worktree}`);
+  if (paneInFolder(worktree)) refuse(paneRefusal(worktree));
   // The links, and which of them Git tracks (or reads through as a tracked folder: Git for Windows
   // sees a junction's files as tracked paths under it, as CI showed). Either way Git would be handed it.
   const walk = async () => {
@@ -478,7 +565,7 @@ async function run({
   // a while, and a file saved meanwhile (an .env, an export) must be refused, not deleted.
   const { links, tracked } = await walk();
   const again = await readStatus(inTree);
-  if (again.kept.length) refuse(keptText(again.kept));
+  if (again.kept.length) refuse(keptText(again.kept, worktree, note));
   if (again.dirty > 0) {
     const files = again.dirty === 1 ? '1 uncommitted or untracked file' : `${again.dirty} uncommitted or untracked files`;
     refuse(`Not removed: the worktree has ${files}, saved while Mako checked it. Commit it, push it and merge its PR, then remove it again.${note} Worktree: ${worktree}`);
@@ -489,13 +576,16 @@ async function run({
   // part removed.
   try { inProgress.mark(noteKey); }
   catch (e) { refuse(`Not removed: Mako could not note that the remove started (${errorText(e)}).`); }
-  const clearNote = () => { try { inProgress.clear(noteKey); return true; } catch { return false; } };
+  // Returns null once cleared, else the store's reason (its file and error code), so it is said.
+  const clearNote = () => { try { inProgress.clear(noteKey); return null; } catch (e) { return errorText(e) || 'error'; } };
   try { await cutAndRemove(); }
   catch (e) {
-    if (!(e instanceof PartlyRemoved)) clearNote();
+    // A note that can't be cleared is said, so the next click's "interrupted" isn't a surprise (#817, item 6).
+    if (!(e instanceof PartlyRemoved)) { const why = clearNote(); if (why) progress.noteLeft = why; }
     throw e;
   }
-  if (!clearNote()) return { ok: true, worktree, note: 'Mako could not clear its note that this remove was in progress.' };
+  const why = clearNote();
+  if (why) return { ok: true, worktree, note: `Mako could not clear its note that this remove was in progress (${why}).` };
   return { ok: true, worktree };
 
   async function cutAndRemove() {
@@ -528,8 +618,54 @@ async function run({
   }
 }
 
+/**
+ * The old path: an agent made before S73, in the sibling folder `<repo>-<task>` beside the
+ * repository, which scripts/remove-agent.ps1 removes. Main runs this first, so the old path gets the
+ * new path's refusals before the script cuts a link or runs Git's remove: a file Git ignores other
+ * than packages, caches and logs (named), a hidden local edit, a lock, an open Mako pane, and a
+ * folder that is a link, missing, or not a worktree of this repository (its Git directory checked as
+ * the new path does). The script's own checks (uncommitted files, commits on no remote branch,
+ * submodules, links) still follow. Returns { ok: true, worktree, ignoredDigest, ignoredCount } (both go to
+ * the script, which refuses if Git's ignored paths changed before it cuts) or { ok: false, error }.
+ * deps: { repoDir, task, git(args, cwd, env), listWorktrees(repoDir), folderKey, realpath,
+ *         paneInFolder(worktree), fsImpl, pathImpl, env }
+ */
+async function checkOldAgentFolder(deps) {
+  try { return await checkOld(deps); }
+  catch (e) { return { ok: false, error: e instanceof Refusal ? e.message : `Not removed: ${errorText(e)}` }; }
+}
+
+async function checkOld({
+  repoDir, task, git: rawGit, listWorktrees, folderKey, realpath, paneInFolder,
+  fsImpl = nodeFs, pathImpl = nodePath, env = process.env,
+}) {
+  if (typeof paneInFolder !== 'function') refuse('Not removed: Mako could not check whether a pane is open in the folder.');
+  if (typeof task !== 'string' || !task || /[\\/]/.test(task) || task.startsWith('.')) refuse('Not removed: the agent\'s task name is not one Mako removes.');
+  // Built the way remove-agent.ps1 builds it: beside the repository, named <repo>-<task>.
+  const worktree = pathImpl.join(pathImpl.dirname(repoDir), `${pathImpl.basename(repoDir)}-${task}`);
+  let st;
+  try { st = fsImpl.lstatSync(worktree); }
+  catch (e) {
+    if (e && e.code === 'ENOENT') refuse(`Not removed: no worktree found at ${worktree}.`);
+    refuse(`Not removed: the folder ${worktree} could not be read (${(e && e.code) || 'error'}).`);
+  }
+  if (st.isSymbolicLink()) refuse(`Not removed: ${worktree} is itself a link or junction, not a worktree folder, so Mako will not follow it.`);
+  if (!st.isDirectory()) refuse(`Not removed: ${worktree} is not a folder.`);
+  const registered = (listWorktrees(repoDir) || []).some((w) => {
+    try { return folderKey(realpath(w.path)) === folderKey(worktree); } catch { return false; }
+  });
+  if (!registered) refuse(`Not removed: ${worktree} is not a worktree of this repository.`);
+  const { git, inTree } = await hardenedTreeGit(rawGit, worktree, repoDir, { env, folderKey, realpath });
+  await refuseIfLocked(git, worktree, repoDir, { folderKey, realpath });
+  const { kept, ignored } = await readStatus(inTree);
+  if (kept.length) refuse(keptText(kept, worktree));
+  await refuseIfHidden(inTree, worktree);
+  if (paneInFolder(worktree)) refuse(paneRefusal(worktree));
+  return { ok: true, worktree, ignoredDigest: ignoredDigest(ignored), ignoredCount: ignored.length };
+}
+
 module.exports = {
-  MAX_UNMERGED_COMMITS, MAX_WALK_ENTRIES, MERGED_LIST_AGE_TEXT, INTERRUPTED_NOTE,
+  MAX_UNMERGED_COMMITS, MAX_WALK_ENTRIES, MERGED_LIST_AGE_TEXT, INTERRUPTED_NOTE, NOTE_LEFT_TEXT, makeRemovesInProgressStore,
   removeRecordedAgent, findLinks, isStrictlyInside, checkNoLinkBetween, unlinkOnly, restoreLinks,
-  checkNotHeld, isDisposableIgnored, lockedWorktrees, byHandSteps,
+  checkNotHeld, isDisposableIgnored, lockedWorktrees, byHandSteps, checkOldAgentFolder, ignoredDigest,
 };

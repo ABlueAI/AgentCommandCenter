@@ -5,8 +5,11 @@
   Removes the sibling folder ..\<repo>-<task>, but only when:
     - the worktree has no uncommitted changes and no untracked files, and
     - every commit in it is on a remote branch.
-  Files Git ignores (build output, node_modules, a local .env) are not checked and are deleted with
-  the folder, as Git's own `worktree remove` does. A link or junction inside the folder that Git
+  Files Git ignores (build output, node_modules, a local .env) are not checked here and are deleted
+  with the folder, as Git's own `worktree remove` does. When Mako runs it, Mako refuses first
+  (app/agent-remove.js, checkOldAgentFolder): any ignored file other than packages, caches and logs,
+  a lock, and an open Mako pane; and it passes -IgnoredDigest, so this script refuses (code 3) when
+  Git's list of ignored paths changed after that check. A link or junction inside the folder that Git
   doesn't track (such as a node_modules junction to the main copy) is cut first, on its own and
   never followed, so the files it points at stay (issue #810). A worktree that Git itself won't
   remove because of submodules (a checked-out submodule, or a `modules` folder that
@@ -24,7 +27,13 @@
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Task,
-    [string]$GitExe = "git"
+    [string]$GitExe = "git",
+    # Mako passes the SHA-256 of the paths Git ignores, as app/agent-remove.js read them when it
+    # refused the files it won't delete (ignoredDigest). Right before the first link is cut, this
+    # script reads them again and refuses if they changed, so a file saved meanwhile is not deleted.
+    [string]$IgnoredDigest = '',
+    # How many ignored paths Mako saw, named in the refusal when the digests differ.
+    [int]$IgnoredCount = -1
 )
 $ErrorActionPreference = "Stop"
 
@@ -35,6 +44,10 @@ if ($Task.Length -gt 64 -or $Task -cnotmatch '^[a-z0-9_][a-z0-9_-]*\z') {
 }
 if ($Task -cmatch '^(con|prn|aux|nul|com[0-9]|lpt[0-9])\z') {
     throw "Task name '$Task' is a Windows reserved device name, so Git cannot create the branch agent/$Task. Choose another name."
+}
+
+if ($IgnoredDigest -and $IgnoredDigest -cnotmatch '^[0-9a-f]{64}\z') {
+    throw "IgnoredDigest must be 64 lowercase hex characters, so nothing was removed."
 }
 
 $repoRoot = (& $GitExe rev-parse --show-toplevel 2>$null)
@@ -164,6 +177,42 @@ if ($nestedRepos.Count -gt 0) {
         "Not removed: the worktree has another repository inside it ($($nestedRepos -join ', ')), " +
         "so nothing was removed or cut. Move that folder out of the worktree, then remove the worktree again. Worktree: $worktreePath")
     exit 3
+}
+if ($IgnoredDigest) {
+    # The ignored paths again, in Git's order, as app/agent-remove.js read them (readStatus): read as
+    # UTF-8, so a non-ASCII name hashes the same. A difference refuses, never deletes.
+    $previousEncoding = [Console]::OutputEncoding
+    # If UTF-8 can't be set (no console), a non-ASCII name hashes differently and the check below
+    # refuses: never a deletion. The refusal then says the encoding could not be set.
+    $encodingNote = ''
+    try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false }
+    catch { $encodingNote = " (PowerShell could not read Git's output as UTF-8, so a name with non-English letters may differ only in how it was read: $($_.Exception.Message))" }
+    try {
+        $ignoredLines = @(& $GitExe -c core.fsmonitor=false -C $worktreePath status --porcelain=v1 -z --untracked-files=all --ignored=matching --ignore-submodules=all)
+        $ignoredExit = $LASTEXITCODE
+    } finally {
+        # Putting the old encoding back can fail the same way; the script ends soon after either way.
+        try { [Console]::OutputEncoding = $previousEncoding } catch { }
+    }
+    if ($ignoredExit -ne 0) { throw "Could not check the worktree for files Git ignores, so nothing was removed: $worktreePath" }
+    # PowerShell splits native output into lines, so a newline in a name is put back with -join.
+    $ignoredPaths = @((($ignoredLines -join "`n") -split "`0") | Where-Object { $_.StartsWith('!! ') } | ForEach-Object { $_.Substring(3) })
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $hash = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes(($ignoredPaths -join "`n"))) } finally { $sha.Dispose() }
+    $seenDigest = -join ($hash | ForEach-Object { $_.ToString('x2') })
+    if ($seenDigest -cne $IgnoredDigest) {
+        # One line, path last, like the refusals above.
+        # What the script sees, so a late save can be told from a difference in reading the names.
+        $shown = @($ignoredPaths | Select-Object -First 3) -join ', '
+        if ($ignoredPaths.Count -gt 3) { $shown += ", and $($ignoredPaths.Count - 3) more" }
+        if (-not $shown) { $shown = 'none' }
+        $sawText = if ($IgnoredCount -ge 0) { "Mako saw $IgnoredCount" } else { 'Mako did not say how many it saw' }
+        [Console]::Error.WriteLine(
+            "Not removed: the files Git ignores in the worktree changed while Mako checked it, so nothing was removed or cut. " +
+            "$sawText; this check sees $($ignoredPaths.Count): $shown.$encodingNote " +
+            "If nothing was saved there and this repeats, remove the folder by hand. Worktree: $worktreePath")
+        exit 3
+    }
 }
 $cut = New-Object 'System.Collections.Generic.List[string]'
 foreach ($link in $links) {
