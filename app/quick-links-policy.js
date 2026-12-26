@@ -144,10 +144,11 @@ function validateConfigObject(config) {
 
   const ids = new Set();
   const entries = [];
-  for (const rawEntry of config.entries) {
+  for (const [index, rawEntry] of config.entries.entries()) {
+    // The refusal names the entry by its 0-based position, so the editor can say which link failed.
     const result = validateEntry(rawEntry);
-    if (!result.ok) return result;
-    if (ids.has(result.entry.id)) return refuse(REASON.DUPLICATE_ID);
+    if (!result.ok) return { ...result, index };
+    if (ids.has(result.entry.id)) return { ...refuse(REASON.DUPLICATE_ID), index };
     ids.add(result.entry.id);
     entries.push(result.entry);
   }
