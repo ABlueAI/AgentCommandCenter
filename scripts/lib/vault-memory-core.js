@@ -219,6 +219,25 @@ function frontmatter(fields) {
 // `_observation_category_match`): "[" a category without []() "]", a space, then the content.
 const OBSERVATION_RE = /^\s*[-*]\s+\[([^[\]()]+)\]\s+(.+)$/;
 
+// A "## " heading's name, as `/^##\s+(.+?)\s*$/` read it, in linear time (issue #1044): that
+// pattern took quadratic time on a heading with a long run of spaces before its last character.
+// Same answers on every line: the text after the spaces, trimmed at its end, and null when a line
+// break (which "." never matched) is left inside it. A heading of white space only gave the last
+// such character after the first one that "." can match, so that edge is kept too.
+const LINE_BREAK_RE = /[\n\r\u2028\u2029]/;
+function headingName(line) {
+  const head = /^##\s+/.exec(line);
+  if (!head) return null;
+  const rest = line.slice(head[0].length);
+  if (rest !== '') {
+    const name = rest.trimEnd();
+    return LINE_BREAK_RE.test(name) ? null : name;
+  }
+  const run = head[0].slice(2);
+  for (let i = run.length - 1; i >= 1; i--) if (!LINE_BREAK_RE.test(run[i])) return run[i];
+  return null;
+}
+
 function parseNote(text) {
   const src = String(text).replace(/^\ufeff/, '').replace(/\r\n/g, '\n');
   const m = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(src);
@@ -236,8 +255,8 @@ function parseNote(text) {
   const sections = {};
   let current = null;
   for (const line of body.split('\n')) {
-    const h = /^##\s+(.+?)\s*$/.exec(line);
-    if (h) { current = h[1].toLowerCase(); sections[current] = []; continue; }
+    const h = headingName(line);
+    if (h !== null) { current = h.toLowerCase(); sections[current] = []; continue; }
     if (current) sections[current].push(line);
   }
   const bullets = (name) => (sections[name] || [])
@@ -513,6 +532,6 @@ module.exports = {
   HANDOFF_DAYS, MISSING_LOOKBACK_DAYS,
   isProject, projectFor, projectDir, tasksDir, memoryFile, decisionsFile, handoffFile,
   findSecrets, findSecretsInBuffer, isProtectedPath, stripComments, cleanLine, isDate, localDate, addDays, parsePrUrl, taskKey, isKey, notePath,
-  parseNote, renderNote, buildNoteData, prSummary, indexNotes, renderDecisions, renderHandoff,
+  headingName, parseNote, renderNote, buildNoteData, prSummary, indexNotes, renderDecisions, renderHandoff,
   renderMemory, missingNights, renderNightly, recall, queryTerms,
 };
