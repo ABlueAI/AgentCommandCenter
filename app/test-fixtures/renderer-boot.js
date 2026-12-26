@@ -81,7 +81,7 @@ async function bootRenderer({ cc, admission }) {
   const context = vm.createContext({
     document, Terminal,
     cc: {
-      onMainError: noop, onMainInfo: noop, onPtyData: noop, onPtyExit: noop, onClaudeVideoScoutEvent: noop,
+      onMainError: noop, onMainInfo: noop, onWindowAway: noop, onPtyData: noop, onPtyExit: noop, onClaudeVideoScoutEvent: noop,
       getSettings: async () => ({ authority: 'medium' }), saveSettings: async () => ({ ok: true }),
       getGeminiKeyStatus: async () => ({ ok: true }), getAgentTokenStatus: async () => ({ ok: true }),
       listRepos: async () => ({ repos: [] }), quickLinksPresetsList: async () => ({ ok: true, presets: [] }),
