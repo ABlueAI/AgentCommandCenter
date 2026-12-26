@@ -164,6 +164,26 @@
     return { lines: lines.length > max ? lines.slice(-max) : lines, truncated };
   }
 
+  // S18 (brief 4.4): Peek, on the In-focus card of a working pane, shows its last lines as they are on
+  // its screen (screenLines' output: noise already dropped), read only, without opening the pane.
+  // input: a pane's input as readPane gives it ({ lines, linesTruncated }), or null for a closed pane.
+  // Returns { lines, cut } (each line at most PEEK_LINE_CHARS, cut with "…"; blank lines at either
+  // end dropped; cut says older lines were left out), or null when there is no pane to read.
+  const PEEK_LINES = 12;
+  const PEEK_LINE_CHARS = 200;
+  function peekLines(input) {
+    if (!input || typeof input !== 'object') return null;
+    const all = (Array.isArray(input.lines) ? input.lines : []).map((l) => {
+      const t = typeof l === 'string' ? l.trimEnd() : '';
+      return t.length > PEEK_LINE_CHARS ? `${t.slice(0, PEEK_LINE_CHARS - 1)}…` : t;
+    });
+    while (all.length && !all[all.length - 1].trim()) all.pop();
+    let start = Math.max(0, all.length - PEEK_LINES);
+    const cut = input.linesTruncated === true || start > 0;
+    while (start < all.length && !all[start].trim()) start += 1;
+    return { lines: all.slice(start), cut };
+  }
+
   // A stable signature of a prompt, so a click is checked against the prompt still on screen.
   function promptSignature(prompt) {
     if (!prompt) return '';
@@ -674,6 +694,8 @@
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
       briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
+      // S18: Peek (drawPeek): the task it shows, its last read, its log-once flag, and "show the newest line".
+      peekId: null, peekAt: null, peekLogged: false, peekPin: false,
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
@@ -917,19 +939,80 @@
       return card;
     }
 
+    // S18: the Peek box under the In-focus card. It reads the pane when Peek or Read again is
+    // clicked (st.peekAt), and on each redraw, and says when; pane text reaches the page as
+    // textContent only. A pane that can't be read says so, never an empty box.
+    function drawPeek(task) {
+      const box = h(doc, 'section', 'mk-card mk-peek', null, { id: 'makoPeek', 'aria-label': 'Peek' });
+      box.appendChild(h(doc, 'p', 'mk-overline', 'Peek'));
+      let fresh = null;
+      let failed = typeof d.readPane !== 'function';
+      let kind = 'readPane missing';
+      if (!failed) {
+        try { fresh = d.readPane(task.id); } catch (e) {
+          failed = true;
+          // A bounded word for the error, its class name only, never its message.
+          kind = e && typeof e.name === 'string' && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : 'Error';
+        }
+      }
+      const peek = failed ? null : peekLines(fresh);
+      if (failed) {
+        box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', 'Mako can\'t read this pane here (peek-failed); open the pane.', { 'data-peek': 'failed' }));
+        // Logged once per peek, not on every redraw.
+        if (!st.peekLogged) { st.peekLogged = true; log(`[brain] REFUSED: Peek could not read pane ${str(task.id, 60)} (peek-failed: ${kind})\n`); }
+      } else if (!peek) {
+        box.appendChild(h(doc, 'p', 'mk-meta', 'That pane is closed.', { 'data-peek': 'closed' }));
+      } else {
+        st.peekAt = now();
+        st.peekLogged = false; // a good read ends a failure run: the next failure is logged again
+        const at = new Date(st.peekAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+        box.appendChild(h(doc, 'p', 'mk-meta', `The pane's last lines, read at ${at}${peek.cut ? '; older lines are in the pane' : ''}. Read only: nothing is sent to it.`, { 'data-peek': 'read' }));
+        if (peek.lines.length) {
+          const pre = h(doc, 'div', 'mk-peek-lines', null, { id: 'makoPeekLines' });
+          for (const line of peek.lines) pre.appendChild(h(doc, 'p', 'mk-mono mk-prompt-detail', line || ' '));
+          box.appendChild(pre);
+          peekEl = pre;
+        } else {
+          box.appendChild(h(doc, 'p', 'mk-meta', 'Nothing on its screen yet since this turn started.', { 'data-peek': 'empty' }));
+        }
+      }
+      const actions = h(doc, 'div', 'mk-card-actions');
+      const again = h(doc, 'button', 'mk-btn', 'Read again', { type: 'button', 'data-action': 'peekAgain' });
+      again.addEventListener('click', () => { st.peekPin = true; render(); });
+      const hide = h(doc, 'button', 'mk-btn', 'Hide peek', { type: 'button', 'data-action': 'peekHide' });
+      hide.addEventListener('click', () => { st.peekId = null; render(); });
+      actions.appendChild(again);
+      actions.appendChild(hide);
+      box.appendChild(actions);
+      return box;
+    }
+
     // S18 (Codex P2 on b507ce0): the stage redraws every few seconds, so the panel's and the open
     // brief's scroll positions are kept across a redraw.
     let briefRestEl = null;
     let briefRestScroll = 0;
+    // S18: the Peek box keeps Blue's scroll across a redraw too; it opens, and Read again shows, at
+    // the newest line (st.peekPin), and a box scrolled to its end stays at the end as lines arrive.
+    let peekEl = null;
     function renderRight() {
       const panelScroll = right.scrollTop || 0;
       briefRestScroll = briefRestEl ? (briefRestEl.scrollTop || 0) : 0;
       briefRestEl = null;
+      const peekWas = peekEl ? { top: peekEl.scrollTop || 0, atEnd: (peekEl.scrollTop || 0) + (peekEl.clientHeight || 0) >= (peekEl.scrollHeight || 0) - 2 } : null;
+      peekEl = null;
       while (right.firstChild) right.removeChild(right.firstChild);
-      try { drawRight(); } finally { right.scrollTop = panelScroll; if (briefRestEl) briefRestEl.scrollTop = briefRestScroll; }
+      try { drawRight(); } finally {
+        right.scrollTop = panelScroll;
+        if (briefRestEl) briefRestEl.scrollTop = briefRestScroll;
+        if (peekEl) peekEl.scrollTop = st.peekPin || !peekWas || peekWas.atEnd ? (peekEl.scrollHeight || 0) : peekWas.top;
+        st.peekPin = false;
+      }
     }
     function drawRight() {
       const task = st.focusId ? taskById(st.focusId) : null;
+      // A peek belongs to the task in focus; a new focus (or none) closes it.
+      // It belongs to a working pane, as its button does: a pane that now asks or has finished closes it.
+      if (st.peekId && (!task || st.peekId !== task.id || focusState(task) !== 'working')) st.peekId = null;
       if (task) {
         const sig = promptSignature(task.prompt);
         let card;
@@ -941,6 +1024,8 @@
             interrupt: (_t, _a, e) => (isBlueClick(e) ? act('interrupt', task.id, '') : refuseNotBlue('interrupt')),
             openPane: () => openPane(task.id),
             terminal: () => openPane(task.id),
+            // S18: Peek reads the pane now (readPane), shows its last lines, and sends nothing.
+            peek: () => { st.peekId = st.peekId === task.id ? null : task.id; st.peekLogged = false; st.peekPin = true; render(); },
             backToRightNow: () => { st.focusId = null; render(); },
           });
         } catch {
@@ -948,6 +1033,7 @@
           log('[brain] REFUSED: the In-focus card could not be drawn (card-refused)\n');
         }
         right.appendChild(card);
+        if (st.peekId === task.id) right.appendChild(drawPeek(task));
         return;
       }
       if (st.focusId && !task) st.focusId = null;
@@ -1449,6 +1535,6 @@
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
-    SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow,
+    SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, peekLines, PEEK_LINES, PEEK_LINE_CHARS,
   };
 });
