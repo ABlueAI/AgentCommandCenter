@@ -8,6 +8,9 @@
 #          off main). A push like that can carry no new commits, so the pushed commits can't show it;
 #          the event's forced flag and its before and after commits do. If they can't be checked,
 #          the run fails.
+#   ALERT  a check could not be made (a GitHub lookup failed). The run fails and opens its own
+#          issue, so a push nobody could check is never only a red run (issue #967); the alerts
+#          found before the failure are kept (issue #966).
 #   ALERT  a pull request from an agent account merged without Blue's approval
 #   ALERT  a pull request was merged by anyone other than Blue
 #   ALERT  an agent account submitted an APPROVED review on a pull request that Blue (ABlueAI)
@@ -48,7 +51,7 @@ jobs:
           HUMAN_APPROVER: ABlueAI
         with:
           script: |
-            const { auditMain, alertBody, githubApi } = require('./.github/scripts/merge-audit.js');
+            const { auditMain, alertBody, alertTitle, githubApi } = require('./.github/scripts/merge-audit.js');
             const human = process.env.HUMAN_APPROVER;
             const { owner, repo } = context.repo;
             const api = githubApi(github, { owner, repo });
@@ -56,7 +59,7 @@ jobs:
             if (problems.length === 0 && errors.length === 0) { core.info('Merge audit: every change on main arrived through an approved pull request.'); return; }
             const body = alertBody({ problems, errors, human, push: context.payload.compare || context.sha });
             if (body) {
-              const title = 'Security alert: unapproved change on main';
+              const title = alertTitle({ problems, errors });
               try { await github.rest.issues.create({ owner, repo, title, body, labels: ['security-alert'] }); }
               catch { await github.rest.issues.create({ owner, repo, title, body }); }
             }

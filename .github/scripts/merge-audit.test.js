@@ -4,7 +4,7 @@
 // The merge audit alerts on any commit that reached main outside a PR merged into main, and on PRs
 // merged by someone other than Blue or without his approval. Fixtures model GitHub's REST answers.
 
-const { auditPush, auditHistory, auditMain, alertBody, githubApi } = require('./merge-audit');
+const { auditPush, auditHistory, auditMain, alertBody, alertTitle, githubApi } = require('./merge-audit');
 const logins = require('./agent-logins');
 
 let passed = 0, failed = 0;
@@ -381,19 +381,96 @@ const merged = '2026-10-18T18:18:40Z';
   }
   {
     // The alert body: nothing to file with no alert; alerts first, then the checks that couldn't be made.
-    eq(alertBody({ problems: [], errors: ['x'], human: HUMAN, push: 'p' }), null, 'no alert body when there is no alert');
+    eq(alertBody({ problems: [], errors: [], human: HUMAN, push: 'p' }), null, 'no alert body when there is no alert and every check was made');
     const body = alertBody({ problems: ['P1'], errors: ['E1'], human: HUMAN, push: 'https://example.invalid/compare' });
     assert(body.startsWith(`@${HUMAN} the merge audit found`) && body.includes('\n- P1\n') && /could not be made[^]*\n- E1\n/.test(body) && body.includes('Push: https://example.invalid/compare'),
       'the alert body lists the alerts, then the checks that could not be made, then the push');
     assert(!/could not be made/.test(alertBody({ problems: ['P1'], errors: [], human: HUMAN, push: 'p' })), 'no incomplete-list note when every check was made');
   }
   {
-    // The workflow runs auditMain on the push event, files the issue whenever there is an alert (errors
-    // or not), and fails the run on an alert or a check it couldn't make.
+    // Issue #967: a push the audit can't check opens an alert issue too, not only a red run.
+    const body = alertBody({ problems: [], errors: ['E1', 'E2'], human: HUMAN, push: 'https://example.invalid/compare' });
+    assert(typeof body === 'string' && body.startsWith(`@${HUMAN} the merge audit could not check a push to main`),
+      'a push with only checks that could not be made still gets an alert body, addressed to Blue');
+    assert(body.includes('\n- E1\n- E2\n') && body.includes('Push: https://example.invalid/compare'), 'that body lists every check that could not be made, then the push');
+    assert(!/found a change on main/.test(body), 'that body does not claim an unapproved change was found');
+    eq(alertTitle({ problems: ['P1'], errors: [] }), 'Security alert: unapproved change on main', 'an alert keeps the old issue title');
+    eq(alertTitle({ problems: ['P1'], errors: ['E1'] }), 'Security alert: unapproved change on main', 'an alert with a failed check keeps the old issue title');
+    eq(alertTitle({ problems: [], errors: ['E1'] }), 'Security alert: the merge audit could not check a push to main', 'a push it could not check gets its own issue title');
+  }
+  {
+    // Issue #966: a lookup that fails part-way keeps the alerts already found, and the other lookups still run.
+    const api = fakeApi({
+      associated: { s1: [71], s2: [72] },
+      prs: {
+        71: { base: 'main', merged_at: merged, author: 'ABlueAgent', merged_by: 'someone', commits: ['s1'] },
+        72: { base: 'main', merged_at: merged, author: 'ABlueAgent', merged_by: 'other', commits: ['s2'] },
+      },
+    });
+    const getPr = api.getPr;
+    api.getPr = async (n) => { if (n === 72) throw new Error('rate limited'); return getPr(n); };
+    let err = null;
+    try { await auditPush({ shas: ['s1', 's2'], human: HUMAN, api }); } catch (e) { err = e; }
+    assert(err && /rate limited/.test(err.message) && /#72/.test(err.message), 'a failed PR lookup still fails the audit, naming the PR');
+    assert(err && Array.isArray(err.problems) && err.problems.some((p) => /PR #71 was merged by someone/.test(p)) && err.problems.some((p) => /PR #71 by ABlueAgent merged without an approval/.test(p)),
+      'the alerts found for the other PR are kept on the error');
+  }
+  {
+    // Issue #966: the failing PR comes first; the next PR is still checked.
+    const api = fakeApi({
+      associated: { t1: [73], t2: [74] },
+      prs: {
+        73: { base: 'main', merged_at: merged, author: HUMAN, merged_by: HUMAN, commits: ['t1'] },
+        74: { base: 'main', merged_at: merged, author: HUMAN, merged_by: 'intruder', commits: ['t2'] },
+      },
+    });
+    const reviews = api.prReviews;
+    api.prReviews = async (n) => { if (n === 73) throw new Error('API down'); return reviews(n); };
+    let err = null;
+    try { await auditPush({ shas: ['t1', 't2'], human: HUMAN, api }); } catch (e) { err = e; }
+    assert(err && Array.isArray(err.problems) && err.problems.some((p) => /PR #74 was merged by intruder/.test(p)), 'a PR after the failed one is still checked and its alert kept');
+  }
+  {
+    // Issue #966: a commit whose PR lookup fails is named as unchecked, and a direct push next to it still alerts.
+    const api = fakeApi({ associated: {}, prs: {} });
+    const forCommit = api.prsForCommit;
+    api.prsForCommit = async (sha) => { if (sha === 'u1') throw new Error('timeout'); return forCommit(sha); };
+    let err = null;
+    try { await auditPush({ shas: ['u1', 'u2'], human: HUMAN, api }); } catch (e) { err = e; }
+    assert(err && /u1/.test(err.message) && /timeout/.test(err.message), 'the commit whose lookup failed is named in the error');
+    eq(err && err.problems, ['Commit u2 reached main without a merged pull request.'], 'the direct-push alert for the other commit is kept, and the unchecked commit is not called a direct push');
+  }
+  {
+    // Issue #966: when a PR's commit list can't be read, a commit it might cover is reported as unchecked, not as a direct push.
+    const api = fakeApi({
+      associated: { v1: [75] },
+      prs: { 75: { base: 'main', merged_at: merged, author: HUMAN, merged_by: 'intruder', commits: ['v1', 'v2'] } },
+    });
+    api.prCommits = async () => { throw new Error('API down'); };
+    let err = null;
+    try { await auditPush({ shas: ['v1', 'v2'], human: HUMAN, api }); } catch (e) { err = e; }
+    assert(err && /#75/.test(err.message) && /v2/.test(err.message), 'the error names the PR whose commits could not be read and the commit left unchecked');
+    eq(err && err.problems, ['PR #75 was merged by intruder, not ABlueAI.'], 'the PR checks still run and their alert is kept; the unchecked commit is not called a direct push');
+  }
+  {
+    // Issue #966 through auditMain: the kept alerts reach the issue body next to the error.
+    const A = 'a'.repeat(40), B = 'b'.repeat(40);
+    const api = fakeApi({ associated: {}, prs: {} });
+    const forCommit = api.prsForCommit;
+    api.prsForCommit = async (sha) => { if (sha === 'w1') throw new Error('timeout'); return forCommit(sha); };
+    const r = await auditMain({ payload: { forced: false, before: A, after: B, commits: [{ id: 'w1' }, { id: 'w2' }] }, sha: 'w2', human: HUMAN, api: { ...api, compareStatus: async () => 'ahead' } });
+    eq(r.problems, ['Commit w2 reached main without a merged pull request.'], 'auditMain keeps the alert auditPush found before its error');
+    assert(r.errors.length === 1 && /w1/.test(r.errors[0]), 'and returns the failed lookup as one error');
+  }
+  {
+    // The workflow runs auditMain on the push event, files the issue whenever there is an alert or a
+    // check it couldn't make, and fails the run on an alert or a check it couldn't make.
     const yml = require('fs').readFileSync(require('path').join(__dirname, '..', 'workflows', 'merge-audit.yml'), 'utf8').replace(/\r\n/g, '\n');
     assert(/const \{ problems, errors \} = await auditMain\(\{ payload: context\.payload, sha: context\.sha, human, api \}\);/.test(yml), 'merge-audit.yml runs auditMain on the push event');
     assert(/if \(problems\.length === 0 && errors\.length === 0\) \{[^\n]*return; \}/.test(yml), 'merge-audit.yml passes quietly only when there is no alert and no error');
-    assert(/const body = alertBody\(\{ problems, errors, human,[^\n]*\n\s*if \(body\) \{\n[^]*?issues\.create/.test(yml), 'merge-audit.yml files the issue whenever there is an alert');
+    assert(/const body = alertBody\(\{ problems, errors, human,[^\n]*\n\s*if \(body\) \{\n[^]*?issues\.create/.test(yml), 'merge-audit.yml files the issue whenever there is an alert or a check it could not make');
+    assert(/const title = alertTitle\(\{ problems, errors \}\);/.test(yml) && /require\('\.\/\.github\/scripts\/merge-audit\.js'\)/.test(yml) && /\balertTitle\b[^\n]*= require\(/.test(yml),
+      'merge-audit.yml takes the issue title from alertTitle (issue #967)');
     assert(/core\.setFailed\(\[\.\.\.problems, \.\.\.errors\.map\(/.test(yml), 'merge-audit.yml fails the run on an alert or an error');
     assert(!/auditPush\(|auditHistory\(/.test(yml), 'merge-audit.yml calls the checks only through auditMain');
   }
