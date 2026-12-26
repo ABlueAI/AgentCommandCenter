@@ -188,6 +188,28 @@ async function scenarioStage() {
     await run(`document.getElementById('makoTab-brain').click(); true`);
     await sleep(300);
     out.sharkRunningShown = await run(`sharkClock.state().running`);
+    // Issue #906: main says the window is minimized (the 'window-away' channel main.js sends on
+    // minimize, restore, hide and show), and the clock stops; it says restored, and it runs again.
+    // Motion is forced on first (Windows CI asks for reduced motion, where the clock has already
+    // stopped after its still frame, so a stop would prove nothing); the reduced-motion change
+    // wakes the clock. The same debugger forces reduced motion on further down.
+    const dbg = win.webContents.debugger;
+    dbg.attach('1.3');
+    await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    await sleep(300);
+    out.awayMotionOn = await run(`!window.matchMedia('(prefers-reduced-motion: reduce)').matches`);
+    out.sharkRunningBeforeAway = await run(`sharkClock.state().running`);
+    win.webContents.send('window-away', true);
+    await sleep(300);
+    const a0 = await run(`sharkClock.state().frames`);
+    await sleep(700);
+    out.sharkFramesAway = (await run(`sharkClock.state().frames`)) - a0;
+    out.sharkRunningAway = await run(`sharkClock.state().running`);
+    const b0 = await run(`sharkClock.state().frames`);
+    win.webContents.send('window-away', false);
+    await sleep(300);
+    out.sharkRunningBack = await run(`sharkClock.state().running`);
+    out.sharkFramesBack = (await run(`sharkClock.state().frames`)) - b0;
     // The stage's Pause freezes the shark too.
     await run(`document.getElementById('makoStagePause').click(); true`);
     out.sharkPausedWithView = await run(`sharkClock.state().paused`);
@@ -195,8 +217,7 @@ async function scenarioStage() {
     // Reduced motion, forced on whatever this machine asks for: the clock draws one still frame and
     // stops. A window resize clears the canvas (setSize), so it must wake the clock for a new still
     // frame, or the shark vanishes until something else happens.
-    const dbg = win.webContents.debugger;
-    dbg.attach('1.3');
+    // (the debugger was attached for the issue #906 step above)
     await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await sleep(300);
     out.stillReduced = await run(`window.matchMedia('(prefers-reduced-motion: reduce)').matches`);

@@ -153,6 +153,9 @@ contextBridge.exposeInMainWorld('cc', {
   onMainError: (cb) => ipcRenderer.on('main-error', (_e, m) => cb(m)),
   // S31: routine main-process lines (main-log-level.js), shown as "[main]" rather than "[main error]".
   onMainInfo: (cb) => ipcRenderer.on('main-info', (_e, m) => cb(m)),
+  // Issue #906: true while Mako's window is minimized or hidden (document.hidden misses a minimize
+  // on Windows). Receive only; the value is one boolean.
+  onWindowAway: (cb) => ipcRenderer.on('window-away', (_e, away) => cb(away === true)),
 });
 
 // ---- Dockview layout bridge --------------------------------------------------------------------
