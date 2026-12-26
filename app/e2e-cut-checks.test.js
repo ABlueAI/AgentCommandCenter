@@ -190,6 +190,8 @@ assert(SCENARIOS.every((s) => typeof s.run === 'function' && Array.isArray(s.ste
   const rowScenarios = SCENARIOS.filter((s) => Array.isArray(s.rows) && s.rows.length > 0);
   assert(rowScenarios.some((s) => s.id === 'merge-history-after-restart' && s.rows.join() === 'S62'),
     'S62 has its running-app scenario, merge-history-after-restart');
+  assert(rowScenarios.some((s) => s.id === 'open-agent-from-dialog' && s.rows.join() === 'S74' && typeof s.skipReason === 'function'),
+    'S74 has its New agent scenario, open-agent-from-dialog, Windows only (new-agent runs Windows PowerShell)');
   for (const s of rowScenarios) {
     for (const row of s.rows) {
       const line = plan.split('\n').find((l) => l.startsWith(`| ${row} |`)) || '';
