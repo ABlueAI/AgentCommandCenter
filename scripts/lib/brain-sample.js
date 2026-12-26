@@ -1,9 +1,10 @@
 'use strict';
 // S89: a seeded sample of a brain folder's facts (docs/BRAIN-FORMAT.md), for the Done-when line
-// "a sample of 20 facts each carries a source and dates". The pass's PR may give no note's content,
-// so the sample is reported as paths, line numbers and fixed words only: whether each sampled fact
-// has its source, its start date, a good end date (when it has one) and a trust tier. The seed is
-// printed, so anyone with the same folder can draw the same sample again and read those lines.
+// "a sample of 20 facts each carries a source and dates". No fact's text is ever reported: each
+// drawn fact is its note's path, its line and the checker's fixed problem words. Only the count line
+// (size, total, seed and how many are complete) goes in the pass's PR; the paths stay on Blue's PC,
+// since a topic or note name in his vault can itself be private. The seed is printed, so anyone with
+// the same folder can draw the same sample again and read those lines.
 
 const F = require('./brain-format.js');
 
@@ -47,7 +48,8 @@ function listFacts(dir) {
 /**
  * Draws `size` facts without repeats (all of them when there are fewer), by a partial
  * Fisher-Yates shuffle with the given seed, then sorts the drawn ones by note and line.
- * Returns { seed, total, size, complete, sample: [{ rel, line, source, date, endDate, trust, problems }] }.
+ * Returns { seed, total, size, complete, sample: [{ rel, line, text, source, date, endDate, trust, problems }] }.
+ * A drawn fact is complete only when it has no problem at all (the same rule as the checker's).
  */
 function sampleFacts(facts, size, seed) {
   const pick = facts.slice();
@@ -62,6 +64,7 @@ function sampleFacts(facts, size, seed) {
     .map((f) => ({
       rel: f.rel,
       line: f.line,
+      text: !f.problems.includes('no-text'),
       source: !f.problems.includes('no-source'),
       date: !f.problems.includes('no-date') && !f.problems.includes('bad-date'),
       endDate: !f.problems.includes('bad-end-date') && !f.problems.includes('ends-before-it-starts'),

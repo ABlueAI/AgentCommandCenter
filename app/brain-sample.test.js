@@ -71,24 +71,44 @@ try {
 
   process.stdout.write('\nan incomplete fact\n');
   const d = copyBrain();
-  const bad = `---\ntype: "brain-note"\ntier: "archive"\ntopic: "Boat"\n---\n\n# Note\n\n- [fact] Made-up gap one (valid_at: 2026-10-01; trust: notes)\n- [fact] Made-up gap two (source: [[x]]; valid_at: 2026-13-01; trust: notes)\n- [fact] Made-up gap three (source: [[x]]; valid_at: 2026-10-01; invalid_at: 2026-09-01)\n`;
+  const bad = `---\ntype: "brain-note"\ntier: "archive"\ntopic: "Boat"\n---\n\n# Note\n\n- [fact] Made-up gap one (valid_at: 2026-10-01; trust: notes)\n- [fact] Made-up gap two (source: [[x]]; valid_at: 2026-13-01; trust: notes)\n- [fact] Made-up gap three (source: [[x]]; valid_at: 2026-10-01; invalid_at: 2026-09-01)\n- [fact] (source: [[x]]; valid_at: 2026-10-01; trust: notes)\n- [fact] Made-up gap five (source: [[x]]; trust: notes)\n- [fact] Made-up gap six (source: [[x]]; valid_at: 2026-10-01; invalid_at: 2026-10-40; trust: rumour)\n`;
   write(d, 'Archive/Boat/Gaps.md', bad);
   const dl = S.listFacts(d);
-  assert(dl.length === 29, 'the added note\'s three facts are read too');
-  const ds = S.sampleFacts(dl, 29, 3);
+  assert(dl.length === 32, 'the added note\'s six facts are read too');
+  const ds = S.sampleFacts(dl, 32, 3);
   const gap = (n) => ds.sample.find((f) => f.rel === 'Archive/Boat/Gaps.md' && f.line === n);
   assert(gap(9) && !gap(9).source && gap(9).date, 'a fact with no source is marked so');
   assert(gap(10) && gap(10).source && !gap(10).date, 'a fact with an impossible start date has no start date');
   assert(gap(11) && !gap(11).endDate && !gap(11).trust, 'an end before the start and a missing trust tier are marked');
+  assert(gap(12) && !gap(12).text && gap(12).source && gap(12).date, 'a fact with no text is marked so');
+  assert(gap(13) && !gap(13).date && gap(13).source, 'a fact with no start date is marked so');
+  assert(gap(14) && !gap(14).endDate && !gap(14).trust, 'an impossible end date and an unknown trust tier are marked');
   assert(ds.complete === 26, 'only the complete facts count as complete');
-  const dc = cli([d, '--size', '29', '--seed', '3']);
-  assert(dc.code === 1 && dc.out.startsWith('sample 29 of 29 facts, seed 3: 26 of 29 carry a source and dates\n'), 'the command exits 1 and counts 26 of 29');
-  assert(dc.out.includes('no source  Archive/Boat/Gaps.md:9\n') && dc.out.includes('no start date  Archive/Boat/Gaps.md:10\n') && dc.out.includes('bad end date, no trust tier  Archive/Boat/Gaps.md:11\n'), 'it names each gap by note and line in fixed words');
+  const dc = cli([d, '--size', '32', '--seed', '3']);
+  assert(dc.code === 1 && dc.out.startsWith('sample 32 of 32 facts, seed 3: 26 of 32 complete (a source, dates, text and a trust tier)\n'), 'the command exits 1 and counts 26 of 32');
+  assert(dc.out.includes('no source  Archive/Boat/Gaps.md:9\n') && dc.out.includes('bad start date  Archive/Boat/Gaps.md:10\n') && dc.out.includes('ends before it starts, no trust tier  Archive/Boat/Gaps.md:11\n'), 'it names each gap by note and line in fixed words');
+  assert(dc.out.includes('no text  Archive/Boat/Gaps.md:12\n') && dc.out.includes('no start date  Archive/Boat/Gaps.md:13\n') && dc.out.includes('bad end date, bad trust tier  Archive/Boat/Gaps.md:14\n'), 'no text, a missing start date, a bad end date and a bad trust tier each have their word');
+  const lines = dc.out.trim().split('\n').slice(1);
+  assert(lines.filter((l) => l.startsWith('complete  ')).length === 26, 'the count line agrees with the lines that say complete (review run 1)');
   assert(!dc.out.includes('Made-up gap'), 'no fact\'s text is printed for an incomplete fact either');
+
+  process.stdout.write('\nnotes the checker skips\n');
+  const k = copyBrain();
+  write(k, 'Core/Filed wrong.md', `---\ntype: "brain-note"\ntier: "archive"\ntopic: "Boat"\n---\n\n- [fact] Made-up skipped one (source: [[x]]; valid_at: 2026-10-01; trust: notes)\n`);
+  write(k, 'Unfiled/Held.md', `---\ntype: "brain-note"\nunfiled: "no-date"\n---\n\n- [fact] Made-up skipped two (source: [[x]]; valid_at: 2026-10-01; trust: notes)\n`);
+  const kl = S.listFacts(k);
+  assert(kl.length === 26 && kl.length === F.checkBrain(k).facts, 'facts in a note the checker doesn\'t read facts from are not drawn');
+  assert(kl.every((f) => f.rel !== 'Core/Filed wrong.md' && f.rel !== 'Unfiled/Held.md'), 'neither skipped note is in the list');
+
+  process.stdout.write('\nline ends\n');
+  const w = copyBrain();
+  const crlf = fs.readFileSync(path.join(BRAIN, 'Archive', 'Boat', 'Boat facts.md'), 'utf8').replace(/\r?\n/g, '\r\n');
+  write(w, 'Archive/Boat/Boat facts.md', crlf);
+  assert(JSON.stringify(S.listFacts(w)) === JSON.stringify(facts), 'a note with Windows line ends gives the same facts and lines');
 
   process.stdout.write('\nthe command\n');
   const c = cli([BRAIN, '--seed', '12345']);
-  assert(c.code === 0 && c.out.split('\n')[0] === 'sample 20 of 26 facts, seed 12345: 20 of 20 carry a source and dates', 'the first line gives the size, the total, the seed and the count');
+  assert(c.code === 0 && c.out.split('\n')[0] === 'sample 20 of 26 facts, seed 12345: 20 of 20 complete (a source, dates, text and a trust tier)', 'the first line gives the size, the total, the seed and the count');
   assert(c.out.trim().split('\n').length === 21 && c.out.trim().split('\n').slice(1).every((l) => /^complete {2}\S.*:\d+$/.test(l)), 'then one line per drawn fact: its state, note and line');
   assert(secrets.every((x) => !c.out.includes(x)), 'no fact\'s text is printed');
   const j = cli([BRAIN, '--seed', '12345', '--json']);
@@ -101,6 +121,15 @@ try {
   const real = cli([BRAIN]);
   assert(real.code === 0 && /^sample 20 of 26 facts, seed \d+:/.test(real.out), 'a real random seed is a whole number');
   assert(cli([BRAIN, '--size', '5', '--seed', '1']).out.startsWith('sample 5 of 26 facts, seed 1: 5 of 5'), '--size sets how many are drawn');
+  assert(cli([BRAIN, '--seed', '4294967295']).code === 0, 'the highest seed is taken');
+  const cnt = cli([BRAIN, '--seed', '12345', '--counts']);
+  assert(cnt.code === 0 && cnt.out === `${c.out.split('\n')[0]}\n` && !cnt.out.includes('.md'), '--counts prints only the count line, with no note path (review run 1)');
+  const cj = JSON.parse(cli([BRAIN, '--seed', '12345', '--counts', '--json']).out);
+  assert(Object.keys(cj).join() === 'seed,total,size,complete', '--counts --json gives only the counts');
+  const notDir = path.join(tmp, 'a-file');
+  fs.writeFileSync(notDir, 'x');
+  const nd = cli([notDir]);
+  assert(nd.code === 2 && /can't read the folder \(ENOTDIR: /.test(nd.err), 'a path that is a file is a folder error, with its code and path');
   for (const argv of [[BRAIN, '--size', '0'], [BRAIN, '--size', 'x'], [BRAIN, '--size'], [BRAIN, '--seed', '-1'], [BRAIN, '--seed', '4294967296'], [BRAIN, '--seed', '1.5'], [BRAIN, '--what'], [BRAIN, BRAIN], []]) {
     const r = cli(argv);
     assert(r.code === 2 && r.out === '' && r.err.startsWith('brain-sample: '), `exit 2 and a message for: ${JSON.stringify(argv.map((x) => (x === BRAIN ? '<brain>' : x)))}`);
