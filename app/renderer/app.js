@@ -2442,6 +2442,9 @@ function startShark(shape, opts) {
       window.addEventListener('resize', fit);
       if (reduced && typeof reduced.addEventListener === 'function') reduced.addEventListener('change', wake);
     }
+    // A new clock starts unpaused: if Blue paused the view (it still shows Resume), the shark stays
+    // still, also after a graphics reset or a start deferred until the brain tab shows.
+    if (brainStage.state().paused) sharkClock.pause();
     sharkClock.start();
     if (o.restarted) brainStage.setShark({ note: 'The shark is drawing again' });
     return true;

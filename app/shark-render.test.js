@@ -26,6 +26,7 @@ process.stdout.write('\nthe wiring (app.js and styles.css)\n');
   assert(/onView: \(\) => \{ if \(sharkClock\) sharkClock\.start\(\); \}/.test(body), 'startShark passes onView, so a drag or zoom asks the clock for a frame');
   assert(/onError: \(kind\) => \{ if \(mine !== null && sharkRenderer !== mine\) return; if \(sharkClock\) sharkClock\.fail\(kind\); else sharkFailed\(kind\); \}/.test(body) && /log: \(line\) => appendLog\(line\)/.test(body), 'startShark passes onError (the clock stops and the stage says why; an older renderer\'s error is ignored) and log (refused looks reach Logs)');
   assert(!/geo:/.test(body), 'startShark no longer passes the old mesh module (geo)');
+  assert(/if \(brainStage\.state\(\)\.paused\) sharkClock\.pause\(\);\s*\n(?:\s*\/\/[^\n]*\n)*\s*sharkClock\.start\(\);/.test(body), 'a new clock takes the view\'s pause before it starts (a restart after a graphics reset keeps a paused view still)');
   assert(/if \(res\.shape\) startShark\(res\.shape\)/.test(appJs), 'the renderer gets the loader\'s checked inner shape (res.shape), not the file');
   const css = fs.readFileSync(path.join(__dirname, 'renderer', 'styles.css'), 'utf8');
   const rule = (sel) => { const m = css.match(new RegExp(`^${sel.replace('.', '\\.')} \\{([^}]*)\\}`, 'm')); return m ? m[1] : ''; };
