@@ -2488,7 +2488,7 @@ function startBrainStage() {
     const loader = window.ccSharkShape.createShapeLoader({ log: (line) => appendLog(line) });
     loader.load(() => fetch('../assets/shark/shark-shape-B3.json').then((r) => { if (!r.ok) throw new Error('missing'); return r.text(); }))
       .then((res) => {
-        if (res.ok) brainStage.setShark({ note: `Shape ${res.shape.id} (${res.shape.name}) loaded` });
+        if (res.ok) brainStage.setShark({ note: 'The shark is ready' });
         else brainStage.setShark({ note: `Shark shape refused (${res.reason})${res.fellBack ? '; using the last good shape' : ''}`, error: true });
         if (res.shape) startShark(res.shape);
       })
