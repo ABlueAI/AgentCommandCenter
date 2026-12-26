@@ -51,7 +51,8 @@ claude --agent reviewer        # read-only roles skip worktree creation; point a
 - **`effort`** accepts `low | medium | high | xhigh | max` (availability is model-dependent).
 - **`model`** accepts `sonnet`/`opus`/`haiku`/`fable`, a full ID like `claude-opus-4-8`, or
   `inherit` (default). Use a full ID to pin a version against drift. Every role here uses one (#1016): the short
-  names `opus` and `sonnet` now start newer models than AGENTS.md's model rule names (#737).
+  names `opus` and `sonnet` now start newer models than AGENTS.md's model rule names (#737 found
+  this on Claude Code 2.1.355, later than the version this section was verified on).
 - **`color`** is a fixed set: `red, blue, green, yellow, purple, orange, pink, cyan`. The
   hex shades in the build spec are the app's pane-badge layer, separate from this CLI color.
 - **Plugin caveat:** if these are ever packaged as a *plugin*, `permissionMode`, `hooks`,

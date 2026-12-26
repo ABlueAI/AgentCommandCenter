@@ -807,7 +807,11 @@ process.exitCode = 1;
     const projectRoles = path.join(REPO, '.claude', 'agents');
     fs.mkdirSync(projectRoles, { recursive: true });
     const builderText = fs.readFileSync(path.join(AGENTS, 'builder.md'), 'utf8');
-    fs.writeFileSync(path.join(projectRoles, 'builder.md'), builderText.replace('model: claude-sonnet-5-5', 'model: claude-opus-5-5'));
+    // #1016: the override must really change the model line, or this check would prove nothing.
+    const projectBuilder = builderText.replace('model: claude-sonnet-5-5', 'model: claude-opus-5-5');
+    assert(projectBuilder !== builderText && projectBuilder.includes('model: claude-opus-5-5'),
+      'the project builder definition really differs from the user role (its model line changed)');
+    fs.writeFileSync(path.join(projectRoles, 'builder.md'), projectBuilder);
     await startPane(goodEvent, { role: 'builder', cli: 'claude', cwd: REPO });
     assert(record.ptySpawns === before + 1, 'BUILDER IS UNAFFECTED: it launches from a non-sandbox cwd');
     const cmd = record.spawnArgs[record.spawnArgs.length - 1].args.join(' ');
