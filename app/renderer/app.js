@@ -2923,11 +2923,11 @@ try {
       brainUsage = usage && usage.ok !== false ? usage : null; // the brain tab's usage stop (S18)
       if (stallWatch) {
         try { stallWatch.setUsage(usage); stallWatch.tick(); }
-        catch (err) { appendLog(`[stall-watch] REFUSED: the usage tick failed (tick-failed): ${String((err && err.message) || err).slice(0, 200)}\n`); }
+        catch (err) { appendLog(`[stall-watch] REFUSED: the usage tick failed (${refusalKind(err, 'tick-failed')})\n`); }
       }
       if (brainStage && typeof brainStage.setUsage === 'function') {
         try { brainStage.setUsage(usage === null ? { ok: false, reason: 'usage-read-failed' } : usage); }
-        catch (err) { appendLog(`[brain] REFUSED: the usage bars could not be drawn (usage-draw-failed): ${String((err && err.message) || err).slice(0, 200)}\n`); }
+        catch (err) { appendLog(`[brain] REFUSED: the usage bars could not be drawn (${refusalKind(err, 'usage-draw-failed')})\n`); }
       }
     } finally { stallBusy = false; }
   };
