@@ -2337,6 +2337,9 @@ function refusalKind(e, fallback) {
 }
 let sharkClock = null;
 let sharkRenderer = null;
+// Issue #906: true while main says the window is minimized or hidden, which document.hidden misses
+// on Windows; set by cc.onWindowAway in boot.
+let windowAway = false;
 // The saved stage view (uiSharkView: the shark, stars and glow, or stars only), read in startShell;
 // brain-stage.js checks it and owns the picker.
 let storedSharkView;
@@ -2385,7 +2388,7 @@ function startShark(shape) {
       requestFrame: (cb) => requestAnimationFrame(cb),
       cancelFrame: (id) => cancelAnimationFrame(id),
       now: () => performance.now(),
-      isHidden: () => document.hidden || !brainTabShowing(),
+      isHidden: () => document.hidden || windowAway || !brainTabShowing(),
       prefersReducedMotion: () => !!(reduced && reduced.matches),
       log: (line) => appendLog(line),
       onError: sharkFailed,
@@ -2714,6 +2717,8 @@ async function boot() {
   // once the page has loaded, and ipcRenderer drops a message that arrives with no listener.
   cc.onMainError((m) => appendLog('\n[main error] ' + m + '\n'));
   cc.onMainInfo((m) => appendLog('\n[main] ' + m + '\n'));
+  // Issue #906: a minimized window stops the shark, and a restore starts it again.
+  cc.onWindowAway((away) => { windowAway = away; if (sharkClock) sharkClock.visibilityChanged(); });
   // S82: the control room's Topics and dispatch log refresh while its Logs view shows. Started
   // before the settings read, so a refused settings file (which switches to Logs) still shows them.
   setInterval(() => { if (!document.hidden && logsTabShowing()) controlDispatchRefresh(); }, 10000);
