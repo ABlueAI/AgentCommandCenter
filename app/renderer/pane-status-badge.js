@@ -196,12 +196,24 @@
 
     /** Apply a view from main. Ignores anything without a pane id — there is no "current pane" here. */
     function update(view) {
+      const r = updateAndDiff(view);
+      return r ? r.shown : null;
+    }
+
+    /**
+     * Apply a view and say whether it CHANGED what the pane shows: its state or its reason. Main's
+     * heartbeat republishes every pane's view every few seconds, so a caller that logs each status
+     * logs only a change, and a real error isn't pushed out of the Logs tab by repeats.
+     */
+    function updateAndDiff(view) {
       if (!view || typeof view.paneId !== 'string' || !view.paneId) return null;
       const shown = describeView(view);
+      const prev = views.get(view.paneId);
+      const changed = !prev || prev.state !== shown.state || prev.reason !== shown.reason;
       views.set(view.paneId, shown);
       // A pane not in the DOM (yet, or any more) still has its state remembered.
       paint(view.paneId, shown);
-      return shown;
+      return { shown, changed };
     }
 
     /**
@@ -229,7 +241,7 @@
     function stateOf(paneId) { const v = views.get(paneId); return v ? v.state : null; }
     function trackedPanes() { return [...views.keys()]; }
 
-    return { update, reattach, reattachAll, forget, stateOf, trackedPanes, describeView };
+    return { update, updateAndDiff, reattach, reattachAll, forget, stateOf, trackedPanes, describeView };
   }
 
   /**
