@@ -650,10 +650,7 @@ authority's "ask before commands with side effects"), only these stop for Blue:
   nearest it), and he picks before the PR is marked ready; small wording, spacing and bug fixes stay with the agent.
   A look he has already approved doesn't stop again: a build that copies an approved picture faithfully
   shows the two side by side and still waits as a draft with `needs-blue`, but he only confirms that
-  they match. A pick or confirmation he gives in the main chat reaches the PR as a comment by the main
-  chat that quotes his words word for word with their date, marked as relayed, so the PR's builder
-  builds the look he picked at once instead of waiting; the relay is not his answer (an agent can
-  write one), so the stop clears only with his own answer as below, which can be one line;
+  they match;
 - anything in a sensitive area ("Sensitive areas" below) that the task did not already authorize;
 - a hard rule that seems to conflict with the task ("Hard rules");
 - a CRITICAL finding, which the builder fixes without waiting and reports to Blue at once ("How a

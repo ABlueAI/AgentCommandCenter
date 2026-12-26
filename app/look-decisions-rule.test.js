@@ -31,12 +31,10 @@ assert(stops.includes('- a look decision (D-183): a new screen, or a visible cha
   'the stop list names the look decision, with the picture beside the approved one, before ready');
 assert(stops.includes('small wording, spacing and bug fixes stay with the agent'), 'small wording, spacing and bug fixes stay with the agent');
 assert(stops.includes('an OSS verdict or a naming call it has a recommendation for'), 'D-090 keeps naming calls with the agents');
-assert(stops.includes("A look he has already approved doesn't stop again: a build that copies an approved picture faithfully shows the two side by side and still waits as a draft with `needs-blue`, but he only confirms that they match."),
+assert(stops.includes("A look he has already approved doesn't stop again: a build that copies an approved picture faithfully shows the two side by side and still waits as a draft with `needs-blue`, but he only confirms that they match;"),
   'an approved look does not stop again; a faithful copy needs only his confirmation that it matches');
-assert(stops.includes('A pick or confirmation he gives in the main chat reaches the PR as a comment by the main chat that quotes his words word for word with their date, marked as relayed, so the PR\'s builder builds the look he picked at once instead of waiting'),
-  "a pick given in the main chat reaches the worker's PR, word for word with its date, so the build goes on");
-assert(stops.includes('the relay is not his answer (an agent can write one), so the stop clears only with his own answer as below'),
-  'a relayed pick never clears the stop: only his own answer does');
+assert(!/main chat|relayed|the relay/i.test(stops.slice(stops.indexOf('- a look decision (D-183)'), stops.indexOf('- anything in a sensitive area'))),
+  'the relay sentence is dropped (Blue, 2026-12-26: "drop the relay sentence"): a look pick clears the stop only with his own answer');
 assert(!/relayed pick/.test(flat(read('docs/SWEEPER.md'))) && !/relayed pick/.test(flat(agents)),
   'no rule file lets a relayed pick count as his answer (the sweeper and "Codex PRs" read only his own reply)');
 
@@ -56,8 +54,9 @@ assert(decisions.includes('**D-183: look decisions go to Blue.**'), 'docs/DECISI
 assert(decisions.includes('"It looks like a lot of weird decisions were made without me. Without my input, which we\'ll need to fix that." (2026-12-19; relayed by Mako main)'),
   "D-183 quotes Blue's words of 2026-12-19");
 assert(decisions.includes('It is an exception to D-159 (2026-12-17, "no new rules after #705 and this PR.') && decisions.includes('Blue\'s words there: "Yes, all three"'), 'D-183 says it is an exception to D-159, quoting the decision and Blue\'s words apart');
-assert(decisions.includes('he only confirms that they match') && decisions.includes('the relay is not his answer (an agent can write one), so the stop clears only with his own comment'),
-  'D-183 records the approved-look and main-chat parts');
+assert(decisions.includes('he only confirms that they match') && !decisions.includes('marked as relayed, so a cloud worker builds the look'),
+  'D-183 records the approved-look part, without the relay sentence');
+assert(decisions.includes('"#862: yes to the rule, and drop the relay sentence." (2026-12-26, his comment on #770)'), "D-183 records Blue's answer of 2026-12-26 word for word");
 
 console.log(`\nlook-decisions-rule: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
