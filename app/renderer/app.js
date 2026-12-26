@@ -276,7 +276,7 @@ document.addEventListener('keydown', (e) => {
 // innerHTML/Markdown/URL attributes. Copy Report and Maximize REUSE the V1a clipboard consumer and
 // the pane-maximize controller (no duplicate implementations).
 const LV = window.ccLibraryView;
-const libState = { entries: [], selectedHandle: null, currentReportText: '', loaded: false, scanning: false, scanError: '' };
+const libState = { entries: [], selectedHandle: null, currentReportText: '', loaded: false, scanning: false, scanError: '', rootExists: null, rootPath: null };
 const libClip = window.ccClipboardConsumer.createClipboardConsumer({
   invokeRead: () => cc.clipboardRead(),
   invokeWrite: (s) => cc.clipboardWrite(s),
@@ -310,7 +310,10 @@ function renderLibraryList() {
   if (filtered.length === 0) {
     listEl.appendChild(agentDom.el(document, 'div', {
       className: 'empty muted',
-      text: libState.scanError || (libState.entries.length ? 'No runs match the current filters.' : 'No Video Scout runs found yet.'),
+      text: LV.emptyListMessage({
+        scanError: libState.scanError, entryCount: libState.entries.length,
+        rootExists: libState.rootExists, rootPath: libState.rootPath,
+      }),
     }));
   } else {
     for (const entry of filtered) {
@@ -358,6 +361,9 @@ async function refreshLibrary({ preserveReader = false } = {}) {
       libState.scanError = 'Scan refused.';
     } else {
       libState.entries = res.entries;
+      libState.rootExists = res.rootExists !== false;
+      libState.rootPath = typeof res.rootPath === 'string' ? res.rootPath : null;
+      if (!libState.rootExists) appendLog('[library] the Video Scout folder is missing; the Library names it.\n');
       if (!preserveReader && libFollowup.isCurrent(readerEpoch)) {
         libState.selectedHandle = null;
         clearReader();

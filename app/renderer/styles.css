@@ -485,6 +485,7 @@ input:focus { outline: none; border-color: var(--accent); }
 .lib-followup-submit { border: 1px solid var(--border); border-radius: 4px; padding: 3px 12px; font-size: 12px; }
 .lib-followup-submit:disabled { opacity: 0.45; cursor: default; }
 .lib-followup-error { padding: 8px 10px; }
+.lib-followup-finish { padding: 8px 10px; }
 .lib-followup-answer { margin: 0; max-height: 40%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: 'Cascadia Code','Consolas',monospace; font-size: 12.5px; line-height: 1.5; color: var(--text); }
 .lib-followup-answer:empty { display: none; }
 
