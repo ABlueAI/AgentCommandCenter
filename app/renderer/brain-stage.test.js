@@ -520,6 +520,47 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     const m2 = byId(host, 'makoRightMerges');
     assert(m2.textContent.includes('Nothing merged in the last 7 days.') && m2.textContent.includes('(git): read '), 'with a source read, an empty week is "nothing merged", and the source says when it was read');
 
+    // S18, brief 4.1 item 7: the Runner line, whether the agent account is pushing.
+    const runnerText = () => byId(host, 'makoRightRunner').textContent;
+    const runnerLine = (key) => byId(host, 'makoRightRunner').all((n) => n.attrs['data-runner'] === key)[0];
+    assert(runnerText().includes('Runner: not read yet.'), 'before a read with its numbers, the Runner line says it is not read yet');
+    eq(String(byId(host, 'makoRightRunner').tagName).toLowerCase(), 'ul', 'the Runner line is a plain list');
+    assert(byId(host, 'makoRightRunner').className === 'mk-right-list', 'one sentence per row, not the two-column grid that cuts sentences');
+    const iso = (ms) => new Date(ms).toISOString();
+    const withRunner = (runner) => Object.assign({}, empty({}), { runner });
+    const good = { ok: true, at: iso(NOW - 60000), reason: null, lastPushAt: iso(NOW - 12 * 60000), lastPushBranch: 'claude/s18-runner-line', pushesLastHour: 3, hourCounted: true, lookedBackTo: iso(NOW - 3 * 3600000) };
+    eq(stage.setRight(withRunner(good)), true, 'setRight takes the Runner line');
+    eq(runnerLine('last').textContent, 'Last agent push 12 minutes ago (claude/s18-runner-line)', 'the last agent push, how long ago and its branch');
+    assert(!runnerLine('last').className.includes('mk-shark-error'), 'a recent push is not an error');
+    eq(runnerLine('hour').textContent, '3 agent pushes in the last hour (GitHub\'s list can lag by some minutes)', 'the hour\'s pushes, with the lag said');
+    assert(/^GitHub: read /.test(runnerLine('source').textContent), 'and when GitHub was read');
+    stage.setRight(withRunner(Object.assign({}, good, { pushesLastHour: 100, hourCounted: false })));
+    assert(runnerLine('hour').textContent.startsWith('100 or more agent pushes'), 'a count from a page that did not reach an hour back is a floor');
+    stage.setRight(withRunner(Object.assign({}, good, { lastPushAt: iso(NOW - 3 * 3600000), pushesLastHour: 0 })));
+    eq(runnerLine('last').textContent, 'Last agent push 3 hours ago (claude/s18-runner-line): the workers may be paused or out of usage.', 'a push over 2 hours old warns');
+    assert(runnerLine('last').className.includes('mk-shark-error'), 'in the error colour');
+    stage.setRight(withRunner(Object.assign({}, good, { lastPushAt: null, lastPushBranch: null, pushesLastHour: 0 })));
+    assert(/^No agent push in GitHub's latest events since .+: the workers may be paused or out of usage\.$/.test(runnerLine('last').textContent) && runnerLine('last').className.includes('mk-shark-error'), 'no push on the page warns, and says how far back it looked');
+    stage.setRight(withRunner(Object.assign({}, good, { ok: false, reason: 'rate-limited' })));
+    assert(runnerLine('last').textContent.startsWith('Last agent push 12 minutes ago') && /^GitHub: not read \(rate-limited\); last read /.test(runnerLine('source').textContent) && runnerLine('source').className.includes('mk-shark-error'), 'a failed read keeps the last numbers and names the failure');
+    stage.setRight(withRunner({ ok: false, at: null, reason: 'network-error' }));
+    eq(runnerText(), 'GitHub: not read (network-error)', 'a first read that failed says only that');
+    for (const [bad, label] of [
+      [Object.assign({}, good, { pushesLastHour: -1 }), 'a negative count'],
+      [Object.assign({}, good, { pushesLastHour: 2.5 }), 'a fractional count'],
+      [Object.assign({}, good, { lastPushAt: 'soon' }), 'a time that is not a time'],
+      [Object.assign({}, good, { hourCounted: 'yes' }), 'a non-boolean hourCounted'],
+      [Object.assign({}, good, { lastPushBranch: 'x'.repeat(201) }), 'an overlong branch'],
+      [{ ok: true, at: iso(NOW), reason: null }, 'a good read with no numbers'],
+      ['nope', 'a non-object'],
+    ]) eq(stage.setRight(withRunner(bad)), false, `a Runner line with ${label} is refused`);
+    assert(runnerText().includes('right-malformed'), 'and shown as an error, never dropped');
+    const { runnerWords, RUNNER_QUIET_MS } = require('./brain-stage.js');
+    eq(RUNNER_QUIET_MS, 2 * 3600000, 'the quiet warning starts at 2 hours');
+    eq(runnerWords(Object.assign({}, good, { lastPushAt: iso(NOW - 30000) }), NOW)[0].text, 'Last agent push just now (claude/s18-runner-line)', 'under a minute is "just now"');
+    eq(runnerWords(Object.assign({}, good, { lastPushAt: iso(NOW - 60000), pushesLastHour: 1 }), NOW).map((l) => l.text).slice(0, 2), ['Last agent push 1 minute ago (claude/s18-runner-line)', '1 agent push in the last hour (GitHub\'s list can lag by some minutes)'], 'one is singular');
+    eq(runnerWords(Object.assign({}, good, { lastPushAt: iso(NOW - 3 * 86400000) }), NOW)[0].text.slice(0, 26), 'Last agent push 3 days ago', 'days past 48 hours');
+
     // Ctrl+F finds a node and focuses it.
     eq(stage.find('store'), ['pty2'], 'Ctrl+F finds a node by title');
     eq(stage.state().focusId, 'pty2', 'and puts it in focus');

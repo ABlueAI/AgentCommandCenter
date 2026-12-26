@@ -558,6 +558,7 @@
   const linesOk = (v, max) => Array.isArray(v) && v.length <= max && v.every((l) => textOk(l, 400));
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
   const RAN_AT_RE = /^\d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d$/;
+  const RUNNER_QUIET_MS = 2 * 60 * 60 * 1000; // no agent push for 2 hours: the workers may have stopped
   const BRIEF_AT_MIN = 7 * 60 + 30; // daily-notes.js writes the brief at 7:30, local time
   // "7:30 AM", the way Blue reads a clock.
   function clock12(h, m) { return `${h % 12 === 0 ? 12 : h % 12}:${pad2(m)} ${h < 12 ? 'AM' : 'PM'}`; }
@@ -602,7 +603,61 @@
     }
     const merges = { ok: m.ok, total: m.total, items, sources };
     if (!m.ok) merges.reason = textOk(m.reason, 80) ? m.reason : 'merges-not-read';
-    return { brief, merges };
+    // The Runner line (brain-right.js fromEvents). Absent is "not read yet"; malformed refuses all.
+    let runner = null;
+    if (data.runner !== undefined) {
+      runner = runnerModel(data.runner);
+      if (!runner) return null;
+    }
+    return { brief, merges, runner };
+  }
+
+  const isoOk = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v));
+  function runnerModel(r) {
+    if (!r || typeof r !== 'object') return null;
+    if (r.ok !== null && typeof r.ok !== 'boolean') return null;
+    if (r.at !== null && !isoOk(r.at)) return null;
+    if (r.reason !== null && !textOk(r.reason, 200)) return null;
+    const out = { ok: r.ok, at: r.at, reason: r.reason };
+    if (r.pushesLastHour === undefined) return r.ok === true ? null : out; // a good read always carries its numbers
+    if (!Number.isInteger(r.pushesLastHour) || r.pushesLastHour < 0 || r.pushesLastHour > 100) return null;
+    if (typeof r.hourCounted !== 'boolean') return null;
+    if (r.lastPushAt !== null && !isoOk(r.lastPushAt)) return null;
+    if (r.lastPushBranch !== null && !textOk(r.lastPushBranch, 200)) return null;
+    if (r.lookedBackTo !== null && !isoOk(r.lookedBackTo)) return null;
+    return Object.assign(out, { lastPushAt: r.lastPushAt, lastPushBranch: r.lastPushBranch, pushesLastHour: r.pushesLastHour, hourCounted: r.hourCounted, lookedBackTo: r.lookedBackTo });
+  }
+
+  // How long ago, in Blue's words: "just now", "12 minutes ago", "3 hours ago".
+  function agoWords(ms) {
+    const min = Math.max(0, Math.floor(ms / 60000));
+    if (min < 1) return 'just now';
+    if (min < 120) return `${min} minute${min === 1 ? '' : 's'} ago`;
+    const hr = Math.floor(min / 60);
+    if (hr < 48) return `${hr} hours ago`;
+    return `${Math.floor(hr / 24)} days ago`;
+  }
+
+  // The Runner line's words. -> [{ text, error, key }]. A push older than RUNNER_QUIET_MS, or none
+  // on the page, is said in the error colour: the workers may be paused or out of usage.
+  function runnerWords(r, nowMs) {
+    if (!r) return [{ text: 'Runner: not read yet.', error: false, key: 'state' }];
+    const lines = [];
+    if (r.pushesLastHour !== undefined) {
+      if (r.lastPushAt) {
+        const age = nowMs - Date.parse(r.lastPushAt);
+        const quiet = age > RUNNER_QUIET_MS;
+        lines.push({ text: `Last agent push ${agoWords(age)}${r.lastPushBranch ? ` (${r.lastPushBranch})` : ''}${quiet ? ': the workers may be paused or out of usage.' : ''}`, error: quiet, key: 'last' });
+      } else {
+        const back = r.lookedBackTo ? ` since ${shortDay(r.lookedBackTo)} ${shortTime(r.lookedBackTo)}` : '';
+        lines.push({ text: `No agent push in GitHub's latest events${back}: the workers may be paused or out of usage.`, error: true, key: 'last' });
+      }
+      lines.push({ text: `${r.pushesLastHour}${r.hourCounted ? '' : ' or more'} agent push${r.pushesLastHour === 1 ? '' : 'es'} in the last hour (GitHub's list can lag by some minutes)`, error: false, key: 'hour' });
+    }
+    if (r.ok === false) lines.push({ text: `GitHub: not read (${r.reason})${r.at ? `; last read ${shortTime(r.at)}` : ''}`, error: true, key: 'source' });
+    else if (r.ok === true) lines.push({ text: `GitHub: read ${shortTime(r.at)}`, error: false, key: 'source' });
+    else lines.push({ text: 'Runner: not read yet.', error: false, key: 'state' });
+    return lines;
   }
 
   function createBrainStage(deps) {
@@ -923,6 +978,7 @@
       right.appendChild(daily);
       renderBrief();
       renderMerges();
+      renderRunner();
       right.appendChild(h(doc, 'p', 'mk-meta', 'Usage and its reset time are in the top bar.'));
     }
 
@@ -1025,6 +1081,16 @@
         if (s.ok) box.appendChild(h(doc, 'p', 'mk-meta', `${name}: read ${shortTime(s.at)}`, { 'data-source': key }));
         else box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `${name}: not read (${s.reason})${s.at ? `; last read ${shortTime(s.at)}` : ''}`, { 'data-source': key }));
       }
+    }
+
+    // S18, brief 4.1 item 7: "Runner", whether the agent account is pushing (brain-right.js fromEvents).
+    function renderRunner() {
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Runner'));
+      const box = h(doc, 'ul', 'mk-right-list', null, { id: 'makoRightRunner' });
+      for (const l of runnerWords(st.right ? st.right.runner : null, now())) {
+        box.appendChild(h(doc, 'li', l.error ? 'mk-meta mk-shark-error' : 'mk-meta', l.text, { 'data-runner': l.key }));
+      }
+      right.appendChild(box);
     }
 
     // render() rebuilds the nodes, the cards and the right panel, and it runs every few seconds; a
@@ -1254,14 +1320,15 @@
         if (JSON.stringify(next) !== JSON.stringify(st.daily)) { st.daily = next; if (!st.paused && !st.focusId) render(); }
         return valid;
       },
-      // S18: the right panel's brief and merges (brain-right.js read). A malformed answer is refused
-      // (false) and shown as an error in both sections, never dropped.
+      // S18: the right panel's brief, merges and Runner line (brain-right.js read). A malformed answer
+      // is refused (false) and shown as an error in every section, never dropped.
       setRight: (data) => {
         const next = rightModel(data);
         const valid = next !== null;
         const shown = valid ? next : {
           brief: { state: 'error', reason: 'right-malformed', detail: '' },
           merges: { ok: false, reason: 'right-malformed', total: 0, items: [], sources: {} },
+          runner: { ok: false, at: null, reason: 'right-malformed' },
         };
         if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
         return valid;
@@ -1280,6 +1347,7 @@
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
+    runnerWords, RUNNER_QUIET_MS,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow,
   };
 });
