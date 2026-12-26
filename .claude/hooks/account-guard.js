@@ -405,6 +405,12 @@ function classifyGitAlias(rest, j, before, depth, work) {
 }
 // gh flags that take a separate value, before or after `pr`.
 const GH_VALUE_OPTS = new Set(['-R', '--repo', '--hostname']);
+// gh's own top-level commands and help topics (`gh help`, gh 2.x), and its built-in `co` alias. Any
+// other word after `gh` may be an alias or an extension, which can stand for `gh api`.
+const GH_COMMANDS = new Set(['accessibility', 'actions', 'agent-task', 'alias', 'api', 'attestation', 'auth', 'browse',
+  'cache', 'co', 'codespace', 'completion', 'config', 'copilot', 'environment', 'exit-codes', 'extension', 'formatting',
+  'gist', 'gpg-key', 'help', 'issue', 'label', 'mintty', 'org', 'pr', 'preview', 'project', 'reference', 'release',
+  'repo', 'ruleset', 'run', 'search', 'secret', 'ssh-key', 'status', 'variable', 'version', 'workflow']);
 const SEPARATORS = new Set([';', '&', '|', '\n', '\r', '(', ')']);
 
 // Heredocs (`cat <<'EOF'` ... `EOF`): their bodies are data, not commands, and may hold unbalanced
@@ -1397,6 +1403,13 @@ function classifySimpleCommand(words, depth, mode, work) {
   if (prog === 'gh') {
     let j = skipOptions(rest, 0, GH_VALUE_OPTS);
     if (rest[j] === 'api') return classifyGhApi(rest.slice(j + 1), work);
+    // A subcommand the hook can't read (a variable or substitution), or one that isn't gh's own (an
+    // alias or extension may stand for `api`): its arguments are read as gh api's too, so a branch or
+    // file write, or a review or merge, in them still counts (final security check 5 on #979).
+    if (j < rest.length && (/[$@`]/.test(rest[j]) || !GH_COMMANDS.has(rest[j].toLowerCase()))) {
+      const hit = classifyGhApi(rest.slice(j + 1), work);
+      if (hit) return hit;
+    }
     if (rest[j] !== 'pr') return null;
     j = skipOptions(rest, j + 1, GH_VALUE_OPTS);
     if (rest[j] === 'create' || rest[j] === 'new') return 'gh pr create';

@@ -1748,6 +1748,14 @@ process.stdout.write('\ngh api writes to a branch or file address count as a pus
     'gh api repos/o/r/git/refs --field=ref=refs/heads/main -f sha=1',
     'gh api -X PATCH repositories/123/git/refs/heads/main -f sha=1',
     'gh api -X PATCH repos/o/r/%67it/refs/heads/main -f sha=1',
+    // Final security check 5 on #979: a gh subcommand the hook can't read, or one that isn't gh's own
+    // (an alias or extension may stand for `api`), is read as gh api.
+    'gh $X -X PATCH repos/o/r/git/refs/heads/main -f sha=abc',
+    'gh "$X" repos/o/r/git/refs/heads/main -X PATCH -f sha=abc',
+    'gh $(printf api) -X PUT repos/o/r/contents/a.md -f message=x -f content=eA==',
+    'gh a$X repos/o/r/git/refs -f ref=refs/heads/main -f sha=abc',
+    'gh myalias -X DELETE repos/o/r/git/refs/heads/main',
+    'gh -R o/r $X repos/o/r/branches/main/rename -f new_name=trunk',
   ];
   const UNREAD = [
     'gh api -X PATCH "repos/o/r/git/refs/heads/$B" -f sha=1',
@@ -1781,6 +1789,16 @@ process.stdout.write('\ngh api writes to a branch or file address count as a pus
   for (const cmd of UNREAD) {
     const v = guard.decide(bash(cmd), agent);
     assert(v.exitCode === 2 && /can't be read/.test(v.stderr), `${JSON.stringify(cmd)}: refused under ABlueAgent (branch unread)`);
+  }
+  // Final security check 5 on #979: through an unread or unknown subcommand, a topic-branch write gets the
+  // login check, and gh's own commands and arguments that name no branch or file write are left alone.
+  for (const cmd of ['gh $X -X PATCH repos/o/r/git/refs/heads/topic -f sha=1', 'gh myext repos/o/r/contents/a.md -X PUT -f message=x -f branch=topic']) {
+    assert(guard.findGuardedCommand(cmd) === 'gh api push', `${JSON.stringify(cmd)} -> gh api push`);
+    assert(guard.decide(bash(cmd), agent).exitCode === 0, `${JSON.stringify(cmd)}: allowed under ABlueAgent`);
+    assert(guard.decide(bash(cmd), blue).exitCode === 2, `${JSON.stringify(cmd)}: blocked under ABlueAI`);
+  }
+  for (const cmd of ['gh repo view o/r', 'gh run list -L 5', 'gh issue list --label x', 'gh release view v1', 'gh myext --help', 'gh $X repos/o/r/issues/5/comments -f body=x', 'gh Repo view']) {
+    assert(guard.findGuardedCommand(cmd) === null, `${JSON.stringify(cmd)} -> not guarded`);
   }
   {
     const v = guard.decide(bash('gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=1'), () => ({ error: 'gh is not installed or not on PATH' }));
