@@ -104,10 +104,12 @@ async function suite() {
   const base = { snapshot, vault, record: path.join(work, 'never.json'), mode: 'card' };
   const refuse = (argv) => { try { planner.parseArgs(argv); return null; } catch (e) { return e; } };
   for (const [model, why] of [['opus', 'an alias, which starts Opus 5.6 on 2.1.355'], ['sonnet', 'an alias'], ['claude-haiku-5-5', 'Haiku'],
-    ['claude-fable-1', 'Fable'], ['claude-opus-5-5', 'a model the rule doesn\'t name (5.5: Blue keeps the agents on 5.6, question 50)']]) {
+    ['claude-fable-1', 'Fable'], ['claude-opus-5-5', 'a model the rule doesn\'t name (5.5: Blue keeps the agents on 5.6, question 50)'],
+    ['claude-sonnet-5-5', 'a model the rule doesn\'t name (5.5)']]) {
     const e = refuse(plannerArgv({ ...base, model }));
     assert(e instanceof common.UsageError && /--model/.test(e.message), `the planner refuses --model ${model} (${why})`);
   }
+  assert(refuse(plannerArgv({ ...base, model: 'claude-sonnet-5-6' })) === null, 'the planner takes --model claude-sonnet-5-6 (the triage helper)');
   assert(refuse(plannerArgv({ ...base, effort: 'max' })) instanceof common.UsageError, 'the planner refuses max effort (it needs Blue\'s yes)');
   assert(/absolute/.test((refuse(['--claude', 'claude.exe', ...plannerArgv(base).slice(2)]) || {}).message || ''), 'the planner refuses a Claude Code path that isn\'t absolute');
   assert(/unknown argument/.test((refuse([...plannerArgv(base), '--tools', 'Bash']) || {}).message || ''), 'the planner refuses an unknown flag (no way to add a tool)');

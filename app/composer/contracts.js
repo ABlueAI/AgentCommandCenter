@@ -104,7 +104,7 @@ const REFUSAL_CODES = {
   tier_needs_start: 'Tier 2: waits for Blue to say "start".',
   tier_needs_phrase: 'Tier 3: waits for the safe phrase.',
   phrase_check_unavailable: 'Tier 3 is refused until the safe-phrase check exists and works.',
-  model_not_allowed: 'The model rule refuses this model (Haiku or Fable).',
+  model_not_allowed: 'The model rule refuses this model (Haiku, Fable, or a model it does not list, such as 5.5).',
   model_needs_ask: 'Opus 5.6 at max effort: Blue is asked first.',
   lane_conflict: 'Two lanes would write the same files; they must run one after another.',
   agent_cap_reached: 'The task already has 3 agents running.',

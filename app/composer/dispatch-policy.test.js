@@ -29,8 +29,8 @@ assert(code(p.modelRule(lane({ model: 'gpt-5' }))) === 'model_not_allowed', 'a C
 assert(p.modelRule(lane({ model: 'opus-5.6', effort: 'high' })) === null, 'Opus 5.6 high passes');
 assert(p.modelRule(lane({ model: 'opus-5.6', effort: 'xhigh' })) === null, 'Opus 5.6 xhigh passes');
 assert(p.modelRule(lane({ model: 'sonnet-5.6', effort: 'medium' })) === null, 'Sonnet 5.6 passes');
-assert(code(p.modelRule(lane({ model: 'opus-5.5' }))) === 'model_not_allowed', 'Opus 5.5 is refused: the agents stay on 5.6 (D-186, question 50)');
-assert(code(p.modelRule(lane({ model: 'sonnet-5.5' }))) === 'model_not_allowed', 'Sonnet 5.5 is refused: the agents stay on 5.6 (D-186, question 50)');
+assert(code(p.modelRule(lane({ model: 'opus-5.5' }))) === 'model_not_allowed', 'Opus 5.5 is refused: the agents stay on 5.6 (Blue\'s answer to question 50, 2026-12-26; D-186 in #1030)');
+assert(code(p.modelRule(lane({ model: 'sonnet-5.5' }))) === 'model_not_allowed', 'Sonnet 5.5 is refused: the agents stay on 5.6 (Blue\'s answer to question 50, 2026-12-26; D-186 in #1030)');
 assert(p.modelRule(lane({ provider: 'codex', model: 'gpt-5.5-codex' })) === null, 'a GPT model on a Codex lane passes');
 assert(code(p.modelRule(lane({ effort: 'max' }))) === 'model_needs_ask', 'Opus 5.6 at max asks Blue first');
 assert(code(p.modelRule(lane({ effort: 'max' }), { max: false })) === 'model_needs_ask', 'max with no approval still asks');

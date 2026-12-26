@@ -44,6 +44,16 @@ test('opus-5.6 and sonnet-5.6 become the launcher names pty-start accepts', () =
   assert.equal(lanePtyOpts(fields({ model: 'sonnet-5.6', effort: 'medium' }), deps()).opts.model, 'sonnet');
 });
 
+test('the launch map and the model rule name the same models (dispatch-policy.js modelRule)', () => {
+  const { modelRule } = require('./dispatch-policy');
+  for (const m of Object.keys(MODEL_TO_PTY)) {
+    assert.equal(modelRule({ lane_id: 'l1', provider: 'claude', model: m, effort: 'high', tier: 1, files: [] }), null, `${m} passes the model rule`);
+  }
+  for (const m of ['opus-5.5', 'sonnet-5.5', 'haiku-4.5', 'fable-5.2']) {
+    assert.ok(!Object.prototype.hasOwnProperty.call(MODEL_TO_PTY, m), `${m}, which the rule refuses, is not in the launch map`);
+  }
+});
+
 test('every translated model and effort is in main.js VALID_MODELS and VALID_EFFORTS (no invalid-launch-model)', () => {
   for (const m of Object.values(MODEL_TO_PTY)) assert.ok(VALID_MODELS.has(m), `${m} is a launcher model`);
   for (const e of ['low', 'medium', 'high', 'xhigh', 'max']) {
