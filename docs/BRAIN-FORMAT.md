@@ -85,8 +85,13 @@ created: "2026-12-20"
 title: "Loose page"
 type: "brain-note"
 unfiled: "no-date"
+original: "Daily/Loose page.md"
 ---
 ```
+
+`original:` is the path, inside the vault, of the note this one stands for, so the vault check
+(below) can see it wasn't dropped. The pass writes it on every unfiled note; on a filed note it
+counts for nothing (a filed note's facts name their sources).
 
 `unfiled` is one of: `no-date` (the note can't be dated), `no-source` (its facts can't be traced),
 `unreadable` (the original could not be read as text), `no-topic` (it fits no topic) or `other`.
@@ -144,6 +149,24 @@ gives at least as many answers that are right and cite a source.
 The deterministic answerer is a stand-in for a reader: it shows the tools work and makes the
 before-and-after comparison repeatable. Whether a session that reads the results does better is
 what the real run on Blue's PC shows.
+
+## No note dropped: the vault check
+
+`node scripts/brain-check.js <brain folder> --vault <vault folder>` also compares the vault with
+the brain, because the checker alone sees only what the pass wrote: a note it left out entirely
+would not show. Every vault note dated from `--since` on (default: 3 months before `--today`, which
+defaults to today, UTC) must be accounted for: a fact in some brain note cites it as its source
+(`[[name]]`, `[[folder/name]]` with or without an alias or heading, or its path; a fact may list
+several sources split by commas), or an Unfiled note names it in `original:`. Names and paths are
+matched in any case, as Obsidian's links and Windows' file names are. A bare link names a note only
+when no other vault note shares its name; a path (with its folder, or `name.md` for a note at the
+vault's top) always does, so one note can't hide another's absence. A brain folder kept inside the
+vault is left out of the vault's notes. A note that can't be read as text is still checked by its
+name and counted as unreadable. A note's day is the date its file name starts with, else its front matter's `date` or
+`created`; a note with neither stays in the window (counted as undated), never left out for lack
+of a date. Each note not accounted for is listed as `missing: <path>`, with the counts (in the
+window, accounted, missing, undated, unreadable, older ones left out), never a note's text, and the run exits
+1. `--counts` and `--json` work as above.
 
 ## What S89 still needs after this
 
