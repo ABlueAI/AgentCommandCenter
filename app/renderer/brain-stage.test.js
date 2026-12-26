@@ -971,14 +971,21 @@ function await_(...fns) { steps.push(...fns); }
   {
     const S = NOW / 1000;
     const read = (five, week, extra) => Object.assign({ ok: true, state: 'ok', fiveHour: five, sevenDay: week, capturedAt: NOW - MIN }, extra || {});
-    const u = B.usageRows(read({ usedPercentage: 41.4, resetsAt: S + 90 * 60 }, { usedPercentage: 12, resetsAt: S + 3 * 86400 }), NOW);
+    const u = B.usageRows(read({ usedPercentage: 41.4, resetsAt: S + 60 }, { usedPercentage: 12, resetsAt: S + 3 * 86400 }), NOW);
     eq(u.rows.map((r) => [r.key, r.pct, r.warn]), [['five', 41, false], ['week', 12, false]], 'two bars, 5-hour then week, with their figures');
-    assert(/^5-hour window: 41% used · resets \S/.test(u.rows[0].text) && !/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/.test(u.rows[0].text.split('resets ')[1]), 'the 5-hour bar names its reset time today, with no day');
+    const sameLocalDay = new Date(NOW).toDateString() === new Date(NOW + MIN).toDateString();
+    const fiveReset = u.rows[0].text.split('resets ')[1];
+    assert(/^5-hour window: 41% used · resets \S/.test(u.rows[0].text) && (!sameLocalDay || fiveReset === new Date(NOW + MIN).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })), 'the 5-hour bar names its reset time, with no day when it is today here');
+    const far = B.usageRows(read(null, { usedPercentage: 1, resetsAt: S + 6.5 * 86400 }), NOW).rows[1].text;
+    assert(far.includes(new Date(NOW + 6.5 * 86400000).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })), 'a reset 6 days or more away names its date too');
     const weekReset = new Date((S + 3 * 86400) * 1000).toLocaleDateString([], { weekday: 'short' });
     assert(u.rows[1].text.includes(`resets ${weekReset} `), 'the week bar names its reset day and time');
     eq([u.note, u.error], ['', false], 'fresh figures under 90%: no note');
     const hot = B.usageRows(read({ usedPercentage: 93, resetsAt: S + 600 }, { usedPercentage: 140, resetsAt: S + 86400 }), NOW);
     eq(hot.rows.map((r) => [r.pct, r.warn]), [[93, true], [100, true]], 'at 90% or more the bar warns; a figure over 100 is drawn full');
+    assert(hot.rows[1].text.includes('140% used'), 'and its words keep the real figure, as the chip does');
+    const edge = B.usageRows(read({ usedPercentage: 90, resetsAt: S + 600 }, { usedPercentage: 89.6, resetsAt: S + 86400 }), NOW);
+    eq(edge.rows.map((r) => [r.pct, r.warn]), [[90, true], [90, false]], 'exactly 90 warns; 89.6 shows 90% and does not, as the chip');
     assert(hot.note.startsWith('90% or more used'), 'and the note says what to do');
     const gone = B.usageRows(read({ usedPercentage: 80, resetsAt: S - 60 }, null), NOW);
     eq(gone.rows.map((r) => r.pct), [null, null], 'a reset window and a missing one draw no bar');
@@ -989,11 +996,15 @@ function await_(...fns) { steps.push(...fns); }
     assert(/^As of 40 min ago/.test(stale.note), 'figures over 15 minutes old say how old they are');
     eq(B.usageRows({ ok: false, reason: 'usage-file-unreadable' }, NOW), { rows: [], note: 'Usage could not be read (usage-file-unreadable).', error: true }, 'a failed read is one error line with its reason');
     eq(B.usageRows({ ok: false, reason: 'Bad <b>' }, NOW).note, 'Usage could not be read (unknown-error).', 'an odd reason is never shown as given');
-    assert(/^No usage yet/.test(B.usageRows({ ok: true, state: 'not-set-up' }, NOW).note), 'no figures saved yet says so');
+    eq(B.usageRows({ ok: true, state: 'not-set-up', setupLine: 'x' }, NOW).note, 'No usage yet: set up (step 41) or wait for a Claude reply.', 'not set up, with a setup line: as the chip');
+    eq(B.usageRows({ ok: true, state: 'not-set-up', setupUnavailable: 'node-not-found' }, NOW).note, 'No usage yet: Set up unavailable (node-not-found; see Logs).', 'setup unavailable names its reason, as the chip');
+    eq(B.usageRows({ ok: true, state: 'not-set-up' }, NOW).note, 'No usage yet (dev copy: set up from your usual copy).', 'the dev copy, as the chip');
+    eq(B.usageRows({ ok: true, state: 'weird' }, NOW), { rows: [], note: 'Usage could not be read (usage-state-unknown).', error: true }, 'an unknown state is refused, named');
     eq(B.usageRows(null, NOW).note, 'Usage: not read yet.', 'before a read: not read yet');
 
     const hostU = new Node('div');
-    const su = B.createBrainStage({ doc, host: hostU, now: () => NOW, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    let tU = NOW;
+    const su = B.createBrainStage({ doc, host: hostU, now: () => tU, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
     su.update({ panes: [] });
     assert(byId(hostU, 'makoRightUsage').textContent.includes('Usage: not read yet.'), 'Right now shows the usage section before a read');
     assert(!byId(hostU, 'makoBrainRight').textContent.includes('are in the top bar'), 'the old "in the top bar" line is gone');
@@ -1006,14 +1017,19 @@ function await_(...fns) { steps.push(...fns); }
     const before = byId(hostU, 'makoRightUsage');
     su.setUsage(read({ usedPercentage: 41, resetsAt: S + 5400 }, { usedPercentage: 95, resetsAt: S + 86400 }));
     assert(byId(hostU, 'makoRightUsage') === before, 'the same figures again do not redraw the panel');
+    tU = NOW + 5401 * 1000; // past the 5-hour reset: the same read again redraws it as reset
+    su.setUsage(read({ usedPercentage: 41, resetsAt: S + 5400 }, { usedPercentage: 95, resetsAt: S + 86400 }));
+    assert(byId(hostU, 'makoRightUsage') !== before && byId(hostU, 'makoRightUsage').all((n) => n.attrs.role === 'meter').length === 1 && /5-hour window: reset/.test(byId(hostU, 'makoRightUsage').textContent), 'a window passing its reset redraws with no bar and says reset');
+    tU = NOW;
     su.setUsage({ ok: false, reason: 'usage-read-failed' });
     const failedBox = byId(hostU, 'makoRightUsage');
     eq(failedBox.all((n) => n.attrs.role === 'meter').length, 0, 'a failed read draws no old bars');
     assert(failedBox.textContent.includes('could not be read (usage-read-failed)') && byId(hostU, 'makoRightUsageNote').className.includes('mk-shark-error'), 'and says why, as an error');
     eq(su.state().usage.note, 'Usage could not be read (usage-read-failed).', 'state() reports the usage shown');
-    const appSrc2 = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+    const appSrc2 = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
     assert(/brainStage\.setUsage\(usage === null \? \{ ok: false, reason: 'usage-read-failed' \} : usage\)/.test(appSrc2), 'app.js gives every 30-second usage read to the stage, a failed one as usage-read-failed');
-    assert(/if \(stallWatch\) \{ stallWatch\.setUsage\(usage\); stallWatch\.tick\(\); \}/.test(appSrc2) && !/^if \(stallWatch\) \{\n  let stallBusy/m.test(appSrc2), 'the read runs even when the stall watch did not start');
+    assert(/if \(stallWatch\) \{\n        try \{ stallWatch\.setUsage\(usage\); stallWatch\.tick\(\); \}\n        catch \(err\) \{ appendLog\(`\[stall-watch\] REFUSED: the usage tick failed/.test(appSrc2) && !/^if \(stallWatch\) \{\n  let stallBusy/m.test(appSrc2) && /\n\{\n  let stallBusy = false;/.test(appSrc2), 'the read runs even when the stall watch did not start, and a failing tick is caught and logged');
+    assert(/setTimeout\(usageTick, 1500\)/.test(appSrc2), 'the first read comes 1.5 s after start-up');
     const css2 = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
     assert(/\.mk-usage-fill\.mk-usage-warn\s*\{[^}]*--mk-status-needs/.test(css2), 'a warning bar uses the needs-you colour');
   }

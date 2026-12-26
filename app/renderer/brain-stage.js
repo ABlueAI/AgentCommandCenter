@@ -578,14 +578,23 @@
     const d = new Date(ms);
     const n = new Date(nowMs);
     const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
-    return sameDay ? clock(ms) : `${d.toLocaleDateString([], { weekday: 'short' })} ${clock(ms)}`;
+    if (sameDay) return clock(ms);
+    // Six days or more away, the weekday alone could read as today: add the date.
+    const opts = ms - nowMs >= 6 * 86400000 ? { weekday: 'short', month: 'short', day: 'numeric' } : { weekday: 'short' };
+    return `${d.toLocaleDateString([], opts)} ${clock(ms)}`;
   }
   function usageRows(result, nowMs) {
     const t = num(nowMs) || Date.now();
     const reasonOf = (r) => (typeof r === 'string' && /^[a-z0-9-]{1,64}$/.test(r) ? r : 'unknown-error');
     if (!result || typeof result !== 'object') return { rows: [], note: 'Usage: not read yet.', error: false };
     if (result.ok !== true) return { rows: [], note: `Usage could not be read (${reasonOf(result.reason)}).`, error: true };
-    if (result.state === 'not-set-up') return { rows: [], note: 'No usage yet: Claude Code hasn\'t saved any figures (checklist step 41, or wait for a Claude reply).', error: false };
+    if (result.state === 'not-set-up') {
+      // The same three wordings as the top bar's chip (usage-view.js summarize).
+      if (typeof result.setupLine === 'string') return { rows: [], note: 'No usage yet: set up (step 41) or wait for a Claude reply.', error: false };
+      if (result.setupUnavailable !== undefined) return { rows: [], note: `No usage yet: Set up unavailable (${reasonOf(result.setupUnavailable)}; see Logs).`, error: false };
+      return { rows: [], note: 'No usage yet (dev copy: set up from your usual copy).', error: false };
+    }
+    if (result.state !== undefined && result.state !== 'ok') return { rows: [], note: 'Usage could not be read (usage-state-unknown).', error: true };
     const one = (key, label, win) => {
       if (win === undefined || win === null) return { key, label, pct: null, text: `${label}: no figures`, warn: false };
       const used = num(win.usedPercentage);
@@ -594,7 +603,8 @@
       const resetMs = resets * 1000;
       if (resetMs <= t) return { key, label, pct: null, text: `${label}: reset; new figures come with the next Claude reply`, warn: false };
       const pct = Math.max(0, Math.min(100, Math.round(used)));
-      return { key, label, pct, text: `${label}: ${pct}% used · resets ${resetWords(resetMs, t)}`, warn: used >= USAGE_WARN_PERCENT };
+      // The words keep the real figure, as the chip does; only the bar is capped at full.
+      return { key, label, pct, text: `${label}: ${Math.round(used)}% used · resets ${resetWords(resetMs, t)}`, warn: used >= USAGE_WARN_PERCENT };
     };
     const rows = [one('five', '5-hour window', result.fiveHour), one('week', 'Week', result.sevenDay)];
     const captured = num(result.capturedAt);

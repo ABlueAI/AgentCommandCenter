@@ -2908,7 +2908,8 @@ try {
   appendLog('[stall-watch] REFUSED: the stall watch did not start (start-failed); pane headers show no stall, and the brain tab stalls a pane on 20 silent minutes only\n');
 }
 // The same 30-second read feeds the brain tab's Right now usage bars (S18, brain-stage.js
-// setUsage), so it runs even when the stall watch didn't start.
+// setUsage), so it runs even when the stall watch didn't start. The stall watch and the stage
+// each have their own catch, so one failing never silences the other.
 {
   let stallBusy = false;
   let usageFailLogged = false;
@@ -2920,10 +2921,13 @@ try {
       try { usage = await cc.usageRead(); }
       catch { if (!usageFailLogged) { usageFailLogged = true; appendLog('[stall-watch] usage figures unreadable (usage-read-failed); a usage stop may show as stalled\n'); } }
       brainUsage = usage && usage.ok !== false ? usage : null; // the brain tab's usage stop (S18)
-      if (stallWatch) { stallWatch.setUsage(usage); stallWatch.tick(); }
+      if (stallWatch) {
+        try { stallWatch.setUsage(usage); stallWatch.tick(); }
+        catch (err) { appendLog(`[stall-watch] REFUSED: the usage tick failed (tick-failed): ${String((err && err.message) || err).slice(0, 200)}\n`); }
+      }
       if (brainStage && typeof brainStage.setUsage === 'function') {
         try { brainStage.setUsage(usage === null ? { ok: false, reason: 'usage-read-failed' } : usage); }
-        catch { appendLog('[brain] REFUSED: the usage bars could not be drawn (usage-draw-failed)\n'); }
+        catch (err) { appendLog(`[brain] REFUSED: the usage bars could not be drawn (usage-draw-failed): ${String((err && err.message) || err).slice(0, 200)}\n`); }
       }
     } finally { stallBusy = false; }
   };
