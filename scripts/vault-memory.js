@@ -23,7 +23,10 @@
 //   Every command also takes --vault <folder> (else the set-up's config file) and --config <file>.
 //
 // Exit codes: 0 done · 1 failed (and Blue is told: a toast on Windows, and the next nightly report)
-//             2 wrong use · 3 vault memory isn't set up on this PC (BLUE-CHECKLIST.md step 56).
+//             2 wrong use · 3 vault memory isn't set up on this PC (BLUE-CHECKLIST.md step 56)
+//             4 (check only) couldn't check: the report isn't on this PC and the vault repository
+//               couldn't be fetched for about 2 minutes (a PC that woke before its network was up);
+//               the task toasts "couldn't check", not "missing or failed".
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -1108,7 +1111,7 @@ function cmdScan(opts, deps) {
 // (issue #812: after a night asleep, the check and the sync start together on waking). Fetches
 // only (the working files and the branch stay as they are) and reads the upstream branch.
 // Returns { text } when found, { missing: true } when the repository doesn't have it either, or
-// { error } when it couldn't be looked for.
+// { error } when it couldn't be looked for ({ error, unreachable: true } when the fetch failed).
 async function upstreamNightly(vault, rel, deps, localFile) {
   const remotes = git(vault, ['remote']);
   if (remotes.status !== 0) return { error: `the vault's remotes could not be listed: ${firstLine(remotes.stderr)}` };
@@ -1121,8 +1124,9 @@ async function upstreamNightly(vault, rel, deps, localFile) {
     return await withLockAsync(vault, deps, async () => {
       // A sync that held the lock may have pulled the report meanwhile: no fetch needed then.
       if (fs.existsSync(localFile)) return { local: true };
-      const fetched = git(vault, ['fetch', '--quiet', 'origin']);
-      if (fetched.status !== 0) return { error: `the vault repository could not be fetched to look for it: ${firstLine(fetched.stderr || fetched.stdout)}` };
+      // A short timeout: a fetch that hangs on a half-up network mustn't hold the check for minutes.
+      const fetched = git(vault, ['fetch', '--quiet', 'origin'], { timeout: CHECK_FETCH_TIMEOUT_MS });
+      if (fetched.status !== 0) return { error: `the vault repository could not be fetched to look for it: ${firstLine(fetched.stderr || fetched.stdout)}`, unreachable: true };
       const ref = git(vault, ['rev-parse', '--verify', '--quiet', `${upstream}^{commit}`]);
       if (ref.status !== 0) return { error: `the fetch brought no ${upstream.slice('refs/remotes/'.length)} to read the report from` };
       const tree = git(vault, ['ls-tree', '--name-only', upstream, '--', rel]);
@@ -1134,8 +1138,33 @@ async function upstreamNightly(vault, rel, deps, localFile) {
     });
   } catch (e) {
     if (e.stage !== 'lock') throw e;
-    return { error: 'a vault sync was running, so the vault repository could not be looked in; the next check, or the sync itself, brings the report' };
+    return { error: 'a vault sync was running, so the vault repository could not be looked in; the next check, or the sync itself, brings the report', lock: true };
   }
+}
+
+// A laptop that wakes before its Wi-Fi is up runs the check with no network: a failed fetch is
+// tried again every 15 seconds, 9 tries in all (about 2 minutes), with the lock let go between
+// tries so a sync isn't held up. Each fetch gets 20 seconds, and no new try starts after 2.5
+// minutes, so a fetch that hangs can't stretch the wait. Still failing: "couldn't check" (exit 4),
+// never "missing or failed". A sync that takes the lock between tries (one that came back
+// unreachable) leaves it "couldn't check" too: nothing more is known about the night.
+const CHECK_FETCH_TRIES = 9;
+const CHECK_FETCH_RETRY_MS = 15000;
+const CHECK_FETCH_TIMEOUT_MS = 20000;
+const CHECK_FETCH_TOTAL_MS = 150000;
+async function upstreamNightlyRetried(vault, rel, deps, localFile) {
+  const started = deps.clock();
+  let remote;
+  let lastUnreachable = null;
+  for (let attempt = 1; ; attempt++) {
+    remote = await upstreamNightly(vault, rel, deps, localFile);
+    if (remote.unreachable) lastUnreachable = remote;
+    else if (remote.lock && lastUnreachable) remote = lastUnreachable;
+    if (!remote.unreachable || attempt >= CHECK_FETCH_TRIES || fs.existsSync(localFile)) break;
+    if (deps.clock() - started >= CHECK_FETCH_TOTAL_MS) break;
+    await deps.sleep(CHECK_FETCH_RETRY_MS);
+  }
+  return remote;
 }
 
 async function cmdCheck(opts, deps) {
@@ -1149,11 +1178,13 @@ async function cmdCheck(opts, deps) {
   const nightlyFile = path.join(vault, ...core.NIGHTLY_DIR.split('/'), `${today}.md`);
   let text = null;
   let fromRepo = false;
+  let unreachable = null;
   if (fs.existsSync(nightlyFile)) text = fs.readFileSync(nightlyFile, 'utf8');
   else {
-    const remote = await upstreamNightly(vault, rel, deps, nightlyFile);
+    const remote = await upstreamNightlyRetried(vault, rel, deps, nightlyFile);
     // The sync may have pulled it while the check waited for the lock.
     if (fs.existsSync(nightlyFile)) text = fs.readFileSync(nightlyFile, 'utf8');
+    else if (remote.unreachable) unreachable = `the ${today} report isn't on this PC, and ${remote.error} (tried for about 2 minutes)`;
     else if (remote.error) problems.push(`no nightly report for ${today} on this PC, and ${remote.error}`);
     else if (remote.missing) problems.push(`no nightly report for ${today}: the tidy didn't run or didn't finish`);
     else { text = remote.text; fromRepo = true; }
@@ -1164,7 +1195,8 @@ async function cmdCheck(opts, deps) {
   }
   const local = readStatus(vault);
   if (local && local.night === today && local.pushed === false) problems.push(`the ${today} tidy could not push to the vault repository`);
-  if (problems.length) { deps.out(`Vault memory check ${today}: NOT OK: ${problems.join('; ')}.\n`); return 1; }
+  if (problems.length) { deps.out(`Vault memory check ${today}: NOT OK: ${[...problems, ...(unreachable ? [unreachable] : [])].join('; ')}.\n`); return 1; }
+  if (unreachable) { deps.out(`Vault memory check ${today}: COULDN'T CHECK: ${unreachable}. No later check looks at this night again: once online, read the newest note in Mako/System/Nightly, or run \`node scripts/vault-memory.js check --date ${today}\`.\n`); return 4; }
   deps.out(`Vault memory check ${today}: ok${fromRepo ? ' (read from the vault repository; the next sync brings the report to this PC)' : ''}.\n`);
   return 0;
 }
@@ -1214,6 +1246,7 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   const d = {
     env: process.env,
     now: () => new Date(),
+    clock: () => Date.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     fetch: globalThis.fetch,
     out: (s) => process.stdout.write(s),
