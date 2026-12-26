@@ -62,6 +62,22 @@ class AdapterError extends Error {
   }
 }
 
+// Issue #851: a failed PTY write on a pane this adapter started. If the pane has closed (status
+// answers nothing, or "gone"), the refusal stays unknown_pane, as before. If it is still open, the
+// write itself failed: pty_write_failed, so Blue and the Composer never read a live lane as gone. A
+// status that can't be read is not taken as "closed": the refusal is pty_write_failed and says so.
+function writeFailure(deps, paneId, res) {
+  const why = `the write failed: ${(res && res.reason) || 'no answer'}`;
+  let live;
+  try { live = deps.status(paneId); } catch (e) {
+    return new AdapterError('pty_write_failed', `${why}; the pane's state could not be read either (${e && e.message ? e.message : String(e)})`);
+  }
+  if (live === null || live === undefined || (typeof live === 'object' && live.state === 'gone')) {
+    return new AdapterError('unknown_pane', `${why}; the pane has closed`);
+  }
+  return new AdapterError('pty_write_failed', why);
+}
+
 function need(deps, names) {
   const missing = names.filter((n) => typeof deps[n] !== 'function');
   if (missing.length) throw new TypeError(`adapter dependencies missing: ${missing.join(', ')}`);
@@ -288,7 +304,7 @@ function createClaudeAdapter(deps) {
     let res;
     try { res = deps.write(paneId, data); }
     catch (e) { res = { ok: false, reason: e && e.message ? e.message : String(e) }; }
-    if (!res || res.ok !== true) throw new AdapterError('unknown_pane', `the write failed: ${(res && res.reason) || 'no answer'}`);
+    if (!res || res.ok !== true) throw writeFailure(deps, paneId, res);
   }
 
   const adapter = {
@@ -622,7 +638,7 @@ function createCodexAdapter(deps) {
         provider: 'codex', model: t.model, effort: t.effort, tier: t.tier, ...(t.role ? { role: t.role } : {}) });
       let res;
       try { res = deps.write(paneId, ESC); } catch (e) { res = { ok: false, reason: err(e) }; }
-      if (!res || res.ok !== true) throw new AdapterError('unknown_pane', `the write failed: ${(res && res.reason) || 'no answer'}`);
+      if (!res || res.ok !== true) throw writeFailure(deps, paneId, res);
       return { pane_id: paneId, sent: 'esc' };
     },
   };

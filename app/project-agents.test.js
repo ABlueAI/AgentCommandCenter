@@ -296,6 +296,9 @@ if (sharedBlocks.length > 0) {
     decisions.includes('## 2026-11-26: no cap on Codex lanes') &&
     decisions.includes('"why shouldnt i just paster more lanes over at codex and refresh them after resets. that seems like itd be fine"'),
     "docs/DECISIONS.md has D-091, D-092 and the cap lift, with Blue's words");
+  assert(decisions.includes("## 2026-12-24: a second, fresh Claude review while Codex's quota is out (D-182)") &&
+    decisions.includes('i just dont trust 1 pass to merge"') && decisions.includes('"Yes, all three"'),
+    "docs/DECISIONS.md has D-182 with Blue's words");
   assert(decisions.includes("## 2026-11-25: Codex's lane, reworded") && decisions.includes('"keep rulebook as before, this isnt a good rule and i know it"'),
     "docs/DECISIONS.md has the reworded lane entry, with Blue's words");
 }
@@ -327,14 +330,17 @@ if (sharedBlocks.length > 0) {
     "step 3 requires Codex's pass and re-triggers it through draft and ready");
   assert(rules.includes("Codex's pass on the latest head with its findings fixed or answered"),
     "step 5's READY TO MERGE definition includes Codex's pass");
-  // D-091 (Blue, 2026-11-27): Claude's pass alone while Codex's review quota is exhausted, and only then.
+  // D-091 (Blue, 2026-11-27), changed by D-182 (2026-12-24): Claude's pass and a second, fresh Claude
+  // review while Codex's review quota is exhausted, and only then.
   const flat = rules.replace(/\s+/g, ' ');
   const hardFlat = hard.replace(/\s+/g, ' ');
-  assert(hardFlat.includes("One exception (D-091, Blue, 2026-11-27): while Codex's code-review quota is exhausted") &&
+  assert(hardFlat.includes("One exception (D-091, Blue, 2026-11-27; D-182, 2026-12-24): while Codex's code-review quota is exhausted") &&
+    hardFlat.includes("Claude's pass and a second, fresh Claude review of the whole change are enough") && !hardFlat.includes("pass alone is enough") &&
     hardFlat.includes("Codex's pass is required again once its quota returns"),
     'hard rule 9 carries the D-091 quota exception and its end');
   assert(flat.includes("**Codex's quota** (D-091") && flat.includes('You have reached your Codex usage limits for code reviews') &&
-    flat.includes("is `READY TO MERGE` on Claude's pass alone") && flat.includes('author and latest pusher not `ABlueAI`, the merge-order check clean') &&
+    flat.includes("is `READY TO MERGE` on Claude's two reviews") && !flat.includes("is `READY TO MERGE` on Claude's pass alone") &&
+    flat.includes('the second review passed, author and latest pusher not `ABlueAI`, the merge-order check clean') &&
     flat.includes('The quota has returned once that bot posts any review, pass, finding or 👍 reaction after its newest notice'),
     'step 3 defines what READY TO MERGE needs while the quota is out, and when it returns');
   assert(flat.includes("counts as exhausted for a PR only when `chatgpt-codex-connector[bot]` answered that PR's latest review trigger") &&
@@ -343,12 +349,23 @@ if (sharedBlocks.length > 0) {
     flat.includes("If the bot posted nothing at all on the PR, D-091 doesn't apply"),
     'the D-091 trigger is per PR, fresh, unedited, ended by a reaction, and never covers a silent bot');
   assert(flat.includes('`main` into each conflicting `claude/` and `codex/` PR') && !flat.includes("Codex's other PRs keep the rule above") &&
-    flat.includes('(step 3; not needed while Codex\'s quota is exhausted, D-091)') && flat.includes("Claude's review alone (D-091: Codex's review quota exhausted"),
+    flat.includes('(step 3; while Codex\'s quota is exhausted, D-091, the second review instead)') && flat.includes("Claude's two reviews (D-091: Codex's review quota exhausted"),
     'the sweeper bullet covers codex/ PRs, and step 5 and the 🟡 line name D-091');
+  // D-182 (Blue, 2026-12-24): the second review is fresh, whole-diff, outside the cap, at most twice.
+  assert(flat.includes("**The second review** (D-182; Blue, 2026-12-24: \"Yes, all three\")") &&
+    flat.includes('given only the PR number, the TLDR without its review and follow-ups lines, and the whole diff against `main` on the latest head, never what earlier runs found') &&
+    flat.includes("It doesn't count toward the run cap; the delta runs for its fixes do.") &&
+    flat.includes('and the second review (D-182, step 3, "Codex\'s quota")') && flat.includes("fix Codex's, the final security check's or the second review's findings") &&
+    flat.includes('at most twice per PR') && flat.includes('`NOT READY: second review`') &&
+    flat.includes('posted as a PR comment headed "Independent review (Opus), second review N of 2 (D-182)" naming that head, the only record that counts (only by an agent login and edited by no one else; if its edit history can\'t be checked, it doesn\'t count)') &&
+    flat.includes('A PR marked ready under D-091 without it is `NOT READY: second review` until a Claude session runs it on its latest head'),
+    'D-182: the second review is fresh, gets the whole diff, sits outside the cap, runs at most twice, and covers PRs already ready');
+  assert(flat.includes('(while Codex\'s quota is exhausted, Claude\'s two reviews are enough: "Codex\'s quota" below)'),
+    'the Dependabot bullet follows D-182');
   const pacing = (rules.match(/### Agent-account pacing\r?\n([\s\S]*?)\r?\n## /) || [])[1] || '';
   assert(pacing.includes('at most 24 pushes and at most 120 GitHub writes') && pacing.includes('never retry in a loop'),
     'the pacing section has 24 pushes, 120 writes and no retry loop');
-  assert(flat.includes("fix Codex's or the final security check's findings (as a draft again, step 3)") && flat.includes('except the four in "How work flows" step 5')
+  assert(flat.includes("fix Codex's, the final security check's or the second review's findings (as a draft again, step 3)") && flat.includes('except the four in "How work flows" step 5')
     && !flat.includes('optional reviewer') && flat.includes('required second reviewer') && flat.includes('given after the latest head was pushed'),
     "step 5's post-ready push list, the review loop's count, Who does what and the latest-head timing agree");
   assert(flat.includes('A comment by any other account, `ABlueAgent` included, never counts')
@@ -456,8 +473,9 @@ if (sharedBlocks.length > 0) {
   assert(flat.includes('apart from the one extra run in "One small last fix" below'),
     'the run cap names its one exception');
   const reviewer = fs.readFileSync(path.join(agentsDir, 'pr-reviewer.md'), 'utf8').replace(/\s+/g, ' ');
-  assert(reviewer.includes('The one exception is a single extra delta run on one small last fix'),
-    'pr-reviewer.md knows the one extra run');
+  assert(reviewer.includes('Two kinds of run are not counted: a single extra delta run on one small last fix')
+    && reviewer.includes('and a second review (D-182, AGENTS.md "Codex\'s quota")'),
+    'pr-reviewer.md knows the two uncounted runs: the one extra run and the second review (D-182)');
 
   assert(flat.includes('**One main chat** (D-155; Blue, 2026-12-17: "i ended the H1 local main chats')
     && flat.includes('There is exactly one at a time, on any PC or in the cloud.')
@@ -470,7 +488,7 @@ if (sharedBlocks.length > 0) {
   assert(flatRules.includes('Only `security-reviewer` runs again, as the **final security check** (D-156): a PR touching a sensitive area is `READY TO MERGE` only once a fresh run over its whole diff, on its latest head, finds no high or medium (a later commit that only merges `main`, resolving no conflict in a sensitive file, keeps it).')
     && flatRules.includes('Its findings are fixed like Codex\'s (as a draft again, with an Opus delta run under the cap), and it runs again on the new head.')
     && flatRules.includes('At most two runs per PR: whatever still stands in its way after the second (an open finding, a later push, a spent run cap) keeps the PR `NOT READY: final security check` for Blue.')
-    && flatRules.includes('fix Codex\'s or the final security check\'s findings (as a draft again, step 3)')
+    && flatRules.includes('fix Codex\'s, the final security check\'s or the second review\'s findings (as a draft again, step 3)')
     && flatRules.includes('on a sensitive PR the final security check (step 3), PR marked ready) or')
     && !flatRules.includes('never re-run on later runs'),
     'AGENTS.md: the final security check gates READY TO MERGE on the latest head, its fixes may be pushed after ready, and it stops at two runs (D-156)');
