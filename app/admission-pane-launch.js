@@ -11,6 +11,9 @@ const { isEligibleClaudePane, hasNonemptyInitialPrompt } = require('./admission-
 
 const LAUNCH_REASON = Object.freeze({
   INITIAL_PROMPT_BLOCKED: 'admission-launch-prompt-blocked',
+  // S47 piece 2: a goal pane starts a turn from its command line, then its Stop hook starts more
+  // without passing through the budget, so it is never the controlled pane.
+  GOAL_BLOCKED: 'admission-launch-goal-blocked',
 });
 
 function prepareAdmissionPaneLaunch({ plan, budget, opts, validRoles }) {
@@ -35,6 +38,9 @@ function prepareAdmissionPaneLaunch({ plan, budget, opts, validRoles }) {
   const intendedControlledPane = boundPaneId === null || boundPaneId === paneId;
   if (intendedControlledPane && hasNonemptyInitialPrompt(opts)) {
     return { ok: false, eligible: true, controlled: false, reason: LAUNCH_REASON.INITIAL_PROMPT_BLOCKED };
+  }
+  if (intendedControlledPane && opts && opts.goal !== undefined && opts.goal !== null) {
+    return { ok: false, eligible: true, controlled: false, reason: LAUNCH_REASON.GOAL_BLOCKED };
   }
 
   const claim = budget.claimPane(paneId);

@@ -133,7 +133,8 @@ async function main() {
     const crewStart = js.indexOf('let crewList = [];');
     const crewEnd = js.lastIndexOf('boot();');
     const created = js.slice(js.indexOf('async function createAgent()'), start);
-    assert(created.includes('await launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText });'),
+    // S47 piece 2: the dialog also passes its goal-loop choice (null unless Plain with Claude).
+    assert(created.includes('await launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText, goal });'),
       'the dialog\'s Builder and Plain choices launch through launchWorktreeAgent');
     function makeContext(opts = {}) {
       const requests = [], terminals = [], alerts = [], logs = [];

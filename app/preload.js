@@ -85,6 +85,8 @@ contextBridge.exposeInMainWorld('cc', {
   ptyReserve: () => ipcRenderer.invoke('pty-reserve'),
   ptyRelease: (id) => ipcRenderer.send('pty-release', id),
   ptyStart: (id, opts) => ipcRenderer.invoke('pty-start', opts, id),
+  // S47 piece 2: clear a stopped goal loop's state file in a folder (main refuses while a loop runs there).
+  goalClearStopped: (cwd) => ipcRenderer.invoke('goal-clear-stopped', cwd),
   // S80 part 2: a Composer lane's pane. Main asks with only a request id (composer-lane-open); the
   // pane names it back to pty-start with nothing but its size, and main builds the launch itself.
   ptyStartLane: (id, requestId, size) => ipcRenderer.invoke('pty-start', { cols: size && size.cols, rows: size && size.rows }, id, requestId),

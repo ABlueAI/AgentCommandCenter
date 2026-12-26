@@ -1105,7 +1105,7 @@ async function openInAppTerminal(opts = {}) {
   const startResult = appsPane
     ? cc.appsPaneOpen(id, { repo: appsPane.repo, cols: term.cols, rows: term.rows })
     : laneRequestId ? cc.ptyStartLane(id, laneRequestId, { cols: term.cols, rows: term.rows })
-    : cc.ptyStart(id, { cwd: worktree, cli, role, authority: state.authority, resumeSessionId: opts.resumeSessionId, model: opts.model, effort: opts.effort, initialPrompt: opts.initialPrompt, videoScout: opts.videoScout, videoUrl: opts.videoUrl, videoModel: opts.videoModel, mediaResolution: opts.mediaResolution, analysisMode: opts.analysisMode, startOffset: opts.startOffset, endOffset: opts.endOffset, sliceRanges: opts.sliceRanges, analysisFocus: opts.analysisFocus, cols: term.cols, rows: term.rows });
+    : cc.ptyStart(id, { cwd: worktree, cli, role, authority: state.authority, resumeSessionId: opts.resumeSessionId, model: opts.model, effort: opts.effort, initialPrompt: opts.initialPrompt, goal: opts.goal || undefined, videoScout: opts.videoScout, videoUrl: opts.videoUrl, videoModel: opts.videoModel, mediaResolution: opts.mediaResolution, analysisMode: opts.analysisMode, startOffset: opts.startOffset, endOffset: opts.endOffset, sliceRanges: opts.sliceRanges, analysisFocus: opts.analysisFocus, cols: term.cols, rows: term.rows });
   // A refused or rejected start must not leave a Dockview panel behind: the panel would be a ghost
   // host for a terminal that never ran, and a later Save would persist it. Convergence goes through
   // the SAME idempotent close path the ✕ uses, so the panel, the observer, the xterm and the map
@@ -1128,7 +1128,12 @@ async function openInAppTerminal(opts = {}) {
   };
   Promise.resolve(startResult).then(
     async (res) => {
-      if (res?.ok === false) { onStartFailed(res.error || 'refused', false); return; }
+      if (res?.ok === false) {
+        onStartFailed(res.error || 'refused', false);
+        // S47 piece 2: a stopped loop's file is in the way (main checked no live goal pane runs there).
+        if (res.error === 'goal-loop-running' && res.stoppedLoop === true && opts.goal) offerClearStoppedGoal(worktree);
+        return;
+      }
       if (res?.ok !== true || res.id !== id) { onStartFailed('unexpected-response', true); return; }
       acknowledgeStart({ ok: true, id });
       if (authorityNotice) appendLog(authorityNotice);
@@ -3977,6 +3982,7 @@ function wireUi() {
       const r = ROLES[state.chosenRole] || {};
       $('#builderOpts').classList.toggle('hidden', state.chosenRole !== 'builder');
       $('#cliRow').classList.toggle('hidden', state.chosenRole !== 'plain');
+      updateGoalRow();
       $('#targetRow').classList.toggle('hidden', !r.readOnly);
       $('#videoScoutOpts').classList.toggle('hidden', !r.video);
       $('#pageReaderOpts').classList.toggle('hidden', !r.page);
@@ -3991,10 +3997,12 @@ function wireUi() {
       document.querySelectorAll('.cli-choice').forEach((x) => x.classList.remove('active'));
       c.classList.add('active');
       state.chosenCli = c.dataset.cli;
+      updateGoalRow();
       updateModalHint();
     };
   });
   $('#hardTask').onchange = (e) => { state.hardTask = e.target.checked; };
+  if ($('#goalEnabled')) $('#goalEnabled').onchange = () => updateGoalRow();
   $('#videoProviderSelect').onchange = syncVideoProvider;
   $('#claudeVideoSettingsReset').onclick = () => {
     fillClaudeVideoSettings(claudeVideoSettings.defaultClaudeVideoSettings());
@@ -4223,6 +4231,64 @@ function syncVideoProvider() {
   updateModalHint();
 }
 
+// S47 piece 2: a goal was refused because a stopped loop's state file is still in its folder (Mako
+// closed mid-loop, or a crash; main found no live goal pane there). Blue chooses whether to clear it.
+async function offerClearStoppedGoal(worktree) {
+  const ask = 'A goal loop that is no longer running left its file (.claude/ralph-loop.local.md) in this agent\'s folder, so the new goal could not start.\n\nClear that file? Then start the goal again from New Agent.';
+  if (!window.confirm(ask)) { appendLog('[goal] the stopped loop\'s file was kept; no goal started\n'); return; }
+  let r;
+  try { r = await cc.goalClearStopped(worktree); } catch { r = { ok: false, error: 'ipc-rejected' }; }
+  if (r && r.ok === true) {
+    appendLog(`[goal] the stopped loop's file was ${r.removed ? 'cleared' : 'already gone'}\n`);
+    alert('Cleared. Start the goal again from New Agent.');
+  } else {
+    const why = (r && typeof r.error === 'string') ? r.error : 'no answer';
+    appendLog(`[goal] could not clear the stopped loop's file: ${why}\n`);
+    alert('Mako could not clear the stopped loop\'s file (' + why + ').');
+  }
+}
+
+// S47 piece 2: the "Run as a goal loop" choice (goal-choice.js, docs/GOAL-LOOP.md). Shown for Plain
+// with Claude only; its fields reset every time the dialog opens, so a goal never carries over.
+function updateGoalRow() {
+  const row = $('#goalRow');
+  if (!row) return;
+  const allowed = !!(window.ccGoalChoice && window.ccGoalChoice.goalAllowed(state.chosenRole, state.chosenCli));
+  row.classList.toggle('hidden', !allowed);
+  const fields = $('#goalFields');
+  if (fields) fields.classList.toggle('hidden', !(allowed && $('#goalEnabled').checked));
+}
+function resetGoalRow() {
+  const enabled = $('#goalEnabled');
+  if (!enabled) return;
+  enabled.checked = false;
+  $('#goalPrompt').value = '';
+  $('#goalDone').value = '';
+  $('#goalCap').value = '10';
+  const err = $('#goalError');
+  err.textContent = '';
+  err.classList.add('hidden');
+  updateGoalRow();
+}
+// The goal to send, null for none, or undefined after showing why it was refused (the dialog stays open).
+function readGoalChoice() {
+  const enabled = $('#goalEnabled');
+  if (!enabled || !window.ccGoalChoice || !window.ccGoalChoice.goalAllowed(state.chosenRole, state.chosenCli)) return null;
+  const res = window.ccGoalChoice.readGoal({
+    enabled: enabled.checked,
+    prompt: $('#goalPrompt').value,
+    doneCondition: $('#goalDone').value,
+    cap: $('#goalCap').value,
+  });
+  const err = $('#goalError');
+  if (res.ok) { err.textContent = ''; err.classList.add('hidden'); return res.goal; }
+  err.textContent = res.error;
+  err.classList.remove('hidden');
+  const focus = { prompt: '#goalPrompt', done: '#goalDone', cap: '#goalCap' }[res.field];
+  if (focus) $(focus).focus();
+  return undefined;
+}
+
 // Reflect what the modal will actually launch.
 function updateModalHint() {
   const hint = $('#modalHint');
@@ -4277,6 +4343,7 @@ function openModal() {
   setTaskInputMode(false);
   $('#builderOpts').classList.remove('hidden');
   $('#cliRow').classList.add('hidden');
+  resetGoalRow();
   $('#targetRow').classList.add('hidden');
   $('#videoScoutOpts').classList.add('hidden');
   // Reset the Gemini options to their defaults every time the modal opens (mirrors hardTask reset
@@ -4664,6 +4731,9 @@ async function createAgent() {
   const taskCheck = window.ccTaskName.validateTask($('#taskName').value);
   const task = taskCheck.ok ? taskCheck.task : '';
   const refuseTask = () => { alert(taskCheck.error); $('#taskName').focus(); };
+  // S47 piece 2: a refused goal keeps the dialog open with its reason (readGoalChoice shows it).
+  const goal = role === 'plain' ? readGoalChoice() : null;
+  if (goal === undefined) return;
   if (needsWorktree) closeModal();
   try {
     await resetCreateAgentTiming();
@@ -4711,7 +4781,7 @@ async function createAgent() {
   }
 
   if (needsWorktree) {
-    await launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText });
+    await launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText, goal });
   } else {
     if (!taskCheck.ok) { refuseTask(); return; }
     closeModal();
@@ -4745,7 +4815,7 @@ async function createAgent() {
 // no answer within 60 seconds.
 // A crew's Builder pane passes `initialPrompt` (its task, its opening message) and `onRefused`, which
 // hears main's refusal reason; the dialog's own launch passes neither and is unchanged.
-async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText, waitForStart, initialPrompt, onRefused }) {
+async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText, waitForStart, goal, initialPrompt, onRefused }) {
   const meta = role !== 'plain' ? ROLES[role] : null;
   const opened = (opts) => {
     if (!waitForStart) { openInAppTerminal(opts); return true; }
@@ -4799,7 +4869,9 @@ async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name:
   if (!worktreeOk(res, shown)) return false;
   if (role === 'plain') {
     appendLog('[TIMING] createAgent: openInAppTerminal (plain)\n');
-    return opened({ worktree: res.worktree, cli: chosenCli });
+    // S47 piece 2: a goal only on Plain with Claude; main checks it again and writes its state file.
+    if (goal) appendLog(`[agent] starting a goal loop (cap ${goal.maxIterations})\n`);
+    return opened(goal ? { worktree: res.worktree, cli: chosenCli, goal } : { worktree: res.worktree, cli: chosenCli });
   }
   const model = hardTask ? 'opus' : undefined;
   const effort = hardTask ? 'xhigh' : undefined;

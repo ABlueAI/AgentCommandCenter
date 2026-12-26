@@ -267,6 +267,19 @@ function createHarness({ env = VALID_ENV, initialDoc, initLoadFailure, spawnThro
     assert(h.storage.doc.runs[RUN_ID].paneId === null && h.durableAdmissions() === 0 && h.actualWrites.length === 0,
       'launch-time prompt refusal creates no claim, admission, process write, or cleanup residue');
   }
+  {
+    // S47 piece 2: a goal pane's prompt is on its command line and its Stop hook starts more turns.
+    const h = createHarness({ initialDoc: ledger() });
+    const result = h.launch({ id: 'pty1', cli: 'claude', goal: { prompt: 'Go', doneCondition: '', maxIterations: 200 } });
+    assert(!result.spawned && result.prepared.reason === 'admission-launch-goal-blocked',
+      'a goal pane visibly refuses to become the controlled pane');
+    assert(h.storage.doc.runs[RUN_ID].paneId === null && h.durableAdmissions() === 0 && h.actualWrites.length === 0,
+      'the goal refusal creates no claim, admission or process write');
+    h.launch({ id: 'pty2', cli: 'claude' });
+    const later = h.launch({ id: 'pty3', cli: 'claude', goal: { prompt: 'Go', doneCondition: '', maxIterations: 5 } });
+    assert(later.spawned && later.prepared.nonTarget && h.budget.boundPaneId() === 'pty2',
+      'once another pane holds the budget, a goal pane is an ordinary pane and moves nothing');
+  }
 
   {
     const plan = config.parseAdmissionConfig(VALID_ENV);

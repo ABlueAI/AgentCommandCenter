@@ -85,6 +85,8 @@ const { channelFor, safePhraseKind } = require('./main-log-level');
 const { createRoleDefinitionResolver, encodeRoleArg, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
 // S96: connected apps off at every launch, and the apps pane (app/connector-launch.js).
 const connectorLaunch = require('./connector-launch');
+// S47 piece 2: a bare Claude pane started as a goal loop (app/goal-loop/goal-launch.js, docs/GOAL-LOOP.md).
+const goalLaunch = require('./goal-loop/goal-launch');
 const { assertFencedRoleDefinition, CLI_DENIED_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
 const { openFenceRefusalLog } = require('./fence-refusal-log');
 const { createPtyStartAuthority } = require('./pty-start-authority');
@@ -390,7 +392,7 @@ function appsOffDefinition(launch, definition) {
 //   role set    -> `claude --agent <role> [--model x] [--effort y] [--permission-mode m]` (roles are a Claude feature)
 //   cli only    -> bare CLI (claude/codex/gemini); `claude` may carry `--permission-mode m`
 //   neither     -> undefined => plain PowerShell shell
-function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, launch, webFetch, sessionId, resume, definition, pageReaderConfig) {
+function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, launch, webFetch, sessionId, resume, definition, pageReaderConfig, goalPrompt) {
   // `pageReaderConfig`: the MCP config page-reader-prepare wrote for this pane's sandbox alone (pty-start).
   // S08: `sessionId` is MAIN-MINTED (crypto.randomUUID in pty-start) and re-checked as a UUID before
   // it is spliced in, so only hex digits and hyphens can reach the -Command string. It goes last,
@@ -462,8 +464,18 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
   // S79: with the safe-phrase rules in its one deny list (the authority level's, or its own).
   // S96: with apps off, and its one `--settings` (the off switches and the safe-phrase rules).
   if (launch && launch.kind === 'cli' && launch.cli === 'claude') {
-    return AGENT_CMD.claude + (authorityArgs(launch, safePhraseMod.PHRASE_DENY_RULES) || ' --disallowedTools ' + safePhraseMod.phraseDenyList())
-      + appsOffArgs(launch, definition, null) + ' --settings $env:' + ROLE_SETTINGS_ENV + sessionArg;
+    // S47 piece 2: a goal pane. Its Stop hook is in this one `--settings` (pty-start merges it into
+    // the launch's settings before S96's appsOffDefinition), and `--settings` (one value) ends the
+    // variadic deny list before the prompt. The goal's prompt is the opening prompt, under the same
+    // allowlist (openingPromptArg throws on anything else); pty-start's goal check has already
+    // refused an empty one.
+    const base = AGENT_CMD.claude + (authorityArgs(launch, safePhraseMod.PHRASE_DENY_RULES) || ' --disallowedTools ' + safePhraseMod.phraseDenyList())
+      + appsOffArgs(launch, definition, null) + ' --settings $env:' + ROLE_SETTINGS_ENV;
+    if (goalPrompt !== undefined) {
+      if (typeof goalPrompt !== 'string' || goalPrompt === '') throw new Error(INVALID_OPENING_PROMPT);
+      return base + openingPromptArg(goalPrompt) + sessionArg;
+    }
+    return base + sessionArg;
   }
   const bare = AGENT_CMD[launch ? launch.cli : (cli || agent)]; // undefined when unknown/falsy -> plain shell
   return bare === AGENT_CMD.claude ? bare + ' --disallowedTools ' + safePhraseMod.phraseDenyList() + appsOffArgs(null) + sessionArg : bare;
@@ -699,6 +711,26 @@ const ENTRY_PATH = path.join(__dirname, 'renderer', 'index.html');
 const ENTRY_URL = pathToFileURL(ENTRY_PATH).toString();
 const launcherGate = createTrustedSenderGate({ entryUrl: ENTRY_URL, getTrustedWindow: () => win });
 const ptys = new Map(); // terminal id -> pty process (in-app terminals)
+// S47 piece 2: pane id -> { cwd, sessionId } for each running goal pane. Its state file is removed
+// when the pane's process ends or the pane is closed, and a stopped loop's file can be cleared only
+// in a folder no live goal pane runs in (goal-clear-stopped).
+const goalPanes = new Map();
+function endGoalPane(id) {
+  const g = goalPanes.get(id);
+  if (!g) return;
+  goalPanes.delete(id);
+  const ended = goalLaunch.endGoalState(g.cwd, g.sessionId);
+  if (!ended.ok) {
+    const line = `Goal loop: the state file .claude/ralph-loop.local.md could not be removed when its pane ended (${boundedDetail(ended.code)}); clear it from New Agent or delete it before starting another goal in this folder.`;
+    tlog(line);
+    if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
+  } else if (ended.removed) {
+    tlog('Goal loop: the pane ended, so its state file was removed');
+  }
+}
+function goalLoopLiveIn(dir) {
+  return [...goalPanes.values()].some((g) => sameResumeFolder(g.cwd, dir));
+}
 const pendingPaneIds = new Set();
 const startedPaneIds = new Set(); // Includes exited PTYs whose panes can still open a report.
 let nextPaneId = 0;
@@ -1542,6 +1574,22 @@ handleTrustedIpc('save-settings', async (partial) => {
 // The renderer can check whether a key is stored and save a new value, but the
 // plaintext never travels back across the IPC boundary — it stays in main memory.
 handleTrustedIpc('tlog-reset', () => { tlogReset(); });
+
+// S47 piece 2: clear a stopped goal loop's state file, after Blue says yes in the dialog that follows
+// a "goal-loop-running" refusal. The folder must pass pty-start's own folder check, and no live Mako
+// goal pane may run there, so a running loop is never stopped this way.
+handleTrustedIpc('goal-clear-stopped', (cwd) => {
+  if (typeof cwd !== 'string' || cwd === '') return { ok: false, error: 'goal-clear-bad-folder' };
+  const workingDir = resolvePtyWorkingDirectory(cwd, { kind: LAUNCH_KIND.CLI, cli: 'claude', role: null });
+  if (!workingDir.ok) return { ok: false, error: 'goal-clear-cwd-' + workingDir.reason };
+  const res = goalLaunch.clearStoppedGoalState(workingDir.dir, [...goalPanes.values()].map((g) => g.cwd), sameResumeFolder);
+  if (!res.ok) {
+    tlog(`Goal loop: clearing a stopped loop's file refused: ${res.reason}${res.code ? ` (${boundedDetail(res.code)})` : ''}`);
+    return { ok: false, error: res.reason };
+  }
+  tlog(`Goal loop: a stopped loop's state file was ${res.removed ? 'cleared' : 'already gone'} (Blue's choice in the dialog)`);
+  return { ok: true, removed: res.removed };
+});
 
 // Issue #161: trusted sender first (the same gate as the ABlueAgent token channels), then the
 // store; every refusal shows on the main-error channel (gemini-key-ipc.js).
@@ -3344,7 +3392,7 @@ function touchPaneSession(id) {
 const PTY_LAUNCH_FIELDS = new Set([
   'cwd', 'cli', 'agent', 'role', 'authority', 'resumeSessionId', 'model', 'effort', 'initialPrompt',
   'videoScout', 'videoUrl', 'videoModel', 'mediaResolution', 'analysisMode', 'startOffset',
-  'endOffset', 'sliceRanges', 'analysisFocus', 'cols', 'rows',
+  'endOffset', 'sliceRanges', 'analysisFocus', 'cols', 'rows', 'goal',
 ]);
 const MAX_PTY_WRITE_BYTES = 64 * 1024;
 function validPtySize(cols, rows) {
@@ -3367,7 +3415,8 @@ function ptyLaunchInputRefusal(opts, launch) {
     || initialPrompt.includes('\0') || (initialPrompt && launch.kind !== LAUNCH_KIND.ROLE))) {
     return 'invalid-initial-prompt';
   }
-  return null;
+  // S47 piece 2: a goal is checked here, before any claim or file write (goal-launch.js).
+  return goalLaunch.goalLaunchRefusal(opts.goal, launch, opts);
 }
 
 // Each failure has its own bounded reason (the caller prefixes `cwd-`), so a settings, home-folder or
@@ -3878,6 +3927,26 @@ function startPtyPane(e, opts, id, lane) {
     return { ok: false, error: resumeCheck.reason };
   }
   const resumeSessionId = resumeCheck.sessionId;
+  // S47 piece 2: a goal pane's Stop hook. Checked (classify) and prepared before the admission claim,
+  // so a refusal here has nothing to hand back. The shim and the settings are main-owned paths only.
+  // The hook goes into the launch's one --settings (merged below, before S96's appsOffDefinition).
+  const goal = opts.goal === undefined || opts.goal === null ? null : opts.goal;
+  let goalHookSettings = null;
+  if (goal) {
+    if (process.platform !== 'win32') return refuse(goalLaunch.REASON.NOT_WINDOWS);
+    const shim = goalLaunch.prepareGoalShim({
+      userDataPath: app.getPath('userData'),
+      runtimePath: process.execPath,
+      entryPath: path.join(__dirname, 'goal-loop', 'goal-hook-entry.js'),
+    });
+    if (!shim.ok) return refuseLaunch('Pane launch', shim.reason, shim.code ? boundedDetail(shim.code) : undefined);
+    try {
+      goalHookSettings = goalLaunch.goalSettings({ cmdExe: paneStatusShim.resolveCmdExe(process.env), shimPath: shim.shimPath });
+    } catch (error) {
+      return refuseLaunch('Pane launch', 'goal-settings-build-failed',
+        boundedDetail(`${(error && error.name) || 'Error'}: ${(error && error.message) || 'no message'}`));
+    }
+  }
   // S80 part 2: a Composer lane's pane runs under the session id its adapter minted, never one from
   // the renderer, and only for a role pane; one already running here is refused, not reused.
   const laneSessionId = lane && launch.kind === LAUNCH_KIND.ROLE ? lane.sessionId : null;
@@ -3923,6 +3992,15 @@ function startPtyPane(e, opts, id, lane) {
   const laneReceipt = laneReceiptPart(lane, launch, id, definition);
   if (!laneReceipt.ok) return refuse(laneReceipt.reason);
   definition = laneReceipt.definition;
+  // S47 piece 2: a goal pane's Stop hook joins the launch's one --settings (lane-receipt.js withStopHook).
+  if (goalHookSettings) {
+    try {
+      definition = { ...(definition || { ok: true, roleArg: null }), settings: withStopHook(definition && definition.settings ? definition.settings : undefined, goalHookSettings) };
+    } catch (error) {
+      return refuseLaunch('Pane launch', 'goal-settings-build-failed',
+        boundedDetail(`${(error && error.name) || 'Error'}: ${(error && error.message) || 'no message'}`));
+    }
+  }
   // S96: connected apps off for every Claude Code this pane starts (app/connector-launch.js).
   definition = appsOffDefinition(launch, definition);
   if (!definition.ok) return refuse(definition.reason);
@@ -3948,13 +4026,42 @@ function startPtyPane(e, opts, id, lane) {
   const claudeSessionId = resumeSessionId || laneSessionId
     || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === 'claude'))
       ? crypto.randomUUID() : null);
+  // S47 piece 2: the goal's state file, in the pane's folder and bound to its main-minted session id,
+  // so the hook drives this session only. Written after the claim (the id is minted just above); a
+  // refusal hands the claim back. Every later failure before a running process removes it again.
+  let goalStateWritten = false;
+  const undoGoal = () => {
+    if (!goalStateWritten) return;
+    goalStateWritten = false;
+    const undone = goalLaunch.undoGoalState(cwd);
+    if (!undone.ok) {
+      const line = `Goal loop: the state file .claude/ralph-loop.local.md could not be removed after a failed start (${boundedDetail(undone.code)}); delete it before starting another goal in this folder.`;
+      tlog(line);
+      if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
+    }
+  };
+  if (goal) {
+    const started = goalLaunch.startGoalState(cwd, goal, claudeSessionId);
+    if (!started.ok) {
+      closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
+      const refused = refuseLaunch('Pane launch', started.reason, started.code ? boundedDetail(started.code) : undefined);
+      // A loop's file is in the folder, but no live Mako goal pane runs there: the loop has stopped
+      // (Mako closed mid-loop, or a crash). The renderer then offers to clear it (goal-clear-stopped).
+      if (started.reason === 'goal-loop-running' && !goalLoopLiveIn(cwd)) refused.stoppedLoop = true;
+      else if (started.reason === 'goal-loop-running') tlog('Goal loop: a goal pane still open in this folder holds the loop; close that pane to end it and clear its file');
+      return refused;
+    }
+    goalStateWritten = true;
+    tlog(`pty-start: goal loop state written (cap ${goal.maxIterations})`);
+  }
   if (!launch.videoScout) {
     let run;
     try {
-      run = buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig); // role / bare CLI / undefined => plain shell
+      run = buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig, goal ? goal.prompt : undefined); // role / bare CLI / undefined => plain shell
     } catch (error) {
       // #341: the builder refused its own input. The pre-claim check makes this unreachable today; if
       // it ever fires, hand back the admission claim taken above and refuse visibly, never a plain shell.
+      undoGoal();
       closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
       if (error && error.message === INVALID_OPENING_PROMPT) return refuse(INVALID_OPENING_PROMPT);
       // Any other throw is a builder bug: keep its name and message (one bounded line, no prompt text)
@@ -4033,6 +4140,7 @@ function startPtyPane(e, opts, id, lane) {
     // CLASSIC layout a failed start only logs, so the slot stayed bound to a pane with no process and
     // every later Claude pane silently got no status until the app restarted.
     paneStatus.releasePane(id);
+    undoGoal();
     // A durable pre-spawn claim exists but no process does. Close the run and void its remainder; the
     // already-persisted claim is never transferred to another pane.
     closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
@@ -4041,6 +4149,7 @@ function startPtyPane(e, opts, id, lane) {
   tlog('pty-start: pty.spawn END ok');
   ptys.set(id, p);
   startedPaneIds.add(id);
+  if (goalStateWritten) goalPanes.set(id, { cwd, sessionId: claudeSessionId });
   if (claudeSessionId) {
     // Recorded only after a successful spawn, so a refused or failed launch leaves no record.
     // S09: a resumed session opens its existing record again in this pane.
@@ -4083,6 +4192,7 @@ function startPtyPane(e, opts, id, lane) {
     pendingPaneKills.delete(p);
     if (ptys.get(id) !== p) return; // an explicit close already handled it
     ptys.delete(id);
+    endGoalPane(id);
     // node-pty 1.2.0-beta.19 ends a pane whose ConPTY start failed (connect refused, or its output
     // worker never ready within 5 s) as an exit, where beta.12 threw to uncaughtException. A pane
     // that ends before printing anything is that case, or a shell that died at once: say so, with
@@ -4170,6 +4280,8 @@ function retirePtyPane(id, stopReason) {
   // S96: an apps pane's list goes at once, so the guard refuses any call still in flight.
   releaseAppsPane(id);
   const p = ptys.get(id);
+  // S47 piece 2: a closed goal pane's loop ends with it (its state file goes, if it is still its own).
+  endGoalPane(id);
   // S06: kill the pane's process tree first (taskkill /T needs the live shell), then pty.kill().
   if (p) {
     ptys.delete(id);
