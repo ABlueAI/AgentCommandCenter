@@ -351,6 +351,12 @@ const VALID_ROLES = new Set(['builder', 'reviewer', 'codebase-scout', 'web-scout
 // Matches the roles that carry a PreToolUse path-fence hook.
 const FENCED_ROLES = new Set(['web-scout', 'operator', 'source-scout', 'page-reader']);
 const VALID_MODELS = new Set(['sonnet', 'opus', 'haiku', 'fable']);
+// #737: the name passed to `claude --model` for each launcher model. Claude Code's short names now
+// start newer models (on 2.1.355, `--model opus` ran claude-opus-5-6 and `--model sonnet` ran
+// claude-sonnet-5-6), so Opus and Sonnet go by their full names, the versions AGENTS.md's model rule
+// names (Opus 5.5 and Sonnet 5.5). The rule names no version of Haiku or Fable (never used unless
+// Blue asks), so those keep their short names. The renderer and IPC still speak the short names.
+const CLI_MODEL_IDS = Object.freeze({ opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'haiku', fable: 'fable' });
 const VALID_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
 let webScoutFenceLog;
@@ -387,7 +393,8 @@ function appsOffDefinition(launch, definition) {
   }
 }
 // Resolve a launch spec to the command run inside the PTY. Three cases:
-//   role set    -> `claude --agent <role> [--model x] [--effort y] [--permission-mode m]` (roles are a Claude feature)
+//   role set    -> `claude --agent <role> [--model x] [--effort y] [--permission-mode m]` (roles are a Claude feature;
+//                  x is CLI_MODEL_IDS[model], #737)
 //   cli only    -> bare CLI (claude/codex/gemini); `claude` may carry `--permission-mode m`
 //   neither     -> undefined => plain PowerShell shell
 function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, launch, webFetch, sessionId, resume, definition, pageReaderConfig) {
@@ -440,7 +447,7 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     if (launch && launch.fenced === true && webFetch && typeof webFetch.allowedToolsRule === 'string') {
       cmd += " --allowedTools '" + webFetch.allowedToolsRule + "'";
     }
-    if (VALID_MODELS.has(model)) cmd += ' --model ' + model;
+    if (VALID_MODELS.has(model)) cmd += ' --model ' + CLI_MODEL_IDS[model];
     if (VALID_EFFORTS.has(effort)) cmd += ' --effort ' + effort;
     // S10: the authority level's permission mode, a main-owned constant chosen in the classify step
     // (authority-level.js). Never set for a fenced role; permissionModeArg re-checks both. S31: with
