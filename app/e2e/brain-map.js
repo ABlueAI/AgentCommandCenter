@@ -220,7 +220,11 @@ async function files(ctx) {
   ctx.check('a new map has no projects and says how to add one', (await k.count()) === 0 && /Press \+/.test(await k.toast()), await k.toast());
   await k.choose(null);
   ctx.check('closing the folder window adds nothing', (await k.count()) === 0);
-  await k.add(at.light, 'Lighthouse'); await k.add(at.boat, 'Paper boat'); await k.add(at.vault, 'Garden notes');
+  await k.pause(5600); // a toast goes after 5 seconds; the hint stays until there is a project (S98, #848)
+  ctx.check('the hint to press + stays while the map has no project', /Press \+/.test(await k.toast()), await k.toast());
+  await k.add(at.light, 'Lighthouse');
+  ctx.check('and goes once there is one', !/Press \+/.test(await k.toast()), await k.toast());
+  await k.add(at.boat, 'Paper boat'); await k.add(at.vault, 'Garden notes');
   await k.click('#add'); await k.click('#menu button', 'New empty project'); await k.m.page.keyboard.type('<b>Trip</b>'); await k.m.page.keyboard.press('Enter'); await k.place(); await k.pause(300);
   await k.add(at.empty);
   // Blue, 2026-12-23 (Q40): any folder is a project. A plain folder shows its names, and its files don't open.
@@ -233,6 +237,11 @@ async function files(ctx) {
   const names = (await page(() => window.brain.stars.filter((s) => s.kind === 'project').map((s) => s.name))).join(', '); // the plain folder is off again
   ctx.check('the projects are on the map, and a name is plain text', names === 'Lighthouse, Paper boat, Garden notes, <b>Trip</b>, blank-page', names);
   ctx.check('a project with nothing in it is white, a linked empty one too', await page(() => ['slot:fin', 'slot:tail'].every((id) => { const s = window.brain.byId(id); return s.empty && !s.error && s.tint === '#ffffff'; }) && window.brain.byId('slot:head').tint !== '#ffffff'));
+  { // a project that has a folder with nothing in it is not asked for a folder (S98, #848)
+    await page(() => { window.wasOut = window.brain.outside; window.brain.go(window.brain.byId('slot:tail')); });
+    const said = (await all('#file')).join(); await page(() => window.brain.go(window.wasOut ? 'shark' : null)); await k.settled();
+    ctx.check('a linked project with no files says so, and does not ask for a folder', /Its folder has no files the map shows yet/.test(said) && !/link a folder/i.test(said), said);
+  }
   const kinds = await page(() => { const c = {}; for (const s of window.brain.stars) c[s.kind] = (c[s.kind] || 0) + 1; return c; });
   ctx.check('agents, folders and files are stars', kinds.agent === 4 && kinds.folder >= 12 && kinds.file > 150, JSON.stringify(kinds));
   // ---- which files are listed
@@ -332,6 +341,18 @@ async function restart(ctx) {
   ctx.check('after a restart both stay in their new places', (await k.places()) === swapped && await page(() => window.brain.byId('slot:tail').root === 'lighthouse'));
   await k.hit('slot:tail', 'right'); await k.click('#menu button', 'Rename'); await k.m.page.keyboard.press('Control+A'); await k.m.page.keyboard.type('Lamp house'); await k.m.page.keyboard.press('Enter'); await k.pause(600);
   ctx.check('Rename changes the project\'s name on the map', await page(() => window.brain.byId('slot:tail').name === 'Lamp house'));
+  // ---- a folder picked in Windows' window joins the map even when its name box is closed; one off the map can be forgotten (S98, #848)
+  await k.esc(3); await k.choose(at.plain);
+  const box = await k.until(() => !!window.brain.page.root.querySelector('#menu input'), undefined, 'the name box'); await k.m.page.keyboard.press('Escape');
+  const joined = box && await k.until(() => window.brain.byId('slot:top')?.root === 'just-a-folder', undefined, 'the folder at the first free place');
+  ctx.check('a picked folder joins the map at the first free place even when its name box is closed', joined, await k.toast());
+  await k.esc(3); await k.hit('slot:top', 'right'); await k.click('#menu button', 'Take off the map'); await k.pause(500);
+  await k.click('#add'); await k.click('#menu button', 'Forget a folder…'); await k.click('#menu button', 'just-a-folder');
+  const forgot = await k.until(() => /forgot the folder just-a-folder/.test(window.brain.page.root.querySelector('#toast').textContent), undefined, 'the folder to be forgotten');
+  const left = JSON.parse(fs.readFileSync(k.stateFile, 'utf8'));
+  ctx.check('a folder off the map can be forgotten, with its stars\' places, and its files stay', forgot && !left.roots.some((r) => r.id === 'just-a-folder') && !Object.keys(left.places).some((id) => id.startsWith('just-a-folder/')) && fs.readdirSync(at.plain).length > 0, JSON.stringify(left.roots.map((r) => r.id)));
+  await k.click('#add');
+  ctx.check('and the add menu no longer offers it', !(await all('#menu button')).some((b) => b === 'just-a-folder' || b === 'Forget a folder…'), (await all('#menu button')).join(', ')); await k.esc();
   // ---- the settings file
   await k.pause(600); await page(() => { window.brain.dispose(); window.brain = null; });
   fs.writeFileSync(k.stateFile, '{ damaged');

@@ -310,6 +310,74 @@
     [
      "function wake() { dirty = true; }\n// kept from the start: a lost context gives out no extension, so \"Try again\" could not ask for it then\nconst loseExt = (() => { try { return engine.renderer.getContext().getExtension('WEBGL_lose_context'); } catch { return null; } })();",
      "function wake() { dirty = true; }"
+    ],
+    [
+     "HINT = 'No projects yet. Press + to add one.'; // it stays until there is a project (S98, #848)\nconst hint = () => { const t = $('toast'); if (stars.some((s) => s.kind === 'project')) { if (t.textContent === HINT) t.hidden = true; return; } if (!t.hidden && t.textContent !== HINT) return; clearTimeout(toastT); t.textContent = HINT; t.hidden = false; };\nconst ",
+     ""
+    ],
+    [
+     "= true; hint(); }, undo ",
+     "= true; }, undo "
+    ],
+    [
+     "fresh); hint();\nconst",
+     "fresh); if (!stars.length) toast('No projects yet. Press + to add one.');\nconst"
+    ],
+    [
+     "else hint(); ",
+     ""
+    ],
+    [
+     "focus.root ? 'Its folder has no files the map shows yet, so its star stays white.' : ",
+     ""
+    ],
+    [
+     "// gone: what a menu still does when it is closed without a choice. A folder picked in Windows' window joins the map with\n// its own name and the first free place, also when its name or place box is closed (S98, #848).\nlet gone = null;\nfunction closeMenu() { const g = gone; gone = null; if (g) setTimeout(g);",
+     "function closeMenu() {"
+    ],
+    [
+     "() => { gone = null; closeMen",
+     "() => { closeMen"
+    ],
+    [
+     ", kept = null) { showMenu(x, y, title, []); gone = kept",
+     ") { showMenu(x, y, title, [])"
+    ],
+    [
+     "tton */ gone = null; closeMen",
+     "tton */ closeMen"
+    ],
+    [
+     ", undefined, () => done(r.id, true)",
+     ""
+    ],
+    [
+     ", kept = false",
+     ""
+    ],
+    [
+     "if (kept) gone = () => done(free[0].key); ",
+     ""
+    ],
+    [
+     ", how) => { const place =",
+     ") => askPlace(x, y, nameOf(u),"
+    ],
+    [
+     ";\n    if (how !== 'now') return askPlace(x, y, nameOf(u), place, how === 'kept'); const free = SLOTS.find((q) => !slots[q.key]); return free ? place(free.key) : toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`); }",
+     ")"
+    ],
+    [
+     ", closed) => put({ root: id }, closed ? 'now' : 'kept'))], ['New empty project', () => askName(x, y, (name) => put({ name }))], ...(freeRoots().length ? [['Forget a folder…', () => showMenu(x, y, 'Forget which folder? Its files are untouched.', freeRoots().map((id) => [NAMES[id] || id, () => forget(id)])), true]] : [])",
+     ") => put({ root: id }))], ['New empty project', () => askName(x, y, (name) => put({ name }))]"
+    ],
+    [
+     "// Forget a folder that is off the map: Mako lets go of it, with its name and its stars' places. Its files are untouched (S98, #848).\nasync function forget(id) { const n = NAMES[id] || id; if (Object.values(slots).some((q) => q?.root === id)) return toast(`${n} is on the map. Take it off first.`);\n  clearTimeout(saveT); saveT = 0; remember(); const keep = Object.fromEntries(Object.entries(places).filter(([k]) => !k.startsWith(id + '/'))), names = { ...NAMES }, last = { ...lastAt }; delete names[id]; delete last[id];\n  let r; try { r = await api.save({ slots, places: keep, names, last, forget: [id] }); } catch (e) { r = { ok: false, error: e.message }; } if (r?.ok !== true) return toast(`Could not forget ${n} (${r?.error || 'Mako did not answer'}).`);\n  places = keep; delete NAMES[id]; delete lastAt[id]; changed((await reread()) && `Mako forgot the folder ${n}. Its files are untouched.`); }\n",
+     ""
+    ],
+    [
+     "!gone && !$('menu').querySelector('input')) closeMenu(); if (!$('hits').hidden) find(); else hits = []; // a menu or Find list held the old stars (S98, #848)\n  if (",
+     ""
     ]
    ]
   },
@@ -399,6 +467,30 @@
     [
      "export { create }; // not published on window: Mako's own shark keeps window.ccSharkRenderer",
      "window.ccSharkRenderer = Object.freeze({ create, STATES: Object.freeze(STATES.slice()), LOOKS: Object.freeze(LOOKS) });\nwindow.dispatchEvent(new Event('mako-shark-renderer-ready'));"
+    ],
+    [
+     "// A create that throws after the canvas joined the page takes the canvas out again (main's 4d40d404).\nfunction create(deps) {\n  const undo = { release: null };\n  try { return build(deps, undo); } catch (e) {\n    try { if (undo.release) undo.release(); } catch { /* the reason create failed is thrown below */ }\n    throw e;\n  }\n}\n// Why a setLook() call is refused (\"water must be a number from 0 to 1\"), or null when it is fine (main's 4d40d404, d4b0a08a).\n// water, nebula and sparkles are shares; the other numbers are multipliers (the looks use 0.1 to 2).\nconst HEX = /^#[0-9a-f]{6}$/i;\nconst COLOUR_KEYS = ['shell', 'edge', 'hot', 'deep', 'mist'];\nconst PATHS = ['cruise', 'loop', 'eight'];\nconst RANGES = { water: [0, 1], nebula: [0, 1], sparkles: [0, 1], pectoral: [0.1, 4], eye: [0.1, 4] };\nfunction lookProblem(n) {\n  if (typeof n !== 'object' || Array.isArray(n)) return 'a look must be a name or an object of settings';\n  if (n.look !== undefined && !Object.hasOwn(LOOKS, n.look)) return 'look is not one of the looks';\n  for (const k of KEYS) {\n    if (k === 'shape' || n[k] === undefined) continue;\n    if (COLOUR_KEYS.includes(k)) { if (typeof n[k] !== 'string' || !HEX.test(n[k])) return `${k} must be a colour like #2a66ff`; continue; }\n    if (k === 'path') { if (!PATHS.includes(n[k])) return `path must be one of ${PATHS.join(', ')}`; continue; }\n    const [lo, hi] = RANGES[k] || [0, 4];\n    if (!Number.isFinite(n[k]) || n[k] < lo || n[k] > hi) return `${k} must be a number from ${lo} to ${hi}`;\n  }\n  if (n.show !== undefined) {\n    if (n.show === null || typeof n.show !== 'object' || Array.isArray(n.show)) return 'show must be an object of switches';\n    for (const k of Object.keys(SHOW)) if (n.show[k] !== undefined && typeof n.show[k] !== 'boolean') return `show.${k} must be true or false`;\n  }\n  return null;\n}\nfunction build(deps, undo",
+     "function create(deps"
+    ],
+    [
+     ", vertex, fragment) => {\n  const one = (s) => `${gl.getShaderParameter(s, gl.COMPILE_STATUS) ? 'compiled' : 'did not compile'}, ${gl.getShaderInfoLog(s) || 'no log'}`;\n  try { console.error(`shark-renderer: shader-failed: ${gl.getProgramInfoLog(program) || 'no log'} | vertex: ${one(vertex)} | fragment: ${one(fragment)}`); } catch { /* the kind below still reports it */ }\n  if (typeof d.onError === 'function') d.onError('shader-failed');\n};\nundo.release = () => { canvas.remove(); renderer.dispose(); ",
+     ") => {\n  try { console.error(`shark-renderer: shader-failed: ${gl.getProgramInfoLog(program) || ''}`); } catch { /* the kind below still reports it */ }\n  if (typeof d.onError === 'function') d.onError('shader-failed');\n"
+    ],
+    [
+     ", drawFailed = false",
+     ""
+    ],
+    [
+     "// setSize clears the canvas, so draw again. This runs outside the clock's own try, so a draw that\n  // throws here is reported the same way, never left as a blank stage; after a draw that failed (here\n  // or in the clock, which reports its own) there is no redraw, so one failure is reported once (main's d4b0a08a).\n  if (drawn && !drawFailed) {\n    try { composer.render(0); } catch (e) {\n      drawFailed = true;\n      if (typeof d.onError !== 'function') throw e;\n      console.error('shark-renderer: draw-failed in resize:', e);   // the map shows only the kind\n      d.onError('draw-failed');\n    }\n  }",
+     "if (drawn) composer.render(0);   // setSize clears the canvas"
+    ],
+    [
+     "?? {});\n  const problem = lookProblem(n);\n  if (problem) { if (typeof d.log === 'function') d.log(`[shark] REFUSED: the look was not changed: ${problem}\\n`); return false; }\n  if (n.look !== undefined) { for (const k of LOOK_KEYS) S[k] = LOOKS[n.look][k]; S.name = LOOKS[n.look].name; }\n  for (const k of KEYS) if (k !== 'shape' && n[k] !== undefined) S[k] = n[k];\n  if (n.show) for (const k of Object.keys(show)) if (n.show[k] !== undefined",
+     "|| {});\n  if (n.look !== undefined) { if (!Object.hasOwn(LOOKS, n.look)) return false; for (const k of LOOK_KEYS) S[k] = LOOKS[n.look][k]; S.name = LOOKS[n.look].name; }\n  for (const k of KEYS) if (k !== 'shape' && n[k] !== undefined) S[k] = n[k];\n  if (n.show) for (const k of Object.keys(show)) if (typeof n.show[k] === 'boolean'"
+    ],
+    [
+     ", shader-failed and\n// draw-failed (a redraw in resize() that throws)",
+     " and shader-failed"
     ]
    ]
   },

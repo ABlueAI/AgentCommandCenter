@@ -10,7 +10,9 @@ const page = await openPage(host), addEventListener = page.listen, cx = (e) => e
 const $ = (id) => page.root.getElementById(id), quiet = matchMedia('(prefers-reduced-motion: reduce)').matches, args = new URLSearchParams(look ? { look } : {});
 const el = (t, p = {}, ...k) => { const e = Object.assign(document.createElement(t), p); e.append(...k); return e; }, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), ease = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const pref = { get: (k) => { try { return localStorage.getItem('brain.' + k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('brain.' + k, v); } catch { /* private window: not remembered */ } } };
-let toastT; const toast = (m, undo) => { $('toast').textContent = m; if (undo) $('toast').append(el('button', { textContent: 'Undo', onclick: undo })); $('toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { $('toast').hidden = true; }, undo ? 9000 : 5000); };
+let toastT; const HINT = 'No projects yet. Press + to add one.'; // it stays until there is a project (S98, #848)
+const hint = () => { const t = $('toast'); if (stars.some((s) => s.kind === 'project')) { if (t.textContent === HINT) t.hidden = true; return; } if (!t.hidden && t.textContent !== HINT) return; clearTimeout(toastT); t.textContent = HINT; t.hidden = false; };
+const toast = (m, undo) => { $('toast').textContent = m; if (undo) $('toast').append(el('button', { textContent: 'Undo', onclick: undo })); $('toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { $('toast').hidden = true; hint(); }, undo ? 9000 : 5000); };
 const fail = (m) => { $('stop').textContent = m; $('stop').hidden = false; };
 
 let data; try { data = await api.data(); if (data?.ok !== true) throw new Error(data?.error || 'Mako did not answer'); } catch (e) { fail('The map could not read its projects: ' + e.message); throw e; }
@@ -130,7 +132,7 @@ function showList() {
   const box = $('file'); if (!focus) { box.hidden = true; box.dataset.is = ''; chosen = null; return; } box.hidden = false; box.dataset.is = 'list'; chosen = null; box.replaceChildren(el('h2', { textContent: focus.name })); if (focus.kind === 'project') { const q = focus; box.firstChild.append(el('button', { id: 'dots', textContent: '⋯', ariaLabel: `Settings for ${q.name}`, onclick: () => starMenu(q, ...under('dots')) })); }
   if (focus.error) { box.append(el('p', { textContent: `Mako could not read this project: ${focus.error}` })); return; }
   if (focus.note) box.append(el('p', { className: 'sub', textContent: focus.note }));
-  if (focus.empty) { box.append(el('p', { textContent: 'This project is empty, so its star stays white. Use the dots above to link a folder to it.' })); return; }
+  if (focus.empty) { box.append(el('p', { textContent: focus.root ? 'Its folder has no files the map shows yet, so its star stays white.' : 'This project is empty, so its star stays white. Use the dots above to link a folder to it.' })); return; }
   const deep = focus.kind === 'folder', kids = deep ? stars.filter((s) => s.kind === 'folder' && s.root === focus.root && s.path.startsWith(focus.path + '/')) : focus.kids.filter((k) => !k.deep), files = [...focus.files].filter((f) => f.kind === 'file' && (deep || f.parent === focus)).sort((a, b) => (b.when || 0) - (a.when || 0));
   for (const [title, list] of [['Folders', kids.filter((k) => k.kind === 'folder')], ['Agents', kids.filter((k) => k.kind === 'agent')], ['Files, newest first', files]]) if (list.length) { box.append(el('h3', { textContent: title })); box.append(...list.slice(0, 60).map(row)); if (list.length > 60) box.append(el('p', { className: 'sub', textContent: `And ${list.length - 60} more. Use Find to reach them.` })); }
 }
@@ -152,29 +154,38 @@ $('q').addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' || e.key =
 
 // ---- one small menu: right-click a star, or the dots and plus buttons. It only changes the map, never a file.
 const nameOf = (u) => u.name || NAMES[u.root] || u.root;
-function changed(msg, undo) { if (page.closed()) return; clearNames(); hover = chosen = null; const id = focus?.id; const was = outside; focus = null; rebuild(); go((id && byId.get(id)) || (was ? 'shark' : null)); save(); if (msg) toast(msg, undo); }
-function closeMenu() { $('menu').hidden = true; $('viewmenu').hidden = true; for (const b of ['add', 'view']) $(b).setAttribute('aria-expanded', 'false'); }
+function changed(msg, undo) { if (page.closed()) return; clearNames(); hover = chosen = null; const id = focus?.id; const was = outside; focus = null; rebuild(); go((id && byId.get(id)) || (was ? 'shark' : null)); save(); if (msg) toast(msg, undo); else hint(); }
+// gone: what a menu still does when it is closed without a choice. A folder picked in Windows' window joins the map with
+// its own name and the first free place, also when its name or place box is closed (S98, #848).
+let gone = null;
+function closeMenu() { const g = gone; gone = null; if (g) setTimeout(g); $('menu').hidden = true; $('viewmenu').hidden = true; for (const b of ['add', 'view']) $(b).setAttribute('aria-expanded', 'false'); }
 function showMenu(x, y, title, items) {
-  closeMenu(); const m = $('menu'); m.replaceChildren(el('small', { textContent: title }), ...items.map(([label, act, soft]) => { const b = el('button', { textContent: label, className: soft ? 'soft' : '', onclick: () => { closeMenu(); act(); } }); b.setAttribute('role', 'menuitem'); return b; }));
+  closeMenu(); const m = $('menu'); m.replaceChildren(el('small', { textContent: title }), ...items.map(([label, act, soft]) => { const b = el('button', { textContent: label, className: soft ? 'soft' : '', onclick: () => { gone = null; closeMenu(); act(); } }); b.setAttribute('role', 'menuitem'); return b; }));
   m.hidden = false; m.style.left = clamp(x, 8, innerWidth - m.offsetWidth - 8) + 'px'; m.style.top = clamp(y, 8, innerHeight - m.offsetHeight - 8) + 'px'; m.querySelector('button')?.focus({ preventScroll: true });
 }
 const freeRoots = () => data.roots.map((q) => q.id).filter((id) => !Object.values(slots).some((q) => q?.root === id));
-function askName(x, y, done, start = '', title = 'Name the new project') { showMenu(x, y, title, []); const i = el('input', { placeholder: 'Type a name, then Enter', maxLength: 40, ariaLabel: title }); i.value = start; i.onkeydown = (e) => { if (e.key === 'Enter' && i.value.trim()) { e.preventDefault(); /* the Enter must not also press the next menu's first button */ closeMenu(); done(i.value.trim()); } }; $('menu').append(i); i.focus(); i.select(); }
+function askName(x, y, done, start = '', title = 'Name the new project', kept = null) { showMenu(x, y, title, []); gone = kept; const i = el('input', { placeholder: 'Type a name, then Enter', maxLength: 40, ariaLabel: title }); i.value = start; i.onkeydown = (e) => { if (e.key === 'Enter' && i.value.trim()) { e.preventDefault(); /* the Enter must not also press the next menu's first button */ gone = null; closeMenu(); done(i.value.trim()); } }; $('menu').append(i); i.focus(); i.select(); }
 // Mako's own folder window opens; only a folder picked there can join the map
-async function askFolder(x, y, done) { let r; try { r = await api.addFolder(); } catch (e) { r = { ok: false, error: e.message }; } if (r?.cancelled) return; if (r?.ok !== true) return toast(r?.error || 'Mako did not answer.'); if (Object.values(slots).some((q) => q?.root === r.id)) return toast('That folder is on the map already.'); if (!data.roots.some((q) => q.id === r.id)) data.roots.push({ id: r.id, kind: r.kind }); askName(x, y, (name) => { NAMES[r.id] = name; done(r.id); }, NAMES[r.id] || r.id); }
+async function askFolder(x, y, done) { let r; try { r = await api.addFolder(); } catch (e) { r = { ok: false, error: e.message }; } if (r?.cancelled) return; if (r?.ok !== true) return toast(r?.error || 'Mako did not answer.'); if (Object.values(slots).some((q) => q?.root === r.id)) return toast('That folder is on the map already.'); if (!data.roots.some((q) => q.id === r.id)) data.roots.push({ id: r.id, kind: r.kind }); askName(x, y, (name) => { NAMES[r.id] = name; done(r.id); }, NAMES[r.id] || r.id, undefined, () => done(r.id, true)); }
 // A project moves with its small stars: each saved place shifts by the same offset as the project's own (S98, #848).
 const slotAt = (k) => SLOTS.find((q) => q.key === k);
 const shift = (u, from, to) => { if (!u?.root) return; const a = slotAt(from).at, b = slotAt(to).at; for (const id of Object.keys(places)) if (id.startsWith(u.root + '/')) places[id] = places[id].map((v, i) => +(v + b[i] - a[i]).toFixed(4)); };
 function moveTo(from, to) { if (from === to || !slots[from] || !slotAt(to)) return; const a = slots[from], b = slots[to] || null; shift(a, from, to); shift(b, to, from); slots[to] = a; slots[from] = b;
   if (focus?.id === `slot:${from}`) focus = { id: `slot:${to}` }; else if (focus?.id === `slot:${to}`) focus = { id: `slot:${from}` }; changed(`${nameOf(a)} is at ${slotAt(to).title} now${b ? `, and ${nameOf(b)} took its old place` : ''}.`); }
 // Where a new project goes: the free places first; a taken one moves its project to the first free place.
-function askPlace(x, y, name, done) { const free = SLOTS.filter((q) => !slots[q.key]); if (!free.length) return toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`);
-  showMenu(x, y, `Where should ${name} go?`, [...free.map((q) => [q.title, () => done(q.key)]), ...SLOTS.filter((q) => slots[q.key]).map((q) => [`${q.title} (${nameOf(slots[q.key])} moves to ${free[0].title})`, () => done(q.key)])]); }
+function askPlace(x, y, name, done, kept = false) { const free = SLOTS.filter((q) => !slots[q.key]); if (!free.length) return toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`);
+  showMenu(x, y, `Where should ${name} go?`, [...free.map((q) => [q.title, () => done(q.key)]), ...SLOTS.filter((q) => slots[q.key]).map((q) => [`${q.title} (${nameOf(slots[q.key])} moves to ${free[0].title})`, () => done(q.key)])]); if (kept) gone = () => done(free[0].key); }
 function addMenu(x, y) {
   const free = SLOTS.find((q) => !slots[q.key]); if (!free) return showMenu(x, y, `All ${SLOTS.length} places are taken. Take a project off the map first.`, []);
-  const put = (u) => askPlace(x, y, nameOf(u), async (key) => { const free = SLOTS.find((q) => !slots[q.key]); if (!free) return toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`); if (slots[key]) { shift(slots[key], key, free.key); slots[free.key] = slots[key]; } if (u.root && lastAt[u.root] && lastAt[u.root] !== key) shift(u, lastAt[u.root], key); slots[key] = u; changed((await reread()) && `${nameOf(u)} is on the map.`); });
-  showMenu(x, y, 'Add a project', [...freeRoots().map((id) => [NAMES[id] || id, () => put({ root: id })]), ['Choose a folder…', () => askFolder(x, y, (id) => put({ root: id }))], ['New empty project', () => askName(x, y, (name) => put({ name }))]]);
+  const put = (u, how) => { const place = async (key) => { const free = SLOTS.find((q) => !slots[q.key]); if (!free) return toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`); if (slots[key]) { shift(slots[key], key, free.key); slots[free.key] = slots[key]; } if (u.root && lastAt[u.root] && lastAt[u.root] !== key) shift(u, lastAt[u.root], key); slots[key] = u; changed((await reread()) && `${nameOf(u)} is on the map.`); };
+    if (how !== 'now') return askPlace(x, y, nameOf(u), place, how === 'kept'); const free = SLOTS.find((q) => !slots[q.key]); return free ? place(free.key) : toast(`All ${SLOTS.length} places are taken. Take a project off the map first.`); };
+  showMenu(x, y, 'Add a project', [...freeRoots().map((id) => [NAMES[id] || id, () => put({ root: id })]), ['Choose a folder…', () => askFolder(x, y, (id, closed) => put({ root: id }, closed ? 'now' : 'kept'))], ['New empty project', () => askName(x, y, (name) => put({ name }))], ...(freeRoots().length ? [['Forget a folder…', () => showMenu(x, y, 'Forget which folder? Its files are untouched.', freeRoots().map((id) => [NAMES[id] || id, () => forget(id)])), true]] : [])]);
 }
+// Forget a folder that is off the map: Mako lets go of it, with its name and its stars' places. Its files are untouched (S98, #848).
+async function forget(id) { const n = NAMES[id] || id; if (Object.values(slots).some((q) => q?.root === id)) return toast(`${n} is on the map. Take it off first.`);
+  clearTimeout(saveT); saveT = 0; remember(); const keep = Object.fromEntries(Object.entries(places).filter(([k]) => !k.startsWith(id + '/'))), names = { ...NAMES }, last = { ...lastAt }; delete names[id]; delete last[id];
+  let r; try { r = await api.save({ slots, places: keep, names, last, forget: [id] }); } catch (e) { r = { ok: false, error: e.message }; } if (r?.ok !== true) return toast(`Could not forget ${n} (${r?.error || 'Mako did not answer'}).`);
+  places = keep; delete NAMES[id]; delete lastAt[id]; changed((await reread()) && `Mako forgot the folder ${n}. Its files are untouched.`); }
 function starMenu(s, x, y) {
   if (s.kind !== 'project') return showMenu(x, y, s.name, [['Open', () => open(s)]]);
   const u = slots[s.slot], name = nameOf(u), roots = freeRoots(), items = s === focus ? [] : [['Open', () => go(s)]];
@@ -218,9 +229,10 @@ async function refresh() {
   let next; try { next = await api.data(); if (next?.ok !== true) throw new Error(next?.error || 'Mako did not answer'); } catch (e) { toast('Could not read the projects again: ' + e.message); return false; }
   if (page.closed() || next.stamp === data.stamp) return false; data = next; const at = focus?.id, open1 = chosen?.id, top = $('file').scrollTop, text = $('file').dataset.is === 'text'; hover = null; rebuild();
   for (const [id, t] of tags) { const s = byId.get(id); if (!s || tagKey(s) !== t.key) { t.remove(); tags.delete(id); } }
+  if (!gone && !$('menu').querySelector('input')) closeMenu(); if (!$('hits').hidden) find(); else hits = []; // a menu or Find list held the old stars (S98, #848)
   if (at && !byId.get(at)) { go(outside ? 'shark' : null); return true; } focus = at ? byId.get(at) : null; chosen = open1 ? byId.get(open1) || null : null; if (!text) { showList(); $('file').scrollTop = top; } relight(); trail(); return true;
 }
-page.every(30000, refresh); if (!stars.length) toast('No projects yet. Press + to add one.');
+page.every(30000, refresh); hint();
 const brain = { sharkShown: () => scene.children.some((c) => c.type === "Group" && c.children.length > 5 && c.visible), get outside() { return outside; }, get stars() { return stars; }, get focus() { return focus; }, get slots() { return slots; }, places: () => places, go, open, where, cam, goal, byId: (id) => byId.get(id), still() { sway.t = 0; }, boxes: () => boxes, hitBody: (x, y) => { const p = page.box(); return engine.hitShark(x + p.left, y + p.top); }, refresh, page, setFrameRate, pause, resume, setTasks, setShark, moveTo, get fps() { return fps; }, dispose() { page.close(); return left; } };
 let left = Promise.resolve(true); page.atClose(() => { if (saveT) left = saveNow(); clearTimeout(toastT); neb.U.map.value.dispose(); drawn.dispose(); engine.dispose(); });
 if (args.get('look') === 'in') go(null); else if (args.get('look')) { const s = byId.get(args.get('look')); if (s) go(s); }

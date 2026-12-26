@@ -192,6 +192,16 @@ async function main() {
     assert(m.save({ slots: {}, places: {}, names: {}, last: { light: 'tail', gone: 'head' } }).ok && (await m.data()).state.last.light === 'tail' && !('gone' in (await m.data()).state.last), 'the last place of a chosen folder is kept, of an unknown one dropped');
     assert(m.save({ slots: {}, places: {}, names: {}, last: { light: 'moon' } }).ok === false && m.save({ slots: {}, places: {}, names: {}, last: 'x' }).ok === false, 'an unknown place or a broken list is refused');
   }
+  { // forget a folder that is off the map: it leaves the list with its name, last place and stars' places (S98, #848)
+    m = map(); seed(m, [{ id: 'light', dir: light, kind: 'git' }, { id: 'boat', dir: path.join(top, 'nowhere-boat'), kind: 'git' }]);
+    m.save({ slots: { head: { root: 'light' } }, places: { 'boat/x': [1, 2, 3], 'light/y': [4, 5, 6] }, names: { boat: 'Paper boat', light: 'Lighthouse' }, last: { boat: 'tail' } });
+    const kept = fs.readFileSync(m.stateFile, 'utf8');
+    for (const bad of [{ forget: ['light'] }, { forget: ['nobody'] }, { forget: 'boat' }, { forget: [5] }]) assert(m.save({ slots: { head: { root: 'light' } }, places: {}, names: {}, ...bad }).ok === false && fs.readFileSync(m.stateFile, 'utf8') === kept, `a folder on the map, unknown or sent wrong is not forgotten, and nothing changes: ${JSON.stringify(bad)}`);
+    r = m.save({ slots: { head: { root: 'light' } }, places: { 'boat/x': [1, 2, 3], 'light/y': [4, 5, 6] }, names: { boat: 'Paper boat', light: 'Lighthouse' }, last: { boat: 'tail' }, forget: ['boat'] });
+    const s = JSON.parse(fs.readFileSync(m.stateFile, 'utf8'));
+    assert(r.ok && s.roots.map((q) => q.id).join() === 'light' && !('boat' in s.names) && !('boat' in s.last) && !('boat/x' in s.places) && s.places['light/y'] && s.names.light === 'Lighthouse', 'a forgotten folder leaves with its name, last place and stars; the rest stays', JSON.stringify(s));
+    d = await m.data(); assert(d.ok && d.roots.length === 1 && d.roots[0].id === 'light', 'the map no longer lists a forgotten folder', d.roots);
+  }
   { // "Find its folder again": the root keeps its id, place and name; a folder on the map already is refused
     const moved = repo('moved-boat', ['a.txt']);
     m = map(); seed(m, [{ id: 'boat', dir: path.join(top, 'nowhere-boat'), kind: 'git' }, { id: 'light', dir: light, kind: 'git' }]);

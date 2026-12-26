@@ -5,6 +5,7 @@
 //   data()         the projects you put on the map and the names of their files, never their text
 //   file(id)       the text of one file that is on the map, to read only
 //   save(state)    which project sits where, each star's place, and the names you gave
+//                  (and, on request, forgets folders that are off the map)
 //   addFolder()    opens Windows' folder window; only a folder you pick there can join the map
 //   relink(id)     "Find its folder again": the same window, for a project whose folder moved; the
 //                  root keeps its id, so its place, its stars' places and its name stay
@@ -313,10 +314,19 @@ function createBrainMap(deps) {
     } catch (e) { return { ok: false, error: why(e) }; }
   }
 
+  // forget (optional): folders the page lets go of (S98, #848). Only folders off the map; each leaves
+  // the list with its name, its last place and its stars' places. Its files are never touched.
   function save(next) {
     try {
-      const { roots } = load();
-      store({ roots, ...checkState(next, new Set(roots.map((r) => r.id))) });
+      let { roots } = load();
+      const forget = isObject(next) && next.forget !== undefined ? next.forget : [];
+      if (!Array.isArray(forget) || forget.length > MAX_ROOTS || !forget.every((id) => typeof id === 'string' && roots.some((r) => r.id === id))) throw new Error('a folder to forget that is not in the list');
+      if (forget.length && isObject(next.slots) && Object.values(next.slots).some((u) => isObject(u) && forget.includes(u.root))) throw new Error('a folder to forget is still on the map');
+      roots = roots.filter((r) => !forget.includes(r.id));
+      const state = checkState(next, new Set(roots.map((r) => r.id)));
+      for (const k of Object.keys(state.places)) if (forget.some((id) => k.startsWith(`${id}/`))) delete state.places[k];
+      store({ roots, ...state });
+      for (const id of forget) lists.delete(id);
       return { ok: true };
     } catch (e) { return { ok: false, error: why(e) }; }
   }
