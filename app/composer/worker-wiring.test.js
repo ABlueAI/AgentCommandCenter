@@ -117,6 +117,26 @@ async function main() {
     const st = w.status();
     assert(!JSON.stringify(st).includes(p1.env.MAKO_DISPATCH_PANE_REF) && !logs.some((l) => l.includes(p1.env.MAKO_DISPATCH_PANE_REF)), 'no token in the status or the log');
     assert(!logs.some((l) => l.includes('Keep the old name')), 'no question text in the log');
+
+    process.stdout.write('A pane opened again gets a new token, and the old one stops working\n');
+    const r1 = w.openPane('lane-3');
+    const r2 = w.openPane('lane-3');
+    assert(r1.ok && r2.ok && r1.env.MAKO_DISPATCH_PANE_REF !== r2.env.MAKO_DISPATCH_PANE_REF, 'the second open mints a different token');
+    assert(await refusedConnect(launch(config, SERVER_NAME, r1.env)), 'the first token is refused once the pane is opened again');
+    const live = launch(config, SERVER_NAME, r2.env);
+    try {
+      await withTimeout(live.client.connect(live.transport), 8000, 'connect');
+      assert(JSON.stringify((await live.client.listTools()).tools.map((t) => t.name)) === JSON.stringify(['ask']), 'the new token still connects');
+      process.stdout.write('stop() closes a question still waiting\n');
+      const before = brokerEvents.length;
+      const asking3 = live.client.callTool({ name: 'ask', arguments: { question: 'Before stop?' } });
+      for (let i = 0; i < 80 && !broker.pending().length; i++) await wait(25);
+      assert(broker.pending().length === 1, 'a question is waiting before stop()');
+      await w.stop();
+      assert(broker.pending().length === 0, 'stop() leaves no question waiting');
+      assert(brokerEvents.slice(before).some((e) => e.type === 'question_expired' && e.pane_id === 'lane-3'), 'and the card is told it closed');
+      await asking3.catch(() => null);
+    } finally { try { await live.client.close(); } catch { /* gone */ } }
   } finally {
     try { await a.client.close(); } catch { /* gone */ }
     await composerWiring.stop();

@@ -180,7 +180,7 @@ const WEB_FENCE_PROBLEM = Object.freeze({
  * `checkFenced(name, text)` runs assertFencedRoleDefinition for a fenced role. An empty result means:
  *   - every definition parses and declares its tools (an omitted `tools:` inherits every tool,
  *     WebFetch and WebSearch included, so it counts as web-reading and must be fenced or refused);
- *   - every definition that declares a tool outside NON_WEB_TOOLS (isWebReadingTool) is fenced;
+ *   - every definition that declares a tool outside NON_WEB_TOOLS and MAKO_LOCAL_TOOLS (isWebReadingTool) is fenced;
  *   - every fenced definition passes the fence policy (allowlist, hook entry, matcher coverage).
  * Problems are bounded constants plus the definition's file name and, for FENCE_REFUSED, the
  * policy's own reason constant.

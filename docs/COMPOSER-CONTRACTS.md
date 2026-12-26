@@ -446,8 +446,10 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   tool is `mcp__mako-worker__ask`; its token reaches the shim only through the pane's own
   `MAKO_DISPATCH_PANE_REF`, as the Composer's does. Closing a pane revokes its token, ends its
   connection and closes its waiting questions. A listener that can't open is named in Logs and in
-  `workers.status()`; the Composer still starts. Not wired yet: a lane pane's start giving it this
-  token and config, the question card and Blue's answer call, and the worker role's tool list.
+  `workers.status()`; the Composer still starts. Blue's answer is main's `composer-question-answer`;
+  an answer that reaches a worker who has stopped waiting closes the card but is reported as not
+  delivered (`ok: false`, named in Logs). The builder role lists `mcp__mako-worker__ask`. Not wired
+  yet: a lane pane's start giving it this token and config, and the question card.
 
 The dispatch core takes the watch as `watch` (or makes one on its clock), feeds it from
 `send_brief`, `read_receipt`, `interrupt`, Pause all and `onPaneState`, and adds app-only

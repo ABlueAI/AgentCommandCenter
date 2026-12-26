@@ -77,7 +77,8 @@ command line (docs/decisions/OSS-research-capture.md).
 **Every role that reads the web is fenced (S58).** A role counts as reading the web when its
 `tools:` line has any tool outside a short reviewed list (`NON_WEB_TOOLS` in
 `app/role-fence-policy.js`: Read, Grep, Glob, Edit, Write, MultiEdit, NotebookEdit, TodoWrite and the
-builder's Bash). That covers `WebSearch`, `WebFetch`, every MCP tool, `Agent` and `Task` (a subagent
+builder's Bash; and one MCP tool by its exact name, `mcp__mako-worker__ask`, in `MAKO_LOCAL_TOOLS`).
+That covers `WebSearch`, `WebFetch`, every other MCP tool, `Agent` and `Task` (a subagent
 has the web tools by default) and any new tool name; a role with no `tools:` line inherits all of
 them. Such a role must be in `FENCED_ROLES` in `app/main.js` and pass the fence policy
 (`app/role-fence-policy.js`: the tool allowlist, the hook entry and its matcher), and no subagent in

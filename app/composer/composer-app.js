@@ -259,6 +259,12 @@ function createComposerApp(deps) {
     let r;
     try { r = built.broker.answer(a.question_id, a.answer); } catch (e) { return no(why(e)); }
     if (!r || !r.ok) return no((r && r.reason) || 'refused');
+    // The worker had stopped waiting (its wait ran out or was cancelled): the answer closed the card
+    // but never reached the worker, so it is not reported as sent.
+    if (r.delivered !== true) {
+      log(`[composer] an answer to a worker was not delivered (${r.reason || 'the worker was not waiting'})`);
+      return { ok: false, delivered: false, reason: r.reason || 'the worker was not waiting' };
+    }
     return r;
   }
 
@@ -272,7 +278,7 @@ function createComposerApp(deps) {
     openPane: (id) => (built ? built.wiring.openPane(id) : { ok: false, reason: 'dispatch_not_listening', detail: reason || 'the Composer is not started' }),
     closePane: (id) => (built ? built.wiring.closePane(id) : false),
     mcpConfig: (input) => needBuilt('mcpConfig').mcpConfig(input),
-    stop: async () => { stopWatch(); if (built) { await built.wiring.stop(); await built.workers.stop(); } },
+    stop: async () => { stopWatch(); if (built) { try { await built.wiring.stop(); } finally { await built.workers.stop(); } } },
     workers: {
       openPane: (id) => (built ? built.workers.openPane(id) : { ok: false, reason: 'ask_not_listening', detail: reason || 'the Composer is not started' }),
       closePane: (id) => (built ? built.workers.closePane(id) : false),
