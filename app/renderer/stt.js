@@ -61,6 +61,28 @@ let resultCb = null;
 function setStatus(state, detail) { if (statusCb) try { statusCb({ state, detail }); } catch {} }
 
 // --- model load (lazy; webgpu -> wasm via the tested bootstrap contract) --------
+// After a graphics driver reset (or any other failure inside the model) the loaded pipeline can
+// keep failing until Mako restarts, so a failed run drops it: the next Dictate or Video Scout run
+// loads it again. Only the pipeline that failed is dropped, never a newer one; nothing is released
+// by hand, the dropped object is left to garbage collection.
+function dropModel(failed) {
+  if (!failed || asr !== failed) return false;
+  asr = null;
+  activeDevice = '';
+  return true;
+}
+
+// Runs the model once; if the model itself throws, it is dropped before the error goes on.
+async function runModel(model, input, options) {
+  try {
+    return await model(input, options);
+  } catch (e) {
+    if (dropModel(model)) console.error(`[stt] the speech model failed and was dropped; the next run loads it again: ${String((e && e.message) || e).slice(0, 200)}`);
+    if (e && typeof e === 'object') e.modelDropped = true;
+    throw e;
+  }
+}
+
 async function ensureModel(reportStatus = setStatus) {
   if (asr) return asr;
   if (loading) return loading;
@@ -113,6 +135,7 @@ async function toPcm16k(blob) {
 const VIDEO_BUSY_STATUS = 'Whisper is transcribing a Video Scout clip. Try again when it finishes.';
 const MICROPHONE_STOPPED = 'the microphone stopped before dictation ended';
 const RECORDER_STOP_TIMEOUT_MS = 5_000;
+const MODEL_DROPPED_NOTE = ' (the speech model loads again on the next try)';
 
 async function start() {
   if (starting || recording || busy) return;
@@ -189,7 +212,7 @@ async function stopAndTranscribe() {
         ? 'capture clipping detected'
         : `capture ${capture.durationSeconds.toFixed(1)}s`;
       setStatus('transcribing', `Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)} · ${captureNote}…`);
-      const out = await model(pcm, getWhisperTranscriptionOptions());
+      const out = await runModel(model, pcm, getWhisperTranscriptionOptions());
       text = ((out && out.text) || '').trim();
     } else {
       // Nothing was captured, so nothing was recognised: name the capture, not the speech.
@@ -200,7 +223,7 @@ async function stopAndTranscribe() {
     // Bounded, honest failure. The bootstrap's combined error already names BOTH
     // attempted backends with their reasons; anything else is a transcription failure.
     busy = false;
-    setStatus('error', describeTranscriptionError(e));
+    setStatus('error', describeTranscriptionError(e) + (e && e.modelDropped ? MODEL_DROPPED_NOTE : ''));
     return '';
   }
   busy = false;
@@ -230,13 +253,13 @@ async function transcribeVideoPcm(bytes, onProgress, owner = null) {
     const model = await ensureModel((_state, detail) => onProgress(detail));
     onProgress(`Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)}`);
     const options = getVideoWhisperOptions(pcm.length);
-    const result = await transcribeInWindows(pcm, (window) => model(window, options), () => videoCancelled);
+    const result = await transcribeInWindows(pcm, (window) => runModel(model, window, options), () => videoCancelled);
     if (result.cancelled) return { ok: false, error: 'cancelled', detail: 'transcription stopped: the run was cancelled' };
     if (typeof result.text !== 'string') return { ok: false, error: 'failed', detail: result.reason || 'Whisper returned no text' };
     return { ok: true, text: result.text };
   } catch (e) {
     // Same bounded wording Dictate shows, so a model that fails to load says why.
-    return { ok: false, error: 'failed', detail: describeTranscriptionError(e) };
+    return { ok: false, error: 'failed', detail: describeTranscriptionError(e) + (e && e.modelDropped ? MODEL_DROPPED_NOTE : '') };
   } finally {
     videoBusy = false;
     videoOwner = null;

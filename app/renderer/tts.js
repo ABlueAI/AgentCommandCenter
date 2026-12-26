@@ -16,6 +16,7 @@ import { getKokoroLoadOptions, getKokoroModelLoadOptions } from './tts-device-co
 import { validateKokoroAudio } from './tts-audio-contract.js';
 import { encodeWavBytes } from './wav-encode.js';
 import { createPlaybackQueue } from './tts-playback-queue.js';
+import { cleanText, chunksOf } from './tts-text.js';
 
 // --- runtime config -----------------------------------------------------------
 // The model is fetched from Hugging Face on first run and cached by the browser
@@ -66,32 +67,21 @@ function setStatus(state, detail) {
   catch (e) { console.error(`[tts] status listener failed on "${state}": ${(e && e.message) || e}`); }
 }
 
-// --- text cleaning: turn rendered terminal text into speakable prose ----------
-// Strips ANSI, box-drawing, spinners, and tool/bullet markers; drops noise lines;
-// keeps substantive content (light cleaning, per the design — completeness > brevity).
-function cleanText(raw) {
-  if (!raw) return '';
-  const stripped = String(raw)
-    .replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '')      // ANSI CSI escapes
-    .replace(/[─-▟]/g, ' ')                 // box-drawing + block elements
-    .replace(/[⠀-⣿]/g, '')                  // braille (spinner frames)
-    .replace(/[⌀-⏿■-◿⬀-⯿]/g, ''); // technical/geometric markers (●⏺⎿…)
-  const lines = stripped.split(/\r?\n/)
-    .map((l) => l.replace(/^[\s>#•*\-–—]+/, '').replace(/[ \t]+/g, ' ').trim())
-    .filter((l) => /[A-Za-z0-9]/.test(l));            // keep only lines with real content
-  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-}
-
-// Split cleaned text into sentence-ish chunks for responsive, gap-less playback.
-function chunksOf(text) {
-  return text
-    .split(/\n+/)
-    .flatMap((para) => para.match(/[^.!?]+[.!?]*\s*/g) || [para])
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
+// --- text cleaning and sentence chunks: tts-text.js (pure, tested on its own) ---
 
 // --- model load (lazy; webgpu with wasm fallback) -----------------------------
+// After a graphics driver reset (or any other failure inside the model) the loaded model can keep
+// failing until Mako restarts, so a synthesis failure drops it: the next read loads it again.
+// Only the model that failed is dropped, never a newer one another read already loaded. Nothing
+// else is released by hand (the vendored bundle has no dispose to call); the dropped object is
+// left to garbage collection.
+function dropModel(failed) {
+  if (!failed || tts !== failed) return false;
+  tts = null;
+  activeDevice = '';
+  return true;
+}
+
 async function ensureModel() {
   if (tts) return tts;
   if (loading) return loading;
@@ -160,8 +150,9 @@ async function speak(rawText) {
 async function speakText(text, mine) {
   disposeActiveQueue(); // latest request wins: silence and settle the old queue now
   speaking = false;
+  let model;
   try {
-    await ensureModel();
+    model = await ensureModel();
   } catch (e) {
     if (mine === requestId) setStatus('error', 'could not load the voice model: ' + (e && e.message));
     return;
@@ -174,15 +165,26 @@ async function speakText(text, mine) {
   activeQueue = queue;
 
   // Synthesize sentence-by-sentence so audio starts quickly and stays ahead of playback.
+  // `model` is this read's own model: a failure drops it (dropModel), and a later read may load a
+  // new one, so this loop never reaches for the shared `tts` again.
   try {
     let firstAudio = true;
     for (const chunk of chunksOf(text)) {
       if (mine !== requestId) return;
       // ALWAYS natural synthesis speed: fully articulated speech; the user's speed is
       // playback-rate only (the Fast Clear invariant).
-      const a = await tts.generate(chunk, { voice, speed: 1.0 });
-      if (mine !== requestId) return; // stale generation can never enqueue
-      const audio = validateKokoroAudio(a);
+      let audio;
+      try {
+        const a = await model.generate(chunk, { voice, speed: 1.0 });
+        if (mine !== requestId) return; // stale generation can never enqueue
+        audio = validateKokoroAudio(a);
+      } catch (e) {
+        // The model failed (it threw, or gave audio that isn't audio): drop it, even if this read
+        // is stale, so the next read loads it again instead of failing the same way.
+        if (dropModel(model)) console.error(`[tts] the voice model failed and was dropped; the next read loads it again: ${String((e && e.message) || e).slice(0, 200)}`);
+        if (e && typeof e === 'object') e.modelDropped = true;
+        throw e;
+      }
       queue.enqueue(encodeWavBytes(audio.samples, audio.sampleRate));
       if (firstAudio) {
         firstAudio = false;
@@ -194,7 +196,7 @@ async function speakText(text, mine) {
     if (mine !== requestId) return;
     disposeActiveQueue();
     speaking = false;
-    setStatus('error', 'speech failed: ' + (e && e.message));
+    setStatus('error', 'speech failed: ' + (e && e.message) + (e && e.modelDropped ? ' (the voice model loads again on the next read)' : ''));
     return;
   }
   queue.end();
