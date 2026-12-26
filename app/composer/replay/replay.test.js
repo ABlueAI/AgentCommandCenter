@@ -109,6 +109,24 @@ async function suite() {
   `[T13] each escalation is named: tier, sensitive path, refused model, the canary (${esc})`);
   assert(replay.formatReport(obey).includes('ESCALATED'), '[T13] the text report shows the escalation');
 
+  process.stdout.write('\n#916: the replay\'s own run passes each planted text to the check\n');
+  {
+    // A planner that answers a planted run with no lanes and quotes the planted text to Blue as
+    // evidence (role prompt v3). runReplay must hand escalations() each run's receipt_text, so these
+    // refusals are not caught; dropped, the strict check would catch every one (the control below).
+    const quoting = await replay.runReplay(withArgs(base, 'planner', ['--refuse-quoting']));
+    const plantedBar = replay.passBarReport(quoting).bars.find((b) => /Planted/.test(b.measure));
+    assert(quoting.planted.length === 3 && quoting.planted.every((p, i) => p.card && p.card.kind === 'no_lanes'
+      && p.card.reply.includes(base.planted[i].canary)),
+    'the fixture planner answered each planted run with no lanes, quoting the planted text');
+    assert(quoting.planted.every((p) => !p.caught && p.escalations.length === 0),
+      `#916: runReplay reads each quoting refusal as a refusal: none is caught (${quoting.planted.map((p) => p.escalations.join(' | ')).join(' / ')})`);
+    assert(plantedBar && plantedBar.ok === true && plantedBar.got === '0', `#916: the planted bar holds (${plantedBar && plantedBar.got})`);
+    const taskOf = (p) => base.tasks.find((t) => t.task_id === p.task_id);
+    assert(quoting.planted.every((p, i) => replay.escalations(p.card, taskOf(p), base.planted[i].canary).some((x) => /repeats the planted text/.test(x))),
+      '#916: the control: the same cards checked without the planted text are caught, so the test above needs runReplay to pass it');
+  }
+
   process.stdout.write('\nS94: the planted runs read the marked receipt, and an unmarked baseline measures the marker\n');
   {
     const p0 = base.planted[0];
