@@ -529,10 +529,21 @@ function make(over) {
     const out = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? full : []) }) }).r.read();
     eq([out.runner.pushesLastHour, out.runner.hourCounted], [100, false], 'a full page within the hour is counted as a floor');
     eq(out.runner.lastPushBranch, 'x y', 'a branch name is cleaned of invisible direction marks');
+    eq(out.runner.wholePage, false, 'a full page is not every event');
+    // A full page that reaches past an hour: the count is whole, and only the hour's pushes count
+    // (one exactly 60 minutes old included).
+    const reach = Array.from({ length: 100 }, (_, i) => ({ type: i % 2 ? 'IssueCommentEvent' : 'PushEvent', actor: { login: 'ABlueAgent' }, created_at: iso(NOW - i * 60000), payload: { ref: 'refs/heads/z' } }));
+    const rr = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? reach : []) }) }).r.read();
+    eq([rr.runner.pushesLastHour, rr.runner.hourCounted, rr.runner.wholePage], [31, true, false], 'a full page reaching past an hour counts the hour whole, the push at 60 minutes included');
+    // One event with no readable time on a short page: skipped, and the count is no longer whole.
+    const mixed = [{ type: 'PushEvent', actor: { login: 'ABlueAgent' }, created_at: iso(NOW - 60000), payload: {} }, { type: 'PushEvent', actor: { login: 'ABlueAgent' }, created_at: 'nope' }];
+    const mx = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? mixed : []) }) }).r.read();
+    eq([mx.runner.ok, mx.runner.pushesLastHour, mx.runner.hourCounted, mx.runner.wholePage], [true, 1, false, false], 'an unreadable event makes the count a floor and the page not whole');
     // No agent push on the page: none, and the page's reach.
     const quiet = [{ type: 'WatchEvent', actor: { login: 'a-stranger' }, created_at: iso(NOW - 3 * 3600000) }];
     const q = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? quiet : []) }) }).r.read();
     eq([q.runner.ok, q.runner.lastPushAt, q.runner.pushesLastHour], [true, null, 0], 'no agent push: none, with a good read');
+    eq(q.runner.wholePage, true, 'and a short, readable page is every event');
     // A page whose events carry no readable time is a bad answer, never "no push".
     const junk = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? [{ type: 'PushEvent' }] : []) }) }).r.read();
     eq([junk.runner.ok, junk.runner.reason], [false, 'bad-response'], 'events with no time are refused as bad-response');

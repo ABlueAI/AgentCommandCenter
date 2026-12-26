@@ -622,10 +622,11 @@
     if (r.pushesLastHour === undefined) return r.ok === true ? null : out; // a good read always carries its numbers
     if (!Number.isInteger(r.pushesLastHour) || r.pushesLastHour < 0 || r.pushesLastHour > 100) return null;
     if (typeof r.hourCounted !== 'boolean') return null;
+    if (r.wholePage !== undefined && typeof r.wholePage !== 'boolean') return null;
     if (r.lastPushAt !== null && !isoOk(r.lastPushAt)) return null;
     if (r.lastPushBranch !== null && !textOk(r.lastPushBranch, 200)) return null;
     if (r.lookedBackTo !== null && !isoOk(r.lookedBackTo)) return null;
-    return Object.assign(out, { lastPushAt: r.lastPushAt, lastPushBranch: r.lastPushBranch, pushesLastHour: r.pushesLastHour, hourCounted: r.hourCounted, lookedBackTo: r.lookedBackTo });
+    return Object.assign(out, { lastPushAt: r.lastPushAt, lastPushBranch: r.lastPushBranch, pushesLastHour: r.pushesLastHour, hourCounted: r.hourCounted, wholePage: r.wholePage === true, lookedBackTo: r.lookedBackTo });
   }
 
   // How long ago, in Blue's words: "just now", "12 minutes ago", "3 hours ago".
@@ -638,21 +639,28 @@
     return `${Math.floor(hr / 24)} days ago`;
   }
 
-  // The Runner line's words. -> [{ text, error, key }]. A push older than RUNNER_QUIET_MS, or none
-  // on the page, is said in the error colour: the workers may be paused or out of usage.
+  // The Runner line's words. -> [{ text, error, key }]. A push older than RUNNER_QUIET_MS is said in
+  // the error colour (the workers may be paused or out of usage), and so is no push on a page that
+  // reaches that far back or holds every event; a page that reaches less far says only how far.
+  // After a failed read the numbers are the last good read's, said "as of" its time, and the read's
+  // failure is the only cause given.
   function runnerWords(r, nowMs) {
     if (!r) return [{ text: 'Runner: not read yet.', error: false, key: 'state' }];
     const lines = [];
     if (r.pushesLastHour !== undefined) {
+      const stale = r.ok === false;
+      const asOf = stale && r.at ? ` (as of the last read, ${shortTime(r.at)})` : '';
       if (r.lastPushAt) {
         const age = nowMs - Date.parse(r.lastPushAt);
-        const quiet = age > RUNNER_QUIET_MS;
-        lines.push({ text: `Last agent push ${agoWords(age)}${r.lastPushBranch ? ` (${r.lastPushBranch})` : ''}${quiet ? ': the workers may be paused or out of usage.' : ''}`, error: quiet, key: 'last' });
+        const quiet = !stale && age > RUNNER_QUIET_MS;
+        lines.push({ text: `Last agent push ${agoWords(age)}${r.lastPushBranch ? ` (${r.lastPushBranch})` : ''}${quiet ? ': the workers may be paused or out of usage.' : asOf}`, error: quiet, key: 'last' });
       } else {
         const back = r.lookedBackTo ? ` since ${shortDay(r.lookedBackTo)} ${shortTime(r.lookedBackTo)}` : '';
-        lines.push({ text: `No agent push in GitHub's latest events${back}: the workers may be paused or out of usage.`, error: true, key: 'last' });
+        const farEnough = r.wholePage === true || (r.lookedBackTo !== null && nowMs - Date.parse(r.lookedBackTo) >= RUNNER_QUIET_MS);
+        const quiet = !stale && farEnough;
+        lines.push({ text: `No agent push in GitHub's latest events${back}${quiet ? ': the workers may be paused or out of usage.' : (stale ? asOf : ' (the page of events reaches only that far)')}`, error: quiet, key: 'last' });
       }
-      lines.push({ text: `${r.pushesLastHour}${r.hourCounted ? '' : ' or more'} agent push${r.pushesLastHour === 1 ? '' : 'es'} in the last hour (GitHub's list can lag by some minutes)`, error: false, key: 'hour' });
+      lines.push({ text: `${r.pushesLastHour}${r.hourCounted ? '' : ' or more'} agent push${r.pushesLastHour === 1 ? '' : 'es'} in the last hour${stale ? asOf : ''} (GitHub's list can lag by minutes to hours)`, error: false, key: 'hour' });
     }
     if (r.ok === false) lines.push({ text: `GitHub: not read (${r.reason})${r.at ? `; last read ${shortTime(r.at)}` : ''}`, error: true, key: 'source' });
     else if (r.ok === true) lines.push({ text: `GitHub: read ${shortTime(r.at)}`, error: false, key: 'source' });
@@ -1330,6 +1338,12 @@
           merges: { ok: false, reason: 'right-malformed', total: 0, items: [], sources: {} },
           runner: { ok: false, at: null, reason: 'right-malformed' },
         };
+        // A failed read with no numbers of its own (app.js's refusal when the read itself failed)
+        // keeps the last numbers the Runner line had, with this failure and its time.
+        const prev = st.right && st.right.runner;
+        if (shown.runner && shown.runner.ok === false && shown.runner.pushesLastHour === undefined && prev && prev.pushesLastHour !== undefined) {
+          shown.runner = Object.assign({}, prev, { ok: false, reason: shown.runner.reason, at: prev.at });
+        }
         if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
         return valid;
       },

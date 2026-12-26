@@ -341,10 +341,10 @@ function createBrainRight(deps) {
       return { ok: false, reason: e instanceof commander.ReadError ? e.code : 'internal-error' };
     }
     const t = now();
-    let lastPushAt = null, lastPushBranch = null, pushesLastHour = 0, oldest = Infinity, seen = 0;
+    let lastPushAt = null, lastPushBranch = null, pushesLastHour = 0, oldest = Infinity, seen = 0, skipped = 0;
     for (const e of events) {
       const at = e && typeof e.created_at === 'string' ? Date.parse(e.created_at) : NaN;
-      if (!Number.isFinite(at)) continue;
+      if (!Number.isFinite(at)) { skipped += 1; continue; } // counted: the page is then not whole
       seen += 1;
       if (at < oldest) oldest = at;
       if (e.type !== 'PushEvent' || !(e.actor && isAgentLogin(e.actor.login))) continue;
@@ -364,8 +364,11 @@ function createBrainRight(deps) {
         lastPushBranch,
         pushesLastHour,
         // The hour's count is whole only when the page reaches an event an hour old, or holds
-        // every event GitHub has (fewer than 100).
-        hourCounted: events.length < 100 || t - oldest > HOUR_MS,
+        // every event GitHub has (fewer than 100), and no event on it was unreadable.
+        hourCounted: skipped === 0 && (events.length < 100 || t - oldest > HOUR_MS),
+        // The page holds every event GitHub lists (fewer than 100, all readable), so "no push"
+        // on it means none in all of them, however recent the oldest is.
+        wholePage: skipped === 0 && events.length < 100,
         // How far back the page reaches, so "no push" says how long it looked.
         lookedBackTo: seen ? new Date(oldest).toISOString() : null,
       },
@@ -399,7 +402,7 @@ function createBrainRight(deps) {
   }
 
   // -> { ok: true, brief, merges: { ok, total, items, since, sources, reason? }, runner: { ok, at,
-  // reason, lastPushAt?, lastPushBranch?, pushesLastHour?, hourCounted?, lookedBackTo? } }. One read at a time:
+  // reason, lastPushAt?, lastPushBranch?, pushesLastHour?, hourCounted?, wholePage?, lookedBackTo? } }. One read at a time:
   // a second call while one runs gets the same answer.
   function read() {
     if (busy) return busy;
