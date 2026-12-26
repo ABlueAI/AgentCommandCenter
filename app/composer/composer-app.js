@@ -259,7 +259,8 @@ function createComposerApp(deps) {
       return no(typeof (e && e.code) === 'string' ? sliceWhole(e.code, 40) : 'open_failed', why(e));
     }
     if (!held || typeof held.content !== 'string') return no('open_failed', 'the store gave no words for that reference');
-    return { ok: true, source: typeof held.source === 'string' ? held.source : 'unknown', content: held.content };
+    if (typeof held.source !== 'string') return no('open_failed', 'the store gave no source for those words');
+    return { ok: true, source: held.source, content: held.content };
   }
 
   const needBuilt = (name) => {
