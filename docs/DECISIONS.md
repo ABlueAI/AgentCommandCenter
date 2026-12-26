@@ -9,9 +9,10 @@ Blue answered a list of questions (items A to K) in his desktop main chat on 202
 was to record them and closed unmerged. On 2026-12-26 he confirmed them in a comment by `ABlueAI`
 on #544, unedited (its created and updated times match; verified: GitHub's REST API, read
 2026-12-26 about 08:45 UTC), and asked for them to be recorded here, in PR #545. The item texts
-in the left column are #544's summary of the 2026-12-08 hand-off (not Blue's words). Where a later
-entry above or below differs, the newer entry wins, as this log's header says. 🤖 marks lines that
-are the builder's, not Blue's.
+in the left column are #544's summary of the 2026-12-08 hand-off (not Blue's words). These are
+decisions of 2026-12-08: an entry decided after that date (such as D-139) wins where it differs,
+and Blue's 2026-12-26 words win over both, as the 🤖 line at the end says. 🤖 marks lines that are
+the builder's, not Blue's.
 
 | Decision | Blue's words |
 |---|---|
@@ -26,7 +27,7 @@ are the builder's, not Blue's.
 | **Not decided: F** (issue #442, which programs run as the H1 agent user). | "yes to all except F" |
 | **D-118 K: full tilt ended 2026-12-12,** not 2026-12-16; D-131 already records it. | "Let's plan to change the full tilt schedule to end Saturday, December 12th" (2026-12-08, relayed) |
 | **#169 and #170.** #169's lost-account guide comes back as a new small PR, brought up to date; #170 comes back after the 1.1 release as a fresh PR. | "#169: a new small PR with only the lost-account guide, brought up to date." "#170: after the 1.1 release, as a fresh PR. Record that in the plan." (2026-12-26) |
-| **🤖 Claude decided: the H1 items are recorded, not acted on here.** Items A to C, G and J name work for Mako main and H1; D-155 (2026-12-17) since dropped the H1 commander, so whether A to C still applies is for Blue and Mako main. This PR builds only item D. | Builder's reading. |
+| **🤖 Claude decided: what is in force.** D (Web Scout search) is in force once PR #545 merges; H (no night sweeper schedule) and I (#226 closed) are already done. A to C are not in force: D-139 (2026-12-17, decided after these answers) retired the local scheduled ticks on H1, and D-155 dropped the H1 commander, so the supervisor stays Mako main, the one main chat (builder's reading, taken as the default under D-090; Blue's comment on a PR saying otherwise wins). E is not in force yet: it waits for the next change that makes the rulebook shorter, as Blue's 2026-12-26 words say. G and J are work for Mako main, recorded here, not built. This entry puts no new rule in force. | Builder's reading. |
 
 ## 2026-12-24: a second, fresh Claude review while Codex's quota is out (D-182)
 

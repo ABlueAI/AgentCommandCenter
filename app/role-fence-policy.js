@@ -141,8 +141,8 @@ function controlledWebFetchLaunch(input) {
   return { allowedToolsRule: null, mode: CONTROLLED_WEBFETCH.disabledMode };
 }
 
-// #389 WEB SCOUT SEARCH GRANT (D-118; Blue's answer relayed: "Web Scout searches without asking you
-// each time? Fetching pages stays behind its gate. Yes."). A fenced web-scout pane runs in the CLI's
+// #389 WEB SCOUT SEARCH GRANT (D-118 D; Blue, 2026-12-26 on #544: "D is yes: Web Scout may search
+// without asking me each time, and fetching a page still asks."). A fenced web-scout pane runs in the CLI's
 // default permission mode, where nothing pre-allowed WebSearch, so each search raised a terminal
 // prompt and a refused prompt cancelled every parallel search with it. MAIN-ISSUED, like
 // FORBIDDEN_TOOLS: no renderer field, role Markdown or prompt text reaches it. It names the bare
