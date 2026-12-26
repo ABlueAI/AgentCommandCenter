@@ -46,9 +46,11 @@ run: Mako runs the ported JavaScript.
 - A pattern whose capture groups don't hold the secret (upstream yields the groups, so for example
   the Slack webhook pattern would mask `https://` and `services`, not the webhook) masks the whole
   match instead. The conversion script lists these patterns and the test checks each one.
-- Two detectors are Mako's own, not upstream's: Anthropic keys (`sk-ant-...`), which no upstream
-  plugin finds, and OpenAI project, service-account and admin keys (`sk-proj-...` and the like),
-  which upstream's OpenAI pattern misses. They have their own tests.
+- Three detectors are Mako's own, not upstream's: Anthropic keys (`sk-ant-...`), which no upstream
+  plugin finds; OpenAI project, service-account and admin keys (`sk-proj-...` and the like),
+  which upstream's OpenAI pattern misses; and a PuTTY key file of any version but 2
+  (`PuTTY-User-Key-File-3:`, issue #977), masked whole like upstream's version 2 header, which is
+  the only PuTTY form upstream knows. They have their own tests.
 - detect-secrets' heuristic filters (UUIDs, sequential strings, templates) are not ported: for
   masking, a false positive costs a readable word, a false negative leaks a key.
 - A private key is masked whole, from its `BEGIN ... PRIVATE KEY` line to the end of its `END`
