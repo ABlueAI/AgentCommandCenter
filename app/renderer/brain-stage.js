@@ -619,6 +619,42 @@
     return new Date(y, mo - 1, dd, hh, mm).getTime();
   }
 
+  // S18: "PRs merged, last 7 days" with a small trend line (docs/DESIGN-BRIEF-1.1.md 4.1 item 7):
+  // the merges of each local calendar day, today and the 6 days before, from the week's listed
+  // merges. The week (brain-right.js) is the last 7 x 24 hours, so a merge on the day before those 7
+  // is counted in the total but not on the line. -> { days: [{ day, label, count }], max, partial,
+  // unread, outside }: `partial` when the store counted more than it listed (brain-right.js MAX_MERGES), so
+  // the oldest days may be short; `unread`, items whose time could not be read; `outside`, items
+  // whose time falls on none of the 7 days.
+  const TREND_DAYS = 7;
+  function mergeTrend(items, total, nowMs) {
+    const t = new Date(nowMs);
+    const days = [];
+    for (let i = TREND_DAYS - 1; i >= 0; i -= 1) {
+      const d = new Date(t.getFullYear(), t.getMonth(), t.getDate() - i);
+      days.push({ day: localDay(d.getTime()), label: i === 0 ? 'today' : `${DAYS[d.getDay()]} ${d.getDate()}`, count: 0 });
+    }
+    const index = new Map(days.map((x, i) => [x.day, i]));
+    const list = Array.isArray(items) ? items : [];
+    let unread = 0, outside = 0;
+    for (const it of list) {
+      const ms = Date.parse(it && it.mergedAt);
+      if (!Number.isFinite(ms)) { unread += 1; continue; }
+      const i = index.get(localDay(ms));
+      if (i !== undefined) days[i].count += 1;
+      else outside += 1; // the day before the 7, or a time after today (a clock ahead): said in words
+    }
+    return { days, max: Math.max(0, ...days.map((x) => x.count)), partial: Number.isInteger(total) && total > list.length, unread, outside };
+  }
+  // The trend's words, for the line under it and for a screen reader: "Sat 20 to today: 3, 0, 5".
+  function trendWords(trend) {
+    let words = `Per day, ${trend.days[0].label} to today: ${trend.days.map((x) => x.count).join(', ')}`;
+    if (trend.partial) words += ' (from the newest listed merges only; the oldest days may be short)';
+    if (trend.unread) words += ` (${trend.unread} with a time that could not be read, not counted)`;
+    if (trend.outside) words += ` (${trend.outside} not on these days: before ${trend.days[0].label} or after today)`;
+    return words;
+  }
+
   // The shape brain-right.js read() answers, checked field by field. -> the model, or null.
   function rightModel(data) {
     if (!data || data.ok !== true || !data.brief || !data.merges) return null;
@@ -1058,6 +1094,7 @@
       }
       else {
         box.appendChild(h(doc, 'p', 'mk-meta', `${m.total} merged in the last 7 days, newest first`));
+        renderTrend(box, m);
         const shown = st.mergesOpen ? m.items : m.items.slice(0, MERGES_SHOWN);
         const ul = h(doc, 'ul', 'mk-right-list', null, { id: 'makoRightMergeList' });
         for (const it of shown) {
@@ -1078,6 +1115,18 @@
         if (s.ok) box.appendChild(h(doc, 'p', 'mk-meta', `${name}: read ${shortTime(s.at)}`, { 'data-source': key }));
         else box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `${name}: not read (${s.reason})${s.at ? `; last read ${shortTime(s.at)}` : ''}`, { 'data-source': key }));
       }
+    }
+
+    // S18: the week's merges per day as a small line, its words beside it (never the line alone).
+    function renderTrend(box, m) {
+      const trend = mergeTrend(m.items, m.total, now());
+      const words = trendWords(trend);
+      const last = TREND_DAYS - 1;
+      const points = trend.days.map((x, i) => `${((i * 100) / last).toFixed(2)},${(trend.max ? 22 - (x.count / trend.max) * 20 : 22).toFixed(2)}`).join(' ');
+      const line = svg('svg', { class: 'mk-right-trend', id: 'makoMergeTrend', viewBox: '0 0 100 24', preserveAspectRatio: 'none', role: 'img', 'aria-label': `PRs merged. ${words}` });
+      line.appendChild(svg('polyline', { points, 'data-max': String(trend.max) }));
+      box.appendChild(line);
+      box.appendChild(h(doc, 'p', 'mk-meta mk-right-trend-words', words, { id: 'makoMergeTrendWords', 'aria-hidden': 'true' }));
     }
 
     // render() rebuilds the nodes, the cards and the right panel, and it runs every few seconds; a
@@ -1415,6 +1464,7 @@
 
   return {
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
+    mergeTrend, trendWords, TREND_DAYS,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow,

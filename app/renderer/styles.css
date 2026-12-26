@@ -768,6 +768,9 @@ input:focus { outline: none; border-color: var(--accent); }
    off by .mk-props' max-content column (Mako main's look on aeea7b4). */
 #makoRightNowDaily { display: block; list-style: none; padding: 0; }
 .mk-right-merged { color: var(--mk-ink-muted, var(--muted)); font-style: italic; }
+/* S18: "PRs merged, last 7 days" as a small trend line (brain-stage.js renderTrend); its words sit under it. */
+.mk-right-trend { display: block; width: 100%; height: 28px; margin: 4px 0 0; }
+.mk-right-trend polyline { fill: none; stroke: var(--mk-status-working, #6fa8ff); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 .mk-stage { border: 1px solid var(--mk-line); border-radius: 12px; padding: 12px; background: var(--mk-surface-sunken); }
 .mk-stage-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .mk-stage-live { flex: 1 1 12em; }

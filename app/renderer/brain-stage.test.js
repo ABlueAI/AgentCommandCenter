@@ -1054,6 +1054,70 @@ function await_(...fns) { steps.push(...fns); }
     byId(hostC, 'makoShark').userClick();
     assert(logged.some((l) => /knows-open-failed/.test(l)), 'a handler that throws is logged, not lost');
   }
+  // S18: "PRs merged, last 7 days" with a small trend line (docs/DESIGN-BRIEF-1.1.md 4.1 item 7).
+  // Local clock times, so the days are the same in any time zone.
+  {
+    const at = new Date(2026, 11, 26, 9, 30).getTime(); // Sat 26 December
+    const m = (n, d, hh) => ({ number: n, title: `PR ${n}`, mergedAt: new Date(2026, 11, d, hh, 5).toISOString() });
+    const items = [m(900, 26, 1), m(899, 25, 23), m(898, 25, 0), m(897, 24, 18), m(896, 22, 12), m(895, 20, 0), m(894, 19, 23)];
+    const t = B.mergeTrend(items, items.length, at);
+    eq(t.days.map((x) => x.label), ['Sun 20', 'Mon 21', 'Tue 22', 'Wed 23', 'Thu 24', 'Fri 25', 'today'], 'the trend has today and the 6 days before, oldest first, named as Blue reads them');
+    eq(t.days.map((x) => x.count), [1, 0, 1, 0, 1, 2, 1], 'each merge counts on its own local day, the first and last minutes of a day included');
+    eq([t.max, t.partial, t.unread], [2, false, 0], 'the highest day, nothing short, every time read');
+    eq(t.days.reduce((a, x) => a + x.count, 0), 6, 'a merge on the day before the 7 (Sat 19, 11 PM) is in the week but not on the line');
+    const later = B.mergeTrend([m(901, 27, 8)].concat(items), items.length + 1, at);
+    eq([later.days[6].count, later.outside], [1, 2], 'a merge stamped after today (a clock ahead) is put on no day, and counted apart (with the one before the 7)');
+    eq(t.outside, 1, 'the merge on the day before the 7 is counted apart too');
+    assert(/\(1 not on these days: before Sun 20 or after today\)$/.test(B.trendWords(t)), 'and the words say so, so the line adding up short is explained');
+    const short = B.mergeTrend(items.concat([{ number: 1, title: null, mergedAt: 'not a time' }]), 250, at);
+    eq([short.partial, short.unread], [true, 1], 'more counted than listed is marked partial; a time that can not be read is counted apart');
+    const words = B.trendWords(short);
+    assert(words.startsWith('Per day, Sun 20 to today: 1, 0, 1, 0, 1, 2, 1') && /oldest days may be short/.test(words) && /1 with a time that could not be read/.test(words), 'its words give each day and say what is short or unread');
+    // Calendar days, not 24-hour steps: half an hour after midnight on the day after a clock change
+    // (US, 8 March 2026), 24-hour steps would land on 2 March at 23:30 in a US zone. This check
+    // bites only where the clock changes then, so it also runs in a child Node set to New York's zone.
+    const marchDays = ['2026-03-03', '2026-03-04', '2026-03-05', '2026-03-06', '2026-03-07', '2026-03-08', '2026-03-09'];
+    const march = B.mergeTrend([], 0, new Date(2026, 2, 9, 0, 30).getTime());
+    eq(march.days.map((x) => x.day), marchDays, 'calendar days, not 24-hour steps (this machine\'s zone)');
+    const ny = require('child_process').execFileSync(process.execPath, ['-e', `
+      const B = require(${JSON.stringify(require('path').join(__dirname, 'brain-stage.js'))});
+      const shift = new Date(2026, 2, 1).getTimezoneOffset() - new Date(2026, 2, 15).getTimezoneOffset();
+      process.stdout.write(JSON.stringify({ shift, days: B.mergeTrend([], 0, new Date(2026, 2, 9, 0, 30).getTime()).days.map((x) => x.day) }));
+    `], { env: Object.assign({}, process.env, { TZ: 'America/New_York' }), encoding: 'utf8' });
+    const nyOut = JSON.parse(ny);
+    eq(nyOut.shift, 60, 'the child Node is in a zone whose clock moved on 8 March (else the next check proves nothing)');
+    eq(nyOut.days, marchDays, 'calendar days, not 24-hour steps, across New York\'s clock change');
+    eq(B.mergeTrend([], 0, new Date(2026, 2, 2, 8, 0).getTime()).days[0].day, '2026-02-24', 'across a month end');
+    eq(B.mergeTrend([], 0, new Date(2027, 0, 2, 8, 0).getTime()).days[0].label, 'Sun 27', 'across a year end');
+    // In the panel: the line and its words under the week's count.
+    const hostT = new Node('div');
+    const sT = B.createBrainStage({ doc, host: hostT, now: () => at, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {} });
+    const brief = { state: 'none', days: 7 };
+    eq(sT.setRight({ ok: true, brief, merges: { ok: true, total: items.length, items, sources: { git: { ok: true, at: new Date(at).toISOString(), reason: null } } } }), true, 'the week is taken');
+    const svgT = byId(hostT, 'makoMergeTrend');
+    assert(svgT && svgT.getAttribute('role') === 'img' && /^PRs merged\. Per day, Sun 20 to today: 1, 0, 1, 0, 1, 2, 1 \(1 not on these days/.test(svgT.getAttribute('aria-label')), 'the trend line is an image named by its numbers');
+    const poly = svgT.children[0];
+    const pts = poly.getAttribute('points').split(' ').map((p) => p.split(',').map(Number));
+    eq(pts.length, 7, 'one point a day');
+    eq([pts[0][0], pts[6][0]], [0, 100], 'from edge to edge');
+    eq([pts[1][1], pts[5][1], pts[0][1]], [22, 2, 12], 'no merges sits on the floor, the busiest day at the top, the rest in proportion');
+    eq(byId(hostT, 'makoMergeTrendWords').textContent, 'Per day, Sun 20 to today: 1, 0, 1, 0, 1, 2, 1 (1 not on these days: before Sun 20 or after today)', 'and its words show under it');
+    const order = byId(hostT, 'makoRightMerges').children.map((n) => n.attrs.id || n.className);
+    assert(order.indexOf('makoMergeTrend') === 1 && order.indexOf('makoRightMergeList') > order.indexOf('makoMergeTrendWords'), 'under the week\'s count, above the list');
+    // A week whose only listed merge is before the 7 days, and more counted than listed: a flat line
+    // on the floor (never NaN), with both gaps said in the panel's words.
+    sT.setRight({ ok: true, brief, merges: { ok: true, total: 3, items: [m(894, 19, 23)], sources: { git: { ok: true, at: new Date(at + 1000).toISOString(), reason: null } } } });
+    const flat = byId(hostT, 'makoMergeTrend').children[0];
+    eq([flat.getAttribute('data-max'), flat.getAttribute('points').split(' ').map((p) => Number(p.split(',')[1]))], ['0', [22, 22, 22, 22, 22, 22, 22]], 'no merge on the 7 days draws a flat line on the floor');
+    const flatWords = byId(hostT, 'makoMergeTrendWords').textContent;
+    assert(flatWords.startsWith('Per day, Sun 20 to today: 0, 0, 0, 0, 0, 0, 0') && /oldest days may be short/.test(flatWords) && /1 not on these days/.test(flatWords), 'and the panel\'s words say the list is short and one merge is outside the days');
+    sT.setRight({ ok: true, brief, merges: { ok: true, total: 0, items: [], sources: { git: { ok: true, at: new Date(at).toISOString(), reason: null } } } });
+    eq(byId(hostT, 'makoMergeTrend'), null, 'an empty week draws no line, only "Nothing merged"');
+    sT.setRight({ ok: true, brief, merges: { ok: false, reason: 'merge-history-invalid', total: 0, items: [], sources: {} } });
+    eq(byId(hostT, 'makoMergeTrend'), null, 'a store that could not be read draws no line');
+    const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
+    assert(/\.mk-right-trend polyline \{[^}]*fill: none;[^}]*vector-effect: non-scaling-stroke;/.test(css), 'the line is a stroke that keeps its width when the panel stretches it');
+  }
   // S18, Mako main's look on aeea7b4: the brief says how old it is, marks a PR merged since, and
   // says plainly when today's is missing. Local clock times, so any time zone gives the same day.
   {
