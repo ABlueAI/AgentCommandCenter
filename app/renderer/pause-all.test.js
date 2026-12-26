@@ -13,14 +13,14 @@ function assert(condition, label) {
 const eq = (a, b, label) => assert(JSON.stringify(a) === JSON.stringify(b), `${label} (got ${JSON.stringify(a)})`);
 
 function setup(opts) {
-  const writes = [], logs = [], notes = [];
+  const writes = [], logs = [], notes = [], durations = [];
   let live = ['pty1', 'pty2', 'pty3', 'pty4', 'pty5', 'pty6'];
   const p = P.createPauseAll({
     write: (id, data) => { if (opts && opts.failOn === id) throw new Error('gone'); writes.push([id, data]); },
     livePanes: () => { if (opts && opts.listThrows) throw new Error('x'); return live; },
-    log: (l) => logs.push(l), notify: (t) => notes.push(t),
+    log: (l) => logs.push(l), notify: (t, ms) => { notes.push(t); durations.push(ms); },
   });
-  return { p, writes, logs, notes, setLive: (l) => { live = l; } };
+  return { p, writes, logs, notes, durations, setLive: (l) => { live = l; } };
 }
 
 process.stdout.write('\npausing\n');
@@ -37,6 +37,9 @@ process.stdout.write('\npausing\n');
   eq(writes, [['pty1', '\u001b'], ['pty5', '\u001b']], 'only working panes get Esc, once each, and only live ones');
   eq(r.untouched, 3, 'waiting and idle panes are left as they are');
   eq(r.noStatus, ['pty6'], 'a pane with no Claude status is not interrupted, and is counted');
+  eq(r.waiting, ['pty2', 'pty3'], 'the panes waiting on Blue (needs you, turn ended) are counted apart; idle is not');
+  assert(logs.some((l) => l.includes('3 not working, left as they are (2 waiting on you: pty2, pty3)')), 'Logs names the waiting panes');
+  assert(notes.some((n) => n.includes('2 panes are waiting on you, so they were left as they are.')), 'the notice counts them in plain words');
   assert(p.isPaused(), 'paused');
   assert(logs.some((l) => l.includes('Esc requested for 2 working pane(s)') && l.includes('delivery not confirmed') && l.includes('nothing killed')), 'the log says what was requested, that delivery isn\'t confirmed, and that nothing was killed');
   assert(logs.some((l) => l.includes('1 with no Claude status, not interrupted (pty6)')), 'and names the pane with no status');
@@ -50,6 +53,25 @@ process.stdout.write('\npausing\n');
   eq(writes.length, before, 'Resume all sends nothing');
   assert(rr.changed && !p.isPaused(), 'resumed');
   assert(!p.refuseStart('Builder'), 'new panes start again');
+}
+
+process.stdout.write('\none pane waiting, none waiting\n');
+{
+  const one = setup();
+  one.setLive(['pty1', 'pty2']);
+  one.p.noteView({ paneId: 'pty1', state: 'working' });
+  one.p.noteView({ paneId: 'pty2', state: 'attention' });
+  one.p.setPaused('2026-11-26T08:30:00.000Z');
+  assert(one.notes.some((n) => n.includes('1 pane is waiting on you, so it was left as it is.')), 'one waiting pane is said in the singular');
+  eq(one.durations, [10000], 'and the notice stays up 10 seconds when a pane waits on Blue');
+  const none = setup();
+  none.setLive(['pty1', 'pty4']);
+  none.p.noteView({ paneId: 'pty1', state: 'working' });
+  none.p.noteView({ paneId: 'pty4', state: 'idle' });
+  const r = none.p.setPaused('2026-11-26T08:30:00.000Z');
+  eq(r.waiting, [], 'an idle pane is not waiting on Blue');
+  assert(none.notes.every((n) => !n.includes('waiting on you')) && none.logs.every((l) => !l.includes('waiting on you')), 'and nothing says so when none waits');
+  eq(none.durations, [6000], 'and the notice stays its usual 6 seconds');
 }
 
 process.stdout.write('\na restored pause and failures\n');

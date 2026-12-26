@@ -67,7 +67,7 @@ eq(S.convoImgs, 0, 'no element is made from a record\'s text');
 eq(S.convoXss, false, 'no script ran from a record\'s text');
 assert(convo[2] && /pane-a: no receipt/.test(convo[2].text), 'a missing receipt is shown');
 assert(convo[3] && /1 log record couldn't be read/.test(convo[3].text), 'a line the reader could not parse is counted, never dropped');
-assert(/^Shape B3 \(Heavy\) loaded/.test(S.sharkNote || ''), `the shark's shape file loads in the real app (got ${JSON.stringify(S.sharkNote)})`);
+assert(/^The shark is ready/.test(S.sharkNote || ''), `the shark's shape file loads in the real app (got ${JSON.stringify(S.sharkNote)})`);
 eq((S.paneIds || []).length, 3, 'three panes started');
 const nodes = S.nodes || [];
 eq(nodes.length, 3, 'one node per live pane');

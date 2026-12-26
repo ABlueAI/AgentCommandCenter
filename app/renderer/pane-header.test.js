@@ -132,5 +132,59 @@ function stubHead(tagClasses) {
 eq(H.markModeSwitch(null, { ok: true }), false, 'no header: nothing to mark');
 eq(H.markModeSwitch({}, { ok: true }), false, 'a header without querySelector: nothing to mark');
 
+process.stdout.write('\nwhich project and branch a pane works in (the brain tab, worker F item 6)\n');
+{
+  const worktrees = [
+    { path: 'C:/Projects/mako-wt/fix-logs', branch: 'claude/fix-logs' },
+    { path: 'C:/Projects/mako-wt/detached', branch: '(detached)' },
+    { path: 'C:/Projects/mako-wt/nobranch' },
+  ];
+  const base = { repoPath: 'C:\\Projects\\Mako', repoLabel: 'Mako', worktrees, primaryBranch: 'main', listed: true };
+  const yes = (repo, branch) => ({ repo, branch, known: true });
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs' }), yes('Mako', 'claude/fix-logs'),
+    'a worktree of the selected repo: its repo and the worktree list\'s branch, not the folder name');
+  eq(H.paneProject({ ...base, worktree: 'c:\\projects\\MAKO-WT\\fix-logs\\' }), yes('Mako', 'claude/fix-logs'),
+    'backslashes, a trailing slash and another case still name the same Windows folder');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/detached' }).branch, '(detached)', 'a detached worktree says so, as the list does');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/nobranch' }), yes('Mako', ''), 'no branch in the list: no branch, never a guess');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/Mako' }), yes('Mako', 'main'),
+    'the primary checkout (the New terminal button\'s shell) belongs to the repo, with the primary\'s branch from the list');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/Mako', primaryBranch: undefined }), yes('Mako', ''), 'no primary branch known: none shown');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/other-wt/x' }), yes('', ''),
+    'a folder that is not one of the selected repo\'s: "No repo", never the picker\'s name');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/Mako-old' }), yes('', ''), 'a sibling whose name starts with the repo\'s is not the repo');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs-2' }), yes('', ''), 'a sibling whose name starts with a worktree\'s is not that worktree');
+  eq(H.paneProject({ ...base, worktree: null }), yes('', ''), 'a pane with no folder (the Dockview layout\'s new pane): "No repo"');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs', repoLabel: '' }), yes('', ''), 'no repo selected: "No repo"');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/Mako', repoPath: '' }), yes('', ''), 'no repo path: "No repo"');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs', worktrees: [null, { path: 7 }] }), yes('', ''), 'bad list entries are skipped');
+  eq(H.paneProject(), yes('', ''), 'no options: "No repo"');
+  // The list not read yet (loading, or its read failed) is not the same as "not in the list".
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs', listed: false }), { repo: '', branch: '', known: false },
+    'while the worktree list is unread, a pane with a folder is not known: never "No repo"');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/Mako', listed: undefined }).known, false, 'nor is the primary checkout');
+  eq(H.paneProject({ ...base, worktree: null, listed: false }).known, true, 'a pane with no folder is "No repo" whatever the list');
+
+  // Wiring: app.js gives the brain tab paneProject's answer, asked again until it is found.
+  const src = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const i = src.indexOf('paneData.brain = {');
+  assert(i !== -1, 'app.js builds the brain tab\'s pane record');
+  const line = src.slice(i, src.indexOf('\n', i));
+  assert(/repo: '', branch: '', projectFixed: false/.test(line), 'which starts with no project, not the picker\'s label');
+  const r = src.indexOf('function brainResolveProject(t)');
+  assert(r !== -1, 'brainResolveProject exists');
+  const body = src.slice(r, src.indexOf('\n}\n', r));
+  assert(/if \(!t \|\| !t\.brain \|\| t\.brain\.projectFixed\) return;/.test(body), 'a found project stays');
+  assert(/ccPaneHeader\.paneProject\(\{ worktree: t\.worktree, repoPath: state\.repo/.test(body), 'it asks paneProject with the pane\'s own folder');
+  assert(/listed: !!state\.repo && worktreesListedFor === state\.repo/.test(body), 'and whether the list was read for the selected repo');
+  assert(/p\.known \? '' : BRAIN_REPO_UNKNOWN/.test(body), 'an unread list says "Repo unknown", not "No repo"');
+  const bi = src.indexOf('function brainInput(id)');
+  assert(bi !== -1 && /brainResolveProject\(t\);/.test(src.slice(bi, bi + 200)), 'every brain read asks again until found');
+  assert(/state\.worktrees = all\.slice\(1\);\n\s*state\.primaryBranch = [^\n]+\n(?:\s*\/\/[^\n]*\n)*\s*worktreesListedFor = all\.length > 0 \? repo : '';/.test(src),
+    'only a successful list read marks the list as read, and an empty answer (main\'s answer when Git fails) does not');
+  assert((src.match(/worktreesListedFor = repo;/g) || []).length === 0, 'nothing else marks the list as read');
+  assert(/state\.worktrees = \[\];\n\s*state\.primaryBranch = '';\n\s*worktreesListedFor = '';/.test(src), 'and a repo change clears it');
+}
+
 process.stdout.write(`\npane-header: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);
