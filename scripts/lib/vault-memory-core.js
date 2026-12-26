@@ -241,16 +241,49 @@ function parseNote(text) {
     if (current) sections[current].push(line);
   }
   const bullets = (name) => (sections[name] || [])
-    .map((l) => /^\s*[-*]\s+(.*)$/.exec(l)).filter(Boolean).map((b) => b[1].trim()).filter(Boolean);
+    .map(bulletText).filter((b) => b !== null).map((b) => b.trim()).filter(Boolean);
   // basic-memory's observation lines, "- [category] content", anywhere in the body (its
   // NOTE-FORMAT.md, "Observations"); `observations(category)` lists one category's contents.
   const obs = [];
   for (const line of body.split('\n')) {
-    const o = OBSERVATION_RE.exec(line);
-    if (o) obs.push({ category: o[1].trim().toLowerCase(), content: o[2].trim() });
+    const o = observationLine(line);
+    if (o) obs.push({ category: o.category.trim().toLowerCase(), content: o.content.trim() });
   }
   const observations = (category) => obs.filter((o) => o.category === category).map((o) => o.content);
   return { fields, hasFrontmatter: Boolean(m), body, bullets, observations };
+}
+
+// Issue #1049: a bullet, as /^\s*[-*]\s+(.*)$/ read it, and an observation line, as OBSERVATION_RE
+// reads it, in linear time. Each pattern's backtracking \s+ before a "." run that must reach the
+// end took quadratic time on a long run of spaces followed by a line break that "." never matches
+// (parseNote splits on "\n", so "\r", U+2028 and U+2029 can be left inside a line). These give the
+// same answers as the patterns on every line (app/vault-bullet-linear.test.js compares them).
+const DOT_STOP_RE = /[\n\r\u2028\u2029]/;
+
+// The text after "- " (or "* ") and its spaces, or null. The pattern's \s+ gave back spaces only to
+// let "." reach the end, which it never could once a line break is left in the rest.
+function bulletText(line) {
+  const head = /^\s*[-*]\s+/.exec(line);
+  if (!head) return null;
+  const rest = line.slice(head[0].length);
+  return DOT_STOP_RE.test(rest) ? null : rest;
+}
+
+// { category, content } of "- [category] content", untrimmed, or null. The head up to "]" reads
+// in linear time (its class stops at "]"). After it, the pattern's \s+ took every space and, when
+// nothing followed, gave its last one back to (.+), so a line ending "]" and two or more spaces
+// has that last space as its content (empty once trimmed), unless that last one is a line break.
+function observationLine(line) {
+  const head = /^\s*[-*]\s+\[([^[\]()]+)\]/.exec(line);
+  if (!head) return null;
+  const after = line.slice(head[0].length);
+  const gap = /^\s+/.exec(after);
+  if (!gap) return null;
+  const rest = after.slice(gap[0].length);
+  if (rest !== '') return DOT_STOP_RE.test(rest) ? null : { category: head[1], content: rest };
+  const last = gap[0][gap[0].length - 1];
+  if (gap[0].length < 2 || DOT_STOP_RE.test(last)) return null;
+  return { category: head[1], content: last };
 }
 
 // One task note. `data` is already validated by buildNoteData.
@@ -516,3 +549,6 @@ module.exports = {
   parseNote, renderNote, buildNoteData, prSummary, indexNotes, renderDecisions, renderHandoff,
   renderMemory, missingNights, renderNightly, recall, queryTerms,
 };
+// Issue #1049: the two linear readers, for app/vault-bullet-linear.test.js.
+module.exports.bulletText = bulletText;
+module.exports.observationLine = observationLine;
