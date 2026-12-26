@@ -43,7 +43,7 @@ async function shot(name) {
   shots.push(`${name}: written`);
 }
 
-const ipc = { ptyStart: [], ptyWrite: [], ptyKill: [] };
+const ipc = { ptyStart: [], ptyWrite: [], ptyKill: [], openExternal: [] };
 let paneSequence = 0;
 const control = { settings: {}, gate: null, release: () => {}, saves: [], failSave: false };
 const remote = [];
@@ -399,6 +399,39 @@ async function scenarioStage() {
   out.triedOut = await run(`(() => { const id = [...terms.keys()][2]; const t = brainStage.state().tasks.find((x) => x.id === id); return t ? { state: t.state, stalled: t.stalled, word: t.word, silentMs: Date.now() - terms.get(id).brain.lastOutputAt } : null; })()`);
   send('pane-status-view', { paneId: ids[2], state: 'turn ended' });
   await sleep(50);
+  // S18: the finished card's Open PR, by Blue's real clicks. A + Shell pane runs in the project's
+  // own folder, so it is refused in words; on an agent's worktree with a PR on its branch, the PR's
+  // link goes out through open-external. The lists are set in the page as the agent list would read
+  // them, then put back.
+  {
+    const pid = JSON.stringify(ids[2]);
+    await realClick(`.mk-node[data-task=${pid}]`);
+    await sleep(100);
+    out.openPrDisabled = await run(`(() => { const b = document.querySelector('#makoBrainRight [data-action=openPr]'); return b ? b.disabled : null; })()`);
+    const o0 = ipc.openExternal.length;
+    await realClick('#makoBrainRight [data-action=openPr]');
+    await sleep(150);
+    out.openPrShellNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
+    out.openPrShellOpened = ipc.openExternal.slice(o0);
+    await run(`(() => { window.__openPrSaved = { wts: state.worktrees, prs: state.agentPrs, url: state.githubUrl, wt: terms.get(${pid}).worktree };
+      state.worktrees = [{ path: 'D:\\\\Workspace\\\\acc-wt\\\\s18-open-pr', branch: 'claude/s18-open-pr', head: '' }];
+      state.agentPrs = [{ number: 77, title: 'S18: Open PR', state: 'OPEN', isDraft: true, headRefName: 'claude/s18-open-pr', headRefOid: '', isCrossRepository: false }];
+      state.githubUrl = 'https://github.com/ABlueAI/AgentCommandCenter';
+      terms.get(${pid}).worktree = 'D:\\\\Workspace\\\\acc-wt\\\\s18-open-pr'; return true; })()`);
+    const o1 = ipc.openExternal.length;
+    await realClick('#makoBrainRight [data-action=openPr]');
+    await sleep(150);
+    out.openPrNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
+    out.openPrOpened = ipc.openExternal.slice(o1);
+    ipc.openExternalRefuse = true;
+    await realClick('#makoBrainRight [data-action=openPr]');
+    await sleep(150);
+    ipc.openExternalRefuse = false;
+    out.openPrRefusedNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
+    out.openPrRefusedLog = (await run(`window.__t.log()`)).split('\n').filter((l) => /could not open PR #77/.test(l));
+    await run(`(() => { const s = window.__openPrSaved; state.worktrees = s.wts; state.agentPrs = s.prs; state.githubUrl = s.url; terms.get(${pid}).worktree = s.wt; return true; })()`);
+    await run(`document.querySelector('#makoBrainRight [data-action=backToRightNow]') && document.querySelector('#makoBrainRight [data-action=backToRightNow]').click(); true`);
+  }
   send('pane-status-view', { paneId: ids[2], state: 'working' });
   await sleep(50);
   out.triesCleared = await run(`(() => { const t = brainStage.state().tasks.find((x) => x.id === [...terms.keys()][2]); return t ? { stalled: t.stalled } : null; })()`);
@@ -533,7 +566,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('library-list', () => ({ ok: true, entries: [], total: 0, invalidCount: 0, invalid: [], capExceeded: false }));
   ipcMain.handle('clipboard-read', () => ({ ok: true, text: '' }));
   ipcMain.handle('clipboard-write', () => ({ ok: true }));
-  ipcMain.handle('open-external', () => ({ ok: true }));
+  ipcMain.handle('open-external', (_e, url) => { if (ipc.openExternalRefuse) return { ok: false, reason: 'url-not-allowed' }; ipc.openExternal.push(url); return { ok: true }; });
   // S81: the Composer's event log as main's composer-log-read answers it (app/composer/log-ipc.js).
   // The Composer's reply carries markup, which must be drawn as text; one line could not be read.
   ipcMain.handle('composer-log-read', () => (control.logRecords ? { ok: true, unreadable: 0, truncated: false, records: control.logRecords } : {

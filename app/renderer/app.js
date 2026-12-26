@@ -2461,6 +2461,24 @@ function startBrainStage() {
         cc.ptyWrite(id, keys);
         return { ok: true };
       },
+      // S18: the finished card's Open PR. The PR on the pane's own branch, from the agent list's
+      // worktree and PR lists of the selected project (nothing new is fetched), opened through the
+      // vetted open-external path; brain-stage.js says which PR opened, or why none did.
+      onOpenPr: (id) => {
+        const t = terms.get(id);
+        if (!t) return { ok: false, reason: 'pane-closed' };
+        // The last agent refresh failed: the lists may be empty or old, so no branch is trusted.
+        if (state.repo && agentRefreshFailedFor === state.repo) return { ok: false, reason: 'agents-not-read' };
+        const link = window.ccBrainStage.prLinkFor({ worktree: t.worktree, repo: state.repo, worktrees: state.worktrees, prs: state.agentPrs, prsNote: state.agentPrsNote, githubUrl: state.githubUrl });
+        if (!link.ok) return link;
+        return Promise.resolve(cc.openExternal(link.url)).then((r) => {
+          if (r && r.ok === true) return { ok: true, number: link.number };
+          appendLog(`[brain] could not open PR #${link.number}: ${(r && r.reason) || 'unknown'}\n`);
+          return { ok: false, reason: 'open-failed' };
+        // The error's type only (this file never echoes an exception's message: dockview-default-path
+        // test (d)); main logs open-external's own refusal with its reason.
+        }, (e) => { appendLog(`[brain] could not open PR #${link.number}: open-external threw (${String((e && e.name) || 'error').replace(/[^A-Za-z]/g, '').slice(0, 40) || 'error'})\n`); return { ok: false, reason: 'open-failed' }; });
+      },
       // Open pane shows the pane itself: the control room's Terminals view, its docked tab brought
       // forward or another maximized pane restored, then focus (the aquarium's reveal path).
       onOpenPane: (id) => aquariumRevealPane(id, 'brain-open'),
