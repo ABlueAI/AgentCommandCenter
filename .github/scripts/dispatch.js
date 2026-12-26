@@ -165,11 +165,16 @@ function facts(pr, now) {
   // open, read as reviewLeavesNothingOpen below says (a "none open" line, clean counts, or a builder's
   // response answering each counted one). A review that found some and was never followed by a fix
   // push or such an answer keeps the PR on the work list (Codex finding on b9a0da0).
-  // The newest is the one posted last (`created_at`): the last edit only decides whether a comment
-  // counts as after the head, so an older clean comment edited later never hides a newer review that
-  // leaves a finding open (review run 13 on 272d695).
-  const newestReview = reviews.filter((c) => reviewTime(c) > head).sort((x, y) => (t(y.created_at) - t(x.created_at)) || (reviewTime(y) - reviewTime(x)))[0];
-  const reviewDone = Boolean(newestReview) && reviewLeavesNothingOpen(newestReview.body || '');
+  // `updated_at` doesn't say which part of a comment changed, so no one time order finds the newest
+  // run: a clean comment edited later can hide a newer one's open finding (review run 13 on 272d695),
+  // and an open run appended to an older comment can be hidden by a clean one posted in between (run
+  // 14 on 9554376). The loop is done only when both the newest by when it was posted and the newest by
+  // its last edit leave nothing open; when they differ the PR stays off the list, never listed wrongly.
+  const afterHead = reviews.filter((c) => reviewTime(c) > head);
+  const newestBy = (key) => [...afterHead].sort((x, y) => (key(y) - key(x)) || (reviewTime(y) - reviewTime(x)))[0];
+  const newestPosted = newestBy((c) => t(c.created_at));
+  const newestEdited = newestBy(reviewTime);
+  const reviewDone = Boolean(newestPosted) && reviewLeavesNothingOpen(newestPosted.body || '') && reviewLeavesNothingOpen(newestEdited.body || '');
   // Step 0 e: only an agent account's push or comment makes a PR "active"; a comment by ABlueAI is
   // Blue's go-ahead, not a reason to skip it, and a Codex review is not a worker on it (Mako main,
   // 2026-12-23). The head's arrival counts as an agent push: every PR here is an agent PR.

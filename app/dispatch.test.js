@@ -84,6 +84,11 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(!d.facts(hexPr({ checks: late, comments: [cleanOlderEdited, openNewer] }), NOW).reviewDone, 'an older clean comment edited after a newer one that leaves a MEDIUM open never hides that MEDIUM');
   assert(!d.facts(hexPr({ checks: late, comments: [openNewer, cleanOlderEdited] }), NOW).reviewDone, 'the same, whatever order the comments are listed in');
   assert(d.facts(hexPr({ checks: late, comments: [{ ...openNewer, created_at: ago(25) }, cleanOlderEdited] }), NOW).reviewDone, 'a clean comment posted after the one with the MEDIUM still closes the loop');
+  // Review run 14 on 9554376: an open run naming the head appended (5 minutes ago) to a comment posted
+  // before the head arrived, and a clean comment naming the head posted in between (15 minutes ago).
+  const openAppended = { ...review(60), created_at: ago(60), updated_at: ago(5), body: `## Independent review (Opus)\n\n### pr-reviewer, run 1\n\nReviewed head: ${OLD}\n\nVerdict: no findings\n\n### pr-reviewer, run 3\n\nReviewed head: ${HEX}\n\nVerdict: 1 finding (0 critical, 0 high, 1 medium)` };
+  assert(!d.facts(hexPr({ checks: late, comments: [openAppended, named(15, HEX)] }), NOW).reviewDone, 'a clean comment posted between never hides an open run appended later to an older comment');
+  assert(!d.facts(hexPr({ checks: late, comments: [named(15, HEX), openAppended] }), NOW).reviewDone, 'the same, whatever order the comments are listed in');
   assert(!d.mergeList({ open: [pr(2, { checks: late, comments: [review(60)], reactions: [thumb(60)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 2), 'a head pushed after the old passes is not on the Merge list');
   assert(d.mergeList({ open: [pr(3, { checks: late, comments: [review(10)], reactions: [thumb(10)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 3), 'the same PR with its passes after the push is on the Merge list');
   // Codex finding on 1de379a: CI re-run on the same head after its reviews. The latest runs started
