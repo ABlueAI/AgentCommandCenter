@@ -67,7 +67,7 @@ eq(S.convoImgs, 0, 'no element is made from a record\'s text');
 eq(S.convoXss, false, 'no script ran from a record\'s text');
 assert(convo[2] && /pane-a: no receipt/.test(convo[2].text), 'a missing receipt is shown');
 assert(convo[3] && /1 log record couldn't be read/.test(convo[3].text), 'a line the reader could not parse is counted, never dropped');
-assert(/^Shape B3 \(Heavy\) loaded/.test(S.sharkNote || ''), `the shark's shape file loads in the real app (got ${JSON.stringify(S.sharkNote)})`);
+assert(/^The shark is ready/.test(S.sharkNote || ''), `the shark's shape file loads in the real app (got ${JSON.stringify(S.sharkNote)})`);
 eq((S.paneIds || []).length, 3, 'three panes started');
 const nodes = S.nodes || [];
 eq(nodes.length, 3, 'one node per live pane');
@@ -150,6 +150,15 @@ if (windowLive && S.reducedMotion === true) {
 }
 eq(S.sharkFramesHidden, 0, 'on another tab it draws nothing');
 eq(S.sharkRunningHidden, false, 'and its clock is stopped');
+// Issue #906, with motion forced on (emulated) so the clock is running when main says "away".
+eq(S.awayMotionOn, true, 'issue #906: motion forced on (emulated) for the minimize check');
+if (windowLive) eq(S.sharkRunningBeforeAway, true, 'issue #906: with motion on, the clock runs before the minimize');
+eq(S.sharkFramesAway, 0, 'issue #906: with main saying the window is minimized, it draws nothing');
+eq(S.sharkRunningAway, false, 'issue #906: and its clock is stopped');
+if (windowLive) {
+  eq(S.sharkRunningBack, true, 'issue #906: restored, it runs again');
+  assert(S.sharkFramesBack >= 1, `issue #906: restored, it draws again (${S.sharkFramesBack} frames in 0.3 s)`);
+}
 eq(S.sharkPausedWithView, true, 'the stage\'s Pause freezes the shark too');
 eq(S.stillReduced, true, 'reduced motion forced on (emulated) for the resize check');
 if (windowLive) {
