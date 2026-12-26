@@ -2512,6 +2512,10 @@ function startBrainStage() {
       // Open pane shows the pane itself: the control room's Terminals view, its docked tab brought
       // forward or another maximized pane restored, then focus (the aquarium's reveal path).
       onOpenPane: (id) => aquariumRevealPane(id, 'brain-open'),
+      // S18: a "Ready to merge" row opens its PR on GitHub, through open-external's URL check.
+      onOpenReadyPr: (n) => (Number.isInteger(n) && n > 0
+        ? cc.openExternal(`https://github.com/ABlueAI/AgentCommandCenter/pull/${n}`)
+        : { ok: false, reason: 'bad-pr-number' }),
       // S82: the shark opens "What Mako knows" (V9); brain-stage.js calls this on Blue's click only.
       onShark: () => knowsToggle(),
       // The stage view picker (the shark, stars and glow, or stars only): redraw a running shark at
@@ -2597,7 +2601,8 @@ function brainRightRefresh() {
   if (!brainStage || typeof brainStage.setRight !== 'function' || brainRightBusy) return;
   const refused = (reason) => ({ ok: true,
     brief: { state: 'error', reason, detail: '' },
-    merges: { ok: false, reason, total: 0, items: [], sources: {} } });
+    merges: { ok: false, reason, total: 0, items: [], sources: {} },
+    ready: { ok: false, at: null, total: 0, items: [], reason } });
   if (typeof cc.brainRightRead !== 'function') { brainStage.setRight(refused('right-module-missing')); return; }
   brainRightBusy = true;
   Promise.resolve().then(() => cc.brainRightRead())

@@ -203,6 +203,7 @@ const { createTopics } = require('./composer/topics');
 const { createKnowsIpc } = require('./composer/knows-ipc');
 const { createDailyNotes, readUsageFile } = require('./composer/daily-notes');
 const { createBrainRight } = require('./brain-right');
+const { createBrainReady } = require('./brain-ready');
 const { createMergeHistoryStore } = require('./merge-history');
 let stopDailyNotes = null; // S84: set when the jobs' check starts (app.whenReady below)
 const sessionResume = require('./session-resume');
@@ -3109,7 +3110,8 @@ ipcMain.handle('topics-phrase', (e, text) => knowsIpc.handlePhrase(e, text));
 // minutes, GitHub's public API with no token; the merges are kept in S62's store (merge-history.js)
 // beneath userData, so the list works with gh signed out and survives a restart.
 let brainRight = null;
-handleTrustedIpc('brain-right-read', () => {
+let brainReady = null;
+handleTrustedIpc('brain-right-read', async () => {
   if (!brainRight) {
     brainRight = createBrainRight({
       fs,
@@ -3126,7 +3128,20 @@ handleTrustedIpc('brain-right-read', () => {
       log: (line) => console.log(line),
     });
   }
-  return brainRight.read();
+  // S18: the PRs ready to merge (brain-ready.js), from GitHub's public API with no token, at most
+  // every 10 minutes; PR state and labels only, never a PR's body. A read that fails is named in
+  // the list's own answer and never stops the brief or the merges; the reply waits for it (at most
+  // the fetch's 20 s limit a page), as it already waits for git and the merges' GitHub read.
+  if (!brainReady) brainReady = createBrainReady({ fetch: globalThis.fetch, log: (line) => console.log(line) });
+  const [right, ready] = await Promise.all([
+    brainRight.read(),
+    brainReady.read().catch((e) => {
+      const kind = String((e && e.name) || 'Error').replace(/[^A-Za-z]/g, '').slice(0, 40);
+      console.log(`[brain] REFUSED: the PRs ready to merge could not be read (internal-error: ${kind})`);
+      return { ok: false, at: null, total: 0, items: [], reason: `internal-error (${kind})` };
+    }),
+  ]);
+  return Object.assign({}, right, { ready });
 });
 
 // ---- IPC: ABlueAgent GitHub token (S06; safeStorage, same rules as the Gemini key) ---------------
