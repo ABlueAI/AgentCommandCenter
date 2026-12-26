@@ -611,7 +611,9 @@ public text gives a finding's title and severity only, and a fix PR carries a ne
 2026-11-21). PR #171's alert is accepted as the 1.1 fix for "only the main
 account may approve". The GitHub App is the primary identity for local panes and `ABlueAgent` for
 cloud sessions (PR #171); Blue says the App exists (2026-11-15). The account fix (checklist steps 35,
-then 49) follows PR #170. The plan board is paused until after 1.1; the plan sync keeps opening and
+then 49) no longer waits for PR #170: step 35 was ticked on 2026-12-23 (PR #735), and step 49 has
+only its proof check left (BLUE-CHECKLIST.md). #170's own work, S35, comes back after the 1.1
+release as a fresh PR (Blue, 2026-12-26; "Month two and later"). The plan board is paused until after 1.1; the plan sync keeps opening and
 updating the session issues (Blue, 2026-11-17: "let them sync"), with no other board work. The PR-reviewer research verdict
 stands (keep `pr-reviewer`; pattern-mine pr-agent and Anthropic's review plugins; no key, no
 spending). The token audit (step 17) is the last step before release (S59).
@@ -1530,6 +1532,10 @@ should the Composer take over the main chat's role? Ask Blue in 1.2 with an opin
 practice (D-165; Blue, 2026-12-21: "put it in 1.2 and bring it up as a question then as well") ·
 a queue tracker · persistent agents as creatures · a bare preset · Apache-2.0 (maybe at Mako 2.0; MIT
 for now) · ghost mode · a quiet-hours schedule · Agent Reach · TokenEconomizer · Laya as a 1.2 trial ·
+S35, the agent panes' own GitHub identity (`mako-token`, a `gh` shim and App mode, once proposed in
+PR #170), after the 1.1 release as a fresh PR, not a revival of #170's branch (Blue, 2026-12-26, on
+#544: "#170: after the 1.1 release, as a fresh PR. Record that in the plan."; #170 closed unmerged
+that day with its branch kept) ·
 phone updates from Mako · phone access to Mako (Blue, 2026-12-03: "yes" to "phone access in 1.2"; queued, not built) · daily security upkeep · the Private pane, 1.2's headline (Local, Redacted
 and Normal modes, with local AI on the RTX 5080), which "Incognito" folds into · Codex as a builder
 target · racing lanes (Blue, 2026-11-21) · Dependabot's routine version-update PRs and the
@@ -1632,3 +1638,4 @@ does both) · Vibe Kanban (removed in 1.0).
 - 2026-12-22 (PR #735, Worker D's plan-row audit, D-168; proposed, pending Blue): on Blue's word on #674 (2026-12-22: "Treat a plan row marked IN PROGRESS whose PR has merged or closed, with no open PR, as ready for its unfinished Done-when parts: build them in a new PR, or mark the row DONE with evidence"), S14 and S40 are `DONE`; S34 is `DONE` once #736 recorded Blue's verdict (merged 2026-12-22); S04 stays `IN PROGRESS`. S03, S05, S06, S13 and S31 are `DONE` too: Blue did their checklist steps weeks ago, and Mako main relayed the results on 2026-12-23 from his words and a check on his PC (step 23 passed 2026-11-08, step 31 by 2026-11-03, Blue's part of step 25 on 2026-11-02 with the board's sync verified by worker D on 2026-12-23, step 35's token and identity checks on 2026-10-29, its other parts closed under D-095; step 24 is optional and holds nothing). The evidence is in PR #735's table.
 - 2026-12-22 (PR #738; proposed, pending Blue): worker E's audit of its rows (Blue, 2026-12-22, on #674: "build them in a new PR, or mark the row DONE with evidence"). S69 becomes `DONE (#302)` with checks A to D; its "Done when" notes that check E (fp-check) was removed by #586 after it lost its measured test (issue #552). S62 and S18 keep their status on `main` (corrected 2026-12-23): when the audit ran, no app file loaded `app/merge-history.js` and the brain tab said the brief and the merged-PR history were to come; #769 (merged 2026-12-23) has since wired both, and a later audit judges the two rows. S98's Needs now name all three S80 PRs (#733 is part 1 of 3), and its region count allows empty regions. S20, S47 and S74 stay as they are; the PR lists what each still needs. No other row changes.
 - 2026-12-24 (PR #837; proposed, pending Blue): the stage view picker joins 1.1 inside S18, the brain tab (Blue, 2026-12-23: "yes to Q38, Q39, Q40"). S18's row names it; "Mako 1.1 scope" lists it under "Added after the freeze"; the 1.2-queue still shark keeps no off switch of its own. No row is added and the session counts don't change.
+- 2026-12-26 (PR #1040; proposed, pending Blue): records Blue's answer on #544 (2026-12-26: "#170: after the 1.1 release, as a fresh PR. Record that in the plan."). The 1.2 queue ("Month two and later") gains S35, the agent panes' own GitHub identity from closed PR #170, as a fresh PR after the 1.1 release; the scope section's note that the account fix follows PR #170 now says it no longer waits for #170 (checklist step 35 ticked 2026-12-23, step 49 at its proof check) and that S35 comes back after the release. No row, status or count changes (S35 was never a row on `main`).
