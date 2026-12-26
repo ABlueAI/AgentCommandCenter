@@ -138,12 +138,22 @@
   const UNVERIFIED_READY_TITLE = 'Pane status is active on a Claude Code version newer than the last one '
     + 'tested with Mako. Status is shown; if badges look wrong, report it. Choose Remove to uninstall the Claude Code hooks.';
 
+  // Main couldn't read its own installation id at start-up, even after trying for about a second
+  // (app/pane-status-install-id.js, ID_UNREADABLE). Nothing is broken on disk and nothing was
+  // changed, so the general "unreadable" text, which sends Blue to hand recovery, is the wrong help.
+  const ID_UNREADABLE_DETAIL = 'install-id-unreadable';
+  const ID_UNREADABLE_TITLE = 'Mako could not read its own pane-status id file at start-up (Windows may have '
+    + 'held it for a moment), so Claude status is off for this run and nothing was changed. Restart Mako. '
+    + "Don't edit, move or delete any file by hand.";
+
   /** PURE. Given a setup state from main, produce the toolbar control's appearance. */
   function describeSetup(setup) {
     const s = setup || {};
     const key = Object.prototype.hasOwnProperty.call(SETUP_TEXT, s.state) ? s.state : 'disabled';
     const base = SETUP_TEXT[key];
-    const baseTitle = key === 'ready' && s.detail === 'version-unverified' ? UNVERIFIED_READY_TITLE : base.title;
+    const baseTitle = key === 'ready' && s.detail === 'version-unverified' ? UNVERIFIED_READY_TITLE
+      : key === 'malformed' && s.detail === ID_UNREADABLE_DETAIL ? ID_UNREADABLE_TITLE
+        : base.title;
     // A detail is a bounded constant from main; it is appended so a person can quote it into the
     // recovery document without hunting through logs.
     const title = s.detail ? `${baseTitle} (${s.detail})` : baseTitle;

@@ -22,7 +22,7 @@ let k = 0;
 const randomHex = () => (++k).toString(16).padStart(32, 'b');
 function run(fsx) {
   const lines = [];
-  const res = resolveInstallId({ fs: fsx || fs, path, userDataPath: dir, pattern: INSTALL_ID_PATTERN, randomHex, log: (l, kind) => lines.push({ l, kind }) });
+  const res = resolveInstallId({ fs: fsx || fs, path, userDataPath: dir, pattern: INSTALL_ID_PATTERN, randomHex, log: (l, kind) => lines.push({ l, kind }), sleep: () => {} });
   return { res, lines };
 }
 
@@ -61,6 +61,60 @@ for (const code of ['EBUSY', 'EPERM', 'EACCES', 'EIO']) {
   assert(writes === 0 && fs.readFileSync(idPath, 'utf8').trim() === REAL, `${code}: the saved id is not overwritten (it was before)`);
   assert(res.source === 'temporary' && res.id !== REAL && INSTALL_ID_PATTERN.test(res.id), `${code}: this run gets a temporary id`);
   assert(lines.length === 1 && lines[0].kind === 'error' && lines[0].l.includes(`(${code})`) && /left it as it is/.test(lines[0].l), `${code}: the log names the code and says the file was left alone`);
+}
+
+// A brief Windows lock at start-up (a virus scanner holding the file for a moment): the read is tried
+// again for about a second, so the real id is kept and pane status stays on for the run.
+{
+  fs.writeFileSync(idPath, REAL + '\n');
+  const wrapped = Object.create(fs);
+  let reads = 0;
+  wrapped.readFileSync = (...a) => {
+    reads += 1;
+    if (reads <= 2) throw Object.assign(new Error('held'), { code: 'EBUSY' });
+    return fs.readFileSync(...a);
+  };
+  const waits = [];
+  const lines = [];
+  const res = resolveInstallId({ fs: wrapped, path, userDataPath: dir, pattern: INSTALL_ID_PATTERN, randomHex, log: (l, kind) => lines.push({ l, kind }), sleep: (ms) => waits.push(ms) });
+  assert(res.id === REAL && res.source === 'file', 'a lock that clears within the retries: the real id is read, not a temporary one');
+  assert(reads === 3 && waits.length === 2, 'it waited between the tries and stopped trying once the read worked');
+  assert(lines.length === 1 && lines[0].kind === 'routine' && /on try 3/.test(lines[0].l) && lines[0].l.includes('(EBUSY)'), 'Logs says the read worked on a later try, with the code');
+}
+
+// A lock that never clears: about a second of tries in all, then the run's pane status is off.
+{
+  fs.writeFileSync(idPath, REAL + '\n');
+  const wrapped = Object.create(fs);
+  let reads = 0;
+  wrapped.readFileSync = () => { reads += 1; throw Object.assign(new Error('held'), { code: 'EBUSY' }); };
+  wrapped.writeFileSync = () => { throw new Error('must not write'); };
+  const waits = [];
+  const lines = [];
+  const res = resolveInstallId({ fs: wrapped, path, userDataPath: dir, pattern: INSTALL_ID_PATTERN, randomHex, log: (l, kind) => lines.push({ l, kind }), sleep: (ms) => waits.push(ms) });
+  const total = waits.reduce((a, b) => a + b, 0);
+  assert(res.source === 'temporary' && reads === waits.length + 1, 'a lock that stays: every try fails, then a temporary id');
+  assert(total >= 900 && total <= 1200, `the tries span about a second (${total} ms)`);
+  assert(lines.length === 1 && /Restart Mako/.test(lines[0].l) && /by hand/.test(lines[0].l), 'the log says to restart Mako and to change nothing by hand');
+}
+
+// A missing file is not retried: there is nothing to wait for.
+{
+  fs.rmSync(idPath, { force: true });
+  const waits = [];
+  const res = resolveInstallId({ fs, path, userDataPath: dir, pattern: INSTALL_ID_PATTERN, randomHex, log: () => {}, sleep: (ms) => waits.push(ms) });
+  assert(res.source === 'minted-missing' && waits.length === 0, 'a missing file is made at once, with no waiting');
+}
+
+// With no sleep passed in, the real wait is used, and it really waits.
+{
+  fs.writeFileSync(idPath, REAL + '\n');
+  const wrapped = Object.create(fs);
+  let reads = 0;
+  wrapped.readFileSync = (...a) => { reads += 1; if (reads === 1) throw Object.assign(new Error('held'), { code: 'EPERM' }); return fs.readFileSync(...a); };
+  const t0 = Date.now();
+  const res = resolveInstallId({ fs: wrapped, path, userDataPath: dir, pattern: INSTALL_ID_PATTERN, randomHex, log: () => {} });
+  assert(res.id === REAL && Date.now() - t0 >= 40, 'the default wait pauses before the next try');
 }
 
 // A new id that can't be saved: still returned, and logged.

@@ -427,7 +427,7 @@ function pullGuarded(vault) {
     const abort = git(vault, ['rebase', '--abort']);
     const left = abort.status === 0 ? '' : ` The rebase could not be aborted either (${firstLine(abort.stderr)}); run "git rebase --abort" in the vault.`;
     // To resolve it by hand, Blue rebases onto the same checked commit, never a fresh pull (#808).
-    throw Object.assign(new Error(`git pull failed (nothing was forced; the commit stays local): ${firstLine(rebase.stderr || rebase.stdout)}.${left} To resolve it by hand, run "git rebase --autostash ${checked}" in the vault (the commit every guard passed), keep the right side and finish with "git rebase --continue".`), { stage: 'pull', checked });
+    throw Object.assign(new Error(`git pull failed (nothing was forced; the commit stays local): ${firstLine(rebase.stderr || rebase.stdout)}.${left} To resolve it by hand, run "git rebase --autostash ${checked}" in the vault (the commit every guard passed), fix the conflict markers in each file it names, run "git add" on each fixed file, and finish with "git rebase --continue".`), { stage: 'pull', checked });
   }
   refuseUnmerged(vault, 'Pulled, but putting back the uncommitted changes conflicted (Git keeps them in its stash)');
   return true;

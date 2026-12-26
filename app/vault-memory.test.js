@@ -1938,6 +1938,21 @@ test('#808: a conflicting pull names the checked commit for the hand step, never
   assert.ok(m, r.err);
   assert.equal(m[1], git(v.bare, 'rev-parse', 'main'));
   assert.doesNotMatch(r.err, /git pull --rebase/);
+  // The hand step's own commands, in its order, finish the rebase: "git rebase --continue" refuses
+  // until the fixed file is marked with "git add", so the step must name it before --continue.
+  const addAt = r.err.indexOf('"git add"');
+  const continueAt = r.err.indexOf('"git rebase --continue"');
+  assert.ok(addAt !== -1 && continueAt > addAt, r.err);
+  const file = path.join(v.vault, 'Mako', 'Shared', 'README.md');
+  const id = ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'core.editor=true'];
+  assert.notEqual(spawnSync('git', [...id, 'rebase', '--autostash', m[1]], { cwd: v.vault, encoding: 'utf8' }).status, 0, 'the hand step\'s rebase stops on the conflict');
+  fs.writeFileSync(file, 'theirs and mine\n');
+  const early = spawnSync('git', [...id, 'rebase', '--continue'], { cwd: v.vault, encoding: 'utf8' });
+  assert.notEqual(early.status, 0, 'without "git add", --continue refuses (the step this message lacked)');
+  git(v.vault, 'add', 'Mako/Shared/README.md');
+  const cont = spawnSync('git', [...id, 'rebase', '--continue'], { cwd: v.vault, encoding: 'utf8' });
+  assert.equal(cont.status, 0, cont.stderr);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'theirs and mine\n');
 });
 
 // Issue #913: a failed listing of the tracked files keeps git's reason, so the refusals that read it
