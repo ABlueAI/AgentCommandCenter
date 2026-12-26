@@ -911,6 +911,106 @@ const SCENARIOS = [
       ctx.check('stable: no [main error] line in Logs beyond the token warning', sErrs.length === 0, sErrs.join(' | '));
     },
   },
+  // S74 (worker B's queue, 2026-12-24: something Blue clicks often that no test clicks; builder's
+  // reading, not Blue's words): typing to a pane. No cut-check scenario typed into a pane before
+  // (dictation stops at "recording", claude-panes-stub only opens and closes panes), and brain-tab.js
+  // types a shell line only to find its word, checking no output and no agent's pane. Here a + Shell pane gets a PowerShell line by
+  // real key presses, and only the shell running it prints its joined result; an agent's Claude pane
+  // (the stub) gets a line typed, and the stub's own record of what reached its input must hold that
+  // line exactly once. Each pane is then closed with its ✕: it leaves the page, and the Claude pane's
+  // session is recorded as closed. Not covered: a real Claude answering (no sign-in on a runner).
+  {
+    id: 'type-to-a-pane',
+    steps: [],
+    rows: ['S74'],
+    skipReason: () => (process.platform === 'win32' ? null : 'needs Windows: a pane runs Windows PowerShell, and the typed line is a PowerShell command'),
+    title: 'typing to a pane by real key presses: a + Shell pane runs the typed line, an agent\'s Claude pane (the stub) receives it once, and each closes with its ✕ (S74)',
+    async run(ctx) {
+      const calls = ctx.installClaudeStub();
+      const main = ctx.repo('alpha');
+      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: main });
+      const repo = ctx.agentWorktree(main, 'e2e-typing');
+      const memory = path.join(ctx.userData(), 'session-memory.json');
+      const records = () => (fs.existsSync(memory) ? ctx.readJson(memory).records : []);
+      // The typed command never contains its own output: only PowerShell joining the parts prints it.
+      const SHELL_LINE = "Write-Output ('mako-e2e-' + 'typed-' + (6000 + 1234))";
+      const SHELL_OUTPUT = 'mako-e2e-typed-7234';
+      const AGENT_LINE = 'hello from the typing check 7731';
+      const until = async (pred, ms) => {
+        const end = Date.now() + (ms || STEP_MS);
+        let v;
+        while (!(v = await pred()) && Date.now() < end) await new Promise((r) => setTimeout(r, 200));
+        return v;
+      };
+      const m = await ctx.launch();
+      // xterm draws on a canvas, so each pane's text is read from its own buffer (as screen-fixes.js does);
+      // a long line that wraps onto the next rows (isWrapped) is joined back into one line.
+      const paneLines = () => m.page.evaluate(() => [...terms.values()].map((t) => {
+        const b = t && t.term && t.term.buffer && t.term.buffer.active;
+        const out = [];
+        if (!b) return out;
+        for (let i = 0; i < b.length; i += 1) {
+          const l = b.getLine(i);
+          if (!l) continue;
+          const next = b.getLine(i + 1);
+          const text = l.translateToString(!(next && next.isWrapped));
+          if (l.isWrapped && out.length) out[out.length - 1] += text; else out.push(text);
+        }
+        return out;
+      }));
+      const shows = async (test) => (await paneLines()).some((ls) => ls.some(test));
+      const panes = () => m.page.$$eval('#terminalGrid .term-pane, #terminalDock .term-pane', (ns) => ns.length);
+      const typeInto = async (text) => {
+        await m.page.click('#terminalGrid .xterm, #terminalDock .xterm');
+        await m.page.keyboard.type(text, { delay: 15 });
+        await m.page.keyboard.press('Enter');
+      };
+      const seen = async () => JSON.stringify(await paneLines()).slice(-600);
+
+      // 1. A + Shell pane: wait for PowerShell's prompt, type the line, and see its result.
+      await openView(m, 'terminals');
+      await m.page.click('#newTermShell');
+      const prompt = await until(() => shows((l) => /^PS .*>/.test(l)), 45000);
+      if (!ctx.check('a + Shell pane opened and PowerShell showed its prompt', !!prompt, await seen())) return;
+      await typeInto(SHELL_LINE);
+      const ran = await until(() => shows((l) => l.trim() === SHELL_OUTPUT));
+      ctx.check(`the shell ran the typed line: "${SHELL_OUTPUT}" is printed on a line of its own`, !!ran, await seen());
+      ctx.check('the line reached the shell as typed (it shows after the prompt)', await shows((l) => /^PS .*>/.test(l) && l.includes(SHELL_LINE)), await seen());
+      await m.page.click('#terminalGrid .term-pane .x, #terminalDock .term-pane .x');
+      ctx.check('its ✕ closes the shell pane', !!(await until(async () => (await panes()) === 0)), `${await panes()} pane(s)`);
+
+      // 2. The agent's Claude pane (the stub claude): type a line and see the stub receive it once.
+      await openView(m, 'agents');
+      const before = calls().length;
+      await m.page.click('#agentGrid [data-act="claude"]');
+      const call = (await until(async () => calls().length > before)) ? calls()[before] : null;
+      if (!ctx.check('the agent\'s Claude button started the stub claude in its worktree', !!call && samePath(call.cwd, repo), JSON.stringify(call))) return;
+      const i = call.argv.indexOf('--session-id');
+      const sid = i >= 0 ? call.argv[i + 1] : null;
+      await openView(m, 'terminals');
+      const up = await until(() => shows((l) => l.includes('mako-e2e claude stub ready')), 45000);
+      if (!ctx.check('the Claude pane shows the stub running', !!up, await seen())) return;
+      await typeInto(AGENT_LINE);
+      const got = await until(async () => calls.typed().some((t) => t.text === AGENT_LINE));
+      ctx.check(`the stub received "${AGENT_LINE}" on its input`, !!got, JSON.stringify(calls.typed()));
+      ctx.check('the pane shows the stub\'s answer', !!(await until(() => shows((l) => l.includes(`stub got "${AGENT_LINE}"`)))), await seen());
+      // Read again after the answer, so a repeated key that lands a moment later is counted too.
+      ctx.check('it received that line once and nothing else (no lost or repeated keys)',
+        JSON.stringify(calls.typed().map((t) => t.text)) === JSON.stringify([AGENT_LINE]), JSON.stringify(calls.typed()));
+      await m.page.click('#terminalGrid .term-pane .x, #terminalDock .term-pane .x');
+      ctx.check('its ✕ closes the Claude pane', !!(await until(async () => (await panes()) === 0)), `${await panes()} pane(s)`);
+      const closed = await until(async () => records().find((r) => r.sessionId === sid && r.stoppedAt !== null));
+      ctx.check('session-memory.json records the Claude pane as closed', !!closed && closed.stopReason === 'closed', JSON.stringify(closed || records()));
+      ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
+      // A test profile holds no ABlueAgent token, so the agent's Claude pane warns once, as in
+      // claude-panes-stub; that one line is expected, and any other [main error] line fails.
+      const NO_TOKEN = /^\[main error\] Agent pane started WITHOUT the ABlueAgent token: /;
+      const warned = ((await m.log()).match(/Agent pane started WITHOUT the ABlueAgent token/g) || []).length;
+      ctx.check('Logs warn once that the agent pane has no ABlueAgent token (none in a test profile)', warned === 1, `${warned} time(s)`);
+      const errs = await mainErrors(m, [NO_TOKEN]);
+      ctx.check('no other [main error] line in Logs (beyond the ones the harness expects)', errs.length === 0, errs.join(' | '));
+    },
+  },
   {
     // Issue #388: the one part of cut step 73 a runner can do. Step 73 asked Blue to "close its pane
     // while it is downloading" and check "that no mako-claude-video- folder is left in %TEMP%". The

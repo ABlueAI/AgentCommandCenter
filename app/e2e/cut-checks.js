@@ -187,7 +187,11 @@ function createContext(id, root, opts) {
       for (const f of files) fs.copyFileSync(path.join(stubs, f), path.join(paths.bin, f));
       if (process.platform !== 'win32') fs.chmodSync(path.join(paths.bin, 'claude'), 0o755);
       claudeLog = path.join(paths.root, 'claude-stub.log');
-      return () => (fs.existsSync(claudeLog) ? fs.readFileSync(claudeLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+      const lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+      const calls = () => lines(claudeLog);
+      // The lines typed into a stub pane (claude-stub.js keeps them in its log's .typed twin).
+      calls.typed = () => lines(`${claudeLog}.typed`);
+      return calls;
     },
     // Launch Mako. instance: 'dev' (default) or 'stable'. Resolves once the boot title shows.
     async launch(o) {
