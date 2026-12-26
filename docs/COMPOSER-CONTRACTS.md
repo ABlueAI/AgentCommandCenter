@@ -393,6 +393,13 @@ fourth argument (`laneRequestId`); main builds the launch from its own copy (`co
 hook in its `--settings`. Each lane starts in its own git worktree, made by `makeLaneWorktree` in
 main through the New agent dialog's own path (`makeAgentWorktree`), so it shows in the agent list as
 "Composer lane <id>"; a worktree that can't be made refuses the lane as `lane-worktree-failed`.
+Its branch starts from the remote's default branch fetched at that moment, never from the local
+copy (`composer/lane-base.js`, S80 part 2c (e)): main asks `origin` which branch is its default,
+fetches it, and passes the fetched commit's id to `new-agent.ps1` as `-Base`. A remote that can't be
+read or fetched, or names no default branch, refuses the lane as `lane-worktree-failed`, and Logs
+name the reason (`lane-base-remote-unreadable`, `lane-base-no-default-branch`,
+`lane-base-fetch-failed` or `lane-base-unreadable`) with git's own words; it never falls back to the
+local branch or a guessed `main`.
 Making it is awaited and may outlast the request's 60 s expiry, so main checks the request again
 (`lanes.live`) before the spawn: an expired one starts no pane (`lane-request-expired`), and Logs
 name the worktree it left, which stays in the agent list.

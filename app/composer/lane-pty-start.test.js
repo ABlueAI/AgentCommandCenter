@@ -406,7 +406,13 @@ function rig(o) {
         launcherAuthorizer: { authorize: (repo, opts) => { calls.push(['authorize', repo, opts]); return o.auth || { ok: true, dir: ROOT }; } },
         validateDisplayName: (n) => (o.nameOk === false ? { ok: false } : { ok: true, name: n }),
         makeAgentWorktree: async (repo, meta, refuse) => { calls.push(['make', repo, meta, typeof refuse]); return typeof o.made === 'function' ? o.made(refuse) : o.made; },
-        refuseLaunch: (label, reason, detail) => ({ ok: false, error: reason, detail }),
+        refuseLaunch: (label, reason, detail) => { calls.push(['refuseLaunch', label, reason, detail]); return { ok: false, error: reason, detail }; },
+        // S80 part 2c (e): the fresh base, with git stubbed (lane-base.test.js tests freshBase itself).
+        freshLaneBase: async (run) => { calls.push(['freshBase', typeof run]); return o.fresh || { ok: true, branch: 'main', commit: 'a'.repeat(40) }; },
+        runHelper: async () => '',
+        boundedDetail: (t) => String(t || ''),
+        tlog: (line) => calls.push(['tlog', line]),
+        process: { env: {} },
       };
       vm.runInNewContext(main.slice(from, until) + '\nthis.makeLaneWorktree = makeLaneWorktree;', ctx, { filename: 'main.js' });
       return { fn: ctx.makeLaneWorktree, calls };
@@ -424,7 +430,14 @@ function rig(o) {
     const make = good.calls.find((c) => c[0] === 'make');
     assert.deepEqual(j(good.calls.find((c) => c[0] === 'authorize')[2]), { repoRootsOnly: true });
     assert.deepEqual(make[1], { ok: true, dir: ROOT }, 'the authorized repository is what is made from');
-    assert.deepEqual(j(make[2]), { name: 'Composer lane l1', taskText: null, provider: 'claude' });
+    assert.deepEqual(j(make[2]), { name: 'Composer lane l1', taskText: null, provider: 'claude', base: 'a'.repeat(40) });
+    assert.ok(good.calls.findIndex((c) => c[0] === 'freshBase') < good.calls.findIndex((c) => c[0] === 'make'), 'the base is fetched first');
+    assert.ok(good.calls.some((c) => c[0] === 'tlog' && /lane l1 starts from origin\/main at a{12}$/.test(c[1])), 'the base is named in Logs');
+    // S80 part 2c (e): a remote that can't be fetched refuses the lane, visibly, and makes nothing.
+    const stale = run({ fresh: { ok: false, reason: 'lane-base-fetch-failed', detail: 'fatal: offline' } });
+    assert.deepEqual(j(await stale.fn(ROOT, { lane_id: 'l1' })), { ok: false, reason: 'lane-base-fetch-failed' });
+    assert.ok(!stale.calls.some((c) => c[0] === 'make'), 'no worktree from a stale copy');
+    assert.deepEqual(stale.calls.find((c) => c[0] === 'refuseLaunch'), ['refuseLaunch', 'Composer lane worktree', 'lane-base-fetch-failed', 'fatal: offline']);
     assert.equal(make[3], 'function');
     const unnamed = run({ nameOk: false, made: { ok: true, worktree: 'W' } });
     await unnamed.fn(ROOT, { lane_id: 'l1' });

@@ -211,6 +211,7 @@ const safePhraseMod = require('./composer/safe-phrase');
 const { createHelloVerifier } = require('./composer/windows-hello');
 const { createLaneLauncher } = require('./composer/lane-launch');
 const { createLanePtyStart } = require('./composer/lane-pty-start');
+const { freshBase: freshLaneBase, isCommitId } = require('./composer/lane-base');
 const { createLanePaneCalls } = require('./composer/lane-pane-calls');
 const { laneReceiptLaunch, laneWriteHookSettings, withStopHook, withPreToolUseHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
 const { MCP_CONFIG_ENV: LANE_MCP_CONFIG_ENV } = require('./composer/ask-wiring');
@@ -2033,7 +2034,11 @@ ipcMain.handle('new-agent', async (e, req) => {
 // a Composer lane's pane (S80 part 2b, makeLaneWorktree below), so both get the same generated id,
 // Mako's own worktree folder, new-agent.ps1, the check against `git worktree list` and a record.
 // `repo` is launcherAuthorizer's answer for a repository root; `refuse(reason, detail)` answers.
-async function makeAgentWorktree(repo, { name, taskText, provider }, refuse) {
+async function makeAgentWorktree(repo, { name, taskText, provider, base }, refuse) {
+  // S80 part 2c (e): a Composer lane passes the commit it starts from (composer/lane-base.js); the
+  // New agent dialog passes none, so new-agent.ps1 keeps its own default. Only a full commit id is
+  // handed on, so nothing else ever reaches the script as -Base.
+  if (base !== undefined && !isCommitId(base)) return refuse('worktree-base-invalid');
   const id = agentStorage.makeAgentId();
   const taskCheck = validateTask(id);
   if (!taskCheck.ok || !agentStorage.isAgentId(id)) return refuse(`internal error: generated id refused (${taskCheck.error || 'bad id'}).`);
@@ -2054,6 +2059,7 @@ async function makeAgentWorktree(repo, { name, taskText, provider }, refuse) {
   try {
     await runHelper('powershell', [
       '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', id, '-WorktreePath', worktree, '-GitExe', helpers.path('git'),
+      ...(base !== undefined ? ['-Base', base] : []),
     ], { cwd: repo.dir, windowsHide: true });
   } catch (error) {
     return refuse('worktree-creation-failed',
@@ -3491,8 +3497,17 @@ async function makeLaneWorktree(repoDir, fields) {
   if (!known.ok) return { ok: false, reason: known.code || 'unknown-repo' };
   const repo = launcherAuthorizer.authorize(known.repo, { repoRootsOnly: true });
   if (!repo.ok) return { ok: false, reason: repo.reason };
+  // S80 part 2c (e): the lane starts from its remote's default branch, fetched now, never from the
+  // local copy. A remote that can't be read or fetched refuses the lane with its reason.
+  const fresh = await freshLaneBase((args) => runHelper('git', args,
+    { cwd: repo.dir, windowsHide: true, timeout: 60000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }));
+  if (!fresh.ok) {
+    refuseLaunch('Composer lane worktree', fresh.reason, boundedDetail(fresh.detail));
+    return { ok: false, reason: fresh.reason };
+  }
+  tlog(`[composer] lane ${fields && typeof fields.lane_id === 'string' ? fields.lane_id : '?'} starts from origin/${fresh.branch} at ${fresh.commit.slice(0, 12)}`);
   const label = validateDisplayName(`Composer lane ${fields && typeof fields.lane_id === 'string' ? fields.lane_id : ''}`.trim());
-  const made = await makeAgentWorktree(repo, { name: label.ok ? label.name : null, taskText: null, provider: 'claude' },
+  const made = await makeAgentWorktree(repo, { name: label.ok ? label.name : null, taskText: null, provider: 'claude', base: fresh.commit },
     (reason, detail) => refuseLaunch('Composer lane worktree', reason, detail));
   return made && made.ok ? { ok: true, dir: made.worktree } : { ok: false, reason: (made && made.error) || 'worktree-creation-failed' };
 }
