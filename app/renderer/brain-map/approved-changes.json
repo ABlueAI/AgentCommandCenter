@@ -378,6 +378,14 @@
     [
      "!gone && !$('menu').querySelector('input')) closeMenu(); if (!$('hits').hidden) find(); else hits = []; // a menu or Find list held the old stars (S98, #848)\n  if (",
      ""
+    ],
+    [
+     "if (u.root && Object.values(slots).some((q) => q?.root === u.root)) return toast('That folder is on the map already.');  ",
+     ""
+    ],
+    [
+     "Object.values(slots).some((q) => q?.root === id)) return toast('That folder is on the map already.'); if (",
+     ""
     ]
    ]
   },
@@ -491,6 +499,10 @@
     [
      ", shader-failed and\n// draw-failed (a redraw in resize() that throws)",
      " and shader-failed"
+    ],
+    [
+     "// a draw that throws marks drawFailed, so resize() does not draw and report it again (main's d4b0a08a)\n  try { update(dt); d.before(dt, { U, shark, bloom, layers, bg, dust, shellVS, shellMat }); composer.render(dt); } catch (e) { drawFailed = true; throw e; }",
+     "update(dt); d.before(dt, { U, shark, bloom, layers, bg, dust, shellVS, shellMat }); composer.render(dt);"
     ]
    ]
   },

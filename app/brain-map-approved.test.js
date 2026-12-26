@@ -45,7 +45,7 @@ for (const [name, f] of Object.entries(list.files)) {
   const f = list.files['shark.js'], own = f.changes.filter((c) => !c[2]);
   const r = undo(lf(path.join(DIR, 'shark.js')), own);
   const page = r.missing ? '' : r.text.replace("'./vendor/three/three.module.min.js'", "'three'").replace(/'\.\/vendor\/three\/addons\//g, "'three/addons/");
-  assert(own.length === 14 && f.changes.length === 24 && sha(page) === f.approvedPatched, `shark.js: with Mako's own ${own.length} changes undone, it is the shark the approved page's script makes`);
+  assert(own.length === 15 && f.changes.length === 25 && sha(page) === f.approvedPatched, `shark.js: with Mako's own ${own.length} changes undone, it is the shark the approved page's script makes`);
 }
 {
   const m = /^export const MARKUP = `([\s\S]*)`;$/m.exec(lf(path.join(DIR, 'page-markup.js')));

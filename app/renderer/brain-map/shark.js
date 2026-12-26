@@ -833,7 +833,8 @@ function draw(frame) {
   reduced = !f.motion;
   voiceTarget = state === 'speaking' ? Math.max(0, Math.min(1, f.voice || 0)) : 0;
   const dt = Math.min((f.dt || 0) / 1000, 0.1);
-  update(dt); d.before(dt, { U, shark, bloom, layers, bg, dust, shellVS, shellMat }); composer.render(dt);
+  // a draw that throws marks drawFailed, so resize() does not draw and report it again (main's d4b0a08a)
+  try { update(dt); d.before(dt, { U, shark, bloom, layers, bg, dust, shellVS, shellMat }); composer.render(dt); } catch (e) { drawFailed = true; throw e; }
   drawn = true;
 }
 // next: a look id ('dusk'), or any of KEYS, plus show: { shark, glow, stars }. Unknown keys are ignored.

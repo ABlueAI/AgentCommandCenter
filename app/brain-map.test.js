@@ -201,6 +201,8 @@ async function main() {
     const s = JSON.parse(fs.readFileSync(m.stateFile, 'utf8'));
     assert(r.ok && s.roots.map((q) => q.id).join() === 'light' && !('boat' in s.names) && !('boat' in s.last) && !('boat/x' in s.places) && s.places['light/y'] && s.names.light === 'Lighthouse', 'a forgotten folder leaves with its name, last place and stars; the rest stays', JSON.stringify(s));
     d = await m.data(); assert(d.ok && d.roots.length === 1 && d.roots[0].id === 'light', 'the map no longer lists a forgotten folder', d.roots);
+    const before = fs.readFileSync(m.stateFile, 'utf8');
+    assert(m.save({ slots: { head: { root: 'light' }, tail: { root: 'light' } }, places: {}, names: {} }).ok === false && fs.readFileSync(m.stateFile, 'utf8') === before, 'one folder in two places is refused, and nothing changes');
   }
   { // "Find its folder again": the root keeps its id, place and name; a folder on the map already is refused
     const moved = repo('moved-boat', ['a.txt']);

@@ -126,7 +126,7 @@ function checkState(s, rootIds) {
     if (use === null) { slots[key] = null; continue; }
     if (!isObject(use)) throw new Error('unknown project');
     const one = {};
-    if (use.root !== undefined) { if (!rootIds.has(use.root)) throw new Error('a folder that was not chosen'); one.root = use.root; }
+    if (use.root !== undefined) { if (!rootIds.has(use.root)) throw new Error('a folder that was not chosen'); if (Object.values(slots).some((u) => u && u.root === use.root)) throw new Error('one folder in two places'); one.root = use.root; }
     if (use.name !== undefined) { if (!NAME(use.name)) throw new Error('a name that is empty or too long'); one.name = use.name; }
     if (one.root === undefined && one.name === undefined) throw new Error('a project with no name');
     slots[key] = one;
