@@ -29,7 +29,11 @@ function createPlanCards(opts = {}) {
       if (!isId(event.caller_id) || !isId(event.plan_id) || !isObj(event.plan) || !isObj(event.answer)) return false;
       if (event.answer.plan_id !== event.plan_id) return false;
       plans.delete(event.plan_id);
-      plans.set(event.plan_id, { caller_id: event.caller_id, plan_id: event.plan_id, input: copy(event.plan), output: copy(event.answer), approved: new Set() });
+      // The plan's S92 label: trusted only when the core said so; anything else reads as untrusted.
+      const t = isObj(event.trust) ? event.trust : {};
+      const trusted = t.trusted === true;
+      const source = !trusted && typeof t.source === 'string' && t.source ? t.source.slice(0, 60) : null;
+      plans.set(event.plan_id, { caller_id: event.caller_id, plan_id: event.plan_id, input: copy(event.plan), output: copy(event.answer), trusted, untrusted_source: source, approved: new Set() });
       while (plans.size > max) plans.delete(plans.keys().next().value);
       return true;
     }
@@ -43,10 +47,10 @@ function createPlanCards(opts = {}) {
     return false;
   }
 
-  /** The cards, newest first: { ok: true, plans: [{ caller_id, plan_id, input, output, approved }] }. */
+  /** The cards, newest first: { ok: true, plans: [{ caller_id, plan_id, input, output, trusted, untrusted_source, approved }] }. */
   function read() {
     const list = [...plans.values()].reverse().map((p) => ({
-      caller_id: p.caller_id, plan_id: p.plan_id, input: copy(p.input), output: copy(p.output), approved: [...p.approved],
+      caller_id: p.caller_id, plan_id: p.plan_id, input: copy(p.input), output: copy(p.output), trusted: p.trusted, untrusted_source: p.untrusted_source, approved: [...p.approved],
     }));
     return { ok: true, plans: list };
   }

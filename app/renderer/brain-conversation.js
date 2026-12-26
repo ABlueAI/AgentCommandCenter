@@ -308,7 +308,10 @@
     if (stateOf(started, row.lane_id)) return 'already-started';
     if (row.blocked) return 'lane-conflict';
     if (!card.lane_check_ok) return 'lane-check-failed';
-    for (const a of row.after) if (stateOf(started, a) !== 'done') return 'waits-for-lane';
+    // A lane Blue already approved counts as on its way: the core checks `after` again when the
+    // Composer calls start_pane (dispatch-server.js), so approving the next lane early starts nothing
+    // out of turn, and without this a lane that runs after another could never be approved here.
+    for (const a of row.after) { const s = stateOf(started, a); if (s !== 'done' && s !== 'approved') return 'waits-for-lane'; }
     return null;
   }
 
@@ -438,6 +441,11 @@
     head.appendChild(h(doc, 'span', 'mk-meta', `${card.repo || 'No repo'} · ${card.rows.length} lane${card.rows.length === 1 ? '' : 's'} · ${card.agent_count} agent${card.agent_count === 1 ? '' : 's'}`));
     el.appendChild(head);
     el.appendChild(h(doc, 'h3', 'mk-card-title', card.title));
+    // S92: a plan proposed after untrusted text (a worker, a receipt, a web page) says so before any
+    // Start, since that one click also lets the lane's first brief through.
+    if (card.untrusted === true) {
+      el.appendChild(h(doc, 'p', 'mk-meta mk-shark-error mk-plan-untrusted', `Untrusted text shaped this plan (${card.untrusted_source || 'source not named'}). Read each lane before you start it: your Start also lets its first brief through.`, { 'data-untrusted': 'true' }));
+    }
     // The plan's assumptions (S80, D-161): each one on its own line, or one line saying there are none,
     // never an empty section.
     const asmList = Array.isArray(card.assumptions) ? card.assumptions : [];
@@ -537,15 +545,17 @@
     if (typeof approve !== 'function') return refuse('not-wired');
     const built = planCard(record.input, record.output);
     if (!built.ok) return built;
-    const card = built.card;
+    // Trusted only when main's store says so (plan-cards.js); anything else is drawn as untrusted.
+    const card = { ...built.card, untrusted: record.trusted !== true, untrusted_source: typeof record.untrusted_source === 'string' ? record.untrusted_source : null };
     const laneIds = card.rows.map((r) => r.lane_id);
     const approved = Array.isArray(record.approved) ? record.approved.filter((id) => laneIds.includes(id)) : [];
     const started = new Map(approved.map((id) => [id, 'approved']));
-    const one = (laneId) => Promise.resolve()
+    const redraw = (laneId) => { if (typeof onApproved === 'function') { try { onApproved(laneId); } catch { /* a redraw failure is the caller's to report */ } } };
+    const one = (laneId, quiet) => Promise.resolve()
       .then(() => approve({ caller_id: record.caller_id, plan_id: card.plan_id, lane_id: laneId, kind: 'start' }))
       .then((r) => {
         if (!r || r.ok !== true) return { ok: false, reason: r && typeof r.code === 'string' ? r.code : 'refused' };
-        if (typeof onApproved === 'function') { try { onApproved(laneId); } catch { /* a redraw failure is the caller's to report */ } }
+        if (!quiet) redraw(laneId);
         return { ok: true };
       });
     const lanesOf = (calls) => (Array.isArray(calls) ? calls : [])
@@ -560,7 +570,15 @@
       onStartAll: async (calls) => {
         const ids = lanesOf(calls);
         if (!ids.length) return { ok: false, reason: 'nothing-to-start' };
-        for (const id of ids) { const r = await one(id); if (!r.ok) return r; }
+        // One redraw after the loop, never between lanes: a redraw mid-loop would replace the card
+        // and lose a later lane's refusal (and the "waits for their turn" line) from Blue's view.
+        let last = null;
+        for (const id of ids) {
+          const r = await one(id, true);
+          if (!r.ok) { if (last) redraw(last); return r; }
+          last = id;
+        }
+        redraw(last);
         return { ok: true };
       },
     };

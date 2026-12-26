@@ -125,6 +125,14 @@ async function main() {
     for (const id of ['plan-1', 'plan-2', 'plan-3']) small.note({ type: 'plan_proposed', caller_id: 'pty1', plan_id: id, plan, answer: { ...answer, plan_id: id } });
     assert(small.read().plans.map((p) => p.plan_id).join() === 'plan-3,plan-2', 'newest first, and only the newest are kept');
     assert(MAX_PLANS === 10 && createPlanCards().read().ok === true, 'ten by default');
+    const tr = createPlanCards();
+    tr.note({ type: 'plan_proposed', caller_id: 'pty1', plan_id: 'plan-t', plan, answer: { ...answer, plan_id: 'plan-t' }, trust: { trusted: true, source: null } });
+    tr.note({ type: 'plan_proposed', caller_id: 'pty1', plan_id: 'plan-u', plan, answer: { ...answer, plan_id: 'plan-u' }, trust: { trusted: false, source: 'worker' } });
+    tr.note({ type: 'plan_proposed', caller_id: 'pty1', plan_id: 'plan-n', plan, answer: { ...answer, plan_id: 'plan-n' } });
+    const byId = Object.fromEntries(tr.read().plans.map((p) => [p.plan_id, p]));
+    assert(byId['plan-t'].trusted === true && byId['plan-t'].untrusted_source === null, 'a plan the core labelled trusted reads as trusted');
+    assert(byId['plan-u'].trusted === false && byId['plan-u'].untrusted_source === 'worker', 'an untrusted plan keeps its source');
+    assert(byId['plan-n'].trusted === false, 'a plan with no label reads as untrusted, never trusted');
   }
 
   process.stdout.write('End to end: the Composer proposes, Blue sees the card, his click approves\n');
@@ -173,6 +181,126 @@ async function main() {
     assert((await core.handle('pty1', 'start_pane', { plan_id: rec.plan_id, lane_id: 'l2' })).ok && launches.length === 2, 'and that lane then starts');
   }
 
+  process.stdout.write('The plan\'s trust label reaches the card (S92)\n');
+  {
+    const { core, cards, approve } = coreRig();
+    await core.handle('pty1', 'propose_plan', PLAN([LANE()]));
+    const clean = C.planCardFrom(cards.read().plans[0], approve);
+    const elClean = C.renderPlanCard(doc, clean.card, clean.handlers, clean.started);
+    assert(cards.read().plans[0].trusted === true && !elClean.all((n) => n.attrs['data-untrusted'] === 'true').length, 'a plan from Blue\'s own turn carries no warning');
+    core.noteInput('pty1', 'worker');
+    await core.handle('pty1', 'propose_plan', PLAN([LANE()], { task_id: 'task-w' }));
+    const rec = cards.read().plans[0];
+    assert(rec.trusted === false && rec.untrusted_source === 'worker', 'a plan proposed after a worker\'s words is stored untrusted, with its source');
+    const v = C.planCardFrom(rec, approve);
+    const el = C.renderPlanCard(doc, v.card, v.handlers, v.started);
+    const warn = el.all((n) => n.attrs['data-untrusted'] === 'true')[0];
+    assert(warn && /Untrusted text shaped this plan \(worker\)/.test(warn.textContent) && /first brief/.test(warn.textContent), 'its card says untrusted text shaped it, and that Start lets the first brief through');
+    const v2 = C.planCardFrom({ ...rec, trusted: undefined }, approve);
+    assert(v2.card.untrusted === true, 'a record with no trust flag is drawn as untrusted');
+  }
+
+  process.stdout.write('Start all with several lanes, one waiting for another\n');
+  {
+    const { core, cards, launches, approve, approvals } = coreRig();
+    await core.handle('pty1', 'propose_plan', PLAN([LANE(), LANE({ lane_id: 'l2', files: ['app/b.js'] }), LANE({ lane_id: 'l3', files: ['app/c.js'], after: ['l1'] })]));
+    const rec = cards.read().plans[0];
+    let redraws = 0;
+    const view = C.planCardFrom(rec, approve, () => { redraws++; });
+    const el = C.renderPlanCard(doc, view.card, view.handlers, view.started);
+    const status = el.all((n) => n.attrs['data-plan-status'] !== undefined)[0];
+    el.all((n) => n.attrs['data-action'] === 'startAll')[0].fire('click', TRUSTED);
+    for (let i = 0; i < 8; i++) await tick();
+    assert(JSON.stringify(approvals.map((a) => [a.lane_id, a.kind])) === JSON.stringify([['l1', 'start'], ['l2', 'start']]), 'Start all sends one start per lane that can start now, in card order, and none for the lane that waits');
+    assert(redraws === 1, 'and asks for one redraw, after the loop, not one per lane');
+    assert(/l3 waits for their turn|l3 waits/.test(status.textContent), 'the card says which lane waits');
+    assert(refused(await core.handle('pty1', 'start_pane', { plan_id: rec.plan_id, lane_id: 'l3' }), 'tier_needs_start'), 'the waiting lane is still refused by the core');
+    const again = C.planCardFrom(cards.read().plans[0], approve, () => { redraws++; });
+    const el2 = C.renderPlanCard(doc, again.card, again.handlers, again.started);
+    const start3 = el2.all((n) => n.attrs['data-action'] === 'start' && n.attrs['data-lane'] === 'l3')[0];
+    assert(start3, 'redrawn with l1 approved, the lane that runs after it has its own Start');
+    start3.fire('click', TRUSTED);
+    for (let i = 0; i < 4; i++) await tick();
+    assert(approvals.length === 3 && approvals[2].lane_id === 'l3', 'and Blue\'s click on it approves it');
+    const early = await core.handle('pty1', 'start_pane', { plan_id: rec.plan_id, lane_id: 'l3' });
+    assert(!early.ok && early.refusal, `the core still holds it until l1 has finished (${early.refusal && early.refusal.code})`);
+    assert(launches.length === 0, 'nothing started out of turn');
+  }
+  {
+    const { core, cards, approve, approvals } = coreRig();
+    await core.handle('pty1', 'propose_plan', PLAN([LANE(), LANE({ lane_id: 'l2', files: ['app/b.js'] }), LANE({ lane_id: 'l3', files: ['app/c.js'] })]));
+    const rec = cards.read().plans[0];
+    let redraws = 0;
+    const view = C.planCardFrom(rec, (a) => (a.lane_id === 'l2' ? approve({ ...a, plan_id: 'plan-gone' }) : approve(a)), () => { redraws++; });
+    const el = C.renderPlanCard(doc, view.card, view.handlers, view.started);
+    el.all((n) => n.attrs['data-action'] === 'startAll')[0].fire('click', TRUSTED);
+    for (let i = 0; i < 8; i++) await tick();
+    assert(JSON.stringify(approvals.map((a) => a.lane_id)) === JSON.stringify(['l1', 'l2']), 'a refusal stops Start all: the later lane gets no call');
+    assert(/Not started \(unknown_plan\)/.test(el.all((n) => n.attrs['data-plan-status'] !== undefined)[0].textContent), 'and the card shows the refusal code');
+    assert(redraws === 1, 'one redraw for the lane that was approved');
+  }
+
+  process.stdout.write('app.js brainPlanRefresh, run as written\n');
+  await (async () => {
+    const vm = require('vm');
+    const appSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+    const from = appSrc.indexOf('let brainConvoBusy = false;');
+    const to = appSrc.indexOf('// S82: "What Mako knows"');
+    assert(from > 0 && to > from && appSrc.slice(from, to).includes('function brainPlanRefresh('), 'app.js has the plan card code where the test reads it');
+    Node.prototype.querySelector = function (sel) { const k = sel.replace(/^\[|\]$/g, ''); return this.all((n) => n.attrs[k] !== undefined)[0] || null; };
+    Node.prototype.replaceChildren = function (...n) { this.children = []; this._text = ''; for (const c of n) this.appendChild(c); };
+    Object.defineProperty(Node.prototype, 'firstChild', { get() { return this.children[0] || null; }, configurable: true });
+    const parent = new Node('section');
+    const logHost = new Node('div');
+    parent.appendChild(logHost);
+    parent.insertBefore = (n) => { parent.appendChild(n); n.isConnected = true; return n; };
+    const { core, cards, approve, approvals } = coreRig();
+    await core.handle('pty1', 'propose_plan', PLAN([LANE(), LANE({ lane_id: 'l2', files: ['app/b.js'] })]));
+    const timers = [];
+    const ctx = { window: { ccBrainConversation: C }, document: doc, logs: [], Promise, Error, String, Number, Array, Map, Object, JSON,
+      setTimeout: (fn) => { timers.push(fn); return timers.length; } };
+    ctx.appendLog = (l) => ctx.logs.push(l);
+    let answer = () => cards.read();
+    ctx.cc = { composerPlansRead: () => Promise.resolve(answer()), composerApprove: (a) => approve(a) };
+    ctx.brainStage = { convoLogHost: logHost };
+    vm.createContext(ctx);
+    const refresh = vm.runInContext(`(function () { ${appSrc.slice(from, to)}
+      return brainPlanRefresh; })()`, ctx);
+    const settle = async () => { for (let i = 0; i < 6; i++) await tick(); };
+    const runTimers = async () => { while (timers.length) { timers.shift()(); await settle(); } };
+    refresh(); await settle();
+    const host = parent.children[1];
+    const card = () => host.children[0];
+    assert(host && card() && card().attrs['data-plan'] === cards.read().plans[0].plan_id, 'the newest plan is drawn under the conversation');
+    const first = card();
+    refresh(); await settle();
+    assert(card() === first, 'a refresh with the same plan and approvals keeps the card as it is');
+    const st = first.querySelector('[data-plan-status]');
+    st.textContent = 'Not started (some_code)';
+    refresh(); await settle();
+    assert(card().querySelector('[data-plan-status]').textContent === 'Not started (some_code)', 'so a refusal on it survives the 5-second refresh');
+    first.all((n) => n.attrs['data-action'] === 'start' && n.attrs['data-lane'] === 'l1')[0].fire('click', TRUSTED);
+    await settle(); await runTimers();
+    assert(approvals.length === 1 && approvals[0].lane_id === 'l1', 'a real click reaches composerApprove with that lane');
+    assert(card() !== first && card().all((n) => n.attrs['data-lane'] === 'l1' && n.attrs['data-state'] === 'approved').length === 1, 'and the card is redrawn with the lane approved');
+    assert(card().querySelector('[data-plan-status]').textContent === 'Not started (some_code)', 'keeping what the card last said');
+    first.all((n) => n.attrs['data-action'] === 'start' && n.attrs['data-lane'] === 'l2')[0].fire('click', SYNTHETIC);
+    await settle();
+    assert(approvals.length === 1, 'a synthetic click sends nothing');
+    answer = () => ({ ok: true, plans: [{ ...cards.read().plans[0], plan_id: 'plan-z', output: { ...cards.read().plans[0].output, plan_id: 'plan-z', task_id: 'task-z' } }] });
+    ctx.logs.length = 0;
+    refresh(); await settle(); refresh(); await settle(); refresh(); await settle();
+    assert(/can't be drawn/.test(host.textContent) && ctx.logs.length === 1, 'a plan that can\'t be drawn is said, and logged once, not every refresh');
+    answer = () => ({ ok: false, code: 'x' });
+    ctx.logs.length = 0;
+    refresh(); await settle(); refresh(); await settle();
+    assert(/read-failed/.test(host.textContent) && ctx.logs.length === 1, 'a refused read is said and logged once');
+    answer = () => { throw new Error('ipc closed'); };
+    ctx.logs.length = 0;
+    refresh(); await settle(); refresh(); await settle();
+    assert(/read-failed/.test(host.textContent) && ctx.logs.length === 1, 'a read that throws is said and logged once');
+  })();
+
   process.stdout.write('Refusals reach the card\n');
   {
     const { core, cards, approve } = coreRig();
@@ -207,7 +335,9 @@ async function main() {
     assert(/composerPlansRead: \(\) => ipcRenderer\.invoke\('composer-plans-read'\),/.test(preloadSrc), 'preload.js: the read sends nothing');
     assert(/conv\.planCardFrom\(rec, \(a\) => cc\.composerApprove\(a\),/.test(appSrc) && /conv\.renderPlanCard\(document, view\.card, view\.handlers, view\.started\)/.test(appSrc), 'app.js draws the newest card with the approve call');
     assert(/brainConvoRefresh\(\); brainPlanRefresh\(\); \} \}, 5000\);/.test(appSrc), 'app.js redraws it on the brain tab\'s 5-second refresh');
-    assert(!/innerHTML/.test(appSrc.slice(appSrc.indexOf('let brainPlanBusy'), appSrc.indexOf('// S82: "What Mako knows"'))), 'app.js\'s plan card code uses no innerHTML');
+    const pFrom = appSrc.indexOf('let brainPlanBusy'), pTo = appSrc.indexOf('// S82: "What Mako knows"');
+    assert(pFrom > 0 && pTo - pFrom > 500, 'app.js\'s plan card code is found where the innerHTML check reads it');
+    assert(!/innerHTML/.test(appSrc.slice(pFrom, pTo)), 'app.js\'s plan card code uses no innerHTML');
   }
 
   process.stdout.write(`\nplan-cards: ${passed} passed, ${failed} failed\n`);

@@ -579,18 +579,27 @@ reaches it, and its output goes to the window as `pty-data`, which nothing draws
 
 ### The plan card and Blue's approval (S80 part 2c (c))
 
-The core's `plan_proposed` event carries the answer the Composer got (`answer`) beside the plan.
+The core's `plan_proposed` event carries the answer the Composer got (`answer`) beside the plan,
+and the plan's S92 label (`trust`: `trusted`, and the untrusted `source`). A plan proposed after
+untrusted text, or one whose label is missing, is drawn with a warning line above its lanes, since
+Blue's "start" also lets that lane's first brief through.
 `composer/plan-cards.js` keeps the newest 10 such plans in main's memory, with the lanes Blue
 approved with "start" (from the core's `approved` event; Opus 5.5 at max alone doesn't count), and
 the window reads them with `composer-plans-read` (sender-checked, no argument). The brain tab draws
 the newest under the conversation (`renderer/brain-conversation.js` `planCardFrom` and
 `renderPlanCard`, text only). Start and Start all act only on Blue's own click and send
 `composer-approve` with `kind: "start"`, one call per lane the card asked for; a refusal's code is
-shown on the card. An approved lane is drawn "approved", with no second Start. The approval starts
+shown on the card. Start all sends its approvals one after another, stops at the first refusal,
+and asks for one redraw after the loop, which keeps what the card last said. A lane that runs after
+another can be approved once that lane is approved (the core still holds its start until the earlier
+lane has finished). An approved lane is drawn "approved", with no second Start. The approval starts
 nothing by itself: the Composer still calls `start_pane`, which the core checks again (a Tier 2
 lane passes only after the approval). Not wired yet: the Composer isn't told of the approval (it
 learns only when its `start_pane` passes), Edit and Why?'s question say "not-wired", and a lane's
-running or finished state isn't drawn on the card. Plans live for this run of Mako only; a card
+running or finished state isn't drawn on the card. The "approved" mark is never taken back, though
+the core uses an approval up when the lane starts: a lane that later needs a fresh "start" (a
+re-brief after a failure, or a brief after untrusted text) shows no Start on this card until lane
+state is drawn. Plans live for this run of Mako only; a card
 from before a restart can't exist, since the core no longer knows its plan.
 
 ## The stand-in server

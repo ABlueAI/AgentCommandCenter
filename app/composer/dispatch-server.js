@@ -448,7 +448,11 @@ function createDispatchCore(deps) {
       const answer = { plan_id: planId, task_id: args.task_id, state: 'proposed', lane_check: lc, agent_count: Math.min(args.lanes.length, policy.AGENT_CAP) };
       // S80 part 2c (c): the event carries the answer too, so the plan card (plan-cards.js) shows
       // what the Composer was told, never a copy rebuilt from the plan.
-      onEvent({ type: 'plan_proposed', caller_id: caller, plan_id: planId, plan: args, lane_check: lc, answer });
+      // Its S92 label goes too, so the card can say when untrusted text shaped the plan before
+      // Blue's click (the one "start" that also covers the lane's first brief).
+      const lbl = label.toDict();
+      const trust = { trusted: label.isTrusted(), source: lbl.metadata && typeof lbl.metadata.source === 'string' ? lbl.metadata.source : null };
+      onEvent({ type: 'plan_proposed', caller_id: caller, plan_id: planId, plan: args, lane_check: lc, answer, trust });
       return answer;
     },
 
