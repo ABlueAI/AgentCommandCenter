@@ -768,6 +768,11 @@ input:focus { outline: none; border-color: var(--accent); }
    off by .mk-props' max-content column (Mako main's look on aeea7b4). */
 #makoRightNowDaily { display: block; list-style: none; padding: 0; }
 .mk-right-merged { color: var(--mk-ink-muted, var(--muted)); font-style: italic; }
+/* S18: Right now's usage bars (brain-stage.js renderUsage): a thin track, filled to the figure. */
+.mk-usage-row { margin: 4px 0 8px; }
+.mk-usage-track { height: 6px; border-radius: 3px; background: var(--mk-surface-hover, var(--panel-2)); overflow: hidden; }
+.mk-usage-fill { height: 100%; background: var(--mk-status-working, #6fa8ff); }
+.mk-usage-fill.mk-usage-warn { background: var(--mk-status-needs, #f2606b); }
 .mk-stage { border: 1px solid var(--mk-line); border-radius: 12px; padding: 12px; background: var(--mk-surface-sunken); }
 .mk-stage-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .mk-stage-live { flex: 1 1 12em; }

@@ -619,6 +619,53 @@
     return new Date(y, mo - 1, dd, hh, mm).getTime();
   }
 
+  // S18 (brief 4.1 item 7): Right now's usage bars, from S11's usage read (main's `usage-read`, the
+  // same figures as the top bar's chip, usage-view.js). Pure: the read and the time -> what the
+  // section shows, { rows: [{ key, label, pct, text, warn }], note, error }. pct is 0 to 100, or
+  // null when there is no bar to draw (no figures, or the window has reset). Nothing is guessed:
+  // a failed or odd read is one error line with its reason, never an empty bar.
+  const USAGE_WARN_PERCENT = 90; // as usage-view.js WARN_PERCENT: the top bar warns at the same point
+  const USAGE_STALE_MS = 15 * 60 * 1000; // as usage-view.js STALE_MS
+  function resetWords(ms, nowMs) {
+    const d = new Date(ms);
+    const n = new Date(nowMs);
+    const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+    if (sameDay) return clock(ms);
+    // Six days or more away, the weekday alone could read as today: add the date.
+    const opts = ms - nowMs >= 6 * 86400000 ? { weekday: 'short', month: 'short', day: 'numeric' } : { weekday: 'short' };
+    return `${d.toLocaleDateString([], opts)} ${clock(ms)}`;
+  }
+  function usageRows(result, nowMs) {
+    const t = num(nowMs) || Date.now();
+    const reasonOf = (r) => (typeof r === 'string' && /^[a-z0-9-]{1,64}$/.test(r) ? r : 'unknown-error');
+    if (!result || typeof result !== 'object') return { rows: [], note: 'Usage: not read yet.', error: false };
+    if (result.ok !== true) return { rows: [], note: `Usage could not be read (${reasonOf(result.reason)}).`, error: true };
+    if (result.state === 'not-set-up') {
+      // The same three wordings as the top bar's chip (usage-view.js summarize).
+      if (typeof result.setupLine === 'string') return { rows: [], note: 'No usage yet: set up (step 41) or wait for a Claude reply.', error: false };
+      if (result.setupUnavailable !== undefined) return { rows: [], note: `No usage yet: Set up unavailable (${reasonOf(result.setupUnavailable)}; see Logs).`, error: false };
+      return { rows: [], note: 'No usage yet (dev copy: set up from your usual copy).', error: false };
+    }
+    if (result.state !== undefined && result.state !== 'ok') return { rows: [], note: 'Usage could not be read (usage-state-unknown).', error: true };
+    const one = (key, label, win) => {
+      if (win === undefined || win === null) return { key, label, pct: null, text: `${label}: no figures`, warn: false };
+      const used = num(win.usedPercentage);
+      const resets = num(win.resetsAt);
+      if (used === null || resets === null) return { key, label, pct: null, text: `${label}: figures unreadable (usage-malformed)`, warn: false, error: true };
+      const resetMs = resets * 1000;
+      if (resetMs <= t) return { key, label, pct: null, text: `${label}: reset; new figures come with the next Claude reply`, warn: false };
+      const pct = Math.max(0, Math.min(100, Math.round(used)));
+      // The words keep the real figure, as the chip does; only the bar is capped at full.
+      return { key, label, pct, text: `${label}: ${Math.round(used)}% used · resets ${resetWords(resetMs, t)}`, warn: used >= USAGE_WARN_PERCENT };
+    };
+    const rows = [one('five', '5-hour window', result.fiveHour), one('week', 'Week', result.sevenDay)];
+    const captured = num(result.capturedAt);
+    let note = '';
+    if (rows.some((r) => r.warn)) note = `${USAGE_WARN_PERCENT}% or more used: pause the runner from the top bar's usage chip.`;
+    else if (captured !== null && t - captured > USAGE_STALE_MS) note = `As of ${minutes(t - captured)} min ago (figures come with each Claude reply).`;
+    return { rows, note, error: rows.some((r) => r.error === true) };
+  }
+
   // The shape brain-right.js read() answers, checked field by field. -> the model, or null.
   function rightModel(data) {
     if (!data || data.ok !== true || !data.brief || !data.merges) return null;
@@ -673,6 +720,7 @@
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
+      usage: null, // S18: Right now's usage bars, usageRows' answer (setUsage, from S11's usage read)
       briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
     };
 
@@ -976,7 +1024,30 @@
       right.appendChild(daily);
       renderBrief();
       renderMerges();
-      right.appendChild(h(doc, 'p', 'mk-meta', 'Usage and its reset time are in the top bar.'));
+      renderUsage();
+    }
+
+    // S18: the usage bars (usageRows). The bar is a filled track with its words beside it, so the
+    // figure is read, never only seen; a warning is drawn in the needs-you colour.
+    function renderUsage() {
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Usage'));
+      const box = h(doc, 'div', 'mk-right-usage', null, { id: 'makoRightUsage' });
+      right.appendChild(box);
+      const u = st.usage || usageRows(null, now());
+      for (const r of u.rows) {
+        const row = h(doc, 'div', 'mk-usage-row', null, { 'data-window': r.key });
+        row.appendChild(h(doc, 'p', r.error || r.warn ? 'mk-meta mk-shark-error' : 'mk-meta', r.text));
+        if (r.pct !== null) {
+          const track = h(doc, 'div', 'mk-usage-track', null, { role: 'meter', 'aria-label': r.label, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(r.pct) });
+          const fill = h(doc, 'div', r.warn ? 'mk-usage-fill mk-usage-warn' : 'mk-usage-fill');
+          fill.style.width = `${r.pct}%`;
+          track.appendChild(fill);
+          row.appendChild(track);
+        }
+        box.appendChild(row);
+      }
+      const alarm = u.error || u.rows.some((r) => r.warn);
+      if (u.note) box.appendChild(h(doc, 'p', alarm ? 'mk-meta mk-shark-error' : 'mk-meta', u.note, { id: 'makoRightUsageNote' }));
     }
 
     // S18: the morning brief's own first lines, the rest one click away (brain-right.js readBrief).
@@ -1403,7 +1474,14 @@
         if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
         return valid;
       },
-      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null, right: st.right }),
+      // S18: S11's usage read for Right now's bars (usageRows). Redrawn only when what it shows
+      // changes (a window passing its reset time counts), so the 30-second read moves no focus.
+      setUsage: (result) => {
+        const next = usageRows(result === undefined ? { ok: false, reason: 'usage-read-failed' } : result, now());
+        if (JSON.stringify(next) !== JSON.stringify(st.usage)) { st.usage = next; if (!st.paused && !st.focusId) render(); }
+        return next;
+      },
+      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null, right: st.right, usage: st.usage }),
       root, sharkHost, convoLogHost, knowsHost, sharkClicked,
     };
   }
@@ -1416,7 +1494,7 @@
   return {
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
-    findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
+    findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN, usageRows, USAGE_WARN_PERCENT,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow,
   };
 });

@@ -2912,10 +2912,13 @@ try {
   stallWatch = null;
   appendLog('[stall-watch] REFUSED: the stall watch did not start (start-failed); pane headers show no stall, and the brain tab stalls a pane on 20 silent minutes only\n');
 }
-if (stallWatch) {
+// The same 30-second read feeds the brain tab's Right now usage bars (S18, brain-stage.js
+// setUsage), so it runs even when the stall watch didn't start. The stall watch and the stage
+// each have their own catch, so one failing never silences the other.
+{
   let stallBusy = false;
   let usageFailLogged = false;
-  setInterval(async () => {
+  const usageTick = async () => {
     if (stallBusy) return;
     stallBusy = true;
     try {
@@ -2923,10 +2926,18 @@ if (stallWatch) {
       try { usage = await cc.usageRead(); }
       catch { if (!usageFailLogged) { usageFailLogged = true; appendLog('[stall-watch] usage figures unreadable (usage-read-failed); a usage stop may show as stalled\n'); } }
       brainUsage = usage && usage.ok !== false ? usage : null; // the brain tab's usage stop (S18)
-      stallWatch.setUsage(usage);
-      stallWatch.tick();
+      if (stallWatch) {
+        try { stallWatch.setUsage(usage); stallWatch.tick(); }
+        catch (err) { appendLog(`[stall-watch] REFUSED: the usage tick failed (${refusalKind(err, 'tick-failed')})\n`); }
+      }
+      if (brainStage && typeof brainStage.setUsage === 'function') {
+        try { brainStage.setUsage(usage === null ? { ok: false, reason: 'usage-read-failed' } : usage); }
+        catch (err) { appendLog(`[brain] REFUSED: the usage bars could not be drawn (${refusalKind(err, 'usage-draw-failed')})\n`); }
+      }
     } finally { stallBusy = false; }
-  }, 30000);
+  };
+  setInterval(usageTick, 30000);
+  setTimeout(usageTick, 1500); // the bars at start-up, not 30 s later
 }
 // S19: the right panel: S66's In-focus card for the selected pane. Open pane and Terminal focus it;
 // Interrupt sends one Esc to that pane through cc.ptyWrite (process control); nothing is killed.
