@@ -28,6 +28,8 @@ const MAX_DONE_WHEN_LENGTH = 200;
 // opus and xhigh), so Resume and Start fresh start it the same way. The same short names main's
 // pty-start accepts (VALID_MODELS and VALID_EFFORTS in main.js; a test keeps the two lists equal).
 // Both are optional: a record from before this change has neither and starts on the defaults.
+// A name once recorded must stay in these lists (or a file-version change must migrate it): a stored
+// value outside them makes the whole file invalid, and Mako then records nothing until it is fixed.
 const MODELS = Object.freeze(['sonnet', 'opus', 'haiku', 'fable']);
 const EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
 // eslint-disable-next-line no-control-regex
