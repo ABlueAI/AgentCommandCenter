@@ -218,6 +218,89 @@ process.stdout.write('\nurgency order and layout: higher = more urgent\n');
   assert(placed.every((p) => p.x < 0.4 || p.x > 0.6), 'the middle stays clear for the shark');
 }
 
+process.stdout.write('\nissue #873: every node is drawn inside the stage, and none covers another\n');
+{
+  const G = B.NODE_GAP;
+  eq(G, 8, 'nodes in a row keep an 8-pixel gap');
+  // Codex on #883: three 220-pixel nodes in one row of an 800-pixel stage (x 0.06, 0.62 and 0.94).
+  const three = B.packRow([{ c: 48, w: 220 }, { c: 496, w: 220 }, { c: 752, w: 220 }], 800, G);
+  eq(three, [0, 352, 580], 'three wide nodes in a row: inside the stage and apart (0..220, 352..572, 580..800)');
+  eq(B.packRow([{ c: 300, w: 100 }, { c: 500, w: 100 }], 800, G), [250, 450], 'nodes clear of the edges and of each other stay centred where they were');
+  eq(B.packRow([{ c: 400, w: 1000 }], 500, G), [0], 'a node wider than the stage starts at its left edge (the CSS caps it at 220 pixels)');
+  eq(B.packRow([{ c: NaN, w: 100 }], 500, G), [200], 'no centre: in the middle, never NaN in the style');
+  eq(B.packRow([], 500, G), [], 'an empty row');
+  // Every row the layout makes, at stage widths from 300 to 1100 pixels and node widths up to the
+  // CSS's 220: each node inside the stage, and no two overlapping while the row fits at all.
+  const mk = (n, state) => Array.from({ length: n }, (_, i) => B.buildTask(pane(`n${state}${i}`, state), NOW));
+  const sets = [mk(2, 'working'), mk(1, 'attention'), mk(3, 'working'), [...mk(4, 'working'), ...mk(4, 'attention')], mk(8, 'working'), [...mk(3, 'idle'), ...mk(2, 'turn ended'), ...mk(3, 'working')]];
+  const check = (pack) => {
+    const bad = [];
+    let checked = 0;
+    for (const tasks of sets) {
+      const rows = new Map();
+      for (const p of B.layoutItems(B.stageItems(tasks, 'repo', null))) { if (!rows.has(p.y)) rows.set(p.y, []); rows.get(p.y).push(p); }
+      for (const row of rows.values()) {
+        row.sort((x, y) => x.x - y.x);
+        for (const W of [300, 526, 800, 1100]) {
+          for (const w of [60, 176, 220]) {
+            const lefts = pack(row.map((p) => ({ c: p.x * W, w })), W);
+            const fits = row.length * w + (row.length - 1) * G <= W;
+            lefts.forEach((l, i) => {
+              checked += 1;
+              if (l < -0.01 || l + w > W + 0.01) bad.push(`${row.length} in a row, node ${i} of width ${w} on ${W}: ${l.toFixed(1)}..${(l + w).toFixed(1)}`);
+              if (fits && i && l < lefts[i - 1] + w - 0.01) bad.push(`${row.length} in a row on ${W}, width ${w}: node ${i} overlaps node ${i - 1}`);
+              if (!fits && i && !(l > lefts[i - 1] + 0.01)) bad.push(`${row.length} in a row on ${W}, width ${w}: node ${i} lies wholly under node ${i - 1}`);
+            });
+          }
+        }
+      }
+    }
+    return { bad, checked };
+  };
+  const now = check((items, W) => B.packRow(items, W, G));
+  eq(now.checked, 360, 'every node of every row was checked (30 tasks, 4 stage widths, 3 node widths)');
+  eq(now.bad, [], 'no node reaches past the stage, none overlaps its neighbour in a row that fits, and in one that does not each starts right of the one before');
+  // Review run 3 on #883: a row wider than the stage spreads its overlap evenly, never stacking
+  // nodes at the same left (4 x 176 pixels on 526 used to give 0, 0, 166, 350).
+  const spread = (n, w, W) => B.packRow(Array.from({ length: n }, (_, k) => { const f = k / (n - 1); return { c: (f < 0.5 ? 0.06 + f * 0.68 : 0.62 + (f - 0.5) * 0.64) * W, w }; }), W, G).map((x) => Math.round(x * 10) / 10);
+  eq(spread(4, 176, 526), [0, 116.7, 233.3, 350], 'four 176-pixel nodes on 526: the overlap is spread evenly, each node inside');
+  const mixed = B.packRow([{ c: 31.6, w: 60 }, { c: 151, w: 220 }, { c: 382.4, w: 220 }, { c: 494.4, w: 220 }], 526, G);
+  assert(mixed.every((l, i) => l >= 0 && l + [60, 220, 220, 220][i] <= 526.01 && (!i || l > mixed[i - 1] + 0.01)), `mixed widths 60, 220, 220, 220 on 526: each left strictly greater than the one before, all inside (${mixed.map((x) => x.toFixed(1)).join(', ')})`);
+  assert(mixed[1] >= 60 * 0.4, 'and the narrow first node keeps part of itself uncovered');
+  // Review run 5 on #883: any widths from 60 to 220 pixels, 2 to 8 nodes, on 300 to 1100 pixels
+  // (a fixed seed, so the check is the same every run).
+  let seed = 873;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const rows = [[[220, 220, 220, 60, 220, 60], 526]];
+  for (let k = 0; k < 400; k++) { const m = 2 + Math.floor(rnd() * 7); rows.push([Array.from({ length: m }, () => 60 + Math.floor(rnd() * 161)), 300 + Math.floor(rnd() * 801)]); }
+  const badRows = [];
+  for (const [ws, W] of rows) {
+    const ls = B.packRow(ws.map((wi, i) => ({ c: ((i + 0.5) / ws.length) * W, w: wi })), W, G);
+    if (!ls.every((l, i) => l >= -0.01 && l + ws[i] <= W + 0.01 && (!i || l > ls[i - 1] + 0.01))) badRows.push(`${ws.join('/')} on ${W}: ${ls.map((x) => x.toFixed(1)).join(', ')}`);
+  }
+  eq(badRows, [], 'any widths (401 rows, 6 x 220/220/220/60/220/60 on 526 included): each left strictly greater than the one before, every node inside the stage');
+  const eight = spread(8, 220, 526);
+  assert(eight.every((l, i) => l >= 0 && l + 220 <= 526.01 && (!i || l > eight[i - 1])), `eight 220-pixel nodes on 526: each left strictly greater than the one before, all inside (${eight.join(', ')})`);
+  const old = check((items) => items.map((it) => it.c - it.w / 2));
+  assert(old.checked === 360 && old.bad.some((x) => /\.\.\d/.test(x) && !/overlaps/.test(x)), `the same check fails on the old centring (${old.bad.length} problems, e.g. ${old.bad[0]})`);
+  // The E2E check on #883: a row too wide for the stage narrows its nodes to an equal share instead
+  // of overlapping them, so each node's centre is its own.
+  eq(B.fitWidth(3, 526, G), 170, 'three nodes on 526 pixels: 170 each ((526 - 2 x 8) / 3)');
+  eq(B.fitWidth(4, 526, G), 125, 'four on 526: 125 each, rounded down (125.5)');
+  eq(B.fitWidth(1, 300, G), 300, 'one node: the whole stage');
+  eq(B.fitWidth(0, 300, G), 300, 'no count reads as one, never a division by zero');
+  eq(B.fitWidth(50, 100, G), 0, 'never below zero');
+  for (const [n, W] of [[2, 300], [3, 526], [4, 526], [8, 1100], [6, 800]]) {
+    const fw = B.fitWidth(n, W, G);
+    const ls = B.packRow(Array.from({ length: n }, (_, i) => ({ c: ((i + 0.5) / n) * W, w: fw })), W, G);
+    assert(ls.every((l, i) => l >= 0 && l + fw <= W + 0.01 && (!i || l >= ls[i - 1] + fw + G - 0.01)), `${n} nodes narrowed to ${fw} on ${W}: inside the stage and apart (${ls.map((x) => x.toFixed(1)).join(', ')})`);
+  }
+  const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
+  assert(/\.mk-node \{[^}]*max-width: 220px; overflow: hidden;/.test(css) && /\.mk-node > \* \{ min-width: 0; \}/.test(css), 'a narrowed node clips its own text (no line spills onto a neighbour or catches its clicks)');
+  assert(/\.mk-node \{[^}]*width: max-content; max-width: 220px;/.test(css), 'a node is as wide as its label (up to 220 pixels), not squeezed by its place near the right edge');
+  assert(/\.mk-node \{[^}]*transition-property: background-color, color, border-color;/.test(css), 'a node never slides when it is packed: only its colours transition, not left or transform (the global button transition would)');
+}
+
 process.stdout.write('\nmore than 8 tasks: groups, fan out, no grouping\n');
 {
   const many = [];
@@ -393,6 +476,12 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
 
   push();
   eq(byAttr(host, 'data-task', 'pty3').filter((n) => n.className.includes('mk-node')).length, 1, 'one node per live pane');
+  {
+    // With no layout (this fake DOM has no sizes) the CSS centring stands: each node on its point.
+    const drawn = host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task']);
+    assert(drawn.length > 0 && drawn.every((n) => /%$/.test(n.style.left) && /%$/.test(n.style.top) && n.style.transform === undefined),
+      'issue #873: with no measured stage, every node keeps its point and the CSS centring');
+  }
   eq(byId(host, 'makoStageCounts').textContent, 'Waiting on you 2 · On agents 1 · Ready 0', 'the counts line');
   const lineKinds = byId(host, 'makoStageLines').children.map((l) => l.attrs['data-line']).sort();
   eq(lineKinds, ['needs', 'needs', 'working'], 'a line from the shark to every node that isn\'t queued');
@@ -965,6 +1054,59 @@ function await_(...fns) { steps.push(...fns); }
   {
     const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
     assert(/#makoRightNowDaily\s*\{\s*display:\s*block;\s*list-style:\s*none;\s*padding:\s*0;\s*\}/.test(css), 'the brief and summary list is one line per row (display: block), not the .mk-props grid');
+  }
+  process.stdout.write('\nissue #873: with a measured stage, a row is packed inside it and its lines end on the nodes\n');
+  {
+    // Sizes as the browser would give them: a 526 x 404 stage field (1280 wide, right panel open)
+    // and 160 x 44 nodes (three of them and their gaps fit: 496 pixels). The fake DOM has none, so they are added here and taken away after.
+    const sizes = { clientWidth: (n) => (n.className === 'mk-stage-field' ? 526 : 0), clientHeight: (n) => (n.className === 'mk-stage-field' ? 404 : 0),
+      offsetWidth: (n) => (n.className.split(' ')[0] === 'mk-node' ? 160 : 0), offsetHeight: (n) => (n.className.split(' ')[0] === 'mk-node' ? 44 : 0) };
+    for (const [k, f] of Object.entries(sizes)) Object.defineProperty(Node.prototype, k, { configurable: true, get() { return f(this); } });
+    try {
+      const host = new Node('div');
+      const live = { w1: pane('w1', 'working', { title: 'One' }), w2: pane('w2', 'working', { title: 'Two' }), w3: pane('w3', 'working', { title: 'Three' }) };
+      const stage = B.createBrainStage({ doc, host, now: () => NOW, inFocus: F, readPane: (id) => live[id] || null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+      stage.update(Object.values(live));
+      const nodes = host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'])
+        .map((n) => ({ id: n.attrs['data-task'], l: (parseFloat(n.style.left) / 100) * 526, t: (parseFloat(n.style.top) / 100) * 404, tr: n.style.transform }))
+        .sort((a, b) => a.l - b.l);
+      const box = JSON.stringify(nodes.map((n) => [n.id, Math.round(n.l), Math.round(n.l + 160)]));
+      eq(nodes.length, 3, 'three nodes in one row');
+      assert(nodes.every((n) => n.tr === 'none' && n.l >= -0.1 && n.l + 160 <= 526.1 && n.t >= -0.1 && n.t + 44 <= 404.1), `each node is inside the stage, placed by its measured box (${box})`);
+      assert(nodes.every((n, i) => !i || n.l >= nodes[i - 1].l + 160 + B.NODE_GAP - 0.1), `and no node covers its neighbour (${box})`);
+      const lines = byId(host, 'makoStageLines').children;
+      assert(lines.length === 3 && nodes.every((n) => lines.some((l) => Math.abs((parseFloat(l.attrs.x2) / 100) * 526 - (n.l + 80)) < 0.1 && Math.abs((parseFloat(l.attrs.y2) / 100) * 404 - (n.t + 22)) < 0.1)),
+        `each line from the shark ends on its node's centre (${lines.map((l) => `${l.attrs.x2},${l.attrs.y2}`).join(' ')})`);
+    } finally {
+      for (const k of Object.keys(sizes)) delete Node.prototype[k];
+    }
+  }
+  process.stdout.write('\nissue #873: a row too wide for the stage narrows its nodes, so none covers another (E2E item 5)\n');
+  {
+    // 200-pixel nodes, three in a row on 526 pixels (616 with gaps): each is narrowed to 170, and a
+    // node's measured width follows its max-width, as the browser's would.
+    const width = (n) => { const m = parseFloat(n.style && n.style.maxWidth); return Number.isFinite(m) ? Math.min(200, m) : 200; };
+    const sizes = { clientWidth: (n) => (n.className === 'mk-stage-field' ? 526 : 0), clientHeight: (n) => (n.className === 'mk-stage-field' ? 404 : 0),
+      offsetWidth: (n) => (n.className.split(' ')[0] === 'mk-node' ? width(n) : 0), offsetHeight: (n) => (n.className.split(' ')[0] === 'mk-node' ? 44 : 0) };
+    for (const [k, f] of Object.entries(sizes)) Object.defineProperty(Node.prototype, k, { configurable: true, get() { return f(this); } });
+    try {
+      const host = new Node('div');
+      const live = { w1: pane('w1', 'working', { title: 'One' }), w2: pane('w2', 'working', { title: 'Two' }), w3: pane('w3', 'working', { title: 'Three' }) };
+      const stage = B.createBrainStage({ doc, host, now: () => NOW, inFocus: F, readPane: (id) => live[id] || null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+      stage.update(Object.values(live));
+      const nodes = host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'])
+        .map((n) => ({ mw: n.style.maxWidth, w: width(n), l: (parseFloat(n.style.left) / 100) * 526 }))
+        .sort((a, b) => a.l - b.l);
+      const box = JSON.stringify(nodes.map((n) => [Math.round(n.l), Math.round(n.l + n.w)]));
+      eq(nodes.map((n) => n.mw), ['170px', '170px', '170px'], 'each node of the overflowing row is narrowed to 170 pixels');
+      assert(nodes.every((n, i) => n.l >= -0.1 && n.l + n.w <= 526.1 && (!i || n.l >= nodes[i - 1].l + nodes[i - 1].w + B.NODE_GAP - 0.1)), `inside the stage and none covers its neighbour, so each centre is its own node's (${box})`);
+      // Fewer panes later: the narrowing is undone, so the nodes get their own width back.
+      stage.update([live.w1]);
+      const one = host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task']);
+      eq(one.map((n) => n.style.maxWidth), [''], 'a row that fits again is not narrowed');
+    } finally {
+      for (const k of Object.keys(sizes)) delete Node.prototype[k];
+    }
   }
   await new Promise((r) => setImmediate(r));
   process.stdout.write(`\nbrain-stage: ${passed} passed, ${failed} failed\n`);
