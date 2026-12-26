@@ -603,7 +603,6 @@ const WORDS_PS = [
   ['cmd /c "g^it pu^sh"', W('git push')],
   ['"g\\it push" | bash', W('git push')],
   ["& 'C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git-push.exe' origin x", W('git push')],
-  ["$m = 'PUT'; gh api repos/o/r/pulls/5/merge -X $m", W('gh api merge')],
   ['gh api graphql -F query=@q.graphql # mergePullRequest', W('gh api merge')],
   ["gh api -XPOST ('repos/o/r/pulls/5/' + 'reviews')", W('gh api review')],
   // Other separator characters still get the word scan.
@@ -614,6 +613,10 @@ const WORDS_PS = [
 for (const [cmd, want] of WORDS_PS) {
   assert(ps(cmd) === want, `PowerShell ${JSON.stringify(cmd)} -> ${want}`);
 }
+// A method held in a variable now counts as POST or PUT for the review and merge check (#979), so this
+// is read as a merge by the parser itself, ahead of the word scan: blocked under every login.
+assert(ps("$m = 'PUT'; gh api repos/o/r/pulls/5/merge -X $m") === 'gh api merge',
+  'PowerShell "$m = \'PUT\'; gh api repos/o/r/pulls/5/merge -X $m" -> gh api merge (a method in a variable)');
 const NOT_GUARDED_PS = [
   'git status',
   'npm test',
@@ -1871,6 +1874,37 @@ process.stdout.write('\ngh api writes to a branch or file address count as a pus
       const v = guard.decide(bash(cmd), login);
       assert(v.exitCode === 2, `${JSON.stringify(cmd)}: blocked under every login (review or merge, endpoint in a variable)`);
     }
+  }
+  // The review and merge exception for a variable endpoint is never wider than the check that blocks
+  // (#979, review run 5): a method the check doesn't refuse makes the write unread, so it is refused.
+  for (const cmd of [
+    'gh api -X PATCH "$R/pulls/5/merge"',
+    'gh api -X DELETE "$R/reviews/1"',
+    'gh api -X PATCH "$R/merges" -f x=1',
+  ]) {
+    const v = guard.decide(bash(cmd), agent);
+    assert(v.exitCode === 2 && /can't be read/.test(v.stderr), `${JSON.stringify(cmd)}: refused under ABlueAgent (a variable endpoint, not a POST or PUT)`);
+  }
+  // A variable after the last word, a method held in a variable, and a file or ref address that also
+  // spells a review or merge route: read as a review or merge, so blocked under every login (#979).
+  for (const [cmd, want] of [
+    ['gh api -X PUT "repos/o/r/pulls/5/merge$X"', 'gh api merge'],
+    ['gh api -X POST "repos/o/r/pulls/5/reviews${X}" -f event=APPROVE', 'gh api review'],
+    ['gh api -X "$M" repos/o/r/pulls/5/merge', 'gh api merge'],
+    ['gh api --method "$(echo PUT)" repos/o/r/pulls/5/merge', 'gh api merge'],
+    ['gh api -X "$M" repos/o/r/pulls/5/reviews -f event=APPROVE', 'gh api review'],
+    ['gh api -X PUT repos/o/r/contents/pulls/5/merge -f message=x -f content=eA==', 'gh api merge'],
+  ]) {
+    assert(guard.findGuardedCommand(cmd) === want, `${JSON.stringify(cmd)} -> ${want}`);
+    for (const login of [agent, blue]) {
+      assert(guard.decide(bash(cmd), login).exitCode === 2, `${JSON.stringify(cmd)}: blocked under every login (review or merge)`);
+    }
+  }
+  // Honest reads and writes stay as they were: a GET with a variable, and a method in a variable on an
+  // address that is neither a branch nor a review or merge route.
+  for (const cmd of ['gh api "repos/o/r/pulls/$N/reviews"', 'gh api -X "$M" repos/o/r/issues/5/labels -f labels[]=x']) {
+    const v = guard.decide(bash(cmd), agent);
+    assert(v.exitCode === 0, `${JSON.stringify(cmd)}: allowed under ABlueAgent`);
   }
   // A branch or file address built by a command substitution, or named by a bare word next to a variable
   // endpoint: unread, so refused.

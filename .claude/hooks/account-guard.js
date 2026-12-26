@@ -1236,24 +1236,44 @@ function classifyGhApi(args, work) {
   if (endpoint === null) return null;
   const verb = (method ? String(method) : body ? 'POST' : 'GET').toUpperCase();
   const route = endpoint.replace(/^https?:\/\/[^/]+\//i, '').replace(/^\/+/, '').split(/[?#]/)[0].replace(/\/+$/, '').toLowerCase();
+  // The review and merge check runs first, so a branch or file address that also spells a review or
+  // merge route is still refused under every login. A method the hook can't read (a variable) counts as
+  // POST or PUT here, and the route is also read with its variables and substitutions taken out, so a
+  // variable after the last word (`.../merge$X`) is still read as a merge.
+  const reviewMerge = apiReviewMergeHit(verb, route, args);
+  if (reviewMerge) {
+    if (work && /[$`]/.test(endpoint)) work.apiDynamicWrite = true;
+    return reviewMerge;
+  }
   // A branch or file write counts as a push: the login check, and main refused (decide). A method the
   // hook can't read (a variable) counts as a write.
   if (verb !== 'GET' && verb !== 'HEAD') {
     const branch = apiWriteBranch(endpoint, fields, input);
-    // An endpoint held in a variable: noted for decide, and still read by the review and merge checks below.
-    if (branch === 'dynamic') { if (work) work.apiDynamicWrite = true; }
-    else if (branch !== null) {
-      if (work) work.apiPushes.push({ branch, route: route.slice(0, 120) });
+    // 'dynamic' (a review or merge route after a variable) that the check above didn't refuse is unread,
+    // as any other write with a variable endpoint is: the exception is never wider than the block.
+    if (branch !== null) {
+      if (work) work.apiPushes.push({ branch: branch === 'dynamic' ? '' : branch, route: route.slice(0, 120) });
       return 'gh api push';
     }
   }
-  if (verb !== 'POST' && verb !== 'PUT') return null;
+  return null;
+}
+
+// 'gh api review' or 'gh api merge' for a POST or PUT (or a method held in a variable) to a review or
+// merge route, a GraphQL review or merge mutation included; else null.
+function apiReviewMergeHit(verb, route, args) {
+  const unreadVerb = /[$`]/.test(verb);
+  if (verb !== 'POST' && verb !== 'PUT' && !unreadVerb) return null;
   if (route === 'graphql') {
     const m = GRAPHQL_REVIEW_MERGE.exec(args.join(' '));
     return m ? (/review/i.test(m[0]) ? 'gh api review' : 'gh api merge') : null;
   }
-  if (/(^|\/)reviews(\/|$)/.test(route)) return 'gh api review';
-  if (/(^|\/)pulls\/[^/]+\/merge$/.test(route) || /(^|\/)merges$/.test(route) || /(^|\/)ccr\/auto_merge$/.test(route)) return 'gh api merge';
+  const routes = [route];
+  if (/[$`]/.test(route)) routes.push(route.replace(/\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|\$[a-z0-9_]*/gi, ''));
+  for (const r of routes) {
+    if (/(^|\/)reviews(\/|$)/.test(r)) return 'gh api review';
+    if (/(^|\/)pulls\/[^/]*\/merge$/.test(r) || /(^|\/)merges$/.test(r) || /(^|\/)ccr\/auto_merge$/.test(r)) return 'gh api merge';
+  }
   return null;
 }
 
