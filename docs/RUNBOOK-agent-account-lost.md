@@ -31,9 +31,13 @@ up to date, on its own: "#169: a new small PR with only the lost-account guide, 
    2026-12-26).
    - A 404 with the message "ABlueAgent is not a user" means the account is gone (a deleted login
      answers so, verified; a suspended one, not verified for this call).
-   - For a session acting as `ABlueAgent`, a 401 on any call, or a 403 on a push or comment that
-     names a suspension, also means it is gone, whatever the permission read says. That failed
-     write decides: a suspended account may still read as `write` (not verified).
+   - For a session acting as `ABlueAgent`, a 403 on a push or comment whose message names a
+     suspension also means it is gone, whatever the permission read says. That failed write
+     decides: a suspended account may still read as `write` (not verified).
+   - A 401 alone is not this runbook: GitHub answers 401 for bad credentials, so it may be only
+     that session's token that expired or was revoked. It counts only once confirmed from outside
+     that session: the 404 above, a suspension 403 on another session's write, or the sign-in page
+     (last bullet).
    - `write` or `admin`, with writes working, means it exists. The repository's events showing no
      `ABlueAgent` write in the last 24 hours
      (`gh api "repos/ABlueAI/AgentCommandCenter/events?per_page=100"`) is only a hint: a quiet day or
@@ -61,10 +65,11 @@ up to date, on its own: "#169: a new small PR with only the lost-account guide, 
    session can act on it while the account is down. Nobody re-opens it as `ABlueAI` (hard rule 3).
    If the GitHub App `mako-agents` is wired for local panes by then (Blue said on 2026-11-15 that it
    exists, docs/DECISIONS.md, 2026-11-16 sheet; whether any pane uses it is not verified), a local
-   pane acting as `mako-agents[bot]` may open a replacement PR from the same branch, with the same
-   title (an `Sxx:` title keeps its claim), saying "replaces #N (opened by the lost agent account)"
-   in its TLDR, and runs the review again on it: a review posted by the lost account no longer
-   counts. Blue checks the replacement PR's author, the pusher of its latest commit and its review's
+   pane acting as `mako-agents[bot]` may push the same commits to a new branch (the old name plus
+   `-replace`: GitHub allows only one open PR per branch and base, so the old branch can't carry a
+   second one) and open a replacement PR from it, with the same title (an `Sxx:` title keeps its
+   claim), saying "replaces #N (opened by the lost agent account)" in its TLDR, and runs the review
+   again on it: a review posted by the lost account no longer counts. Blue checks the replacement PR's author, the pusher of its latest commit and its review's
    author on the PR page before he approves it.
 5. **Record it once the account is back.** A `Decisions:` PR then records what Blue decided during
    the outage, with his words and the dates (the appeal's included), and any step Blue must do goes
