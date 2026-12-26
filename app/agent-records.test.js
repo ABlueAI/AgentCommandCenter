@@ -92,6 +92,56 @@ try {
   assert(!writeFail.ok && writeFail.reason === rec.REASON.WRITE_FAILED && writeFail.code === 'EBUSY', `a write failure carries its code (got ${JSON.stringify(writeFail)})`);
   fs.rmSync(file);
 
+  // A virus scanner or indexer that briefly holds the file on Windows fails the rename with EPERM,
+  // EACCES or EBUSY: the rename is tried again after a short wait, and only those codes are.
+  const tempsLeft = () => fs.readdirSync(dir).filter((n) => n.endsWith('.tmp'));
+  const renameFailing = (codes) => {
+    const calls = { renames: 0 };
+    const impl = new Proxy(fs, { get: (t, k) => (k === 'renameSync' ? (from, to) => {
+      const code = codes[calls.renames++];
+      if (code) throw Object.assign(new Error(code), { code });
+      return fs.renameSync(from, to);
+    } : t[k]) });
+    return { impl, calls };
+  };
+  {
+    const { impl, calls } = renameFailing(['EPERM', 'EBUSY']);
+    const waits = [];
+    const s = rec.createAgentRecordStore({ userDataDir: dir, fsImpl: impl, sleepSync: (ms) => waits.push(ms) });
+    const res = s.add(good({ id: 'ijklmnop', worktree: abs('wt/ijklmnop') }).record);
+    assert(res.ok && calls.renames === 3, `a rename that fails twice then works saves the record (got ${JSON.stringify(res)}, ${calls.renames} renames)`);
+    assert(waits.length === 2 && waits.every((ms) => ms > 0 && ms <= 200), `it waits a short time before each retry (waited ${JSON.stringify(waits)})`);
+    assert(store.list().records.some((r) => r.id === 'ijklmnop'), 'and the record is in the file');
+    assert(tempsLeft().length === 0, 'and no temporary file is left');
+    fs.rmSync(file);
+  }
+  {
+    const { impl, calls } = renameFailing(new Array(50).fill('EACCES'));
+    const waits = [];
+    const s = rec.createAgentRecordStore({ userDataDir: dir, fsImpl: impl, sleepSync: (ms) => waits.push(ms) });
+    const res = s.add(good({ id: 'mnopqrst', worktree: abs('wt/mnopqrst') }).record);
+    assert(!res.ok && res.reason === rec.REASON.WRITE_FAILED && res.code === 'EACCES', `a rename that always fails is refused with its code (got ${JSON.stringify(res)})`);
+    assert(calls.renames > 1 && calls.renames <= 5 && waits.length === calls.renames - 1, `after a few tries, not forever (${calls.renames} renames, ${waits.length} waits)`);
+    assert(waits.reduce((a, b) => a + b, 0) <= 500, `the waits add up to half a second at most (${waits.reduce((a, b) => a + b, 0)} ms)`);
+    assert(tempsLeft().length === 0, 'and leaves no temporary file');
+    assert(!fs.existsSync(file), 'and writes no record file');
+  }
+  {
+    const { impl, calls } = renameFailing(['ENOSPC', 'ENOSPC']);
+    const waits = [];
+    const s = rec.createAgentRecordStore({ userDataDir: dir, fsImpl: impl, sleepSync: (ms) => waits.push(ms) });
+    const res = s.add(good({ id: 'qrstuvwx', worktree: abs('wt/qrstuvwx') }).record);
+    assert(!res.ok && res.code === 'ENOSPC' && calls.renames === 1 && waits.length === 0, `a full disk (ENOSPC) is not retried (got ${JSON.stringify(res)}, ${calls.renames} renames)`);
+    assert(tempsLeft().length === 0, 'and leaves no temporary file');
+  }
+  {
+    const t0 = Date.now();
+    const { impl } = renameFailing(['EBUSY']);
+    const res = rec.createAgentRecordStore({ userDataDir: dir, fsImpl: impl }).add(good({ id: 'uvwxyzab', worktree: abs('wt/uvwxyzab') }).record);
+    assert(res.ok && Date.now() - t0 < 1000, `the default wait is real but short (${Date.now() - t0} ms)`);
+    fs.rmSync(file);
+  }
+
   // Size cap: the oldest record drops off first.
   const many = [];
   for (let i = 0; i < rec.MAX_RECORDS; i++) {
