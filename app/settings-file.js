@@ -12,9 +12,19 @@
 // file is created directly ('wx', flushed), and Logs says so.
 //
 // Every refusal names the file's folder, so Blue knows where to look.
+//
+// On Windows a virus scanner or indexer that briefly holds settings.json fails the rename with
+// EPERM, EACCES or EBUSY (worker A item 3i (1), after #937). Those codes, and only those, are tried
+// again after a short wait, as app/agent-records.js does since #945: four tries, 170 ms at most,
+// then the refusal carries the last code.
 
 const path = require('path');
 const crypto = require('crypto');
+
+const RENAME_RETRY_CODES = Object.freeze(['EPERM', 'EACCES', 'EBUSY']);
+const RENAME_WAITS_MS = Object.freeze([20, 50, 100]);
+// The save is synchronous (main's save-settings calls it inline), so the wait blocks for its few ms.
+function defaultSleepSync(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
 
 function where(file) { return `settings.json in ${path.dirname(file)}`; }
 
@@ -49,9 +59,11 @@ function readSettingsFile(file, deps) {
 }
 
 // Writes settings whole. existed: whether readSettingsFile found a file before this save.
-// deps: { fs, err, log }. log names a temporary file that couldn't be removed; err makes the error.
+// deps: { fs, err, log, sleepSync? }. log names a temporary file that couldn't be removed; err makes
+// the error; sleepSync(ms) is the wait between rename tries (a test passes its own).
 function writeSettingsFile(file, settings, existed, deps) {
   const { fs, err, log } = deps;
+  const sleepSync = typeof deps.sleepSync === 'function' ? deps.sleepSync : defaultSleepSync;
   const text = JSON.stringify(settings, null, 2);
   const temp = `${file}.${crypto.randomUUID()}.tmp`;
   const cleanUp = () => {
@@ -78,8 +90,14 @@ function writeSettingsFile(file, settings, existed, deps) {
     throw err(MESSAGES.save(file, failure[0], failure[1]));
   }
   if (existed) {
-    try { fs.renameSync(temp, file); }
-    catch (error) { cleanUp(); throw err(MESSAGES.save(file, 'rename', error)); }
+    for (let attempt = 0; ; attempt++) {
+      try { fs.renameSync(temp, file); break; }
+      catch (error) {
+        const retry = error && RENAME_RETRY_CODES.includes(error.code) && attempt < RENAME_WAITS_MS.length;
+        if (!retry) { cleanUp(); throw err(MESSAGES.save(file, 'rename', error)); }
+        sleepSync(RENAME_WAITS_MS[attempt]);
+      }
+    }
     return;
   }
   // A first save: link the finished file into place, which fails if settings.json appeared since
@@ -114,4 +132,4 @@ function writeSettingsFile(file, settings, existed, deps) {
   cleanUp();
 }
 
-module.exports = { readSettingsFile, writeSettingsFile, MESSAGES };
+module.exports = { readSettingsFile, writeSettingsFile, MESSAGES, RENAME_RETRY_CODES, RENAME_WAITS_MS };

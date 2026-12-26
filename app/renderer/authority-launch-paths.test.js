@@ -27,8 +27,12 @@ const startCall = (app.match(/cc\.ptyStart\(id, \{[^\n]*\}\);/) || [''])[0];
 assert(/\bauthority: state\.authority\b/.test(startCall), 'it sends authority: state.authority');
 assert(/\bresumeSessionId: opts\.resumeSessionId\b/.test(startCall), 'a resume goes through the same call, with the same authority');
 assert(!/openInAppTerminal\(\{[^}]*\bauthority\s*:/.test(app), 'no caller passes its own authority, so none can send a different level');
-assert(/state\.authority = a\.level;/.test(app) && /state\.authority = window\.ccAuthorityChoice\.normalizeLevel\(e\.target\.value\)\.level;/.test(app),
+// The toolbar selector goes through createSavedLevel (authority-choice.js), which normalizes the
+// value and, when its save fails, puts back the level last saved (worker A item 3i (1)).
+assert(/state\.authority = a\.level;/.test(app) && /sel\.onchange = \(e\) => \{\n\s*level\.choose\(e\.target\.value\);/.test(app)
+  && /createSavedLevel\(\{\n\s*saved: state\.authority,\n\s*save: \(l\) => cc\.saveSettings\(\{ authority: l \}\),\n\s*apply: \(l\) => \{ state\.authority = l; sel\.value = l; \},/.test(app),
   'the level comes from the saved setting at boot and from the toolbar selector');
+assert((app.match(/state\.authority = /g) || []).length === 2, 'nothing else sets the level (the boot read and the selector\'s apply)');
 
 process.stdout.write('\nrenderer: the High launch notice (#503)\n');
 assert(/authorityNotice = window\.ccPaneHeader\.launchNotice\(headerOpts\);/.test(app), 'the notice is worked out from the same options as the header tag');

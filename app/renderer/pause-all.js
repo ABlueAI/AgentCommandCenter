@@ -6,7 +6,8 @@
   //   * every pane whose status is `working` gets one Esc (Claude Code's interrupt), once, when Pause
   //     all turns on;
   //   * nothing is killed: this module has no path to pty-kill, only the one write;
-  //   * panes waiting on Blue (`attention`, `turn ended`), idle ones, and panes with no trusted status
+  //   * panes waiting on Blue (`attention`, `turn ended`, and `failed`, which the brain tab also
+  //     counts as needing him), idle ones, and panes with no trusted status
   //     (shells, Gemini panes, `unknown`, Claude status off) get nothing; the waiting ones and the
   //     ones with no status are counted in the notice and named in Logs, so Blue knows which panes
   //     still wait for him and which weren't interrupted;
@@ -21,8 +22,11 @@
 
   const WORKING = 'working';
   // The states in which a pane waits on Blue: Pause all leaves them alone, and the notice counts them,
-  // so Blue knows those panes are waiting for him, not paused.
-  const WAITING = Object.freeze(['attention', 'turn ended']);
+  // so Blue knows those panes are waiting for him, not paused. `failed` is one, as on the brain tab
+  // (brain-stage.js maps it to "needs you"; worker A item 3i (2)). The status is only what the pane
+  // last reported: a long command Blue approved can still be running in a pane marked as waiting,
+  // so the notice says "marked as waiting on you; not interrupted", never that it waits.
+  const WAITING = Object.freeze(['attention', 'turn ended', 'failed']);
   const ESC = '\u001b';
 
   /**
@@ -85,7 +89,7 @@
       log(`[pause-all] paused: Esc requested for ${report.escaped.length} working pane(s)${report.escaped.length ? ` (${report.escaped.join(', ')})` : ''}, delivery not confirmed; ${report.untouched} not working, left as they are${report.waiting.length ? ` (${report.waiting.length} waiting on you: ${report.waiting.join(', ')})` : ''}; ${report.noStatus.length} with no Claude status, not interrupted${report.noStatus.length ? ` (${report.noStatus.join(', ')})` : ''}; nothing killed\n`);
       if (report.failed.length) log(`[pause-all] Esc could not be sent to ${report.failed.join(', ')} (write-failed)\n`);
       const n = report.waiting.length;
-      const waitingText = n ? ` ${n} ${n === 1 ? 'pane is' : 'panes are'} waiting on you, so ${n === 1 ? 'it was' : 'they were'} left as ${n === 1 ? 'it is' : 'they are'}.` : '';
+      const waitingText = n ? ` ${n} ${n === 1 ? 'pane is' : 'panes are'} marked as waiting on you; not interrupted.` : '';
       const noStatusText = report.noStatus.length ? ` ${report.noStatus.length} pane(s) have no Claude status, so they were not interrupted.` : '';
       const failedText = report.failed.length ? ` ${report.failed.length} could not be interrupted (see Logs).` : '';
       notify(`Paused. Esc requested for ${report.escaped.length} working pane(s); nothing was killed.${waitingText}${noStatusText}${failedText}`, (report.failed.length || report.noStatus.length || n) ? 10000 : 6000);

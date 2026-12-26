@@ -2021,15 +2021,23 @@ function brainNoteStatus(view) {
 // paneProject). Once found, a pane's project stays (its folder never moves). Until then it is asked
 // again on every read, so a pane opened while the worktree list was loading, or had failed, or
 // before its new worktree was listed, is named once the list has it. While the list is unread
-// the tab says the repo is unknown, never "No repo".
+// the tab says the repo is unknown, never "No repo". A pane whose folder is in a repo the picker
+// doesn't show (a resumed pane of another repo) says "Another repo", and is named once its repo is
+// picked (worker A item 3i (4)). A found pane's branch is read again from each new worktree list
+// of the repo it was found in, so a checkout of another branch in its folder shows (item 3i (4)).
 const BRAIN_REPO_UNKNOWN = 'Repo unknown (agent list not read; see Logs)';
+const BRAIN_REPO_OTHER = 'Another repo';
 function brainResolveProject(t) {
-  if (!t || !t.brain || t.brain.projectFixed) return;
-  if (!window.ccPaneHeader) { t.brain.repo = BRAIN_REPO_UNKNOWN; return; } // logged once at the pane's start
+  if (!t || !t.brain) return;
+  if (!window.ccPaneHeader) { if (!t.brain.projectFixed) t.brain.repo = BRAIN_REPO_UNKNOWN; return; } // logged once at the pane's start
+  const listed = !!state.repo && worktreesListedFor === state.repo;
+  if (t.brain.projectFixed && (!listed || t.brain.repoPath !== state.repo)) return;
   const p = window.ccPaneHeader.paneProject({ worktree: t.worktree, repoPath: state.repo, repoLabel: aquariumRepoLabel(),
-    worktrees: state.worktrees, primaryBranch: state.primaryBranch, listed: !!state.repo && worktreesListedFor === state.repo });
-  if (p.repo) { t.brain.repo = p.repo; t.brain.branch = p.branch; t.brain.projectFixed = true; return; }
-  t.brain.repo = p.known ? '' : BRAIN_REPO_UNKNOWN;
+    worktrees: state.worktrees, primaryBranch: state.primaryBranch, listed });
+  if (p.repo) { t.brain.repo = p.repo; t.brain.branch = p.branch; t.brain.projectFixed = true; t.brain.repoPath = state.repo; return; }
+  // A found pane whose folder has left the list (its worktree is being removed) keeps what it had.
+  if (t.brain.projectFixed) return;
+  t.brain.repo = p.other ? BRAIN_REPO_OTHER : p.known ? '' : BRAIN_REPO_UNKNOWN;
   t.brain.branch = '';
 }
 function brainInput(id) {
@@ -3878,20 +3886,34 @@ function wireUi() {
   $('#themeSelect').onchange = (e) => changeTheme(e.target.value);
   {
     // S10: one click sets the authority for every Claude pane started after it (not running ones).
+    // Item 3i (1): a level whose save fails goes back to the level last saved, and Blue is told.
     const sel = $('#authoritySelect');
     sel.value = state.authority;
+    const level = window.ccAuthorityChoice.createSavedLevel({
+      saved: state.authority,
+      save: (l) => cc.saveSettings({ authority: l }),
+      apply: (l) => { state.authority = l; sel.value = l; },
+      log: appendLog,
+      notify: (text, ms) => { if (shell) shell.showNotice(text, ms); },
+    });
     sel.onchange = (e) => {
-      state.authority = window.ccAuthorityChoice.normalizeLevel(e.target.value).level;
-      sel.value = state.authority;
-      Promise.resolve(cc.saveSettings({ authority: state.authority }))
-        .catch(() => appendLog('[authority] could not save the level; Mako will not remember it after a restart\n'));
+      level.choose(e.target.value);
       appendLog(`[authority] new Claude panes start at ${window.ccAuthorityChoice.LABELS[state.authority]}\n`);
     };
   }
   $('#refresh').onclick = refreshRepos;
   $('#changeRoot').onclick = async () => {
     const dir = await cc.pickFolder();
-    if (dir) { await cc.saveSettings({ projectsRoot: dir }); await refreshRepos(); }
+    if (!dir) return;
+    // Item 3i (1): a failed save leaves the projects folder as it was saved, and says so.
+    try { await cc.saveSettings({ projectsRoot: dir }); }
+    catch {
+      // main's save-settings already sent its reason (the file's folder and the failed step) to Logs.
+      appendLog('[settings] could not save the projects folder (the save line from main, in Logs, says why)\n');
+      if (shell) shell.showNotice('Could not save the projects folder, so Mako keeps the one it had. Details in Logs.', 10000);
+      return;
+    }
+    await refreshRepos();
   };
 
   $('#openVscode').onclick = () => state.repo && cc.openVscode(state.repo);

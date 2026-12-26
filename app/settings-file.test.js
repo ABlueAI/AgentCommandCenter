@@ -87,6 +87,45 @@ assert(others().length === 0, 'no failed save leaves a temporary file');
   for (const n of others()) fs.rmSync(path.join(dir, n));
 }
 
+process.stdout.write('\na rename a scanner holds for a moment is tried again\n');
+{
+  // Item 3i (1): a virus scanner or indexer holding settings.json for a moment fails the rename with
+  // EPERM, EACCES or EBUSY; the save waits and tries again, as agent-records.js does (#945).
+  for (const code of ['EPERM', 'EACCES', 'EBUSY']) {
+    let calls = 0; const waits = [];
+    const busyOnce = Object.assign(Object.create(fs), {
+      renameSync: (a, b) => { calls += 1; if (calls <= 2) { const e = new Error('held'); e.code = code; throw e; } return fs.renameSync(a, b); },
+    });
+    const NEW = { ...GOOD, selectedRepo: `held-${code}` };
+    S.writeSettingsFile(file, NEW, true, { ...deps, fs: busyOnce, sleepSync: (ms) => waits.push(ms) });
+    assert(calls === 3 && JSON.stringify(waits) === '[20,50]', `a rename held twice (${code}) is tried a third time after 20 and 50 ms (${calls} tries, waits ${JSON.stringify(waits)})`);
+    assert(JSON.stringify(S.readSettingsFile(file, deps)) === JSON.stringify(NEW), `and the save lands (${code})`);
+    assert(others().length === 0, `and leaves no temporary file (${code})`);
+  }
+  {
+    let calls = 0; const waits = [];
+    const busyAlways = Object.assign(Object.create(fs), {
+      renameSync: () => { calls += 1; const e = new Error('held'); e.code = 'EBUSY'; throw e; },
+    });
+    const kept = fs.readFileSync(file);
+    assert(throwsWith(() => S.writeSettingsFile(file, GOOD, true, { ...deps, fs: busyAlways, sleepSync: (ms) => waits.push(ms) }), new RegExp(`^Cannot save settings\\.json in ${DIR_RE} \\(rename: EBUSY\\)`)),
+      'a rename still held after four tries refuses, with the last code');
+    assert(calls === 4 && JSON.stringify(waits) === '[20,50,100]', `four tries, 170 ms of waits at most (${calls}, ${JSON.stringify(waits)})`);
+    assert(fs.readFileSync(file).equals(kept) && others().length === 0, 'and settings.json is as before, with no temporary file left');
+  }
+  {
+    let calls = 0; const waits = [];
+    const full = Object.assign(Object.create(fs), {
+      renameSync: () => { calls += 1; const e = new Error('full'); e.code = 'ENOSPC'; throw e; },
+    });
+    assert(throwsWith(() => S.writeSettingsFile(file, GOOD, true, { ...deps, fs: full, sleepSync: (ms) => waits.push(ms) }), /\(rename: ENOSPC\)/)
+      && calls === 1 && waits.length === 0, 'any other code (a full disk) is not tried again');
+  }
+  const records = fs.readFileSync(path.join(__dirname, 'agent-records.js'), 'utf8');
+  assert(records.includes(`RENAME_RETRY_CODES = Object.freeze(${JSON.stringify(S.RENAME_RETRY_CODES).replace(/"/g, "'").replace(/,/g, ', ')})`)
+    && records.includes(`RENAME_WAITS_MS = Object.freeze(${JSON.stringify(S.RENAME_WAITS_MS).replace(/,/g, ', ')})`), 'the same codes and waits as agent-records.js');
+}
+
 process.stdout.write('\nthe steps, in order, with the flush\n');
 {
   // A stand-in that calls the real fs and records each step: the flush before the close, and the

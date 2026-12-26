@@ -55,5 +55,61 @@ for (const o of otherLaunches) {
 }
 assert(choice.routeLaunch(undefined, 'maximum') === 'local', 'a plain shell (no options) at Maximum launches locally');
 
-process.stdout.write(`\nauthority-choice: ${passed} passed, ${failed} failed\n`);
-process.exit(failed ? 1 : 0);
+(async () => {
+  process.stdout.write('\na failed save puts the level back (item 3i (1))\n');
+  const run = (saveResults, saved) => {
+    const applied = [], logs = [], notes = [];
+    let i = 0;
+    const s = choice.createSavedLevel({
+      saved,
+      save: () => { const r = saveResults[i++]; return r instanceof Error ? Promise.reject(r) : Promise.resolve(r); },
+      apply: (l) => applied.push(l), log: (l) => logs.push(l), notify: (t) => notes.push(t),
+    });
+    return { s, applied, logs, notes };
+  };
+  {
+    const { s, applied, notes } = run([{ ok: true }], 'medium');
+    assert(await s.choose('high') === true && s.saved() === 'high', 'a saved click keeps its level');
+    assert(JSON.stringify(applied) === '["high"]' && notes.length === 0, 'applied once, no notice');
+  }
+  {
+    const { s, applied, logs, notes } = run([new Error('Cannot save settings.json in C:\\x (rename: EBUSY)')], 'medium');
+    assert(await s.choose('high') === false, 'a failed save says it failed');
+    assert(JSON.stringify(applied) === '["high","medium"]' && s.saved() === 'medium', `the selector and the level go back to the saved level (${JSON.stringify(applied)})`);
+    assert(notes.length === 1 && /^Could not save the authority level, so it is back to Medium · accept edits\./.test(notes[0]), `Blue is told in plain words (${notes[0]})`);
+    assert(logs.some((l) => /could not save high: Cannot save settings\.json/.test(l)), 'Logs has the reason');
+  }
+  {
+    // A save that throws at once (no promise) is a failure too.
+    const applied = [], notes = [];
+    const s = choice.createSavedLevel({ saved: 'minimum', save: () => { throw new Error('ipc gone'); }, apply: (l) => applied.push(l), notify: (t) => notes.push(t) });
+    assert(await s.choose('high') === false && JSON.stringify(applied) === '["high","minimum"]' && notes.length === 1, 'a save that throws puts the level back too');
+  }
+  {
+    // Two clicks: the first save fails after the second click; only the second's save decides.
+    let rejectFirst, resolveSecond;
+    const applied = [], notes = [];
+    const pending = [new Promise((_, rej) => { rejectFirst = rej; }), new Promise((res) => { resolveSecond = res; })];
+    let i = 0;
+    const s = choice.createSavedLevel({ saved: 'medium', save: () => pending[i++], apply: (l) => applied.push(l), notify: (t) => notes.push(t) });
+    const a = s.choose('high'); const b = s.choose('minimum');
+    rejectFirst(new Error('busy')); resolveSecond({ ok: true });
+    await a; await b;
+    assert(JSON.stringify(applied) === '["high","minimum"]' && notes.length === 0 && s.saved() === 'minimum', `an older failure after a newer click changes nothing (${JSON.stringify(applied)})`);
+  }
+  {
+    // A newer click that fails goes back to the last level that was saved, not to the older click.
+    const { s, applied } = run([new Error('a'), new Error('b')], 'medium');
+    await s.choose('high'); await s.choose('minimum');
+    assert(JSON.stringify(applied) === '["high","medium","minimum","medium"]', `each failure goes back to the saved level (${JSON.stringify(applied)})`);
+  }
+  {
+    const { s } = run([], 'not-a-level');
+    assert(s.saved() === 'medium', 'an unknown saved value starts from the default');
+  }
+  let threw = false; try { choice.createSavedLevel({}); } catch { threw = true; }
+  assert(threw, 'save and apply are required');
+
+  process.stdout.write(`\nauthority-choice: ${passed} passed, ${failed} failed\n`);
+  if (failed) process.exit(1);
+})();

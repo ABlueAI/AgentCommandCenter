@@ -1000,7 +1000,12 @@
       for (const t of list) {
         const b = h(doc, 'button', `mk-side-item mk-cat-item mk-node-${t.state}`, null, { type: 'button', 'data-task': t.id, 'data-state': t.state, title: hoverLine(t) });
         b.appendChild(h(doc, 'span', 'mk-node-dot', null, { 'aria-hidden': 'true' }));
-        b.appendChild(h(doc, 'span', 'mk-cat-text', `${t.title} · ${t.word} · ${t.waitingMin} min`));
+        // Item 3i (3): the state word and its minutes on their own line, so a long title cut short
+        // with "…" never takes the state with it.
+        const text = h(doc, 'span', 'mk-cat-text');
+        text.appendChild(h(doc, 'span', 'mk-cat-title', t.title));
+        text.appendChild(h(doc, 'span', 'mk-cat-state mk-meta', `${t.word} · ${t.waitingMin} min`));
+        b.appendChild(text);
         b.addEventListener('click', () => { st.focusId = t.id; render(); });
         box.appendChild(b);
       }

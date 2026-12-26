@@ -804,7 +804,9 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-cat-list { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
 .mk-cat-item { display: flex; align-items: center; gap: 8px; width: 100%; }
 .mk-cat-item .mk-node-dot { flex: none; }
-.mk-cat-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Item 3i (3): the title on one line (cut with an ellipsis), the state and minutes on their own below it. */
+.mk-cat-text { display: flex; flex-direction: column; min-width: 0; text-align: left; }
+.mk-cat-title, .mk-cat-state { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mk-flow-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .mk-flow-item { border: 1px solid var(--mk-line); border-radius: 7px; padding: 8px 12px; }
 .mk-flow-item .mk-overline, .mk-flow-item .mk-numeral { margin: 0; }
