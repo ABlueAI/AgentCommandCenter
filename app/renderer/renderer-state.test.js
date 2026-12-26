@@ -158,6 +158,7 @@ function setup(overrides = {}, windowExtras = {}) {
     onClaudeVideoScoutEvent: noop,
     onMainError: noop,
     onMainInfo: noop,
+    onWindowAway: noop,
     clipboardWrite: async (text) => { clipboard.push(text); return { ok: true }; },
     ...overrides,
   };
