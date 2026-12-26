@@ -25,7 +25,7 @@
 //                        core's approve; answers { ok: true } or { ok: false, code, reason }, never throws
 //
 // Nothing here runs at Mako's start-up: main.js calls start() only when the Composer pane is about to
-// start, which waits for #733's launch line (#839's TLDR). A build that fails is named in status() and
+// start: composer-pane.js (S80 part 2c; #733 merged without a launch line). A build that fails is named in status() and
 // in the log, and the next start() tries the build again; there is no retry loop of its own.
 //
 // deps (each the app's; the tests pass fakes):
@@ -40,6 +40,8 @@
 //                        (adapters.js); null until part 2's step 4, so start() refuses until then
 //   launch, mintSessionId, fencedRoles, repos, buildMode, sleep, notify, onEvent, onNotDelivered,
 //   worktreeOf           as createComposerCore takes them
+//   composerPaneCalls    optional (S80 part 2c (f)): { write, status } on the Composer pane, for the
+//                        wake notice; main.js passes none yet, so each notice is refused not_wired
 //   watchTimer           { set(fn, ms) -> handle, clear(handle) }, main's timer for the lane watch
 //                        (S80 part 2, step 4): once started, the core's tickWatch() runs every
 //                        WATCH_TICK_MS, one tick at a time, so a receipt that never arrived (V4a) and a
@@ -122,6 +124,9 @@ function createComposerApp(deps) {
       else coreDeps.lastMessage = pc.lastMessage;
       if (safePhrase) coreDeps.safePhrase = safePhrase;
       for (const n of ['worktreeOf', 'now']) if (typeof d[n] === 'function') coreDeps[n] = d[n];
+      // S80 part 2c (f): the Composer pane's own write and state, for the wake notice. main.js
+      // passes none yet (the pane has no state feed), so each notice reaches Blue as not delivered.
+      if (d.composerPaneCalls) coreDeps.composerPaneCalls = d.composerPaneCalls;
       const composer = createComposerCore(coreDeps);
       const wiring = createComposerWiring({
         net: d.net,

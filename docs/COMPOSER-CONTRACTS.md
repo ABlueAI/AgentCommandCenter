@@ -29,7 +29,7 @@ register these same schemas with the MCP SDK, so a tool can't drift from its con
 | `start_pane` | `plan_id`, `lane_id` | `pane_id`, `lane_id`, `state`, `model`, `effort`, `tier` |
 | `send_brief` | `pane_id`, `brief` (200 to 600 characters), 1 to 3 `done_checks`, optional `blue_words` (1,000) and `evidence` (2,000) | `pane_id`, `delivery`: `delivered` or `queued_waiting_on_you` |
 | `read_status` | `pane_id` | one pane status |
-| `wait` | 1 to 8 `pane_ids`, `timeout_seconds` (1 to 3,600) | `timed_out`, `statuses` |
+| `wait` | 1 to 8 `pane_ids`, `timeout_seconds` (1 to 3,600) | `timed_out`, `blue_spoke` (S80 part 2c (f): `true` when the wait ended because Blue sent a message after it began, V14 item 1), `statuses` |
 | `interrupt` | `pane_id` | `pane_id`, `sent: "esc"` (never a kill) |
 | `pause_all` | nothing | `paused: true`, `since` |
 | `read_receipt` | `pane_id` | S97: only fixed facts, never a worker's words: `pane_id`, `receipt_state` (`ok`, `unreadable`, `none`), `facts` (`held-words.js` `RECEIPT_FACTS`: the state, `outcome` (`done`, `failed`, `no_receipt`), counts of files changed, tests passed, failed and not run, open questions and claims, and the claim check's state (`match`, `mismatch`, `not_checked`, `not_wired`) with its mismatch count), `codex_findings` on a Codex review lane (its card's state, `running`, `passed` or `failed`, where a review with findings Mako can't read is `failed`; counts by severity from the card's list; and `more`, the findings beyond it), and `words`, a reference (`var_` id, tagged untrusted, source `receipt`) to the held words when there were any. The words (the receipt, the reason it was unreadable, a Codex review's card with its findings and reason, and the claim check's details) are held in the caller's variable store (FIDES's hide-by-default); Blue opens them on the card (`openHeld`, app-only), and a brief naming the reference waits for his "start" (S92). The adapter's full answer is `ReceiptAnswer` (the receipt exactly when `ok`, a reason exactly when `unreadable`, and S91's `claim_check` only with a receipt; `claim-check.js` `createClaimCheck` builds it; the dispatch core sends `onEvent({ type: 'claim_check', pane_id, plan_id, lane_id, mark, claim_check })` to the brain tab when a pane's mark changes; live wiring is issue #666). Facts that don't fit their shape refuse `facts_unreadable` (checked whichever path reads the receipt, so a queued brief is dropped before it could go in) and words the store can't write refuse `words_not_stored`; either holds the lane for Blue (`lane_held` until `releaseLane`, app-only, and an `onEvent({ type: 'lane_held' })` with a `needs_you` state record) |
@@ -554,6 +554,28 @@ Found along the way:
   forced to default"), whatever `--permission-mode`, `--allowedTools` or the settings say. The pane
   runs in default mode anyway, and keeps the scrub on (AGENTS.md "Security rules").
 
+### The Composer pane's start (S80 part 2c (a))
+
+`composer/composer-pane.js` builds the line above and keeps the pane running: `composerLaunchArgs`
+is `--restricted`, `--tools Read,Grep,Glob,Agent`, `--strict-mcp-config` with an `--mcp-config` that
+names only `mako-dispatch`, `--settings` (`composerSettings`: allow `mcp__mako-dispatch__*`, deny
+Edit, Write, NotebookEdit, Bash, PowerShell, WebFetch, WebSearch and the safe-phrase file,
+`denyInsteadOfPrompting`; the pane-status hooks are not in it yet, so the brain tab sees no
+turn state from this pane until a later part adds them),
+`--add-dir` for the vault, `--model claude-opus-5-5`, `--effort high`, `--session-id` and
+`--append-system-prompt-file` for `composer.md`. Each start is a fresh pane id, dispatch token and
+session id; an exit revokes the token at once and restarts it after 2, 10 and 30 seconds, and a
+fourth exit within 10 minutes stops it with the reason in Logs. It is off unless settings.json holds
+`"composerPaneOn": true`, a key the window can't save (any program running as Blue can still edit
+the file: an off switch, not a lock). `composer/composer-pane-host.js` is main's side: each start
+writes the settings file and a copy of `composer.md` (read once when Mako starts) to a fresh folder
+in user data, spawns Claude Code itself with no shell, in the Mako folder, with the scrubbed
+environment and the pane's dispatch reference, and removes the folder at the exit (and, at its first
+start, any start folder an earlier run left). main starts it
+with Mako and stops it before quit. The pane is not one of the window's panes: no `pty-write`
+reaches it, and its output goes to the window as `pty-data`, which nothing draws yet (Send is part
+(b)).
+
 ## The stand-in server
 
 `node app/composer/stand-in-server.js` runs a mock dispatch server over stdio, so S81's brain tab
@@ -589,3 +611,27 @@ from the SDK; a tool that doesn't exist is a tool error too.
 lockfile entry they bring in (90) is pinned by version, integrity and licence in
 `app/composer/dependency-pins.json`, which `app/quick-links-integration.test.js` checks. The
 pin-and-scan record is in docs/decisions/OSS-composer.md, "S75: the MCP TypeScript SDK".
+
+## The wake notice (S80 part 2c (f), V14 item 1)
+
+When a lane's turn has ended and its receipt is counted (by the lane watch's timer, `read_receipt`
+or a send's settle; once per turn), the dispatch core types one wake notice into the Composer pane
+that owns the lane. It goes through a checked send path of its own (`app/composer/wake-path.js`,
+send-path.js's rules on the Composer pane's own write and state): queued while that pane works or
+waits on Blue, refused when its state can't be read or it is gone, never typed during Pause all
+(held for Resume all), and its submit confirmed. Lanes that end while a notice is queued wait and
+go in one notice at the Composer's next turn end (at most 8 lines; older ones are counted).
+
+Its text is Mako's own, built only from checked fields: per lane, `lane <lane_id> (pane <pane_id>,
+task <task_id>)`, `done`, `failed` or `no receipt`, the receipt state (`ok`, `unreadable`, `none`),
+files changed, and tests passed, failed and not run (held-words.js `RECEIPT_FACTS`); a report whose
+facts can't be read says the lane is held for Blue. Never the receipt's words. The receipt's `brain`
+field (V14 item 2) is not in the receipt schema yet, so the notice doesn't carry it. A notice is
+worker-origin input: once typed or queued, it sets S77's taint (as `read_receipt` does), so its turn
+can't start or raise anything above Tier 1 without Blue.
+
+A notice that can't go in reaches Blue as `onEvent({ type: 'wake_not_delivered', caller_id, lanes,
+code, reason })`; nothing is retried in a loop. Until the app passes the Composer pane's own write
+and state (`composerPaneCalls` to composer-core.js; main.js passes none yet, because the Composer
+pane has no pane-status feed), every notice is refused `not_wired` that way.
+

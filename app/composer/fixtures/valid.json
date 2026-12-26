@@ -64,6 +64,7 @@
       "input": { "pane_ids": ["pane-1", "pane-2"], "timeout_seconds": 600 },
       "output": {
         "timed_out": false,
+        "blue_spoke": false,
         "statuses": [
           { "pane_id": "pane-1", "state": "turn_ended", "since": "2026-12-06T12:41:00Z", "model": "opus-5.5", "effort": "high", "tier": 1 },
           { "pane_id": "pane-2", "state": "waiting_for_reset", "since": "2026-12-06T12:35:00Z", "model": "sonnet-5.5", "effort": "medium", "tier": 1, "reset_at": "2026-12-06T15:00:00Z" }
