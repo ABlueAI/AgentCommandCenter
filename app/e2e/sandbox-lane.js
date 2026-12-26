@@ -54,7 +54,11 @@ const REPO_SLUG = 'ABlueAI/AgentCommandCenter';
 const SANDBOX = {
   // Not mapped: the script makes it inside the sandbox from in\repo.bundle.
   repo: 'C:\\lane\\repo',
-  modules: 'C:\\lane\\modules',
+  // main's modules are mapped straight to the tested app's node_modules, a folder of that name, so
+  // Node finds the packages npm hoisted next to each other (a junction to another folder name breaks
+  // that: Node resolves the junction's real path). No tracked file sits there, so git init and the
+  // checkout of in\repo.bundle still work around it.
+  modules: 'C:\\lane\\repo\\app\\node_modules',
   // Node and Git go where Mako's helper-programs.js looks for them (it never reads PATH), so Mako
   // and the cut checks find them inside the sandbox as on a PC.
   node: 'C:\\Program Files\\nodejs',
@@ -229,7 +233,8 @@ function checkRunner(git) {
 // Shown in a comment the agent account posts, so only plain, short text from the sandbox gets in:
 // no Markdown that breaks out of the line, no @-mention, no handle.
 function plain(v, max = 200) {
-  return String(v == null ? '' : v).replace(/[`@<>\[\]\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+  // A bare link (`://`) is broken too, so GitHub doesn't turn sandbox text into one.
+  return String(v == null ? '' : v).replace(/[`@<>\[\]\r\n]/g, ' ').replace(/:\/\//g, ': //').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 const isSha = (v) => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
 
@@ -304,10 +309,12 @@ function formatReport({ input, laneReport, cutReport }, v) {
 function readJson(file) {
   let text;
   try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
-    return { value: null, error: e && e.code === 'ENOENT' ? 'is missing' : `is unreadable: ${e.message}` };
+    // The error code only: the message names host paths, and this text reaches the PR comment.
+    return { value: null, error: e && e.code === 'ENOENT' ? 'is missing' : `is unreadable (${(e && /^[A-Z]+$/.test(e.code) && e.code) || 'unknown error'})` };
   }
-  try { return { value: JSON.parse(text.replace(/^\uFEFF/, '')), error: null }; } catch (e) {
-    return { value: null, error: `is not valid JSON: ${String(e.message).split('\n')[0].slice(0, 200)}` };
+  // Never the parser's text: it quotes the file, which the sandbox wrote.
+  try { return { value: JSON.parse(text.replace(/^\uFEFF/, '')), error: null }; } catch {
+    return { value: null, error: 'is not valid JSON' };
   }
 }
 
@@ -375,6 +382,28 @@ function prepare(opts, { runnerRoot }) {
   return { wsb, input };
 }
 
+// The sandbox may write anything in out, links and junctions included, so a report is read only when
+// no part of its path from its folder (in or out) down is a link, and its real path stays inside
+// that folder; otherwise the host would read (and echo) a file the sandbox pointed it at.
+const LINKED = 'is behind a link, so it was not read';
+function linkFree(base, file) {
+  const rel = path.relative(base, file);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return LINKED;
+  let at = base;
+  for (const part of rel.split(path.sep)) {
+    at = path.join(at, part);
+    let st;
+    try { st = fs.lstatSync(at); } catch (e) { return e && e.code === 'ENOENT' ? null : `is unreadable (${(e && e.code) || 'unknown error'})`; }
+    if (st.isSymbolicLink()) return LINKED;
+  }
+  try {
+    const realBase = fs.realpathSync(base);
+    const real = path.relative(realBase, fs.realpathSync(file));
+    if (!real || real.startsWith('..') || path.isAbsolute(real)) return LINKED;
+  } catch (e) { return `is unreadable (${(e && e.code) || 'unknown error'})`; }
+  return null;
+}
+
 function readLane(laneDir) {
   const files = {
     input: path.join(laneDir, 'in', INPUT_FILE),
@@ -384,6 +413,9 @@ function readLane(laneDir) {
   };
   const parts = { errors: {} };
   for (const [k, f] of Object.entries(files)) {
+    const base = path.join(laneDir, path.relative(laneDir, f).split(path.sep)[0]);
+    const refused = linkFree(base, f);
+    if (refused) { parts[k] = null; parts.errors[k] = refused; continue; }
     const r = readJson(f);
     parts[k] = r.value;
     if (r.error) parts.errors[k] = r.error;

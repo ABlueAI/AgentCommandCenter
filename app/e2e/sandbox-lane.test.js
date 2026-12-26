@@ -20,6 +20,7 @@ function test(name, run) {
 after(() => process.stdout.write(`sandbox-lane: ${passed} passed, ${failed} failed\n`));
 
 const lane = require('./sandbox-lane');
+const eq_ = (a, b, msg) => assert.deepEqual(a, b, msg);
 // The repository checks .ps1 files out with CRLF endings (.gitattributes), so read them line-ending blind.
 const readScript = () => fs.readFileSync(path.join(__dirname, 'sandbox-lane-run.ps1'), 'utf8').replace(/\r\n/g, '\n');
 
@@ -331,7 +332,9 @@ test('the script\'s defaults are the folders the .wsb maps, and it writes the re
   assert.ok(ps.includes(`Join-Path $InDir '${lane.BUNDLE_FILE}'`), 'the script fetches the bundle prepare writes');
   assert.match(ps, /fetch -q `"\$bundle`" `"\$\{bundleRef\}:refs\/lane\/tested`"/);
   assert.match(ps, /checkout -q --detach \$wanted/);
-  assert.match(ps, /mklink \/J/, 'main\'s modules are linked, never installed');
+  assert.equal(lane.SANDBOX.modules, `${lane.SANDBOX.repo}\\app\\node_modules`, 'main\'s modules are mapped straight to the tested app\'s node_modules (a folder of that name, so Node finds hoisted packages)');
+  assert.doesNotMatch(ps, /mklink/, 'no junction: Node would follow it to a folder not named node_modules');
+  assert.match(ps, /Join-Path \$ModulesDir 'electron'/, 'the script checks the mapped modules are there before the steps');
   assert.doesNotMatch(ps, /npm (ci|install)/);
   assert.doesNotMatch(ps, /\$input/, '$input is a PowerShell automatic variable');
   assert.ok(ps.includes(`(Join-Path $OutDir '${lane.REPORT_FILE}')`), 'the report file name matches');
@@ -354,7 +357,46 @@ test('report reads a finished lane folder (BOM included) and passes it', () => {
     fs.writeFileSync(path.join(dir, 'out', lane.REPORT_FILE), '{ not json');
     const broken = lane.laneVerdict(lane.readLane(dir));
     assert.match(broken.failures.join(), /lane-report\.json: is not valid JSON/, 'a broken report is told apart from a missing one');
+    eq_(lane.readLane(dir).errors.laneReport, 'is not valid JSON', 'and the parser\'s own text (which repeats the file) never reaches the comment');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('report refuses a report reached through a link the sandbox made in out', () => {
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-lane-link-'));
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-lane-elsewhere-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'in'));
+    fs.mkdirSync(path.join(dir, 'out'));
+    fs.writeFileSync(path.join(dir, 'in', lane.INPUT_FILE), JSON.stringify(INPUT));
+    fs.writeFileSync(path.join(dir, 'out', lane.REPORT_FILE), JSON.stringify(GOOD));
+    fs.writeFileSync(path.join(dir, 'out', 'cut-checks-report.json'), JSON.stringify(CUT));
+    // out\planted is a link (a junction on Windows, which needs no admin) to a host folder.
+    fs.writeFileSync(path.join(elsewhere, 'smoke-report.json'), JSON.stringify(PLANTED));
+    fs.symlinkSync(elsewhere, path.join(dir, 'out', 'planted'), 'junction');
+    const parts = lane.readLane(dir);
+    eq_(parts.plantedReport, null, 'the file behind the link is not read');
+    eq_(parts.errors.plantedReport, 'is behind a link, so it was not read');
+    const v = lane.laneVerdict(parts);
+    assert.equal(v.ok, false, 'a linked report fails the lane');
+    assert.ok(!v.failures.join().includes(elsewhere), 'and the link\'s host target is never named');
+    // A report file that is itself a link (file links need admin or developer mode on Windows).
+    let fileLink = true;
+    try { fs.symlinkSync(path.join(elsewhere, 'smoke-report.json'), path.join(dir, 'out', 'cut-checks-report.json.link')); } catch (e) { if (e.code === 'EPERM') fileLink = false; else throw e; }
+    if (fileLink) {
+      fs.rmSync(path.join(dir, 'out', 'cut-checks-report.json'));
+      fs.renameSync(path.join(dir, 'out', 'cut-checks-report.json.link'), path.join(dir, 'out', 'cut-checks-report.json'));
+      eq_(lane.readLane(dir).errors.cutReport, 'is behind a link, so it was not read', 'a report file that is a link is refused too');
+    } else process.stdout.write('  (file links need developer mode here; the folder link above covers the check)\n');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(elsewhere, { recursive: true, force: true });
+  }
+});
+
+test('an unreadable report is named by its error code only', () => {
+  const r = lane.readJson(path.join(__dirname));
+  assert.match(r.error, /^is unreadable \([A-Z]+\)$/, String(r.error));
 });
 
 test('text the sandbox wrote reaches the PR comment only as plain, short text', () => {
@@ -363,6 +405,7 @@ test('text the sandbox wrote reaches the PR comment only as plain, short text', 
   const text = lane.formatReport({ input: { ...INPUT, branch: 'main @someone' }, laneReport: GOOD, cutReport: evil }, v);
   assert.doesNotMatch(text, /@/, 'no @-mention or handle');
   assert.doesNotMatch(text, /\[link\]|<b>/);
+  assert.doesNotMatch(lane.plain('see https://example.invalid/x'), /:\/\//, 'a bare link is broken, so GitHub doesn\'t make it a link');
   assert.match(text, /in an unknown time/);
   assert.ok(text.split('\n').every((l) => l.length <= 520), 'every line is capped');
 });

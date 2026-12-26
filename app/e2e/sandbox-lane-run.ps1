@@ -13,7 +13,8 @@
     4. runs S74 (a)'s cut-check scenarios;
   and writes each step's exit code to lane-report.json in the out folder, the only host folder the
   sandbox may write to. Before the steps it fetches the commit under test from in\repo.bundle into
-  a new repository on the sandbox's own disk and links main's read-only node_modules into it. Then it shuts the sandbox down, which discards it. `sandbox-lane.js report`
+  a new repository on the sandbox's own disk, where main's read-only node_modules is already mapped at
+  app\node_modules. Then it shuts the sandbox down, which discards it. `sandbox-lane.js report`
   reads the results on the host.
 
   Every step runs even when an earlier one fails, so the report shows all of them; a step that
@@ -29,7 +30,7 @@ param(
     [string]$RepoDir = 'C:\lane\repo',
     [string]$OutDir = 'C:\lane\out',
     [string]$InDir = 'C:\lane\in',
-    [string]$ModulesDir = 'C:\lane\modules',
+    [string]$ModulesDir = 'C:\lane\repo\app\node_modules',
     [string]$NodeDir = 'C:\Program Files\nodejs',
     [string]$GitDir = 'C:\Program Files\Git',
     [switch]$NoShutdown
@@ -119,9 +120,9 @@ try {
     if ($null -eq $gitOut) { $gitOut = '' }
     if ($gitExit -eq 0 -and $gitOut.Trim() -match '^[0-9a-f]{40}$') { $head = $gitOut.Trim() }
     else { throw ("git rev-parse HEAD exit $gitExit" + ': ' + ($gitOut.Trim() -split "`r?`n")[0]) }
-    # main's installed modules, read-only, under the tested app folder (a junction; npm never runs here).
-    cmd /c "mklink /J `"$(Join-Path $RepoDir 'app\node_modules')`" `"$ModulesDir`" >> `"$repoLog`" 2>&1"
-    if ($LASTEXITCODE -ne 0) { throw "linking node_modules failed (exit $LASTEXITCODE; see repo.log)" }
+    # main's installed modules, read-only, mapped by the .wsb straight to the tested app's
+    # node_modules (npm never runs here). Without them every step would fail for that reason alone.
+    if (-not (Test-Path -LiteralPath (Join-Path $ModulesDir 'electron'))) { throw "main's node_modules is not mapped at $ModulesDir" }
 
     $planted = Join-Path $OutDir 'planted'
     $smoke = Join-Path $OutDir 'smoke'
