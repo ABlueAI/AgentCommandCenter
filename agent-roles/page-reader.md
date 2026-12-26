@@ -2,7 +2,7 @@
 name: page-reader
 description: Reads one web page Blue chose (for example a Reddit thread) in Playwright's own browser and writes what it says to a report for the Reviewer. Reads only; never clicks, types or signs in. Does not touch the repo; writes only its own report.
 tools: Read, Write, mcp__playwright__browser_navigate, mcp__playwright__browser_snapshot
-model: sonnet
+model: claude-sonnet-5-5
 effort: medium
 permissionMode: default
 color: cyan

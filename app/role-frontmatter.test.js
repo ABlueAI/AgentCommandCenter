@@ -44,6 +44,23 @@ for (const r of ['web-scout', 'operator', 'source-scout', 'builder', 'reviewer',
   assert(p.ok && p.name === r, 'parses with frontmatter name === ' + r);
   assert(p.ok && p.toolsDeclared && p.tools.length > 0, r + ' declares a non-empty tools list');
 }
+section('REAL TRACKED ROLES NAME THEIR MODEL BY ITS FULL 5.5 NAME (#1016)');
+// Claude Code's short names `opus` and `sonnet` now start the 5.6 models (#737), and Mako copies a
+// role's `model` into the --agents definition it passes (role-definition-resolver.js). AGENTS.md's
+// model rule names Opus 5.5 and Sonnet 5.5, so every role file says which one, by its full name.
+{
+  const expected = {
+    'builder': 'claude-sonnet-5-5', 'codebase-scout': 'claude-sonnet-5-5', 'operator': 'claude-sonnet-5-5',
+    'page-reader': 'claude-sonnet-5-5', 'reviewer': 'claude-opus-5-5', 'source-scout': 'claude-sonnet-5-5',
+    'web-scout': 'claude-sonnet-5-5',
+  };
+  const files = fs.readdirSync(ROLES_DIR).filter((f) => f.endsWith('.md') && f !== 'README.md').map((f) => f.slice(0, -3)).sort();
+  assert(JSON.stringify(files) === JSON.stringify(Object.keys(expected).sort()), 'every role file is listed here: ' + files.join(', '));
+  for (const r of files) {
+    const p = parseRoleFrontmatter(fs.readFileSync(path.join(ROLES_DIR, r + '.md'), 'utf8'));
+    assert(p.ok && p.scalars.model === expected[r], `${r} names model ${expected[r]} (found ${p.ok ? p.scalars.model : p.reason})`);
+  }
+}
 {
   const ws = parseRoleFrontmatter(fs.readFileSync(path.join(ROLES_DIR, 'web-scout.md'), 'utf8'));
   assert(ws.events.PreToolUse.length === 1, 'web-scout has exactly one PreToolUse entry');

@@ -2,7 +2,7 @@
 name: source-scout
 description: Finds the best existing open-source projects, reference implementations, prompts, or documentation for a stated need. Research only — never implements. Use BEFORE building anything new.
 tools: WebSearch, WebFetch, Read, Write
-model: sonnet
+model: claude-sonnet-5-5
 permissionMode: default
 color: cyan
 hooks:

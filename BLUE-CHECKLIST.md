@@ -2382,6 +2382,20 @@ refusal until it is done.
   - *Done when:* you tell any agent "step 118 done" with what the two reports said, or an agent finds a
     fenced pane running with the new hook and both reports as above. It ticks this with the date.
 
+## From the role model names PR ("Fix #1016: the role files name Opus 5.5 and Sonnet 5.5 by their full names")
+
+- [ ] **124. Re-run `scripts\sync-roles.ps1` once after the role model names PR merges.** **About 2
+  minutes**, on every PC Mako runs on (H1 and the laptop), before the next role pane (Builder,
+  Reviewer or a scout).
+  - Pull `main`, run `scripts\sync-roles.ps1` in PowerShell, and restart Mako fully (close every
+    window). Mako reads each role from the copy in your profile's `.claude\agents`, so the new
+    `model:` lines (`claude-sonnet-5-5`, and `claude-opus-5-5` for the Reviewer) reach a pane only
+    after this. If you run steps 113 or 118 after that merge, that run does this one too.
+  - Until you do, a role pane started without a model choice may run a 5.6 model (issue #1016).
+  - A set-up step, not a PC check (D-095).
+  - *Done when:* you tell any agent "step 124 done", or an agent finds a deployed role file in your
+    profile with the full model name. It ticks this with the date.
+
 ## From your Duet decision (2026-12-17, D-151)
 
 - [ ] **119. Give Claude Duet the overnight foreman role.** **About 5 minutes** (builder's

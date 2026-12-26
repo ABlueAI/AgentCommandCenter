@@ -2,7 +2,7 @@
 name: reviewer
 description: Reviews a diff or change set for correctness, security, and clarity. Read-only - never edits. Use before merging anything touching auth, payments, or user data.
 tools: Read, Grep, Glob
-model: opus
+model: claude-opus-5-5
 effort: high
 permissionMode: default
 color: green

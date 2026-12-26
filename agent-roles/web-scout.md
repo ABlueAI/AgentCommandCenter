@@ -2,7 +2,7 @@
 name: web-scout
 description: Researches external content opportunities and trends on the open web (Reddit, search trends, competitors, trending video topics). Does not touch the repo; writes only its own report.
 tools: WebSearch, WebFetch, Read, Write
-model: sonnet
+model: claude-sonnet-5-5
 effort: medium
 permissionMode: default
 color: cyan

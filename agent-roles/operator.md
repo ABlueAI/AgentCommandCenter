@@ -2,7 +2,7 @@
 name: operator
 description: Runs a repeatable marketing/growth cycle after a launch - reads declared inputs, produces deliverables to /outputs, and maintains a notes file flagging diminishing returns. Use deliberately, not by default.
 tools: Read, WebSearch, WebFetch, Write
-model: sonnet
+model: claude-sonnet-5-5
 effort: medium
 permissionMode: default
 color: purple

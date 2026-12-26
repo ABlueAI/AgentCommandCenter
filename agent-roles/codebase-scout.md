@@ -2,7 +2,7 @@
 name: codebase-scout
 description: Explores and explains THIS codebase. Read-only. Use before building to answer "where does X live / how does Y work / what depends on Z".
 tools: Read, Grep, Glob
-model: sonnet
+model: claude-sonnet-5-5
 effort: low
 permissionMode: default
 color: cyan

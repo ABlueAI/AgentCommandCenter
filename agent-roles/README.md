@@ -13,12 +13,12 @@ center drives — not just this repo.
 
 | Role | Model | effort | Tools | Read-only? | Color | Runs on |
 |---|---|---|---|---|---|---|
-| `builder` | sonnet (Opus override for hard tasks) | medium | Read, Edit, Write, Grep, Glob, Bash | No | orange | Claude |
-| `reviewer` | opus | high | Read, Grep, Glob | **Yes** | green | Claude (ideally a different model than built the code) |
-| `codebase-scout` | sonnet | low | Read, Grep, Glob | **Yes** | cyan | Claude |
-| `web-scout` | sonnet | medium | WebSearch, WebFetch, Read, Write | Repo: yes | cyan | Claude (text) / **Gemini (video)** |
-| `operator` | sonnet | medium | Read, WebSearch, WebFetch, Write | Repo: yes | purple | Claude |
-| `page-reader` | sonnet | medium | Read, Write, and two Playwright MCP tools (`browser_navigate`, `browser_snapshot`) | Repo: yes | cyan | Claude (S15: reads one page Blue chose, writes `report.md`) |
+| `builder` | `claude-sonnet-5-5` (Opus override for hard tasks) | medium | Read, Edit, Write, Grep, Glob, Bash | No | orange | Claude |
+| `reviewer` | `claude-opus-5-5` | high | Read, Grep, Glob | **Yes** | green | Claude (ideally a different model than built the code) |
+| `codebase-scout` | `claude-sonnet-5-5` | low | Read, Grep, Glob | **Yes** | cyan | Claude |
+| `web-scout` | `claude-sonnet-5-5` | medium | WebSearch, WebFetch, Read, Write | Repo: yes | cyan | Claude (text) / **Gemini (video)** |
+| `operator` | `claude-sonnet-5-5` | medium | Read, WebSearch, WebFetch, Write | Repo: yes | purple | Claude |
+| `page-reader` | `claude-sonnet-5-5` | medium | Read, Write, and two Playwright MCP tools (`browser_navigate`, `browser_snapshot`) | Repo: yes | cyan | Claude (S15: reads one page Blue chose, writes `report.md`) |
 
 ## The read-only guarantee (what makes a role real)
 
@@ -50,7 +50,8 @@ claude --agent reviewer        # read-only roles skip worktree creation; point a
 
 - **`effort`** accepts `low | medium | high | xhigh | max` (availability is model-dependent).
 - **`model`** accepts `sonnet`/`opus`/`haiku`/`fable`, a full ID like `claude-opus-4-8`, or
-  `inherit` (default). Use a full ID to pin a version against drift.
+  `inherit` (default). Use a full ID to pin a version against drift. Every role here uses one (#1016): the short
+  names `opus` and `sonnet` now start newer models than AGENTS.md's model rule names (#737).
 - **`color`** is a fixed set: `red, blue, green, yellow, purple, orange, pink, cyan`. The
   hex shades in the build spec are the app's pane-badge layer, separate from this CLI color.
 - **Plugin caveat:** if these are ever packaged as a *plugin*, `permissionMode`, `hooks`,

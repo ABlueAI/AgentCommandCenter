@@ -2,7 +2,7 @@
 name: builder
 description: Implements one well-defined coding task end to end inside a single worktree and ships it as a PR. Read-write. Default workhorse role.
 tools: Read, Edit, Write, Grep, Glob, Bash
-model: sonnet
+model: claude-sonnet-5-5
 effort: medium
 permissionMode: default
 color: orange
