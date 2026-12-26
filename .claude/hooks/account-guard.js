@@ -602,8 +602,16 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
   // The next word is a redirection's target (`> out.log`, `2>&1`, `<<< "$x"`): a file name, a file
   // descriptor or data, never an argument of the command (a push's destination included).
   let dropNext = false;
+  // Bash reads a word as an assignment only when its name, `[`, `+` and `=` are unquoted. This splitter
+  // drops quotes and escapes, so a word whose name part was quoted or escaped (`"A[b/gh"`, `A\=b/gh`)
+  // could look like an assignment here while bash runs it as a program path. Such a word sends the
+  // call to the text scan (final security check 1 on #838).
+  let quotedLead = false;
+  const markQuoted = () => { if (word === null || /^[A-Za-z_][A-Za-z0-9_]*$/.test(word)) quotedLead = true; };
   const endWord = () => {
     if (word === null) return;
+    if (quotedLead && (assignName(word) !== null || OPEN_SUBSCRIPT.test(word))) ctx.unbalanced = true;
+    quotedLead = false;
     if (dropNext) dropNext = false;
     else words.push(word);
     word = null;
@@ -617,7 +625,7 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
   // At a redirection operator (index at): a file descriptor number written right before it (`2>`) is
   // part of the operator. Returns the index of the operator's last character.
   const redirect = (at) => {
-    if (word !== null && /^\d+$/.test(word)) word = null;
+    if (word !== null && /^\d+$/.test(word)) { word = null; quotedLead = false; }
     else endWord();
     let j = at;
     if (s[j] === '&') j++; // &> and &>>
@@ -634,6 +642,7 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
     const c = s[i];
     if (c === '\\') {
       if (s[i + 1] === '\n') { i++; continue; } // line continuation
+      markQuoted();
       word = (word || '') + (s[i + 1] || '');
       i++;
       continue;
@@ -645,12 +654,17 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
     if (c === '$' && s[i + 1] === "'") {
       const q = readAnsiC(s, i + 2);
       if (q.end === -1) ctx.unbalanced = true;
+      // `\c` (a control character) and a decoded NUL are read in ways bash may not share (`\c\\` is
+      // one escape to bash): the text scan too (final security check 1 on #838).
+      if (/\\c/.test(s.slice(i + 2, q.end === -1 ? s.length : q.end)) || q.text.includes('\0')) ctx.unbalanced = true;
+      markQuoted();
       word = (word || '') + q.text;
       i = q.end === -1 ? s.length : q.end;
       continue;
     }
     if (c === '$' && s[i + 1] === '"') continue; // the `"` that follows is read as a double quote
     if (c === "'") {
+      markQuoted();
       const end = s.indexOf("'", i + 1);
       if (end === -1) ctx.unbalanced = true;
       const stop = end === -1 ? s.length : end;
@@ -659,6 +673,7 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
       continue;
     }
     if (c === '"') {
+      markQuoted();
       let j = i + 1;
       let text = '';
       for (; j < s.length && s[j] !== '"'; j++) {

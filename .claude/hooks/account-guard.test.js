@@ -279,10 +279,29 @@ const NOT_GUARDED = [
   'ls a[x]',
   'a[b[0]]=1 ls',
   "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0='st' GIT_CONFIG_VALUE_0+='atus' git p",
-  "echo $'\\c\\'' gh pr merge",
   '',
 ];
 for (const cmd of NOT_GUARDED) {
+  assert(guard.findGuardedCommand(cmd) === null, `${JSON.stringify(cmd)} -> not guarded`);
+}
+// Final security check 1 on #838: a word whose name part was quoted or escaped is never read as an
+// assignment or an open subscript, and a `$'...'` holding `\c` or a decoded NUL goes to the text scan
+// too. Each case ends in a stray `)`, so bash refuses to run it (a syntax error, exit 2); each returns
+// null on 518ba51. The last one only mentions the words: the text scan flags it (stricter, never looser).
+for (const [cmd, want] of [
+  ['"A[b/gh" pr create --title "]=x" )', 'gh pr create'],
+  ["'A[b/gh' pr create --title ']=x' )", 'gh pr create'],
+  ['A\\[b/gh pr create --title "]=x" )', 'gh pr create'],
+  ['"A=b/gh" pr create )', 'gh pr create'],
+  ['A\\=b/gh pr create )', 'gh pr create'],
+  ['"A+=b/gh" pr create )', 'gh pr create'],
+  ["echo $'\\c\\\\0/gh' pr create )", 'gh pr create'],
+  ["echo $'\\c\\'' gh pr merge", 'gh pr merge'],
+]) {
+  assert(guard.findGuardedCommand(cmd) === want, `${JSON.stringify(cmd)} -> ${want} (a quoted name part, or \\c in $'...')`);
+}
+// Quotes after the `=`, and quoted words that aren't assignment-shaped, are read as before.
+for (const cmd of ['X="a b" git status', '"$HOME"/bin/x --y', "A='x y' B=$'\\t' npm test"]) {
   assert(guard.findGuardedCommand(cmd) === null, `${JSON.stringify(cmd)} -> not guarded`);
 }
 
