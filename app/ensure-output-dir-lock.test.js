@@ -106,6 +106,46 @@ const readTrust = () => {
       'and each surviving entry is the fully-formed pre-trust record');
   }
 
+  section("CLAUDE CODE WRITES ~/.claude.json WHILE MAKO WRITES IT (audit of main 60eff540, 2026-12-25)");
+  {
+    // Stand in for Claude Code: the moment Mako creates its temporary copy, write the real file.
+    const TMP_RE = /\.claude\.json\.\d+\.[0-9a-z]+\.tmp$/;
+    const realOpen = fs.openSync, realWrite = fs.writeFileSync;
+    let writesLeft = 0, writesDone = 0;
+    const claudeCodeWrites = (p) => {
+      if (writesLeft > 0 && TMP_RE.test(String(p))) {
+        writesLeft--; writesDone++;
+        const data = JSON.parse(fs.readFileSync(CLAUDE_JSON, 'utf8'));
+        data.claudeCodeWrote = writesDone;
+        realWrite.call(fs, CLAUDE_JSON, JSON.stringify(data), 'utf8');
+      }
+    };
+    fs.openSync = function (p) { claudeCodeWrites(p); return realOpen.apply(fs, arguments); };
+    fs.writeFileSync = function (p) { claudeCodeWrites(p); return realWrite.apply(fs, arguments); };
+    try {
+      writesLeft = 1;
+      const r = await ensure(record.event, { role: 'web-scout' });
+      const data = JSON.parse(fs.readFileSync(CLAUDE_JSON, 'utf8'));
+      assert(r && r.ok === true && writesDone === 1, 'one write by Claude Code mid-cycle: the sandbox is still made');
+      assert(data.claudeCodeWrote === 1, "Claude Code's change is kept, not overwritten by Mako's stale copy");
+      assert(data.projects && data.projects[r.dir.replace(/\\/g, '/')] && data.projects[r.dir.replace(/\\/g, '/')].hasTrustDialogAccepted === true,
+        "and Mako's trust entry is there too");
+
+      writesLeft = 100; writesDone = 0;
+      const sentBefore = (record.sent || []).length;
+      const outputsBefore = fs.readdirSync(path.join(PROJECTS, '.command-center', 'outputs')).length;
+      const r2 = await ensure(record.event, { role: 'web-scout' });
+      const after = JSON.parse(fs.readFileSync(CLAUDE_JSON, 'utf8'));
+      assert(r2 && r2.ok === false && r2.error === 'sandbox-trust-file-kept-changing', 'a file that keeps changing refuses the sandbox with its own reason');
+      assert(after.claudeCodeWrote === writesDone && writesDone === 3, "the file is left as Claude Code last wrote it, after 3 tries");
+      assert((record.sent || []).slice(sentBefore).some((l) => /sandbox-trust-file-kept-changing \(3 tries\)/.test(l)), 'the Logs line names the reason and the tries');
+      assert(fs.readdirSync(path.join(PROJECTS, '.command-center', 'outputs')).length === outputsBefore, 'the refused sandbox folder is removed');
+      assert(fs.readdirSync(HOME).filter((f) => f.endsWith('.tmp')).length === 0, 'no temporary copy is left');
+    } finally {
+      fs.openSync = realOpen; fs.writeFileSync = realWrite; writesLeft = 0;
+    }
+  }
+
   section('DEADLOCK-FREEDOM — a failure inside the critical section still releases the lock');
   {
     // Corrupt content makes JSON.parse throw INSIDE the lock: the exact path whose unreleased lock

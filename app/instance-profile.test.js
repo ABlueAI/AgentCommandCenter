@@ -67,7 +67,8 @@ const count = (s, needle) => s.split(needle).length - 1;
   assert(/'dev-instance': \{\s*label: 'Claude status: off \(dev copy\)',[\s\S]*?action: null,/.test(badgeSrc), 'the toolbar has a dev-instance state with no action');
 
   // main.js wiring (source shape, like mako-branding.test.js).
-  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  // CRLF on a Windows checkout: the wiring check below spans lines, so endings are made one kind.
+  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace(/\r\n/g, '\n');
   const decide = 'const instanceProfile = resolveInstanceProfile(process.argv);';
   const setPath = "app.setPath('userData', path.join(app.getPath('appData'), instanceProfile.userDataDirName));";
   eq(count(main, decide), 1, 'main decides the instance once, from its own argv');
@@ -81,8 +82,8 @@ const count = (s, needle) => s.split(needle).length - 1;
   }
   assert(/^if \(instanceProfile\.userDataDirName\) \{\r?$/m.test(main), 'the move is an unindented module-scope statement');
   eq(count(main, 'createPaneStatusController({'), 1, 'one real pane-status controller is built');
-  eq(count(main, 'paneStatus = !instanceProfile.claudeHooks ? createDevPaneStatusController() : createPaneStatusController({'), 1,
-    'and only when the profile allows Claude Code hooks; the dev copy gets the inert one');
+  eq(count(main, "paneStatus = !instanceProfile.claudeHooks ? createDevPaneStatusController()\n    : paneStatusId.source === 'temporary' ? paneStatusInstallId.createIdUnreadableController()\n    : createPaneStatusController({"), 1,
+    'and only when the profile allows Claude Code hooks and the id was read; the dev copy gets the inert one');
   assert(main.includes('clearStaleLockRefusal: instanceProfile.claudeHooks ? null : DEV_REFUSAL,'),
     'main passes the dev refusal to the IPC boundary before native confirmation');
   assert(main.includes('instanceTag: instanceProfile.buildLabelTag,'), 'the build label carries the instance tag');

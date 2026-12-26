@@ -719,33 +719,17 @@ let paneStatus = {
   shutdown: () => false,
 };
 
-/**
- * The installation's NONSECRET id, generated once and then stable forever.
- *
- * It identifies WHICH Blue Helm installation owns a hook group — it authenticates nothing and never
- * appears on the wire. It is stable because it is baked into the shim PATH that Claude settings point
- * at, so regenerating it would orphan the groups already installed and make this installation look
- * like a different one to its own removal logic.
- *
- * Stored beside the descriptor rather than inside it: the descriptor is deleted on removal, and the
- * identity of this installation must survive an install/remove cycle.
- */
-function resolvePaneStatusInstallId(userDataPath) {
-  const idPath = path.join(userDataPath, 'pane-status-install-id');
-  try {
-    const existing = fs.readFileSync(idPath, 'utf8').trim();
-    if (paneStatusDoc.INSTALL_ID_PATTERN.test(existing)) return existing;
-  } catch { /* first run, or unreadable — fall through and mint one */ }
-  const minted = crypto.randomBytes(16).toString('hex');
-  try {
-    fs.mkdirSync(userDataPath, { recursive: true });
-    fs.writeFileSync(idPath, minted + '\n', 'utf8');
-  } catch {
-    // A machine we cannot write an id to cannot durably own hooks either. Returning the minted value
-    // still lets startup reconciliation run and report honestly; setup will fail visibly at the
-    // descriptor write rather than silently installing something it can never identify again.
-  }
-  return minted;
+// The pane-status installation's id (app/pane-status-install-id.js): a new one only when the file is
+// missing or invalid; any other read error leaves the file alone and pane status stays off this run.
+// It runs before the window exists, so an error line goes through noteCredential's queue to Logs.
+const paneStatusInstallId = require('./pane-status-install-id');
+function resolvePaneStatusId(userDataPath) {
+  return paneStatusInstallId.resolveInstallId({
+    fs, path, userDataPath,
+    pattern: paneStatusDoc.INSTALL_ID_PATTERN,
+    randomHex: () => crypto.randomBytes(16).toString('hex'),
+    log: (line, kind) => (kind === 'error' ? noteCredential(line) : tlog(line, kind)),
+  });
 }
 // V5b1: pane id -> main-issued video-scout run ID. Deliberately SEPARATE from `ptys`: it must
 // SURVIVE the PTY's exit (so the finished pane can still open its report in V5b2) and is removed only
@@ -998,11 +982,15 @@ app.whenReady().then(() => {
 
   // S07: the dev copy never installs, removes or changes Claude Code hooks, so it gets the inert
   // controller (instance-profile.js): no listener, no Claude settings write, no lock clearing.
-  paneStatus = !instanceProfile.claudeHooks ? createDevPaneStatusController() : createPaneStatusController({
+  // An id file that couldn't be read gives the inert controller too (pane-status-install-id.js).
+  const paneStatusId = instanceProfile.claudeHooks ? resolvePaneStatusId(paneStatusUserData) : null;
+  paneStatus = !instanceProfile.claudeHooks ? createDevPaneStatusController()
+    : paneStatusId.source === 'temporary' ? paneStatusInstallId.createIdUnreadableController()
+    : createPaneStatusController({
     userDataPath: paneStatusUserData,
     settingsDir: paneStatusSettingsDir,
     settingsPath: paneStatusSettingsPath,
-    installId: resolvePaneStatusInstallId(paneStatusUserData),
+    installId: paneStatusId.id,
     cmdExe: paneStatusShim.resolveCmdExe(process.env),
     reporterPath: path.join(__dirname, 'pane-status', 'pane-status-reporter.js'),
     currentRuntimePath: process.execPath,
@@ -2329,31 +2317,16 @@ async function createOutputSandbox(role) {
   try {
     await prev; // wait for any concurrent cycle to finish
     tlog(`ensure-output-dir: acquired .claude.json lock, reading (${fs.existsSync(claudeJsonPath) ? fs.statSync(claudeJsonPath).size + 'B' : 'missing'})`);
-    // Re-read inside the lock so we always start from the freshest content,
-    // not a snapshot taken before a sibling call's write landed.
-    let claudeData = {};
-    if (fs.existsSync(claudeJsonPath)) {
-      const raw = fs.readFileSync(claudeJsonPath, 'utf8');
-      try { claudeData = JSON.parse(raw); }
-      catch { throw Object.assign(new Error('trust file unparseable'), { code: 'UNPARSEABLE' }); }
-    }
-    if (!claudeData.projects) claudeData.projects = {};
-    const projectKey = dir.replace(/\\/g, '/'); // Claude Code stores paths with forward slashes
-    claudeData.projects[projectKey] = {
-      allowedTools: [],
-      mcpContextUris: [],
-      mcpServers: {},
-      enabledMcpjsonServers: [],
-      disabledMcpjsonServers: [],
-      hasTrustDialogAccepted: true,
-      projectOnboardingSeenCount: 0,
-      hasClaudeMdExternalIncludesApproved: false,
-      hasClaudeMdExternalIncludesWarningShown: false,
-      hasUnseenTeamArtifacts: false,
-    };
-    tmp = `${claudeJsonPath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(claudeData, null, 2), 'utf8');
-    fs.renameSync(tmp, claudeJsonPath);
+    // Read inside the lock, flush the copy, read again just before the rename and start again if
+    // Claude Code changed the file meanwhile (app/claude-json-write.js); refuse after a few tries.
+    const wrote = claudeJsonWrite.writeClaudeJson({
+      fs,
+      filePath: claudeJsonPath,
+      transform: (raw) => claudeTrust.withTrust(raw, [dir]),
+      tmpPath: () => (tmp = `${claudeJsonPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`),
+    });
+    tmp = null;
+    if (wrote.attempts > 1) tlog(`ensure-output-dir: .claude.json changed while Mako wrote it; written on try ${wrote.attempts}`);
     tlog('ensure-output-dir: .claude.json write+rename done');
   } catch (error) {
     try {
@@ -2366,6 +2339,7 @@ async function createOutputSandbox(role) {
     // ~/.claude.json that is not valid JSON (Claude Code rewrites it often) is told apart from a
     // failed read, write or rename, which carries its error code.
     if (error && error.code === 'UNPARSEABLE') return refuseLaunch('Output sandbox', 'sandbox-trust-file-unparseable');
+    if (error && error.code === 'CHANGED_DURING_WRITE') return refuseLaunch('Output sandbox', 'sandbox-trust-file-kept-changing', `${error.attempts} tries`);
     return refuseLaunch('Output sandbox', 'sandbox-trust-write-failed', (error && error.code) || 'error');
   } finally {
     release(); // always release — a throw must never deadlock the chain
@@ -3574,6 +3548,7 @@ catch { noteCredential('apps pane: the connected-apps guard (scripts/hooks/conne
 // lock, read inside it, and unique temp file then rename as ensure-output-dir's sandbox entry, so
 // parallel launches never drop each other's entries. Unreadable JSON refuses (code UNPARSEABLE).
 const claudeTrust = require('./claude-trust');
+const claudeJsonWrite = require('./claude-json-write');
 async function pretrustFolder(dir) {
   const claudeJsonPath = path.join(process.env.USERPROFILE || app.getPath('home'), '.claude.json');
   let release;
@@ -3584,11 +3559,13 @@ async function pretrustFolder(dir) {
     await prev;
     let real = dir;
     try { real = fs.realpathSync.native(dir); } catch { real = dir; }
-    const raw = fs.existsSync(claudeJsonPath) ? fs.readFileSync(claudeJsonPath, 'utf8') : null;
-    const text = claudeTrust.withTrust(raw, [dir, real]);
-    tmp = `${claudeJsonPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, text, 'utf8');
-    fs.renameSync(tmp, claudeJsonPath);
+    // Flushed, read again before the rename, started again if Claude Code changed it (app/claude-json-write.js).
+    claudeJsonWrite.writeClaudeJson({
+      fs,
+      filePath: claudeJsonPath,
+      transform: (raw) => claudeTrust.withTrust(raw, [dir, real]),
+      tmpPath: () => (tmp = `${claudeJsonPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`),
+    });
     tmp = null;
   } catch (error) {
     if (tmp) { try { fs.rmSync(tmp, { force: true }); } catch { tlog('apps pane: could not remove a temporary trust file', 'error'); } }
