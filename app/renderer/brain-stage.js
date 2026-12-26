@@ -1188,13 +1188,15 @@
       // A pane that is gone entirely (closed) is finished: it leaves the stage, stays in history.
       const liveIds = new Set(built.map((b) => b.id));
       for (const [id, old] of st.history) if (!liveIds.has(id) && old.state !== 'exited') st.history.set(id, Object.assign({}, old, { state: 'exited', word: 'Closed' }));
-      if (st.paused) return false;
-      // An archive mark lasts only while its pane stays on the same ended turn (isArchived).
+      // An archive mark lasts only while its pane stays on the same ended turn, or its one idle
+      // reminder (isArchived). Checked on every report, a paused view's included, so a new turn
+      // seen during a pause drops the mark before a later prompt could pass for the reminder.
       for (const id of Array.from(st.archived.keys())) {
         const b = built.find((x) => x.id === id);
         if (!b || !isArchived(b)) st.archived.delete(id);
         else if (b.state === 'needs') st.archived.get(id).idleSince = b.since;
       }
+      if (st.paused) return false;
       st.tasks = built.filter((b) => b.state !== 'exited' && !isArchived(b));
       st.updatedAt = t;
       if (st.findQuery) st.findHits = findTasks(st.tasks, st.findQuery).map((x) => x.id);

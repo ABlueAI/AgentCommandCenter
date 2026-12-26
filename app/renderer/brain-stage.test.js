@@ -883,6 +883,18 @@ process.stdout.write('\nArchive: a finished task leaves the stage, stays in the 
   liveA.idle1 = pane('idle1', 'failed', { title: 'Tidy the notes', statusSince: T0 + MIN });
   pushA();
   assert(nodeOf('idle1') !== null, 'a failed report brings the archived task back');
+  // Run 3's finding: a new turn seen while the view is paused drops the mark, so a later
+  // needs-you with no readable prompt is shown after Resume, not taken for the idle reminder.
+  delete liveA.idle1; pushA();
+  archiveIdle1();
+  pauseA.click();
+  liveA.idle1 = pane('idle1', 'working', { title: 'Tidy the notes', statusSince: T0 + 30000 });
+  pushA();
+  liveA.idle1 = reminder(T0 + MIN);
+  pushA();
+  pauseA.click();
+  pushA();
+  assert(nodeOf('idle1') !== null, 'after a pause that saw a new turn, a needs-you report is shown');
   eq(sentA, [], 'still nothing sent to any pane');
 }
 
