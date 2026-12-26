@@ -177,6 +177,84 @@ function harness(over = {}) {
       'save: the refusal is still shown after the reload');
   }
   {
+    // Worker F item 2: a wrong Drive link is refused, and Blue's ticks and the link he typed stay on
+    // screen to correct; the saved choice in main is not changed.
+    const t = harness();
+    t.main.choice = { ok: true, state: 'ok', notice: null, driveFolderId: null,
+      apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }, { id: 'canva', label: 'Canva', ticked: false }] };
+    await t.view.refresh();
+    const list = t.document.ids.appsList;
+    const box = (id) => list.querySelectorAll('input[type="checkbox"]').find((b) => b.getAttribute('data-app') === id);
+    box('google-drive').checked = true; box('canva').checked = true;
+    t.document.ids.appsDriveLink.value = 'https://example.com/not-a-drive-folder';
+    t.main.saveResult = { ok: false, error: 'That is not a Google Drive folder link.', field: 'driveFolderLink' };
+    box('canva').fire('change');
+    await settle(); await settle(); await settle();
+    assert(t.calls.save.length === 1 && t.calls.save[0].driveFolderLink === 'https://example.com/not-a-drive-folder', 'wrong link: the save sent what Blue typed');
+    assert(box('google-drive').checked && box('canva').checked, 'wrong link: both ticks stay after the refusal (they were wiped before)');
+    assert(t.document.ids.appsDriveLink.value === 'https://example.com/not-a-drive-folder', 'wrong link: the typed link stays to correct');
+    assert(/not a Google Drive folder link/.test(t.document.ids.appsStatus.textContent) && /error/.test(t.document.ids.appsStatus.className), 'wrong link: the refusal is shown');
+    assert(!t.document.ids.appsPaneOpen.disabled, 'wrong link: the controls are usable again');
+  }
+  {
+    // A refusal that isn't about the link (a click that wasn't Blue's) shows the saved choice again:
+    // the screen never keeps a tick main didn't save (the E2E's step 2 on Windows).
+    const t = harness();
+    t.main.choice = { ok: true, state: 'ok', notice: null, driveFolderId: null,
+      apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }, { id: 'canva', label: 'Canva', ticked: false }] };
+    await t.view.refresh();
+    const box = (id) => t.document.ids.appsList.querySelectorAll('input[type="checkbox"]').find((b) => b.getAttribute('data-app') === id);
+    box('canva').checked = true;
+    t.document.ids.appsDriveLink.value = `https://drive.google.com/drive/folders/${FOLDER}`;
+    t.main.saveResult = { ok: false, error: 'Only your own click in Mako changes which apps a project may use.' };
+    box('canva').fire('change');
+    await settle(); await settle(); await settle();
+    assert(!box('canva').checked && !box('google-drive').checked && t.document.ids.appsDriveLink.value === '',
+      'not the link: a refused tick is undone and the link shows the saved one');
+    assert(/Only your own click/.test(t.document.ids.appsStatus.textContent), 'not the link: the refusal is shown');
+  }
+  {
+    // A wrong link refused, and the reload after it fails: its own "could not read" error stays, and
+    // nothing is put back on boxes that were never redrawn.
+    const t = harness();
+    t.main.choice = { ok: true, state: 'ok', notice: null, driveFolderId: null, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }] };
+    await t.view.refresh();
+    const box = t.document.ids.appsList.querySelectorAll('input[type="checkbox"]')[0];
+    box.checked = true;
+    t.document.ids.appsDriveLink.value = 'https://example.com/x';
+    t.main.saveResult = { ok: false, error: 'That is not a Google Drive folder link.', field: 'driveFolderLink' };
+    t.main.choice = { ok: false, error: 'Mako could not read the saved choice.' };
+    box.fire('change');
+    await settle(); await settle(); await settle();
+    assert(/could not read the saved choice/.test(t.document.ids.appsStatus.textContent), 'wrong link, failed reload: the reload\'s own error stays');
+    assert(t.document.ids.appsPaneOpen.disabled, 'wrong link, failed reload: the controls stay off');
+  }
+  {
+    // A wrong link refused, and another project selected while the reload waits: project B's boxes
+    // and link never get project A's ticks or typed link.
+    let hold = null;
+    const B = { ok: true, state: 'ok', notice: null, driveFolderId: null, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }] };
+    const t = harness();
+    t.main.choice = { ok: true, state: 'ok', notice: null, driveFolderId: null, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }] };
+    await t.view.refresh();
+    const boxA = t.document.ids.appsList.querySelectorAll('input[type="checkbox"]')[0];
+    boxA.checked = true;
+    t.document.ids.appsDriveLink.value = 'https://example.com/a-typed-link';
+    t.main.saveResult = { ok: false, error: 'That is not a Google Drive folder link.', field: 'driveFolderLink' };
+    // The reload after the refusal is held; the screen switches to B (its own reload) meanwhile.
+    t.main.choice = new Promise((r) => { hold = r; });
+    boxA.fire('change');
+    await settle(); await settle();
+    t.setRepo('C:\\Projects\\other');
+    t.main.choice = { ...B, apps: B.apps.map((a) => ({ ...a })) };
+    await t.view.refresh(); await settle();
+    hold({ ok: true, state: 'ok', notice: null, driveFolderId: null, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }] });
+    await settle(); await settle(); await settle();
+    const boxB = t.document.ids.appsList.querySelectorAll('input[type="checkbox"]')[0];
+    assert(boxB && boxB !== boxA && !boxB.checked && t.document.ids.appsDriveLink.value === '', 'project change: B never gets A\'s ticks or typed link');
+    assert(!/not a Google Drive folder link/.test(t.document.ids.appsStatus.textContent), 'project change: A\'s refusal is not shown on B\'s screen');
+  }
+  {
     const t = harness();
     t.main.choice = { ok: true, state: 'damaged', notice: 'The saved apps choice for this project is damaged.', apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }], driveFolderId: null };
     await t.view.refresh();
@@ -333,6 +411,16 @@ function harness(over = {}) {
     assert(H.markApps(head, ['Google Drive']) && tag.textContent === 'apps: Google Drive (if linked)' && /apps-on/.test(tag.className), 'header: main\'s answer names the apps');
     assert(H.markApps(head, []) && tag.textContent === 'apps off' && /apps-off/.test(tag.className), 'header: no apps from main reads "apps off"');
     assert(H.markApps(head, ['a\u001b[31mb']) && tag.textContent === 'apps: a [31mb (if linked)', 'header: control characters never reach the tag');
+    // Worker F item 2: an ended apps pane no longer says its apps are linked.
+    H.markApps(head, ['Google Drive']);
+    assert(H.markAppsEnded(head) && tag.textContent === 'apps off (pane ended)' && /apps-off/.test(tag.className) && !/apps-on/.test(tag.className)
+      && /has ended/.test(tag.getAttribute('title')), 'header: an ended apps pane says its apps are off');
+    assert(!H.markAppsEnded({ querySelector: () => null }) && !H.markAppsEnded(null), 'header: a pane with no apps tag is left alone');
+    {
+      const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+      assert(/const wasApps = appsView\.paneClosed\(id\);[^\r\n]*\r?\n    const t = terms\.get\(id\);\r?\n[^\r\n]*\r?\n    if \(wasApps && t && !closed && window\.ccPaneHeader\) window\.ccPaneHeader\.markAppsEnded\(t\.pane\.querySelector\('\.term-head'\)\);/.test(appSrc),
+        'wiring: a pane that exits on its own marks its apps tag ended (a pane being closed is left alone)');
+    }
   }
 
   process.stdout.write(`\napps-view: ${passed} passed, ${failed} failed\n`);

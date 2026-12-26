@@ -162,9 +162,10 @@
       // selected meanwhile gets its own controls; this save's answer then never touches its screen.
       setEnabled(false);
       const link = el('appsDriveLink');
+      const sent = { apps: ticked(), link: link ? link.value : '' };
       let res;
       try {
-        res = await deps.api.save({ repo, apps: ticked(), driveFolderLink: link ? link.value : '' });
+        res = await deps.api.save({ repo, apps: sent.apps, driveFolderLink: sent.link });
       } catch { res = { ok: false, error: 'Mako could not save the choice.' }; }
       if (busyFor === repo) busyFor = null;
       // The screen shows another project now: its saved choice was read for it, so this answer,
@@ -174,8 +175,23 @@
       if (!res || res.ok !== true) {
         const refused = (res && res.error) || 'Mako could not save the choice.';
         status(refused, 'error');
-        // Reload the saved choice, then show the refusal again: refresh() sets its own status.
+        // A refused link (main names the field, worker F item 2: a wrong link used to wipe his ticks
+        // and the link) keeps what Blue ticked and typed on screen to correct. Any other refusal (a
+        // click that wasn't his, an app Mako doesn't know) shows the saved choice again, so the
+        // screen never shows a choice main didn't save.
+        const keepInputs = !!res && res.field === 'driveFolderLink';
+        const keepTicks = new Set(sent.apps);
+        const keepLink = sent.link;
         await refresh();
+        // The reload failed (its own error stays) or another project is on screen now.
+        if (repo !== loadedFor) return false;
+        if (keepInputs) {
+          const list = el('appsList');
+          const boxes = list ? Array.from(list.querySelectorAll('input[type="checkbox"]')) : [];
+          for (const box of boxes) box.checked = keepTicks.has(box.getAttribute('data-app'));
+          const again = el('appsDriveLink');
+          if (again) again.value = keepLink;
+        }
         status(refused, 'error');
         return false;
       }

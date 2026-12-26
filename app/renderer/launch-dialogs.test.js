@@ -892,3 +892,93 @@ test('the resume banner says why when no Resume button can be pressed', () => {
   assert.equal(app.run('openResumeOffer()'), false);
   assert.match(app.run('logs.join("")'), /\[resume\] nothing left to resume/);
 });
+
+test('worker F item 2: a start refused by Pause all is said inside the New agent window', async () => {
+  const app = renderer();
+  const notices = [];
+  app.run('pauseAll = null;');
+  const pause = require('./pause-all').createPauseAll({ write: () => {}, livePanes: () => [], notify: (text) => notices.push(text) });
+  pause.setPaused('2026-12-25T10:00:00Z');
+  const before = notices.length; // setPaused announces the pause itself
+  app.run('(p) => { pauseAll = p; }')(pause);
+  await app.run('createAgent()');
+  assert.equal(app.launches.length, 0, 'nothing starts while paused');
+  const line = app.control('#modalRefusal');
+  assert.match(line.textContent, /Pause all is on, so nothing new starts/);
+  assert.equal(line.classList.contains('hidden'), false, 'the line shows inside the window, beside Create & Launch');
+  assert.equal(notices.length, before + 1, 'the notice behind the window is still sent');
+  assert.equal(app.run('PAUSED_START_REFUSAL'), notices[notices.length - 1], 'the window says the same words as the notice');
+  app.run('pauseAll = null;');
+  app.run('openModal()');
+  assert.equal(line.classList.contains('hidden'), true, 'opening the window again clears the line');
+});
+
+test('worker F item 2: Esc inside a maximized docked pane restores the layout, and only there', async () => {
+  const app = renderer();
+  const calls = [];
+  let maximized = 'p2';
+  let refuse = false;
+  const btn = new Element('button');
+  const inside = new Element('textarea');
+  const outside = new Element('input');
+  const pane = new Element(); btn.selector = '.max'; pane.appendChild(btn); pane.appendChild(inside);
+  let onScreen = true;
+  pane.contains = (node) => node === pane || node === btn || node === inside;
+  pane.getClientRects = () => (onScreen ? [{}] : []);
+  const other = new Element(); other.contains = () => false; other.getClientRects = () => [{}];
+  app.run('(a, b) => { terms.set("p1", a); terms.set("p2", b); }')({ pane: other }, { pane });
+  app.run('(l) => { layoutInstance = l; }')({
+    ownedPaneIds: () => ['p1', 'p2', 'p3'],
+    isPaneMaximized: (id) => id === maximized,
+    maximizePane: (id) => { calls.push(id); if (refuse) return null; maximized = null; return { maximized: false }; },
+  });
+  app.run('globalThis.logs = []; appendLog = (line) => logs.push(line);');
+  const modal = app.control('#modal');
+  modal.classList.add('hidden');
+  assert.equal(app.run('restoreDockedMaximized')(outside), false, 'Esc from outside the pane (a find box, a dialog) is left alone');
+  assert.deepEqual(calls, []);
+  modal.classList.remove('hidden');
+  assert.equal(app.run('restoreDockedMaximized')(inside), false, 'with the New agent window open, Esc is the window\'s');
+  modal.classList.add('hidden');
+  onScreen = false;
+  assert.equal(app.run('restoreDockedMaximized')(inside), false, 'a pane not on screen (another tab) is left alone');
+  onScreen = true;
+  refuse = true;
+  assert.equal(app.run('restoreDockedMaximized')(inside), true, 'a refused restore still consumes the key, so it never interrupts the agent');
+  assert.match(app.run('logs.join("")'), /maximize REFUSED for p2/, 'the refusal is logged');
+  refuse = false;
+  assert.equal(app.run('restoreDockedMaximized')(inside), true, 'Esc in the maximized pane is consumed');
+  assert.deepEqual(calls, ['p2', 'p2'], 'only the maximized pane is toggled back');
+  assert.match(btn.title, /Esc restores the layout/, 'the docked button\'s tooltip names Esc');
+  assert.equal(app.run('restoreDockedMaximized')(inside), false, 'with nothing maximized Esc reaches the terminal');
+  app.run('(t) => { terms.clear(); terms.set("p3", t); }')({ pane });
+  app.run('(l) => { layoutInstance = l; }')({ ownedPaneIds: () => [], isPaneMaximized: () => true, maximizePane: () => { calls.push('x'); return {}; } });
+  assert.equal(app.run('restoreDockedMaximized')(inside), false, 'a maximized pane the dock does not own is skipped');
+  assert.deepEqual(calls, ['p2', 'p2']);
+  assert.match(source, /paneMaximizer\.handleEscape\(\) \|\| restoreDockedMaximized\(e\.target\) \|\| libMaximizer\.handleEscape\(\)/, 'the Esc listener asks the dock (with the key\'s target) before the Library');
+  app.run('layoutInstance = null; terms.clear();');
+});
+
+test('worker F item 2: the window has the refusal line, inside the New agent window above Create & Launch', () => {
+  const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  const modal = html.indexOf('<div id="modal"');
+  const line = html.indexOf('<p id="modalRefusal" class="range-error hidden" role="status"></p>');
+  const create = html.indexOf('id="modalCreate"');
+  assert.ok(modal !== -1 && line > modal && create > line, '#modalRefusal sits inside #modal, before Create & Launch');
+  assert.equal(html.split('id="modalRefusal"').length, 2, 'exactly one #modalRefusal');
+});
+
+test('worker F item 2: a refusal line never outlives Resume all', async () => {
+  const app = renderer();
+  const line = app.control('#modalRefusal');
+  line.textContent = 'Pause all is on, so nothing new starts. Choose Resume all first.';
+  line.classList.remove('hidden');
+  app.run('pauseAll = { refuseStart: () => true };');
+  await app.run('createAgent()');
+  assert.equal(line.classList.contains('hidden'), false, 'still paused: the line stays');
+  app.run('pauseAll = { refuseStart: () => false };');
+  app.run('videoSubmission = null;');
+  await app.run('createAgent()').catch(() => {});
+  assert.equal(line.classList.contains('hidden'), true, 'resumed: the old line is cleared at the next Create & Launch');
+  app.run('pauseAll = null;');
+});

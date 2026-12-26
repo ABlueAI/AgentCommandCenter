@@ -266,8 +266,11 @@ const libMaximizer = window.ccPaneMaximize.createPaneMaximizer({
 // before xterm sees it) so the same press doesn't also reach the PTY; press again for
 // a normal terminal ESC. With nothing maximized the key flows to the terminal untouched.
 // V5b2: the Library reader's maximizer is offered the same key when nothing terminal consumed it.
+// Worker F item 2: a pane in the dock is maximized by the layout engine, not paneMaximizer, so Esc
+// pressed inside that pane (its terminal or its header) also brings its neighbours back, as its
+// button's tooltip says. Esc anywhere else (a dialog, the find box, the Library) is left alone.
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && (paneMaximizer.handleEscape() || libMaximizer.handleEscape())) { e.preventDefault(); e.stopPropagation(); }
+  if (e.key === 'Escape' && (paneMaximizer.handleEscape() || restoreDockedMaximized(e.target) || libMaximizer.handleEscape())) { e.preventDefault(); e.stopPropagation(); }
 }, true);
 // ---- V5b2 Library / in-app report reader -------------------------------------
 // The Library lists bounded, schema-valid Video Scout records and reads their reports through
@@ -1334,8 +1337,29 @@ function refreshDockedMaximizeGlyphs() {
     try { maximized = layoutInstance.isPaneMaximized(tid); } catch { maximized = null; }
     if (maximized === null) continue;   // the engine cannot answer — leave the glyph alone
     btn.textContent = maximized ? '🗗' : '⛶';
-    btn.title = maximized ? 'Restore the layout' : 'Maximize pane';
+    btn.title = maximized ? 'Restore the layout (Esc)' : 'Maximize pane (Esc restores the layout)';
   }
+}
+
+// Esc's half for the dock (worker F item 2). True when the key belongs to a maximized docked pane, so
+// it is consumed: the key came from inside that pane, the pane is on screen, and no dialog or the New
+// agent window is open. Once such a pane is found the key is consumed even if the layout engine
+// refuses the restore (maximizeDockedPane logs why), so it never also interrupts the agent.
+function restoreDockedMaximized(target) {
+  if (!layoutInstance || typeof layoutInstance.isPaneMaximized !== 'function') return false;
+  if (document.querySelectorAll('dialog[open]').length) return false;
+  const modal = $('#modal');
+  if (modal && !modal.classList.contains('hidden')) return false;
+  for (const [tid, t] of terms) {
+    if (!paneIsDocked(tid)) continue;
+    let maximized = null;
+    try { maximized = layoutInstance.isPaneMaximized(tid); } catch { maximized = null; }
+    if (maximized !== true) continue;
+    if (!t.pane || !target || !t.pane.contains(target) || t.pane.getClientRects().length === 0) return false;
+    maximizeDockedPane(tid); // maximizePane toggles: this restores
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -2771,8 +2795,10 @@ async function boot() {
   agentTokenStatusCheck.read(cc.getAgentTokenStatus);
   await refreshRepos();
   cc.onPtyExit(async ({ id, closed }) => {
-    appsView.paneClosed(id); // S96: an apps pane that exited has its apps off (main removed its list)
+    const wasApps = appsView.paneClosed(id); // S96: an apps pane that exited has its apps off (main removed its list)
     const t = terms.get(id);
+    // Its header stops naming the apps (worker F item 2): the pane stays on screen, its apps are gone.
+    if (wasApps && t && !closed && window.ccPaneHeader) window.ccPaneHeader.markAppsEnded(t.pane.querySelector('.term-head'));
     if (t && !closed) {
       t.ptyState = 'exited';
       if (t.modeSwitch) t.modeSwitch.noteExit('its process exited');
@@ -4263,9 +4289,19 @@ function releaseVideoSubmission() {
   $('#modalCreate').disabled = false;
 }
 
+// Worker F item 2: the New agent window covers the notice area, so a refused start is said inside
+// the window, beside Create & Launch, not only in the notice behind it.
+const PAUSED_START_REFUSAL = 'Pause all is on, so nothing new starts. Choose Resume all first.';
+function showModalRefusal(text) {
+  const line = $('#modalRefusal');
+  if (!line) return;
+  line.textContent = text ? String(text).slice(0, 200) : '';
+  line.classList.toggle('hidden', !text);
+}
 function openModal() {
   if (!state.repo) { alert('Pick a repo first (set your projects root with 📁).'); return; }
   releaseVideoSubmission();
+  showModalRefusal('');
   $('#taskName').value = '';
   const agentTaskText = $('#agentTaskText');
   if (agentTaskText) agentTaskText.value = '';
@@ -4634,7 +4670,8 @@ async function createAgent() {
   if (videoSubmission) return;
   // S19: while Pause all is on, refuse before any worktree, branch, sandbox or Video Scout check is
   // made (the dialog stays open). openInAppTerminal refuses again if a pause starts mid-launch.
-  if (pauseAll && pauseAll.refuseStart('a new agent')) return;
+  showModalRefusal(''); // a line from an earlier refusal never outlives Resume all
+  if (pauseAll && pauseAll.refuseStart('a new agent')) { showModalRefusal(PAUSED_START_REFUSAL); return; }
   const { chosenRole: role, chosenCli, hardTask, repo } = state;
   const meta = role !== 'plain' ? ROLES[role] : null;
   const input = $('#taskName').value.trim();
