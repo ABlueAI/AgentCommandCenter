@@ -654,7 +654,43 @@
     }
     const merges = { ok: m.ok, total: m.total, items, sources };
     if (!m.ok) merges.reason = textOk(m.reason, 80) ? m.reason : 'merges-not-read';
-    return { brief, merges };
+    // A malformed plan is named in the Inbox only: the brief and merges it came with still show.
+    // An answer with no plan at all that is app.js's own refusal (the same error in the brief and
+    // the merges) carries that error to the Inbox, so a failed read never looks like "not read yet".
+    let plan = planModel(data.plan);
+    if (plan === null) plan = { ok: false, total: 0, items: [], reason: 'plan-malformed' };
+    else if (data.plan === undefined && brief.state === 'error' && !merges.ok && brief.reason === merges.reason) plan.reason = merges.reason;
+    return { brief, merges, plan };
+  }
+
+  // S18: the plan's READY rows for the work-flow strip's Inbox (brain-right.js fromPlan). An answer
+  // without them (an older main process, or the page's own refusal) is "not read", never 0.
+  const PLAN_ID_RE = /^S\d{2,3}$/;
+  const PLAN_SHOWN = 6; // row IDs named under the Inbox count; the rest are "and N more"
+  function planModel(p) {
+    if (p === undefined) return { ok: false, total: 0, items: [], reason: 'plan-not-read' };
+    if (!p || typeof p.ok !== 'boolean' || !Number.isInteger(p.total) || p.total < 0 || !Array.isArray(p.items) || p.items.length > 200) return null;
+    if (!p.ok) return { ok: false, total: 0, items: [], reason: textOk(p.reason, 200) ? p.reason : 'plan-reason-unreadable' };
+    if (p.items.length > p.total || (p.at !== null && typeof p.at !== 'string')) return null;
+    const items = [];
+    for (const it of p.items) {
+      if (!it || typeof it.id !== 'string' || !PLAN_ID_RE.test(it.id) || !textOk(it.title, 200)) return null;
+      items.push({ id: it.id, title: it.title });
+    }
+    return { ok: true, total: p.total, items, at: p.at };
+  }
+
+  // The words under the Inbox count. -> { count, note, error, title }.
+  function inboxWords(plan) {
+    if (!plan || !plan.ok) {
+      return { count: '–', note: `Plan not read${plan && plan.reason && plan.reason !== 'plan-not-read' ? ` (${plan.reason})` : ''}`, error: !!(plan && plan.reason !== 'plan-not-read'), title: '' };
+    }
+    if (plan.total === 0) return { count: '0', note: 'No plan row is ready to start', error: false, title: '' };
+    const ids = plan.items.slice(0, PLAN_SHOWN).map((it) => it.id);
+    const more = plan.total - ids.length;
+    const note = `Ready to start: ${ids.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+    const title = plan.items.map((it) => `${it.id}: ${it.title}`).join('\n') + (plan.total > plan.items.length ? `\nand ${plan.total - plan.items.length} more` : '');
+    return { count: String(plan.total), note, error: false, title };
   }
 
   function createBrainStage(deps) {
@@ -757,13 +793,18 @@
     // Work-flow strip
     const strip = h(doc, 'nav', 'mk-flow-strip', null, { id: 'makoFlowStrip', 'aria-label': 'Work flow' });
     const flow = {};
+    const flowItems = {};
     for (const [id, label] of [['inbox', 'Inbox'], ['running', 'Running'], ['output', 'Output']]) {
       const b = h(doc, 'div', 'mk-flow-item', null, { 'data-flow': id });
       b.appendChild(h(doc, 'p', 'mk-overline', label));
       flow[id] = h(doc, 'p', 'mk-numeral', '0');
       b.appendChild(flow[id]);
+      flowItems[id] = b;
       strip.appendChild(b);
     }
+    // S18: Inbox is the plan's rows ready to start (brief 4.1 item 4), named under the count.
+    const inboxNote = h(doc, 'p', 'mk-meta mk-flow-note', 'Plan not read', { id: 'makoInboxNote' });
+    flowItems.inbox.appendChild(inboxNote);
 
     // Conversation and message box
     const convo = h(doc, 'section', 'mk-convo', null, { id: 'makoConvo', 'aria-label': 'Conversation' });
@@ -1185,7 +1226,11 @@
       pauseBtn.setAttribute('aria-pressed', st.paused ? 'true' : 'false');
       const c = counts(st.tasks);
       countsLine.textContent = `Waiting on you ${c.waiting} · On agents ${c.onAgents} · Ready ${c.ready}`;
-      flow.inbox.textContent = String(c.queued);
+      const inbox = inboxWords(st.right && st.right.plan);
+      flow.inbox.textContent = inbox.count;
+      inboxNote.textContent = inbox.note;
+      inboxNote.className = inbox.error ? 'mk-meta mk-flow-note mk-shark-error' : 'mk-meta mk-flow-note';
+      flowItems.inbox.setAttribute('title', inbox.title);
       flow.running.textContent = String(c.onAgents + c.waiting);
       flow.output.textContent = String(c.ready);
 
@@ -1399,6 +1444,7 @@
         const shown = valid ? next : {
           brief: { state: 'error', reason: 'right-malformed', detail: '' },
           merges: { ok: false, reason: 'right-malformed', total: 0, items: [], sources: {} },
+          plan: { ok: false, total: 0, items: [], reason: 'right-malformed' },
         };
         if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
         return valid;
@@ -1416,7 +1462,7 @@
   return {
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
-    findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
+    findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN, planModel, inboxWords,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow,
   };
 });

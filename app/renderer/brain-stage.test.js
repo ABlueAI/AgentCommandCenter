@@ -609,6 +609,38 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     const m2 = byId(host, 'makoRightMerges');
     assert(m2.textContent.includes('Nothing merged in the last 7 days.') && m2.textContent.includes('(git): read '), 'with a source read, an empty week is "nothing merged", and the source says when it was read');
 
+    // S18: the work-flow strip's Inbox is the plan's rows ready to start (brief 4.1 item 4).
+    const inboxItem = () => byId(host, 'makoFlowStrip').all((n) => n.attrs['data-flow'] === 'inbox')[0];
+    const inboxCount = () => inboxItem().all((n) => n.className.includes('mk-numeral'))[0].textContent;
+    const inboxNote = () => byId(host, 'makoInboxNote');
+    assert(inboxNote().textContent === 'Plan not read' && inboxCount() === '–', 'an answer without the plan shows "not read" and no count, never 0');
+    assert(!inboxNote().className.includes('mk-shark-error'), 'and that is not shown as a failure');
+    const withPlan = (plan) => Object.assign(empty({ git: { ok: true, at: new Date(NOW).toISOString(), reason: null } }), { plan });
+    const six = ['S24', 'S89', 'S90', 'S98', 'S101', 'S102', 'S103'].map((id) => ({ id, title: `Row ${id}` }));
+    eq(stage.setRight(withPlan({ ok: true, at: new Date(NOW).toISOString(), total: 9, items: six })), true, 'the plan\'s ready rows are taken');
+    eq(inboxCount(), '9', 'Inbox counts the ready rows, not idle panes');
+    eq(inboxNote().textContent, 'Ready to start: S24, S89, S90, S98, S101, S102 and 3 more', 'the first six are named, the rest counted');
+    eq(inboxItem().getAttribute('title'), six.map((it) => `${it.id}: Row ${it.id}`).join('\n') + '\nand 2 more', 'every listed row\'s title is one hover away, and the unlisted ones are counted');
+    eq(stage.setRight(withPlan({ ok: true, at: new Date(NOW).toISOString(), total: 0, items: [] })), true, 'an empty inbox is a valid answer');
+    eq([inboxCount(), inboxNote().textContent, inboxItem().getAttribute('title')], ['0', 'No plan row is ready to start', ''], 'and says so, with no stale hover');
+    eq(stage.setRight(withPlan({ ok: false, at: null, total: 0, items: [], reason: 'plan-unreadable (unknown status "MAYBE")' })), true, 'a failed plan read is a valid answer');
+    assert(inboxCount() === '–' && inboxNote().textContent === 'Plan not read (plan-unreadable (unknown status "MAYBE"))' && inboxNote().className.includes('mk-shark-error'), 'and is named as a failure, with its reason');
+    stage.setRight(withPlan({ ok: true, at: null, total: 1, items: [{ id: 'X1', title: 'bad' }] }));
+    assert(inboxNote().textContent.includes('plan-malformed') && inboxNote().className.includes('mk-shark-error') && inboxCount() === '–', 'a row ID that is not Sxx is named as a malformed plan, in the error colour');
+    assert(byId(host, 'makoRightMerges').textContent.includes('Nothing merged'), 'and the merges it came with still show');
+    for (const [bad, label] of [[{ ok: true, at: null, total: 0, items: [{ id: 'S01', title: 'x' }] }, 'more rows listed than counted'], [{ ok: true, at: null, total: 1, items: [{ id: 'S01', title: '' }] }, 'a row with no title'], ['nope', 'a plan that is not an object']]) {
+      stage.setRight(withPlan(bad));
+      eq(stage.state().right.plan.reason, 'plan-malformed', `${label} is refused as a malformed plan`);
+    }
+    stage.setRight(withPlan({ ok: false, at: null, total: 0, items: [], reason: '' }));
+    assert(inboxNote().textContent.includes('plan-reason-unreadable') && inboxNote().className.includes('mk-shark-error'), 'a failure with an unreadable reason still shows as a failure');
+    stage.setRight(empty({}));
+    eq(stage.state().right.plan.reason, 'plan-not-read', 'an answer with no plan resets it to "not read"');
+    // app.js's own refusal (brainRightRefresh's refused(): no plan, the same error in the brief and merges).
+    stage.setRight({ ok: true, brief: { state: 'error', reason: 'read-failed: Error', detail: '' }, merges: { ok: false, reason: 'read-failed: Error', total: 0, items: [], sources: {} } });
+    assert(inboxNote().textContent === 'Plan not read (read-failed: Error)' && inboxNote().className.includes('mk-shark-error'), 'a failed read of the whole panel is named in the Inbox too, in the error colour');
+    eq(B.inboxWords({ ok: true, total: 2, items: [{ id: 'S02', title: 'Two' }, { id: 'S04', title: 'Four' }] }), { count: '2', note: 'Ready to start: S02, S04', error: false, title: 'S02: Two\nS04: Four' }, 'inboxWords: a short list is named whole');
+
     // Ctrl+F finds a node and focuses it.
     eq(stage.find('store'), ['pty2'], 'Ctrl+F finds a node by title');
     eq(stage.state().focusId, 'pty2', 'and puts it in focus');
