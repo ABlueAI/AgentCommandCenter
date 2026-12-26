@@ -165,7 +165,8 @@ const { createClipboardIpcHandlers } = require('./clipboard-ipc');
 // records/reports selected through MAIN-OWNED identities (opaque handles / pane IDs) — never a path or
 // actionable run ID. PowerShell (video-scout-library.ps1) is the sole manifest validator and the only
 // code that touches the filesystem; this pure, unit-tested module (library-ipc.test.js) owns the trust
-// gate, the opaque-handle table, and the path-free projection. Same posture as K8 / the clipboard.
+// gate, the opaque-handle table, and the path-free projection (one exception: main's own fixed Video
+// Scout folder, `rootPath`, only when that folder is missing). Same posture as K8 / the clipboard.
 const { createLibraryIpc } = require('./library-ipc');
 // V3b stored-report follow-up: one explicit user submission asks one bounded question about an
 // already-persisted, main-validated report. followup-ipc.js owns the trust/cost boundary (sender
@@ -1129,6 +1130,7 @@ app.whenReady().then(() => {
     entryUrl: ENTRY_URL,
     getTrustedWindow: () => win,
     runLibraryAction,
+    runRoot: VIDEO_SCOUT_RUN_ROOT,
     getRunIdForPane: (paneId) => videoScoutRunIds.get(paneId),
     logRefusal: (line) => {
       console.error(line);
