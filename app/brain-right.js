@@ -24,7 +24,15 @@
 // A failed source is named in the result with its reason, never dropped; the store's own refusal
 // (a damaged file) is shown as one, and the list is then empty with that reason.
 //
-// Dependencies are passed in (fs, openVault, runGit, fetch, store, clock), so brain-right.test.js
+// The plan's ready rows (S18, brief 4.1 item 4: the work-flow strip's INBOX is "ready to start, from
+// the plan"): docs/PLAN-1.1.md as this checkout's `origin/main` holds it (`git show`, no fetch, no
+// network; main.js passes it in as `readPlan`), at most once every GIT_EVERY_MS, parsed by the plan sync's own parser
+// (.github/scripts/plan-sync.js parsePlan), so the panel and the GitHub board read the table the
+// same way. The rows whose status is READY are listed by ID and title. A plan that can't be read
+// or parsed is named with its reason, never shown as an empty inbox; the last good list is not kept
+// past a failed read, so a stale count is never shown as today's.
+//
+// Dependencies are passed in (fs, openVault, runGit, readPlan, fetch, store, clock), so brain-right.test.js
 // runs it against a temporary vault, fake git output and fixture GitHub data.
 
 const nodePath = require('path');
@@ -32,6 +40,7 @@ const { GIT_LOG_FORMAT, parseGitMergeLog } = require('./merge-history');
 const commander = require('./commander-read');
 const { safeTitle } = require('./composer/daily-notes');
 const { sliceWhole } = require('./slice-whole');
+const { parsePlan } = require('../.github/scripts/plan-sync');
 
 const MINUTE = 60 * 1000;
 const DAY = 24 * 60 * MINUTE;
@@ -43,6 +52,8 @@ const BRIEF_REST = 120;
 const BRIEF_MAX_BYTES = 64 * 1024;
 const MAX_LINE = 300;
 const MAX_MERGES = 200; // a week's list; more than this is counted, not listed
+const PLAN_PATH = 'docs/PLAN-1.1.md';
+const MAX_READY = 60; // ready rows listed; more than this are counted, not listed
 const GIT_EVERY_MS = 5 * MINUTE;
 const GITHUB_EVERY_MS = 30 * MINUTE;
 const GITHUB_PAGES = 3; // at most 3 of the 60 unauthenticated requests an hour, every 30 minutes
@@ -108,6 +119,9 @@ function createBrainRight(deps) {
   let gitSeen = null;
   // The last conflict git's reads found (a PR kept under another commit), named until a whole-log read.
   let gitConflict = null;
+  // The plan's ready rows: the last read's answer and when it was tried (fromPlan).
+  let plan = { ok: null, at: null, total: 0, items: [], reason: null };
+  let planTry = -Infinity;
 
   // Each folder from the vault root down must be a real folder: lstat looks only at the last part.
   function linkFree(root, rel) {
@@ -318,13 +332,47 @@ function createBrainRight(deps) {
     };
   }
 
+  // -> { ok: true, at, total, items: [{ id, title }] } | { ok: false, at: null, total: 0, items: [], reason }.
+  async function fromPlan() {
+    const t = now();
+    if (t - planTry < GIT_EVERY_MS) return plan;
+    planTry = t;
+    let text;
+    try {
+      if (typeof d.readPlan !== 'function') throw Object.assign(new Error('no readPlan'), { code: 'not-wired' });
+      text = await withLimit(GIT_TIMEOUT_MS, d.readPlan(PLAN_PATH));
+    } catch (e) {
+      const said = e && typeof e.stderrExcerpt === 'string' ? oneLine(e.stderrExcerpt.split(/\r?\n/).find((l) => l.trim()) || '', 120) : '';
+      return setPlan({ ok: false, reason: `git-failed (${errCode(e)}${said ? `: ${said}` : ''})` });
+    }
+    let rows;
+    try { rows = parsePlan(String(text == null ? '' : text)); } catch (e) {
+      // The parser's own words name the row or line it refused (plan-sync.js throws plain Errors).
+      return setPlan({ ok: false, reason: `plan-unreadable (${oneLine(e && e.message ? e.message.replace(/^plan sync: /, '') : errCode(e), 140)})` });
+    }
+    const ready = rows.filter((r) => r.status && r.status.kind === 'ready');
+    return setPlan({
+      ok: true,
+      at: new Date(t).toISOString(),
+      total: ready.length,
+      items: ready.slice(0, MAX_READY).map((r) => ({ id: r.id, title: oneLine(r.title, 120) || r.id })),
+    });
+  }
+
+  function setPlan(r) {
+    if (!r.ok && plan.reason !== r.reason) log(`[brain] REFUSED: the plan's ready rows could not be read (${r.reason})`);
+    plan = r.ok ? r : { ok: false, at: null, total: 0, items: [], reason: r.reason };
+    return plan;
+  }
+
   function sources() {
     const out = {};
     for (const k of Object.keys(src)) out[k] = { ok: src[k].ok, at: src[k].at, reason: src[k].reason };
     return out;
   }
 
-  // -> { ok: true, brief, merges: { ok, total, items, since, sources, reason? } }. One read at a time:
+  // -> { ok: true, brief, merges: { ok, total, items, since, sources, reason? }, plan: fromPlan's
+  // answer }. One read at a time:
   // a second call while one runs gets the same answer.
   function read() {
     if (busy) return busy;
@@ -338,7 +386,9 @@ function createBrainRight(deps) {
       await refresh('git', GIT_EVERY_MS, fromGit, since);
       await refresh('github', GITHUB_EVERY_MS, fromGitHub, since);
       const merges = Object.assign(weekMerges(since), { since: new Date(since).toISOString(), sources: sources() });
-      return { ok: true, brief, merges };
+      let planNow;
+      try { planNow = await fromPlan(); } catch (e) { planNow = setPlan({ ok: false, reason: `internal-error (${errCode(e)})` }); }
+      return { ok: true, brief, merges, plan: planNow };
     })().finally(() => { busy = null; });
     return busy;
   }
@@ -356,5 +406,5 @@ function withTimeout(fetchImpl) {
 
 module.exports = {
   createBrainRight, stripFrontMatter, noteLine,
-  BRIEF_DIR, BRIEF_DAYS, BRIEF_HEAD, BRIEF_REST, BRIEF_MAX_BYTES, MAX_MERGES, GIT_EVERY_MS, GIT_TIMEOUT_MS, GITHUB_PAGES, withLimit, GITHUB_EVERY_MS, WEEK_MS,
+  PLAN_PATH, MAX_READY, BRIEF_DIR, BRIEF_DAYS, BRIEF_HEAD, BRIEF_REST, BRIEF_MAX_BYTES, MAX_MERGES, GIT_EVERY_MS, GIT_TIMEOUT_MS, GITHUB_PAGES, withLimit, GITHUB_EVERY_MS, WEEK_MS,
 };

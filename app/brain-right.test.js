@@ -9,7 +9,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createBrainRight, stripFrontMatter, BRIEF_HEAD, BRIEF_REST, GIT_EVERY_MS, GITHUB_EVERY_MS } = require('./brain-right');
+const { createBrainRight, stripFrontMatter, BRIEF_HEAD, BRIEF_REST, GIT_EVERY_MS, GITHUB_EVERY_MS, PLAN_PATH, MAX_READY } = require('./brain-right');
 const { createMergeHistoryStore, FILENAME } = require('./merge-history');
 
 let passed = 0, failed = 0;
@@ -52,6 +52,10 @@ function fakeFetch(answer) {
   f.calls = calls;
   return f;
 }
+// A plan table as docs/PLAN-1.1.md writes it (the plan sync's header), with the rows given.
+const PLAN_HEAD = '# Plan\n## Sessions\n| # | Session | Done when | Auth | Lane | Needs | Status |\n|---|---|---|---|---|---|---|\n';
+const planRow = (id, title, status) => `| ${id} | **${title}.** More words. | Done. | High | cloud | none | ${status} |\n`;
+const PLAN_OK = PLAN_HEAD + planRow('S01', 'One', 'DONE (#1)') + planRow('S02', 'Two', 'READY') + planRow('S03', 'Three', 'IN PROGRESS (#5)') + planRow('S04', 'Four', 'READY');
 function make(over) {
   const v = over.vault || vault();
   const store = over.store || createMergeHistoryStore({ userDataDir: freshDir() });
@@ -62,6 +66,7 @@ function make(over) {
     fs,
     openVault: v.open,
     runGit: async (args) => { gitCalls.push(args); if (over.gitError) throw over.gitError; return over.gitText || ''; },
+    readPlan: async () => PLAN_OK,
     fetch: over.fetch || fakeFetch({ body: [] }),
     store,
     now: () => t,
@@ -320,6 +325,9 @@ function make(over) {
     const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
     const line = main.split(/\r?\n/).find((l) => /^\s*runGit: async \(args\) => \(await runHelper\('git'/.test(l)) || '';
     assert(/maxBuffer: 32 \* 1024 \* 1024/.test(line), 'main.js gives the brain tab\'s git reads a 32 MiB output buffer');
+    const planLine = main.split(/\r?\n/).find((l) => /^\s*readPlan: async \(path\) => runHelper\('git', \['show', `origin\/main:\$\{path\}`\]/.test(l)) || '';
+    assert(planLine !== '', 'main.js reads the plan with git show from origin/main (no fetch)');
+    assert(/timeout: 30000/.test(planLine) && /windowsHide: true/.test(planLine) && /cwd: __dirname/.test(planLine), 'with a time limit, no window, in this checkout');
   }
   {
     // The page's bridge sends no arguments.
@@ -499,6 +507,72 @@ function make(over) {
     fs.lstatSync = function (...a) { if (briefAt === null && String(a[0]).endsWith('.md')) briefAt = 'before'; return origLstat.apply(this, a); };
     try { await m.r.read(); } finally { fs.lstatSync = origLstat; }
     eq(briefAt, 'before', 'the brief is read before git runs');
+  }
+
+  section("the plan's ready rows (the work-flow strip's Inbox)");
+  {
+    const asked = [];
+    const m = make({ deps: { readPlan: async (p) => { asked.push(p); return PLAN_OK; } } });
+    const a = await m.r.read();
+    eq(asked, [PLAN_PATH], 'the plan is read once, at brain-right.js\'s own path');
+    eq(PLAN_PATH, 'docs/PLAN-1.1.md', 'that path is the plan');
+    eq([a.plan.ok, a.plan.total, a.plan.items], [true, 2, [{ id: 'S02', title: 'Two' }, { id: 'S04', title: 'Four' }]], 'only the READY rows are listed, in plan order, with their bold titles');
+    eq(a.plan.at, new Date(NOW).toISOString(), 'with the time of the read');
+    eq(m.gitCalls.some((c) => c[0] === 'show'), false, 'the merges\' git calls are not used for it');
+    await m.r.read();
+    eq(asked.length, 1, 'a read a minute later uses the last answer');
+    m.advance(GIT_EVERY_MS);
+    await m.r.read();
+    eq(asked.length, 2, 'and it is read again after 5 minutes');
+  }
+  {
+    const m = make({ deps: { readPlan: async () => PLAN_HEAD + planRow('S01', 'One', 'DONE (#1)') } });
+    const a = await m.r.read();
+    eq([a.plan.ok, a.plan.total, a.plan.items], [true, 0, []], 'a plan with no READY row is an empty inbox, read fine');
+  }
+  {
+    const answers = [PLAN_OK, null, PLAN_OK];
+    const m = make({ deps: { readPlan: async () => { const x = answers.shift(); if (x === null) throw Object.assign(new Error('x'), { code: 128, stderrExcerpt: "fatal: path 'docs/PLAN-1.1.md' does not exist in 'origin/main'\n" }); return x; } } });
+    eq((await m.r.read()).plan.total, 2, 'a first good read');
+    m.advance(GIT_EVERY_MS);
+    const bad = (await m.r.read()).plan;
+    eq([bad.ok, bad.total, bad.items, bad.at], [false, 0, [], null], 'a failed read drops the last list: no stale count shown as today\'s');
+    eq(bad.reason, "git-failed (128: fatal: path 'docs/PLAN-1.1.md' does not exist in 'origin/main')", 'git\'s own words name the failure');
+    eq(m.logs.filter((l) => /plan's ready rows/.test(l)).length, 1, 'the failure is logged');
+    m.advance(GIT_EVERY_MS);
+    eq((await m.r.read()).plan.total, 2, 'the next good read lists them again');
+  }
+  {
+    const m = make({ deps: { readPlan: async () => PLAN_HEAD + planRow('S01', 'One', 'MAYBE') } });
+    const a = await m.r.read();
+    eq([a.plan.ok, a.plan.reason], [false, 'plan-unreadable (unknown status "MAYBE")'], 'a row the plan sync refuses is named, not counted as an empty inbox');
+    eq(a.merges.ok, true, 'and the merges are still read');
+  }
+  {
+    const m = make({ deps: { readPlan: async () => 'no table here' } });
+    eq((await m.r.read()).plan.reason, 'plan-unreadable (session table header not found in docs/PLAN-1.1.md)', 'a plan with no table is named');
+  }
+  {
+    const m = make({ deps: { readPlan: undefined } });
+    const a = await m.r.read();
+    eq([a.plan.ok, a.plan.reason], [false, 'git-failed (not-wired)'], 'no readPlan given: named, never an empty inbox');
+  }
+  {
+    let rows = '';
+    for (let i = 1; i <= MAX_READY + 5; i++) rows += planRow(`S${String(i).padStart(2, '0')}`, `Row ${i}`, 'READY');
+    const m = make({ deps: { readPlan: async () => PLAN_HEAD + rows } });
+    const a = await m.r.read();
+    eq([a.plan.total, a.plan.items.length], [MAX_READY + 5, MAX_READY], 'past the cap the rows are counted, not listed');
+  }
+  {
+    const m = make({ deps: { readPlan: async () => PLAN_HEAD + planRow('S02', 'Two\u202e evil', 'READY') } });
+    eq((await m.r.read()).plan.items[0].title, 'Two evil', 'a title loses control and direction characters');
+  }
+  {
+    const real = fs.readFileSync(path.join(__dirname, '..', 'docs', 'PLAN-1.1.md'), 'utf8');
+    const m = make({ deps: { readPlan: async () => real } });
+    const a = await m.r.read();
+    assert(a.plan.ok === true && a.plan.items.every((it) => /^S\d{2,3}$/.test(it.id) && it.title.length > 0), `this checkout's own plan parses (${a.plan.ok ? a.plan.total + ' ready' : a.plan.reason})`);
   }
 
   section('dependencies');
