@@ -50,8 +50,14 @@ function resolveInstallId(deps) {
       if (error && error.code === 'ENOENT') { why = 'missing'; break; }
       const code = (error && error.code) || 'error';
       if (!firstCode) firstCode = code;
-      if (attempt < RETRY_WAITS_MS.length) { sleep(RETRY_WAITS_MS[attempt]); continue; }
-      log(`pane status: couldn't read ${FILE_NAME} (${code}) for about a second; left it as it is. Pane status is off for this run and nothing in Claude Code's settings was changed. Restart Mako; don't edit, move or delete the file by hand.`, 'error');
+      let waited = false;
+      if (attempt < RETRY_WAITS_MS.length) {
+        // A wait that throws ends the tries: pane status goes off as below, never a failed start-up.
+        try { sleep(RETRY_WAITS_MS[attempt]); waited = true; }
+        catch (e) { log(`pane status: couldn't wait to read ${FILE_NAME} again (${(e && e.message) || e}); no more tries`, 'error'); }
+      }
+      if (waited) continue;
+      log(`pane status: couldn't read ${FILE_NAME} (${code}) after trying again; left it as it is. Pane status is off for this run and nothing in Claude Code's settings was changed. Restart Mako; don't edit, move or delete the file by hand. If this shows again after a restart, report this line with its code.`, 'error');
       return { id: randomHex(), source: 'temporary' };
     }
   }

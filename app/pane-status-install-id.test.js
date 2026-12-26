@@ -79,7 +79,7 @@ for (const code of ['EBUSY', 'EPERM', 'EACCES', 'EIO']) {
   const res = resolveInstallId({ fs: wrapped, path, userDataPath: dir, pattern: INSTALL_ID_PATTERN, randomHex, log: (l, kind) => lines.push({ l, kind }), sleep: (ms) => waits.push(ms) });
   assert(res.id === REAL && res.source === 'file', 'a lock that clears within the retries: the real id is read, not a temporary one');
   assert(reads === 3 && waits.length === 2, 'it waited between the tries and stopped trying once the read worked');
-  assert(lines.length === 1 && lines[0].kind === 'routine' && /on try 3/.test(lines[0].l) && lines[0].l.includes('(EBUSY)'), 'Logs says the read worked on a later try, with the code');
+  assert(lines.length === 1 && lines[0].kind === 'routine' && /on try 3/.test(lines[0].l) && lines[0].l.includes('(EBUSY)'), 'the routine log line (console only: it runs before the window) says the read worked on a later try, with the code');
 }
 
 // A lock that never clears: about a second of tries in all, then the run's pane status is off.
@@ -96,6 +96,30 @@ for (const code of ['EBUSY', 'EPERM', 'EACCES', 'EIO']) {
   assert(res.source === 'temporary' && reads === waits.length + 1, 'a lock that stays: every try fails, then a temporary id');
   assert(total >= 900 && total <= 1200, `the tries span about a second (${total} ms)`);
   assert(lines.length === 1 && /Restart Mako/.test(lines[0].l) && /by hand/.test(lines[0].l), 'the log says to restart Mako and to change nothing by hand');
+}
+
+// A wait that throws ends the tries: pane status off for the run, never a thrown start-up.
+{
+  fs.writeFileSync(idPath, REAL + '\n');
+  const wrapped = Object.create(fs);
+  wrapped.readFileSync = () => { throw Object.assign(new Error('held'), { code: 'EBUSY' }); };
+  const lines = [];
+  let res;
+  try { res = resolveInstallId({ fs: wrapped, path, userDataPath: dir, pattern: INSTALL_ID_PATTERN, randomHex, log: (l, kind) => lines.push({ l, kind }), sleep: () => { throw new Error('no wait here'); } }); }
+  catch { res = null; }
+  assert(res && res.source === 'temporary', 'a wait that throws gives the temporary id, not a thrown start-up');
+  assert(lines.length === 2 && lines[0].kind === 'error' && /no more tries/.test(lines[0].l) && fs.readFileSync(idPath, 'utf8').trim() === REAL, 'and both lines are errors, with the file left alone');
+}
+
+// Held, then gone on a later try (a sync client moved it): treated as missing, a new id is made.
+{
+  fs.rmSync(idPath, { force: true });
+  const wrapped = Object.create(fs);
+  let reads = 0;
+  wrapped.readFileSync = (...a) => { reads += 1; if (reads === 1) throw Object.assign(new Error('held'), { code: 'EBUSY' }); return fs.readFileSync(...a); };
+  const waits = [];
+  const res = resolveInstallId({ fs: wrapped, path, userDataPath: dir, pattern: INSTALL_ID_PATTERN, randomHex, log: () => {}, sleep: (ms) => waits.push(ms) });
+  assert(res.source === 'minted-missing' && waits.length === 1 && fs.readFileSync(idPath, 'utf8').trim() === res.id, 'held then missing: one wait, then a new id as for any missing file');
 }
 
 // A missing file is not retried: there is nothing to wait for.

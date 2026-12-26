@@ -1522,8 +1522,8 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     sync refuses again until it is gone. **A conflict**
     (you and the tidy changed the same file, such as a project's `Handoff.md`): ask an agent to resolve
     it, or run `cd D:\Workspace\Mako-Vault; git rebase --autostash <commit>` with the commit the
-    message names (never a plain `git pull`), keep the right side and finish with
-    `git rebase --continue`. **"Refused to sync: it would remove"**: more than half of
+    message names (never a plain `git pull`), fix the conflict markers in each file it names, run
+    `git add` on each fixed file, and finish with `git rebase --continue`. **"Refused to sync: it would remove"**: more than half of
     the notes were deleted or moved at once (a renamed `Mako` folder, say); put them back, or, if
     you meant it, run `cd D:\Workspace\Mako-Vault; git add -A Mako; git commit -m "Remove notes"`
     once. To turn it all off on a PC (the config and the vault stay):

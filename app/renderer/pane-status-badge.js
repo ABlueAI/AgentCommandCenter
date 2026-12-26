@@ -144,7 +144,8 @@
   const ID_UNREADABLE_DETAIL = 'install-id-unreadable';
   const ID_UNREADABLE_TITLE = 'Mako could not read its own pane-status id file at start-up (Windows may have '
     + 'held it for a moment), so Claude status is off for this run and nothing was changed. Restart Mako. '
-    + "Don't edit, move or delete any file by hand.";
+    + "Don't edit, move or delete any file by hand. If it shows again after a restart, report the line "
+    + 'in Logs that names the error code.';
 
   /** PURE. Given a setup state from main, produce the toolbar control's appearance. */
   function describeSetup(setup) {
