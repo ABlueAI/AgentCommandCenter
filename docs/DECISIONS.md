@@ -41,6 +41,26 @@ it.
 | **D-179: CI keeps pictures only for failed runs.** The e2e job keeps its pictures and reports only when a check fails. PR #798 built it (merged 2026-12-23, verified: GitHub's REST API). | "yes, only save failures" (2026-12-23; verified as quoted in PR #798's TLDR) |
 | **D-180: connected apps use a separate Google account.** Connected apps sign in with a Google account made only for the agents, not Blue's own. | "Separate account" |
 
+## 2026-12-24: S96's gap for a Claude Code started by hand in a pane (proposed, pending Blue)
+
+Issue #756 (opened by `ABlueAgent` from PR #750's review run 1, MEDIUM) found that row S96's test
+"also from a Claude Code started inside a pane" is not met for user-, project- and plugin-scope MCP
+servers. Its next step was to look for an environment-only switch and, if none exists, to record the
+gap in row S96 for Blue. None is documented in the parts read (verified for the parts read by
+worker C: code.claude.com/docs/en/env-vars and docs/en/cli-reference, read 2026-12-24 about 19:35
+UTC; recorded on issue #756; not verified complete, since that fetch cut part of the env-vars
+table). `CLAUDE_CODE_SAFE_MODE=1` would also turn off the role fence hooks, and
+`CLAUDE_CODE_RESTRICTED=1` the built-in tools that run commands, so neither can be used for a whole
+pane (verified by worker C: code.claude.com/docs/en/debug-your-config, "Test against a clean
+configuration", and docs/en/env-vars, read 2026-12-24; recorded on issue #756). docs/PLAN-1.1.md row S96 carries
+the gap. Merging this PR records it; it decides nothing for Blue. 🤖 marks lines that are the
+builder's, not Blue's. This entry sits below the D-176 to D-180 entry so that it merges
+alongside open PRs that add theirs at the top.
+
+| Decision | Blue's words |
+|---|---|
+| **🤖 Open for Blue: how the gap closes.** (a) Managed MCP settings on Blue's PC, a checklist step, which reach every Claude Code on that PC, inside Mako or not; or (b) a `claude` wrapper first on every pane's PATH that adds `--strict-mcp-config`, built under row S96, which doesn't stop a call by the real program's full path. Recommended: (b), because it changes nothing outside Mako's panes, as row S96 asks ("never globally"). Until Blue chooses, row S96 isn't `DONE`. | None yet: Blue hasn't been asked before (builder's reading of issue #756). |
+
 ## 2026-12-23: full tilt for the scheduled workers, until 2026-12-30 1 PM Eastern (D-174, D-175)
 
 Blue said these in his main Mako chat on 2026-12-22 and 2026-12-23. They reached PR #667 (S95, the
