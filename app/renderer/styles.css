@@ -857,6 +857,9 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-line-tracking { stroke: var(--mk-status-working); stroke-opacity: 0.3; }
 .mk-line-waiting { stroke: var(--mk-status-needs); stroke-dasharray: 3 7; }
 .mk-prompt-detail { margin: 0; font: 400 12.5px/19px var(--mk-mono); color: var(--mk-ink-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* S18: Peek, under the In-focus card: a working pane's last lines, scrolled inside its own box. */
+.mk-peek { margin-top: 12px; }
+.mk-peek-lines { max-height: 240px; overflow: auto; padding: 8px; border-radius: 6px; background: var(--mk-surface-sunken); }
 
 /* S20: the aquarium tab (aquarium.js): the tank and its crew list, in the aquarium's colour set. */
 .mk-aq { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
