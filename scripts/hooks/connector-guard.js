@@ -24,8 +24,8 @@ const PANE_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
 
 // The most any pane list may allow. A list can only narrow this: a list that names any other
 // tool (each app is held to its own entry), another server or source, or a tool without exactly
-// the argument rules its entry names (Drive's create_file needs parentId; Canva's drafts carry
-// none) is refused as damaged,
+// the argument rules its entry names (Drive's create_file needs parentId; Canva's and Gmail's drafts
+// carry none; Gmail's create_draft has its recipients checked from this copy) is refused as damaged,
 // so an edited list file can never widen what Mako allows. It is a fixed copy of the read and
 // draft tools in app/connector-policy.js (the guard has no dependencies); app/connector-guard.test.js
 // fails if the two ever differ.
@@ -68,7 +68,71 @@ const CEILING = Object.freeze([
     // No Canva tool carries an argument rule, so a Canva tool in a list must have none.
     requiredArgs: Object.freeze([]),
   }),
+  Object.freeze({
+    id: 'gmail',
+    serverName: 'claude.ai Gmail',
+    source: 'claudeai',
+    tools: Object.freeze([
+      'mcp__claude_ai_Gmail__search_threads',
+      'mcp__claude_ai_Gmail__get_thread',
+      'mcp__claude_ai_Gmail__list_drafts',
+      'mcp__claude_ai_Gmail__list_labels',
+      'mcp__claude_ai_Gmail__create_draft',
+    ]),
+    requiredArgs: Object.freeze([]),
+    // The only tool that may name a recipient. Its recipient arguments are checked here, from this
+    // fixed copy, never from the list file, so an edited list can't turn the check off.
+    recipientTools: Object.freeze([
+      // `args` are its recipient arguments; `otherArgs` the only other arguments it may carry. Any
+      // other argument (a `recipients` list, a raw message with its own "To:" line, a `To` key) could
+      // name a recipient this check never reads, so it is refused by name.
+      Object.freeze({ tool: 'mcp__claude_ai_Gmail__create_draft', args: Object.freeze(['to', 'cc', 'bcc']), otherArgs: Object.freeze(['subject', 'body']) }),
+    ]),
+  }),
 ]);
+
+// A draft's recipients: plain addresses only (Google's create_draft refuses "Name <address>"
+// too), at most this many across to, cc and bcc.
+const MAX_DRAFT_RECIPIENTS = 20;
+const PLAIN_ADDRESS = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,63}$/;
+
+// The recipients a recipient tool's call names, or a refusal reason. An argument outside the rule's
+// fixed recipient and other arguments is refused by name. A recipient argument may be left out, or
+// be one address or a list of addresses; anything else is refused.
+function draftRecipients(rule, args) {
+  const recipients = [];
+  for (const name of Object.keys(args)) {
+    if (!rule.args.includes(name) && !rule.otherArgs.includes(name)) {
+      return { reason: `The draft has an argument Mako doesn't check ("${clean(name)}"), so Mako refused it: it could name a recipient you wouldn't see.` };
+    }
+  }
+  // A subject is one line of text: a line break could start a header line (such as "Bcc:") with a
+  // recipient this check never reads, if the message were built by pasting it into the headers.
+  const subject = own(args, 'subject');
+  if (subject !== undefined && (typeof subject !== 'string' || /[\u0000-\u001f\u007f]/.test(subject))) {
+    return { reason: "The draft's subject isn't one plain line of text, so Mako refused it." };
+  }
+  const body = own(args, 'body');
+  if (body !== undefined && typeof body !== 'string') {
+    return { reason: "The draft's body isn't text, so Mako refused it." };
+  }
+  for (const name of rule.args) {
+    const value = own(args, name);
+    if (value === undefined) continue;
+    const list = typeof value === 'string' ? [value] : value;
+    if (!Array.isArray(list)) return { reason: `The draft's ${name} isn't a list of addresses, so Mako refused it.` };
+    for (const address of list) {
+      if (typeof address !== 'string' || address.length > 254 || !PLAIN_ADDRESS.test(address)) {
+        return { reason: `The draft's ${name} holds something that isn't a plain email address, so Mako refused it.` };
+      }
+      recipients.push(`${name}: ${address}`);
+      if (recipients.length > MAX_DRAFT_RECIPIENTS) {
+        return { reason: `The draft names more than ${MAX_DRAFT_RECIPIENTS} recipients, so Mako refused it.` };
+      }
+    }
+  }
+  return { recipients };
+}
 
 class Broken extends Error {}
 
@@ -192,7 +256,8 @@ function decide(list, input) {
   const toolInput = own(input, 'tool_input');
   const server = own(input, 'mcp_server');
   const args = isPlainObject(toolInput) ? toolInput : {};
-  const fileName = typeof own(args, 'title') === 'string' ? own(args, 'title') : own(args, 'name');
+  const fileName = typeof own(args, 'title') === 'string' ? own(args, 'title')
+    : typeof own(args, 'name') === 'string' ? own(args, 'name') : own(args, 'subject');
   let appId = 'unknown';
   let entry = null;
   if (typeof toolName === 'string') {
@@ -226,6 +291,19 @@ function decide(list, input) {
       return { ...record, allowed: false, reason };
     }
   }
+  const ceiling = CEILING.find((item) => item.id === appId);
+  const recipientRule = ceiling && ceiling.recipientTools ? ceiling.recipientTools.find((rule) => rule.tool === toolName) : null;
+  if (recipientRule) {
+    const found = draftRecipients(recipientRule, toolInput);
+    if (found.reason) return { ...record, allowed: false, reason: found.reason };
+    const shown = found.recipients.length ? found.recipients.join(', ') : 'no recipients';
+    return {
+      ...record,
+      recipients: found.recipients,
+      allowed: true,
+      reason: `Draft allowed (${shown}). It stays in your Gmail drafts until you send it yourself.`,
+    };
+  }
   return { ...record, allowed: true, reason: 'Allowed by this pane\'s connected-apps list.' };
 }
 
@@ -237,6 +315,8 @@ function writeLog(list, result) {
     action: clean(result.action),
     file: clean(result.file),
     result: result.allowed ? 'allowed' : 'refused',
+    // A draft's recipients, so Blue sees each one (each already checked as a plain address).
+    ...(result.recipients ? { recipients: result.recipients } : {}),
   });
   try {
     fs.mkdirSync(path.dirname(list.logFile), { recursive: true });
@@ -334,4 +414,4 @@ function failedMessage(error) {
 
 if (require.main === module) main();
 
-module.exports = { CEILING, clean, decide, readList };
+module.exports = { CEILING, MAX_DRAFT_RECIPIENTS, clean, decide, draftRecipients, readList };

@@ -150,8 +150,8 @@ test('the schema keeps upstream’s limits: non-empty names of at most 500, at m
   assert.equal(mcpToolFilterSchema.safeParse({ allowed: ['a'] }).success, false);
 });
 
-test('Google Drive and Canva are the only apps, and Drive\'s names live in one entry', () => {
-  assert.deepEqual(APPS.map((app) => app.id), ['google-drive', 'canva']);
+test('Google Drive, Canva and Gmail are the only apps, and Drive\'s names live in one entry', () => {
+  assert.deepEqual(APPS.map((app) => app.id), ['google-drive', 'canva', 'gmail']);
   const drive = getApp('google-drive');
   assert.equal(drive.label, 'Google Drive');
   assert.equal(drive.serverUrl, 'https://drivemcp.googleapis.com/mcp/v1');
@@ -231,7 +231,7 @@ test('buildPaneList with no apps refuses everything', () => {
 test('buildPaneList refuses unknown apps, bad panes, bad logs and bad folders', () => {
   const ok = { apps: ['google-drive'], driveFolderId: FOLDER, paneId: 'pane-1', logFile: LOG };
   const cases = [
-    [{ apps: ['gmail'] }, /doesn't know/],
+    [{ apps: ['dropbox'] }, /doesn't know/],
     [{ apps: ['__proto__'] }, /doesn't know/],
     [{ apps: ['constructor'] }, /doesn't know/],
     [{ apps: ['google-drivе'] }, /doesn't know/],
@@ -270,7 +270,8 @@ test('docs/CONNECTED-APPS.md names the same Drive entry as the code', () => {
 
 test('neverToolDenyRules lists exactly the never-allowed tools of every app', () => {
   const { neverToolDenyRules } = require('./connector-policy');
-  assert.deepEqual(neverToolDenyRules(), [...NEVER.map((tool) => DRIVE + tool), ...CANVA_NEVER.map((tool) => CANVA + tool)].sort());
+  const gmailNever = ['label_message', 'label_thread', 'unlabel_message', 'unlabel_thread'].map((tool) => `mcp__claude_ai_Gmail__${tool}`);
+  assert.deepEqual(neverToolDenyRules(), [...NEVER.map((tool) => DRIVE + tool), ...CANVA_NEVER.map((tool) => CANVA + tool), ...gmailNever].sort());
 });
 
 // ---- Canva (S99's second app) ------------------------------------------------------------------
