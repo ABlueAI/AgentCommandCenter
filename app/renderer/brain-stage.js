@@ -1068,7 +1068,7 @@
       }
       row.appendChild(btn);
       box.appendChild(row);
-      if (st.briefAloudError) box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Not read aloud (${st.briefAloudError}). The voice engine's own status and the log say more.`, { id: 'makoBriefAloudNote' }));
+      if (st.briefAloudError) box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Not read aloud (${st.briefAloudError}). The voice engine's own status and the log say more.`, { id: 'makoBriefAloudNote', role: 'alert' }));
     }
     function refusalOf(e) {
       const m = e && typeof e.message === 'string' ? e.message : '';

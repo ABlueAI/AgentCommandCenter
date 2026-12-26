@@ -617,6 +617,7 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
       btnA().click();
       const note = byId(hostA, 'makoBriefAloudNote');
       assert(note && note.className.includes('mk-shark-error') && note.textContent.includes('Not read aloud (voice-engine-starting)'), 'a voice engine that has not started is said under the button');
+      eq(note.getAttribute('role'), 'alert', 'as an alert, so a screen reader says it too (ECC accessibility: live updates)');
       assert(logsA.some((l) => l.includes('REFUSED: the brief was not read aloud (voice-engine-starting)')), 'and logged');
       speakAs = 'odd';
       btnA().click();
