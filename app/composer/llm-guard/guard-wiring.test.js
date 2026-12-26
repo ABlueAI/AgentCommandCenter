@@ -46,6 +46,8 @@ const READS_ESCAPE = path.join('composer', 'dispatch-server.js'); // where the c
 // (#1006, the same flaw as #626). A `/` starts a regex literal only where an operand is
 // expected (at the start, after an operator, an opening bracket, a comma, a semicolon or a keyword
 // such as `return`); there `/*` and `//` are still comments, since no regex starts with `*` or `/`.
+// After a postfix `++` or `--` (`n++ / 2`) a `/` is division, since no regex can be incremented, and
+// a keyword-shaped property name (`obj.of / 2`) is a name, not a keyword (Codex's finding on #1007).
 // A regex right after `)`, `]` or a name (`if (p) /[/*]/.test(p)`) can't be told from division this
 // way, so it is read as division; if a regex starting there would close on the same line with a `/*`
 // or `//` inside it, the line reads two ways and the strip refuses, naming the line.
@@ -57,16 +59,24 @@ function stripComments(src) {
   let quote = null; // the open string or template delimiter, or null
   let prev = ''; // the last character of code that is not a space
   let word = ''; // the word that ends at prev, if any
+  let wordAfterDot = false; // that word follows a `.`, so it is a property name, never a keyword
+  let prevPrev = ''; // the code character right before prev, with no space or comment between
   let gap = false; // a space or a comment since prev, so the next name starts a new word
   const lineAt = (at) => src.slice(0, at).split('\n').length;
   const templates = []; // for each open ${ of a template: the brace depth outside it
   let depth = 0; // braces open inside the innermost ${
-  const operandExpected = () => prev === '' || /[(,=:[!&|?{};+\-*%<>~^]/.test(prev) || REGEX_AFTER_WORD.has(word);
+  const postfix = () => (prev === '+' || prev === '-') && prevPrev === prev;
+  const operandExpected = () => prev === '' || (/[(,=:[!&|?{};+\-*%<>~^]/.test(prev) && !postfix())
+    || (REGEX_AFTER_WORD.has(word) && !wordAfterDot);
   const code = (text) => {
     out += text;
     const last = text[text.length - 1];
-    if (/[\w$]/.test(last)) word = !gap && /[\w$]/.test(prev) ? word + text : (/^[\w$]+$/.test(text) ? text : '');
-    else word = '';
+    if (/[\w$]/.test(last)) {
+      const continues = !gap && /[\w$]/.test(prev);
+      if (!continues) wordAfterDot = prev === '.';
+      word = continues ? word + text : (/^[\w$]+$/.test(text) ? text : '');
+    } else word = '';
+    prevPrev = text.length > 1 ? text[text.length - 2] : (gap ? '' : prev);
     prev = last;
     gap = false;
   };
@@ -81,11 +91,11 @@ function stripComments(src) {
       if (quote !== '`' && c === '\n') throw new Error(`stripComments: a string is not closed on its line (line ${lineAt(i)})`);
       if (quote === '`' && c === '$' && next === '{') {
         // A template's ${...} is code again until its own closing brace.
-        out += '${'; i += 2; templates.push(depth); depth = 0; quote = null; prev = '{'; word = '';
+        out += '${'; i += 2; templates.push(depth); depth = 0; quote = null; prev = '{'; prevPrev = ''; word = '';
         continue;
       }
       out += c; i++;
-      if (c === quote) { quote = null; prev = c; word = ''; }
+      if (c === quote) { quote = null; prev = c; prevPrev = ''; word = ''; }
       continue;
     }
     if (c === '{' && templates.length) depth++;
@@ -210,6 +220,15 @@ test('a /* or // inside a string or template does not hide an adapter call (#100
   assert.deepEqual(check("const n = total /*c*/ / 2; /* d */ const a = createClaudeAdapter(x);"), bare, 'a comment between a name and a division');
   assert.deepEqual(check('const half = total / 2; /* c */ const a = createClaudeAdapter(x);'), bare, 'division, then a real comment');
   assert.deepEqual(check('const half = (n) / 2 /* guardAdapter( */;\nconst a = createClaudeAdapter(x);'), bare, 'a comment after a division');
+  // Division after a postfix ++ or -- and after a keyword-shaped property name (Codex's finding on #1007).
+  assert.deepEqual(check('let n = 4; const half = n++ / 2; /* c */ const a = createClaudeAdapter(x);'), bare, 'n++ / 2 is division');
+  assert.deepEqual(check('let n = 4; const half = n-- / 2; /* c */ const a = createClaudeAdapter(x);'), bare, 'n-- / 2 is division');
+  assert.deepEqual(check('const half = obj.of / 2; /* c */ const a = createClaudeAdapter(x);'), bare, 'obj.of / 2 is division');
+  assert.deepEqual(check('const half = obj?.return / 2 / 3; /* c */ const a = createClaudeAdapter(x);'), bare, 'obj?.return / 2 is division');
+  assert.deepEqual(check('const half = obj . in / 2; /* c */ const a = createClaudeAdapter(x);'), bare, 'a spaced property name too');
+  // A keyword that is not a property still starts a regex, and a lone + still expects an operand.
+  assert.deepEqual(check("for (const s of /[/*]/.exec(t)) {}\nconst a = createCodexAdapter(x);\n/* later */"), bare, 'a regex after of');
+  assert.deepEqual(check("const k = 1 + /[/*]/.source.length;\nconst a = createCodexAdapter(x);\n/* later */"), bare, 'a regex after a binary +');
 });
 // The files whose comments name an adapter factory, and how many names those comments hold. Any
 // other difference between a file and its stripped text means the strip cut code.
