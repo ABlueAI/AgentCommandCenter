@@ -362,6 +362,31 @@ function createDispatchCore(deps) {
     }
   }
 
+  // The lanes named in `after` that have not finished: never started, still running, or ended
+  // without a counted done receipt. start_pane and a restart (issue #706) both ask it.
+  async function unfinishedAfter(plan, lane) {
+    const unfinished = [];
+    for (const after of lane.after || []) {
+      const paneId = plan.started.get(after);
+      if (!paneId) { unfinished.push(after); continue; }
+      const ap = panes.get(paneId);
+      // Worker C item 5 (2): its turn has ended (or its pane is gone) now; an 'unknown' status
+      // counts as running, so it holds the lanes waiting for it. A Claude lane also needs a
+      // counted done receipt for that latest turn (lane-watch.js countedDone), and is not finished
+      // while it is held for Blue or stopped by the write check: a pane that ended or went away
+      // is not finished work by itself. A Codex review lane writes no receipt: its ended turn
+      // counts, as before. A finished lane's files stay held by the running-lanes check below
+      // until its pane is gone.
+      const s = await liveState(ap);
+      const ended = s === 'turn_ended' || s === 'gone';
+      const finished = ap && ap.provider === 'codex'
+        ? ended
+        : ended && watch.countedDone(paneId) && !heldLanes.has(paneId) && !stopped.has(paneId);
+      if (!finished) unfinished.push(after);
+    }
+    return unfinished;
+  }
+
   async function startPane(caller, args) {
       const plan = callerState(caller).plans.get(args.plan_id);
       if (!plan) throw new Refused('unknown_plan');
@@ -380,13 +405,7 @@ function createDispatchCore(deps) {
       const startCover = trustCheck('start_pane', plan.plan_id, lane.lane_id, plan.label, labels.trusted(), plan.labelTick) ? a.start : null;
       check(policy.tierGate(lane, { approvals: { start: typeof a.start === 'number' }, phraseGate: typeof d.phraseGate === 'function' ? () => d.phraseGate(plan.plan_id, lane.lane_id) : undefined }));
       if (plan.started.has(lane.lane_id)) throw new Refused('lane_conflict', `lane ${lane.lane_id} was already started (pane ${plan.started.get(lane.lane_id)})`);
-      const unfinished = [];
-      for (const after of lane.after || []) {
-        const paneId = plan.started.get(after);
-        if (!paneId) { unfinished.push(after); continue; }
-        const s = await liveState(panes.get(paneId));
-        if (s !== 'turn_ended' && s !== 'gone') unfinished.push(after); // its files stay held by the running-lanes check below
-      }
+      const unfinished = await unfinishedAfter(plan, lane);
       const running = await runningLanes((p) => p.repo === plan.repo);
       check(policy.runtimeLaneConflict(lane, running.map((p) => p.lane), unfinished));
       check(policy.agentCap(running.filter((p) => p.task_id === plan.task_id).length));
@@ -414,7 +433,7 @@ function createDispatchCore(deps) {
         // The brief went in with the start: its turn is open, so the lane watch counts its receipt
         // once the process ends. The node shows the review card from the start, with what Interrupt
         // and Pause all do to a `codex exec` lane.
-        watch.onBriefSent(res.pane_id, startedAt, since);
+        briefSent(res.pane_id, startedAt, since);
         codexSeen.set(res.pane_id, { state: null, final: false, retry: false, card: 'running' });
         onEvent({ type: 'codex_review', pane_id: res.pane_id, plan_id: plan.plan_id, lane_id: lane.lane_id, card: codexReview.reviewCard({ lane_id: lane.lane_id, result: null }) });
         // Pause all that came on while the launcher made the pane never reached it, and the review runs
@@ -427,6 +446,48 @@ function createDispatchCore(deps) {
       }
       return { pane_id: res.pane_id, lane_id: lane.lane_id, state: 'starting', model: lane.model, effort: lane.effort, tier: lane.tier };
     }
+
+  async function restartOne(target, approval) {
+    if (!target || typeof target !== 'object') throw new TypeError('restartLane: target is { task_id, lane_id }');
+    let prev = null;
+    for (const p of panes.values()) if (p.task_id === target.task_id && p.lane_id === target.lane_id) prev = p;
+    if (!prev) throw new Refused('unknown_plan', `lane ${target.lane_id} was not started by this run of Mako: Drop it and start it again from the plan card`);
+    if (stopped.has(prev.pane_id)) throw new Refused('launcher_guard_denied', `lane ${prev.lane_id} was stopped: it is not restarted`);
+    if (heldLanes.has(prev.pane_id)) throw new Refused('launcher_guard_denied', `lane ${prev.lane_id} is held for Blue: release it on its card first`);
+    if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
+    const others = await runningLanes((p) => p.repo === prev.repo && p.pane_id !== prev.pane_id);
+    // #972's second review: a restart passes start_pane's running-lanes and 3-agent checks too, so
+    // it can't put a fourth agent on a task, two running lanes on one file, or a lane ahead of one
+    // it waits for. A plan this run no longer holds counts every `after` lane as unfinished.
+    const prevPlan = callerState(prev.caller_id).plans.get(prev.plan_id);
+    const unfinished = prevPlan ? await unfinishedAfter(prevPlan, prev.lane) : [...(prev.lane.after || [])];
+    check(policy.runtimeLaneConflict(prev.lane, others.map((p) => p.lane), unfinished));
+    check(policy.agentCap(others.filter((p) => p.task_id === prev.task_id).length));
+    checkBuildMode({ repo: prev.repo, plan_id: prev.plan_id }, prev.lane, others.length);
+    if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
+    const codex = prev.provider === 'codex';
+    const startedAt = now();
+    const since = watch.mark();
+    const res = await adapterFor(prev.provider).resume({ task_id: prev.task_id, lane_id: prev.lane_id }, approval);
+    const plan = callerState(prev.caller_id).plans.get(prev.plan_id);
+    if (plan) plan.started.set(prev.lane_id, res.pane_id);
+    panes.set(res.pane_id, { ...prev, pane_id: res.pane_id });
+    callerState(prev.caller_id).panes.add(res.pane_id);
+    if (res.warnings) onEvent({ type: 'warning', pane_id: res.pane_id, warnings: res.warnings });
+    if (codex) {
+      // As start_pane: the brief went in with the launch, so its turn is open and the card shows.
+      briefSent(res.pane_id, startedAt, since);
+      codexSeen.set(res.pane_id, { state: null, final: false, retry: false, card: 'running' });
+      onEvent({ type: 'codex_review', pane_id: res.pane_id, plan_id: prev.plan_id, lane_id: prev.lane_id, card: codexReview.reviewCard({ lane_id: prev.lane_id, result: null }) });
+      // As start_pane: Pause all pressed while the launcher made the pane never reached it.
+      if (paused) {
+        let sent = 'it got Pause all\'s Esc';
+        try { await adapterFor(prev.provider).interrupt(res.pane_id); } catch (e) { sent = `Esc not sent (${e && e.message ? e.message : String(e)}); check it by hand`; }
+        onEvent({ type: 'warning', pane_id: res.pane_id, warnings: [`${res.pane_id}: the restarted Codex review started while Pause all came on; ${sent}`] });
+      }
+    }
+    return { pane_id: res.pane_id, lane_id: prev.lane_id };
+  }
 
   let startChain = Promise.resolve();
 
@@ -511,7 +572,7 @@ function createDispatchCore(deps) {
       const since = watch.mark();
       const failTickBefore = failTicks.get(p.pane_id) || 0;
       const out = shown(p.pane_id, await d.sendPath.send(adapterFor(p.provider), p.pane_id, built.text));
-      if (out && out.delivery === 'delivered') watch.onBriefSent(p.pane_id, sentAt, since);
+      if (out && out.delivery === 'delivered') briefSent(p.pane_id, sentAt, since);
       if (out && out.delivery === 'queued_waiting_on_you') queuedAtFailTick.set(p.pane_id, failTickBefore);
       if (rebrief) { retryWords.delete(p.pane_id); onEvent({ type: 'rebrief_sent', pane_id: p.pane_id, delivery: out && out.delivery }); }
       return out;
@@ -604,6 +665,40 @@ function createDispatchCore(deps) {
     return failures.length ? `Esc not sent to ${failures.join('; ')}` : null;
   }
 
+  // Worker C item 5 (1): a lane pane's state, written to the event log whenever it changes (while
+  // Pause all is on too), naming its task and lane, so restart recovery (recovery.js foldTasks) sees a
+  // finished lane as finished instead of offering to restart it. The adapter writes a Claude lane's
+  // 'starting'; this writes what pane-status reports after it. Codex's adapter writes its own ends
+  // (adapters.js), so a Codex lane is left to it. "unknown" (pane-status could not be read) is not a
+  // contract state and writes nothing. A write that fails is told to Blue once per report, and the
+  // same state is tried again at its next report.
+  // After the core's own needs_you record (a hold, a lane failed twice, the write check's stop),
+  // only 'gone' is written for that pane, so a later turn_ended never hides "needs you" in the
+  // dispatch log or on restart; Blue's release of a hold lets state records go on. An ordinary
+  // permission prompt (pane-status' needs_you) is not such a hold: the states after it are written.
+  const lastLaneState = new Map(); // pane_id -> the last state written for it (the adapter's 'starting' before)
+  const coreHeldState = new Set(); // pane ids whose last record is the core's own needs_you
+  const goneMidTurnTold = new Set(); // pane ids whose "gone mid-turn" warning Blue has had, until their next brief
+  function recordLaneState(p, state) {
+    if (!p || p.provider === 'codex' || !contracts.PANE_STATES.includes(state)) return;
+    const last = lastLaneState.get(p.pane_id) || 'starting';
+    if (last === state) return;
+    if (coreHeldState.has(p.pane_id) && state !== 'gone') return;
+    let problem;
+    try {
+      problem = record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: p.pane_id, to: state });
+    } catch (e) { problem = (e && e.message) || 'the event log threw'; }
+    if (problem) {
+      onEvent({ type: 'warning', pane_id: p.pane_id, warnings: [sliceWhole(`state not recorded (${state}): ${problem}`, 300)] });
+      return;
+    }
+    lastLaneState.set(p.pane_id, state);
+  }
+  // The core wrote a needs_you record for this pane (only a written one counts).
+  function noteNeedsYou(p, problem) { if (p && !problem) { lastLaneState.set(p.pane_id, 'needs_you'); coreHeldState.add(p.pane_id); } }
+  // A brief went in: a new turn, so a later loss mid-turn is told again.
+  function briefSent(paneId, at, since) { goneMidTurnTold.delete(paneId); watch.onBriefSent(paneId, at, since); }
+
   // S92: an unknown source is a bug, said loudly, and its input is still counted as untrusted
   // (fail closed): it is never treated as Blue. Blue's words clear only S77's taint; the S92 label
   // stays until clearContext.
@@ -655,6 +750,7 @@ function createDispatchCore(deps) {
     heldLanes.set(p.pane_id, reason);
     if (typeof d.sendPath.dropQueued === 'function' && d.sendPath.isQueued(p.pane_id)) d.sendPath.dropQueued(p.pane_id, `the lane is held for Blue: ${reason}`);
     const problem = record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: p.pane_id, to: 'needs_you', reason: sliceWhole(`lane held (${code}): ${reason}`, 300) });
+    noteNeedsYou(p, problem);
     onEvent({ type: 'lane_held', pane_id: p.pane_id, plan_id: p.plan_id, lane_id: p.lane_id, code, reason, ...(problem ? { problems: [`hold not recorded: ${problem}`] } : {}) });
   }
 
@@ -903,7 +999,7 @@ function createDispatchCore(deps) {
     const at = now();
     const since = watch.mark();
     const res = shown(id, await d.sendPath.deliverQueued(id, state));
-    if (res && res.delivery === 'delivered') { queuedAtFailTick.delete(id); watch.onBriefSent(id, at, since); }
+    if (res && res.delivery === 'delivered') { queuedAtFailTick.delete(id); briefSent(id, at, since); }
     return res;
   }
 
@@ -916,7 +1012,8 @@ function createDispatchCore(deps) {
   }
 
   // The adapter's receipt answer (receipt_state) as the lane watch reads it (state).
-  const asWatched = (r) => ({ state: r && r.receipt_state, receipt: r && r.receipt, reason: r && r.reason, why: r && r.why });
+  // `at`, the record's time, lets the lane watch tell a turn's own record from an earlier one (#972).
+  const asWatched = (r) => ({ state: r && r.receipt_state, receipt: r && r.receipt, reason: r && r.reason, why: r && r.why, at: r && r.at });
 
   // A lane-watch signal reaches Blue: the brain tab (onEvent), and, for a lane that failed twice,
   // a state record in the event log, so the red node survives a restart.
@@ -929,6 +1026,7 @@ function createDispatchCore(deps) {
       const p = panes.get(sig.pane_id);
       const why = p ? record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: sig.pane_id, to: 'needs_you',
         reason: sliceWhole(`lane failed twice, no third brief: ${sig.reason}`, 300) }) : 'no lane owns this pane';
+      if (p) noteNeedsYou(p, why);
       if (why) sig = { ...sig, problems: [`lane failure not recorded: ${why}`] };
     }
     onEvent(sig);
@@ -986,6 +1084,7 @@ function createDispatchCore(deps) {
       // The hold lives in memory: its needs_you record is history for Blue, not rebuilt at start-up,
       // and the release writes no state record, which restart recovery would read as the pane's state.
       heldLanes.delete(paneId);
+      if (!stopped.has(paneId) && coreHeldState.delete(paneId)) lastLaneState.delete(paneId); // state records go on
       onEvent({ type: 'lane_released', pane_id: paneId });
       return true;
     },
@@ -1023,12 +1122,39 @@ function createDispatchCore(deps) {
       if (problem) onEvent({ type: 'warning', warnings: [`resume not recorded: ${problem}`] });
       return { problem, delivered };
     },
+    // Issue #706: Blue's Restart on a recovery card row ({ task_id, lane_id }), app-only. The
+    // adapter's resume gates it (tier, Pause all, fenced role, a pane still running) and launches;
+    // the new pane is then registered as start_pane registers one, so a restarted Codex review's
+    // result reaches its card, the lane watch and the Composer, and lanes waiting on it wait for the
+    // new pane. Only a lane this run of the core started is restarted here: after Mako restarts, its
+    // plan, caller and declared files are not known, and a pane started without them would be one
+    // nothing reads (a follow-up: rebuild them from the event log). A lane stopped by the write
+    // check stays stopped.
+    // Codex's P1 on 4758dbf: admitted one at a time with start_pane's starts, through the build mode
+    // read fresh (Off starts nothing; Steady's lane count holds), as a start is.
+    restartLane(target, approval) {
+      const run = startChain.then(() => restartOne(target, approval));
+      startChain = run.catch(() => {});
+      return run;
+    },
     isPaused: () => paused,
     // A pane's state changed (pane-status): deliver a queued brief once its turn has ended.
     // Nothing queued is typed while Pause all is on (it waits for a state change after Resume all)
     // or into a stopped lane (its brief is dropped visibly when the lane stops).
     onPaneState(paneId, state) {
-      if (panes.has(paneId)) watch.onState(paneId, state);
+      if (panes.has(paneId)) {
+        const p0 = panes.get(paneId);
+        const midTurn = state === 'gone' && p0.provider !== 'codex' && watch.midTurn(paneId);
+        watch.onState(paneId, state);
+        recordLaneState(p0, state);
+        // Worker C item 5 (2): a lane's pane gone before its turn ended is not finished; Blue is
+        // told once per brief, and lanes waiting for it stay waiting. Gone after its turn ended, the
+        // turn's receipt is still read and counted (tickWatch), so nothing is told.
+        if (midTurn && !goneMidTurnTold.has(paneId)) {
+          goneMidTurnTold.add(paneId);
+          onEvent({ type: 'warning', pane_id: paneId, warnings: [`lane ${p0.lane_id}'s pane went away before its turn was counted, so it is not finished: lanes waiting for it stay waiting`] });
+        }
+      }
       if (stopped.has(paneId)) return Promise.resolve(null);
       if (paused) return Promise.resolve(null);
       const p = panes.get(paneId);
@@ -1089,8 +1215,10 @@ function createDispatchCore(deps) {
       let escProblem = null;
       try { await adapterFor(p.provider).interrupt(paneId); } catch (e) { escProblem = e && e.message ? e.message : String(e); }
       // A state record, not a refusal record: no dispatch tool made this call, the worker did.
-      const problems = [record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: paneId, to: 'needs_you',
-        reason: sliceWhole(`lane stopped (${r.code}): ${r.reason}`, 300) })].filter((x) => x).map((x) => `stop not recorded: ${x}`);
+      const stopProblem = record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: paneId, to: 'needs_you',
+        reason: sliceWhole(`lane stopped (${r.code}): ${r.reason}`, 300) });
+      noteNeedsYou(p, stopProblem);
+      const problems = [stopProblem].filter((x) => x).map((x) => `stop not recorded: ${x}`);
       if (escProblem) problems.push(`Esc not sent: ${escProblem}`);
       onEvent({ type: 'lane_stopped', pane_id: paneId, code: r.code, reason: r.reason, problems });
       return { allowed: false, code: r.code, reason: r.reason, ...(problems.length ? { problems } : {}) };

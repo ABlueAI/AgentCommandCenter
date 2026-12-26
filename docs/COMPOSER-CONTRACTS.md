@@ -216,7 +216,7 @@ Enter (S77 adds the checked send path on top); `interrupt` sends Esc only; `rece
 Stop hook's message with `parseReceiptMessage()` and records the result. The adapter checks no tier,
 model or lane on `start`: those are S77's dispatch checks and the launcher's own guards, which run
 inside the launcher it is given. The Codex review lane is the exception on both counts (S83, below):
-its `start` checks the launch line's model, effort and paths, its `send` always refuses, and its `resume` runs the review again from its stored brief (#656). The dispatch server (S77) is their only caller; S80 wires both to
+its `start` checks the launch line's model, effort and paths, its `send` always refuses, and its `resume` runs the review again from its stored brief (#656). The dispatch server (S77) is their only caller, `resume` included: Blue's Restart reaches it through the core's app-only `restartLane` (issue #706); S80 wires both to
 the app's launcher when it starts the Composer pane.
 
 ## The Codex review lane (S83, V6)
@@ -276,9 +276,21 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
   `codex resume`, which would be an ordinary Codex session. A lane with no brief on record is
   refused ("Drop it and start a new review from the plan card"), before a Tier 3 lane's typed safe
   phrase is used. Pause all is read again after the version lookup, as for a start: pressed while it
-  waits, the restart is refused and recorded, and nothing launches.
+  waits, the restart is refused and recorded, and nothing launches. The restart goes through the
+  dispatch core's `restartLane({ task_id, lane_id }, approval)` (issue #706), which registers the new
+  pane as `start_pane` does (its pane record, the lane watch's open turn, the review card from the
+  start), so the restarted review's result reaches the card, the lane watch and the Composer, and a
+  lane waiting on it waits for the new pane. Only a lane this run of the core started is restarted
+  there; after Mako restarts it is refused ("not started by this run of Mako"), a lane stopped by
+  the write check stays stopped, and a lane held for Blue is released on its card first. A restart also
+  passes `start_pane`'s running-lanes check (a lane it waits for in `after` must have finished, and
+  no running lane may write its files) and the 3-agent count for its task, so a restart can't put a
+  fourth agent on a task or start ahead of the lane it waits for. A Codex
+  review restarted while Pause all came on gets Pause all's Esc, and Blue is told, as for a start.
+  A restart goes through the repository's build mode read fresh (Off restarts nothing; Steady's two
+  lanes hold), one at a time with `start_pane`'s starts.
 - **Findings Mako can't read** (#659): a finished review with no finding lines and no "No
-  findings." line, or with finding lines mixed with tagged lines in another format (`[P1]`,
+  findings." line on its own (beside any other text it is not a pass, issue #706), or with finding lines mixed with tagged lines in another format (`[P1]`,
   `[Major]`), is `unreadable` with "findings not recognised", so the card, the lane watch and the
   Composer all see the same failure. Checkboxes and links are not taken for findings. The one exception is S91's claim cross-check, read with `reviewResult(read, { verdicts: true })`: its answer is one verdict line per claim, so only this findings check is skipped, and `crossCheckVerdicts` names every claim it can't read (the code that wires it, issue #666, must pass the option).
 - **The sandbox check (S80, 2026-12-22)**, done on Blue's PC before any review lane is wired. It
@@ -306,7 +318,13 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   Blue's "start"; 3 is `phrase_check_unavailable` while S79's phrase check can't run (with its
   reason), and `tier_needs_phrase` until Blue types the phrase for that lane. Injection guard: once a worker, a receipt or a web page is the newest input
   in the Composer's turn, anything above Tier 1 is `runtime_mode_escalation_denied` until Blue
-  approves it again or speaks. Lane check (shared files with no `after` order between them; paths
+  approves it again or speaks. A lane named in another's `after` is finished only once its turn
+  has ended (or its pane is gone; an unreadable status counts as running) and that latest turn was
+  counted with a done receipt (`lane-watch.js` `countedDone`; docs/COMPOSER-V1.md "ended done with
+  a readable receipt"), and it is not held for Blue or stopped by the write check: a pane that
+  ended or went away is not finished by itself. A pane gone after its turn ended still has that
+  turn's receipt read and counted; one gone mid-turn is a warning to Blue, once per brief (a Codex
+  review lane, which writes no receipt, counts once its turn ended). Lane check (shared files with no `after` order between them; paths
   compared case-insensitively, either slash), the 3-agent count per task, and the sensitive paths,
   one list: folders at any depth (`.github`, `.claude`, `.codex`, `.git`, `.husky`, `.vscode`,
   `agent-roles`, key folders), `app/composer/` and `app/pane-status/`, the app's credential,
@@ -443,7 +461,14 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
 The dispatch core takes the watch as `watch` (or makes one on its clock), feeds it from
 `send_brief`, `read_receipt`, `interrupt`, Pause all and `onPaneState`, and adds app-only
 `tickWatch()` (on a timer), `onToolResult(pane, ok)`, `onUsageLimit(pane, resetAt)` and
-`laneView(pane)`. A receipt read still taints the Composer's turn (S77's injection guard), so a
+`laneView(pane)`. `onPaneState` also writes a `state` record, naming the task and lane, each time a
+Claude lane's state changes (Pause all on or off; Codex's adapter writes its own ends; pane-status's
+"unknown" writes nothing), so restart recovery reads a lane whose turn ended as finished; a write
+that fails is a warning to Blue, and the state is tried again at its next report. After the core's
+own `needs_you` record for a lane (a hold, a lane failed twice, the write check's stop) only `gone`
+is written for it, so "needs you" stays its last state; Blue's release of a hold lets them go on. A
+permission prompt that pane-status reports as `needs_you` is not such a hold: the states after it are
+written. A receipt read still taints the Composer's turn (S77's injection guard), so a
 planted instruction in a receipt starts nothing above Tier 1. Since S97 the Composer gets only the
 receipt's fixed facts and a reference to its held words, so the conversation stays trusted and
 Tier 1 work goes on by itself; a plan or brief that names the held words waits for Blue (S92).

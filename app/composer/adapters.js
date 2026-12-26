@@ -358,7 +358,7 @@ function createClaudeAdapter(deps) {
       const check = r.state === 'ok' && typeof deps.claimCheck === 'function' ? await claimCheckOf(deps.claimCheck, paneId, r.receipt) : null;
       return { pane_id: paneId, receipt_state: r.state, ...(r.state === 'ok' ? { receipt: r.receipt } : {}),
         ...(r.state === 'unreadable' ? { reason: r.reason } : {}), ...(check ? { claim_check: check } : {}),
-        ...(r.why ? { why: r.why } : {}), ...(warnings.length ? { warnings } : {}) };
+        ...(r.why ? { why: r.why } : {}), ...(typeof r.at === 'string' ? { at: r.at } : {}), ...(warnings.length ? { warnings } : {}) };
     },
 
     resume: c.resume,

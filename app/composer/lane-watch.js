@@ -71,7 +71,7 @@ function createLaneWatch(deps) {
         firstBriefAt: null, turnStart: null, turnOpen: false, turnHandled: false, excused: false,
         idleSince: null, unknownSince: null, unknownTold: false, readErrorTold: false,
         failures: 0, lastFailure: null, laneFailedTold: false,
-        goodReceipt: false, longRunTold: false, failedStreak: 0, streakTold: false, resetAt: null, gone: false,
+        goodReceipt: false, doneCounted: false, manualSince: null, longRunTold: false, failedStreak: 0, streakTold: false, resetAt: null, gone: false,
         recent: [], // the last state events: { seq, state, ms }
       });
     }
@@ -119,6 +119,8 @@ function createLaneWatch(deps) {
     l.turnStart = at.toISOString();
     l.turnOpen = true;
     l.turnHandled = false;
+    l.doneCounted = false;
+    l.manualSince = null;
     l.excused = false;
     l.idleSince = null;
     l.unknownSince = null;
@@ -151,7 +153,22 @@ function createLaneWatch(deps) {
   function onState(paneId, state) {
     const l = lane(paneId);
     const e = remember(l, state);
+    // #972 (Codex's P2): a turn that starts after the lane's last turn was counted, with no brief
+    // (Blue typed into the lane), is a new, unbriefed turn: the old done receipt no longer finishes
+    // the lane, the turn is mid-turn until it ends, and only a done receipt written after it started
+    // finishes the lane again. Nothing about it is ever the worker's failure.
+    if (state === 'working' && l.turnOpen && l.turnHandled) openUnbriefed(l, e.ms);
     applyState(l, state, e.ms);
+  }
+  function openUnbriefed(l, ms) {
+    l.manualSince = ms;
+    l.turnStart = new Date(ms).toISOString(); // a reader that passes the turn's start skips older records
+    l.turnHandled = false;
+    l.doneCounted = false;
+    l.idleSince = null;
+    l.unknownSince = null;
+    l.unknownTold = false;
+    l.readErrorTold = false;
   }
   function applyState(l, state, ms) {
     if (EXCUSING_STATES.has(state)) l.excused = true;
@@ -159,7 +176,10 @@ function createLaneWatch(deps) {
     // The pane or its process is no longer there, until a later state shows it again ('unknown'
     // only says the status couldn't be read, so it doesn't bring the pane back).
     if (state === 'gone') l.gone = true; else if (state !== 'unknown') l.gone = false;
-    if (state === 'turn_ended') { if (l.idleSince === null) l.idleSince = ms; } else l.idleSince = null;
+    // Worker C item 5 (2): a pane gone after its turn ended keeps the end, so tick() still reads
+    // and counts that turn's receipt (a lane waiting for it can then start). Gone mid-turn, there is
+    // no end to keep, and the turn is never counted.
+    if (state === 'turn_ended') { if (l.idleSince === null) l.idleSince = ms; } else if (state !== 'gone') l.idleSince = null;
     if (state === 'unknown') { if (l.unknownSince === null) l.unknownSince = ms; } else l.unknownSince = null;
   }
 
@@ -236,6 +256,18 @@ function createLaneWatch(deps) {
       if (!l.readErrorTold) { l.readErrorTold = true; out.push({ type: 'receipt_unreadable', pane_id: paneId, ...detail }); }
       return out;
     }
+    // #972: an unbriefed turn, read once it has ended (and past the grace time for a missing
+    // record), is counted with no failure, whatever its record says. It finishes the lane only with
+    // a done receipt whose time is at or after the turn's start: an earlier turn's record, or one
+    // with no time, never does.
+    if (l.manualSince !== null) {
+      if (!ended(l, nowMs)) return out;
+      if (r.state === 'none' && (r.why === 'not_received' || r.why === 'earlier_turn') && !pastGrace(l, nowMs)) return out;
+      const at = typeof r.at === 'string' ? Date.parse(r.at) : NaN;
+      l.turnHandled = true;
+      l.doneCounted = done && Number.isFinite(at) && at >= l.manualSince;
+      return out;
+    }
     let reason = null;
     let node = null;
     // A turn ended by Esc, Pause all, a usage stop or a wait on Blue never counts as a failure,
@@ -267,6 +299,7 @@ function createLaneWatch(deps) {
       node = notReceived ? 'receipt_not_received' : 'no_receipt';
     }
     l.turnHandled = true;
+    l.doneCounted = done; // worker C item 5 (2): only this counts a lane as finished for lanes after it
     if (done && l.failures <= MAX_REBRIEFS) { l.failures = 0; l.lastFailure = null; } // the episode ended well
     if (node) out.push({ type: node, pane_id: paneId, ...detail });
     if (reason) { const s = fail(paneId, reason); if (s) out.push(s); }
@@ -294,13 +327,20 @@ function createLaneWatch(deps) {
     return out;
   }
 
+  // Worker C item 5 (2): the lane's latest turn was counted with a done receipt. A lane named in
+  // another's `after` is finished only then: a pane that went away, or a turn that ended with no
+  // receipt, a failed one or an unreadable one, is not finished work.
+  const countedDone = (paneId) => lanes.has(paneId) && lanes.get(paneId).turnHandled && lanes.get(paneId).doneCounted;
+  // A turn that was briefed, has not ended and is not counted (for "the pane went away mid-turn").
+  const midTurn = (paneId) => lanes.has(paneId) && lanes.get(paneId).turnOpen && !lanes.get(paneId).turnHandled && !ended(lanes.get(paneId), t());
+
   const view = (paneId) => {
     if (!lanes.has(paneId)) return null;
     const l = lanes.get(paneId);
     return { failures: l.failures, last_failure: l.lastFailure, long_run: l.longRunTold, failed_tries: l.streakTold, waiting_for_reset: isWaitingForReset(paneId) };
   };
 
-  return { mayBrief, isRebrief, failuresOf, unsettled, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
+  return { mayBrief, isRebrief, failuresOf, unsettled, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, countedDone, midTurn, tick, view, forget: (id) => lanes.delete(id) };
 }
 
 module.exports = { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS, UNKNOWN_GRACE_MS, FAILED_TRIES_LIMIT, MAX_REBRIEFS };

@@ -190,6 +190,15 @@ async function main() {
     for (const [text, label] of [['- [HIGH] a.js:1 - x\n- [ ] follow up\n- [x] done', 'checkboxes'], ['- [HIGH] a.js:1 - x\n- [the docs](https://example.invalid/d) say so', 'a link']]) {
       assert(res2(text).receipt_state === 'ok', `${label} are not findings in another format`);
     }
+    // Issue #706 (LOW): "No findings." counts only on its own; beside other text (findings in a form
+    // Mako doesn't read, or prose) it is not a pass.
+    for (const [text, label] of [['No findings.\n- HIGH app/a.js:3 swallowed error', 'findings with no brackets'],
+      ['High: app/a.js:3 swallowed error\n\nNo findings.', 'a finding as prose above it'], ['Reviewed the diff.\nNo findings.', 'prose beside it']]) {
+      const r = res2(text);
+      assert(r.receipt_state === 'unreadable' && /findings not recognised/.test(r.reason), `issue #706: "No findings." beside other text is not a pass: ${label} (got ${r.receipt_state})`);
+    }
+    assert(cr.buildReviewBrief(LANE()).includes('If there are none, write only the line "No findings.", with nothing else before the block.'), 'issue #706: the brief asks for "No findings." on its own');
+    assert(res2('\n  No findings.  \n\n').receipt_state === 'ok', 'issue #706: blank lines around "No findings." are fine');
     const sayNone = res2('No findings.');
     assert(sayNone.receipt_state === 'ok', '"No findings." with nothing else is still a clean receipt');
     const gaveUpUnread = cr.reviewResult({ exit: { state: 'ok', text: '0' }, output: { state: 'ok', text: 'Could not run.\n' + fence(RECEIPT({ outcome: 'failed', open_questions: ['no diff'] })) } });
@@ -659,7 +668,7 @@ async function main() {
       core = createDispatchCore({ unguardedAdaptersForTests: true, log, adapters: { claude, codex }, repos: () => ['AgentCommandCenter'], sendPath,
         sleep: async (ms) => { clock += ms; }, now: () => new Date(clock), randomId: () => 'id1', onEvent: (e) => events.push(e),
         // S95: the core needs the build mode; full tilt here, so it never limits this suite's lanes.
-        buildMode: () => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, new Date(clock)) });
+        buildMode: opts.buildMode || (() => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, new Date(clock))) });
       return { core, codex, live, launches, writes, events, records: () => createEventLog({ dir: path.join(dir, 'log') }).readBack().records, advance: (ms) => { clock += ms; } };
     }
     const PLAN = (lanes) => ({ task_id: 'task-a', title: 'Second review', repo: 'AgentCommandCenter', lanes });
@@ -701,6 +710,82 @@ async function main() {
     assert(cf && cf.review === 'passed' && cf.high === 1 && cf.low === 1 && cf.critical === 0 && cf.medium === 0 && cf.more === 0, 'S97: the Composer gets the review\'s state and its counts by severity');
     assert(!JSON.stringify(rr.ok).includes('swallowed') && !JSON.stringify(rr.ok).includes('stale comment'), 'S97: no finding\'s words reach the Composer');
     assert(r.core.openHeld('c1', rr.ok.words.variable_id).content.includes('the refusal is swallowed'), 'S97: they are held for Blue\'s card');
+
+    // Issue #706: a restart (the recovery card's Restart) goes through the core, which registers the
+    // new pane as start_pane does, so the restarted review's result reaches a card and the lane watch.
+    r.live.delete('pane-1');
+    const rs1 = await r.core.restartLane({ task_id: 'task-a', lane_id: 'review' });
+    assert(rs1.pane_id === 'pane-2' && r.launches.length === 2 && /run-2/.test(r.launches[1].codex_review.brief_file), 'issue #706: restartLane starts a fresh run of the review');
+    const rsCard = r.events.filter((e) => e.type === 'codex_review' && e.pane_id === 'pane-2');
+    assert(rsCard.length === 1 && rsCard[0].card.state === 'running' && rsCard[0].lane_id === 'review', 'issue #706: the restarted review shows its card from the start');
+    assert((await r.core.handle('c1', 'read_status', { pane_id: 'pane-2' })).ok.state === 'working', 'issue #706: the Composer can read the restarted pane');
+    fs.writeFileSync(r.launches[1].codex_review.output_file, GOOD_OUTPUT);
+    fs.writeFileSync(r.launches[1].codex_review.exit_file, '0');
+    await r.core.tickWatch();
+    const rsDone = r.events.filter((e) => e.type === 'codex_review' && e.pane_id === 'pane-2').pop();
+    assert(rsDone.card.state === 'passed' && r.records().some((e) => e.kind === 'receipt' && e.pane_id === 'pane-2' && e.receipt_state === 'ok'), 'issue #706: once the restarted review ends, its card goes to Blue and its receipt is counted');
+    // Pause all pressed while the launcher makes the restarted pane: Esc and a warning, as start_pane.
+    {
+      let pz;
+      pz = rig({ duringLaunch: async () => { if (pz && pz.launches.length === 1) await pz.core.pauseAll('button'); } });
+      const pp = await pz.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+      await pz.core.handle('c1', 'start_pane', { plan_id: pp.ok.plan_id, lane_id: 'review' });
+      pz.live.delete('pane-1');
+      const rp = await pz.core.restartLane({ task_id: 'task-a', lane_id: 'review' });
+      assert(pz.writes.some(([id, d]) => id === rp.pane_id && d === '\u001b'), 'issue #706: a review restarted while Pause all came on gets Pause all\'s Esc');
+      assert(pz.events.some((e) => e.type === 'warning' && e.pane_id === rp.pane_id && /restarted Codex review started while Pause all came on/.test(e.warnings[0])), 'and Blue is told');
+    }
+    // A lane waiting on the review waits for the restarted pane, not the old gone one.
+    {
+      const wt = rig();
+      const wp = await wt.core.handle('c1', 'propose_plan', PLAN([LANE(), LANE({ lane_id: 'review2', after: ['review'] })]));
+      await wt.core.handle('c1', 'start_pane', { plan_id: wp.ok.plan_id, lane_id: 'review' });
+      wt.live.delete('pane-1');
+      await wt.core.restartLane({ task_id: 'task-a', lane_id: 'review' });
+      const w2 = await wt.core.handle('c1', 'start_pane', { plan_id: wp.ok.plan_id, lane_id: 'review2' });
+      assert(refused(w2, 'lane_conflict') && /waits for review to finish/.test(w2.refusal.message), 'issue #706: a lane after the review waits for the restarted run');
+    }
+    // Codex's P1 on 4758dbf: a restart goes through the build mode as a start does (Off starts
+    // nothing, Steady at most two lanes), read fresh, and restarts are admitted one at a time.
+    {
+      const bm = require('../build-mode');
+      let mode = 'full_tilt';
+      const md = () => bm.effectiveMode(mode === 'steady' ? undefined : { mode, ends: '2099-12-31' }, Date.parse('2026-12-10T12:00:00Z'));
+      const three = [LANE(), LANE({ lane_id: 'review2' }), LANE({ lane_id: 'review3' })];
+      const startThree = async (g) => { const pl = await g.core.handle('c1', 'propose_plan', PLAN(three)); for (const l of ['review', 'review2', 'review3']) await g.core.handle('c1', 'start_pane', { plan_id: pl.ok.plan_id, lane_id: l }); };
+      const off = rig({ buildMode: md });
+      await startThree(off);
+      off.live.delete('pane-1');
+      mode = 'off';
+      let e1 = null;
+      try { await off.core.restartLane({ task_id: 'task-a', lane_id: 'review' }); } catch (e) { e1 = e; }
+      assert(e1 && e1.code === 'build_mode_limit' && /off: no lane starts/.test(e1.message) && off.launches.length === 3, 'Codex P1: a restart after Blue switched the repository Off is refused and launches nothing');
+      mode = 'steady';
+      let e2 = null;
+      try { await off.core.restartLane({ task_id: 'task-a', lane_id: 'review' }); } catch (e) { e2 = e; }
+      assert(e2 && e2.code === 'build_mode_limit' && /Steady allows 2 lanes/.test(e2.message) && off.launches.length === 3, 'Codex P1: a restart while two other lanes run is refused in Steady');
+      mode = 'full_tilt';
+      const all = rig({ buildMode: md });
+      await startThree(all);
+      for (const id of ['pane-1', 'pane-2', 'pane-3']) all.live.delete(id);
+      mode = 'steady';
+      const rs = await Promise.allSettled(['review', 'review2', 'review3'].map((l) => all.core.restartLane({ task_id: 'task-a', lane_id: l })));
+      assert(rs.filter((x) => x.status === 'fulfilled').length === 2 && rs.filter((x) => x.status === 'rejected' && x.reason.code === 'build_mode_limit').length === 1 && all.launches.length === 5,
+        'Codex P1: three restarts at once in Steady: two start, the third is refused (admitted one at a time)');
+    }
+    // A lane this run of Mako didn't start is refused visibly: its plan and files aren't known here.
+    const coreRefuses = async (promise, re, label) => {
+      try { await promise; assert(false, `${label} (it did not refuse)`); } catch (e) { assert(re.test(`${e.code} ${e.message}`), `${label} [${e.code}]`); }
+    };
+    const rn = rig();
+    await coreRefuses(rn.core.restartLane({ task_id: 'task-a', lane_id: 'review' }), /not started by this run of Mako/, 'issue #706: a lane the core never started is refused, never started unregistered');
+    assert(rn.launches.length === 0, 'and nothing launches');
+    await rejects(r.core.restartLane({ task_id: 'task-a', lane_id: 'review' }), /still running/, 'issue #706: a review whose pane still runs is not restarted');
+    await r.core.pauseAll('button');
+    r.live.delete('pane-2');
+    await coreRefuses(r.core.restartLane({ task_id: 'task-a', lane_id: 'review' }), /^paused Pause all/, 'issue #706: Pause all refuses a restart');
+    assert(r.launches.length === 2, 'and nothing launches');
+    await r.core.resumeAll('button');
 
     // A failed review: red "Codex review failed", counted by the lane watch.
     const f = rig();
@@ -846,6 +931,33 @@ async function main() {
     lr.advance(91 * 60 * 1000);
     await lr.core.tickWatch();
     assert(lr.events.some((e) => e.type === 'long_run' && e.pane_id === 'pane-1'), 'a review still running 90 minutes after Pause all gets the long-run warning');
+
+    // Worker C item 5: a Codex review lane writes no done receipt of its own, so a Claude lane named
+    // after it starts once the review has ended; its states are left to the Codex adapter (no core
+    // state record) and its pane going away mid-run gives no "went away mid-turn" warning.
+    {
+      const cw = rig();
+      const plc = await cw.core.handle('c1', 'propose_plan', PLAN([LANE(), { lane_id: 'fix', does: 'fix the findings', provider: 'claude', model: 'opus-5.5', effort: 'high',
+        model_reason: 'a build', files: ['app/a.js'], check: 'tests pass', tier: 1, context: 'the brief', after: ['review'] }]));
+      assert(plc.ok, `a plan with a Claude lane after a Codex review is valid (${JSON.stringify(plc.refusal)})`);
+      const scw = await cw.core.handle('c1', 'start_pane', { plan_id: plc.ok.plan_id, lane_id: 'review' });
+      const cwf = cw.launches[0].codex_review;
+      assert(refused(await cw.core.handle('c1', 'start_pane', { plan_id: plc.ok.plan_id, lane_id: 'fix' }), 'lane_conflict'), 'worker C item 5: the Claude lane waits while the Codex review runs');
+      const stateRecs = () => cw.records().filter((e) => e.kind === 'state' && e.pane_id === scw.ok.pane_id && e.to !== 'starting').length;
+      const before = stateRecs();
+      await cw.core.onPaneState(scw.ok.pane_id, 'working');
+      await cw.core.onPaneState(scw.ok.pane_id, 'turn_ended');
+      assert(stateRecs() === before, 'the core writes no state record for a Codex lane (its adapter writes its own ends)');
+      fs.writeFileSync(cwf.output_file, GOOD_OUTPUT);
+      fs.writeFileSync(cwf.exit_file, '0');
+      await cw.core.tickWatch();
+      const sf = await cw.core.handle('c1', 'start_pane', { plan_id: plc.ok.plan_id, lane_id: 'fix' });
+      assert(sf.ok, `worker C item 5: once the Codex review has ended, the Claude lane after it starts (${JSON.stringify(sf.refusal)})`);
+      const cg = rig();
+      await startReview(cg);
+      await cg.core.onPaneState('pane-1', 'gone');
+      assert(!cg.events.some((e) => e.type === 'warning' && /went away before its turn/.test((e.warnings || []).join(' '))), 'a Codex review pane gone mid-run gives no "went away mid-turn" warning (its card says what happened)');
+    }
   }
 
   process.stdout.write('\nThe launch line in powershell.exe (Windows only)\n');

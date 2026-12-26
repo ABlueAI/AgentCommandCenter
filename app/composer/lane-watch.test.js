@@ -385,5 +385,89 @@ process.stdout.write('V7: failed tries and waiting for reset\n');
   assert(!w.isWaitingForReset('p'), 'after the reset time it no longer waits');
 }
 
+process.stdout.write('Worker C item 5 (2): finished means a counted done receipt\n');
+{
+  const { w, advance } = rig();
+  assert(!w.countedDone('p') && !w.midTurn('p'), 'a pane the watch never saw is neither finished nor mid-turn');
+  w.onBriefSent('p'); w.onState('p', 'working');
+  assert(w.midTurn('p') && !w.countedDone('p'), 'a briefed turn is open, not finished');
+  w.onState('p', 'turn_ended');
+  assert(!w.countedDone('p'), 'an ended turn is not finished until its receipt is counted');
+  w.onReceipt('p', OK);
+  assert(w.countedDone('p') && !w.midTurn('p'), 'a counted done receipt finishes it');
+  w.onBriefSent('p');
+  assert(!w.countedDone('p') && w.midTurn('p'), 'a new brief opens a new turn: not finished again');
+  w.onState('p', 'turn_ended'); w.onReceipt('p', FAILED);
+  assert(!w.countedDone('p'), 'a counted failed receipt does not finish it');
+  w.onBriefSent('p'); w.onState('p', 'turn_ended'); advance(RECEIPT_GRACE_MS + 1); w.onReceipt('p', NONE);
+  assert(!w.countedDone('p') && !w.midTurn('p'), 'a turn counted with no receipt is not finished');
+  w.onBriefSent('p'); w.onState('p', 'gone');
+  assert(w.midTurn('p') && !w.countedDone('p'), 'a pane gone mid-turn leaves the turn open, not finished');
+  advance(RECEIPT_GRACE_MS + 1);
+  assert(!w.tick().some((x) => x.type === 'receipt_due'), 'a turn gone mid-turn is never due for its receipt read');
+}
+{
+  // Gone after the turn ended, before its receipt was read: the end is kept, so the receipt is still
+  // read past the grace time and counted.
+  const { w, advance } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working'); w.onState('p', 'turn_ended'); w.onState('p', 'gone');
+  assert(!w.midTurn('p') && !w.countedDone('p'), 'gone after its turn ended: not mid-turn, not finished yet');
+  advance(RECEIPT_GRACE_MS + 1);
+  assert(w.tick().some((x) => x.type === 'receipt_due' && x.pane_id === 'p'), 'past the grace time its receipt is due');
+  w.onReceipt('p', OK);
+  assert(w.countedDone('p'), 'and its done receipt finishes it');
+}
+
+process.stdout.write('A turn Blue types into a lane after its counted done receipt (#972, Codex P2)\n');
+{
+  // done, then a working that no brief started: the old done no longer finishes the lane.
+  const { w, advance } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working'); w.onState('p', 'turn_ended'); advance(1000);
+  w.onReceipt('p', { ...OK, at: '2026-12-08T10:00:00.500Z' });
+  assert(w.countedDone('p'), 'the briefed turn is counted done');
+  advance(60000); w.onState('p', 'working');
+  assert(!w.countedDone('p') && w.midTurn('p'), 'a working after it opens a new, unbriefed turn: not finished, mid-turn');
+  w.onState('p', 'working');
+  assert(w.midTurn('p'), 'a second working in the same turn changes nothing');
+  w.onState('p', 'gone');
+  assert(w.midTurn('p') && !w.countedDone('p'), 'its pane gone mid-turn: still mid-turn, not finished');
+}
+{
+  // The unbriefed turn ends with a done receipt written after it started: finished again.
+  const { w, advance } = rig();
+  w.onBriefSent('p'); w.onState('p', 'turn_ended'); w.onReceipt('p', { ...OK, at: '2026-12-08T10:00:00.500Z' });
+  advance(60000); w.onState('p', 'working'); advance(60000); w.onState('p', 'turn_ended');
+  advance(RECEIPT_GRACE_MS + 1);
+  assert(w.tick().some((x) => x.type === 'receipt_due' && x.pane_id === 'p'), 'its receipt is due past the grace time');
+  const s = w.onReceipt('p', { ...OK, at: '2026-12-08T10:01:30.000Z' });
+  assert(s.length === 0 && w.countedDone('p'), 'a done receipt written in that turn finishes the lane');
+}
+{
+  // The same turn read with only the earlier turn's done record (its Stop never wrote one), with
+  // no record time, or with no receipt: counted, not finished, and never a failure.
+  for (const [label, r] of [
+    ['the earlier turn\'s done record', { ...OK, at: '2026-12-08T10:00:00.500Z' }],
+    ['a done record with no time', OK],
+    ['no receipt', NONE],
+    ['a failed receipt', { ...FAILED, at: '2026-12-08T10:01:30.000Z' }],
+  ]) {
+    const { w, advance } = rig();
+    w.onBriefSent('p'); w.onState('p', 'turn_ended'); w.onReceipt('p', { ...OK, at: '2026-12-08T10:00:00.500Z' });
+    advance(60000); w.onState('p', 'working'); advance(60000); w.onState('p', 'turn_ended'); advance(RECEIPT_GRACE_MS + 1);
+    const s = w.onReceipt('p', r);
+    assert(s.length === 0 && !w.countedDone('p') && !w.midTurn('p') && w.failuresOf('p') === 0, `${label}: counted, not finished, no failure`);
+    assert(!w.tick().some((x) => x.type === 'receipt_due'), `${label}: not due again`);
+  }
+}
+{
+  // A brief after the unbriefed turn starts a briefed turn as before.
+  const { w } = rig();
+  w.onBriefSent('p'); w.onState('p', 'turn_ended'); w.onReceipt('p', OK);
+  w.onState('p', 'working'); w.onState('p', 'turn_ended'); w.onReceipt('p', NONE);
+  w.onBriefSent('p'); w.onState('p', 'turn_ended');
+  const s = w.onReceipt('p', FAILED);
+  assert(types(s) === 'rebrief_allowed', 'the next briefed turn counts its failure as before');
+}
+
 process.stdout.write(`\ncomposer-lane-watch: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exitCode = 1;
