@@ -802,6 +802,13 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-flow-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .mk-flow-item { border: 1px solid var(--mk-line); border-radius: 7px; padding: 8px 12px; }
 .mk-flow-item .mk-overline, .mk-flow-item .mk-numeral { margin: 0; }
+/* S18: the boxes are links (buttons) that list their tasks in the right panel; same look as before. */
+button.mk-flow-item { background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; width: 100%; }
+.mk-flow-item .mk-overline, .mk-flow-item .mk-numeral { display: block; }
+button.mk-flow-item:hover { border-color: var(--mk-line-strong); }
+button.mk-flow-item:focus-visible { outline: 2px solid var(--mk-focus); outline-offset: 2px; }
+button.mk-flow-item[aria-pressed="true"] { border-color: var(--mk-line-strong); background: var(--mk-surface-hover); }
+.mk-flow-list { display: grid; gap: 4px; margin-bottom: 8px; }
 .mk-numeral { font: 600 15px/20px var(--mk-mono); font-variant-numeric: tabular-nums; }
 .mk-convo { max-width: 760px; display: flex; flex-direction: column; gap: 12px; padding: 0 24px; }
 .mk-convo-cards { display: flex; flex-direction: column; gap: 12px; }
