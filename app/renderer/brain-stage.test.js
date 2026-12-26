@@ -1098,6 +1098,39 @@ function await_(...fns) { steps.push(...fns); }
     eq(byId(hostR, 'makoBriefAsOf').textContent, 'Today\'s brief, 2026-12-23 (its time is not in the note)', 'a note with no time says so');
     assert(/#741 merged since/.test(byId(hostR, 'makoRightBrief').textContent), 'and a PR merged after 7:30 is still marked');
   }
+  // S18 (design brief 4.1 item 5): the evening summary's own lines, under the brief, the rest one click away.
+  {
+    const at = new Date(2026, 11, 23, 22, 30).getTime();
+    const hostS = new Node('div');
+    const sS = B.createBrainStage({ doc, host: hostS, now: () => at, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {} });
+    const noMerges = { ok: true, total: 0, items: [], sources: {} };
+    const brief = { state: 'none', days: 7 };
+    eq(sS.setRight({ ok: true, brief, merges: noMerges }), true, 'an answer from before the summary was read is taken');
+    eq(byId(hostS, 'makoRightSummary').textContent, 'Evening summary not read (summary-not-read).', 'and says the summary was not read, never nothing');
+    const summary = { state: 'ok', date: '2026-12-23', ranAt: '2026-12-23 22:00', head: ['Merged today: #741.', 'Blocked: #852.'], rest: ['Waits on you', '#838'], cut: 3 };
+    eq(sS.setRight({ ok: true, brief, summary, merges: noMerges }), true, 'a summary is taken');
+    eq(byId(hostS, 'makoSummaryAsOf').textContent, 'Tonight\'s summary, as of 10:00 PM', 'tonight\'s summary is headed with its own time');
+    eq(byId(hostS, 'makoRightSummary').all((n) => n.className === 'mk-right-line').map((n) => n.textContent), ['Merged today: #741.', 'Blocked: #852.'], 'its first lines show');
+    const more = byId(hostS, 'makoSummaryMore');
+    eq(more.textContent, 'Show the whole summary (5 more lines)', 'the rest, and what the note holds past it, is counted');
+    eq(byId(hostS, 'makoSummaryRest'), null, 'the rest is closed at first');
+    more.click();
+    eq(byId(hostS, 'makoSummaryRest').all((n) => n.className === 'mk-right-line').map((n) => n.textContent), ['Waits on you', '#838'], 'a click opens the rest');
+    assert(/and 3 more lines in the note itself \(Mako\/Summaries\/2026-12-23\.md\)/.test(byId(hostS, 'makoSummaryRest').textContent), 'and names the note for what was cut');
+    eq(byId(hostS, 'makoBriefRest'), null, 'the brief\'s own toggle is separate');
+    sS.setRight({ ok: true, brief, summary: Object.assign({}, summary, { date: '2026-12-22', ranAt: '2026-12-22 22:00' }), merges: noMerges });
+    eq(byId(hostS, 'makoSummaryAsOf').textContent, 'Last night\'s summary, 2026-12-22, as of 10:00 PM', 'last night\'s is named as such');
+    sS.setRight({ ok: true, brief, summary: { state: 'ok', date: '2026-12-19', head: ['Old.'], rest: [], cut: 0 }, merges: noMerges });
+    eq(byId(hostS, 'makoSummaryAsOf').textContent, 'The latest summary, 2026-12-19', 'an older one, with no time, gives its date');
+    eq(byId(hostS, 'makoSummaryMore'), null, 'a short summary has no toggle');
+    sS.setRight({ ok: true, brief, summary: { state: 'none', days: 7 }, merges: noMerges });
+    assert(/No evening summary in the vault's Mako\/Summaries folder in the last 7 days/.test(byId(hostS, 'makoRightSummary').textContent), 'none in the week says so');
+    sS.setRight({ ok: true, brief, summary: { state: 'error', reason: 'summary-too-large', detail: '70000 bytes, over 65536', date: '2026-12-23' }, merges: noMerges });
+    const err = byId(hostS, 'makoRightSummary').all((n) => (n.className || '').includes('mk-shark-error'))[0];
+    eq(err && err.textContent, 'Evening summary not read (summary-too-large: 70000 bytes, over 65536), 2026-12-23.', 'a refused summary is named as an error');
+    eq(sS.setRight({ ok: true, brief, summary: { state: 'ok', date: 'tonight', head: [], rest: [], cut: 0 }, merges: noMerges }), false, 'a malformed summary refuses the answer');
+    assert(/right-malformed/.test(byId(hostS, 'makoRightSummary').textContent), 'and the summary section says so');
+  }
   // The state lines are sentences in a plain list, not the two-column name/value grid that cut them off.
   {
     const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
