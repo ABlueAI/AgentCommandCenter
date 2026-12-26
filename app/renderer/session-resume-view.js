@@ -141,7 +141,58 @@
     return { render, rows: () => rows.slice() };
   }
 
-  const api = { create, describeRow, folderName, resumableCount, countLabel };
+  // Worker F item 4b: a Claude pane started while main is still checking Claude status at start-up
+  // (the version probe, up to 15 s) is refused a status and never reports. Main says so with the
+  // setup state `in-flight`/`starting` (app/pane-status/pane-status-controller.js, start()); the
+  // Resume offer's launch waits here until that settles, at most WAIT_LIMIT_MS, then goes on and
+  // says "reopen this pane" in Logs. Only that start-up check is waited on: a setup or removal Blue
+  // started himself (`in-flight` with another detail), status off, or any settled state goes on at once.
+  // Longer than the version probe's own 15 s limit (PROBE_TIMEOUT_MS), so a slow probe still settles.
+  const WAIT_LIMIT_MS = 20000;
+  const TIMED_OUT_LOG = `[resume] Claude status was still starting after ${WAIT_LIMIT_MS / 1000} s, so this pane opens without a status. Reopen this pane to see its status.\n`;
+  const WAITING_LOG = `[resume] waiting for Claude status's start-up check (at most ${WAIT_LIMIT_MS / 1000} s) before opening this pane\n`;
+
+  function isStarting(setup) {
+    return !setup || (setup.state === 'in-flight' && setup.detail === 'starting');
+  }
+
+  function createStatusWait(deps) {
+    const d = deps || {};
+    const setT = d.setTimeout || setTimeout;
+    const clearT = d.clearTimeout || clearTimeout;
+    let latest = null; // null until the first setup state is known: that counts as still starting
+    let gaveUp = false; // a wait ran out once: later launches don't wait the full limit again
+    const waiters = [];
+
+    function note(setup) {
+      if (!setup || typeof setup.state !== 'string') return;
+      latest = { state: setup.state, detail: typeof setup.detail === 'string' ? setup.detail : null };
+      if (isStarting(latest)) return;
+      while (waiters.length) waiters.shift()({ settled: true, state: latest.state });
+    }
+
+    function whenSettled(limitMs) {
+      if (!isStarting(latest)) return Promise.resolve({ settled: true, state: latest.state });
+      if (gaveUp) return Promise.resolve({ settled: false, state: latest ? latest.state : null });
+      const limit = typeof limitMs === 'number' && limitMs >= 0 ? limitMs : WAIT_LIMIT_MS;
+      return new Promise((resolve) => {
+        let timer = null;
+        const finish = (r) => { if (timer !== null) clearT(timer); timer = null; resolve(r); };
+        waiters.push(finish);
+        timer = setT(() => {
+          timer = null;
+          gaveUp = true;
+          const i = waiters.indexOf(finish);
+          if (i !== -1) waiters.splice(i, 1);
+          resolve({ settled: false, state: latest ? latest.state : null });
+        }, limit);
+      });
+    }
+
+    return { note, whenSettled, current: () => latest, waiting: () => isStarting(latest) && !gaveUp };
+  }
+
+  const api = { create, describeRow, folderName, resumableCount, countLabel, createStatusWait, isStarting, WAIT_LIMIT_MS, TIMED_OUT_LOG, WAITING_LOG };
   global.ccSessionResumeView = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof window === 'undefined' ? globalThis : window);
