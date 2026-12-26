@@ -28,7 +28,10 @@ const crypto = require('crypto');
 const bm = require('./build-mode');
 
 const MAX_BYTES = 64 * 1024;
-const REPO_NAME = /^[A-Za-z0-9_.-]{1,100}$/;
+// A repository folder's name: letters, digits, _ . - and spaces inside it (Windows folders such as
+// "My Project"), never a space at either end, a path character (/ \ : * ? " < > |) or a control
+// character; at most 100 characters. build-mode-read.js reads through read(), so it takes the same.
+const REPO_NAME = /^(?=.{1,100}$)[A-Za-z0-9_.-](?:[A-Za-z0-9_. -]*[A-Za-z0-9_.-])?$/;
 const VERSION = 1;
 
 class BuildModeError extends Error {

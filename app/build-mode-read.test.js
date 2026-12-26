@@ -55,6 +55,17 @@ process.stdout.write('In force and applied\n');
     'full tilt in force with no mode reported as applied: NOT READY, and no new lane starts');
 }
 
+process.stdout.write('\nA repository name with a space\n');
+{
+  const file = freshFile();
+  createBuildModeStore({ file, now: () => new Date('2026-12-11T07:00:00Z') }).set('My Project', { mode: 'full_tilt', ends: '2026-12-16' });
+  const ok = run(['--file', file, '--repo', 'My Project', '--applied', 'My Project=full_tilt'], BEFORE_END);
+  assert(ok.code === 0 && ok.json.repos[0].inForce === 'full_tilt', 'the reader takes the same name the switch saved, space and all');
+  assert(ok.json.repos[0].mergeListLine === 'Build mode My Project: Full tilt until 2026-12-16 (applied: full tilt).', 'and its merge list line names it');
+  const edge = run(['--file', file, '--repo', 'My Project '], BEFORE_END);
+  assert(edge.code === 1 && edge.json.repos[0].readable === false && /not a repository name/.test(edge.json.repos[0].mergeListLine), 'a space at the end is refused there too, as unreadable');
+}
+
 process.stdout.write('\nNothing applied, a name the file lacks, several repositories\n');
 {
   const file = freshFile();
