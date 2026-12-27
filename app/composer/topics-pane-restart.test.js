@@ -42,10 +42,12 @@ function fakeChild(pid) {
 }
 
 const tick = () => new Promise((r) => setImmediate(r));
+const roots = [];
 
 // One Mako as main.js wires it: the host and the pane share settings.vaultDir with the Topics store.
 function mako() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'composer-topics-'));
+  roots.push(root);
   const userData = path.join(root, 'userData');
   const vault = path.join(root, 'Mako-Vault');
   const composerDir = path.join(root, 'app', 'composer');
@@ -98,9 +100,9 @@ function indexSeenBy(m, i) {
   const addDir = m.arg(i, '--add-dir');
   const role = fs.readFileSync(m.arg(i, '--append-system-prompt-file'), 'utf8');
   assert.ok(role.includes(`\`${T.INDEX_FILE}\``), `the role file this pane runs names ${T.INDEX_FILE}`);
-  const file = path.join(addDir, ...T.INDEX_FILE.split('/'));
-  assert.ok(!path.relative(addDir, file).startsWith('..'), 'the index is inside the folder the pane may read');
-  return fs.readFileSync(file, 'utf8');
+  // The app writes the index under settings.vaultDir; the pane may read only its --add-dir.
+  assert.equal(addDir, m.settings.vaultDir, 'the folder the pane may read is the vault the app writes topics to');
+  return fs.readFileSync(path.join(addDir, ...T.INDEX_FILE.split('/')), 'utf8');
 }
 
 test('composer.md\'s <on_start> names the Topics index and the topics folder by their real vault paths', () => {
@@ -157,7 +159,7 @@ test('a topic survives a Composer pane crash and restart: same vault, the role f
   m.pane.stop();
 });
 
-test('replacing the pane closes no topic: three crashes in a row, and every restart is pointed at the same index', async () => {
+test('three crashes in a row: each restart gets the same vault and a role file naming the index, and the topic is still open there', async () => {
   const m = mako();
   assert.equal(m.topics().create('Vault sync').ok, true);
   await m.pane.start();
@@ -183,10 +185,32 @@ test('no vault folder set: the pane refuses to start and says why, so it never s
   assert.ok(m.logs.some((l) => /no vault folder is set/.test(l)), 'the refusal is logged');
 });
 
+test('main.js gives the Composer pane and the Topics store the same vault folder (the vaultDir setting)', () => {
+  // CRLF on a Windows checkout: normalised so the patterns match as on Linux.
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
+  const block = (start, end) => {
+    const a = main.indexOf(start);
+    const b = main.indexOf(end, a + 1);
+    assert.ok(a >= 0 && b > a, `main.js has ${start}`);
+    return main.slice(a, b);
+  };
+  assert.equal((main.match(/createVaultKnows\(\{/g) || []).length, 1, 'one vault reader');
+  assert.equal((main.match(/createTopics\(\{/g) || []).length, 1, 'one Topics store');
+  assert.match(block('const vaultKnows = createVaultKnows({', '});'), /getVaultDir: \(\) => loadSettings\(\)\.vaultDir \|\| '',/,
+    'the vault reader reads the vaultDir setting');
+  assert.match(block('const vaultTopics = createTopics({', '});'), /openVault: \(\) => vaultKnows\.openVault\(\),/,
+    'the Topics store writes through that vault reader');
+  assert.match(block('const composerPaneHost = createComposerPaneHost({', 'const composerPane = createComposerPane({'), /vaultDir: \(\) => loadSettings\(\)\.vaultDir \|\| '',/,
+    'the Composer pane\'s --add-dir is the same vaultDir setting');
+});
+
 (async () => {
   for (const [name, fn] of queue) {
     try { await fn(); passed += 1; process.stdout.write(`  ✓ ${name}\n`); }
     catch (e) { failed += 1; process.stdout.write(`  x FAIL: ${name}\n    ${e && e.stack ? e.stack.split('\n').slice(0, 3).join('\n    ') : e}\n`); }
+  }
+  for (const r of roots) {
+    try { fs.rmSync(r, { recursive: true, force: true }); } catch (e) { process.stdout.write(`  (could not remove ${r}: ${e.code || e.message})\n`); }
   }
   process.stdout.write(`\ntopics-pane-restart: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
