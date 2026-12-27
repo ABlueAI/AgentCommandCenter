@@ -229,7 +229,7 @@ let currentGenerate = null;
   const wasmPathsAtLoad = [];
   kokoro.KokoroTTS.from_pretrained = async () => {
     wasmPathsAtLoad.push(kokoro.env.wasmPaths);
-    return { generate: (text, opts) => currentGenerate(text, opts) };
+    return { generate: (text, opts) => currentGenerate(text, opts), model: { dispose: async () => {} } };
   };
   try {
     window.ccTTS.setVoice('bm_daniel');
@@ -328,13 +328,23 @@ section('Worker A item 3h: a model that failed is dropped, so the next read load
 // The #238 failure above dropped the model it ran on. From here a counting stub stays installed:
 // each load returns a model that delegates to `currentGenerate`, so the later sections still work,
 // and `reloads` shows whether a later failure dropped the model.
+// Each load's model also counts its `model.dispose()` calls by load number in `disposed`, the way
+// the real bundle frees a model's ONNX sessions (Codex's P2 on 0c005e9).
 let reloads = 0;
 let ttsKokoro = null;
 let ttsOriginalLoad = null;
+const disposed = [];
+let disposeImpl = null;
 {
   ttsKokoro = await import('./vendor/kokoro.web.js');
   ttsOriginalLoad = ttsKokoro.KokoroTTS.from_pretrained;
-  ttsKokoro.KokoroTTS.from_pretrained = async () => { reloads++; return { generate: (text, opts) => currentGenerate(text, opts) }; };
+  ttsKokoro.KokoroTTS.from_pretrained = async () => {
+    const load = ++reloads;
+    return {
+      generate: (text, opts) => currentGenerate(text, opts),
+      model: { dispose: async () => { disposed.push(load); if (disposeImpl) await disposeImpl(); } },
+    };
+  };
   const logged = [];
   const consoleError = console.error;
   console.error = (line) => { logged.push(String(line)); };
@@ -359,6 +369,7 @@ let ttsOriginalLoad = null;
     assert(logged.length === 1 && /voice model failed and was dropped/.test(logged[0]) && !logged[0].includes('bad audio'),
       'the drop is logged once, without the text being read');
     currentGenerate = async () => ({ audio: new Float32Array([0.1]), sampling_rate: 24000 });
+    assert(disposed.join(',') === '1', `the dropped model's sessions are released through its own dispose(), once (disposed: ${disposed})`);
     await window.ccTTS.speak('after bad audio.');
     assert(reloads === 2, 'the next read loads the model again');
 
@@ -373,6 +384,7 @@ let ttsOriginalLoad = null;
     currentGenerate = async () => ({ audio: new Float32Array([0.1]), sampling_rate: 24000 });
     await window.ccTTS.speak('after a stopped read.');
     assert(reloads === 3, 'a failure in a read that was already stopped still drops its model');
+    assert(disposed.join(',') === '1,2', `and releases it (disposed: ${disposed})`);
 
     // An old read's failure never drops the newer model a later read loaded: read A waits on
     // model 1; read C fails on model 1 (dropped); read B loads model 2; then A's model 1 fails.
@@ -390,10 +402,29 @@ let ttsOriginalLoad = null;
     await window.ccTTS.speak('read C.');
     await window.ccTTS.speak('read B.');
     assert(reloads === loadsBefore + 1, 'read B loaded a new model after read C\'s failure');
+    assert(!disposed.includes(loadsBefore), 'the dropped model is not disposed while read A\'s generation still runs on it');
     releaseOld();
     await readA;
+    await tick();
+    assert(disposed.filter((n) => n === loadsBefore).length === 1,
+      `once read A's generation settles, the dropped model is disposed, once (disposed: ${disposed})`);
     await window.ccTTS.speak('read D.');
     assert(reloads === loadsBefore + 1, 'read A\'s late failure on the old model leaves the new one loaded');
+    assert(!disposed.includes(loadsBefore + 1), 'the new model is never disposed');
+
+    // A dispose() that fails is named in the console, never thrown into the next read.
+    logged.length = 0;
+    disposeImpl = () => Promise.reject(new Error('session busy'));
+    currentGenerate = async () => { throw new Error('device lost'); };
+    await window.ccTTS.speak('fails again.');
+    await tick();
+    disposeImpl = null;
+    assert(logged.some((l) => /releasing the dropped voice model failed: session busy/.test(l)),
+      `a failed release is logged (${logged.join(' | ')})`);
+    currentGenerate = async () => ({ audio: new Float32Array([0.1]), sampling_rate: 24000 });
+    events.length = 0;
+    await window.ccTTS.speak('after a failed release.');
+    assert(events.at(-1)?.state === 'idle' && !events.some((e) => e.state === 'error'), 'and the next read still works');
   } finally {
     console.error = consoleError;
   }

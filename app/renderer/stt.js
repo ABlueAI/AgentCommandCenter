@@ -74,23 +74,51 @@ function setStatus(state, detail, kept = false, log = false) { if (statusCb) try
 // --- model load (lazy; webgpu -> wasm via the tested bootstrap contract) --------
 // After a graphics driver reset (or any other failure inside the model) the loaded pipeline can
 // keep failing until Mako restarts, so a failed run drops it: the next Dictate or Video Scout run
-// loads it again. Only the pipeline that failed is dropped, never a newer one; nothing is released
-// by hand, the dropped object is left to garbage collection.
+// loads it again. Only the pipeline that failed is dropped, never a newer one.
+// A dropped pipeline's ONNX sessions hold native memory that garbage collection never frees, so it
+// is disposed through its own `dispose()`, but only once every run still going on it has settled
+// (the same fix as tts.js, after Codex's P2 on 0c005e9).
+const runsInFlight = new Map(); // pipeline -> runs still going on it
+const droppedModels = new WeakSet();
+
+function releaseModel(model) {
+  droppedModels.delete(model);
+  if (model === asr) return; // loaded again meanwhile: it is the live model, never disposed
+  if (!model || typeof model.dispose !== 'function') {
+    console.error('[stt] the dropped speech model has no dispose(); its memory is left to garbage collection');
+    return;
+  }
+  Promise.resolve().then(() => model.dispose()).catch((e) => {
+    console.error(`[stt] releasing the dropped speech model failed: ${String((e && e.message) || e).slice(0, 200)}`);
+  });
+}
+
 function dropModel(failed) {
   if (!failed || asr !== failed) return false;
   asr = null;
   activeDevice = '';
+  droppedModels.add(failed);
+  if (!runsInFlight.has(failed)) releaseModel(failed);
   return true;
 }
 
-// Runs the model once; if the model itself throws, it is dropped before the error goes on.
+// Runs the model once; if the model itself throws, it is dropped before the error goes on, and
+// disposed once no other run is still going on it.
 async function runModel(model, input, options) {
+  runsInFlight.set(model, (runsInFlight.get(model) || 0) + 1);
   try {
     return await model(input, options);
   } catch (e) {
     if (dropModel(model)) console.error(`[stt] the speech model failed and was dropped; the next run loads it again: ${String((e && e.message) || e).slice(0, 200)}`);
     if (e && typeof e === 'object') e.modelDropped = true;
     throw e;
+  } finally {
+    const left = runsInFlight.get(model) - 1;
+    if (left > 0) runsInFlight.set(model, left);
+    else {
+      runsInFlight.delete(model);
+      if (droppedModels.has(model)) releaseModel(model);
+    }
   }
 }
 

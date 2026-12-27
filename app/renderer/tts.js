@@ -72,13 +72,47 @@ function setStatus(state, detail) {
 // --- model load (lazy; webgpu with wasm fallback) -----------------------------
 // After a graphics driver reset (or any other failure inside the model) the loaded model can keep
 // failing until Mako restarts, so a synthesis failure drops it: the next read loads it again.
-// Only the model that failed is dropped, never a newer one another read already loaded. Nothing
-// else is released by hand (the vendored bundle has no dispose to call); the dropped object is
-// left to garbage collection.
+// Only the model that failed is dropped, never a newer one another read already loaded.
+// A dropped model's ONNX sessions hold native memory that garbage collection never frees (the
+// vendored bundle keeps them in a module-level map), so it is disposed through its own
+// `model.dispose()`, but only once every generation still running on it has settled (Codex's P2
+// on 0c005e9): a stopped read's generation can still be in flight when a newer read drops it.
+const runsInFlight = new Map(); // model -> generations still running on it
+const droppedModels = new WeakSet();
+
+function releaseModel(model) {
+  droppedModels.delete(model);
+  if (model === tts) return; // loaded again meanwhile: it is the live model, never disposed
+  const inner = model && model.model;
+  if (!inner || typeof inner.dispose !== 'function') {
+    console.error('[tts] the dropped voice model has no dispose(); its memory is left to garbage collection');
+    return;
+  }
+  Promise.resolve().then(() => inner.dispose()).catch((e) => {
+    console.error(`[tts] releasing the dropped voice model failed: ${String((e && e.message) || e).slice(0, 200)}`);
+  });
+}
+
+async function generateOn(model, chunk, options) {
+  runsInFlight.set(model, (runsInFlight.get(model) || 0) + 1);
+  try {
+    return await model.generate(chunk, options);
+  } finally {
+    const left = runsInFlight.get(model) - 1;
+    if (left > 0) runsInFlight.set(model, left);
+    else {
+      runsInFlight.delete(model);
+      if (droppedModels.has(model)) releaseModel(model);
+    }
+  }
+}
+
 function dropModel(failed) {
   if (!failed || tts !== failed) return false;
   tts = null;
   activeDevice = '';
+  droppedModels.add(failed);
+  if (!runsInFlight.has(failed)) releaseModel(failed);
   return true;
 }
 
@@ -175,7 +209,7 @@ async function speakText(text, mine) {
       // playback-rate only (the Fast Clear invariant).
       let audio;
       try {
-        const a = await model.generate(chunk, { voice, speed: 1.0 });
+        const a = await generateOn(model, chunk, { voice, speed: 1.0 });
         if (mine !== requestId) return; // stale generation can never enqueue
         audio = validateKokoroAudio(a);
       } catch (e) {
