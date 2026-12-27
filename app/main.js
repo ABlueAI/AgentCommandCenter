@@ -1295,15 +1295,14 @@ app.whenReady().then(() => {
   }
 
   createWindow();
-  // Worker B item 8 (2): a crashed Claude Video Scout run leaves its temp folder (video included).
-  // Swept once, after the first page has loaded so its lines reach Logs; it never stops Mako.
+  // S80 part 2c (a): the Composer pane starts with Mako when its setting is on (composerPane below).
+  composerPane.start();
+  // A crashed Claude Video Scout run's temp folder: swept once, after the first page loads (Logs).
   win.webContents.once('did-finish-load', () => {
     claudeVideoLeftovers.sweepClaudeVideoLeftovers({ inUse: claudeVideoScoutMod.activeRunDirs })
       .then((result) => { for (const { line, kind } of claudeVideoLeftovers.leftoverLogLines(result)) tlog(line, kind); })
       .catch((err) => tlog(`[claude-video-scout] the leftover folder sweep failed (${(err && err.code) || 'unexpected error'})`, 'error'));
   });
-  // S80 part 2c (a): the Composer pane starts with Mako when its setting is on (composerPane below).
-  composerPane.start();
 });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 // TURN ADMISSION BUDGET — SHUTDOWN CLOSURE. node-pty's onExit is asynchronous, so a quit that kills the
