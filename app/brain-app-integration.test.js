@@ -103,6 +103,7 @@ assert(S.rightNow === true, 'Back to Right now shows the counts');
 // S18: the finished card's Open PR, by real clicks in the running app.
 eq(S.openPrDisabled, false, 'S18: a finished pane\'s In-focus card has Open PR, wired');
 assert(/^Not opened: main-folder\. /.test(S.openPrShellNotice || ''), `S18: Open PR on a + Shell pane says it runs in the project's own folder (got ${JSON.stringify(S.openPrShellNotice)})`);
+assert(/^Not opened: worktrees-not-listed\. Git could not list/.test(S.openPrUnlistedNotice || '') && Array.isArray(S.openPrUnlistedOpened) && S.openPrUnlistedOpened.length === 0, `S18: when git listed no folders, Open PR says git failed and opens nothing, never "pick its project" (got ${JSON.stringify(S.openPrUnlistedNotice)})`);
 eq(S.openPrShellOpened, [], 'S18: and opens nothing');
 eq(S.openPrOpened, ['https://github.com/ABlueAI/AgentCommandCenter/pull/77'], 'S18: on an agent\'s worktree, Blue\'s click opens the PR on its branch through open-external');
 assert(/^Opening PR #77 for .+ in your browser\.$/.test(S.openPrNotice || ''), 'S18: and the find line names the PR, in words');

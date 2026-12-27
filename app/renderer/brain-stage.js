@@ -605,17 +605,19 @@
   // (each agent's folder and branch) and its PR list (main.js agent-prs: gh, or git and GitHub's
   // public API). Nothing new is fetched. The PR is the one on the pane's own branch: an open one
   // first, then a merged one, then the newest; a fork's PR never counts. -> { ok: true, url, number }
-  // or { ok: false, reason } with a reason from OPEN_PR_TEXT.
+  // or { ok: false, reason, at? } with a reason from OPEN_PR_TEXT; `at` is the local time (HH:MM)
+  // the lists were read, which the words name ({at}) so a stale list is never read as the truth.
   const OPEN_PR_TEXT = Object.freeze({
     'pane-closed': 'The pane has closed.',
     'no-folder': 'This pane has no folder of its own, so it has no PR.',
     'no-repo-selected': 'No project is selected at the top, so its PRs are not read.',
     'main-folder': 'This pane runs in the project\'s own folder, not on an agent\'s branch, so it has no PR of its own.',
-    'another-repo': 'This pane\'s folder is not in the selected project\'s agent list; pick its project at the top, then try again.',
+    'not-agent-folder': 'This pane\'s folder is not one of the agent folders in the selected project\'s list read{at}: it may run in a folder of its own (a role pane, the page report\'s Reviewer, an agent made since), or belong to another project.',
+    'worktrees-not-listed': 'Git could not list the selected project\'s folders (see Logs), so this pane\'s branch is unknown.',
     'no-branch': 'This pane\'s folder is on no branch (detached), so no PR can be matched.',
     'agents-not-read': 'The agent list could not be read for this project (see Logs), so the pane\'s branch is unknown.',
     'prs-not-read': 'This project\'s agent list and PRs have not been read (yet, or at all: see Logs and the agent list\'s note).',
-    'no-pr': 'No PR has been opened from this pane\'s branch yet.',
+    'no-pr': 'This pane\'s branch has no PR in the PR list read{at}. A PR opened since can take some minutes to show there; check GitHub if you expect one.',
     'prs-incomplete': 'The PR list is incomplete (see the agent list\'s note), so this pane\'s PR may be missing from it.',
     'no-github-link': 'The project\'s GitHub link (its origin remote) has not been read or is not a GitHub repository, so the PR cannot be opened.',
     'open-failed': 'The browser could not be opened (see Logs).',
@@ -630,24 +632,33 @@
     if (/^[A-Za-z]:\//.test(s) || s.startsWith('//')) s = s.toLowerCase();
     return s;
   }
+  function readClock(ms) {
+    if (!Number.isFinite(ms) || ms <= 0) return '';
+    const t = new Date(ms);
+    return `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+  }
   function prLinkFor(input) {
-    const { worktree, repo, worktrees, prs, prsNote, githubUrl } = input || {};
+    const { worktree, repo, worktrees, worktreesListed, prs, prsNote, readAt, githubUrl } = input || {};
     const key = folderKey(worktree);
     if (!key) return { ok: false, reason: 'no-folder' };
     if (!folderKey(repo)) return { ok: false, reason: 'no-repo-selected' };
     if (key === folderKey(repo)) return { ok: false, reason: 'main-folder' };
+    const at = readClock(readAt);
     // The PR list is asked for only after this project's worktree list was read (app.js
     // refreshAgents), so until it is here the worktree list may be unread too: say so first.
     if (!Array.isArray(prs)) return { ok: false, reason: 'prs-not-read' };
+    // The PR list is read even when git listed nothing; git always lists the project's own folder,
+    // so an empty answer means git failed (main logs why): say that, not that the pane is elsewhere.
+    if (worktreesListed === false) return { ok: false, reason: 'worktrees-not-listed' };
     const wt = (Array.isArray(worktrees) ? worktrees : []).find((w) => w && folderKey(w.path) === key);
-    if (!wt) return { ok: false, reason: 'another-repo' };
+    if (!wt) return { ok: false, reason: 'not-agent-folder', at };
     if (typeof wt.branch !== 'string' || !wt.branch || wt.branch === '(detached)') return { ok: false, reason: 'no-branch' };
     const mine = prs.filter((pr) => pr && pr.headRefName === wt.branch && pr.isCrossRepository !== true
       && Number.isInteger(pr.number) && pr.number > 0).sort((a, b) => b.number - a.number);
     const pr = mine.find((x) => x.state === 'OPEN') || mine.find((x) => x.state === 'MERGED') || mine[0];
     // main notes when the list is short (signed out of gh and GitHub's public API not read): then a
     // missing PR is "may be missing", never "none opened".
-    if (!pr) return { ok: false, reason: typeof prsNote === 'string' && prsNote ? 'prs-incomplete' : 'no-pr' };
+    if (!pr) return typeof prsNote === 'string' && prsNote ? { ok: false, reason: 'prs-incomplete' } : { ok: false, reason: 'no-pr', at };
     const base = typeof githubUrl === 'string' ? githubUrl.trim().replace(/\/+$/, '') : '';
     if (!GITHUB_REPO_URL.test(base)) return { ok: false, reason: 'no-github-link' };
     return { ok: true, url: `${base}/pull/${pr.number}`, number: pr.number };
@@ -908,7 +919,11 @@
     // open-external path; this says which PR opened, or why none did, on the find line and in Logs.
     function openPr(id, e) {
       const title = (taskById(id) || { title: 'the task' }).title;
-      const refuse = (reason) => { notice(`Not opened: ${reason}. ${OPEN_PR_TEXT[reason] || 'Open the pane.'}`); return { ok: false, reason }; };
+      const refuse = (reason, at) => {
+        const when = typeof at === 'string' && /^\d{2}:\d{2}$/.test(at) ? ` at ${at}` : '';
+        notice(`Not opened: ${reason}. ${(OPEN_PR_TEXT[reason] || 'Open the pane.').replace('{at}', when)}`);
+        return { ok: false, reason };
+      };
       if (!isBlueClick(e)) return Promise.resolve(refuse('not-blue'));
       if (st.paused) return Promise.resolve(refuse('view-paused'));
       return Promise.resolve()
@@ -916,7 +931,7 @@
         .then((r) => {
           if (r && r.ok === true && Number.isInteger(r.number)) { notice(`Opening PR #${r.number} for ${title} in your browser.`); return { ok: true, number: r.number }; }
           const reason = r && typeof r.reason === 'string' && Object.prototype.hasOwnProperty.call(OPEN_PR_TEXT, r.reason) ? r.reason : 'open-failed';
-          return refuse(reason);
+          return refuse(reason, r && r.at);
         }, (e) => { log(`[brain] REFUSED: Open PR failed (${str(e && e.message ? e.message : e, 120)})\n`); return refuse('failed'); });
     }
 

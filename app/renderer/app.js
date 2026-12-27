@@ -5,6 +5,7 @@ const $ = (sel) => document.querySelector(sel);
 const state = { repo: '', githubUrl: '', worktrees: [], chosenRole: 'builder', chosenCli: 'claude', hardTask: false, theme: 'obsidian', ttsVoice: '', ttsSpeed: 1, videoModel: 'gemini-2.5-flash-lite', mediaResolution: 'MEDIUM', analysisMode: 'transcript', authority: window.ccAuthorityChoice.DEFAULT_LEVEL };
 // S73: the selected repo's cached pull-request data, and which agent-list groups are open.
 state.agentPrs = null;
+state.agentPrsReadAt = 0; // S18 Open PR: when the PR list it reads was last read (ms)
 state.agentPrsNote = ''; // fix four, item 3: why PR data is incomplete, shown atop the agent list
 state.agentGroupsOpen = new Set();
 const pendingPreferenceSaves = new Map();
@@ -2475,7 +2476,7 @@ function startBrainStage() {
         if (!t) return { ok: false, reason: 'pane-closed' };
         // The last agent refresh failed: the lists may be empty or old, so no branch is trusted.
         if (state.repo && agentRefreshFailedFor === state.repo) return { ok: false, reason: 'agents-not-read' };
-        const link = window.ccBrainStage.prLinkFor({ worktree: t.worktree, repo: state.repo, worktrees: state.worktrees, prs: state.agentPrs, prsNote: state.agentPrsNote, githubUrl: state.githubUrl });
+        const link = window.ccBrainStage.prLinkFor({ worktree: t.worktree, repo: state.repo, worktrees: state.worktrees, worktreesListed: worktreesListedFor === state.repo, prs: state.agentPrs, prsNote: state.agentPrsNote, readAt: state.agentPrsReadAt, githubUrl: state.githubUrl });
         if (!link.ok) return link;
         return Promise.resolve(cc.openExternal(link.url)).then((r) => {
           if (r && r.ok === true) return { ok: true, number: link.number };
@@ -3288,6 +3289,7 @@ async function onRepoChange(repo) {
     state.primaryBranch = '';
     worktreesListedFor = '';
     state.agentPrs = null;
+    state.agentPrsReadAt = 0;
     state.agentPrsNote = '';
     agentRefreshFailedFor = '';
     renderAgents();
@@ -3427,6 +3429,8 @@ function requestAgentPrs(repo) {
   Promise.resolve(cc.agentPrs(repo)).then((res) => {
     const prs = res && res.ok === true && Array.isArray(res.prs) ? res.prs : null;
     if (prs) { agentPrsSeen.add(repo); if (agentPrsUnavailableFor === repo) agentPrsUnavailableFor = ''; }
+    // S18 Open PR names when the list it reads was read, since it can be minutes old.
+    if (prs && repo === state.repo) state.agentPrsReadAt = Date.now();
     else agentPrsUnavailableFor = repo;
     if (repo !== state.repo) return;
     // Fix four, item 3: what main could not read (no gh, no git history, GitHub not readable) is one

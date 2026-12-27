@@ -417,7 +417,15 @@ async function scenarioStage() {
       state.worktrees = [{ path: 'D:\\\\Workspace\\\\acc-wt\\\\s18-open-pr', branch: 'claude/s18-open-pr', head: '' }];
       state.agentPrs = [{ number: 77, title: 'S18: Open PR', state: 'OPEN', isDraft: true, headRefName: 'claude/s18-open-pr', headRefOid: '', isCrossRepository: false }];
       state.githubUrl = 'https://github.com/ABlueAI/AgentCommandCenter';
-      terms.get(${pid}).worktree = 'D:\\\\Workspace\\\\acc-wt\\\\s18-open-pr'; return true; })()`);
+      terms.get(${pid}).worktree = 'D:\\\\Workspace\\\\acc-wt\\\\s18-open-pr'; window.__openPrSaved.unl = worktreesListedFor; return true; })()`);
+    // The harness's list-worktrees answers [] (git listed nothing), as main does when git fails:
+    // Open PR says git failed, never "another project". Then the list is taken as read.
+    const oU = ipc.openExternal.length;
+    await realClick('#makoBrainRight [data-action=openPr]');
+    await sleep(150);
+    out.openPrUnlistedNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
+    out.openPrUnlistedOpened = ipc.openExternal.slice(oU);
+    await run(`(() => { worktreesListedFor = state.repo; return true; })()`);
     const o1 = ipc.openExternal.length;
     await realClick('#makoBrainRight [data-action=openPr]');
     await sleep(150);
@@ -429,7 +437,7 @@ async function scenarioStage() {
     ipc.openExternalRefuse = false;
     out.openPrRefusedNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
     out.openPrRefusedLog = (await run(`window.__t.log()`)).split('\n').filter((l) => /could not open PR #77/.test(l));
-    await run(`(() => { const s = window.__openPrSaved; state.worktrees = s.wts; state.agentPrs = s.prs; state.githubUrl = s.url; terms.get(${pid}).worktree = s.wt; return true; })()`);
+    await run(`(() => { const s = window.__openPrSaved; state.worktrees = s.wts; state.agentPrs = s.prs; state.githubUrl = s.url; terms.get(${pid}).worktree = s.wt; worktreesListedFor = s.unl; return true; })()`);
     await run(`document.querySelector('#makoBrainRight [data-action=backToRightNow]') && document.querySelector('#makoBrainRight [data-action=backToRightNow]').click(); true`);
   }
   send('pane-status-view', { paneId: ids[2], state: 'working' });

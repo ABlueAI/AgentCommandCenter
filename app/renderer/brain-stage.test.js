@@ -899,8 +899,20 @@ process.stdout.write('\nS18: Open PR finds the PR on the pane\'s own branch (prL
   eq(link({ worktree: undefined }).reason, 'no-folder', 'a pane with no folder has no PR');
   eq(link({ repo: '' }).reason, 'no-repo-selected', 'no project selected: refused');
   eq(link({ worktree: 'C:/Users/blue/repos/acc' }).reason, 'main-folder', 'a pane in the project\'s own folder (+ Shell) has no PR of its own');
-  eq(link({ worktree: 'C:/Users/blue/repos/other-wt/a' }).reason, 'another-repo', 'a folder not in the selected project\'s agent list is refused, never matched by name');
-  eq(link({ worktrees: [] }).reason, 'another-repo', 'a read but empty worktree list matches no folder');
+  eq(link({ worktree: 'C:/Users/blue/repos/other-wt/a' }).reason, 'not-agent-folder', 'a folder not in the selected project\'s agent list is refused, never matched by name');
+  eq(link({ worktrees: [] }).reason, 'not-agent-folder', 'a read but empty agent list (git listed only the project\'s own folder) matches no folder');
+  eq(link({ worktreesListed: false }).reason, 'worktrees-not-listed', 'git listing nothing (it failed) is said as that, never "another project"');
+  eq(link({ worktreesListed: false, prs: null }).reason, 'prs-not-read', 'before any list is read it says unread, not that git failed');
+  assert(!/pick its project/.test(B.OPEN_PR_TEXT['not-agent-folder']), 'a folder outside the list never tells Blue to pick another project as if that were known');
+  assert(/folder of its own/.test(B.OPEN_PR_TEXT['not-agent-folder']), 'it names the pane-in-its-own-folder case');
+  {
+    const at = new Date(2026, 11, 27, 9, 5).getTime();
+    eq(link({ readAt: at, prs: [] }), { ok: false, reason: 'no-pr', at: '09:05' }, 'no PR on the branch carries the local time the list was read');
+    eq(link({ readAt: at, worktree: 'C:/x/y' }).at, '09:05', 'a folder outside the list carries it too');
+    eq(link({ prs: [] }).at, '', 'an unknown read time is left out, never made up');
+    eq(link({ readAt: NaN, prs: [] }).at, '', 'and a bad one too');
+  }
+  assert(!/No PR has been opened/.test(B.OPEN_PR_TEXT['no-pr']) && /some minutes/.test(B.OPEN_PR_TEXT['no-pr']), 'no-pr never says none exists, only what the list read shows, and that a new PR can take minutes to show');
   eq(link({ worktrees: [], prs: null }).reason, 'prs-not-read', 'while the lists are unread (no PR list yet) it says so, never "pick its project"');
   eq(link({ worktree: 'C:/Users/blue/repos/acc-wt/det' }).reason, 'no-branch', 'a detached folder matches no PR');
   eq(link({ prs: null }).reason, 'prs-not-read', 'the PR list not read yet: refused, not "no PR"');
@@ -911,7 +923,7 @@ process.stdout.write('\nS18: Open PR finds the PR on the pane\'s own branch (prL
   for (const bad of ['', 'git@github.com:ABlueAI/AgentCommandCenter', 'http://github.com/a/b', 'https://github.com.evil.example/a/b', 'https://github.com/a/b/pull/1', 'https://github.com/a/b?x=1', 'javascript:alert(1)', null]) {
     eq(link({ githubUrl: bad }).reason, 'no-github-link', `a link that is not a plain https GitHub repository is refused (${JSON.stringify(bad)})`);
   }
-  for (const r of ['agents-not-read', 'failed', 'prs-incomplete', 'no-folder', 'no-repo-selected', 'main-folder', 'another-repo', 'no-branch', 'prs-not-read', 'no-pr', 'no-github-link', 'open-failed', 'not-blue', 'view-paused', 'pane-closed']) {
+  for (const r of ['agents-not-read', 'failed', 'prs-incomplete', 'no-folder', 'no-repo-selected', 'main-folder', 'not-agent-folder', 'worktrees-not-listed', 'no-branch', 'prs-not-read', 'no-pr', 'no-github-link', 'open-failed', 'not-blue', 'view-paused', 'pane-closed']) {
     assert(typeof B.OPEN_PR_TEXT[r] === 'string' && B.OPEN_PR_TEXT[r].length > 10, `the reason ${r} has its words`);
   }
 }
@@ -946,10 +958,18 @@ process.stdout.write('\nDOM: the finished card\'s Open PR opens the pane\'s PR o
     eq(asked, ['f1'], 'Blue\'s own click asks for this pane\'s PR');
     eq(status(), 'Opening PR #910 for Write the report in your browser.', 'and the find line names the PR');
     assert(logs.some((l) => /Opening PR #910/.test(l)), 'and Logs has it');
-    answer = { ok: false, reason: 'no-pr' };
+    answer = { ok: false, reason: 'no-pr', at: '14:07' };
     btn().userClick();
   }, () => {
-    assert(/^Not opened: no-pr\. No PR has been opened from this pane's branch yet\./.test(status()), 'no PR: said in words, never silent');
+    assert(/^Not opened: no-pr\. This pane's branch has no PR in the PR list read at 14:07\. A PR opened since can take some minutes to show there/.test(status()), 'no PR: said as what the list read at that time shows, never that none exists');
+    answer = { ok: false, reason: 'no-pr', at: '<b>' };
+    btn().userClick();
+  }, () => {
+    assert(/^Not opened: no-pr\. This pane's branch has no PR in the PR list read\. /.test(status()) && !/<b>/.test(status()), 'a time that is not HH:MM is dropped, never echoed');
+    answer = { ok: false, reason: 'worktrees-not-listed' };
+    btn().userClick();
+  }, () => {
+    assert(/^Not opened: worktrees-not-listed\. Git could not list the selected project's folders/.test(status()), 'git failing is said as that');
     answer = { ok: false, reason: '<img src=x>' };
     btn().userClick();
   }, () => {
