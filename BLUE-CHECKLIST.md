@@ -1352,6 +1352,22 @@ you upgrade (step 8).
     licence, year, holder and link; or, if the licence doesn't allow this use, has told you before
     changing any code. It ticks this with the date.
 
+- [x] **125. Make the agents' own Google account (D-180, D-189).** *Done 2026-12-26 on Blue's word:
+  "google account created" (to his main chat, relayed by Mako main; not checked by an agent). Its
+  address and password are not in this repository; Blue keeps the password and no agent asks for
+  it.* This is the separate Google account connected apps use instead of his own (D-180). A private
+  "Agent drafts" folder exists in its Drive (D-178; on his word, not checked by an agent).
+
+- [ ] **126. Link Google Drive in Claude with the agents' Google account (D-189).** **About 5
+  minutes**, any time, in your normal browser, signed in to Claude.
+  - Open https://claude.ai/customize/connectors. **Stop if your own Google account is already
+    connected there** for Google Drive: tell an agent first, and don't link the agents' account on
+    top of it.
+  - Otherwise connect Google Drive and, when Google asks which account, pick the agents' Google
+    account (step 125), not your own. Approve only what the page asks for Drive.
+  - *Done when:* you tell an agent "drive linked". It ticks this with the date, on your word (an
+    agent can't see your connector settings).
+
 ## From the Mako 1.1 decision sheet (2026-11-16)
 
 Steps 54 to 61 come from the sheet you signed on 2026-11-16, and steps 62 and 63 from your
