@@ -11,7 +11,7 @@
 ((global) => {
 
   const MODE_VALUES = ['transcript', 'audio', 'video'];
-  const ROUTE_VALUES = ['sdk', 'cli'];
+  const ROUTE_VALUES = ['sdk', 'cli', 'claude']; // item 3e: 'claude' is a Claude Video Scout run
   const OUTCOME_VALUES = ['completed', 'refused', 'error', 'incomplete'];
   const DATE_KIND_VALUES = ['exact', 'approximate', 'unknown'];
   const SORT_VALUES = ['date-newest', 'date-oldest', 'tokens-highest', 'tokens-lowest', 'title'];
@@ -187,7 +187,23 @@
     return c;
   }
 
+  // What the empty run list says (worker D 3c). A scan error wins; then a missing Video Scout
+  // folder, named with the path main sent (its own fixed folder, library-ipc.js rootPath); then
+  // runs hidden by filters; only an existing, empty folder reads "No Video Scout runs found yet."
+  function emptyListMessage(s) {
+    s = s || {};
+    if (s.scanError) return s.scanError;
+    if (s.entryCount > 0) return 'No runs match the current filters.';
+    if (s.rootExists === false) {
+      return (typeof s.rootPath === 'string' && s.rootPath)
+        ? `The Video Scout folder does not exist yet: ${s.rootPath}. The first Video Scout run creates it; nothing was changed.`
+        : 'The Video Scout folder does not exist yet. The first Video Scout run creates it; nothing was changed.';
+    }
+    return 'No Video Scout runs found yet.';
+  }
+
   const api = {
+    emptyListMessage,
     MODE_VALUES, ROUTE_VALUES, OUTCOME_VALUES, DATE_KIND_VALUES, SORT_VALUES,
     filterEntries, sortEntries, formatDate, outcomeLabel, tokensLabel, offsetsLabel,
     reportStatusShort, reportStatusMessage, buildRunRow, buildMetaPanel, computeCounts,
