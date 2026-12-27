@@ -887,9 +887,12 @@ test('worker D item 0 (c): a Claude Video Scout run saved to the Library shows t
     libraryList: async () => {
       lists++;
       if (hold) await hold.promise;
-      return { ok: true, entries: runs.slice(), total: runs.length, invalidCount: 0 };
+      // Each scan hands out new handles, as main does (library-ipc.js).
+      const scan = lists;
+      return { ok: true, entries: runs.map((r, i) => ({ ...r, handle: 'h' + scan + '-' + i })), total: runs.length, invalidCount: 0 };
     },
     libraryAcceptList: () => ({ ok: true }),
+    libraryRead: async () => ({ ok: true, status: 'available', text: 'Saved report' }),
     claudeVideoScoutRun: async () => reply,
   });
   const writes = [];
@@ -939,6 +942,25 @@ test('worker D item 0 (c): a Claude Video Scout run saved to the Library shows t
   await nextTurn();
   assert.equal(lists, 5, 'and only one');
   assert.ok(writes.some((d) => d.includes('Saved to the Library.')));
+  assert.ok(!writes.some((d) => d.includes('Press Refresh')), 'no Refresh note while nothing is open in the reader');
+
+  // A Library report open in the reader: every scan replaces main's handles, so a scan behind
+  // Blue's back would leave its Ask refused as stale. No scan; the pane says to press Refresh.
+  await env.evaluate('selectLibraryEntry(libState.entries[0])');
+  const handle = env.evaluate('libState.selectedHandle');
+  assert.ok(handle, 'a Library report is open');
+  assert.equal(env.document.querySelector('#libReportText').textContent, 'Saved report');
+  await env.evaluate("runClaudeVideoInPane('v1', 'https://example.test/v', '', {})");
+  await nextTurn();
+  assert.equal(lists, 5, 'no scan while a Library report is open');
+  assert.equal(env.evaluate('libState.selectedHandle'), handle, 'the open report keeps its handle');
+  assert.ok(writes.some((d) => d.includes('Press Refresh in the Library to list it')), 'the pane says to press Refresh');
+
+  // The same holds for a save that lands during a scan and then finds a report open.
+  env.evaluate('libState.rescanAfter = true');
+  await env.evaluate('refreshLibrary({ preserveReader: true })');
+  await nextTurn();
+  assert.equal(lists, 6, 'only the scan asked for; the follow-up scan skips an open Library report');
 });
 
 // runAsyncSuite fails the run if a case never settles, instead of Node exiting 0 with no summary.
