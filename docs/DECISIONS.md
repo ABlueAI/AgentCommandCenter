@@ -3,6 +3,20 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-26: workers may fix a finished PR whose last look says NO (D-190)
+
+Mako main asked Blue this in its session on 2026-12-26, and relayed the question and his answer,
+word for word, in the stored prompt of the scheduled cloud worker E (refilled 2026-12-26, 11:55 PM
+Eastern), so they are quoted as relayed (not verified as typed in this session: it can't see that
+chat). The question named PRs #995, #998 and #1010 "and later ones too", as that prompt sums it up.
+AGENTS.md "How work flows" step 5 ("After the PR is marked ready, nobody pushes") carries it;
+merging this PR approves that wording. 🤖 marks the line that is the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-190: a worker may fix a finished PR whose last look says NO.** A "last look" is the read-only check a scheduled worker posts on a finished PR ("Last look (worker X) on <head>: YES" or "NO"). When the newest one, on the PR's latest head, says NO, a worker may put the PR back to draft and push the fix, and each fix still goes through its reviews and back to Blue to merge. | Mako main: "May workers fix finished PRs that fail their last check?" Blue, 2026-12-26: "Yes, fix them" |
+| **🤖 Claude decided: no extra runs.** The fix gives no extra review runs or final security checks: the run caps in AGENTS.md "The review loop" and step 3 stand, as worker E's prompt reads the answer (builder's reading). | none (builder's reading of "each fix still going through its reviews") |
+
 ## 2026-12-24: a second, fresh Claude review while Codex's quota is out (D-182)
 
 Blue said these to his main chat; Mako main relayed them, word for word, in the stored prompt of the

@@ -338,7 +338,7 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      "NOT READY: PR sweeper not running", clears the wait itself as docs/SWEEPER.md Job B says if
      the PR is its own, and lists any other such PR in its session-end message.
    - After the PR is marked ready, nobody pushes to it except to fix a CI failure, resolve a merge
-     conflict, fix Codex's, the final security check's or the second review's findings (as a draft again, step 3), or do what Blue asks. A push dismisses Blue's approval, so the TLDR says why any such
+     conflict, fix Codex's, the final security check's or the second review's findings (as a draft again, step 3), fix what a last look that says NO found on a finished PR (D-190; as a draft again, within the run caps, back through its reviews), or do what Blue asks. A push dismisses Blue's approval, so the TLDR says why any such
      push happened.
    - Every session-end message and phone notification about a PR starts with `READY TO MERGE` (CI
      green, independent review done and every high and medium finding fixed or answered, low ones
