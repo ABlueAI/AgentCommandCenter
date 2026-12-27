@@ -132,6 +132,29 @@ function common(deps, provider) {
     if (!res || res.ok !== true) onFail((res && res.reason) || 'no answer from the event log');
   }
 
+  // A receipt record (worker C item 6): written from the result the Composer gets, after LLM Guard's
+  // check (guard.js passes it in as opts.vet), so held words never reach the log; and not written
+  // again while it is the same as the last one for that pane (the lane watch reads every 5 seconds),
+  // until newTurn(pane) (a brief sent). A failed write is reported and tried again at the next read.
+  const lastReceipt = new Map();
+  function receiptEvent(paneId, out) {
+    return { kind: 'receipt', pane_id: paneId, receipt_state: out.receipt_state,
+      ...(out.receipt_state === 'ok' ? { receipt: out.receipt } : {}),
+      ...(out.receipt_state === 'unreadable' ? { reason: sliceWhole(String(out.reason), 300) } : {}) };
+  }
+  function logReceipt(paneId, out, warnings) {
+    const event = receiptEvent(paneId, out);
+    const key = JSON.stringify(event);
+    if (lastReceipt.get(paneId) === key) return;
+    const res = deps.log.append(event);
+    if (!res || res.ok !== true) { warnings.push(`receipt not recorded: ${(res && res.reason) || 'no answer from the event log'}`); return; }
+    lastReceipt.set(paneId, key);
+  }
+  const newTurn = (paneId) => { lastReceipt.delete(paneId); };
+  async function vetted(out, opts) {
+    return opts && typeof opts.vet === 'function' ? opts.vet(out) : out;
+  }
+
   // accept(res): optional (S83); a reason when the launcher's answer doesn't confirm what was asked.
   async function launchAndRecord(t, req, accept) {
     let res;
@@ -268,7 +291,7 @@ function common(deps, provider) {
     });
   }
 
-  return { book, fenced, logOrRefuse, logAfter, launchAndRecord, parseSpec, resume, once };
+  return { book, fenced, logOrRefuse, logAfter, logReceipt, newTurn, vetted, launchAndRecord, parseSpec, resume, once };
 }
 
 // S91: the claim check's answer for a receipt, checked against its contract. A throw or an answer
@@ -329,6 +352,7 @@ function createClaudeAdapter(deps) {
       if (TYPED_CONTROL.test(text)) throw new AdapterError('invalid_arguments', 'text holds a control character');
       const brief = schemas.EventRecord.safeParse({ v: 1, seq: 1, at: '2026-01-01T00:00:00Z', ...intentFor(t, 'send', { brief: text }) }).success;
       c.logOrRefuse(intentFor(t, 'send', brief ? { brief: text } : {}));
+      c.newTurn(paneId);
       writeOrThrow(paneId, PASTE_START + text + PASTE_END + '\r');
       return { pane_id: paneId, delivery: 'delivered' };
     },
@@ -346,19 +370,19 @@ function createClaudeAdapter(deps) {
       return parsed.data;
     },
 
-    async receipt(paneId) {
+    // opts.vet(result): LLM Guard's check (guard.js), run before the record is written.
+    async receipt(paneId, opts) {
       taskFor(paneId);
       // S78: readReceipt (receipt-store.js) reads the worker's Stop-hook record and checks it;
       // without it, lastMessage is the hook's message as text.
       const r = typeof deps.readReceipt === 'function' ? deps.readReceipt(paneId) : parseReceiptMessage(deps.lastMessage(paneId));
-      const event = { kind: 'receipt', pane_id: paneId, receipt_state: r.state,
-        ...(r.state === 'ok' ? { receipt: r.receipt } : {}), ...(r.state === 'unreadable' ? { reason: sliceWhole(String(r.reason), 300) } : {}) };
-      const warnings = [];
-      c.logAfter(event, (reason) => warnings.push(`receipt not recorded: ${reason}`));
       const check = r.state === 'ok' && typeof deps.claimCheck === 'function' ? await claimCheckOf(deps.claimCheck, paneId, r.receipt) : null;
-      return { pane_id: paneId, receipt_state: r.state, ...(r.state === 'ok' ? { receipt: r.receipt } : {}),
+      const out = await c.vetted({ pane_id: paneId, receipt_state: r.state, ...(r.state === 'ok' ? { receipt: r.receipt } : {}),
         ...(r.state === 'unreadable' ? { reason: r.reason } : {}), ...(check ? { claim_check: check } : {}),
-        ...(r.why ? { why: r.why } : {}), ...(warnings.length ? { warnings } : {}) };
+        ...(r.why ? { why: r.why } : {}) }, opts);
+      const warnings = [...((out && out.warnings) || [])];
+      c.logReceipt(paneId, out, warnings);
+      return { ...out, ...(warnings.length ? { warnings } : {}) };
     },
 
     resume: c.resume,
@@ -525,7 +549,7 @@ function createCodexAdapter(deps) {
 
     // The output file is the lane's receipt (V6). review_card is the findings card for the brain tab
     // (the dispatch core passes it to Blue and never to the Composer).
-    async receipt(paneId) {
+    async receipt(paneId, opts) {
       const t = taskFor(paneId);
       let r;
       if (!t.review) {
@@ -563,15 +587,15 @@ function createCodexAdapter(deps) {
           }
         }
       }
-      const event = { kind: 'receipt', pane_id: paneId, receipt_state: r.receipt_state,
-        ...(r.receipt_state === 'ok' ? { receipt: r.receipt } : {}), ...(r.receipt_state === 'unreadable' ? { reason: r.reason } : {}) };
-      const warnings = [];
-      // Mako's own read error isn't a result: it is read again at the next tick, so it is not logged
-      // (one record per tick would fill the event log while an error lasts).
-      if (r.why !== 'read_error') c.logAfter(event, (reason) => warnings.push(`receipt not recorded: ${reason}`));
-      return { pane_id: paneId, receipt_state: r.receipt_state, ...(r.receipt_state === 'ok' ? { receipt: r.receipt } : {}),
+      const out = await c.vetted({ pane_id: paneId, receipt_state: r.receipt_state, ...(r.receipt_state === 'ok' ? { receipt: r.receipt } : {}),
         ...(r.receipt_state === 'unreadable' ? { reason: r.reason } : {}), ...(r.why ? { why: r.why } : {}),
-        review_card: codexReview.reviewCard({ lane_id: t.lane_id, result: r }), ...(warnings.length ? { warnings } : {}) };
+        review_card: codexReview.reviewCard({ lane_id: t.lane_id, result: r }) }, opts);
+      const warnings = [...((out && out.warnings) || [])];
+      // Mako's own read error isn't a result: it is read again at the next tick, so it is not logged
+      // (one record per tick would fill the event log while an error lasts). A review LLM Guard held
+      // back is one too (guard.js returns it as read_error): it is logged once the check runs.
+      if (out.why !== 'read_error') c.logReceipt(paneId, out, warnings);
+      return { ...out, ...(warnings.length ? { warnings } : {}) };
     },
 
     // A review lane's restart is a fresh run of the same read-only review (#656): a new run folder

@@ -208,10 +208,13 @@ const guard = {
   assert(LAUNCH.test(code("const c = spawn('claude', ['-p']);")) && LAUNCH.test(code("execFile('claude.exe', ['--x'])")) && !LAUNCH.test(code('// claude --resume')),
     'invariant: the scan sees a new spawn of claude and skips a comment');
 
-  // main.js: one place spawns a PTY for a pane's own launch line, plus the apps pane's.
+  // main.js: one place spawns a PTY for a pane's own launch line, plus the apps pane's and the
+  // Composer pane's (S80 part 2c; its settings take appsOffLaunch's switches, composer-pane-host.test.js).
   const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
   const spawns = (main.match(/pty\.spawn\(/g) || []).length;
-  assert(spawns === 2, `invariant: main.js spawns PTYs in exactly two places, pty-start and the apps pane (found ${spawns})`);
+  assert(spawns === 3, `invariant: main.js spawns PTYs in exactly three places, pty-start, the apps pane and the Composer pane (found ${spawns})`);
+  assert(/appsOffLaunch\(\{ settings: composerSettings\(\) \}\)/.test(fs.readFileSync(path.join(ROOT, 'composer', 'composer-pane-host.js'), 'utf8')),
+    'invariant: the Composer pane\'s settings take the apps-off switches');
   const builder = main.slice(main.indexOf('function buildAgentCommand('), main.indexOf('// Video-scout: download a video'));
   const claudeUses = (builder.match(/AGENT_CMD\.claude/g) || []).length;
   const offUses = (builder.match(/appsOffArgs\(/g) || []).length;

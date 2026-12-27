@@ -22,7 +22,7 @@
 // installed Claude Code: that the expansion works in an `--mcp-config` given on the command line. If
 // it doesn't, the shim receives the literal text, refuses it as a malformed token and exits with the
 // reason, so the pane shows the server as failed: never a connection without the token. S80 checks it
-// when the Composer pane's launch line lands (it waits for #733's flag list).
+// in a live pane once composer-pane.js's launch line is wired (S80 part 2c; #733 merged without one).
 //
 // pty-env.js reserves the three names for every pane, so no other pane can inherit or be given one,
 // and emits MAKO_DISPATCH_PANE_REF only for the pane main asks it for.
