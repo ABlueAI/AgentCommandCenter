@@ -92,7 +92,8 @@
 // (`timeout 60 git push` hides the push), a Bash `git $x` whose subcommand is a variable (PowerShell's
 // word scan refuses that form), a Bash command
 // name built from an expansion whose guarded words are expansions too (`$G $P create`; one whose
-// arguments are gh's or a push is read as gh or git, issue #855) or written as a glob (`g?`),
+// arguments are gh's or a push is read as gh or git, issue #855), written as a glob (`g?`), or
+// running a git alias (`$G p`, where `p` is an alias for a push),
 // `pwsh -EncodedCommand`, `pwsh -File` and a script piped into
 // pwsh's standard input, in PowerShell a guarded command whose words appear only as fragments
 // (`'g' + 'it'`, `[char]103`, base64; whole words held in a variable or an array, as in `gh @a`,
@@ -591,9 +592,12 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
         // Inside double quotes a backslash escapes only these (so `"C:\Program Files\..."` keeps
         // its backslashes, as bash does).
         if (s[j] === '\\' && j + 1 < s.length && '"\\$`\n'.includes(s[j + 1])) { text += s[j + 1]; j++; continue; }
+        // A substitution leaves the same mark in the word as an unquoted one (`$()` or two
+        // backticks), so a program name built from one in quotes is still seen as built (issue #855).
         if (s[j] === '$' && s[j + 1] === '(') {
           const close = matchParen(s, j + 2, ctx);
           sub(s.slice(j + 2, close));
+          text += '$()';
           j = close;
           continue;
         }
@@ -602,6 +606,7 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
           if (close === -1) ctx.unbalanced = true;
           const stop = close === -1 ? s.length : close;
           sub(s.slice(j + 1, stop));
+          text += '``';
           j = stop;
           continue;
         }
@@ -1243,10 +1248,16 @@ function classifySimpleCommand(words, depth, mode, work) {
   // command is read as gh when its arguments are gh's (`pr create`, `api ...`) and as git when they
   // are a push, and the whole script also gets the expansion text scan (scanCommand). Fail-closed: an
   // honest `"$TOOL" pr create` gets the login check, and `"$X" push ...` has its destination checked.
-  if (mode === 'bash' && DYNAMIC_PROGRAM.test(words[i])) {
+  // It is also read as a shell's `-c` and as `eval`, whose scripts are checked as usual. The words
+  // before the name (assignments, wrappers) are kept, so a push's environment is still read.
+  // `[` and `[[` (bash's test commands) are names bash never expands. Only the name's last part is
+  // tested: `"$HOME/bin/git"` runs git and gets git's own handling below (aliases, environment).
+  if (mode === 'bash' && prog !== '[' && prog !== '[[' && DYNAMIC_PROGRAM.test(prog)) {
     work.dynamicPrograms++;
-    const hits = [classifySimpleCommand(['gh', ...rest], depth, 'bash', work)];
-    if (rest[skipOptions(rest, 0, GIT_VALUE_OPTS)] === 'push') hits.push(classifySimpleCommand(['git', ...rest], depth, 'bash', work));
+    const before = words.slice(0, i);
+    const as = (name) => classifySimpleCommand([...before, name, ...rest], depth, 'bash', work);
+    const hits = [as('gh'), as('bash'), as('eval')];
+    if (rest[skipOptions(rest, 0, GIT_VALUE_OPTS)] === 'push') hits.push(as('git'));
     return pickHit(hits.filter(Boolean));
   }
 
@@ -1437,9 +1448,12 @@ function psWordScan(text) {
 // scan, it may over-match: text in quotes that names a review or merge command, in a script whose
 // program name is an expansion, is blocked under every login.
 const EXPANSION = /\$\{[^{}]*\}|\$\([^()]*\)|`[^`]*`|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]/g;
+const STANDALONE_EXPANSION = new RegExp(`(^|[\\s;&|(])(["']?)(?:${EXPANSION.source})\\2(?=[\\s;&|)]|$)`, 'g');
 function expansionReadings(text, work) {
   charge(work, 3 * text.length);
-  const joined = text.replace(/\\\n/g, '');
+  // An expansion standing alone as a word (an option's value, `git -C "$D" push`) becomes one
+  // placeholder word first, so the readings keep the words around it in place.
+  const joined = text.replace(/\\\n/g, '').replace(STANDALONE_EXPANSION, '$1_');
   const unquoted = (t) => t.replace(/['"\\]/g, '');
   return [
     unquoted(joined.replace(EXPANSION, '').replace(/[{}[\],]/g, '')),

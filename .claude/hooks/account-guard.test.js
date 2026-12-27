@@ -834,6 +834,22 @@ process.stdout.write('\npush destinations (review run 1 on #324)\n');
   };
   const refused = (v, re) => v.exitCode === 2 && re.test(v.stderr || '');
 
+  // Issue #855: a push or gh call whose program name is built from an expansion keeps the usual
+  // checks (destination, environment, alias, login); honest ones under an agent login go ahead.
+  // The attack forms end in `; fi`, which bash refuses to run.
+  assert(refused(run('$(echo git) push origin main; fi'), /pushes to main are blocked/), '#855: a built git name pushing to main is refused');
+  assert(refused(run('$G -C . push origin main; fi'), /pushes to main are blocked/), '#855: a built git name with -C pushing to main is refused');
+  assert(run('"$X" push origin topic').exitCode === 0, '#855: a built name pushing to the own branch is allowed');
+  assert(run('"$TOOL" pr create').exitCode === 0, '#855: a built name with gh arguments gets only the login check under an agent login');
+  assert(refused(run('"$TOOL" pr create; fi', { login: () => ({ login: 'ABlueAI' }) }), /ABlueAI/), '#855: a built gh name is blocked under ABlueAI');
+  assert(refused(run('GIT_DIR=/x $(echo git) push origin topic; fi'), /environment variables/), '#855: a built git name keeps its environment check');
+  assert(run('"$NODE" build.js && git -C "$WT" push origin topic').exitCode === 0, '#855: an honest -C push next to a built name is allowed');
+  assert(run('[ -d "$D" ] && git -C "$D" push origin topic').exitCode === 0, '#855: a `[` test is not a built name');
+  assert(refused(run("GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0='push origin HEAD:main' $()/git p; fi"), /environment variables/),
+    "#855: a git path whose folder is an expansion keeps git's alias and environment checks");
+  assert(guard.findGuardedCommand('"$HOME/bin/bash" -c \'gh pr merge 5\'; fi') === 'gh pr merge', "#855: a shell path whose folder is an expansion still has its script checked");
+  assert(guard.findGuardedCommand('"$HOME/bin/pwsh" -c \'gh pr merge 5\'; fi') === 'gh pr merge', "#855: a pwsh path whose folder is an expansion still has its script checked");
+
   // HIGH 1: redirection words are not push arguments.
   const words = (cmd) => JSON.stringify(guard.splitCommands(cmd));
   assert(words('git push origin topic > out.log 2>&1') === JSON.stringify([['git', 'push', 'origin', 'topic']]),
@@ -1800,15 +1816,17 @@ assert(fs.existsSync(path.join(REPO_ROOT, '.claude', 'hooks', 'account-guard.js'
     ['gh${IFS}pr${IFS}create; fi', 'gh pr create'],
     ['gh$IFS"pr"$IFS"merge" 5; fi', 'gh pr merge'],
     ['git${IFS}push${IFS}origin${IFS}HEAD; fi', 'git push'],
+    ['"$(echo gh)" pr merge 5; fi', 'gh pr merge'],
+    ['"`echo gh`" pr ready 3; fi', 'gh pr ready'],
+    ['g"$(echo h)" pr create; fi', 'gh pr create'],
+    ['$(echo bash) -c \'G=gh; $G pr merge 5\'; fi', 'gh pr merge'],
+    ['$(echo eval) \'gh pr create\'; fi', 'gh pr create'],
+    ['bash -c \'"$G" pr merge 5\'; fi', 'gh pr merge'],
+    ['eval \'$G pr create\'; fi', 'gh pr create'],
+    ['sh -c \'g${x}h pr create\'; fi', 'gh pr create'],
   ];
   for (const [cmd, want] of built) {
     assert(guard.findGuardedCommand(cmd) === want, `#855: ${JSON.stringify(cmd)} -> ${want}`);
-  }
-  // A push found this way keeps its destination: one to main is refused under an agent login.
-  {
-    const r = guard.decide({ tool_name: 'Bash', tool_input: { command: '$(echo git) push origin main; fi' } },
-      () => ({ login: 'ABlueAgent' }), { git: () => ({ error: 'no git in this test' }), openPulls: () => [] });
-    assert(r.exitCode === 2, `#855: a push to main by a built program name is refused under an agent login (${r.stderr})`);
   }
   // Under Blue's login, a built gh name is blocked like the plain one.
   {
@@ -1819,6 +1837,7 @@ assert(fs.existsSync(path.join(REPO_ROOT, '.claude', 'hooks', 'account-guard.js'
   const honest = [
     '"$NODE" a.js --flag', '$(npm bin)/eslint .', '[ -f a ] && ls', 'x=$(echo hi); echo $x',
     '"$TOOL" build && echo done', '$EDITOR notes.md', '"$X" status',
+    '[ -n "$PR" ] && echo "next: gh pr merge $PR"', '[[ -d x ]] && git stash push',
   ];
   for (const cmd of honest) {
     assert(guard.findGuardedCommand(cmd) === null, `#855: ${JSON.stringify(cmd)} -> not guarded`);
@@ -1826,16 +1845,25 @@ assert(fs.existsSync(path.join(REPO_ROOT, '.claude', 'hooks', 'account-guard.js'
   // A long run of unclosed expansions is read in linear time.
   {
     const t0 = Date.now();
-    guard.findGuardedCommand('$X ' + '${('.repeat(20000) + '`'.repeat(20001));
+    const hit = guard.findGuardedCommand('$X ' + '${('.repeat(20000) + '`'.repeat(20001) + '`; gh${IFS}pr${IFS}merge 5');
+    assert(hit === 'gh pr merge', `#855: the expansion readings run over the whole long text (${hit})`);
     assert(Date.now() - t0 < 5000, `#855: the expansion readings stay linear (${Date.now() - t0} ms)`);
   }
+  // Pinned: the false hit the TLDR names (quoted review or merge text next to a built name), the
+  // known gaps the header names, and a PowerShell `$x = ...` line read again as Bash.
+  assert(guard.findGuardedCommand('"$NODE" x.js --msg "gh pr merge later"') === 'gh pr merge', '#855: pinned false hit: quoted merge text next to a built name');
+  assert(guard.findGuardedCommand('$G $P create') === null, '#855: pinned known gap: guarded words that are expansions too');
+  assert(guard.findGuardedCommand('g? pr create') === null, '#855: pinned known gap: a glob program name');
+  assert(guard.findGuardedCommand(`pwsh -c '$x = 1; Write-Output "gh pr merge"'`) === 'gh pr merge',
+    "#855: pinned false hit: a PowerShell assignment line read again as Bash, with quoted merge text");
   // Bash refuses every case above: with stub functions named gh and git, none of them runs.
   const bash = process.platform === 'win32' ? null : spawnSync('bash', ['--version'], { encoding: 'utf8' });
   if (bash && bash.status === 0) {
     const stub = 'gh(){ echo "RAN gh $*"; }; git(){ echo "RAN git $*"; }; ';
     for (const [cmd] of built) {
       const r = spawnSync('bash', ['-c', stub + cmd], { encoding: 'utf8', timeout: 10000 });
-      assert(r.status !== 0 && !(r.stdout || '').includes('RAN'), `#855: bash refuses to run ${JSON.stringify(cmd)} (status ${r.status})`);
+      assert(r.status === 2 && !r.error && /syntax error/.test(r.stderr || '') && !(r.stdout || '').includes('RAN'),
+        `#855: bash refuses to run ${JSON.stringify(cmd)} (status ${r.status}${r.error ? `, ${r.error.message}` : ''})`);
     }
   } else {
     process.stdout.write('  - #855: no bash on PATH (or Windows), the bash refusal check is skipped\n');
