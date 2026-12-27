@@ -571,8 +571,10 @@
    * deps: { doc, host (the frame's main area), log(line), now(), inFocus (ccInFocusCard),
    *         onKeys(paneId, keys) -> Promise<{ok, reason?}> (the only path to a pane),
    *         readPane(paneId) -> the pane's input for buildTask now (checked at every click),
+   *         onOpenPr(paneId) -> Promise<{ok, reason?, number?}> (optional: the finished card's Open PR),
    *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows"),
-   *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one) }
+   *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one),
+   *         onOpenReadyPr(number) (optional: a "Ready to merge" row opens that PR on GitHub) }
    * Returns { update(inputs), find(query), focusFind(), focusTask(id), state() }.
    */
   function refusal(kind) { const e = new Error(`brain-stage: ${kind}`); e.kind = kind; return e; }
@@ -619,8 +621,73 @@
     return !!e && e.isTrusted === true && e.type === 'click';
   }
 
+  // S18: the finished card's Open PR (docs/DESIGN-BRIEF-1.1.md 4.4). Which PR a pane's work is in,
+  // from what the control room's agent list already read: the selected project's worktree list
+  // (each agent's folder and branch) and its PR list (main.js agent-prs: gh, or git and GitHub's
+  // public API). Nothing new is fetched. The PR is the one on the pane's own branch: an open one
+  // first, then a merged one, then the newest; a fork's PR never counts. -> { ok: true, url, number }
+  // or { ok: false, reason, at? } with a reason from OPEN_PR_TEXT; `at` is the local time (HH:MM)
+  // the lists were read, which the words name ({at}) so a stale list is never read as the truth.
+  const OPEN_PR_TEXT = Object.freeze({
+    'pane-closed': 'The pane has closed.',
+    'no-folder': 'This pane has no folder of its own, so it has no PR.',
+    'no-repo-selected': 'No project is selected at the top, so its PRs are not read.',
+    'main-folder': 'This pane runs in the project\'s own folder, not on an agent\'s branch, so it has no PR of its own.',
+    'not-agent-folder': 'This pane\'s folder is not in the selected project\'s agent list read{at}: it may run in its own folder (a role pane, the Reviewer) or belong to another project.',
+    'worktrees-not-listed': 'Git could not list the selected project\'s folders (see Logs), so this pane\'s branch is unknown.',
+    'no-branch': 'This pane\'s folder is on no branch (detached), so no PR can be matched.',
+    'agents-not-read': 'The agent list could not be read for this project (see Logs), so the pane\'s branch is unknown.',
+    'prs-not-read': 'This project\'s agent list and PRs have not been read (yet, or at all: see Logs and the agent list\'s note).',
+    'no-pr': 'This pane\'s branch has no PR in the PR list Mako last got{at}, which can be up to about 20 minutes behind GitHub; check GitHub if you expect one.',
+    'prs-incomplete': 'The PR list is incomplete (see the agent list\'s note), so this pane\'s PR may be missing from it.',
+    'no-github-link': 'The project\'s GitHub link (its origin remote) has not been read or is not a GitHub repository, so the PR cannot be opened.',
+    'open-failed': 'The browser could not be opened (see Logs).',
+    'failed': 'Open PR failed inside Mako (see Logs).',
+    'not-blue': 'Only your own click opens a PR; click Open PR yourself.',
+    'view-paused': 'Resume the view, then open the PR.',
+  });
+  const GITHUB_REPO_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+  function folderKey(p) {
+    if (typeof p !== 'string' || !p) return '';
+    let s = p.replace(/\\/g, '/').replace(/\/+$/, '');
+    if (/^[A-Za-z]:\//.test(s) || s.startsWith('//')) s = s.toLowerCase();
+    return s;
+  }
+  function readClock(ms) {
+    if (!Number.isFinite(ms) || ms <= 0) return '';
+    const t = new Date(ms);
+    return `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+  }
+  function prLinkFor(input) {
+    const { worktree, repo, worktrees, worktreesListed, prs, prsNote, readAt, githubUrl } = input || {};
+    const key = folderKey(worktree);
+    if (!key) return { ok: false, reason: 'no-folder' };
+    if (!folderKey(repo)) return { ok: false, reason: 'no-repo-selected' };
+    if (key === folderKey(repo)) return { ok: false, reason: 'main-folder' };
+    const at = readClock(readAt);
+    // The PR list is asked for only after this project's worktree list was read (app.js
+    // refreshAgents), so until it is here the worktree list may be unread too: say so first.
+    if (!Array.isArray(prs)) return { ok: false, reason: 'prs-not-read' };
+    // The PR list is read even when git listed nothing; git always lists the project's own folder,
+    // so an empty answer means git failed (main logs why): say that, not that the pane is elsewhere.
+    if (worktreesListed === false) return { ok: false, reason: 'worktrees-not-listed' };
+    const wt = (Array.isArray(worktrees) ? worktrees : []).find((w) => w && folderKey(w.path) === key);
+    if (!wt) return { ok: false, reason: 'not-agent-folder', at };
+    if (typeof wt.branch !== 'string' || !wt.branch || wt.branch === '(detached)') return { ok: false, reason: 'no-branch' };
+    const mine = prs.filter((pr) => pr && pr.headRefName === wt.branch && pr.isCrossRepository !== true
+      && Number.isInteger(pr.number) && pr.number > 0).sort((a, b) => b.number - a.number);
+    const pr = mine.find((x) => x.state === 'OPEN') || mine.find((x) => x.state === 'MERGED') || mine[0];
+    // main notes when the list is short (signed out of gh and GitHub's public API not read): then a
+    // missing PR is "may be missing", never "none opened".
+    if (!pr) return typeof prsNote === 'string' && prsNote ? { ok: false, reason: 'prs-incomplete' } : { ok: false, reason: 'no-pr', at };
+    const base = typeof githubUrl === 'string' ? githubUrl.trim().replace(/\/+$/, '') : '';
+    if (!GITHUB_REPO_URL.test(base)) return { ok: false, reason: 'no-github-link' };
+    return { ok: true, url: `${base}/pull/${pr.number}`, number: pr.number };
+  }
+
   // S18: the right panel's helpers.
   const MERGES_SHOWN = 5;
+  const READY_SHOWN = MERGES_SHOWN; // S18: the marked-ready list shows as many before "Show all"
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const pad2 = (n) => String(n).padStart(2, '0');
   function localDay(ms) { const t = new Date(ms); return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`; }
@@ -637,6 +704,42 @@
   function localMs(stamp) {
     const [y, mo, dd, hh, mm] = stamp.split(/[- :]/).map(Number);
     return new Date(y, mo - 1, dd, hh, mm).getTime();
+  }
+
+  // S18: "PRs merged, last 7 days" with a small trend line (docs/DESIGN-BRIEF-1.1.md 4.1 item 7):
+  // the merges of each local calendar day, today and the 6 days before, from the week's listed
+  // merges. The week (brain-right.js) is the last 7 x 24 hours, so a merge on the day before those 7
+  // is counted in the total but not on the line. -> { days: [{ day, label, count }], max, partial,
+  // unread, outside }: `partial` when the store counted more than it listed (brain-right.js MAX_MERGES), so
+  // the oldest days may be short; `unread`, items whose time could not be read; `outside`, items
+  // whose time falls on none of the 7 days.
+  const TREND_DAYS = 7;
+  function mergeTrend(items, total, nowMs) {
+    const t = new Date(nowMs);
+    const days = [];
+    for (let i = TREND_DAYS - 1; i >= 0; i -= 1) {
+      const d = new Date(t.getFullYear(), t.getMonth(), t.getDate() - i);
+      days.push({ day: localDay(d.getTime()), label: i === 0 ? 'today' : `${DAYS[d.getDay()]} ${d.getDate()}`, count: 0 });
+    }
+    const index = new Map(days.map((x, i) => [x.day, i]));
+    const list = Array.isArray(items) ? items : [];
+    let unread = 0, outside = 0;
+    for (const it of list) {
+      const ms = Date.parse(it && it.mergedAt);
+      if (!Number.isFinite(ms)) { unread += 1; continue; }
+      const i = index.get(localDay(ms));
+      if (i !== undefined) days[i].count += 1;
+      else outside += 1; // the day before the 7, or a time after today (a clock ahead): said in words
+    }
+    return { days, max: Math.max(0, ...days.map((x) => x.count)), partial: Number.isInteger(total) && total > list.length, unread, outside };
+  }
+  // The trend's words, for the line under it and for a screen reader: "Sat 20 to today: 3, 0, 5".
+  function trendWords(trend) {
+    let words = `Per day, ${trend.days[0].label} to today: ${trend.days.map((x) => x.count).join(', ')}`;
+    if (trend.partial) words += ' (from the newest listed merges only; the oldest days may be short)';
+    if (trend.unread) words += ` (${trend.unread} with a time that could not be read, not counted)`;
+    if (trend.outside) words += ` (${trend.outside} not on these days: before ${trend.days[0].label} or after today)`;
+    return words;
   }
 
   // The shape brain-right.js read() answers, checked field by field. -> the model, or null.
@@ -674,7 +777,23 @@
     }
     const merges = { ok: m.ok, total: m.total, items, sources };
     if (!m.ok) merges.reason = textOk(m.reason, 80) ? m.reason : 'merges-not-read';
-    return { brief, merges };
+    // The PRs ready to merge (brain-ready.js), when main sent them; a malformed list refuses the
+    // whole answer, as a malformed brief or merge list does.
+    let ready = null;
+    if (data.ready !== undefined) {
+      const r = data.ready;
+      if (!r || typeof r.ok !== 'boolean' || !Number.isInteger(r.total) || r.total < 0 || !Array.isArray(r.items) || r.items.length > 100 || r.items.length > r.total) return null;
+      if (r.at !== null && typeof r.at !== 'string') return null;
+      if (r.ok && typeof r.at !== 'string') return null; // a good read always says when
+      const rItems = [];
+      for (const it of r.items) {
+        if (!it || !Number.isInteger(it.number) || it.number <= 0 || !textOk(it.title, 400)) return null;
+        rItems.push({ number: it.number, title: it.title });
+      }
+      ready = { ok: r.ok, at: r.at, total: r.total, items: rItems };
+      if (!r.ok) ready.reason = textOk(r.reason, 80) ? r.reason : 'ready-not-read';
+    }
+    return { brief, merges, ready };
   }
 
   function createBrainStage(deps) {
@@ -693,7 +812,7 @@
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
-      briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
+      briefOpen: false, mergesOpen: false, readyOpen: false, // S18: the "show the rest" toggles, kept across redraws
       // S18: Peek (drawPeek): the task it shows, its last read, its log-once flag, and "show the newest line".
       peekId: null, peekAt: null, peekLogged: false, peekPin: false,
     };
@@ -872,6 +991,26 @@
         }, () => { st.spent.delete(id); notice('Not sent: write-failed.'); return { ok: false, reason: 'write-failed' }; });
     }
 
+    // S18: Open PR, on Blue's own click only. The app opens the link through its vetted
+    // open-external path; this says which PR opened, or why none did, on the find line and in Logs.
+    function openPr(id, e) {
+      const title = (taskById(id) || { title: 'the task' }).title;
+      const refuse = (reason, at) => {
+        const when = typeof at === 'string' && /^\d{2}:\d{2}$/.test(at) ? ` at ${at}` : '';
+        notice(`Not opened: ${reason}. ${(OPEN_PR_TEXT[reason] || 'Open the pane.').replace('{at}', when)}`);
+        return { ok: false, reason };
+      };
+      if (!isBlueClick(e)) return Promise.resolve(refuse('not-blue'));
+      if (st.paused) return Promise.resolve(refuse('view-paused'));
+      return Promise.resolve()
+        .then(() => d.onOpenPr(id))
+        .then((r) => {
+          if (r && r.ok === true && Number.isInteger(r.number)) { notice(`Opening PR #${r.number} for ${title} in your browser.`); return { ok: true, number: r.number }; }
+          const reason = r && typeof r.reason === 'string' && Object.prototype.hasOwnProperty.call(OPEN_PR_TEXT, r.reason) ? r.reason : 'open-failed';
+          return refuse(reason, r && r.at);
+        }, (e) => { log(`[brain] REFUSED: Open PR failed (${str(e && e.message ? e.message : e, 120)})\n`); return refuse('failed'); });
+    }
+
     function openPane(id) {
       try { d.onOpenPane(id); } catch (e) { notice(`Could not open the pane: ${e && typeof e.kind === 'string' && /^[a-z0-9-]{1,40}$/.test(e.kind) ? e.kind : 'open-failed'}.`); }
     }
@@ -1027,6 +1166,8 @@
             // S18: Peek reads the pane now (readPane), shows its last lines, and sends nothing.
             peek: () => { st.peekId = st.peekId === task.id ? null : task.id; st.peekLogged = false; st.peekPin = true; render(); },
             backToRightNow: () => { st.focusId = null; render(); },
+            // S18: Open PR, only when the app gives the bridge (else the card shows it disabled).
+            ...(typeof d.onOpenPr === 'function' ? { openPr: (_t, _a, e) => openPr(task.id, e) } : {}),
           });
         } catch {
           card = h(doc, 'p', 'mk-meta', 'The In-focus card could not be drawn (card-refused). Open the pane from its node.');
@@ -1055,6 +1196,7 @@
           right.appendChild(b);
         }
       }
+      renderReady();
       // S84: the morning brief's and evening summary's states (done, late, failed, missed).
       right.appendChild(h(doc, 'p', 'mk-overline', 'Brief and summary'));
       const daily = h(doc, 'ul', 'mk-props', null, { id: 'makoRightNowDaily' });
@@ -1162,6 +1304,56 @@
       box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Today's brief is missing: no note for ${localDay(now())} in Mako/Briefs, and it is past 7:30.`, { id: 'makoBriefMissing' }));
     }
 
+    // S18: the PRs ready to merge, with links (brief 4.1 item 7), from brain-ready.js: PR state and
+    // labels only, the same count as the evening summary, so the TLDR's READY TO MERGE line is
+    // still the one Blue checks. A failed read keeps the last list, marked with its time and reason.
+    function renderReady() {
+      // "Marked ready on GitHub", not "Ready to merge": GitHub's ready state is not Mako main's
+      // READY TO MERGE verdict. Five rows, then "Show all", as the merges list below it does.
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Marked ready on GitHub'));
+      const box = h(doc, 'div', 'mk-right-ready', null, { id: 'makoRightReady' });
+      right.appendChild(box);
+      const r = st.right ? st.right.ready : null;
+      if (!r || (!r.ok && r.at === null)) {
+        const why = r && r.reason && r.reason !== 'not-read-yet' ? r.reason : null;
+        box.appendChild(h(doc, 'p', why ? 'mk-meta mk-shark-error' : 'mk-meta', why ? `The PRs marked ready could not be read from GitHub (${why}).` : 'Marked ready on GitHub: not read yet.'));
+        return;
+      }
+      if (!r.ok) box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `GitHub: not read (${r.reason}); this list is from ${shortTime(r.at)}.`, { 'data-source': 'ready' }));
+      if (!r.total) {
+        box.appendChild(h(doc, 'p', 'mk-meta', 'No PR is marked ready on GitHub.'));
+      } else {
+        box.appendChild(h(doc, 'p', 'mk-meta', `${r.total} marked ready on GitHub. Each PR's TLDR says whether it is READY TO MERGE.`));
+        const ul = h(doc, 'ul', 'mk-right-list', null, { id: 'makoRightReadyList' });
+        const shown = st.readyOpen ? r.items : r.items.slice(0, READY_SHOWN);
+        for (const it of shown) {
+          const li = h(doc, 'li', 'mk-right-line');
+          const label = `#${it.number} ${it.title}`;
+          if (typeof d.onOpenReadyPr === 'function') {
+            const b = h(doc, 'button', 'mk-side-item', label, { type: 'button', 'data-pr': String(it.number), title: `Open #${it.number} on GitHub` });
+            b.addEventListener('click', () => {
+              Promise.resolve().then(() => d.onOpenReadyPr(it.number)).then((res) => {
+                if (res && res.ok === false) notice(`Could not open #${it.number}: ${typeof res.reason === 'string' && /^[a-z0-9-]{1,40}$/.test(res.reason) ? res.reason : 'open-failed'}.`);
+              }, () => notice(`Could not open #${it.number}: open-failed.`));
+            });
+            li.appendChild(b);
+          } else {
+            li.textContent = label;
+            li.setAttribute('data-pr', String(it.number));
+          }
+          ul.appendChild(li);
+        }
+        box.appendChild(ul);
+        if (r.total > r.items.length && shown.length === r.items.length) box.appendChild(h(doc, 'p', 'mk-meta', `and ${r.total - r.items.length} more on GitHub`));
+        if (r.items.length > READY_SHOWN) {
+          const more = h(doc, 'button', 'mk-btn mk-right-more', st.readyOpen ? 'Show fewer' : `Show all ${r.total}`, { type: 'button', id: 'makoReadyMore', 'data-action': 'readyMore', 'aria-expanded': st.readyOpen ? 'true' : 'false', 'aria-controls': 'makoRightReadyList' });
+          more.addEventListener('click', () => { st.readyOpen = !st.readyOpen; render(); });
+          box.appendChild(more);
+        }
+      }
+      if (r.ok) box.appendChild(h(doc, 'p', 'mk-meta', `GitHub: read ${shortTime(r.at)}`, { 'data-source': 'ready' }));
+    }
+
     // S18: what merged this week, from S62's store (merge-history.js), filled from git and GitHub.
     function renderMerges() {
       right.appendChild(h(doc, 'p', 'mk-overline', 'Merged this week'));
@@ -1176,6 +1368,7 @@
       }
       else {
         box.appendChild(h(doc, 'p', 'mk-meta', `${m.total} merged in the last 7 days, newest first`));
+        renderTrend(box, m);
         const shown = st.mergesOpen ? m.items : m.items.slice(0, MERGES_SHOWN);
         const ul = h(doc, 'ul', 'mk-right-list', null, { id: 'makoRightMergeList' });
         for (const it of shown) {
@@ -1196,6 +1389,18 @@
         if (s.ok) box.appendChild(h(doc, 'p', 'mk-meta', `${name}: read ${shortTime(s.at)}`, { 'data-source': key }));
         else box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `${name}: not read (${s.reason})${s.at ? `; last read ${shortTime(s.at)}` : ''}`, { 'data-source': key }));
       }
+    }
+
+    // S18: the week's merges per day as a small line, its words beside it (never the line alone).
+    function renderTrend(box, m) {
+      const trend = mergeTrend(m.items, m.total, now());
+      const words = trendWords(trend);
+      const last = TREND_DAYS - 1;
+      const points = trend.days.map((x, i) => `${((i * 100) / last).toFixed(2)},${(trend.max ? 22 - (x.count / trend.max) * 20 : 22).toFixed(2)}`).join(' ');
+      const line = svg('svg', { class: 'mk-right-trend', id: 'makoMergeTrend', viewBox: '0 0 100 24', preserveAspectRatio: 'none', role: 'img', 'aria-label': `PRs merged. ${words}` });
+      line.appendChild(svg('polyline', { points, 'data-max': String(trend.max) }));
+      box.appendChild(line);
+      box.appendChild(h(doc, 'p', 'mk-meta mk-right-trend-words', words, { id: 'makoMergeTrendWords', 'aria-hidden': 'true' }));
     }
 
     // render() rebuilds the nodes, the cards and the right panel, and it runs every few seconds; a
@@ -1517,6 +1722,7 @@
         const shown = valid ? next : {
           brief: { state: 'error', reason: 'right-malformed', detail: '' },
           merges: { ok: false, reason: 'right-malformed', total: 0, items: [], sources: {} },
+          ready: { ok: false, at: null, total: 0, items: [], reason: 'right-malformed' },
         };
         if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
         return valid;
@@ -1532,9 +1738,12 @@
   }
 
   return {
+    prLinkFor, OPEN_PR_TEXT,
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
+    mergeTrend, trendWords, TREND_DAYS,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, peekLines, PEEK_LINES, PEEK_LINE_CHARS,
+    READY_SHOWN,
   };
 });
