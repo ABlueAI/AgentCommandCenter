@@ -224,6 +224,28 @@ async function scenarioStage() {
     await run(`document.getElementById('makoTab-brain').click(); true`);
     await sleep(300);
     out.sharkRunningShown = await run(`sharkClock.state().running`);
+    // Issue #906: main says the window is minimized (the 'window-away' channel main.js sends on
+    // minimize, restore, hide and show), and the clock stops; it says restored, and it runs again.
+    // Motion is forced on first (Windows CI asks for reduced motion, where the clock has already
+    // stopped after its still frame, so a stop would prove nothing); the reduced-motion change
+    // wakes the clock. The same debugger forces reduced motion on further down.
+    const dbg = win.webContents.debugger;
+    dbg.attach('1.3');
+    await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    await sleep(300);
+    out.awayMotionOn = await run(`!window.matchMedia('(prefers-reduced-motion: reduce)').matches`);
+    out.sharkRunningBeforeAway = await run(`sharkClock.state().running`);
+    win.webContents.send('window-away', true);
+    await sleep(300);
+    const a0 = await run(`sharkClock.state().frames`);
+    await sleep(700);
+    out.sharkFramesAway = (await run(`sharkClock.state().frames`)) - a0;
+    out.sharkRunningAway = await run(`sharkClock.state().running`);
+    const b0 = await run(`sharkClock.state().frames`);
+    win.webContents.send('window-away', false);
+    await sleep(300);
+    out.sharkRunningBack = await run(`sharkClock.state().running`);
+    out.sharkFramesBack = (await run(`sharkClock.state().frames`)) - b0;
     // The stage's Pause freezes the shark too.
     await run(`document.getElementById('makoStagePause').click(); true`);
     out.sharkPausedWithView = await run(`sharkClock.state().paused`);
@@ -231,8 +253,7 @@ async function scenarioStage() {
     // Reduced motion, forced on whatever this machine asks for: the clock draws one still frame and
     // stops. A window resize clears the canvas (setSize), so it must wake the clock for a new still
     // frame, or the shark vanishes until something else happens.
-    const dbg = win.webContents.debugger;
-    dbg.attach('1.3');
+    // (the debugger was attached for the issue #906 step above)
     await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await sleep(300);
     out.stillReduced = await run(`window.matchMedia('(prefers-reduced-motion: reduce)').matches`);
@@ -417,6 +438,55 @@ async function scenarioStage() {
   send('pane-status-view', { paneId: ids[2], state: 'working' });
   await sleep(50);
   out.triesCleared = await run(`(() => { const t = brainStage.state().tasks.find((x) => x.id === [...terms.keys()][2]); return t ? { stalled: t.stalled } : null; })()`);
+
+  // Queue item 5 (Mako main's read of main 60eff540): the stage is redrawn only on a change, never
+  // while the brain tab is hidden, and the events of one frame join into one redraw. Counted at
+  // brainStage.update, with the screen rows each redraw read, so the same step measures main too.
+  await run(`(() => { const real = brainStage.update; window.__redraws = { n: 0, rows: 0 }; brainStage.update = (inputs) => { window.__redraws.n++; for (const p of inputs) window.__redraws.rows += (p.lines || []).length; return real(inputs); }; window.__unwrapRedraws = () => { brainStage.update = real; }; return true; })()`);
+  const statesNow = { [ids[0]]: 'attention', [ids[1]]: 'attention', [ids[2]]: 'working' };
+  // Spaced past the 16 ms join, so only the change-only rule (not the join) can keep them from redrawing.
+  for (let beat = 0; beat < 10; beat++) { for (const id of ids) send('pane-status-view', { paneId: id, state: statesNow[id] }); await sleep(40); }
+  await sleep(300);
+  out.repeatHeartbeats = await run(`({ ...window.__redraws })`);
+  await run(`window.__redraws = { n: 0, rows: 0 }; document.getElementById('makoTab-control').click(); true`);
+  await sleep(100);
+  await run(`window.__redraws = { n: 0, rows: 0 }; true`);
+  for (let beat = 0; beat < 10; beat++) for (const id of ids) send('pane-status-view', { paneId: id, state: statesNow[id] });
+  send('pane-status-view', { paneId: ids[2], state: 'turn ended' });
+  await sleep(300);
+  out.hiddenChanges = await run(`({ ...window.__redraws, stale: typeof brainStageStale === 'undefined' ? null : brainStageStale })`);
+  await run(`window.__redraws = { n: 0, rows: 0 }; document.getElementById('makoTab-brain').click(); true`);
+  await sleep(300);
+  out.shownAgain = await run(`(() => { const t = brainStage.state().tasks.find((x) => x.id === [...terms.keys()][2]); return { ...window.__redraws, state: t ? t.status : null, stale: typeof brainStageStale === 'undefined' ? null : brainStageStale }; })()`);
+  await run(`window.__redraws = { n: 0, rows: 0 }; true`);
+  send('pane-status-view', { paneId: ids[2], state: 'working' });
+  send('pane-status-view', { paneId: ids[0], state: 'working' });
+  send('pane-status-view', { paneId: ids[1], state: 'working' });
+  await sleep(300);
+  out.burst = await run(`(() => { const ids = ${JSON.stringify(ids)}; return { ...window.__redraws, states: ids.map((id) => { const t = brainStage.state().tasks.find((x) => x.id === id); return t ? t.status : null; }) }; })()`);
+  send('pane-status-view', { paneId: ids[0], state: 'attention' });
+  send('pane-status-view', { paneId: ids[1], state: 'attention' });
+  await sleep(300);
+  // The window hidden (document.hidden): a change marks the stage out of date and the window coming
+  // back (visibilitychange) redraws it once.
+  await run(`window.__redraws = { n: 0, rows: 0 }; Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); true`);
+  send('pane-status-view', { paneId: ids[2], state: 'turn ended' });
+  await sleep(200);
+  out.windowHidden = await run(`({ ...window.__redraws, stale: brainStageStale })`);
+  await run(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); true`);
+  await sleep(100);
+  out.windowShown = await run(`(() => { const t = brainStage.state().tasks.find((x) => x.id === [...terms.keys()][2]); const r = { ...window.__redraws, state: t ? t.status : null, stale: brainStageStale }; delete document.hidden; return r; })()`);
+  send('pane-status-view', { paneId: ids[2], state: 'working' });
+  await sleep(100);
+  await run(`window.__unwrapRedraws(); true`);
+  // A pane opened and closed while the brain tab is hidden still joins its finished line.
+  const [hiddenPane] = await openPanes(1);
+  out.hiddenPaneLabel = await run(`(() => { const t = terms.get(${JSON.stringify(hiddenPane)}); return t && t.brain ? t.brain.label : null; })()`);
+  await run(`terms.get(${JSON.stringify(hiddenPane)}).closePane(); true`);
+  await sleep(100);
+  await run(`document.getElementById('makoTab-brain').click(); true`);
+  await sleep(300);
+  out.finishedLine = await run(`(document.querySelector('#makoConvoCards .mk-finished-line, .mk-finished-line') || {}).textContent || ''`);
 
   // Open pane goes to the control room and shows the pane, even when the control room was left on
   // its Logs view.

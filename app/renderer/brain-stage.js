@@ -164,6 +164,26 @@
     return { lines: lines.length > max ? lines.slice(-max) : lines, truncated };
   }
 
+  // S18 (brief 4.4): Peek, on the In-focus card of a working pane, shows its last lines as they are on
+  // its screen (screenLines' output: noise already dropped), read only, without opening the pane.
+  // input: a pane's input as readPane gives it ({ lines, linesTruncated }), or null for a closed pane.
+  // Returns { lines, cut } (each line at most PEEK_LINE_CHARS, cut with "…"; blank lines at either
+  // end dropped; cut says older lines were left out), or null when there is no pane to read.
+  const PEEK_LINES = 12;
+  const PEEK_LINE_CHARS = 200;
+  function peekLines(input) {
+    if (!input || typeof input !== 'object') return null;
+    const all = (Array.isArray(input.lines) ? input.lines : []).map((l) => {
+      const t = typeof l === 'string' ? l.trimEnd() : '';
+      return t.length > PEEK_LINE_CHARS ? `${t.slice(0, PEEK_LINE_CHARS - 1)}…` : t;
+    });
+    while (all.length && !all[all.length - 1].trim()) all.pop();
+    let start = Math.max(0, all.length - PEEK_LINES);
+    const cut = input.linesTruncated === true || start > 0;
+    while (start < all.length && !all[start].trim()) start += 1;
+    return { lines: all.slice(start), cut };
+  }
+
   // A stable signature of a prompt, so a click is checked against the prompt still on screen.
   function promptSignature(prompt) {
     if (!prompt) return '';
@@ -416,6 +436,58 @@
   }
 
   /**
+   * Issue #873: where each node of one row sits, in pixels. Centred on its point, as the stage always
+   * drew it, a node near the stage's edge reached past the frame and was cut off (at x 0.06 on a
+   * 526-pixel stage, a 176-pixel node started 56 pixels left of it). packRow keeps the centred
+   * places and moves a node only as far as it must: a pass from the left pushes each node right of
+   * the edge and of its left neighbour (with a gap), and a pass from the right pulls each one left of
+   * the edge and of its right neighbour. Nodes that fitted apart stay apart, so no node covers
+   * another's label or catches its clicks (Codex on #883). Only a row whose nodes are wider than the
+   * stage altogether still overlaps, each step scaled to its node's width so each node shows part of
+   * itself, and even then every node stays inside the stage.
+   * items: [{ c, w }] in left-to-right order (centre and width, pixels). Returns each one's left.
+   */
+  function packRow(items, width, gap) {
+    const list = Array.isArray(items) ? items : [];
+    const W = num(width) !== null && width > 0 ? width : 0;
+    const g0 = num(gap) !== null && gap > 0 ? gap : 0;
+    const w = list.map((it) => Math.min(W, Math.max(0, num(it && it.w) || 0)));
+    const n = list.length;
+    const total = w.reduce((a, b) => a + b, 0);
+    // Nodes wider than the stage altogether (review runs 3 and 4 on #883): each step to the next
+    // node is its own width scaled down by one factor, so every step is above zero whatever the
+    // widths, every node stays inside the stage, and no node lies wholly under another.
+    const head = total - (n ? w[n - 1] : 0);
+    if (n > 1 && total > W && head > 0) {
+      // The factor is the smallest that keeps every node's right edge inside the stage, so no clamp
+      // ever moves a node back over the one before it (review run 5 on #883).
+      let scale = Infinity;
+      let prefix = 0;
+      for (let i = 1; i < n; i++) { prefix += w[i - 1]; if (prefix > 0) scale = Math.min(scale, (W - w[i]) / prefix); }
+      let at = 0;
+      return w.map((wi) => { const l = at; at += wi * scale; return Math.max(0, l); });
+    }
+    // Nodes that fit only with a smaller gap: shrink it (never below zero here).
+    const g = n > 1 ? Math.min(g0, Math.max(0, (W - total) / (n - 1))) : g0;
+    const left = list.map((it, i) => (num(it && it.c) !== null ? it.c : W / 2) - w[i] / 2);
+    for (let i = 0; i < left.length; i++) left[i] = Math.max(left[i], 0, i ? left[i - 1] + w[i - 1] + g : 0);
+    for (let i = left.length - 1; i >= 0; i--) left[i] = Math.min(left[i], W - w[i], i < left.length - 1 ? left[i + 1] - g - w[i] : Infinity);
+    return left.map((l, i) => Math.min(Math.max(0, l), W - w[i]));
+  }
+  const NODE_GAP = 8;
+
+  /**
+   * Issue #873: the widest each of n nodes may be so that the row, gaps included, fits a stage W
+   * pixels wide (whole pixels, rounded down; never below zero).
+   */
+  function fitWidth(n, width, gap) {
+    const k = Math.max(1, Math.floor(num(n) || 1));
+    const W = num(width) !== null && width > 0 ? width : 0;
+    const g = num(gap) !== null && gap > 0 ? gap : 0;
+    return Math.max(0, Math.floor((W - (k - 1) * g) / k));
+  }
+
+  /**
    * Ctrl+F: tasks whose title or content matches every word of the query, title matches first.
    * Content is the repo, branch, holder, latest line and the prompt's question. Exited tasks are
    * found too (nothing disappears).
@@ -615,12 +687,15 @@
     if (typeof d.onKeys !== 'function' || typeof d.onOpenPane !== 'function') throw refusal('pane-bridge-missing');
 
     const st = {
+      placed: [], // issue #873: the nodes drawn and their points, for fitNodes
       tasks: [], history: new Map(), mode: 'repo', expanded: null, focusId: null, paused: false,
-      updatedAt: null, frozenAt: null, findQuery: '', findHits: [], notice: '', spent: new Map(),
+      updatedAt: null, frozenAt: null, findQuery: '', findHits: [], findKey: '', notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
       briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
+      // S18: Peek (drawPeek): the task it shows, its last read, its log-once flag, and "show the newest line".
+      peekId: null, peekAt: null, peekLogged: false, peekPin: false,
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
@@ -864,19 +939,80 @@
       return card;
     }
 
+    // S18: the Peek box under the In-focus card. It reads the pane when Peek or Read again is
+    // clicked (st.peekAt), and on each redraw, and says when; pane text reaches the page as
+    // textContent only. A pane that can't be read says so, never an empty box.
+    function drawPeek(task) {
+      const box = h(doc, 'section', 'mk-card mk-peek', null, { id: 'makoPeek', 'aria-label': 'Peek' });
+      box.appendChild(h(doc, 'p', 'mk-overline', 'Peek'));
+      let fresh = null;
+      let failed = typeof d.readPane !== 'function';
+      let kind = 'readPane missing';
+      if (!failed) {
+        try { fresh = d.readPane(task.id); } catch (e) {
+          failed = true;
+          // A bounded word for the error, its class name only, never its message.
+          kind = e && typeof e.name === 'string' && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : 'Error';
+        }
+      }
+      const peek = failed ? null : peekLines(fresh);
+      if (failed) {
+        box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', 'Mako can\'t read this pane here (peek-failed); open the pane.', { 'data-peek': 'failed' }));
+        // Logged once per peek, not on every redraw.
+        if (!st.peekLogged) { st.peekLogged = true; log(`[brain] REFUSED: Peek could not read pane ${str(task.id, 60)} (peek-failed: ${kind})\n`); }
+      } else if (!peek) {
+        box.appendChild(h(doc, 'p', 'mk-meta', 'That pane is closed.', { 'data-peek': 'closed' }));
+      } else {
+        st.peekAt = now();
+        st.peekLogged = false; // a good read ends a failure run: the next failure is logged again
+        const at = new Date(st.peekAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+        box.appendChild(h(doc, 'p', 'mk-meta', `The pane's last lines, read at ${at}${peek.cut ? '; older lines are in the pane' : ''}. Read only: nothing is sent to it.`, { 'data-peek': 'read' }));
+        if (peek.lines.length) {
+          const pre = h(doc, 'div', 'mk-peek-lines', null, { id: 'makoPeekLines' });
+          for (const line of peek.lines) pre.appendChild(h(doc, 'p', 'mk-mono mk-prompt-detail', line || ' '));
+          box.appendChild(pre);
+          peekEl = pre;
+        } else {
+          box.appendChild(h(doc, 'p', 'mk-meta', 'Nothing on its screen yet since this turn started.', { 'data-peek': 'empty' }));
+        }
+      }
+      const actions = h(doc, 'div', 'mk-card-actions');
+      const again = h(doc, 'button', 'mk-btn', 'Read again', { type: 'button', 'data-action': 'peekAgain' });
+      again.addEventListener('click', () => { st.peekPin = true; render(); });
+      const hide = h(doc, 'button', 'mk-btn', 'Hide peek', { type: 'button', 'data-action': 'peekHide' });
+      hide.addEventListener('click', () => { st.peekId = null; render(); });
+      actions.appendChild(again);
+      actions.appendChild(hide);
+      box.appendChild(actions);
+      return box;
+    }
+
     // S18 (Codex P2 on b507ce0): the stage redraws every few seconds, so the panel's and the open
     // brief's scroll positions are kept across a redraw.
     let briefRestEl = null;
     let briefRestScroll = 0;
+    // S18: the Peek box keeps Blue's scroll across a redraw too; it opens, and Read again shows, at
+    // the newest line (st.peekPin), and a box scrolled to its end stays at the end as lines arrive.
+    let peekEl = null;
     function renderRight() {
       const panelScroll = right.scrollTop || 0;
       briefRestScroll = briefRestEl ? (briefRestEl.scrollTop || 0) : 0;
       briefRestEl = null;
+      const peekWas = peekEl ? { top: peekEl.scrollTop || 0, atEnd: (peekEl.scrollTop || 0) + (peekEl.clientHeight || 0) >= (peekEl.scrollHeight || 0) - 2 } : null;
+      peekEl = null;
       while (right.firstChild) right.removeChild(right.firstChild);
-      try { drawRight(); } finally { right.scrollTop = panelScroll; if (briefRestEl) briefRestEl.scrollTop = briefRestScroll; }
+      try { drawRight(); } finally {
+        right.scrollTop = panelScroll;
+        if (briefRestEl) briefRestEl.scrollTop = briefRestScroll;
+        if (peekEl) peekEl.scrollTop = st.peekPin || !peekWas || peekWas.atEnd ? (peekEl.scrollHeight || 0) : peekWas.top;
+        st.peekPin = false;
+      }
     }
     function drawRight() {
       const task = st.focusId ? taskById(st.focusId) : null;
+      // A peek belongs to the task in focus; a new focus (or none) closes it.
+      // It belongs to a working pane, as its button does: a pane that now asks or has finished closes it.
+      if (st.peekId && (!task || st.peekId !== task.id || focusState(task) !== 'working')) st.peekId = null;
       if (task) {
         const sig = promptSignature(task.prompt);
         let card;
@@ -888,6 +1024,8 @@
             interrupt: (_t, _a, e) => (isBlueClick(e) ? act('interrupt', task.id, '') : refuseNotBlue('interrupt')),
             openPane: () => openPane(task.id),
             terminal: () => openPane(task.id),
+            // S18: Peek reads the pane now (readPane), shows its last lines, and sends nothing.
+            peek: () => { st.peekId = st.peekId === task.id ? null : task.id; st.peekLogged = false; st.peekPin = true; render(); },
             backToRightNow: () => { st.focusId = null; render(); },
           });
         } catch {
@@ -895,9 +1033,11 @@
           log('[brain] REFUSED: the In-focus card could not be drawn (card-refused)\n');
         }
         right.appendChild(card);
+        if (st.peekId === task.id) right.appendChild(drawPeek(task));
         return;
       }
       if (st.focusId && !task) st.focusId = null;
+      if (drawCategory()) return;
       const c = counts(st.tasks);
       right.appendChild(h(doc, 'p', 'mk-overline', 'Right now'));
       const dl = h(doc, 'dl', 'mk-props', null, { id: 'makoRightNow' });
@@ -924,6 +1064,37 @@
       renderBrief();
       renderMerges();
       right.appendChild(h(doc, 'p', 'mk-meta', 'Usage and its reset time are in the top bar.'));
+    }
+
+    /**
+     * S18 (brief 4.1, item 7): the right panel's Category state. While a "group by kind" group is
+     * fanned out on the stage (and no task is in focus), the panel lists that kind's tasks, most
+     * urgent first, each with its state dot and word; a click on one opens its In-focus card (the
+     * one action), and "Back to Right now" folds the group again. Returns true when it drew.
+     */
+    function categoryTasks() {
+      if (st.mode !== 'kind' || st.expanded === null || st.tasks.length <= MAX_NODES) return null;
+      const list = orderTasks(st.tasks).filter((t) => (t.kind || 'shell') === st.expanded);
+      return list.length ? list : null;
+    }
+    function drawCategory() {
+      const list = categoryTasks();
+      if (!list) return false;
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Category'));
+      right.appendChild(h(doc, 'h3', 'mk-card-title', `${str(st.expanded, 40)} · ${list.length} task${list.length === 1 ? '' : 's'}`, { id: 'makoCategoryTitle' }));
+      const box = h(doc, 'div', 'mk-cat-list', null, { id: 'makoCategory', 'data-kind': str(st.expanded, 40) });
+      for (const t of list) {
+        const b = h(doc, 'button', `mk-side-item mk-cat-item mk-node-${t.state}`, null, { type: 'button', 'data-task': t.id, 'data-state': t.state, title: hoverLine(t) });
+        b.appendChild(h(doc, 'span', 'mk-node-dot', null, { 'aria-hidden': 'true' }));
+        b.appendChild(h(doc, 'span', 'mk-cat-text', `${t.title} · ${t.word} · ${t.waitingMin} min`));
+        b.addEventListener('click', () => { st.focusId = t.id; render(); });
+        box.appendChild(b);
+      }
+      right.appendChild(box);
+      const back = h(doc, 'button', 'mk-btn', 'Back to Right now', { type: 'button', 'data-action': 'categoryBack' });
+      back.addEventListener('click', () => { st.expanded = null; render(); });
+      right.appendChild(back);
+      return true;
     }
 
     // S18: the morning brief's own first lines, the rest one click away (brain-right.js readBrief).
@@ -1082,6 +1253,47 @@
       try { draw(); } finally { restoreFocus(focused); }
     }
 
+    // Issue #873: once the nodes are drawn, each row is packed inside the stage (packRow) and
+    // each node held between the top and bottom edges, in pixels the browser measured, stored as
+    // percentages; each line from the shark then ends on its node's centre. Before the stage has a
+    // size (the brain tab hidden, or no layout, as in the unit tests) the CSS centring stands, and
+    // the ResizeObserver below packs again when the stage gets one or changes size.
+    function fitNodes() {
+      const W = field.clientWidth;
+      const H = field.clientHeight;
+      if (!(W > 0 && H > 0)) return;
+      const rows = new Map();
+      for (const p of st.placed) { if (!rows.has(p.y)) rows.set(p.y, []); rows.get(p.y).push(p); }
+      for (const row of rows.values()) {
+        row.sort((a, b) => a.x - b.x);
+        // Issue #873 (the E2E check on #883): a row wider than the stage never overlaps. Each of its
+        // nodes is narrowed to an equal share of the stage (fitWidth; the label is cut with an
+        // ellipsis and the full title stays in the tooltip), so each node's centre is its own and a
+        // click there reaches it. The narrowing is undone first, so a wider stage gets it back.
+        for (const p of row) p.b.style.maxWidth = '';
+        const measure = () => row.map((p) => ({ w: p.b.offsetWidth || 0, h: p.b.offsetHeight || 0 }));
+        let sizes = measure();
+        if (sizes.reduce((a, z) => a + z.w, 0) + (row.length - 1) * NODE_GAP > W) {
+          const fit = fitWidth(row.length, W, NODE_GAP);
+          for (const p of row) p.b.style.maxWidth = `${fit}px`;
+          sizes = measure();
+        }
+        const lefts = packRow(row.map((p, i) => ({ c: p.x * W, w: sizes[i].w })), W, NODE_GAP);
+        row.forEach((p, i) => {
+          const { w, h } = sizes[i];
+          const top = Math.min(Math.max(0, p.y * H - h / 2), Math.max(0, H - h));
+          p.b.style.left = `${((lefts[i] / W) * 100).toFixed(2)}%`;
+          p.b.style.top = `${((top / H) * 100).toFixed(2)}%`;
+          p.b.style.transform = 'none';
+          if (p.line) {
+            p.line.setAttribute('x2', ((((lefts[i] + w / 2) / W) * 100).toFixed(2)));
+            p.line.setAttribute('y2', ((((top + h / 2) / H) * 100).toFixed(2)));
+          }
+        });
+      }
+    }
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => fitNodes()).observe(field);
+
     function draw() {
       const t = now();
       // Live line and counts
@@ -1098,6 +1310,7 @@
       // Nodes, and the lines from the shark to them (brief 4.2; pending Blue's visual check,
       // question 3): solid faint blue = tracking, dashed red = waiting on Blue, none = queued.
       for (const n of Array.from(field.querySelectorAll('.mk-node'))) n.remove();
+      st.placed = [];
       while (lines.firstChild) lines.removeChild(lines.firstChild);
       const items = stageItems(st.tasks, st.mode, st.expanded);
       if (items.length === 0) {
@@ -1106,15 +1319,19 @@
       }
       for (const placed of layoutItems(items)) {
         const lineState = placed.item.type === 'task' ? placed.item.task.state : placed.item.state;
+        let l = null;
         if (lineState !== 'idle') {
-          const l = svg('line', { x1: '50', y1: '45', x2: (placed.x * 100).toFixed(2), y2: (placed.y * 100).toFixed(2), class: lineState === 'needs' ? 'mk-line mk-line-waiting' : 'mk-line mk-line-tracking', 'data-line': lineState });
+          l = svg('line', { x1: '50', y1: '45', x2: (placed.x * 100).toFixed(2), y2: (placed.y * 100).toFixed(2), class: lineState === 'needs' ? 'mk-line mk-line-waiting' : 'mk-line mk-line-tracking', 'data-line': lineState });
           lines.appendChild(l);
         }
         const b = nodeButton(placed.item);
         b.style.left = `${(placed.x * 100).toFixed(2)}%`;
         b.style.top = `${(placed.y * 100).toFixed(2)}%`;
+        b.setAttribute('data-x', placed.x.toFixed(3)); // its point, which fitNodes may move it from
         field.appendChild(b);
+        st.placed.push({ b, x: placed.x, y: placed.y, line: l });
       }
+      fitNodes();
 
       // Cards: one per pane waiting on a prompt, most urgent first.
       while (cards.firstChild) cards.removeChild(cards.firstChild);
@@ -1149,9 +1366,57 @@
       if (st.paused) return false;
       st.tasks = built.filter((b) => b.state !== 'exited');
       st.updatedAt = t;
-      if (st.findQuery) st.findHits = findTasks(st.tasks, st.findQuery).map((x) => x.id);
+      // An active find is searched again on every read; when its matches change (a pane that
+      // prints the word was read after Blue typed it), the find line says so too (#876).
+      // The comparison key holds each match's live state too, so a matching pane that closes
+      // changes the line from "showing <title>" even when the matches stay the same.
+      if (st.findQuery) {
+        const hits = findTasks(Array.from(st.history.values()), st.findQuery);
+        // A read refreshes the line and the hits, but moves the In-focus card only when nothing
+        // is in focus or the pane in focus has closed: a pane that prints the word never takes
+        // the focus from a node Blue clicked, so Interrupt or an answer can't reach the wrong
+        // agent. Typing in the box and Enter still move it (find()).
+        if (findKey(hits) !== st.findKey) {
+          const focusOpen = !!st.focusId && st.tasks.some((t) => t.id === st.focusId);
+          showFindHits(hits, !focusOpen);
+        }
+      }
       render();
       return true;
+    }
+
+    // The find line for an active find's hits, and (when moveFocus) the focus on the first live
+    // match, with its folded group opened. Returns the live match shown, or null.
+    function findKey(hits) {
+      return hits.map((x) => `${x.id}:${st.tasks.some((t) => t.id === x.id) ? 'live' : 'gone'}`).join('\n');
+    }
+    function showFindHits(hits, moveFocus) {
+      st.findHits = hits.map((x) => x.id);
+      st.findKey = findKey(hits);
+      const isLive = (x) => st.tasks.some((t) => t.id === x.id);
+      let live = hits.find(isLive) || null;
+      if (live && !moveFocus) {
+        const onFocus = hits.find((x) => x.id === st.focusId && isLive(x));
+        if (!onFocus) {
+          // The focus stays where Blue put it, so the line names the match without "showing".
+          findStatus.textContent = `${hits.length} found: ${live.title}; press Enter in the box to show it`;
+          return live;
+        }
+        live = onFocus;
+      }
+      if (live) {
+        if (moveFocus) {
+          st.focusId = live.id;
+          // Open the folded group that holds it.
+          if (st.tasks.length > MAX_NODES && st.mode !== 'none') st.expanded = st.mode === 'repo' ? (live.repo || 'No repo') : (live.kind || 'shell');
+        }
+        findStatus.textContent = `${hits.length} found; showing ${live.title}`;
+      } else if (hits.length) {
+        findStatus.textContent = `${hits.length} found, all finished: ${hits[0].title}`;
+      } else {
+        findStatus.textContent = 'No task matches.';
+      }
+      return live;
     }
 
     // Typing searches as you go and keeps keyboard focus in the find box; Enter (or a caller passing
@@ -1160,18 +1425,8 @@
       st.findQuery = str(query, 120);
       const hits = findTasks(Array.from(st.history.values()), st.findQuery);
       st.findHits = hits.map((x) => x.id);
-      if (!st.findQuery) { findStatus.textContent = ''; render(); return []; }
-      const live = hits.find((x) => st.tasks.some((t) => t.id === x.id));
-      if (live) {
-        st.focusId = live.id;
-        // Open the folded group that holds it.
-        if (st.tasks.length > MAX_NODES && st.mode !== 'none') st.expanded = st.mode === 'repo' ? (live.repo || 'No repo') : (live.kind || 'shell');
-        findStatus.textContent = `${hits.length} found; showing ${live.title}`;
-      } else if (hits.length) {
-        findStatus.textContent = `${hits.length} found, all finished: ${hits[0].title}`;
-      } else {
-        findStatus.textContent = 'No task matches.';
-      }
+      if (!st.findQuery) { st.findKey = ''; findStatus.textContent = ''; render(); return []; }
+      const live = showFindHits(hits, true);
       render();
       const node = live ? field.querySelector(`[data-task="${live.id.replace(/[^A-Za-z0-9_-]/g, '')}"]`) : null;
       if (opts && opts.focusNode === true && node && typeof node.focus === 'function') node.focus();
@@ -1278,8 +1533,8 @@
 
   return {
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
-    readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems,
+    readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
-    SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow,
+    SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, peekLines, PEEK_LINES, PEEK_LINE_CHARS,
   };
 });
