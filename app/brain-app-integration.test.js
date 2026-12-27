@@ -124,6 +124,15 @@ eq(S.triesBefore, { stalled: false, word: 'Failed' }, 'issue #463: after 4 faile
 assert(S.triedOut && S.triedOut.stalled === true && S.triedOut.word === 'Stalled' && S.triedOut.state === 'needs', `issue #463: the fifth failed try in a row turns the pane Stalled through the real stall watch (got ${JSON.stringify(S.triedOut)})`);
 assert(S.triedOut && S.triedOut.silentMs < 60000, 'issue #463: it was still printing output, so the 20-minute silence did not do it');
 eq(S.triesCleared, { stalled: false }, 'issue #463: a turn that ends normally clears the count, so working again is not Stalled');
+// Queue item 5: a heartbeat that repeats a pane's status redraws nothing; a change while the brain
+// tab is hidden marks it out of date and redraws once when it is shown; a burst joins into one.
+assert(S.repeatHeartbeats && S.repeatHeartbeats.n <= 1, `30 heartbeats repeating 3 panes' status, tab showing: no redraw from them (at most one, the 5-second timer's; main 60eff54 measured 30 redraws reading 240 screen rows) (got ${JSON.stringify(S.repeatHeartbeats)})`);
+assert(S.hiddenChanges && S.hiddenChanges.n === 0 && S.hiddenChanges.stale === true, `heartbeats and a status change while the brain tab is hidden: no redraw, the stage marked out of date (got ${JSON.stringify(S.hiddenChanges)})`);
+assert(S.shownAgain && S.shownAgain.n >= 1 && S.shownAgain.n <= 2 && S.shownAgain.state === 'turn ended' && S.shownAgain.stale === false, `showing the tab again redraws it with the change made while hidden (got ${JSON.stringify(S.shownAgain)})`);
+assert(S.burst && S.burst.n >= 1 && S.burst.n <= 2 && S.burst.states.every((x) => x === 'working'), `three status changes sent together join into one or two redraws and all show (got ${JSON.stringify(S.burst)})`);
+assert(S.windowHidden && S.windowHidden.n === 0 && S.windowHidden.stale === true, `a change while the window is hidden: no redraw, the stage marked out of date (got ${JSON.stringify(S.windowHidden)})`);
+assert(S.windowShown && S.windowShown.n === 1 && S.windowShown.state === 'turn ended' && S.windowShown.stale === false, `the window shown again redraws the stage once, with that change (got ${JSON.stringify(S.windowShown)})`);
+assert(typeof S.hiddenPaneLabel === 'string' && S.hiddenPaneLabel.length > 0 && (S.finishedLine || '').includes(S.hiddenPaneLabel), `a pane opened and closed while the brain tab is hidden is in its finished line (got ${JSON.stringify({ label: S.hiddenPaneLabel, line: S.finishedLine })})`);
 eq(S.afterOpenTab, 'control', 'Open pane goes to the control room');
 eq([S.viewBeforeOpen, S.viewAfterOpen], ['logs', 'terminals'], 'and to its Terminals view, even when the control room was left on Logs');
 
