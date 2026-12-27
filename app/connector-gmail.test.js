@@ -250,13 +250,17 @@ test("an allowed draft's recipients are shown in the pane itself, not only in th
   assert.equal(full.hookSpecificOutput.permissionDecision, 'allow');
   assert.equal(
     full.systemMessage,
-    'Gmail draft made for: to: ana@example.com, bcc: cy@example.net. It stays in your Gmail drafts until you send it yourself.',
+    'Gmail draft allowed for: to: ana@example.com, bcc: cy@example.net. If it is made, it stays in your Gmail drafts until you send it yourself.',
   );
   const none = callFull(env, `${GMAIL}create_draft`, { subject: 'Notes', body: 'x' });
-  assert.equal(none.systemMessage, 'Gmail draft made with no recipients. It stays in your Gmail drafts until you send it yourself.');
+  assert.equal(none.systemMessage, 'Gmail draft allowed with no recipients. If it is made, it stays in your Gmail drafts until you send it yourself.');
   assert.equal('systemMessage' in callFull(env, `${GMAIL}search_threads`, { query: 'x' }), false, 'a read shows no pane line');
-  assert.equal('systemMessage' in callFull(env, `${GMAIL}send_message`, { to: ['ana@example.com'] }), false, 'a refusal shows no draft line');
-  assert.equal('systemMessage' in callFull(env, `${GMAIL}create_draft`, { to: ['Ana <ana@example.com>'] }), false, 'a refused draft shows no draft line');
+  const send = callFull(env, `${GMAIL}send_message`, { to: ['ana@example.com'] });
+  assert.equal(send.hookSpecificOutput.permissionDecision, 'deny');
+  assert.equal('systemMessage' in send, false, 'a refusal shows no draft line');
+  const bad = callFull(env, `${GMAIL}create_draft`, { to: ['Ana <ana@example.com>'] });
+  assert.equal(bad.hookSpecificOutput.permissionDecision, 'deny');
+  assert.equal('systemMessage' in bad, false, 'a refused draft shows no draft line');
 });
 
 test('a draft with no recipients is allowed and says so', (t) => {

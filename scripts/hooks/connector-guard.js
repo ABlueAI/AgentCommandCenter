@@ -303,11 +303,13 @@ function decide(list, input) {
       recipients: found.recipients,
       allowed: true,
       reason: `Draft allowed (${shown}). It stays in your Gmail drafts until you send it yourself.`,
-      // Shown in the pane itself (Claude Code's systemMessage), so Blue sees who a draft is for
-      // before he opens it; an allow's reason alone lands only in the transcript and the log.
+      // Shown in the pane itself (Claude Code's systemMessage, documented as shown to the user), so
+      // Blue sees who a draft is for before he opens it; whether an allow's reason alone is shown
+      // in the pane is not verified (issue #885). The hook runs before the call, so the line says
+      // the draft is allowed, not that it was made: Google may still refuse it.
       paneNote: found.recipients.length
-        ? `Gmail draft made for: ${shown}. It stays in your Gmail drafts until you send it yourself.`
-        : 'Gmail draft made with no recipients. It stays in your Gmail drafts until you send it yourself.',
+        ? `Gmail draft allowed for: ${shown}. If it is made, it stays in your Gmail drafts until you send it yourself.`
+        : 'Gmail draft allowed with no recipients. If it is made, it stays in your Gmail drafts until you send it yourself.',
     };
   }
   return { ...record, allowed: true, reason: 'Allowed by this pane\'s connected-apps list.' };

@@ -149,13 +149,17 @@ allows sending, so it has its own test, `app/connector-gmail.test.js`:
   A subject must be one plain line of text (no line break or other control character, which could
   start a header line with a hidden recipient), and a body must be text.
   Anything else is refused. An allowed draft shows Blue every recipient in the pane itself, as
-  the hook's `systemMessage` ("Gmail draft made for: to: …, cc: …. It stays in your Gmail drafts
-  until you send it yourself."), so he sees who it is for before he opens it; the allow's reason
-  (which lands only in the transcript) says the same, and its log line carries them in a
-  `recipients` field. A draft's body is never
+  the hook's `systemMessage`, which Claude Code's hook docs describe as shown to the user ("Gmail
+  draft allowed for: to: …, cc: …. If it is made, it stays in your Gmail drafts until you send it
+  yourself."), so he sees who it is for before he opens it. The hook runs before the call, so the
+  line says "allowed", not "made": Google may still refuse the draft. The allow's reason says the
+  same (whether Claude Code shows that reason in the pane is not verified; issue #885), and its
+  log line carries them in a `recipients` field. A draft's body is never
   logged; its subject is the log line's `file`.
-- **Never allowed, and why:** adding or removing a label moves or hides mail in Blue's own inbox
-  (removing `INBOX` archives it).
+- **Never allowed, and why:** sending, replying and forwarding are Blue's alone; changing a
+  draft, trashing, marking spam, labelling (removing `INBOX` archives a message) and making labels
+  or filters change his mail; reading a draft and listing filters are reads he didn't ask for
+  (only `get_message` was added).
 - The names are Google's own: the answer of `https://gmailmcp.googleapis.com/mcp/v1` to
   `tools/list`, read with no sign-in on 2026-12-27 (30 tools). The claude.ai connector is assumed
   to be called "Gmail" (not verified on a live connector).
@@ -219,7 +223,8 @@ Before deciding, it appends one line to the list's `logFile` (section 5). If it 
 
 - **Allowed:** prints
   `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"..."}}`
-  and exits 0, so the tool runs with no prompt.
+  and exits 0, so the tool runs with no prompt. An allowed Gmail draft also carries a top-level
+  `"systemMessage"` naming its recipients (section 2).
 - **Refused (a well-formed call that isn't allowed):** prints the same shape with
   `"permissionDecision":"deny"` and one plain sentence as the reason, and exits 0. No pop-up.
 - **Broken (bad input, a missing, damaged or widened list, an unknown version, a pane mismatch, a
