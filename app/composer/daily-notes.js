@@ -13,9 +13,13 @@
 // never write it twice (the write refuses to replace an existing note).
 //
 // Failure paths (docs/PLAN-1.1.md "S51 details", S84), each tested in daily-notes.test.js:
-//   * GitHub can't be read: the job is tried again every RETRY_MS (the panels say "retrying" with the
-//     code); after GITHUB_TRIES failed tries the note is written and says so with the fixed error
-//     code (commander-read.js's ERRORS) and how to run it again, never an empty brief;
+//   * GitHub can't be read: the note is written at once and says so with the fixed error code
+//     (commander-read.js's ERRORS), never an empty brief. Mako keeps trying, every RETRY_MS or, for
+//     a rate limit, from the reset time GitHub gives (at most MAX_WAIT_MS ahead), until the job's
+//     next scheduled time; the panels say "retrying" with the code and the next try. When GitHub
+//     answers, the note is filled in, but only if it is still exactly as Mako wrote it (its
+//     `fill_hash:` line, checked again just before the swap): a note Blue edited is kept as he left
+//     it, and the log and the panels say so (worker A queue item 3d, 2026-12-25);
 //   * Mako closed or the PC asleep at the job's time: the one-minute tick (which also runs at
 //     start-up and fires again when the PC wakes) runs the latest missed run late and the note says
 //     "late (Mako was not running at 7:30)"; an older run with no note is shown as
@@ -38,6 +42,7 @@
 // against fixture GitHub data, a fake clock and a temporary vault.
 
 const nodePath = require('path');
+const crypto = require('crypto');
 const { isAgentLogin } = require('../../.github/scripts/agent-logins.js');
 const commander = require('../commander-read');
 const { sliceWhole } = require('../slice-whole');
@@ -54,7 +59,9 @@ const MAX_LIST = 15; // PR lines per section; the rest are counted
 const MAX_CLOSED_PAGES = 5;
 const MAX_FILE_CHECKS = 10; // merged PRs whose files are read for "How adopted OSS landed"
 const USAGE_STALE_MS = 6 * HOUR;
-const GITHUB_TRIES = 3; // a failed GitHub read is tried again RETRY_MS later; the note names the failure only after this many
+const GITHUB_FAST_TRIES = 3; // GitHub failures tried every RETRY_MS; later tries wait twice as long each time
+const MAX_WAIT_MS = 2 * HOUR; // the longest wait for a rate limit's reset time, so a strange header can't stop the tries
+const MAX_NOTE_BYTES = 64 * 1024; // a note Mako may fill in is read whole up to this; a bigger file counts as edited
 const FETCH_TIMEOUT_MS = 20 * 1000; // a stalled read becomes network-error instead of holding the job
 const HEAD_BYTES = 1024; // noteState reads only this much of a note (its front matter)
 
@@ -161,7 +168,7 @@ async function readGitHub(fetchImpl, since, until) {
 // A ReadError keeps its fixed code; anything else (a bug here, no fetch at all) is internal-error
 // with its message kept for the log, so a code fault never reads as a GitHub outage.
 function readFailure(e) {
-  if (e instanceof commander.ReadError && commander.ERRORS.includes(e.code)) return { ok: false, error: e.code, status: Number.isInteger(e.status) ? e.status : 0 };
+  if (e instanceof commander.ReadError && commander.ERRORS.includes(e.code)) return { ok: false, error: e.code, status: Number.isInteger(e.status) ? e.status : 0, resetAt: Number.isFinite(e.resetAt) ? e.resetAt : 0 };
   return { ok: false, error: 'internal-error', status: 0, message: oneLine(e && e.message ? e.message : String(e), 200) };
 }
 
@@ -245,9 +252,31 @@ function front(job, date, ranAt, late, github, clock) {
     `ran_at: ${dateOf(clock, ranAt)} ${hhmm(clock, ranAt)}`,
     `late: ${late ? 'true' : 'false'}`,
     `github: ${github}`,
+    // A note written while GitHub failed is filled in later, only while it is unedited (fillHash).
+    ...(github === 'ok' ? [] : ['fill: pending', `fill_hash: ${HASH_HOLE}`]),
     '---',
     '',
   ];
+}
+
+// The `fill_hash:` line holds the SHA-256 of the note's own text with that line's value blanked, so a
+// note can show later that it is still exactly as Mako wrote it, after a restart too.
+const HASH_HOLE = '-';
+const HASH_LINE = /^fill_hash: ([0-9a-f]{64}|-)$/m;
+const sha = (t) => crypto.createHash('sha256').update(t, 'utf8').digest('hex');
+function sealNote(text) {
+  return HASH_LINE.test(text) ? text.replace(HASH_LINE, `fill_hash: ${sha(text)}`) : text;
+}
+// -> true when `text` carries a fill hash and matches it.
+function unedited(text) {
+  const m = HASH_LINE.exec(text);
+  if (!m || m[1] === HASH_HOLE) return false;
+  return sha(text.replace(HASH_LINE, `fill_hash: ${HASH_HOLE}`)) === m[1];
+}
+
+// The failure line: the note's first line after its heading (issue #720).
+function failureLine(gh, unknown) {
+  return `GitHub could not be read (${gh.error}${gh.status ? `, HTTP ${gh.status}` : ''}): ${unknown} are unknown, not empty. Mako keeps trying until the next scheduled run (every ${RETRY_MS / MINUTE} minutes, or from the reset time GitHub gives for a rate limit) and fills in this note when GitHub answers, unless you have edited it.`;
 }
 
 const bullets = (lines, none) => (lines.length ? capped(lines).map((l) => `- ${l}`) : [`- ${none}`]);
@@ -267,13 +296,13 @@ function briefText({ date, ranAt, scheduled, gh, usage, clock, firstTry, tries }
   if (!gh.ok) {
     // Never an empty brief: the failure is the first line, with its code (issue #720: no "could not
     // be read at first" line before it, which would suggest a later try worked).
-    out.push(`GitHub could not be read (${gh.error}${gh.status ? `, HTTP ${gh.status}` : ''}) after ${GITHUB_TRIES} tries ${RETRY_MS / MINUTE} minutes apart: what merged and what waits on you are unknown, not empty. Delete this note to run the brief again.`);
+    out.push(failureLine(gh, 'what merged and what waits on you'));
     if (late) out.push(lateLine(job, clock, firstTry, ranAt));
     out.push(usageLine(usage, ranAt, clock), '');
-    return out.join('\n');
+    return sealNote(out.join('\n'));
   }
   if (late) out.push(lateLine(job, clock, firstTry, ranAt), '');
-  if (tries > 1) out.push(`Written at ${hhmm(clock, ranAt)}, after ${tries} tries (GitHub could not be read at first).`, '');
+  if (tries > 1 || Number.isNaN(tries)) out.push(`Written at ${hhmm(clock, ranAt)}, after ${Number.isFinite(tries) ? `${tries} tries` : 'more than one try'} (GitHub could not be read at first).`, '');
   const c = classify(gh.open);
   out.push(firstThing(c));
   out.push(usageLine(usage, ranAt, clock), '');
@@ -298,13 +327,13 @@ function summaryText({ date, ranAt, scheduled, gh, oss, clock, firstTry, tries }
   out.push(`# Evening summary, ${date}`, '');
   if (!gh.ok) {
     // The failure is the first line, as in the brief (issue #720).
-    out.push(`GitHub could not be read (${gh.error}${gh.status ? `, HTTP ${gh.status}` : ''}) after ${GITHUB_TRIES} tries ${RETRY_MS / MINUTE} minutes apart: what merged and what is blocked are unknown, not empty. Delete this note to run the summary again.`);
+    out.push(failureLine(gh, 'what merged and what is blocked'));
     if (late) out.push(lateLine(job, clock, firstTry, ranAt));
     out.push('');
-    return out.join('\n');
+    return sealNote(out.join('\n'));
   }
   if (late) out.push(lateLine(job, clock, firstTry, ranAt), '');
-  if (tries > 1) out.push(`Written at ${hhmm(clock, ranAt)}, after ${tries} tries (GitHub could not be read at first).`, '');
+  if (tries > 1 || Number.isNaN(tries)) out.push(`Written at ${hhmm(clock, ranAt)}, after ${Number.isFinite(tries) ? `${tries} tries` : 'more than one try'} (GitHub could not be read at first).`, '');
   const c = classify(gh.open);
   out.push(`${gh.merged.length} PR${gh.merged.length === 1 ? '' : 's'} merged since the morning brief; ${c.blocked.length} blocked.`, '');
   out.push('## Merged today', ...bullets(gh.merged.map(prLine), 'none'));
@@ -358,11 +387,18 @@ function createDailyNotes(deps) {
   const clock = d.clock || LOCAL_CLOCK;
   const log = typeof d.log === 'function' ? d.log : () => {};
   const fetchImpl = d.fetch;
-  const failures = new Map(); // job id -> { date, at, reason, detail, attempts, firstAt }
+  const failures = new Map(); // job id -> { date, nextAt, reason, detail, attempts, firstAt }
+  const kept = new Map(); // job id -> date whose note Blue edited before GitHub answered: never filled in
   const running = new Set();
   const loggedUnreadable = new Set();
   let seq = 0;
   let timer = null;
+  // GitHub's retry times outlive a restart (Codex on PR #943): `retryFile` names a small JSON file
+  // outside the vault (Mako's own data folder) that holds each job's waiting GitHub try, so a new
+  // Mako copy keeps a rate limit's reset time and the backoff instead of reading GitHub at once.
+  const retryFile = typeof d.retryFile === 'function' ? d.retryFile : null;
+  let retriesLoaded = !retryFile;
+  let retriesSaved = '';
 
   // The vault, never thrown: a throwing opener reads as not readable, with its code.
   function vault() {
@@ -415,7 +451,60 @@ function createDailyNotes(deps) {
     const gh = /^github: ([a-z-]+)$/m.exec(head);
     const ran = /^ran_at: (\d{4}-\d{2}-\d{2} \d{2}:\d{2})$/m.exec(head);
     // A note with no `github:` line (one Blue wrote himself) is done, not a GitHub error.
-    return { state: 'present', late, github: gh ? gh[1] : null, ranAt: ran ? ran[1] : null };
+    const pending = /^fill: pending$/m.test(head);
+    return { state: 'present', late, github: gh ? gh[1] : null, ranAt: ran ? ran[1] : null, pending, file };
+  }
+
+  // The whole note. -> { text } for a plain file of at most MAX_NOTE_BYTES; { notPlain: true } for a
+  // link, a folder or a bigger file (counted as Blue's: never filled in); { error } when it can't be
+  // read (a file held by a sync client, gone, a lack of rights): tried again later, never called an edit.
+  function readWhole(file) {
+    let fd = null;
+    try {
+      const st = fs.lstatSync(file);
+      if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_NOTE_BYTES) return { notPlain: true };
+      fd = fs.openSync(file, 'r');
+      const buf = Buffer.alloc(MAX_NOTE_BYTES + 1);
+      let n = 0;
+      for (;;) {
+        const k = fs.readSync(fd, buf, n, buf.length - n, n);
+        if (k <= 0) break;
+        n += k;
+        if (n > MAX_NOTE_BYTES) return { notPlain: true };
+      }
+      return { text: buf.toString('utf8', 0, n) };
+    } catch (e) { return { error: errCode(e) }; } finally {
+      if (fd !== null) { try { fs.closeSync(fd); } catch { /* a close error doesn't change what was read */ } }
+    }
+  }
+
+  // Fills in a note written while GitHub failed, only while it is exactly as Mako wrote it. The
+  // check runs again just before the swap, so only an edit saved in that instant could be lost.
+  // -> { ok: true } | { ok: true, kept: true } (Blue edited it) | { ok: false, reason, detail }
+  // (a read or write that failed: tried again RETRY_MS later).
+  function fillNote(file, text) {
+    const before = readWhole(file);
+    if (before.error) return { ok: false, reason: 'vault-read', detail: before.error };
+    if (before.notPlain || !unedited(before.text)) return { ok: true, kept: true };
+    seq += 1;
+    const tmp = `${file}.tmp-${process.pid}-${seq}`;
+    try {
+      fs.writeFileSync(tmp, text, { encoding: 'utf8', flag: 'wx' });
+      const now = readWhole(file);
+      if (now.error) {
+        try { fs.unlinkSync(tmp); } catch (e) { log(`[daily-notes] REFUSED: a temporary file was left in the vault (${path.basename(tmp)}: ${errCode(e)})`); }
+        return { ok: false, reason: 'vault-read', detail: now.error };
+      }
+      if (now.text !== before.text) {
+        try { fs.unlinkSync(tmp); } catch (e) { log(`[daily-notes] REFUSED: a temporary file was left in the vault (${path.basename(tmp)}: ${errCode(e)})`); }
+        return { ok: true, kept: true };
+      }
+      fs.renameSync(tmp, file);
+      return { ok: true };
+    } catch (e) {
+      try { fs.unlinkSync(tmp); } catch { /* the temporary file may not exist; the refusal names the write */ }
+      return { ok: false, reason: 'vault-write', detail: errCode(e) };
+    }
   }
 
   function writeNote(root, job, date, text) {
@@ -448,43 +537,145 @@ function createDailyNotes(deps) {
     }
   }
 
-  // -> writeNote's answer, or { ok: false, reason: 'github', detail, retry: true } when GitHub
-  // failed and the job has tries left (the note is written with the failure only on the last one).
-  async function runJob(root, job, occ, now, attempt, firstTry) {
+  // When to try GitHub again after `gh` failed at `now` on try `attempt`: from a rate limit's reset
+  // time (at least a minute and at most MAX_WAIT_MS ahead); else RETRY_MS later for the first
+  // GITHUB_FAST_TRIES tries, then twice as long each time up to MAX_WAIT_MS, so an outage that lasts
+  // all day costs a few reads an hour of the shared unauthenticated limit, not six.
+  function nextTry(gh, now, attempt) {
+    if (gh.error === 'rate-limited' && gh.resetAt > 0) return Math.min(Math.max(gh.resetAt + 5 * 1000, now + MINUTE), now + MAX_WAIT_MS);
+    const slow = Math.max(0, attempt - GITHUB_FAST_TRIES);
+    return now + Math.min(RETRY_MS * 2 ** Math.min(slow, 10), MAX_WAIT_MS);
+  }
+
+  // -> writeNote's or fillNote's answer, or { ok: false, reason: 'github', detail, retry: true,
+  // nextAt } when GitHub failed (the note saying so is written on the first such try).
+  // fill: the note on disk is one Mako wrote while GitHub failed; it is filled in, never written anew.
+  // countKnown: false when this Mako copy didn't make the earlier tries (after a restart).
+  async function runJob(root, job, occ, now, attempt, firstTry, fill, countKnown = true) {
     const ranAt = now;
     let text;
     // The folder first: a vault that can't take the note never costs a GitHub read.
     const folder = jobFolder(root, job, true);
     if (!folder.ok) return { ok: false, reason: 'vault-folder', detail: folder.detail };
-    const giveUp = attempt >= GITHUB_TRIES;
-    const failed = (gh) => {
-      log(`[daily-notes] REFUSED: GitHub could not be read for the ${occ.date} ${job.name.toLowerCase()} (${gh.error}${gh.message ? `: ${gh.message}` : ''}); try ${attempt} of ${GITHUB_TRIES}${giveUp ? ', the note says so' : `, trying again in ${RETRY_MS / MINUTE} minutes`}`);
-      return giveUp ? null : { ok: false, reason: 'github', detail: `${gh.error}, try ${attempt} of ${GITHUB_TRIES}, next in ${RETRY_MS / MINUTE} minutes`, retry: true };
+    // A note waiting to be filled in that Blue has edited is his: found before any GitHub read, so an
+    // outage never keeps reading GitHub for a note that can no longer be filled in (Codex on PR #943).
+    if (fill) {
+      const pre = readWhole(fill);
+      if (pre.error) return { ok: false, reason: 'vault-read', detail: pre.error, beforeGitHub: true };
+      if (pre.notPlain || !unedited(pre.text)) return { ok: true, kept: true };
+    }
+    // GitHub failed: write the note that says so now (once), and try again later.
+    const failed = (gh, failText) => {
+      const nextAt = nextTry(gh, now, attempt);
+      const what = `GitHub could not be read for the ${occ.date} ${job.name.toLowerCase()} (${gh.error}${gh.message ? `: ${gh.message}` : ''}); try ${attempt}`;
+      if (!fill) {
+        const w = writeNote(root, job, occ.date, failText);
+        // GitHub's own wait (a rate limit's reset time) still holds for the next try (Codex on PR #943).
+        if (!w.ok) { log(`[daily-notes] REFUSED: ${what}, and its note could not be written`); return { ...w, githubNextAt: nextAt }; }
+        if (w.already) { // a note appeared meanwhile (Blue's, or another Mako's): it stands
+          log(`[daily-notes] REFUSED: ${what}; a note already existed, so it was left as it is`);
+          return w;
+        }
+      }
+      log(`[daily-notes] REFUSED: ${what}, ${fill ? 'the note already says so' : 'the note says so'}, trying again at ${hhmm(clock, nextAt)}`);
+      return { ok: false, reason: 'github', detail: `${gh.error}, try ${attempt}, next at ${hhmm(clock, nextAt)}`, retry: true, nextAt, error: gh.error };
     };
     if (job.id === 'brief') {
       // Overnight: since the latest evening summary time before this brief.
       const since = scheduledAt(clock, JOBS.summary, occ.at, 1);
       const gh = await readGitHub(fetchImpl, since, occ.at);
-      if (!gh.ok) { const r = failed(gh); if (r) return r; }
       let usage;
       try { usage = d.readUsage(); } catch (e) { usage = { ok: false, reason: `usage-read-failed: ${errCode(e)}` }; }
-      text = briefText({ date: occ.date, ranAt, scheduled: occ.at, gh, usage, clock, firstTry, tries: attempt });
+      text = briefText({ date: occ.date, ranAt, scheduled: occ.at, gh, usage, clock, firstTry, tries: countKnown ? attempt : NaN });
+      if (!gh.ok) return failed(gh, text);
     } else {
       // Today: since this morning's brief time.
       const since = scheduledAt(clock, JOBS.brief, occ.at, 0);
       const gh = await readGitHub(fetchImpl, since, occ.at);
-      if (!gh.ok) { const r = failed(gh); if (r) return r; }
       const oss = gh.ok ? await readOssLandings(fetchImpl, gh.merged) : null;
-      text = summaryText({ date: occ.date, ranAt, scheduled: occ.at, gh, oss, clock, firstTry, tries: attempt });
+      text = summaryText({ date: occ.date, ranAt, scheduled: occ.at, gh, oss, clock, firstTry, tries: countKnown ? attempt : NaN });
+      if (!gh.ok) return failed(gh, text);
       if (oss && oss.ok !== true) log(`[daily-notes] REFUSED: the merged PRs' files could not be read for the ${occ.date} summary (${oss.error}${oss.message ? `: ${oss.message}` : ''})`);
     }
-    return writeNote(root, job, occ.date, text);
+    return fill ? fillNote(fill, text) : writeNote(root, job, occ.date, text);
+  }
+
+  // A note's ran_at ("YYYY-MM-DD HH:MM", local) as ms on `clock`, or NaN.
+  function ranAtMs(ranAt) {
+    const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(String(ranAt || ''));
+    return m ? clock.at(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5])) : NaN;
+  }
+
+  // The GitHub tries waiting when Mako last saved them, read once. A missing file is none; a file
+  // that can't be read or parsed is logged and ignored (the tries then start again, as before).
+  // A saved time is kept at most MAX_WAIT_MS ahead, so a strange file can't stop the tries.
+  function loadRetries(now) {
+    retriesLoaded = true;
+    let file;
+    let raw;
+    try { file = retryFile(); raw = fs.readFileSync(file, 'utf8'); } catch (e) {
+      if (errCode(e) !== 'ENOENT') log(`[daily-notes] REFUSED: the saved GitHub retry times could not be read (${errCode(e)}); GitHub is tried again now`);
+      return;
+    }
+    let data;
+    try { data = JSON.parse(raw); } catch { data = null; }
+    const jobs = data && data.version === 1 && data.jobs && typeof data.jobs === 'object' ? data.jobs : null;
+    if (!jobs) { log(`[daily-notes] REFUSED: the saved GitHub retry times are not in Mako's format (${path.basename(file)}); GitHub is tried again now`); return; }
+    for (const id of JOB_IDS) {
+      const r = jobs[id];
+      if (!r || typeof r !== 'object') continue;
+      const vaultWait = r.reason === 'vault-write' || r.reason === 'vault-folder' || r.reason === 'vault-read';
+      const ok = /^\d{4}-\d{2}-\d{2}$/.test(String(r.date)) && Number.isFinite(r.nextAt) && Number.isInteger(r.attempts) && r.attempts >= (vaultWait ? 0 : 1) && Number.isFinite(r.firstAt);
+      if (!ok) { log(`[daily-notes] REFUSED: the saved GitHub retry time for the ${JOBS[id].name.toLowerCase()} is not in Mako's format; GitHub is tried again now`); continue; }
+      if (failures.has(id)) continue;
+      const nextAt = Math.min(r.nextAt, now + MAX_WAIT_MS);
+      if (vaultWait) {
+        // The note couldn't be written, and GitHub had asked for a wait: both are kept.
+        failures.set(id, { date: r.date, nextAt, reason: r.reason, detail: sliceWhole(String(r.detail || '').replace(CONTROL_RE, ''), 200), attempts: r.attempts, firstAt: r.firstAt, githubWait: true, ...(r.githubTries === true && r.attempts >= 1 ? { githubTries: true } : {}) });
+        continue;
+      }
+      const detail = `${String(r.error || 'github').replace(/[^a-z-]/g, '') || 'github'}, try ${r.attempts}, next at ${hhmm(clock, nextAt)}`;
+      failures.set(id, { date: r.date, nextAt, reason: 'github', detail, attempts: r.attempts, firstAt: r.firstAt, error: r.error });
+    }
+    retriesSaved = JSON.stringify(savedShape());
+  }
+  function savedShape() {
+    const jobs = {};
+    for (const id of JOB_IDS) {
+      const f = failures.get(id);
+      if (f && f.reason === 'github') jobs[id] = { date: f.date, nextAt: f.nextAt, attempts: f.attempts, firstAt: f.firstAt, error: f.error || 'github' };
+      else if (f && f.githubWait) jobs[id] = { date: f.date, nextAt: f.nextAt, attempts: f.attempts, firstAt: f.firstAt, reason: f.reason, detail: f.detail, ...(f.githubTries ? { githubTries: true } : {}) };
+    }
+    return { version: 1, jobs };
+  }
+  // Saved only when it changed, whole (a temporary file renamed over it). A failed save is logged:
+  // the tries go on, and only a restart before the next save loses the waiting time.
+  function saveRetries() {
+    if (!retryFile) return;
+    const text = JSON.stringify(savedShape());
+    if (text === retriesSaved) return;
+    let file = null;
+    let tmp = null;
+    try {
+      file = retryFile();
+      tmp = `${file}.${process.pid}.${++seq}.tmp`;
+      fs.writeFileSync(tmp, text, { flag: 'wx' });
+      fs.renameSync(tmp, file);
+      retriesSaved = text;
+    } catch (e) {
+      if (tmp) { try { fs.unlinkSync(tmp); } catch { /* the temporary file may not exist; the refusal names the save */ } }
+      log(`[daily-notes] REFUSED: the GitHub retry times could not be saved (${errCode(e)}); a restart now would try GitHub at once`);
+    }
   }
 
   // One check: run each job whose latest time has passed and whose note is missing.
   // -> Promise<status()>.
   async function tick() {
     const now = d.now();
+    if (!retriesLoaded) loadRetries(now);
+    try { return await tickJobs(now); } finally { saveRetries(); }
+  }
+  async function tickJobs(now) {
     const v = vault();
     if (!v || v.ok !== true) return status();
     for (const id of JOB_IDS) {
@@ -494,7 +685,7 @@ function createDailyNotes(deps) {
       if (!occ) continue;
       const prior = failures.get(id);
       const samePrior = prior && prior.date === occ.date ? prior : null;
-      if (samePrior && now - samePrior.at < RETRY_MS) continue;
+      if (samePrior && now < samePrior.nextAt) continue;
       const ns = noteState(v.root, job, occ.date);
       if (ns.state === 'unreadable') {
         // Logged once per job, day and reason; the panels show it on every read.
@@ -506,23 +697,41 @@ function createDailyNotes(deps) {
         }
         continue;
       }
-      if (ns.state !== 'absent') { failures.delete(id); continue; }
-      const retry = samePrior && samePrior.reason === 'github' ? samePrior : null;
-      const attempt = retry ? retry.attempts + 1 : 1;
+      // A note Mako wrote while GitHub failed is tried again until filled in, unless Blue edited it.
+      const fill = ns.state === 'present' && ns.pending && kept.get(id) !== occ.date ? ns.file : null;
+      if (ns.state !== 'absent' && !fill) { failures.delete(id); continue; }
+      // GitHub's earlier tries: a GitHub failure, or a held note that came between two of them.
+      const retry = samePrior && (samePrior.reason === 'github' || samePrior.githubTries) ? samePrior : null;
+      const attempt = retry ? retry.attempts + 1 : (fill ? 2 : 1);
       // The day's first try, whatever failed before (issue #720): a vault write that fails at 7:30
-      // and works at 7:40 is not late, because Mako was running at 7:30.
-      const firstTry = samePrior && Number.isFinite(samePrior.firstAt) ? samePrior.firstAt : now;
+      // and works at 7:40 is not late, because Mako was running at 7:30. After a restart, a note
+      // waiting to be filled in keeps the time it was first written.
+      const fromNote = fill ? ranAtMs(ns.ranAt) : NaN;
+      const firstTry = samePrior && Number.isFinite(samePrior.firstAt) ? samePrior.firstAt : (Number.isFinite(fromNote) ? fromNote : now);
       running.add(id);
       try {
-        const r = await runJob(v.root, job, occ, now, attempt, firstTry);
-        if (r.ok) failures.delete(id);
-        else if (r.retry) failures.set(id, { date: occ.date, at: now, reason: r.reason, detail: r.detail, attempts: attempt, firstAt: firstTry });
+        // After a restart the earlier tries weren't counted: the filled note says "more than one try".
+        const r = await runJob(v.root, job, occ, now, attempt, firstTry, fill, !!retry || !fill);
+        if (r.ok) {
+          failures.delete(id);
+          if (r.kept) {
+            kept.set(id, occ.date);
+            log(`[daily-notes] REFUSED: the ${occ.date} ${job.name.toLowerCase()} was not filled in: its note was edited after Mako wrote it, so it stays as it is`);
+          }
+        } else if (r.beforeGitHub && retry) {
+          // The note was held before GitHub was read: shown as the vault failure it is, while GitHub's
+          // count of tries and its wait stand (review run 4 on PR #943).
+          failures.set(id, { date: occ.date, nextAt: Math.max(retry.nextAt, now + RETRY_MS), reason: r.reason, detail: r.detail, attempts: retry.attempts, firstAt: firstTry, githubWait: true, githubTries: true });
+          log(`[daily-notes] REFUSED: the ${occ.date} ${job.name.toLowerCase()} was not saved (${r.reason}: ${r.detail})`);
+        } else if (r.retry) failures.set(id, { date: occ.date, nextAt: r.nextAt, reason: r.reason, detail: r.detail, attempts: attempt, firstAt: firstTry, error: r.error });
         else {
-          failures.set(id, { date: occ.date, at: now, reason: r.reason, detail: r.detail, attempts: 0, firstAt: firstTry });
+          // A vault failure is tried again in RETRY_MS, but never before a GitHub wait that came with it.
+          const wait = Number.isFinite(r.githubNextAt) ? { nextAt: Math.max(now + RETRY_MS, r.githubNextAt), githubWait: true } : { nextAt: now + RETRY_MS };
+          failures.set(id, { date: occ.date, ...wait, reason: r.reason, detail: r.detail, attempts: 0, firstAt: firstTry });
           log(`[daily-notes] REFUSED: the ${occ.date} ${job.name.toLowerCase()} was not saved (${r.reason}: ${r.detail})`);
         }
       } catch (e) {
-        failures.set(id, { date: occ.date, at: now, reason: 'internal-error', detail: errCode(e), attempts: 0, firstAt: firstTry });
+        failures.set(id, { date: occ.date, nextAt: now + RETRY_MS, reason: 'internal-error', detail: errCode(e), attempts: 0, firstAt: firstTry });
         log(`[daily-notes] REFUSED: the ${occ.date} ${job.name.toLowerCase()} failed (internal-error: ${errCode(e)})`);
       } finally {
         running.delete(id);
@@ -534,8 +743,10 @@ function createDailyNotes(deps) {
   // Each job's state for the panels, read from the notes and this run's failures.
   // -> { ok: true, jobs: [{ id, name, time, date, state, ranAt?, github?, detail? }], missed: [{ id, name, date }] }
   //  | { ok: false, reason, detail } when the vault can't be opened.
-  // state: 'done' | 'late' | 'done-github-error' | 'waiting' (no run yet) | 'due' (the next tick
-  //        runs it) | 'running' | 'retrying' (GitHub failed; tried again RETRY_MS later) |
+  // state: 'done' | 'late' | 'done-github-error' (a note that stays as it is: written before this
+  //        Mako copy, or edited by Blue before GitHub answered) | 'waiting' (no run yet) | 'due' (the
+  //        next tick runs it) | 'running' | 'retrying' (GitHub failed; the note says so and is
+  //        filled in when a later try works) |
   //        'failed' | 'unreadable'.
   function status() {
     const now = d.now();
@@ -553,9 +764,17 @@ function createDailyNotes(deps) {
       const ns = noteState(v.root, job, latest.date);
       const waitingToday = latest.date !== today; // today's time has not come yet
       if (running.has(id)) jobs.push({ ...base, date: latest.date, state: 'running' });
-      else if (ns.state === 'present') {
+      else if (ns.state === 'present' && ns.pending && kept.get(id) !== latest.date && fail && fail.date === latest.date && fail.reason !== 'github') {
+        // The note could not be read or filled in (a held or locked file): named as such.
+        jobs.push({ ...base, date: latest.date, state: 'failed', ranAt: ns.ranAt, github: ns.github, detail: `${fail.reason}: ${fail.detail}` });
+      } else if (ns.state === 'present' && ns.pending && kept.get(id) !== latest.date) {
+        // Written with GitHub's failure; Mako fills it in when GitHub answers.
+        const detail = fail && fail.date === latest.date && fail.reason === 'github' ? fail.detail : `${ns.github || 'github'}, next try at the next check`;
+        jobs.push({ ...base, date: latest.date, state: 'retrying', ranAt: ns.ranAt, github: ns.github, detail });
+      } else if (ns.state === 'present') {
         const state = ns.github && ns.github !== 'ok' ? 'done-github-error' : (ns.late ? 'late' : 'done');
-        jobs.push({ ...base, date: latest.date, state, ranAt: ns.ranAt, github: ns.github, ...(waitingToday ? { next: today } : {}) });
+        const keptNote = ns.pending && kept.get(id) === latest.date ? { detail: 'you edited the note, so Mako left it as it is' } : {};
+        jobs.push({ ...base, date: latest.date, state, ranAt: ns.ranAt, github: ns.github, ...keptNote, ...(waitingToday ? { next: today } : {}) });
       } else if (ns.state === 'unreadable') jobs.push({ ...base, date: latest.date, state: 'unreadable', detail: ns.detail });
       else if (fail && fail.date === latest.date && fail.reason === 'github') jobs.push({ ...base, date: latest.date, state: 'retrying', detail: fail.detail });
       else if (fail && fail.date === latest.date) jobs.push({ ...base, date: latest.date, state: 'failed', detail: `${fail.reason}: ${fail.detail}` });
@@ -586,5 +805,5 @@ function createDailyNotes(deps) {
 module.exports = {
   NOT_CROSS_CHECKED, JOBS, JOB_IDS, TICK_MS, RETRY_MS, LATE_AFTER_MS, MISSED_DAYS, MAX_TITLE, MAX_FILE_CHECKS, LOCAL_CLOCK,
   createDailyNotes, occurrences, scheduledAt, safeTitle, classify, usageLine, briefText, summaryText,
-  readGitHub, readOssLandings, readUsageFile, dateOf, GITHUB_TRIES, HEAD_BYTES,
+  readGitHub, readOssLandings, readUsageFile, dateOf, HEAD_BYTES, MAX_WAIT_MS, MAX_NOTE_BYTES, sealNote, unedited,
 };

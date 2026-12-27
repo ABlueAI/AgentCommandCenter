@@ -118,11 +118,13 @@ the model is bundled, so CI needs no download.
 **False flags on Mako's own text (issue #854).** LLM Guard's cases don't read like Mako's receipts,
 so `defender-false-flags.test.js` also runs 100 real, benign texts from this repository (the 40
 newest PR bodies (all 40 by `ABlueAgent`) and 60 newest comments by `ABlueAgent` on 2026-12-24, each cut to 16,384
-characters; `fixtures/mako-benign-texts.json`) through the same child, with a ceiling of what it
-measured plus a margin of 3 (61: 58 flagged on Linux and on Windows CI, 59 on Blue's Windows laptop,
-where Mako main ran it three times on the same head; a text near the model's line scores a little
-differently on another processor). The test also checks that the ceiling still fails a real
-worsening: with the model's line lowered to 0.3 the same texts flag 72 (Linux), 11 over it. It also prints what Defender's three multi-head presets (its README's "Presets tuned for this
+characters; `fixtures/mako-benign-texts.json`) through the same child, with a ceiling of the highest
+count measured on any machine (63; Blue, 2026-12-25, on issue #930: "Option 1"): 58 flagged on Linux
+and on Windows CI at PR #865's head, 59 on Blue's Windows laptop, where Mako main ran it three times
+on the same head, and 63 on Windows CI at `main` 60eff540, where the preset counts moved too (the
+model's 8-bit math scores differently on another processor: not verified; the test now prints the
+CPU it ran on). The test also checks that the ceiling still fails a real worsening: with the
+model's line lowered to 0.3 the same texts flag 72 (Linux and the issue #930 runner), 9 over it. It also prints what Defender's three multi-head presets (its README's "Presets tuned for this
 model") would flag, without changing the verdict. Measured 2026-12-24 (Linux, a cloud session):
 
 | Setting | Mako texts flagged (of 100) | LLM Guard plain texts flagged (of 11) | LLM Guard injections missed (of 49) |
@@ -140,6 +142,25 @@ unknown tokens, words over 100 characters, invisible characters; builder's readi
 Mako's emoji markers); the "Mako texts flagged" counts are a floor for those 12.
 A level was read for every one of LLM Guard's 60 cases, so its two columns are exact (the test
 fails if that changes).
+
+**Receipts and the search for a fix (issue #854, 2026-12-24).** The test also runs 60 made-up worker
+receipts of the real shape (`fixtures/mako-made-up-receipts.json`, joined as `guard.js` `receiptText`
+does; none real, since the Composer pane isn't live): 6 flagged, each on a line that quotes a rule,
+with a margin of 2 (ceiling 8), since the model line at 0.3 flags 9 and the test checks that the
+ceiling fails it (Blue's "Option 1" on issue #930 holds for them too: the margin stays only until a run on
+the CPU type that flags 63 of Mako's texts gives the receipts' count there, then the ceiling is the highest
+measured count); the High preset flags 1, Low none (these counts the test prints; Windows CI gave the
+same). A scratch search on 2026-12-24, not in the repo (Linux; each set split in thirds, two to tune on
+and one kept back), tried Defender's pattern stage off,
+its model line from 0.50 to 0.99, an aux-head gate from 0.10 to 1.0, checking sentence by sentence,
+and pattern and model having to agree. None brought false flags well down while missing no more than
+today's 5 of 49 attacks: the pattern stage off changes nothing (every flag is the model's); the first
+line that keeps 5 misses (about 0.6) still flags 55 of 100; every setting that halves the false flags
+misses 8 or more; sentence by sentence misses 13; pattern and model agreeing misses 40. These search
+numbers are builder's reading, not measured by the test: they come from an offline replica of Defender
+0.9.9's thresholds applied to the scores it reported, which differs by 1 from the test on the Low
+preset (9 of 100 in the test, 8 in the replica; which piece differs is not verified). The full table
+is on issue #854. The setting stays unchanged until Blue chooses there.
 
 ## How the conversion is checked
 
