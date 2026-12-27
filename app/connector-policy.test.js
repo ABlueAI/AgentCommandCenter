@@ -270,7 +270,12 @@ test('docs/CONNECTED-APPS.md names the same Drive entry as the code', () => {
 
 test('neverToolDenyRules lists exactly the never-allowed tools of every app', () => {
   const { neverToolDenyRules } = require('./connector-policy');
-  const gmailNever = ['label_message', 'label_thread', 'unlabel_message', 'unlabel_thread'].map((tool) => `mcp__claude_ai_Gmail__${tool}`);
+  // Gmail's full list (every tool on Google's own list that Mako doesn't allow) is pinned in
+  // app/connector-gmail.test.js; here it must include the three that send and the label tools.
+  const gmailNever = getApp('gmail').neverTools.map((tool) => `mcp__claude_ai_Gmail__${tool}`);
+  for (const tool of ['send_message', 'reply', 'forward', 'label_message', 'label_thread', 'unlabel_message', 'unlabel_thread']) {
+    assert.ok(gmailNever.includes(`mcp__claude_ai_Gmail__${tool}`), tool);
+  }
   assert.deepEqual(neverToolDenyRules(), [...NEVER.map((tool) => DRIVE + tool), ...CANVA_NEVER.map((tool) => CANVA + tool), ...gmailNever].sort());
 });
 
