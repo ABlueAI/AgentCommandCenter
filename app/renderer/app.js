@@ -2216,9 +2216,9 @@ const knowsHandlers = {
         const res = r || { ok: false, reason: 'read-failed' };
         if (res.ok !== true && res.reason !== 'cancelled') {
           knowsRefusedLine('the vault folder was not saved', res);
-          // A folder that was saved but can't be read redraws as "Vault not readable"; a save that
-          // failed keeps the panel and says why next to the button.
-          if (res.reason === 'picker-failed' || res.reason === 'settings-write-failed') { show(res); return; }
+          // Nothing was saved (a bad pick is refused before the save), so the panel keeps the old
+          // vault and every refusal is written next to the button; a redraw would hide it.
+          show(res); return;
         }
         knowsRefresh(); controlDispatchRefresh();
       })

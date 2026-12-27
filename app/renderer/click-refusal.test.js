@@ -151,6 +151,39 @@ const shows = (status, re) => !status.classList.contains('hidden') && status.cla
     assert(/isBusy: \(\) => !!videoSubmission \|\| creatingIn\.has\(modalOpening\)/.test(app) && /if \(!modalKeys\) modalKeys = newModalKeys\(\);/.test(openM) && /\$\('#modalCreate'\)\.onclick = \(\) => trackAgentCreate\(createAgent\(\)\);/.test(app), 'Esc counts a Video Scout submission and a Create click made in this opening of the window');
   }
 
+  // Worker E's fix of worker D's last look (NO on 74223f2): a picked folder that isn't a usable vault
+  // is refused before it is saved, so its refusal must be written beside "Change vault folder"; a
+  // redraw alone shows the old, unchanged vault as if nothing happened. Runs app.js's own handler.
+  process.stdout.write('click-refusal: Change vault folder (app.js onChooseVault)\n');
+  {
+    const app = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+    const start = app.indexOf('  onChooseVault: (_e, done) => {');
+    const end = app.indexOf('\n  onPhrase:', start);
+    assert(start !== -1 && end > start, 'app.js has the onChooseVault handler');
+    const src = app.slice(start + '  onChooseVault: '.length, end).replace(/,\s*$/, '');
+    const run = async (answer) => {
+      const seen = { shown: [], refused: [], refreshed: 0 };
+      const cc = { knowsChooseVault: async () => (answer instanceof Error ? Promise.reject(answer) : answer) };
+      // eslint-disable-next-line no-new-func
+      const handler = new Function('cc', 'knowsRefusedLine', 'knowsRefresh', 'controlDispatchRefresh', `return (${src});`)(
+        cc, (where, r) => seen.refused.push(r.reason), () => { seen.refreshed++; }, () => {});
+      handler(null, (r) => seen.shown.push(r));
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      return seen;
+    };
+    for (const reason of ['not-readable', 'network-path', 'not-set', 'not-allowed', 'picker-failed', 'settings-write-failed']) {
+      const s = await run({ ok: false, reason, detail: 'x' });
+      assert(s.shown.length === 1 && s.shown[0].reason === reason && s.refused[0] === reason && s.refreshed === 0,
+        `a ${reason} refusal is shown beside the button and logged, with no redraw that hides it`);
+    }
+    const c = await run({ ok: false, reason: 'cancelled' });
+    assert(c.shown.length === 0 && c.refused.length === 0 && c.refreshed === 1, 'a cancelled pick says nothing and redraws');
+    const ok = await run({ ok: true });
+    assert(ok.shown.length === 0 && ok.refused.length === 0 && ok.refreshed === 1, 'a saved folder redraws the panel');
+    const thrown = await run(new Error('ipc gone'));
+    assert(thrown.shown.length === 1 && thrown.shown[0].reason === 'read-failed', 'a failed call is shown too');
+  }
+
   process.stdout.write(`click-refusal: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);
 })().catch((e) => { process.stderr.write(`${e && e.stack}\n`); process.exit(1); });
