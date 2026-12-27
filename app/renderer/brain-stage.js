@@ -302,6 +302,10 @@
       stalled: false,
       prompt: null,
       latest: '',
+      // S18 (the card's Pause): when the pane last became working (app.js keeps it even while the
+      // tab is hidden), and whether its status is a working one aged into a stale unknown.
+      lastWorkingAt: num(p.lastWorkingAt),
+      staleWorking: p.status === 'unknown' && p.staleFrom === 'working',
     };
     if (mapped === 'exited') { task.word = 'Exited'; return task; }
     if (p.status === 'unknown' || !Object.prototype.hasOwnProperty.call(FROM_PANE_STATUS, p.status)) task.word = 'Status unknown';
@@ -319,13 +323,13 @@
     if (reset !== null && reset > t) {
       task.word = `Waiting for reset at ${clock(reset)}`;
     } else if (tries >= STALL_FAILED_TRIES && ((workingNow && p.recovered !== true) || p.status === 'failed')) {
-      task.state = 'needs'; task.stalled = true; task.word = 'Stalled';
+      task.state = 'needs'; task.stalled = true; task.stallBy = 'tries'; task.word = 'Stalled';
     } else if (workingNow) {
       // A hung pane sends no hook events, so pane status ages its `working` into `unknown` (reason
       // stale) after about 2 minutes; the app passes staleFrom 'working' so the watch still runs.
       const last = num(p.lastOutputAt);
       const silent = last !== null && t - last >= STALL_SILENCE_MS;
-      if (silent) { task.state = 'needs'; task.stalled = true; task.word = 'Stalled'; }
+      if (silent) { task.state = 'needs'; task.stalled = true; task.stallBy = 'silence'; task.word = 'Stalled'; }
     }
     return task;
   }
@@ -336,28 +340,31 @@
 
   /**
    * S18: the working card's Pause (docs/DESIGN-BRIEF-1.1.md 4.4 and 5.2: "each task card has its
-   * own Pause"), Pause all's effect on one pane. The click sends one Esc (keysForAction); this keeps
-   * the node honest afterwards: grey "Paused by you" (the brief's grey is "paused or queued", with no
-   * line from the shark) until the pane's next turn starts, so Blue sees which pane he stopped.
-   * Nothing is killed and nothing is sent again; Blue resumes the pane by typing in it.
+   * own Pause"). The click sends one Esc (keysForAction, Interrupt's rule); this keeps the node
+   * honest afterwards, so Blue sees which pane he stopped: grey "Paused by you" (the brief's grey is
+   * "paused or queued", with no line from the shark) once its turn has stopped, until its next turn.
+   * The Esc goes through a one-way write main may still refuse, so a stop Mako hasn't seen is only
+   * "Pause sent". Nothing is killed and nothing is sent again; Blue resumes the pane by typing in it.
+   * A pause never hides what Blue must see: a question, a failed turn, a usage wait or a stall on
+   * failed tries shows as itself, and the mark goes.
    * task: buildTask's result; mark: { at } (ms, when the Esc was requested), or null.
    * Returns { task, keep }: the task to draw, and whether the mark stays.
-   *   * no mark, or the pane closed: unchanged, the mark goes;
-   *   * the pane asks Blue or is stalled (needs): unchanged, the mark goes (a question is never hidden);
-   *   * working, and that turn started after the Pause: a new turn (Blue typed), the mark goes;
-   *   * working on the same turn: the Esc hasn't taken yet, so it stays Working, its word "Pause sent";
-   *   * anything else (turn ended, idle, status unknown): grey, "Paused by you", the mark stays.
-   * A held task stays held; the mark stays.
    */
   function pauseMark(task, mark) {
     if (!task || !mark || typeof mark.at !== 'number' || !Number.isFinite(mark.at)) return { task, keep: false };
-    if (task.state === 'exited' || task.state === 'needs') return { task, keep: false };
+    if (task.state === 'exited') return { task, keep: false };
+    // A turn that started after the Pause (Blue typed), seen by the stage or not: the mark goes.
+    const turnAt = task.lastWorkingAt !== null && task.lastWorkingAt !== undefined ? task.lastWorkingAt : (task.state === 'working' ? task.since : null);
+    if (turnAt !== null && turnAt > mark.at) return { task, keep: false };
+    const grey = (word) => ({ task: Object.assign({}, task, { state: 'idle', word, stalled: false }), keep: true });
+    // Silence is what a paused pane does: a silence stall after the Pause is the Pause, not a stall.
+    if (task.state === 'needs') return task.stalled && task.stallBy === 'silence' ? grey(PAUSE_SENT_WORD) : { task, keep: false };
+    if (task.receiptFailed || /^Waiting for reset/.test(task.word)) return { task, keep: false };
     if (task.state === 'held') return { task, keep: true };
-    if (task.state === 'working') {
-      if (task.since !== null && task.since > mark.at) return { task, keep: false };
-      return { task: Object.assign({}, task, { word: PAUSE_SENT_WORD }), keep: true };
-    }
-    return { task: Object.assign({}, task, { state: 'idle', word: PAUSED_WORD }), keep: true };
+    if (task.state === 'working') return { task: Object.assign({}, task, { word: PAUSE_SENT_WORD }), keep: true };
+    if (task.staleWorking) return grey(PAUSE_SENT_WORD);
+    if (task.status === 'turn ended' || task.status === 'idle') return grey(PAUSED_WORD);
+    return { task, keep: false };
   }
 
   /**
@@ -906,10 +913,11 @@
           if (!r || r.ok !== true) { st.spent.delete(id); notice(`Not sent: ${(r && r.reason) || 'write-failed'}.`); return { ok: false, reason: (r && r.reason) || 'write-failed' }; }
           // ptyWrite is one-way: main can still refuse it (a protected pane, an exited process),
           // so this says what happened, not that the pane moved on.
-          if (action === 'pause') {
+          // A pane stalled on failed tries keeps showing Stalled (pauseMark), so it gets no mark.
+          if (action === 'pause' && task.stallBy !== 'tries') {
             st.pauses.set(id, { at: now() });
             st.tasks = st.tasks.map((x) => (x.id === id ? pauseMark(x, st.pauses.get(id)).task : x));
-            notice(`Pause sent to ${task.title} (Esc requested; nothing was killed). It shows "${PAUSED_WORD}" until you type in it.`);
+            notice(`Esc requested for ${task.title} (Pause; nothing was killed); check that it stopped. Its node says "${PAUSE_SENT_WORD}", then "${PAUSED_WORD}" once its turn stops, until you type in it.`);
             log(`[brain] Pause: Esc requested for ${id} by Blue's click\n`);
             render();
             return { ok: true };

@@ -198,6 +198,8 @@ process.stdout.write('\nstored status: a stale unknown keeps the working history
   const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
   const note = appSrc.slice(appSrc.indexOf('function brainNoteStatus('), appSrc.indexOf('function brainInput('));
   assert(/window\.ccBrainStage\.nextStatus\(brainStatus\.get\(view\.paneId\), view\)/.test(note) && /if \(next\) \{/.test(note), 'app.js stores the pane status through nextStatus');
+  assert(/const workingAt = state === 'working' \? Date\.now\(\) : \(prev && prev\.workingAt\) \|\| null;/.test(note) && /workingAt \}\);/.test(note), 'app.js keeps when each pane last became working, on every status view (the tab hidden too)');
+  assert(/lastWorkingAt: s \? s\.workingAt : null/.test(appSrc), 'and passes it to the stage as lastWorkingAt (the card\'s Pause mark sees a turn the stage missed)');
 }
 
 process.stdout.write('\nurgency order and layout: higher = more urgent\n');
@@ -1096,8 +1098,27 @@ process.stdout.write('\nPause on the working card: one Esc, and the node says "P
   eq([newTurn.keep, newTurn.task.word], [false, 'Working'], 'a turn that started after the Pause (Blue typed): Working again, and the mark goes');
   const asks = B.pauseMark(B.buildTask(pane('p1', 'attention', { lines: QUESTION_LINES, statusSince: NOW }), NOW), { at });
   eq([asks.keep, asks.task.state], [false, 'needs'], 'a pane that asks Blue is never hidden as paused, and the mark goes');
-  const stalled = B.pauseMark(B.buildTask(pane('p1', 'working', { lastOutputAt: NOW - 30 * MIN, statusSince: NOW - 40 * MIN }), NOW), { at });
-  eq([stalled.keep, stalled.task.word], [false, 'Stalled'], 'a stalled pane shows Stalled, never paused');
+  const silent = B.pauseMark(B.buildTask(pane('p1', 'working', { lastOutputAt: NOW - 30 * MIN, statusSince: NOW - 40 * MIN }), NOW), { at });
+  eq([silent.keep, silent.task.state, silent.task.word, silent.task.stalled], [true, 'idle', B.PAUSE_SENT_WORD, false], 'a pane silent after Blue paused it is not called Stalled: grey "Pause sent" (its stop is not seen yet)');
+  const staleSilent = B.pauseMark(B.buildTask(pane('p1', 'unknown', { staleFrom: 'working', lastOutputAt: NOW - 25 * MIN, statusSince: NOW - 2 * MIN, lastWorkingAt: NOW - 40 * MIN }), NOW), { at });
+  eq([staleSilent.keep, staleSilent.task.state, staleSilent.task.word], [true, 'idle', B.PAUSE_SENT_WORD], 'the Esc left the status working, aged into stale unknown, 20+ minutes silent: still "Pause sent", never a false Needs you');
+  const stale = B.pauseMark(B.buildTask(pane('p1', 'unknown', { staleFrom: 'working', statusSince: NOW }), NOW), { at });
+  eq([stale.keep, stale.task.word], [true, B.PAUSE_SENT_WORD], 'a stale unknown from working, not yet silent long: "Pause sent"');
+  const tries = B.pauseMark(B.buildTask(pane('p1', 'working', { failedTries: 5 }), NOW), { at });
+  eq([tries.keep, tries.task.state, tries.task.word], [false, 'needs', 'Stalled'], 'a stall on failed tries shows Stalled, and the mark goes');
+  const failedTurn = B.pauseMark(B.buildTask(pane('p1', 'turn ended', { statusSince: NOW, receiptOutcome: 'failed' }), NOW), { at });
+  eq([failedTurn.keep, failedTurn.task.state, failedTurn.task.word], [false, 'ended', 'Failed'], 'a turn that ended with a failed receipt shows Failed, never "Paused by you"');
+  const reset = B.pauseMark(B.buildTask(pane('p1', 'working', { usageResetAt: NOW + 30 * MIN }), NOW), { at });
+  eq([reset.keep, /^Waiting for reset/.test(reset.task.word)], [false, true], 'a pane waiting for its usage reset keeps saying so');
+  const off = B.pauseMark(B.buildTask(pane('p1', 'unknown', { statusSince: NOW }), NOW), { at });
+  eq([off.keep, off.task.word], [false, 'Status unknown'], 'a status Mako can\'t read (reporting off) says so, not paused');
+  const missed = B.pauseMark(B.buildTask(pane('p1', 'turn ended', { statusSince: NOW, lastWorkingAt: NOW - MIN / 2 }), NOW), { at });
+  eq([missed.keep, missed.task.word], [false, 'Turn ended'], 'a turn Blue started after the Pause while the brain tab was hidden (seen only by lastWorkingAt): the mark goes');
+  const before = B.pauseMark(B.buildTask(pane('p1', 'turn ended', { statusSince: NOW, lastWorkingAt: NOW - 5 * MIN }), NOW), { at });
+  eq([before.keep, before.task.word], [true, B.PAUSED_WORD], 'the paused turn itself started before the Pause: "Paused by you"');
+  const w2 = B.buildTask(pane('p9', 'working', { lastOutputAt: NOW - 30 * MIN }), NOW);
+  eq(B.keysForAction('pause', w2, ''), { ok: true, keys: '\u001b' }, 'Pause sends Esc to a pane stalled while still running');
+  eq(B.keysForAction('pause', B.buildTask(pane('p9', 'failed', { failedTries: 5 }), NOW), ''), { ok: false, reason: 'not-working-pause' }, 'and nothing to one stalled on failed tries whose turn ended on an error (#772)');
   const held = B.pauseMark(B.buildTask(pane('p1', 'idle', { held: true }), NOW), { at });
   eq([held.keep, held.task.state], [true, 'held'], 'a task held by Blue stays held');
   eq(B.pauseMark(Object.assign({}, w, { state: 'exited' }), { at }).keep, false, 'a closed pane: the mark goes');
@@ -1132,7 +1153,7 @@ process.stdout.write('\nDOM: the In-focus Pause sends Esc only on Blue\'s own cl
     pauseBtn().userClick();
   }, () => {
     eq(sent, [['w1', '\u001b']], 'Blue\'s own click on Pause sends one Esc to that pane only');
-    assert(/^Pause sent to Build the stage \(Esc requested; nothing was killed\)/.test(byId(host, 'makoStageFindStatus').textContent), 'the notice says what was sent, and that nothing was killed');
+    assert(/^Esc requested for Build the stage \(Pause; nothing was killed\); check that it stopped\./.test(byId(host, 'makoStageFindStatus').textContent), 'the notice says what was requested, that nothing was killed, and to check it stopped');
     assert(logs.some((l) => /Pause: Esc requested for w1 by Blue's click/.test(l)), 'and it is logged');
     eq([word('w1'), word('w2')], [B.PAUSE_SENT_WORD, 'Working'], 'its node says "Pause sent" at once; the other pane is untouched');
     t = NOW + MIN;
@@ -1155,6 +1176,48 @@ process.stdout.write('\nDOM: the In-focus Pause sends Esc only on Blue\'s own cl
     live.w1 = pane('w1', 'turn ended', { title: 'Build the stage', statusSince: t });
     stage.update(Object.values(live));
     eq(word('w1'), 'Turn ended', 'and its next end is a plain Turn ended (the mark went with the new turn)');
+  });
+}
+
+process.stdout.write('\nDOM: a Pause whose write fails leaves no mark; a mark goes with its pane\n');
+for (const how of ['refused', 'rejected']) {
+  const host = new Node('div');
+  const live = { w1: pane('w1', 'working', { title: 'Build the stage' }) };
+  const stage = B.createBrainStage({
+    doc, host, now: () => NOW, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: () => (how === 'refused' ? Promise.resolve({ ok: false, reason: 'protected' }) : Promise.reject(new Error('boom'))),
+    onOpenPane: () => {},
+  });
+  stage.update(Object.values(live));
+  host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'w1')[0].click();
+  byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'pause')[0].userClick();
+  await_(() => {
+    assert(/^Not sent: /.test(byId(host, 'makoStageFindStatus').textContent), `a Pause whose write was ${how} says "Not sent"`);
+    eq(stage.state().tasks[0].word, 'Working', 'and its node still says Working');
+    live.w1 = pane('w1', 'turn ended', { title: 'Build the stage', statusSince: NOW + MIN });
+    stage.update(Object.values(live));
+    eq(stage.state().tasks[0].word, 'Turn ended', 'and its turn\'s end is a plain Turn ended, never "Paused by you"');
+  });
+}
+{
+  const host = new Node('div');
+  let t = NOW;
+  const live = { w1: pane('w1', 'working', { title: 'A' }), w2: pane('w2', 'working', { title: 'B' }) };
+  const stage = B.createBrainStage({
+    doc, host, now: () => t, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: () => Promise.resolve({ ok: true }),
+    onOpenPane: () => {},
+  });
+  stage.update(Object.values(live));
+  host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'w1')[0].click();
+  byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'pause')[0].userClick();
+  await_(() => {
+    stage.update([live.w2]);
+    t = NOW + MIN;
+    stage.update([pane('w1', 'turn ended', { title: 'A', statusSince: t }), live.w2]);
+    eq(stage.state().tasks.find((x) => x.id === 'w1').word, 'Turn ended', 'a pane that left the stage loses its mark: a pane back with that id is never shown paused');
   });
 }
 
