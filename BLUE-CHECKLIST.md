@@ -1369,10 +1369,15 @@ you upgrade (step 8).
     account (step 125), not your own. Approve only what the page asks for Drive.
   - Then open https://claude.ai/code/routines and open each routine and scheduled worker (the
     runner, the PR sweeper, the digest and workers A to F). Check that none lists Google Drive
-    among its connectors; if one does, remove it there. Only Mako's apps pane is meant to use
-    Drive, through its guard (D-152, D-178).
-  - *Done when:* you tell an agent "drive linked, no routine has Drive" (or which routine had it
-    and that you removed it). It ticks this with the date, on your word (an agent can't see your
+    among its connectors; if one does, remove it there. Routines and cloud sessions are outside
+    Mako's reach (D-152); only Mako's apps pane is meant to use Drive, through its guard (D-172).
+  - Then start one new Claude Code cloud session at https://claude.ai/code and look at its
+    connector list. If Google Drive is on there, turn it off for new sessions if claude.ai offers
+    that; if it doesn't, tell an agent, so it is recorded as an open gap and not read as closed.
+  - From then on, when a routine or scheduled worker is made or refilled, its connector list is
+    checked for Google Drive the same way (the main chat that refills it asks you to look).
+  - *Done when:* you tell an agent "drive linked, no routine or new cloud session has Drive" (or
+    which one had it and what you did). It ticks this with the date, on your word (an agent can't see your
     connector or routine settings).
 
 ## From the Mako 1.1 decision sheet (2026-11-16)
