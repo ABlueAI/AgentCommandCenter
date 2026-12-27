@@ -333,6 +333,22 @@ async function main() {
     assert(refusedL2(await t.startL2()), 'and it keeps the taint, since the paste may still be in the box (fail closed)');
   }
   {
+    // Codex's P2 on 0b89221: a queued notice whose wake record the event log refuses typed nothing,
+    // so the taint put on just before it is taken back, as on the direct send.
+    const r = rig({ composerState: 'working', failWakeLog: true });
+    const t = await tier2(r);
+    await r.endTurn(t.a, fence(RECEIPT));
+    await r.count();
+    t.blueAgain(); // Blue speaks while the notice waits, and approves again
+    r.live.get(COMPOSER).state = 'turn_ended';
+    await r.core.onPaneState(COMPOSER, 'turn_ended');
+    await r.core.wakeSettled();
+    const miss = r.events.find((e) => e.type === 'wake_not_delivered');
+    assert(r.notices().length === 0 && miss && miss.code === 'launcher_guard_denied' && miss.lanes.length === 1 && miss.lanes[0].lane_id === 'l1',
+      'a queued notice the event log refuses types nothing and reaches Blue as not delivered, naming its lane');
+    assert((await t.startL2()).ok, 'and it takes its taint back: Blue\'s approval given while it waited still stands');
+  }
+  {
     const r = rig({ stuck: true });
     const t = await tier2(r);
     await r.endTurn(t.a, fence(RECEIPT));

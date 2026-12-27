@@ -948,7 +948,13 @@ function createDispatchCore(deps) {
       const list = c.wakeInFlight || [];
       c.wakeInFlight = null;
       if (res.delivery === 'dropped') { undo(); wakeFail(caller, list, 'dropped', 'the Composer pane ended while the wake notice was queued'); }
-      else if (res.delivery !== 'delivered') wakeFail(caller, list, res.code || 'wake_failed', `the queued wake notice was not delivered (${res.code || res.delivery})`);
+      else if (res.delivery !== 'delivered') {
+        // A wake record the event log refused (launcher_guard_denied, wake-path.js) typed nothing, so
+        // its taint is taken back, as on the direct send (Codex's P2 on 0b89221). Any other failure
+        // may have left the paste in the box, so the taint stays (fail closed).
+        if (res.code === 'launcher_guard_denied') undo();
+        wakeFail(caller, list, res.code || 'wake_failed', `the queued wake notice was not delivered (${res.code || res.delivery})`);
+      }
       await flushWake(caller);
       return res;
     }).catch((e) => { wakeFail(caller, [], 'wake_failed', (e && e.message) || e); return null; });
