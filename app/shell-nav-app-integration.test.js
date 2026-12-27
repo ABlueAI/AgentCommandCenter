@@ -213,7 +213,7 @@ assert(r.settingsFromTopbar === true && r.boxChecked === true, 'the top bar\'s S
 process.stdout.write('\ntop bar: the build mode button at 1280, 1306 and 1600 wide, usage at 95%\n');
 {
   const sizes = (S.buildModeWidth && S.buildModeWidth.sizes) || [];
-  eq(sizes.map((x) => `${x.width}:${x.mode}`), ['1280:full_tilt', '1280:off', '1306:full_tilt', '1306:off', '1600:full_tilt', '1600:off'], 'each width is checked with full tilt and off');
+  eq(sizes.map((x) => `${x.width}:${x.mode}`), ['1280:full_tilt', '1280:off', '1280:full_tilt_next', '1306:full_tilt', '1306:off', '1306:full_tilt_next', '1600:full_tilt', '1600:off', '1600:full_tilt_next'], 'each width is checked with full tilt, off, and full tilt ending next year (the label with its year)');
   for (const x of sizes) {
     const at = `${x.width} wide (inner ${x.innerWidth}), ${x.mode}`;
     assert(x.innerWidth === x.width, `${at}: the window is that wide inside`);
@@ -232,7 +232,7 @@ assert(b.pausedRestored === true && /^Paused since .+\.Resume all$/.test(b.pause
 assert(b.quietBadStoredOff === true && b.quietBadLogged === true, 'an unreadable saved quiet state is off and reported');
 eq(b.usageOnTab, { brain: true, control: true, aquarium: true }, 'the usage chip shows in the shell\'s top bar on every tab');
 eq(b.pausedOnTab, { brain: true, control: true, aquarium: true }, 'the paused banner shows on every tab');
-assert(b.quietDisabled === true, 'the quiet-hours switch stays disabled until S18 and S19 give it its effect');
+assert(b.quietDisabled === false, 'the Quiet hours switch is turned on once Mako has started (worker D item 3b)');
 assert(b.pauseDisabled === false, 'S19: the Pause all switch is on, now that it has its effect');
 eq(b.quietOnTab, { brain: true, control: true, aquarium: true }, 'the quiet-hours banner shows on every tab');
 assert(/^Quiet hours since .+\. Agents keep working\.End now$/.test(b.quietText || ''), 'the quiet banner has End now');
@@ -243,6 +243,9 @@ assert(b.pausedInOld === true && b.quietInOld === true, 'both banners show in th
 assert(b.usageInOldTopbar === true && b.usageBeforeTheme === 'theme-picker', 'the usage chip goes back to its old place in the old top bar');
 assert(b.pausedAfterSyntheticResume === true && b.syntheticResumeLogged === true, '#834: Resume all from page code (el.click()) is refused, logged, and the pause stays (got ' + JSON.stringify([b.pausedAfterSyntheticResume, b.syntheticResumeLogged]) + ')');
 assert(b.quietAfterEnd === false && b.pausedAfterResume === false, 'End now and Blue\'s own click on Resume all clear the banners');
+const qf = b.quietSaveFail || {};
+assert(qf.back === true && qf.quietSince === null && qf.noticeShown === true && /^Quiet hours not turned on: the settings file could not be written/.test(qf.notice || '') && qf.logged === true,
+  'a Quiet hours click whose save fails goes back to off, says so on screen and in Logs (got ' + JSON.stringify(qf) + ')');
 assert((b.saves || []).some((x) => x.uiQuietSince === null) && (b.saves || []).some((x) => x.uiPausedSince === null), 'both states are saved with the settings');
 
 process.stdout.write('\na shell that can\'t start refuses visibly and leaves the old layout untouched\n');
