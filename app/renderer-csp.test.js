@@ -9,6 +9,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { stripComments } = require('./test-helpers/strip-comments');
 
 const RENDERER = path.join(__dirname, 'renderer');
 const INDEX = path.join(RENDERER, 'index.html');
@@ -148,11 +149,11 @@ function rendererFiles(dir, out = []) {
   assert(files.length >= 20, `the scan reads the renderer's own files (${files.length} found, at least 20 expected)`);
   for (const file of files) {
     const raw = fs.readFileSync(file, 'utf8');
-    // Comments may name these elements; only code and markup count. The line-comment strip is
-    // rough (a "//" inside a string can cut the rest of that line), which can only hide a use,
-    // never invent one; the createElement scan of vendor/ below needs no stripping.
+    // Comments may name these elements; only code and markup count. The shared strip keeps strings,
+    // templates and regexes whole, so a "//" or "/*" inside one hides no use (#1011); the
+    // createElement scan of vendor/ below needs no stripping.
     const text = file.endsWith('.js')
-      ? raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')
+      ? stripComments(raw)
       : stripHtmlComments(raw);
     const rel = path.relative(__dirname, file).replace(/\\/g, '/');
     if (/<(iframe|frame|object|embed|form|base)\b/i.test(text)) offenders.push(`${rel}: an <iframe>, <object>, <embed>, <form> or <base> element`);

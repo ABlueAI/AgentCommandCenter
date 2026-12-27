@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripComments } = require('./test-helpers/strip-comments');
 let passed = 0;
 let failed = 0;
 
@@ -34,7 +35,8 @@ test('all app helper launches use the shared process boundary', () => {
     const rel = path.relative(__dirname, file).split(path.sep).join('/');
     // run-tests.js is the test runner (`npm test`), not part of the app: it starts each test file.
     if (rel === 'helper-programs.js' || rel === 'run-tests.js') continue;
-    const source = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
+    // Comments go, strings, templates and regexes stay whole, so a '/*' in one hides no import (#1011).
+    const source = stripComments(fs.readFileSync(file, 'utf8'));
     if (/['"](?:node:)?child_process['"]/.test(source)) direct.push(rel + ' imports child_process');
     if (/['"]@lydell\/node-pty['"]/.test(source) && rel !== 'main.js') direct.push(rel + ' imports node-pty');
     const ptyCalls = source.match(/\bpty\.spawn\s*\(/g) || [];
