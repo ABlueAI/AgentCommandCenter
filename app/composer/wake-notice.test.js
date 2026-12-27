@@ -69,7 +69,9 @@ function rig(opts) {
   let core = null;
   const sendPath = createSendPath({ write, sleep: async (ms) => { clock.t += ms; }, log, confirmMs: 500, pollMs: 250, onNotDelivered: (i) => events.push({ type: 'not_delivered', ...i }), isPaused: () => core.isPaused() });
   // The Composer pane's own write and state (wake-path.js); `noWake` leaves them unwired, as main.js does today.
-  const wake = o.noWake ? null : createWakePath({ write, status: (id) => (id === COMPOSER ? live.get(id) || null : null), sleep: async (ms) => { clock.t += ms; if (o.onWakeSleep) await o.onWakeSleep(core, live); }, log, confirmMs: 500, pollMs: 250,
+  // `failWakeLog` makes the wake record's append fail, as an unwritable event log does.
+  const wakeLog = o.failWakeLog ? { append: (rec) => (rec && rec.kind === 'wake' ? { ok: false, reason: 'disk full' } : log.append(rec)) } : log;
+  const wake = o.noWake ? null : createWakePath({ write, status: (id) => (id === COMPOSER ? live.get(id) || null : null), sleep: async (ms) => { clock.t += ms; if (o.onWakeSleep) await o.onWakeSleep(core, live); }, log: wakeLog, confirmMs: 500, pollMs: 250,
     onNotDelivered: (i) => events.push({ type: 'not_delivered', ...i }), isPaused: () => core.isPaused() });
   core = createDispatchCore({ unguardedAdaptersForTests: true,
     ...(wake ? { wake } : {}),
@@ -208,6 +210,31 @@ async function main() {
     await r.core.onPaneState(COMPOSER, 'turn_ended');
     await r.core.wakeSettled();
     assert(r.notices().length === 2 && r.notices()[1].includes('lane l2'), 'the lane that waited behind it goes in next');
+  }
+
+  process.stdout.write('The notice is recorded in the event log before it is typed (V5, intent first)\n');
+  {
+    const r = rig();
+    const { pane_id: pane } = await started(r);
+    await r.endTurn(pane, fence(RECEIPT));
+    await r.count();
+    const recs = r.records().filter((x) => x.kind === 'wake');
+    assert(r.notices().length === 1 && recs.length === 1 && recs[0].pane_id === COMPOSER && recs[0].text.includes(`lane l1 (pane ${pane}, task task-a)`),
+      'a typed notice leaves one wake record naming the Composer pane and holding the notice');
+  }
+  {
+    const r = rig({ failWakeLog: true });
+    const p = await r.core.handle(COMPOSER, 'propose_plan', PLAN([LANE(), LANE({ lane_id: 'l2', files: ['app/c.js'], tier: 2 })]));
+    r.core.approve({ caller_id: COMPOSER, plan_id: p.ok.plan_id, lane_id: 'l2', kind: 'start' });
+    const a = (await r.core.handle(COMPOSER, 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    await r.core.handle(COMPOSER, 'send_brief', { pane_id: a, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(a, fence(RECEIPT));
+    await r.count();
+    const miss = r.events.find((e) => e.type === 'wake_not_delivered');
+    assert(r.notices().length === 0 && miss && miss.code === 'launcher_guard_denied' && /could not be recorded/.test(miss.reason) && /disk full/.test(miss.reason),
+      'with the event log unwritable, nothing is typed, and Blue is told the notice could not be recorded');
+    assert((await r.core.handle(COMPOSER, 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l2' })).ok, 'a notice refused before any key went in doesn\'t taint the Composer');
   }
 
   process.stdout.write('A Composer pane whose state can\'t be read\n');
@@ -419,6 +446,15 @@ async function main() {
     assert(await codeOf(() => w.adapter.send('c', 'a\u001b[201~b')) === 'invalid_arguments', 'a notice holding a control character (one that could end the paste) is refused');
     assert(await codeOf(() => w.adapter.send('c', 'x'.repeat(4001))) === 'invalid_arguments', 'a notice over 4,000 characters is refused');
     assert(await codeOf(() => w.adapter.send('c', 'hello')) === 'pty_write_failed', 'a failed write is a refusal, never "delivered"');
+    const order = [];
+    const noLog = createWakePath({ ...base, log: { append: (rec) => { order.push(`append ${rec.kind}`); return { ok: false, reason: 'disk full' }; } }, write: () => { order.push('write'); return { ok: true }; }, status: () => null });
+    assert(await codeOf(() => noLog.adapter.send('c', 'hello')) === 'launcher_guard_denied' && !order.includes('write'), 'a notice whose record fails to write is refused, and nothing is typed');
+    const okLog = [];
+    const logged = createWakePath({ ...base, log: { append: (rec) => { okLog.push(`append ${rec.kind}`); return { ok: true, record: rec }; } }, write: () => { okLog.push('write'); return { ok: true }; }, status: () => null });
+    await logged.adapter.send('c', 'hello');
+    assert(okLog.join(',') === 'append wake,write', 'the wake record is written before the paste');
+    const silent = createWakePath({ ...base, log: { append: () => undefined }, write: () => ({ ok: true }), status: () => null });
+    assert(await codeOf(() => silent.adapter.send('c', 'hello')) === 'launcher_guard_denied', 'an event log that gives no answer counts as a failed record');
     assert((await w.adapter.status('other')).state === 'gone', 'no such pane reads as gone, never as sendable');
     const bad = createWakePath({ ...base, write: () => ({ ok: true }), status: () => ({ pane_id: 'c', state: 'dancing' }) });
     assert(await codeOf(() => bad.adapter.status('c')) === 'unknown_pane', 'a malformed status is refused');

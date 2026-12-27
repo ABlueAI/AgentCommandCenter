@@ -43,11 +43,17 @@ process.stdout.write('\nKept equal to contracts.js\n');
 process.stdout.write('\nThe conversation from the event log (V2)\n');
 {
   const entries = C.conversation(FIXTURES.events);
-  eq(entries.map((e) => e.type), ['message', 'worker', 'worker', 'refusal', 'receipt', 'line', 'line', 'line'], 'every fixture record becomes one entry, in order');
+  eq(entries.map((e) => e.type), ['message', 'worker', 'worker', 'refusal', 'receipt', 'line', 'line', 'line', 'line'], 'every fixture record becomes one entry, in order');
   eq([entries[0].from, entries[0].text], ['blue', 'the transcript shows up way after I let go of the key'], 'Blue\'s message is drawn as he wrote it');
   assert(/^Starting lane-1 on opus-5\.5 high, Tier 1$/.test(entries[1].text), 'a start intent names the lane, model, effort and tier');
   assert(/thread_not_sendable/.test(entries[3].text), 'a refusal names its code');
-  eq(entries.slice(5).map((e) => e.text), ['Pause all on (button)', 'Resume all (by phrase)', 'You dropped lane-1 of task-voice-fix'], 'Pause all, Resume all and a drop are lines');
+  eq(entries.slice(5).map((e) => e.text), ['Pause all on (button)', 'Resume all (by phrase)', 'You dropped lane-1 of task-voice-fix', 'Mako told composer-1 that a lane\'s turn ended'], 'Pause all, Resume all, a drop and a wake notice are lines');
+  // S80 part 2c (f): a wake record naming two lanes counts them; one without its pane or text is unreadable.
+  const wakeAt = '2026-12-06T13:00:00Z';
+  const two = C.conversation([{ v: 1, seq: 1, at: wakeAt, kind: 'wake', pane_id: 'composer-1', text: 'Mako wake notice:\n- lane l1 (pane p1, task t): turn ended, done\n- lane l2 (pane p2, task t): turn ended, failed\nRead each lane\'s facts with read_receipt.' }]);
+  eq(two.map((e) => e.text), ['Mako told composer-1 that 2 lanes\' turns ended'], 'a wake notice for two lanes counts them');
+  const badWake = C.conversation([{ v: 1, seq: 1, at: wakeAt, kind: 'wake', text: 'x' }]);
+  eq(badWake.map((e) => e.type), ['unreadable'], 'a wake record without its pane is counted unreadable, never drawn');
   eq(entries[4].receipt_state, 'unreadable', 'an unreadable receipt is its own entry');
   assert(/receipt unreadable \(claims\.0\.certainty/.test(entries[4].text), 'and says why');
 

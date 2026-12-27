@@ -10,6 +10,9 @@
 //   wake.sendPath   send-path.js's createSendPath on the Composer pane's own write
 //   wake.adapter    { send(paneId, text), status(paneId) } for that send path
 //
+// Each notice is recorded in the event log as a `wake` record before any key goes in (V5, intent
+// first); a record that can't be written refuses it with launcher_guard_denied, nothing typed.
+//
 // deps:
 //   write(paneId, data)   types into the Composer pane: { ok: true } or { ok: false, reason }
 //                         (true and false are taken too)
@@ -41,6 +44,11 @@ function createWakePath(deps) {
     async send(paneId, text) {
       if (typeof text !== 'string' || !text || text.length > MAX_CHARS) throw new WakeError('invalid_arguments', `a wake notice is 1 to ${MAX_CHARS} characters`);
       if (TYPED_CONTROL.test(text)) throw new WakeError('invalid_arguments', 'a wake notice holds a control character');
+      // V5, intent first (Codex's P2 on 3c2ce99): the notice is recorded before any key goes in, and
+      // a record that can't be written refuses the notice, as the lanes' adapter refuses a brief.
+      let rec;
+      try { rec = d.log.append({ kind: 'wake', pane_id: paneId, text }); } catch (e) { rec = { ok: false, reason: (e && e.message) || String(e) }; }
+      if (!rec || rec.ok !== true) throw new WakeError('launcher_guard_denied', `nothing was typed: the wake notice could not be recorded in the event log (${(rec && rec.reason) || 'no answer from the event log'})`);
       let res;
       try { res = d.write(paneId, PASTE_START + text + PASTE_END + '\r'); } catch (e) {
         throw new WakeError('pty_write_failed', `the write to the Composer pane failed: ${(e && e.message) || e}`);

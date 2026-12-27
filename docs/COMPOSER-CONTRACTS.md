@@ -143,6 +143,7 @@ file), `at` and `kind`:
 | `message` | `from` (`blue` or `composer`), `text` (8,000): the drawn conversation (V2) |
 | `pause`, `resume` | `by` (`button` or `phrase`) |
 | `drop` (S76) | `task_id`, `lane_id`, `by: "blue"`: Blue dropped the task from the recovery card |
+| `wake` (S80 part 2c (f)) | `pane_id` (the Composer pane), `text` (up to 4000 characters): Mako's wake notice, recorded before it is typed |
 
 S76 added the optional fields and the `drop` kind, all within version 1 (no existing record
 changes meaning). `session_id` is a lower-case UUID: a Claude start mints it before the launch and
@@ -629,6 +630,11 @@ facts can't be read says the lane is held for Blue. Never the receipt's words. T
 field (V14 item 2) is not in the receipt schema yet, so the notice doesn't carry it. A notice is
 worker-origin input: once typed or queued, it sets S77's taint (as `read_receipt` does), so its turn
 can't start or raise anything above Tier 1 without Blue.
+
+Each notice is recorded first (V5, intent first): wake-path.js appends a `wake` record (the
+Composer pane's id and the notice) before any key goes in, and if the event log can't write it, the
+notice is refused `launcher_guard_denied` with nothing typed and the taint taken back. The brain
+tab draws that record as one line ("Mako told <pane> that a lane's turn ended").
 
 A notice that can't go in reaches Blue as `onEvent({ type: 'wake_not_delivered', caller_id, lanes,
 code, reason })`; nothing is retried in a loop. Until the app passes the Composer pane's own write

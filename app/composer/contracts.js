@@ -374,7 +374,7 @@ function parseReceiptMessage(message) {
 // The event log (V5): one JSON object per line (JSON Lines), append only, written before the side
 // effect it records (intent first). S76 writes and reads it; this is the record format.
 
-const EVENT_KINDS = ['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume', 'drop'];
+const EVENT_KINDS = ['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume', 'drop', 'wake'];
 // The eight tool names, in the spec's order; TOOLS below must list exactly these (tested).
 const TOOL_NAME_LIST = ['propose_plan', 'start_pane', 'send_brief', 'read_status', 'wait', 'interrupt', 'pause_all', 'read_receipt'];
 const EventBase = {
@@ -442,6 +442,10 @@ const EventRecord = z.discriminatedUnion('kind', [
   // S76: Blue dropped a task from the "this was running when Mako stopped" card. It names the task
   // and lane, not a pane, because a task that never started has no pane.
   z.strictObject({ ...EventBase, kind: z.literal('drop'), task_id: Id, lane_id: Id, by: z.literal('blue') }),
+  // S80 part 2c (f), V14 item 1: Mako's wake notice, recorded before it is typed into the Composer
+  // pane (intent first). pane_id is the Composer pane; text is the notice, Mako's own words built
+  // from checked fields (wake-path.js MAX_CHARS).
+  z.strictObject({ ...EventBase, kind: z.literal('wake'), pane_id: Id, text: typed(Text(4000)) }),
 ]);
 
 // ---------------------------------------------------------------------------------------------

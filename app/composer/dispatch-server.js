@@ -909,7 +909,8 @@ function createDispatchCore(deps) {
       if (e && e.code === 'paused') { undo(); c.wakes.unshift(...list); return null; }
       // Refused before any key went in (the pane's state can't be read, is gone or not sendable):
       // the taint is taken back. Any other failure may have left the paste in the box, so it stays.
-      if (e && e.code === 'thread_not_sendable') undo();
+      // A wake record the event log refused (launcher_guard_denied, wake-path.js) also typed nothing.
+      if (e && (e.code === 'thread_not_sendable' || e.code === 'launcher_guard_denied')) undo();
       wakeFail(caller, list, (e && e.code) || 'wake_failed', (e && e.message) || e);
       return null;
     }
