@@ -638,6 +638,8 @@ async function scenarioPauseAll() {
     out.kills = ipc.kills.slice();
     out.banner = await run(`window.__t.shown('#makoPausedBanner')`);
     out.logged = await run(`window.__t.log().includes('Esc requested for 1 working pane(s)') && window.__t.log().includes('nothing killed')`);
+    // A pane waiting on Blue is named in Logs, not silently left alone (pause-all.js WAITING).
+    out.waitingLogged = await run(`window.__t.log().includes(${JSON.stringify('(1 waiting on you: ' + waiting + ')')})`);
     const before = ipc.ptyStart;
     const reservesBefore = ipc.reserves;
     await run(`(async () => { document.getElementById('newTermShell').click(); await window.__t.sleep(200); })()`);

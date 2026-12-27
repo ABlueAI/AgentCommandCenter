@@ -345,6 +345,23 @@ function fixture(over = {}) {
   throwsBrain(() => brain.citedSteps('checklist steps 10 to 90'), /longer than 30/, 'a range too long to expand fails instead of packing its two ends');
   const ranged = fixture({ plan: PLAN.replace('### S02 details', '### S01 to S03 details') });
   assert(brain.pack(ranged, 'row', 'S02').includes('### S01 to S03 details'), 'a details heading naming a range packs with each row in it');
+
+  // Row IDs past S99: S100 parses, briefs, packs and sorts after S99, not after S10.
+  assert(JSON.stringify(brain.citedRows('S100, S11, S99 and S10')) === '["S10","S11","S99","S100"]', 'cited rows sort by number, so S100 comes after S99');
+  assert(JSON.stringify(brain.citedRows('S98 to S101')) === '["S98","S99","S100","S101"]', 'a row range crossing S99 expands to S100 and S101');
+  assert(JSON.stringify(brain.citedRows('S010 and S1000')) === '[]', 'a leading-zero or four-digit ID is not read as a row');
+  const PLAN100 = PLAN.replace('| S03 | **Other.**', '| S99 | **Ninety-nine.** Per D-101. | x | Medium | cloud | S02 | READY |\n| S100 | **Hundred.** Needs S99 and checklist step 7. | x | Medium | cloud | S99 | READY |\n| S03 | **Other.**')
+    .replace('### S02 details', '### S100 details\n\nThe hundredth row, per D-101.\n\n### S99 to S101 details\n\nA range past S99.\n\n### S02 details');
+  const c100 = fixture({ plan: PLAN100 });
+  assert(brain.check(c100).length === 0, `a plan with an S100 row checks clean${brain.check(c100).length ? ': ' + brain.check(c100).join('; ') : ''}`);
+  const b100 = brain.brief(c100);
+  assert(b100.includes('- S100 · READY · Hundred · needs S99'), 'the brief lists an S100 row');
+  const p100 = brain.pack(c100, 'row', 'S100');
+  assert(/\| S100 \| \*\*Hundred\.\*\*/.test(p100) && p100.includes('### S100 details') && p100.includes('### S99 to S101 details'), 'pack row S100 gives its row, its own details and a range heading that holds it');
+  assert(p100.includes('| **D-101: a thing.** Detail. | "yes" |') && p100.includes('- [ ] **7. Do a thing.**'), 'an S100 row\'s cited decision and step resolve');
+  const p99 = brain.pack(c100, 'row', 'S99');
+  assert(p99.split('\n-----')[1].startsWith(' docs/PLAN-1.1.md § "Month one" lines 13-13 @ abc123\n| S99 | **Ninety-nine.**') && p99.includes('### S99 to S101 details'), 'S99\'s pack starts with its own row (not S100\'s) and holds the range heading');
+  throwsBrain(() => fixture({ plan: PLAN.replace('| S03 | **Other.**', '| S010 | **Bad.**') }), /bad session id "S010"/, 'a three-digit ID with a leading zero still fails the plan parse');
   throwsBrain(() => fixture({ plan: PLAN + '\n## Other\n\n| S02 | again |\n' }), /row ID S02 appears at lines 12 and/, 'a row ID in two tables fails');
   const dup = fixture({ checklist: CHECKLIST + '- [ ] **8. A second step 8.** New.\n' });
   assert(dup.steps.get(8).state === 'open' && brain.check(dup).some((x) => /step number 8 is used by more than one entry/.test(x)), 'a duplicate step number keeps an open entry open and fails check');
