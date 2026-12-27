@@ -30,7 +30,7 @@
 //                        never to the Composer, and its Logs line names the code only
 //
 // Nothing here runs at Mako's start-up: main.js calls start() only when the Composer pane is about to
-// start, which waits for #733's launch line (#839's TLDR). A build that fails is named in status() and
+// start: composer-pane.js (S80 part 2c; #733 merged without a launch line). A build that fails is named in status() and
 // in the log, and the next start() tries the build again; there is no retry loop of its own.
 //
 // deps (each the app's; the tests pass fakes):
