@@ -90,7 +90,9 @@
 // repository's own `.git` file or `include.path` names; see the git-alias notes below for what it
 // does read), scripts that build commands from output, wrappers that take unrecognized options
 // (`timeout 60 git push` hides the push), a Bash `git $x` whose subcommand is a variable (PowerShell's
-// word scan refuses that form),
+// word scan refuses that form), a Bash command
+// name built from an expansion whose guarded words are expansions too (`$G $P create`; one whose
+// arguments are gh's or a push is read as gh or git, issue #855) or written as a glob (`g?`),
 // `pwsh -EncodedCommand`, `pwsh -File` and a script piped into
 // pwsh's standard input, in PowerShell a guarded command whose words appear only as fragments
 // (`'g' + 'it'`, `[char]103`, base64; whole words held in a variable or an array, as in `gh @a`,
@@ -132,6 +134,8 @@ function scanWork() {
     // push found only by the text or word scan, or a git call whose subcommand is a variable; a push
     // whose own environment assignments could change what git reads.
     dirChanges: 0, unreadPush: false, wordScanPush: false, dynamicGit: false, pushEnv: false,
+    // Bash commands whose program name is built from an expansion (issue #855; scanCommand).
+    dynamicPrograms: 0,
   };
 }
 
@@ -396,6 +400,9 @@ function classifyGitAlias(rest, j, before, depth, work) {
 }
 // gh flags that take a separate value, before or after `pr`.
 const GH_VALUE_OPTS = new Set(['-R', '--repo', '--hostname']);
+// A program word bash may expand into another name: `$x`, `${x}`, `$(...)` (kept as `$()`), a
+// backtick substitution (kept as two backticks), `{a,b}` and `[...]` (issue #855).
+const DYNAMIC_PROGRAM = /[$`{}[\]]/;
 const SEPARATORS = new Set([';', '&', '|', '\n', '\r', '(', ')']);
 
 // Heredocs (`cat <<'EOF'` ... `EOF`): their bodies are data, not commands, and may hold unbalanced
@@ -1231,6 +1238,18 @@ function classifySimpleCommand(words, depth, mode, work) {
   const prog = programName(words[i]);
   const rest = words.slice(i + 1);
 
+  // Issue #855: bash can build a program's name from an expansion (a variable, a `$(...)` or backtick
+  // substitution, a brace or bracket pattern), so the name here is not the one bash runs. Such a
+  // command is read as gh when its arguments are gh's (`pr create`, `api ...`) and as git when they
+  // are a push, and the whole script also gets the expansion text scan (scanCommand). Fail-closed: an
+  // honest `"$TOOL" pr create` gets the login check, and `"$X" push ...` has its destination checked.
+  if (mode === 'bash' && DYNAMIC_PROGRAM.test(words[i])) {
+    work.dynamicPrograms++;
+    const hits = [classifySimpleCommand(['gh', ...rest], depth, 'bash', work)];
+    if (rest[skipOptions(rest, 0, GIT_VALUE_OPTS)] === 'push') hits.push(classifySimpleCommand(['git', ...rest], depth, 'bash', work));
+    return pickHit(hits.filter(Boolean));
+  }
+
   // A directory change: a push later in the same command may run somewhere else (decide checks it).
   if (DIR_COMMANDS.has(prog)) { work.dirChanges++; return null; }
   if (prog === 'wsl') {
@@ -1410,6 +1429,25 @@ function psWordScan(text) {
   return hits.map((h) => h + PS_WORDS_NOTE);
 }
 
+// Three readings of a Bash script for the text scan (issue #855): every expansion taken out, with
+// braces, brackets and commas dropped (`g${x}h` and `{g,}h` read as `gh`); every expansion read as a
+// space (`gh${IFS}pr` reads as `gh pr`); and every expansion character read as a space (`$(echo gh)`
+// reads as ` echo gh `). Quotes and backslashes are dropped from all three. Each pattern stops at the
+// next character it can't hold, so the readings are linear in the text. Like the unclosed-quote text
+// scan, it may over-match: text in quotes that names a review or merge command, in a script whose
+// program name is an expansion, is blocked under every login.
+const EXPANSION = /\$\{[^{}]*\}|\$\([^()]*\)|`[^`]*`|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9#?*@!$-]/g;
+function expansionReadings(text, work) {
+  charge(work, 3 * text.length);
+  const joined = text.replace(/\\\n/g, '');
+  const unquoted = (t) => t.replace(/['"\\]/g, '');
+  return [
+    unquoted(joined.replace(EXPANSION, '').replace(/[{}[\],]/g, '')),
+    unquoted(joined.replace(EXPANSION, ' ')),
+    unquoted(joined.replace(/[$`{}()[\],]/g, ' ')),
+  ];
+}
+
 // The guarded command in a command line (a review or merge command first, else the first
 // login-dependent one), or null. `mode` is 'bash' (the Bash tool) or 'ps' (the PowerShell tool).
 // Never touches the network; when decide() sets the alias lookup, it may start a local
@@ -1422,6 +1460,7 @@ function scanCommand(command, depth, mode, work) {
   if (depth === 0 && !work.aliasNames) work.aliasNames = scriptAliasNames(script);
   const ctx = scanContext(work);
   const hits = [];
+  const dynamicBefore = work.dynamicPrograms;
   const split = mode === 'ps' ? splitPowerShell : splitCommands;
   for (const words of split(script, depth, ctx)) {
     const hit = classifySimpleCommand(words, work.depths.get(words), mode, work);
@@ -1433,6 +1472,12 @@ function scanCommand(command, depth, mode, work) {
   // For PowerShell, a backtick line continuation is joined first (`git `<newline>`push`).
   if (ctx.unbalanced) {
     for (const hit of rawScanAll(mode === 'ps' ? script.replace(/`\n/g, ' ') : script, work)) hits.push(hit);
+  }
+  // Issue #855: a program name built from an expansion may join or split a guarded command's words
+  // (`g${x}h`, `gh${IFS}pr${IFS}create`), so the text scan also reads the script with every expansion
+  // taken out and with every expansion character read as a space.
+  if (mode === 'bash' && work.dynamicPrograms > dynamicBefore) {
+    for (const text of expansionReadings(script, work)) hits.push(...rawScanAll(text, work));
   }
   // PowerShell, fail-closed: the words of a guarded command anywhere in the script (psWordScan) get the
   // login check, after every hit above, so a review or merge command found above still wins.

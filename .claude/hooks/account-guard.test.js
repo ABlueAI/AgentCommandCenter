@@ -1781,5 +1781,66 @@ assert(fs.existsSync(path.join(REPO_ROOT, '.claude', 'hooks', 'account-guard.js'
     "the known-gaps list doesn't name `gh -R x api`, which the hook reads (issue #271)");
 }
 
+// Issue #855 (security, CRITICAL; title and severity only in public text). A Bash program name built
+// from an expansion is read as gh or git by its arguments, and the script gets the expansion text
+// scan. Every case ends in `; fi`, a syntax error, so bash refuses to run the line (checked below
+// where bash is on PATH); the guard reads it as it would the line without it.
+{
+  const built = [
+    ['G=gh; $G pr create; fi', 'gh pr create'],
+    ['"$G" pr merge 5; fi', 'gh pr merge'],
+    ['g${x}h pr create; fi', 'gh pr create'],
+    ['$(echo gh) pr ready 3; fi', 'gh pr ready'],
+    ['`echo gh` api -X PUT repos/o/r/pulls/1/merge; fi', 'gh api merge'],
+    ['{gh,} pr review 5 --approve; fi', 'gh pr review'],
+    ['/usr/bin/g[h] pr create; fi', 'gh pr create'],
+    ['$GH -R o/r pr create; fi', 'gh pr create'],
+    ['env $G pr create; fi', 'gh pr create'],
+    ['$(echo git) push origin HEAD; fi', 'git push'],
+    ['gh${IFS}pr${IFS}create; fi', 'gh pr create'],
+    ['gh$IFS"pr"$IFS"merge" 5; fi', 'gh pr merge'],
+    ['git${IFS}push${IFS}origin${IFS}HEAD; fi', 'git push'],
+  ];
+  for (const [cmd, want] of built) {
+    assert(guard.findGuardedCommand(cmd) === want, `#855: ${JSON.stringify(cmd)} -> ${want}`);
+  }
+  // A push found this way keeps its destination: one to main is refused under an agent login.
+  {
+    const r = guard.decide({ tool_name: 'Bash', tool_input: { command: '$(echo git) push origin main; fi' } },
+      () => ({ login: 'ABlueAgent' }), { git: () => ({ error: 'no git in this test' }), openPulls: () => [] });
+    assert(r.exitCode === 2, `#855: a push to main by a built program name is refused under an agent login (${r.stderr})`);
+  }
+  // Under Blue's login, a built gh name is blocked like the plain one.
+  {
+    const r = guard.decide({ tool_name: 'Bash', tool_input: { command: 'G=gh; $G pr create; fi' } }, () => ({ login: 'ABlueAI' }));
+    assert(r.exitCode === 2 && r.stderr.includes('gh pr create'), '#855: a built gh name is blocked under ABlueAI');
+  }
+  // Honest commands with an expanded program name and no guarded words are left alone.
+  const honest = [
+    '"$NODE" a.js --flag', '$(npm bin)/eslint .', '[ -f a ] && ls', 'x=$(echo hi); echo $x',
+    '"$TOOL" build && echo done', '$EDITOR notes.md', '"$X" status',
+  ];
+  for (const cmd of honest) {
+    assert(guard.findGuardedCommand(cmd) === null, `#855: ${JSON.stringify(cmd)} -> not guarded`);
+  }
+  // A long run of unclosed expansions is read in linear time.
+  {
+    const t0 = Date.now();
+    guard.findGuardedCommand('$X ' + '${('.repeat(20000) + '`'.repeat(20001));
+    assert(Date.now() - t0 < 5000, `#855: the expansion readings stay linear (${Date.now() - t0} ms)`);
+  }
+  // Bash refuses every case above: with stub functions named gh and git, none of them runs.
+  const bash = process.platform === 'win32' ? null : spawnSync('bash', ['--version'], { encoding: 'utf8' });
+  if (bash && bash.status === 0) {
+    const stub = 'gh(){ echo "RAN gh $*"; }; git(){ echo "RAN git $*"; }; ';
+    for (const [cmd] of built) {
+      const r = spawnSync('bash', ['-c', stub + cmd], { encoding: 'utf8', timeout: 10000 });
+      assert(r.status !== 0 && !(r.stdout || '').includes('RAN'), `#855: bash refuses to run ${JSON.stringify(cmd)} (status ${r.status})`);
+    }
+  } else {
+    process.stdout.write('  - #855: no bash on PATH (or Windows), the bash refusal check is skipped\n');
+  }
+}
+
 process.stdout.write(`\naccount-guard: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
