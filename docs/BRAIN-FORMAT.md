@@ -104,9 +104,13 @@ allowed (`no-topic`), it has no fact (`no-facts`), or a fact in it is incomplete
 
 `node scripts/brain-check.js <brain folder>` reads every `.md` file under the folder (names that
 start with `.`, such as Obsidian's `.obsidian/`, are skipped) and prints
-the counts (read, filed, unfiled), each unfiled note as `unfiled: <reason>` with its path, each fact
+the counts (read, filed, unfiled, loose), each unfiled note as `unfiled: <reason>` with its path, each fact
 without a source, a date or a trust tier with its path and line, and the core's size. It never
-prints a note's text or a fact. `--counts` prints only the counts, which is what S89's PR gives;
+prints a note's text or a fact. A **loose** note is a readable page that is not a brain note (no
+front matter, front matter left open, or another `type`) and sits outside `Core/`, `Archive/` and
+`Unfiled/`, such as a page Blue kept in the brain folder before any pass: it is Blue's own, so it is
+counted and listed apart (`loose (not a brain note, outside Core, Archive and Unfiled): <path>`) and never counted as unfiled. The same page anywhere inside one
+of the pass's three folders, at any depth, stays unfiled. `--counts` prints only the counts, which is what S89's PR gives;
 `--json` prints the same as JSON. It exits 1 when any note is unfiled or any fact is incomplete, 2
 when it can't read the folder.
 
@@ -125,6 +129,10 @@ gives at least as many answers that are right and cite a source.
 - **Before (plain search):** every line of every note in the vault that holds a search term is a
   candidate, ranked by how many terms it holds, then newest first (the day in the note's file
   name, else its `date` or `created`); the best line is the answer and its note is the source.
+  When the brain folder sits inside the vault, as on Blue's PC, the pass's own notes in it are left
+  out of this search and counted ("in the brain folder left out"), so the before score is never fed
+  by the brain it is measured against; a loose note there stays in, since it was in the vault
+  before the pass. A page there that can't be read counts as skipped, not left out. A brain folder that is the vault itself, or holds it, stops the run (exit 2).
 - **After (the brain):** every fact in a note the checker files, true on the run's day
   (`valid_at` on or before it, and no `invalid_at`, or one after it; `--today` sets the day), is a
   candidate, ranked the same way; the best fact is the answer and its own `source` is the source.
