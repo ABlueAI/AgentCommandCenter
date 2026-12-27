@@ -27,6 +27,13 @@ const OFF_ENV = Object.freeze({ [OFF_ENV_KEY]: 'false' });
 const OFF_SETTINGS = Object.freeze({ disableClaudeAiConnectors: true, syncClaudeAiPlugins: false });
 const STRICT_FLAG = '--strict-mcp-config';
 const OFF_FLAGS = Object.freeze([STRICT_FLAG]);
+// Codex's own connected apps ("apps", ChatGPT's connectors in Codex) are off in every Codex launch
+// Mako makes: a Codex pane (app/main.js buildAgentCommand) and a Codex review lane
+// (app/composer/codex-review.js). `features.apps` is a key in Codex's `[features]` table; it is
+// named in the feature list built into Codex 0.180.0 (its linux-x64 npm package, read 2026-12-27;
+// OpenAI's docs site could not be opened from that cloud session). A `--config` override on the
+// command line wins over Blue's config.toml.
+const CODEX_APPS_OFF_ARGS = Object.freeze(['--config', 'features.apps=false']);
 
 // The oldest Claude Code the apps pane runs on. Blue's PC, 2026-12-22: 2.1.355 honoured the switches;
 // the main chat's design named 2.1.352. It is 2.1.357 because the deny list below drops four tool
@@ -241,6 +248,7 @@ module.exports = {
   APPS_PANE_RETIRED,
   APPS_PANE_SETTINGS,
   APPS_PANE_TOOLS,
+  CODEX_APPS_OFF_ARGS,
   ConnectorLaunchError,
   GUARD_MATCHER,
   MIN_CLAUDE_VERSION,

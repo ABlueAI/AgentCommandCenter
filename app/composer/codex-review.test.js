@@ -67,9 +67,9 @@ async function main() {
   process.stdout.write('\nThe launch line\n');
   {
     const { argv, command } = cr.reviewCommand(CMD());
-    assert(JSON.stringify(argv.slice(0, 9)) === JSON.stringify(['exec', '--sandbox', 'read-only', '--model', 'gpt-5.5', '--config', 'model_reasoning_effort=high', '--output-last-message', WIN.out]),
+    assert(JSON.stringify(argv.slice(0, 11)) === JSON.stringify(['exec', '--sandbox', 'read-only', '--config', 'features.apps=false', '--model', 'gpt-5.5', '--config', 'model_reasoning_effort=high', '--output-last-message', WIN.out]),
       'codex exec --sandbox read-only --model --config effort --output-last-message <file>');
-    assert(argv[9] === `Read the review brief in the file ${WIN.brief} and follow it. It is your whole task: review only, change nothing.`, 'the prompt is a fixed sentence naming the brief file');
+    assert(argv[11] === `Read the review brief in the file ${WIN.brief} and follow it. It is your whole task: review only, change nothing.`, 'the prompt is a fixed sentence naming the brief file');
     assert(command === `try { & 'codex' ${argv.map((a) => `'${a}'`).join(' ')} } finally { Set-Content -LiteralPath '${WIN.exit}.tmp' -Value $LASTEXITCODE -Encoding ascii -NoNewline; Move-Item -LiteralPath '${WIN.exit}.tmp' -Destination '${WIN.exit}' -Force }`,
       'the PowerShell line runs codex with single-quoted literals, then, in finally, writes its exit code to a temporary file and moves it into place');
     const short = 'C:\\PROGRA~2\\Mako\\r\\run-1\\';
@@ -871,7 +871,7 @@ async function main() {
     fs.writeFileSync(path.join(stubDir, 'codex.cmd'), `@echo off\r\n"${process.execPath}" "%~dp0stub.js" %*\r\nexit /b %ERRORLEVEL%\r\n`);
     const a = runLine(fresh(), `${stubDir};${sys32}`);
     const args = JSON.parse(fs.readFileSync(path.join(stubDir, 'args.json'), 'utf8'));
-    const want = ['exec', '--sandbox', 'read-only', '--model', 'gpt-5.5', '--config', 'model_reasoning_effort=high', '--output-last-message', a.files.output_file,
+    const want = ['exec', '--sandbox', 'read-only', '--config', 'features.apps=false', '--model', 'gpt-5.5', '--config', 'model_reasoning_effort=high', '--output-last-message', a.files.output_file,
       `Read the review brief in the file ${a.files.brief_file} and follow it. It is your whole task: review only, change nothing.`];
     assert(JSON.stringify(args) === JSON.stringify(want), `codex gets the flags and one intact prompt argument (got ${JSON.stringify(args)})`);
     assert(fs.readFileSync(a.files.exit_file, 'utf8').trim() === '3' && !fs.existsSync(a.files.exit_file + '.tmp'), 'the exit file holds codex\'s exit code 3, moved into place');

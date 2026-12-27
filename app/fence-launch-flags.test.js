@@ -130,8 +130,11 @@ test('S96: every Claude launch the builder makes has apps off, and one without t
       assert.throws(() => build({}, launch, null, missing), /apps-off settings missing/, `${launch.role || launch.cli}: no apps-off definition refuses`);
     }
   }
-  // A Codex, Gemini or shell pane starts no Claude Code, so it gets no Claude flags at all.
-  assert.equal(build({ cli: 'codex' }, { kind: 'cli', cli: 'codex' }, null, null), 'codex');
+  // A Codex, Gemini or shell pane starts no Claude Code, so it gets no Claude flags at all. A Codex
+  // pane starts with Codex's own connected apps off (#750 follow-up: "apps off everywhere").
+  assert.equal(build({ cli: 'codex' }, { kind: 'cli', cli: 'codex' }, null, null), "codex --config 'features.apps=false'");
+  assert.equal(build({ cli: 'codex' }, undefined, null, null), "codex --config 'features.apps=false'", 'the legacy no-classification Codex call too');
+  assert.equal(build({ agent: 'gemini' }, undefined, null, null), undefined, 'an unknown CLI is still a plain shell');
   assert.equal(build({}, { kind: 'shell' }, null, null), undefined);
   // The legacy no-classification call (unit callers only) still adds the strict flag.
   assert.ok(build({ cli: 'claude' }, null, null, null).includes(' --strict-mcp-config'));
