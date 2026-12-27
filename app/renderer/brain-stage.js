@@ -573,7 +573,8 @@
    *         readPane(paneId) -> the pane's input for buildTask now (checked at every click),
    *         onOpenPr(paneId) -> Promise<{ok, reason?, number?}> (optional: the finished card's Open PR),
    *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows"),
-   *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one) }
+   *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one),
+   *         onOpenReadyPr(number) (optional: a "Ready to merge" row opens that PR on GitHub) }
    * Returns { update(inputs), find(query), focusFind(), focusTask(id), state() }.
    */
   function refusal(kind) { const e = new Error(`brain-stage: ${kind}`); e.kind = kind; return e; }
@@ -686,6 +687,7 @@
 
   // S18: the right panel's helpers.
   const MERGES_SHOWN = 5;
+  const READY_SHOWN = MERGES_SHOWN; // S18: the marked-ready list shows as many before "Show all"
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const pad2 = (n) => String(n).padStart(2, '0');
   function localDay(ms) { const t = new Date(ms); return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`; }
@@ -739,7 +741,23 @@
     }
     const merges = { ok: m.ok, total: m.total, items, sources };
     if (!m.ok) merges.reason = textOk(m.reason, 80) ? m.reason : 'merges-not-read';
-    return { brief, merges };
+    // The PRs ready to merge (brain-ready.js), when main sent them; a malformed list refuses the
+    // whole answer, as a malformed brief or merge list does.
+    let ready = null;
+    if (data.ready !== undefined) {
+      const r = data.ready;
+      if (!r || typeof r.ok !== 'boolean' || !Number.isInteger(r.total) || r.total < 0 || !Array.isArray(r.items) || r.items.length > 100 || r.items.length > r.total) return null;
+      if (r.at !== null && typeof r.at !== 'string') return null;
+      if (r.ok && typeof r.at !== 'string') return null; // a good read always says when
+      const rItems = [];
+      for (const it of r.items) {
+        if (!it || !Number.isInteger(it.number) || it.number <= 0 || !textOk(it.title, 400)) return null;
+        rItems.push({ number: it.number, title: it.title });
+      }
+      ready = { ok: r.ok, at: r.at, total: r.total, items: rItems };
+      if (!r.ok) ready.reason = textOk(r.reason, 80) ? r.reason : 'ready-not-read';
+    }
+    return { brief, merges, ready };
   }
 
   function createBrainStage(deps) {
@@ -758,7 +776,7 @@
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
-      briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
+      briefOpen: false, mergesOpen: false, readyOpen: false, // S18: the "show the rest" toggles, kept across redraws
       // S18: Peek (drawPeek): the task it shows, its last read, its log-once flag, and "show the newest line".
       peekId: null, peekAt: null, peekLogged: false, peekPin: false,
     };
@@ -1197,6 +1215,7 @@
           right.appendChild(b);
         }
       }
+      renderReady();
       // S84: the morning brief's and evening summary's states (done, late, failed, missed).
       right.appendChild(h(doc, 'p', 'mk-overline', 'Brief and summary'));
       const daily = h(doc, 'ul', 'mk-props', null, { id: 'makoRightNowDaily' });
@@ -1302,6 +1321,56 @@
     function missingToday(box) {
       if (!pastBriefTime()) return;
       box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Today's brief is missing: no note for ${localDay(now())} in Mako/Briefs, and it is past 7:30.`, { id: 'makoBriefMissing' }));
+    }
+
+    // S18: the PRs ready to merge, with links (brief 4.1 item 7), from brain-ready.js: PR state and
+    // labels only, the same count as the evening summary, so the TLDR's READY TO MERGE line is
+    // still the one Blue checks. A failed read keeps the last list, marked with its time and reason.
+    function renderReady() {
+      // "Marked ready on GitHub", not "Ready to merge": GitHub's ready state is not Mako main's
+      // READY TO MERGE verdict. Five rows, then "Show all", as the merges list below it does.
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Marked ready on GitHub'));
+      const box = h(doc, 'div', 'mk-right-ready', null, { id: 'makoRightReady' });
+      right.appendChild(box);
+      const r = st.right ? st.right.ready : null;
+      if (!r || (!r.ok && r.at === null)) {
+        const why = r && r.reason && r.reason !== 'not-read-yet' ? r.reason : null;
+        box.appendChild(h(doc, 'p', why ? 'mk-meta mk-shark-error' : 'mk-meta', why ? `The PRs marked ready could not be read from GitHub (${why}).` : 'Marked ready on GitHub: not read yet.'));
+        return;
+      }
+      if (!r.ok) box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `GitHub: not read (${r.reason}); this list is from ${shortTime(r.at)}.`, { 'data-source': 'ready' }));
+      if (!r.total) {
+        box.appendChild(h(doc, 'p', 'mk-meta', 'No PR is marked ready on GitHub.'));
+      } else {
+        box.appendChild(h(doc, 'p', 'mk-meta', `${r.total} marked ready on GitHub. Each PR's TLDR says whether it is READY TO MERGE.`));
+        const ul = h(doc, 'ul', 'mk-right-list', null, { id: 'makoRightReadyList' });
+        const shown = st.readyOpen ? r.items : r.items.slice(0, READY_SHOWN);
+        for (const it of shown) {
+          const li = h(doc, 'li', 'mk-right-line');
+          const label = `#${it.number} ${it.title}`;
+          if (typeof d.onOpenReadyPr === 'function') {
+            const b = h(doc, 'button', 'mk-side-item', label, { type: 'button', 'data-pr': String(it.number), title: `Open #${it.number} on GitHub` });
+            b.addEventListener('click', () => {
+              Promise.resolve().then(() => d.onOpenReadyPr(it.number)).then((res) => {
+                if (res && res.ok === false) notice(`Could not open #${it.number}: ${typeof res.reason === 'string' && /^[a-z0-9-]{1,40}$/.test(res.reason) ? res.reason : 'open-failed'}.`);
+              }, () => notice(`Could not open #${it.number}: open-failed.`));
+            });
+            li.appendChild(b);
+          } else {
+            li.textContent = label;
+            li.setAttribute('data-pr', String(it.number));
+          }
+          ul.appendChild(li);
+        }
+        box.appendChild(ul);
+        if (r.total > r.items.length && shown.length === r.items.length) box.appendChild(h(doc, 'p', 'mk-meta', `and ${r.total - r.items.length} more on GitHub`));
+        if (r.items.length > READY_SHOWN) {
+          const more = h(doc, 'button', 'mk-btn mk-right-more', st.readyOpen ? 'Show fewer' : `Show all ${r.total}`, { type: 'button', id: 'makoReadyMore', 'data-action': 'readyMore', 'aria-expanded': st.readyOpen ? 'true' : 'false', 'aria-controls': 'makoRightReadyList' });
+          more.addEventListener('click', () => { st.readyOpen = !st.readyOpen; render(); });
+          box.appendChild(more);
+        }
+      }
+      if (r.ok) box.appendChild(h(doc, 'p', 'mk-meta', `GitHub: read ${shortTime(r.at)}`, { 'data-source': 'ready' }));
     }
 
     // S18: what merged this week, from S62's store (merge-history.js), filled from git and GitHub.
@@ -1664,6 +1733,7 @@
         const shown = valid ? next : {
           brief: { state: 'error', reason: 'right-malformed', detail: '' },
           merges: { ok: false, reason: 'right-malformed', total: 0, items: [], sources: {} },
+          ready: { ok: false, at: null, total: 0, items: [], reason: 'right-malformed' },
         };
         if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
         return valid;
@@ -1684,5 +1754,6 @@
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, peekLines, PEEK_LINES, PEEK_LINE_CHARS,
+    READY_SHOWN,
   };
 });
