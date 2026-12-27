@@ -1077,6 +1077,87 @@ process.stdout.write('\nDOM: the In-focus Interrupt sends Esc only on Blue\'s ow
   }, () => { eq(sent, [['w1', '\u001b']], 'Blue\'s own click on Interrupt sends Esc to the pane'); });
 }
 
+process.stdout.write('\nPause on the working card: one Esc, and the node says "Paused by you" until the next turn (S18, brief 4.4 and 5.2)\n');
+{
+  const w = B.buildTask(pane('p1', 'working'), NOW);
+  eq(B.keysForAction('pause', w, ''), { ok: true, keys: '\u001b' }, 'Pause sends the same one Esc as Interrupt to a working pane');
+  eq(B.keysForAction('pause', B.buildTask(pane('p2', 'turn ended'), NOW), ''), { ok: false, reason: 'not-working-pause' }, 'Pause sends nothing to a pane that isn\'t working, and says so as a Pause');
+  eq(B.keysForAction('pause', B.buildTask(pane('p3', 'attention', { lines: PERMISSION_LINES }), NOW), ''), { ok: false, reason: 'not-working-pause' }, 'Pause never sends Esc to a pane asking Blue (that would deny it)');
+  const at = NOW - MIN; // the Esc was asked for a minute ago; the turn started 5 minutes ago
+  eq(B.pauseMark(w, null), { task: w, keep: false }, 'no mark: the task is unchanged');
+  eq(B.pauseMark(w, { at: 'soon' }).keep, false, 'a mark with no time is dropped');
+  const same = B.pauseMark(w, { at });
+  eq([same.keep, same.task.state, same.task.word], [true, 'working', B.PAUSE_SENT_WORD], 'still on the same turn: it stays Working, worded "Pause sent", and the mark stays');
+  const ended = B.pauseMark(B.buildTask(pane('p1', 'turn ended', { statusSince: NOW }), NOW), { at });
+  eq([ended.keep, ended.task.state, ended.task.word], [true, 'idle', B.PAUSED_WORD], 'its turn stopped: grey "Paused by you" (queued colour, no line), and the mark stays');
+  const idleLater = B.pauseMark(B.buildTask(pane('p1', 'idle', { statusSince: NOW }), NOW), { at });
+  eq([idleLater.keep, idleLater.task.word], [true, B.PAUSED_WORD], 'idle after the Pause: still "Paused by you"');
+  const newTurn = B.pauseMark(B.buildTask(pane('p1', 'working', { statusSince: NOW }), NOW), { at });
+  eq([newTurn.keep, newTurn.task.word], [false, 'Working'], 'a turn that started after the Pause (Blue typed): Working again, and the mark goes');
+  const asks = B.pauseMark(B.buildTask(pane('p1', 'attention', { lines: QUESTION_LINES, statusSince: NOW }), NOW), { at });
+  eq([asks.keep, asks.task.state], [false, 'needs'], 'a pane that asks Blue is never hidden as paused, and the mark goes');
+  const stalled = B.pauseMark(B.buildTask(pane('p1', 'working', { lastOutputAt: NOW - 30 * MIN, statusSince: NOW - 40 * MIN }), NOW), { at });
+  eq([stalled.keep, stalled.task.word], [false, 'Stalled'], 'a stalled pane shows Stalled, never paused');
+  const held = B.pauseMark(B.buildTask(pane('p1', 'idle', { held: true }), NOW), { at });
+  eq([held.keep, held.task.state], [true, 'held'], 'a task held by Blue stays held');
+  eq(B.pauseMark(Object.assign({}, w, { state: 'exited' }), { at }).keep, false, 'a closed pane: the mark goes');
+}
+
+process.stdout.write('\nDOM: the In-focus Pause sends Esc only on Blue\'s own click, and the node says so\n');
+{
+  const host = new Node('div');
+  const sent = [];
+  const logs = [];
+  let t = NOW;
+  const live = { w1: pane('w1', 'working', { title: 'Build the stage' }), w2: pane('w2', 'working', { title: 'Other task' }) };
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => t, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: (id, keys) => { sent.push([id, keys]); return Promise.resolve({ ok: true }); },
+    onOpenPane: () => {},
+  });
+  stage.update(Object.values(live));
+  const nodeOf = (id) => host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === id)[0];
+  nodeOf('w1').click();
+  const pauseBtn = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'pause')[0];
+  assert(pauseBtn() && pauseBtn().disabled === false, 'a working pane in focus has Pause, wired (no longer "Not wired yet")');
+  pauseBtn().click();
+  pauseBtn().fire('click', { isTrusted: false, type: 'click' });
+  pauseBtn().fire('click', { isTrusted: true, type: 'keydown' });
+  assert(/^Not sent: not-blue\. Only your own click sends Pause/.test(byId(host, 'makoStageFindStatus').textContent), 'a click from code says why, and names Pause');
+  eq(logs.filter((l) => /REFUSED: a Pause that was not Blue's own click \(not-blue\)/.test(l)).length, 3, 'and each of the three is logged as a Pause');
+  const word = (id) => stage.state().tasks.find((x) => x.id === id).word;
+  await_(() => {
+    eq(sent, [], 'a synthetic, untyped or keydown Pause sends no Esc');
+    pauseBtn().userClick();
+  }, () => {
+    eq(sent, [['w1', '\u001b']], 'Blue\'s own click on Pause sends one Esc to that pane only');
+    assert(/^Pause sent to Build the stage \(Esc requested; nothing was killed\)/.test(byId(host, 'makoStageFindStatus').textContent), 'the notice says what was sent, and that nothing was killed');
+    assert(logs.some((l) => /Pause: Esc requested for w1 by Blue's click/.test(l)), 'and it is logged');
+    eq([word('w1'), word('w2')], [B.PAUSE_SENT_WORD, 'Working'], 'its node says "Pause sent" at once; the other pane is untouched');
+    t = NOW + MIN;
+    live.w1 = pane('w1', 'turn ended', { title: 'Build the stage', statusSince: t });
+    stage.update(Object.values(live));
+    eq([stage.state().tasks.find((x) => x.id === 'w1').state, word('w1')], ['idle', B.PAUSED_WORD], 'once its turn stops: grey "Paused by you"');
+    assert(!byId(host, 'makoStageLines').children.some((l) => l.attrs['data-line'] === 'ended'), 'a paused node gets no line from the shark');
+    nodeOf('w1').click();
+    const chip = byId(host, 'makoBrainRight').all((n) => /mk-chip/.test(n.className))[0];
+    eq(chip && chip.textContent, B.PAUSED_WORD, 'its In-focus card says "Paused by you", never Working');
+    pauseBtn().userClick();
+  }, () => {
+    eq(sent.length, 1, 'a second Pause on a paused pane sends nothing');
+    assert(/nothing to pause/.test(byId(host, 'makoStageFindStatus').textContent), 'and says there is nothing to pause');
+    t = NOW + 2 * MIN;
+    live.w1 = pane('w1', 'working', { title: 'Build the stage', statusSince: t });
+    stage.update(Object.values(live));
+    eq(word('w1'), 'Working', 'Blue types and a new turn starts: Working again');
+    t = NOW + 3 * MIN;
+    live.w1 = pane('w1', 'turn ended', { title: 'Build the stage', statusSince: t });
+    stage.update(Object.values(live));
+    eq(word('w1'), 'Turn ended', 'and its next end is a plain Turn ended (the mark went with the new turn)');
+  });
+}
+
 process.stdout.write('\nPeek: a working pane\'s last lines, read only (S18, brief 4.4)\n');
 {
   eq(B.peekLines(null), null, 'no pane: nothing to peek at');

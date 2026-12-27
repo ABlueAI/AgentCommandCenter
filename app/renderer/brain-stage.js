@@ -230,14 +230,17 @@
   /**
    * The keys a card action sends to the pane, or a refusal. The only keys this module ever
    * produces are one digit the menu on screen offered, or Esc.
-   * action: 'allowOnce' | 'deny' | 'answer' | 'interrupt'; answerId: 'opt-<n>' for 'answer'.
+   * action: 'allowOnce' | 'deny' | 'answer' | 'interrupt' | 'pause'; answerId: 'opt-<n>' for 'answer'.
+   * 'pause' (S18, the working card's Pause) sends the same one Esc as 'interrupt', under the same
+   * rule; what differs is the mark it leaves on the node (pauseMark).
    * clickedSignature: the prompt the card showed; current: the prompt on screen now.
    */
   function keysForAction(action, task, clickedSignature, answerId) {
     if (!task) return { ok: false, reason: 'task-gone' };
-    if (action === 'interrupt') {
+    if (action === 'interrupt' || action === 'pause') {
       // A pane stalled on failed tries while its status is `failed` has no turn running: no Esc (#772).
-      return task.state === 'working' || (task.stalled && task.status !== 'failed') ? { ok: true, keys: '\u001b' } : { ok: false, reason: 'not-working' };
+      const running = task.state === 'working' || (task.stalled && task.status !== 'failed');
+      return running ? { ok: true, keys: '\u001b' } : { ok: false, reason: action === 'pause' ? 'not-working-pause' : 'not-working' };
     }
     if (task.state !== 'needs' || !task.prompt) return { ok: false, reason: 'no-prompt' };
     if (promptSignature(task.prompt) !== clickedSignature) return { ok: false, reason: 'prompt-changed' };
@@ -325,6 +328,36 @@
       if (silent) { task.state = 'needs'; task.stalled = true; task.word = 'Stalled'; }
     }
     return task;
+  }
+
+  // S18: the words a node shows after Blue's Pause on its card.
+  const PAUSED_WORD = 'Paused by you';
+  const PAUSE_SENT_WORD = 'Pause sent';
+
+  /**
+   * S18: the working card's Pause (docs/DESIGN-BRIEF-1.1.md 4.4 and 5.2: "each task card has its
+   * own Pause"), Pause all's effect on one pane. The click sends one Esc (keysForAction); this keeps
+   * the node honest afterwards: grey "Paused by you" (the brief's grey is "paused or queued", with no
+   * line from the shark) until the pane's next turn starts, so Blue sees which pane he stopped.
+   * Nothing is killed and nothing is sent again; Blue resumes the pane by typing in it.
+   * task: buildTask's result; mark: { at } (ms, when the Esc was requested), or null.
+   * Returns { task, keep }: the task to draw, and whether the mark stays.
+   *   * no mark, or the pane closed: unchanged, the mark goes;
+   *   * the pane asks Blue or is stalled (needs): unchanged, the mark goes (a question is never hidden);
+   *   * working, and that turn started after the Pause: a new turn (Blue typed), the mark goes;
+   *   * working on the same turn: the Esc hasn't taken yet, so it stays Working, its word "Pause sent";
+   *   * anything else (turn ended, idle, status unknown): grey, "Paused by you", the mark stays.
+   * A held task stays held; the mark stays.
+   */
+  function pauseMark(task, mark) {
+    if (!task || !mark || typeof mark.at !== 'number' || !Number.isFinite(mark.at)) return { task, keep: false };
+    if (task.state === 'exited' || task.state === 'needs') return { task, keep: false };
+    if (task.state === 'held') return { task, keep: true };
+    if (task.state === 'working') {
+      if (task.since !== null && task.since > mark.at) return { task, keep: false };
+      return { task: Object.assign({}, task, { word: PAUSE_SENT_WORD }), keep: true };
+    }
+    return { task: Object.assign({}, task, { state: 'idle', word: PAUSED_WORD }), keep: true };
   }
 
   /**
@@ -604,6 +637,7 @@
     'task-gone': 'That pane is closed.',
     'already-answered': 'This prompt was already answered from here; open the pane to check it.',
     'not-working': 'That pane isn\'t working, so there is nothing to interrupt.',
+    'not-working-pause': 'That pane isn\'t working, so there is nothing to pause.',
     'not-permission': 'That is a question, not a permission request.',
     'allow-in-pane': 'Approve it in the pane: the brain tab only denies or opens it.',
     'widening-option': 'That choice widens what the agent may do; pick it in the pane if you want it.',
@@ -690,6 +724,7 @@
       placed: [], // issue #873: the nodes drawn and their points, for fitNodes
       tasks: [], history: new Map(), mode: 'repo', expanded: null, focusId: null, paused: false,
       updatedAt: null, frozenAt: null, findQuery: '', findHits: [], findKey: '', notice: '', spent: new Map(),
+      pauses: new Map(), // S18: pane id -> { at }, the panes Blue paused from their card (pauseMark)
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
@@ -839,6 +874,9 @@
       if (what === 'interrupt') {
         notice('Not sent: not-blue. Only your own click sends Interrupt (Esc); click it yourself, or open the pane.');
         log('[brain] REFUSED: an Interrupt that was not Blue\'s own click (not-blue)\n');
+      } else if (what === 'pause') {
+        notice('Not sent: not-blue. Only your own click sends Pause (Esc); click it yourself, or open the pane.');
+        log('[brain] REFUSED: a Pause that was not Blue\'s own click (not-blue)\n');
       } else {
         notice(`Not sent: not-blue. ${REFUSAL_TEXT['not-blue']}`);
         log('[brain] REFUSED: a card answer that was not Blue\'s own click (not-blue)\n');
@@ -858,15 +896,24 @@
       // One answer per prompt: a second click on the same prompt, before the pane's status moves
       // on, is refused (it would answer a prompt Blue hasn't seen yet).
       const spent = st.spent.get(id);
-      if (res.ok && action !== 'interrupt' && spent && task && spent.sig === signature && spent.since === task.since) res = { ok: false, reason: 'already-answered' };
+      const escOnly = action === 'interrupt' || action === 'pause';
+      if (res.ok && !escOnly && spent && task && spent.sig === signature && spent.since === task.since) res = { ok: false, reason: 'already-answered' };
       if (!res.ok) { notice(`Not sent: ${res.reason}. ${REFUSAL_TEXT[res.reason] || 'Open the pane.'}`); render(); return Promise.resolve(res); }
-      if (action !== 'interrupt') st.spent.set(id, { sig: signature, since: task.since });
+      if (!escOnly) st.spent.set(id, { sig: signature, since: task.since });
       return Promise.resolve()
         .then(() => d.onKeys(id, res.keys))
         .then((r) => {
           if (!r || r.ok !== true) { st.spent.delete(id); notice(`Not sent: ${(r && r.reason) || 'write-failed'}.`); return { ok: false, reason: (r && r.reason) || 'write-failed' }; }
           // ptyWrite is one-way: main can still refuse it (a protected pane, an exited process),
           // so this says what happened, not that the pane moved on.
+          if (action === 'pause') {
+            st.pauses.set(id, { at: now() });
+            st.tasks = st.tasks.map((x) => (x.id === id ? pauseMark(x, st.pauses.get(id)).task : x));
+            notice(`Pause sent to ${task.title} (Esc requested; nothing was killed). It shows "${PAUSED_WORD}" until you type in it.`);
+            log(`[brain] Pause: Esc requested for ${id} by Blue's click\n`);
+            render();
+            return { ok: true };
+          }
           notice(`Key sent to ${task.title}; check that it moved on.`);
           return { ok: true };
         }, () => { st.spent.delete(id); notice('Not sent: write-failed.'); return { ok: false, reason: 'write-failed' }; });
@@ -1022,6 +1069,8 @@
             answer: (_t, answerId, e) => (isBlueClick(e) ? act('answer', task.id, sig, answerId) : refuseNotBlue()),
             // #836: Interrupt sends Esc, so it takes Blue's own click too, like the control room's (#833).
             interrupt: (_t, _a, e) => (isBlueClick(e) ? act('interrupt', task.id, '') : refuseNotBlue('interrupt')),
+            // S18: Pause sends the same one Esc, on Blue's own click only, and marks the node "Paused by you".
+            pause: (_t, _a, e) => (isBlueClick(e) ? act('pause', task.id, '') : refuseNotBlue('pause')),
             openPane: () => openPane(task.id),
             terminal: () => openPane(task.id),
             // S18: Peek reads the pane now (readPane), shows its last lines, and sends nothing.
@@ -1358,7 +1407,13 @@
 
     function update(inputs) {
       const t = now();
-      const built = (Array.isArray(inputs) ? inputs : []).map((p) => buildTask(p, t)).filter(Boolean);
+      const built = (Array.isArray(inputs) ? inputs : []).map((p) => buildTask(p, t)).filter(Boolean).map((b) => {
+        if (!st.pauses.has(b.id)) return b;
+        const r = pauseMark(b, st.pauses.get(b.id));
+        if (!r.keep) st.pauses.delete(b.id);
+        return r.task;
+      });
+      for (const id of Array.from(st.pauses.keys())) if (!built.some((b) => b.id === id)) st.pauses.delete(id);
       for (const b of built) st.history.set(b.id, b);
       // A pane that is gone entirely (closed) is finished: it leaves the stage, stays in history.
       const liveIds = new Set(built.map((b) => b.id));
@@ -1534,7 +1589,7 @@
   return {
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
-    findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
+    findTasks, counts, focusState, focusTask, hoverLine, pauseMark, PAUSED_WORD, PAUSE_SENT_WORD, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, peekLines, PEEK_LINES, PEEK_LINE_CHARS,
   };
 });
