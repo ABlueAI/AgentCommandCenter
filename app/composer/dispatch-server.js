@@ -222,7 +222,7 @@ function createDispatchCore(deps) {
   function callerState(id) {
     if (!callers.has(id)) {
       const store = new labels.ContentVariableStore();
-      callers.set(id, { plans: new Map(), panes: new Set(), taint: null, untrusted: null, store, hidden: new Map(), held: heldWords.createHeldStore({ store, now }), blueSaid: 0, wakes: [] });
+      callers.set(id, { plans: new Map(), panes: new Set(), taint: null, untrusted: null, store, hidden: new Map(), held: heldWords.createHeldStore({ store, now }), blueSaid: 0, wakes: [], wakeInFlight: null });
     }
     return callers.get(id);
   }
@@ -898,22 +898,60 @@ function createDispatchCore(deps) {
     }
     if (wakePath.sendPath.isQueued(caller)) return null; // goes in at the next chance
     const list = c.wakes.splice(0);
+    // Tainted before any key can go in: the Composer's turn may begin before the submit is
+    // confirmed, and a tool call in that window must already see the taint (fail closed).
+    const undo = taintFor(caller);
     let out;
     try {
       out = await wakePath.sendPath.send(wakePath.adapter, caller, wakeText(list));
     } catch (e) {
       // Pause all came on during the send: nothing was typed, so the notice waits for Resume all.
-      if (e && e.code === 'paused') { c.wakes.unshift(...list); return null; }
+      if (e && e.code === 'paused') { undo(); c.wakes.unshift(...list); return null; }
       // Refused before any key went in (the pane's state can't be read, is gone or not sendable):
-      // no taint. Any other failure may have left the paste in the box, so it taints (fail closed).
-      if (!(e && e.code === 'thread_not_sendable')) noteTaint(caller, 'receipt');
+      // the taint is taken back. Any other failure may have left the paste in the box, so it stays.
+      if (e && e.code === 'thread_not_sendable') undo();
       wakeFail(caller, list, (e && e.code) || 'wake_failed', (e && e.message) || e);
       return null;
     }
-    noteTaint(caller, 'receipt'); // typed, or queued to be typed: the turn it starts is worker-shaped
     out = shown(caller, out);
+    // Queued to be typed: its lanes are kept, so a later failed delivery can name them.
+    if (out && out.delivery === 'queued_waiting_on_you') c.wakeInFlight = list;
     if (!out || (out.delivery !== 'delivered' && out.delivery !== 'queued_waiting_on_you')) wakeFail(caller, list, 'wake_failed', `the send path answered ${out && out.delivery}`);
     return out;
+  }
+  // Taints the caller's turn now; the returned undo takes that taint back only if nothing has
+  // changed it since (no word of Blue's, no other worker-origin input), for a refusal made before
+  // any key went in.
+  function taintFor(caller) {
+    const c = callerState(caller);
+    const before = c.taint;
+    noteTaint(caller, 'receipt');
+    const mine = c.taint;
+    return () => { if (c.taint === mine) c.taint = before; };
+  }
+  // V14 item 1: a queued wake notice goes in once the Composer pane's turn has ended, on wakeChain,
+  // so no other notice can reach the send path while it is being typed and confirmed. It taints
+  // again before the paste (after any word of Blue's while it waited). A delivery that fails names
+  // its lanes to Blue; one that may have left the paste in the box keeps the taint (fail closed).
+  // Then any lane ends that waited behind it go in.
+  function deliverWake(caller, state) {
+    wakeChain = wakeChain.then(async () => {
+      if (!wakePath || !wakePath.sendPath.isQueued(caller)) {
+        if (callers.has(caller)) await flushWake(caller);
+        return null;
+      }
+      const c = callerState(caller);
+      const undo = state === 'turn_ended' && !paused ? taintFor(caller) : () => {};
+      const res = await wakePath.sendPath.deliverQueued(caller, state);
+      if (!res) { undo(); await flushWake(caller); return null; } // nothing typed: still queued
+      const list = c.wakeInFlight || [];
+      c.wakeInFlight = null;
+      if (res.delivery === 'dropped') { undo(); wakeFail(caller, list, 'dropped', 'the Composer pane ended while the wake notice was queued'); }
+      else if (res.delivery !== 'delivered') wakeFail(caller, list, res.code || 'wake_failed', `the queued wake notice was not delivered (${res.code || res.delivery})`);
+      await flushWake(caller);
+      return res;
+    }).catch((e) => { wakeFail(caller, [], 'wake_failed', (e && e.message) || e); return null; });
+    return wakeChain;
   }
   // Called after the Composer pane's own state changed or Pause all was lifted: a queued notice
   // went in (or was dropped), so the next ones may go.
@@ -1114,11 +1152,8 @@ function createDispatchCore(deps) {
       if (problem) onEvent({ type: 'warning', warnings: [`resume not recorded: ${problem}`] });
       // V14 item 1: wake notices held during the pause go in now (one each per Composer).
       for (const caller of callers.keys()) {
-        if (wakePath) {
-          const res = await wakePath.sendPath.deliverQueued(caller, await composerState(caller));
-          if (res && res.delivery === 'delivered') noteTaint(caller, 'receipt');
-        }
-        await wakeAgain(caller);
+        if (wakePath) await deliverWake(caller, await composerState(caller));
+        else await wakeAgain(caller);
       }
       return { problem, delivered };
     },
@@ -1137,11 +1172,7 @@ function createDispatchCore(deps) {
         // A Composer pane's own state (it is no lane): its queued wake notice goes in once its turn
         // has ended, then any lane ends that waited behind it (V14 item 1).
         if (!wakePath) return Promise.resolve(d.sendPath.deliverQueued(paneId, state));
-        return Promise.resolve(wakePath.sendPath.deliverQueued(paneId, state)).then((res) => {
-          if (res && res.delivery === 'delivered') noteTaint(paneId, 'receipt'); // taints again, after any word of Blue's
-          wakeAgain(paneId);
-          return res;
-        });
+        return deliverWake(paneId, state);
       }
       return deliverHeld(p, state);
     },

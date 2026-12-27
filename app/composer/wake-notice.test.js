@@ -48,7 +48,7 @@ function rig(opts) {
     writes.push([id, data]);
     const p = live.get(id);
     if (!p) return { ok: false, reason: 'pty-missing' };
-    if (data.startsWith('\u001b[200~')) { p.state = 'working'; p.since = iso(); }
+    if (data.startsWith('\u001b[200~') && !(o.stuck && id === COMPOSER)) { p.state = 'working'; p.since = iso(); }
     return { ok: true };
   };
   const adapter = createClaudeAdapter({
@@ -69,7 +69,7 @@ function rig(opts) {
   let core = null;
   const sendPath = createSendPath({ write, sleep: async (ms) => { clock.t += ms; }, log, confirmMs: 500, pollMs: 250, onNotDelivered: (i) => events.push({ type: 'not_delivered', ...i }), isPaused: () => core.isPaused() });
   // The Composer pane's own write and state (wake-path.js); `noWake` leaves them unwired, as main.js does today.
-  const wake = o.noWake ? null : createWakePath({ write, status: (id) => (id === COMPOSER ? live.get(id) || null : null), sleep: async (ms) => { clock.t += ms; }, log, confirmMs: 500, pollMs: 250,
+  const wake = o.noWake ? null : createWakePath({ write, status: (id) => (id === COMPOSER ? live.get(id) || null : null), sleep: async (ms) => { clock.t += ms; if (o.onWakeSleep) await o.onWakeSleep(core, live); }, log, confirmMs: 500, pollMs: 250,
     onNotDelivered: (i) => events.push({ type: 'not_delivered', ...i }), isPaused: () => core.isPaused() });
   core = createDispatchCore({ unguardedAdaptersForTests: true,
     ...(wake ? { wake } : {}),
@@ -153,6 +153,16 @@ async function main() {
     assert((r.notices()[0] || '').includes('turn ended, no receipt') && (r.notices()[0] || '').includes('receipt none'), 'a turn with no receipt is told as "no receipt"');
   }
 
+  {
+    const r = rig();
+    const { pane_id: pane } = await started(r);
+    await r.endTurn(pane, fence({ ...RECEIPT, tests: [{ command: 'node a.test.js', result: 'maybe' }] }));
+    await r.count();
+    const t = r.notices()[0] || '';
+    assert(r.notices().length === 1 && !/turn ended, (done|failed)/.test(t) && !t.includes(PLANTED), 'a report whose facts can\'t be read is never told as done or failed, and carries none of its words');
+    assert(/could not be read, so the lane is held for Blue|receipt unreadable/.test(t), 'it says the report could not be read');
+  }
+
   process.stdout.write('Never typed into a Composer that works or waits on Blue\n');
   for (const state of ['working', 'needs_you']) {
     const r = rig({ composerState: state });
@@ -231,6 +241,112 @@ async function main() {
     assert((await r.core.handle(COMPOSER, 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l2' })).ok, 'Blue speaking and approving again lets it start');
   }
 
+  // Two lanes, l2 at Tier 2 with Blue's "start" given before anything ends; l1 started and briefed.
+  async function tier2(r) {
+    const p = await r.core.handle(COMPOSER, 'propose_plan', PLAN([LANE(), LANE({ lane_id: 'l2', files: ['app/c.js'], tier: 2 })]));
+    const approve = () => r.core.approve({ caller_id: COMPOSER, plan_id: p.ok.plan_id, lane_id: 'l2', kind: 'start' });
+    approve();
+    const a = (await r.core.handle(COMPOSER, 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    await r.core.handle(COMPOSER, 'send_brief', { pane_id: a, ...BRIEF });
+    r.clock.t += 1000;
+    const startL2 = () => r.core.handle(COMPOSER, 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l2' });
+    return { a, approve, startL2, blueAgain: () => { r.core.noteInput(COMPOSER, 'blue'); approve(); } };
+  }
+  const refusedL2 = (s) => !!(s.refusal && s.refusal.code === 'runtime_mode_escalation_denied');
+  {
+    const r = rig({ composerState: 'working' });
+    const t = await tier2(r);
+    await r.endTurn(t.a, fence(RECEIPT));
+    await r.count();
+    assert(r.notices().length === 0 && refusedL2(await t.startL2()), 'a queued notice taints at once: the Tier 2 start approved before it is refused');
+    t.blueAgain(); // Blue speaks while the notice waits, and approves again
+    r.live.get(COMPOSER).state = 'turn_ended';
+    await r.core.onPaneState(COMPOSER, 'turn_ended');
+    await r.core.wakeSettled();
+    assert(r.notices().length === 1 && refusedL2(await t.startL2()), 'when the queued notice goes in, after Blue spoke, it taints again');
+  }
+  {
+    const r = rig({ composerState: 'working' });
+    const t = await tier2(r);
+    await r.endTurn(t.a, fence(RECEIPT));
+    await r.count();
+    await r.core.pauseAll('button');
+    t.blueAgain();
+    r.live.get(COMPOSER).state = 'turn_ended';
+    await r.core.onPaneState(COMPOSER, 'turn_ended');
+    assert(r.notices().length === 0, 'a queued notice stays held while Pause all is on');
+    await r.core.resumeAll('button');
+    await r.core.wakeSettled();
+    assert(r.notices().length === 1 && refusedL2(await t.startL2()), 'a queued notice that goes in at Resume all taints again');
+  }
+  {
+    const r = rig({ composerState: 'working', stuck: true });
+    const t = await tier2(r);
+    await r.endTurn(t.a, fence(RECEIPT));
+    await r.count();
+    t.blueAgain();
+    r.live.get(COMPOSER).state = 'turn_ended';
+    await r.core.onPaneState(COMPOSER, 'turn_ended');
+    await r.core.wakeSettled();
+    const miss = r.events.find((e) => e.type === 'wake_not_delivered');
+    assert(r.notices().length >= 1 && miss && miss.code === 'submit_not_confirmed' && miss.lanes.length === 1 && miss.lanes[0].lane_id === 'l1',
+      'a queued notice pasted but not confirmed reaches Blue as not delivered, naming its lane');
+    assert(refusedL2(await t.startL2()), 'and it keeps the taint, since the paste may still be in the box (fail closed)');
+  }
+  {
+    const r = rig({ stuck: true });
+    const t = await tier2(r);
+    await r.endTurn(t.a, fence(RECEIPT));
+    await r.count();
+    const miss = r.events.find((e) => e.type === 'wake_not_delivered');
+    assert(r.notices().length >= 1 && miss && miss.lanes[0].lane_id === 'l1' && refusedL2(await t.startL2()),
+      'a notice typed straight away but not confirmed is reported, and taints (fail closed)');
+  }
+  {
+    // The Composer's turn can begin before the submit is confirmed: a start in that window sees the taint.
+    let during = null;
+    const r = rig({ onWakeSleep: async () => { if (during === 'arm') { during = 'run'; during = await r.core.handle(COMPOSER, 'start_pane', { plan_id: planId, lane_id: 'l2' }); } } });
+    const p = await r.core.handle(COMPOSER, 'propose_plan', PLAN([LANE(), LANE({ lane_id: 'l2', files: ['app/c.js'], tier: 2 })]));
+    const planId = p.ok.plan_id;
+    r.core.approve({ caller_id: COMPOSER, plan_id: planId, lane_id: 'l2', kind: 'start' });
+    const a = (await r.core.handle(COMPOSER, 'start_pane', { plan_id: planId, lane_id: 'l1' })).ok.pane_id;
+    await r.core.handle(COMPOSER, 'send_brief', { pane_id: a, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(a, fence(RECEIPT));
+    during = 'arm';
+    await r.count();
+    assert(during && typeof during === 'object' && refusedL2(during), 'a Tier 2 start asked for while the notice is being confirmed is already refused');
+  }
+  {
+    // A lane end counted while a queued notice is being typed waits behind it; it is never refused.
+    let armed = false, b = null;
+    const r = rig({ composerState: 'working', onWakeSleep: async (core, live) => {
+      if (!armed) return;
+      armed = false;
+      live.get(b).state = 'turn_ended';
+      await core.onPaneState(b, 'turn_ended');
+      r.clock.t += RECEIPT_GRACE_MS + 1000;
+      await core.tickWatch();
+    } });
+    const p = await r.core.handle(COMPOSER, 'propose_plan', PLAN([LANE(), LANE({ lane_id: 'l2', files: ['app/c.js'] })]));
+    const a = (await r.core.handle(COMPOSER, 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    b = (await r.core.handle(COMPOSER, 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l2' })).ok.pane_id;
+    await r.core.handle(COMPOSER, 'send_brief', { pane_id: a, ...BRIEF });
+    await r.core.handle(COMPOSER, 'send_brief', { pane_id: b, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(a, fence(RECEIPT));
+    await r.count();
+    armed = true;
+    r.live.get(COMPOSER).state = 'turn_ended';
+    await r.core.onPaneState(COMPOSER, 'turn_ended');
+    await r.core.wakeSettled();
+    assert(!r.events.some((e) => e.type === 'wake_not_delivered'), 'a lane end counted during a queued delivery is not refused');
+    r.live.get(COMPOSER).state = 'turn_ended';
+    await r.core.onPaneState(COMPOSER, 'turn_ended');
+    await r.core.wakeSettled();
+    assert(r.notices().length === 2 && r.notices()[0].includes('lane l1') && r.notices()[1].includes('lane l2'), 'it goes in next, after the notice it waited behind');
+  }
+
   process.stdout.write('Pause all\n');
   {
     const r = rig();
@@ -252,7 +368,7 @@ async function main() {
     r.live.get(pane).state = 'working';
     const w = await r.core.handle(COMPOSER, 'wait', { pane_ids: [pane], timeout_seconds: 3600 });
     assert(w.ok && w.ok.timed_out === false && w.ok.blue_spoke === true && w.ok.statuses[0].state === 'working', 'a wait ends at once when Blue sends a message, with blue_spoke true');
-    assert(contracts.schemas.WaitOutput ? contracts.schemas.WaitOutput.safeParse(w.ok).success : true, 'the answer fits its contract');
+    assert(contracts.TOOLS.wait.output.safeParse(w.ok).success, 'the answer fits its contract');
   }
   {
     const r = rig();
