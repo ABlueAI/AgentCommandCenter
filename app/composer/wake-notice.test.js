@@ -74,7 +74,8 @@ function rig(opts) {
   core = createDispatchCore({ unguardedAdaptersForTests: true,
     ...(wake ? { wake } : {}),
     log,
-    adapters: { claude: adapter },
+    // `tamperReceipt` changes the adapter's receipt answer, to reach checks a real parse never gives.
+    adapters: { claude: o.tamperReceipt ? { ...adapter, receipt: async (id) => o.tamperReceipt(await adapter.receipt(id)) } : adapter },
     repos: () => ['AgentCommandCenter'],
     sendPath,
     sleep: async (ms) => { clock.t += ms; if (o.onSleep) o.onSleep(core, live); },
@@ -161,6 +162,17 @@ async function main() {
     const t = r.notices()[0] || '';
     assert(r.notices().length === 1 && !/turn ended, (done|failed)/.test(t) && !t.includes(PLANTED), 'a report whose facts can\'t be read is never told as done or failed, and carries none of its words');
     assert(/could not be read, so the lane is held for Blue|receipt unreadable/.test(t), 'it says the report could not be read');
+  }
+  {
+    // An answer the adapter calls "ok" whose facts don't fit (FactsError): the notice line for a
+    // report Mako could not read, and the lane is held for Blue.
+    const r = rig({ tamperReceipt: (a) => (a && a.receipt_state === 'ok' ? { ...a, receipt: { ...a.receipt, tests: [{ command: 'node a.test.js', result: 'maybe' }] } } : a) });
+    const { pane_id: pane } = await started(r);
+    await r.endTurn(pane, fence(RECEIPT));
+    await r.count();
+    const t = r.notices()[0] || '';
+    assert(r.notices().length === 1 && t.includes('its report could not be read, so the lane is held for Blue'), 'facts that throw FactsError give the "report could not be read" line');
+    assert(!/turn ended, (done|failed)/.test(t) && !t.includes(PLANTED), 'that line never says done or failed, and carries none of the report\'s words');
   }
 
   process.stdout.write('Never typed into a Composer that works or waits on Blue\n');
