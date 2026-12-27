@@ -7,6 +7,7 @@ const { app, BrowserWindow, ipcMain, shell, dialog, session, safeStorage, clipbo
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
+const settingsFile = require('./settings-file');
 const helpers = require('./helper-programs');
 const gitHardening = require('./git-hardening');
 const ghHardening = require('./gh-hardening');
@@ -165,7 +166,8 @@ const { createClipboardIpcHandlers } = require('./clipboard-ipc');
 // records/reports selected through MAIN-OWNED identities (opaque handles / pane IDs) — never a path or
 // actionable run ID. PowerShell (video-scout-library.ps1) is the sole manifest validator and the only
 // code that touches the filesystem; this pure, unit-tested module (library-ipc.test.js) owns the trust
-// gate, the opaque-handle table, and the path-free projection. Same posture as K8 / the clipboard.
+// gate, the opaque-handle table, and the path-free projection (one exception: main's own fixed Video
+// Scout folder, `rootPath`, only when that folder is missing). Same posture as K8 / the clipboard.
 const { createLibraryIpc } = require('./library-ipc');
 // V3b stored-report follow-up: one explicit user submission asks one bounded question about an
 // already-persisted, main-validated report. followup-ipc.js owns the trust/cost boundary (sender
@@ -212,6 +214,8 @@ const { createHelloVerifier } = require('./composer/windows-hello');
 const { createLaneLauncher } = require('./composer/lane-launch');
 const { createLanePtyStart } = require('./composer/lane-pty-start');
 const { createLanePaneCalls } = require('./composer/lane-pane-calls');
+const { createComposerPane } = require('./composer/composer-pane');
+const { createComposerPaneHost } = require('./composer/composer-pane-host');
 const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
 const { workerDenyRules } = require('./composer/dispatch-policy');
 const { createReceiptStore } = require('./composer/receipt-store');
@@ -549,21 +553,13 @@ function settingsError(message) {
   sendMainLog(message);
   return new Error(message);
 }
+// settings.json is read and written whole through app/settings-file.js (a save writes a temporary
+// file, flushes it and renames it over the old one, so a crash mid-save can't leave a torn file).
 function readSettings(file) {
-  // Only a missing directory entry is first run. A failed read after this check is a refusal.
-  try { fs.lstatSync(file); }
-  catch (error) {
-    if (error.code === 'ENOENT') return null;
-    throw settingsError('Cannot read settings.json. Restore access to the file and try again.');
-  }
-  let text;
-  try { text = fs.readFileSync(file, 'utf8'); }
-  catch { throw settingsError('Cannot read settings.json. Restore access to the file and try again.'); }
-  let settings;
-  try { settings = JSON.parse(text); }
-  catch { throw settingsError('Invalid settings.json. Recover the file and try again.'); }
-  if (!validSettingsShape(settings)) throw settingsError('Invalid settings.json. Recover the file and try again.');
-  return settings;
+  return settingsFile.readSettingsFile(file, { fs, validShape: validSettingsShape, err: settingsError });
+}
+function writeSettings(file, settings, existed) {
+  settingsFile.writeSettingsFile(file, settings, existed, { fs, err: settingsError, log: (line) => tlog(line, 'error') });
 }
 // One shape check for what is read and what is written, so a save can never produce a file that
 // the next read refuses.
@@ -726,33 +722,17 @@ let paneStatus = {
   shutdown: () => false,
 };
 
-/**
- * The installation's NONSECRET id, generated once and then stable forever.
- *
- * It identifies WHICH Blue Helm installation owns a hook group — it authenticates nothing and never
- * appears on the wire. It is stable because it is baked into the shim PATH that Claude settings point
- * at, so regenerating it would orphan the groups already installed and make this installation look
- * like a different one to its own removal logic.
- *
- * Stored beside the descriptor rather than inside it: the descriptor is deleted on removal, and the
- * identity of this installation must survive an install/remove cycle.
- */
-function resolvePaneStatusInstallId(userDataPath) {
-  const idPath = path.join(userDataPath, 'pane-status-install-id');
-  try {
-    const existing = fs.readFileSync(idPath, 'utf8').trim();
-    if (paneStatusDoc.INSTALL_ID_PATTERN.test(existing)) return existing;
-  } catch { /* first run, or unreadable — fall through and mint one */ }
-  const minted = crypto.randomBytes(16).toString('hex');
-  try {
-    fs.mkdirSync(userDataPath, { recursive: true });
-    fs.writeFileSync(idPath, minted + '\n', 'utf8');
-  } catch {
-    // A machine we cannot write an id to cannot durably own hooks either. Returning the minted value
-    // still lets startup reconciliation run and report honestly; setup will fail visibly at the
-    // descriptor write rather than silently installing something it can never identify again.
-  }
-  return minted;
+// The pane-status installation's id (app/pane-status-install-id.js): a new one only when the file is
+// missing or invalid; any other read error leaves the file alone and pane status stays off this run.
+// It runs before the window exists, so an error line goes through noteCredential's queue to Logs.
+const paneStatusInstallId = require('./pane-status-install-id');
+function resolvePaneStatusId(userDataPath) {
+  return paneStatusInstallId.resolveInstallId({
+    fs, path, userDataPath,
+    pattern: paneStatusDoc.INSTALL_ID_PATTERN,
+    randomHex: () => crypto.randomBytes(16).toString('hex'),
+    log: (line, kind) => (kind === 'error' ? noteCredential(line) : tlog(line, kind)),
+  });
 }
 // V5b1: pane id -> main-issued video-scout run ID. Deliberately SEPARATE from `ptys`: it must
 // SURVIVE the PTY's exit (so the finished pane can still open its report in V5b2) and is removed only
@@ -886,9 +866,13 @@ function createWindow() {
 
 app.whenReady().then(() => {
   loadStoredCredentials(); // decrypt stored credentials before any PTY can launch
+  // The profile lock comes first: a second Mako on the same profile must not clear the connected
+  // apps' files of the Mako already running (queue item 9). Only the holder clears them.
+  sessionMemoryLease = sessionMemoryMod.acquireProfileLease(app.getPath('userData'));
   // S96: nothing is remembered as on: files a crashed run left for an apps pane are removed.
   // Start-up runs before the window exists, so the line is queued for main-error (noteCredential).
-  { const cleared = appsPaneController().clearLive(); if (!cleared.ok) noteCredential(`apps pane: ${cleared.error}`); }
+  if (appsProfileHeld()) { const cleared = appsPaneController().clearLive(); if (!cleared.ok) noteCredential(`apps pane: ${cleared.error}`); }
+  else noteCredential(`apps pane: ${appsProfileBusy()} The connected apps' files were left as they are.`);
   // S84: the morning brief and evening summary check (start-up, then every minute).
   stopDailyNotes = dailyNotes.start();
   // S79: the safe phrase reads its hash and checks it against the digest on record. A problem is
@@ -898,7 +882,6 @@ app.whenReady().then(() => {
     safePhraseOpenError = secureStoreReason(err);
     noteCredential(`[safe-phrase] the safe phrase could not be opened (${safePhraseOpenError}); Tier 3 is refused`);
   }
-  sessionMemoryLease = sessionMemoryMod.acquireProfileLease(app.getPath('userData'));
   // S08: a record still open now was never closed (a crash or a forced kill): close it as `unknown`.
   // Only the profile's session memory owner can recover records left open by an interrupted run.
   sessionMemoryCall(() => sessionMemory().closeOpen(sessionMemoryMod.STOP_REASON.UNKNOWN));
@@ -1005,11 +988,15 @@ app.whenReady().then(() => {
 
   // S07: the dev copy never installs, removes or changes Claude Code hooks, so it gets the inert
   // controller (instance-profile.js): no listener, no Claude settings write, no lock clearing.
-  paneStatus = !instanceProfile.claudeHooks ? createDevPaneStatusController() : createPaneStatusController({
+  // An id file that couldn't be read gives the inert controller too (pane-status-install-id.js).
+  const paneStatusId = instanceProfile.claudeHooks ? resolvePaneStatusId(paneStatusUserData) : null;
+  paneStatus = !instanceProfile.claudeHooks ? createDevPaneStatusController()
+    : paneStatusId.source === 'temporary' ? paneStatusInstallId.createIdUnreadableController()
+    : createPaneStatusController({
     userDataPath: paneStatusUserData,
     settingsDir: paneStatusSettingsDir,
     settingsPath: paneStatusSettingsPath,
-    installId: resolvePaneStatusInstallId(paneStatusUserData),
+    installId: paneStatusId.id,
     cmdExe: paneStatusShim.resolveCmdExe(process.env),
     reporterPath: path.join(__dirname, 'pane-status', 'pane-status-reporter.js'),
     currentRuntimePath: process.execPath,
@@ -1129,6 +1116,7 @@ app.whenReady().then(() => {
     entryUrl: ENTRY_URL,
     getTrustedWindow: () => win,
     runLibraryAction,
+    runRoot: VIDEO_SCOUT_RUN_ROOT,
     getRunIdForPane: (paneId) => videoScoutRunIds.get(paneId),
     logRefusal: (line) => {
       console.error(line);
@@ -1293,6 +1281,8 @@ app.whenReady().then(() => {
   }
 
   createWindow();
+  // S80 part 2c (a): the Composer pane starts with Mako when its setting is on (composerPane below).
+  composerPane.start();
 });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 // TURN ADMISSION BUDGET — SHUTDOWN CLOSURE. node-pty's onExit is asynchronous, so a quit that kills the
@@ -1318,7 +1308,8 @@ let paneTreesKilledOnShutdown = false;
 function killPaneTreesOnShutdown() {
   if (paneTreesKilledOnShutdown) return;
   paneTreesKilledOnShutdown = true;
-  processTree.killTreesSync([...ptys.values(), ...pendingPaneKills].map((p) => p.pid));
+  // S80 part 2c (a): the Composer pane is not in `ptys` (composerPaneHost below), so it is added here.
+  processTree.killTreesSync([...ptys.values(), ...pendingPaneKills].map((p) => p.pid).concat(composerPaneHost.pids()));
   for (const p of pendingPaneKills) finishPendingPaneKill(p);
   // S08: after the kill, so recording can never block it. The panes' exits arrive later, through the
   // event loop, so the open records still read `mako-closed` rather than `exited`.
@@ -1330,6 +1321,7 @@ function killPaneTreesOnShutdown() {
 app.on('before-quit', () => { killPaneTreesOnShutdown(); });
 // S96: nothing is remembered as on. An apps pane's list, guard copy and folder go with Mako.
 app.on('before-quit', () => {
+  if (!appsProfileHeld()) return; // another Mako holds the profile: its apps' files are its own
   const cleared = appsPaneController().clearLive();
   if (!cleared.ok) tlog(`apps pane: ${cleared.error}`, 'error');
 });
@@ -1529,8 +1521,7 @@ handleTrustedIpc('save-settings', async (partial) => {
   const settings = { ...before, ...partial };
   if (!validSettingsShape(settings)) throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
   // A concurrent first save must not replace a file that appeared after our missing-file check.
-  try { fs.writeFileSync(file, JSON.stringify(settings, null, 2), { flag: current ? 'w' : 'wx' }); }
-  catch { throw settingsError('Cannot save settings.json. Check access to the file and try again.'); }
+  writeSettings(file, settings, !!current);
   // S19: quiet hours just ended, so show the toasts they held (each only if its pane still waits).
   if (Object.hasOwn(partial, 'uiQuietSince') && !isQuietSince(partial.uiQuietSince) && isQuietSince(before.uiQuietSince)) {
     paneStatusNotifications.releaseHeld();
@@ -1783,10 +1774,11 @@ function folderKey(p) {
 handleTrustedIpc('list-worktrees', async (repo) => {
   if (!repo) return [];
   tlog('list-worktrees: git worktree list START');
-  const out = await git(['worktree', 'list', '--porcelain'], repo).catch((error) => {
-    reportIpcRefusal('list-worktrees', helperError(error));
-    return '';
-  });
+  // A Git failure is a refused invoke, never an empty list: [] would read as "No active agents"
+  // and drop the agents already on screen. The renderer keeps the last list and names the failure.
+  let out;
+  try { out = await git(['worktree', 'list', '--porcelain'], repo); }
+  catch (error) { throw new Error(reportIpcRefusal('list-worktrees', helperError(error) + helperDetail(error))); }
   tlog('list-worktrees: git worktree list END');
   const items = [];
   let cur = {};
@@ -2078,8 +2070,8 @@ ipcMain.handle('new-agent', async (e, req) => {
   let warning;
   if (!saved.ok) {
     const reason = saved.code ? `${saved.reason} (${saved.code})` : saved.reason;
-    warning = `The agent was created, but its record could not be saved (${reason}), so its name and badge are not shown.`;
-    reportIpcRefusal('new-agent record', `${reason}; the agent was created but its name and badge are not stored`);
+    warning = `The agent was created, but its record could not be saved (${reason}), so its name and badge are not shown, and Remove won't be offered for this agent in the agent list.`;
+    reportIpcRefusal('new-agent record', `${reason}; the agent was created but its name and badge are not stored and Remove won't be offered for it`);
   }
   tlog('new-agent: END ok');
   return warning ? { ok: true, worktree: tree, branch, id, warning } : { ok: true, worktree: tree, branch, id };
@@ -2337,31 +2329,16 @@ async function createOutputSandbox(role) {
   try {
     await prev; // wait for any concurrent cycle to finish
     tlog(`ensure-output-dir: acquired .claude.json lock, reading (${fs.existsSync(claudeJsonPath) ? fs.statSync(claudeJsonPath).size + 'B' : 'missing'})`);
-    // Re-read inside the lock so we always start from the freshest content,
-    // not a snapshot taken before a sibling call's write landed.
-    let claudeData = {};
-    if (fs.existsSync(claudeJsonPath)) {
-      const raw = fs.readFileSync(claudeJsonPath, 'utf8');
-      try { claudeData = JSON.parse(raw); }
-      catch { throw Object.assign(new Error('trust file unparseable'), { code: 'UNPARSEABLE' }); }
-    }
-    if (!claudeData.projects) claudeData.projects = {};
-    const projectKey = dir.replace(/\\/g, '/'); // Claude Code stores paths with forward slashes
-    claudeData.projects[projectKey] = {
-      allowedTools: [],
-      mcpContextUris: [],
-      mcpServers: {},
-      enabledMcpjsonServers: [],
-      disabledMcpjsonServers: [],
-      hasTrustDialogAccepted: true,
-      projectOnboardingSeenCount: 0,
-      hasClaudeMdExternalIncludesApproved: false,
-      hasClaudeMdExternalIncludesWarningShown: false,
-      hasUnseenTeamArtifacts: false,
-    };
-    tmp = `${claudeJsonPath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(claudeData, null, 2), 'utf8');
-    fs.renameSync(tmp, claudeJsonPath);
+    // Read inside the lock, flush the copy, read again just before the rename and start again if
+    // Claude Code changed the file meanwhile (app/claude-json-write.js); refuse after a few tries.
+    const wrote = claudeJsonWrite.writeClaudeJson({
+      fs,
+      filePath: claudeJsonPath,
+      transform: (raw) => claudeTrust.withTrust(raw, [dir]),
+      tmpPath: () => (tmp = `${claudeJsonPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`),
+    });
+    tmp = null;
+    if (wrote.attempts > 1) tlog(`ensure-output-dir: .claude.json changed while Mako wrote it; written on try ${wrote.attempts}`);
     tlog('ensure-output-dir: .claude.json write+rename done');
   } catch (error) {
     try {
@@ -2374,6 +2351,7 @@ async function createOutputSandbox(role) {
     // ~/.claude.json that is not valid JSON (Claude Code rewrites it often) is told apart from a
     // failed read, write or rename, which carries its error code.
     if (error && error.code === 'UNPARSEABLE') return refuseLaunch('Output sandbox', 'sandbox-trust-file-unparseable');
+    if (error && error.code === 'CHANGED_DURING_WRITE') return refuseLaunch('Output sandbox', 'sandbox-trust-file-kept-changing', `${error.attempts} tries`);
     return refuseLaunch('Output sandbox', 'sandbox-trust-write-failed', (error && error.code) || 'error');
   } finally {
     release(); // always release — a throw must never deadlock the chain
@@ -3061,9 +3039,8 @@ function saveVaultDir(dir) {
   const file = settingsPath();
   const current = readSettings(file);
   const settings = { ...(current ?? defaultSettings()), vaultDir: dir };
-  if (!validSettingsShape(settings)) throw settingsError('Invalid settings.json. Recover the file and try again.');
-  try { fs.writeFileSync(file, JSON.stringify(settings, null, 2), { flag: current ? 'w' : 'wx' }); }
-  catch { throw settingsError('Cannot save settings.json. Check access to the file and try again.'); }
+  if (!validSettingsShape(settings)) throw settingsError(settingsFile.MESSAGES.invalid(file));
+  writeSettings(file, settings, !!current);
 }
 // ---- S84: the morning brief (7:30) and the evening summary (22:00) -----------------------------
 // Fixed timed jobs, never a model (app/composer/daily-notes.js, docs/COMPOSER-BRIEFS.md). They read
@@ -3077,6 +3054,9 @@ const dailyNotes = createDailyNotes({
   openVault: () => vaultKnows.openVault(),
   fetch: globalThis.fetch,
   readUsage: () => readUsageFile(fs, dailyUsageFile),
+  // GitHub's waiting retry times, kept across a restart; in Mako's own data folder, never the vault.
+  // Read at the first check, after the app is ready, when userData is final.
+  retryFile: () => path.join(app.getPath('userData'), 'daily-notes-retries.json'),
   log: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
 });
 // Started in the one app.whenReady() handler and stopped in the one will-quit handler, above.
@@ -3415,7 +3395,8 @@ function refusePty(channel, reason) {
 // pty-start naming it, with nothing but the terminal size. lane-pty-start.js checks the sender,
 // claims the request once, builds the opts in main (lane-pty-opts.js) and starts the pane through
 // startPtyPane below, so every check an ordinary pane passes runs on those opts too. The core that
-// calls lanes.launch is composerApp below, which nothing starts yet (#839's TLDR), so no request is made.
+// calls lanes.launch is composerApp below, started by the Composer pane (composerPane below, S80 part
+// 2c; #733 merged without a launch line), which is off unless settings.json says "composerPaneOn": true.
 const lanes = createLaneLauncher({
   requestPane: (msg) => {
     if (!win || win.isDestroyed()) return { ok: false, reason: 'no window to open it in' };
@@ -3456,8 +3437,8 @@ const lanePtyStart = createLanePtyStart({
 // S80 part 2, step 3c: the one Composer, built from the launcher above (composer/composer-app.js):
 // LLM Guard on the injection detector and the masker, the dispatch core with `launch: lanes.launch`,
 // and the dispatch pipe serving only that core. Nothing builds or starts it at Mako's start-up:
-// composerApp.start() is called only when the Composer pane is about to start, which waits for
-// #733's launch line. Step 4a wires the write path and the pane's state (lanePaneCalls above), and
+// composerApp.start() is called only when the Composer pane is about to start (composer/composer-pane.js,
+// S80 part 2c; #733 merged without a launch line; composerPane below starts it, off by default). Step 4a wires the write path and the pane's state (lanePaneCalls above), and
 // step 4b the receipt read (laneReceiptStore below; each lane pane's MAKO_RECEIPT_FILE and Stop hook
 // come from laneReceiptPart in startPtyPane).
 function composerEventKind(event) {
@@ -3564,6 +3545,42 @@ handleTrustedIpc('composer-detector-status', () => composerApp.detectorStatus())
 // S80 part 2: Blue's approval from the plan card, its own fixed IPC call (sender checked first).
 // composerApp.approve checks every field and answers a refusal; nothing draws the card yet (S81).
 handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));
+// S80 part 2c (a): the one Composer pane (composer/composer-pane.js decides and restarts,
+// composer/composer-pane-host.js prepares and spawns). Off unless settings.json holds
+// "composerPaneOn": true. Its pane is not in `ptys`, so no pty-write from the window reaches it:
+// Send is part (b). Its output goes to the window as pty-data, which nothing draws yet.
+let composerRoleSource = null;
+let composerRoleError = null;
+try { composerRoleSource = fs.readFileSync(path.join(__dirname, 'composer', 'composer.md')); }
+catch (error) { composerRoleError = (error && error.code) || 'error'; }
+const composerPaneHost = createComposerPaneHost({
+  fs, composerDir: path.join(__dirname, 'composer'), roleSource: composerRoleSource, roleSourceError: composerRoleError,
+  userDataDir: () => app.getPath('userData'), makoDir: () => path.join(__dirname, '..'),
+  vaultDir: () => loadSettings().vaultDir || '',
+  resolveNode: () => helpers.resolve('node'), resolveClaude: () => helpers.resolve('claude'),
+  randomHex: () => crypto.randomBytes(8).toString('hex'), reserveId: () => 'pty' + (++nextPaneId),
+  buildEnv: (dispatchEnv) => buildPtyEnv({ baseEnv: process.env, fencedRole: false, videoScout: false, paneStatusEnv: {}, composerDispatch: dispatchEnv }),
+  spawn: (exe, args, opts) => pty.spawn(exe, args, opts),
+  track: (id, child) => child.onData((data) => { if (win && !win.isDestroyed()) win.webContents.send('pty-data', { id, data }); }),
+  // As finishPendingPaneKill: the tree kill first, then the pane's own kill, a failure logged,
+  // and skipped when the pane's exit arrived first (isAlive false).
+  killTree: (child, isAlive) => processTree.killTree(child.pid, () => {
+    if (!isAlive()) return;
+    try { child.kill(); } catch (error) { tlog(`[composer] the Composer pane could not be ended (${(error && error.code) || 'error'})`, 'error'); }
+  }),
+  exited: (id, code) => composerPane.onExit(id, code),
+  log: (line) => tlog(line, 'error'),
+});
+const composerPane = createComposerPane({
+  readSettings: () => loadSettings(), composerApp, platform: process.platform,
+  reservePaneId: () => composerPaneHost.reservePaneId(), mintSessionId: () => crypto.randomUUID(),
+  prepare: () => composerPaneHost.prepare(), startPane: (req) => composerPaneHost.startPane(req),
+  endPane: (id) => composerPaneHost.endPane(id),
+  log: (line) => tlog(line, 'error'), info: (line) => tlog(line),
+});
+// The tree kill on quit (killPaneTreesOnShutdown) ends its process; this runs before that exit
+// arrives, so a closing Mako never restarts it.
+app.on('before-quit', () => { composerPane.stop(); });
 
 // ---- S96: THE APPS PANE ----------------------------------------------------------------------
 // Claude Code in a Mako-owned folder with only the apps ticked for the selected project, their read
@@ -3583,6 +3600,7 @@ catch { noteCredential('apps pane: the connected-apps guard (scripts/hooks/conne
 // lock, read inside it, and unique temp file then rename as ensure-output-dir's sandbox entry, so
 // parallel launches never drop each other's entries. Unreadable JSON refuses (code UNPARSEABLE).
 const claudeTrust = require('./claude-trust');
+const claudeJsonWrite = require('./claude-json-write');
 async function pretrustFolder(dir) {
   const claudeJsonPath = path.join(process.env.USERPROFILE || app.getPath('home'), '.claude.json');
   let release;
@@ -3593,11 +3611,13 @@ async function pretrustFolder(dir) {
     await prev;
     let real = dir;
     try { real = fs.realpathSync.native(dir); } catch { real = dir; }
-    const raw = fs.existsSync(claudeJsonPath) ? fs.readFileSync(claudeJsonPath, 'utf8') : null;
-    const text = claudeTrust.withTrust(raw, [dir, real]);
-    tmp = `${claudeJsonPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, text, 'utf8');
-    fs.renameSync(tmp, claudeJsonPath);
+    // Flushed, read again before the rename, started again if Claude Code changed it (app/claude-json-write.js).
+    claudeJsonWrite.writeClaudeJson({
+      fs,
+      filePath: claudeJsonPath,
+      transform: (raw) => claudeTrust.withTrust(raw, [dir, real]),
+      tmpPath: () => (tmp = `${claudeJsonPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`),
+    });
     tmp = null;
   } catch (error) {
     if (tmp) { try { fs.rmSync(tmp, { force: true }); } catch { tlog('apps pane: could not remove a temporary trust file', 'error'); } }
@@ -3633,6 +3653,18 @@ function appsPaneController() {
 }
 // Apps panes by Mako pane id, for the close path.
 const appsPaneIds = new Map();
+// Queue item 9: only the Mako holding the profile lock (session memory's lease) touches the
+// connected apps' files. A second Mako on the same profile clears nothing, saves no app choice and
+// opens no apps pane, and says so in plain words.
+// The message comes from the lease's own reason: only a busy lock means another Mako is open.
+function appsProfileBusy() {
+  if (sessionMemoryLease?.reason === 'session-memory-profile-in-use') {
+    return 'Another Mako is already open on this profile, so this one leaves connected apps alone. Close the other Mako, then start this one again.';
+  }
+  const cause = sessionMemoryLease?.cause ? ` (${sessionMemoryLease.cause})` : '';
+  return `Mako couldn't take this profile's lock${cause}, so it leaves connected apps alone. Close Mako and start it again.`;
+}
+function appsProfileHeld() { return sessionMemoryLease?.ok === true; }
 function refuseAppsPane(id, message) {
   pendingPaneIds.delete(id);
   const line = `Apps pane refused: ${message}`;
@@ -3688,6 +3720,7 @@ function closeAppsPanesFromMain(keys) {
   return closed;
 }
 handleTrustedIpc('apps-choice-save', async (req) => {
+  if (!appsProfileHeld()) return { ok: false, error: `${appsProfileBusy()} Your app choice was not saved.` };
   const res = await appsPaneController().saveChoice(req);
   if (!res || res.ok !== true) return res;
   const { closePanes, ...rest } = res;
@@ -3698,6 +3731,7 @@ handleTrustedIpc('apps-pane-open', async (id, req) => {
   if (!appsPaneController().takeGesture('open')) {
     return refuseAppsPane(id, 'Only your own click on "Open apps pane" in Mako opens the apps pane.');
   }
+  if (!appsProfileHeld()) return refuseAppsPane(id, appsProfileBusy());
   if (!pendingPaneIds.has(id)) return refuseAppsPane(id, 'Mako has no reserved pane for it.');
   if (ptys.has(id) || appsPaneIds.has(id)) return refuseAppsPane(id, 'That pane is already running.');
   const key = `apps-${id}`;

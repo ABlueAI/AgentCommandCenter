@@ -971,6 +971,7 @@
       }
       if (st.focusId && !task) st.focusId = null;
       if (st.flowView && FLOW_BOXES[st.flowView]) { drawFlow(st.flowView); return; }
+      if (drawCategory()) return;
       const c = counts(st.tasks);
       right.appendChild(h(doc, 'p', 'mk-overline', 'Right now'));
       const dl = h(doc, 'dl', 'mk-props', null, { id: 'makoRightNow' });
@@ -1017,6 +1018,37 @@
       // Keyboard focus goes back to the box that was open, not to the top of the page.
       back.addEventListener('click', () => { const was = st.flowView; st.flowView = null; render(); if (flowBtn[was]) flowBtn[was].focus(); });
       right.appendChild(back);
+    }
+
+    /**
+     * S18 (brief 4.1, item 7): the right panel's Category state. While a "group by kind" group is
+     * fanned out on the stage (and no task is in focus), the panel lists that kind's tasks, most
+     * urgent first, each with its state dot and word; a click on one opens its In-focus card (the
+     * one action), and "Back to Right now" folds the group again. Returns true when it drew.
+     */
+    function categoryTasks() {
+      if (st.mode !== 'kind' || st.expanded === null || st.tasks.length <= MAX_NODES) return null;
+      const list = orderTasks(st.tasks).filter((t) => (t.kind || 'shell') === st.expanded);
+      return list.length ? list : null;
+    }
+    function drawCategory() {
+      const list = categoryTasks();
+      if (!list) return false;
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Category'));
+      right.appendChild(h(doc, 'h3', 'mk-card-title', `${str(st.expanded, 40)} · ${list.length} task${list.length === 1 ? '' : 's'}`, { id: 'makoCategoryTitle' }));
+      const box = h(doc, 'div', 'mk-cat-list', null, { id: 'makoCategory', 'data-kind': str(st.expanded, 40) });
+      for (const t of list) {
+        const b = h(doc, 'button', `mk-side-item mk-cat-item mk-node-${t.state}`, null, { type: 'button', 'data-task': t.id, 'data-state': t.state, title: hoverLine(t) });
+        b.appendChild(h(doc, 'span', 'mk-node-dot', null, { 'aria-hidden': 'true' }));
+        b.appendChild(h(doc, 'span', 'mk-cat-text', `${t.title} · ${t.word} · ${t.waitingMin} min`));
+        b.addEventListener('click', () => { st.focusId = t.id; render(); });
+        box.appendChild(b);
+      }
+      right.appendChild(box);
+      const back = h(doc, 'button', 'mk-btn', 'Back to Right now', { type: 'button', 'data-action': 'categoryBack' });
+      back.addEventListener('click', () => { st.expanded = null; render(); });
+      right.appendChild(back);
+      return true;
     }
 
     // S18: the morning brief's own first lines, the rest one click away (brain-right.js readBrief).

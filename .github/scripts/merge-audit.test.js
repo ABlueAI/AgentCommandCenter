@@ -4,7 +4,7 @@
 // The merge audit alerts on any commit that reached main outside a PR merged into main, and on PRs
 // merged by someone other than Blue or without his approval. Fixtures model GitHub's REST answers.
 
-const { auditPush, githubApi } = require('./merge-audit');
+const { auditPush, auditHistory, auditMain, alertBody, githubApi } = require('./merge-audit');
 const logins = require('./agent-logins');
 
 let passed = 0, failed = 0;
@@ -309,6 +309,93 @@ const merged = '2026-10-18T18:18:40Z';
     eq(await api.recentPrsIntoMain(), [{ number: 39 }], 'recentPrsIntoMain returns the PR list');
     eq(seen[3][1], { owner: 'o', repo: 'r', state: 'closed', base: 'main', sort: 'updated', direction: 'desc', per_page: 100 },
       'recentPrsIntoMain asks for the newest closed PRs into main');
+  }
+
+  // A push that takes commits off main: the pushed commits alone can't show it, so the audit also
+  // reads the push's forced flag and checks that the old top of main is still in the new history.
+  {
+    const A = 'a'.repeat(40), B = 'b'.repeat(40);
+    const asked = [];
+    const api = (status) => ({ compareStatus: async (base, head) => { asked.push([base, head]); return status; } });
+    eq(await auditHistory({ forced: false, before: A, after: B, api: api('ahead') }), [], 'an ordinary push (old top still in the history) raises nothing');
+    eq(asked[0], [A, B], 'the old top is compared with the new top');
+    const forced = await auditHistory({ forced: true, before: A, after: B, api: api('ahead') });
+    assert(forced.length === 1 && /force-pushed/.test(forced[0]), 'a forced push alerts even when no commit was lost');
+    for (const status of ['behind', 'diverged']) {
+      const lost = await auditHistory({ forced: false, before: A, after: B, api: api(status) });
+      assert(lost.length === 1 && lost[0].includes(A.slice(0, 7)) && /no longer in main's history/.test(lost[0]), `old top not an ancestor (${status}) alerts and names it`);
+    }
+    const both = await auditHistory({ forced: true, before: A, after: B, api: api('diverged') });
+    eq(both.length, 2, 'a forced push that drops commits gives both alerts');
+    eq(await auditHistory({ forced: false, before: A, after: A, api: api('identical') }), [], 'a push that leaves main where it was raises nothing');
+    const throwsWith = async (args, re, label) => {
+      let err = null;
+      try { await auditHistory(args); } catch (e) { err = e; }
+      assert(err && re.test(err.message), label);
+    };
+    await throwsWith({ forced: undefined, before: A, after: B, api: api('ahead') }, /forced flag/, 'a push with no forced flag fails the run');
+    await throwsWith({ forced: false, before: '0'.repeat(40), after: B, api: api('ahead') }, /old top/, 'a push with no old top (all zeros) fails the run');
+    await throwsWith({ forced: false, before: 'nope', after: B, api: api('ahead') }, /old top/, 'an old top that is not a commit id fails the run');
+    await throwsWith({ forced: false, before: A, after: 'nope', api: api('ahead') }, /new top/, 'a new top that is not a commit id fails the run');
+    await throwsWith({ forced: false, before: A, after: B, api: { compareStatus: async () => { throw new Error('Not Found'); } } }, /compare of aaaaaaa\.\.\.bbbbbbb failed: Not Found/, 'a compare that fails fails the run, naming the compare');
+    await throwsWith({ forced: false, before: A, after: B, api: api('weird') }, /can't tell/, 'an unknown compare answer fails the run');
+  }
+  {
+    // The adapter asks GitHub's compare endpoint for base...head.
+    const calls = [];
+    const github = { paginate: async () => [], rest: { repos: { compareCommitsWithBasehead: async (args) => { calls.push(args); return { data: { status: 'ahead' } }; } } } };
+    eq(await githubApi(github, { owner: 'o', repo: 'r' }).compareStatus('x1', 'y2'), 'ahead', 'compareStatus returns the compare status');
+    eq(calls[0], { owner: 'o', repo: 'r', basehead: 'x1...y2', per_page: 1 }, 'compareStatus asks for before...after');
+  }
+  {
+    // A forced push whose compare fails: the error still carries the force-push alert.
+    const A = 'a'.repeat(40), B = 'b'.repeat(40);
+    let err = null;
+    try { await auditHistory({ forced: true, before: A, after: B, api: { compareStatus: async () => { throw new Error('boom'); } } }); } catch (e) { err = e; }
+    assert(err && Array.isArray(err.problems) && err.problems.length === 1 && /force-pushed/.test(err.problems[0]), 'an error after an alert carries the alert');
+  }
+  {
+    // auditMain runs every check whatever another one did, so a check it can't make never hides an alert.
+    const A = 'a'.repeat(40), B = 'b'.repeat(40);
+    const direct = fakeApi({ associated: {}, prs: {} });
+    // 1. The history check can't be made (no forced flag, no old top): the commit check still alerts.
+    let r = await auditMain({ payload: { commits: [{ id: 'zzz9999' }] }, sha: 'zzz9999', human: HUMAN, api: { ...direct, compareStatus: async () => 'ahead' } });
+    eq(r.problems, ['Commit zzz9999 reached main without a merged pull request.'], 'a history check that cannot be made leaves the commit check\'s alert');
+    assert(r.errors.length === 1 && /forced flag/.test(r.errors[0]) && /old top/.test(r.errors[0]), 'the history check that could not be made is returned as an error');
+    // 2. The compare fails on a forced push: the force-push alert and the commit alert both stand.
+    r = await auditMain({ payload: { forced: true, before: A, after: B, commits: [] }, sha: 'zzz9999', human: HUMAN, api: { ...direct, compareStatus: async () => { throw new Error('Not Found'); } } });
+    assert(r.problems.length === 2 && /force-pushed/.test(r.problems[0]) && /zzz9999/.test(r.problems[1]), 'a failed compare keeps the force-push alert and the commit alert');
+    assert(r.errors.length === 1 && /Not Found/.test(r.errors[0]), 'the failed compare is an error');
+    // 3. The commit check fails: the history alert still stands.
+    r = await auditMain({ payload: { forced: false, before: A, after: B, commits: [{ id: 'q1' }] }, sha: 'q1', human: HUMAN,
+      api: { prsForCommit: async () => { throw new Error('rate limited'); }, compareStatus: async () => 'diverged' } });
+    assert(r.problems.length === 1 && /no longer in main's history/.test(r.problems[0]), 'a commit check that fails leaves the history alert');
+    assert(r.errors.length === 1 && /rate limited/.test(r.errors[0]), 'the failed commit check is an error');
+    // 4. An empty commits list checks the push's own commit; a clean push gives nothing.
+    const clean = fakeApi({ associated: { m1: [60] }, prs: { 60: { base: 'main', merged_at: merged, author: HUMAN, merged_by: HUMAN, commits: ['m1'] } } });
+    r = await auditMain({ payload: { forced: false, before: A, after: B, commits: [] }, sha: 'm1', human: HUMAN, api: { ...clean, compareStatus: async () => 'ahead' } });
+    eq(r, { problems: [], errors: [] }, 'a clean push with no listed commits checks its own commit and gives nothing');
+    // 5. No payload at all: errors, never a throw.
+    r = await auditMain({ payload: undefined, sha: 'm1', human: HUMAN, api: { ...clean, compareStatus: async () => 'ahead' } });
+    assert(r.problems.length === 0 && r.errors.length === 1, 'a missing payload is an error, not a crash');
+  }
+  {
+    // The alert body: nothing to file with no alert; alerts first, then the checks that couldn't be made.
+    eq(alertBody({ problems: [], errors: ['x'], human: HUMAN, push: 'p' }), null, 'no alert body when there is no alert');
+    const body = alertBody({ problems: ['P1'], errors: ['E1'], human: HUMAN, push: 'https://example.invalid/compare' });
+    assert(body.startsWith(`@${HUMAN} the merge audit found`) && body.includes('\n- P1\n') && /could not be made[^]*\n- E1\n/.test(body) && body.includes('Push: https://example.invalid/compare'),
+      'the alert body lists the alerts, then the checks that could not be made, then the push');
+    assert(!/could not be made/.test(alertBody({ problems: ['P1'], errors: [], human: HUMAN, push: 'p' })), 'no incomplete-list note when every check was made');
+  }
+  {
+    // The workflow runs auditMain on the push event, files the issue whenever there is an alert (errors
+    // or not), and fails the run on an alert or a check it couldn't make.
+    const yml = require('fs').readFileSync(require('path').join(__dirname, '..', 'workflows', 'merge-audit.yml'), 'utf8').replace(/\r\n/g, '\n');
+    assert(/const \{ problems, errors \} = await auditMain\(\{ payload: context\.payload, sha: context\.sha, human, api \}\);/.test(yml), 'merge-audit.yml runs auditMain on the push event');
+    assert(/if \(problems\.length === 0 && errors\.length === 0\) \{[^\n]*return; \}/.test(yml), 'merge-audit.yml passes quietly only when there is no alert and no error');
+    assert(/const body = alertBody\(\{ problems, errors, human,[^\n]*\n\s*if \(body\) \{\n[^]*?issues\.create/.test(yml), 'merge-audit.yml files the issue whenever there is an alert');
+    assert(/core\.setFailed\(\[\.\.\.problems, \.\.\.errors\.map\(/.test(yml), 'merge-audit.yml fails the run on an alert or an error');
+    assert(!/auditPush\(|auditHistory\(/.test(yml), 'merge-audit.yml calls the checks only through auditMain');
   }
 
   process.stdout.write(`\nmerge-audit: ${passed} passed, ${failed} failed\n`);
