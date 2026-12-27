@@ -969,7 +969,9 @@ function await_(...fns) { steps.push(...fns); }
     const sY = B.createBrainStage({ doc, host: hostY, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {}, onOpenReadyPr: (n) => { opened.push(n); return openAnswer; } });
     const base = { ok: true, brief: { state: 'none', days: 7 }, merges: { ok: true, total: 0, items: [], sources: {} } };
     eq(sY.setRight(base), true, 'an answer with no ready list (an older main) is still taken');
-    assert(byId(hostY, 'makoRightReady').textContent.includes('Ready to merge: not read yet.'), 'and the list says it is not read yet, never "nothing ready"');
+    assert(byId(hostY, 'makoRightReady').textContent.includes('Marked ready on GitHub: not read yet.'), 'and the list says it is not read yet, never "nothing ready"');
+    const heads = (host) => host.all((n) => n.className === 'mk-overline').map((n) => n.textContent);
+    assert(heads(hostY).includes('Marked ready on GitHub') && !heads(hostY).includes('Ready to merge'), 'the list is headed "Marked ready on GitHub", never "Ready to merge" (GitHub\'s ready is not READY TO MERGE)');
     const at = new Date(NOW).toISOString();
     const ready = { ok: true, at, total: 3, items: [{ number: 935, title: 'Read aloud: whole sentences' }, { number: 943, title: 'Morning brief retry' }] };
     eq(sY.setRight(Object.assign({}, base, { ready })), true, 'a ready list is taken');
@@ -992,7 +994,7 @@ function await_(...fns) { steps.push(...fns); }
     assert(stale.textContent.includes('GitHub: not read (rate-limited); this list is from') && byId(hostY, 'makoRightReadyList') !== null, 'the old list stays, marked with its time and the reason');
     eq(sY.setRight(Object.assign({}, base, { ready: { ok: false, at: null, total: 0, items: [], reason: 'network-error' } })), true, 'a first read that failed is taken');
     const never = byId(hostY, 'makoRightReady');
-    assert(never.textContent.includes('could not be read from GitHub (network-error)') && never.children[0].className.includes('mk-shark-error'), 'and shown as an error, never as nothing ready');
+    assert(never.textContent.includes('The PRs marked ready could not be read from GitHub (network-error)') && never.children[0].className.includes('mk-shark-error'), 'and shown as an error, never as nothing ready');
     eq(sY.setRight(Object.assign({}, base, { ready: { ok: true, at, total: 0, items: [] } })), true, 'an empty list is taken');
     assert(byId(hostY, 'makoRightReady').textContent.includes('No PR is marked ready on GitHub.'), 'and says no PR is marked ready');
     eq(sY.setRight(Object.assign({}, base, { ready: { ok: true, at, total: 1, items: [{ number: -1, title: 'x' }] } })), false, 'a bad PR number is refused');
@@ -1013,6 +1015,24 @@ function await_(...fns) { steps.push(...fns); }
     sY.setRight(Object.assign({}, base, { ready }));
     eq(sY.setRight({ ok: true, brief: { state: 'error', reason: 'read-failed: Error', detail: '' }, merges: { ok: false, reason: 'read-failed: Error', total: 0, items: [], sources: {} }, ready: { ok: false, at: null, total: 0, items: [], reason: 'read-failed: Error' } }), true, 'app.js\'s refused answer is taken');
     assert(byId(hostY, 'makoRightReady').textContent.includes('could not be read from GitHub (read-failed: Error)'), 'and the list shows the failure, not "not read yet"');
+    // Five rows, then "Show all", as the merges list does, so the brief and the merges stay in view.
+    const many = { ok: true, at, total: 60, items: Array.from({ length: 50 }, (_, i) => ({ number: 1000 + i, title: `PR ${i}` })) };
+    eq(sY.setRight(Object.assign({}, base, { ready: many })), true, 'a long list is taken');
+    const rowsOf = () => byId(hostY, 'makoRightReadyList').all((n) => /^button$/i.test(n.tagName));
+    eq(rowsOf().length, B.READY_SHOWN, 'a long list shows five rows at first');
+    eq(B.READY_SHOWN, B.MERGES_SHOWN, 'as many as the merges list shows');
+    eq(byId(hostY, 'makoReadyMore').textContent, 'Show all 60', 'and a "Show all" button with the full count');
+    assert(!byId(hostY, 'makoRightReady').textContent.includes('more on GitHub'), 'the count of unlisted PRs waits for "Show all"');
+    const order = hostY.all((n) => n.className === 'mk-overline').map((n) => n.textContent);
+    assert(order.indexOf('Marked ready on GitHub') < order.indexOf('Brief and summary') && order.indexOf('Brief and summary') < order.indexOf('Merged this week'), 'the brief and the merges still follow it');
+    byId(hostY, 'makoReadyMore').click();
+    eq(rowsOf().length, 50, '"Show all" shows every listed row');
+    assert(byId(hostY, 'makoRightReady').textContent.includes('and 10 more on GitHub'), 'and counts the ones past the listed fifty');
+    eq([byId(hostY, 'makoReadyMore').textContent, byId(hostY, 'makoReadyMore').attrs['aria-expanded']], ['Show fewer', 'true'], 'then offers "Show fewer"');
+    sY.setRight(Object.assign({}, base, { ready: Object.assign({}, many, { at: new Date(NOW + 60000).toISOString() }) }));
+    eq(rowsOf().length, 50, 'the choice survives a refresh');
+    byId(hostY, 'makoReadyMore').click();
+    eq(rowsOf().length, 5, '"Show fewer" goes back to five');
     // With no open handler, rows are plain text, not buttons that do nothing.
     const hostZ = new Node('div');
     const sZ = B.createBrainStage({ doc, host: hostZ, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {} });

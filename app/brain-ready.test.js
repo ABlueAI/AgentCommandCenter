@@ -135,6 +135,34 @@ function fakeFetch(answer) {
     eq([calls, x.total, y.total], [1, 1, 1], 'two reads at once ask GitHub once');
   }
 
+  {
+    // peek() answers at once and reads in the background, so a slow GitHub never holds the panel.
+    let release;
+    const gate = new Promise((res) => { release = res; });
+    let calls = 0;
+    const slow = async () => { calls += 1; await gate; return { status: 200, ok: true, headers: { get: () => null }, json: async () => [pr(1)] }; };
+    const r = createBrainReady({ fetch: slow, now: () => NOW });
+    const first = r.peek();
+    eq([first.ok, first.at, first.total, first.reason], [false, null, 0, 'not-read-yet'], 'peek() answers at once with "not read yet" while GitHub has not answered');
+    await new Promise((res) => setImmediate(res));
+    eq(calls, 1, 'and starts the read');
+    eq(r.peek().reason, 'not-read-yet', 'a second peek during the read neither waits nor asks again');
+    eq(calls, 1, 'GitHub is still asked once');
+    release();
+    await r.read();
+    const later = r.peek();
+    eq([later.ok, later.total], [true, 1], 'once the read is done, peek() gives the list');
+    const never = createBrainReady({ fetch: () => new Promise(() => {}), now: () => NOW });
+    const t0 = Date.now();
+    eq(never.peek().reason, 'not-read-yet', 'a read that never ends still gets an answer from peek()');
+    assert(Date.now() - t0 < 1000, 'at once');
+    const logs = [];
+    const failing = createBrainReady({ fetch: fakeFetch(new TypeError('fetch failed')), now: () => NOW, log: (l) => logs.push(l) });
+    failing.peek();
+    await new Promise((res) => setTimeout(res, 20));
+    eq(failing.peek().reason, 'network-error', 'a failed background read is named at the next peek');
+  }
+
   section('the wiring in main.js and app.js (read as text: they need Electron to run)');
   {
     const fs = require('fs');
@@ -144,6 +172,8 @@ function fakeFetch(answer) {
     const handler = main.slice(main.indexOf("handleTrustedIpc('brain-right-read'"));
     assert(handler.length > 0 && /createBrainReady\(\{ fetch: globalThis\.fetch/.test(handler.slice(0, 3000)), 'main.js builds the list with the real fetch');
     assert(/return Object\.assign\(\{\}, right, \{ ready \}\);/.test(handler.slice(0, 3000)), 'and adds it to the brain-right-read reply as `ready`');
+    const body = handler.slice(0, handler.indexOf('\n});'));
+    assert(/const ready = brainReady\.peek\(\);/.test(body) && !/await[^;]*brainReady/.test(body) && !/brainReady\.read\(/.test(body), 'the reply takes peek(), never waits on the GitHub read, so a slow or failed read holds back nothing');
     assert(/Number\.isInteger\(n\) && n > 0\s*\? cc\.openExternal\(`https:\/\/github\.com\/ABlueAI\/AgentCommandCenter\/pull\/\$\{n\}`\)/.test(app), 'app.js opens https://github.com/ABlueAI/AgentCommandCenter/pull/<n>, only for a whole positive number');
     assert(/ready: \{ ok: false, at: null, total: 0, items: \[\], reason \} \}\);/.test(app), 'a failed brain-right-read in app.js marks the ready list as failed too');
   }

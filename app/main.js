@@ -3139,19 +3139,13 @@ handleTrustedIpc('brain-right-read', async () => {
       log: (line) => console.log(line),
     });
   }
-  // S18: the PRs ready to merge (brain-ready.js), from GitHub's public API with no token, at most
-  // every 10 minutes; PR state and labels only, never a PR's body. A read that fails is named in
-  // the list's own answer and never stops the brief or the merges; the reply waits for it (at most
-  // the fetch's 20 s limit a page), as it already waits for git and the merges' GitHub read.
+  // S18: the PRs marked ready (brain-ready.js), from GitHub's public API with no token, at most
+  // every 10 minutes; PR state and labels only, never a PR's body. The reply never waits for that
+  // read: peek() answers with the list as it stands and reads in the background, so a slow or failed
+  // GitHub read never holds back the brief and the merges (the list shows at the next refresh).
   if (!brainReady) brainReady = createBrainReady({ fetch: globalThis.fetch, log: (line) => console.log(line) });
-  const [right, ready] = await Promise.all([
-    brainRight.read(),
-    brainReady.read().catch((e) => {
-      const kind = String((e && e.name) || 'Error').replace(/[^A-Za-z]/g, '').slice(0, 40);
-      console.log(`[brain] REFUSED: the PRs ready to merge could not be read (internal-error: ${kind})`);
-      return { ok: false, at: null, total: 0, items: [], reason: `internal-error (${kind})` };
-    }),
-  ]);
+  const ready = brainReady.peek();
+  const right = await brainRight.read();
   return Object.assign({}, right, { ready });
 });
 

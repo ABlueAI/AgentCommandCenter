@@ -96,7 +96,15 @@ function createBrainReady(deps) {
     return busy;
   }
 
-  return { read };
+  // -> the answer as it stands now, at once, and starts a read in the background when one is due.
+  // main.js's brain-right-read uses this, so a slow or failed GitHub read (up to the fetch's 20 s a
+  // page) never holds back the brief and the merges: the list shows at the panel's next refresh.
+  function peek() {
+    Promise.resolve().then(read).catch((e) => log(`[brain] REFUSED: the PRs ready to merge could not be read (internal-error: ${errCode(e)})`));
+    return answer();
+  }
+
+  return { read, peek };
 }
 
 module.exports = { createBrainReady, readyList, EVERY_MS, MAX_LISTED };

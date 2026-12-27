@@ -550,6 +550,7 @@
 
   // S18: the right panel's helpers.
   const MERGES_SHOWN = 5;
+  const READY_SHOWN = MERGES_SHOWN; // S18: the marked-ready list shows as many before "Show all"
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const pad2 = (n) => String(n).padStart(2, '0');
   function localDay(ms) { const t = new Date(ms); return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`; }
@@ -637,7 +638,7 @@
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
-      briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
+      briefOpen: false, mergesOpen: false, readyOpen: false, // S18: the "show the rest" toggles, kept across redraws
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
@@ -1013,13 +1014,15 @@
     // labels only, the same count as the evening summary, so the TLDR's READY TO MERGE line is
     // still the one Blue checks. A failed read keeps the last list, marked with its time and reason.
     function renderReady() {
-      right.appendChild(h(doc, 'p', 'mk-overline', 'Ready to merge'));
+      // "Marked ready on GitHub", not "Ready to merge": GitHub's ready state is not Mako main's
+      // READY TO MERGE verdict. Five rows, then "Show all", as the merges list below it does.
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Marked ready on GitHub'));
       const box = h(doc, 'div', 'mk-right-ready', null, { id: 'makoRightReady' });
       right.appendChild(box);
       const r = st.right ? st.right.ready : null;
       if (!r || (!r.ok && r.at === null)) {
         const why = r && r.reason && r.reason !== 'not-read-yet' ? r.reason : null;
-        box.appendChild(h(doc, 'p', why ? 'mk-meta mk-shark-error' : 'mk-meta', why ? `The PRs ready to merge could not be read from GitHub (${why}).` : 'Ready to merge: not read yet.'));
+        box.appendChild(h(doc, 'p', why ? 'mk-meta mk-shark-error' : 'mk-meta', why ? `The PRs marked ready could not be read from GitHub (${why}).` : 'Marked ready on GitHub: not read yet.'));
         return;
       }
       if (!r.ok) box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `GitHub: not read (${r.reason}); this list is from ${shortTime(r.at)}.`, { 'data-source': 'ready' }));
@@ -1028,7 +1031,8 @@
       } else {
         box.appendChild(h(doc, 'p', 'mk-meta', `${r.total} marked ready on GitHub. Each PR's TLDR says whether it is READY TO MERGE.`));
         const ul = h(doc, 'ul', 'mk-right-list', null, { id: 'makoRightReadyList' });
-        for (const it of r.items) {
+        const shown = st.readyOpen ? r.items : r.items.slice(0, READY_SHOWN);
+        for (const it of shown) {
           const li = h(doc, 'li', 'mk-right-line');
           const label = `#${it.number} ${it.title}`;
           if (typeof d.onOpenReadyPr === 'function') {
@@ -1046,7 +1050,12 @@
           ul.appendChild(li);
         }
         box.appendChild(ul);
-        if (r.total > r.items.length) box.appendChild(h(doc, 'p', 'mk-meta', `and ${r.total - r.items.length} more on GitHub`));
+        if (r.total > r.items.length && shown.length === r.items.length) box.appendChild(h(doc, 'p', 'mk-meta', `and ${r.total - r.items.length} more on GitHub`));
+        if (r.items.length > READY_SHOWN) {
+          const more = h(doc, 'button', 'mk-btn mk-right-more', st.readyOpen ? 'Show fewer' : `Show all ${r.total}`, { type: 'button', id: 'makoReadyMore', 'data-action': 'readyMore', 'aria-expanded': st.readyOpen ? 'true' : 'false', 'aria-controls': 'makoRightReadyList' });
+          more.addEventListener('click', () => { st.readyOpen = !st.readyOpen; render(); });
+          box.appendChild(more);
+        }
       }
       if (r.ok) box.appendChild(h(doc, 'p', 'mk-meta', `GitHub: read ${shortTime(r.at)}`, { 'data-source': 'ready' }));
     }
@@ -1342,5 +1351,6 @@
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow,
+    READY_SHOWN,
   };
 });
