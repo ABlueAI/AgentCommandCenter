@@ -176,6 +176,7 @@
             <span id="audioBuild" class="audio-build">Mako · build …</span>
             <span id="sttStatus" class="muted small"></span>
             <button id="sttMic" class="ghost" title="Dictate into the focused pane (Whisper)">🎤 Dictate</button>
+            <button id="sttRetry" class="ghost hidden" title="Transcribe the last recording again (kept in memory only, never saved)">↻ Try again</button>
             <span id="ttsStatus" class="muted small"></span>
             <button id="ttsStop" class="ghost hidden" title="Stop speaking">⏹ Stop</button>
             <label class="muted small">🔊</label>
@@ -264,6 +265,7 @@
             <option value="all">All routes</option>
             <option value="sdk">sdk</option>
             <option value="cli">cli</option>
+            <option value="claude">claude</option>
           </select>
           <select id="libOutcome" class="lib-filter" title="Filter by outcome">
             <option value="all">All outcomes</option>
