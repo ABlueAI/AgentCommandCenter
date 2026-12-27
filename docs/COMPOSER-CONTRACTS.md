@@ -562,7 +562,7 @@ names only `mako-dispatch`, `--settings` (`composerSettings`: allow `mcp__mako-d
 Edit, Write, NotebookEdit, Bash, PowerShell, WebFetch, WebSearch and the safe-phrase file,
 `denyInsteadOfPrompting`; the pane-status hooks are not in it yet, so the brain tab sees no
 turn state from this pane until a later part adds them),
-`--add-dir` for the vault, `--model claude-opus-5-5`, `--effort high`, `--session-id` and
+`--add-dir` for the vault, `--model claude-opus-5-6`, `--effort high`, `--session-id` and
 `--append-system-prompt-file` for `composer.md`. Each start is a fresh pane id, dispatch token and
 session id; an exit revokes the token at once and restarts it after 2, 10 and 30 seconds, and a
 fourth exit within 10 minutes stops it with the reason in Logs. It is off unless settings.json holds

@@ -26,7 +26,7 @@ test('the start command is the locked line, flag for flag', () => {
     '--strict-mcp-config', '--mcp-config', MCP,
     '--settings', '/u/composer/settings.json',
     '--add-dir', '/v',
-    '--model', 'claude-opus-5-5',
+    '--model', 'claude-opus-5-6',
     '--effort', 'high',
     '--session-id', SID,
     '--append-system-prompt-file', '/m/app/composer/composer.md',
