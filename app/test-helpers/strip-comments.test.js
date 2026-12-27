@@ -65,10 +65,10 @@ test('the CSS strip keeps strings whole and blanks comments with their line brea
 });
 
 test('the HTML strip cuts what the old regex cut, and refuses an unclosed comment', () => {
-  const old = (s) => s.replace(/<!--[\s\S]*?-->/g, '');
-  for (const src of ['a<!-- b -->c', '<!-- x\ny -->\n<style>.a{}</style><!-- z -->', 'a<!-- <!-- b -->c-->d',
-    '<!---->x', 'a<!-- -- -->b', 'no comment']) {
-    assert.equal(stripHtmlComments(src), old(src), src);
+  // Each pair is an input and what the old /<!--[\s\S]*?-->/g cut left of it.
+  for (const [src, want] of [['a<!-- b -->c', 'ac'], ['<!-- x\ny -->\n<style>.a{}</style><!-- z -->', '\n<style>.a{}</style>'],
+    ['a<!-- <!-- b -->c-->d', 'ac-->d'], ['<!---->x', 'x'], ['a<!-- -- -->b', 'ab'], ['<!-->x-->y', 'y'], ['no comment', 'no comment']]) {
+    assert.equal(stripHtmlComments(src), want, src);
   }
   // `<!<!-- x -->-- y -->` leaves `<!-- y -->` behind, as the regex did: one pass, nothing re-read.
   assert.equal(stripHtmlComments('<!<!-- x -->-- y -->'), '<!-- y -->');
