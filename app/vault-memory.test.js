@@ -188,11 +188,13 @@ test('core: credentials are refused in any field', () => {
   assert.deepEqual(core.findSecrets('sk-short and xoxb-short'), [], 'short look-alikes are not credentials');
   // The private-key shapes the PEM pattern missed, from the Composer's generated list (assembled
   // here so no key-shaped text sits in the repository).
-  for (const header of [['-----BEGIN PGP', 'PRIVATE KEY BLOCK-----'], ['---- BEGIN SSH2', 'ENCRYPTED PRIVATE KEY ----'], ['PuTTY-User-Key-File-2:', 'ssh-rsa'], ['-----BEGIN', 'PRIVATE KEY-----'], ['-----BEGIN ENCRYPTED', 'PRIVATE KEY-----']]) {
+  for (const header of [['-----BEGIN PGP', 'PRIVATE KEY BLOCK-----'], ['---- BEGIN SSH2', 'ENCRYPTED PRIVATE KEY ----'], ['-----BEGIN', 'PRIVATE KEY-----'], ['-----BEGIN ENCRYPTED', 'PRIVATE KEY-----']]) {
     const t = header.join(' ');
     assert.deepEqual(core.findSecrets(`key:\n${t}\nAAAA`), ['private key'], t);
     assert.throws(() => core.buildNoteData({ title: 'x', task: 't', project: 'Mako', date: '2026-12-03', decisions: [`kept ${t}`] }), (e) => e.code === 'SECRET', t);
   }
+  // A PuTTY header is named once, by its own pattern, not also as a private key.
+  assert.deepEqual(core.findSecrets(['key:', 'PuTTY-User-Key-File-2: ssh-rsa', 'AAAA'].join('\n')), ['PuTTY key file']);
   assert.deepEqual(core.findSecrets('a public key: -----BEGIN PUBLIC KEY-----'), [], 'a public key is not a credential');
   // A header only named in prose is not a key, so a note about keys never blocks the sync.
   assert.deepEqual(core.findSecrets('the BEGIN RSA PRIVATE KEY header and a PuTTY-User-Key-File-2 file'), [], 'a header named in prose is not refused');

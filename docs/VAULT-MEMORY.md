@@ -179,8 +179,8 @@ Toasts carry fixed text only, never a path, a title or vault text.
 
 - **Credentials.** Every write is checked for credential-shaped text: GitHub, Anthropic, OpenAI,
   Google, AWS and Slack tokens, and private keys (every header the Composer's secret scan knows:
-  PEM, PGP key blocks, SSH2 and PuTTY version 2 key files; a header only named in prose is not a
-  key). A note with one is refused before anything is written. A sync or tidy refuses to commit a file with one, and pushes nothing. Every changed
+  PEM, PGP key blocks and SSH2 key files; a header only named in prose is not a key), and PuTTY
+  key files of any version. A note with one is refused before anything is written. A sync or tidy refuses to commit a file with one, and pushes nothing. Every changed
   file is read in full, whatever its size or encoding (UTF-8, UTF-16 and binary).
 - **Commits made by hand.** Before every pull and again before every push, the commits waiting to
   go up are checked: a file the sync never carries, a link or a submodule refuses the run, and
