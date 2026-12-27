@@ -1103,6 +1103,13 @@ process.stdout.write('\nPause on the working card: one Esc, and the node says "P
   eq([silent.keep, silent.task.state, silent.task.word, silent.task.stalled], [true, 'idle', B.PAUSE_SENT_WORD, false], 'a pane quiet since its output just after the Pause is not called Stalled: grey "Pause sent" (its stop is not seen yet)');
   const hung = B.pauseMark(B.buildTask(pane('p1', 'working', { lastOutputAt: early - 1000, statusSince: NOW - 40 * MIN }), NOW), { at: early });
   eq([hung.keep, hung.task.state, hung.task.word], [false, 'needs', 'Stalled'], 'a pane silent since before the Pause was stalled already: it keeps showing Stalled, and the mark goes');
+  // Run 3's MEDIUM: output long after the Pause means the Esc did not take; a later silence is a real stall.
+  const kept = B.pauseMark(B.buildTask(pane('p1', 'working', { lastOutputAt: early + 5 * MIN, statusSince: NOW - 40 * MIN }), NOW), { at: early });
+  eq([kept.keep, kept.task.state, kept.task.word, kept.task.stalled], [false, 'needs', 'Stalled', true], 'a pane that printed 5 minutes after the Pause, then 25 silent minutes: Stalled, and the mark goes');
+  const edge = B.pauseMark(B.buildTask(pane('p1', 'working', { lastOutputAt: early + MIN, statusSince: NOW - 40 * MIN }), NOW), { at: early });
+  eq([edge.keep, edge.task.word], [true, B.PAUSE_SENT_WORD], 'output exactly a minute after the Pause still counts as its interrupt line');
+  const late = B.pauseMark(B.buildTask(pane('p1', 'working', { lastOutputAt: early + MIN + 1000, statusSince: NOW - 40 * MIN }), NOW), { at: early });
+  eq([late.keep, late.task.word], [false, 'Stalled'], 'output a second past that minute does not');
   const stalledThenPaused = B.pauseMark(B.buildTask(pane('p1', 'working', { lastOutputAt: NOW - 30 * MIN, statusSince: NOW - 40 * MIN }), NOW), { at });
   eq([stalledThenPaused.keep, stalledThenPaused.task.word], [false, 'Stalled'], 'Pause on a pane already Stalled, with no output since: still Stalled (it still needs Blue)');
   const staleSilent = B.pauseMark(B.buildTask(pane('p1', 'unknown', { staleFrom: 'working', lastOutputAt: early + 1000, statusSince: NOW - 2 * MIN, lastWorkingAt: NOW - 40 * MIN }), NOW), { at: early });

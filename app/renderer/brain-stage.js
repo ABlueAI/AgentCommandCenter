@@ -338,6 +338,8 @@
   // S18: the words a node shows after Blue's Pause on its card.
   const PAUSED_WORD = 'Paused by you';
   const PAUSE_SENT_WORD = 'Pause sent';
+  // How long after the Pause the pane's interrupt line may come and still count as the Esc taking.
+  const PAUSE_TOOK_MS = 60 * 1000;
 
   /**
    * S18: the working card's Pause (docs/DESIGN-BRIEF-1.1.md 4.4 and 5.2: "each task card has its
@@ -360,9 +362,12 @@
     const grey = (word) => ({ task: Object.assign({}, task, { state: 'idle', word, stalled: false }), keep: true });
     // Silence is what a paused pane does once the Esc has taken (Claude Code prints its interrupt
     // line, so output comes after the Pause): that silence stall is the Pause. A pane silent since
-    // before the Pause was stalled already, and keeps showing Stalled.
+    // before the Pause was stalled already, and keeps showing Stalled. Only output within a minute
+    // of the Pause counts as the interrupt line: a pane that ignored the Esc, kept printing and then
+    // went quiet has stalled on its own, and shows Stalled.
     if (task.state === 'needs') {
-      const quietSincePause = task.stalled && task.stallBy === 'silence' && task.lastOutputAt !== null && task.lastOutputAt > mark.at;
+      const quietSincePause = task.stalled && task.stallBy === 'silence' && task.lastOutputAt !== null &&
+        task.lastOutputAt > mark.at && task.lastOutputAt - mark.at <= PAUSE_TOOK_MS;
       return quietSincePause ? grey(PAUSE_SENT_WORD) : { task, keep: false };
     }
     if (task.receiptFailed || /^Waiting for reset/.test(task.word)) return { task, keep: false };
