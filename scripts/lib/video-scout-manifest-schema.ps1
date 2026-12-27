@@ -48,7 +48,12 @@ In scripts/feed-gemini.ps1 at commit efd76f8bf8c86548c1479cd3e2852d49cce36317, t
 '@.Trim()
 
 $script:VideoScoutModes       = @('transcript', 'audio', 'video')
-$script:VideoScoutRoutes      = @('sdk', 'cli')
+# Item 3e (2026-12-25): 'claude' is a Claude Video Scout run (app/claude-video-scout.js), saved by
+# scripts/save-claude-video-scout-run.ps1 so the Library lists it. It is always a schema-v2 live
+# manifest with an EMPTY media inventory (the run deletes its own temporary download, so it owns no
+# media and is never retention or deletion authority) and null Gemini-only fields (media
+# resolution, offsets): New-VideoScoutClaudeManifest builds it, Assert-VideoScoutManifestValid checks it.
+$script:VideoScoutRoutes      = @('sdk', 'cli', 'claude')
 $script:VideoScoutResolutions = @('LOW', 'MEDIUM', 'HIGH')
 $script:VideoScoutOutcomes    = @('completed', 'refused', 'error')
 $script:VideoScoutTimestampRe = '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$'
@@ -625,6 +630,33 @@ function New-VideoScoutLiveManifest {
 
 <#
 .SYNOPSIS
+  Item 3e: build the LIVE manifest for a Claude Video Scout run (route 'claude'). Schema version 2,
+  appliedMode 'video', an empty media inventory, and null for every Gemini-only field. startedAt is
+  the time the app started the run (validated UTC ms timestamp), not the time it was saved.
+#>
+function New-VideoScoutClaudeManifest {
+    param(
+        [Parameter(Mandatory)][string]$RunId,
+        [Parameter(Mandatory)][string]$Url,
+        [Parameter(Mandatory)][string]$StartedAt
+    )
+    if ($StartedAt -notmatch $script:VideoScoutTimestampRe) {
+        throw 'Claude Video Scout manifest: startedAt must be a UTC yyyy-MM-ddTHH:mm:ss.fffZ timestamp.'
+    }
+    $m = New-VideoScoutManifestBase
+    $m.schemaVersion  = 2
+    $m.runId          = $RunId
+    $m.videoScout     = $true
+    $m.url            = (Get-SanitizedManifestText -Text $Url -MaxLength 2000)
+    $m.appliedMode    = 'video'
+    $m.route          = 'claude'
+    $m.startedAt      = $StartedAt
+    $m.mediaArtifacts = @()
+    return $m
+}
+
+<#
+.SYNOPSIS
   Build a BACKFILL manifest for a legacy run directory. Records ONLY what the directory proves; every
   unprovable run fact stays null. Adds the discriminator `backfill` provenance object: canonical
   startedAt stays null, the parsed local run stamp is preserved (explicitly approximate) as
@@ -852,9 +884,21 @@ function Assert-VideoScoutManifestValid {
         if (-not (& $isNullOrStr $url)) { throw 'Manifest validation failed (live): url must be null or a string.' }
         if (-not (& $inSet $requestedM $script:VideoScoutModes)) { throw 'Manifest validation failed (live): requestedMode must be null or a valid mode.' }
         if ($script:VideoScoutModes -notcontains $appliedM) { throw 'Manifest validation failed (live): appliedMode is required and must be a valid mode.' }
-        if ($script:VideoScoutRoutes -notcontains $route) { throw 'Manifest validation failed (live): route must be sdk or cli.' }
+        if ($script:VideoScoutRoutes -notcontains $route) { throw 'Manifest validation failed (live): route must be sdk, cli or claude.' }
         if (-not (& $isNullOrStr $model)) { throw 'Manifest validation failed (live): model must be null or a string.' }
-        if ($script:VideoScoutResolutions -notcontains $resReq) { throw 'Manifest validation failed (live): mediaResolutionRequested is required and must be LOW/MEDIUM/HIGH.' }
+        if ($route -eq 'claude') {
+            # Item 3e: a Claude Video Scout run. Version 2 only, video mode, no owned media (so it can
+            # never authorize a retention delete), and no Gemini-only field.
+            if ($schemaVersion -ne 2) { throw "Manifest validation failed (claude): a route='claude' manifest must be schemaVersion 2." }
+            if ($appliedM -ne 'video') { throw "Manifest validation failed (claude): appliedMode must be 'video'." }
+            if (@(Get-ManifestValue -M $Manifest -Key 'mediaArtifacts').Count -ne 0) {
+                throw 'Manifest validation failed (claude): mediaArtifacts must be EMPTY (a Claude Video Scout run deletes its own download and owns no media).'
+            }
+            foreach ($pair in @(@('mediaResolutionRequested', $resReq), @('mediaResolutionApplied', $resApp), @('startOffsetSeconds', $startOff), @('endOffsetSeconds', $endOff))) {
+                if ($null -ne $pair[1]) { throw "Manifest validation failed (claude): $($pair[0]) must be null (a Gemini-only field)." }
+            }
+        }
+        elseif ($script:VideoScoutResolutions -notcontains $resReq) { throw 'Manifest validation failed (live): mediaResolutionRequested is required and must be LOW/MEDIUM/HIGH.' }
         if (-not (& $inSet $resApp $script:VideoScoutResolutions)) { throw 'Manifest validation failed (live): mediaResolutionApplied must be null or LOW/MEDIUM/HIGH.' }
         if (-not (& $isNullOrNonNegInt $startOff)) { throw 'Manifest validation failed (live): startOffsetSeconds must be null or a non-negative integer.' }
         if (-not (& $isNullOrNonNegInt $endOff)) { throw 'Manifest validation failed (live): endOffsetSeconds must be null or a non-negative integer.' }
