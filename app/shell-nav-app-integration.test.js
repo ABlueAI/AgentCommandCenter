@@ -296,6 +296,7 @@ eq(pa.kills, [], 'nothing is killed');
 eq([pa.syntheticPauseWrites, pa.syntheticPauseBanner, pa.syntheticPauseLogged], [0, false, true], '#834: Pause all from page code (el.click()) sends no Esc, does not pause, and logs its refusal');
 assert(pa.banner === true, 'the "Paused since" banner shows');
 assert(pa.logged === true, 'Logs says what was sent and that nothing was killed');
+assert(pa.waitingLogged === true, 'and names the pane it left alone because it waits on Blue');
 eq(pa.startedWhilePaused, 0, 'no new pane starts while paused');
 eq(pa.reservedWhilePaused, 0, 'and no pane id is reserved: the refusal comes before the reservation');
 assert(pa.refusalLogged === true, 'and the refusal is in Logs');
