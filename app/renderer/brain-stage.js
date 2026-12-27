@@ -774,6 +774,12 @@
         && task.since - mark.since <= IDLE_REMINDER_MS
         && (mark.idleSince === null || mark.idleSince === task.since);
     }
+    // #1046: the idle reminder of the turn a pane last ended (endedSince, carried by update while
+    // the stage saw that pane go from turn ended straight to this needs-you report). Such a card
+    // offers Archive too, tied to that exact report: any later report brings the task back.
+    function isReminderOfEnded(task) {
+      return !!task && typeof task.endedSince === 'number' && isIdleReminder(task, { since: task.endedSince, idleSince: null });
+    }
     function isArchived(task) {
       const mark = st.archived.get(task.id);
       if (!mark) return false;
@@ -786,8 +792,10 @@
       // The pane as last reported (st.history keeps updating while the view is paused), so a paused
       // view's out-of-date card never archives a pane that has started a new turn.
       const cur = st.history.get(id);
-      if (task.state !== 'ended' || !cur || cur.state !== 'ended' || cur.since !== task.since) { notice('Not archived: only a task whose turn ended can be archived (not-finished).'); render(); return { ok: false, reason: 'not-finished' }; }
-      st.archived.set(task.id, { since: task.since, idleSince: null });
+      const endedNow = task.state === 'ended' && cur && cur.state === 'ended' && cur.since === task.since;
+      const reminderNow = task.state === 'needs' && cur && cur.state === 'needs' && cur.since === task.since && isReminderOfEnded(cur);
+      if (!endedNow && !reminderNow) { notice('Not archived: only a task whose turn ended can be archived (not-finished).'); render(); return { ok: false, reason: 'not-finished' }; }
+      st.archived.set(task.id, endedNow ? { since: task.since, idleSince: null } : { since: cur.endedSince, idleSince: cur.since });
       st.tasks = st.tasks.filter((t) => t.id !== task.id);
       st.findHits = st.findHits.filter((x) => x !== task.id);
       if (st.focusId === task.id) st.focusId = null;
@@ -922,7 +930,9 @@
         const sig = promptSignature(task.prompt);
         let card;
         try {
-          card = d.inFocus.buildInFocusCard(doc, focusTask(task, now()), {
+          const ft = focusTask(task, now());
+          if (ft.state === 'question' && isReminderOfEnded(task)) ft.archivable = true;
+          card = d.inFocus.buildInFocusCard(doc, ft, {
             archive: () => archiveTask(task.id),
             deny: (_t, _a, e) => (isBlueClick(e) ? act('deny', task.id, sig) : refuseNotBlue()),
             answer: (_t, answerId, e) => (isBlueClick(e) ? act('answer', task.id, sig, answerId) : refuseNotBlue()),
@@ -1184,7 +1194,16 @@
     function update(inputs) {
       const t = now();
       const built = (Array.isArray(inputs) ? inputs : []).map((p) => buildTask(p, t)).filter(Boolean);
-      for (const b of built) st.history.set(b.id, b);
+      for (const b of built) {
+        // #1046: remember the ended turn a needs-you report directly follows (and keep it while
+        // that same report repeats), so its card can tell the idle reminder from other needs-you.
+        const prev = st.history.get(b.id);
+        if (b.state === 'needs' && prev) {
+          if (prev.state === 'ended' && prev.since !== null) b.endedSince = prev.since;
+          else if (prev.state === 'needs' && prev.since === b.since && typeof prev.endedSince === 'number') b.endedSince = prev.endedSince;
+        }
+        st.history.set(b.id, b);
+      }
       // A pane that is gone entirely (closed) is finished: it leaves the stage, stays in history.
       const liveIds = new Set(built.map((b) => b.id));
       for (const [id, old] of st.history) if (!liveIds.has(id) && old.state !== 'exited') st.history.set(id, Object.assign({}, old, { state: 'exited', word: 'Closed' }));

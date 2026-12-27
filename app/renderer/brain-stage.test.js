@@ -895,6 +895,72 @@ process.stdout.write('\nArchive: a finished task leaves the stage, stays in the 
   pauseA.click();
   pushA();
   assert(nodeOf('idle1') !== null, 'after a pause that saw a new turn, a needs-you report is shown');
+
+  // #1046 (worker B's last look on 30baee2): once the idle reminder has fired, the task's card is a
+  // Needs-you card. It offers Archive when it is that reminder (no prompt on screen, straight after
+  // the ended turn the stage saw), and the mark is tied to that exact report.
+  const archOf = () => cardA().all((n) => n.attrs['data-action'] === 'archive')[0] || null;
+  const T1 = NOW + 30 * MIN;
+  const ended1 = () => pane('rem1', 'turn ended', { title: 'Sort the inbox', statusSince: T1 });
+  const remind1 = (at, extra) => pane('rem1', 'attention', Object.assign({ title: 'Sort the inbox', statusSince: at, lines: ['> '] }, extra || {}));
+  liveA.rem1 = ended1();
+  pushA();
+  liveA.rem1 = remind1(T1 + MIN);
+  pushA();
+  pushA();
+  nodeOf('rem1').click();
+  eq(cardA().getAttribute('data-state'), 'question', 'the idle reminder makes the card a Needs-you card');
+  const remArch = archOf();
+  assert(remArch && remArch.disabled === false, 'and that card offers Archive, wired');
+  remArch.click();
+  eq(nodeOf('rem1'), null, 'Archive on the reminder card takes the task off the stage');
+  assert(finishedA().includes('Sort the inbox'), 'and the finished line names it');
+  pushA();
+  eq(nodeOf('rem1'), null, 'refreshes of that same report keep it archived');
+  liveA.rem1 = remind1(T1 + 2 * MIN);
+  pushA();
+  assert(nodeOf('rem1') !== null, 'a later needs-you report brings it back');
+  nodeOf('rem1').click();
+  eq(archOf(), null, 'and a needs-you report that does not follow an ended turn offers no Archive');
+  // A prompt on screen is never offered Archive, and a prompt that appears on the archived report
+  // (same time, now with a permission prompt) brings the task back.
+  delete liveA.rem1; pushA();
+  liveA.rem1 = ended1(); pushA();
+  liveA.rem1 = remind1(T1 + MIN, { lines: PERMISSION_LINES }); pushA();
+  nodeOf('rem1').click();
+  eq(cardA().getAttribute('data-state'), 'permission', 'a permission prompt after the ended turn is a permission card');
+  eq(archOf(), null, 'with no Archive');
+  delete liveA.rem1; pushA();
+  liveA.rem1 = ended1(); pushA();
+  liveA.rem1 = remind1(T1 + MIN); pushA();
+  nodeOf('rem1').click();
+  archOf().click();
+  eq(nodeOf('rem1'), null, 'archived from the reminder');
+  liveA.rem1 = remind1(T1 + MIN, { lines: PERMISSION_LINES }); pushA();
+  assert(nodeOf('rem1') !== null, 'a prompt that shows on that report brings the task back');
+  // A needs-you report long after the ended turn is not the reminder: no Archive.
+  delete liveA.rem1; pushA();
+  liveA.rem1 = ended1(); pushA();
+  liveA.rem1 = remind1(T1 + 10 * MIN); pushA();
+  nodeOf('rem1').click();
+  eq(archOf(), null, 'a needs-you report ten minutes after the turn offers no Archive');
+  // A new turn seen between the ended turn and the needs-you report: not the reminder.
+  delete liveA.rem1; pushA();
+  liveA.rem1 = ended1(); pushA();
+  liveA.rem1 = pane('rem1', 'working', { title: 'Sort the inbox', statusSince: T1 + 20000 }); pushA();
+  liveA.rem1 = remind1(T1 + MIN); pushA();
+  nodeOf('rem1').click();
+  eq(archOf(), null, 'a needs-you report after a new turn offers no Archive');
+  // A stale card: the reminder card is open, then a later report comes in; its Archive is refused.
+  delete liveA.rem1; pushA();
+  liveA.rem1 = ended1(); pushA();
+  liveA.rem1 = remind1(T1 + MIN); pushA();
+  nodeOf('rem1').click();
+  const staleRem = archOf();
+  liveA.rem1 = remind1(T1 + 2 * MIN); pushA();
+  staleRem.click();
+  assert(/^Not archived: .*\(not-finished\)/.test(statusA()), 'Archive on an out-of-date reminder card is refused, and says why');
+  assert(nodeOf('rem1') !== null, 'and the task stays');
   eq(sentA, [], 'still nothing sent to any pane');
 }
 
