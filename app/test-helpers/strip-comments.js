@@ -15,7 +15,9 @@
 //          comment after code on its line and empties a line that is only a `//` comment.
 // stripCssComments(src) reads CSS: strings stay whole, block comments become spaces with their line
 // breaks kept, and an unclosed comment refuses.
-// stripNamed(strip, src, file, opts) runs either one and names the file in a refusal.
+// stripHtmlComments(src) removes HTML comments, each from `<!--` to the first `-->` after it, read
+// left to right in one pass, and refuses an unclosed one.
+// stripNamed(strip, src, file, opts) runs any of them and names the file in a refusal.
 
 // The JavaScript strip. A `/` starts a regex literal only where an operand is
 // expected (at the start, after an operator, an opening bracket, a comma, a semicolon or a keyword
@@ -157,9 +159,26 @@ function stripCssComments(src) {
   return out;
 }
 
+// HTML comments, read left to right: each `<!--` runs to the first `-->` after it, as the regex
+// /<!--[\s\S]*?-->/g cut them, so the text left is the same; an unclosed one refuses instead of
+// staying in the text.
+function stripHtmlComments(src) {
+  const lineAt = (at) => src.slice(0, at).split('\n').length;
+  let out = '';
+  let i = 0;
+  for (;;) {
+    const start = src.indexOf('<!--', i);
+    if (start < 0) return out + src.slice(i);
+    const end = src.indexOf('-->', start + 4);
+    if (end < 0) throw new Error(`stripHtmlComments: an HTML comment is not closed (line ${lineAt(start)})`);
+    out += src.slice(i, start);
+    i = end + 3;
+  }
+}
+
 // The same, with the file named in a refusal, for a check that strips many files.
 function stripNamed(strip, src, file, opts) {
   try { return strip(src, opts); } catch (e) { throw new Error(`${file}: ${e.message}`); }
 }
 
-module.exports = { stripComments, stripCssComments, stripNamed };
+module.exports = { stripComments, stripCssComments, stripHtmlComments, stripNamed };

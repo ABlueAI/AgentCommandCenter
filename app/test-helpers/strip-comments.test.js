@@ -6,7 +6,7 @@
 // strips in the six other tests got wrong on `main` 33c16df.
 
 const assert = require('node:assert/strict');
-const { stripComments, stripCssComments, stripNamed } = require('./strip-comments');
+const { stripComments, stripCssComments, stripHtmlComments, stripNamed } = require('./strip-comments');
 
 let passed = 0;
 let failed = 0;
@@ -62,6 +62,18 @@ test('the CSS strip keeps strings whole and blanks comments with their line brea
   assert.equal(stripCssComments("a { content: 'x\n} /* y */ .b {}"), "a { content: 'x\n}         .b {}");
   assert.equal(stripCssComments("a { content: 'x\\\r\n/*'; } /* y */"), "a { content: 'x\\\r\n/*'; }        ", 'a CRLF continuation too');
   assert.throws(() => stripCssComments('.a {}\n/* never closed'), /block comment is not closed \(line 2\)/);
+});
+
+test('the HTML strip cuts what the old regex cut, and refuses an unclosed comment', () => {
+  const old = (s) => s.replace(/<!--[\s\S]*?-->/g, '');
+  for (const src of ['a<!-- b -->c', '<!-- x\ny -->\n<style>.a{}</style><!-- z -->', 'a<!-- <!-- b -->c-->d',
+    '<!---->x', 'a<!-- -- -->b', 'no comment']) {
+    assert.equal(stripHtmlComments(src), old(src), src);
+  }
+  // `<!<!-- x -->-- y -->` leaves `<!-- y -->` behind, as the regex did: one pass, nothing re-read.
+  assert.equal(stripHtmlComments('<!<!-- x -->-- y -->'), '<!-- y -->');
+  assert.throws(() => stripHtmlComments('a\n<!-- never closed'), /HTML comment is not closed \(line 2\)/);
+  assert.throws(() => stripNamed(stripHtmlComments, '<!-- open', 'page.html'), /^Error: page\.html: stripHtmlComments/);
 });
 
 test('stripNamed names the file in a refusal and passes the options on', () => {

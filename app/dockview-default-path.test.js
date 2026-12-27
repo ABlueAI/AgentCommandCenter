@@ -21,7 +21,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { stripCssComments } = require('./test-helpers/strip-comments');
+const { stripCssComments, stripHtmlComments } = require('./test-helpers/strip-comments');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -435,9 +435,10 @@ process.stdout.write('\nthe surface is EMBEDDED by CSS — no overlay rule exist
   // Rules only. Prose legitimately DESCRIBES the deleted overlay — quoting the removed declaration
   // in the comment that explains why it is gone must not read as the declaration still existing.
   // CSS strings stay whole, so a '/*' inside one hides no rule (#1011). In the harness page only its
-  // <style> blocks are CSS, so only they are read that way.
+  // <style> blocks are CSS, so only they are read that way. HTML comments go first, read left to
+  // right by the shared strip, which refuses an unclosed one.
   const cssRules = (s) => stripCssComments(s);
-  const harnessRules = harnessHtml.replace(/<!--[\s\S]*?-->/g, '')
+  const harnessRules = stripHtmlComments(harnessHtml)
     .replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (m, open, body, close) => open + cssRules(body) + close);
   // The Dockview block, fenced at the end of styles.css. Scoped deliberately: `.modal-backdrop` is
   // a pre-existing, unrelated `position: fixed` rule for the New Agent modal, and a blanket ban
