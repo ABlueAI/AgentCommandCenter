@@ -2076,7 +2076,9 @@ function brainInputs() {
 // while hidden, so a pane closed off-screen still joins the stage's finished list.
 let brainRefreshFrame = null;
 let brainStageStale = false;
-function brainStageOnScreen() { return !document.hidden && brainTabShowing(); }
+// A minimized window counts as hidden too (windowAway, issue #906): document.hidden misses it on
+// Windows, so without it a minimized Mako on the brain tab kept redrawing (last look on PR #955).
+function brainStageOnScreen() { return !document.hidden && !windowAway && brainTabShowing(); }
 function brainRefresh(opts) {
   if (!brainStage) return;
   if (!(opts && opts.force) && !brainStageOnScreen()) { brainStageStale = true; return; }
@@ -2535,8 +2537,8 @@ function startBrainStage() {
     if (brainStage && brainTabShowing() && window.ccBrainStage.isFindChord(e)) { e.preventDefault(); e.stopPropagation(); brainStage.focusFind(); }
   }, true);
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
-  setInterval(() => { if (!document.hidden && brainTabShowing()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
-  setInterval(() => { if (!document.hidden && brainTabShowing()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);
+  setInterval(() => { if (brainStageOnScreen()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
+  setInterval(() => { if (brainStageOnScreen()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);
   window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainDailyRefresh(); brainRightRefresh(); } });
   brainRefresh();
   brainConvoRefresh();
@@ -2766,7 +2768,7 @@ async function boot() {
   cc.onMainError((m) => appendLog('\n[main error] ' + m + '\n'));
   cc.onMainInfo((m) => appendLog('\n[main] ' + m + '\n'));
   // Issue #906: a minimized window stops the shark, and a restore starts it again.
-  cc.onWindowAway((away) => { windowAway = away; if (sharkClock) sharkClock.visibilityChanged(); });
+  cc.onWindowAway((away) => { windowAway = away; if (sharkClock) sharkClock.visibilityChanged(); if (!away && brainStageStale && brainStageOnScreen()) brainRefresh(); });
   // S82: the control room's Topics and dispatch log refresh while its Logs view shows. Started
   // before the settings read, so a refused settings file (which switches to Logs) still shows them.
   setInterval(() => { if (!document.hidden && logsTabShowing()) controlDispatchRefresh(); }, 10000);
@@ -3169,7 +3171,7 @@ function setupSTTControls() {
     else if (st === 'transcribing') sttNotice('Transcribing…', 0);
     else if (st === 'error' && typeof stt.hasRetry === 'function' && stt.hasRetry()) {
       // Item 3f: the notice says plainly that the words are not lost, and where Try again is.
-      sttNotice('Dictation failed. Recording kept: press Try again in the control room. Details in Logs.', 15000);
+      sttNotice('Dictation failed. Recording kept: press Try again on the Terminals tab of the control room. Details in Logs.', 15000);
     } else if (st === 'error') sttNotice('Dictation failed. Details in Logs.', 8000);
     else if (st === 'idle') sttNotice('', 0);
     const el = $('#sttStatus'); if (el) el.textContent = (st && st !== 'idle') ? (st + (detail ? ' — ' + detail : '')) : '';
@@ -3208,13 +3210,13 @@ function setupSTTControls() {
       if (stt.isBusy()) { appendLog('[stt] still transcribing the previous dictation…\n'); sttNotice('Still typing the last dictation. Try again in a moment.', 6000); return false; }
       if (!activeTermId || !terms.has(activeTermId)) { appendLog('[stt] click into an agent pane first, then 🎤.\n'); sttNotice('Dictation needs a pane: click into an agent pane in the control room first.', 8000); return false; }
       // Item 3f: a new recording drops the kept one (stt.js start), so never silently. Ctrl Space
-      // works on every tab while Try again sits in the control room: the first press only says so,
+      // works on every tab while Try again sits on the control room's Terminals tab: the first press only says so,
       // and a second press within 10 seconds records the new one.
       if (typeof stt.hasRetry === 'function' && stt.hasRetry()) {
         if (!(sttReplaceKeptUntil > Date.now())) {
           sttReplaceKeptUntil = Date.now() + 10000;
           appendLog('[stt] a new dictation was held: a recording is kept for Try again\n');
-          sttNotice('A recording is kept for Try again in the control room. Press Dictate or Ctrl Space again within 10 seconds to record a new one instead; the kept one is then dropped.', 10000);
+          sttNotice('A recording is kept for Try again on the Terminals tab of the control room. Press Dictate or Ctrl Space again within 10 seconds to record a new one instead; the kept one is then dropped.', 10000);
           return false;
         }
         appendLog('[stt] the kept recording is dropped for a new dictation (pressed again)\n');
