@@ -7,11 +7,14 @@
 // Lines are joined back into paragraphs; a paragraph ends only at a blank line, at a line that
 // starts a list item or heading, or at a line of pure decoration (a box-drawing rule). A
 // paragraph is cut into sentences only where a ., ! or ? is followed by a space or the end, so
-// "Mako 1.1" and "app/main.js" stay whole. A piece with no letter or digit is not spoken.
+// "Mako 1.1" and "app/main.js" stay whole, and never after "e.g.", "i.e." or a capital initial
+// ("J. R. Tolkien"). A piece with no letter or digit is not spoken.
 
-// A line that starts a new item: a bullet, quote or heading mark, or a numbered item ("1." / "2)").
+// A line that starts a new item: a bullet, quote or heading mark, a numbered item ("1." / "2)"),
+// or a lettered one ("a." / "b)" / "(c)"), so each choice is its own spoken sentence. A line
+// starting with two capital initials ("J. R. Tolkien") is wrapped prose, not a choice.
 // En and em dashes are left out: wrapped prose can start a line with one ("— an aside").
-const LIST_MARK = /^\s*(?:[#•*\-]+\s|\d{1,3}[.)]\s)/;
+const LIST_MARK = /^\s*(?:[#•*\-]+\s|\d{1,3}[.)]\s|\(?[A-Za-z]\)\s|(?![A-Z]\.\s[A-Z]\.(?:\s|$))[A-Za-z]\.\s)/;
 const QUOTE = /^\s*>/;
 // The voice model reads at most 510 sound tokens of one call and drops the rest without a word
 // (vendor/kokoro.web.js truncates its input). A token is one phoneme, so the cap is on spoken
@@ -20,7 +23,9 @@ const QUOTE = /^\s*>/;
 export const MAX_SPOKEN_COST = 400;
 const HAS_WORD = /[\p{L}\p{N}]/u; // any script's letters or digits, not only ASCII
 const HEADING = /^\s*#{1,6}\s/;
-const ITEM_NUMBER = /^\d{1,3}[.)]$/;
+const ITEM_NUMBER = /^(?:\d{1,3}|[A-Za-z])[.)]$/;
+// A piece ending in one of these is not a sentence's end: the next piece joins it.
+const NOT_AN_END = /(?:^|[\s(])(?:[A-Z]|[eE]\.[gG]|[iI]\.[eE])\.$/;
 
 function stripMarks(line) {
   return line.replace(/^[\s>#•*\-–—]+/, '').replace(/[ \t]+/g, ' ').trim();
@@ -66,9 +71,15 @@ export function chunksOf(text) {
     .split(/\n+/)
     .flatMap((para) => {
       // A sentence ends at . ! or ? (with any closing quote, bracket or backtick) and a space.
-      const pieces = para.split(/(?<=[.!?][)\]"'`”’]*)\s+/);
-      // A numbered item's own "1." is not a sentence: keep it with its text.
-      if (pieces.length > 1 && ITEM_NUMBER.test(pieces[0])) pieces.splice(0, 2, `${pieces[0]} ${pieces[1]}`);
+      const pieces = [];
+      for (const piece of para.split(/(?<=[.!?][)\]"'`”’]*)\s+/)) {
+        const last = pieces[pieces.length - 1];
+        // A numbered or lettered item's own "1." or "a." is not a sentence: keep it with its
+        // text. Nor is "e.g.", "i.e." or an initial ("J."): the words after it join it.
+        if (last !== undefined && ((pieces.length === 1 && ITEM_NUMBER.test(last)) || NOT_AN_END.test(last))) {
+          pieces[pieces.length - 1] = `${last} ${piece}`;
+        } else pieces.push(piece);
+      }
       return pieces;
     })
     .flatMap(capped)

@@ -213,7 +213,7 @@ assert(r.settingsFromTopbar === true && r.boxChecked === true, 'the top bar\'s S
 process.stdout.write('\ntop bar: the build mode button at 1280, 1306 and 1600 wide, usage at 95%\n');
 {
   const sizes = (S.buildModeWidth && S.buildModeWidth.sizes) || [];
-  eq(sizes.map((x) => `${x.width}:${x.mode}`), ['1280:full_tilt', '1280:off', '1306:full_tilt', '1306:off', '1600:full_tilt', '1600:off'], 'each width is checked with full tilt and off');
+  eq(sizes.map((x) => `${x.width}:${x.mode}`), ['1280:full_tilt', '1280:off', '1280:full_tilt_next', '1306:full_tilt', '1306:off', '1306:full_tilt_next', '1600:full_tilt', '1600:off', '1600:full_tilt_next'], 'each width is checked with full tilt, off, and full tilt ending next year (the label with its year)');
   for (const x of sizes) {
     const at = `${x.width} wide (inner ${x.innerWidth}), ${x.mode}`;
     assert(x.innerWidth === x.width, `${at}: the window is that wide inside`);
