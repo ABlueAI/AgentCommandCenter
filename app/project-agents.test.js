@@ -358,8 +358,10 @@ if (sharedBlocks.length > 0) {
     flat.includes('and the second review (D-182, step 3, "Codex\'s quota")') && flat.includes("fix Codex's, the final security check's or the second review's findings") &&
     flat.includes('at most twice per PR') && flat.includes('`NOT READY: second review`') &&
     flat.includes('posted as a PR comment headed "Independent review (Opus), second review N of 2 (D-182)" naming that head, the only record that counts (only by an agent login and edited by no one else; if its edit history can\'t be checked, it doesn\'t count)') &&
-    flat.includes('A PR marked ready under D-091 without it is `NOT READY: second review` until a Claude session runs it on its latest head'),
-    'D-182: the second review is fresh, gets the whole diff, sits outside the cap, runs at most twice, and covers PRs already ready');
+    flat.includes('A PR marked ready under D-091 without it is `NOT READY: second review` until a Claude session runs it on its latest head') &&
+    flat.includes('A later commit that only merges `main` with no change beyond resolving a conflict keeps it.') &&
+    !flat.includes('only merges `main` without a conflict keeps it'),
+    'D-182: the second review is fresh, gets the whole diff, sits outside the cap, runs at most twice, covers PRs already ready, and survives a main merge that only resolves a conflict, as Codex\'s pass does');
   assert(flat.includes('(while Codex\'s quota is exhausted, Claude\'s two reviews are enough: "Codex\'s quota" below)'),
     'the Dependabot bullet follows D-182');
   const pacing = (rules.match(/### Agent-account pacing\r?\n([\s\S]*?)\r?\n## /) || [])[1] || '';
