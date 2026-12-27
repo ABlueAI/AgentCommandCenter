@@ -41,6 +41,9 @@ const BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
 // Credentials must never reach the vault repository, private or not (the vault's own AGENTS.md:
 // "No secrets here either"). Each pattern is a well-known token shape; a hit refuses the write.
 const SECRET_PATTERNS = [
+  // A PuTTY key file of any version ("PuTTY-User-Key-File-2: <algorithm>", or -3:, PuTTYgen's
+  // default since PuTTY 0.75), which the PEM pattern below never matches (issue #977).
+  { name: 'PuTTY key file', re: /PuTTY-User-Key-File-[0-9]+:/ },
   { name: 'GitHub token', re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b/ },
   { name: 'GitHub fine-grained token', re: /\bgithub_pat_[A-Za-z0-9_]{30,}\b/ },
   { name: 'Anthropic key', re: /\bsk-ant-[A-Za-z0-9_-]{20,}/ },
@@ -167,14 +170,21 @@ function isKey(key) {
 }
 
 // A project's folder name: one path part, no "..", so a project folder is never inside another.
+// Windows rewrites some names (#808): a trailing dot is dropped ("Mako." is the folder "Mako"),
+// and the device names (CON, PRN, AUX, NUL, COM0 to COM9, LPT0 to LPT9), with or without an
+// extension, name no folder at all. Such a project would land in another project's folder, or
+// nowhere, so it is refused on every PC.
+const WINDOWS_DEVICE_RE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
+
 function isProject(name) {
-  return PROJECT_RE.test(String(name)) && !String(name).includes('..');
+  const n = String(name);
+  return PROJECT_RE.test(n) && !n.includes('..') && !n.endsWith('.') && !WINDOWS_DEVICE_RE.test(n);
 }
 
 // The project a note belongs to: the one given, else the PR's repository name.
 function projectFor({ project, pr }) {
   if (project !== undefined && project !== null && project !== '') {
-    if (!isProject(project)) throw new Error('A project name may use letters, digits, ".", "_" and "-" only (at most 64, no "..").');
+    if (!isProject(project)) throw new Error('A project name may use letters, digits, ".", "_" and "-" only (at most 64, no "..", no "." at the end, and not a Windows device name such as CON or NUL).');
     return String(project);
   }
   const p = pr ? parsePrUrl(pr) : null;

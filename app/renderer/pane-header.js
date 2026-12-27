@@ -56,6 +56,41 @@
     return tags;
   }
 
+  // A folder path in one form for comparing: forward slashes, no trailing slash, and (Windows
+  // paths are not case-sensitive) lower case. Git lists C:/x/y; the repo picker can hold C:\x\y.
+  function samePath(a, b) {
+    const norm = (p) => (typeof p === 'string' ? p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() : '');
+    const x = norm(a);
+    return x !== '' && x === norm(b);
+  }
+
+  /**
+   * Which project and branch a pane works in, from the pane's OWN folder, as the header's branch
+   * tag does: never from whatever the repo picker shows. opts: { worktree, repoPath, repoLabel,
+   * worktrees, primaryBranch, listed }, where worktrees is the selected repo's list (primary
+   * checkout excluded), primaryBranch the primary checkout's branch from the same list, repoLabel
+   * the picker's name for repoPath, and listed whether that list has been read for repoPath.
+   * Returns { repo, branch, known }:
+   * - a pane in one of the worktrees, or in the primary checkout, gets the repo's name and its
+   *   branch from the list (empty when the list names none, never a guess);
+   * - a pane with no folder, or a folder that is not the repo's, gets an empty repo ("No repo");
+   * - while the list hasn't been read (it is loading, or it failed), a pane with a folder is not
+   *   known (known: false), so the caller never claims "No repo" for it and asks again later.
+   */
+  function paneProject(opts) {
+    const o = opts || {};
+    const list = Array.isArray(o.worktrees) ? o.worktrees : [];
+    const label = typeof o.repoLabel === 'string' ? o.repoLabel : '';
+    const none = { repo: '', branch: '', known: true };
+    if (!o.worktree || typeof o.worktree !== 'string') return none;
+    if (!o.repoPath || !label) return none;
+    if (o.listed !== true) return { repo: '', branch: '', known: false };
+    const wt = list.find((w) => w && samePath(w.path, o.worktree));
+    if (wt) return { repo: label, branch: typeof wt.branch === 'string' ? wt.branch : '', known: true };
+    if (samePath(o.repoPath, o.worktree)) return { repo: label, branch: typeof o.primaryBranch === 'string' ? o.primaryBranch : '', known: true };
+    return none;
+  }
+
   // Put the tags in the header, after the pane's name. Returns how many were added.
   function mountTags(doc, head, tags) {
     if (!doc || !head || !Array.isArray(tags)) return 0;
@@ -156,7 +191,7 @@
     return true;
   }
 
-  const api = { APPS_OFF_TITLE, APPS_ON_TITLE, IF_LINKED, describeAppsTag, markApps, startsClaude, AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, SWITCHED_TITLE, NOT_SWITCHED_PREFIX, MAX_BRANCH, describeTags, mountTags, launchNotice, markModeSwitch };
+  const api = { APPS_OFF_TITLE, APPS_ON_TITLE, IF_LINKED, describeAppsTag, markApps, startsClaude, AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, SWITCHED_TITLE, NOT_SWITCHED_PREFIX, MAX_BRANCH, describeTags, paneProject, mountTags, launchNotice, markModeSwitch };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccPaneHeader = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);
