@@ -38,7 +38,7 @@ function parseTest(cell) {
   if (m) return { kind: 'marker', file: m[1], marker: `[${m[2]}]` };
   m = /^`(app\/[\w./-]+\.test\.js) "([^"]+)"`$/.exec(cell);
   if (m) return { kind: 'label', file: m[1], label: m[2] };
-  m = /^(S\d\d)$/.exec(cell);
+  m = /^(S[1-9]\d{2}|S\d{2})$/.exec(cell);
   if (m) return { kind: 'row', row: m[1] };
   return null;
 }

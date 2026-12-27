@@ -262,6 +262,29 @@ Describe 'vault-memory-task: the scheduled task wrapper' {
         finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
     }
 
+    It 'toasts "couldn''t check", not "missing or failed", when the check exits 4 (no network)' {
+        $root = New-MvTestRoot
+        try {
+            $log = Join-Path $root 'task.log'
+            $script:notified = @()
+            $unreachable = { param($n, $s, $c) @{ Code = 4; Output = @("Vault memory check: COULDN'T CHECK: x") } }
+            $notify = { param($k) $script:notified += $k; 0 }
+            (Invoke-MvVaultTask -Mode Check -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $unreachable -Notify $notify) | Should Be 4
+            ($script:notified -join ',') | Should Be 'check-unreachable'
+            # Exit 4 means "couldn't check" only for the check: a tidy or sync exiting 4 keeps its own toast.
+            (Invoke-MvVaultTask -Mode Tidy -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $unreachable -Notify $notify) | Should Be 4
+            ($script:notified -join ',') | Should Be 'check-unreachable,tidy-failed'
+            (Invoke-MvVaultTask -Mode Sync -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $unreachable -Notify $notify) | Should Be 4
+            ($script:notified -join ',') | Should Be 'check-unreachable,tidy-failed,sync-failed'
+            # Node's own exit 4 (no COULDN'T CHECK line) from the check keeps the missing-or-failed toast.
+            $nodeFour = { param($n, $s, $c) @{ Code = 4; Output = @('internal error') } }
+            (Invoke-MvVaultTask -Mode Check -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $nodeFour -Notify $notify) | Should Be 4
+            ($script:notified -join ',') | Should Be 'check-unreachable,tidy-failed,sync-failed,check-failed'
+            (Get-Content -LiteralPath $log -Raw) | Should Match 'toast check-unreachable exit 0'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
     It 'toasts for the sync only when it starts failing, and again after it has worked' {
         $root = New-MvTestRoot
         try {
@@ -293,6 +316,115 @@ Describe 'vault-memory-task: the scheduled task wrapper' {
             (Get-Content -LiteralPath $log -Raw) | Should Match 'toast sync-failed exit 1'
         }
         finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'tells Blue again when a stuck sync changes its kind of failure, and once a day while it stays the same' {
+        $root = New-MvTestRoot
+        try {
+            $log = Join-Path $root 'task.log'
+            $marker = Join-Path $root 'vault-sync-failing'
+            $script:notified = @()
+            $notify = { param($k) $script:notified += $k; 0 }
+            $pull = { param($n, $s, $c) @{ Code = 1; Output = @('vault-memory: FAILED: git pull failed', 'vault-memory: failure kind: pull') } }
+            $push = { param($n, $s, $c) @{ Code = 1; Output = @('vault-memory: FAILED: git push refused', 'vault-memory: failure kind: push') } }
+            $lock = { param($n, $s, $c) @{ Code = 1; Output = @('vault-memory: FAILED: Another vault memory run is in progress', 'vault-memory: failure kind: lock') } }
+            $day1 = { [datetime]'2026-12-03 09:00:00' }
+            $day1later = { [datetime]'2026-12-03 21:45:00' }
+            $day2 = { [datetime]'2026-12-04 08:00:00' }
+            $go = { param($run, $now) Invoke-MvVaultTask -Mode Sync -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $run -Notify $notify -Now $now | Out-Null }
+            & $go $pull $day1
+            (Get-Content -LiteralPath $marker -Raw).Trim() | Should Be "pull`t2026-12-03 09:00:00`t2026-12-03 09:00:00"
+            & $go $pull $day1later
+            & $go $lock $day1later
+            $script:notified.Count | Should Be 1
+            (Get-Content -LiteralPath $marker -Raw).Trim() | Should Be "pull`t2026-12-03 09:00:00`t2026-12-03 09:00:00"
+            & $go $push $day1later
+            $script:notified.Count | Should Be 2
+            (Get-Content -LiteralPath $marker -Raw).Trim() | Should Be "push`t2026-12-03 09:00:00`t2026-12-03 21:45:00"
+            & $go $push $day2
+            $script:notified.Count | Should Be 3
+            (Get-Content -LiteralPath $marker -Raw).Trim() | Should Be "push`t2026-12-03 09:00:00`t2026-12-04 08:00:00"
+            & $go $push $day2
+            $script:notified.Count | Should Be 3
+            (Get-Content -LiteralPath $log -Raw) | Should Match 'sync still failing \(push since 2026-12-03 09:00:00; toast already shown today\)'
+            ($script:notified | Select-Object -Unique) | Should Be 'sync-failed'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'reads a marker from before the kind was kept as unknown, and tells Blue once more' {
+        $root = New-MvTestRoot
+        try {
+            $log = Join-Path $root 'task.log'
+            $marker = Join-Path $root 'vault-sync-failing'
+            Set-Content -LiteralPath $marker -Value '2026-12-03 09:00:00'
+            (Read-MvSyncMarker -Path $marker).Kind | Should Be 'unknown'
+            Read-MvSyncMarker -Path (Join-Path $root 'none') | Should Be $null
+            $script:notified = @()
+            $fail = { param($n, $s, $c) @{ Code = 1; Output = @('push failed') } }
+            Invoke-MvVaultTask -Mode Sync -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $fail -Notify { param($k) $script:notified += $k; 0 } -Now { [datetime]'2026-12-03 11:00:00' } | Out-Null
+            $script:notified.Count | Should Be 1
+            (Get-Content -LiteralPath $marker -Raw).Trim() | Should Be "other`t2026-12-03 09:00:00`t2026-12-03 11:00:00"
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'waits an hour after a toast before a new kind toasts, so a flaky network toasts once' {
+        $root = New-MvTestRoot
+        try {
+            $log = Join-Path $root 'task.log'
+            $script:notified = @()
+            $pull = { param($n, $s, $c) @{ Code = 1; Output = @('vault-memory: failure kind: pull') } }
+            $push = { param($n, $s, $c) @{ Code = 1; Output = @('vault-memory: failure kind: push') } }
+            $runs = @(@($pull, '2026-12-03 09:00:00'), @($push, '2026-12-03 09:15:00'), @($pull, '2026-12-03 09:30:00'), @($push, '2026-12-03 10:05:00'))
+            foreach ($r in $runs) {
+                $at = [datetime]$r[1]
+                $nowBlock = { $at }.GetNewClosure()
+                Invoke-MvVaultTask -Mode Sync -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $r[0] -Notify { param($k) $script:notified += $k; 0 } -Now $nowBlock | Out-Null
+            }
+            $script:notified.Count | Should Be 2
+            (Get-Content -LiteralPath (Join-Path $root 'vault-sync-failing') -Raw).Trim() | Should Be "push`t2026-12-03 09:00:00`t2026-12-03 10:05:00"
+            (Get-Content -LiteralPath $log -Raw) | Should Match 'now push; toast shown under an hour ago'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'lets a marker begun by a busy lock take the next real kind without a new toast' {
+        $root = New-MvTestRoot
+        try {
+            $log = Join-Path $root 'task.log'
+            $marker = Join-Path $root 'vault-sync-failing'
+            $script:notified = @()
+            $lock = { param($n, $s, $c) @{ Code = 1; Output = @('vault-memory: failure kind: lock') } }
+            $pull = { param($n, $s, $c) @{ Code = 1; Output = @('vault-memory: failure kind: pull') } }
+            $at = { [datetime]'2026-12-03 09:00:00' }
+            foreach ($run in @($lock, $pull)) { Invoke-MvVaultTask -Mode Sync -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $run -Notify { param($k) $script:notified += $k; 0 } -Now $at | Out-Null }
+            $script:notified.Count | Should Be 1
+            (Get-Content -LiteralPath $marker -Raw).Trim() | Should Be "pull`t2026-12-03 09:00:00`t2026-12-03 09:00:00"
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'still toasts, logs and returns the exit code when the marker is a folder it cannot read or write' {
+        $root = New-MvTestRoot
+        try {
+            $log = Join-Path $root 'task.log'
+            New-Item -ItemType Directory -Path (Join-Path $root 'vault-sync-failing') -Force | Out-Null
+            $script:notified = @()
+            $fail = { param($n, $s, $c) @{ Code = 1; Output = @('vault-memory: failure kind: push') } }
+            (Invoke-MvVaultTask -Mode Sync -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $fail -Notify { param($k) $script:notified += $k; 0 }) | Should Be 1
+            $script:notified.Count | Should Be 1
+            (Get-Content -LiteralPath $log -Raw) | Should Match 'sync marker (unreadable|not written)'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'names the kind from the exit code or the failure kind line, else other' {
+        Get-MvSyncFailureKind -Code 3 -Output @('not set up') | Should Be 'not-set-up'
+        Get-MvSyncFailureKind -Code 2 -Output @() | Should Be 'usage'
+        Get-MvSyncFailureKind -Code 1 -Output @('x', 'vault-memory: failure kind: secret ') | Should Be 'secret'
+        Get-MvSyncFailureKind -Code 1 -Output @('vault-memory: failure kind: Bad;kind') | Should Be 'other'
+        Get-MvSyncFailureKind -Code $null -Output @('killed') | Should Be 'other'
     }
 
     It 'counts a run with no exit code as failed' {
@@ -350,7 +482,7 @@ Describe 'vault-memory-task: the scheduled task wrapper' {
 
 Describe 'vault-memory-toast: fixed text only' {
     It 'has a title and a line for each kind, with no path or placeholder in them' {
-        foreach ($k in @('tidy-failed', 'check-failed', 'sync-failed', 'note-failed', 'node-missing')) {
+        foreach ($k in @('tidy-failed', 'check-failed', 'check-unreachable', 'sync-failed', 'note-failed', 'node-missing')) {
             $t = @(Get-MvToastText -Kind $k)
             $t.Count | Should Be 2
             ($t -join ' ') | Should Match '^Mako vault memory'
