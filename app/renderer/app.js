@@ -5,6 +5,7 @@ const $ = (sel) => document.querySelector(sel);
 const state = { repo: '', githubUrl: '', worktrees: [], chosenRole: 'builder', chosenCli: 'claude', hardTask: false, theme: 'obsidian', ttsVoice: '', ttsSpeed: 1, videoModel: 'gemini-2.5-flash-lite', mediaResolution: 'MEDIUM', analysisMode: 'transcript', authority: window.ccAuthorityChoice.DEFAULT_LEVEL };
 // S73: the selected repo's cached pull-request data, and which agent-list groups are open.
 state.agentPrs = null;
+state.agentPrsReadAt = 0; // S18 Open PR: when the PR list it reads was last read (ms)
 state.agentPrsNote = ''; // fix four, item 3: why PR data is incomplete, shown atop the agent list
 state.agentGroupsOpen = new Set();
 const pendingPreferenceSaves = new Map();
@@ -2491,6 +2492,24 @@ function startBrainStage() {
         cc.ptyWrite(id, keys);
         return { ok: true };
       },
+      // S18: the finished card's Open PR. The PR on the pane's own branch, from the agent list's
+      // worktree and PR lists of the selected project (nothing new is fetched), opened through the
+      // vetted open-external path; brain-stage.js says which PR opened, or why none did.
+      onOpenPr: (id) => {
+        const t = terms.get(id);
+        if (!t) return { ok: false, reason: 'pane-closed' };
+        // The last agent refresh failed: the lists may be empty or old, so no branch is trusted.
+        if (state.repo && agentRefreshFailedFor === state.repo) return { ok: false, reason: 'agents-not-read' };
+        const link = window.ccBrainStage.prLinkFor({ worktree: t.worktree, repo: state.repo, worktrees: state.worktrees, worktreesListed: worktreesListedFor === state.repo, prs: state.agentPrs, prsNote: state.agentPrsNote, readAt: state.agentPrsReadAt, githubUrl: state.githubUrl });
+        if (!link.ok) return link;
+        return Promise.resolve(cc.openExternal(link.url)).then((r) => {
+          if (r && r.ok === true) return { ok: true, number: link.number };
+          appendLog(`[brain] could not open PR #${link.number}: ${(r && r.reason) || 'unknown'}\n`);
+          return { ok: false, reason: 'open-failed' };
+        // The error's type only (this file never echoes an exception's message: dockview-default-path
+        // test (d)); main logs open-external's own refusal with its reason.
+        }, (e) => { appendLog(`[brain] could not open PR #${link.number}: open-external threw (${String((e && e.name) || 'error').replace(/[^A-Za-z]/g, '').slice(0, 40) || 'error'})\n`); return { ok: false, reason: 'open-failed' }; });
+      },
       // Open pane shows the pane itself: the control room's Terminals view, its docked tab brought
       // forward or another maximized pane restored, then focus (the aquarium's reveal path).
       onOpenPane: (id) => aquariumRevealPane(id, 'brain-open'),
@@ -3366,6 +3385,7 @@ async function onRepoChange(repo) {
     state.primaryBranch = '';
     worktreesListedFor = '';
     state.agentPrs = null;
+    state.agentPrsReadAt = 0;
     state.agentPrsNote = '';
     agentRefreshFailedFor = '';
     renderAgents();
@@ -3507,6 +3527,8 @@ function requestAgentPrs(repo) {
     if (prs) { agentPrsSeen.add(repo); if (agentPrsUnavailableFor === repo) agentPrsUnavailableFor = ''; }
     else agentPrsUnavailableFor = repo;
     if (repo !== state.repo) return;
+    // S18 Open PR names when Mako last got this list (main's caches can make it older than that).
+    if (prs) state.agentPrsReadAt = Date.now();
     // Fix four, item 3: what main could not read (no gh, no git history, GitHub not readable) is one
     // plain line at the top of the agent list, not only in Logs.
     const note = res && typeof res.note === 'string' ? res.note.slice(0, 300) : '';
