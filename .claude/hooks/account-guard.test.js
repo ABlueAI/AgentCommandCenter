@@ -1909,6 +1909,19 @@ gh pr create #'`, 'gh pr create'],
     [`echo "\${x:-\${y#'"'}}"; gh pr create #'`, 'gh pr create'],
     [`eval 'echo "\${x#'"'"'"'"'"'}"; gh pr create #'"'"''`, 'gh pr create'],
     ['echo ${x gh pr merge 5', 'gh pr merge'],
+    // #838's `$'...'` spellings behind the same mismatch: the splitter never reaches the `$'`, so
+    // the text scan reads the text with each `$'...'` decoded (#838's final check on 3229c1f).
+    [`echo "\${x#'"'}"; $'\\x67h' pr merge 5 #'`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; gh $'\\x70r' merge 5 #'`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; $'\\x67h' pr create #'`, 'gh pr create'],
+    [`echo "\${x#'"'}"; $'\\x67it' push origin HEAD #'`, 'git push'],
+    [`echo "\${x#'"'}"; $'g\\x68' pr review 5 --approve #'`, 'gh pr review'],
+    // A `$'...'` with an escaped quote and a `)` inside a command substitution: the substitution
+    // ends where bash ends it, bare, in double quotes and in a heredoc body (#838's final check).
+    [`echo $(echo $'\\')'; $'\\x67h' pr create)`, 'gh pr create'],
+    [`echo "$(echo $'\\')'; $'\\x67h' pr merge 5)"`, 'gh pr merge'],
+    [`echo $(echo $'\\')'; git $'\\x70ush' origin HEAD)`, 'git push'],
+    [`cat <<EOF\n$(echo $'\\')'; $'\\x67h' pr create)\nEOF`, 'gh pr create'],
   ];
   for (const [cmd, want] of hidden) {
     assert(guard.findGuardedCommand(cmd) === want, `#840: ${JSON.stringify(cmd)} -> ${want}`);

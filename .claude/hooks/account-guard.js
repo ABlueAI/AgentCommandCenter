@@ -515,6 +515,17 @@ function matchParen(s, open, ctx) {
       continue;
     }
     if (c === '\\') { i++; continue; }
+    // `$$` is one token, and `$'...'` ends where bash ends it (a backslash takes the next character
+    // with it), as splitCommands reads them, so both find the same closing `)` (final check on #838).
+    if (c === '$' && s[i + 1] === '$') { i++; continue; }
+    if (c === '$' && s[i + 1] === "'") {
+      let k = i + 2;
+      while (k < s.length && s[k] !== "'") k += s[k] === '\\' ? 2 : 1;
+      charge(ctx.work, k - i);
+      if (k >= s.length) break;
+      i = k;
+      continue;
+    }
     if (c === '"' || c === "'") { quote = c; continue; }
     if (c === '<') {
       if (s[i + 1] === '<' && s[i + 2] === '<') { i += 2; continue; } // here-string, not a heredoc
@@ -583,6 +594,22 @@ function readAnsiC(s, start) {
     j++;
   }
   return { text: text.split('\0')[0], end }; // bash ends the quoted part at a NUL
+}
+
+// The text with every `$'...'` replaced by its decoded text (readAnsiC), wherever it stands, quoted
+// or not: only for the text scan, which may over-match but must not miss a decoded `gh` or `git`.
+// One pass: each readAnsiC call starts where the last one ended, so the walk is linear.
+function decodeAnsiCAll(s, work) {
+  charge(work, s.length);
+  let out = '';
+  let from = 0;
+  for (let i = s.indexOf("$'"); i !== -1; i = s.indexOf("$'", from)) {
+    const q = readAnsiC(s, i + 2);
+    out += s.slice(from, i) + q.text;
+    if (q.end === -1) return out;
+    from = q.end + 1;
+  }
+  return out + s.slice(from);
 }
 
 // True when a `${...}` in the text holds a quote, a backtick, a `$(` or a `$[` before its closing
@@ -1633,6 +1660,15 @@ function scanCommand(command, depth, mode, work) {
     if (mode !== 'ps') {
       const joined = script.replace(/\\\r?\n/g, '').replace(/[\\'"]/g, '');
       if (joined !== script) for (const hit of rawScanAll(joined, work)) hits.push(hit);
+      // The splitter decodes `$'...'` only where it reaches it; behind a quote it reads differently
+      // from bash, it never does, so the text is scanned once more with every `$'...'` decoded
+      // (`$'\x67h' pr merge` after a `${...}` that holds a quote; final check on #838, 3229c1f).
+      const decoded = decodeAnsiCAll(script, work);
+      if (decoded !== script) {
+        for (const hit of rawScanAll(decoded, work)) hits.push(hit);
+        const decodedJoined = decoded.replace(/\\\r?\n/g, '').replace(/[\\'"]/g, '');
+        if (decodedJoined !== decoded) for (const hit of rawScanAll(decodedJoined, work)) hits.push(hit);
+      }
     }
   }
   // PowerShell, fail-closed: the words of a guarded command anywhere in the script (psWordScan) get the
