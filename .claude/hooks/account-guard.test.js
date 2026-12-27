@@ -1916,6 +1916,12 @@ gh pr create #'`, 'gh pr create'],
     [`echo "\${x#'"'}"; $'\\x67h' pr create #'`, 'gh pr create'],
     [`echo "\${x#'"'}"; $'\\x67it' push origin HEAD #'`, 'git push'],
     [`echo "\${x#'"'}"; $'g\\x68' pr review 5 --approve #'`, 'gh pr review'],
+    // A `$'` bash doesn't read as ANSI-C, in front of the real one (run 7 on #838).
+    [`echo "\${x#'"'}"; echo "$'"; $'\\x67h' pr merge 5 #'`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; echo '$'; $'\\x67h' pr merge 5 #'`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; echo $$'a'; $'\\x67h' pr create #'`, 'gh pr create'],
+    [`echo "\${x#'"'}"; echo \\$'a'; $'\\x67it' push origin HEAD #'`, 'git push'],
+    [`echo "\${x#'"'}"; echo "\\$'"; $'\\x67h' pr review 5 --approve #'`, 'gh pr review'],
     // A `$'...'` with an escaped quote and a `)` inside a command substitution: the substitution
     // ends where bash ends it, bare, in double quotes and in a heredoc body (#838's final check).
     [`echo $(echo $'\\')'; $'\\x67h' pr create)`, 'gh pr create'],

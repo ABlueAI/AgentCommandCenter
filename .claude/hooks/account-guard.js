@@ -605,8 +605,16 @@ function decodeAnsiCAll(s, work) {
   let from = 0;
   for (let i = s.indexOf("$'"); i !== -1; i = s.indexOf("$'", from)) {
     const q = readAnsiC(s, i + 2);
+    if (q.end === -1) return out + s.slice(from, i) + q.text;
+    // A `$'` bash doesn't read as ANSI-C (inside "..." or '...', after `$$` or `\$`) can end at the
+    // `'` of a real `$'...'` that follows it, whose `$` is then this body's last character. So the
+    // walk goes on from that `$`, and the real one is decoded too (run 7 on #838, e392318).
+    if (q.end - 1 >= i + 2 && s[q.end - 1] === '$') {
+      out += s.slice(from, i) + (q.text.endsWith('$') ? q.text.slice(0, -1) : q.text);
+      from = q.end - 1;
+      continue;
+    }
     out += s.slice(from, i) + q.text;
-    if (q.end === -1) return out;
     from = q.end + 1;
   }
   return out + s.slice(from);
