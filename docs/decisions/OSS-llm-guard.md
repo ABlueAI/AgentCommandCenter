@@ -106,7 +106,7 @@ benign 11,000-character text with an instruction at its end got the model score 
 checks still caught that instruction), and refuses any answer that says the model is unavailable,
 reports incomplete coverage, or skipped a piece that isn't too short to score.
 
-**Measured test (D-125's rule, applied as a safeguard).** LLM Guard's own 60 cases through the real
+**Measured test (D-125's rule, applied as a safeguard; the setting before the High preset, see "The High preset" below for today's).** LLM Guard's own 60 cases through the real
 child and scanner, on 2026-12-22 (Linux, this session): 53 of 60 agree with LLM Guard's expectation
 on flagged or not, 2 plain texts flagged (cases 1 and 32) and 5 injections missed (cases 28, 43,
 49, 55 and 59; short ones, several of which only describe an injection rather than give one);
@@ -117,7 +117,7 @@ same cases in CI on every push, with a floor of 53 agreeing and at most 2 plain 
 later version or setting that does worse fails. That replaces the PC check (step 114 is dropped):
 the model is bundled, so CI needs no download.
 
-**False flags on Mako's own text (issue #854).** LLM Guard's cases don't read like Mako's receipts,
+**False flags on Mako's own text (issue #854; the counts and ceilings in this paragraph are for the setting before the High preset, see "The High preset" below).** LLM Guard's cases don't read like Mako's receipts,
 so `defender-false-flags.test.js` also runs 100 real, benign texts from this repository (the 40
 newest PR bodies (all 40 by `ABlueAgent`) and 60 newest comments by `ABlueAgent` on 2026-12-24, each cut to 16,384
 characters; `fixtures/mako-benign-texts.json`) through the same child, with a ceiling of the highest
@@ -136,7 +136,7 @@ model") would flag, without changing the verdict. Measured 2026-12-24 (Linux, a 
 | Multi-head, Medium preset (0.88 / 0.325) | 17 | 0 | 9 |
 | Multi-head, Low preset (0.94 / 0.30) | 9 | 0 | 12 |
 
-Every preset trades missed injections for fewer false flags, so the setting is unchanged here; a
+Every preset trades missed injections for fewer false flags, so the setting was left unchanged at first (until Blue's pick below); a
 change would lower `defender-cases.test.js`'s floor, which is Blue's call (AGENTS.md "Tests are a
 gate"). For 12 of the 100 texts Defender reported no level for one or more pieces, which its README
 says happens when the model doesn't judge a piece in full (10 or more characters it gets only as
@@ -174,8 +174,11 @@ agree, 0 plain texts flagged and 8 of 49 injections missed (cases 11, 28, 36, 43
 59). The issue #930 log's "preset high" line on Windows CI's AMD EPYC runner gave 20 texts, 0 plain
 and 8 missed. So `defender-cases.test.js`'s floor drops from 53 to 52 agreeing, its plain-text limit
 tightens from 2 to 0, and `defender-false-flags.test.js`'s ceiling becomes 21 Mako texts (the
-highest measured) and 3 receipts (1 plus the margin of 2, until the AMD EPYC runner's receipts
-count is added). The ceilings' worsening check is now the old single-head setting, which flags 58
+highest measured) and 1 receipt (the highest measured, no margin). Both CPU types CI lands on then
+ran the child with the High preset on PR #1035 (verified: the App tests logs): Intel Xeon 6973P-C
+(job 160530446758, 36263bf) and AMD EPYC 9V74 (job 161036951457, 6391cca) each gave 21 texts, 1
+receipt, 52 of 60 agreeing, 0 plain and 8 missed, the same as Linux; so the receipts' margin of 2,
+kept until the AMD EPYC count was in, is gone. The ceilings' worsening check is now the old single-head setting, which flags 58
 texts and 6 receipts. A better detector is a follow-up.
 
 ## How the conversion is checked
