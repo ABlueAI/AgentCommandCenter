@@ -2535,7 +2535,11 @@ ipcMain.handle('page-report-to-reviewer', async (e) => {
       return { ok: false, error: 'page-report-no-page-reader', hint: 'Mako could not read its outputs folder, so no earlier Page Reader report can be found.' };
     }
     for (const line of saved.notices) tlog(line, 'error');
-    if (!saved.ok) return { ok: false, error: saved.error };
+    if (!saved.ok) {
+      return { ok: false, error: saved.error, hint: saved.notices.length
+        ? 'A saved Page Reader folder was refused or could not be checked; Logs says why.'
+        : 'There is no Page Reader report yet: start the Page Reader on a page first.' };
+    }
     reportDir = saved.dir;
   }
   const src = path.join(reportDir, pageReaderMod.REPORT_FILE);

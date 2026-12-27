@@ -119,18 +119,22 @@ function folder(root, name, ageMs, withVideo = true) {
   await check('a running analysis counts its folder as in use, and lets go of it at the end', async () => {
     const root = fresh();
     let seenDuringRun = null;
+    let midRun = null;
     await assert.rejects(analyzeVideo({
       url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', tempRoot: root, baseEnv: {}, signal: new AbortController().signal,
       verifyPolicy: () => ({ ok: true }), locate: (name) => name, progress: () => {},
       run: async (exe, args, opts) => {
         seenDuringRun = activeRunDirs.has(opts.cwd);
         // The sweep run now, mid-run with an old clock, leaves the folder alone.
-        const r = await sweepClaudeVideoLeftovers({ tempRoot: root, now: NOW + 9 * DAY, inUse: activeRunDirs });
-        assert.strictEqual(r.skipped.inUse, 1);
+        // Kept outside: analyzeVideo turns any throw in here into its own error, so an assert here can't fail the test.
+        midRun = await sweepClaudeVideoLeftovers({ tempRoot: root, now: NOW + 9 * DAY, inUse: activeRunDirs });
         return { code: 1, stdout: '', stderr: 'not signed in' };
       },
     }));
     assert.strictEqual(seenDuringRun, true);
+    assert.ok(midRun, 'the sweep ran during the analysis');
+    assert.strictEqual(midRun.skipped.inUse, 1, JSON.stringify(midRun));
+    assert.strictEqual(midRun.removed, 0, 'the folder in use was not removed');
     assert.strictEqual(activeRunDirs.size, 0);
     assert.deepStrictEqual(fs.readdirSync(root), []);
   });

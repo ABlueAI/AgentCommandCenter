@@ -93,6 +93,18 @@ check('the outputs folder itself, another role\'s folder, and a link into the ou
   assert.strictEqual(r.notices.length, 3, JSON.stringify(r.notices));
 });
 
+check('a Page Reader folder nested inside another folder of the outputs folder is refused', () => {
+  // Only a direct child of the outputs folder counts: a nested one sits in a folder another agent can write.
+  const nested = path.join(outputs, 'web-scout-2026-x', 'page-reader-nested');
+  fs.mkdirSync(nested, { recursive: true });
+  fs.writeFileSync(path.join(nested, 'report.md'), 'planted');
+  fs.writeFileSync(path.join(userData, last.FILE), JSON.stringify({ dirs: [nested] }));
+  const r = pick();
+  assert.deepStrictEqual([r.ok, r.error], [false, 'page-report-no-page-reader']);
+  assert.strictEqual(r.notices.length, 1, JSON.stringify(r.notices));
+  assert.match(r.notices[0], /not inside the outputs folder/);
+});
+
 check('a report that is a link is not counted as a report', () => {
   const d = sandbox(7, false);
   fs.symlinkSync(path.join(a, 'report.md'), path.join(d, 'report.md'));
@@ -119,6 +131,14 @@ check('a save that fails returns its error code', () => {
 
 // main.js: prepare saves the folder; the hand-off uses the saved one only when this run prepared none.
 const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+check('the Send to Reviewer button starts on, so a report saved before a restart can be sent', () => {
+  // Main refuses with a reason when there is nothing to send, so the button needs no new prepare first.
+  const html = fs.readFileSync(path.join(__dirname, 'renderer', 'index.html'), 'utf8');
+  const tag = html.match(/<button id="sendReportToReviewer"[^>]*>/);
+  assert.ok(tag, 'the button is in index.html');
+  assert.doesNotMatch(tag[0], /\bdisabled\b/);
+});
+
 check('main.js saves each prepared Page Reader folder and logs a failed save', () => {
   const prep = main.slice(main.indexOf("ipcMain.handle('page-reader-prepare'"), main.indexOf("ipcMain.handle('page-report-to-reviewer'"));
   assert.match(prep, /lastPageReaderDir = sandbox\.dir;\r?\n\s*const savedLast = pageReaderLast\.recordPrepared\(app\.getPath\('userData'\), sandbox\.dir\);/);
@@ -159,11 +179,19 @@ function loadHandler(deps) {
       assert.strictEqual(sent.ok, true, JSON.stringify(sent));
       assert.match(fs.readFileSync(path.join(out, 'report.md'), 'utf8'), /source=page_report\]\nReport.2\n/, 'the newer folder b, now holding its report, is the one sent');
     });
+    // While Mako stays open, the folder this run prepared wins over a newer saved one.
+    const out2 = fs.mkdtempSync(path.join(tmp, 'reviewer-'));
+    const thisRun = await loadHandler({ ...deps, lastPageReaderDir: a, createOutputSandbox: async () => ({ ok: true, dir: out2 }) })({});
+    check('a folder prepared in this run is sent, not the newer saved one', () => {
+      assert.strictEqual(thisRun.ok, true, JSON.stringify(thisRun));
+      assert.match(fs.readFileSync(path.join(out2, 'report.md'), 'utf8'), /source=page_report\]\nReport.1\n/);
+    });
     fs.writeFileSync(path.join(userData, last.FILE), JSON.stringify({ dirs: [path.join(tmp, 'page-reader-elsewhere')] }));
     logs.length = 0;
     const refused = await loadHandler(deps)({});
     check('a saved folder outside the outputs folder is refused, and the reason reaches Logs as an error', () => {
       assert.deepStrictEqual([refused.ok, refused.error], [false, 'page-report-no-page-reader']);
+      assert.match(refused.hint, /refused or could not be checked; Logs says why/);
       assert.ok(logs.some(([l, k]) => /not inside the outputs folder/.test(l) && k === 'error'), JSON.stringify(logs));
     });
     const thrown = await loadHandler({ ...deps, outputSandboxRoot: () => { throw Object.assign(new Error('x'), { code: 'ENOENT' }); } })({});
