@@ -425,6 +425,43 @@ let disposeImpl = null;
     events.length = 0;
     await window.ccTTS.speak('after a failed release.');
     assert(events.at(-1)?.state === 'idle' && !events.some((e) => e.state === 'error'), 'and the next read still works');
+
+    // Review run 2: a live read holds its model between chunks. Stale read X's generation on model M
+    // fails (M is dropped) while live read Y has one chunk done and one to go; Y finishes on M, and
+    // M is disposed only once Y ends.
+    const loadsAtX = reloads; // M: the model the last read loaded, still the live one
+    let rejectX;
+    let releaseY1;
+    let disposedBeforeY2 = null;
+    let n = 0;
+    currentGenerate = () => {
+      n++;
+      if (n === 1) return Promise.resolve({ audio: new Float32Array([0.1]), sampling_rate: 24000 }); // a read on M
+      if (n === 2) return new Promise((_resolve, reject) => { rejectX = () => reject(new Error('stale device lost')); });
+      if (n === 3) return new Promise((resolve) => { releaseY1 = () => resolve({ audio: new Float32Array([0.1]), sampling_rate: 24000 }); });
+      disposedBeforeY2 = disposed.includes(loadsAtX);
+      return Promise.resolve({ audio: new Float32Array([0.1]), sampling_rate: 24000 });
+    };
+    await window.ccTTS.speak('a read on M.');
+    assert(reloads === loadsAtX, 'model M is still the live model');
+    const readX = window.ccTTS.speak('read X.');
+    await tick();
+    events.length = 0;
+    const readY = window.ccTTS.speak('first sentence. second sentence.');
+    await tick();
+    rejectX();
+    await readX;
+    await tick();
+    releaseY1();
+    await readY;
+    await tick();
+    assert(disposedBeforeY2 === false, 'model M is not disposed while live read Y still has a chunk to make on it');
+    assert(n === 4 && events.at(-1)?.state === 'idle' && !events.some((e) => e.state === 'error'),
+      `live read Y reads to the end on M (generations: ${n}; ${events.map((e) => e.state).join(',')})`);
+    assert(disposed.filter((d) => d === loadsAtX).length === 1, `once Y ends, model M is disposed, once (disposed: ${disposed})`);
+    currentGenerate = async () => ({ audio: new Float32Array([0.1]), sampling_rate: 24000 });
+    await window.ccTTS.speak('a read that loads the next model.');
+    assert(reloads === loadsAtX + 1, 'the next read loads a new model');
   } finally {
     console.error = consoleError;
   }

@@ -75,9 +75,11 @@ function setStatus(state, detail) {
 // Only the model that failed is dropped, never a newer one another read already loaded.
 // A dropped model's ONNX sessions hold native memory that garbage collection never frees (the
 // vendored bundle keeps them in a module-level map), so it is disposed through its own
-// `model.dispose()`, but only once every generation still running on it has settled (Codex's P2
-// on 0c005e9): a stopped read's generation can still be in flight when a newer read drops it.
-const runsInFlight = new Map(); // model -> generations still running on it
+// `model.dispose()`, but only once every read still using it has ended (Codex's P2 on 0c005e9):
+// a stopped read's generation can still be in flight when a newer read drops it, and a live read
+// keeps its model between chunks, so a read holds its model from the moment it takes it
+// (takeModel) until it ends (letGo), not only while one generation runs (review run 2).
+const runsInFlight = new Map(); // model -> reads still using it
 const droppedModels = new WeakSet();
 
 function releaseModel(model) {
@@ -93,18 +95,27 @@ function releaseModel(model) {
   });
 }
 
-async function generateOn(model, chunk, options) {
-  runsInFlight.set(model, (runsInFlight.get(model) || 0) + 1);
-  try {
-    return await model.generate(chunk, options);
-  } finally {
-    const left = runsInFlight.get(model) - 1;
-    if (left > 0) runsInFlight.set(model, left);
-    else {
-      runsInFlight.delete(model);
-      if (droppedModels.has(model)) releaseModel(model);
+function letGo(model) {
+  const left = runsInFlight.get(model) - 1;
+  if (left > 0) runsInFlight.set(model, left);
+  else {
+    runsInFlight.delete(model);
+    if (droppedModels.has(model)) releaseModel(model);
+  }
+}
+
+// The live model, held for this read. The hold is taken in the same step that checks the model is
+// still the live one, so a model dropped (and perhaps disposed) while ensureModel's answer was on
+// its way is never used: the read loads the next one instead.
+async function takeModel() {
+  for (let tries = 0; tries < 3; tries++) {
+    const model = await ensureModel();
+    if (model && model === tts) {
+      runsInFlight.set(model, (runsInFlight.get(model) || 0) + 1);
+      return model;
     }
   }
+  throw new Error('the voice model was dropped again while it loaded');
 }
 
 function dropModel(failed) {
@@ -186,12 +197,16 @@ async function speakText(text, mine) {
   speaking = false;
   let model;
   try {
-    model = await ensureModel();
+    model = await takeModel();
   } catch (e) {
     if (mine === requestId) setStatus('error', 'could not load the voice model: ' + (e && e.message));
     return;
   }
+  try { await speakOn(model, text, mine); }
+  finally { letGo(model); }
+}
 
+async function speakOn(model, text, mine) {
   if (mine !== requestId) return;
   const options = getKokoroLoadOptions(activeDevice);
   setStatus('synthesizing', `English · ${voice} · ${activeDevice}/${options.dtype}`);
@@ -209,7 +224,7 @@ async function speakText(text, mine) {
       // playback-rate only (the Fast Clear invariant).
       let audio;
       try {
-        const a = await generateOn(model, chunk, { voice, speed: 1.0 });
+        const a = await model.generate(chunk, { voice, speed: 1.0 });
         if (mine !== requestId) return; // stale generation can never enqueue
         audio = validateKokoroAudio(a);
       } catch (e) {
