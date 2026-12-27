@@ -15,10 +15,23 @@
     return typeof p === 'string' && p ? p.split(/[\\/]/).filter(Boolean).pop() || p : 'unknown folder';
   }
 
+  // A stored ISO time as Blue's own clock shows it ("2026-10-27 06:05"), never UTC. `timeZone` is
+  // only for the tests (a fixed zone); the app leaves it out, so the PC's own zone is used. A value
+  // that isn't a time reads "unknown time".
+  function localTime(iso, timeZone) {
+    const ms = typeof iso === 'string' ? Date.parse(iso) : NaN;
+    if (!Number.isFinite(ms)) return 'unknown time';
+    const opts = { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+    if (timeZone) opts.timeZone = timeZone;
+    const parts = {};
+    for (const p of new Intl.DateTimeFormat('en-CA', opts).formatToParts(new Date(ms))) parts[p.type] = p.value;
+    return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+  }
+
   // The words for one row. `roleLabel` maps a role to its display name (app.js's ROLES).
-  function describeRow(row, roleLabel) {
+  function describeRow(row, roleLabel, timeZone) {
     const who = row.role ? roleLabel(row.role) : 'Claude';
-    const when = typeof row.stoppedAt === 'string' ? row.stoppedAt.slice(0, 16).replace('T', ' ') + ' UTC' : 'unknown time';
+    const when = localTime(row.stoppedAt, timeZone);
     const how = row.stopReason === 'unknown' ? 'Mako stopped unexpectedly' : 'Mako closed';
     const warnings = [];
     if (row.worktreeMissing) warnings.push('Its folder no longer exists, so it can\'t be resumed.');
@@ -141,7 +154,7 @@
     return { render, rows: () => rows.slice() };
   }
 
-  const api = { create, describeRow, folderName, resumableCount, countLabel };
+  const api = { create, describeRow, folderName, localTime, resumableCount, countLabel };
   global.ccSessionResumeView = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof window === 'undefined' ? globalThis : window);

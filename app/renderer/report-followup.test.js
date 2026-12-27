@@ -156,6 +156,25 @@ runAsyncSuite('report-followup', async () => {
     }
   }
 
+  // The real app.js Library code names a missing Video Scout folder (worker D 3c, review run 1).
+  {
+    const PATH = 'D:\\Gemini_Video_Review\\downloads';
+    const { $, scans, logs, refresh } = makeLibrary();
+    const run = refresh();
+    scans[0].resolve({ ok: true, rootExists: false, rootPath: PATH, total: 0, invalidCount: 0, entries: [] });
+    await run;
+    assert($('#libList').textContent.includes('does not exist yet') && $('#libList').textContent.includes(PATH) &&
+      !$('#libList').textContent.includes('No Video Scout runs found yet'),
+      'a missing folder is named with its path in the real Library list');
+    assert(logs.some((l) => l.includes('the Video Scout folder is missing')), 'and Logs says so, without the path');
+    assert(!logs.some((l) => l.includes(PATH)), 'the path itself is not written to Logs');
+    const again = refresh();
+    scans[1].resolve({ ok: true, rootExists: true, total: 0, invalidCount: 0, entries: [] });
+    await again;
+    assert($('#libList').textContent === 'No Video Scout runs found yet.',
+      'once the folder exists and is empty, the list reads "No Video Scout runs found yet." again');
+  }
+
   {
     // Open Report on a Library that hasn't loaded: its first scan keeps the reader, so the pane's
     // report still shows once the scan finishes (audit renderer:22 moved the epoch bump to clearReader).
@@ -267,6 +286,67 @@ runAsyncSuite('report-followup', async () => {
     await Promise.resolve(); await Promise.resolve();
     assert(n.answer.textContent === 'DONE' && n.busyNote.textContent === '', 'the answer displays and the busy state clears');
     assert(n.btn.disabled === false, 'Ask re-enables after completion');
+  }
+
+  // ── why the answer ended (worker D 3c): a cut or unusual ending is said beside the answer ─────
+  {
+    assert(RF.followupFinishNote('STOP') === '', 'a normal ending adds no note');
+    assert(RF.followupFinishNote('MAX_TOKENS') === 'Cut at the length limit.', 'MAX_TOKENS reads "Cut at the length limit."');
+    assert(/may be incomplete/.test(RF.followupFinishNote('SAFETY')) && RF.followupFinishNote('SAFETY').includes('SAFETY'),
+      'another known ending says the answer may be incomplete and names the ending');
+    assert(/may be incomplete/.test(RF.followupFinishNote('UNRECOGNIZED')) && !RF.followupFinishNote('UNRECOGNIZED').includes('UNRECOGNIZED'),
+      'an unrecognized ending says it may be incomplete without a made-up word');
+    for (const missing of ['UNKNOWN', undefined, null, 42, '<b>x</b>']) {
+      assert(/may be incomplete/.test(RF.followupFinishNote(missing)) && !RF.followupFinishNote(missing).includes('<b>'),
+        `an ending of ${JSON.stringify(missing)} is never taken for a normal one`);
+    }
+    for (const [reason, shows] of [['MAX_TOKENS', true], ['OTHER', true], ['STOP', false]]) {
+      const { ctl, n, resolve, logs } = makeCtl();
+      ctl.setSource({ kind: 'library', handle: 'lib_h' }, true);
+      n.question.value = 'q';
+      clickAsk(n);
+      resolve({ ok: true, answer: 'PART OF AN ANSWER', attempts: 1, usage: {}, finishReason: reason });
+      await Promise.resolve(); await Promise.resolve();
+      assert(n.answer.textContent === 'PART OF AN ANSWER', `(${reason}) the answer still shows`);
+      assert(n.finish.classList.contains('hidden') === !shows &&
+        n.finish.textContent === RF.followupFinishNote(reason),
+        `(${reason}) the note beside the answer is ${shows ? 'shown' : 'hidden'}`);
+      assert(logs.some((l) => l.includes(`finish=${reason}`)), `(${reason}) the Logs line names the ending, not the answer`);
+      ctl.noteSelection();
+      assert(n.finish.textContent === '' && n.finish.classList.contains('hidden'), `(${reason}) changing reports clears the note`);
+    }
+    // A second Ask on the same report clears an earlier note, whether it fails or ends normally.
+    for (const second of [{ ok: false, error: 'network-error' }, { ok: true, answer: 'WHOLE', attempts: 1, usage: {}, finishReason: 'STOP' }]) {
+      const { ctl, n, resolve } = makeCtl();
+      ctl.setSource({ kind: 'library', handle: 'lib_h' }, true);
+      n.question.value = 'q';
+      clickAsk(n);
+      resolve({ ok: true, answer: 'CUT', attempts: 1, usage: {}, finishReason: 'MAX_TOKENS' });
+      await Promise.resolve(); await Promise.resolve();
+      assert(!n.finish.classList.contains('hidden'), 'baseline: the cut note is showing');
+      n.question.value = 'q2';
+      clickAsk(n);
+      resolve(second);
+      await Promise.resolve(); await Promise.resolve();
+      assert(n.finish.textContent === '' && n.finish.classList.contains('hidden'),
+        `a second Ask ending ${second.ok ? 'normally' : 'in an error'} leaves no old note`);
+    }
+    {
+      const { ctl, n, resolve, logs } = makeCtl();
+      ctl.setSource({ kind: 'library', handle: 'lib_h' }, true);
+      n.question.value = 'q';
+      clickAsk(n);
+      resolve({ ok: true, answer: 'A', attempts: 1, usage: {}, finishReason: '<b>x</b>' });
+      await Promise.resolve(); await Promise.resolve();
+      assert(logs.some((l) => l.includes('finish=UNKNOWN')) && !logs.some((l) => l.includes('<b>')),
+        'a finish value that is not a plain word is logged as UNKNOWN');
+    }
+    // The renderer's endings and main's bounded set stay the same list.
+    const { FOLLOWUP_FINISH_REASONS } = require('../followup-ipc');
+    for (const w of FOLLOWUP_FINISH_REASONS) {
+      if (w === 'STOP' || w === 'MAX_TOKENS') continue;
+      assert(RF.followupFinishNote(w).includes(w), `main's ending ${w} is named by the renderer's note`);
+    }
   }
 
   // ── inert answer rendering ─────────────────────────────────────────────────────────────────
