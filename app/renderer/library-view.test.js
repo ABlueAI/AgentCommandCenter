@@ -51,6 +51,10 @@ function entry(o) {
   assert(LV.filterEntries(es, { title: 'cats' }).length === 1, 'title filter is case-insensitive substring');
   assert(LV.filterEntries(es, { mode: 'video' }).length === 1, 'mode filter matches exactly');
   assert(LV.filterEntries(es, { route: 'cli' }).length === 2, 'route filter matches exactly');
+  // Item 3e: a Claude Video Scout run is a route of its own in the filter.
+  assert(LV.ROUTE_VALUES.includes('claude'), 'the claude route is a filter value');
+  assert(LV.filterEntries([...es, entry({ title: 'Claude run', mode: 'video', route: 'claude', outcome: 'completed', dateKind: 'exact' })], { route: 'claude' }).length === 1,
+    'the claude route filter finds only the Claude run');
   assert(LV.filterEntries(es, { outcome: 'incomplete' }).length === 1, 'outcome filter maps null -> incomplete');
   assert(LV.filterEntries(es, { dateKind: 'unknown' }).length === 1, 'dateKind filter matches unknown');
   assert(LV.filterEntries(es, {}).length === 3, 'no filters returns all');
@@ -148,6 +152,24 @@ function entry(o) {
   assert(texts.includes('requested 2 slices · 50s'), 'the meta panel shows the requested-slice Segment value');
   assert(!/startOffset|endOffset|\.srt|\.mp4|[A-Za-z]:\\/.test(texts),
     'the meta panel never exposes raw offsets, filenames, or paths for a multi-slice run');
+}
+
+// ── the empty list says why (worker D 3c): a missing folder is named, not "no runs yet" ────────
+{
+  const PATH = 'D:\\Gemini_Video_Review\\downloads';
+  const m = LV.emptyListMessage({ scanError: '', entryCount: 0, rootExists: false, rootPath: PATH });
+  assert(m.includes('does not exist yet') && m.includes(PATH) && !/No Video Scout runs found yet/.test(m),
+    'a missing Video Scout folder is named with its path, not shown as "No Video Scout runs found yet."');
+  const m2 = LV.emptyListMessage({ scanError: '', entryCount: 0, rootExists: false, rootPath: null });
+  assert(m2.includes('does not exist yet') && !m2.includes('null'), 'with no path from main it still says the folder is missing');
+  assert(LV.emptyListMessage({ scanError: '', entryCount: 0, rootExists: true }) === 'No Video Scout runs found yet.',
+    'an existing, empty folder keeps "No Video Scout runs found yet."');
+  assert(LV.emptyListMessage({ scanError: '', entryCount: 3, rootExists: true }) === 'No runs match the current filters.',
+    'runs hidden by filters keep their message');
+  assert(LV.emptyListMessage({ scanError: 'Scan failed.', entryCount: 0, rootExists: false, rootPath: PATH }) === 'Scan failed.',
+    'a failed scan still shows its own error first');
+  assert(LV.emptyListMessage({ scanError: '', entryCount: 0 }) === 'No Video Scout runs found yet.',
+    'before any answer from main (rootExists not known) nothing is claimed missing');
 }
 
 process.stdout.write(`\nlibrary-view: ${passed} passed, ${failed} failed\n`);

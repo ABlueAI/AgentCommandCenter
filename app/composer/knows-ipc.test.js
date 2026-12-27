@@ -267,7 +267,7 @@ const OTHER = { trusted: false };
     assert(pre.includes("knowsTopics: () => ipcRenderer.invoke('knows-read', 'topics'),"), 'preload: knowsTopics sends only the fixed word "topics"');
 
     // saveVaultDir, run as written in main.js with its settings helpers stubbed: it keeps Blue's
-    // other settings, refuses a bad shape, and creates a missing settings file with 'wx' only.
+    // other settings, refuses a bad shape, and creates a missing settings file only if none exists.
     const src = /^function saveVaultDir\(dir\) \{[\s\S]*?^\}$/m.exec(main);
     assert(!!src, 'main.js has saveVaultDir');
     const { runInNewContext } = require('vm');
@@ -279,7 +279,10 @@ const OTHER = { trusted: false };
         defaultSettings: () => ({ projectsRoot: 'D:\\P', selectedRepo: '' }),
         validSettingsShape: () => shapeOk,
         settingsError: (m) => new Error(m),
-        fs: { writeFileSync: (f, text, o) => writes.push({ f, saved: JSON.parse(text), flag: o.flag }) },
+        settingsFile: require('../settings-file'),
+        // The safe writer (app/settings-file.js, tested in settings-file.test.js) is told whether a
+        // file existed: an existing one is replaced whole ('w'), a missing one is only created ('wx').
+        writeSettings: (f, settings, existed) => writes.push({ f, saved: JSON.parse(JSON.stringify(settings)), flag: existed ? 'w' : 'wx' }),
       };
       let err = null;
       try { runInNewContext(`${src[0]}\nsaveVaultDir('D:\\\\Vault');`, ctx); } catch (e) { err = e; }
