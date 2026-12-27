@@ -305,6 +305,7 @@
       // S18 (the card's Pause): when the pane last became working (app.js keeps it even while the
       // tab is hidden), and whether its status is a working one aged into a stale unknown.
       lastWorkingAt: num(p.lastWorkingAt),
+      lastOutputAt: num(p.lastOutputAt),
       staleWorking: p.status === 'unknown' && p.staleFrom === 'working',
     };
     if (mapped === 'exited') { task.word = 'Exited'; return task; }
@@ -357,8 +358,13 @@
     const turnAt = task.lastWorkingAt !== null && task.lastWorkingAt !== undefined ? task.lastWorkingAt : (task.state === 'working' ? task.since : null);
     if (turnAt !== null && turnAt > mark.at) return { task, keep: false };
     const grey = (word) => ({ task: Object.assign({}, task, { state: 'idle', word, stalled: false }), keep: true });
-    // Silence is what a paused pane does: a silence stall after the Pause is the Pause, not a stall.
-    if (task.state === 'needs') return task.stalled && task.stallBy === 'silence' ? grey(PAUSE_SENT_WORD) : { task, keep: false };
+    // Silence is what a paused pane does once the Esc has taken (Claude Code prints its interrupt
+    // line, so output comes after the Pause): that silence stall is the Pause. A pane silent since
+    // before the Pause was stalled already, and keeps showing Stalled.
+    if (task.state === 'needs') {
+      const quietSincePause = task.stalled && task.stallBy === 'silence' && task.lastOutputAt !== null && task.lastOutputAt > mark.at;
+      return quietSincePause ? grey(PAUSE_SENT_WORD) : { task, keep: false };
+    }
     if (task.receiptFailed || /^Waiting for reset/.test(task.word)) return { task, keep: false };
     if (task.state === 'held') return { task, keep: true };
     if (task.state === 'working') return { task: Object.assign({}, task, { word: PAUSE_SENT_WORD }), keep: true };

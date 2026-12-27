@@ -1098,9 +1098,14 @@ process.stdout.write('\nPause on the working card: one Esc, and the node says "P
   eq([newTurn.keep, newTurn.task.word], [false, 'Working'], 'a turn that started after the Pause (Blue typed): Working again, and the mark goes');
   const asks = B.pauseMark(B.buildTask(pane('p1', 'attention', { lines: QUESTION_LINES, statusSince: NOW }), NOW), { at });
   eq([asks.keep, asks.task.state], [false, 'needs'], 'a pane that asks Blue is never hidden as paused, and the mark goes');
-  const silent = B.pauseMark(B.buildTask(pane('p1', 'working', { lastOutputAt: NOW - 30 * MIN, statusSince: NOW - 40 * MIN }), NOW), { at });
-  eq([silent.keep, silent.task.state, silent.task.word, silent.task.stalled], [true, 'idle', B.PAUSE_SENT_WORD, false], 'a pane silent after Blue paused it is not called Stalled: grey "Pause sent" (its stop is not seen yet)');
-  const staleSilent = B.pauseMark(B.buildTask(pane('p1', 'unknown', { staleFrom: 'working', lastOutputAt: NOW - 25 * MIN, statusSince: NOW - 2 * MIN, lastWorkingAt: NOW - 40 * MIN }), NOW), { at });
+  const early = NOW - 30 * MIN; // a Pause sent half an hour ago
+  const silent = B.pauseMark(B.buildTask(pane('p1', 'working', { lastOutputAt: early + 1000, statusSince: NOW - 40 * MIN }), NOW), { at: early });
+  eq([silent.keep, silent.task.state, silent.task.word, silent.task.stalled], [true, 'idle', B.PAUSE_SENT_WORD, false], 'a pane quiet since its output just after the Pause is not called Stalled: grey "Pause sent" (its stop is not seen yet)');
+  const hung = B.pauseMark(B.buildTask(pane('p1', 'working', { lastOutputAt: early - 1000, statusSince: NOW - 40 * MIN }), NOW), { at: early });
+  eq([hung.keep, hung.task.state, hung.task.word], [false, 'needs', 'Stalled'], 'a pane silent since before the Pause was stalled already: it keeps showing Stalled, and the mark goes');
+  const stalledThenPaused = B.pauseMark(B.buildTask(pane('p1', 'working', { lastOutputAt: NOW - 30 * MIN, statusSince: NOW - 40 * MIN }), NOW), { at });
+  eq([stalledThenPaused.keep, stalledThenPaused.task.word], [false, 'Stalled'], 'Pause on a pane already Stalled, with no output since: still Stalled (it still needs Blue)');
+  const staleSilent = B.pauseMark(B.buildTask(pane('p1', 'unknown', { staleFrom: 'working', lastOutputAt: early + 1000, statusSince: NOW - 2 * MIN, lastWorkingAt: NOW - 40 * MIN }), NOW), { at: early });
   eq([staleSilent.keep, staleSilent.task.state, staleSilent.task.word], [true, 'idle', B.PAUSE_SENT_WORD], 'the Esc left the status working, aged into stale unknown, 20+ minutes silent: still "Pause sent", never a false Needs you');
   const stale = B.pauseMark(B.buildTask(pane('p1', 'unknown', { staleFrom: 'working', statusSince: NOW }), NOW), { at });
   eq([stale.keep, stale.task.word], [true, B.PAUSE_SENT_WORD], 'a stale unknown from working, not yet silent long: "Pause sent"');
