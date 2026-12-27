@@ -132,11 +132,13 @@ function createWorkerWiring(deps) {
   }
 
   // openPane(paneId) -> { ok: true, env, pipeName } or { ok: false, reason, detail }. A pane that
-  // restarts gets a new token; the old one is revoked first and its connection ends.
+  // restarts gets a new token; the old one is revoked first, its connection ends and its waiting
+  // questions close as closePane() closes them (Codex's P2 on 391fdb9: the new worker doesn't
+  // inherit them or their per-pane limit).
   function openPane(paneId) {
     if (!contracts.schemas.Id.safeParse(paneId).success) return { ok: false, reason: 'bad_pane_id', detail: 'a pane id is required' };
     if (state !== 'listening') return { ok: false, reason: 'ask_not_listening', detail: reason || `the listener is ${state}` };
-    tokens.revokeCaller(paneId);
+    forget(paneId);
     const token = tokens.mint({ caller_id: paneId, role: 'worker' });
     panes.add(paneId);
     return { ok: true, env: { [PANE_REF_ENV]: token }, pipeName };

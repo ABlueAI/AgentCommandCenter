@@ -123,6 +123,24 @@ async function main() {
     const r2 = w.openPane('lane-3');
     assert(r1.ok && r2.ok && r1.env.MAKO_DISPATCH_PANE_REF !== r2.env.MAKO_DISPATCH_PANE_REF, 'the second open mints a different token');
     assert(await refusedConnect(launch(config, SERVER_NAME, r1.env)), 'the first token is refused once the pane is opened again');
+
+    // Codex's P2 on 391fdb9: a pane opened again doesn't inherit the old worker's questions (or
+    // their per-pane limit), as closePane() already ensures.
+    process.stdout.write('A pane opened again closes the old pane\'s waiting questions\n');
+    const w9 = w.openPane('lane-9');
+    const evBefore = brokerEvents.length;
+    const old9 = broker.ask('lane-9', { question: 'Old worker question?' });
+    assert(broker.pending().filter((q) => q.pane_id === 'lane-9').length === 1, 'the old worker has a question waiting');
+    const w9b = w.openPane('lane-9');
+    assert(w9.ok && w9b.ok && broker.pending().filter((q) => q.pane_id === 'lane-9').length === 0, 'opening the pane again leaves none of its questions waiting');
+    assert(brokerEvents.slice(evBefore).some((e) => e.type === 'question_expired' && e.pane_id === 'lane-9'), 'and its card is told it closed');
+    const oldAnswer = await withTimeout(old9, 2000, 'old question closed');
+    assert(oldAnswer && oldAnswer.answered === false, 'the old worker hears "not answered"');
+    let fresh9 = null;
+    try { fresh9 = broker.ask('lane-9', { question: 'New worker question?' }); } catch (e) { assert(false, `the new worker can ask, not held by the old worker's question (${e.message})`); }
+    if (fresh9) assert(broker.pending().filter((q) => q.pane_id === 'lane-9').length === 1, 'the new worker can ask, not held by the old worker\'s question');
+    w.closePane('lane-9');
+    if (fresh9) await fresh9.catch(() => null);
     const live = launch(config, SERVER_NAME, r2.env);
     try {
       await withTimeout(live.client.connect(live.transport), 8000, 'connect');
