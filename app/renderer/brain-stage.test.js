@@ -473,7 +473,7 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
   assert(byId(host, 'makoStage') && byId(host, 'makoConvo') && byId(host, 'makoBrainRight') && byId(host, 'makoFlowStrip'), 'stage, conversation, right panel and work-flow strip are mounted');
   assert(host.textContent.includes('No live tasks'), 'no panes: the stage says so, never an empty box');
   const send = byId(host, 'makoMessageSend');
-  assert(send.disabled === true && /S51/.test(send.getAttribute('title')), 'Send is disabled with its reason until the conductor (S51)');
+  assert(send.disabled === true && /conductor, answers here once it is built/.test(send.getAttribute('title')), 'Send is disabled with its reason until the conductor is built');
 
   push();
   eq(byAttr(host, 'data-task', 'pty3').filter((n) => n.className.includes('mk-node')).length, 1, 'one node per live pane');

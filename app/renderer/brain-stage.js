@@ -260,6 +260,39 @@
     return { ok: false, reason: 'unknown-action' };
   }
 
+  // Audit fix (b): a real Claude pane's last lines are its own frame, not what the agent said:
+  // the input line ("❯" at the left edge, where Blue types), the footer under it ("⏸ manual mode
+  // on · ? for shortcuts", "esc to interrupt") and the spinner line above it ("✻ Working…",
+  // "✻ Churned for 0s · done"). The input line counts only near the bottom, so a "❯" line further
+  // up (Blue's own prompt as Claude echoes it, or a shell's output) stays output.
+  const CLAUDE_INPUT = /^❯(?:\s|$)/;
+  const CLAUDE_INPUT_NEAR_BOTTOM = 4; // at most this many lines under it: the footer, typed lines
+  const CLAUDE_STATUS = /^[✻✶✳✢✽·*]\s/;
+  const CLAUDE_BULLET = /^[●⏺]\s+/;
+  function claudeInputAt(lines) {
+    const all = Array.isArray(lines) ? lines : [];
+    for (let i = all.length - 1; i >= 0 && all.length - 1 - i <= CLAUDE_INPUT_NEAR_BOTTOM; i--) {
+      if (typeof all[i] === 'string' && CLAUDE_INPUT.test(all[i])) return i;
+    }
+    return -1;
+  }
+  /**
+   * The pane's latest line, as the stage and Ctrl+F show it: the last line with text. In a Claude
+   * pane (its input line near the bottom), the input line, everything under it and the spinner
+   * line just above it are left out, and the reply's "●" is dropped, so it is what the agent said.
+   */
+  function latestLine(lines) {
+    const all = Array.isArray(lines) ? lines.map((l) => (typeof l === 'string' ? l : '')) : [];
+    const input = claudeInputAt(all);
+    let i = input >= 0 ? input - 1 : all.length - 1;
+    if (input >= 0) while (i >= 0 && (!all[i].trim() || CLAUDE_STATUS.test(all[i]))) i--;
+    for (; i >= 0; i--) {
+      const l = str(all[i], 200).trim();
+      if (l) return input >= 0 ? l.replace(CLAUDE_BULLET, '') : l;
+    }
+    return '';
+  }
+
   /**
    * Build one task from what the app knows about a pane.
    * input: { id, title, repo, branch, role, model, authority, holder, status, statusSince,
@@ -273,6 +306,9 @@
    *   ended with a `failed` receipt shows "Failed", never "Turn ended"; any other value, or a pane
    *   whose turn hasn't ended, keeps the pane status's own word, so a receipt from an earlier turn
    *   can't mark a pane that is working again.
+   * afterEnd, afterEndFrom: nextStatus's mark that this attention came straight after a turn
+   *   ended (or on an idle pane). With no menu on screen and Claude's input line at the bottom, it
+   *   is Claude Code's idle reminder: the pane keeps "Turn ended" (or "Queued"), never "Needs you".
    * Returns null for an exited pane (it leaves the stage) or input without an id.
    */
   function buildTask(input, now) {
@@ -304,10 +340,19 @@
     if (p.status === 'unknown' || !Object.prototype.hasOwnProperty.call(FROM_PANE_STATUS, p.status)) task.word = 'Status unknown';
     if (p.status === 'failed') task.word = 'Failed';
     if (mapped === 'ended' && p.receiptOutcome === 'failed') { task.word = 'Failed'; task.receiptFailed = true; }
-    if (p.held === true && mapped !== 'needs') { task.state = 'held'; task.word = STATE_INFO.held.word; }
     const lines = Array.isArray(p.lines) ? p.lines : [];
-    for (let i = lines.length - 1; i >= 0; i--) { const l = str(lines[i], 200).trim(); if (l) { task.latest = l; break; } }
-    if (task.state === 'needs' && p.status === 'attention') task.prompt = readPrompt(lines, { truncated: p.linesTruncated === true });
+    task.latest = latestLine(lines);
+    let state = mapped;
+    if (mapped === 'needs' && p.status === 'attention') {
+      task.prompt = readPrompt(lines, { truncated: p.linesTruncated === true });
+      // A real question or permission prompt replaces Claude's input line with its menu, so a
+      // menu on screen, or no input line at the bottom, still needs Blue.
+      if (!task.prompt && p.afterEnd === true && claudeInputAt(lines) >= 0) {
+        state = p.afterEndFrom === 'idle' ? 'idle' : 'ended';
+        task.state = state; task.word = STATE_INFO[state].word; task.idleReminder = true;
+      }
+    }
+    if (p.held === true && state !== 'needs') { task.state = 'held'; task.word = STATE_INFO.held.word; }
     // Stall watch (V7): a usage stop is never stalled; otherwise 5 failed tries in a row (while
     // failed, or still working until the new turn has clearly worked), or 20 minutes of silence.
     const reset = num(p.usageResetAt);
@@ -360,7 +405,16 @@
     if (prev && prev.state === state && (prev.reason || '') === reason) return null;
     const staleFrom = state === 'unknown' && reason === 'stale' && prev
       ? (prev.state === 'working' ? 'working' : (prev.staleFrom || '')) : '';
-    return { state, reason, staleFrom };
+    const next = { state, reason, staleFrom };
+    // Audit fix (b): Claude Code sends its `Notification` hook about a minute after a turn ends
+    // with no input, and the status protocol can't tell that idle reminder from a question
+    // (docs/NEEDS-YOU-ALERTS.md). An attention that comes straight after a turn ended (or on a new
+    // pane nobody has typed to) is marked, so buildTask can check the screen for a real menu.
+    if (state === 'attention' && prev && (prev.state === 'turn ended' || prev.state === 'idle')) {
+      next.afterEnd = true;
+      next.afterEndFrom = prev.state;
+    }
+    return next;
   }
 
   // Most urgent first: by state, then oldest first (the longest wait on top).
@@ -911,15 +965,15 @@
     // S81: the drawn conversation from the Composer's event log (brain-conversation.js renderEntries).
     const convoLogHost = h(doc, 'div', 'mk-convo-history', null, { id: 'makoConvoLog' });
     const cards = h(doc, 'div', 'mk-convo-cards', null, { id: 'makoConvoCards' });
-    const convoNote = h(doc, 'p', 'mk-meta', 'Mako\'s own replies and plan cards come with the conductor (S51); the morning brief is in the right panel. Questions and permission requests from your panes show here now.');
+    const convoNote = h(doc, 'p', 'mk-meta', 'Mako\'s own replies and plan cards come with the conductor, a later step; the morning brief is in the right panel. Questions and permission requests from your panes show here now.');
     const box = h(doc, 'form', 'mk-message-box', null, { id: 'makoMessageBox', 'aria-label': 'Message box' });
     const chips = h(doc, 'div', 'mk-chips');
     for (const label of ['Repo: auto', 'Tier: auto', 'Model: auto']) chips.appendChild(h(doc, 'span', 'mk-chip mk-chip-mode', label));
     const input = h(doc, 'textarea', 'mk-message-input', null, { id: 'makoMessageInput', rows: '2', placeholder: 'Talk to Mako, or give it a job', 'aria-label': 'Message to Mako' });
     const send = h(doc, 'button', 'mk-btn mk-btn-primary', 'Send', { type: 'submit', id: 'makoMessageSend' });
     send.disabled = true;
-    send.setAttribute('title', 'Mako, the conductor, answers here once S51 is built. Until then answer a card, or type in the pane.');
-    const sendNote = h(doc, 'p', 'mk-meta', 'Sending waits for the conductor (S51). Answer a card above, or open the pane.', { id: 'makoMessageNote' });
+    send.setAttribute('title', 'Mako, the conductor, answers here once it is built. Until then answer a card, or type in the pane.');
+    const sendNote = h(doc, 'p', 'mk-meta', 'Sending waits for the conductor, a later step. Answer a card above, or open the pane.', { id: 'makoMessageNote' });
     box.appendChild(chips);
     box.appendChild(input);
     box.appendChild(send);
@@ -1738,7 +1792,7 @@
   }
 
   return {
-    prLinkFor, OPEN_PR_TEXT,
+    prLinkFor, OPEN_PR_TEXT, latestLine,
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
     mergeTrend, trendWords, TREND_DAYS,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,

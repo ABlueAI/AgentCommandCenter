@@ -2006,10 +2006,14 @@ function brainScreenLines(t) {
 function brainNoteStatus(view) {
   if (!view || typeof view.paneId !== 'string' || !view.paneId) return;
   // A stale unknown keeps the working history; another unknown reason drops it (nextStatus).
+  const prev = brainStatus.get(view.paneId);
   const next = window.ccBrainStage.nextStatus(brainStatus.get(view.paneId), view);
   if (next) {
     const state = next.state;
-    brainStatus.set(view.paneId, { state, reason: next.reason, since: Date.now(), staleFrom: next.staleFrom });
+    // Claude's idle reminder after a turn ended (audit fix (b)) keeps the turn's end as its time.
+    const since = next.afterEnd === true && prev && typeof prev.since === 'number' ? prev.since : Date.now();
+    brainStatus.set(view.paneId, { state, reason: next.reason, since, staleFrom: next.staleFrom,
+      afterEnd: next.afterEnd === true, afterEndFrom: next.afterEndFrom || '' });
     // Working again means any menu on screen was answered: from now on only rows from the cursor's
     // line down are read, so a later "needs you" never shows a card for a menu that is gone.
     const t = terms.get(view.paneId);
@@ -2047,6 +2051,7 @@ function brainInput(id) {
     id, title: t.brain.label, repo: t.brain.repo, branch: t.brain.branch, role: t.role || '', authority: t.brain.authority,
     status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
     staleFrom: s && s.staleFrom ? s.staleFrom : '',
+    afterEnd: !!(s && s.afterEnd), afterEndFrom: s && s.afterEndFrom ? s.afterEndFrom : '',
     failedTries: stallWatch ? stallWatch.failedTries(id) : 0, // issue #463: the control room's count
     recovered: stallWatch ? stallWatch.recovered(id) : false, // its new turn clearly worked since
     usageResetAt: window.ccBrainStage.usageResetAt({ status: s ? s.state : 'unknown', staleFrom: s && s.staleFrom ? s.staleFrom : '', lastOutputAt: t.brain.lastOutputAt },
