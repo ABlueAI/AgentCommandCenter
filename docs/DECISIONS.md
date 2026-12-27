@@ -14,8 +14,8 @@ merging this PR approves that wording. 🤖 marks the line that is the builder's
 
 | Decision | Blue's words |
 |---|---|
-| **D-190: a worker may fix a finished PR whose last look says NO.** A "last look" is the read-only check a scheduled worker posts on a finished PR ("Last look (worker X) on <head>: YES" or "NO"). When the newest one, on the PR's latest head, says NO, a worker may put the PR back to draft and push the fix, and each fix still goes through its reviews and back to Blue to merge. | Mako main: "May workers fix finished PRs that fail their last check?" Blue, 2026-12-26: "Yes, fix them" |
-| **🤖 Claude decided: no extra runs.** The fix gives no extra review runs or final security checks: the run caps in AGENTS.md "The review loop" and step 3 stand, as worker E's prompt reads the answer (builder's reading). | none (builder's reading of "each fix still going through its reviews") |
+| **D-190: a worker may fix a finished PR whose last look says NO.** A "last look" is the read-only check a scheduled worker posts on a finished PR ("Last look (worker X) on <head>: YES" or "NO"). When the newest one on the PR's latest head, posted by an agent login and edited by no one else, says NO, a worker may put the PR back to draft and push the fix, and each fix still goes through its reviews and back to Blue to merge. | Mako main: "May workers fix finished PRs that fail their last check?" Blue, 2026-12-26: "Yes, fix them" |
+| **🤖 Claude decided: no extra runs, and who may post a last look.** The fix gives no extra review runs or final security checks: the run caps in AGENTS.md "The review loop" and step 3 stand, as worker E's prompt reads the answer, and a PR with no run left goes to Mako main instead (builder's reading). A last look counts only from an agent login, unedited by anyone else, as for the other comments AGENTS.md lets agents act on (builder's reading). | none (builder's reading of worker E's prompt: "each fix still going through its reviews", "It gives no extra review runs or security checks: the run caps stand") |
 
 ## 2026-12-24: a second, fresh Claude review while Codex's quota is out (D-182)
 
