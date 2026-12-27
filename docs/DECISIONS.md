@@ -41,25 +41,20 @@ it.
 | **D-179: CI keeps pictures only for failed runs.** The e2e job keeps its pictures and reports only when a check fails. PR #798 built it (merged 2026-12-23, verified: GitHub's REST API). | "yes, only save failures" (2026-12-23; verified as quoted in PR #798's TLDR) |
 | **D-180: connected apps use a separate Google account.** Connected apps sign in with a Google account made only for the agents, not Blue's own. | "Separate account" |
 
-## 2026-12-24: S96's gap for a Claude Code started by hand in a pane (proposed, pending Blue)
+## 2026-12-24: S96's open gap, issue #756 (proposed, pending Blue)
 
-Issue #756 (opened by `ABlueAgent` from PR #750's review run 1, MEDIUM) found that row S96's test
-"also from a Claude Code started inside a pane" is not met for user-, project- and plugin-scope MCP
-servers. Its next step was to look for an environment-only switch and, if none exists, to record the
-gap in row S96 for Blue. None is documented in the parts read (verified for the parts read by
-worker C: code.claude.com/docs/en/env-vars and docs/en/cli-reference, read 2026-12-24 about 19:35
-UTC; recorded on issue #756; not verified complete, since that fetch cut part of the env-vars
-table). `CLAUDE_CODE_SAFE_MODE=1` would also turn off the role fence hooks, and
-`CLAUDE_CODE_RESTRICTED=1` the built-in tools that run commands, so neither can be used for a whole
-pane (verified by worker C: code.claude.com/docs/en/debug-your-config, "Test against a clean
-configuration", and docs/en/env-vars, read 2026-12-24; recorded on issue #756). docs/PLAN-1.1.md row S96 carries
-the gap. Merging this PR records it; it decides nothing for Blue. 🤖 marks lines that are the
-builder's, not Blue's. This entry sits below the D-176 to D-180 entry so that it merges
-alongside open PRs that add theirs at the top.
+Issue #756 (opened by `ABlueAgent` from PR #750's review run 1), "S96 follow-up: a Claude Code
+started by hand inside a pane still loads user, project and plugin MCP servers", MEDIUM. Row S96
+closes a security gap, so this record gives only the finding's title and severity (AGENTS.md "Hard
+rules" item 6, Blue, 2026-12-27, on PR #914: "trim it as recommended"); how it closes is Blue's
+choice, asked on issue #756, which stays open for it. docs/PLAN-1.1.md row S96 carries the gap.
+Merging this PR records it; it decides nothing for Blue. 🤖 marks lines that are the builder's, not
+Blue's. This entry sits below the D-176 to D-180 entry so that it merges alongside open PRs that add
+theirs at the top.
 
 | Decision | Blue's words |
 |---|---|
-| **🤖 Open for Blue: how the gap closes.** (a) Managed MCP settings on Blue's PC, a checklist step, which reach every Claude Code on that PC, inside Mako or not. Its cost: Mako refuses every fenced role pane and the Claude Video Scout while a `managed-settings.json`, a `managed-settings.d` folder or a `Policies\ClaudeCode` registry key exists (`app/role-definition-resolver.js`, `DEFAULT_MANAGED_PATHS` and `DEFAULT_MANAGED_REGISTRY_KEYS`), so (a) set up that way stops those panes; only a separate `managed-mcp.json`, which that check doesn't list, might avoid it (not verified that Claude Code reads that file on its own). Or (b) a `claude` wrapper first on every pane's PATH that adds `--strict-mcp-config`, built under row S96, which doesn't stop a call by the real program's full path. Its care point: it would also catch Mako's own bare `claude` launch lines in `app/main.js`, so it must leave their flags working. Recommended: (b), because it changes nothing outside Mako's panes, as row S96 asks ("never globally"). Other ways that may also meet "never globally", such as a per-pane setting, were not ruled out (not verified). Until Blue chooses, row S96 isn't `DONE`; the question is asked on issue #756, which stays open for it. | None yet: Blue hasn't been asked before (builder's reading of issue #756). |
+| **🤖 Open for Blue: how issue #756's gap closes.** Until Blue chooses on issue #756, or drops that part of row S96's test, row S96 isn't `DONE`. | None yet on the choice; on keeping this record to the title and severity: "#914: one more push and one review run; trim it as recommended." (2026-12-27, on PR #914) |
 
 ## 2026-12-23: full tilt for the scheduled workers, until 2026-12-30 1 PM Eastern (D-174, D-175)
 
