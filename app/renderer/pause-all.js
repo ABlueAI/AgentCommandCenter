@@ -7,8 +7,9 @@
   //     all turns on;
   //   * nothing is killed: this module has no path to pty-kill, only the one write;
   //   * panes waiting on Blue (`attention`, `turn ended`), idle ones, and panes with no trusted status
-  //     (shells, Gemini panes, `unknown`, Claude status off) get nothing, and the ones with no status
-  //     are named in Logs and the notice, so Blue knows they weren't interrupted;
+  //     (shells, Gemini panes, `unknown`, Claude status off) get nothing; the waiting ones and the
+  //     ones with no status are counted in the notice and named in Logs, so Blue knows which panes
+  //     still wait for him and which weren't interrupted;
   //   * the Esc is requested through a one-way message (cc.ptyWrite); main doesn't confirm delivery,
   //     so the notice says "requested", never "delivered";
   //   * nothing new starts while paused: `refuseStart()` says so, and the app refuses the pane;
@@ -19,6 +20,9 @@
   // IIFE, like the other renderer modules: classic <script> files share one global scope.
 
   const WORKING = 'working';
+  // The states in which a pane waits on Blue: Pause all leaves them alone, and the notice counts them,
+  // so Blue knows those panes are waiting for him, not paused.
+  const WAITING = Object.freeze(['attention', 'turn ended']);
   const ESC = '\u001b';
 
   /**
@@ -59,7 +63,7 @@
       const on = typeof pausedSince === 'string' && pausedSince.length > 0;
       const was = paused !== null;
       paused = on ? pausedSince : null;
-      const report = { changed: on !== was, escaped: [], failed: [], untouched: 0, noStatus: [] };
+      const report = { changed: on !== was, escaped: [], failed: [], untouched: 0, waiting: [], noStatus: [] };
       if (!report.changed) return report;
       if (!on) { log('[pause-all] resumed: nothing sent; panes go on when you type\n'); notify('Resumed. New panes can start again.', 5000); return report; }
       if (opts && opts.restored) { log('[pause-all] paused state restored at startup; nothing sent\n'); return report; }
@@ -73,16 +77,18 @@
       for (const id of live) {
         const st = states.get(id);
         if (st === undefined || st === 'unknown') { report.noStatus.push(id); continue; }
-        if (st !== WORKING) { report.untouched += 1; continue; }
+        if (st !== WORKING) { report.untouched += 1; if (WAITING.includes(st)) report.waiting.push(id); continue; }
         try { deps.write(id, ESC); report.escaped.push(id); }
         catch { report.failed.push(id); }
       }
       // cc.ptyWrite is a one-way message: main doesn't confirm delivery, so this says "requested".
-      log(`[pause-all] paused: Esc requested for ${report.escaped.length} working pane(s)${report.escaped.length ? ` (${report.escaped.join(', ')})` : ''}, delivery not confirmed; ${report.untouched} not working, left as they are; ${report.noStatus.length} with no Claude status, not interrupted${report.noStatus.length ? ` (${report.noStatus.join(', ')})` : ''}; nothing killed\n`);
+      log(`[pause-all] paused: Esc requested for ${report.escaped.length} working pane(s)${report.escaped.length ? ` (${report.escaped.join(', ')})` : ''}, delivery not confirmed; ${report.untouched} not working, left as they are${report.waiting.length ? ` (${report.waiting.length} waiting on you: ${report.waiting.join(', ')})` : ''}; ${report.noStatus.length} with no Claude status, not interrupted${report.noStatus.length ? ` (${report.noStatus.join(', ')})` : ''}; nothing killed\n`);
       if (report.failed.length) log(`[pause-all] Esc could not be sent to ${report.failed.join(', ')} (write-failed)\n`);
+      const n = report.waiting.length;
+      const waitingText = n ? ` ${n} ${n === 1 ? 'pane is' : 'panes are'} waiting on you, so ${n === 1 ? 'it was' : 'they were'} left as ${n === 1 ? 'it is' : 'they are'}.` : '';
       const noStatusText = report.noStatus.length ? ` ${report.noStatus.length} pane(s) have no Claude status, so they were not interrupted.` : '';
       const failedText = report.failed.length ? ` ${report.failed.length} could not be interrupted (see Logs).` : '';
-      notify(`Paused. Esc requested for ${report.escaped.length} working pane(s); nothing was killed.${noStatusText}${failedText}`, (report.failed.length || report.noStatus.length) ? 10000 : 6000);
+      notify(`Paused. Esc requested for ${report.escaped.length} working pane(s); nothing was killed.${waitingText}${noStatusText}${failedText}`, (report.failed.length || report.noStatus.length || n) ? 10000 : 6000);
       return report;
     }
 
@@ -98,7 +104,7 @@
     return { noteView, forget, setPaused, isPaused, refuseStart, stateOf };
   }
 
-  const api = { WORKING, ESC, createPauseAll };
+  const api = { WORKING, WAITING, ESC, createPauseAll };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccPauseAll = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

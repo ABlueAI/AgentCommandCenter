@@ -163,11 +163,11 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     const again = await t.pane.prepare(req(), 'apps-pty7');
     assert(!again.ok && /already open/.test(again.error), 'open: one pane id opens once');
 
-    // A changed choice file turns nothing on: an edited profile is damaged, so nothing opens.
+    // A changed choice file turns nothing on: a profile edited to name an app Mako doesn't know opens nothing.
     const [pf] = fs.readdirSync(path.join(userData, 'connected-apps')).filter((f) => f.startsWith('profile-'));
     const pfPath = path.join(userData, 'connected-apps', pf);
     const goodProfile = fs.readFileSync(pfPath);
-    const edited = JSON.parse(goodProfile); edited.apps = ['google-drive', 'gmail']; edited.extra = 1;
+    const edited = JSON.parse(goodProfile); edited.apps = ['google-drive', 'dropbox']; edited.extra = 1;
     fs.writeFileSync(pfPath, JSON.stringify(edited));
     const tampered = await t.pane.prepare(req(), 'apps-pty8');
     assert(!tampered.ok && typeof tampered.error === 'string' && tampered.error.length > 5, `open: a changed choice file refuses (${tampered.error})`);
@@ -429,12 +429,24 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     const retire = main.slice(main.indexOf('function retirePtyPane('), main.indexOf("ipcMain.on('pty-kill'"));
     assert(retire.indexOf('releaseAppsPane(id);') !== -1 && retire.indexOf('releaseAppsPane(id);') < retire.indexOf('processTree.killTree'), 'wiring: closing the pane removes its list before the kill');
     assert(/win\.webContents\.on\('input-event', \(_event, input\) => \{ appsPaneController\(\)\.noteInput\(input\); \}\);/.test(main), 'wiring: only real input in Mako\'s own window counts as a click');
-    assert(/handleTrustedIpc\('apps-choice-save', async \(req\) => \{\n  const res = await appsPaneController\(\)\.saveChoice\(req\);/.test(main), 'wiring: a save is gated the same way');
+    assert(/handleTrustedIpc\('apps-choice-save', async \(req\) => \{\n  if \(!appsProfileHeld\(\)\) return \{ ok: false, error: [^\n]*\};\n  const res = await appsPaneController\(\)\.saveChoice\(req\);/.test(main), 'wiring: a save is gated the same way, and refused without the profile lock before the controller runs');
     // Off means off (Mako main's test, 2026-12-23): main itself closes the panes a save names, list first.
     const closeFn = main.slice(main.indexOf('function closeAppsPanesFromMain(keys) {'), main.indexOf("handleTrustedIpc('apps-choice-save'"));
     assert(closeFn.indexOf('releaseAppsPane(id);') !== -1 && closeFn.indexOf('releaseAppsPane(id);') < closeFn.indexOf('processTree.killTree(p.pid'),
       'wiring: an unticked app closes its open pane in main, the list before the kill');
     assert(/closedPanes: closeAppsPanesFromMain\(/.test(main), 'wiring: the window is told which panes main closed');
+    // Queue item 9: the profile lock is taken before start-up clears the apps' files, and a Mako
+    // without it clears nothing, at start-up or on quit.
+    const ready = main.slice(main.indexOf('app.whenReady().then(() => {'));
+    const leaseAt = ready.indexOf('sessionMemoryLease = sessionMemoryMod.acquireProfileLease(');
+    const clearAt = ready.indexOf('appsPaneController().clearLive()');
+    assert(leaseAt !== -1 && clearAt !== -1 && leaseAt < clearAt && /if \(appsProfileHeld\(\)\) \{ const cleared = appsPaneController\(\)\.clearLive\(\);/.test(ready),
+      'wiring: start-up takes the profile lock first and clears the apps\' files only while it holds it');
+    assert(/\n  else noteCredential\(`apps pane: \$\{appsProfileBusy\(\)\} The connected apps' files were left as they are\.`\);/.test(ready),
+      'wiring: start-up without the profile lock says why in main-error');
+    assert((main.match(/acquireProfileLease\(/g) || []).length === 1, 'wiring: the profile lock is taken once');
+    const quit = main.slice(main.indexOf("app.on('before-quit', () => {\n  if (!appsProfileHeld()) return;"));
+    assert(quit.length > 0 && quit.indexOf('if (!appsProfileHeld()) return;') < quit.indexOf('clearLive()'), 'wiring: quitting without the profile lock clears nothing');
     assert(/try \{ connectorGuardSource = fs\.readFileSync\(CONNECTOR_GUARD\); \}/.test(main) && /'hooks', 'connector-guard\.js'/.test(main), 'wiring: the guard is read once at start-up from scripts/hooks');
     assert(fs.existsSync(path.join(__dirname, '..', 'scripts', 'hooks', 'connector-guard.js')), 'wiring: S99\'s guard script is present');
     const rend = fs.readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8');
