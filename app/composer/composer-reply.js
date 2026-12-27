@@ -9,13 +9,20 @@
 //   const w = createReplyWatch({ fs, file, append, log });
 //   w.check(file?)   reads the running pane's reply file (file()), or the one named (the host's last
 //                    read of an ended pane's file, before its folder goes), and answers
-//                    'none' (no pane, or no reply yet) | 'same' (nothing new) | 'appended' | 'refused'
+//                    'none' (no pane, no reply yet, or a read that failed for a moment) | 'same'
+//                    (nothing new) | 'appended' | 'refused'
+//   w.ended(file)    the host ended a pane: its file is read one last time, then forgotten; a last
+//                    reply that can't be added is named in Logs as lost (only the raw terminal has it)
 //
 // A reply already added is not added again (the record's time, per file). A reply over the record's
 // 8000 characters is cut whole and says so (CUT_NOTE). A turn whose message the hook couldn't hand
 // over (over 16 KiB, missing, not text) and a damaged file are drawn as a notice that sends Blue to
-// the raw terminal, so a lost reply never looks like a quiet turn. An event log that refuses the
-// record is named in Logs and the reply is tried again at the next check. The reply's words never
+// the raw terminal. A read that fails for a moment (EBUSY, EPERM, EACCES: a scanner holding the file
+// on Windows) is not called damaged: it is named in Logs and read again at the next check. An event
+// log that refuses the record is named in Logs (once per reason) and the reply is tried again at the
+// next check, except for an ended pane's last read (ended()), which says the reply is lost. One gap
+// stays: if the hook itself can't write the file (or never runs), main has nothing to read, so the
+// brain tab shows nothing for that turn and only the raw terminal has it. The reply's words never
 // go to Logs: they can quote a worker.
 
 const { sliceWhole } = require('../slice-whole');
@@ -36,6 +43,12 @@ function createReplyWatch(deps) {
   for (const k of ['file', 'append', 'log']) if (typeof d[k] !== 'function') throw new TypeError(`composer-reply: ${k} is required`);
   const log = (line) => { try { d.log(line); } catch { /* the notice still shows */ } };
   const seen = new Map(); // file -> { key: the last added record's time, or a damaged file's stamp; stat }
+  const told = new Map(); // file -> the last problem named in Logs, so a lasting one is named once
+  function tell(file, what, line) {
+    if (told.get(file) === what) return;
+    told.set(file, what);
+    log(line);
+  }
 
   function textFor(rec) {
     if (rec.state === 'text' && typeof rec.message === 'string' && rec.message) {
@@ -44,7 +57,7 @@ function createReplyWatch(deps) {
     return NOTICES[rec.state] || NOTICES.unreadable;
   }
 
-  function check(named) {
+  function check(named, last) {
     let file = named;
     if (file === undefined) {
       try { file = d.file(); } catch (e) { log(`[composer] the Composer's reply file could not be found (${(e && e.message) || 'error'})`); return 'none'; }
@@ -66,7 +79,14 @@ function createReplyWatch(deps) {
         rec = JSON.parse(d.fs.readFileSync(file, 'utf8'));
         if (!rec || typeof rec !== 'object' || rec.v !== 1 || typeof rec.at !== 'string' || typeof rec.state !== 'string') { problem = 'not a reply record'; rec = null; }
       } catch (e) {
-        problem = e instanceof SyntaxError ? 'not JSON' : ((e && e.code) || 'error');
+        if (!(e instanceof SyntaxError)) {
+          // An fs error says nothing about the content: read again at the next check.
+          const code = (e && e.code) || 'error';
+          if (last) { log(`[composer] the ended Composer pane's last reply was lost: its file could not be read (${code}); only the raw terminal has it`); return 'none'; }
+          tell(file, `read:${code}`, `[composer] the Composer's reply could not be read just now (${code}); it is read again at the next check`);
+          return 'none';
+        }
+        problem = 'not JSON';
       }
     }
     const key = rec ? `at:${rec.at}` : `bad:${stamp}`;
@@ -74,17 +94,25 @@ function createReplyWatch(deps) {
     if (problem) log(`[composer] the Composer's reply could not be read (${problem}); the brain tab shows a notice`);
     const res = d.append({ kind: 'message', from: 'composer', text: rec ? textFor(rec) : NOTICES.unreadable });
     if (!res || res.ok !== true) {
-      log(`[composer] the Composer's reply was not added to the conversation (${(res && res.reason) || 'no answer from the event log'}); it is tried again`);
+      const why = (res && res.reason) || 'no answer from the event log';
+      if (last) log(`[composer] the ended Composer pane's last reply was lost: it was not added to the conversation (${why}); only the raw terminal has it`);
+      else tell(file, `append:${why}`, `[composer] the Composer's reply was not added to the conversation (${why}); it is tried again`);
       return 'refused';
     }
+    told.delete(file);
     seen.set(file, { key, stat: stamp, done: true });
     return 'appended';
   }
 
-  // The host ended a pane: its file is read one last time (check(file)), then forgotten.
-  function forget(file) { seen.delete(file); }
+  // The host ended a pane: its file is read one last time, then forgotten.
+  function forget(file) { seen.delete(file); told.delete(file); }
+  function ended(file) {
+    let out;
+    try { out = check(file, true); } finally { forget(file); }
+    return out;
+  }
 
-  return { check, forget };
+  return { check: (named) => check(named, false), ended, forget };
 }
 
 module.exports = { createReplyWatch, MAX_TEXT, MAX_REPLY_FILE_BYTES, CUT_NOTE, NOTICES };

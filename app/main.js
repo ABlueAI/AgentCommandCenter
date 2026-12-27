@@ -3570,7 +3570,7 @@ const composerPaneHost = createComposerPaneHost({
     try { child.kill(); } catch (error) { tlog(`[composer] the Composer pane could not be ended (${(error && error.code) || 'error'})`, 'error'); }
   }),
   exited: (id, code) => composerPane.onExit(id, code),
-  replyEnded: (id, file) => { composerReplies.check(file); composerReplies.forget(file); },
+  replyEnded: (id, file) => { composerReplies.ended(file); },
   log: (line) => tlog(line, 'error'),
 });
 // S80 part 2c (f): the Composer's replies, from its own Stop hook (composer/reply-hook.js), into its

@@ -173,6 +173,89 @@ test('an event log that refuses the record is named in Logs, and the reply is tr
   fs.rmSync(base, { recursive: true, force: true });
 });
 
+test('a read that fails for a moment (EBUSY) is named once and tried again, so the real reply still arrives', () => {
+  const { base, file } = tmpStart();
+  const logged = [];
+  const appended = [];
+  let busy = 1;
+  const flaky = { statSync: fs.statSync, readFileSync: (...a) => { if (busy > 0) { busy -= 1; const e = new Error('resource busy or locked'); e.code = 'EBUSY'; throw e; } return fs.readFileSync(...a); } };
+  const w = createReplyWatch({ fs: flaky, file: () => file, append: (e) => { appended.push(e.text); return { ok: true }; }, log: (l) => logged.push(l) });
+  hook.writeRecord(fs, file, { v: 1, at: '2026-12-26T12:00:01.000Z', state: 'text', message: 'the real reply' });
+  assert.equal(w.check(), 'none', 'a busy file is not called damaged');
+  assert.deepEqual(appended, [], 'no "could not be read" notice for a file that is only busy');
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], /EBUSY/);
+  assert.equal(w.check(), 'appended');
+  assert.deepEqual(appended, ['the real reply']);
+  // On an ended pane's last read there is no next check: a busy file is said to be lost.
+  busy = 1;
+  hook.writeRecord(fs, file, { v: 1, at: '2026-12-26T12:00:02.000Z', state: 'text', message: 'gone with the pane' });
+  assert.equal(w.ended(file), 'none');
+  assert.match(logged[logged.length - 1], /last reply was lost.*EBUSY.*raw terminal/);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('an event log that keeps refusing is named in Logs once per reason, not at every tick', () => {
+  const { base, file } = tmpStart();
+  const logged = [];
+  let reason = 'the event log is not open';
+  const w = createReplyWatch({ fs, file: () => file, append: () => ({ ok: false, reason }), log: (l) => logged.push(l) });
+  hook.writeRecord(fs, file, { v: 1, at: '2026-12-26T12:00:01.000Z', state: 'text', message: 'hello' });
+  for (let i = 0; i < 3; i++) assert.equal(w.check(), 'refused');
+  assert.equal(logged.length, 1);
+  reason = 'disk full';
+  assert.equal(w.check(), 'refused');
+  assert.equal(logged.length, 2);
+  assert.match(logged[1], /disk full/);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('a pane that ends: its last reply is read once more, and one the event log refuses is said to be lost', () => {
+  const { base, file } = tmpStart();
+  const logged = [];
+  let refuse = true;
+  const appended = [];
+  const w = createReplyWatch({ fs, file: () => null, append: (e) => { if (refuse) return { ok: false, reason: 'the event log is not open' }; appended.push(e.text); return { ok: true }; }, log: (l) => logged.push(l) });
+  hook.writeRecord(fs, file, { v: 1, at: '2026-12-26T12:00:01.000Z', state: 'text', message: 'last words' });
+  assert.equal(w.ended(file), 'refused');
+  const lost = logged.find((l) => /last reply was lost/.test(l));
+  assert.ok(lost && /raw terminal/.test(lost), 'Logs says the ended pane\'s last reply was lost and where it still is');
+  assert.ok(!logged.some((l) => /tried again/.test(l)), 'and never promises a retry that will not come');
+  assert.ok(!logged.some((l) => l.includes('last words')), 'the reply\'s words never reach Logs');
+  refuse = false;
+  assert.equal(w.ended(file), 'appended', 'the file was forgotten, so a later end reads it fresh');
+  assert.deepEqual(appended, ['last words']);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('the notices for a non-text final message and an unknown state', () => {
+  const { base, file } = tmpStart();
+  const texts = [];
+  const w = createReplyWatch({ fs, file: () => file, append: (e) => { texts.push(e.text); return { ok: true }; }, log: () => {} });
+  hook.writeRecord(fs, file, { v: 1, at: '2026-12-26T12:00:01.000Z', state: 'not_text' });
+  assert.equal(w.check(), 'appended');
+  hook.writeRecord(fs, file, { v: 1, at: '2026-12-26T12:00:02.000Z', state: 'dancing' });
+  assert.equal(w.check(), 'appended');
+  assert.match(texts[0], /was not text.*raw terminal/);
+  assert.match(texts[1], /could not be read.*raw terminal/);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('the hook command, run through a shell as Claude Code runs it, from a folder with a space', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mako reply '));
+  const dir = path.join(base, 'Mako Data', 'mako-composer-pane', 'start-ab12cd34');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'reply.json');
+  const cmd = hook.replyHookCommand(process.execPath, path.join(__dirname, 'reply-hook.js'), file);
+  const r = spawnSync(cmd, { shell: true, input: JSON.stringify({ hook_event_name: 'Stop', last_assistant_message: 'through the shell' }), encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).message, 'through the shell');
+  // Windows paths with spaces and brackets are taken as they are.
+  const win = hook.replyHookCommand('C:\\Program Files (x86)\\nodejs\\node.exe', 'C:\\Program Files\\Mako\\resources\\app\\composer\\reply-hook.js', 'C:\\Users\\Blue Name\\AppData\\Roaming\\Mako\\mako-composer-pane\\start-ab12\\reply.json');
+  assert.equal(win, '"C:\\Program Files (x86)\\nodejs\\node.exe" "C:\\Program Files\\Mako\\resources\\app\\composer\\reply-hook.js" "C:\\Users\\Blue Name\\AppData\\Roaming\\Mako\\mako-composer-pane\\start-ab12\\reply.json"');
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
 test('no Composer pane running: the watch reads nothing; a new start folder starts fresh', () => {
   const a = tmpStart();
   const b = tmpStart();
@@ -199,7 +282,7 @@ test('main.js wires it: one watch on the running pane\'s file, a tick, and a las
   assert.equal((main.match(/createReplyWatch\(\{/g) || []).length, 1);
   assert.match(main, /file: \(\) => composerPaneHost\.replyFile\(\)/);
   assert.match(main, /composerRecovery\.log\.append\(event\)/);
-  assert.match(main, /replyEnded: \(id, file\) => \{ composerReplies\.check\(file\); composerReplies\.forget\(file\); \}/);
+  assert.match(main, /replyEnded: \(id, file\) => \{ composerReplies\.ended\(file\); \}/);
   assert.match(main, /setInterval\(\(\) => \{ composerReplies\.check\(\); \}, COMPOSER_REPLY_TICK_MS\)\.unref\(\);/);
 });
 

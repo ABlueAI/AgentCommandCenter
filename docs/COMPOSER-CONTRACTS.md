@@ -589,9 +589,14 @@ a lane's receipt hook does. main's reply watch (`composer/composer-reply.js`) ch
 pane's file once a second and adds each new reply to the event log as a `message` record from
 `composer`, which the brain tab draws as Mako's; a reply over 8000 characters is cut whole and says
 the rest is in the raw terminal. A turn with no final message, an oversize one and a damaged file
-are drawn as a notice that sends Blue to the raw terminal; an event log that refuses the record is
-named in Logs and tried again. When the pane exits, its file is read once more before its folder is
-removed. The reply's words never go to Logs. Not verified yet: that Claude Code runs a `Stop` hook
+are drawn as a notice that sends Blue to the raw terminal. A read that fails for a moment (EBUSY,
+EPERM, EACCES) is named in Logs and read again at the next check, never drawn as damaged. An event
+log that refuses the record is named in Logs once per reason and tried again. When the pane exits,
+its file is read once more before its folder is removed; a last reply that can't be read or added
+then is named in Logs as lost (only the raw terminal has it). If the hook itself can't write the
+file, or never runs, main has nothing to read: that turn shows nothing on the brain tab and only the
+raw terminal has it (a follow-up: one Logs line once a turn signal exists). The reply's words never
+go to Logs. Not verified yet: that Claude Code runs a `Stop` hook
 from `--settings` under `--restricted` (S80's live check).
 
 ## The stand-in server
