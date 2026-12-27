@@ -77,11 +77,15 @@ function harness(overrides = {}) {
     open: async (id) => { calls.open.push(id); return { ok: true }; },
     ...(overrides.api || {}),
   };
+  const timers = [];
   const view = createQuickLinksView({
     document, api, log: (line) => logs.push(line), makeId: overrides.makeId || (() => 'ql-random-fixture'),
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimeout: (handle) => { if (timers[handle - 1]) timers[handle - 1].fn = () => {}; },
   });
   view.mount();
-  return { document, calls, logs, api, view, setCurrent: (value) => { current = value; } };
+  const runTimers = () => { for (const timer of timers.splice(0)) timer.fn(); };
+  return { document, calls, logs, api, view, timers, runTimers, setCurrent: (value) => { current = value; } };
 }
 
 function deferred() {
@@ -169,7 +173,8 @@ function deferred() {
     assert(!h.view.snapshot().loaded, `the list stays unloaded after ${reason}`);
     assert(!quickLinksList.textContent.includes('No Quick Links configured'), 'a failed read is distinct from an empty list');
     eq(quickLinksStatus.getAttribute('role'), 'alert', 'list failure is announced as an alert');
-    eq(quickLinksStatus.textContent, `List refused — ${reason}.`, 'list failure shows the bounded reason');
+    assert(quickLinksStatus.textContent.startsWith('List refused') && quickLinksStatus.textContent.includes(`${reason}`),
+      `list failure shows the bounded reason (got ${JSON.stringify(quickLinksStatus.textContent)})`);
     assert(!(await h.view.save()), 'a failed list still prevents a direct Save');
     eq(h.calls.save.length, 0, 'the failed list cannot cause a write');
   }
@@ -247,7 +252,8 @@ function deferred() {
       else pending.reject(new Error('save failed'));
       assert(!(await saving), `Save returns false on ${outcome}`);
       const reason = outcome === 'refusal' ? 'write-failed' : 'ipc-failed';
-      eq(quickLinksStatus.textContent, `Save refused — ${reason}.`, 'Save failure is visible');
+      assert(quickLinksStatus.textContent.startsWith('Save refused') && quickLinksStatus.textContent.includes(reason),
+        `Save failure is visible (got ${JSON.stringify(quickLinksStatus.textContent)})`);
       assert(h.view.snapshot().managing, 'failed Save keeps the editor open');
       const [retryLabel, retryUrl, retryRemove] = quickLinksRows.children[0].children;
       assert([retryLabel, retryUrl, retryRemove, quickLinksAdd, quickLinksAddBundle, quickLinksCancel, quickLinksSave]
@@ -346,6 +352,134 @@ function deferred() {
     await h.view.load();
     eq(h.document.ids.quickLinksList.children[0].textContent, hostile, 'hostile label survives only as literal text');
     assert(h.document.ids.quickLinksList.children[0].children.length === 0, 'hostile label creates no child element');
+  }
+
+  process.stdout.write('\nQuick Links says what is wrong (worker D item 3d)\n');
+  {
+    const folder = 'C:\\Users\\example\\AppData\\Roaming\\made-up-app';
+    const h = harness({ api: { list: async () => ({ ok: false, error: 'invalid-json',
+      file: { name: 'quick-links.json', folder } }) } });
+    await h.view.load();
+    const text = h.document.ids.quickLinksStatus.textContent;
+    assert(text.includes('quick-links.json') && text.includes(folder), 'a damaged file is named with its folder');
+    assert(text.includes('not valid JSON'), 'the reason is in plain words');
+    assert(text.includes('Nothing was changed'), 'it says nothing was changed');
+    assert(h.document.ids.quickLinksStatus.classList.contains('ql-error'), 'it is shown as an error');
+    assert(!h.logs.join('').includes(folder), 'the folder is not logged');
+    h.runTimers();
+    assert(h.document.ids.quickLinksStatus.textContent === text, 'an error stays after the timers run');
+  }
+  {
+    const h = harness({ api: { save: async () => ({ ok: false, error: 'url-protocol-not-allowed', index: 1 }) } });
+    await h.view.load(); h.view.startManage();
+    h.view.updateDraft('ql-seed-b', { label: '<b>Mail</b>', url: 'ftp://mail.test.invalid' });
+    assert(!(await h.view.save()), 'the refused save reports failure');
+    const node = h.document.ids.quickLinksStatus;
+    assert(node.textContent.includes('link 2') && node.textContent.includes('"<b>Mail</b>"'),
+      'the refused link is named by number and label');
+    eq(node.children.length, 0, 'the label is plain text, not markup');
+    assert(node.textContent.includes('only https://'), 'the refusal gives the reason');
+    assert(h.view.snapshot().managing, 'the editor stays open with the draft');
+    eq(h.view.snapshot().draft[1].url, 'ftp://mail.test.invalid', 'the draft keeps what Blue typed');
+  }
+  {
+    const h = harness({ api: { save: async () => ({ ok: false, error: 'url-empty', index: 0 }) } });
+    await h.view.load(); h.view.startManage(); h.view.updateDraft('ql-seed-a', { label: '   ' });
+    await h.view.save();
+    assert(h.document.ids.quickLinksStatus.textContent.includes('link 1 (with no label)'), 'a link with no label is still named');
+  }
+  {
+    const h = harness();
+    await h.view.load(); h.view.startManage();
+    assert(await h.view.save(), 'a good save succeeds');
+    eq(h.document.ids.quickLinksStatus.textContent, 'Quick Links saved.', 'the saved message shows');
+    assert(h.timers.some((timer) => timer.ms >= 2000 && timer.ms <= 6000), 'it is set to clear after a few seconds');
+    h.runTimers();
+    eq(h.document.ids.quickLinksStatus.textContent, '', '"Quick Links saved." goes away');
+    await h.view.openById('ql-seed-a');
+    eq(h.document.ids.quickLinksStatus.textContent, 'Opened.', 'the opened message shows');
+    h.view.startManage();
+    eq(h.document.ids.quickLinksStatus.textContent, 'Edit links, then Save Changes or Cancel.', 'a later message replaces it');
+    h.runTimers();
+    eq(h.document.ids.quickLinksStatus.textContent, 'Edit links, then Save Changes or Cancel.',
+      'an old timer never clears a newer message');
+  }
+
+  process.stdout.write('\nreview run 1 follow-ups (worker D item 3d)\n');
+  {
+    const { REASON_WORDS } = require('./quick-links-view');
+    const { ALLOWED_REASONS } = require('../quick-links-ipc');
+    for (const key of Object.keys(REASON_WORDS)) assert(ALLOWED_REASONS.has(key), `plain words exist only for a real reason: ${key}`);
+  }
+  {
+    const h = harness({ api: { list: async () => ({ ok: false, error: 'label-too-long', index: 3,
+      file: { name: 'quick-links.json', folder: 'D:\\made-up' } }) } });
+    await h.view.load();
+    assert(h.document.ids.quickLinksStatus.textContent.includes('link 4 in it was refused'), 'a damaged file names the bad link in it');
+  }
+  {
+    const h = harness({ api: { save: async () => ({ ok: false, error: 'url-empty', index: 9 }) } });
+    await h.view.load(); h.view.startManage(); await h.view.save();
+    eq(h.document.ids.quickLinksStatus.textContent, 'Save refused: the address is empty (url-empty).',
+      'an index outside the draft falls back to the general message');
+  }
+  {
+    const h = harness({ api: { save: async () => ({ ok: false, error: 'label-bidi-character', index: 0 }) } });
+    await h.view.load(); h.view.startManage(); h.view.updateDraft('ql-seed-a', { label: 'Ma\u202Eil\u0007' });
+    await h.view.save();
+    assert(h.document.ids.quickLinksStatus.textContent.includes('("Mail")'), 'invisible marks are left out of the quoted label');
+  }
+  {
+    const h = harness();
+    await h.view.load(); h.view.startManage();
+    const added = h.view.addBundle();
+    assert(added > 0, 'the bundle adds links');
+    h.runTimers();
+    assert(h.document.ids.quickLinksStatus.textContent.startsWith('Added '), '"Added N bundle links" stays: it is an instruction');
+    h.view.addBundle();
+    eq(h.document.ids.quickLinksStatus.textContent, 'The Mako bundle is already in your links.', 'the repeat message shows');
+    h.runTimers();
+    eq(h.document.ids.quickLinksStatus.textContent, '', 'the repeat message goes away');
+  }
+  {
+    let answer = { ok: true };
+    const h = harness({ api: {
+      listPresets: async () => ({ ok: true, presets: [{ id: 'preset-one', label: 'Example preset' }] }),
+      openPreset: async () => answer,
+    } });
+    await h.view.load();
+    const [button] = h.document.ids.quickLinksPresets.children;
+    const status = h.document.ids.quickLinksPresetsStatus;
+    await button.onclick();
+    eq(status.textContent, 'Firefox launch requested.', 'a preset launch is reported');
+    await button.onclick();
+    const live = h.timers.filter((timer) => timer.ms === 4000);
+    live[0].fn();
+    eq(status.textContent, 'Firefox launch requested.', 'the first click\'s timer does not clear the second click\'s message');
+    h.runTimers();
+    eq(status.textContent, '', 'the launch message goes away');
+    await button.onclick();
+    answer = { ok: false, error: 'firefox-not-found' };
+    await button.onclick();
+    h.runTimers();
+    assert(status.textContent.includes('firefox-not-found'), 'a preset refusal stays after the timers run');
+  }
+
+  for (const [error, expected] of [
+    ['write-failed', "can't be used, because the file could not be written"],
+    ['read-failed', "can't be used, because it could not be read"],
+    ['existing-config-invalid', "can't be used, because it is damaged, so Save will not write over it"],
+  ]) {
+    const h = harness({ api: { save: async () => ({ ok: false, error, file: { name: 'quick-links.json', folder: 'D:\\made-up' } }) } });
+    await h.view.load(); h.view.startManage(); await h.view.save();
+    const text = h.document.ids.quickLinksStatus.textContent;
+    assert(text.includes(expected), `${error} says what happened (got ${JSON.stringify(text)})`);
+    assert(error === 'existing-config-invalid' || !text.includes('damaged'), `${error} does not call a possibly healthy file damaged`);
+  }
+  {
+    const h = harness({ api: { list: async () => ({ ok: false, error: 'invalid-json', file: { name: 'quick-links.json', folder: 'D:\\made-up' } }) } });
+    await h.view.load();
+    assert(h.document.ids.quickLinksStatus.textContent.includes('is damaged: it is not valid JSON.'), 'a file that is not JSON is called damaged');
   }
 
   process.stdout.write(`\nquick-links-view: ${passed} passed, ${failed} failed\n`);
