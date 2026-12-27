@@ -93,7 +93,8 @@
 // word scan refuses that form), a Bash command
 // name built from an expansion whose guarded words are expansions too (`$G $P create`; one whose
 // arguments are gh's or a push is read as gh or git, issue #855), written as a glob (`g?`), or
-// running a git alias (`$G p`, where `p` is an alias for a push),
+// running a git alias (`$G p`, where `p` is an alias for a push; `"$X"git p` too, since the quoted
+// variable reads as the longer name `$Xgit`; a substitution joined to the name, `"$(x)"git p`, is read),
 // `pwsh -EncodedCommand`, `pwsh -File` and a script piped into
 // pwsh's standard input, in PowerShell a guarded command whose words appear only as fragments
 // (`'g' + 'it'`, `[char]103`, base64; whole words held in a variable or an array, as in `gh @a`,
@@ -1283,6 +1284,11 @@ function classifySimpleCommand(words, depth, mode, work) {
     const as = (name) => classifySimpleCommand([...before, name, ...rest], depth, 'bash', work);
     const hits = [as('gh'), as('bash'), as('eval'), as('pwsh')];
     if (rest[skipOptions(rest, 0, GIT_VALUE_OPTS)] === 'push') hits.push(as('git'));
+    // The name with its expansions removed (`"$(true)"git` is `git` when they expand to nothing)
+    // also gets that program's own handling: git's aliases and environment, a directory change.
+    charge(work, words[i].length);
+    const plain = words[i].replace(EXPANSION, '');
+    if (plain && plain !== words[i] && !DYNAMIC_PROGRAM.test(plain)) hits.push(as(plain));
     return pickHit(hits.filter(Boolean));
   }
 

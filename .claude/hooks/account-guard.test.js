@@ -850,6 +850,24 @@ process.stdout.write('\npush destinations (review run 1 on #324)\n');
   assert(guard.findGuardedCommand('"$HOME/bin/bash" -c \'gh pr merge 5\'; fi') === 'gh pr merge', "#855: a shell path whose folder is an expansion still has its script checked");
   assert(guard.findGuardedCommand('"$HOME/bin/pwsh" -c \'gh pr merge 5\'; fi') === 'gh pr merge', "#855: a pwsh path whose folder is an expansion still has its script checked");
 
+  // Final security check 1 (CRITICAL; title only): a substitution's mark joined to a plain name
+  // (`"$(true)"git`) kept the name from git's alias and directory-change handling. The name with its
+  // expansions removed is read too. Every case ends in `; fi`, so bash refuses to run it.
+  {
+    const aliasGit = (map) => ({ git: fakeGit(), openPulls: () => sharedPulls, gitAlias: (n) => (n in map ? { value: map[n] } : { none: true }) });
+    const viaAlias = (cmd, map, login = agent) => guard.decide({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: cmd }, cwd: REPO_ROOT }, login, aliasGit(map));
+    for (const cmd of ['"$(true)"git p; fi', '"`true`"git p; fi', '$(true)git p; fi', '"$(true)"env git p; fi', '"$(true)"command git p; fi']) {
+      assert(refused(viaAlias(cmd, { p: 'push origin HEAD:main' }), /pushes to main are blocked/), `#855: ${JSON.stringify(cmd)} with an alias that pushes to main is refused`);
+      assert(refused(viaAlias(cmd, { p: 'push origin HEAD:main' }, () => ({ login: 'ABlueAI' })), /ABlueAI/), `#855: ${JSON.stringify(cmd)} with a push alias is blocked under ABlueAI`);
+    }
+    for (const cmd of ['"$(true)"git m; fi', '$(true)git m; fi']) {
+      assert(refused(viaAlias(cmd, { m: '!gh pr merge 5' }), /never approve/), `#855: ${JSON.stringify(cmd)} with a shell alias that merges is refused`);
+    }
+    assert(viaAlias('"$(true)"git st', { st: 'status' }).exitCode === 0, '#855: an honest alias behind a substitution mark is allowed');
+    assert(guard.decide({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: '"$X"git m; fi' }, cwd: REPO_ROOT }, agent, aliasGit({ m: '!gh pr merge 5' })).exitCode === 0,
+      '#855: pinned known gap (also on main): a quoted variable joined to a plain name reads as one longer variable name');
+  }
+
   // HIGH 1: redirection words are not push arguments.
   const words = (cmd) => JSON.stringify(guard.splitCommands(cmd));
   assert(words('git push origin topic > out.log 2>&1') === JSON.stringify([['git', 'push', 'origin', 'topic']]),
@@ -974,7 +992,8 @@ process.stdout.write('\npush destinations (review run 1 on #324)\n');
     ['bash -c "cd sub && git push origin topic"'], ['env -C sub git push origin topic'], ['pushd sub && git push origin topic && popd'],
     ['cd sub && git push origin topic; cd ..'], ['for d in a b; do cd $d; git push origin topic; done'],
     ['Push-Location sub; git push origin topic; Pop-Location', 'PowerShell'], ['Set-Location $dir; git push origin topic', 'PowerShell'],
-    ["if ($x) { Set-Location sub }; git push origin topic", 'PowerShell']]) {
+    ["if ($x) { Set-Location sub }; git push origin topic", 'PowerShell'],
+    ['"$(true)"cd sub && git push origin topic; fi'], ['$(true)cd sub && git push origin topic; fi'], ['"$(true)"pushd sub && git push origin topic; fi']]) {
     const { v } = dirsOf(cmd, { tool: tool || 'Bash' });
     assert(refused(v, /directory change the guard could not follow/), `${tool || 'Bash'} ${JSON.stringify(cmd)}: refused visibly`);
   }
