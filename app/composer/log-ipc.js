@@ -6,7 +6,10 @@
 // couldn't be read. Alongside, `paneRecords`: a per-pane summary of the whole log, not only the
 // tail, holding just the records that decide a pane's node marks (its receipt in effect and the
 // state record that started its current working run), so a mark never drops because unrelated
-// events pushed its records out of the tail (Codex's P2 on #500). The summary is folded over the
+// events pushed its records out of the tail (Codex's P2 on #500). With `runStartedAt` (main.js
+// passes the time this Mako started), the summary holds only this run's records, and a pending
+// answer carries `marksSince` so the tail fallback makes the same cut: pane ids restart with every
+// launch, so an earlier run's mark is not this run's pane's (worker C item 6 (2)). The summary is folded over the
 // whole file in FOLD_CHUNK_BYTES reads, at most FOLD_BUDGET_BYTES per brain-tab read so a large log
 // never holds the main process for long (issue #715), then only over the bytes appended since.
 // Until the fold has caught up, the answer says so (`paneSummaryPending`) and carries no summary,
@@ -30,13 +33,18 @@ const MAX_PANES = 1000; // panes the summary keeps; the oldest-seen pane is drop
 const RECEIPT_STATES = Object.freeze(['ok', 'unreadable', 'none']);
 
 // The per-pane fold, the same rules as brain-conversation.js paneMarks: a receipt record sets the
-// receipt in effect; a 'working' state that starts a run clears it and starts the run; any other
-// state ends the run. Replaying a pane's kept records (at most two) gives the same marks as
+// receipt in effect; a 'starting' state clears it (a pane that starts has no mark); a 'working'
+// state that starts a run clears it and starts the run; any other state ends the run. With
+// `since`, a record from before it (or with no readable time) is not folded. Replaying a pane's kept records (at most two) gives the same marks as
 // replaying the whole log.
-function createPaneFold() {
+function createPaneFold(opts) {
+  const since = opts && typeof opts.since === 'number' ? opts.since : null;
   const panes = new Map(); // pane_id -> { receiptRec, workRec }
   function add(r) {
     if (!r || typeof r.pane_id !== 'string' || !r.pane_id) return;
+    // Worker C item 6 (2): pane ids restart with every launch, so only this run's records mark a
+    // pane: an earlier run's "No receipt" on its pty0 is not today's pty0's.
+    if (since !== null && !(Date.parse(r.at) >= since)) return;
     const isReceipt = r.kind === 'receipt' && RECEIPT_STATES.includes(r.receipt_state);
     const isState = r.kind === 'state' && PANE_STATES.includes(r.to);
     if (!isReceipt && !isState) return;
@@ -48,6 +56,7 @@ function createPaneFold() {
     }
     if (isReceipt) p.receiptRec = r;
     if (isState) {
+      if (r.to === 'starting') p.receiptRec = null; // a pane that starts has no mark yet
       if (r.to === 'working' && p.workRec === null) p.receiptRec = null;
       p.workRec = r.to === 'working' ? (p.workRec || r) : null;
     }
@@ -71,6 +80,10 @@ function createComposerLogIpc(deps) {
   for (const name of ['assessSender', 'getLogFile', 'statFile', 'readBytes']) {
     if (typeof d[name] !== 'function') throw new Error(`composer-log-ipc: ${name} must be a function.`);
   }
+  // Worker C item 6 (2): the time this Mako started (ms); the pane summary and the marks' tail
+  // fallback hold only records from then on. main.js passes it; absent, every record counts.
+  if (d.runStartedAt !== undefined && !Number.isFinite(d.runStartedAt)) throw new Error('composer-log-ipc: runStartedAt must be a time in milliseconds.');
+  const runStartedAt = d.runStartedAt === undefined ? null : d.runStartedAt;
   const logRefusal = typeof d.logRefusal === 'function' ? d.logRefusal : () => {};
   // The brain tab polls every 5 seconds: a refusal is logged once per reason, not on every poll.
   const logged = new Set();
@@ -92,7 +105,7 @@ function createComposerLogIpc(deps) {
   // longer than the bytes it stands for (issue #710). Returns false while the budget ran out
   // before `size`, true otherwise. Throws what readBytes throws.
   function foldTo(file, size) {
-    if (!fold || fold.file !== file || size < fold.offset) fold = { file, offset: 0, panes: createPaneFold() };
+    if (!fold || fold.file !== file || size < fold.offset) fold = { file, offset: 0, panes: createPaneFold({ since: runStartedAt }) };
     let budget = FOLD_BUDGET_BYTES;
     while (fold.offset < size) {
       if (budget <= 0) return false; // more to fold: the next read goes on from fold.offset
@@ -168,7 +181,7 @@ function createComposerLogIpc(deps) {
     }
     if (!caughtUp) {
       // Not cached: the next poll goes on folding even if the file hasn't changed.
-      return { ok: true, records, unreadable: parsed.problems.length, truncated, paneRecords: null, paneSummaryPending: true };
+      return { ok: true, records, unreadable: parsed.problems.length, truncated, paneRecords: null, paneSummaryPending: true, ...(runStartedAt !== null ? { marksSince: runStartedAt } : {}) };
     }
     const result = { ok: true, records, unreadable: parsed.problems.length, truncated, paneRecords: fold.panes.records() };
     cache = { file, size: st.size, mtimeMs, result };

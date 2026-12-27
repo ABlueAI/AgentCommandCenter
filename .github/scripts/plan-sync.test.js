@@ -109,6 +109,33 @@ function fakeBoard(columns = COLUMNS) {
       /interrupted session table before S03 on line 8 /, `a same-or-higher-level heading inside the table fails visibly (${interruption.trim()})`);
     eq(state.writes, [], 'a table broken by a same-level heading produces no repository writes');
   }
+  process.stdout.write('\nrow IDs past S99\n');
+  {
+    const ids = parsePlan(plan(row('S99', 'A', 'READY'), row('S100', 'B', 'READY'), row('S101', 'C', 'READY'))).map((s) => s.id);
+    eq(ids, ['S99', 'S100', 'S101'], 'a three-digit row ID (S100) parses after S99');
+    for (const bad of ['S2', 'S010', 'S1000', 'S10a'])
+      await throws(() => parsePlan(plan(row('S01', 'A', 'READY'), row(bad, 'B', 'READY'))), new RegExp(`bad session id "${bad}"`), `"${bad}" is still refused as a row ID`);
+    const { api, state } = fakeRepo();
+    const markdown = plan(row('S01', 'A', 'READY'), row('S02', 'B', 'READY'), '\n', row('S100', 'C', 'READY'));
+    await throws(() => syncPlan({ markdown, planUrl: URL, api }),
+      /interrupted session table.*S100/, 'a three-digit row after a break still fails as an interrupted table');
+    eq(state.writes, [], 'and writes nothing');
+  }
+  {
+    const { api, state } = fakeRepo({
+      labels: LABELS.map((l) => l.name), milestones: [{ number: 3, title: MILESTONE }],
+      issues: [{ number: 3, title: 'S100: old title', user: BOT, milestone: 3 }],
+    });
+    await syncPlan({ markdown: plan(row('S100', 'New title', 'READY')), planUrl: URL, api });
+    eq(state.issues.get(3).title, 'S100: New title', 'an S100 sync issue is found by its title and renamed, not opened again');
+    assert(state.writes.every((w) => w[0] !== 'create'), 'no duplicate issue is opened for S100');
+  }
+  {
+    const { api } = fakeRepo({ issues: [
+      { number: 5, title: 'S100: a', user: BOT }, { number: 6, title: 'S100: b', user: BOT }] });
+    await throws(() => syncPlan({ markdown: plan(row('S100', 'A', 'READY')), planUrl: URL, api }),
+      /two sync issues for S100 \(#5, #6\)/, 'two sync issues for S100 throw, as for a two-digit row');
+  }
   {
     const markdown = `# Plan\n## Sessions\n${HEAD}${row('S01', 'A', 'READY')}\n## Other table\n${row('S02', 'B', 'READY')}`;
     eq(parsePlan(markdown).map((s) => s.id), ['S01'], 'a session-shaped row in a different section is outside the table');
