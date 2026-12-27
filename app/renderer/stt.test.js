@@ -8,8 +8,10 @@
 // control: stt.js used to import ./vendor/transformers.web.min.js, which does not exist,
 // so the module died at import time and window.ccSTT was never assigned.
 //
-// NO network access or model download: the dictation cases stub browser audio and
-// stop before the Whisper pipeline is needed.
+// NO network access or model download: the dictation cases stub browser audio. Starting a
+// recording now starts the model's load early (PR #962), so once the environment contract is
+// checked below, remote models are switched off here: that early load is refused locally
+// and never reaches the network.
 // NO recorded audio or transcript text appears anywhere in this file's assertions.
 
 import { readFileSync } from 'node:fs';
@@ -104,6 +106,9 @@ assert(bundle.env.backends.onnx.wasm.wasmPaths === STT_WASM_PATHS,
   'env.backends.onnx.wasm.wasmPaths = the installed transformers dist (local, #274)');
 assert(bundle.env.backends.onnx.wasm.numThreads === 1, 'env.backends.onnx.wasm.numThreads = 1');
 assert(bundle.env.backends.onnx.wasm.proxy === false, 'env.backends.onnx.wasm.proxy = false');
+// The contract is checked; from here no model is fetched (see the header): a recording start's
+// early load is refused locally instead of downloading Whisper.
+bundle.env.allowRemoteModels = false;
 
 // Run the actual Dictate wiring with two terminal panes and stub browser audio APIs.
 const stt = win.ccSTT;
