@@ -152,11 +152,22 @@ process.stdout.write('Worker command rules (S80 part 2c (g))\n');
     }
   }
   const build = p.workerCommandRules({ tier: 1, files: ['app/x.js'], branch: 'claude/lane-1' });
-  for (const x of ['Bash(git add:*)', 'Bash(git commit:*)', 'Bash(gh pr create --draft:*)',
+  for (const x of ['Bash(git commit:*)', 'Bash(gh pr create --draft:*)',
     'Bash(git push origin claude/lane-1)', 'Bash(git push -u origin claude/lane-1)', 'PowerShell(git push origin claude/lane-1)']) {
     assert(build.allow.includes(x), `a Tier 1 build lane runs ${x} without asking`);
   }
-  assert(build.allow.length === 10, 'a Tier 1 build lane gets exactly the fixed list (5 commands, in both shells)');
+  assert(build.allow.length === 8, 'a Tier 1 build lane gets exactly the fixed list (4 commands, in both shells)');
+  // Final security check 2: a forced add has more spellings than its leading flag (`git add . -f`,
+  // `git add -A --force`), and a prefix rule `git add:*` would allow them all. So staging asks.
+  const allows = (cmd) => build.allow.some((rule) => {
+    const m = /^(?:Bash|PowerShell)\((.*)\)$/.exec(rule);
+    if (!m) return false;
+    return m[1].endsWith(':*') ? cmd.startsWith(m[1].slice(0, -2)) : cmd === m[1];
+  });
+  assert(allows('git commit -m x') && allows('git push origin claude/lane-1'), 'the matcher used below sees the list\'s own commands');
+  for (const cmd of ['git add . -f', 'git add -A --force', 'git add -f x', 'git add .', 'git add app/x.js']) {
+    assert(!allows(cmd), `staging asks, so no forced add slips through the list (${cmd})`);
+  }
   assert(!build.allow.some((x) => /npm|node /.test(x)), 'running the tests still asks: a test file the lane wrote is code the lane wrote');
   assert(!build.allow.some((x) => /gh pr (create(?! --draft)|ready|merge)|gh api|git push origin main|git checkout|git reset|rm /.test(x)), 'nothing past the fixed list is allowed (no ready, merge, gh api, checkout, reset or rm)');
   assert(!build.allow.some((x) => build.deny.includes(x)), 'no command is both allowed and denied');
@@ -164,9 +175,9 @@ process.stdout.write('Worker command rules (S80 part 2c (g))\n');
   assert(p.workerCommandRules({ tier: 2, files: ['app/x.js'], branch: 'claude/lane-1' }).allow.length === 0, 'a Tier 2 lane asks for every command');
   assert(p.workerCommandRules({ tier: 3, files: ['app/x.js'], branch: 'claude/lane-1' }).allow.length === 0, 'a Tier 3 lane asks for every command');
   const noBranch = p.workerCommandRules({ tier: 1, files: ['app/x.js'] });
-  assert(noBranch.allow.length === 6 && !noBranch.allow.some((x) => x.includes('git push')), 'a build lane whose branch is not known gets no push rule, so its push asks');
+  assert(noBranch.allow.length === 4 && !noBranch.allow.some((x) => x.includes('git push')), 'a build lane whose branch is not known gets no push rule, so its push asks');
   const nullBranch = p.workerCommandRules({ tier: 1, files: ['app/x.js'], branch: null });
-  assert(nullBranch.allow.length === 6 && !nullBranch.allow.some((x) => x.includes('git push')), 'a branch of null is "not known": no push rule');
+  assert(nullBranch.allow.length === 4 && !nullBranch.allow.some((x) => x.includes('git push')), 'a branch of null is "not known": no push rule');
   for (const b of ['claude/s80-2c.g', 'codex/x_y', 'claude/main-fix', 'claude/s80-mainline']) {
     const r = p.workerCommandRules({ tier: 1, files: ['app/x.js'], branch: b });
     assert(r.allow.includes(`Bash(git push origin ${b})`), `an ordinary lane branch gets its push rule (${b})`);

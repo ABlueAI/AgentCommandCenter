@@ -191,7 +191,10 @@ from a tool argument; no open localhost port.
 - **Tier 1, starts by itself:** read-only work (research, reviews, summaries) at Minimum; a build in its
   own worktree that opens a draft PR, at Medium plus a fixed command list: the repo's test command,
   `git add`/`git commit` on its own branch, `git push` to its own branch, opening a draft PR. Anything
-  else asks, which turns the node red. Pushes run as the agent identity, never Blue's login.
+  else asks, which turns the node red. Pushes run as the agent identity, never Blue's login. (S80
+  part 2c (g), pending Blue's answer on its PR: the test command and `git add` ask too, since a test
+  the lane wrote is its own code and a forced add has spellings a `git add` rule can't tell apart;
+  docs/COMPOSER-CONTRACTS.md, `workerCommandRules`.)
 - **Tier 2, waits for "start":** everything else that isn't sensitive (the main checkout, High
   authority, a lane asking for more than its card declared).
 - **Tier 3, waits for the safe phrase:** credentials, killing processes, network listeners, CI,

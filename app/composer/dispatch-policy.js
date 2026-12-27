@@ -281,7 +281,7 @@ function workerDenyRules(tier) {
 // Tier 2 and 3 lanes, ask for every command. Pushing is allowed only to the lane's own branch, named
 // exactly: a lane whose branch isn't known gets no push rule and asks; a branch the rule can't carry
 // (main, master, HEAD, a ref spelling, see laneBranchUsable) throws, so the launch refuses. The tests
-// are not on the list (TIER1_BUILD_COMMANDS says why), so they ask. Not verified:
+// and `git add` are not on the list (TIER1_BUILD_COMMANDS says why), so they ask. Not verified:
 // the rule syntax was read from Claude Code's permission docs, like workerDenyRules'; S80 checks it
 // against the installed Claude Code before daily use.
 const SHELLS = ['Bash', 'PowerShell'];
@@ -315,7 +315,10 @@ const NEVER_COMMANDS = [
 const NEVER_TOOLS = ['mcp__github__merge_pull_request', 'mcp__github__enable_pr_auto_merge', 'mcp__github__pull_request_review_write'];
 // The tests are not on it: `npm test` runs every *.test.js file, so a test the lane wrote is code
 // the lane runs, and running it without asking would let that code do what the deny list refuses.
-const TIER1_BUILD_COMMANDS = ['git add:*', 'git commit:*', 'gh pr create --draft:*'];
+// `git add` is not on it either: a forced add has more spellings than its leading flag (`git add . -f`,
+// `git add -A --force`), and a `git add:*` rule would allow them all, so staging asks. The deny rules
+// above still refuse the leading-flag forms outright.
+const TIER1_BUILD_COMMANDS = ['git commit:*', 'gh pr create --draft:*'];
 // A branch name the push rule can carry: git's own name rules narrowed to plain characters, so no
 // space, colon, star or quote can widen the rule, and never a default branch: no part of it may be
 // main, master or HEAD, and it may not be spelled as a ref (refs/... or heads/...), which git reads
