@@ -345,6 +345,9 @@ function refuseUnmerged(vault, when) {
 // Fetch, refuse incoming changes to the files only Blue changes by hand (core.isProtectedPath),
 // then rebase onto exactly what was checked. A conflict is aborted, never forced.
 function pullGuarded(vault) {
+  // Unresolved conflicts first, as in commitPaths: a pop that conflicts keeps the stash entry too.
+  refuseUnmerged(vault, 'Refused to pull');
+  refuseStashLeft(vault);
   // The commits waiting to be pushed are checked before any rebase too: replaying a hand commit of a
   // private note or a picture, then the commit that untracked it, would overwrite the PC's newer
   // copy and then delete it (review run 14 on 2e29685). Refused here, nothing on the PC changes.
@@ -422,15 +425,66 @@ function pullGuarded(vault) {
   if (blocked.length) {
     throw Object.assign(new Error(`Refused to pull: ${blocked.length} incoming change(s) touch files only Blue changes by hand (${blocked.slice(0, 5).join(', ')}). Nothing was pulled. Check those commits in the vault repository; if they are Blue's own, run "git rebase --autostash ${checked}" in the vault once by hand: it takes in exactly the commits every other guard just passed (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard', checked });
   }
+  // An edit saved while the rebase runs can stop its autostash from going back: Git then exits 0,
+  // leaves no file unmerged and keeps the other edit only in its stash, so the pull would report
+  // success with that edit gone from its note (worker E's queue, 2026-12-24: 8 of 60 tries). A new
+  // stash entry is how that shows, so it stops the sync as a conflict.
+  const stashBefore = stashTip(vault);
   const rebase = git(vault, ['rebase', '--autostash', '--quiet', checked]);
   if (rebase.status !== 0) {
     const abort = git(vault, ['rebase', '--abort']);
     const left = abort.status === 0 ? '' : ` The rebase could not be aborted either (${firstLine(abort.stderr)}); run "git rebase --abort" in the vault.`;
+    // A stash that can't be read here never hides the rebase's own error or the abort's advice.
+    let stashed = '';
+    try {
+      const after = stashTip(vault);
+      if (after !== stashBefore) { markStashLeft(vault, after); stashed = ` ${STASHED_NOTE}`; }
+    } catch (e) { stashed = ` Whether an edit was left in Git's stash is unknown (${e.message}); run "git stash list" in the vault.`; }
     // To resolve it by hand, Blue rebases onto the same checked commit, never a fresh pull (#808).
-    throw Object.assign(new Error(`git pull failed (nothing was forced; the commit stays local): ${firstLine(rebase.stderr || rebase.stdout)}.${left} To resolve it by hand, run "git rebase --autostash ${checked}" in the vault (the commit every guard passed), fix the conflict markers in each file it names, run "git add" on each fixed file, and finish with "git rebase --continue".`), { stage: 'pull', checked });
+    throw Object.assign(new Error(`git pull failed (nothing was forced; the commit stays local): ${firstLine(rebase.stderr || rebase.stdout)}.${left}${stashed} To resolve it by hand, run "git rebase --autostash ${checked}" in the vault (the commit every guard passed), fix the conflict markers in each file it names, run "git add" on each fixed file, and finish with "git rebase --continue".`), { stage: stashed ? 'conflict' : 'pull', checked });
   }
   refuseUnmerged(vault, 'Pulled, but putting back the uncommitted changes conflicted (Git keeps them in its stash)');
+  const after = stashTip(vault);
+  if (after !== stashBefore) {
+    // A marker that can't be written still stops this run as a conflict, never as a pull to retry.
+    let unmarked = '';
+    try { markStashLeft(vault, after); } catch (e) { unmarked = ` The stop could not be remembered for later runs (${e.message}), so check "git stash list" before the next sync.`; }
+    throw Object.assign(new Error(`Pulled, but an edit not yet committed could not be put back in its note. ${STASHED_NOTE}${unmarked}`), { stage: 'conflict' });
+  }
   return true;
+}
+
+const STASHED_NOTE = 'Git keeps that edit in its stash. Nothing was pushed, and every sync and note stops until it has left the stash: in the vault, run "git stash list", then "git stash pop" to put it back. If the pop refuses or shows a conflict, Git keeps the entry: merge the edit into its note by hand (fix any conflict markers, then "git add" the note), then run "git stash drop" on that entry, and the next sync goes on (docs/VAULT-MEMORY.md, "Guards").';
+const STASH_LEFT_NAME = 'mako-vault-stash-left';
+
+// The stash entry a pull left behind, kept in the clone's .git folder so the refusal lasts past the
+// run that found it (review run 1 on PR #938): every later commit and pull refuses while that entry
+// is still in Git's stash, and goes on once Blue has popped or dropped it.
+function markStashLeft(vault, tip) {
+  fs.writeFileSync(path.join(gitDir(vault), STASH_LEFT_NAME), `${tip}\n`);
+}
+
+function refuseStashLeft(vault) {
+  const marker = path.join(gitDir(vault), STASH_LEFT_NAME);
+  let tip;
+  try { tip = fs.readFileSync(marker, 'utf8').trim(); } catch (e) { if (e.code === 'ENOENT') return; throw Object.assign(new Error(`Git's stash marker could not be read: ${e.message}`), { stage: 'conflict' }); }
+  const list = git(vault, ['log', '-g', '--format=%H', 'refs/stash']);
+  const entries = list.status === 0 ? list.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : [];
+  // No stash at all: git log -g fails with "bad revision" (or prints nothing), and the entry is gone.
+  const noStash = list.status !== 0 && !stashTip(vault);
+  if (list.status !== 0 && !noStash) throw Object.assign(new Error(`Git's stash could not be listed: ${firstLine(list.stderr)}`), { stage: 'conflict' });
+  if (entries.includes(tip)) throw Object.assign(new Error(`Refused to sync: an edit a pull left in Git's stash is not back in its note yet. ${STASHED_NOTE}`), { stage: 'conflict' });
+  fs.rmSync(marker, { force: true });
+}
+
+
+// The commit refs/stash points at, or '' when there is none. A failed read refuses: an unknown
+// stash can't show whether an edit was left there.
+function stashTip(vault) {
+  const r = git(vault, ['rev-parse', '-q', '--verify', 'refs/stash']);
+  if (r.status === 0) return r.stdout.trim();
+  if (r.status === 1 && !r.stderr.trim()) return '';
+  throw Object.assign(new Error(`git pull failed: Git's stash could not be read: ${firstLine(r.stderr || r.stdout)}`), { stage: 'pull' });
 }
 
 // Refuse before anything is committed or pushed while the vault repository tracks a file the sync
@@ -554,7 +608,24 @@ function upstreamOf(vault, stage) {
 // credential in any of them refuses the commit; a conflict is aborted, never forced. Every guard runs
 // before anything is sent, so a refusal leaves the vault repository as it was.
 function syncPaths(vault, rels, message) {
+  const result = { ...commitPaths(vault, rels, message), pushed: false, pulled: false };
+  result.pulled = pullGuarded(vault);
+  refuseOutgoingUnsynced(vault);
+  // Only HEAD, to its upstream branch on origin: exactly the commits the checks above read.
+  const target = pushTarget(vault);
+  const push = git(vault, ['-c', 'push.followTags=false', '-c', 'push.recurseSubmodules=no', 'push', '--quiet', '--no-follow-tags', '--recurse-submodules=no', 'origin', `HEAD:${target}`]);
+  if (push.status !== 0) throw Object.assign(new Error(`git push failed (the commit stays local until the next sync): ${firstLine(push.stderr || push.stdout)}`), { stage: 'push' });
+  result.pushed = true;
+  return result;
+}
+
+// syncPaths' guards and commit, with no pull or push: `note` commits Blue's own edits with it before
+// it pulls, so the pull's autostash never holds them (worker E's queue, 2026-12-24).
+function commitPaths(vault, rels, message) {
+  // Unresolved conflicts first: after a pop that conflicts, Git keeps the stash entry too, and the
+  // conflict's own advice (fix the markers, "git add", "git stash drop") is the one to show.
   refuseUnmerged(vault, 'Refused to sync');
+  refuseStashLeft(vault);
   refuseTrackedUnsynced(vault);
   // A hand commit waiting to be pushed is refused before the sync commits anything of its own, so a
   // refusal leaves HEAD where it was (pullGuarded and the push check it again after the commit).
@@ -601,7 +672,7 @@ function syncPaths(vault, rels, message) {
     const hits = fileSecrets(full);
     if (hits.length) throw Object.assign(new Error(`Refused to commit ${rel}: it looks like it holds a credential (${hits.join(', ')}). Remove it from the file.`), { stage: 'secret' });
   }
-  const result = { committed: false, pushed: false, pulled: false, leftOut };
+  const result = { committed: false, leftOut };
   if (keep.length) {
     // The files are named one by one (never the folders, which would take every file in them),
     // through standard input so a long list fits on Windows, and literally, so no name is a pattern.
@@ -616,13 +687,6 @@ function syncPaths(vault, rels, message) {
       result.committed = true;
     }
   }
-  result.pulled = pullGuarded(vault);
-  refuseOutgoingUnsynced(vault);
-  // Only HEAD, to its upstream branch on origin: exactly the commits the checks above read.
-  const target = pushTarget(vault);
-  const push = git(vault, ['-c', 'push.followTags=false', '-c', 'push.recurseSubmodules=no', 'push', '--quiet', '--no-follow-tags', '--recurse-submodules=no', 'origin', `HEAD:${target}`]);
-  if (push.status !== 0) throw Object.assign(new Error(`git push failed (the commit stays local until the next sync): ${firstLine(push.stderr || push.stdout)}`), { stage: 'push' });
-  result.pushed = true;
   return result;
 }
 
@@ -731,10 +795,25 @@ async function cmdNote(opts, deps) {
   }
   try {
     return await withLockAsync(vault, deps, async () => {
-      // Pull first, so a note the tidy already wrote for this task is found and replaced.
+      // Pull first, so a note the tidy already wrote for this task is found and replaced. Blue's own
+      // edits are committed before it (every note under Mako/, with sync's guards), so the pull's
+      // autostash never holds them; an edit left in Git's stash all the same stops the note as a
+      // conflict, never as a pull to retry below (worker E's queue, 2026-12-24).
       if (!opts.noSync) {
+        // A commit refused (a credential, a guard) is reported and the pull still runs: its own
+        // stash check then stops the note if an uncommitted edit is left in the stash.
+        // Only notes under Mako/: the vault's own files (AGENTS.md, CLAUDE.md, .gitignore) are Blue's
+        // to commit by hand or with the sync on his PC (review run 1 on PR #938).
+        try { commitPaths(vault, syncedPaths(vault).filter((rel) => rel === core.MAKO_DIR), `Vault edits on ${hostLabel(deps)} before a task note`); }
+        catch (e) {
+          if (e.stage === 'conflict') throw e;
+          deps.err(`vault-memory: Blue's edits could not be committed before the pull: ${e.message}\n`);
+        }
         try { pullGuarded(vault); }
-        catch (e) { deps.err(`vault-memory: the pull before writing failed; the sync below tries again: ${e.message}\n`); }
+        catch (e) {
+          if (e.stage === 'conflict') throw e;
+          deps.err(`vault-memory: the pull before writing failed; the sync below tries again: ${e.message}\n`);
+        }
       }
       const existing = findByKey(vault, built.data.key);
       if (existing && existing.project !== built.data.project) {
@@ -811,7 +890,10 @@ async function cmdTidy(opts, deps) {
   await withLockAsync(vault, deps, async () => {
     const failures = [];
     const problem = (text) => { if (!failures.includes(text)) failures.push(text); };
-    try { pullGuarded(vault); } catch (e) { problem(e.message); }
+    // An edit left in Git's stash stops the tidy's own sync too (review run 1 on PR #938); its
+    // report still says so.
+    let stashConflict = false;
+    try { pullGuarded(vault); } catch (e) { problem(e.message); if (e.stage === 'conflict') stashConflict = true; }
 
     const stateFull = path.join(vault, ...core.TIDY_STATE_FILE.split('/'));
     let state = {};
@@ -970,7 +1052,10 @@ async function cmdTidy(opts, deps) {
     writeVaultFile(vault, core.TIDY_STATE_FILE, JSON.stringify(newState, null, 2) + '\n');
 
     let pushed = false;
-    try { syncPaths(vault, ['Mako'], `Nightly tidy ${today}`); pushed = true; }
+    try {
+      if (stashConflict) throw Object.assign(new Error('the pull stopped as a conflict, so nothing was committed or pushed.'), { stage: 'conflict' });
+      syncPaths(vault, ['Mako'], `Nightly tidy ${today}`); pushed = true;
+    }
     catch (e) {
       problem(`Sync failed: ${e.message}`);
       // The report on this PC says so; the next tidy's sync carries it to the vault repository.
@@ -1000,6 +1085,35 @@ async function withLockAsync(vault, deps, fn) {
     }
   }
   try { return await fn(); } finally { fs.rmSync(file, { force: true }); }
+}
+
+// The marker scripts/vault-memory-task.ps1 keeps next to its log while the 15-minute sync fails
+// on this PC: "<kind>\t<since>\t<told>" (the kind of failure, when that kind started, when Blue was
+// last told), or one time stamp from before the kind was kept. Returns null when there is none.
+const SYNC_KIND_RE = /^[a-z][a-z-]{0,19}$/;
+function syncMarkerPath(env) {
+  const base = env && env.LOCALAPPDATA && String(env.LOCALAPPDATA).trim() ? env.LOCALAPPDATA : os.tmpdir();
+  return path.join(base, 'command-center', 'vault-sync-failing');
+}
+function readSyncMarker(env) {
+  const file = syncMarkerPath(env);
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); }
+  catch (e) {
+    if (e.code === 'ENOENT') return null;
+    return { unreadable: e.code || 'error', file };
+  }
+  const parts = text.replace(/^\uFEFF/, '').trim().split('\t').map((s) => core.cleanLine(s, 40));
+  if (parts.length >= 3 && SYNC_KIND_RE.test(parts[0])) return { kind: parts[0], since: parts[1], told: parts[2], file };
+  return { kind: 'unknown', since: parts[0] || 'an unknown time', told: parts[0] || '', file };
+}
+
+// The check reports a sync stuck on this PC too (its own toast repeats only once a day), on a line
+// before the night's: it doesn't change the night's result, since the check's toast speaks of the night.
+function reportStuckSync(deps) {
+  const stuck = readSyncMarker(deps.env);
+  if (stuck && stuck.unreadable) deps.out(`Vault sync on this PC: its failure marker could not be read (${stuck.unreadable}): ${stuck.file}\n`);
+  else if (stuck) deps.out(`Vault sync on this PC: STILL FAILING since ${stuck.since} (latest: ${stuck.kind}). The vault memory task log next to ${stuck.file} says why; your edits stay on this PC until it works.\n`);
 }
 
 // The PC where Blue edits in Obsidian: commit everything changed, pull, push (every 15 minutes
@@ -1235,7 +1349,7 @@ async function run(argv, deps) {
   const cmd = opts._[0];
   if (cmd === 'note') return cmdNote(opts, deps);
   if (cmd === 'tidy') return cmdTidy(opts, deps);
-  if (cmd === 'check') return cmdCheck(opts, deps);
+  if (cmd === 'check') { reportStuckSync(deps); return cmdCheck(opts, deps); }
   if (cmd === 'sync') return cmdSync(opts, deps);
   if (cmd === 'scan') return cmdScan(opts, deps);
   if (cmd === 'recall') return cmdRecall(opts, deps);
@@ -1259,6 +1373,9 @@ async function main(argv = process.argv.slice(2), deps = {}) {
     if (e instanceof UsageError) { d.err(`vault-memory: ${e.message}\n`); return 2; }
     if (e instanceof NotSetUp) { d.err(`vault-memory: ${e.message}\n`); return 3; }
     d.err(`vault-memory: FAILED: ${e.message}\n`);
+    // The kind of failure (its stage), on a line of its own: the sync's task wrapper toasts again
+    // when it changes (scripts/vault-memory-task.ps1).
+    if (e && typeof e.stage === 'string' && SYNC_KIND_RE.test(e.stage)) d.err(`vault-memory: failure kind: ${e.stage}\n`);
     return 1;
   }
 }
@@ -1267,6 +1384,8 @@ module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, as
 
 // Issue #913's listing, for the tests (a line of its own, so it merges beside other exports).
 module.exports.trackedFiles = trackedFiles;
+// The stuck-sync marker's reader, for the tests (a line of its own, so it merges beside other exports).
+module.exports.readSyncMarker = readSyncMarker;
 
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; });
