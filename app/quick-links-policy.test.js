@@ -168,5 +168,17 @@ assert(!DEFAULT_LABELS.some((label) => /CRM|Hexona|GoHighLevel/.test(label)),
     'the pretty-printed file must also fit the byte cap');
 }
 
+{
+  // A refused save names the failing link by its 0-based position (worker D item 3d).
+  const bad = config([entry('ql-a', 'Fine', 'https://a.example/'), entry('ql-b', 'Bad', 'ftp://b.example/')]);
+  const refused = validateConfigObject(bad);
+  eq(refused.reason, REASON.URL_PROTOCOL, 'the second link is refused for its scheme');
+  eq(refused.index, 1, 'the refusal names the second link');
+  const dup = validateConfigObject(config([entry('ql-a', 'One', 'https://a.example/'), entry('ql-a', 'Two', 'https://b.example/')]));
+  eq(dup.reason, REASON.DUPLICATE_ID, 'a repeated ID is refused');
+  eq(dup.index, 1, 'the duplicate refusal names the repeated link');
+  eq(validateConfigObject({ schemaVersion: 2, entries: [] }).index, undefined, 'a whole-file refusal names no link');
+}
+
 process.stdout.write(`\nquick-links-policy: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

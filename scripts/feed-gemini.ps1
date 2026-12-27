@@ -197,6 +197,9 @@ $ProbeTimeoutSec = 60   # (?) hard cap on the metadata probe; a hung/slow probe 
 # report does this delete that run's OWN manifest-owned media (from the validated manifest, never a
 # scan). It is TOTAL (never throws) and non-destructive to reports/manifests/directories/history.
 . (Join-Path $PSScriptRoot 'lib\cleanup-video-scout-media.ps1')
+# The Gemini CLI's file limits: captions fitted into the 2,000 lines it reads of a file, and the
+# 20 MB it attaches, checked before the paid call (lib/compact-captions.ps1).
+. (Join-Path $PSScriptRoot 'lib\compact-captions.ps1')
 # V5b1 content acceptance (FAIL 2): PS 5.1 decodes a native process's stdout bytes using
 # [Console]::OutputEncoding, which in the app PTY is the legacy OEM code page -- so UTF-8 provider
 # output (en/em dashes, etc.) arrived mojibaked. This helper is the single source of truth for the
@@ -616,14 +619,19 @@ try {
     # Audio and video are media, not prompt text, and go as they are.
     $feedFile = $file
     $captionsPromptLine = $null
+    $captionsCoverage = $null
     if ($Mode -eq 'transcript') {
         . (Join-Path $PSScriptRoot 'lib\spotlight-transcript.ps1')
-        $spotlit = New-SpotlightedTranscript -File $file
+        # -Compact: one caption on one line, so the Gemini CLI (which reads only the first 2,000 lines
+        # of a file) reads them all; captions that still don't fit are refused before any paid call.
+        $spotlit = New-SpotlightedTranscript -File $file -Compact
         [void](Add-VideoScoutMediaArtifact -RunDir $runDir -File $spotlit.File -Kind 'transcript' -Manifest $cliManifest)
         $feedFile = $spotlit.File
         $captionsPromptLine = $spotlit.PromptLine
         foreach ($notice in $spotlit.Notices) { Write-Host "Spotlighting: $notice" -ForegroundColor Yellow }
         Write-Host "Captions marked as untrusted text for Gemini: $($spotlit.Hidden) hidden character(s) removed ($($feedFile.Name))" -ForegroundColor DarkCyan
+        $captionsCoverage = $spotlit.Coverage.CoverageLine
+        Write-Host $captionsCoverage -ForegroundColor DarkCyan
     }
 
     # Best-effort title for the manifest: yt-dlp named this file from the video title under
@@ -719,6 +727,10 @@ try {
         throw 'Video Scout Gemini CLI needs GEMINI_API_KEY (set it in Mako key setup). CLI launch refused.'
     }
 
+    # The CLI attaches files only up to 20 MB and otherwise sends the prompt without the file, so a
+    # bigger download is refused here, before the paid call, instead of being saved as a completed run.
+    [void](Assert-GeminiCliFileSize -File $feedFile)
+
     # Use the npm bundle with native Node when available. The fallback must itself
     # be a native executable because shell shims can re-parse the argument vector.
     $geminiDir = Split-Path $gemini -Parent
@@ -762,7 +774,11 @@ try {
 
     Write-Host 'Feeding to Gemini...' -ForegroundColor Cyan
     Write-Host (Resolve-MediaResolutionLog -MediaResolution $MediaResolution -Route 'cli') -ForegroundColor Yellow
-    $reportCollector = New-BoundedReportCollector
+    # Room is kept for the covered-range line the report opens with, so the saved report stays
+    # within the collector's limit (the Library refuses a longer one).
+    $reportCollector = if ($captionsCoverage) {
+        New-BoundedReportCollector -Limit ($script:BoundedReportDefaultLimit - $captionsCoverage.Length - 2)
+    } else { New-BoundedReportCollector }
     $feedExit = 0
     $stderrTail = ''
     Invoke-VideoScoutProcess -Executable $geminiExe -Arguments $geminiArgs -WorkingDirectory $runDir `
@@ -795,7 +811,10 @@ try {
             if ($report.Truncated) {
                 Write-Warning "Report truncated: persisted $($report.PersistedChars) of $($report.TotalChars) characters (kept the beginning; the full analysis streamed above)."
             }
-            $reportName = Write-VideoScoutReportFile -RunDir $runDir -Text $report.Text
+            # A transcript pass's report opens with the time range its captions cover, so a reader can
+            # see the whole video was read.
+            $reportText = if ($captionsCoverage) { "$captionsCoverage`n`n$($report.Text)" } else { $report.Text }
+            $reportName = Write-VideoScoutReportFile -RunDir $runDir -Text $reportText
             Complete-VideoScoutRunManifest -RunDir $runDir -Manifest $cliManifest -Outcome 'completed' `
                 -VideoTitle $videoTitle -ReportFile $reportName
             # V5c2a: the analysis is now durably completed with a persisted report -- the ONE point in
