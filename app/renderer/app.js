@@ -277,7 +277,7 @@ document.addEventListener('keydown', (e) => {
 // innerHTML/Markdown/URL attributes. Copy Report and Maximize REUSE the V1a clipboard consumer and
 // the pane-maximize controller (no duplicate implementations).
 const LV = window.ccLibraryView;
-const libState = { entries: [], selectedHandle: null, currentReportText: '', loaded: false, scanning: false, scanError: '', rootExists: null, rootPath: null };
+const libState = { entries: [], selectedHandle: null, currentReportText: '', loaded: false, scanning: false, rescanAfter: false, scanError: '', rootExists: null, rootPath: null };
 const libClip = window.ccClipboardConsumer.createClipboardConsumer({
   invokeRead: () => cc.clipboardRead(),
   invokeWrite: (s) => cc.clipboardWrite(s),
@@ -389,7 +389,22 @@ async function refreshLibrary({ preserveReader = false } = {}) {
     $('#libRefresh').disabled = false;
     renderLibraryList();
   }
+  // A run saved while this scan was going on may have been missed by it: scan once more for it.
+  if (libState.rescanAfter) {
+    libState.rescanAfter = false;
+    refreshLibrary({ preserveReader: true });
+  }
   return outcome;
+}
+
+// Mako worker D, item 0 (c): a Claude Video Scout run saved to the Library shows there at once.
+// A Library never opened in this window scans when it is first opened, so it needs nothing here.
+// The open report stays open (preserveReader). A scan already going on may have listed the folder
+// before this run was saved, so it is followed by one more scan.
+function showNewLibraryRun() {
+  if (!libState.loaded) return;
+  if (libState.scanning) { libState.rescanAfter = true; return; }
+  refreshLibrary({ preserveReader: true });
 }
 
 function clearReader() {
@@ -4638,6 +4653,7 @@ async function runClaudeVideoInPane(id, url, focus, settings) {
       writeClaudeVideoPane(id, result.saved.ok
         ? (result.ok ? 'Saved to the Library.' : 'Saved to the Library as a failed run.')
         : `Not saved to the Library: ${result.saved.error}`);
+      if (result.saved.ok) showNewLibraryRun();
     }
   } catch {
     writeClaudeVideoPane(id, 'Claude Video Scout could not communicate with Mako.');
