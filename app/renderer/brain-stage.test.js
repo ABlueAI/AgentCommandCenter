@@ -438,6 +438,7 @@ class Node {
   click() { if (!this.disabled) this.fire('click'); } // like el.click() from code: not trusted
   userClick() { if (!this.disabled) this.fire('click', { isTrusted: true, type: 'click', preventDefault() {} }); } // Blue's own click
   focus() { this.focused = true; }
+  get scrollHeight() { return this.children.length * 20; } // a stand-in height: 20 px a child
   select() {}
   all(pred, out) { out = out || []; for (const c of this.children) { if (pred(c)) out.push(c); c.all(pred, out); } return out; }
   querySelectorAll(sel) { const m = /^\.([\w-]+)$/.exec(sel); return m ? this.all((n) => n.className.split(' ').includes(m[1])) : []; }
@@ -879,6 +880,151 @@ process.stdout.write('\nS81 node marks: setMarks shows the Composer log\'s words
   eq(threw, 'chrome-filter-missing', 'no noise filter: refuses instead of passing noise through');
 }
 
+process.stdout.write('\nS18: Open PR finds the PR on the pane\'s own branch (prLinkFor)\n');
+{
+  const GH = 'https://github.com/ABlueAI/AgentCommandCenter';
+  const WTS = [{ path: 'C:/Users/blue/repos/acc-wt/s18-x', branch: 'claude/s18-x' }, { path: 'C:/Users/blue/repos/acc-wt/det', branch: '(detached)' }];
+  const PRS = [
+    { number: 900, headRefName: 'claude/s18-x', state: 'CLOSED' },
+    { number: 910, headRefName: 'claude/s18-x', state: 'MERGED' },
+    { number: 920, headRefName: 'claude/s18-x', state: 'OPEN', isCrossRepository: true }, // a fork's PR never counts
+    { number: 930, headRefName: 'claude/other', state: 'OPEN' },
+  ];
+  const base = { worktree: 'c:\\Users\\Blue\\repos\\acc-wt\\s18-x\\', repo: 'C:\\Users\\blue\\repos\\acc', worktrees: WTS, prs: PRS, githubUrl: GH };
+  const link = (over) => B.prLinkFor(Object.assign({}, base, over));
+  eq(link({}), { ok: true, url: `${GH}/pull/910`, number: 910 }, 'a Windows path in either case and slash style finds the worktree; the merged PR beats the closed one; a fork\'s open PR is skipped');
+  eq(link({ prs: PRS.concat([{ number: 940, headRefName: 'claude/s18-x', state: 'OPEN' }]) }).number, 940, 'an open PR on the branch comes first');
+  eq(link({ prs: [{ number: 800, headRefName: 'claude/s18-x', state: 'CLOSED' }, { number: 850, headRefName: 'claude/s18-x', state: 'CLOSED' }] }).number, 850, 'among closed ones, the newest');
+  eq(link({ prs: [{ number: 910, headRefName: 'claude/s18-x', state: 'MERGED' }, { number: 950, headRefName: 'claude/s18-x', state: 'CLOSED' }] }).number, 910, 'a merged PR beats a newer closed one');
+  eq(link({ githubUrl: `${GH}/` }).url, `${GH}/pull/910`, 'a trailing slash on the link is dropped');
+  eq(link({ worktree: undefined }).reason, 'no-folder', 'a pane with no folder has no PR');
+  eq(link({ repo: '' }).reason, 'no-repo-selected', 'no project selected: refused');
+  eq(link({ worktree: 'C:/Users/blue/repos/acc' }).reason, 'main-folder', 'a pane in the project\'s own folder (+ Shell) has no PR of its own');
+  eq(link({ worktree: 'C:/Users/blue/repos/other-wt/a' }).reason, 'not-agent-folder', 'a folder not in the selected project\'s agent list is refused, never matched by name');
+  eq(link({ worktrees: [] }).reason, 'not-agent-folder', 'a read but empty agent list (git listed only the project\'s own folder) matches no folder');
+  eq(link({ worktreesListed: false }).reason, 'worktrees-not-listed', 'git listing nothing (it failed) is said as that, never "another project"');
+  eq(link({ worktreesListed: false, prs: null }).reason, 'prs-not-read', 'before any list is read it says unread, not that git failed');
+  assert(!/pick its project/.test(B.OPEN_PR_TEXT['not-agent-folder']), 'a folder outside the list never tells Blue to pick another project as if that were known');
+  assert(/its own folder/.test(B.OPEN_PR_TEXT['not-agent-folder']), 'it names the pane-in-its-own-folder case');
+  {
+    const at = new Date(2026, 11, 27, 9, 5).getTime();
+    eq(link({ readAt: at, prs: [] }), { ok: false, reason: 'no-pr', at: '09:05' }, 'no PR on the branch carries the local time the list was read');
+    eq(link({ readAt: at, worktree: 'C:/x/y' }).at, '09:05', 'a folder outside the list carries it too');
+    eq(link({ prs: [] }).at, '', 'an unknown read time is left out, never made up');
+    eq(link({ readAt: NaN, prs: [] }).at, '', 'and a bad one too');
+  }
+  assert(!/No PR has been opened/.test(B.OPEN_PR_TEXT['no-pr']) && /Mako last got\{at\}, which can be up to about 20 minutes behind GitHub/.test(B.OPEN_PR_TEXT['no-pr']), 'no-pr never says none exists: only that the list Mako last got has none, and that it can lag GitHub by about 20 minutes');
+  for (const [r, words] of Object.entries(B.OPEN_PR_TEXT)) {
+    const line = `Not opened: ${r}. ${words.replace('{at}', ' at 00:00')}`;
+    assert(line.length <= 200, `the refusal ${r} fits the find line's 200 characters whole (${line.length})`);
+  }
+  eq(link({ worktrees: [], prs: null }).reason, 'prs-not-read', 'while the lists are unread (no PR list yet) it says so, never "pick its project"');
+  eq(link({ worktree: 'C:/Users/blue/repos/acc-wt/det' }).reason, 'no-branch', 'a detached folder matches no PR');
+  eq(link({ prs: null }).reason, 'prs-not-read', 'the PR list not read yet: refused, not "no PR"');
+  eq(link({ prs: [{ number: 930, headRefName: 'claude/other', state: 'OPEN' }] }).reason, 'no-pr', 'no PR from this branch: refused');
+  eq(link({ prs: [], prsNote: 'Open PRs could not be read from GitHub' }).reason, 'prs-incomplete', 'an incomplete list (main\'s note) says the PR may be missing, never "none opened"');
+  eq(link({ prsNote: 'Open PRs could not be read from GitHub' }).number, 910, 'and a PR it does hold still opens');
+  eq(link({ prs: [{ number: -1, headRefName: 'claude/s18-x', state: 'OPEN' }, { number: '7', headRefName: 'claude/s18-x', state: 'OPEN' }] }).reason, 'no-pr', 'a malformed PR number is never used');
+  for (const bad of ['', 'git@github.com:ABlueAI/AgentCommandCenter', 'http://github.com/a/b', 'https://github.com.evil.example/a/b', 'https://github.com/a/b/pull/1', 'https://github.com/a/b?x=1', 'javascript:alert(1)', null]) {
+    eq(link({ githubUrl: bad }).reason, 'no-github-link', `a link that is not a plain https GitHub repository is refused (${JSON.stringify(bad)})`);
+  }
+  for (const r of ['agents-not-read', 'failed', 'prs-incomplete', 'no-folder', 'no-repo-selected', 'main-folder', 'not-agent-folder', 'worktrees-not-listed', 'no-branch', 'prs-not-read', 'no-pr', 'no-github-link', 'open-failed', 'not-blue', 'view-paused', 'pane-closed']) {
+    assert(typeof B.OPEN_PR_TEXT[r] === 'string' && B.OPEN_PR_TEXT[r].length > 10, `the reason ${r} has its words`);
+  }
+}
+
+process.stdout.write('\nDOM: the finished card\'s Open PR opens the pane\'s PR on Blue\'s own click only (S18)\n');
+{
+  const host = new Node('div');
+  const asked = [];
+  const logs = [];
+  let answer = { ok: true, number: 910 };
+  const live = { f1: pane('f1', 'turn ended', { title: 'Write the report' }) };
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: () => Promise.resolve({ ok: true }),
+    onOpenPane: () => {},
+    onOpenPr: (id) => { asked.push(id); return typeof answer === 'function' ? answer() : Promise.resolve(answer); },
+  });
+  stage.update(Object.values(live));
+  host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'f1')[0].click();
+  const btn = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'openPr')[0];
+  const status = () => byId(host, 'makoStageFindStatus').textContent;
+  assert(btn() && btn().disabled !== true, 'a finished pane\'s card has Open PR, wired (no longer "Not wired yet")');
+  btn().click();
+  btn().fire('click', { isTrusted: false, type: 'click' });
+  btn().fire('click', { isTrusted: true });
+  assert(/^Not opened: not-blue/.test(status()), 'a click from code opens nothing and says why');
+  await_(() => {
+    eq(asked, [], 'a synthetic or untyped click never asks the app to open a link');
+    btn().userClick();
+  }, () => {
+    eq(asked, ['f1'], 'Blue\'s own click asks for this pane\'s PR');
+    eq(status(), 'Opening PR #910 for Write the report in your browser.', 'and the find line names the PR');
+    assert(logs.some((l) => /Opening PR #910/.test(l)), 'and Logs has it');
+    answer = { ok: false, reason: 'no-pr', at: '14:07' };
+    btn().userClick();
+  }, () => {
+    assert(/^Not opened: no-pr\. This pane's branch has no PR in the PR list Mako last got at 14:07, which can be up to about 20 minutes behind GitHub/.test(status()), 'no PR: said as what the list read at that time shows, never that none exists');
+    answer = { ok: false, reason: 'no-pr', at: '<b>' };
+    btn().userClick();
+  }, () => {
+    assert(/^Not opened: no-pr\. This pane's branch has no PR in the PR list Mako last got, which/.test(status()) && !/<b>/.test(status()), 'a time that is not HH:MM is dropped, never echoed');
+    answer = { ok: false, reason: 'worktrees-not-listed' };
+    btn().userClick();
+  }, () => {
+    assert(/^Not opened: worktrees-not-listed\. Git could not list the selected project's folders/.test(status()), 'git failing is said as that');
+    answer = { ok: false, reason: '<img src=x>' };
+    btn().userClick();
+  }, () => {
+    assert(/^Not opened: open-failed\./.test(status()), 'an unknown reason from the app is shown as open-failed, never echoed');
+    answer = () => Promise.reject(new Error('boom'));
+    btn().userClick();
+  }, () => {
+    assert(/^Not opened: failed\. Open PR failed inside Mako/.test(status()), 'a failure inside Mako says so, not that the browser failed');
+    assert(logs.some((l) => /REFUSED: Open PR failed \(boom\)/.test(l)), 'and Logs has its cause');
+    answer = () => { throw new Error('sync boom'); };
+    btn().userClick();
+  }, () => {
+    assert(logs.some((l) => /REFUSED: Open PR failed \(sync boom\)/.test(l)), 'a throw before any promise is caught and logged too');
+    answer = { ok: true }; // no number: not proof that a PR opened
+    btn().userClick();
+  }, () => {
+    assert(/^Not opened: open-failed\./.test(status()), 'an answer without a PR number is not taken as opened');
+  });
+  // Without the bridge it stays disabled.
+  const host2b = new Node('div');
+  const s2 = B.createBrainStage({ doc, host: host2b, now: () => NOW, inFocus: F, readPane: (id) => live[id] || null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+  s2.update(Object.values(live));
+  host2b.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'f1')[0].click();
+  const b2 = byId(host2b, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'openPr')[0];
+  assert(b2 && b2.disabled === true, 'without an onOpenPr bridge Open PR stays disabled with its reason');
+}
+
+process.stdout.write('\nDOM: Open PR waits while the view is paused (S18)\n');
+{
+  const host = new Node('div');
+  const asked = [];
+  const live = { f2: pane('f2', 'turn ended', { title: 'Tidy the vault' }) };
+  const stage = B.createBrainStage({
+    doc, host, now: () => NOW, inFocus: F, readPane: (id) => live[id] || null,
+    onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+    onOpenPr: (id) => { asked.push(id); return Promise.resolve({ ok: true, number: 5 }); },
+  });
+  stage.update(Object.values(live));
+  host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === 'f2')[0].click();
+  const pauseBtn = byId(host, 'makoStagePause');
+  assert(pauseBtn, 'the stage has its pause button');
+  if (pauseBtn) pauseBtn.click();
+  const btn = byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'openPr')[0];
+  btn.userClick();
+  await_(() => {
+    eq(asked, [], 'a paused view opens nothing');
+    assert(/^Not opened: view-paused/.test(byId(host, 'makoStageFindStatus').textContent), 'and says so');
+  });
+}
+
 process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 on 06450b6)\n');
 {
   // A stub that tracks the focused element as a browser does: removing it (or a parent) from the
@@ -1076,6 +1222,110 @@ process.stdout.write('\nDOM: the In-focus Interrupt sends Esc only on Blue\'s ow
   }, () => { eq(sent, [['w1', '\u001b']], 'Blue\'s own click on Interrupt sends Esc to the pane'); });
 }
 
+process.stdout.write('\nPeek: a working pane\'s last lines, read only (S18, brief 4.4)\n');
+{
+  eq(B.peekLines(null), null, 'no pane: nothing to peek at');
+  eq(B.peekLines({ lines: [] }), { lines: [], cut: false }, 'a pane with nothing on screen: no lines');
+  const many = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`);
+  eq(B.peekLines({ lines: many }), { lines: many.slice(-B.PEEK_LINES), cut: true }, `the last ${B.PEEK_LINES} lines, and it says older ones were left out`);
+  eq(B.peekLines({ lines: ['', 'a', '', 'b  ', ''] }), { lines: ['a', '', 'b'], cut: false }, 'blank lines at either end dropped, one inside kept, trailing spaces trimmed');
+  eq(B.peekLines({ lines: ['a'], linesTruncated: true }).cut, true, 'a screen read that was already cut says so');
+  eq(B.peekLines({ lines: Array.from({ length: B.PEEK_LINES }, (_, i) => `l${i}`) }).cut, false, `exactly ${B.PEEK_LINES} lines: nothing was left out`);
+  eq(B.peekLines({ lines: ['x'.repeat(B.PEEK_LINE_CHARS)] }).lines[0].length, B.PEEK_LINE_CHARS, 'a line of exactly the limit stays whole');
+  eq(B.peekLines({ lines: ['old', '', ...Array.from({ length: B.PEEK_LINES - 1 }, (_, i) => `n${i}`)] }), { lines: Array.from({ length: B.PEEK_LINES - 1 }, (_, i) => `n${i}`), cut: true }, 'a blank line at the top of the window is dropped, and it still says older lines were left out');
+  const long = B.peekLines({ lines: ['x'.repeat(500)] }).lines[0];
+  assert(long.length === B.PEEK_LINE_CHARS && long.endsWith('…'), 'a long line is cut with "…"');
+  eq(B.peekLines({ lines: [42, null, 'ok'] }).lines, ['ok'], 'a line that isn\'t text is read as blank (and dropped at the top)');
+
+  const host = new Node('div');
+  const sent = [];
+  const logs = [];
+  const opened = [];
+  let broken = false;
+  const live = {
+    w1: pane('w1', 'working', { title: 'Build the stage', lines: ['npm test', '<b>12 passing</b>', 'done in 3 s'] }),
+    w2: pane('w2', 'working', { title: 'Other task', lines: ['other'] }),
+  };
+  const stage = B.createBrainStage({
+    doc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: (id) => { if (broken) throw new Error('boom'); return live[id] || null; },
+    onKeys: (id, keys) => { sent.push([id, keys]); return Promise.resolve({ ok: true }); },
+    onOpenPane: (id) => opened.push(id),
+  });
+  stage.update(Object.values(live));
+  const nodeOf = (id) => host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === id)[0];
+  const rightP = () => byId(host, 'makoBrainRight');
+  const action = (id) => rightP().all((n) => n.attrs['data-action'] === id)[0];
+  nodeOf('w1').click();
+  assert(action('peek') && action('peek').disabled === false, 'a working pane in focus has Peek, wired (no longer "Not wired yet")');
+  eq(byId(host, 'makoPeek'), null, 'no peek until Blue clicks it');
+  action('peek').click();
+  const box = () => byId(host, 'makoPeek');
+  assert(box(), 'Peek opens a box under the In-focus card');
+  eq(byId(host, 'makoPeekLines').children.map((c) => c.textContent), ['npm test', '<b>12 passing</b>', 'done in 3 s'], 'it shows the pane\'s last lines, each as plain text');
+  assert(byId(host, 'makoPeekLines').all((c) => c.tagName === 'B').length === 0, 'markup in pane text is never drawn as markup');
+  const readAt = new Date(NOW).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  assert(box().textContent.includes(`read at ${readAt}. Read only: nothing is sent to it.`), 'it says when it read the pane, to the second, and that it is read only');
+  const linesBox = () => byId(host, 'makoPeekLines');
+  eq(linesBox().scrollTop, linesBox().scrollHeight, 'it opens scrolled to the newest line');
+  live.w1.lines = Array.from({ length: 12 }, (_, i) => `row ${i}`);
+  stage.update(Object.values(live));
+  eq(linesBox().scrollTop, linesBox().scrollHeight, 'a box at its end stays at the end as lines arrive');
+  linesBox().scrollTop = 40; // Blue scrolls up to read an older line
+  stage.update(Object.values(live));
+  eq(linesBox().scrollTop, 40, 'a redraw keeps where Blue scrolled to');
+  live.w1.lines = ['a new line'];
+  action('peekAgain').click();
+  eq(byId(host, 'makoPeekLines').children.map((c) => c.textContent), ['a new line'], 'Read again reads the pane as it is now');
+  eq(linesBox().scrollTop, linesBox().scrollHeight, 'and shows its newest line');
+  stage.update(Object.values(live));
+  assert(box(), 'the peek stays open across the stage\'s redraw');
+  action('peekHide').click();
+  eq(box(), null, 'Hide peek closes it');
+  action('peek').click();
+  action('peek').click();
+  eq(box(), null, 'a second click on Peek closes it too');
+  action('peek').click();
+  nodeOf('w2').click();
+  eq(box(), null, 'focusing another task closes the peek');
+  action('peek').click();
+  action('backToRightNow').click();
+  eq(box(), null, 'Back to Right now closes it');
+  nodeOf('w2').click();
+  eq(box(), null, 'and it doesn\'t come back on the next focus');
+  action('peek').click();
+  broken = true;
+  action('peekAgain').click();
+  action('peekAgain').click();
+  assert(box() && box().all((n) => n.attrs['data-peek'] === 'failed').length === 1, 'a pane that can\'t be read says so, never an empty box');
+  eq(logs.filter((l) => /REFUSED: Peek could not read pane w2 \(peek-failed: Error\)/.test(l)).length, 1, 'and is logged once, naming the pane and the error\'s kind, not on every redraw');
+  assert(!logs.some((l) => /boom/.test(l)), 'never the error\'s own message');
+  broken = false;
+  action('peekAgain').click();
+  broken = true;
+  action('peekAgain').click();
+  eq(logs.filter((l) => /peek-failed/.test(l)).length, 2, 'a good read ends the failure run, so a later failure is logged again');
+  broken = false;
+  delete live.w2;
+  action('peekAgain').click();
+  // The stage hasn't redrawn yet, so the task is still in focus; the pane itself is gone.
+  assert(box() && box().all((n) => n.attrs['data-peek'] === 'closed').length === 1, 'a pane closed since says "That pane is closed."');
+  eq(sent, [], 'Peek, Read again and Hide peek send nothing to any pane');
+  eq(opened, [], 'and never open the pane (Blue\'s view stays on the brain tab)');
+  // The pane closes and the stage redraws: the task and its peek leave together.
+  stage.update(Object.values(live));
+  eq(box(), null, 'a closed pane\'s peek is gone after the next redraw');
+  // A peek on a pane that starts asking closes: Peek belongs to a working pane, like its button.
+  live.w3 = pane('w3', 'working', { title: 'Third', lines: ['x'] });
+  stage.update(Object.values(live));
+  nodeOf('w3').click();
+  action('peek').click();
+  assert(box(), 'a peek on the third pane is open');
+  live.w3 = pane('w3', 'attention', { title: 'Third', lines: QUESTION_LINES });
+  stage.update(Object.values(live));
+  eq(box(), null, 'once that pane asks a question, its peek closes');
+}
+
 // Small sequential runner for the promise-based clicks.
 function await_(...fns) { steps.push(...fns); }
 (async () => {
@@ -1129,6 +1379,70 @@ function await_(...fns) { steps.push(...fns); }
     byId(hostC, 'makoShark').userClick();
     assert(logged.some((l) => /knows-open-failed/.test(l)), 'a handler that throws is logged, not lost');
   }
+  // S18: "PRs merged, last 7 days" with a small trend line (docs/DESIGN-BRIEF-1.1.md 4.1 item 7).
+  // Local clock times, so the days are the same in any time zone.
+  {
+    const at = new Date(2026, 11, 26, 9, 30).getTime(); // Sat 26 December
+    const m = (n, d, hh) => ({ number: n, title: `PR ${n}`, mergedAt: new Date(2026, 11, d, hh, 5).toISOString() });
+    const items = [m(900, 26, 1), m(899, 25, 23), m(898, 25, 0), m(897, 24, 18), m(896, 22, 12), m(895, 20, 0), m(894, 19, 23)];
+    const t = B.mergeTrend(items, items.length, at);
+    eq(t.days.map((x) => x.label), ['Sun 20', 'Mon 21', 'Tue 22', 'Wed 23', 'Thu 24', 'Fri 25', 'today'], 'the trend has today and the 6 days before, oldest first, named as Blue reads them');
+    eq(t.days.map((x) => x.count), [1, 0, 1, 0, 1, 2, 1], 'each merge counts on its own local day, the first and last minutes of a day included');
+    eq([t.max, t.partial, t.unread], [2, false, 0], 'the highest day, nothing short, every time read');
+    eq(t.days.reduce((a, x) => a + x.count, 0), 6, 'a merge on the day before the 7 (Sat 19, 11 PM) is in the week but not on the line');
+    const later = B.mergeTrend([m(901, 27, 8)].concat(items), items.length + 1, at);
+    eq([later.days[6].count, later.outside], [1, 2], 'a merge stamped after today (a clock ahead) is put on no day, and counted apart (with the one before the 7)');
+    eq(t.outside, 1, 'the merge on the day before the 7 is counted apart too');
+    assert(/\(1 not on these days: before Sun 20 or after today\)$/.test(B.trendWords(t)), 'and the words say so, so the line adding up short is explained');
+    const short = B.mergeTrend(items.concat([{ number: 1, title: null, mergedAt: 'not a time' }]), 250, at);
+    eq([short.partial, short.unread], [true, 1], 'more counted than listed is marked partial; a time that can not be read is counted apart');
+    const words = B.trendWords(short);
+    assert(words.startsWith('Per day, Sun 20 to today: 1, 0, 1, 0, 1, 2, 1') && /oldest days may be short/.test(words) && /1 with a time that could not be read/.test(words), 'its words give each day and say what is short or unread');
+    // Calendar days, not 24-hour steps: half an hour after midnight on the day after a clock change
+    // (US, 8 March 2026), 24-hour steps would land on 2 March at 23:30 in a US zone. This check
+    // bites only where the clock changes then, so it also runs in a child Node set to New York's zone.
+    const marchDays = ['2026-03-03', '2026-03-04', '2026-03-05', '2026-03-06', '2026-03-07', '2026-03-08', '2026-03-09'];
+    const march = B.mergeTrend([], 0, new Date(2026, 2, 9, 0, 30).getTime());
+    eq(march.days.map((x) => x.day), marchDays, 'calendar days, not 24-hour steps (this machine\'s zone)');
+    const ny = require('child_process').execFileSync(process.execPath, ['-e', `
+      const B = require(${JSON.stringify(require('path').join(__dirname, 'brain-stage.js'))});
+      const shift = new Date(2026, 2, 1).getTimezoneOffset() - new Date(2026, 2, 15).getTimezoneOffset();
+      process.stdout.write(JSON.stringify({ shift, days: B.mergeTrend([], 0, new Date(2026, 2, 9, 0, 30).getTime()).days.map((x) => x.day) }));
+    `], { env: Object.assign({}, process.env, { TZ: 'America/New_York' }), encoding: 'utf8' });
+    const nyOut = JSON.parse(ny);
+    eq(nyOut.shift, 60, 'the child Node is in a zone whose clock moved on 8 March (else the next check proves nothing)');
+    eq(nyOut.days, marchDays, 'calendar days, not 24-hour steps, across New York\'s clock change');
+    eq(B.mergeTrend([], 0, new Date(2026, 2, 2, 8, 0).getTime()).days[0].day, '2026-02-24', 'across a month end');
+    eq(B.mergeTrend([], 0, new Date(2027, 0, 2, 8, 0).getTime()).days[0].label, 'Sun 27', 'across a year end');
+    // In the panel: the line and its words under the week's count.
+    const hostT = new Node('div');
+    const sT = B.createBrainStage({ doc, host: hostT, now: () => at, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {} });
+    const brief = { state: 'none', days: 7 };
+    eq(sT.setRight({ ok: true, brief, merges: { ok: true, total: items.length, items, sources: { git: { ok: true, at: new Date(at).toISOString(), reason: null } } } }), true, 'the week is taken');
+    const svgT = byId(hostT, 'makoMergeTrend');
+    assert(svgT && svgT.getAttribute('role') === 'img' && /^PRs merged\. Per day, Sun 20 to today: 1, 0, 1, 0, 1, 2, 1 \(1 not on these days/.test(svgT.getAttribute('aria-label')), 'the trend line is an image named by its numbers');
+    const poly = svgT.children[0];
+    const pts = poly.getAttribute('points').split(' ').map((p) => p.split(',').map(Number));
+    eq(pts.length, 7, 'one point a day');
+    eq([pts[0][0], pts[6][0]], [0, 100], 'from edge to edge');
+    eq([pts[1][1], pts[5][1], pts[0][1]], [22, 2, 12], 'no merges sits on the floor, the busiest day at the top, the rest in proportion');
+    eq(byId(hostT, 'makoMergeTrendWords').textContent, 'Per day, Sun 20 to today: 1, 0, 1, 0, 1, 2, 1 (1 not on these days: before Sun 20 or after today)', 'and its words show under it');
+    const order = byId(hostT, 'makoRightMerges').children.map((n) => n.attrs.id || n.className);
+    assert(order.indexOf('makoMergeTrend') === 1 && order.indexOf('makoRightMergeList') > order.indexOf('makoMergeTrendWords'), 'under the week\'s count, above the list');
+    // A week whose only listed merge is before the 7 days, and more counted than listed: a flat line
+    // on the floor (never NaN), with both gaps said in the panel's words.
+    sT.setRight({ ok: true, brief, merges: { ok: true, total: 3, items: [m(894, 19, 23)], sources: { git: { ok: true, at: new Date(at + 1000).toISOString(), reason: null } } } });
+    const flat = byId(hostT, 'makoMergeTrend').children[0];
+    eq([flat.getAttribute('data-max'), flat.getAttribute('points').split(' ').map((p) => Number(p.split(',')[1]))], ['0', [22, 22, 22, 22, 22, 22, 22]], 'no merge on the 7 days draws a flat line on the floor');
+    const flatWords = byId(hostT, 'makoMergeTrendWords').textContent;
+    assert(flatWords.startsWith('Per day, Sun 20 to today: 0, 0, 0, 0, 0, 0, 0') && /oldest days may be short/.test(flatWords) && /1 not on these days/.test(flatWords), 'and the panel\'s words say the list is short and one merge is outside the days');
+    sT.setRight({ ok: true, brief, merges: { ok: true, total: 0, items: [], sources: { git: { ok: true, at: new Date(at).toISOString(), reason: null } } } });
+    eq(byId(hostT, 'makoMergeTrend'), null, 'an empty week draws no line, only "Nothing merged"');
+    sT.setRight({ ok: true, brief, merges: { ok: false, reason: 'merge-history-invalid', total: 0, items: [], sources: {} } });
+    eq(byId(hostT, 'makoMergeTrend'), null, 'a store that could not be read draws no line');
+    const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
+    assert(/\.mk-right-trend polyline \{[^}]*fill: none;[^}]*vector-effect: non-scaling-stroke;/.test(css), 'the line is a stroke that keeps its width when the panel stretches it');
+  }
   // S18, Mako main's look on aeea7b4: the brief says how old it is, marks a PR merged since, and
   // says plainly when today's is missing. Local clock times, so any time zone gives the same day.
   {
@@ -1172,6 +1486,86 @@ function await_(...fns) { steps.push(...fns); }
     sR.setRight({ ok: true, brief: { state: 'ok', date: '2026-12-23', head: ['Look at #741.'], rest: [], cut: 0 }, merges: mergesR });
     eq(byId(hostR, 'makoBriefAsOf').textContent, 'Today\'s brief, 2026-12-23 (its time is not in the note)', 'a note with no time says so');
     assert(/#741 merged since/.test(byId(hostR, 'makoRightBrief').textContent), 'and a PR merged after 7:30 is still marked');
+  }
+  // S18: "Ready to merge" with PR links in Right now (brief 4.1 item 7), from brain-ready.js.
+  {
+    const hostY = new Node('div');
+    const opened = [];
+    let openAnswer = { ok: true };
+    const sY = B.createBrainStage({ doc, host: hostY, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {}, onOpenReadyPr: (n) => { opened.push(n); return openAnswer; } });
+    const base = { ok: true, brief: { state: 'none', days: 7 }, merges: { ok: true, total: 0, items: [], sources: {} } };
+    eq(sY.setRight(base), true, 'an answer with no ready list (an older main) is still taken');
+    assert(byId(hostY, 'makoRightReady').textContent.includes('Marked ready on GitHub: not read yet.'), 'and the list says it is not read yet, never "nothing ready"');
+    const heads = (host) => host.all((n) => n.className === 'mk-overline').map((n) => n.textContent);
+    assert(heads(hostY).includes('Marked ready on GitHub') && !heads(hostY).includes('Ready to merge'), 'the list is headed "Marked ready on GitHub", never "Ready to merge" (GitHub\'s ready is not READY TO MERGE)');
+    const at = new Date(NOW).toISOString();
+    const ready = { ok: true, at, total: 3, items: [{ number: 935, title: 'Read aloud: whole sentences' }, { number: 943, title: 'Morning brief retry' }] };
+    eq(sY.setRight(Object.assign({}, base, { ready })), true, 'a ready list is taken');
+    const box = byId(hostY, 'makoRightReady');
+    assert(box.textContent.includes('3 marked ready on GitHub. Each PR\'s TLDR says whether it is READY TO MERGE.'), 'the count says it is GitHub\'s ready state, and that the TLDR holds the verdict');
+    const rows = byId(hostY, 'makoRightReadyList').all((n) => n.tagName === 'button' || n.tagName === 'BUTTON');
+    eq(rows.map((b) => b.textContent), ['#935 Read aloud: whole sentences', '#943 Morning brief retry'], 'each ready PR is a row with its number and title');
+    assert(box.textContent.includes('and 1 more on GitHub'), 'PRs past the listed ones are counted, not dropped');
+    assert(/GitHub: read \d\d:\d\d/.test(box.textContent), 'and when GitHub was read');
+    rows[0].click();
+    await new Promise((r) => setImmediate(r));
+    eq(opened, [935], 'clicking a row opens that PR');
+    openAnswer = { ok: false, reason: 'url-protocol-not-allowed' };
+    byId(hostY, 'makoRightReadyList').all((n) => n.attrs['data-pr'] === '943')[0].click();
+    await new Promise((r) => setImmediate(r));
+    assert(/Could not open #943: url-protocol-not-allowed/.test(byId(hostY, 'makoStageFindStatus').textContent), 'a refused open is said, with its reason');
+    // A failed read keeps the last list, with its time and the reason.
+    eq(sY.setRight(Object.assign({}, base, { ready: Object.assign({}, ready, { ok: false, reason: 'rate-limited' }) })), true, 'a failed read with an older list is taken');
+    const stale = byId(hostY, 'makoRightReady');
+    assert(stale.textContent.includes('GitHub: not read (rate-limited); this list is from') && byId(hostY, 'makoRightReadyList') !== null, 'the old list stays, marked with its time and the reason');
+    eq(sY.setRight(Object.assign({}, base, { ready: { ok: false, at: null, total: 0, items: [], reason: 'network-error' } })), true, 'a first read that failed is taken');
+    const never = byId(hostY, 'makoRightReady');
+    assert(never.textContent.includes('The PRs marked ready could not be read from GitHub (network-error)') && never.children[0].className.includes('mk-shark-error'), 'and shown as an error, never as nothing ready');
+    eq(sY.setRight(Object.assign({}, base, { ready: { ok: true, at, total: 0, items: [] } })), true, 'an empty list is taken');
+    assert(byId(hostY, 'makoRightReady').textContent.includes('No PR is marked ready on GitHub.'), 'and says no PR is marked ready');
+    eq(sY.setRight(Object.assign({}, base, { ready: { ok: true, at, total: 1, items: [{ number: -1, title: 'x' }] } })), false, 'a bad PR number is refused');
+    eq(sY.setRight(Object.assign({}, base, { ready: { ok: true, at, total: 0, items: [{ number: 5, title: 'x' }] } })), false, 'more rows than the count is refused');
+    eq(sY.setRight(Object.assign({}, base, { ready: { ok: true, at, total: 1, items: [{ number: 5, title: '' }] } })), false, 'an empty title is refused');
+    assert(byId(hostY, 'makoRightReady').textContent.includes('right-malformed'), 'and a refused answer shows as an error in the list too');
+    const bad = (r) => sY.setRight(Object.assign({}, base, { ready: r }));
+    eq(bad({ ok: 'yes', at, total: 0, items: [] }), false, 'an ok that is not true or false is refused');
+    eq(bad({ ok: true, at: null, total: 0, items: [] }), false, 'a good read with no time is refused');
+    eq(bad({ ok: false, at: 5, total: 0, items: [] }), false, 'a time that is not text is refused');
+    eq(bad({ ok: true, at, total: 1.5, items: [] }), false, 'a count that is not a whole number is refused');
+    eq(bad({ ok: true, at, total: -1, items: [] }), false, 'a negative count is refused');
+    eq(bad({ ok: true, at, total: 101, items: Array.from({ length: 101 }, (_, i) => ({ number: i + 1, title: 't' })) }), false, 'more than 100 rows are refused');
+    eq(bad({ ok: true, at, total: 1, items: [{ number: 5, title: 'x'.repeat(401) }] }), false, 'a title over 400 characters is refused');
+    eq(bad({ ok: false, at: null, total: 0, items: [], reason: '' }), true, 'a failed read with no reason is taken');
+    assert(byId(hostY, 'makoRightReady').textContent.includes('(ready-not-read)'), 'and named ready-not-read');
+    // A brain-right-read that failed outright (app.js refused()) marks the list as failed, and drops an older list.
+    sY.setRight(Object.assign({}, base, { ready }));
+    eq(sY.setRight({ ok: true, brief: { state: 'error', reason: 'read-failed: Error', detail: '' }, merges: { ok: false, reason: 'read-failed: Error', total: 0, items: [], sources: {} }, ready: { ok: false, at: null, total: 0, items: [], reason: 'read-failed: Error' } }), true, 'app.js\'s refused answer is taken');
+    assert(byId(hostY, 'makoRightReady').textContent.includes('could not be read from GitHub (read-failed: Error)'), 'and the list shows the failure, not "not read yet"');
+    // Five rows, then "Show all", as the merges list does, so the brief and the merges stay in view.
+    const many = { ok: true, at, total: 60, items: Array.from({ length: 50 }, (_, i) => ({ number: 1000 + i, title: `PR ${i}` })) };
+    eq(sY.setRight(Object.assign({}, base, { ready: many })), true, 'a long list is taken');
+    const rowsOf = () => byId(hostY, 'makoRightReadyList').all((n) => /^button$/i.test(n.tagName));
+    eq(rowsOf().length, B.READY_SHOWN, 'a long list shows five rows at first');
+    eq(B.READY_SHOWN, B.MERGES_SHOWN, 'as many as the merges list shows');
+    eq(byId(hostY, 'makoReadyMore').textContent, 'Show all 60', 'and a "Show all" button with the full count');
+    assert(!byId(hostY, 'makoRightReady').textContent.includes('more on GitHub'), 'the count of unlisted PRs waits for "Show all"');
+    const order = hostY.all((n) => n.className === 'mk-overline').map((n) => n.textContent);
+    assert(order.indexOf('Marked ready on GitHub') < order.indexOf('Brief and summary') && order.indexOf('Brief and summary') < order.indexOf('Merged this week'), 'the brief and the merges still follow it');
+    byId(hostY, 'makoReadyMore').click();
+    eq(rowsOf().length, 50, '"Show all" shows every listed row');
+    assert(byId(hostY, 'makoRightReady').textContent.includes('and 10 more on GitHub'), 'and counts the ones past the listed fifty');
+    eq([byId(hostY, 'makoReadyMore').textContent, byId(hostY, 'makoReadyMore').attrs['aria-expanded']], ['Show fewer', 'true'], 'then offers "Show fewer"');
+    sY.setRight(Object.assign({}, base, { ready: Object.assign({}, many, { at: new Date(NOW + 60000).toISOString() }) }));
+    eq(rowsOf().length, 50, 'the choice survives a refresh');
+    byId(hostY, 'makoReadyMore').click();
+    eq(rowsOf().length, 5, '"Show fewer" goes back to five');
+    // With no open handler, rows are plain text, not buttons that do nothing.
+    const hostZ = new Node('div');
+    const sZ = B.createBrainStage({ doc, host: hostZ, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {} });
+    sZ.setRight(Object.assign({}, base, { ready }));
+    const zl = byId(hostZ, 'makoRightReadyList');
+    eq(zl.all((n) => /^button$/i.test(n.tagName)).length, 0, 'with no open handler, rows are not buttons');
+    assert(zl.textContent.includes('#935 Read aloud'), 'but still list the PRs');
   }
   // The state lines are sentences in a plain list, not the two-column name/value grid that cut them off.
   {
