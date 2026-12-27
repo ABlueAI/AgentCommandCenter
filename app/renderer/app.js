@@ -2491,18 +2491,28 @@ function startBrainStage() {
     return;
   }
   // S80 part 2c (b): Send is enabled only while the Composer pane runs (off by default); read at
-  // mount and whenever Blue goes to type, so a pane that started or stopped since is seen.
+  // mount, and at focus and every 2 s while Blue is in the box (brain-stage.js watchWhileFocused),
+  // so a pane that starts, restarts or stops while he types is seen. A failed read is logged once
+  // per kind until a read succeeds again.
+  let composerReadFailure = null;
   const readComposerState = () => {
     if (!brainStage || typeof cc.composerPaneStatus !== 'function') return;
-    cc.composerPaneStatus().then((st) => { if (brainStage) brainStage.setComposerState(st && st.state); },
+    cc.composerPaneStatus().then((st) => { composerReadFailure = null; if (brainStage) brainStage.setComposerState(st && st.state); },
       (e) => {
-        appendLog(`[brain] the Composer pane's state could not be read (${refusalKind(e, 'read-failed')}); Send stays off\n`);
+        const kind = refusalKind(e, 'read-failed');
+        if (composerReadFailure !== kind) appendLog(`[brain] the Composer pane's state could not be read (${kind}); Send stays off\n`);
+        composerReadFailure = kind;
         if (brainStage) brainStage.setComposerState('unknown');
       });
   };
   readComposerState();
   const composerInput = document.getElementById('makoMessageInput');
-  if (composerInput) composerInput.addEventListener('focus', readComposerState);
+  if (composerInput) {
+    const composerWatch = window.ccBrainStage.watchWhileFocused({ read: readComposerState, intervalMs: 2000,
+      setTimer: (fn, ms) => setInterval(fn, ms), clearTimer: (t) => clearInterval(t) });
+    composerInput.addEventListener('focus', composerWatch.focus);
+    composerInput.addEventListener('blur', composerWatch.blur);
+  }
   // The shark's shape file (brief 7): checked strictly; a bad or missing file is shown and logged,
   // and the last good shape stays. shark-renderer.js draws it (startShark).
   if (window.ccSharkShape) {

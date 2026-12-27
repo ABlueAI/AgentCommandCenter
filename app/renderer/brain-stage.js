@@ -1485,6 +1485,18 @@
     };
   }
 
+  // S80 part 2c (b), Codex's P2 on #971: while Blue is in the message box, the Composer pane's state
+  // is read at focus and again every intervalMs until blur, so a pane that starts or restarts while
+  // he types enables Send without a click elsewhere (and one that stops disables it).
+  function watchWhileFocused(o) {
+    if (!o || typeof o.read !== 'function' || typeof o.setTimer !== 'function' || typeof o.clearTimer !== 'function') throw new Error('bad-watch');
+    const ms = Number.isFinite(o.intervalMs) && o.intervalMs > 0 ? o.intervalMs : 2000;
+    let timer = null;
+    const blur = () => { if (timer !== null) { o.clearTimer(timer); timer = null; } };
+    const focus = () => { o.read(); if (timer === null) timer = o.setTimer(() => o.read(), ms); };
+    return { focus, blur, watching: () => timer !== null };
+  }
+
   // Exactly Ctrl+F: no Shift, Alt or Meta.
   function isFindChord(e) {
     return !!e && e.ctrlKey === true && !e.shiftKey && !e.altKey && !e.metaKey && (e.key === 'f' || e.key === 'F' || e.code === 'KeyF');
@@ -1494,6 +1506,6 @@
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
-    SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow,
+    SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, watchWhileFocused,
   };
 });

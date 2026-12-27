@@ -1239,6 +1239,30 @@ function await_(...fns) { steps.push(...fns); }
     sN.setComposerState('running');
     assert(byId(hostN, 'makoMessageSend').disabled === true, 'without sendToComposer, Send stays disabled even if told the pane runs');
   }
+  process.stdout.write('\nS80 part 2c (b), Codex P2 on #971: the Composer state is read again while Blue is in the box\n');
+  {
+    const timers = new Map(); let nextId = 1; const reads = [];
+    const w = B.watchWhileFocused({ read: () => reads.push('r'), intervalMs: 2000,
+      setTimer: (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; }, clearTimer: (id) => timers.delete(id) });
+    eq(reads.length, 0, 'nothing is read before Blue goes to the box');
+    w.focus();
+    eq(reads.length, 1, 'focus reads the state at once');
+    assert(w.watching() && timers.size === 1 && [...timers.values()][0].ms === 2000, 'and keeps reading every 2 s while focused');
+    [...timers.values()][0].fn(); [...timers.values()][0].fn();
+    eq(reads.length, 3, 'a pane that reaches running while Blue types is seen on the next tick, with no blur and refocus');
+    w.focus();
+    eq(timers.size, 1, 'a second focus starts no second timer');
+    w.blur();
+    assert(!w.watching() && timers.size === 0, 'blur stops the reads');
+    w.blur();
+    assert(timers.size === 0, 'a second blur is harmless');
+    let threw = false; try { B.watchWhileFocused({ read: () => {} }); } catch (e) { threw = /bad-watch/.test(e.message); }
+    assert(threw, 'a watch with no timer functions refuses at build');
+    const app = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+    assert(/composerInput\.addEventListener\('focus', composerWatch\.focus\);/.test(app) && /composerInput\.addEventListener\('blur', composerWatch\.blur\);/.test(app),
+      'app.js wires the watch to the box\'s focus and blur');
+    assert(/watchWhileFocused\(\{ read: readComposerState, intervalMs: 2000,/.test(app), 'with readComposerState every 2 s');
+  }
   process.stdout.write('\nissue #873: with a measured stage, a row is packed inside it and its lines end on the nodes\n');
   {
     // Sizes as the browser would give them: a 526 x 404 stage field (1280 wide, right panel open)
