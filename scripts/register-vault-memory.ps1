@@ -121,9 +121,12 @@ function Get-MvHarvestRepos {
     catch { throw "The config already at $ConfigPath can't be read, so it isn't overwritten: fix it or delete it, then run this again." }
     if ($null -eq $old -or -not ($old.PSObject.Properties.Name -contains 'harvestRepos')) { return , @($script:MvDefaultHarvestRepos) }
     $saved = $old.harvestRepos
-    if ($null -eq $saved) { return , @() }
-    foreach ($r in @($saved)) {
-        if (-not ($r -is [string])) { throw "The config at $ConfigPath has a harvestRepos list that isn't a list of owner/name repositories, so it isn't overwritten: give the list with -HarvestRepo, or fix the config." }
+    # null, a bare string or a list with anything but names is refused, as the tidy's own loader
+    # (scripts/vault-memory.js, loadConfig) refuses it; an empty list stays empty.
+    $bad = "The config at $ConfigPath has a harvestRepos entry that isn't a list of owner/name repositories, so it isn't overwritten: give the list with -HarvestRepo, or fix the config."
+    if ($null -eq $saved -or -not ($saved -is [array])) { throw $bad }
+    foreach ($r in $saved) {
+        if (-not ($r -is [string])) { throw $bad }
     }
     return , @($saved)
 }

@@ -243,22 +243,34 @@ test('core: a supersedes list over several lines is read, and a form it can\'t r
   assert.equal(idx.supersededBy.get('task:a').key, 'task:b');
   assert.equal(idx.supersededBy.get('task:c').key, 'task:b');
   assert.doesNotMatch(core.renderHandoff(idx, '2026-12-03'), /Do A|Do C/, 'both superseded tasks drop off');
-  // Items at the key's own indent are a YAML block list too.
+  // Items at the key's own indent, "* " items, single quotes and Windows line ends are YAML too.
   assert.deepEqual(core.parseNote(b.text.replace(/^date: /m, 'supersedes:\n- task:a\ndate: ')).fields.supersedes, ['task:a']);
-  // Forms it can't read are reported by the note's path, never by what they hold, and change nothing.
-  for (const [form, why] of [
-    ['supersedes: [task:a, task:c]', 'unquoted list'],
-    ['supersedes: task:a, task:c', 'plain text'],
-    ['supersedes:\n  - task:a\n  - not a key', 'an item that is no task key'],
-    ['supersedes:', 'an empty key'],
+  const crlf = b.text.replace(/^date: /m, "supersedes:\n  * task:a\n  - 'task:c'\ndate: ").replace(/\n/g, '\r\n');
+  assert.deepEqual(core.parseNote(crlf).fields.supersedes, ['task:a', 'task:c']);
+  // An empty "supersedes:" is YAML's null: nothing replaced, and no problem.
+  const empty = core.indexNotes([{ path: a.path, text: a.text }, { path: b.path, text: b.text.replace(/^date: /m, 'supersedes:\ndate: ') }]);
+  assert.deepEqual([empty.problems, empty.supersededBy.size], [[], 0]);
+  // Forms it can't read are reported by the note's path, never by what they hold; only the keys it
+  // can read count.
+  for (const [form, why, struck] of [
+    ['supersedes: [task:a, task:c]', 'unquoted list', false],
+    ['supersedes: task:a, task:c', 'plain text', false],
+    ['supersedes:\n  - task:a\n  - not a key', 'an item that is no task key', true],
+    ['supersedes:\n  - ["task:c"]', 'a list as an item', false],
   ]) {
     const text = b.text.replace(/^date: /m, `${form}\ndate: `);
     const r = core.indexNotes([{ path: a.path, text: a.text }, { path: 'Mako/Projects/Mako/Tasks/x/new.md', text }]);
     assert.equal(r.notes.length, 2, why);
     assert.equal(r.problems.length, 1, why);
     assert.match(r.problems[0], /^Mako\/Projects\/Mako\/Tasks\/x\/new\.md: its "supersedes" list can't be read/, why);
-    assert.doesNotMatch(r.problems[0], /task:a|not a key/, `${why}: the value isn't echoed`);
+    assert.doesNotMatch(r.problems[0], /task:a|task:c|not a key/, `${why}: the value isn't echoed`);
+    assert.equal(r.supersededBy.has('task:a'), struck, `${why}: task:a is ${struck ? '' : 'not '}struck`);
+    if (struck) assert.equal(r.supersededBy.get('task:a').key, 'task:b', why);
   }
+  // The task key itself as a list is no key: the note is reported, never kept under an array key.
+  const listed = core.indexNotes([{ path: 'Mako/Projects/Mako/Tasks/x/listed.md', text: a.text.replace(/^mako-task: .*$/m, 'mako-task:\n  - task:a') }]);
+  assert.deepEqual([listed.notes.length, listed.problems.length], [0, 1]);
+  assert.match(listed.problems[0], /no valid "mako-task" key/);
   // A one-line JSON list, as the writer makes it, still reads with no problem.
   const one = core.buildNoteData({ title: 'New', task: 'b', project: 'Mako', date: '2026-12-02', supersedes: ['task:a'] });
   assert.deepEqual(core.indexNotes([{ path: one.path, text: one.text }]).problems, []);
@@ -1945,7 +1957,7 @@ test('sync: only text notes go to the vault repository; pictures, videos, briefs
   const remote = git(v.bare, 'ls-tree', '-r', '--name-only', 'main').split('\n');
   assert.deepEqual(remote.sort(), ['Mako/Shared/README.md', 'Mako/Shared/board.canvas', 'Mako/Shared/note.md', 'Mako/Topics/made-up-topic.md']);
   assert.equal(vm.isSyncedFile('Mako/Topics.md'), false);
-  assert.equal(vm.isSyncedFile('mako/topics.MD'), false, 'compared without case, as on Windows');
+  assert.equal(vm.isSyncedFile('Mako/topics.MD'), false, 'compared without case, as on Windows');
   assert.equal(vm.isSyncedFile('Mako/Topics/a.md'), true);
   assert.equal(vm.isSyncedFile('Mako/Shared/Topics.md'), true, 'only the index itself stays');
   for (const f of ['photo.JPG', 'clip.mp4']) assert.ok(fs.existsSync(path.join(shared, f)), `${f} stays on the PC`);
@@ -2113,6 +2125,7 @@ test('#808: folder links (junctions, so this runs on Windows too) are refused be
   // A linked folder under Mako/Shared, never committed: the sync refuses its files before staging.
   const linkedDir = tempDir('linked808');
   fs.writeFileSync(path.join(linkedDir, 'a.md'), 'from outside\n');
+  fs.writeFileSync(path.join(linkedDir, 'b.md'), 'from outside too\n');
   // A link without a note's extension: Git on Linux sees the link itself (not a note type, so it
   // is left on this PC); Git for Windows walks into the junction and lists Mako/Shared/L/a.md,
   // which the link guard refuses (App tests (Windows) on 8ed5322). Either way nothing reaches the
@@ -2121,8 +2134,8 @@ test('#808: folder links (junctions, so this runs on Windows too) are refused be
   const s0 = await run(['sync'], v);
   if (s0.code !== 0) {
     // The count and the link's own name only: the names of the files behind it stay unsaid.
-    assert.match(s0.err, /Refused to sync: 1 changed file\(s\) are or go through 1 link\(s\) \(Mako\/Shared\/L\)/);
-    assert.doesNotMatch(s0.err, /a\.md/);
+    assert.match(s0.err, /Refused to sync: 2 changed file\(s\) are or go through 1 link\(s\) \(Mako\/Shared\/L\)/);
+    assert.doesNotMatch(s0.err, /[ab]\.md/);
   }
   assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/L'), 'the link never reached the vault repository');
   assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/L/a.md'), 'nothing inside it did either');

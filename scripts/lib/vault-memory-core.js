@@ -74,7 +74,7 @@ function findSecretsInBuffer(buf) {
 // plug-ins are code), Git's own files change what is tracked and how, and the vault's AGENTS.md
 // and CLAUDE.md steer agents that work in it.
 // A vault file the sync carries: one of the vault's own files, or a text note under Mako/ outside
-// Mako/Briefs and Mako/Summaries. Folder names are compared without case, as Windows does.
+// Mako/Briefs and Mako/Summaries, and not Mako/Topics.md. Names are compared without case, as Windows does.
 function isSyncedFile(rel) {
   const p = String(rel).replace(/\\/g, '/');
   if (ROOT_FILES.includes(p)) return true;
@@ -169,8 +169,9 @@ function taskKey({ pr, task }) {
   return key;
 }
 
+// Only a string is a key: a front-matter list (["task:a"] reads as "task:a" through String) is not.
 function isKey(key) {
-  return KEY_RE.test(String(key));
+  return typeof key === 'string' && KEY_RE.test(key);
 }
 
 // A project's folder name: one path part, no "..", so a project folder is never inside another.
@@ -252,10 +253,13 @@ function headingName(line) {
   return null;
 }
 
-// One front-matter value: JSON when it parses (the writer's form), else the plain YAML text.
+// One front-matter value: JSON when it parses (the writer's form), else the plain YAML text, with
+// one pair of YAML single quotes taken off ('it''s' reads as it's).
 function scalar(raw) {
   const value = String(raw).trim();
-  try { return JSON.parse(value); } catch { return value; }
+  try { return JSON.parse(value); } catch { /* not JSON: a plain or single-quoted YAML scalar */ }
+  const sq = /^'([\s\S]*)'$/.exec(value);
+  return sq ? sq[1].replace(/''/g, "'") : value;
 }
 
 function parseNote(text) {
@@ -278,7 +282,8 @@ function parseNote(text) {
       if (raw === '') { fields[kv[1]] = []; list = kv[1]; blocks.add(kv[1]); continue; }
       fields[kv[1]] = scalar(raw);
     }
-    for (const k of blocks) if (fields[k].length === 0) fields[k] = '';
+    // A key given twice keeps its last value, which may no longer be the block's list.
+    for (const k of blocks) if (Array.isArray(fields[k]) && fields[k].length === 0) fields[k] = '';
   }
   const body = m ? src.slice(m[0].length) : src;
   const sections = {};
@@ -448,7 +453,8 @@ function link(path, label) {
 // A note's "supersedes" keys. A form that can't be read (not a list, or an item that is no task key)
 // is reported by the note's path, never by what it holds (vault text), and the readable keys are used.
 function supersedesOf(fields, notePath, problems) {
-  if (!Object.prototype.hasOwnProperty.call(fields, 'supersedes')) return [];
+  // An empty "supersedes:" is YAML's null: nothing replaced, not a problem.
+  if (!Object.prototype.hasOwnProperty.call(fields, 'supersedes') || fields.supersedes === '' || fields.supersedes === null) return [];
   const v = fields.supersedes;
   const list = Array.isArray(v) ? v : null;
   if (!list || list.some((k) => !isKey(k))) {
