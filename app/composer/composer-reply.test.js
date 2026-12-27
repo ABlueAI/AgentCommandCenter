@@ -173,6 +173,37 @@ test('an event log that refuses the record is named in Logs, and the reply is tr
   fs.rmSync(base, { recursive: true, force: true });
 });
 
+test('a refused reply is kept until the event log takes it, even when the next turn writes over the file (Codex P2 on c767262)', () => {
+  const { base, file } = tmpStart();
+  const logged = [];
+  let refuse = true;
+  const appended = [];
+  const w = createReplyWatch({ fs, file: () => file, append: (e) => { if (refuse) return { ok: false, reason: 'the event log is not open' }; appended.push(e.text); return { ok: true }; }, log: (l) => logged.push(l) });
+  hook.writeRecord(fs, file, { v: 1, at: '2026-12-26T12:00:01.000Z', state: 'text', message: 'first reply' });
+  assert.equal(w.check(), 'refused');
+  hook.writeRecord(fs, file, { v: 1, at: '2026-12-26T12:00:02.000Z', state: 'text', message: 'second reply' });
+  assert.equal(w.check(), 'refused', 'still refused: both wait');
+  refuse = false;
+  assert.equal(w.check(), 'appended');
+  assert.deepEqual(appended, ['first reply', 'second reply'], 'both replies reach the conversation, in order, once each');
+  assert.equal(w.check(), 'same');
+  assert.deepEqual(appended, ['first reply', 'second reply']);
+  assert.ok(!logged.some((l) => l.includes('first reply') || l.includes('second reply')), 'the reply\'s words never reach Logs');
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('an ended pane\'s last read says each reply still waiting is lost', () => {
+  const { base, file } = tmpStart();
+  const logged = [];
+  const w = createReplyWatch({ fs, file: () => file, append: () => ({ ok: false, reason: 'the event log is not open' }), log: (l) => logged.push(l) });
+  hook.writeRecord(fs, file, { v: 1, at: '2026-12-26T12:00:01.000Z', state: 'text', message: 'first reply' });
+  assert.equal(w.check(), 'refused');
+  hook.writeRecord(fs, file, { v: 1, at: '2026-12-26T12:00:02.000Z', state: 'text', message: 'second reply' });
+  assert.equal(w.ended(file), 'refused');
+  assert.equal(logged.filter((l) => /was lost/.test(l)).length, 2, 'both waiting replies are named as lost');
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
 test('a read that fails for a moment (EBUSY) is named once and tried again, so the real reply still arrives', () => {
   const { base, file } = tmpStart();
   const logged = [];
