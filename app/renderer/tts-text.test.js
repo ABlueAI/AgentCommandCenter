@@ -84,6 +84,13 @@ eq(speak('The book is by\nJ. R. Tolkien and it is long.'), ['The book is by J. R
 eq(speak('Take plan B. Then stop.'), ['Take plan B. Then stop.'],
   'a sentence ending in one capital letter runs into the next (the cost of keeping initials whole), and every word is spoken');
 eq(speak('Take plan b. Then stop.'), ['Take plan b.', 'Then stop.'], 'a lower-case single letter mid-text still ends a sentence');
+eq(speak('The book is by\nJ. R.\nTolkien'), ['The book is by J. R. Tolkien'], 'a wrapped line that ends at the second initial is still prose');
+eq(speak('The book is by\nJ. Smith and it is long.'), ['The book is by', 'J. Smith and it is long.'],
+  'a wrapped line starting with one initial is taken for a choice (the known cost; every word is spoken)');
+eq(speak('Use a flag (e.g. the dry run). E.g. this one.'), ['Use a flag (e.g. the dry run).', 'E.g. this one.'],
+  '"(e.g." and a capital "E.g." do not end the sentence either');
+eq(speak('Pick one: a. Merge now b. Wait'), ['Pick one: a.', 'Merge now b.', 'Wait'],
+  'a lettered list written on one line is spoken as before (only a choice at the start of a line counts)');
 eq(speak('e.g. this line\nwraps'), ['e.g. this line wraps'], 'a line starting with "e.g." is not taken for a lettered choice');
 
 process.stdout.write('\nno chunk passes the voice model\'s limit\n');

@@ -14,7 +14,7 @@
 // or a lettered one ("a." / "b)" / "(c)"), so each choice is its own spoken sentence. A line
 // starting with two capital initials ("J. R. Tolkien") is wrapped prose, not a choice.
 // En and em dashes are left out: wrapped prose can start a line with one ("— an aside").
-const LIST_MARK = /^\s*(?:[#•*\-]+\s|\d{1,3}[.)]\s|\(?[A-Za-z]\)\s|(?![A-Z]\.\s[A-Z]\.\s)[A-Za-z]\.\s)/;
+const LIST_MARK = /^\s*(?:[#•*\-]+\s|\d{1,3}[.)]\s|\(?[A-Za-z]\)\s|(?![A-Z]\.\s[A-Z]\.(?:\s|$))[A-Za-z]\.\s)/;
 const QUOTE = /^\s*>/;
 // The voice model reads at most 510 sound tokens of one call and drops the rest without a word
 // (vendor/kokoro.web.js truncates its input). A token is one phoneme, so the cap is on spoken
