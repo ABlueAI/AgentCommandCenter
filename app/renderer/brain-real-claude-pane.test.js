@@ -32,7 +32,7 @@ const ended = screen('claude-pane-turn-ended.txt');
 const working = screen('claude-pane-working.txt');
 {
   const raw = fs.readFileSync(path.join(__dirname, 'fixtures', 'claude-pane-turn-ended.txt'), 'utf8');
-  assert(/\? for shortcuts/.test(raw) && /^❯\u00a0$/m.test(raw), 'the turn-ended screen has Claude\'s input line ("❯" and a no-break space) and its footer');
+  assert(/\? for shortcuts/.test(raw) && /^❯\u00a0\r?$/m.test(raw), 'the turn-ended screen has Claude\'s input line ("❯" and a no-break space) and its footer');
   assert(/esc to interrupt/.test(fs.readFileSync(path.join(__dirname, 'fixtures', 'claude-pane-working.txt'), 'utf8')), 'the working screen has the working footer');
   assert(!/\/tmp\/|\/home\/|Users\\(?!example)/.test(raw), 'no real folder path in the fixture');
 }
@@ -93,6 +93,30 @@ process.stdout.write('\na finished pane stays finished when Claude\'s idle remin
   // A new turn clears the mark.
   const w3 = B.nextStatus(B.nextStatus(s2, { state: 'working' }), { state: 'attention' });
   assert(w3 && w3.afterEnd !== true, 'after working again, a new attention is a real one');
+  // Every other screen after the turn ended stays "Needs you" (review run 1).
+  const stays = (label, lines) => {
+    const x = B.buildTask(pane('x', 'attention', lines, { afterEnd: true }), NOW);
+    eq([x.state, x.word], ['needs', 'Needs you'], label);
+  };
+  stays('a shell or Codex pane with no Claude input line stays "Needs you"', ['PS C:\\demo> npm test', '12 passed']);
+  stays('a pane with nothing read stays "Needs you"', []);
+  stays('a "❯" line far above the bottom stays "Needs you"', ['❯\u00a0', 'a', 'b', 'c', 'd', 'e']);
+  stays('words typed in the input line stay "Needs you"', ['● Done.', '❯ half-typed words', '  ? for shortcuts']);
+  const seven = ['Pick one', '❯ 1. A', '  2. B', '  3. C', '  4. D', '  5. E', '  6. F', '  7. G'];
+  assert(B.readPrompt(seven) === null, 'a 7-option menu is one readPrompt refuses');
+  stays('so a menu readPrompt refuses, with its cursor row near the bottom, stays "Needs you"', seven);
+  stays('a menu split by description lines stays "Needs you"', ['Pick', '❯ 1. Option A', '    what A does', '  2. Option B', '    what B does']);
+  eq(B.latestLine(['Pick one', '❯ 1. A', '  2. B']), '2. B', 'a menu\'s cursor row is not Claude\'s input line for "Latest" either');
+  const fr = B.buildTask(pane('f', 'attention', ended.lines, { afterEnd: true, receiptOutcome: 'failed' }), NOW);
+  eq([fr.state, fr.word], ['ended', 'Failed'], 'a turn that ended with a failed receipt still says "Failed" after the reminder');
+  // A held pane stays held whatever the reminder does.
+  const h = B.buildTask(pane('h', 'attention', ended.lines, { afterEnd: true, held: true }), NOW);
+  eq(h.state, 'held', 'a held pane with the idle reminder shows "Held by Blue"');
+  // The time: the turn's end for the reminder; the attention's own time for a real menu.
+  const r = B.buildTask(pane('r', 'attention', ended.lines, { afterEnd: true, statusSince: NOW - MIN, afterEndSince: NOW - 3 * MIN }), NOW);
+  eq([r.since, r.waitingMin], [NOW - 3 * MIN, 3], 'the idle reminder keeps the turn\'s end as the pane\'s time');
+  const rm = B.buildTask(pane('rm', 'attention', menu, { afterEnd: true, statusSince: NOW - MIN, afterEndSince: NOW - 3 * MIN }), NOW);
+  eq([rm.since, rm.waitingMin], [NOW - MIN, 1], 'a real menu after the turn ended counts from when it came');
   // Repeated heartbeats of the same attention change nothing, so the mark and its time stay.
   eq(B.nextStatus(s2, { state: 'attention' }), null, 'the same attention again: no change');
 }
@@ -102,6 +126,8 @@ process.stdout.write('\nthe app passes the mark to the brain tab\n');
   const app = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
   assert(/afterEnd: next\.afterEnd === true/.test(app) && /afterEndFrom: next\.afterEndFrom/.test(app), 'app.js stores afterEnd and where it came from with the pane\'s status');
   assert(/afterEnd: !!\(s && s\.afterEnd\)/.test(app) && /afterEndFrom: s && s\.afterEndFrom/.test(app), 'and brainInput hands them to buildTask');
+  assert(/const afterEndSince = next\.afterEnd === true && prev && typeof prev\.since === 'number' \? prev\.since : null;/.test(app)
+    && /afterEndSince: s \? s\.afterEndSince : null/.test(app), 'the turn\'s end is stored with the mark and passed on');
 }
 
 process.stdout.write('\nno builders\' row code on the brain tab\'s conversation lines\n');

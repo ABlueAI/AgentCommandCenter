@@ -265,14 +265,17 @@
   // on · ? for shortcuts", "esc to interrupt") and the spinner line above it ("✻ Working…",
   // "✻ Churned for 0s · done"). The input line counts only near the bottom, so a "❯" line further
   // up (Blue's own prompt as Claude echoes it, or a shell's output) stays output.
-  const CLAUDE_INPUT = /^❯(?:\s|$)/;
+  // A menu's cursor row ("❯ 1. Yes") uses the same glyph and column, so an option row is not it.
+  const CLAUDE_INPUT = /^❯(?![\s\u00a0]*[1-9][.)]\s)(?:\s|$)/;
+  const CLAUDE_EMPTY_INPUT = /^❯[\s\u00a0]*$/;
   const CLAUDE_INPUT_NEAR_BOTTOM = 4; // at most this many lines under it: the footer, typed lines
   const CLAUDE_STATUS = /^[✻✶✳✢✽·*]\s/;
   const CLAUDE_BULLET = /^[●⏺]\s+/;
-  function claudeInputAt(lines) {
+  function claudeInputAt(lines, re) {
     const all = Array.isArray(lines) ? lines : [];
+    const pattern = re || CLAUDE_INPUT;
     for (let i = all.length - 1; i >= 0 && all.length - 1 - i <= CLAUDE_INPUT_NEAR_BOTTOM; i--) {
-      if (typeof all[i] === 'string' && CLAUDE_INPUT.test(all[i])) return i;
+      if (typeof all[i] === 'string' && pattern.test(all[i])) return i;
     }
     return -1;
   }
@@ -307,8 +310,9 @@
    *   whose turn hasn't ended, keeps the pane status's own word, so a receipt from an earlier turn
    *   can't mark a pane that is working again.
    * afterEnd, afterEndFrom: nextStatus's mark that this attention came straight after a turn
-   *   ended (or on an idle pane). With no menu on screen and Claude's input line at the bottom, it
-   *   is Claude Code's idle reminder: the pane keeps "Turn ended" (or "Queued"), never "Needs you".
+   *   ended (or on an idle pane). With no menu on screen and Claude's EMPTY input line at the
+   *   bottom, it is Claude Code's idle reminder: the pane keeps "Turn ended" (or "Queued"), and
+   *   afterEndSince (the turn's end, when the app knows it) as its time, never "Needs you".
    * Returns null for an exited pane (it leaves the stage) or input without an id.
    */
   function buildTask(input, now) {
@@ -347,9 +351,14 @@
       task.prompt = readPrompt(lines, { truncated: p.linesTruncated === true });
       // A real question or permission prompt replaces Claude's input line with its menu, so a
       // menu on screen, or no input line at the bottom, still needs Blue.
-      if (!task.prompt && p.afterEnd === true && claudeInputAt(lines) >= 0) {
+      // Any other screen (a menu readPrompt refuses, typed words, no input line, nothing read)
+      // stays "Needs you".
+      if (!task.prompt && p.afterEnd === true && claudeInputAt(lines, CLAUDE_EMPTY_INPUT) >= 0) {
         state = p.afterEndFrom === 'idle' ? 'idle' : 'ended';
-        task.state = state; task.word = STATE_INFO[state].word; task.idleReminder = true;
+        task.state = state; task.word = STATE_INFO[state].word;
+        if (state === 'ended' && p.receiptOutcome === 'failed') { task.word = 'Failed'; task.receiptFailed = true; }
+        const endedAt = num(p.afterEndSince);
+        if (endedAt !== null) { task.since = endedAt; task.waitingMin = minutes(t - endedAt); }
       }
     }
     if (p.held === true && state !== 'needs') { task.state = 'held'; task.word = STATE_INFO.held.word; }
