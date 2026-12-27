@@ -226,6 +226,20 @@ function rig(o) {
     assert.equal(reads[0], '2026-12-24T12:00:00.000Z');
   });
 
+  await test('Esc alone doesn\'t move since: a stop just after the turn ended keeps its receipt (worker C item 6, part 4)', () => {
+    const r = storeRig({ state: 'ok', receipt: {} });
+    r.calls.noteLanePane('pty10', FIELDS);
+    r.calls.write('pty10', 'brief');
+    r.tick(7000);
+    assert.equal(r.calls.write('pty10', '\u001b').ok, true, 'the Esc itself still goes in');
+    r.calls.readReceipt('pty10');
+    assert.equal(r.reads[0].since, '2026-12-24T12:00:00.000Z', 'the turn still starts at the brief, not at the Esc');
+    r.tick(1000);
+    r.calls.write('pty10', '\u001b[200~next\u001b[201~');
+    r.calls.readReceipt('pty10');
+    assert.equal(r.reads[1].since, '2026-12-24T12:00:08.000Z', 'a write with text (a paste) starts a new turn');
+  });
+
   await test('readReceipt never reads a pane no lane started', () => {
     const r = storeRig({ state: 'ok', receipt: {} });
     assert.deepEqual(r.calls.readReceipt('pty99'), { state: 'none', why: 'no_receipt_file' });
