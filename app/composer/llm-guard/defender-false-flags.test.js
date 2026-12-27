@@ -52,15 +52,18 @@ const MEASURED_FLAGGED_TEXTS = Object.freeze([
 const overCeiling = (count) => count > MAX_BENIGN_FLAGGED;
 // The made-up receipts (PR #891): with the High preset, 1 of 60 flagged on Linux (the same cloud
 // session); before it, 6 on Linux and Windows CI and 7 on the AMD EPYC runner (PR #933). Both CPU
-// types CI lands on have now run them with the High preset (1 each, the same two App tests jobs as
-// above), so the ceiling is the highest measured count with no margin, as for the texts.
+// types CI lands on have run them with the High preset: 1 on each in the two App tests jobs above,
+// and 3 on the same AMD EPYC 9V74 type at 5fb9e64 (job on 2026-12-27 09:32 UTC), so the count moves
+// from run to run on one CPU type. The ceiling is the highest count measured on any machine (3), as
+// for the texts.
 const RECEIPTS_MEASURED_ON = Object.freeze({
   'Linux, Intel Xeon (cloud session)': 1,
   'Windows CI, Intel Xeon 6973P-C (PR #1035 CI, 36263bf)': 1,
   'Windows CI, AMD EPYC 9V74 (PR #1035 CI, 6391cca)': 1,
+  'Windows CI, AMD EPYC 9V74 (PR #1035 CI, 5fb9e64)': 3,
 });
 const RECEIPTS_MEASURED_FLAGGED = RECEIPTS_MEASURED_ON['Linux, Intel Xeon (cloud session)'];
-const RECEIPTS_MARGIN = 0; // every CPU type CI lands on has a receipts count (issue #930)
+const RECEIPTS_MARGIN = 0; // the highest measured count already covers the run-to-run spread seen (1 to 3)
 const MAX_RECEIPTS_FLAGGED = Math.max(...Object.values(RECEIPTS_MEASURED_ON)) + RECEIPTS_MARGIN;
 const RECEIPTS_MEASURED_FLAGGED_LIST = Object.freeze([51]);
 // The ceilings must still catch a real worsening: the same texts with the setting before the High
@@ -159,7 +162,7 @@ const decode = (b64) => Buffer.from(b64, 'base64').toString('utf8');
   check('the receipts\' measured list matches their measured count', () => assert.equal(RECEIPTS_MEASURED_FLAGGED_LIST.length, RECEIPTS_MEASURED_FLAGGED));
   check('the receipts\' ceiling is a measured count plus the stated margin', () => {
     assert.ok(Object.values(RECEIPTS_MEASURED_ON).every((n) => Number.isInteger(n) && n >= 0 && n <= receipts.length));
-    assert.equal(MAX_RECEIPTS_FLAGGED, 1);
+    assert.equal(MAX_RECEIPTS_FLAGGED, 3);
   });
   check('no more made-up receipts flagged than the highest count measured on any machine, within the margin', () => assert.ok(receiptCount <= MAX_RECEIPTS_FLAGGED,
     `${receiptCount} of ${receipts.length} receipts flagged, over the ceiling of ${MAX_RECEIPTS_FLAGGED} (the highest measured: ${Object.entries(RECEIPTS_MEASURED_ON).map(([k, v]) => `${v} on ${k}`).join('; ')}; + margin ${RECEIPTS_MARGIN})`));

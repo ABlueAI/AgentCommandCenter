@@ -174,11 +174,12 @@ agree, 0 plain texts flagged and 8 of 49 injections missed (cases 11, 28, 36, 43
 59). The issue #930 log's "preset high" line on Windows CI's AMD EPYC runner gave 20 texts, 0 plain
 and 8 missed. So `defender-cases.test.js`'s floor drops from 53 to 52 agreeing, its plain-text limit
 tightens from 2 to 0, and `defender-false-flags.test.js`'s ceiling becomes 21 Mako texts (the
-highest measured) and 1 receipt (the highest measured, no margin). Both CPU types CI lands on then
-ran the child with the High preset on PR #1035 (verified: the App tests logs): Intel Xeon 6973P-C
-(job 160530446758, 36263bf) and AMD EPYC 9V74 (job 161036951457, 6391cca) each gave 21 texts, 1
-receipt, 52 of 60 agreeing, 0 plain and 8 missed, the same as Linux; so the receipts' margin of 2,
-kept until the AMD EPYC count was in, is gone. The ceilings' worsening check is now the old single-head setting, which flags 58
+highest measured) and 3 receipts (the highest measured). Both CPU types CI lands on ran the child
+with the High preset on PR #1035 (verified: the App tests logs): Intel Xeon 6973P-C (job
+160530446758, 36263bf) and AMD EPYC 9V74 (job 161036951457, 6391cca) each gave 21 texts, 1 receipt,
+52 of 60 agreeing, 0 plain and 8 missed, the same as Linux; a later run on the same AMD EPYC 9V74
+type (5fb9e64, 2026-12-27) gave 20 texts and 3 receipts, so the counts move from run to run on one
+CPU type, and the receipts' ceiling is that highest count, 3. The ceilings' worsening check is now the old single-head setting, which flags 58
 texts and 6 receipts. A better detector is a follow-up.
 
 ## How the conversion is checked
