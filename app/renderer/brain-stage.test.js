@@ -1222,6 +1222,59 @@ process.stdout.write('\nDOM: the right panel\'s Category state, after a "group b
   eq(opened, [], 'nothing opened a pane by itself');
 }
 
+process.stdout.write('\nIssue #878: Ctrl+F finds merges in the merged-work history (findMerges)\n');
+{
+  const iso = (days) => new Date(NOW - days * 86400000).toISOString();
+  const hist = { ok: true, total: 15, sessionCount: 2, sessions: [
+    { id: 'S62', count: 12, lastMergedAt: iso(1), merges: [
+      { number: 1050, title: 'S62: the brain tab shows the merged-work history', mergedAt: iso(1) },
+      { number: 123, title: 'S62: the store keeps each merge once', mergedAt: iso(2) },
+    ] },
+    { id: 'other', count: 3, lastMergedAt: iso(3), merges: [
+      { number: 12, title: 'Fix the harbour report', mergedAt: iso(3) },
+      { number: 1234, title: null, mergedAt: iso(4) },
+    ] },
+  ] };
+  const ids = (hits) => hits.map((m) => `${m.session}#${m.number}`);
+  eq(ids(B.findMerges(hist, 'merged-work')), ['S62#1050'], 'a word of a title finds that merge');
+  eq(ids(B.findMerges(hist, 'S62')), ['S62#1050', 'S62#123'], 'a plan session\'s name finds its merges, newest first');
+  eq(ids(B.findMerges(hist, '#12')), ['other#12'], '#12 finds PR 12 only, never #123 or #1234');
+  eq(ids(B.findMerges(hist, '1234')), ['other#1234'], 'a number alone finds that PR, a merge with no known title included');
+  eq(ids(B.findMerges(hist, 'store once')), ['S62#123'], 'every word must match');
+  eq(ids(B.findMerges(hist, 'HARBOUR')), ['other#12'], 'case does not matter');
+  eq(B.findMerges(hist, '   '), [], 'an empty query finds nothing');
+  eq(B.findMerges({ ok: false, reason: 'merge-history-invalid', total: 0, sessions: [] }, 'S62'), [], 'a history that could not be read finds nothing');
+  eq(B.findMerges(null, 'S62'), [], 'nor does one not read yet');
+  assert(/could not be searched \(merge-history-invalid\)/.test(B.mergeFindWords({ ok: false, reason: 'merge-history-invalid', total: 0, sessions: [] }, [], 0)), 'the find line names a history it could not search, never "no merge"');
+  assert(/newest merges are searched/.test(B.mergeFindWords(hist, [], 0)), 'with no merge found in a history cut to each session\'s newest, the line says only those were searched');
+
+  // In the running stage: a query no task matches opens the history at the merge it found.
+  const host = new Node('div');
+  const live = { pty1: pane('pty1', 'running', { title: 'Write the harbour report' }) };
+  const stage = B.createBrainStage({ doc, host, now: () => NOW, inFocus: F, readPane: (id) => live[id] || null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+  stage.update(Object.values(live));
+  const status = () => byId(host, 'makoStageFindStatus').textContent;
+  eq(stage.find('store'), [], 'no task matches "store" before the history is read');
+  eq(status(), 'No task matches. The merged-work history is not read yet.', 'and the line says the history was not searched');
+  stage.setHistory(hist);
+  eq(status(), 'No task matches. 1 merge found in the merged-work history; showing #123 S62: the store keeps each merge once (S62).', 'once the history is read, the line follows without a new keystroke');
+  eq(stage.find('store'), [], 'typing again still finds no task');
+  eq(byId(host, 'makoHistoryMore').getAttribute('aria-expanded'), 'true', 'the history opens');
+  const inner = byId(host, 'makoRightHistorySession');
+  assert(inner && inner.parentNode && inner.parentNode.attrs['data-session'] === 'S62', 'at the plan session that holds the merge');
+  const marked = inner.children.filter((n) => n.attrs['data-find-hit'] === 'true').map((n) => n.attrs['data-pr']);
+  eq(marked, ['123'], 'and only the found merge is marked');
+  eq(stage.state().findMergeHits, ['S62#123'], 'the stage keeps the merge it found');
+  // A query that finds a task and a merge: the task keeps the focus; the line counts the merge.
+  eq(stage.find('harbour'), ['pty1'], 'a task match comes first');
+  eq(status(), '1 found; showing Write the harbour report; also 1 merge in the merged-work history.', 'and the line also counts the merge');
+  eq(stage.state().focusId, 'pty1', 'the focus goes to the task, not the history');
+  stage.find('');
+  eq([status(), stage.state().findMergeHits], ['', []], 'clearing the box clears the merge marks too');
+  eq(stage.find('#999'), [], 'a PR no one merged');
+  assert(/^No task matches\. No merge matches either/.test(status()), 'says no merge matched, and that only the newest are searched');
+}
+
 process.stdout.write('\nDOM: an In-focus answer acts only on Blue\'s own click (#716, #714)\n');
 {
   const host = new Node('div');

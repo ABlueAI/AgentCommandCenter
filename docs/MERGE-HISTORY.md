@@ -2,7 +2,7 @@
 
 `app/merge-history.js` keeps one record per pull request merged into a repository's `main`, and
 builds the tree the brain tab's "Merged-work history" shows (docs/DESIGN-BRIEF-1.1.md: finished
-work "stays in the history and in Ctrl+F"). Ctrl+F doesn't search merges yet (issue #878). It is
+work "stays in the history and in Ctrl+F"), and the merges Ctrl+F finds (issue #878). It is
 data only: no IPC, no UI, and it starts no process; `app/brain-right.js` reads it for the brain tab.
 
 ## Where it lives
@@ -71,3 +71,12 @@ The brain tab's right panel shows it as "Merged-work history" (issue #878): fold
 merge and session; "Show by plan session" lists this repository's sessions newest first, and a
 session opens to its newest 10 merges. Each read sends at most 300 sessions (`HISTORY_SESSIONS` and
 `HISTORY_PER_SESSION` in app/brain-right.js); the counts cover all of them.
+
+Ctrl+F on the brain tab searches those merges too (issue #878; `findMerges` in
+app/renderer/brain-stage.js): a merge matches when every word of the query is in its PR number,
+title or plan session, and a word written `#N` matches PR N only. With no task match, the find
+line names the first merge found and the history opens at its plan session, with each found merge
+marked; with a task match, the task keeps the focus and the line counts the merges. It searches
+what the panel holds, each session's newest 10 merges, so an older merge isn't found, and a find
+that matches no merge in a cut history says so. A history not read yet, or one that couldn't be
+read, is named on the find line, never taken for "no merge".
