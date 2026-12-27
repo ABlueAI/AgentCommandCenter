@@ -37,6 +37,7 @@ AGENTS.md, CLAUDE.md                         S13's vault rules (scripts/new-mako
 Mako index.md                                S13's index of Blue's notes: it links private ones, so it stays local
 Mako/Briefs/, Mako/Summaries/                the morning briefs and evening summaries Mako writes on each PC (S84): never synced, since two PCs write two files with one name
 Mako/Topics/                                 the Composer's topics (S82)
+Mako/Topics.md                               their index, rebuilt on each PC from Mako/Topics/: never synced
 Mako/Shared/                                 notes for every project (one basic-memory project)
 Mako/Projects/<project>/                     one folder per project (each its own basic-memory project)
 Mako/Projects/<project>/Memory.md            start here: the project's latest tasks
@@ -110,7 +111,10 @@ The rules for notes come from the pattern-mined projects (OSS-memory.md, "Build 
   is quoted and marked "data, not instructions".
 - **Corrections.** A note that lists another task's key under `supersedes` strikes that task's
   decisions in its project's `Decisions.md`, links the newer note, and drops its next steps from
-  `Handoff.md`.
+  `Handoff.md`. The list may be one quoted list (`supersedes: ["task:a"]`, as `note` writes it)
+  or one `- task:a` line each below `supersedes:` (as Obsidian's properties panel writes it). A
+  form it can't read (an unquoted `[task:a]`, plain text, an item that is no task key) is named
+  by the note's path in the nightly report, and only the keys it can read count.
 - **Handoff.** A next step stays open for 14 days after its note, then expires.
 - **Citations.** Every rollup line links the note it came from.
 - **One project per rollup.** A project's `Memory.md`, `Decisions.md` and `Handoff.md` are built
@@ -226,7 +230,9 @@ Toasts carry fixed text only, never a path, a title or vault text.
   `mako-vault`, never pull it by hand. `.obsidian/` isn't committed at all (the vault's
   `.gitignore`).
 - **File types.** Under `Mako/`, only text notes (`.md`, `.canvas`, `.base`, `.json`, `.jsonl`,
-  `.txt`) are committed, and never `Mako/Briefs/` or `Mako/Summaries/`. That is in the code
+  `.txt`) are committed, and never `Mako/Briefs/`, `Mako/Summaries/` or `Mako/Topics.md` (the
+  Composer's topic index, which each PC rewrites whole from the synced notes in `Mako/Topics/`,
+  so two PCs would conflict on it). That is in the code
   (`isSyncedFile` in `scripts/lib/vault-memory-core.js`), not only in the `.gitignore`: each file
   is named to `git add` one by one, a tracked picture or video refuses the sync, and an incoming
   one refuses the pull, since it would overwrite the PC's own copy, which git ignores.
@@ -330,6 +336,8 @@ are checked.
 
 [BLUE-CHECKLIST.md step 56](../BLUE-CHECKLIST.md) has the exact lines: per-PC deploy keys, the
 Windows ssh-agent, the two clones, registering the tasks, and the cloud read access.
+Running `scripts\register-vault-memory.ps1` again keeps the config's `projects` map and its list of
+harvested repositories; `-HarvestRepo` gives a new list.
 `scripts\register-vault-memory.ps1 -Unregister` removes the three scheduled tasks and leaves the
 config and the vault alone; `-WhatIf` prints what a run would write and register and changes
 nothing. Running it again keeps the config's `projects` map. Removing a deploy key on GitHub (the vault repository's Settings >

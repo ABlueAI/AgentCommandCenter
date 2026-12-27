@@ -27,6 +27,9 @@ const SYNC_TYPES = ['.md', '.canvas', '.base', '.json', '.jsonl', '.txt'];
 // Mako writes a morning brief and an evening summary here on every PC that has a vault chosen
 // (app/main.js), so two PCs would make two different files with one name: they never sync.
 const UNSYNCED_DIRS = ['Mako/Briefs', 'Mako/Summaries'];
+// The Composer's topic index is rewritten whole from the topic notes on each PC (app/composer/topics.js),
+// so two PCs would conflict on it: it stays on each PC, and the notes under Mako/Topics/ sync.
+const UNSYNCED_FILES = ['Mako/Topics.md'];
 const PROJECT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 const HANDOFF_DAYS = 14;
@@ -78,6 +81,7 @@ function isSyncedFile(rel) {
   if (!p.startsWith(`${MAKO_DIR}/`)) return false;
   const low = p.toLowerCase();
   if (UNSYNCED_DIRS.some((d) => low === d.toLowerCase() || low.startsWith(`${d.toLowerCase()}/`))) return false;
+  if (UNSYNCED_FILES.some((f) => low === f.toLowerCase())) return false;
   const base = low.split('/').pop();
   const dot = base.lastIndexOf('.');
   return dot > 0 && SYNC_TYPES.includes(base.slice(dot));
@@ -248,18 +252,33 @@ function headingName(line) {
   return null;
 }
 
+// One front-matter value: JSON when it parses (the writer's form), else the plain YAML text.
+function scalar(raw) {
+  const value = String(raw).trim();
+  try { return JSON.parse(value); } catch { return value; }
+}
+
 function parseNote(text) {
   const src = String(text).replace(/^\ufeff/, '').replace(/\r\n/g, '\n');
   const m = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(src);
   const fields = {};
   if (m) {
+    const blocks = new Set();
+    let list = null; // the key whose YAML block list ("- item" lines below it) is being read
     for (const line of m[1].split('\n')) {
+      // bulletText reads "- item" in linear time (issue #1049); "* item" is a YAML item too.
+      const item = list ? bulletText(line) : null;
+      if (item !== null) { fields[list].push(scalar(item)); continue; }
+      list = null;
       const kv = /^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)$/.exec(line);
       if (!kv) continue;
-      let value = kv[2].trim();
-      try { value = JSON.parse(value); } catch { /* a plain YAML scalar: keep the text */ }
-      fields[kv[1]] = value;
+      const raw = kv[2].trim();
+      // A key with nothing after it starts a block list (Obsidian's properties panel writes lists so);
+      // with no items below, it stays an empty string.
+      if (raw === '') { fields[kv[1]] = []; list = kv[1]; blocks.add(kv[1]); continue; }
+      fields[kv[1]] = scalar(raw);
     }
+    for (const k of blocks) if (fields[k].length === 0) fields[k] = '';
   }
   const body = m ? src.slice(m[0].length) : src;
   const sections = {};
@@ -426,6 +445,18 @@ function link(path, label) {
   return `[[${target}|${String(label).replace(/[[\]|]/g, ' ')}]]`;
 }
 
+// A note's "supersedes" keys. A form that can't be read (not a list, or an item that is no task key)
+// is reported by the note's path, never by what it holds (vault text), and the readable keys are used.
+function supersedesOf(fields, notePath, problems) {
+  if (!Object.prototype.hasOwnProperty.call(fields, 'supersedes')) return [];
+  const v = fields.supersedes;
+  const list = Array.isArray(v) ? v : null;
+  if (!list || list.some((k) => !isKey(k))) {
+    problems.push(`${notePath}: its "supersedes" list can't be read, so ${list ? 'some of the tasks it replaces are' : 'no task it replaces is'} struck through; write each task key quoted in one list, ["task:<id>", "pr:<owner>/<repo>#<number>"], or one "- task:<id>" line each below "supersedes:"`);
+  }
+  return list ? list.filter(isKey) : [];
+}
+
 // Parse every task note; collect problems the nightly report shows instead of hiding them.
 function indexNotes(files) {
   const notes = [];
@@ -443,7 +474,7 @@ function indexNotes(files) {
       date: n.fields.date,
       title: cleanLine(n.fields.title || key, 160),
       status: n.fields.status,
-      supersedes: Array.isArray(n.fields.supersedes) ? n.fields.supersedes.filter(isKey) : [],
+      supersedes: supersedesOf(n.fields, f.path, problems),
       decisions: n.observations('decision'),
       next: n.observations('next'),
     };
@@ -571,7 +602,7 @@ function recall(files, query, limit = 10) {
 }
 
 module.exports = {
-  MAKO_DIR, SHARED_DIR, PROJECTS_DIR, SYSTEM_DIR, NIGHTLY_DIR, STATE_DIR, TIDY_STATE_FILE, ROOT_FILES, SYNC_TYPES, UNSYNCED_DIRS, isSyncedFile,
+  MAKO_DIR, SHARED_DIR, PROJECTS_DIR, SYSTEM_DIR, NIGHTLY_DIR, STATE_DIR, TIDY_STATE_FILE, ROOT_FILES, SYNC_TYPES, UNSYNCED_DIRS, UNSYNCED_FILES, isSyncedFile,
   HANDOFF_DAYS, MISSING_LOOKBACK_DAYS,
   isProject, projectFor, projectDir, tasksDir, memoryFile, decisionsFile, handoffFile,
   findSecrets, findSecretsInBuffer, isProtectedPath, stripComments, cleanLine, isDate, localDate, addDays, parsePrUrl, taskKey, isKey, notePath,
