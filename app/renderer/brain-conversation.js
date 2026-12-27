@@ -310,6 +310,9 @@
   function laneReady(card, row, started, again) {
     const own = stateOf(started, row.lane_id);
     if (own && !(again && own === 'approved')) return 'already-started';
+    // Tier 3 waits for Blue's safe phrase (decision A2; the core's tier_needs_phrase), and this card
+    // only ever sends "start", so it offers no Start the core would never accept.
+    if (row.tier === 3) return 'needs-phrase';
     if (row.blocked) return 'lane-conflict';
     if (!card.lane_check_ok) return 'lane-check-failed';
     // A lane Blue already approved counts as on its way: the core checks `after` again when the
@@ -339,9 +342,13 @@
     const room = MAX_AGENTS - running(card, started);
     if (room <= 0) return refuse('agent-cap');
     const ready = card.rows.filter((r) => !laneReady(card, r, started)).slice(0, room);
-    if (!ready.length) return refuse('nothing-to-start');
-    const waiting = card.rows.filter((r) => !stateOf(started, r.lane_id) && !ready.includes(r)).map((r) => r.lane_id);
-    return { ok: true, calls: ready.map((r) => ({ tool: 'start_pane', args: { plan_id: card.plan_id, lane_id: r.lane_id } })), waiting };
+    const open = card.rows.filter((r) => !stateOf(started, r.lane_id) && !ready.includes(r));
+    // phrase: the Tier 3 lanes left out because they need the safe phrase, named apart from the
+    // lanes that only wait for their turn.
+    const phrase = open.filter((r) => r.tier === 3).map((r) => r.lane_id);
+    if (!ready.length) return refuse(phrase.length && phrase.length === open.length ? 'needs-phrase' : 'nothing-to-start');
+    const waiting = open.filter((r) => r.tier !== 3).map((r) => r.lane_id);
+    return { ok: true, calls: ready.map((r) => ({ tool: 'start_pane', args: { plan_id: card.plan_id, lane_id: r.lane_id } })), waiting, phrase };
   }
 
   /**
@@ -423,6 +430,7 @@
     'waits-for-lane': 'This lane runs after another that hasn\'t finished.',
     'agent-cap': 'Three agents are already running for this task.',
     'nothing-to-start': 'No lane can start now.',
+    'needs-phrase': 'Tier 3: this lane waits for your safe phrase, and this card can\'t ask for it yet.',
     'not-blue': 'Only your own click acts on this card.',
     'not-wired': 'Not done: this button isn\'t connected to Mako yet (not-wired).',
     'handler-failed': 'Not done: Mako could not take it (handler-failed).',
@@ -487,7 +495,9 @@
       if (r.blocked) li.appendChild(h(doc, 'p', 'mk-meta mk-plan-blocked', `Blocked: ${r.blocked}`, { 'data-blocked': 'true' }));
       li.appendChild(h(doc, 'p', 'mk-meta mk-plan-state', st ? `State: ${st}` : (r.blocked ? 'State: blocked' : 'State: proposed')));
       const acts = h(doc, 'div', 'mk-card-actions');
-      if (!st || st === 'approved') {
+      if ((!st || st === 'approved') && r.tier === 3) {
+        acts.appendChild(h(doc, 'p', 'mk-meta mk-plan-phrase', 'Needs your safe phrase (Tier 3). This card can\'t ask for it yet, so it has no Start here.', { 'data-needs-phrase': 'true' }));
+      } else if (!st || st === 'approved') {
         const start = st
           ? h(doc, 'button', 'mk-btn', 'Start again', { type: 'button', 'data-action': 'start', 'data-lane': r.lane_id, title: 'Give this lane a fresh start: Mako uses a start up when the lane launches, and one given before a worker\'s report was read no longer counts. On a lane that is running or failed, it also lets the Composer\'s next brief to that lane through' })
           : h(doc, 'button', 'mk-btn mk-btn-primary', 'Start', { type: 'button', 'data-action': 'start', 'data-lane': r.lane_id });
@@ -520,7 +530,10 @@
       const res = startAllCalls(card, started);
       if (!res.ok) { say(refusalWords(res.reason)); return; }
       if (!callHandler('onStartAll', [res.calls], say)) return;
-      if (res.waiting.length) say(`Starting ${res.calls.length}; ${res.waiting.join(', ')} wait${res.waiting.length === 1 ? 's' : ''} for their turn.`);
+      const parts = [];
+      if (res.waiting.length) parts.push(`${res.waiting.join(', ')} wait${res.waiting.length === 1 ? 's' : ''} for their turn`);
+      if (res.phrase.length) parts.push(`${res.phrase.join(', ')} need${res.phrase.length === 1 ? 's' : ''} your safe phrase, which this card can't ask for yet`);
+      if (parts.length) say(`Starting ${res.calls.length}; ${parts.join('; ')}.`);
     });
     actions.appendChild(all);
     const why = h(doc, 'button', 'mk-btn', 'Why?', { type: 'button', 'data-action': 'why' });

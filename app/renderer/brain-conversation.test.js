@@ -377,6 +377,34 @@ process.stdout.write('\nDOM: the plan card\n');
   eq(bel.all((n) => n.attrs['data-lane-check'] === 'failed').length, 1, 'the lane check line says it did not pass');
 }
 
+process.stdout.write('\nDOM: a Tier 3 lane waits for the safe phrase, which this card cannot ask for\n');
+{
+  // The core refuses a Tier 3 start without the safe phrase (tier_needs_phrase), and the card only
+  // ever sends "start": so a Tier 3 lane gets no Start (or Start again), and Start all skips it and
+  // says why, instead of drawing "approved" on a lane that can never start from here.
+  const t3 = clone(PLAN_IN); t3.lanes[1].tier = 3; delete t3.lanes[1].after;
+  const card = C.planCard(t3, PLAN_OUT).card;
+  eq(C.startCall(card, 'lane-2', {}).reason, 'needs-phrase', 'start on a Tier 3 lane is refused as needing the safe phrase');
+  eq(C.startCall(card, 'lane-2', { 'lane-2': 'approved' }).reason, 'needs-phrase', 'and so is Start again on one drawn approved');
+  const all = C.startAllCalls(card, {});
+  eq([all.calls.map((c) => c.args.lane_id), all.waiting, all.phrase], [['lane-1'], [], ['lane-2']], 'start all skips a Tier 3 lane and names it apart from the lanes that wait');
+  eq(C.startAllCalls(card, { 'lane-1': 'running' }).reason, 'needs-phrase', 'with only Tier 3 lanes left, start all says they need the phrase');
+  const calls = [];
+  const el = C.renderPlanCard(doc, card, { onStart: (id, c) => calls.push(['start', id, c]), onStartAll: (c) => calls.push(['all', c]) }, {});
+  eq(el.all((n) => n.attrs['data-action'] === 'start').map((n) => n.attrs['data-lane']), ['lane-1'], 'only the Tier 1 lane has a Start');
+  const note = el.all((n) => n.attrs['data-needs-phrase'] === 'true');
+  eq(note.length, 1, 'the Tier 3 lane shows one line in place of its Start');
+  assert(/safe phrase/.test(note[0].textContent) && /can.t ask for it/.test(note[0].textContent), 'which says it needs the safe phrase and that this card can\'t ask for it');
+  eq(el.all((n) => n.attrs['data-action'] === 'edit').map((n) => n.attrs['data-lane']), ['lane-1', 'lane-2'], 'Edit stays on both lanes');
+  const status = el.all((n) => n.attrs['data-plan-status'] !== undefined)[0];
+  el.all((n) => n.attrs['data-action'] === 'startAll')[0].fire('click', TRUSTED);
+  eq(calls[0], ['all', [{ tool: 'start_pane', args: { plan_id: 'plan-1', lane_id: 'lane-1' } }]], 'Start all asks only for the Tier 1 lane');
+  assert(/lane-2 needs your safe phrase/.test(status.textContent), 'and names the Tier 3 lane it left out');
+  const approved = C.renderPlanCard(doc, card, {}, { 'lane-2': 'approved' });
+  eq(approved.all((n) => n.attrs['data-action'] === 'start').map((n) => n.attrs['data-lane']), ['lane-1'], 'an approved Tier 3 lane gets no Start again either');
+  eq(approved.all((n) => n.attrs['data-needs-phrase'] === 'true').length, 1, 'but the same line');
+}
+
 process.stdout.write('\nDOM: the plan card, every button and its handler\n');
 let planHandlerChecks = Promise.resolve();
 {

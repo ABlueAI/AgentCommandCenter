@@ -606,6 +606,9 @@ learns only when its `start_pane` passes), Edit and Why?'s question say "not-wir
 running or finished state isn't drawn on the card. The card doesn't see when an approval was used
 up, so "Start again" shows on every approved lane until lane state is drawn. Plans live for this run of Mako only; a card
 from before a restart can't exist, since the core no longer knows its plan.
+The card can't ask for the safe phrase yet, so a Tier 3 lane gets no Start or Start again: it shows
+"Needs your safe phrase (Tier 3)" in its place, and Start all leaves it out and names it
+(`needs-phrase`), since the core would refuse it as `tier_needs_phrase`.
 
 ## The stand-in server
 
