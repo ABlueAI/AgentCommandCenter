@@ -6,7 +6,7 @@
 // strips in the six other tests got wrong on `main` 33c16df.
 
 const assert = require('node:assert/strict');
-const { stripComments, stripCssComments } = require('./strip-comments');
+const { stripComments, stripCssComments, stripNamed } = require('./strip-comments');
 
 let passed = 0;
 let failed = 0;
@@ -35,7 +35,9 @@ test('a comment opener inside a string, template or regex hides no code (the cas
   for (const opener of ["const globs = ['**/*.pem'];", 'const p = `Read(//**/${name})`;', 'const r = /^logs\\/*$/;',
     'const u = "https://x";', "const s = 'it\\'s /*';"]) {
     const src = `${opener}\nrequire('child_process');\n/* a later comment */\n`;
-    assert.match(stripComments(src), /require\('child_process'\)/, opener);
+    const out = stripComments(src);
+    assert.ok(out.startsWith(`${opener}\n`), `the line itself stays whole: ${opener}`);
+    assert.match(out, /require\('child_process'\)/, opener);
   }
   // renderer-csp.test.js cut a // inside a template (renderer/shark-renderer.js's shader text) to the line end.
   assert.equal(stripComments('const s = `a // b`; f();'), 'const s = `a // b`; f();');
@@ -58,7 +60,14 @@ test('the CSS strip keeps strings whole and blanks comments with their line brea
   // string can't swallow the rest of the file.
   assert.equal(stripCssComments("a { content: 'x\\\n/*'; } /* y */"), "a { content: 'x\\\n/*'; }        ");
   assert.equal(stripCssComments("a { content: 'x\n} /* y */ .b {}"), "a { content: 'x\n}         .b {}");
+  assert.equal(stripCssComments("a { content: 'x\\\r\n/*'; } /* y */"), "a { content: 'x\\\r\n/*'; }        ", 'a CRLF continuation too');
   assert.throws(() => stripCssComments('.a {}\n/* never closed'), /block comment is not closed \(line 2\)/);
+});
+
+test('stripNamed names the file in a refusal and passes the options on', () => {
+  assert.throws(() => stripNamed(stripComments, 'x(); /* open', 'renderer/a.js'), /^Error: renderer\/a\.js: stripComments: a block comment is not closed/);
+  assert.throws(() => stripNamed(stripCssComments, '/* open', 'styles.css'), /^Error: styles\.css: stripCssComments/);
+  assert.equal(stripNamed(stripComments, 'a(); /* c */', 'a.js', { block: 'space' }), 'a();  ');
 });
 
 process.stdout.write(`\nstrip-comments.test.js: ${passed} passed, ${failed} failed\n`);

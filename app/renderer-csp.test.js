@@ -9,7 +9,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { stripComments } = require('./test-helpers/strip-comments');
+const { stripComments, stripNamed } = require('./test-helpers/strip-comments');
 
 const RENDERER = path.join(__dirname, 'renderer');
 const INDEX = path.join(RENDERER, 'index.html');
@@ -153,7 +153,7 @@ function rendererFiles(dir, out = []) {
     // templates and regexes whole, so a "//" or "/*" inside one hides no use (#1011); the
     // createElement scan of vendor/ below needs no stripping.
     const text = file.endsWith('.js')
-      ? stripComments(raw)
+      ? stripNamed(stripComments, raw, path.relative(__dirname, file).replace(/\\/g, '/'))
       : stripHtmlComments(raw);
     const rel = path.relative(__dirname, file).replace(/\\/g, '/');
     if (/<(iframe|frame|object|embed|form|base)\b/i.test(text)) offenders.push(`${rel}: an <iframe>, <object>, <embed>, <form> or <base> element`);

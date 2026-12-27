@@ -15,6 +15,7 @@
 //          comment after code on its line and empties a line that is only a `//` comment.
 // stripCssComments(src) reads CSS: strings stay whole, block comments become spaces with their line
 // breaks kept, and an unclosed comment refuses.
+// stripNamed(strip, src, file, opts) runs either one and names the file in a refusal.
 
 // The JavaScript strip. A `/` starts a regex literal only where an operand is
 // expected (at the start, after an operator, an opening bracket, a comma, a semicolon or a keyword
@@ -141,7 +142,8 @@ function stripCssComments(src) {
     if (c === '"' || c === "'") {
       // A CSS string ends at its own quote, or at a line break that is not escaped (a bad string).
       let j = i + 1;
-      while (j < src.length && src[j] !== c && src[j] !== '\n') j += src[j] === '\\' ? 2 : 1;
+      // A backslash escapes the next character; before a CRLF line break it escapes both.
+      while (j < src.length && src[j] !== c && src[j] !== '\n') j += src[j] !== '\\' ? 1 : (src[j + 1] === '\r' && src[j + 2] === '\n' ? 3 : 2);
       const stop = Math.min(j + 1, src.length);
       out += src.slice(i, src[j] === c ? stop : j); i = src[j] === c ? stop : j; continue;
     }
@@ -155,4 +157,9 @@ function stripCssComments(src) {
   return out;
 }
 
-module.exports = { stripComments, stripCssComments };
+// The same, with the file named in a refusal, for a check that strips many files.
+function stripNamed(strip, src, file, opts) {
+  try { return strip(src, opts); } catch (e) { throw new Error(`${file}: ${e.message}`); }
+}
+
+module.exports = { stripComments, stripCssComments, stripNamed };
