@@ -1355,18 +1355,25 @@ you upgrade (step 8).
 - [x] **125. Make the agents' own Google account (D-180, D-189).** *Done 2026-12-26 on Blue's word:
   "google account created" (to his main chat, relayed by Mako main; not checked by an agent). Its
   address and password are not in this repository; Blue keeps the password and no agent asks for
-  it.* This is the separate Google account connected apps use instead of his own (D-180). A private
-  "Agent drafts" folder exists in its Drive (D-178; on his word, not checked by an agent).
+  it (as Mako main relayed it).* This is the separate Google account connected apps use instead of
+  his own (D-180). A private "Agent drafts" folder exists in its Drive (D-178; as Mako main
+  reported it, not checked by an agent).
 
 - [ ] **126. Link Google Drive in Claude with the agents' Google account (D-189).** **About 5
   minutes**, any time, in your normal browser, signed in to Claude.
-  - Open https://claude.ai/customize/connectors. **Stop if your own Google account is already
-    connected there** for Google Drive: tell an agent first, and don't link the agents' account on
-    top of it.
+  - Open https://claude.ai/customize/connectors (the address is from worker F's prompt, not
+    verified by an agent; if it doesn't open, use Settings > Connectors in claude.ai). **Stop if
+    your own Google account is already connected there** for Google Drive: tell an agent first,
+    and don't link the agents' account on top of it.
   - Otherwise connect Google Drive and, when Google asks which account, pick the agents' Google
     account (step 125), not your own. Approve only what the page asks for Drive.
-  - *Done when:* you tell an agent "drive linked". It ticks this with the date, on your word (an
-    agent can't see your connector settings).
+  - Then open https://claude.ai/code/routines and open each routine and scheduled worker (the
+    runner, the PR sweeper, the digest and workers A to F). Check that none lists Google Drive
+    among its connectors; if one does, remove it there. Only Mako's apps pane is meant to use
+    Drive, through its guard (D-152, D-178).
+  - *Done when:* you tell an agent "drive linked, no routine has Drive" (or which routine had it
+    and that you removed it). It ticks this with the date, on your word (an agent can't see your
+    connector or routine settings).
 
 ## From the Mako 1.1 decision sheet (2026-11-16)
 
