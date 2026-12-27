@@ -3429,10 +3429,10 @@ function requestAgentPrs(repo) {
   Promise.resolve(cc.agentPrs(repo)).then((res) => {
     const prs = res && res.ok === true && Array.isArray(res.prs) ? res.prs : null;
     if (prs) { agentPrsSeen.add(repo); if (agentPrsUnavailableFor === repo) agentPrsUnavailableFor = ''; }
-    // S18 Open PR names when the list it reads was read, since it can be minutes old.
-    if (prs && repo === state.repo) state.agentPrsReadAt = Date.now();
     else agentPrsUnavailableFor = repo;
     if (repo !== state.repo) return;
+    // S18 Open PR names when Mako last got this list (main's caches can make it older than that).
+    if (prs) state.agentPrsReadAt = Date.now();
     // Fix four, item 3: what main could not read (no gh, no git history, GitHub not readable) is one
     // plain line at the top of the agent list, not only in Logs.
     const note = res && typeof res.note === 'string' ? res.note.slice(0, 300) : '';
