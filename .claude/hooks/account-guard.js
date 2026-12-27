@@ -1250,13 +1250,15 @@ function classifySimpleCommand(words, depth, mode, work) {
   // honest `"$TOOL" pr create` gets the login check, and `"$X" push ...` has its destination checked.
   // It is also read as a shell's `-c` and as `eval`, whose scripts are checked as usual. The words
   // before the name (assignments, wrappers) are kept, so a push's environment is still read.
-  // `[` and `[[` (bash's test commands) are names bash never expands. Only the name's last part is
-  // tested: `"$HOME/bin/git"` runs git and gets git's own handling below (aliases, environment).
-  if (mode === 'bash' && prog !== '[' && prog !== '[[' && DYNAMIC_PROGRAM.test(prog)) {
-    work.dynamicPrograms++;
+  // `[` and `[[` (bash's test commands) are names bash never expands. A name whose last part is
+  // plain (`"$HOME/bin/git"`) gets that program's own handling below (aliases, environment), but
+  // still counts for the text scan, since an unquoted `$X/y` can split into other words.
+  const testWord = words[i] === '[' || words[i] === '[[';
+  if (mode === 'bash' && !testWord && DYNAMIC_PROGRAM.test(words[i])) work.dynamicPrograms++;
+  if (mode === 'bash' && !testWord && DYNAMIC_PROGRAM.test(prog)) {
     const before = words.slice(0, i);
     const as = (name) => classifySimpleCommand([...before, name, ...rest], depth, 'bash', work);
-    const hits = [as('gh'), as('bash'), as('eval')];
+    const hits = [as('gh'), as('bash'), as('eval'), as('pwsh')];
     if (rest[skipOptions(rest, 0, GIT_VALUE_OPTS)] === 'push') hits.push(as('git'));
     return pickHit(hits.filter(Boolean));
   }
@@ -1451,14 +1453,17 @@ const EXPANSION = /\$\{[^{}]*\}|\$\([^()]*\)|`[^`]*`|\$[A-Za-z_][A-Za-z0-9_]*|\$
 const STANDALONE_EXPANSION = new RegExp(`(^|[\\s;&|(])(["']?)(?:${EXPANSION.source})\\2(?=[\\s;&|)]|$)`, 'g');
 function expansionReadings(text, work) {
   charge(work, 3 * text.length);
-  // An expansion standing alone as a word (an option's value, `git -C "$D" push`) becomes one
-  // placeholder word first, so the readings keep the words around it in place.
-  const joined = text.replace(/\\\n/g, '').replace(STANDALONE_EXPANSION, '$1_');
+  // In the first two readings, an expansion standing alone as a word (an option's value,
+  // `git -C "$D" push`) becomes one placeholder word first, so the words around it keep their place.
+  // The third reading keeps them: it never removes an expansion, so `$(echo gh pr merge 5)` stays
+  // readable there.
+  const continued = text.replace(/\\\n/g, '');
+  const joined = continued.replace(STANDALONE_EXPANSION, '$1_');
   const unquoted = (t) => t.replace(/['"\\]/g, '');
   return [
     unquoted(joined.replace(EXPANSION, '').replace(/[{}[\],]/g, '')),
     unquoted(joined.replace(EXPANSION, ' ')),
-    unquoted(joined.replace(/[$`{}()[\],]/g, ' ')),
+    unquoted(continued.replace(/[$`{}()[\],]/g, ' ')),
   ];
 }
 

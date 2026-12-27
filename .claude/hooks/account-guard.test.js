@@ -1824,6 +1824,10 @@ assert(fs.existsSync(path.join(REPO_ROOT, '.claude', 'hooks', 'account-guard.js'
     ['bash -c \'"$G" pr merge 5\'; fi', 'gh pr merge'],
     ['eval \'$G pr create\'; fi', 'gh pr create'],
     ['sh -c \'g${x}h pr create\'; fi', 'gh pr create'],
+    ["X='gh pr merge 5 -t'; $X/y; fi", 'gh pr merge'],
+    ['$(echo gh pr merge 5); fi', 'gh pr merge'],
+    ['`echo gh pr merge 5`; fi', 'gh pr merge'],
+    ['$(echo pwsh) -c "\$a=\'pr\',\'create\'; gh @a"; fi', 'gh pr create (its words appear in the PowerShell script)'],
   ];
   for (const [cmd, want] of built) {
     assert(guard.findGuardedCommand(cmd) === want, `#855: ${JSON.stringify(cmd)} -> ${want}`);
