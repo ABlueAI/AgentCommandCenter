@@ -5,8 +5,12 @@ is suspended, locked or deleted. This repository is public: this file names logi
 secrets, keys, IDs or ticket contents.
 
 Background: GitHub suspended `ABlueAgent` around 2026-11-08 (cause unknown) and restored it after
-one appeal (PR #169's record of Blue's words; not verified here). The digest and the runner already
-point here when the account reads as lost (docs/RUNNER.md, "Failures still show"). This guide was
+one appeal (PR #169's record of Blue's words; not verified here). docs/RUNNER.md's digest and
+runner prompts point here when the account reads as lost ("Failures still show"), but the live
+evening digest still runs PR #166's older text, which has no account check, until BLUE-CHECKLIST.md
+step 50 applies the current one (docs/RUNNER.md, read back 2026-11-26). Until step 50 is ticked,
+don't wait for the digest's `AGENT ACCOUNT LOST` line: a failed write or the sign-in page (step 1)
+is the test. This guide was
 first written in PR #169, which Blue closed unmerged on 2026-12-26 and asked to have brought back,
 up to date, on its own: "#169: a new small PR with only the lost-account guide, brought up to date."
 
@@ -24,8 +28,10 @@ up to date, on its own: "#169: a new small PR with only the lost-account guide, 
 ## Steps
 
 1. **Confirm it is gone.** Read the account's permission from a login that isn't `ABlueAgent`
-   (the evening digest's own check, a read-only session as `ABlueAI`, or a pane acting as
-   `mako-agents[bot]`): a session acting as the lost account can't vouch for itself. The read is
+   (a read-only session as `ABlueAI`, a pane acting as `mako-agents[bot]`, or the evening digest's
+   check if the digest runs as one of those; which login it runs as isn't recorded, and if it runs
+   as `ABlueAgent` its read fails and it prints only "Agent account: not checked"): a session acting
+   as the lost account can't vouch for itself. The read is
    `gh api repos/ABlueAI/AgentCommandCenter/collaborators/ABlueAgent/permission --jq .permission`
    (a cloud session can't read `users/ABlueAgent`: it answers 403, verified by such a call on
    2026-12-26).
@@ -42,25 +48,29 @@ up to date, on its own: "#169: a new small PR with only the lost-account guide, 
      `ABlueAgent` write in the last 24 hours
      (`gh api "repos/ABlueAI/AgentCommandCenter/events?per_page=100"`) is only a hint: a quiet day or
      paused routines look the same, and one page of 100 events may not reach 24 hours back. The
-     digest leads with the LOST line only on the 404; on a suspension it may show only its
-     no-writes line, so a failed write as above is the test.
+     digest (once step 50 has applied its current prompt) leads with the LOST line only on the
+     404; on a suspension it may show only its no-writes line, so a failed write as above is the
+     test.
    - Any other answer, or a rate-limit or abuse-detection message, is not this runbook: stop GitHub
      writes, tell Blue (`NOT READY: GitHub rate limit` for a rate limit, AGENTS.md "Agent-account
      pacing"), and don't retry in a loop.
    - Blue can also open the account's sign-in page in a separate browser profile (never his everyday
      one, and never the Mako Firefox profile, hard rule 8) and see GitHub's suspended-account page.
-2. **Stop what depends on it.** On claude.ai/code/routines, first write down which routines are
+2. **Stop what depends on it.** Blue does this step himself, or Mako main does it when he asks it
+   to; an agent never pauses a routine on its own (docs/RUNNER.md, "Pause and resume (Blue's)"). On
+   claude.ai/code/routines, first write down which routines are
    on (the all-day runner may already be off), then pause the **Mako all-day runner**, the
    **Mako PR sweeper** and the scheduled cloud workers (**Mako worker A** to **F**; the six names
    are builder's reading from worker B's own routine, check them on the routines page), and read
    each back paused. Leave the **Mako evening digest** on: it only reads, and it reports
-   `NOT READY: AGENT ACCOUNT LOST, see runbook`. Mako main tells its build lanes and any other cloud
+   `NOT READY: AGENT ACCOUNT LOST, see runbook` once step 50 has applied its current prompt. Mako main tells its build lanes and any other cloud
    session acting as `ABlueAgent` to stop; Blue stops Mako agent panes that use its token. A session
    left running keeps failing against GitHub and can trip rate limits on whatever it still reaches.
 3. **Use the one ticket.** If a Support ticket about `ABlueAgent` is open, Blue replies in it. If
    none is, Blue files one appeal, once, from the account's sign-in page or GitHub Support. An agent
    never does this. Blue keeps the appeal's date with his own notes (never the ticket's ID or
-   contents): no PR can be opened while the account is down, and the date is a fact, not a decision.
+   contents): no PR can be opened as `ABlueAgent` while the account is down (step 4's replacement
+   PR, if it applies, comes from `mako-agents[bot]`), and the date is a fact, not a decision.
 4. **Leave open PRs as they are.** A PR opened by `ABlueAgent` stays open with its branch, but no
    session can act on it while the account is down. Nobody re-opens it as `ABlueAI` (hard rule 3).
    If the GitHub App `mako-agents` is wired for local panes by then (Blue said on 2026-11-15 that it
