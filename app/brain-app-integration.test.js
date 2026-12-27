@@ -67,7 +67,7 @@ eq(S.convoImgs, 0, 'no element is made from a record\'s text');
 eq(S.convoXss, false, 'no script ran from a record\'s text');
 assert(convo[2] && /pane-a: no receipt/.test(convo[2].text), 'a missing receipt is shown');
 assert(convo[3] && /1 log record couldn't be read/.test(convo[3].text), 'a line the reader could not parse is counted, never dropped');
-assert(/^Shape B3 \(Heavy\) loaded/.test(S.sharkNote || ''), `the shark's shape file loads in the real app (got ${JSON.stringify(S.sharkNote)})`);
+assert(/^The shark is ready/.test(S.sharkNote || ''), `the shark's shape file loads in the real app (got ${JSON.stringify(S.sharkNote)})`);
 eq((S.paneIds || []).length, 3, 'three panes started');
 const nodes = S.nodes || [];
 eq(nodes.length, 3, 'one node per live pane');
@@ -124,6 +124,15 @@ eq(S.triesBefore, { stalled: false, word: 'Failed' }, 'issue #463: after 4 faile
 assert(S.triedOut && S.triedOut.stalled === true && S.triedOut.word === 'Stalled' && S.triedOut.state === 'needs', `issue #463: the fifth failed try in a row turns the pane Stalled through the real stall watch (got ${JSON.stringify(S.triedOut)})`);
 assert(S.triedOut && S.triedOut.silentMs < 60000, 'issue #463: it was still printing output, so the 20-minute silence did not do it');
 eq(S.triesCleared, { stalled: false }, 'issue #463: a turn that ends normally clears the count, so working again is not Stalled');
+// Queue item 5: a heartbeat that repeats a pane's status redraws nothing; a change while the brain
+// tab is hidden marks it out of date and redraws once when it is shown; a burst joins into one.
+assert(S.repeatHeartbeats && S.repeatHeartbeats.n <= 1, `30 heartbeats repeating 3 panes' status, tab showing: no redraw from them (at most one, the 5-second timer's; main 60eff54 measured 30 redraws reading 240 screen rows) (got ${JSON.stringify(S.repeatHeartbeats)})`);
+assert(S.hiddenChanges && S.hiddenChanges.n === 0 && S.hiddenChanges.stale === true, `heartbeats and a status change while the brain tab is hidden: no redraw, the stage marked out of date (got ${JSON.stringify(S.hiddenChanges)})`);
+assert(S.shownAgain && S.shownAgain.n >= 1 && S.shownAgain.n <= 2 && S.shownAgain.state === 'turn ended' && S.shownAgain.stale === false, `showing the tab again redraws it with the change made while hidden (got ${JSON.stringify(S.shownAgain)})`);
+assert(S.burst && S.burst.n >= 1 && S.burst.n <= 2 && S.burst.states.every((x) => x === 'working'), `three status changes sent together join into one or two redraws and all show (got ${JSON.stringify(S.burst)})`);
+assert(S.windowHidden && S.windowHidden.n === 0 && S.windowHidden.stale === true, `a change while the window is hidden: no redraw, the stage marked out of date (got ${JSON.stringify(S.windowHidden)})`);
+assert(S.windowShown && S.windowShown.n === 1 && S.windowShown.state === 'turn ended' && S.windowShown.stale === false, `the window shown again redraws the stage once, with that change (got ${JSON.stringify(S.windowShown)})`);
+assert(typeof S.hiddenPaneLabel === 'string' && S.hiddenPaneLabel.length > 0 && (S.finishedLine || '').includes(S.hiddenPaneLabel), `a pane opened and closed while the brain tab is hidden is in its finished line (got ${JSON.stringify({ label: S.hiddenPaneLabel, line: S.finishedLine })})`);
 eq(S.afterOpenTab, 'control', 'Open pane goes to the control room');
 eq([S.viewBeforeOpen, S.viewAfterOpen], ['logs', 'terminals'], 'and to its Terminals view, even when the control room was left on Logs');
 
@@ -150,6 +159,15 @@ if (windowLive && S.reducedMotion === true) {
 }
 eq(S.sharkFramesHidden, 0, 'on another tab it draws nothing');
 eq(S.sharkRunningHidden, false, 'and its clock is stopped');
+// Issue #906, with motion forced on (emulated) so the clock is running when main says "away".
+eq(S.awayMotionOn, true, 'issue #906: motion forced on (emulated) for the minimize check');
+if (windowLive) eq(S.sharkRunningBeforeAway, true, 'issue #906: with motion on, the clock runs before the minimize');
+eq(S.sharkFramesAway, 0, 'issue #906: with main saying the window is minimized, it draws nothing');
+eq(S.sharkRunningAway, false, 'issue #906: and its clock is stopped');
+if (windowLive) {
+  eq(S.sharkRunningBack, true, 'issue #906: restored, it runs again');
+  assert(S.sharkFramesBack >= 1, `issue #906: restored, it draws again (${S.sharkFramesBack} frames in 0.3 s)`);
+}
 eq(S.sharkPausedWithView, true, 'the stage\'s Pause freezes the shark too');
 eq(S.stillReduced, true, 'reduced motion forced on (emulated) for the resize check');
 if (windowLive) {
@@ -183,7 +201,7 @@ process.stdout.write('\nS82: "What Mako knows", Topics and the dispatch log\n');
     `a decision with its date (dated ${K.decisionDate}, today, so the real log's newer entries never push it off)`);
   assert(text.includes('Harness task note'), 'a session note');
   assert(text.includes('The harness unsure line'), '"What Mako is unsure of"');
-  assert((K.links || []).includes('Mako/Tasks/2026-12/2026-12-08 A-1 Harness task.md'), 'lines link their real files');
+  assert((K.links || []).includes('Mako/Projects/AgentCommandCenter/Tasks/2026-12/2026-12-08 A-1 Harness task.md'), 'lines link their real files');
   assert(/Notes\/Planted: the axolotl almanac/.test(K.searchText || ''), 'search finds the planted note');
   eq(K.opened, [`obsidian://open?path=${encodeURIComponent(K.plantedPath || '')}`], 'Open reaches main as Obsidian open-by-path for that file');
   eq([K.topicNote, K.topicIndex], [true, true], '"new topic" by phrase writes the topic note and the index');
@@ -203,6 +221,10 @@ process.stdout.write('\nthe stage view: hide the shark (the saved view, a pick, 
   eq(V.pickerAtStart, 'stars', 'the brain tab opens the picker on the saved view');
   eq(V.showAtStart, { shark: false, glow: false, stars: true }, 'and the drawing starts with the shark and the glow hidden');
   eq(V.showAfterPick, { shark: false, glow: true, stars: true }, 'a pick reaches the drawing at once');
+  eq(V.glowAtStart, { hot: '#40a8ff', deep: '#7a3cff', core: 0 }, 'the shark starts with the saved inner glow; 0% is core 0, the glow hidden');
+  eq(V.glowSetRunning, true, 'a glow set on the Settings page is taken');
+  eq(V.glowAfterSet, { hot: '#40a8ff', deep: '#7a3cff', core: 1.13 }, 'and reaches the running drawing at once (150% of Dusk\'s 0.75)');
+  eq(V.glowStatusRunning, '', 'with no "next starts it" note, since the shark is running');
   eq(V.savesAfterPick, [{ uiSharkView: 'glow' }], 'and is saved as uiSharkView');
   assert(V.failBanner && V.failBanner.hidden === false && /Could not save the stage view/.test(V.failBanner.text), `a failed save shows the save-error banner (got ${JSON.stringify(V.failBanner)})`);
   eq(V.failLog, true, 'and Logs say which setting failed');

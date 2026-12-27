@@ -94,6 +94,9 @@ const REFUSAL_CODES = {
   invalid_arguments: 'The call did not match its schema.',
   unknown_repo: 'The repository is not on the rail.',
   unknown_pane: 'No pane with that id belongs to this Composer.',
+  // Issue #851: the pane is still open, but typing into it failed (never reported as a missing pane). Not the event log's
+  // write_failed problem kind (event-log.js), which is a failed log append.
+  pty_write_failed: 'Mako could not type into the pane, which has not been seen to close; whether any of it reached the pane is not known.',
   unknown_plan: 'No plan or lane with that id.',
   thread_not_sendable: 'The pane is waiting on Blue; nothing is typed into it.',
   submit_not_confirmed: 'The brief was pasted but its submit was not confirmed after the retries.',
@@ -139,6 +142,7 @@ const Refusal = z.strictObject({
 
 const MAX_LANES = 8; // lanes run at most 3 at a time (the agent count, S77); more can queue
 const MAX_FILES_PER_LANE = 50;
+const MAX_ASSUMPTIONS = 10; // the plan card's assumptions list (S80, D-161)
 
 const Lane = z.strictObject({
   lane_id: Id,
@@ -165,6 +169,9 @@ const ProposePlanInput = z.strictObject({
   repo: RepoName,
   lanes: z.array(Lane).min(1).max(MAX_LANES),
   why: Text(1000).optional(), // the split's reason, shown by "Why?"
+  // S80 (D-161): what the plan takes for granted, one line each, shown on the plan card. Optional,
+  // so a plan with none is still valid; the card then says "No assumptions given".
+  assumptions: z.array(Text(300)).max(MAX_ASSUMPTIONS).optional(),
 });
 
 const LaneConflict = z.strictObject({
@@ -595,6 +602,7 @@ module.exports = {
   RECEIPT_MAX_BYTES,
   RECEIPT_FENCE,
   MAX_LANES,
+  MAX_ASSUMPTIONS,
   WAIT_MAX_SECONDS,
   schemas: {
     Id, SessionId, RepoName, RepoPath, Tier, Provider, Model, Effort, Certainty, PaneState,

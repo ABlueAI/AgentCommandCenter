@@ -496,10 +496,11 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
     const openEnd = appJs.indexOf('// ---- Dockview layout engine scripts', openStart);
     assert(openStart >= 0 && openEnd > openStart, 'the real openInAppTerminal production function is pinned');
     const productionOpen = appJs.slice(openStart, openEnd);
-    // S96: the apps pane takes main's apps-pane-open instead; every other launch still calls ptyStart.
+    // S96: the apps pane takes main's apps-pane-open instead, and #839: a Composer lane's pane takes
+    // cc.ptyStartLane; every other launch still calls ptyStart, so the proof starts at that call.
     const ptyStartAt = productionOpen.indexOf(': cc.ptyStart(id, {');
-    assert(/const startResult = appsPane\r?\n    \? cc\.appsPaneOpen\(id, \{ repo: appsPane\.repo, cols: term\.cols, rows: term\.rows \}\)\r?\n    : cc\.ptyStart\(id, \{/.test(productionOpen),
-      'S96: the one start call is the apps pane\'s open or the ordinary ptyStart, never both');
+    assert(/const startResult = appsPane\r?\n    \? cc\.appsPaneOpen\(id, \{ repo: appsPane\.repo, cols: term\.cols, rows: term\.rows \}\)\r?\n    : laneRequestId \? cc\.ptyStartLane\(id, laneRequestId, \{ cols: term\.cols, rows: term\.rows \}\)\r?\n    : cc\.ptyStart\(id, \{/.test(productionOpen),
+      'S96 and #839: the one start call is the apps pane\'s open, a lane\'s ptyStartLane or the ordinary ptyStart, never two');
     const settlementAt = productionOpen.indexOf('Promise.resolve(startResult).then(');
     const successGate = "if (res?.ok !== true || res.id !== id) { onStartFailed('unexpected-response', true); return; }";
     const successGateAt = productionOpen.indexOf(successGate, settlementAt);

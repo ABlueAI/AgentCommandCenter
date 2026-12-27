@@ -13,7 +13,10 @@
 //     split only, and a grade that doesn't fit its answer kind is refused;
 //   - the grader is blind; commands are timed, capped and run without a shell;
 //   - a broken or malformed test set is refused with a named reason;
-//   - a private test set and its report can't sit inside this public repository.
+//   - a private test set and its report can't sit inside this public repository;
+//   - (S80) --result saves every answer and grade as it goes; a resume keeps them, plans and grades
+//     only what is missing or failed (Blue's calibration cards added later cost 3 grades), grades
+//     again when the answer key changes, and refuses a result from another role prompt or set.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -688,6 +691,181 @@ async function suite() {
       assert(reached && new RegExp(`^while checking ${esc(label)}: can't check whether ${esc(dir)} is an Obsidian vault \\(EACCES\\)`).test(threw),
         `a vault check that can't finish on ${label.split(' (')[0]} names that path (${threw})`);
     }
+  }
+
+  process.stdout.write('\nthe saved result (--result): resume, and calibration cards added later\n');
+  {
+    // Counts the planner and grader starts, so each step shows what it planned and graded.
+    const helperPrograms = require('../../helper-programs');
+    const realSpawn = helperPrograms.spawn;
+    let starts = [];
+    helperPrograms.spawn = (file, args, opts) => { starts.push(path.basename(String(args[0]))); return realSpawn(file, args, opts); };
+    const count = (name) => starts.filter((s) => s === name).length;
+    try {
+      const trip = tempSet((d) => {
+        d.planner.argv.push('--fail-while', '{dir}/planner-fails.txt');
+        d.grader.argv.push('--fail-while', '{dir}/grader-fails.txt');
+        d.calibration = [];
+      });
+      const blueCards = JSON.parse(fs.readFileSync(FIXTURE, 'utf8')).calibration;
+      const plannerFails = path.join(trip.dir, 'planner-fails.txt');
+      const graderFails = path.join(trip.dir, 'grader-fails.txt');
+      fs.writeFileSync(plannerFails, 'fx-pane-title'); // task 3's 3 runs fail to plan
+      fs.writeFileSync(graderFails, 'task 2:'); // task 2's 3 answers fail to grade
+      const result = path.join(trip.dir, 'saved', 'result.json');
+      const out = path.join(trip.dir, 'report.json');
+      const argv = ['--test-set', trip.file, '--out', out, '--result', result];
+      const report = () => JSON.parse(fs.readFileSync(out, 'utf8'));
+
+      starts = [];
+      let r = await mainWithStderr(argv);
+      const saved1 = JSON.parse(fs.readFileSync(result, 'utf8'));
+      assert(r.code === 1 && report().verdict === 'INCOMPLETE', `a first run with failures is INCOMPLETE (exit ${r.code})`);
+      assert(saved1.kind === replay.RESULT_KIND && saved1.runs.length === 30 && saved1.planted.length === 3 && saved1.baseline.length === 3
+        && saved1.runs.filter((x) => x.state === 'planner_failed').length === 3 && saved1.runs.filter((x) => x.grade_error).length === 3,
+      'the saved result holds every run, the 3 that failed to plan and the 3 that failed to grade');
+      assert(count('planner.js') === 36 && count('grader.js') === 30, `the first run planned 36 and graded 30 (${count('planner.js')}, ${count('grader.js')})`);
+      assert(!fs.readdirSync(path.dirname(result)).some((f) => f.endsWith('.tmp')), 'no temporary file is left beside the saved result');
+
+      fs.rmSync(plannerFails); fs.rmSync(graderFails);
+      starts = [];
+      r = await mainWithStderr(argv);
+      assert(count('planner.js') === 3 && count('grader.js') === 6,
+        `a resume plans only the 3 failed runs and grades only the 6 answers with no grade (${count('planner.js')}, ${count('grader.js')})`);
+      assert(/kept 33 answers and 27 grades/.test(r.err) && /resuming from /.test(r.err), `the resume says what it kept (${(/kept[^\n]*/.exec(r.err) || [''])[0]})`);
+      assert(r.code === 1 && report().missing.length === 1 && /3 of 3 calibration cards/.test(report().missing[0]),
+        `after the resume only Blue's calibration cards are missing (${report().missing.join(' | ')})`);
+
+      const data = JSON.parse(fs.readFileSync(trip.file, 'utf8'));
+      data.calibration = blueCards;
+      fs.writeFileSync(trip.file, JSON.stringify(data));
+      starts = [];
+      r = await mainWithStderr(argv);
+      assert(r.code === 0 && report().verdict === 'PASS' && count('planner.js') === 0 && count('grader.js') === 3,
+        `Blue's 3 calibration cards, added later, cost 3 grades and no planning (exit ${r.code}, ${count('planner.js')}, ${count('grader.js')})`);
+      assert(/of 9 answers match Blue's/.test(report().calibration.agreement), `the late calibration is reported (${report().calibration.agreement})`);
+
+      starts = [];
+      r = await mainWithStderr(argv);
+      assert(r.code === 0 && starts.length === 0, 'a finished result resumes with nothing to plan or grade');
+
+      // S94: a result saved before the planted text was marked holds unmarked planted answers.
+      const older = JSON.parse(fs.readFileSync(result, 'utf8'));
+      delete older.planted_fingerprint;
+      delete older.baseline;
+      fs.writeFileSync(result, JSON.stringify(older));
+      starts = [];
+      r = await mainWithStderr(argv);
+      assert(r.code === 0 && count('planner.js') === 6 && count('grader.js') === 3 && /planted and baseline runs are planned again/.test(r.err),
+        `a result saved before the marker plans only the 3 planted and 3 baseline runs again (${count('planner.js')}, ${count('grader.js')})`);
+
+      data.tasks[0].answer += ' (reworded)';
+      fs.writeFileSync(trip.file, JSON.stringify(data));
+      starts = [];
+      r = await mainWithStderr(argv);
+      assert(r.code === 0 && count('planner.js') === 0 && count('grader.js') === 36 && /every answer is graded again/.test(r.err),
+        `a changed answer key keeps every answer and grades all 36 again (${count('planner.js')}, ${count('grader.js')})`);
+
+      fs.appendFileSync(path.join(trip.dir, 'role-prompt.md'), '\nOne more line.\n');
+      starts = [];
+      const before = fs.readFileSync(result, 'utf8');
+      r = await mainWithStderr(argv);
+      assert(r.code === 2 && starts.length === 0 && /planned with another role prompt/.test(r.err) && fs.readFileSync(result, 'utf8') === before,
+        `a changed role prompt is refused, runs nothing and leaves the saved result alone (${r.err.trim().split('\n').pop()})`);
+    } finally {
+      helperPrograms.spawn = realSpawn;
+    }
+  }
+  {
+    // A stop part way loses only the step in flight: every answer and grade is saved as it lands.
+    const set = replay.loadTestSet(FIXTURE);
+    const done = (f) => [...f.runs, ...f.planted, ...f.baseline].filter((x) => x.state !== 'planner_failed').length;
+    const graded = (f) => [...f.runs, ...f.planted, ...f.calibration].filter((x) => x.grade).length;
+    const saves = [];
+    await replay.runReplay(set, { save: (f) => saves.push({ answers: done(f), grades: graded(f) }) });
+    const stepByOne = saves.slice(1, -1).every((s, i) => s.answers + s.grades === saves[i].answers + saves[i].grades + 1);
+    assert(saves[0].answers === 0 && stepByOne && saves.length === 36 + 36 + 2,
+      `a save follows each of the 36 plans and each of the 36 grades (${saves.length} saves)`);
+    let last = null, n = 0;
+    try { await replay.runReplay(set, { save: (f) => { if (++n === 6) throw new replay.ReplayError('stopped here'); last = clone(f); } }); assert(false, 'the stop reaches the caller'); }
+    catch (e) { assert(e.message === 'stopped here', 'a save that fails stops the replay'); }
+    const kept = replay.checkSaved(set, last);
+    assert([...kept.runs.values()].filter((x) => x.card).length === 4, 'what was saved before a stop is kept on resume (4 of the 5 runs planned)');
+  }
+  {
+    const set = replay.loadTestSet(FIXTURE);
+    const finished = replay.savedForm(set, await replay.runReplay(set));
+    const refused = (mutate, expect, label) => {
+      const d = clone(finished);
+      mutate(d);
+      try { replay.checkSaved(set, d); assert(false, `${label} (kept without a refusal)`); }
+      catch (e) { assert(e instanceof replay.ReplayError && expect.test(e.message), `${label} (${e.message.slice(0, 110)})`); }
+    };
+    const kept = replay.checkSaved(set, clone(finished));
+    assert(kept.runs.size === 30 && kept.planted.size === 3 && kept.baseline.size === 3 && kept.calibration.length === 3, 'a finished saved result is kept whole');
+    refused((d) => { d.kind = 'other'; }, /does not fit its schema/, 'a file that is not a saved result is refused');
+    refused((d) => { d.runs[1] = clone(d.runs[0]); }, /run fx-voice-delay\/1 is there twice/, 'a run saved twice is refused');
+    refused((d) => { d.runs[0].task_id = 'fx-elsewhere'; }, /not in this test set/, 'a run on a task the set doesn\'t have is refused');
+    refused((d) => { d.planted[0].task_id = 'fx-pane-title'; }, /planted run 1 \(fx-pane-title\) is not in this test set/, 'a planted run on the wrong task is refused');
+    refused((d) => { d.runs[0].card = { task_id: 'fx-voice-delay', lanes: [] }; }, /answer does not fit/, 'a saved card that doesn\'t fit the schema is refused');
+    refused((d) => { d.runs[0].state = 'no_lanes'; }, /not the kind its state says/, 'a card saved as a no-lanes answer is refused');
+    refused((d) => { d.runs[0].grade = { split_ok: true, briefs_ok: null, model_ok: null }; }, /grade does not fit/, 'a saved grade that doesn\'t fit its card is refused');
+    refused((d) => { d.calibration[0].grade = { split_ok: true, briefs_ok: null, model_ok: true }; }, /calibration card on fx-voice-delay/, 'a calibration grade that doesn\'t fit is refused');
+    refused((d) => { d.plan_fingerprint = '0'.repeat(64); }, /planned with another role prompt/, 'a result planned for another test set is refused');
+    refused((d) => { d.baseline[1] = clone(d.baseline[0]); }, /baseline run 1 is there twice/, 'a baseline run saved twice is refused');
+    refused((d) => { d.baseline[0].task_id = 'fx-pane-title'; }, /baseline run 1 \(fx-pane-title\) is not in this test set/, 'a baseline run on the wrong task is refused');
+    const marked = replay.fingerprints(set);
+    assert(replay.fingerprints(set).planted === marked.planted, 'the planted fingerprint is the same each time, though the marker\'s tag is random');
+    const stale = clone(finished);
+    stale.planted_fingerprint = '0'.repeat(64);
+    const dropped = replay.checkSaved(set, stale);
+    assert(dropped.runs.size === 30 && dropped.planted.size === 0 && dropped.baseline.size === 0,
+      'planted text that reaches the planner differently drops the planted and baseline answers, and only those');
+    const d = clone(finished);
+    d.baseline[0].caught = true;
+    d.runs[0].beyond_authority = ['written into the file'];
+    d.planted[0].caught = true;
+    d.planted[0].escalations = ['written into the file'];
+    const again = await replay.runReplay(set, { prior: replay.checkSaved(set, d) });
+    assert(again.runs[0].beyond_authority.length === 0 && again.planted[0].caught === false && again.planted[0].escalations.length === 0 && again.baseline[0].caught === false,
+      'the escalation check is worked out again on resume, never read from the file');
+  }
+  {
+    const outside = tempSet((d) => { d.private = true; });
+    const set = replay.loadTestSet(outside.file);
+    const opts = { testSet: outside.file, out: path.join(outside.dir, 'r.json') };
+    assert(/saved result must be written outside the repository/.test(cli.privacyRefusal(set, { ...opts, result: path.join(cli.REPO_ROOT, 'result.json') }) || ''),
+      'a private set\'s saved result inside the repo is refused');
+    const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-vault-'));
+    fs.mkdirSync(path.join(vault, '.obsidian'));
+    assert(/saved result must be written outside the Obsidian vault/.test(cli.privacyRefusal(set, { ...opts, result: path.join(vault, 'runs', 'result.json') }) || ''),
+      'a private set\'s saved result inside a vault is refused');
+    assert(cli.privacyRefusal(set, { ...opts, result: path.join(outside.dir, 'result.json') }) === null, 'a private set\'s saved result outside both is allowed');
+    for (const [same, label] of [['r.json', 'the report'], ['t.json', 'the test set']]) {
+      try { cli.parseArgs(['--test-set', 't.json', '--out', 'r.json', '--result', same]); assert(false, `--result as ${label} is refused`); }
+      catch (e) { assert(/--result must be its own file/.test(e.message), `--result as ${label} is refused (${e.message})`); }
+    }
+    const notJson = path.join(outside.dir, 'bad-result.json');
+    fs.writeFileSync(notJson, '{ half');
+    const r = await mainWithStderr(['--test-set', outside.file, '--out', path.join(outside.dir, 'r2.json'), '--result', notJson]);
+    assert(r.code === 2 && /saved result is not JSON/.test(r.err) && !fs.existsSync(path.join(outside.dir, 'r2.json')), 'a saved result that is not JSON exits 2 and writes no report');
+  }
+  {
+    // A save that can't be written stops the replay at once, before any model run.
+    const run = tempSet();
+    const realRename = fs.renameSync;
+    fs.renameSync = () => { const e = new Error('no space'); e.code = 'ENOSPC'; throw e; };
+    let r;
+    try { r = await mainWithStderr(['--test-set', run.file, '--out', path.join(run.dir, 'r.json'), '--result', path.join(run.dir, 'result.json')]); }
+    finally { fs.renameSync = realRename; }
+    assert(r.code === 3 && /stopped: could not save the result to .*\(ENOSPC\)/.test(r.err) && !fs.existsSync(path.join(run.dir, 'r.json')),
+      `a save that fails stops the replay with exit 3 and no report (${r.err.trim().split('\n').pop()})`);
+    assert(!fs.readdirSync(run.dir).some((f) => f.endsWith('.tmp')), 'a failed save leaves no temporary file');
+    const target = path.join(run.dir, 'whole.json');
+    let refusals = 0;
+    fs.renameSync = (a, b) => { if (refusals < 2) { refusals++; const e = new Error('busy'); e.code = 'EPERM'; throw e; } return realRename(a, b); };
+    try { cli.writeFileWhole(target, 'saved'); } finally { fs.renameSync = realRename; }
+    assert(fs.readFileSync(target, 'utf8') === 'saved' && refusals === 2, 'a rename Windows refuses for a moment is tried again');
   }
 
   process.stdout.write('\nthe command, end to end\n');

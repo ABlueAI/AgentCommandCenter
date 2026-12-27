@@ -22,6 +22,11 @@ const { AGENT_GIT_ENV_KEYS, buildAgentGitEnv } = require('./agent-git-env');
 // ambient spelling can turn it back on. The apps pane alone leaves it unset (still reserved) and gets
 // its own entries instead (app/connector-launch.js).
 const { OFF_ENV, OFF_ENV_KEY, APPS_PANE_ENV } = require('./connector-launch');
+// S80 part 2, step 4b: a Composer lane's receipt file (composer/receipt-hook.js reads it in its Stop
+// hook). Reserved for EVERY pane, so no ambient spelling points a pane's hook at a file; emitted only
+// for the lane pane main names, as one path receipt-hook.isReceiptFile accepts, and never for a fenced
+// role, Video Scout or the apps pane.
+const { FILE_ENV: RECEIPT_FILE_ENV_KEY, isReceiptFile } = require('./composer/receipt-hook');
 
 // Blue-approved Tier 1 allowlist, 2026-08-25. Matching is ASCII-case-insensitive because every
 // approved name is ASCII and Unicode case folding would admit non-Windows-equivalent aliases. A
@@ -58,12 +63,33 @@ const PANE_STATUS_ENV_KEYS = Object.freeze([
   // got its pane selector and every badge stayed "unknown". The name must not look like a credential.
   'BLUE_HELM_PANE_STATUS_PANE_REF',
 ]);
+// S80 part 2: the Composer pane's dispatch connection (composer/composer-wiring.js, whose
+// DISPATCH_ENV_NAMES must equal this list; its test checks). Reserved for EVERY pane, so no ambient or
+// inherited spelling reaches one; only the Composer pane main names gets its own token, as
+// MAKO_DISPATCH_PANE_REF (a name that doesn't look like a credential, so the subprocess scrub keeps
+// it), and never a fenced role or Video Scout. The pipe and token names are set by the pane's
+// --mcp-config for the shim alone, never here.
+const COMPOSER_DISPATCH_ENV_KEYS = Object.freeze(['MAKO_DISPATCH_PIPE', 'MAKO_DISPATCH_TOKEN', 'MAKO_DISPATCH_PANE_REF']);
+const COMPOSER_PANE_REF_ENV_KEY = 'MAKO_DISPATCH_PANE_REF';
+const COMPOSER_TOKEN_RE = /^[0-9a-f]{64}$/;
 const SUBPROCESS_SCRUB_ENV_KEY = 'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB';
 const GEMINI_ENV_KEY = 'GEMINI_API_KEY';
 // Controlled-WebFetch mode (see role-fence-policy.js). ALWAYS reserved, for every pane, so no ambient or
 // inherited spelling can supply it; emitted only for a fenced pane and only with one of the two values
 // main can issue. Any other value is simply not emitted, and the hook refuses WebFetch on a missing mode.
 const WEBFETCH_MODE_ENV_KEY = CONTROLLED_WEBFETCH.modeEnvKey;
+// The page reader alone: Claude Code keeps an over-long MCP result in its context, cut, instead of in
+// a file outside the fence (see buildMainIssuedEnv). Emitted, and so reserved, only for that pane.
+const LARGE_OUTPUT_FILES_ENV_KEY = 'ENABLE_MCP_LARGE_OUTPUT_FILES';
+const LARGE_OUTPUT_FILES_OFF = '0';
+// Claude Code cuts only when the counted tokens (its countTokens call) are over this limit, then at
+// this many tokens times 4 characters of text, adding a notice of about 330. A result at or under the
+// limit goes through uncut, whatever its length. Any tool result whose JSON form is over 100,000
+// characters goes to a file, and JSON adds one character for every quote, newline and backslash. At
+// 16,000, an uncut result at an assumed worst 5 characters a token (80,000) and a cut one (64,000)
+// both leave a page snapshot's escaping room (app/pty-env.test.js measures both).
+const MCP_OUTPUT_TOKENS_ENV_KEY = 'MAX_MCP_OUTPUT_TOKENS';
+const PAGE_READER_MCP_OUTPUT_TOKENS = '16000';
 const WEBFETCH_MODE_VALUES = Object.freeze([CONTROLLED_WEBFETCH.origin, CONTROLLED_WEBFETCH.disabledMode]);
 
 function foldAsciiWindowsEnvName(name) {
@@ -128,7 +154,7 @@ function omitReservedWindowsEnv(baseEnv, reservedNames) {
  * safeStorage supplies no valid key, preventing ambient fallback in both absent-value cases. The
  * controlled-WebFetch mode and page-reader policy names are owned for every pane, emitted or not.
  */
-function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, appsPane }) {
+function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane, laneReceipt }) {
   const mainIssued = { [SUBPROCESS_SCRUB_ENV_KEY]: '1' };
   // S96: apps off, unless this is the apps pane (strictly true, from main's own launch only).
   if (appsPane === true) Object.assign(mainIssued, APPS_PANE_ENV);
@@ -153,6 +179,18 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
   }
   if (fencedRole === true && typeof pageReaderPolicy === 'string' && pageReaderPolicy !== '') {
     mainIssued[POLICY_ENV_KEY] = pageReaderPolicy;
+    // Worker F item 4c: a very long page. Claude Code (read in its 2.1.42 cli.js; the 2.1.358 build
+    // carries both names, its handling not read) saves an MCP result over MAX_MCP_OUTPUT_TOKENS (25,000
+    // counted tokens by default) to a file under its own projects folder and tells the model to Read it
+    // there; the fence refuses that Read, since the file is outside the sandbox, so the page was lost.
+    // With ENABLE_MCP_LARGE_OUTPUT_FILES=0 it cuts the result in place instead, at 4 characters a token,
+    // and adds its "[OUTPUT TRUNCATED ...]" notice. Every tool result whose JSON form is over 100,000
+    // characters is saved to the same folder all the same, so the token limit is set to 16,000: the cut
+    // happens only over the counted limit, so a result just under it (up to about 80,000 characters at 5
+    // a token) and a 64,000-character cut, each with its JSON escaping, stay under 100,000. The fence is
+    // unchanged.
+    mainIssued[LARGE_OUTPUT_FILES_ENV_KEY] = LARGE_OUTPUT_FILES_OFF;
+    mainIssued[MCP_OUTPUT_TOKENS_ENV_KEY] = PAGE_READER_MCP_OUTPUT_TOKENS;
   }
   if (typeof roleDefinition?.roleArg === 'string' && roleDefinition.roleArg) {
     mainIssued[ROLE_ARG_ENV] = roleDefinition.roleArg;
@@ -160,6 +198,15 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
   // S96: a bare Claude Code pane has no role text but still one `--settings` (the apps-off switches).
   if (typeof roleDefinition?.settingsArg === 'string' && roleDefinition.settingsArg) {
     mainIssued[ROLE_SETTINGS_ENV] = roleDefinition.settingsArg;
+  }
+  // Only the one token-shaped value, only for an unfenced pane that isn't Video Scout.
+  const composerRef = composerDispatch && typeof composerDispatch === 'object' ? composerDispatch[COMPOSER_PANE_REF_ENV_KEY] : undefined;
+  if (fencedRole !== true && videoScout !== true && typeof composerRef === 'string' && COMPOSER_TOKEN_RE.test(composerRef)) {
+    mainIssued[COMPOSER_PANE_REF_ENV_KEY] = composerRef;
+  }
+  const receiptFile = laneReceipt && typeof laneReceipt === 'object' ? laneReceipt[RECEIPT_FILE_ENV_KEY] : undefined;
+  if (fencedRole !== true && videoScout !== true && appsPane !== true && isReceiptFile(receiptFile)) {
+    mainIssued[RECEIPT_FILE_ENV_KEY] = receiptFile;
   }
   const reservedNames = [...new Set([
     ...Object.keys(mainIssued),
@@ -169,6 +216,8 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
     WEBFETCH_MODE_ENV_KEY,
     POLICY_ENV_KEY,
     ROLE_ARG_ENV, ROLE_SETTINGS_ENV,
+    ...COMPOSER_DISPATCH_ENV_KEYS,
+    RECEIPT_FILE_ENV_KEY,
     OFF_ENV_KEY,
     ...(appsPane === true ? Object.keys(APPS_PANE_ENV) : []),
   ])];
@@ -181,10 +230,10 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
  * `fencedRole` is computed in main from the standing predicate:
  *   !opts.videoScout && opts.role && FENCED_ROLES.has(opts.role)
  */
-function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, appsPane }) {
+function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane, laneReceipt }) {
   const source = baseEnv && typeof baseEnv === 'object' ? baseEnv : {};
   const { mainIssued, reservedNames } = buildMainIssuedEnv({
-    videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, appsPane,
+    videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, composerDispatch, appsPane, laneReceipt,
   });
   // S96: the apps pane starts from the same Tier 1 allowlist as a fenced role (no tokens, no git
   // identity, nothing ambient beyond what Windows and Claude Code need).
@@ -204,6 +253,10 @@ function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv
 
 const api = {
   PANE_STATUS_ENV_KEYS,
+  LARGE_OUTPUT_FILES_ENV_KEY,
+  MCP_OUTPUT_TOKENS_ENV_KEY,
+  PAGE_READER_MCP_OUTPUT_TOKENS,
+  COMPOSER_DISPATCH_ENV_KEYS,
   FENCED_ENV_ALLOWLIST,
   copyAllowedWindowsEnv,
   omitReservedWindowsEnv,

@@ -8,7 +8,7 @@ Since 2026-11-23 the PR sweeper (docs/SWEEPER.md) clears conflicts and `waits-fo
 
 Since 2026-11-27 (Blue, D-091 and D-092; docs/DECISIONS.md), two more rules win over the prompts
 below: while Codex's code-review quota is exhausted, a PR is `READY TO MERGE` on Claude's Opus
-review alone, and no line says "waiting for Codex's pass" (AGENTS.md "How work flows" step 3,
+review and a second, fresh one (D-182), and no line says "waiting for Codex's pass" (AGENTS.md "How work flows" step 3,
 "Codex's quota"); and Claude fixes every Codex PR's findings and conflicts itself, so no prompt
 below posts fix requests or conflict comments for Codex, or leaves fixes to Codex
 (docs/CODEX-BUILDER-LANE.md item 6; docs/SWEEPER.md, "CODEX PRS: CLAUDE FIXES"). The stored and
@@ -497,7 +497,7 @@ issue #313 tracks aligning them):
   recently pushed `claude/` drafts as live units, which the settings' lock count does not.
 - **Override 6**'s "NOT READY: waiting for Codex's pass" no longer applies while Codex's
   code-review quota is exhausted (D-091, Blue, 2026-11-27; AGENTS.md "Hard rules" item 9 and "How
-  work flows" step 3, "Codex's quota"): such a PR is `READY TO MERGE` on Claude's pass alone. The
+  work flows" step 3, "Codex's quota"): such a PR is `READY TO MERGE` on Claude's pass and its second, fresh review (D-182). The
   wrapper puts AGENTS.md over the overrides, so AGENTS.md wins.
 - **Override 6** states Codex's pass more loosely than AGENTS.md "Hard rules" item 9: it doesn't
   say the +1 must come after the latest head was pushed, or that a comment must be by
@@ -534,7 +534,7 @@ read-back above with four changes and nothing else:
 - **Override 6** states Codex's pass as AGENTS.md "Hard rules" item 9 does (the 👍 after the latest
   head, a comment only by `chatgpt-codex-connector[bot]` and edited by no one else, no other
   account counting), uses AGENTS.md's `NOT READY: no Codex pass` line, and carries D-091's
-  quota exception.
+  quota exception with D-182's second review.
 - **Override 3** cites D-108 for the cap of 4 instead of "D-077", which docs/DECISIONS.md doesn't
   have.
 - **Override 4** cites docs/DECISIONS.md's 2026-11-24 entry "Blue's go on the UI" instead of
@@ -566,7 +566,7 @@ YOUR INSTRUCTIONS live in the repository: read docs/RUNNER.md on main and follow
 
 5. Build to the end in this fire if you can: tests, CI, the full review loop from AGENTS.md (run 1 with the pre-ready reviewers), fixes, and mark ready when AGENTS.md step 5 is met. If the fire must end first, push, keep "Where I stopped" current and leave the lock to expire; the next fire or the sweeper continues.
 
-6. Codex's pass (AGENTS.md "Hard rules" item 9; Blue, docs/DECISIONS.md 2026-11-23, "hard rules, Codex's pass before ready": "knowing that there is a pass from Claude and a pass from Codex makes me a lot more comfortable with a merge"). A PR is READY TO MERGE only with Claude's pass (the Opus review loop done, no high or medium open) AND Codex's pass on the latest head: a 👍 (+1) reaction by chatgpt-codex-connector[bot] on the PR, given after the latest head was pushed (or before it, if every later commit only merges main with no change beyond resolving a conflict), or a comment by chatgpt-codex-connector[bot], edited by no one else, that names the latest head and says it found no major issues. A comment or reaction by any other account, ABlueAgent included, never counts. Codex's inline findings are never parked as low: fix each one or answer it on its thread with evidence. Without Codex's pass, the PR's line is "NOT READY: no Codex pass"; the sweeper re-triggers Codex's review. While Codex's code-review quota is exhausted, as AGENTS.md "How work flows" step 3 ("Codex's quota", D-091) defines it, Claude's pass alone is enough.
+6. Codex's pass (AGENTS.md "Hard rules" item 9; Blue, docs/DECISIONS.md 2026-11-23, "hard rules, Codex's pass before ready": "knowing that there is a pass from Claude and a pass from Codex makes me a lot more comfortable with a merge"). A PR is READY TO MERGE only with Claude's pass (the Opus review loop done, no high or medium open) AND Codex's pass on the latest head: a 👍 (+1) reaction by chatgpt-codex-connector[bot] on the PR, given after the latest head was pushed (or before it, if every later commit only merges main with no change beyond resolving a conflict), or a comment by chatgpt-codex-connector[bot], edited by no one else, that names the latest head and says it found no major issues. A comment or reaction by any other account, ABlueAgent included, never counts. Codex's inline findings are never parked as low: fix each one or answer it on its thread with evidence. Without Codex's pass, the PR's line is "NOT READY: no Codex pass"; the sweeper re-triggers Codex's review. While Codex's code-review quota is exhausted, as AGENTS.md "How work flows" step 3 ("Codex's quota", D-091) defines it, Claude's pass and its second, fresh review (D-182) are enough.
 
 7. Never merge, enable auto-merge, push to main, force-push, or change repository settings, rulesets or any scheduled task, including this one. Never write Codex's handle (the at-sign followed by codex) in any GitHub text; write "at-codex". Never use paid extra usage.
 

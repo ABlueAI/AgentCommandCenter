@@ -310,12 +310,25 @@
       sum.appendChild(h(doc, 'p', 'mk-meta', 'No evening summary yet. It is written at 22:00.'));
     }
     panel.appendChild(sum);
+    // This app's project folder in the vault (S48, D-169; issue #743): a folder not written yet or one
+    // that can't be read is said in words in both of the sections it feeds, never an empty list.
+    const proj = k.project || null;
+    const projNote = (host) => {
+      if (!proj || proj.state === 'ok') return;
+      if (proj.state === 'none') {
+        host.appendChild(h(doc, 'p', 'mk-meta', `No vault notes yet for ${str(proj.name, 64)}.`, { 'data-knows-project': 'none' }));
+      } else {
+        host.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `${proj.name ? `The vault notes for ${str(proj.name, 64)}` : "This project's vault notes"} can't be read (${str(proj.detail, 160)}).`, { 'data-knows-project': 'error' }));
+      }
+    };
     // Recent decisions
     const dec = section(doc, 'Recent decisions', 'decisions');
+    projNote(dec);
     dec.appendChild(list(doc, k.decisions.map((x) => line(doc, 'mk-knows-line', `${x.date} · ${x.text}`, x.link, handlers)), 'No decisions found.'));
     panel.appendChild(dec);
     // Recent session notes
     const ses = section(doc, 'Recent session notes', 'sessions');
+    projNote(ses);
     ses.appendChild(list(doc, k.sessions.map((x) => line(doc, 'mk-knows-line', `${x.date ? `${x.date} · ` : ''}${x.title}${x.status ? ` · ${x.status}` : ''}`, x.link, handlers)), 'No session notes yet.'));
     panel.appendChild(ses);
     // What Mako is unsure of

@@ -318,6 +318,21 @@ async function scenarioSettingsAndOldLayout() {
     out.sharkRefused = shell.setSharkFrameRate('90');
     out.sharkRateAfterRefusal = [shell.getState().sharkFrameRate, rateSel && rateSel.value];
     out.sharkRefusedStatus = document.getElementById('makoSharkStatus').textContent;
+    // The inner glow: Dusk's until Blue changes it; the real range and colour inputs set it.
+    const glowStrength = document.getElementById('makoSharkGlowStrength');
+    const glowHot = document.getElementById('makoSharkGlowHot');
+    out.glowBefore = shell.getState().sharkGlow;
+    out.glowInputs = [glowHot && glowHot.value, document.getElementById('makoSharkGlowDeep') && document.getElementById('makoSharkGlowDeep').value, glowStrength && glowStrength.value];
+    if (glowStrength) { glowStrength.value = '0'; glowStrength.dispatchEvent(new Event('input')); }
+    out.glowDragText = document.getElementById('makoSharkGlowStrengthText').textContent;
+    if (glowStrength) glowStrength.dispatchEvent(new Event('change'));
+    if (glowHot) { glowHot.value = '#40A8FF'; glowHot.dispatchEvent(new Event('change')); }
+    out.glowAfter = shell.getState().sharkGlow;
+    out.glowStatus = document.getElementById('makoSharkGlowStatus').textContent;
+    out.glowRefused = shell.setSharkGlow({ strength: 500 });
+    out.glowAfterRefusal = [shell.getState().sharkGlow.strength, glowStrength && glowStrength.value];
+    document.getElementById('makoSharkGlowReset').click();
+    out.glowAfterReset = shell.getState().sharkGlow;
     out.escPrevented = t.key('Escape');
     out.viewAfterEsc = t.root().view;
     out.focusAfterEsc = document.activeElement && document.activeElement.id;
@@ -623,6 +638,8 @@ async function scenarioPauseAll() {
     out.kills = ipc.kills.slice();
     out.banner = await run(`window.__t.shown('#makoPausedBanner')`);
     out.logged = await run(`window.__t.log().includes('Esc requested for 1 working pane(s)') && window.__t.log().includes('nothing killed')`);
+    // A pane waiting on Blue is named in Logs, not silently left alone (pause-all.js WAITING).
+    out.waitingLogged = await run(`window.__t.log().includes(${JSON.stringify('(1 waiting on you: ' + waiting + ')')})`);
     const before = ipc.ptyStart;
     const reservesBefore = ipc.reserves;
     await run(`(async () => { document.getElementById('newTermShell').click(); await window.__t.sleep(200); })()`);

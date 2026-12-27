@@ -15,7 +15,8 @@
 // (`--use-fake-device-for-media-stream`), so dictation's capture path runs on a machine with no
 // microphone. Mako's own permission handler (media-permission-policy.js) still decides the request.
 //
-// It also stands in for GitHub's public API in main (below), so no scenario reaches the real one.
+// It also stands in for GitHub's public API in main (below), so no scenario reaches the real one
+// (MAKO_E2E_GITHUB_PULLS: a fixture answer for one listing, when a scenario asks).
 //
 // Nothing in app/main.js knows about this file; it is only ever loaded from the command line.
 
@@ -36,8 +37,23 @@ function checkedDir(name) {
   return resolved;
 }
 
+function checkedFile(name) {
+  const v = process.env[name];
+  if (!path.isAbsolute(v)) throw new Error(`isolated-profile: ${name} must be an absolute path`);
+  const resolved = path.resolve(v);
+  if (!resolved.split(path.sep).some((part) => part.startsWith('mako-e2e-'))) {
+    throw new Error(`isolated-profile: ${name} is not inside a mako-e2e- temporary folder`);
+  }
+  let st;
+  try { st = fs.statSync(resolved); } catch { throw new Error(`isolated-profile: ${name} does not exist`); }
+  if (!st.isFile()) throw new Error(`isolated-profile: ${name} is not a file`);
+  return resolved;
+}
+
 const appData = checkedDir('MAKO_E2E_APPDATA');
 const home = checkedDir('MAKO_E2E_HOME');
+// Checked before anything is changed, like the two folders (S62's fixture, below).
+const pullsFile = process.env.MAKO_E2E_GITHUB_PULLS ? checkedFile('MAKO_E2E_GITHUB_PULLS') : null;
 app.setPath('appData', appData);
 app.setPath('home', home);
 // The stable copy keeps Electron's default userData, which Electron computed from the real appData
@@ -50,10 +66,29 @@ if (process.env.MAKO_E2E_SOFTWARE_GL === '1') app.commandLine.appendSwitch('enab
 // No scenario reads the real GitHub: main's public-API reads (the agent list's PR data without gh,
 // app/agent-prs-fallback.js) fail as "GitHub could not be reached", the same answer an offline PC
 // gets. Every other fetch is left as it is.
+//
+// One exception, only when a scenario asks for it: with MAKO_E2E_GITHUB_PULLS naming a JSON file
+// inside a mako-e2e- folder, the closed-PR listing of Mako's own repository
+// (`/repos/ABlueAI/AgentCommandCenter/pulls?state=closed...`, the one brain-right.js reads for
+// S62's merge history) is answered from that file, so the app records merges through its real
+// GitHub path (S62's restart check, review run 3 on #856). Every other api.github.com URL is
+// still refused. The file is read on each answer, and a file that can't be read or isn't a JSON
+// list fails the fetch, so a broken fixture shows as "GitHub: not read", never as an empty week.
+const PULLS_RE = /^https:\/\/api\.github\.com\/repos\/ABlueAI\/AgentCommandCenter\/pulls\?state=closed&/;
 {
   const realFetch = globalThis.fetch;
   globalThis.fetch = (url, opts) => {
-    if (/^https:\/\/api\.github\.com\//.test(String(url && url.url ? url.url : url))) return Promise.reject(new TypeError('mako-e2e: no network to api.github.com'));
+    const u = String(url && url.url ? url.url : url);
+    if (pullsFile && PULLS_RE.test(u)) {
+      try {
+        const data = JSON.parse(fs.readFileSync(pullsFile, 'utf8'));
+        if (!Array.isArray(data)) throw new Error('not a JSON list');
+        return Promise.resolve(new Response(JSON.stringify(data), { status: 200, headers: { 'content-type': 'application/json' } }));
+      } catch (e) {
+        return Promise.reject(new TypeError(`mako-e2e: the GitHub pulls fixture could not be read (${e.message})`));
+      }
+    }
+    if (/^https:\/\/api\.github\.com\//.test(u)) return Promise.reject(new TypeError('mako-e2e: no network to api.github.com'));
     return realFetch(url, opts);
   };
 }

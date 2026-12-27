@@ -35,6 +35,8 @@ process.stdout.write('\nKept equal to contracts.js\n');
   eq(C.PANE_STATES, list('PANE_STATES'), 'pane states match contracts.js');
   eq(C.EFFORTS, list('EFFORTS'), 'efforts match contracts.js');
   assert(new RegExp(`const MAX_LANES = ${C.MAX_LANES};`).test(src), 'MAX_LANES matches contracts.js');
+  assert(/const MAX_ASSUMPTIONS = 10;/.test(src) && /const MAX_ASSUMPTIONS = 10;/.test(fs.readFileSync(path.join(__dirname, 'brain-conversation.js'), 'utf8')), 'MAX_ASSUMPTIONS matches contracts.js');
+  assert(/assumptions: z\.array\(Text\(300\)\)/.test(src) && /const ASSUMPTION_MAX = 300;/.test(fs.readFileSync(path.join(__dirname, 'brain-conversation.js'), 'utf8')), 'an assumption\'s 300-character cap matches contracts.js');
   assert(new RegExp(`const CONTRACT_VERSION = ${C.CONTRACT_VERSION};`).test(src), 'the contract version matches contracts.js');
 }
 
@@ -108,6 +110,10 @@ process.stdout.write('\nNode marks: receipt unreadable, no receipt, long run (V4
   eq(C.markWords(m.get('p-c')), ['Receipt unreadable'], 'an unreadable receipt shows "Receipt unreadable"');
   const again = C.paneMarks(log.concat([ev(7, 40, { kind: 'state', pane_id: 'p-b', to: 'working' })]), T0 + 41 * MIN);
   eq(C.markWords(again.get('p-b')), [], 'a new turn clears the last turn\'s receipt mark');
+  // Worker C item 6 (2): a pane that starts again has no mark; with a run start, earlier records mark nothing.
+  eq(C.markWords(C.paneMarks(log.concat([ev(7, 40, { kind: 'state', pane_id: 'p-c', to: 'starting' })]), T0 + 41 * MIN).get('p-c')), [], 'a pane that starts again loses the last run\'s receipt mark');
+  eq(C.markWords(C.paneMarks(log, T0 + 95 * MIN, T0 + 25 * MIN).get('p-b')), [], 'records from before this run (its start passed in) mark nothing');
+  eq(C.markWords(C.paneMarks(log, T0 + 95 * MIN, T0 + 25 * MIN).get('p-c')), ['Receipt unreadable'], 'this run\'s records still mark');
   const stay = C.paneMarks([ev(1, 0, { kind: 'state', pane_id: 'p-a', to: 'working' }), ev(2, 50, { kind: 'state', pane_id: 'p-a', to: 'working' })], T0 + 91 * MIN);
   eq(C.markWords(stay.get('p-a')), ['Long run'], 'a repeated working report keeps the run\'s first start');
 
@@ -122,7 +128,7 @@ process.stdout.write('\nNode marks: receipt unreadable, no receipt, long run (V4
   // return (Long run depends on the clock), and a refused read clears them.
   const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
   const refresh = appSrc.slice(appSrc.indexOf('function brainConvoRefresh('));
-  const showAt = refresh.indexOf('brainMarksShow(conv, Array.isArray(res.paneRecords) ? res.paneRecords : records)');
+  const showAt = refresh.indexOf('brainMarksShow(conv, Array.isArray(res.paneRecords) ? res.paneRecords : records, Number.isFinite(res.marksSince) ? res.marksSince : undefined)');
   assert(showAt > 0 && showAt < refresh.indexOf('if (key === brainConvoKey) {'), 'brainConvoRefresh sets the marks before it skips an unchanged log');
   const refused = appSrc.slice(appSrc.indexOf('function brainConvoRefused('), appSrc.indexOf('function brainConvoRefresh('));
   assert(/brainStage\.setMarks\(new Map\(\)\)/.test(refused), 'a refused log read clears the marks');
@@ -306,6 +312,32 @@ class Node {
 const doc = { createElement: (tag) => new Node(tag) };
 const TRUSTED = { isTrusted: true, type: 'click' };
 const SYNTHETIC = { isTrusted: false, type: 'click' };
+
+process.stdout.write('\nThe plan card shows the plan\'s assumptions (S80, D-161)\n');
+{
+  const none = C.planCard(PLAN_IN, PLAN_OUT);
+  eq(none.ok && none.card.assumptions, [], 'a plan with no assumptions gives an empty list');
+  const ASM = ['The delay is in the renderer, not the driver.', 'Blue keeps Ctrl Space for push-to-talk.'];
+  const some = C.planCard(Object.assign(clone(PLAN_IN), { assumptions: ASM }), PLAN_OUT);
+  eq(some.ok && some.card.assumptions, ASM, 'a plan\'s assumptions reach the card in order');
+  for (const [label, bad] of [
+    ['not a list', 'one line'], ['an empty line', ['']], ['a blank line', ['   ']], ['a number', [7]],
+    ['a line over 300 characters', ['x'.repeat(301)]], ['11 lines', Array.from({ length: 11 }, (_, i) => `a${i}`)],
+  ]) {
+    eq(C.planCard(Object.assign(clone(PLAN_IN), { assumptions: bad }), PLAN_OUT), { ok: false, reason: 'plan-assumptions' }, `assumptions that are ${label} refuse the card, never a part of it`);
+  }
+  const blank = C.renderPlanCard(doc, none.card, {}, {});
+  const boxOf = (el) => el.all((n) => n.attrs['data-assumptions'] !== undefined)[0];
+  assert(boxOf(blank) && boxOf(blank).attrs['data-assumptions'] === '0', 'the card always has its assumptions section');
+  assert(/No assumptions given\./.test(boxOf(blank).textContent), 'with none, it says "No assumptions given", never an empty section');
+  eq(boxOf(blank).all((n) => n.tagName === 'LI').length, 0, 'and lists nothing');
+  const drawn = C.renderPlanCard(doc, some.card, {}, {});
+  eq(boxOf(drawn).all((n) => n.tagName === 'LI').map((n) => n.textContent), ASM, 'each assumption is drawn on its own line, in order');
+  assert(/^Assumptions:/.test(boxOf(drawn).textContent) && !/No assumptions given/.test(drawn.textContent), 'under the heading "Assumptions"');
+  eq(drawn.all((n) => n.attrs['data-lane'] !== undefined && n.tagName === 'LI').map((n) => n.attrs['data-lane']), ['lane-1', 'lane-2'], 'the lane rows are unchanged');
+  const evil = C.renderPlanCard(doc, C.planCard(Object.assign(clone(PLAN_IN), { assumptions: ['<img src=x onerror=alert(1)>'] }), PLAN_OUT).card, {}, {});
+  assert(evil.textContent.includes('<img src=x onerror=alert(1)>'), 'markup in an assumption is shown as text (textContent only)');
+}
 
 process.stdout.write('\nDOM: the plan card\n');
 {

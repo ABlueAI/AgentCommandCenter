@@ -496,8 +496,8 @@ async function main() {
     const re = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
     r.refuseWrites.delete(a);
     assert(pastes(r.writes.slice(tried)).some(([id]) => id === a), 'the retry\'s paste was really tried, and the pane refused it');
-    assert(refused(re, 'unknown_pane') && /write failed/.test(re.refusal.message) && !JSON.stringify(re).includes('IGNORE'), 'a retry whose paste fails is refused for the failed write, with none of the worker\'s words in the refusal');
-    assert(r.records().some((x) => x.kind === 'refusal' && x.tool === 'send_brief' && x.pane_id === a && x.code === 'unknown_pane'), 'the refusal is in the event log');
+    assert(refused(re, 'pty_write_failed') && /write failed/.test(re.refusal.message) && !JSON.stringify(re).includes('IGNORE'), 'a retry whose paste fails is refused for the failed write, with none of the worker\'s words in the refusal');
+    assert(r.records().some((x) => x.kind === 'refusal' && x.tool === 'send_brief' && x.pane_id === a && x.code === 'pty_write_failed'), 'the refusal is in the event log');
     assert(!r.events.some((e) => e.type === 'rebrief_sent' && e.pane_id === a), 'and is not counted as the one retry');
     assert(!r.events.some((e) => e.type !== 'held_words' && JSON.stringify(e).includes('IGNORE')) && !r.records().some((x) => x.kind !== 'receipt' && JSON.stringify(x).includes('IGNORE')),
       'no event, and no event-log record but the receipt\'s own, carries the words');

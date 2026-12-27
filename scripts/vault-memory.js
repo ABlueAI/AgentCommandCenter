@@ -23,13 +23,21 @@
 //   Every command also takes --vault <folder> (else the set-up's config file) and --config <file>.
 //
 // Exit codes: 0 done · 1 failed (and Blue is told: a toast on Windows, and the next nightly report)
-//             2 wrong use · 3 vault memory isn't set up on this PC (BLUE-CHECKLIST.md step 56).
+//             2 wrong use · 3 vault memory isn't set up on this PC (BLUE-CHECKLIST.md step 56)
+//             4 (check only) couldn't check: the report isn't on this PC and the vault repository
+//               couldn't be fetched for about 2 minutes (a PC that woke before its network was up);
+//               the task toasts "couldn't check", not "missing or failed".
 
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const core = require('./lib/vault-memory-core');
+
+// A replace ref (refs/replace/*, "git replace") makes git show one object in place of another, so
+// the credential scan would read a clean stand-in while the push sends the real file (issue #895).
+// Every git this script starts, the guards and the scan included, reads the objects themselves.
+process.env.GIT_NO_REPLACE_OBJECTS = '1';
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const LOCK_NAME = 'mako-vault-memory.lock';
@@ -131,12 +139,45 @@ function assertVault(vault, { needRemote }) {
   if (process.platform === 'win32' ? topReal.toLowerCase() !== real.toLowerCase() : topReal !== real) {
     throw new Error('The vault folder must be the top of its Git clone, not a folder inside one.');
   }
-  const remote = git(real, ['remote', 'get-url', 'origin']);
-  if (remote.status === 0 && /agentcommandcenter/i.test(remote.stdout)) {
-    throw new Error('Refused: the vault\'s remote is the public Mako repository. The vault syncs only with the private vault repository.');
+  // Every URL of every remote, fetch and push, counts (issue #744): a second remote, a second URL
+  // or a push URL set apart from the fetch URL can point at the public repository too.
+  const remotes = git(real, ['remote']);
+  if (remotes.status !== 0) throw new Error(`The vault clone's remotes could not be listed: ${firstLine(remotes.stderr)}`);
+  const names = remotes.stdout.split(/\r?\n/).map((n) => n.trim()).filter(Boolean);
+  for (const name of names) {
+    for (const extra of [[], ['--push']]) {
+      const urls = git(real, ['remote', 'get-url', ...extra, '--all', name]);
+      if (urls.status !== 0) throw new Error(`The URLs of the vault clone's remote "${core.cleanLine(name, 64)}" could not be read: ${firstLine(urls.stderr)}`);
+      if (/agentcommandcenter/i.test(urls.stdout)) {
+        throw new Error(`Refused: the vault's remote is the public Mako repository (remote "${core.cleanLine(name, 64)}"${extra.length ? ', its push URL' : ''}). The vault syncs only with the private vault repository; remove that remote or URL in the vault ("git remote -v" lists them).`);
+      }
+    }
   }
-  if (needRemote && remote.status !== 0) throw new Error('The vault clone has no "origin" remote to sync with (BLUE-CHECKLIST.md step 56).');
+  if (needRemote && !names.includes('origin')) throw new Error('The vault clone has no "origin" remote to sync with (BLUE-CHECKLIST.md step 56).');
   return real;
+}
+
+// The one branch a push may update: the current branch's upstream, which must be a branch on
+// "origin" (issues #744 and #823). The push names it, so no push.default, push refspec or tag
+// setting in the vault's own Git config can send another branch or tag with it.
+function pushTarget(vault) {
+  const head = git(vault, ['symbolic-ref', '--quiet', 'HEAD']);
+  if (head.status !== 0) throw Object.assign(new Error('git push refused: the vault is not on a branch. Run "git switch main" in the vault.'), { stage: 'push' });
+  const ref = head.stdout.trim();
+  const up = git(vault, ['for-each-ref', '--format=%(upstream:remotename)%00%(upstream:remoteref)', ref]);
+  if (up.status !== 0) throw Object.assign(new Error(`git push refused: the branch's upstream could not be read: ${firstLine(up.stderr)}`), { stage: 'push' });
+  const [remote, remoteRef] = up.stdout.replace(/\r?\n$/, '').split('\0');
+  if (!remoteRef) throw Object.assign(new Error('git push refused: the vault\'s branch has no upstream branch. Run "git push -u origin main" in the vault once (BLUE-CHECKLIST.md step 56).'), { stage: 'push' });
+  if (remote !== 'origin' || !/^refs\/heads\/[^\s:]+$/.test(remoteRef)) {
+    throw Object.assign(new Error(`git push refused: the vault's branch tracks "${core.cleanLine(`${remote} ${remoteRef}`, 120)}", not a branch on "origin". Run "git branch -u origin/main" in the vault.`), { stage: 'push' });
+  }
+  // Read as Git reads it (--type=bool), so a bare "mirror" line with no value counts as true.
+  const mirror = git(vault, ['config', '--type=bool', '--get', 'remote.origin.mirror']);
+  if (mirror.status !== 0 && mirror.status !== 1) throw Object.assign(new Error(`git push refused: remote.origin.mirror could not be read: ${firstLine(mirror.stderr)}`), { stage: 'push' });
+  if (mirror.status === 0 && mirror.stdout.trim() === 'true') {
+    throw Object.assign(new Error('git push refused: the vault\'s "origin" is set to mirror every branch and tag (remote.origin.mirror). Run "git config --unset remote.origin.mirror" in the vault.'), { stage: 'push' });
+  }
+  return remoteRef;
 }
 
 function gitDir(vault) {
@@ -193,6 +234,27 @@ function refuseLinkedPath(vault, rel) {
   }
 }
 
+// The first part of rel (a folder on the way, or the file itself) that is a link on this PC, or
+// null when there is none or the path isn't there yet.
+function linkOnPath(vault, rel) {
+  let at = vault;
+  for (const part of String(rel).split('/')) {
+    at = path.join(at, part);
+    let st;
+    try { st = fs.lstatSync(at); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e; }
+    if (st.isSymbolicLink()) return part;
+  }
+  return null;
+}
+
+// Read a vault file the scripts rely on (state, a report), refusing a link on the way as the
+// writes do: a link could have the tidy or the check read a file outside Mako/ (#808).
+function readVaultText(vault, rel) {
+  const part = linkOnPath(vault, rel);
+  if (part) throw Object.assign(new Error(`Refused to read ${rel}: it goes through a link (${part}), which vault memory never follows. Remove the link from the vault folder.`), { stage: 'link' });
+  return fs.readFileSync(path.join(vault, ...rel.split('/')), 'utf8');
+}
+
 function writeVaultFile(vault, rel, text) {
   const full = path.join(vault, ...rel.split('/'));
   refuseLinkedPath(vault, rel);
@@ -219,9 +281,15 @@ function readJsonl(vault, prefix, base = {}) {
   const bad = [];
   const counts = {};
   if (!fs.existsSync(dir)) return { entries, bad, counts };
+  // A linked state folder is never listed: the names of files outside the vault would reach the
+  // nightly report, which the sync carries to the vault repository.
+  if (linkOnPath(vault, core.STATE_DIR)) { bad.push(`${core.STATE_DIR} goes through a link and was not read; remove the link from the vault folder`); return { entries, bad, counts }; }
   for (const name of fs.readdirSync(dir).sort()) {
     if (!name.startsWith(prefix) || !name.endsWith('.jsonl')) continue;
-    const lines = fs.readFileSync(path.join(dir, name), 'utf8').split(/\r?\n/);
+    let text;
+    try { text = readVaultText(vault, `${core.STATE_DIR}/${name}`); }
+    catch (e) { if (e.stage !== 'link') throw e; bad.push(`${core.STATE_DIR}/${name} goes through a link and was not read; remove the link from the vault folder`); continue; }
+    const lines = text.split(/\r?\n/);
     if (lines.length && lines[lines.length - 1] === '') lines.pop();
     counts[name] = lines.length;
     const seen = Number.isInteger(base[name]) ? base[name] : 0;
@@ -280,12 +348,10 @@ function pullGuarded(vault) {
   // The commits waiting to be pushed are checked before any rebase too: replaying a hand commit of a
   // private note or a picture, then the commit that untracked it, would overwrite the PC's newer
   // copy and then delete it (review run 14 on 2e29685). Refused here, nothing on the PC changes.
-  refuseOutgoingUnsynced(vault);
+  refuseOutgoingUnsynced(vault, 'pull');
   const fetched = git(vault, ['fetch', '--quiet', 'origin']);
   if (fetched.status !== 0) throw Object.assign(new Error(`git pull failed (nothing was forced; any commit stays local): ${firstLine(fetched.stderr || fetched.stdout)}`), { stage: 'pull' });
-  const up = git(vault, ['rev-parse', '--verify', '--quiet', '@{u}']);
-  if (up.status !== 0) throw Object.assign(new Error('git pull failed: the vault\'s branch has no upstream branch. Run "git push -u origin main" in the vault once (BLUE-CHECKLIST.md step 56).'), { stage: 'pull' });
-  const upstream = up.stdout.trim();
+  const upstream = upstreamOf(vault, 'pull');
   // Nothing new on the remote: no rebase, so its autostash never takes Blue's unsaved typing out of
   // an open note and puts it back (Mako main's test of 2026-12-23 saw that 7 times in one hour).
   const behind = git(vault, ['rev-list', '--count', `HEAD..${upstream}`]);
@@ -329,10 +395,6 @@ function pullGuarded(vault) {
   if (leftIn.length) {
     throw Object.assign(new Error(`Refused to pull: ${leftIn.length} incoming change(s) are files the sync never carries (${leftIn.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}): not a note type, or in Mako/Briefs or Mako/Summaries, which each PC writes for itself. Nothing was pulled. Remove them from the vault repository (docs/VAULT-MEMORY.md, "Who reads what").`), { stage: 'guard' });
   }
-  const blocked = incoming.filter(core.isProtectedPath);
-  if (blocked.length) {
-    throw Object.assign(new Error(`Refused to pull: ${blocked.length} incoming change(s) touch files only Blue changes by hand (${blocked.slice(0, 5).join(', ')}). Nothing was pulled. Check those commits in the vault repository; if they are Blue's own, run "git pull --rebase --autostash" in the vault once by hand (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
-  }
   // A file the upstream tree still holds but this clone's HEAD doesn't (taken out here by hand with
   // "git rm --cached", or never committed here) and that is on this PC: the rebase checks out the
   // upstream copy over it (an ignored file is overwritten without a word), then replays the commit
@@ -346,11 +408,26 @@ function pullGuarded(vault) {
   if (atRisk.length) {
     throw Object.assign(new Error(`Refused to pull: ${atRisk.length} file(s) the vault repository still holds are only on this PC now (taken out of this clone, or never committed here), and pulling would overwrite this PC's copy and then delete it. Nothing was pulled or pushed. To see them, run "git diff --no-renames --name-only --diff-filter=D '@{u}' HEAD" in the vault. Move those files out of the vault folder, let one sync run, then move them back (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
   }
-  const rebase = git(vault, ['rebase', '--autostash', '--quiet', upstream]);
+  // An incoming path that goes through a link already on this PC (a folder Blue or an app linked
+  // by hand, never committed) would have the rebase write outside Mako/, so it is refused too.
+  const viaLink = incoming.filter((p) => linkOnPath(vault, p));
+  if (viaLink.length) {
+    throw Object.assign(new Error(`Refused to pull: ${viaLink.length} incoming change(s) go through a link already in the vault folder on this PC (${viaLink.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}), so pulling could write outside Mako/. Nothing was pulled. Remove the link from the vault folder (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
+  }
+  // Last, once every other guard has passed on exactly these commits: the files only Blue changes
+  // by hand. The way past it he is given rebases onto the commit checked here, never a new pull,
+  // so nothing that arrives later skips the guards above (#808).
+  const checked = upstream; // already a commit id (rev-parse of @{u} above), so later fetches don't move it
+  const blocked = incoming.filter(core.isProtectedPath);
+  if (blocked.length) {
+    throw Object.assign(new Error(`Refused to pull: ${blocked.length} incoming change(s) touch files only Blue changes by hand (${blocked.slice(0, 5).join(', ')}). Nothing was pulled. Check those commits in the vault repository; if they are Blue's own, run "git rebase --autostash ${checked}" in the vault once by hand: it takes in exactly the commits every other guard just passed (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard', checked });
+  }
+  const rebase = git(vault, ['rebase', '--autostash', '--quiet', checked]);
   if (rebase.status !== 0) {
     const abort = git(vault, ['rebase', '--abort']);
     const left = abort.status === 0 ? '' : ` The rebase could not be aborted either (${firstLine(abort.stderr)}); run "git rebase --abort" in the vault.`;
-    throw Object.assign(new Error(`git pull failed (nothing was forced; the commit stays local): ${firstLine(rebase.stderr || rebase.stdout)}.${left}`), { stage: 'pull' });
+    // To resolve it by hand, Blue rebases onto the same checked commit, never a fresh pull (#808).
+    throw Object.assign(new Error(`git pull failed (nothing was forced; the commit stays local): ${firstLine(rebase.stderr || rebase.stdout)}.${left} To resolve it by hand, run "git rebase --autostash ${checked}" in the vault (the commit every guard passed), keep the right side and finish with "git rebase --continue".`), { stage: 'pull', checked });
   }
   refuseUnmerged(vault, 'Pulled, but putting back the uncommitted changes conflicted (Git keeps them in its stash)');
   return true;
@@ -372,21 +449,20 @@ function refuseTrackedUnsynced(vault) {
 // The commits a push would send (those the upstream branch doesn't have) must not touch a file the
 // sync never carries, even one added and then removed again (a merge's own changes included), must
 // add no link or submodule, and must hold no credential: a commit made by hand in the vault never
-// went through the scan, so every outgoing note is scanned as it stands at HEAD.
-function refuseOutgoingUnsynced(vault) {
-  const up = git(vault, ['rev-parse', '--verify', '--quiet', '@{u}']);
-  if (up.status !== 0) throw Object.assign(new Error('git push refused: the vault\'s branch has no upstream branch. Run "git push -u origin main" in the vault once (BLUE-CHECKLIST.md step 56).'), { stage: 'push' });
-  const range = `${up.stdout.trim()}..HEAD`;
+// went through the scan, so every version of a file the outgoing commits add or change is scanned.
+function refuseOutgoingUnsynced(vault, stage = 'push') {
+  const upstream = upstreamOf(vault, stage);
+  const range = `${upstream}..HEAD`;
   // Deletions don't count: removing a file the sync never carries (the fix the messages give) must
   // be pushable, and a file added and removed again is still caught by the commit that added it.
-  const r = git(vault, ['log', '--format=', '--name-only', '--no-renames', '--diff-filter=d', '--diff-merges=first-parent', '-z', range]);
+  const r = git(vault, ['log', '--root', '--format=', '--name-only', '--no-renames', '--diff-filter=d', '--diff-merges=first-parent', '-z', range]);
   if (r.status !== 0) throw Object.assign(new Error(`git push refused: the commits to push could not be listed: ${firstLine(r.stderr)}`), { stage: 'push' });
   const files = [...new Set(r.stdout.split(/[\0\n]/).filter(Boolean))];
   const bad = files.filter((f) => !core.isSyncedFile(f));
   if (bad.length) {
     throw Object.assign(new Error(`Refused to push: the commits waiting to go to the vault repository touch ${bad.length} file(s) the sync never carries. Nothing was pushed. To see them, run "git log --name-only @{u}..HEAD" in the vault; undo those commits with "git reset --soft @{u}" (the files stay on this PC), then let the next sync commit the notes again (docs/VAULT-MEMORY.md, "Who reads what").`), { stage: 'guard' });
   }
-  const raw = git(vault, ['diff', '--no-renames', '--raw', '-z', up.stdout.trim(), 'HEAD']);
+  const raw = git(vault, ['diff', '--no-renames', '--raw', '-z', upstream, 'HEAD']);
   if (raw.status !== 0) throw Object.assign(new Error(`git push refused: the changes to push could not be listed: ${firstLine(raw.stderr)}`), { stage: 'push' });
   const parts = raw.stdout.split('\0');
   let links = 0;
@@ -395,16 +471,83 @@ function refuseOutgoingUnsynced(vault) {
     if (meta[1] === '120000' || meta[1] === '160000') links++;
   }
   if (links) throw Object.assign(new Error(`Refused to push: the commits waiting to go to the vault repository add ${links} link(s) or submodule(s), which vault memory never carries. Nothing was pushed. Undo those commits with "git reset --soft @{u}" in the vault and remove the links (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
-  const tree = git(vault, ['ls-tree', '-r', '--name-only', '-z', 'HEAD']);
-  if (tree.status !== 0) throw Object.assign(new Error(`git push refused: the files at HEAD could not be listed: ${firstLine(tree.stderr)}`), { stage: 'push' });
-  const atHead = new Set(tree.stdout.split('\0').filter(Boolean));
-  for (const f of files) {
-    if (!atHead.has(f)) continue; // removed by a later commit: not at HEAD (an earlier commit's copy is not scanned here; issue to follow)
-    const blob = spawnSync('git', ['-C', vault, 'cat-file', 'blob', `HEAD:${f}`], { windowsHide: true, timeout: 120000, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
-    if (blob.status !== 0) throw Object.assign(new Error(`git push refused: ${f} could not be read for the credential scan: ${firstLine(String(blob.stderr || blob.error || ''))}`), { stage: 'push' });
-    const hits = core.findSecretsInBuffer(blob.stdout);
-    if (hits.length) throw Object.assign(new Error(`Refused to push ${f}: a commit waiting to go to the vault repository holds what looks like a credential (${hits.join(', ')}). Nothing was pushed. First undo the commit with "git reset --soft @{u}" in the vault (the file stays on this PC), then remove the credential from the file.`), { stage: 'secret' });
+  // Every version of a file that an outgoing commit adds or changes is scanned, not only the file as
+  // it stands at HEAD: a credential one commit added and a later one cleaned would still be pushed
+  // in the earlier commit (issue #814). Each blob is read once, whichever commits hold it.
+  const log = git(vault, ['log', '--root', '--format=', '--raw', '--no-abbrev', '--no-renames', '--diff-filter=d', '--diff-merges=first-parent', '-z', range]);
+  if (log.status !== 0) throw Object.assign(new Error(`git push refused: the commits to push could not be listed for the credential scan: ${firstLine(log.stderr)}`), { stage: 'push' });
+  const { blobs } = outgoingBlobs(log.stdout);
+  // Every file the commits touch, and every entry the listing gives, must have come through the
+  // parse, or the scan would pass a version unread.
+  const unread = unscannedFiles(files, log.stdout);
+  if (unread.length) throw Object.assign(new Error(`git push refused: ${unread.length} file(s) in the commits to push could not be read for the credential scan (${unread.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}). Nothing was pushed. Undo those commits with "git reset --soft @{u}" in the vault (the files stay on this PC) and let the next sync commit the notes again (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'push' });
+  // One "git cat-file --batch" reads every blob, however many unpushed commits there are (an
+  // offline PC's own sync commits pile up in the range too).
+  for (const { file, data } of readBlobs(vault, blobs)) {
+    const hits = core.findSecretsInBuffer(data);
+    if (hits.length) throw Object.assign(new Error(`Refused to push ${file}: a commit waiting to go to the vault repository holds what looks like a credential (${hits.join(', ')}), even if a later commit removed it. Nothing was pushed. First undo the commits with "git reset --soft @{u}" in the vault (the file stays on this PC), then remove the credential from the file if it is still there.`), { stage: 'secret' });
   }
+}
+
+// The blobs that "git log --raw -z" lists as added or changed, each once, with the first path that
+// holds it; every path whose entry parsed (a blob, or a submodule, mode 160000, which names a commit,
+// not a blob, and is refused above anyway); and the paths of entries that didn't parse.
+function outgoingBlobs(stdout) {
+  const parts = stdout.split('\0');
+  const seen = new Map();
+  const paths = new Set();
+  const malformed = [];
+  for (let i = 0; i < parts.length; i++) {
+    const meta = parts[i].replace(/^\s+/, '');
+    if (!meta.startsWith(':')) continue;
+    const file = parts[++i] || '';
+    const [, mode, , blob] = meta.slice(1).split(' ');
+    if (mode === '160000') { paths.add(file); continue; }
+    if (!file || !/^[0-9a-f]{40,64}$/.test(blob || '') || /^0+$/.test(blob)) { malformed.push(file || meta); continue; }
+    paths.add(file);
+    if (!seen.has(blob)) seen.set(blob, file);
+  }
+  return { blobs: [...seen].map(([blob, file]) => ({ blob, file })), paths, malformed };
+}
+
+// Every blob's bytes through one "git cat-file --batch" run. Any blob it can't give whole (missing,
+// not a blob, cut short, or past the 512 MB the run may return) refuses the push.
+function readBlobs(vault, blobs) {
+  if (!blobs.length) return [];
+  const got = spawnSync('git', ['-C', vault, 'cat-file', '--batch'], { input: blobs.map((b) => b.blob).join('\n') + '\n', windowsHide: true, timeout: 300000, maxBuffer: 512 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  const refuse = (why) => Object.assign(new Error(`git push refused: the commits to push could not be read for the credential scan (${why}). Nothing was pushed.`), { stage: 'push' });
+  if (got.status !== 0 || !Buffer.isBuffer(got.stdout)) throw refuse(firstLine(String(got.stderr || got.error || `git exited ${got.status}`)));
+  const out = got.stdout;
+  const read = [];
+  let pos = 0;
+  for (const { blob, file } of blobs) {
+    const nl = out.indexOf(0x0a, pos);
+    if (nl < 0) throw refuse(`${core.cleanLine(file, 80)}: no answer`);
+    const head = out.subarray(pos, nl).toString('latin1');
+    const m = /^([0-9a-f]{40,64}) blob (\d+)$/.exec(head);
+    if (!m || m[1] !== blob) throw refuse(`${core.cleanLine(file, 80)}: ${core.cleanLine(head, 80)}`);
+    const size = Number(m[2]);
+    const start = nl + 1;
+    if (start + size + 1 > out.length || out[start + size] !== 0x0a) throw refuse(`${core.cleanLine(file, 80)}: cut short`);
+    read.push({ file, data: out.subarray(start, start + size) });
+    pos = start + size + 1;
+  }
+  return read;
+}
+
+// The files the credential scan would leave unread: an entry the listing gives that didn't parse, or
+// a file the --name-only listing names that the --raw listing doesn't.
+function unscannedFiles(files, rawLog) {
+  const { paths, malformed } = outgoingBlobs(rawLog);
+  return [...new Set([...malformed, ...files.filter((f) => !paths.has(f))])];
+}
+
+// The upstream branch's commit. With none, nothing is pulled or pushed, and the message says so the
+// same way whichever step found it (issue #814, item 3).
+function upstreamOf(vault, stage) {
+  const up = git(vault, ['rev-parse', '--verify', '--quiet', '@{u}']);
+  if (up.status !== 0) throw Object.assign(new Error('Nothing was pulled or pushed: the vault\'s branch has no upstream branch. Run "git push -u origin main" in the vault once (BLUE-CHECKLIST.md step 56).'), { stage });
+  return up.stdout.trim();
 }
 
 // Commit only the synced files under the given vault paths, then pull (rebase) and push. A
@@ -416,6 +559,9 @@ function syncPaths(vault, rels, message) {
   // A hand commit waiting to be pushed is refused before the sync commits anything of its own, so a
   // refusal leaves HEAD where it was (pullGuarded and the push check it again after the commit).
   refuseOutgoingUnsynced(vault);
+  // Where the push will go is checked before anything is committed or pulled, so a branch that
+  // tracks another remote, or a mirroring origin, leaves the vault exactly as it was.
+  pushTarget(vault);
   // No paths means nothing to commit (a bare "--" would mean the whole vault): only pull and push.
   const tokens = rels.length ? git(vault, ['status', '--porcelain', '-z', '-uall', '--', ...rels], { allowFail: false }).stdout.split('\0') : [];
   const changed = [];
@@ -443,6 +589,12 @@ function syncPaths(vault, rels, message) {
       throw Object.assign(new Error(`Refused to sync: it would remove ${gone.length} of the ${tracked} synced files (was the Mako folder renamed or moved?). Nothing was committed or pushed. If you meant to remove them, run "git add -A Mako; git commit -m 'Remove notes'" in the vault once, and the next sync pushes it (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
     }
   }
+  // A link already in Mako/ (made by hand or by an app, never committed yet) is refused before
+  // anything is scanned or staged: git would commit it as a link, and the scan would follow it (#808).
+  const linked = keep.filter((rel) => linkOnPath(vault, rel));
+  if (linked.length) {
+    throw Object.assign(new Error(`Refused to sync: ${linked.length} changed file(s) are or go through a link (${linked.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}), which vault memory never carries. Nothing was committed or pushed. Remove the link from the vault folder (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
+  }
   for (const rel of keep) {
     const full = path.join(vault, rel);
     if (!fs.existsSync(full) || !fs.statSync(full).isFile()) continue;
@@ -466,7 +618,9 @@ function syncPaths(vault, rels, message) {
   }
   result.pulled = pullGuarded(vault);
   refuseOutgoingUnsynced(vault);
-  const push = git(vault, ['push', '--quiet']);
+  // Only HEAD, to its upstream branch on origin: exactly the commits the checks above read.
+  const target = pushTarget(vault);
+  const push = git(vault, ['-c', 'push.followTags=false', '-c', 'push.recurseSubmodules=no', 'push', '--quiet', '--no-follow-tags', '--recurse-submodules=no', 'origin', `HEAD:${target}`]);
   if (push.status !== 0) throw Object.assign(new Error(`git push failed (the commit stays local until the next sync): ${firstLine(push.stderr || push.stdout)}`), { stage: 'push' });
   result.pushed = true;
   return result;
@@ -662,7 +816,17 @@ async function cmdTidy(opts, deps) {
     const stateFull = path.join(vault, ...core.TIDY_STATE_FILE.split('/'));
     let state = {};
     if (fs.existsSync(stateFull)) {
-      try { state = JSON.parse(fs.readFileSync(stateFull, 'utf8')); } catch { state = null; }
+      try { state = JSON.parse(readVaultText(vault, core.TIDY_STATE_FILE)); }
+      catch (e) {
+        // A linked state file stops the tidy here, before any harvest or write: its own write
+        // would be refused at the end anyway. This PC's status says so for the morning check.
+        if (e.stage === 'link') {
+          problem(e.message);
+          fs.writeFileSync(statusFile, JSON.stringify({ night: today, lastRunAt: now.toISOString(), result: 'failed', pushed: false, failures }, null, 2));
+          throw e;
+        }
+        state = null;
+      }
       if (!isObject(state)) { state = {}; problem(`${core.TIDY_STATE_FILE} was unreadable and was reset.`); }
     }
     const local = readStatus(vault) || {};
@@ -943,23 +1107,97 @@ function cmdScan(opts, deps) {
   return 0;
 }
 
-function cmdCheck(opts, deps) {
+// The night's report as the vault repository holds it, for a PC whose sync hasn't pulled it yet
+// (issue #812: after a night asleep, the check and the sync start together on waking). Fetches
+// only (the working files and the branch stay as they are) and reads the upstream branch.
+// Returns { text } when found, { missing: true } when the repository doesn't have it either, or
+// { error } when it couldn't be looked for ({ error, unreachable: true } when the fetch failed).
+async function upstreamNightly(vault, rel, deps, localFile) {
+  const remotes = git(vault, ['remote']);
+  if (remotes.status !== 0) return { error: `the vault's remotes could not be listed: ${firstLine(remotes.stderr)}` };
+  // A vault with no remote at all (H1 before step 56 links one) has nowhere else to look.
+  if (!remotes.stdout.trim()) return { missing: true };
+  let target;
+  try { target = pushTarget(vault); } catch (e) { return { error: `the vault repository could not be looked in: ${e.message.replace(/^git push refused: /, '')}` }; }
+  const upstream = `refs/remotes/origin/${target.slice('refs/heads/'.length)}`;
+  try {
+    return await withLockAsync(vault, deps, async () => {
+      // A sync that held the lock may have pulled the report meanwhile: no fetch needed then.
+      if (fs.existsSync(localFile)) return { local: true };
+      // A short timeout: a fetch that hangs on a half-up network mustn't hold the check for minutes.
+      const fetched = git(vault, ['fetch', '--quiet', 'origin'], { timeout: CHECK_FETCH_TIMEOUT_MS });
+      if (fetched.status !== 0) return { error: `the vault repository could not be fetched to look for it: ${firstLine(fetched.stderr || fetched.stdout)}`, unreachable: true };
+      const ref = git(vault, ['rev-parse', '--verify', '--quiet', `${upstream}^{commit}`]);
+      if (ref.status !== 0) return { error: `the fetch brought no ${upstream.slice('refs/remotes/'.length)} to read the report from` };
+      const tree = git(vault, ['ls-tree', '--name-only', upstream, '--', rel]);
+      if (tree.status !== 0) return { error: `the vault repository's branch could not be read: ${firstLine(tree.stderr)}` };
+      if (!tree.stdout.trim()) return { missing: true };
+      const shown = git(vault, ['show', `${upstream}:${rel}`]);
+      if (shown.status !== 0) return { error: `the report in the vault repository could not be read: ${firstLine(shown.stderr)}` };
+      return { text: shown.stdout };
+    });
+  } catch (e) {
+    if (e.stage !== 'lock') throw e;
+    return { error: 'a vault sync was running, so the vault repository could not be looked in; the next check, or the sync itself, brings the report', lock: true };
+  }
+}
+
+// A laptop that wakes before its Wi-Fi is up runs the check with no network: a failed fetch is
+// tried again every 15 seconds, 9 tries in all (about 2 minutes), with the lock let go between
+// tries so a sync isn't held up. Each fetch gets 20 seconds, and no new try starts after 2.5
+// minutes, so a fetch that hangs can't stretch the wait. Still failing: "couldn't check" (exit 4),
+// never "missing or failed". A sync that takes the lock between tries (one that came back
+// unreachable) leaves it "couldn't check" too: nothing more is known about the night.
+const CHECK_FETCH_TRIES = 9;
+const CHECK_FETCH_RETRY_MS = 15000;
+const CHECK_FETCH_TIMEOUT_MS = 20000;
+const CHECK_FETCH_TOTAL_MS = 150000;
+async function upstreamNightlyRetried(vault, rel, deps, localFile) {
+  const started = deps.clock();
+  let remote;
+  let lastUnreachable = null;
+  for (let attempt = 1; ; attempt++) {
+    remote = await upstreamNightly(vault, rel, deps, localFile);
+    if (remote.unreachable) lastUnreachable = remote;
+    else if (remote.lock && lastUnreachable) remote = lastUnreachable;
+    if (!remote.unreachable || attempt >= CHECK_FETCH_TRIES || fs.existsSync(localFile)) break;
+    if (deps.clock() - started >= CHECK_FETCH_TOTAL_MS) break;
+    await deps.sleep(CHECK_FETCH_RETRY_MS);
+  }
+  return remote;
+}
+
+async function cmdCheck(opts, deps) {
   const config = loadConfig(opts, deps.env);
   const vault = assertVault(config.vault, { needRemote: false });
   // --date names the night to check, for a PC (or a cloud session) whose calendar differs from H1's.
   if (opts.date && !core.isDate(opts.date)) throw new UsageError('--date is a date (YYYY-MM-DD).');
   const today = opts.date || core.localDate(deps.now());
   const problems = [];
+  const rel = `${core.NIGHTLY_DIR}/${today}.md`;
   const nightlyFile = path.join(vault, ...core.NIGHTLY_DIR.split('/'), `${today}.md`);
-  if (!fs.existsSync(nightlyFile)) problems.push(`no nightly report for ${today}: the tidy didn't run or didn't finish`);
+  let text = null;
+  let fromRepo = false;
+  let unreachable = null;
+  if (fs.existsSync(nightlyFile)) text = fs.readFileSync(nightlyFile, 'utf8');
   else {
-    const result = core.parseNote(fs.readFileSync(nightlyFile, 'utf8')).fields.result;
+    const remote = await upstreamNightlyRetried(vault, rel, deps, nightlyFile);
+    // The sync may have pulled it while the check waited for the lock.
+    if (fs.existsSync(nightlyFile)) text = fs.readFileSync(nightlyFile, 'utf8');
+    else if (remote.unreachable) unreachable = `the ${today} report isn't on this PC, and ${remote.error} (tried for about 2 minutes)`;
+    else if (remote.error) problems.push(`no nightly report for ${today} on this PC, and ${remote.error}`);
+    else if (remote.missing) problems.push(`no nightly report for ${today}: the tidy didn't run or didn't finish`);
+    else { text = remote.text; fromRepo = true; }
+  }
+  if (text !== null) {
+    const result = core.parseNote(text).fields.result;
     if (result !== 'ok') problems.push(`the ${today} nightly report says "${core.cleanLine(result || 'no result', 20)}"; read it in the vault`);
   }
   const local = readStatus(vault);
   if (local && local.night === today && local.pushed === false) problems.push(`the ${today} tidy could not push to the vault repository`);
-  if (problems.length) { deps.out(`Vault memory check ${today}: NOT OK: ${problems.join('; ')}.\n`); return 1; }
-  deps.out(`Vault memory check ${today}: ok.\n`);
+  if (problems.length) { deps.out(`Vault memory check ${today}: NOT OK: ${[...problems, ...(unreachable ? [unreachable] : [])].join('; ')}.\n`); return 1; }
+  if (unreachable) { deps.out(`Vault memory check ${today}: COULDN'T CHECK: ${unreachable}. No later check looks at this night again: once online, read the newest note in Mako/System/Nightly, or run \`node scripts/vault-memory.js check --date ${today}\`.\n`); return 4; }
+  deps.out(`Vault memory check ${today}: ok${fromRepo ? ' (read from the vault repository; the next sync brings the report to this PC)' : ''}.\n`);
   return 0;
 }
 
@@ -972,7 +1210,7 @@ function cmdRecall(opts, deps) {
   // An agent reads Mako/Shared and its own project's folder, and no other project's; Blue's
   // private notes outside Mako/ are never read (Blue, 2026-12-22, on PR #411; D-142).
   if (!opts.project) throw new UsageError('Give your project with --project <name>: recall reads Mako/Shared and that project\'s folder only.');
-  if (!core.isProject(opts.project)) throw new UsageError('A project name may use letters, digits, ".", "_" and "-" only (at most 64, no "..").');
+  if (!core.isProject(opts.project)) throw new UsageError('A project name may use letters, digits, ".", "_" and "-" only (at most 64, no "..", no "." at the end, and not a Windows device name such as CON or NUL).');
   const scope = [core.SHARED_DIR, core.projectDir(opts.project)];
   const files = scope.flatMap((d) => readNotes(vault, d));
   let r;
@@ -1008,6 +1246,7 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   const d = {
     env: process.env,
     now: () => new Date(),
+    clock: () => Date.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     fetch: globalThis.fetch,
     out: (s) => process.stdout.write(s),
@@ -1024,7 +1263,7 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   }
 }
 
-module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, isSyncedFile: core.isSyncedFile, refuseLinkedPath, REPO_ROOT };
+module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, isSyncedFile: core.isSyncedFile, refuseLinkedPath, outgoingBlobs, unscannedFiles, readBlobs, REPO_ROOT };
 
 // Issue #913's listing, for the tests (a line of its own, so it merges beside other exports).
 module.exports.trackedFiles = trackedFiles;
@@ -1033,5 +1272,8 @@ if (require.main === module) {
   main().then((code) => { process.exitCode = code; });
 }
 
+// #808's link guards, for the tests (a line of their own, so it merges beside other exports).
+module.exports.linkOnPath = linkOnPath;
+module.exports.readVaultText = readVaultText;
 // Issue #894's git runner and its limit, for the tests (a line of their own, so it merges beside other exports).
 Object.assign(module.exports, { git, GIT_MAX_BUFFER });

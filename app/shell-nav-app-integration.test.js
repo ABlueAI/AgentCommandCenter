@@ -184,6 +184,17 @@ assert((s.saves || []).some((x) => x.uiSharkFrameRate === '60'), 'the frame rate
 eq(s.sharkRefused, false, 'a rate not on the list is refused');
 eq(s.sharkRateAfterRefusal, ['60', '60'], 'and the rate and the select stay as they were');
 assert(/^Not changed/.test(s.sharkRefusedStatus || ''), 'and it says so');
+eq(s.glowBefore, { hot: '#ffb04a', deep: '#ff5a6a', strength: 100 }, 'nothing saved: Dusk\'s glow at 100%');
+eq(s.glowInputs, ['#ffb04a', '#ff5a6a', '100'], 'the glow\'s colour and strength controls show it');
+eq(s.glowDragText, '0% (hidden)', 'dragging the strength to 0 says the glow is hidden');
+eq(s.glowAfter, { hot: '#40a8ff', deep: '#ff5a6a', strength: 0 }, 'the strength and the centre colour are taken from the real inputs');
+eq((s.saves || []).filter((x) => x.uiSharkGlow).map((x) => x.uiSharkGlow), [
+  { hot: '#ffb04a', deep: '#ff5a6a', strength: 0 }, { hot: '#40a8ff', deep: '#ff5a6a', strength: 0 }, { hot: '#ffb04a', deep: '#ff5a6a', strength: 100 },
+], 'each finished change and the reset are saved; a drag step (input) and a refused glow are not');
+assert(/brain tab next starts it/.test(s.glowStatus || ''), 'with the shark not started yet, it says when the shark takes the glow');
+eq(s.glowRefused, false, 'a strength past 200% is refused');
+eq(s.glowAfterRefusal, [0, '0'], 'and the strength and the range stay as they were');
+eq(s.glowAfterReset, { hot: '#ffb04a', deep: '#ff5a6a', strength: 100 }, 'Reset the glow puts back Dusk\'s');
 assert(s.escPrevented === true && s.viewAfterEsc === 'tab', 'Esc closes the Settings page');
 eq(s.focusAfterEsc, 'makoTab-control', 'focus goes back to the selected tab');
 eq(s.layoutAfterSwitch, 'old', '"Use the old layout" switches at once');
@@ -285,6 +296,7 @@ eq(pa.kills, [], 'nothing is killed');
 eq([pa.syntheticPauseWrites, pa.syntheticPauseBanner, pa.syntheticPauseLogged], [0, false, true], '#834: Pause all from page code (el.click()) sends no Esc, does not pause, and logs its refusal');
 assert(pa.banner === true, 'the "Paused since" banner shows');
 assert(pa.logged === true, 'Logs says what was sent and that nothing was killed');
+assert(pa.waitingLogged === true, 'and names the pane it left alone because it waits on Blue');
 eq(pa.startedWhilePaused, 0, 'no new pane starts while paused');
 eq(pa.reservedWhilePaused, 0, 'and no pane id is reserved: the refusal comes before the reservation');
 assert(pa.refusalLogged === true, 'and the refusal is in Logs');

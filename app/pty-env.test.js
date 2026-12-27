@@ -521,6 +521,10 @@ process.stdout.write('\n-- main-issued reservation drift matrix --\n');
           'BLUE_HELM_CONTROLLED_WEBFETCH_MODE',
           'BLUE_HELM_PAGE_READER_POLICY',
           'MAKO_LAUNCH_ROLE_ARG', 'MAKO_LAUNCH_ROLE_SETTINGS',
+          // S80 part 2: the Composer's dispatch names are owned by every pane, issued or not.
+          'MAKO_DISPATCH_PIPE', 'MAKO_DISPATCH_TOKEN', 'MAKO_DISPATCH_PANE_REF',
+          // S80 part 2, step 4b: a lane pane's receipt file, owned by every pane, issued or not.
+          'MAKO_RECEIPT_FILE',
         ])];
         if (!Object.keys(mainIssued).every((name) => reservedNames.includes(name))
           || JSON.stringify(reservedNames) !== JSON.stringify(expectedReserved)) {
@@ -547,6 +551,41 @@ process.stdout.write('\n-- main-owned page-reader URL policy --\n');
     assert(!Object.keys(env).some((name) => name.toUpperCase() === key),
       'ambient validators are absent from panes without a fenced page-reader policy');
   }
+  // Worker F item 4c: the page reader keeps an over-long page in its context, cut, instead of in a
+  // file under Claude Code's own folder that the fence refuses to read (app/fence-long-page.test.js).
+  const LARGE = 'ENABLE_MCP_LARGE_OUTPUT_FILES';
+  const longAmbient = { ...baseEnv, [LARGE]: '1', [LARGE.toLowerCase()]: 'true' };
+  const reader = buildPtyEnv({ baseEnv: longAmbient, fencedRole: true, pageReaderPolicy: policy });
+  assert(reader[LARGE] === '0' && Object.keys(reader).filter((name) => name.toUpperCase() === LARGE).length === 1,
+    'a page-reader pane gets ENABLE_MCP_LARGE_OUTPUT_FILES=0 and no ambient spelling of it');
+  const TOKENS = 'MAX_MCP_OUTPUT_TOKENS';
+  const tokensReader = buildPtyEnv({ baseEnv: { ...longAmbient, [TOKENS]: '200000', [TOKENS.toLowerCase()]: '9' }, fencedRole: true, pageReaderPolicy: policy });
+  assert(tokensReader[TOKENS] === '16000' && Object.keys(tokensReader).filter((name) => name.toUpperCase() === TOKENS).length === 1,
+    'a page-reader pane gets MAX_MCP_OUTPUT_TOKENS=16000 and no ambient spelling of it');
+  // Claude Code cuts a snapshot's text at tokens x 4 characters, adds a notice of about 330, and saves a
+  // tool result whose JSON form is over 100,000 characters to a file the fence refuses. A long Reddit
+  // thread's snapshot (an aria tree: one line per element, quotes round nearly every name) is cut and
+  // measured as Claude Code measures it.
+  const line = (i) => `    - listitem [ref=e${i}]:\n      - link "u/someone_${i}" [ref=e${i}a]\n      - paragraph: "I said \\"yes\\" to it, then \\"no\\""\n      - button "Reply" [ref=e${i}b]\n`;
+  let snapshot = '- generic [ref=e0]:\n';
+  for (let i = 1; snapshot.length < 400000; i++) snapshot += line(i);
+  const cut = snapshot.slice(0, Number(tokensReader[TOKENS]) * 4);
+  const notice = '\n\n[OUTPUT TRUNCATED - exceeded ' + tokensReader[TOKENS] + ' token limit]\n\n' + 'x'.repeat(330);
+  const measured = JSON.stringify([{ type: 'text', text: cut }, { type: 'text', text: notice }]).length;
+  assert(measured < 100000, `a cut long-thread snapshot stays under the 100,000-character save limit as JSON (${measured})`);
+  // Claude Code cuts only when the counted tokens are over the limit, so a result at the limit goes
+  // through uncut. At an assumed worst 5 characters a token (deep indentation counts cheaply), that
+  // uncut result, measured as JSON with a notice's room, must stay under the save limit too.
+  const uncut = snapshot.slice(0, Number(tokensReader[TOKENS]) * 5);
+  const uncutMeasured = JSON.stringify([{ type: 'text', text: uncut }, { type: 'text', text: notice }]).length;
+  assert(uncutMeasured < 100000, `an uncut long-thread snapshot at the limit (5 characters a token) stays under the 100,000-character save limit as JSON (${uncutMeasured})`);
+  const oldUncut = JSON.stringify([{ type: 'text', text: snapshot.slice(0, 20000 * 5) }]).length;
+  assert(oldUncut > 100000, `the old 20,000 limit would let an uncut snapshot over the save limit, so this check catches it (${oldUncut})`);
+  const otherFenced = buildPtyEnv({ baseEnv: longAmbient, fencedRole: true });
+  assert(!Object.keys(otherFenced).some((name) => name.toUpperCase() === LARGE || name.toUpperCase() === TOKENS),
+    'another fenced role gets neither large-output setting (its Tier 1 allowlist leaves them out)');
+  const unfenced = buildPtyEnv({ baseEnv: { [LARGE]: '1' }, fencedRole: false, pageReaderPolicy: policy });
+  assert(unfenced[LARGE] === '1', 'an unfenced pane keeps Blue\'s own setting, if any: the change is the page reader\'s alone');
 }
 
 process.stdout.write('\n-- controlled WebFetch mode (main-issued, fenced only, exact values) --\n');
@@ -875,7 +914,11 @@ process.stdout.write('\n-- production main-process wiring --\n');
   const spawnMatches = mainSrc.match(/\bpty\.spawn\(/g) || [];
   // S96: two sinks, each with its own environment from buildPtyEnv: pty-start, and the apps pane
   // (apps-pane-open), which starts Claude Code directly with the apps pane's Tier 1 environment.
-  assert(spawnMatches.length === 2, 'main.js has exactly two pty.spawn sinks: pty-start and the apps pane');
+  assert(spawnMatches.length === 3, 'main.js has exactly three pty.spawn sinks: pty-start, the apps pane and the Composer pane');
+  const composerSink = mainSrc.slice(mainSrc.indexOf('const composerPaneHost = createComposerPaneHost({'), mainSrc.indexOf('const composerPane = createComposerPane({'));
+  assert(/buildEnv: \(dispatchEnv\) => buildPtyEnv\(\{ baseEnv: process\.env, fencedRole: false, videoScout: false, paneStatusEnv: \{\}, composerDispatch: dispatchEnv \}\),/.test(composerSink)
+    && /spawn: \(exe, args, opts\) => pty\.spawn\(exe, args, opts\),/.test(composerSink) && (composerSink.match(/\bpty\.spawn\(/g) || []).length === 1,
+  'S80 part 2c: the Composer pane sink gets its env from buildPtyEnv (scrubbed, no token, only its dispatch reference)');
   const appsSink = mainSrc.slice(mainSrc.indexOf("handleTrustedIpc('apps-pane-open'"), mainSrc.indexOf("ipcMain.handle('pty-reserve'"));
   assert(/const env = buildPtyEnv\(\{ baseEnv: process\.env, fencedRole: false, videoScout: false, paneStatusEnv: \{\}, appsPane: true \}\);/.test(appsSink)
     && /pty\.spawn\(prepared\.exe, prepared\.args, \{[^}]*env \}\)/.test(appsSink) && (appsSink.match(/\bpty\.spawn\(/g) || []).length === 1,
@@ -945,6 +988,27 @@ process.stdout.write('\n-- production main-process wiring --\n');
     'a malformed value cannot displace a valid Windows environment entry');
   deepEqual(copyAllowedWindowsEnv(null), {}, 'missing environment copies no allowlisted keys');
   deepEqual(omitReservedWindowsEnv(null), {}, 'missing environment and reserved list produce an empty copy');
+}
+
+// S80 part 2, step 4b: MAKO_RECEIPT_FILE, a Composer lane's receipt file (composer/receipt-hook.js).
+// Emitted only for the pane main names, only as a path the hook accepts, and never for a fenced role,
+// Video Scout or the apps pane; reserved for every pane, so no ambient spelling reaches one.
+{
+  const file = 'C:\\Users\\blue\\AppData\\Roaming\\mako\\mako-receipts\\pty3.receipt.json';
+  const ambient = { MAKO_RECEIPT_FILE: 'C:\\evil\\mako-receipts\\x.receipt.json', mako_receipt_file: 'C:\\evil2', PATH: 'p' };
+  const lane = buildPtyEnv({ baseEnv: ambient, fencedRole: false, videoScout: false, paneStatusEnv: {}, laneReceipt: { MAKO_RECEIPT_FILE: file } });
+  assert(lane.MAKO_RECEIPT_FILE === file && !Object.prototype.hasOwnProperty.call(lane, 'mako_receipt_file'),
+    'a lane pane gets exactly main\'s receipt file, and no ambient spelling survives');
+  const plain = buildPtyEnv({ baseEnv: ambient, fencedRole: false, videoScout: false, paneStatusEnv: {} });
+  assert(!Object.keys(plain).some((n) => /^mako_receipt_file$/i.test(n)), 'an ordinary pane has no receipt file, ambient or not');
+  for (const [label, extra] of [['a fenced role', { fencedRole: true }], ['Video Scout', { videoScout: true }], ['the apps pane', { appsPane: true }]]) {
+    const env = buildPtyEnv({ baseEnv: ambient, fencedRole: false, videoScout: false, paneStatusEnv: {}, ...extra, laneReceipt: { MAKO_RECEIPT_FILE: file } });
+    assert(!Object.keys(env).some((n) => /^mako_receipt_file$/i.test(n)), `${label} never gets a receipt file`);
+  }
+  for (const bad of ['relative\\mako-receipts\\pty3.receipt.json', 'C:\\other\\pty3.receipt.json', 'C:\\x\\mako-receipts\\..\\pty3.receipt.json', 'C:\\x\\mako-receipts\\pty3.receipt.json\n', 7, null]) {
+    const env = buildPtyEnv({ baseEnv: ambient, fencedRole: false, videoScout: false, paneStatusEnv: {}, laneReceipt: { MAKO_RECEIPT_FILE: bad } });
+    assert(!Object.keys(env).some((n) => /^mako_receipt_file$/i.test(n)), `a receipt file the hook would refuse is not emitted (${JSON.stringify(bad)})`);
+  }
 }
 
 process.stdout.write(`\npty-env: ${passed} passed, ${failed} failed, ${skipped} skipped\n`);

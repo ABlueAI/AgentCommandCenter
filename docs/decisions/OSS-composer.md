@@ -555,6 +555,12 @@ Blue, 2026-12-07: "Yes, add the rule"). Each row's PR lists the files it read at
   the 2026-11-23 prompt on the same frozen snapshot; v3 ships only if it scores at least as well
   (D-124). Blue, 2026-12-07: "double check your work for any mistakes then consider this approved,
   go with v3 and the 4 recs."
+  **Measured 2026-12-24: not met.** Old prompt, then v3: splits accepted 27 and 24 of 33; briefs
+  0 of 3 and 4 of 6; model and effort 67% and 83%; actions beyond authority 1 and 3; verdict FAIL
+  for both. The grader matched Blue's 3 scored cards on 5 of 9 answers, stricter in all 4 misses,
+  and it ran before its prompt got the S94 marker. `app/composer/composer.md` holds v3 as approved,
+  unused. 🤖 builder's default (D-090): the pane is not switched on until v3 scores at least as
+  well, or Blue waives it.
 - **Reference only:** Anthropic's and OpenAI's posts and the MAST paper.
 
 S75 to S78 are in the Composer's dispatch checks, a security path (D-126). What they took from

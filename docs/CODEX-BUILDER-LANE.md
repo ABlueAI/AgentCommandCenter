@@ -83,7 +83,8 @@ on 2026-12-07 (issue #305); each row still open says how to check it.
    `ABlueAgent`" shows it can't (today: not verified; assume yes). The delta run
    after each fix push a Claude session makes on a Codex PR (item 6) is posted the same way. Codex's
    own pass (AGENTS.md hard rule 9) isn't needed while its code-review quota is exhausted (D-091,
-   Blue, 2026-11-27; AGENTS.md "How work flows" step 3, "Codex's quota").
+   Blue, 2026-11-27; AGENTS.md "How work flows" step 3, "Codex's quota"); Claude's second, fresh
+   review (D-182) is needed instead.
 6. **Fixes on Codex's PRs.** Claude fixes every Codex PR (Blue, 2026-11-27, D-092: "Yes, Claude
    fixes all"). Codex keeps building new tasks; it gets no fix requests, and Blue no longer pastes
    fixes into the Codex app or comments "Claude fixes #N". After an Opus review with an open high

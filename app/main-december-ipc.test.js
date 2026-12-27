@@ -332,6 +332,8 @@ test('PTY spawn failure releases status enrollment, closes the failed launch, an
   const admissionLaunch = { ok: true, controlled: false };
   const env = {};
   const start = register("ipcMain.handle('pty-start',", '// TURN ADMISSION BUDGET — THE DIRECT-INPUT CHOKEPOINT.', {
+    // #839: the pty-start dispatcher checks the sender with launcherGate before the start path.
+    launcherGate: { assess: () => ({ ok: true }) },
     ptyStartAuthority: { assess: () => ({ ok: true, launch }) },
     isSafeOpeningPrompt: () => true,
     pendingPaneIds, startedPaneIds, ptys,
@@ -346,6 +348,8 @@ test('PTY spawn failure releases status enrollment, closes the failed launch, an
     controlledWebFetchLaunch: () => ({}),
     buildAgentCommand: () => '',
     appsOffDefinition: (_launch, definition) => definition || { ok: true },
+    // S80 part 2, step 4b: no lane here, so the receipt part hands the definition back unchanged.
+    laneReceiptPart: (_lane, _launch, _id, definition) => ({ ok: true, definition, env: undefined }),
     paneStatus: {
       enrollPane(id) { operations.push(['enroll', id]); return { ok: true, env: {} }; },
       releasePane(id) { operations.push(['release', id]); },
@@ -390,6 +394,7 @@ test('#341: a command-builder refusal hands back the admission claim and refuses
     const budget = {};
     const admissionLaunch = { ok: true, controlled: true };
     const start = register("ipcMain.handle('pty-start',", '// TURN ADMISSION BUDGET — THE DIRECT-INPUT CHOKEPOINT.', {
+      launcherGate: { assess: () => ({ ok: true }) },
       ptyStartAuthority: {
         assess: () => ({ ok: true, launch }),
         authorizeRole: () => ({ ok: true }),
@@ -411,6 +416,8 @@ test('#341: a command-builder refusal hands back the admission claim and refuses
       crypto: { randomUUID: () => '00000000-0000-4000-8000-000000000000' },
       buildAgentCommand: () => { throw thrown; },
       appsOffDefinition: (_launch, definition) => definition || { ok: true },
+      // S80 part 2, step 4b: no lane here, so the receipt part hands the definition back unchanged.
+      laneReceiptPart: (_lane, _launch, _id, definition) => ({ ok: true, definition, env: undefined }),
       paneStatus: {
         enrollPane(paneId) { operations.push(['enroll', paneId]); return { ok: true, env: {} }; },
         releasePane(paneId) { operations.push(['release', paneId]); },
