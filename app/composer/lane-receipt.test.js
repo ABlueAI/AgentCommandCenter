@@ -141,7 +141,8 @@ test('withAllowRules adds a Tier 1 build\'s fixed command list, and the never-ru
   const c = workerCommandRules(lane);
   const settings = withAllowRules(withDenyRules({ permissions: { allow: ['Read'] } }, [...workerDenyRules(1), ...c.deny]), c.allow);
   assert.equal(settings.permissions.allow[0], 'Read', 'a rule already there is kept');
-  for (const rule of ['Bash(npm test)', 'Bash(git commit:*)', 'Bash(git push origin claude/lane-1)', 'Bash(gh pr create --draft:*)']) assert.ok(settings.permissions.allow.includes(rule), rule);
+  for (const rule of ['Bash(git commit:*)', 'Bash(git push origin claude/lane-1)', 'Bash(gh pr create --draft:*)']) assert.ok(settings.permissions.allow.includes(rule), rule);
+  assert.ok(!settings.permissions.allow.includes('Bash(npm test)'), 'the tests still ask: a test the lane wrote is code it runs');
   for (const rule of ['Bash(gh pr merge:*)', 'Bash(git push origin main:*)', 'Edit(**/.claude/**)']) assert.ok(settings.permissions.deny.includes(rule), rule);
   // What main.js gets today: a lane with only its tier (lane-pty-start.js) asks for every command.
   for (const tier of [1, 2, 3]) {

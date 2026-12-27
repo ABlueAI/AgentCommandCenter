@@ -279,7 +279,9 @@ function workerDenyRules(tier) {
 //
 // `allow` is only for a Tier 1 build lane (one that declares files): read-only Tier 1 lanes, and
 // Tier 2 and 3 lanes, ask for every command. Pushing is allowed only to the lane's own branch, named
-// exactly, so a lane whose branch isn't known (or is main) gets no push rule and asks. Not verified:
+// exactly: a lane whose branch isn't known gets no push rule and asks; a branch the rule can't carry
+// (main, master, HEAD, a ref spelling, see laneBranchUsable) throws, so the launch refuses. The tests
+// are not on the list (TIER1_BUILD_COMMANDS says why), so they ask. Not verified:
 // the rule syntax was read from Claude Code's permission docs, like workerDenyRules'; S80 checks it
 // against the installed Claude Code before daily use.
 const SHELLS = ['Bash', 'PowerShell'];
@@ -297,6 +299,10 @@ const NEVER_COMMANDS = [
   'git push --force-with-lease:*',
   'git push --force-with-lease origin main:*',
   'git push --mirror:*',
+  // A forced add stages what .gitignore keeps out (a local file), which an allowed commit and push
+  // would then carry to a branch of this public repository.
+  'git add -f:*',
+  'git add --force:*',
   'gh api repos/*/pulls/*/reviews*',
   'gh api /repos/*/pulls/*/reviews*',
   'gh api repos/*/pulls/*/merge*',
@@ -307,22 +313,28 @@ const NEVER_COMMANDS = [
   'gh api /repos/*/pulls/*/ccr/auto_merge*',
 ];
 const NEVER_TOOLS = ['mcp__github__merge_pull_request', 'mcp__github__enable_pr_auto_merge', 'mcp__github__pull_request_review_write'];
-const TIER1_BUILD_COMMANDS = ['npm test', 'git add:*', 'git commit:*', 'gh pr create --draft:*'];
+// The tests are not on it: `npm test` runs every *.test.js file, so a test the lane wrote is code
+// the lane runs, and running it without asking would let that code do what the deny list refuses.
+const TIER1_BUILD_COMMANDS = ['git add:*', 'git commit:*', 'gh pr create --draft:*'];
 // A branch name the push rule can carry: git's own name rules narrowed to plain characters, so no
-// space, colon, star or quote can widen the rule, and never a default branch.
+// space, colon, star or quote can widen the rule, and never a default branch: no part of it may be
+// main, master or HEAD, and it may not be spelled as a ref (refs/... or heads/...), which git reads
+// as that ref (`git push origin refs/heads/main` pushes to main).
 const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 const NOT_OWN_BRANCH = new Set(['main', 'master', 'head']);
+const REF_SPELLING = /^(refs|heads)\//i;
 
 function laneBranchUsable(branch) {
   return typeof branch === 'string' && BRANCH.test(branch) && !branch.includes('..') && !branch.includes('//')
-    && !branch.endsWith('/') && !branch.endsWith('.') && !branch.endsWith('.lock') && !NOT_OWN_BRANCH.has(branch.toLowerCase());
+    && !branch.endsWith('/') && !branch.endsWith('.') && !branch.endsWith('.lock') && !REF_SPELLING.test(branch)
+    && !branch.split('/').some((part) => NOT_OWN_BRANCH.has(part.toLowerCase()));
 }
 
 function workerCommandRules(lane) {
   const l = lane || {};
   if (l.tier !== 1 && l.tier !== 2 && l.tier !== 3) throw new TypeError('workerCommandRules: the lane needs a tier of 1, 2 or 3');
   if (l.branch !== undefined && l.branch !== null && !laneBranchUsable(l.branch)) {
-    throw new TypeError('workerCommandRules: the lane\'s branch is not one a push rule can name');
+    throw new TypeError(`workerCommandRules: the lane's branch ${sliceWhole(JSON.stringify(String(l.branch)), 120)} is not one a push rule can name`);
   }
   const deny = [...NEVER_TOOLS];
   for (const shell of SHELLS) for (const c of NEVER_COMMANDS) deny.push(`${shell}(${c})`);
