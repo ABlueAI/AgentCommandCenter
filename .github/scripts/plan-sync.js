@@ -53,7 +53,11 @@ const BOT = 'github-actions[bot]';
 const MILESTONE = '1.1 Month 1';
 const COLUMNS = ['Ready', 'Running', 'Needs Blue', 'Hold', 'Ready to merge', 'Done'];
 const MARKER = '<!-- plan-sync: generated from docs/PLAN-1.1.md on main. Edits here are overwritten; change the plan instead. -->';
-const SESSION_TITLE = /^(S\d{2}): /;
+// A session ID is S and two digits (S01 to S99) or three with no leading zero (S100 to S999).
+const SESSION_ID = '(?:S[1-9]\\d{2}|S\\d{2})';
+const SESSION_TITLE = new RegExp(`^(${SESSION_ID}): `);
+const SESSION_ONLY = new RegExp(`^${SESSION_ID}$`);
+const SESSION_CELL = new RegExp(`^\\s*\\|?\\s*(${SESSION_ID})\\s*\\|`);
 
 const LABELS = [
   { name: 'authority: minimum', color: 'c2e0c6', description: 'AGENTS.md authority level: read, research, plan' },
@@ -103,7 +107,7 @@ function parsePlan(markdown) {
   let i = header + 2;
   for (; i < lines.length && lines[i].startsWith('|'); i++) {
     const [id, session, doneWhen, auth, lane, needs, status] = cells(lines[i]);
-    if (!/^S\d{2}$/.test(id)) throw new Error(`plan sync: bad session id "${id}"`);
+    if (!SESSION_ONLY.test(id)) throw new Error(`plan sync: bad session id "${id}"`);
     const t = /^\*\*(.+?)\*\*/.exec(session);
     if (!t) throw new Error(`plan sync: ${id} has no bold title`);
     sessions.push({
@@ -123,7 +127,7 @@ function parsePlan(markdown) {
   for (; i < lines.length; i++) {
     const nextHeading = heading.exec(lines[i]);
     if (nextHeading && nextHeading[1].length <= sectionDepth && i !== tableEnd) break;
-    const nextSession = /^\s*\|?\s*(S\d{2})\s*\|/.exec(lines[i]);
+    const nextSession = SESSION_CELL.exec(lines[i]);
     if (nextSession) {
       throw new Error(`plan sync: interrupted session table before ${nextSession[1]} on line ${i + 1} in docs/PLAN-1.1.md`);
     }
