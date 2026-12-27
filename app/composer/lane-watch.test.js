@@ -460,6 +460,25 @@ process.stdout.write('A turn Blue types into a lane after its counted done recei
   }
 }
 {
+  // Codex's P2 on d348ce2: a read just after the unbriefed turn ends, before its Stop hook writes
+  // the new record, returns the earlier turn's done record (or one with no time). Inside the grace
+  // time that is pending, not a settled turn: the later read of the turn's own done record counts.
+  for (const [label, r] of [
+    ['the earlier turn\'s done record', { ...OK, at: '2026-12-08T10:00:00.500Z' }],
+    ['a done record with no time', OK],
+  ]) {
+    const { w, advance } = rig();
+    w.onBriefSent('p'); w.onState('p', 'turn_ended'); w.onReceipt('p', { ...OK, at: '2026-12-08T10:00:00.500Z' });
+    advance(60000); w.onState('p', 'working'); advance(60000); w.onState('p', 'turn_ended'); advance(1000);
+    const early = w.onReceipt('p', r);
+    assert(early.length === 0 && !w.countedDone('p'), `${label} read inside the grace time: not finished yet`);
+    advance(RECEIPT_GRACE_MS);
+    assert(w.tick().some((x) => x.type === 'receipt_due' && x.pane_id === 'p'), `${label} inside the grace time: still due past it`);
+    const s = w.onReceipt('p', { ...OK, at: '2026-12-08T10:02:05.000Z' });
+    assert(s.length === 0 && w.countedDone('p') && w.failuresOf('p') === 0, `${label} first, then the turn's own done record: finished, no failure`);
+  }
+}
+{
   // A brief after the unbriefed turn starts a briefed turn as before.
   const { w } = rig();
   w.onBriefSent('p'); w.onState('p', 'turn_ended'); w.onReceipt('p', OK);
