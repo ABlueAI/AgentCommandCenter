@@ -126,7 +126,12 @@ function splitLines(text) {
 /**
  * Check one note. rel: its path inside the brain folder, with '/'. text: its content, or null when
  * it couldn't be read (readFailure: why, one of READ_FAILURES). Returns { rel, status: 'filed' |
- * 'unfiled', reason, facts, factProblems: [{ line, problems }], bytes, tier }. Nothing of the note's text is in the result.
+ * 'unfiled' | 'loose', reason, facts, factProblems: [{ line, problems }], bytes, tier }. Nothing of the note's text is in the result.
+ * 'loose' (worker E's queue, 2026-12-24: "the checker must cope with loose notes that already sit
+ * in that folder"): a readable note that is not a brain note (no front matter, front matter left
+ * open, or another `type`) and sits outside Core/, Archive/ and Unfiled/, such as a page Blue kept in
+ * the brain folder before any pass. It is Blue's own, not the pass's: listed and counted apart, never
+ * unfiled. A note that isn't a brain note inside the three folders the pass owns stays unfiled.
  */
 function checkNote(rel, text, readFailure) {
   const out = { rel, status: 'unfiled', reason: null, facts: 0, factProblems: [], bytes: 0, tier: null };
@@ -134,10 +139,14 @@ function checkNote(rel, text, readFailure) {
   out.bytes = Buffer.byteLength(text, 'utf8');
   const lines = splitLines(text);
   const fm = frontMatter(lines);
-  if (!fm.ok) { out.reason = fm.reason; return out; }
-  const f = fm.fields;
-  if (f.type !== 'brain-note') { out.reason = 'not-a-brain-note'; return out; }
   const place = placeOf(rel);
+  // Loose is decided by the top folder alone: a page anywhere under Core/, Archive/ or Unfiled/, at
+  // any depth (Archive/x.md, Core/sub/x.md), is the pass's and stays unfiled (review run 1, HIGH).
+  const passOwned = ['Core', 'Archive', 'Unfiled'].includes(rel.split('/')[0]);
+  const loose = (reason) => { out.reason = reason; if (!passOwned) out.status = 'loose'; return out; };
+  if (!fm.ok) return loose(fm.reason);
+  const f = fm.fields;
+  if (f.type !== 'brain-note') return loose('not-a-brain-note');
   if (f.unfiled !== undefined) {
     // The pass's own "unfiled: <reason>" note: listed, never dropped. Only in Unfiled/.
     out.reason = place.area !== 'unfiled' ? 'wrong-folder' : (UNFILED_REASONS.includes(f.unfiled) ? f.unfiled : 'other');
@@ -203,7 +212,7 @@ function readNote(dir, rel) {
 }
 
 /**
- * Check a whole brain folder. Returns { read, filed, unfiled, facts, incompleteFacts, coreBytes,
+ * Check a whole brain folder. Returns { read, filed, unfiled, loose, facts, incompleteFacts, coreBytes,
  * notes: [checkNote results] }. Throws when the folder itself can't be read.
  */
 function checkBrain(dir) {
@@ -215,6 +224,7 @@ function checkBrain(dir) {
     read: notes.length,
     filed: sum((n) => (n.status === 'filed' ? 1 : 0)),
     unfiled: sum((n) => (n.status === 'unfiled' ? 1 : 0)),
+    loose: sum((n) => (n.status === 'loose' ? 1 : 0)),
     facts: sum((n) => n.facts),
     incompleteFacts: sum((n) => n.factProblems.length),
     coreBytes: sum((n) => (n.tier === 'core' && n.status === 'filed' ? n.bytes : 0)),
