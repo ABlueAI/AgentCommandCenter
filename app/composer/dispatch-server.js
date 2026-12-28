@@ -104,7 +104,7 @@ const TOOL_POLICIES = Object.freeze({
 });
 const REF_RE = /var_[0-9a-f]{16}/g;
 const VIOLATION_WORDS = {
-  untrusted_context: 'written or planned after untrusted text was read',
+  untrusted_context: 'shaped by untrusted text',
   untrusted_arguments: 'names a stored untrusted value',
   max_allowed_confidentiality: 'would send private data somewhere less private',
   principal_mismatch: 'would send one person\'s data to someone else',
@@ -274,15 +274,18 @@ function createDispatchCore(deps) {
   // wherever it is named, makes an untrusted argument (FIDES's untrusted_arguments), so the brief
   // waits for Blue's "start" given after the value was stored. Those in the evidence are then filled
   // in, marked as data; an id this caller never stored is refused, never passed on as plain text.
+  function namedRefs(caller, text, field) {
+    const c = callerState(caller);
+    const ids = String(text).match(REF_RE) || [];
+    for (const id of ids) {
+      if (!c.store.exists(id)) throw new Refused('trust_label_error', `the ${field} names ${id}, which is no stored value of this Composer`);
+    }
+    return ids.map((id) => ({ id, field }));
+  }
   function resolveRefs(caller, args) {
     const c = callerState(caller);
     const found = [];
-    const take = (text, field) => {
-      for (const id of String(text).match(REF_RE) || []) {
-        if (!c.store.exists(id)) throw new Refused('trust_label_error', `the ${field} names ${id}, which is no stored value of this Composer`);
-        found.push({ id, field });
-      }
-    };
+    const take = (text, field) => { found.push(...namedRefs(caller, text, field)); };
     take(args.brief, 'brief');
     args.done_checks.forEach((d) => take(d, 'done checks'));
     if (args.blue_words) take(args.blue_words, 'Blue\'s words');
@@ -309,6 +312,25 @@ function createDispatchCore(deps) {
       if (!ok.success) throw new Refused('invalid_arguments', `the evidence with its stored values filled in doesn't fit: ${contracts.describeIssues(ok.error)}`);
     }
     return { argumentLbl, argTick: tickMax, evidence };
+  }
+  // S97: the label a plan keeps. It is the context's (S92), and untrusted as well when the plan names
+  // a stored untrusted value in any field, so its lanes wait for Blue's "start" given after the value
+  // was stored. The value itself is never filled in: a plan carries only the reference.
+  function planLabel(caller, args) {
+    const c = callerState(caller);
+    const context = contextLabel(caller);
+    const refs = namedRefs(caller, JSON.stringify(args), 'plan');
+    if (!refs.length) return { label: context, labelTick: untrustedTick(caller) };
+    return labelGuard(() => {
+      const stored = refs.map((f) => c.store.retrieve(f.id)[1]);
+      const sources = [...new Set(stored.map((l) => `stored ${l.metadata.source || 'untrusted'} text the plan names`))];
+      if (!context.isTrusted()) sources.unshift(context.metadata.source);
+      const named = labels.combineLabels(context, ...stored);
+      return {
+        label: labels.combineLabels(named, named.isTrusted() ? labels.trusted() : labels.untrusted({ source: sources.join(', ') })),
+        labelTick: Math.max(untrustedTick(caller), ...refs.map((f) => c.hidden.get(f.id) || 0)),
+      };
+    });
   }
   // A pane whose status can't be read is 'unknown', which every guard treats as running: it counts
   // toward the 3-agent cap and the lane check and holds the lanes waiting for it. Never 'gone'.
@@ -441,10 +463,11 @@ function createDispatchCore(deps) {
         check(policy.codexLane(lane)); // S83: a Codex lane is read-only review: no files
       }
       const lc = policy.laneCheck(args.lanes);
+      // S92: the plan carries the label of the context it was proposed in. S97: and of any stored
+      // untrusted value it names.
+      const { label, labelTick } = planLabel(caller, args);
       const planId = `plan-${randomId()}`;
-      // S92: the plan carries the label of the context it was proposed in.
-      const label = contextLabel(caller);
-      callerState(caller).plans.set(planId, { plan_id: planId, task_id: args.task_id, repo: args.repo, lanes: new Map(args.lanes.map((l) => [l.lane_id, l])), lane_check: lc, started: new Map(), label, labelTick: untrustedTick(caller) });
+      callerState(caller).plans.set(planId, { plan_id: planId, task_id: args.task_id, repo: args.repo, lanes: new Map(args.lanes.map((l) => [l.lane_id, l])), lane_check: lc, started: new Map(), label, labelTick });
       onEvent({ type: 'plan_proposed', caller_id: caller, plan_id: planId, plan: args, lane_check: lc });
       return { plan_id: planId, task_id: args.task_id, state: 'proposed', lane_check: lc, agent_count: Math.min(args.lanes.length, policy.AGENT_CAP) };
     },
