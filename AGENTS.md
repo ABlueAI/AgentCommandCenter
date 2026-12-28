@@ -838,7 +838,7 @@ account stays clear of GitHub's abuse detection.
   and bundle size in this file. The daily main chat applies it: it reads it with
   `app/build-mode-read.js` (its header says how) and puts its line in the evening merge list; a mode
   it can't read, or hasn't applied, is a `NOT READY` line and starts no new lane. The scheduled cloud
-  workers run in full tilt until Wednesday 2026-12-30, 1:00 PM Eastern (D-174, D-175), then in the
+  workers run in full tilt until Wednesday 2026-12-30, 9:00 PM Eastern (D-174, D-192), then in the
   mode their stored prompt names, else steady.
 - **Claude Code**: primary builder, and the builder of the UI sessions (S66 and S18 to S20; Blue,
   2026-11-16 and 2026-11-21). Model rule (Blue, 2026-11-16): Opus 5.5 for building and planning,

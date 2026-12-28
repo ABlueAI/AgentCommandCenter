@@ -387,7 +387,7 @@ const modes = [
   ['The PR sweeper runs hourly in full tilt, else every 6 hours (docs/SWEEPER.md "Schedule").', 'the sweeper\'s schedule follows the mode'],
   ['The mode in force caps every lane count, build-ahead level and bundle size in this file.', 'the mode caps every other number'],
   ['a mode it can\'t read, or hasn\'t applied, is a `NOT READY` line and starts no new lane.', 'an unreadable or unapplied mode is a NOT READY line and starts no lane'],
-  ['The scheduled cloud workers run in full tilt until Wednesday 2026-12-30, 1:00 PM Eastern (D-174, D-175), then in the mode their stored prompt names, else steady.', 'the scheduled workers run in full tilt until 2026-12-30 1 PM, then their prompt\'s mode, else steady'],
+  ['The scheduled cloud workers run in full tilt until Wednesday 2026-12-30, 9:00 PM Eastern (D-174, D-192), then in the mode their stored prompt names, else steady.', 'the scheduled workers run in full tilt until 2026-12-30 9 PM, then their prompt\'s mode, else steady'],
   ['main chat may start lanes without asking within the build mode ("Build modes" below).', 'the lane count follows the mode'],
 ];
 for (const [text, label] of modes) assert(rulesFlat.includes(text), `AGENTS.md build modes: ${label}`);
