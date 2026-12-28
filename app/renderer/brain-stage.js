@@ -279,7 +279,12 @@
     const p = input || {};
     if (typeof p.id !== 'string' || !p.id) return null;
     const t = num(now) || Date.now();
-    const mapped = FROM_PANE_STATUS[p.status] || 'idle';
+    // A status that only aged out of working (no hook event for about 2 minutes on a long command)
+    // keeps its last trusted state, as the control room does (control-focus.js noteView): the node
+    // says Working and its Interrupt sends Esc, never "Status unknown" and "That pane isn't working".
+    const staleWorking = p.status === 'unknown' && p.staleFrom === 'working';
+    const status = staleWorking ? 'working' : p.status;
+    const mapped = FROM_PANE_STATUS[status] || 'idle';
     const since = num(p.statusSince);
     const task = {
       id: p.id,
@@ -291,7 +296,7 @@
       model: str(p.model, 40),
       authority: str(p.authority, 20),
       kind: str(p.role, 40) || 'shell',
-      status: typeof p.status === 'string' ? p.status : 'unknown',
+      status: typeof status === 'string' ? status : 'unknown',
       since,
       waitingMin: since === null ? 0 : minutes(t - since),
       state: mapped,
@@ -300,13 +305,10 @@
       silent: false, // stalled by the silence rule (not by failed tries), for the Activity list's time
       prompt: null,
       latest: '',
-      // Pane status ages a quiet working pane into a stale `unknown` after about 2 minutes; the
-      // Activity list counts that as still working, not as a change (activityWord).
-      aging: p.status === 'unknown' && p.staleFrom === 'working',
       lastOutputAt: num(p.lastOutputAt),
     };
     if (mapped === 'exited') { task.word = 'Exited'; return task; }
-    if (p.status === 'unknown' || !Object.prototype.hasOwnProperty.call(FROM_PANE_STATUS, p.status)) task.word = 'Status unknown';
+    if (status === 'unknown' || !Object.prototype.hasOwnProperty.call(FROM_PANE_STATUS, status)) task.word = 'Status unknown';
     if (p.status === 'failed') task.word = 'Failed';
     if (mapped === 'ended' && p.receiptOutcome === 'failed') { task.word = 'Failed'; task.receiptFailed = true; }
     if (p.held === true && mapped !== 'needs') { task.state = 'held'; task.word = STATE_INFO.held.word; }
@@ -317,7 +319,7 @@
     // failed, or still working until the new turn has clearly worked), or 20 minutes of silence.
     const reset = num(p.usageResetAt);
     const tries = num(p.failedTries) || 0;
-    const workingNow = task.state === 'working' || (p.status === 'unknown' && p.staleFrom === 'working');
+    const workingNow = task.state === 'working' || staleWorking;
     if (reset !== null && reset > t) {
       task.word = `Waiting for reset at ${clock(reset)}`;
     } else if (tries >= STALL_FAILED_TRIES && ((workingNow && p.recovered !== true) || p.status === 'failed')) {
@@ -337,9 +339,6 @@
   const ACTIVITY_KEPT = 200;
   const ACTIVITY_SHOWN = 8;
 
-  function activityWord(task) {
-    return task.aging === true && task.word === 'Status unknown' ? STATE_INFO.working.word : task.word;
-  }
   // A silence stall is worked out only when the panes are read, so its line takes the time the silence
   // passed the limit (last output + STALL_SILENCE_MS), not the read's; every other change, the read's.
   function changedAt(task, t) {
@@ -363,8 +362,8 @@
       seen.add(b.id);
       const old = before.get(b.id);
       // A pane that comes back after it was closed is new again.
-      if (!old || (old.state === 'exited' && b.state !== 'exited')) out.push({ at: t, id: b.id, title: b.title, word: b.state === 'exited' ? b.word : activityWord(b) === 'Status unknown' ? 'New' : `New, ${activityWord(b)}` });
-      else if (activityWord(old) !== activityWord(b)) out.push({ at: changedAt(b, t), id: b.id, title: b.title, word: activityWord(b) });
+      if (!old || (old.state === 'exited' && b.state !== 'exited')) out.push({ at: t, id: b.id, title: b.title, word: b.state === 'exited' ? b.word : b.word === 'Status unknown' ? 'New' : `New, ${b.word}` });
+      else if (old.word !== b.word) out.push({ at: changedAt(b, t), id: b.id, title: b.title, word: b.word });
     }
     for (const [id, old] of before) if (!seen.has(id) && old.state !== 'exited') out.push({ at: t, id, title: old.title, word: 'Closed' });
     return out;
@@ -1664,7 +1663,7 @@
         }
       } else st.noted = new Map();
       const open = new Set();
-      for (const b of built) { open.add(b.id); st.noted.set(b.id, { state: b.state, word: b.word, title: b.title, aging: b.aging }); }
+      for (const b of built) { open.add(b.id); st.noted.set(b.id, { state: b.state, word: b.word, title: b.title }); }
       // A closed pane needs no memory: it was listed as closed, and if it comes back it is new.
       for (const id of st.noted.keys()) if (!open.has(id)) st.noted.delete(id);
     }
