@@ -596,28 +596,44 @@ function readAnsiC(s, start) {
   return { text: text.split('\0')[0], end }; // bash ends the quoted part at a NUL
 }
 
-// The text with every `$'...'` replaced by its decoded text (readAnsiC), wherever it stands, quoted
-// or not: only for the text scan, which may over-match but must not miss a decoded `gh` or `git`.
-// One pass: each readAnsiC call starts where the last one ended, so the walk is linear.
-function decodeAnsiCAll(s, work) {
-  charge(work, s.length);
-  let out = '';
+// Every way the text scan must read a script that holds a `$'`. Behind a quote the splitter reads
+// differently from bash, nothing here can tell a real `$'...'` from a `$'` that is plain text to bash
+// (inside "..." or at the end of '...', after `$$` or `\$`), whose "body" is then ordinary script text,
+// commands included. So each one is read both ways: decoded (readAnsiC, cut at a NUL as bash cuts it)
+// and as written, in every combination, because a script can hold both kinds (review run 8 on #838).
+// One whose two readings are the same text is read once. More than MAX_ANSI_C_CHOICES that differ is
+// refused as over the scan limit, never read in part.
+// The walk is linear: each readAnsiC call starts where the last one ended. A plain `$'` can end at the
+// `'` of a real `$'...'` that follows it, whose `$` is then this body's last character, so the walk goes
+// on from that `$` and the real one is read too (run 7 on #838, e392318).
+const MAX_ANSI_C_CHOICES = 6;
+// A word as bash joins it: no line continuation, backslash or quote, nor the `$` of a `$"..."`.
+const dropQuoting = (t) => t.replace(/\\\r?\n/g, '').replace(/\$(?=")/g, '').replace(/[\\'"]/g, '');
+function ansiCReadings(s, work) {
+  charge(work, 2 * s.length);
+  let readings = [''];
+  let choices = 0;
   let from = 0;
   for (let i = s.indexOf("$'"); i !== -1; i = s.indexOf("$'", from)) {
     const q = readAnsiC(s, i + 2);
-    if (q.end === -1) return out + s.slice(from, i) + q.text;
-    // A `$'` bash doesn't read as ANSI-C (inside "..." or '...', after `$$` or `\$`) can end at the
-    // `'` of a real `$'...'` that follows it, whose `$` is then this body's last character. So the
-    // walk goes on from that `$`, and the real one is decoded too (run 7 on #838, e392318).
+    let end = q.end === -1 ? s.length : q.end;
+    let next = q.end === -1 ? s.length : q.end + 1;
+    let decoded = q.text;
     if (q.end - 1 >= i + 2 && s[q.end - 1] === '$') {
-      out += s.slice(from, i) + (q.text.endsWith('$') ? q.text.slice(0, -1) : q.text);
-      from = q.end - 1;
-      continue;
+      end = next = q.end - 1;
+      if (decoded.endsWith('$')) decoded = decoded.slice(0, -1);
     }
-    out += s.slice(from, i) + q.text;
-    from = q.end + 1;
+    const plain = s.slice(from, i);
+    const written = s.slice(i + 2, end);
+    if (dropQuoting(written) === decoded) readings = readings.map((r) => r + plain + decoded);
+    else {
+      if (++choices > MAX_ANSI_C_CHOICES) throw new ScanLimit("the command holds too many $'...' quotes next to a quote the guard can't read");
+      readings = readings.flatMap((r) => [r + plain + decoded, r + plain + written]);
+    }
+    charge(work, readings.length * (next - from));
+    from = next;
   }
-  return out + s.slice(from);
+  return readings.map((r) => r + s.slice(from));
 }
 
 // True when a `${...}` in the text holds a quote, a backtick, a `$(` or a `$[` before its closing
@@ -1650,6 +1666,9 @@ function scanCommand(command, depth, mode, work) {
     // Bash drops a backslash-newline before it reads `${`, so the walk also reads the joined text;
     // the text as given is read too, since joining can hide an escaped backslash's own `${`.
     if (bracedExpansionHoldsQuote(script) || bracedExpansionHoldsQuote(script.replace(/\\\r?\n/g, ''))) ctx.unbalanced = true;
+    // Bash also joins a `$` and the quote after it across a line continuation (`$\<newline>'...'`), which the
+    // splitter doesn't; the text scan does (ansiCReadings).
+    if (/\$(?:\\\r?\n)+['"]/.test(script)) ctx.unbalanced = true;
   }
   const hits = [];
   const split = mode === 'ps' ? splitPowerShell : splitCommands;
@@ -1666,16 +1685,19 @@ function scanCommand(command, depth, mode, work) {
     // Bash also joins a line continuation and drops the backslashes and quotes inside a word
     // (`g\h`, `g""h`, `gi''t`, `mer\<newline>ge`), so the text is scanned once more without them.
     if (mode !== 'ps') {
-      const joined = script.replace(/\\\r?\n/g, '').replace(/[\\'"]/g, '');
+      const joined = dropQuoting(script);
       if (joined !== script) for (const hit of rawScanAll(joined, work)) hits.push(hit);
       // The splitter decodes `$'...'` only where it reaches it; behind a quote it reads differently
-      // from bash, it never does, so the text is scanned once more with every `$'...'` decoded
-      // (`$'\x67h' pr merge` after a `${...}` that holds a quote; final check on #838, 3229c1f).
-      const decoded = decodeAnsiCAll(script, work);
-      if (decoded !== script) {
-        for (const hit of rawScanAll(decoded, work)) hits.push(hit);
-        const decodedJoined = decoded.replace(/\\\r?\n/g, '').replace(/[\\'"]/g, '');
-        if (decodedJoined !== decoded) for (const hit of rawScanAll(decodedJoined, work)) hits.push(hit);
+      // from bash, it never does, so the text is scanned again in every reading of its `$'...'`
+      // (ansiCReadings). Bash joins a line continuation before it reads a `$'`, so a script with one
+      // is read joined as well.
+      const unbroken = script.replace(/\\\r?\n/g, '');
+      for (const text of unbroken === script ? [script] : [script, unbroken]) {
+        if (!text.includes("$'")) continue;
+        for (const reading of ansiCReadings(text, work)) {
+          for (const hit of rawScanAll(reading, work)) hits.push(hit);
+          for (const hit of rawScanAll(dropQuoting(reading), work)) hits.push(hit);
+        }
       }
     }
   }

@@ -1922,6 +1922,18 @@ gh pr create #'`, 'gh pr create'],
     [`echo "\${x#'"'}"; echo $$'a'; $'\\x67h' pr create #'`, 'gh pr create'],
     [`echo "\${x#'"'}"; echo \\$'a'; $'\\x67it' push origin HEAD #'`, 'git push'],
     [`echo "\${x#'"'}"; echo "\\$'"; $'\\x67h' pr review 5 --approve #'`, 'gh pr review'],
+    // A `$'` bash doesn't read as ANSI-C, whose "body" is script text that decoding would change or
+    // cut: each `$'` is read decoded and as written (run 8 on #838).
+    [`echo "\${x#'"'}"; echo "$'\\0"; g$'\\x68' pr merge 5 #'`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; echo "$'\\0"; gh pr m$'\\x65rge' 5 #'`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; echo "$'\\0"; g$'\\x68\\0zz' pr merge 5 #'`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; echo "$'\\0"; g$'\\x69't push origin HEAD #'`, 'git push'],
+    [`echo "\${x#'"'}"; echo 'a$'; gh p\\r m$'\\x65rge' 5 #'`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; echo $'a$'; gh p\\r c$'\\x72eate' #'`, 'gh pr create'],
+    // Bash joins a line continuation between the `$` and its quote, and drops the `$` of `$"..."`.
+    [`$\\\n'\\x67h' pr merge 5`, 'gh pr merge'],
+    [`echo "\${x#'"'}"; $\\\n'\\x67h' pr create #'`, 'gh pr create'],
+    [`echo "\${x#'"'}"; gh p$"r" merge 5 #'`, 'gh pr merge'],
     // A `$'...'` with an escaped quote and a `)` inside a command substitution: the substitution
     // ends where bash ends it, bare, in double quotes and in a heredoc body (#838's final check).
     [`echo $(echo $'\\')'; $'\\x67h' pr create)`, 'gh pr create'],
@@ -1931,6 +1943,21 @@ gh pr create #'`, 'gh pr create'],
   ];
   for (const [cmd, want] of hidden) {
     assert(guard.findGuardedCommand(cmd) === want, `#840: ${JSON.stringify(cmd)} -> ${want}`);
+  }
+  // Honest `$'...'` next to a quote inside `${...}` still finds nothing; more differing ones than the
+  // scan reads in every combination is refused, never read in part; and a long run stays quick.
+  for (const cmd of [
+    `while read -r -d $'\\0' f; do echo "\${f//'/}"; done`,
+    `IFS=$'\\n'; x="\${y#'}"; echo $'\\t' $'a\\n'`,
+    `printf %s $\\\n'a'`,
+  ]) assert(guard.findGuardedCommand(cmd) === null, `#838: ${JSON.stringify(cmd)} -> not guarded`);
+  const many = (n) => `echo "\${x#'}"; ${"echo $'a\\tb'; ".repeat(n)}`;
+  assert(guard.findGuardedCommand(many(6)) === null, '#838: six differing $\'...\' are read in every combination');
+  assert(guard.findGuardedCommand(many(7)) === 'command scan limit', '#838: a seventh is refused as over the scan limit');
+  {
+    const started = Date.now();
+    assert(guard.findGuardedCommand(`echo "\${x#'}"; ${"$'".repeat(20000)} gh pr merge 5`) !== null, '#838: a command after a long run of `$\'` is found or refused');
+    assert(Date.now() - started < 5000, '#838: and that run is read in under 5 seconds');
   }
   // A plain `${...}` with no quote inside keeps the parse alone (no text scan, so text in quotes
   // stays text); a flagged one with no guarded command anywhere still finds nothing.
