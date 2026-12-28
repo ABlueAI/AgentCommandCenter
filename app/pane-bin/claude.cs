@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 
 static class MakoClaude
 {
@@ -46,7 +47,8 @@ static class MakoClaude
     static string FindReal(out bool past)
     {
         past = false;
-        string self = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location).TrimEnd('\\', '/');
+        string own = Assembly.GetExecutingAssembly().Location;
+        string self = LongName(own.Substring(0, own.LastIndexOf('\\')));
         string real = null;
         foreach (string entry in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
         {
@@ -55,7 +57,7 @@ static class MakoClaude
             bool drive = dir.Length >= 2 && dir[1] == ':' && (dir.Length == 2 || dir[2] == '\\');
             if (!drive && !dir.StartsWith("\\\\", StringComparison.Ordinal)) continue;
             // Another Mako's wrapper before this one has already had its turn, so look only past this one.
-            if (string.Equals(dir, self, StringComparison.OrdinalIgnoreCase)) { past = true; real = null; continue; }
+            if (string.Equals(LongName(dir), self, StringComparison.OrdinalIgnoreCase)) { past = true; real = null; continue; }
             if (!past || real != null) continue;
             real = Existing(dir + "\\claude.exe");
             // npm puts a batch file on PATH; the program it starts is beside it.
@@ -63,6 +65,14 @@ static class MakoClaude
                 real = Existing(dir + "\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe") ?? dir + "\\claude.cmd";
         }
         return real;
+    }
+
+    // Windows may give one folder two names (C:\PROGRA~1 and C:\Program Files): compare the long one.
+    static string LongName(string dir)
+    {
+        StringBuilder text = new StringBuilder(32768);
+        uint length = GetLongPathName(dir, text, (uint)text.Capacity);
+        return length > 0 && length < text.Capacity ? text.ToString() : dir;
     }
 
     static string Existing(string file) { return File.Exists(file) ? file : null; }
@@ -143,6 +153,8 @@ static class MakoClaude
         public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
     }
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern uint GetLongPathName(string shortName, StringBuilder longName, uint length);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern IntPtr CreateJobObject(IntPtr security, string name);
     [DllImport("kernel32.dll", SetLastError = true)]

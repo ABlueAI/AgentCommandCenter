@@ -46,18 +46,22 @@ function build({ source, dir, env, helpers }) {
   if (!compiler.ok) return refusal('claude-wrapper-not-built', `Windows' own C# compiler (.NET Framework 4): ${compiler.reason}`);
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   const work = fs.mkdtempSync(path.join(path.dirname(dir), 'new-'));
+  const temp = `${work}-temp`; // the compiler's own files, so they never end up beside the program
   try {
+    fs.mkdirSync(temp);
     const made = helpers.spawnSync(compiler.exe, ['/nologo', '/target:exe', '/platform:anycpu', '/codepage:65001', `/out:${path.join(work, EXE)}`, source],
-      { cwd: work, env: { SystemRoot: env.SystemRoot, TEMP: work, TMP: work }, encoding: 'utf8', timeout: 30000, windowsHide: true });
+      { cwd: work, env: { SystemRoot: env.SystemRoot, TEMP: temp, TMP: temp }, encoding: 'utf8', timeout: 30000, windowsHide: true });
     if (made.error || made.status !== 0) {
       const why = made.error ? codeOf(made.error) : String(made.stdout || made.stderr || '').trim().split(/\r?\n/)[0] || `exit code ${made.status}`;
       return refusal('claude-wrapper-not-built', `app/pane-bin/claude.cs could not be compiled: ${why}`);
     }
+    const notThere = refusal('claude-wrapper-not-built', 'the C# compiler reported success, but claude.exe is not there or is not a program; antivirus may have removed it');
+    if (builtState(work) !== 'ready') return notThere;
     for (let attempt = 1; ; attempt++) {
       try {
         if (fs.existsSync(dir)) fs.rmdirSync(dir); // only ever an empty one: rmdir refuses the rest
         fs.renameSync(work, dir);
-        return { ok: true, dir };
+        return builtState(dir) === 'ready' ? { ok: true, dir } : notThere;
       } catch (error) {
         // Another Mako may have just built the same one; antivirus may hold a new program for a moment.
         if (builtState(dir) === 'ready') return { ok: true, dir };
@@ -67,7 +71,7 @@ function build({ source, dir, env, helpers }) {
     }
   } finally {
     // A leftover new-... folder is never used, so failing to delete it must not refuse a good build.
-    try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* above */ }
+    for (const left of [work, temp]) try { fs.rmSync(left, { recursive: true, force: true }); } catch { /* above */ }
   }
 }
 
@@ -114,4 +118,4 @@ function withClaudeWrapper(env, dir, { delimiter = path.delimiter, windows = pro
   return out;
 }
 
-module.exports = { WRAPPER_SOURCE, checkClaudeWrapper, withClaudeWrapper };
+module.exports = { checkClaudeWrapper, withClaudeWrapper };

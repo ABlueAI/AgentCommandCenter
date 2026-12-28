@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { after, test: runTest } = require('node:test');
-const { WRAPPER_SOURCE, checkClaudeWrapper, withClaudeWrapper } = require('./claude-wrapper');
+const { checkClaudeWrapper, withClaudeWrapper } = require('./claude-wrapper');
 const { buildPtyEnv } = require('./pty-env');
 const { encodeRoleArg } = require('./role-definition-resolver');
 
@@ -71,7 +71,8 @@ function buildRig(name) {
       rig.calls++;
       assert.equal(file, 'C:\\csc.exe');
       assert.deepEqual(Object.keys(opts.env), ['SystemRoot', 'TEMP', 'TMP'], 'the compiler gets none of Mako\'s environment');
-      if (rig.answer.status === 0) fs.writeFileSync(args.find((a) => a.startsWith('/out:')).slice(5), rig.bytes);
+      assert.ok(fs.statSync(opts.env.TEMP).isDirectory() && opts.env.TEMP !== opts.cwd, 'its own temp folder');
+      if (rig.answer.status === 0 && rig.bytes) fs.writeFileSync(args.find((a) => a.startsWith('/out:')).slice(5), rig.bytes);
       return rig.answer;
     } },
     ...more,
@@ -111,6 +112,12 @@ test('without a program it can trust, it refuses and says what to do', () => {
   refuses('claude-wrapper-not-built', /could not be compiled: claude\.cs\(3,1\): error CS1002: ; expected$/);
   rig.answer = { error: Object.assign(new Error('x'), { code: 'ETIMEDOUT' }), status: null };
   refuses('claude-wrapper-not-built', /ETIMEDOUT/);
+  rig.answer = { status: 0 };
+  rig.bytes = null; // antivirus took the program before it was put in place
+  refuses('claude-wrapper-not-built', /claude\.exe is not there or is not a program/);
+  rig.bytes = 'half';
+  refuses('claude-wrapper-not-built', /claude\.exe is not there or is not a program/);
+  rig.bytes = 'MZ program';
   assert.deepEqual(rig.folders(), [], 'a failed build leaves nothing behind');
   rig.compiler = { ok: false, reason: 'csc-not-found' };
   refuses('claude-wrapper-not-built', /C# compiler .*csc-not-found/);
@@ -198,99 +205,129 @@ test('Windows: from every shell the flag is added, and every argument and the ex
   const tool = (args, env = paneEnv([real]), opts = {}) => argvOf('claude', args, env, opts);
   const refused = (r, why, name) => assert.ok(r.argv === null && r.status === 1 && /Mako: claude was not started\./.test(r.stderr) && why.test(r.stderr), `${name}: ${r.status} ${r.stderr}`);
 
-  // PowerShell: each line reaches Claude Code exactly as it does without the wrapper, plus the one flag.
-  // The settings one has the shape of Mako's own launch lines, with a real encoded --settings.
+  // Every part runs even when one before it fails: this suite's Windows half runs only on CI.
+  const failures = [];
+  const part = async (name, run) => { try { await run(); } catch (error) { failures.push(`${name}: ${error.message}`); } };
   const settings = encodeRoleArg({ disableAllHooks: false, hooks: { PreToolUse: [{ matcher: 'Read', hooks: [{ type: 'command', command: '"C:\\Program Files\\nodejs\\node.exe" "C:\\a b\\hook.js" & | % ^' }] }] } });
-  const { CLI_DENIED_TOOLS } = require('./role-fence-policy');
-  const phrase = require('./composer/safe-phrase').phraseDenyList();
-  const lines = [
-    'claude', 'claude -p "two words" --model opus', 'claude --allowedTools Read,Edit --effort high',
-    "claude --disallowedTools 'Read(//c/x y/**),Edit(//c/x y/**)' --agent builder \"Read the plan\" --settings $env:MAKO_LAUNCH_ROLE_SETTINGS --session-id 123e4567-e89b-42d3-a456-426614174000",
-    // A fenced role's denials, as Mako's own launch line gives them.
-    `claude --agent web-scout --disallowedTools ${CLI_DENIED_TOOLS.join(' ')} ${phrase} --allowedTools 'WebFetch(domain:example.com)' "Read it" --strict-mcp-config --agents $env:MAKO_LAUNCH_ROLE_SETTINGS --settings $env:MAKO_LAUNCH_ROLE_SETTINGS`,
-    'claude mcp add x --scope local -- cmd /c npx -y pkg --browser chromium', 'claude --opt:value -x:y --k=v', "claude 'a & b | c ^ %PATH%'",
-  ];
-  for (const line of lines) {
-    const env = { ...paneEnv([real]), MAKO_LAUNCH_ROLE_SETTINGS: settings };
-    const direct = ps(line.replace(/^claude/, `& ${q(exe)}`), env);
-    const wrapped = ps(line, env);
-    assert.ok(Array.isArray(direct.argv), direct.stderr);
-    assert.deepEqual([wrapped.argv, wrapped.status], [[STRICT, ...direct.argv], 7], `${line}\n${wrapped.stderr}`);
-    if (line.includes('--settings')) assert.equal(JSON.parse(wrapped.argv.find((a) => a.startsWith('{'))).disableAllHooks, false, 'the settings arrive as JSON');
-  }
-  assert.equal(ps("'piped' | claude read-stdin").stdout.trim(), 'piped');
-
-  // cmd.exe and Git Bash.
-  assert.deepEqual(bat('claude').argv, [STRICT]);
-  let r = bat('claude -p "fix a & b (now)" --model opus');
-  assert.deepEqual([r.argv, r.status], [[STRICT, '-p', 'fix a & b (now)', '--model', 'opus'], 7], r.stderr);
-  assert.deepEqual(bat('claude a^&b mcp add x -- cmd -y').argv, [STRICT, 'a&b', 'mcp', 'add', 'x', '--', 'cmd', '-y'], 'read once by cmd.exe, not twice');
-  assert.deepEqual(bat('claude x', paneEnv([`"${real}"`])).argv, [STRICT, 'x'], 'a quoted PATH entry');
-  assert.ok(fs.existsSync(bash) || !process.env.CI, 'CI has Git Bash');
-  if (fs.existsSync(bash)) {
-    r = sh(`claude -p 'two words "q" $x *' '' --model opus`);
-    assert.deepEqual([r.argv, r.status], [[STRICT, '-p', 'two words "q" $x *', '', '--model', 'opus'], 7], r.stderr);
-    assert.equal(sh('printf piped | claude read-stdin').stdout, 'piped');
-  } else process.stdout.write('claude-wrapper: Git Bash not installed, not tried from it\n');
-
-  // By its bare name, text with every character a shell acts on arrives as it was sent, and runs nothing.
   const planted = path.join(TMP, 'planted.txt');
   const hostile = [`x" & echo no>"${planted}" & "`, '%PATH%', 'a^b|c<d>e', '', 'ends in \\', 'two\nlines', '--'];
-  r = tool(hostile);
-  assert.deepEqual([r.argv, r.status, fs.existsSync(planted)], [[STRICT, ...hostile], 7, false], r.stderr);
 
-  // The commands that would leave Mako's settings behind, and those that take no flag.
-  assert.deepEqual(tool(['agents', '--json']).argv, [STRICT, 'agents', STRICT, '--json']);
-  for (const word of ['attach', 'logs', 'stop', 'kill', 'rm']) assert.deepEqual(tool([word, 'abc']).argv, [word, 'abc']);
-  assert.deepEqual(tool(['-p', 'logs']).argv, [STRICT, '-p', 'logs'], 'only a first word is a command');
-  for (const word of ['daemon', 'respawn']) refused(tool([word, 'x']), /outside Mako/, word);
-  refused(bat('claude "daemon" x'), /outside Mako/, 'quoted daemon');
-
-  // No Claude Code, one only in a project folder, one that can't start, and a wrapper that is not on PATH.
-  refused(ps('claude', paneEnv([])), /not found on this pane's PATH/, 'missing');
-  refused(tool([], paneEnv(['win real (x86)']), { cwd: TMP }), /not found/, 'a relative PATH entry');
-  const bad = folder('bad');
-  fs.writeFileSync(path.join(bad, 'claude.exe'), 'not a program');
-  refused(ps('cmd /c exit 0; claude', paneEnv([bad])), /claude\.exe: /, 'broken');
-  refused(argvOf(path.join(wrapper.dir, 'claude.exe'), [], paneEnv([real], folder('elsewhere'))), /not on this pane's PATH/, 'not on PATH');
-
-  // npm's install: the batch file on PATH stands for the program beside it.
-  const npm = folder('npm');
-  fs.writeFileSync(path.join(npm, 'claude.cmd'), '@exit /b 3\r\n');
-  const inside = folder(path.join('npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin'));
-  fs.copyFileSync(exe, path.join(inside, 'claude.exe'));
-  assert.deepEqual(tool(hostile, paneEnv([npm])).argv, [STRICT, ...hostile]);
-  // Any other batch file: used, but never with an argument cmd.exe would act on.
-  const batch = folder('batch only');
-  fs.writeFileSync(path.join(batch, 'claude.cmd'), `@"${exe}" %*\r\n`);
-  r = tool(['x', 'a & b', settings], paneEnv([batch]));
-  assert.deepEqual([r.argv, r.status], [[STRICT, 'x', 'a & b', settings.replace(/\\"/g, '"')], 7], r.stderr);
-  for (const text of [hostile[0], '%PATH%', 'a^b', 'two\nlines']) refused(tool([text], paneEnv([batch])), /is a batch file/, text);
-  assert.equal(fs.existsSync(planted), false);
-
-  // Two Makos (one started from the other's pane): each looks only past itself, no loop.
-  const second = folder('second mako');
-  fs.copyFileSync(path.join(wrapper.dir, 'claude.exe'), path.join(second, 'claude.exe'));
-  r = tool(['x'], paneEnv([second, real]));
-  assert.deepEqual([r.argv, r.status], [[STRICT, STRICT, 'x'], 7], r.stderr);
-
-  // Ctrl+C belongs to Claude Code: the wrapper stays until it ends, and gives its exit code.
-  // windowsHide gives the two a console of their own, so the key press reaches nothing else.
-  assert.equal(tool(['ctrl-c'], paneEnv([real]), { windowsHide: true }).status, 7);
-
-  // A tool that ends `claude` ends Claude Code too, but not what Claude Code started.
-  fs.rmSync(out, { force: true });
-  const running = spawn('claude', ['wait'], { env: paneEnv([real]), stdio: 'ignore', windowsHide: true });
-  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-  const until = async (done) => { for (let i = 0; i < 100 && !done(); i++) await new Promise((next) => setTimeout(next, 100)); return done(); };
-  assert.ok(await until(() => fs.existsSync(out)), 'the stand-in started');
-  const [claudePid, helperPid] = JSON.parse(fs.readFileSync(out, 'utf8'));
-  try {
-    assert.ok(alive(claudePid) && alive(helperPid));
-    running.kill();
-    assert.ok(await until(() => !alive(claudePid)), 'Claude Code ended with the wrapper');
-    assert.ok(alive(helperPid), 'what it started keeps running');
-  } finally {
-    for (const pid of [claudePid, helperPid]) if (alive(pid)) process.kill(pid);
-  }
+  await part('PowerShell', async () => {
+    // PowerShell: each line reaches Claude Code exactly as it does without the wrapper, plus the one flag.
+    // The settings one has the shape of Mako's own launch lines, with a real encoded --settings.
+    const { CLI_DENIED_TOOLS } = require('./role-fence-policy');
+    const phrase = require('./composer/safe-phrase').phraseDenyList();
+    const lines = [
+      'claude', 'claude -p "two words" --model opus', 'claude --allowedTools Read,Edit --effort high',
+      "claude --disallowedTools 'Read(//c/x y/**),Edit(//c/x y/**)' --agent builder \"Read the plan\" --settings $env:MAKO_LAUNCH_ROLE_SETTINGS --session-id 123e4567-e89b-42d3-a456-426614174000",
+      // A fenced role's denials, as Mako's own launch line gives them.
+      `claude --agent web-scout --disallowedTools ${CLI_DENIED_TOOLS.join(' ')} ${phrase} --allowedTools 'WebFetch(domain:example.com)' "Read it" --strict-mcp-config --agents $env:MAKO_LAUNCH_ROLE_SETTINGS --settings $env:MAKO_LAUNCH_ROLE_SETTINGS`,
+      'claude mcp add x --scope local -- cmd /c npx -y pkg --browser chromium', 'claude --opt:value -x:y --k=v', "claude 'a & b | c ^ %PATH%'",
+    ];
+    for (const line of lines) {
+      const env = { ...paneEnv([real]), MAKO_LAUNCH_ROLE_SETTINGS: settings };
+      const direct = ps(line.replace(/^claude/, `& ${q(exe)}`), env);
+      const wrapped = ps(line, env);
+      assert.ok(Array.isArray(direct.argv), direct.stderr);
+      assert.deepEqual([wrapped.argv, wrapped.status], [[STRICT, ...direct.argv], 7], `${line}\n${wrapped.stderr}`);
+      if (line.includes('--settings')) assert.equal(JSON.parse(wrapped.argv.find((a) => a.startsWith('{'))).disableAllHooks, false, 'the settings arrive as JSON');
+    }
+    assert.equal(ps("'piped' | claude read-stdin").stdout.trim(), 'piped');
+  });
+  await part('cmd.exe and Git Bash', async () => {
+    let r;
+    // cmd.exe and Git Bash.
+    assert.deepEqual(bat('claude').argv, [STRICT]);
+    r = bat('claude -p "fix a & b (now)" --model opus');
+    assert.deepEqual([r.argv, r.status], [[STRICT, '-p', 'fix a & b (now)', '--model', 'opus'], 7], r.stderr);
+    assert.deepEqual(bat('claude a^&b mcp add x -- cmd -y').argv, [STRICT, 'a&b', 'mcp', 'add', 'x', '--', 'cmd', '-y'], 'read once by cmd.exe, not twice');
+    assert.deepEqual(bat('claude x', paneEnv([`"${real}"`])).argv, [STRICT, 'x'], 'a quoted PATH entry');
+    assert.ok(fs.existsSync(bash) || !process.env.CI, 'CI has Git Bash');
+    if (fs.existsSync(bash)) {
+      r = sh(`claude -p 'two words "q" $x *' '' --model opus`);
+      assert.deepEqual([r.argv, r.status], [[STRICT, '-p', 'two words "q" $x *', '', '--model', 'opus'], 7], r.stderr);
+      assert.equal(sh('printf piped | claude read-stdin').stdout, 'piped');
+    } else process.stdout.write('claude-wrapper: Git Bash not installed, not tried from it\n');
+  });
+  await part('by its bare name', async () => {
+    let r;
+    // By its bare name, text with every character a shell acts on arrives as it was sent, and runs nothing.
+    r = tool(hostile);
+    assert.deepEqual([r.argv, r.status, fs.existsSync(planted)], [[STRICT, ...hostile], 7, false], r.stderr);
+  });
+  await part('commands with a rule of their own', async () => {
+    // The commands that would leave Mako's settings behind, and those that take no flag.
+    assert.deepEqual(tool(['agents', '--json']).argv, [STRICT, 'agents', STRICT, '--json']);
+    for (const word of ['attach', 'logs', 'stop', 'kill', 'rm']) assert.deepEqual(tool([word, 'abc']).argv, [word, 'abc']);
+    assert.deepEqual(tool(['-p', 'logs']).argv, [STRICT, '-p', 'logs'], 'only a first word is a command');
+    for (const word of ['daemon', 'respawn']) refused(tool([word, 'x']), /outside Mako/, word);
+    refused(bat('claude "daemon" x'), /outside Mako/, 'quoted daemon');
+  });
+  await part('refusals', async () => {
+    // No Claude Code, one only in a project folder, one that can't start, and a wrapper that is not on PATH.
+    refused(ps('claude', paneEnv([])), /not found on this pane's PATH/, 'missing');
+    refused(tool([], paneEnv(['win real (x86)']), { cwd: TMP }), /not found/, 'a relative PATH entry');
+    const bad = folder('bad');
+    fs.writeFileSync(path.join(bad, 'claude.exe'), 'not a program');
+    refused(ps('cmd /c exit 0; claude', paneEnv([bad])), /claude\.exe: /, 'broken');
+    refused(argvOf(path.join(wrapper.dir, 'claude.exe'), [], paneEnv([real], folder('elsewhere'))), /not on this pane's PATH/, 'not on PATH');
+  });
+  await part('npm and batch files', async () => {
+    let r;
+    // npm's install: the batch file on PATH stands for the program beside it.
+    const npm = folder('npm');
+    fs.writeFileSync(path.join(npm, 'claude.cmd'), '@exit /b 3\r\n');
+    const inside = folder(path.join('npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin'));
+    fs.copyFileSync(exe, path.join(inside, 'claude.exe'));
+    assert.deepEqual(tool(hostile, paneEnv([npm])).argv, [STRICT, ...hostile]);
+    // Any other batch file: used, but never with an argument cmd.exe would act on.
+    const batch = folder('batch only');
+    fs.writeFileSync(path.join(batch, 'claude.cmd'), `@"${exe}" %*\r\n`);
+    r = tool(['x', 'a & b', settings], paneEnv([batch]));
+    assert.deepEqual([r.argv, r.status], [[STRICT, 'x', 'a & b', settings], 7], r.stderr);
+    for (const text of [hostile[0], '%PATH%', 'a^b', 'two\nlines']) refused(tool([text], paneEnv([batch])), /is a batch file/, text);
+    assert.equal(fs.existsSync(planted), false);
+  });
+  await part('two Makos', async () => {
+    let r;
+    // Two Makos (one started from the other's pane): each looks only past itself, no loop.
+    const second = folder('second mako');
+    fs.copyFileSync(path.join(wrapper.dir, 'claude.exe'), path.join(second, 'claude.exe'));
+    r = tool(['x'], paneEnv([second, real]));
+    assert.deepEqual([r.argv, r.status], [[STRICT, STRICT, 'x'], 7], r.stderr);
+  });
+  await part('Ctrl+C', async () => {
+    // Ctrl+C belongs to Claude Code: the wrapper stays until it ends, and gives its exit code.
+    // windowsHide gives the two a console of their own, so the key press reaches nothing else.
+    assert.equal(tool(['ctrl-c'], paneEnv([real]), { windowsHide: true }).status, 7);
+  });
+  await part('ending the wrapper', async () => {
+    // A tool that ends `claude` ends Claude Code too, but not what Claude Code started.
+    fs.rmSync(out, { force: true });
+    const running = spawn('claude', ['wait'], { env: paneEnv([real]), stdio: 'ignore', windowsHide: true });
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const until = async (done) => { for (let i = 0; i < 100 && !done(); i++) await new Promise((next) => setTimeout(next, 100)); return done(); };
+    assert.ok(await until(() => fs.existsSync(out)), 'the stand-in started');
+    const [claudePid, helperPid] = JSON.parse(fs.readFileSync(out, 'utf8'));
+    try {
+      assert.ok(alive(claudePid) && alive(helperPid));
+      running.kill();
+      assert.ok(await until(() => !alive(claudePid)), 'Claude Code ended with the wrapper');
+      assert.ok(alive(helperPid), 'what it started keeps running');
+    } finally {
+      for (const pid of [claudePid, helperPid]) if (alive(pid)) process.kill(pid);
+    }
+  });
+  await part('a folder with a short name', async () => {
+    const long = folder('a wrapper folder with a long name');
+    fs.copyFileSync(path.join(wrapper.dir, 'claude.exe'), path.join(long, 'claude.exe'));
+    const asked = spawnSync(cmd, ['/d', '/s', '/c', `"for %I in ("${long}") do @echo %~sI"`], { encoding: 'utf8', windowsVerbatimArguments: true });
+    const short = asked.stdout.trim();
+    if (!short.includes('~')) return process.stdout.write('claude-wrapper: this drive has no short names, not tried\n');
+    let r = tool(['x'], paneEnv([real], short));
+    assert.deepEqual(r.argv, [STRICT, 'x'], `short on PATH: ${r.stderr}`);
+    r = argvOf(path.join(short, 'claude.exe'), ['x'], paneEnv([real], long));
+    assert.deepEqual(r.argv, [STRICT, 'x'], `started by its short name: ${r.stderr}`);
+  });
+  assert.deepEqual(failures, []);
 });
