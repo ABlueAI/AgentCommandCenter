@@ -90,11 +90,12 @@ async function leaks(args, tmp, { cwd, input } = {}) {
 }
 
 // A made-up GitHub token, new on every run, so no secret-shaped text sits in this file.
-const madeUpToken = () => `ghp_${[...crypto.randomBytes(36)].map((b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'[b % 62]).join('')}`;
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const madeUpToken = () => `ghp_${Array.from({ length: 36 }, () => LETTERS[crypto.randomInt(LETTERS.length)]).join('')}`;
 
-function commitRange(base) {
+function scanBase(base) {
   if (!/^[0-9a-f]{40}$/.test(base || '') || /^0+$/.test(base)) throw new Error(`SCAN_BASE must be the commit to scan from, got "${base || ''}"`);
-  return `${base}..HEAD`;
+  return base;
 }
 
 async function gitleaks(tmp) {
@@ -109,11 +110,12 @@ async function gitleaks(tmp) {
   const inChange = await leaks(['stdin'], tmp, { input: await git(['show', 'HEAD'], repo) });
   const planted = [inCommit, inChange].every((l) => l.some((x) => x.startsWith('github-pat:')));
 
-  const range = commitRange(process.env.SCAN_BASE);
+  const base = scanBase(process.env.SCAN_BASE);
+  const range = `${base}..HEAD`;
   const count = Number(await git(['rev-list', '--count', range]));
   const lines = await leaks(['git', `--log-opts=${range}`, '.'], tmp);
   // The commit scan skips what a merge commit itself changed (a conflict's resolution).
-  lines.push(...await leaks(['stdin'], tmp, { input: await git(['diff', '--no-ext-diff', range.replace('..', '...')]) }));
+  lines.push(...await leaks(['stdin'], tmp, { input: await git(['diff', '--no-ext-diff', `${base}...HEAD`]) }));
   return { planted, clean: lines.length === 0, report: `${count} commits and their whole change scanned.\n${lines.join('\n')}` };
 }
 
@@ -204,4 +206,4 @@ async function main(name) {
 if (require.main === module) {
   main(process.argv[2]).then((code) => { process.exitCode = code; }, (e) => { console.error(`FAILED: ${e.message}`); process.exitCode = 2; });
 }
-module.exports = { verdict, EXITS, leakLines, madeUpToken, commitRange, plantedLock, swapSignature, signatureVerdict, PLANTED_WORKFLOW, CHECKS };
+module.exports = { verdict, EXITS, leakLines, madeUpToken, scanBase, plantedLock, swapSignature, signatureVerdict, PLANTED_WORKFLOW, CHECKS };

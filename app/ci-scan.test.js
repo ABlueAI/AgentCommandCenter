@@ -41,7 +41,7 @@ const lines = scan.leakLines(JSON.stringify([
 ]));
 assert(lines.join('|') === 'github-pat: a.js line 3, commit abcdef01|jwt: (the change as a whole) line 9', 'a finding shows its kind, file, line and commit, never the match');
 const sha = 'a'.repeat(40);
-assert(scan.commitRange(sha) === `${sha}..HEAD` && ['', undefined, '0'.repeat(40), 'main', '--all', `${sha} --all`].every((b) => throws(() => scan.commitRange(b), /SCAN_BASE/)), 'only a full commit id is taken as the place to scan from');
+assert(scan.scanBase(sha) === sha && ['', undefined, '0'.repeat(40), 'main', '--all', `${sha} --all`].every((b) => throws(() => scan.scanBase(b), /SCAN_BASE/)), 'only a full commit id is taken as the place to scan from');
 
 process.stdout.write('\nplanted cases\n');
 const sig = (v) => ({ dist: { integrity: v, signatures: [{ sig: `sig-${v}` }] } });
