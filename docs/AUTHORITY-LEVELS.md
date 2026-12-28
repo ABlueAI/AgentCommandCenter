@@ -48,6 +48,13 @@ the rules below through
 write a file: with Minimum's lists the Write tool wasn't there at all and no file was made; with
 High's lists the file was written without a prompt). The sets live in `app/authority-level.js` (`ALLOWED_TOOLS`, `DISALLOWED_TOOLS`).
 
+On every PR, `app/e2e/real-claude-authority.js` starts a real Claude Code on GitHub's Windows machine
+with Mako's own line for each level, as a plain pane and as a Builder, and checks what it may do in its
+folder, outside it, in a shell and with the safe-phrase file (a High pane as it starts, before its switch
+to auto mode). One exception to "commands with side effects still ask", which it checks: at Medium and High
+a simple `echo ... > file` in the pane's own folder runs without asking, as an edit there does. At
+Minimum it asks, and outside the folder it asks at every level.
+
 | Level | Explicit allows | Explicit denies |
 |---|---|---|
 | Minimum | `Read(/**)`, `TodoWrite` | `Edit`, `Write`, `NotebookEdit`, plus the safe-phrase rules |
@@ -111,7 +118,8 @@ several values and would otherwise swallow the opening prompt. Mako also passes 
   `--permission-mode` flag wins over that frontmatter for `claude --agent <role>` is not verified
   here; BLUE-CHECKLIST.md step 40 was its check on a builder pane, cut untested by Blue on 2026-12-01 (D-095; issue #388). If the frontmatter wins, a follow-up
   drops `permissionMode` from the unfenced role files (agent-roles/README.md already treats launch
-  flags as an overlay on the frontmatter).
+  flags as an overlay on the frontmatter). With the scrub on it makes no difference: both start in
+  `default` mode, and the lists hold for a Builder pane too (`app/e2e/real-claude-authority.js`).
 - Changing the level doesn't change panes that are already running. Inside a pane, Claude Code's own
   Shift+Tab still cycles modes; Mako doesn't block that.
 - `auto` is available on Blue's plan: a pane reaches it with Shift+Tab, and starts in it with the
