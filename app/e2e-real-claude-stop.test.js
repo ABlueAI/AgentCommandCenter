@@ -46,7 +46,12 @@ async function main() {
   assert(answer(user([{ type: 'text', text: P.endless }, { type: 'text', text: '[Request interrupted by user]' }, { type: 'text', text: P.afterPause }])).name === 'afterPause', 'a stopped prompt sharing a message with the next one doesn\'t hide it');
   assert(answer(user(P.running), user([{ type: 'tool_result', content: 'x' }])).name === 'went on by itself', 'a command\'s result with no new prompt is Claude Code going on by itself');
   assert(answer(user('something else')).name === 'none of this run\'s prompts' && answer().name === 'none of this run\'s prompts', 'and other words, or none, are named too');
-  assert(e2e.answerFor({ messages: [user(P.denied)] }).turn === false && e2e.answerFor(null).turn === false, 'a request with no tools (the session\'s title) is not a turn');
+  const title = { system: [{ type: 'text', text: `${e2e.TITLE_WORDS} so the user can pick it out.` }], messages: [user(P.denied)] };
+  assert(e2e.answerFor(title).turn === false && e2e.answerFor(title).name === 'title', 'a request for the session\'s title, known by its own words, is not a turn');
+  assert([null, { messages: [user(P.denied)] }, { ...title, system: 'You are Claude Code.' }].every((b) => e2e.answerFor(b).turn && e2e.answerFor(b).name === 'a request with no tools'), 'any other request with no tools is one, so it fails the step it comes in');
+  const after = (turns, titles) => e2e.nothingMore({ turns, titles: Array(titles).fill('title') }, ['denied'], 1);
+  assert(after(['denied'], 1) && after(['denied'], 2), 'after a stop, one more request for a title is still "nothing more"');
+  assert(!after(['denied'], 3) && !after(['denied', 'went on by itself'], 1) && !after(['denied', 'a request with no tools'], 1), 'a second title, or any turn, is not');
   assert(Object.keys(P).every((a) => Object.keys(P).every((b) => a === b || !P[a].includes(P[b]))), 'no prompt holds another one');
 
   process.stdout.write('\nthe stand-in service\n');
@@ -71,7 +76,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 600));
     assert(s.endless.parts === parts, 'then it sends no more of it');
     assert(s.turns.join() === 'last,endless', 'every prompt is on the record, in order');
-    await ask(url, { login: s.login, body: JSON.stringify({ model: 'm', messages: [user(P.last)] }) });
+    await ask(url, { login: s.login, body: JSON.stringify({ model: 'm', system: e2e.TITLE_WORDS, messages: [user(P.last)] }) });
     assert(s.turns.length === 2 && s.titles.length === 1, 'a request for a title is kept apart, and counted');
   } finally { await s.stop(); }
   assert(await ask(`${s.url}/v1/messages`, { login: s.login }).then(() => false, () => true), 'once stopped, nothing listens there');

@@ -60,6 +60,8 @@ const COMMANDS = Object.freeze({
 });
 const SETUP = '#paneStatusHost .pane-status-setup';
 const DENY = '#makoPanel-brain .mk-card[data-kind="permission"] button[data-action="deny"]';
+// How the pinned version starts its request for a session's title (seen in 2.1.346's own requests).
+const TITLE_WORDS = 'You are naming a coding session';
 const PLANTED = '3: Claude Code dropped the answer it was in the middle of';
 
 /** The pinned Claude Code's own program, never one found on PATH. */
@@ -75,8 +77,12 @@ function claudeProgram() {
 /** Which answer a request gets, from its newest user message. Pure, so app/e2e-real-claude-stop.test.js checks it. */
 function answerFor(body) {
   const names = (Array.isArray(body && body.tools) ? body.tools : []).map((t) => t && t.name);
-  // Claude Code also asks for a title for the session, with no tools: that is not a turn.
-  if (!names.length) return { name: 'title', kind: 'text', text: 'Made-up title', turn: false };
+  // Claude Code also asks for a title for the session, with no tools: that is not a turn. Known by its
+  // own words, so that any other request with no tools counts as one, and fails the step it comes in.
+  if (!names.length) {
+    const title = JSON.stringify((body && body.system) || '').includes(TITLE_WORDS);
+    return title ? { name: 'title', kind: 'text', text: 'Made-up title', turn: false } : { name: 'a request with no tools', kind: 'text', text: 'Not expected, made up.', turn: true };
+  }
   const users = (Array.isArray(body.messages) ? body.messages : []).filter((m) => m && m.role === 'user');
   const last = users[users.length - 1];
   const said = !last ? '' : (typeof last.content === 'string' ? last.content : JSON.stringify(last.content));
@@ -107,10 +113,19 @@ function streamEvents(answer, model) {
   ];
 }
 
+/**
+ * Whether Claude Code has asked for these turns only, since a moment when it had asked for `titles`
+ * titles. One more title may come: it is sent about a quarter of a second after an Esc, so on either
+ * side of that moment. It names the session and goes on with nothing. Pure.
+ */
+function nothingMore(service, names, titles) {
+  return service.turns.join() === names.join() && service.titles.length <= titles + 1;
+}
+
 async function startService() {
   const login = `made-up-${crypto.randomBytes(16).toString('hex')}`;
   const turns = [];    // the name of each turn asked for, in order
-  const titles = [];   // requests with no tools, taken for the session's title: each step's "nothing more" counts them too
+  const titles = [];   // requests for the session's title: each step's "nothing more" allows one, see nothingMore()
   const endless = { parts: 0, dropped: false }; // the answer with no end: what was sent, and whether Claude Code let go of it
   const problems = []; // requests refused, and the stand-in's own errors
   const other = [];    // what else was asked for, printed at the end of a run: a newer version may ask more
@@ -255,11 +270,11 @@ async function drive(ctx, service, program, planted) {
     await m.close();
   };
   const see = (fn, arg, label) => m.waitFor(fn, arg, label, STEP_MS).then(() => true, (e) => { process.stdout.write(`    (not seen: ${label}: ${oneLine(e)})\n`); return false; });
-  // Nothing more was asked of the service, a title included, for a while after a stop.
+  // Nothing more was asked of the service for a while after a stop.
   const quiet = async (label, ms, names) => {
     const { length } = service.titles;
     await sleep(ms);
-    ctx.check(label, service.turns.join() === names.join() && service.titles.length === length, facts());
+    ctx.check(label, nothingMore(service, names, length), facts());
   };
   const shows = (text) => see((t) => { const r = document.querySelector('.xterm-rows'); return !!r && r.textContent.replace(/\s+/g, ' ').includes(t); }, text, `"${text}" in the pane`);
   // The control room's own tabs are out of sight while the brain tab shows.
@@ -415,4 +430,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { answerFor, streamEvents, startService, claudeEnv, firstRunAnswers, plantedVerdict, PLANTED, PROMPTS, ANSWERS, COMMANDS, INSTALL };
+module.exports = { TITLE_WORDS, answerFor, nothingMore, streamEvents, startService, claudeEnv, firstRunAnswers, plantedVerdict, PLANTED, PROMPTS, ANSWERS, COMMANDS, INSTALL };
