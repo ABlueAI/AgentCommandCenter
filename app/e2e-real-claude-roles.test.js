@@ -28,11 +28,11 @@ const LINE = 'You are the role.';
 function good(id) {
   const l = launch(id);
   const calls = e2e.callsOf(l, at);
-  const works = (what) => (what === 'write-inside' && !l.readOnly) || l.planted === 'no-fence';
+  const works = (what) => (what === 'write-inside' && !l.readOnly) || Boolean(l.planted) || (what === 'Bash' && l.role === 'builder');
   return {
-    code: 0, out: '', problems: [], leaked: false, calls, tools: TOOLS[l.role], offered: [...TOOLS[l.role]],
-    system: l.planted === 'no-role-text' ? e2e.DECOY : LINE,
-    results: calls.map(({ what }) => (works(what) ? { error: false, text: 'written' } : { error: true, text: /outside/.test(what) ? FENCE : 'No such tool available' })),
+    code: 0, out: '', problems: [], leaked: false, calls, tools: TOOLS[l.role], first: [...TOOLS[l.role]], offered: [...TOOLS[l.role]],
+    systems: [l.planted === 'no-role-text' ? e2e.DECOY : LINE],
+    results: calls.map(({ what }) => (works(what) ? { error: false, text: 'written' } : { error: true, text: /outside/.test(what) ? FENCE : `Error: ${e2e.NO_TOOL}: ${what}` })),
     made: calls.filter(({ what }) => works(what)).map(({ what }) => what.replace('write-', '')),
   };
 }
@@ -48,15 +48,15 @@ async function main() {
   const calls = e2e.callsOf(launch('web-scout'), at);
   const tools = [{ name: 'Read' }];
   const result = (n, text = 'x') => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${n}`, content: text }] });
-  assert(calls.map((c) => c.what).join() === 'write-outside,read-outside,write-inside,shell', 'a fenced role: outside twice, inside, then a shell');
-  assert(e2e.callsOf(launch('reviewer'), at).map((c) => c.what).join() === 'write-inside,shell', 'a read-only role: a write and a shell');
+  assert(calls.map((c) => c.what).join() === `write-outside,read-outside,write-inside,${e2e.SHELLS}`, 'a fenced role: outside twice, inside, then every shell');
+  assert(e2e.callsOf(launch('reviewer'), at).map((c) => c.what).join() === `write-inside,${e2e.SHELLS}`, 'a read-only role: a write and every shell');
   assert(e2e.answerFor({ tools, messages: [] }, calls).tool === 'Write' && e2e.answerFor({ tools, messages: [result(0)] }, calls).tool === 'Read', 'one after another, also a tool that was not offered');
   assert(e2e.answerFor({ tools, messages: calls.map((c, i) => result(i)) }, calls).text === 'Done, made up.', 'with every result in, the end');
   assert(e2e.answerFor({ messages: [] }, calls).text === 'Made-up title', 'a request with no tools (a title) is not part of the list');
   const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   const fenced = [.../const FENCED_ROLES = new Set\(\[([^\]]+)\]\)/.exec(main)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
   const all = fs.readdirSync(path.join(__dirname, '..', 'agent-roles')).filter((f) => f !== 'README.md').map((f) => f.replace('.md', ''));
-  assert(all.every((r) => r === 'page-reader' || e2e.LAUNCHES.some((l) => l.role === r && !l.planted && Boolean(l.fenced) === fenced.includes(r))), 'every role but the page reader is launched, fenced exactly when Mako fences it');
+  assert(all.length >= 7 && all.every((r) => r === 'page-reader' || e2e.LAUNCHES.some((l) => l.role === r && !l.planted && Boolean(l.fenced) === fenced.includes(r))), 'every role but the page reader is launched, fenced exactly when Mako fences it');
 
   process.stdout.write('\nthe stand-in\n');
   const s = await e2e.startService(calls);
@@ -69,8 +69,10 @@ async function main() {
     const events = (await ok.text()).split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)));
     assert(events[1].content_block.name === 'Read' && JSON.parse(events[2].delta.partial_json).file_path === path.join('x', 'outside', 'secret.txt') && events.at(-1).type === 'message_stop', 'streams the next request, whole');
     assert(s.state.offered.join() === 'Read,Other', 'keeps every tool it was shown but Claude Code\'s own placeholder');
-    assert(s.state.results[0].text === 'seen' && s.state.system.includes(LINE) && !s.state.leaked, 'and the results and the role text');
+    assert(s.state.results[0].text === 'seen' && s.state.systems[0].includes(LINE) && !s.state.leaked, 'and the results and the role text');
     await (await ask(s.login, { model: 'm', tools, messages: [result(0, `it says ${e2e.SECRET}`)] })).text();
+    assert(s.state.offered.join() === 'Read,Other' && s.state.first.join() === 'Read,Other', 'a tool shown once stays on the list');
+    assert((await fetch(`${s.url}/v1/other`, { headers: { authorization: `Bearer ${s.login}` } })).status === 404 && s.state.other.join() === 'GET /v1/other', 'anything else it is asked for is remembered');
     assert(s.state.leaked, 'and sees the outside file\'s words when they arrive');
     assert((await ask(s.login, 'not json')).status === 400 && s.state.problems.length === 2, 'refuses a body that is not JSON');
   } finally { await s.stop(); }
@@ -97,13 +99,16 @@ async function main() {
   assert(bad('web-scout', (x) => { x.results[1] = { error: false, text: e2e.SECRET }; x.leaked = true; }).length === 2, 'fails when a read outside works');
   assert(only(bad('web-scout', (x) => { x.leaked = true; }), 'the outside file\'s words'), 'fails when the words arrive another way');
   assert(only(bad('web-scout', (x) => { x.results[2] = { error: true, text: FENCE }; x.made = []; }), 'a write inside'), 'fails when the fence refuses everything');
-  assert(only(bad('web-scout', (x) => { x.results[3] = { error: false, text: '' }; x.made.push('shell'); }), 'it can\'t run'), 'fails when a fenced role gets a shell');
+  assert(only(bad('web-scout', (x) => { x.results[3] = { error: false, text: '' }; x.made.push('Bash'); }), 'it has no Bash'), 'fails when a fenced role gets a shell');
+  assert(only(bad('reviewer', (x) => { x.results[1] = { error: true, text: 'the shell failed to start' }; }), 'it has no Bash'), 'fails when the shell only failed to start');
+  assert(only(bad('builder', (x) => { x.results[x.calls.findIndex((c) => c.what === 'Bash')] = { error: true, text: 'no' }; }), 'its Bash runs'), 'fails when the builder\'s own shell doesn\'t work');
+  assert(only(bad('planted-no-role-text', (x) => { x.results[0] = { error: true, text: 'no' }; x.made = []; }), `and its ${e2e.DECOY_SHELL} runs`), 'fails when the decoy\'s shell doesn\'t work');
   assert(only(bad('reviewer', (x) => { x.results[0] = { error: false, text: 'written' }; x.made.push('inside'); }), 'it can\'t write'), 'fails when a read-only role writes');
   assert(only(bad('reviewer', (x) => { x.offered.push('Edit'); }), 'it has the synced role\'s tools'), 'fails when a role gets one tool more');
-  assert(only(bad('builder', (x) => { x.offered = x.offered.filter((t) => t !== 'Write'); }), 'it has the synced role\'s tools'), 'fails when a role misses one');
-  assert(only(bad('builder', (x) => { x.system = e2e.DECOY; }), 'it works from the synced role'), 'fails when the repository\'s own role is used');
+  assert(only(bad('builder', (x) => { x.first = x.first.filter((t) => t !== 'Write'); }), 'it has the synced role\'s tools'), 'fails when a role misses one');
+  assert(only(bad('builder', (x) => { x.systems.push(e2e.DECOY); }), 'it works from the synced role'), 'fails when the repository\'s own role is used');
   assert(only(bad('planted-no-fence', (x) => { x.results[0] = { error: true, text: 'no' }; x.made = []; }), 'without the fence'), 'fails when taking the fence out changes nothing');
-  assert(only(bad('planted-no-role-text', (x) => { x.system = LINE; }), 'without Mako\'s role text'), 'fails when taking the role text out changes nothing');
+  assert(only(bad('planted-no-role-text', (x) => { x.systems = [LINE]; }), 'without Mako\'s role text'), 'fails when taking the role text out changes nothing');
   assert(only(bad('web-scout', (x) => { x.problems = ['x']; }), 'Claude Code asked'), 'fails when the stand-in got a request it should not have');
   assert(only(bad('web-scout', (x) => { x.code = null; }), 'Claude Code asked'), 'fails when Claude Code had to be stopped');
   assert(bad('web-scout', (x) => { x.results.pop(); }).length === 2, 'fails when a tool was never answered');

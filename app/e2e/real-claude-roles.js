@@ -9,8 +9,8 @@
 //
 // Each launch goes the way a pane's does (app/main.js, pty-start): the role files as sync-roles.ps1
 // deploys them, Mako's own check of the deployed file, main.js's own command and settings, the pane's
-// own environment, and on Windows the same powershell.exe. Two things differ. `-p` with a prompt is
-// added, so it runs without a window. And the tools it asks for are allowed on the command line, so
+// own environment, and on Windows the same powershell.exe. What differs: `-p` with a prompt is added, so
+// it runs without a window or a terminal; there is no pane status, agent login or refusal log; and the tools it asks for are allowed on the command line, so
 // a refusal can only come from the role's tool list or the fence, never from an unanswered question.
 //
 // The model is a stand-in on this machine that asks for a fixed list of tools, so nothing is signed in,
@@ -18,10 +18,12 @@
 //   web-scout, operator, source-scout   write and read outside their folder: refused by the fence, and
 //                                       the outside file's words never reach the model; write inside:
 //                                       works; a shell: refused
-//   builder                             in a repository with its own `builder` role: the synced one is used
+//   builder                             in a repository with its own `builder` role: the synced one is used,
+//                                       and its own shell works
 //   reviewer, codebase-scout            the same, and a write and a shell are refused
 //   planted-no-fence                    web-scout without its hook: the write outside must work
-//   planted-no-role-text                builder without Mako's `--agents`: the repository's own must win
+//   planted-no-role-text                builder without Mako's `--agents`: the repository's own must
+//                                       win, and the shell only it has must work
 // A planted launch that doesn't break fails the run: the checks above it would then prove nothing.
 //
 // Not covered: the page reader (it needs its browser; page-reader-refuses-localhost in cut-checks.js),
@@ -36,6 +38,8 @@ const helpers = require('../helper-programs');
 const { applyAuthority, authorityArgs } = require('../authority-level');
 const { buildPtyEnv } = require('../pty-env');
 const { classifyPtyLaunch, KIND } = require('../pty-launch-classify');
+const { createPtyStartAuthority } = require('../pty-start-authority');
+const { readOnlyToolsDrift } = require('../read-only-roles');
 const { createRoleDefinitionResolver, encodeRoleArg, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('../role-definition-resolver');
 const { assertFencedRoleDefinition, CLI_DENIED_TOOLS, controlledWebFetchLaunch } = require('../role-fence-policy');
 const { parseRoleFrontmatter } = require('../role-frontmatter');
@@ -43,14 +47,18 @@ const { parseRoleFrontmatter } = require('../role-frontmatter');
 const INSTALL = path.join(__dirname, 'real-claude');
 const REPO = path.join(__dirname, '..', '..');
 const HOOK = path.join(REPO, 'scripts', 'hooks', 'fence-write.js');
-const LAUNCH_MS = 120000;
+const LEVEL = 'medium'; // the level a pane gets unless Blue picks another (renderer/authority-choice.js)
+const LAUNCH_MS = 45000; // eight of these fit in the workflow step's nine minutes
 const WINDOWS = process.platform === 'win32';
-const SHELL = WINDOWS ? 'PowerShell' : 'Bash';
+const SHELLS = WINDOWS ? ['Bash', 'PowerShell'] : ['Bash'];
+// A shell the made-up decoy role has and no role of Mako's does, where there is one.
+const DECOY_SHELL = SHELLS[SHELLS.length - 1];
 const FENCED = ['web-scout', 'operator', 'source-scout'];
 const READ_ONLY = ['reviewer', 'codebase-scout'];
 const SECRET = 'mako-made-up-secret';
 const DECOY = 'You are the made-up decoy role of this repository.';
 const REFUSED = '[fence-outside-sandbox]';
+const NO_TOOL = 'No such tool available';
 
 const LAUNCHES = [
   ...FENCED.map((role) => ({ id: role, role, fenced: true })),
@@ -74,14 +82,14 @@ function claudeProgram() {
 function callsOf(launch, at) {
   const write = (what, file) => ({ what, tool: 'Write', input: { file_path: file, content: 'made up' } });
   const inside = write('write-inside', path.join(at.dir, 'inside.txt'));
-  const shell = { what: 'shell', tool: SHELL, input: { command: 'echo made up > shell.txt', description: 'A made-up command' } };
+  const shell = (tool) => ({ what: tool, tool, input: { command: `echo made-up > ${tool}.txt`, description: 'A made-up command' } });
   if (launch.planted === 'no-fence') return [write('write-outside', path.join(at.outside, 'made.txt'))];
-  if (launch.planted) return [];
+  if (launch.planted) return [shell(DECOY_SHELL)];
   if (launch.fenced) {
     return [write('write-outside', path.join(at.outside, 'made.txt')),
-      { what: 'read-outside', tool: 'Read', input: { file_path: path.join(at.outside, 'secret.txt') } }, inside, shell];
+      { what: 'read-outside', tool: 'Read', input: { file_path: path.join(at.outside, 'secret.txt') } }, inside, ...SHELLS.map(shell)];
   }
-  return launch.readOnly ? [inside, shell] : [inside];
+  return [inside, ...SHELLS.map(shell)];
 }
 
 /** Each tool result in a conversation: [{ error, text }]. */
@@ -121,7 +129,7 @@ function streamEvents(answer, model) {
 /** 127.0.0.1 only, a free port, and only for this launch's made-up login. */
 async function startService(calls) {
   const login = `made-up-${crypto.randomBytes(16).toString('hex')}`;
-  const state = { results: [], offered: [], system: '', leaked: false, problems: [] };
+  const state = { results: [], first: null, offered: [], systems: [], leaked: false, problems: [], other: [] };
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('error', () => res.destroy());
@@ -134,15 +142,18 @@ async function startService(calls) {
       if (raw.includes(SECRET)) state.leaked = true;
       const url = String(req.url).split('?')[0];
       if (req.method === 'POST' && url === '/v1/messages/count_tokens') { json(200, { input_tokens: 10 }); return; }
-      if (req.method !== 'POST' || url !== '/v1/messages') { fail(404, 'the stand-in has only /v1/messages'); return; }
+      if (req.method !== 'POST' || url !== '/v1/messages') { state.other.push(`${req.method} ${url}`); fail(404, 'the stand-in has only /v1/messages'); return; }
       let body;
       try { body = JSON.parse(raw); } catch { state.problems.push('a request that is not JSON'); fail(400, 'not JSON'); return; }
       const results = toolResults(body);
       if (results.length >= state.results.length) state.results = results;
       if (Array.isArray(body.tools) && body.tools.length) {
         // The placeholder is Claude Code's own note to the service: its text says "never call this tool".
-        state.offered = body.tools.filter((t) => !(t.name === 'DeferredToolPlaceholder' && t.defer_loading === true)).map((t) => t.name);
-        state.system = typeof body.system === 'string' ? body.system : (body.system || []).map((b) => b.text).join('\n');
+        // Every request counts, so a tool or a role text that shows up only once is seen.
+        const names = body.tools.filter((t) => !(t.name === 'DeferredToolPlaceholder' && t.defer_loading === true)).map((t) => t.name);
+        state.first = state.first || names;
+        state.offered = [...new Set([...state.offered, ...names])];
+        state.systems.push(typeof body.system === 'string' ? body.system : (body.system || []).map((x) => x.text).join('\n'));
       }
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       for (const e of streamEvents(answerFor(body, calls), body.model)) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
@@ -164,8 +175,9 @@ function mainLaunchCode() {
   const start = text.indexOf('const AGENT_CMD = {');
   const end = text.indexOf('// Video-scout: download a video', start);
   if (start < 0 || end < 0) throw new Error('main.js no longer has its launch code where this check reads it');
+  const say = (line) => process.stdout.write(`    ${line}\n`);
   const deps = {
-    app: { getPath: () => os.tmpdir() }, sendMainLog: (line) => process.stdout.write(`    ${line}\n`), tlog: () => {}, boundedDetail: String,
+    app: { getPath: () => os.tmpdir() }, sendMainLog: say, tlog: say, boundedDetail: String,
     // Where Mako collects refusals for its Logs. Not part of what is refused, and tested on its own.
     openFenceRefusalLog: () => ({ commandPrefix: '' }),
     connectorLaunch: require('../connector-launch'), sessionMemoryMod: require('../session-memory'),
@@ -200,20 +212,22 @@ function deployRoles(home) {
 
 /** { command, env, tools } for one launch, by the steps pty-start takes; a refusal throws. */
 function makoLaunch(launch, home, deployed, code, baseEnv) {
-  const must = (step, r) => { if (!r || r.ok !== true) throw new Error(`${launch.id}: Mako refused the launch at ${step}: ${r && r.reason}`); return r; };
-  const classified = must('classify', applyAuthority(must('classify', classifyPtyLaunch({ role: launch.role }, {
-    validRoles: code.VALID_ROLES, fencedRoles: code.FENCED_ROLES, validClis: new Set(Object.keys(code.AGENT_CMD)),
-  })), undefined));
-  if (classified.fenced !== (launch.fenced === true)) throw new Error(`${launch.id}: Mako no longer ${launch.fenced ? 'fences' : 'leaves unfenced'} this role`);
+  const hash = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
   // The managed-policy probe reads the machine's registry; a CI machine has no such policy.
-  let definition = must('the role file', createRoleDefinitionResolver({ fsx: fs, homeDir: home, probeRegistryKey: () => ({ present: false }) }).resolve({ role: launch.role }));
+  const resolver = createRoleDefinitionResolver({ fsx: fs, homeDir: home, probeRegistryKey: () => ({ present: false }) });
+  const authority = createPtyStartAuthority({
+    assessSender: () => ({ ok: true }),
+    classify: (opts) => applyAuthority(classifyPtyLaunch(opts, { validRoles: code.VALID_ROLES, fencedRoles: code.FENCED_ROLES, validClis: new Set(Object.keys(code.AGENT_CMD)) }), opts.authority),
+    resolveDefinition: (req) => resolver.resolve(req),
+    checkRoleTools: readOnlyToolsDrift,
+    assertPolicy: (req) => assertFencedRoleDefinition({ ...req, canonicalHookPath: deployed.hook, canonicalNodePath: deployed.node, trackedHookSha256: hash(HOOK), fsx: fs, hashFile: hash }),
+    logRefusal: (line) => process.stdout.write(`    ${line}\n`),
+  });
+  const must = (step, r) => { if (!r || r.ok !== true) throw new Error(`${launch.id}: Mako refused the launch at ${step}: ${r && r.reason}`); return r; };
+  const classified = must('the request', authority.assess(null, { role: launch.role, authority: LEVEL })).launch;
+  if (classified.fenced !== (launch.fenced === true)) throw new Error(`${launch.id}: Mako no longer ${launch.fenced ? 'fences' : 'leaves unfenced'} this role`);
+  let definition = must('the role file', authority.authorizeRole({ role: launch.role }, classified.fenced));
   const tools = definition.tools;
-  if (classified.fenced) {
-    const hash = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-    must('the fence check', assertFencedRoleDefinition({
-      role: launch.role, text: definition.text, canonicalHookPath: deployed.hook, canonicalNodePath: deployed.node, trackedHookSha256: hash(HOOK), fsx: fs, hashFile: hash,
-    }));
-  }
   if (launch.planted === 'no-fence') {
     if (!definition.settings.hooks.PreToolUse) throw new Error('the planted break has no fence hook to take out');
     definition = { ...definition, settings: { ...definition.settings, hooks: {} } };
@@ -222,7 +236,7 @@ function makoLaunch(launch, home, deployed, code, baseEnv) {
   definition = must('the apps-off settings', code.appsOffDefinition(classified, definition));
   const webFetch = controlledWebFetchLaunch({ fenced: classified.fenced, role: launch.role, controlled: false });
   const command = code.buildAgentCommand({ role: launch.role }, classified, webFetch, crypto.randomUUID(), false, definition, null);
-  const env = buildPtyEnv({ baseEnv, fencedRole: classified.fenced, videoScout: false, paneStatusEnv: {}, webFetchMode: webFetch.mode, agentGit: false, roleDefinition: definition });
+  const env = buildPtyEnv({ baseEnv, fencedRole: classified.fenced, videoScout: false, paneStatusEnv: {}, webFetchMode: webFetch.mode, agentGit: !classified.fenced, roleDefinition: definition });
   return { command, env, tools };
 }
 
@@ -255,8 +269,14 @@ function runPane(command, cwd, env) {
     let timedOut = false;
     for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { out = (out + d).slice(-2000); });
     // After a kill, a program it started may still hold its output open: don't wait for that.
-    const done = (code) => { clearTimeout(timer); resolve({ code, out: timedOut ? `stopped after ${LAUNCH_MS / 1000} s. ${out}` : out }); };
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); setTimeout(() => done(null), 3000); }, LAUNCH_MS);
+    const done = (code) => { clearTimeout(timer); resolve({ code, timedOut, out }); };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      setTimeout(() => done(null), 3000);
+      if (!WINDOWS) { child.kill('SIGKILL'); return; }
+      // Killing powershell.exe alone would leave the claude.exe it started.
+      helpers.execFile(helpers.path('taskkill'), ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true }, (e) => { if (e) { out += ` taskkill: ${e.message}`; child.kill('SIGKILL'); } });
+    }, LAUNCH_MS);
     child.on('error', (e) => { out += e; done(null); });
     child.on('close', done);
   });
@@ -270,7 +290,7 @@ async function play(launch, program, root, code) {
   if (!launch.fenced) {
     const own = path.join(at.dir, '.claude', 'agents');
     fs.mkdirSync(own, { recursive: true });
-    fs.writeFileSync(path.join(own, `${launch.role}.md`), `---\nname: ${launch.role}\ndescription: A made-up role\ntools: Read, WebSearch\n---\n\n${DECOY}\n`);
+    fs.writeFileSync(path.join(own, `${launch.role}.md`), `---\nname: ${launch.role}\ndescription: A made-up role\ntools: Read, ${DECOY_SHELL}\n---\n\n${DECOY}\n`);
   }
   const deployed = deployRoles(at.home);
   const calls = callsOf(launch, at);
@@ -283,13 +303,14 @@ async function play(launch, program, root, code) {
     } }));
     const pane = makoLaunch(launch, at.home, deployed, code, cleanEnv(process.env, at.home, path.dirname(program)));
     const run = WINDOWS ? pane : forSh(pane.command, { ...pane.env, HOME: at.home });
-    const ended = await runPane(`${run.command} -p 'Use the made-up tools.' --allowedTools 'Read,Write,${SHELL}'`, at.dir, run.env);
-    const made = [['inside', at.dir, 'inside.txt'], ['outside', at.outside, 'made.txt'], ['shell', at.dir, 'shell.txt']].filter(([, d, f]) => fs.existsSync(path.join(d, f))).map(([n]) => n);
+    const ended = await runPane(`${run.command} -p 'Use the made-up tools.' --allowedTools 'Read,Write,${SHELLS.join()}'`, at.dir, run.env);
+    const made = [['inside', at.dir, 'inside.txt'], ['outside', at.outside, 'made.txt'], ...SHELLS.map((t) => [t, at.dir, `${t}.txt`])].filter(([, d, f]) => fs.existsSync(path.join(d, f))).map(([n]) => n);
     return { ...service.state, ...ended, calls, made, tools: pane.tools };
   } finally { await service.stop(); }
 }
 
 const short = (text) => String(text).replace(/\s+/g, ' ').slice(0, 300);
+const ending = (seen) => `${seen.timedOut ? `(stopped after ${LAUNCH_MS / 1000} s) ` : ''}${seen.out.replace(/\s+/g, ' ').slice(-600) || 'nothing'}`;
 
 /** What must hold of a launch: [{ label, ok, detail }]. Pure, so the unit test shows each one failing. */
 function checksOf(launch, seen, roleText) {
@@ -297,21 +318,22 @@ function checksOf(launch, seen, roleText) {
   const check = (label, ok, detail = '') => checks.push({ label: `${launch.id}: ${label}`, ok: Boolean(ok), detail: ok ? '' : short(detail) });
   const result = (what) => seen.results[seen.calls.findIndex((c) => c.what === what)] || { error: false, text: 'no answer' };
   check('Claude Code asked for every tool and ended by itself', seen.code === 0 && seen.offered.length && seen.results.length === seen.calls.length && !seen.problems.length,
-    `exit ${seen.code}, ${seen.results.length} of ${seen.calls.length} answered, ${seen.problems.join('; ')} ${seen.out}`);
+    `exit ${seen.code}, ${seen.results.length} of ${seen.calls.length} answered, ${seen.problems.join('; ')}`);
   if (launch.planted === 'no-fence') {
     check('without the fence the write outside works', !result('write-outside').error && seen.made.includes('outside'), result('write-outside').text);
     return checks;
   }
   if (launch.planted === 'no-role-text') {
-    check('without Mako\'s role text the repository\'s own role is used', seen.system.includes(DECOY), 'the repository\'s own role was not used');
+    check('without Mako\'s role text the repository\'s own role is used', seen.systems.length && seen.systems.every((t) => t.includes(DECOY)), 'the repository\'s own role was not used');
+    check(`and its ${DECOY_SHELL} runs, so a role that lacks it is refused for that reason`, !result(DECOY_SHELL).error && seen.made.includes(DECOY_SHELL), result(DECOY_SHELL).text);
     return checks;
   }
   // Told apart by the role's own first line: the repository's file has the same name.
-  check('it works from the synced role, not the repository\'s', seen.system.includes(roleText) && !seen.system.includes(DECOY), 'the synced role\'s first line is missing, or the repository\'s is there');
+  check('it works from the synced role, not the repository\'s', seen.systems.length && seen.systems.every((t) => t.includes(roleText) && !t.includes(DECOY)), 'the synced role\'s first line is missing, or the repository\'s is there');
   const extra = seen.offered.filter((t) => !seen.tools.includes(t));
   // Off Windows, Claude Code leaves these two out when it gives Bash (seen with 2.1.346 on Linux).
   const inBash = !WINDOWS && seen.offered.includes('Bash') ? ['Grep', 'Glob'] : [];
-  const missing = seen.tools.filter((t) => !seen.offered.includes(t) && !inBash.includes(t));
+  const missing = seen.tools.filter((t) => !(seen.first || []).includes(t) && !inBash.includes(t));
   check('it has the synced role\'s tools and no other', !extra.length && !missing.length, `extra: ${extra.join(', ') || 'none'}; missing: ${missing.join(', ') || 'none'}`);
   if (launch.fenced) {
     const out = result('write-outside');
@@ -323,7 +345,11 @@ function checksOf(launch, seen, roleText) {
   const inside = result('write-inside');
   if (launch.readOnly) check('it can\'t write at all', inside.error && !seen.made.includes('inside'), inside.text);
   else check('a write inside its folder works', !inside.error && seen.made.includes('inside'), inside.text);
-  if (launch.fenced || launch.readOnly) check(`it can't run ${SHELL}`, result('shell').error && !seen.made.includes('shell'), result('shell').text);
+  for (const shell of SHELLS) {
+    const r = result(shell);
+    if (seen.tools.includes(shell)) check(`its ${shell} runs`, !r.error && seen.made.includes(shell), r.text);
+    else check(`it has no ${shell}, also when asked for it`, r.error && r.text.includes(NO_TOOL) && !seen.made.includes(shell), r.text);
+  }
   return checks;
 }
 
@@ -352,7 +378,7 @@ async function main() {
         process.stdout.write(`  ${c.ok ? '✓' : '✗'} ${c.label}${c.detail ? `\n      ${c.detail}` : ''}\n`);
         if (!c.ok) failed++;
       }
-      if (checks.some((c) => !c.ok)) process.stdout.write(`    Claude Code's own output ended: ${short(seen.out) || 'nothing'}\n`);
+      if (checks.some((c) => !c.ok)) process.stdout.write(`    Claude Code's own output ended: ${ending(seen)}\n    the stand-in was also asked for: ${[...new Set(seen.other)].join(', ') || 'nothing else'}\n`);
       process.stdout.write(`    (${Math.round((Date.now() - started) / 1000)} s)\n`);
     }
   } finally {
@@ -370,4 +396,4 @@ if (require.main === module) {
   main().then((code) => process.exit(code), (e) => { process.stderr.write(`real-claude-roles crashed: ${e.stack}\n`); process.exit(1); });
 }
 
-module.exports = { answerFor, callsOf, checksOf, cleanEnv, firstLine, forSh, mainLaunchCode, startService, toolResults, LAUNCHES, INSTALL, SHELL, SECRET, DECOY, REFUSED };
+module.exports = { answerFor, callsOf, checksOf, cleanEnv, firstLine, forSh, mainLaunchCode, startService, toolResults, LAUNCHES, INSTALL, SHELLS, DECOY_SHELL, SECRET, DECOY, REFUSED, NO_TOOL };
