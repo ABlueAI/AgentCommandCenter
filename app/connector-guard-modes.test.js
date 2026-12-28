@@ -15,7 +15,8 @@
 // What this can't show, all on Claude Code's side: that it honours a hook's "deny" and exit 2 in
 // auto and bypass mode, and that S96's onFailure "block" turns a missing or crashing script's exit 1
 // into a block in those modes (docs/CONNECTED-APPS.md says that was checked in print-mode sessions
-// only). Neither is verified on Blue's PC for the apps pane.
+// only). app/e2e/real-claude-apps.js shows both on a real Claude Code (in default and auto mode, in
+// print mode, one pinned version); neither is verified on Blue's PC for the apps pane.
 
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');

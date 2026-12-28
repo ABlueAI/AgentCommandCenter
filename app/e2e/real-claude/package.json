@@ -1,0 +1,8 @@
+{
+  "name": "mako-e2e-real-claude",
+  "private": true,
+  "description": "The Claude Code that app/e2e/real-claude-hooks.js runs in CI (S74). Never installed on Blue's PCs, never shipped with Mako.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.346"
+  }
+}
