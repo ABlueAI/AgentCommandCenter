@@ -2054,8 +2054,20 @@ function brainNoteStatus(view) {
     }
     // Only a changed state or reason redraws the stage: a heartbeat that repeats the status (one per
     // pane every 5 seconds) changes nothing on it, and the 5-second timer below moves the clocks.
+    // The Activity list records it now, tab shown or not, so the line has the time it happened.
+    brainActivityNote();
     brainRefreshSoon();
   }
+}
+// S18: what each open pane is doing, noted for the brain tab's Activity list. No screen is read and
+// nothing is drawn, so it runs while the tab is hidden too (brain-stage.js noteActivity).
+let brainActivityLogged = false;
+function brainActivityNote() {
+  if (!brainStage) return;
+  const facts = [];
+  for (const id of terms.keys()) { const p = brainInput(id, { screen: false }); if (p) facts.push(p); }
+  try { brainStage.noteActivity(facts); }
+  catch { if (!brainActivityLogged) { brainActivityLogged = true; appendLog('[brain] REFUSED: a change could not be noted for the Activity list (activity-failed)\n'); } }
 }
 // Which project and branch the brain tab names for a pane, from its own folder (pane-header.js
 // paneProject). Once found, a pane's project stays (its folder never moves). Until then it is asked
@@ -2072,12 +2084,13 @@ function brainResolveProject(t) {
   t.brain.repo = p.known ? '' : BRAIN_REPO_UNKNOWN;
   t.brain.branch = '';
 }
-function brainInput(id) {
+// opts.screen false: everything but the pane's screen lines (brainActivityNote needs none).
+function brainInput(id, opts) {
   const t = terms.get(id);
   if (!t || !t.brain) return null;
   brainResolveProject(t);
   const s = brainStatus.get(id);
-  const screen = brainScreenLines(t);
+  const screen = opts && opts.screen === false ? { lines: [], truncated: false } : brainScreenLines(t);
   return {
     id, title: t.brain.label, repo: t.brain.repo, branch: t.brain.branch, role: t.role || '', authority: t.brain.authority,
     status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
@@ -2623,6 +2636,11 @@ function startBrainStage() {
     appendLog(`[brain] REFUSED: the brain tab did not start (${refusalKind(e, 'start-failed')}); your agents are in the control room\n`);
     return;
   }
+  // The Activity list's own notes, with their own timer, which runs while the tab is hidden too: a
+  // stall is time passing, not an event. This first one is the starting point: a pane opened from
+  // now on is a change.
+  brainActivityNote();
+  setInterval(brainActivityNote, 5000);
   // The shark's shape file (brief 7): checked strictly; a bad or missing file is shown and logged,
   // and the last good shape stays. shark-renderer.js draws it (startShark).
   if (window.ccSharkShape) {
