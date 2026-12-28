@@ -8,8 +8,9 @@
 //
 // A vault note is accounted for when a fact in any brain note (`type: "brain-note"`) cites it as its source (`[[name]]`,
 // `[[folder/name]]`, or the path itself), or an Unfiled note names it in `original:`
-// (docs/BRAIN-FORMAT.md). A bare name shared by two vault notes points to neither: only the path
-// counts then, so one note can't hide another's absence.
+// (docs/BRAIN-FORMAT.md). A bare name shared by two notes, of the vault or the brain, points to neither: only
+// the path counts then, so one note can't hide another's absence. What F.listNotes doesn't look into (a linked
+// folder, a hidden one, a .markdown file) is named, so a note there isn't left out without a word.
 
 const fs = require('fs');
 const path = require('path');
@@ -110,12 +111,53 @@ function brainTargets(brainDir, vaultKeys = new Set()) {
   return { paths, names };
 }
 
+// Hidden folders that programs keep for themselves: Obsidian's settings and bin, and git's records.
+const PROGRAM_FOLDERS = new Set(['.obsidian', '.trash', '.git']);
+
+/** Whether a folder holds a note file (.md or .markdown) at any depth; links are not followed. */
+function holdsNote(abs) {
+  const entries = fs.readdirSync(abs, { withFileTypes: true });
+  return entries.some((e) => !e.isDirectory() && /\.(?:md|markdown)$/i.test(e.name))
+    || entries.some((e) => e.isDirectory() && !PROGRAM_FOLDERS.has(e.name.toLowerCase()) && holdsNote(path.join(abs, e.name)));
+}
+
+/**
+ * What F.listNotes passes over under dir that may hold a note: { skipped: [{ path, why }], hidden: [rel] }.
+ * `skipped`: a linked folder (never followed), a link that can't be followed, a .markdown file.
+ * `hidden`: a file or folder whose name starts with '.', which Obsidian doesn't show either, when it is or holds a note.
+ */
+function passedOver(dir) {
+  const skipped = [];
+  const hidden = [];
+  (function walk(abs, rel) {
+    for (const e of fs.readdirSync(abs, { withFileTypes: true })) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      const full = path.join(abs, e.name);
+      if (e.name.startsWith('.')) {
+        if (e.isDirectory() ? !PROGRAM_FOLDERS.has(e.name.toLowerCase()) && holdsNote(full) : /\.(?:md|markdown)$/i.test(e.name)) hidden.push(r);
+        else if (e.isSymbolicLink() && !PROGRAM_FOLDERS.has(e.name.toLowerCase())) hidden.push(r);
+        continue;
+      }
+      if (e.isDirectory()) { walk(full, r); continue; }
+      if (/\.markdown$/i.test(e.name)) { skipped.push({ path: r, why: 'a .markdown file' }); continue; }
+      if (!e.isSymbolicLink()) continue;
+      let st = null;
+      try { st = fs.statSync(full); } catch { /* named below: a link that can't be followed */ }
+      if (st && st.isDirectory()) skipped.push({ path: r, why: 'a linked folder' });
+      else if (!st && !/\.md$/i.test(e.name)) skipped.push({ path: r, why: "a link that can't be followed" });
+    }
+  })(dir, '');
+  return { skipped: skipped.sort((a, b) => (a.path < b.path ? -1 : 1)), hidden: hidden.sort() };
+}
+
 /**
  * Compare a vault with a brain. opts: { since: 'YYYY-MM-DD', only: [folder] }. `only` names folders by their path from
  * the vault's top: no other note is checked or named (`notChecked` counts them), but paths and unique names still
  * come from the whole vault. Loose pages in the brain folder are always checked. A note dated before `since` is out of
  * the window; an undated note is always in it (never dropped for lack of a date). Returns
- * { since, inWindow, accounted, missing, undated, unreadable, outOfWindow, olderChanged, notChecked, missingNotes: [rel], olderChangedNotes: [rel] }.
+ * { since, inWindow, accounted, missing, undated, unreadable, outOfWindow, olderChanged, notChecked, skipped, hidden,
+ *   missingNotes: [rel], olderChangedNotes: [rel], skippedItems: [{ path, why }], hiddenItems: [rel] }.
+ * `skipped` and `hidden` are what passedOver() found: a run with something skipped hasn't checked the whole vault.
  * `olderChangedNotes` are notes dated before the window whose file changed since its first day and
  * that nothing cites: named, but not missing, since a sync or a fresh copy changes a file's time too.
  * With the brain inside the vault (Brain/ beside Blue's notes), the pass's own notes there are its
@@ -123,7 +165,7 @@ function brainTargets(brainDir, vaultKeys = new Set()) {
  * other, as in brain-recall.js's plainCandidates.
  * `unreadable` counts the notes in the window that couldn't be read as text (a link, over 1 MB, not
  * UTF-8, a read error); they are still checked by name.
- * Throws when either folder can't be read, or the brain folder is the vault or holds it.
+ * Throws when either folder can't be read, the vault holds no note of its own, or the brain folder is the vault or holds it.
  */
 function checkCoverage(vaultDir, brainDir, opts) {
   const since = opts && opts.since;
@@ -136,8 +178,12 @@ function checkCoverage(vaultDir, brainDir, opts) {
     return F.checkNote(rel.slice(prefix.length), r.text, r.failure).status !== 'loose';
   };
   const notes = F.listNotes(vaultDir).filter((rel) => !passNote(rel));
+  const over = passedOver(vaultDir);
+  if (!notes.length && !over.skipped.length) throw new Error('the vault folder holds no note: is it the right folder?');
+  // The brain's own notes count here too: `[[Engine]]` may mean the brain's Engine.md, not the vault's.
+  const named = prefix !== null ? F.listNotes(vaultDir) : notes.concat(F.listNotes(brainDir));
   const byName = new Map();
-  for (const rel of notes) {
+  for (const rel of named) {
     const base = targetKey(rel.split('/').pop());
     byName.set(base, (byName.get(base) || 0) + 1);
   }
@@ -149,14 +195,18 @@ function checkCoverage(vaultDir, brainDir, opts) {
   const inBrain = (rel) => prefix !== null && (process.platform === 'win32' ? rel.toLowerCase() : rel).startsWith(prefix);
   const checked = (rel) => !folders.length || inBrain(rel) || folders.some((key) => rel.normalize('NFC').toLowerCase().startsWith(key));
   const targets = brainTargets(brainDir, new Set(notes.filter((rel) => rel.includes(',')).map(targetKey)));
-  const out = { since, inWindow: 0, accounted: 0, missing: 0, undated: 0, unreadable: 0, outOfWindow: 0, olderChanged: 0, notChecked: 0, missingNotes: [], olderChangedNotes: [] };
+  const out = { since, inWindow: 0, accounted: 0, missing: 0, undated: 0, unreadable: 0, outOfWindow: 0, olderChanged: 0, notChecked: 0, skipped: 0, hidden: 0, missingNotes: [], olderChangedNotes: [], skippedItems: [], hiddenItems: [] };
+  for (const item of over.skipped) {
+    if (checked(item.path)) { out.skipped += 1; out.skippedItems.push(item); } else out.notChecked += 1;
+  }
+  for (const rel of over.hidden) if (checked(rel)) { out.hidden += 1; out.hiddenItems.push(rel); }
   for (const rel of notes) {
     if (!checked(rel)) { out.notChecked += 1; continue; }
     const r = F.readNoteResult(vaultDir, rel);
     const day = noteDay(rel, r.text);
     const full = targetKey(rel);
     const base = targetKey(rel.split('/').pop());
-    // A bare link names a note only when no other vault note shares its name; a path always does.
+    // A bare link names a note only when no other note, of the vault or the brain, shares its name; a path always does.
     const found = targets.paths.has(full) || (byName.get(base) === 1 && targets.names.has(base));
     if (day && day < since) {
       out.outOfWindow += 1;
@@ -172,4 +222,4 @@ function checkCoverage(vaultDir, brainDir, opts) {
   return out;
 }
 
-module.exports = { monthsBefore, noteDay, targetKey, splitSources, brainTargets, checkCoverage };
+module.exports = { monthsBefore, noteDay, targetKey, splitSources, brainTargets, passedOver, checkCoverage };

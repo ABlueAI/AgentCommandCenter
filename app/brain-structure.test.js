@@ -446,6 +446,54 @@ try {
   write(bb, 'Archive/Misc/Misc.md', note({ title: 'Misc', type: 'brain-note', tier: 'archive', topic: 'Misc' }, '- [fact] Made-up (source: [[Broken]]; valid_at: 2026-12-01; trust: notes)'));
   const bc = C.checkCoverage(badV, bb, { since: '2026-09-24' });
   assert(bc.inWindow === 2 && bc.unreadable === 2 && bc.undated === 1 && JSON.stringify(bc.missingNotes) === JSON.stringify(['2026-12-02.md']), 'an unreadable vault note stays in the window, is counted as unreadable, and is missing unless cited');
+  // Worker C's last look on #988 (2026-12-28), case 1: the brain's own note of that name makes a bare link unsure.
+  for (const inside of [true, false]) {
+    const ev = fs.mkdtempSync(path.join(tmp, 'engine-'));
+    write(ev, 'Work/Engine.md', 'Made-up.\n');
+    const eb = inside ? path.join(ev, 'Brain') : fs.mkdtempSync(path.join(tmp, 'enginebrain-'));
+    const cite = (source) => write(eb, 'Core/Me.md', note({ title: 'Me', type: 'brain-note', tier: 'core' }, `- [fact] Made-up (source: ${source}; valid_at: 2026-12-01; trust: notes)`));
+    cite('[[Engine]]');
+    assert(C.checkCoverage(ev, eb, { since: '2026-09-24' }).missing === 0, `brain ${inside ? 'inside' : 'outside'} the vault: a bare link names the one note of that name`);
+    write(eb, 'Archive/Boat/Engine.md', note({ title: 'Engine', type: 'brain-note', tier: 'archive', topic: 'Boat' }, '- [fact] Made-up (source: https://example.com; valid_at: 2026-12-01; trust: notes)'));
+    assert(JSON.stringify(C.checkCoverage(ev, eb, { since: '2026-09-24' }).missingNotes) === JSON.stringify(['Work/Engine.md']), 'and no longer does once the brain has its own note of that name');
+    cite('[[Work/Engine]]');
+    assert(C.checkCoverage(ev, eb, { since: '2026-09-24' }).missing === 0, 'its path still does');
+  }
+  // Case 2: what is never read is named, and fails the run unless it is hidden from Obsidian too.
+  const over = fs.mkdtempSync(path.join(tmp, 'over-'));
+  const overB = fs.mkdtempSync(path.join(tmp, 'overbrain-'));
+  write(over, 'Work/Plan.md', 'Made-up.\n');
+  write(overB, 'Core/Me.md', note({ title: 'Me', type: 'brain-note', tier: 'core' }, '- [fact] Made-up (source: [[Plan]]; valid_at: 2026-12-01; trust: notes)'));
+  write(over, '.obsidian/x.md', 'x\n'); write(over, '.trash/gone.md', 'x\n'); write(over, '.git/x.md', 'x\n'); write(over, '.empty/x.txt', 'x\n'); write(over, 'Work/photo.png', 'x');
+  const quiet = cli(check.main, [overB, '--vault', over, '--since', '2026-09-24']);
+  assert(quiet.code === 0 && !quiet.out.includes('looked into') && !quiet.out.includes('hidden'), "Obsidian's and git's own folders, a hidden folder with no note and a picture are not named");
+  write(over, '.private/deep/note.md', 'Made-up.\n');
+  const hid = cli(check.main, [overB, '--vault', over, '--since', '2026-09-24']);
+  assert(hid.code === 0 && hid.out.includes('; 1 hidden)') && hid.out.includes('hidden, not looked into (not a failure): .private\n'), 'a hidden folder that holds a note is named, and is not a failure');
+  write(over, 'Work/Old.markdown', 'Made-up.\n');
+  const away = fs.mkdtempSync(path.join(tmp, 'linked-'));
+  write(away, 'Secret.md', 'Made-up.\n');
+  fs.symlinkSync(away, path.join(over, 'Linked'), 'junction');
+  const gone = fs.mkdtempSync(path.join(tmp, 'gone-'));
+  fs.symlinkSync(gone, path.join(over, 'Gone'), 'junction');
+  fs.rmdirSync(gone);
+  const sk = cli(check.main, [overB, '--vault', over, '--since', '2026-09-24']);
+  assert(sk.code === 1 && sk.out.includes('missing 0') && sk.out.includes('; 3 not looked into') && sk.out.includes('not looked into: Linked (a linked folder)\n') && sk.out.includes("not looked into: Gone (a link that can't be followed)\n") && sk.out.includes('not looked into: Work/Old.markdown (a .markdown file)\n'), 'a linked folder, a broken link and a .markdown file are each named, and the run exits 1');
+  assert(!sk.out.includes('Secret'), 'a linked folder is never read');
+  const skj = JSON.parse(cli(check.main, [overB, '--vault', over, '--since', '2026-09-24', '--json']).out);
+  assert(skj.vault.skipped === 3 && skj.vault.skippedItems.length === 3 && skj.vault.hidden === 1 && skj.vault.hiddenItems[0] === '.private', '--json carries them');
+  const skc = cli(check.main, [overB, '--vault', over, '--since', '2026-09-24', '--counts']);
+  assert(skc.code === 1 && skc.out.includes('; 3 not looked into') && !skc.out.includes('Linked'), '--counts gives their number without a path');
+  const sko = cli(check.main, [overB, '--vault', over, '--since', '2026-09-24', '--only', 'Work']);
+  assert(sko.code === 1 && sko.out.includes('; 2 outside --only not checked; 1 not looked into') && !sko.out.includes('Linked') && !sko.out.includes('.private'), '--only names nothing outside its folder');
+  // Case 3: a vault folder with no note is refused, never "missing 0".
+  const none = fs.mkdtempSync(path.join(tmp, 'none-'));
+  const onlyBrain = fs.mkdtempSync(path.join(tmp, 'onlybrain-'));
+  fs.cpSync(overB, path.join(onlyBrain, 'Brain'), { recursive: true });
+  for (const [b, v, what] of [[overB, none, 'an empty vault folder'], [path.join(onlyBrain, 'Brain'), onlyBrain, 'a vault folder that holds only the brain']]) {
+    const e = cli(check.main, [b, '--vault', v]);
+    assert(e.code === 2 && e.out === '' && e.err.includes('the vault folder holds no note'), `${what} exits 2 and says why`);
+  }
   // The exit code follows the vault check alone: a brain clean on its own fails on a missing note, and passes once every note is kept.
   const cleanB = copyBrain();
   fs.rmSync(path.join(cleanB, 'Unfiled'), { recursive: true, force: true });

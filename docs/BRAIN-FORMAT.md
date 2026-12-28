@@ -183,17 +183,23 @@ defaults to today, UTC) must be accounted for: a fact in some brain note cites i
 (`[[name]]`, `[[folder/name]]` with or without an alias or heading, or its path; a fact may list
 several sources split by commas), or an Unfiled note names it in `original:`. Names and paths are
 matched in any case, as Obsidian's links and Windows' file names are. A bare link names a note only
-when no other vault note shares its name; a path (with its folder, or `name.md` for a note at the
+when no other note, of the vault or the brain, shares its name; a path (with its folder, or `name.md` for a note at the
 vault's top) always does, so one note can't hide another's absence. Only a `brain-note` counts: a page Blue kept in the
 brain folder himself accounts for nothing. When the brain folder is inside the vault, the pass's own notes
 there are left out of the vault's notes, but such a page of his is a vault note like any other, and is
-listed until the brain cites it. A vault folder that is the brain folder, or is inside it, is refused (exit 2). A note that can't be read as text is still checked by its
+listed until the brain cites it. A vault folder that is the brain folder, or is inside it, is refused (exit 2), and so is one that holds no note. A note that can't be read as text is still checked by its
 name and counted as unreadable. A note's day is the date its file name starts with, else its front matter's `date` or
 `created`; a note with neither stays in the window (counted as undated), never left out for lack
 of a date. An older note that nothing cites, but whose file changed since the window's first day, is listed as
 `older, changed since <date> (not a failure): <path>`: a sync or a fresh copy changes a file's time too, so it doesn't fail the run. Each note not accounted for is listed as `missing: <path>`, with the counts (in the
 window, accounted, missing, undated, unreadable, older ones left out and how many of those changed since), never a note's text, and the run
 exits 1. `--counts` and `--json` work as above.
+
+Some things in a vault are never read: a linked folder (or a link that can't be followed) and a `.markdown` file.
+Each is listed as `not looked into: <path> (<why>)` and the run exits 1, since a note there could be dropped without
+a word: move the notes into the vault as `.md` files, or use `--only` to leave that folder out. A file or folder
+whose name starts with a dot, which Obsidian doesn't show either, is listed when it holds a note (never
+`.obsidian`, `.trash` or `.git`), and doesn't fail the run.
 
 `<vault folder>` is always the vault's top, because sources and `original:` are paths from there. Add
 `--only <folder>` (its path from the vault's top; again for each further folder) for the folders the pass sorted: only
@@ -207,7 +213,7 @@ In a list of sources, write a path that has a comma in it as a `[[link]]`; alone
 
 - The pass itself over Blue's vault (on his PC, after S48 and checklist step 56), writing notes in
   this format, with the checker's counts in its PR, and the vault check's (`scripts/brain-check.js <brain folder>
-  --vault <vault folder> --only <each folder it sorted> --counts`), which must say `missing 0`.
+  --vault <vault folder> --only <each folder it sorted> --counts`), which must say `missing 0` and exit 0 once every note is filed.
 - A sample of 20 facts, each with a source and dates: `scripts/brain-sample.js --counts`, its one line with
   the seed, in the pass's PR (the checker's report covers every fact).
 - Blue's word that the topics read right (checklist step 108).
