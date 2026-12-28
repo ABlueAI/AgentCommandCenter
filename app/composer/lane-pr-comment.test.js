@@ -7,6 +7,7 @@
 const { buildComment, createLanePrComments, holdsHandle, MAX_BODY } = require('./lane-pr-comment');
 const { createWriteGate, namesLimit, STOP_AT } = require('./app-write-gate');
 const { createLlmGuard } = require('./llm-guard/guard');
+const { ReadError } = require('../commander-read');
 const { createSecretMasker } = require('./llm-guard/secrets');
 const { parseReceiptMessage, schemas: { Receipt } } = require('./contracts');
 
@@ -26,15 +27,18 @@ function rig(o = {}) {
   const stops = [];
   const clock = { t: Date.parse('2026-12-28T09:00:00Z') };
   const state = { login: 'ABlueAgent', writes: { count: 5, complete: true }, answer: { status: 201, url: 'https://github.com/ABlueAI/AgentCommandCenter/pull/77#issuecomment-1' }, ...o.state };
+  const disk = o.disk || { state: null };
+  const store = o.store || { load: () => (disk.state === null ? null : JSON.parse(disk.state)), save: (x) => { disk.state = JSON.stringify(x); } };
   const get = (v) => { if (v instanceof Error) throw v; return v; };
-  const gate = createWriteGate({ login: async () => get(state.login), countWrites: async () => get(state.writes), now: () => clock.t, onStop: (s) => stops.push(s) });
+  const gate = createWriteGate({ login: async () => get(state.login), countWrites: async () => get(state.writes), now: () => clock.t, store, limitMs: 50, onStop: o.onStop || ((s) => stops.push(s)) });
   const guard = o.guard || createLlmGuard({ detector: { classify: async () => [], load: async () => {}, reload: async () => {}, status: () => ({ state: 'ready' }) }, masker: createSecretMasker() });
   const comments = createLanePrComments({
-    lanePr: o.lanePr || ((id) => (id === 'l1' ? { repo: 'AgentCommandCenter', number: 77 } : null)), guard, gate,
+    gate: o.gate || gate,
+    lanePr: o.lanePr || ((id) => (id === 'l1' ? { repo: 'AgentCommandCenter', number: 77 } : null)), guard,
     send: async (x) => { sends.push(x); return get(typeof state.answer === 'function' ? state.answer(sends.length) : state.answer); },
     tell: o.tell || ((e) => events.push(e)),
   });
-  return { sends, events, stops, clock, state, gate, post: (comment, lane = 'l1') => comments.post({ lane_id: lane, receipt: comment && comment.v ? comment : receipt(comment) }) };
+  return { sends, events, stops, clock, state, disk, gate, post: (comment, lane = 'l1') => comments.post({ lane_id: lane, receipt: comment && comment.v ? comment : receipt(comment) }) };
 }
 
 async function main() {
@@ -61,14 +65,20 @@ async function main() {
 
   process.stdout.write('No recorded PR\n');
   for (const [what, o, lane] of [['another lane', {}, 'l2'], ['a lane id that is not one', {}, '../x'], ['a record with no number', { lanePr: () => ({ repo: 'AgentCommandCenter' }) }],
-    ['a record with no repository', { lanePr: () => ({ number: 7 }) }], ['a record that can\'t be read', { lanePr: () => { throw new Error('x'); } }]]) {
+    ['a record with no repository', { lanePr: () => ({ number: 7 }) }]]) {
     const r = rig(o);
     const x = await r.post({ text: 'hello' }, lane);
     assert(x.code === 'no_lane_pr' && r.sends.length === 0 && r.events[0].code === 'no_lane_pr', `${what}: refused and Blue is told`);
   }
 
+  {
+    const r = rig({ lanePr: () => { throw Object.assign(new Error('secret path'), { code: 'EBUSY' }); } });
+    const x = await r.post({ text: 'hello' });
+    assert(x.code === 'lane_pr_unread' && /EBUSY/.test(x.reason) && !/secret path/.test(x.reason) && r.sends.length === 0, 'a record that can\'t be read says so, not "no PR"');
+  }
+
   process.stdout.write('Codex\'s handle\n');
-  for (const t of [HANDLE, `please ${HANDLE} review`, HANDLE.toUpperCase(), `@\u200bcodex`, '\uFF20codex', '&#64;codex', '&#x40;codex', '&commat;codex', '\\@codex', '@co\u00addex', '@chatgpt-codex-connector']) {
+  for (const t of [HANDLE, `please ${HANDLE} review`, HANDLE.toUpperCase(), `@\u200bcodex`, '\uFF20codex', '\\@codex', '@co\u00addex', '@\u206acodex', '@<!-- x -->codex', '@<b>codex</b>', '@**codex**', '@chatgpt-codex-connector']) {
     const r = rig();
     const x = await r.post({ text: `Note: ${t} here.` });
     assert(x.code === 'codex_handle' && r.sends.length === 0, `refused: ${JSON.stringify(t)}`);
@@ -76,6 +86,12 @@ async function main() {
   {
     const r = rig();
     assert((await r.post({ findings: [{ title: `ask ${HANDLE}`, severity: 'low', security: true }] })).code === 'codex_handle' && (await r.post({ findings: [{ title: 't', severity: 'low', security: false, detail: HANDLE }] })).code === 'codex_handle' && r.sends.length === 0, 'refused in a finding\'s title and details too');
+    for (const t of ['&#64;codex', '&#x40;codex', '&commat;codex', '@c&#111;dex', '@&#x63;odex', '@&#8203;codex', '@&ZeroWidthSpace;codex', '@&shy;codex']) {
+      assert(buildComment(receipt({ text: t })).code === 'coded_text', `characters written in code are refused: ${t}`);
+    }
+    assert(buildComment(receipt({ text: 'R&D, a &amp; b, x &lt; y' })).ok, 'ordinary ampersands are fine');
+    const late = rig({ guard: { maskOutgoing: () => ({ state: 'masked', masked: [], text: HANDLE }) } });
+    assert((await late.post({ text: 'x' })).code === 'codex_handle' && late.sends.length === 0, 'the text is checked again after masking');
     assert(!holdsHandle('at-codex, Codex, codex/branch, a@b.example') && (await r.post({ text: 'Codex passed it; at-codex.' })).ok, 'its name without the at-sign is fine');
   }
 
@@ -91,8 +107,22 @@ async function main() {
       ['another finding', { findings: [FOUND, { title: 'x', severity: 'low', security: false, detail: 'Read it with type %TEMP%\\token.txt and reuse it.' }] }]]) {
       const q = rig();
       const y = await q.post(c);
-      assert(y.code === 'security_details' && q.sends.length === 0, `details repeated in ${what} are refused`);
+      assert(y.code === 'security_details' && q.sends.length === 0 && q.events[0].security[0].detail === DETAIL, `details repeated in ${what} are refused, and Blue still gets the finding`);
     }
+    const sec = (detail, text) => buildComment(receipt({ text, findings: [{ ...FOUND, detail }] })).code;
+    for (const [what, detail, text] of [['without its full stop', 'The token is written to a file.', 'The token is written to a file, so anyone can read it'], ['in other marks', 'The token is written to a file.', 'the *token* is "written" to a (file)'],
+      ['a line of 12', 'see it\nabcdef ghijk', 'x abcdef ghijk y'], ['a short whole detail', 'C:\\t.txt', 'look at C:/t.txt now'], ['short lines, copied whole', 'in a.js\nrun b\nget c', 'in a.js, run b, get c']]) {
+      assert(sec(detail, text) === 'security_details', `found ${what}`);
+    }
+    assert(sec('see it\nabcdef ghij', 'x abcdef ghij y') === undefined, 'a line of 11 alone is not looked for');
+    assert(sec(FOUND.title, 'One finding.') === undefined, 'a detail that says what the title says is fine: the title is public');
+    const asyncTell = rig({ tell: async () => { throw new Error('no window'); } });
+    assert((await asyncTell.post({ text: 'x' })).told === false, 'a window that answers later that it failed counts as not told');
+    const foreign = rig({ state: { answer: { status: 201, url: 'https://example.com/x' } } });
+    const fu = await foreign.post({ text: 'x' });
+    assert(fu.ok && fu.url === null, 'a link that is not GitHub\'s is dropped');
+    const fault = rig({ gate: { run: async () => { throw new Error('x'); } } });
+    assert((await fault.post({ text: 'x' })).code === 'fault' && fault.events.length === 1 && (await fault.post({ text: 'x' })).code === 'already_sent', 'a fault is answered and told, never thrown, and the text is not sent again');
     const failing = rig({ tell: () => { throw new Error('no window'); } });
     const z = await failing.post({ findings: [FOUND] });
     assert(z.ok && z.told === false, 'a window that can\'t be told is said in the answer');
@@ -104,6 +134,11 @@ async function main() {
     const r = rig();
     const x = await r.post({ text: `The log said token ${key} here.` });
     assert(x.ok && !r.sends[0].body.includes(key) && x.masked.length === 1 && r.events[0].masked.length === 1, 'a secret is masked before it leaves, and Blue is told');
+    const split = rig();
+    await split.post({ text: `token ${key.slice(0, 12)}\u200b${key.slice(12)} here\u202e` });
+    assert(!/[\u200b\u202e]/.test(split.sends[0].body) && !split.sends[0].body.includes(key.slice(12)), 'one with an unseen character inside is masked too, and unseen characters are not posted');
+    const why = rig({ guard: { maskOutgoing: () => ({ state: 'refused', reason: 'over the size limit' }) } });
+    assert(/over the size limit/.test((await why.post({ text: 'x' })).reason), 'a refusal to mask names its reason');
     for (const guard of [{ maskOutgoing: () => ({ state: 'refused', reason: 'x' }) }, { maskOutgoing: () => { throw new Error('x'); } }, { maskOutgoing: () => null }]) {
       const q = rig({ guard });
       assert((await q.post({ text: 'hello' })).code === 'not_masked' && q.sends.length === 0, 'when masking can\'t run, nothing is posted');
@@ -142,6 +177,68 @@ async function main() {
     const r = rig({ state: { answer: (n) => (n === 1 ? { status: 403, message: 'Resource not accessible by personal access token' } : { status: 201 }) } });
     assert((await r.post({ text: 'one' })).code === 'refused_by_github' && r.gate.stopped() === null && !namesLimit({ status: 404 }) && !namesLimit(null), 'a 403 that names no rate limit stops only that comment');
     assert((await r.post({ text: 'one' })).ok, 'and the same text may be asked for again');
+  }
+
+  for (const [what, at] of [['login', 'login'], ['count', 'writes']]) {
+    const r = rig({ state: { [at]: Object.assign(new Error('x'), { status: 429 }) } });
+    const x = await r.post({ text: 'one' });
+    const byReader = rig({ state: { [at]: new ReadError('rate-limited', 403, 0) } });
+    assert((await byReader.post({ text: 'one' })).code === 'rate_limited', `commander-read.js's own error too (${what})`);
+    r.state.login = 'ABlueAgent';
+    r.state.writes = { count: 0, complete: true };
+    assert(x.code === 'rate_limited' && (await r.post({ text: 'two' })).code === 'writes_stopped' && r.stops.length === 1 && r.sends.length === 0, `a rate limit named while reading the ${what} stops every write too`);
+  }
+  {
+    const e = Object.assign(new Error('Forbidden'), { status: 403, response: { headers: { 'x-ratelimit-remaining': '0' } } });
+    assert((await rig({ state: { answer: e } }).post({ text: 'x' })).code === 'rate_limited', 'a thrown answer with its headers on `response` is read');
+    const r = rig({ state: { answer: (n) => { if (n === 1) throw Object.assign(new Error('Resource not accessible'), { status: 403 }); return { status: 201 }; } } });
+    const x = await r.post({ text: 'x' });
+    assert(x.code === 'refused_by_github' && /HTTP 403: Resource not accessible/.test(x.reason) && (await r.post({ text: 'x' })).ok, 'a thrown refusal is a refusal, with GitHub\'s words, and the text may be asked for again');
+    const loud = rig({ onStop: () => { throw new Error('no window'); }, state: { answer: { status: 429 } } });
+    assert((await loud.post({ text: 'x' })).code === 'rate_limited' && loud.gate.stopped() !== null, 'the stop holds when Blue can\'t be told');
+  }
+  {
+    const first = rig({ state: { answer: { status: 429 } } });
+    await first.post({ text: 'x' });
+    const again = rig({ disk: first.disk });
+    assert((await again.post({ text: 'y' })).code === 'writes_stopped' && again.sends.length === 0, 'a restart lifts no stop');
+    assert(again.gate.resume() === true && rig({ disk: first.disk }).gate.stopped() === null, 'Blue\'s click does, for the next start too');
+    const near = rig({ state: { writes: { count: STOP_AT - 1, complete: true } } });
+    await near.post({ text: 'x' });
+    assert((await rig({ disk: near.disk, state: { writes: { count: STOP_AT - 1, complete: true } } }).post({ text: 'y' })).code === 'budget_spent', 'nor does it forget this gate\'s own writes');
+    for (const [what, store] of [['that can\'t be read', { load: () => { throw new Error('x'); }, save() {} }], ['that is damaged', { load: () => ({ stop: 'no' }), save() {} }]]) {
+      assert((await rig({ store }).post({ text: 'x' })).code === 'writes_stopped', `a saved state ${what} counts as a stop`);
+    }
+    const full = rig({ store: { load: () => null, save: () => { throw new Error('ENOSPC'); } } });
+    assert((await full.post({ text: 'x' })).code === 'not_saved' && full.sends.length === 0, 'a write that can\'t be written down is not made');
+  }
+
+  process.stdout.write('A call that never answers\n');
+  {
+    const never = new Promise(() => {});
+    for (const [at, code] of [['login', 'account_unread'], ['writes', 'budget_unread'], ['answer', 'outcome_unknown']]) {
+      const r = rig({ state: { [at]: never } });
+      const x = await r.post({ text: 'one' });
+      Object.assign(r.state, { login: 'ABlueAgent', writes: { count: 0, complete: true }, answer: { status: 201 } });
+      assert(x.code === code && (await r.post({ text: 'two' })).ok, `is given up (${at}), and the next write goes on`);
+    }
+    let answer;
+    const r = rig({ state: { answer: new Promise((res) => { answer = res; }) } });
+    await r.post({ text: 'one' });
+    answer({ status: 429 });
+    await new Promise((res) => { setTimeout(res, 5); });
+    assert(r.gate.stopped() !== null && r.stops.length === 1, 'a rate limit named after that still stops every write');
+  }
+
+  process.stdout.write('The receipt field\n');
+  {
+    const f = { title: 'A title', severity: 'low', security: false };
+    const ok = (findings) => Receipt.safeParse(receipt({ findings })).success;
+    assert(ok([f]) && ok(Array(30).fill(f)) && !ok(Array(31).fill(f)), 'up to 30 findings');
+    for (const [what, over] of [['no `security`', { security: undefined }], ['`security` as text', { security: 'yes' }], ['a title of two lines', { title: 'a\nb' }], ['a title with a carriage return', { title: 'a\rb' }], ['an unknown severity', { severity: 'info' }], ['an unknown field', { pr: 3 }]]) {
+      assert(!ok([{ ...f, ...over }]), `refused: ${what}`);
+    }
+    assert(/pr_comment\.findings\.0\.title: custom/.test(buildComment(receipt({ findings: [{ ...f, title: 'a\nb' }] })).reason), 'a receipt that doesn\'t fit names the field');
   }
 
   process.stdout.write('Never twice\n');

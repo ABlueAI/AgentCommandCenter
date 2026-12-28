@@ -1166,6 +1166,7 @@ function resultStructured(name, ok) {
       tests: r.tests.map((t) => ({ ...t, command: markCode(t.command), ...(t.summary === undefined ? {} : { summary: markText(t.summary) }) })),
       open_questions: r.open_questions.map(markText),
       claims: r.claims.map((c) => ({ ...c, text: markText(c.text) })),
+      pr_comment: undefined, // S80 part 3: for the lane's PR, never for the Composer
     };
   }
   return marked;
