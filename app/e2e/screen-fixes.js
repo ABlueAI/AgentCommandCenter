@@ -178,6 +178,14 @@ const SCENARIO = {
     // ---- 1. the whole summary ----
     await m.page.click('#makoTab-brain');
     await m.waitFor(() => { const t = document.getElementById('makoTab-brain'); return !!t && t.getAttribute('aria-selected') === 'true'; }, null, 'the brain tab', STEP_MS);
+    // However long the right panel is, the tab opens at its top, with the whole stage on screen.
+    const stageSeen = () => m.page.evaluate(() => {
+      const c = document.getElementById('makoStageField').getBoundingClientRect();
+      const f = document.querySelector('.mk-frame-main').getBoundingClientRect();
+      return { whole: c.height > 0 && c.top >= f.top - 1 && c.bottom <= f.bottom + 1, stage: [Math.round(c.top), Math.round(c.bottom)], frame: [Math.round(f.top), Math.round(f.bottom)] };
+    });
+    const opened = await stageSeen();
+    ctx.check('1: the brain tab opens with the whole stage on screen', opened.whole, JSON.stringify(opened));
     await m.page.click('#makoShark');
     const knowsUp = await m.waitFor(() => { const k = document.getElementById('makoKnows'); return !!k && !k.hidden && !!k.querySelector('[data-section="summary"] li'); }, null, 'the panel', STEP_MS).then(() => true, () => false);
     ctx.check('1: the Mako button opens "What Mako knows" (the keyboard way stays)', knowsUp);
@@ -274,6 +282,10 @@ const SCENARIO = {
       return null;
     });
     if (drawn) {
+      // Item 1 scrolled down to the summary's last line, and the page stays where it was scrolled to.
+      await m.page.evaluate(() => { document.querySelector('.mk-frame-main').scrollTop = 0; });
+      const back = await stageSeen();
+      ctx.check('2: scrolled back to the top, the whole stage is on screen', back.whole, JSON.stringify(back));
       // Find a point on the shark's body and one on empty water, with the renderer's own hit test.
       const points = await m.page.evaluate(() => {
         const c = document.querySelector('.mk-shark-canvas');
