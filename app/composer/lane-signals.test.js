@@ -177,6 +177,20 @@ function rig(paneId, usage) {
       again.add('usage_stop'); again.s.read('pty79');
       again.add('tool_ok', 'usage_stop'); again.s.read('pty79');
       eq(again.problems.length, 2, 'a stop after the worker went on is said again');
+      const late = rig('pty77', cases[0][1]);
+      late.add('usage_stop'); late.s.read('pty77'); late.s.read('pty77');
+      late.usage = full;
+      late.s.read('pty77'); late.s.read('pty77');
+      eq([late.signals.map((x) => x.label), late.problems.length], [['waiting for reset at 14:00'], 1], 'figures that catch up later give the reset time, once');
+      for (const [name, on] of [['the worker went on', (q) => q.add('tool_failed')], ['a new run started', (q) => q.s.start('pty76')], ['the pane is gone', (q) => q.s.forget('pty76')]]) {
+        const q = rig('pty76', cases[0][1]);
+        q.add('usage_stop'); q.s.read('pty76');
+        on(q);
+        q.s.read('pty76');
+        q.usage = full;
+        q.s.read('pty76');
+        eq(q.signals, [], `${name}: the old stop is dropped`);
+      }
       // The worker can write a usage stop itself. Its turn must still count unless the panel agrees.
       for (const [name, usage, failures] of [['no full window: a failed turn still counts', cases[0][1], 1], ['a full window: it does not', full, 0]]) {
         const id = `pty8${failures}`;

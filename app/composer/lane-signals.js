@@ -28,7 +28,8 @@
 // reset (stall-watch.js usageResetMs, the control room's rule), which also gives the time, since the
 // hook's payload has none. The core then doesn't charge the turn to the worker. The worker can write to
 // this file, so its word alone must never do that: with no full window Blue is told a rate limit
-// stopped the turn and why no time is known, and the core hears nothing.
+// stopped the turn and why no time is known, and the stop waits: every later read looks at the figures
+// again, until they agree or the worker's next tool call shows that it went on.
 
 const path = require('path');
 const { laneReceiptLaunch, receiptFileFor } = require('./lane-receipt');
@@ -92,7 +93,7 @@ function createLaneSignals(deps) {
   for (const n of ['fileFor', 'readUsage', 'onProblem']) if (typeof d[n] !== 'function') throw new TypeError(`lane signals need ${n}`);
   for (const n of ['onToolResult', 'onUsageLimit']) if (!d.core || typeof d.core[n] !== 'function') throw new TypeError(`lane signals need core.${n}`);
   const now = typeof d.now === 'function' ? d.now : () => Date.now();
-  const panes = new Map(); // paneId -> { offset, told }, for started panes only
+  const panes = new Map(); // paneId -> { offset, told, waiting }, for started panes only
 
   // Once per kind and pane: a file that stays unreadable must not say so every five seconds.
   const tell = (paneId, p, kind, text) => {
@@ -117,7 +118,8 @@ function createLaneSignals(deps) {
 
   function usageStop(paneId, p) {
     const r = resetTime();
-    if (r.ms !== undefined) d.core.onUsageLimit(paneId, new Date(r.ms));
+    p.waiting = r.ms === undefined;
+    if (!p.waiting) d.core.onUsageLimit(paneId, new Date(r.ms));
     else tell(paneId, p, 'no-reset', `a rate limit stopped its turn, and when it ends is not known: ${r.why}`);
   }
 
@@ -127,7 +129,7 @@ function createLaneSignals(deps) {
     if (!isSignalFile(file)) throw new Error('lane signals: this pane has no signal file');
     d.fs.statSync(path.dirname(file)); // a missing folder: the hook could never write
     try { d.fs.unlinkSync(file); } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }
-    panes.set(paneId, { offset: 0, told: new Set() });
+    panes.set(paneId, { offset: 0, told: new Set(), waiting: false });
   }
 
   function missing(paneId, p, file) {
@@ -144,7 +146,14 @@ function createLaneSignals(deps) {
   // Returns how many lines were taken.
   function read(paneId) {
     const p = panes.get(paneId);
-    const file = p ? d.fileFor(paneId) : null;
+    if (!p) return 0;
+    const taken = readLines(paneId, p);
+    if (p.waiting && taken === 0) usageStop(paneId, p); // nothing new from the worker: ask the figures again
+    return taken;
+  }
+
+  function readLines(paneId, p) {
+    const file = d.fileFor(paneId);
     if (!isSignalFile(file)) return 0;
     let bytes;
     try {
@@ -175,6 +184,7 @@ function createLaneSignals(deps) {
         if (!stopped) { stopped = true; usageStop(paneId, p); } // the figures are read once a read
         continue;
       }
+      p.waiting = false;
       if (event === 'tool_ok') p.told.delete('no-reset'); // it works again: a later stop is news
       d.core.onToolResult(paneId, event === 'tool_ok');
     }
