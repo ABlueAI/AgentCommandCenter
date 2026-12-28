@@ -2697,7 +2697,8 @@ function connectPauseAll() {
   pauseAll.setPaused(shell.getState().pausedSince, { restored: true });
   // #836: the hold follows the shell's own state, never the event's detail. Any code can dispatch a
   // 'mako-shell-change' event, and a forged one now lifts or sets nothing. Today only the shell's
-  // Pause all and Resume all clicks (Blue's own click, shell-nav.js onBlueClick) call its setPaused;
+  // Pause all and Resume all clicks (Blue's own click, shell-nav.js onBlueClick) call its setPaused,
+  // and showComposerPause below, which only ever turns the pause on;
   // shell.setPaused is public, so a new caller must check Blue's click itself.
   window.addEventListener('mako-shell-change', () => {
     pauseAll.setPaused(shell.getState().pausedSince || null, pauseShownAs || undefined);
@@ -2714,15 +2715,24 @@ function showComposerPause(since, opts) {
   try { shell.setPaused(true, since); } finally { pauseShownAs = null; }
 }
 function connectComposerPause() {
-  if (typeof cc.composerPauseState !== 'function' || typeof cc.onComposerPaused !== 'function') return;
-  cc.onComposerPaused((s) => { if (s && s.paused === true) showComposerPause(s.since, { fromComposer: true }); });
+  if (typeof cc.composerPauseState !== 'function' || typeof cc.onComposerPaused !== 'function') {
+    appendLog('[pause-all] the preload bridge has no Composer pause: a pause the Composer makes can not be shown or lifted here\n');
+    return;
+  }
+  cc.onComposerPaused((s) => {
+    if (s && s.paused === true) showComposerPause(s.since, { fromComposer: true });
+    if (s && s.problem) shell.showNotice(`The Composer paused, but met a problem (see Logs): ${String(s.problem).slice(0, 100)}`, 0);
+  });
   const asks = pauseAll.asks();
   cc.composerPauseState()
     .then((s) => window.ccPauseAll.matchComposer(s, {
       overtaken: () => pauseAll.asks() !== asks, isPaused: () => pauseAll.isPaused(), show: showComposerPause, tellComposer: (on) => pauseAll.tellComposer(on),
       log: appendLog, notify: (text, ms) => shell.showNotice(text, ms),
     }))
-    .catch((e) => appendLog(`[pause-all] the Composer's pause could not be read (${brainConvoErrorKind(e)})\n`));
+    .catch((e) => {
+      appendLog(`[pause-all] the Composer's pause could not be read (${brainConvoErrorKind(e)})\n`);
+      shell.showNotice('Mako could not read whether the Composer is paused (see Logs).', 0);
+    });
 }
 
 // S19: turn on the shell's Quiet hours switch. Its effect lives in main: while uiQuietSince is set,

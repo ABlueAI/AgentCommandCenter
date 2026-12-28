@@ -165,6 +165,53 @@ test('settings that can\'t be read start it paused, and Blue\'s click still work
   assert.equal(r.link.isPaused(), false);
 });
 
+test('settings main can\'t read at all still reach the window as paused, with the reason', () => {
+  const bad = () => { throw new Error('bad settings'); };
+  const s = run(newDir(), { savedPause: bad, composerOn: bad }).link.state();
+  assert.deepEqual([s.on, s.paused], [true, true]);
+  assert.match(s.reason, /bad settings/);
+  const r = run(newDir());
+  r.saved = 'yesterday';
+  assert.equal(r.link.isPaused(), true, 'a saved pause that is no time counts as paused');
+});
+
+test('a pause that could not be written down or reach a lane is told to Blue, whoever paused', async () => {
+  const r = run(newDir());
+  const core = r.build();
+  r.log.append = () => ({ ok: false, reason: 'disk full' });
+  const a = await r.link.set(true);
+  assert.equal(a.ok, true);
+  assert.match(a.problem, /not written to the log.*disk full/);
+  await r.link.set(false);
+  r.sent.length = 0;
+  await core.handle('c1', 'pause_all', {});
+  assert.equal(r.sent.length, 2);
+  assert.match(r.sent[1].problem, /disk full/);
+  assert.ok(r.logs.some((l) => l.includes('its Pause all met a problem')));
+});
+
+test('a real Composer pane held at the start by the last run\'s pause starts once at Resume all', async () => {
+  const { createComposerPane, COMPOSER_PANE_SETTING } = require('./composer-pane');
+  const dir = newDir();
+  const one = run(dir);
+  one.build();
+  await one.link.set(true);
+  let pane = null;
+  const started = [];
+  const two = run(dir, { resumed: () => { pane.resumed(); } });
+  pane = createComposerPane({
+    readSettings: () => ({ [COMPOSER_PANE_SETTING]: true }), isPaused: () => two.link.isPaused(), log: () => {}, platform: 'linux',
+    composerApp: { start: async () => ({ ok: true }), openPane: () => ({ ok: true, env: {} }), closePane: () => true, mcpConfig: () => ({ mcpServers: { 'mako-dispatch': {} } }) },
+    reservePaneId: () => 'pty1', mintSessionId: () => '0f8fad5b-d9cb-469f-a165-70867728950e',
+    prepare: async () => ({ nodePath: '/n', shimPath: '/s', settingsFile: '/u/s.json', roleFile: '/m/c.md', vault: '/v', cwd: '/m' }),
+    startPane: async (o) => { started.push(o.paneId); return { ok: true }; },
+  });
+  assert.equal((await pane.start()).reason, 'paused');
+  await two.link.set(false);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual([started, pane.status().state], [['pty1'], 'running']);
+});
+
 test('a write that fails is said, never hidden', async () => {
   const r = run(newDir(), { append: () => ({ ok: false, reason: 'disk full' }) });
   r.saved = T;
@@ -202,6 +249,42 @@ test('a pause that Blue lifts while it still reads the lanes sends no late Esc',
   asked = 1;
   await core.pauseAll('button');
   assert.deepEqual(escs, ['pane-1'], 'a pause nobody lifts still sends its one Esc');
+  await core.handle('c1', 'pause_all', {});
+  assert.deepEqual(escs, ['pane-1'], 'the Composer pausing too, while the lane still reads working, sends no second one');
+  await core.resumeAll('button');
+  await core.pauseAll('button');
+  assert.deepEqual(escs, ['pane-1', 'pane-1'], 'the next pause sends its own');
+});
+
+test('a lane whose working status aged out still gets its one Esc; one that waits, failed or gives no state gets none', async () => {
+  const { createLanePaneCalls } = require('./lane-pane-calls');
+  const views = {};
+  const writes = [];
+  const calls = createLanePaneCalls({ writeDirect: (id, data) => { writes.push([id, data]); return { ok: true }; }, viewFor: (id) => views[id] || null });
+  let n = 0;
+  const claude = {
+    start: async (r) => { const id = `pane-${++n}`; calls.noteLanePane(id, { model: 'opus-5.5', effort: 'high', tier: 1 }); return { pane_id: id, state: 'starting' }; },
+    status: async (id) => calls.status(id),
+    interrupt: async (id) => { calls.write(id, '\u001b'); },
+  };
+  const core = createDispatchCore({ unguardedAdaptersForTests: true, log: { append: () => ({ ok: true }) }, adapters: { claude }, lastState: calls.lastState,
+    sendPath: { send: async () => ({}), deliverQueued: async () => null, dropQueued: () => {}, isQueued: () => false, queuedPanes: () => [] },
+    repos: () => ['AgentCommandCenter'], sleep: async () => {}, onEvent: () => {}, worktreeOf: () => '/w/AgentCommandCenter',
+    buildMode: () => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, new Date(T)) });
+  const see = (id, state, reason) => { views[id] = { paneId: id, state, reason: reason || null }; calls.stateChange(views[id]); };
+  for (const [i, first, then] of [[1, 'working', 'stale'], [2, 'attention', 'stale'], [3, 'failed', null], [4, null, 'no-signal']]) {
+    const plan = await core.handle(`c${i}`, 'propose_plan', { task_id: `t${i}`, title: 'T', repo: 'AgentCommandCenter', lanes: [
+      { lane_id: 'l1', does: 'x', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'r', files: [`${i}.js`], check: 'c', tier: 1, context: 'b' }] });
+    assert.ok(plan.ok, JSON.stringify(plan));
+    const s = await core.handle(`c${i}`, 'start_pane', { plan_id: plan.ok.plan_id, lane_id: 'l1' });
+    assert.ok(s.ok, JSON.stringify(s));
+    if (first) see(`pane-${i}`, first);
+    if (then) see(`pane-${i}`, 'unknown', then);
+  }
+  const problem = await core.pauseAll('button');
+  assert.deepEqual(writes, [['pane-1', '\u001b']]);
+  assert.match(problem, /pane-4: its state can't be read/);
+  assert.ok(!/pane-[123]/.test(problem), problem);
 });
 
 test('wiring: a click reaches the core through sender-checked calls, and the pane start asks the pause', () => {
@@ -212,8 +295,15 @@ test('wiring: a click reaches the core through sender-checked calls, and the pan
   assert.match(main, /startPaused: \(\) => pauseLink\.startPaused\(\),/);
   assert.match(main, /pauseLink\.onCoreEvent\(event\);/);
   assert.match(main, /isPaused: \(\) => pauseLink\.isPaused\(\),/);
+  assert.match(main, /resumed: \(\) => \{ composerPane\.resumed\(\); \},/);
+  assert.match(main, /win\.webContents\.send\('composer-paused', state\);/);
+  assert.match(main, /readBack: \(\) => composerRecovery && composerRecovery\.readBack,/);
+  assert.match(main, /composerRecovery\.log\.append\(event\)/);
+  assert.match(read('preload.js'), /composerPauseState: \(\) => ipcRenderer\.invoke\('composer-pause-state'\),/);
+  assert.match(read('preload.js'), /onComposerPaused: \(cb\) => ipcRenderer\.on\('composer-paused',/);
+  assert.match(main, /lastState: lanePaneCalls\.lastState,/);
   assert.match(main, /savedPause: \(\) => loadSettings\(\)\.uiPausedSince,/);
-  assert.match(read('preload.js'), /composerPauseSet: \(on\) => ipcRenderer\.invoke\('composer-pause-set', on === true\),/);
+  assert.match(read('preload.js'), /composerPauseSet: \(on\) => ipcRenderer\.invoke\('composer-pause-set', on\),/);
   const app = read('renderer', 'app.js');
   assert.match(app, /composerPause: typeof cc\.composerPauseSet === 'function' \? \(on\) => cc\.composerPauseSet\(on\)/);
   assert.match(app, /if \(laneRequestId && pauseAll\) pauseAll\.noteComposerLane\(id\);/);

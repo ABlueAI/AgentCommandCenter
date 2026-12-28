@@ -332,6 +332,23 @@ test('Pause all holds the restart after a crash, and the crash still counts afte
   assert.deepEqual([r.pane.status().state, r.pane.status().restarts, r.calls.started.length], ['running', 1, 2]);
 });
 
+test('Resume all during a start starts one pane', async () => {
+  let paused = true;
+  let go;
+  const wait = new Promise((r) => { go = r; });
+  const prep = { nodePath: '/usr/bin/node', shimPath: '/m/dispatch-shim.js', settingsFile: '/u/s.json', roleFile: '/m/composer.md', vault: '/v', cwd: '/m' };
+  let asked = 0;
+  // Paused only when asked the second time, after prepare: the start under way is held, then resumed.
+  const r = rig({ isPaused: () => { asked += 1; return asked === 2 && paused; }, prepare: async () => { await wait; return prep; } });
+  const start = r.pane.start();
+  const resumed = r.pane.resumed();
+  go();
+  assert.deepEqual(await start, { ok: false, reason: 'paused' });
+  paused = false;
+  assert.equal((await resumed).ok, true);
+  assert.deepEqual([r.calls.started.length, r.pane.status().state], [1, 'running']);
+});
+
 test('Pause all pressed while the start waits holds it before a token is made', async () => {
   let paused = false;
   const r = rig({ isPaused: () => paused, prepare: async () => { paused = true; return { nodePath: '/usr/bin/node', shimPath: '/m/dispatch-shim.js', settingsFile: '/u/s.json', roleFile: '/m/composer.md', vault: '/v', cwd: '/m' }; } });
@@ -343,6 +360,7 @@ test('a pause that can\'t be read holds the start; a stop or the setting off is 
   for (const isPaused of [() => { throw new Error('no log'); }, () => undefined]) {
     const r = rig({ isPaused });
     assert.deepEqual(await r.pane.start(), { ok: false, reason: 'paused' });
+    assert.ok(r.calls.logs.some((l) => l.includes('Pause all could not be read')), 'the error log says so');
     r.pane.stop();
     assert.equal(await r.pane.resumed(), null);
   }

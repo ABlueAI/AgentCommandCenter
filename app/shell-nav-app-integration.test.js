@@ -329,6 +329,10 @@ eq(pa.interruptWrites, [[pa.working, '\u001b']], 'Blue\'s own click on Interrupt
 eq(pa.interruptKills, [], 'and kills nothing');
 eq(pa.stallTag, ['stalled · 5 failed tries|status'], 'S19: five failed turns put "stalled" in that pane\'s real header');
 
+const co = S.composerPausedOpen || {};
+eq([co.banner, co.calls, co.writes], [true, [], []], 'S80 part 3: Mako opened with the Composer paused shows the banner and why, sends no Esc and tells nothing back');
+eq(co.told, [true], 'and a saved pause the Composer does not know is passed on to it');
+
 process.stdout.write('\nS19: a restored pause and the Resume offer\n');
 const pr = S.pausedResume || {};
 assert(pr.restoredLogged === true, 'a pause restored at startup sends nothing, and says so');

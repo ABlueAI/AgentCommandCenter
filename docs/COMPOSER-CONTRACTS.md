@@ -378,10 +378,12 @@ and `renderer/pause-all.js` does the window's half:
 
 - **Blue's click** goes to main over its own fixed IPC call (`composer-pause-set`, true or false only,
   sender checked) and to the core's `pauseAll` or `resumeAll`. The core sends its lanes' Esc; the window
-  sends the other working panes theirs and leaves the lanes alone, unless the Composer isn't running or
+  sends the other working panes theirs. A lane in a long tool call, whose status has aged out, counts by
+  its last known state (`lane-pane-calls.js` `lastState`). The window leaves the lanes alone, unless the Composer isn't running or
   the call fails. A Resume all the core didn't take puts the banner back and says so.
 - **A pause the Composer makes** (`pause_all`) goes to the window (`composer-paused`): the banner shows
-  since when, Blue's working panes get their Esc, nothing new starts, and Resume all lifts it. Only
+  since when, Blue's working panes get their Esc, nothing new starts, and Resume all lifts it. A lane
+  gets one Esc per pause, however many pause calls come. Only
   Blue's click resumes.
 - **After a restart** the core starts as the event log's last `pause` or `resume` says, or paused when
   Blue's button was left on. A log that can't be read, or a damaged line after that last record, starts

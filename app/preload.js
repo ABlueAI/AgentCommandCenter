@@ -85,9 +85,9 @@ contextBridge.exposeInMainWorld('cc', {
   ptyReserve: () => ipcRenderer.invoke('pty-reserve'),
   ptyRelease: (id) => ipcRenderer.send('pty-release', id),
   ptyStart: (id, opts) => ipcRenderer.invoke('pty-start', opts, id),
-  // S80 part 3: Blue's Pause all or Resume all click, passed on to the Composer (true or false only);
+  // S80 part 3: Blue's Pause all or Resume all click, passed on to the Composer (main refuses anything but true or false);
   // its pause as the window opens; and a pause the Composer made itself.
-  composerPauseSet: (on) => ipcRenderer.invoke('composer-pause-set', on === true),
+  composerPauseSet: (on) => ipcRenderer.invoke('composer-pause-set', on),
   composerPauseState: () => ipcRenderer.invoke('composer-pause-state'),
   onComposerPaused: (cb) => ipcRenderer.on('composer-paused', (_e, s) => cb(s)),
   // S80 part 2: a Composer lane's pane. Main asks with only a request id (composer-lane-open); the

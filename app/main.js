@@ -3573,7 +3573,7 @@ const composerApp = createComposerApp({
   // text can quote a worker, so it stays in the Composer's event log, never in Logs.
   notify: (event) => tlog(`[composer] LLM Guard: ${composerEventKind(event)}`, 'error'),
   onEvent: (event) => { tlog(`[composer] event: ${composerEventKind(event)}`); pauseLink.onCoreEvent(event); },
-  startPaused: () => pauseLink.startPaused(),
+  startPaused: () => pauseLink.startPaused(), lastState: lanePaneCalls.lastState,
   onNotDelivered: () => tlog('[composer] a brief was not delivered (the event log has the details)', 'error'),
   // S80 part 2, step 4: the lane watch's tick (composer-app.js WATCH_TICK_MS), only while the Composer
   // runs; unref'd, so it never keeps Mako open.

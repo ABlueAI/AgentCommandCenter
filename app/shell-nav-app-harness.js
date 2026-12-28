@@ -749,6 +749,30 @@ async function scenarioPauseAll() {
   return out;
 }
 
+// S80 part 3: Mako opens while the Composer is paused, and while only Blue's saved button says paused.
+async function scenarioComposerPausedOpen() {
+  const out = {};
+  const settings = { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'control' };
+  try {
+    control.composerState = { on: true, handled: false, paused: true, since: '2026-12-28T08:30:00Z', reason: 'HARNESS-WHY' };
+    await open('composerPausedOpen', settings);
+    out.banner = await run(`window.__t.waitFor(() => window.__t.shown('#makoPausedBanner') && document.getElementById('makoNotice').textContent.includes('HARNESS-WHY'), 5000)`);
+    await run(`window.__t.sleep(100)`);
+    out.calls = ipc.composerPause.slice();
+    out.writes = ipc.writes.slice();
+    control.composerState = { on: true, handled: true, paused: false, since: null, reason: null };
+    await open('composerPausedOpen', { ...settings, uiPausedSince: '2026-12-28T07:00:00.000Z' });
+    await run(`window.__t.waitFor(() => window.__t.shown('#makoPausedBanner'), 5000)`);
+    const end = Date.now() + 5000;
+    while (!ipc.composerPause.length && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+    out.told = ipc.composerPause.slice();
+  } finally {
+    control.composerState = null;
+  }
+  await park();
+  return out;
+}
+
 async function scenarioPausedResume() {
   // S19: a pause restored at startup meets the Resume offer. Resume and Start fresh start nothing,
   // dismiss nothing, and the row stays on offer for after Resume all.
@@ -969,7 +993,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('pty-reserve', () => { ipc.reserves += 1; return { ok: true, id: `pty${ipc.reserves}` }; });
   ipcMain.on('pty-release', () => {});
   // S80 part 3: Pause all is passed on to the Composer; off, as by default, unless a scenario says so.
-  ipcMain.handle('composer-pause-state', () => ({ on: false, handled: false, paused: false, since: null, reason: null }));
+  ipcMain.handle('composer-pause-state', () => control.composerState || ({ on: false, handled: false, paused: false, since: null, reason: null }));
   ipcMain.handle('composer-pause-set', (_e, on) => { ipc.composerPause.push(on); return control.composerPause ? control.composerPause(on) : { ok: true, handled: false, paused: on, since: null }; });
   ipcMain.handle('pty-start', (_e, _o, id) => { ipc.ptyStart += 1; ipc.ptyIds.push(id); return control.ptyOk ? { ok: true, id } : { ok: false, error: 'harness' }; });
   ipcMain.on('pty-kill', (_e, id) => { ipc.kills.push(id); });
@@ -1010,7 +1034,7 @@ app.whenReady().then(async () => {
   }, 4 * 60 * 1000);
   for (const [name, fn] of [
     ['firstRun', scenarioFirstRun], ['palette', scenarioPalette], ['settings', scenarioSettingsAndOldLayout],
-    ['restartOld', scenarioRestartOld], ['topBar', scenarioTopBar], ['buildModeWidth', scenarioBuildModeWidth], ['needsYou', scenarioNeedsYou], ['pauseAll', scenarioPauseAll],
+    ['restartOld', scenarioRestartOld], ['topBar', scenarioTopBar], ['buildModeWidth', scenarioBuildModeWidth], ['needsYou', scenarioNeedsYou], ['pauseAll', scenarioPauseAll], ['composerPausedOpen', scenarioComposerPausedOpen],
     ['pausedResume', scenarioPausedResume], ['refusal', scenarioRefusal], ['saveFails', scenarioSaveFails],
     ['startupSaveFails', scenarioStartupSaveFails], ['preferenceSaves', scenarioPreferenceSaves], ['primaryCheckout', scenarioPrimaryCheckout],
   ]) {

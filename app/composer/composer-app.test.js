@@ -116,6 +116,14 @@ async function main() {
   const r4b = await c4.start();
   assert(r4b.ok === false && badGuard.logs.filter((l) => l.includes('not started')).length === 2, 'the next start() tries the build again, once, with no loop of its own');
 
+  // S80 part 3: a pause from before the restart reaches the core through composer-app and composer-core.
+  const wasPaused = createComposerApp(rig({ startPaused: () => ({ since: '2026-12-28T08:30:00Z' }) }).deps);
+  await wasPaused.start();
+  assert(wasPaused.core().isPaused() === true && wasPaused.core().snapshot().paused_since === '2026-12-28T08:30:00Z', 'a core that must start paused does, since the same time');
+  await wasPaused.stop();
+  const pauseThrows = createComposerApp(rig({ startPaused: () => { throw new Error('no pause'); } }).deps);
+  assert((await pauseThrows.start()).reason === 'build_failed' && pauseThrows.core() === null, 'a pause that can\'t be read refuses the build, never an unpaused core');
+
   const phraseThrows = rig({ getSafePhrase: () => { throw new Error('the safe phrase could not be opened'); } });
   const c5 = createComposerApp(phraseThrows.deps);
   const r5 = await c5.start();

@@ -40,6 +40,7 @@
 //                        (adapters.js); null until part 2's step 4, so start() refuses until then
 //   launch, mintSessionId, fencedRoles, repos, buildMode, sleep, notify, onEvent, onNotDelivered,
 //   worktreeOf           as createComposerCore takes them
+//   lastState(paneId)    optional: lane-pane-calls.js lastState, for Pause all
 //   startPaused()        optional (S80 part 3, pause-link.js startPaused): { since } when the core must
 //                        start paused, or null; a throw refuses the build, never an unpaused core
 //   watchTimer           { set(fn, ms) -> handle, clear(handle) }, main's timer for the lane watch
@@ -120,6 +121,7 @@ function createComposerApp(deps) {
         onEvent: d.onEvent,
         onNotDelivered: d.onNotDelivered,
       };
+      if (typeof d.lastState === 'function') coreDeps.lastState = d.lastState;
       if (typeof pc.readReceipt === 'function') coreDeps.readReceipt = pc.readReceipt;
       else coreDeps.lastMessage = pc.lastMessage;
       if (safePhrase) coreDeps.safePhrase = safePhrase;

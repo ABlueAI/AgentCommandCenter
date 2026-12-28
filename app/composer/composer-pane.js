@@ -159,11 +159,15 @@ function createComposerPane(deps) {
   // Pause all holds a start: read before anything is made and again after the waits, since Blue may
   // press it meanwhile. A pause that can't be read holds it too.
   function heldByPause() {
-    let why = 'Pause all is on';
-    try { if (d.isPaused() === false) return null; } catch (e) { why = `Pause all could not be read (${errText(e)})`; }
+    let why = null;
+    try {
+      const paused = d.isPaused();
+      if (paused === false) return null;
+      if (paused !== true) why = 'no answer';
+    } catch (e) { why = errText(e); }
     state = 'paused';
-    reason = `${why}; it starts at Resume all`;
-    info(`[composer] the Composer pane was not started: ${reason}`);
+    reason = `${why ? `Pause all could not be read (${why})` : 'Pause all is on'}; it starts at Resume all`;
+    (why ? log : info)(`[composer] the Composer pane was not started: ${reason}`);
     return { ok: false, reason: 'paused' };
   }
 

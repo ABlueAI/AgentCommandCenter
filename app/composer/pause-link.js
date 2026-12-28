@@ -18,7 +18,8 @@
 //     startPaused()           { since } or null: how a core built now must start
 //     onCoreEvent(event)      a pause the Composer made ("pause all" as its own tool call) reaches the
 //                             window, so the banner and Resume all show. Nothing else is sent: only
-//                             Blue's click resumes, and his own click is already on the screen
+//                             Blue's click resumes, and his own click is already on the screen. A lane
+//                             that pause could not reach follows as the state's `problem`
 //
 // Before a core exists the pause comes from the log, from Blue's saved button (settings.json
 // uiPausedSince) or from his latest click in this run, which wins. With the Composer's setting off the
@@ -71,8 +72,9 @@ function createPauseLink(deps) {
     let saved = null;
     let unreadable = l.unreadable;
     try { saved = d.savedPause(); } catch (e) { unreadable = unreadable || `the settings could not be read: ${why(e)}`; }
-    const reason = unreadable ? `Mako could not read whether the Composer was paused (${unreadable}), so it started paused` : null;
     const button = typeof saved === 'string' && !Number.isNaN(Date.parse(saved)) ? saved : null;
+    if (!button && saved !== null && saved !== undefined) unreadable = unreadable || 'the saved Pause all time is not a time';
+    const reason = unreadable ? `Mako could not read whether the Composer was paused (${unreadable}), so it started paused` : null;
     held = l.paused || button || unreadable
       ? { paused: true, since: button || l.since || now().toISOString(), reason }
       : { paused: false, since: null, reason: null };
@@ -92,7 +94,9 @@ function createPauseLink(deps) {
   }
 
   function state() {
-    if (!d.core() && !d.composerOn()) return { on: false, handled: false, paused: false, since: null, reason: null };
+    let on = true; // settings that can't be read never say "off": before() then says why it is paused
+    try { on = d.composerOn(); } catch { /* as above */ }
+    if (!d.core() && !on) return { on: false, handled: false, paused: false, since: null, reason: null };
     return { on: true, ...current() };
   }
 
@@ -139,8 +143,11 @@ function createPauseLink(deps) {
   }
 
   function onCoreEvent(event) {
-    if (!event || event.type !== 'paused' || event.by !== 'phrase') return;
-    try { d.send(state()); } catch (e) { log(`[composer] the window could not be told that the Composer paused (${why(e)})`); }
+    const paused = !!event && event.type === 'paused' && event.by === 'phrase';
+    const problem = event && typeof event.pause_problem === 'string' ? sliceWhole(event.pause_problem, 300) : null;
+    if (!paused && !problem) return;
+    if (problem) log(`[composer] its Pause all met a problem: ${problem}`);
+    try { d.send({ ...state(), ...(problem ? { problem } : {}) }); } catch (e) { log(`[composer] the window could not be told that the Composer paused (${why(e)})`); }
   }
 
   return { set, state, isPaused, startPaused, onCoreEvent };

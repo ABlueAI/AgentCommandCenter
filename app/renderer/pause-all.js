@@ -88,25 +88,29 @@
       if (typeof deps.composerPause !== 'function') { if (on) interruptLanes(ids || []); return Promise.resolve(null); }
       const mine = ++asked;
       const done = (a) => {
-        if (mine !== asked) return a;
         const ok = !!a && a.ok === true;
-        if (on && !(ok && a.handled === true)) interruptLanes(ids || []);
         const text = String((a && (a.problem || a.reason)) || (ok ? '' : 'no answer')).slice(0, 300);
+        const brief = text.slice(0, 100); // the notice holds 240 characters; Logs have it whole
+        if (mine !== asked) {
+          if (text) log(`[pause-all] an earlier ${on ? 'Pause all' : 'Resume all'} met a problem in the Composer (${text}); a later click replaced it\n`);
+          return a;
+        }
+        if (on && !(ok && a.handled === true)) interruptLanes(ids || []);
         if (ok) {
-          if (text) { log(`[pause-all] the Composer: ${text}\n`); notify(`${on ? 'Paused' : 'Resumed'}, but the Composer reported a problem: ${text}`, 10000); }
+          if (text) { log(`[pause-all] the Composer: ${text}\n`); notify(`${on ? 'Paused' : 'Resumed'}, but the Composer reported a problem (see Logs): ${brief}`, 10000); }
           return a;
         }
         log(`[pause-all] ${on ? 'Pause all' : 'Resume all'} did not reach the Composer (${text})\n`);
-        if (on) notify(`The Composer could not be paused (${text}), so it may still start work. Close Mako to stop it.`, 0);
+        if (on) notify(`The Composer could not be paused, so it may still start work. Close Mako to stop it. (${brief})`, 0);
         else {
-          notify(`The Composer did not resume (${text}), so Mako stays paused. Choose Resume all to try again.`, 0);
+          notify(`The Composer did not resume, so Mako stays paused. Choose Resume all to try again. (${brief})`, 0);
           if (typeof deps.showPaused === 'function') deps.showPaused(a && a.since);
         }
         return a;
       };
       let p;
       try { p = Promise.resolve(deps.composerPause(on)); } catch (e) { p = Promise.reject(e); }
-      return p.then(done, () => done(null));
+      return p.then(done, (e) => done({ ok: false, reason: String((e && e.message) || e || 'error') }));
     }
 
     // The one place the Esc is sent. Only on the off-to-on edge: a repeated "on" (a restart that
@@ -170,7 +174,7 @@
     if (deps.overtaken()) return 'overtaken';
     if (state.paused === true) {
       if (!deps.isPaused()) deps.show(state.since, { restored: true });
-      if (state.reason) { deps.log(`[pause-all] ${state.reason}\n`); deps.notify(`${state.reason}. Choose Resume all to go on.`, 0); }
+      if (state.reason) { deps.log(`[pause-all] ${state.reason}\n`); deps.notify(`Choose Resume all to go on. ${state.reason}.`, 0); }
       return 'paused';
     }
     if (deps.isPaused()) { deps.tellComposer(true); return 'told'; }
