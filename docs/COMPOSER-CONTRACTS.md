@@ -576,6 +576,16 @@ with Mako and stops it before quit. The pane is not one of the window's panes: n
 reaches it, and its output goes to the window as `pty-data`, which nothing draws yet (Send is part
 (b)).
 
+## The stand-in server
+
+`node app/composer/stand-in-server.js` runs a mock dispatch server over stdio, so S81's brain tab
+and S85's replay can be built before S77. It registers the eight tools with the schemas above and
+answers each from `app/composer/fixtures/valid.json`, echoing the ids it was given. It starts
+nothing, types into nothing, reads no pane and opens no port; the app never launches it. The pane
+id `pane-waiting-on-you` is a pane waiting on Blue: `send_brief` refuses it with
+`thread_not_sendable`, and `read_status` shows it as `needs_you`. A malformed call is a tool error
+from the SDK; a tool that doesn't exist is a tool error too.
+
 ## May the app mark a lane's PR ready? (S80 part 3, V14 item 3)
 
 `composer/lane-pr-ready.js` decides, and calls nothing on GitHub; nothing in the app calls it yet.
@@ -601,16 +611,6 @@ reaches it, and its output goes to the window as `pty-data`, which nothing draws
   "release it" ("OK, go ahead" too). A hold he gives in Mako counts the same (`app_hold`).
 - The answer names the PR and commit it is about. The caller reads every fact again, and
   runs `decideReady` again, just before it acts.
-
-## The stand-in server
-
-`node app/composer/stand-in-server.js` runs a mock dispatch server over stdio, so S81's brain tab
-and S85's replay can be built before S77. It registers the eight tools with the schemas above and
-answers each from `app/composer/fixtures/valid.json`, echoing the ids it was given. It starts
-nothing, types into nothing, reads no pane and opens no port; the app never launches it. The pane
-id `pane-waiting-on-you` is a pane waiting on Blue: `send_brief` refuses it with
-`thread_not_sendable`, and `read_status` shows it as `needs_you`. A malformed call is a tool error
-from the SDK; a tool that doesn't exist is a tool error too.
 
 ## Fixtures and tests
 
