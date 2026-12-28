@@ -276,7 +276,13 @@ function createContext(id, root, opts) {
       // Mako refuses visibly through alert(): every dialog is recorded, and one no scenario takes
       // (m.takeDialog) fails the scenario when the copy closes. Dismissing can only fail if the page
       // is already gone, and then there is nothing left to answer.
-      m.page.on('dialog', (d) => { m.dialogs.push({ type: d.type(), message: d.message() }); d.dismiss().catch(() => {}); });
+      m.page.on('dialog', (d) => {
+        m.dialogs.push({ type: d.type(), message: d.message() });
+        // S100 (e): a scenario says yes to one expected question by setting m.acceptNext to its pattern.
+        const yes = d.type() === 'confirm' && m.acceptNext instanceof RegExp && m.acceptNext.test(d.message());
+        if (yes) m.acceptNext = null;
+        (yes ? d.accept() : d.dismiss()).catch(() => {});
+      });
       m.takeDialog = () => m.dialogs.shift();
       // The -r preload must have moved every profile folder into this scenario's own folder. This
       // runs right after the first window opens, when main has already read its profile: so a failed

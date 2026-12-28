@@ -324,6 +324,21 @@
     // yields undefined and silently disables this entire convergence path, so the ID is read
     // directly off the payload — and an unresolvable ID is a VISIBLE refusal, never a silent
     // return, because a silent return is exactly what would hide this class of bug again.
+    // S100 (e): every close of Blue's own (a tab's ✕ calls `panel.api.close()`) asks the app first.
+    // dockview@7.0.4 has no "before close" event, and its removal event is too late: the panel is gone.
+    // The app's own removals call `api.removePanel` and never pass here, so nothing is asked twice.
+    // onDidAddPanel also fires for the panels a restored arrangement rebuilds.
+    if (typeof api.onDidAddPanel === 'function') {
+      api.onDidAddPanel((panel) => {
+        if (!panel || !panel.api || typeof panel.api.close !== 'function') return;
+        const close = panel.api.close.bind(panel.api);
+        panel.api.close = () => {
+          if (typeof host.mayClosePane === 'function' && !host.mayClosePane(panel.id)) return;
+          close();
+        };
+      });
+    }
+
     api.onDidRemovePanel((panel) => {
       const paneId = panel && panel.id;
       if (!paneId) {

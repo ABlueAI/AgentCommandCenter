@@ -392,7 +392,8 @@ process.stdout.write('\nindex.html ships the EMBEDDED dock and loads no Dockview
   // The High pane's switch to auto mode (`permission-mode-switch.js`, #510), before app.js: +1 on the count above.
   // S95's build mode switch (`build-mode-switch.js`), before app.js: +1 on the count above.
   // S96's Connected apps screen (`apps-view.js`, PR #750): +1 on the count above.
-  assert(scriptTags === 60, `index.html loads exactly 60 <script src> tags — the original 21 plus the CSP block logger (#269), the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator, S73's agent-list model, S19's needs-you strip, Pause all, cheat sheet, stall watch, pane header and right panel, the Video Scout link check, the branch status view and launch crews (S47), S79's safe-phrase view, the High pane's switch to auto mode (#510), and S18's brain stage, shark shape and shark renderer module, S81's brain conversation, and S82's "What Mako knows" panel and dispatch log, S95's build mode switch, and S96's Connected apps screen (found ${scriptTags})`);
+  // S100 (e)'s close question (`close-ask.js`), before app.js: +1 on the count above.
+  assert(scriptTags === 61, `index.html loads exactly 61 <script src> tags — the original 21 plus the CSP block logger (#269), the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator, S73's agent-list model, S19's needs-you strip, Pause all, cheat sheet, stall watch, pane header and right panel, the Video Scout link check, the branch status view and launch crews (S47), S79's safe-phrase view, the High pane's switch to auto mode (#510), and S18's brain stage, shark shape and shark renderer module, S81's brain conversation, and S82's "What Mako knows" panel and dispatch log, S95's build mode switch, S96's Connected apps screen, and S100's close question (found ${scriptTags})`);
   assert(/<script src="agent-list\.js"><\/script>/.test(indexSrc), 'S73: the added script is exactly the agent-list model');
   assert(/<script src="brain-conversation\.js"><\/script>/.test(indexSrc), 'S81: the added script is exactly the brain conversation module');
   assert(/<script src="video-scout-usage-line\.js"><\/script>/.test(indexSrc),
@@ -740,7 +741,7 @@ process.stdout.write('\nthe pane close path is single and idempotent\n');
   assert(/const closeThisPane = \(\) => \{\s*\n\s*if \(!terms\.has\(id\)\) return;/.test(appCode),
     'the close path guards on terms.has(id) — a second call is a no-op');
   assert(/paneData\.closePane = closeThisPane;/.test(appCode), 'the close path is published on the pane record');
-  assert(/pane\.querySelector\('\.x'\)\.onclick = closeThisPane;/.test(appCode),
+  assert(/pane\.querySelector\('\.x'\)\.onclick = \(\) => \{ if \(mayClosePane\(id\)\) closeThisPane\(\); \};/.test(appCode),
     'the close BUTTON uses that same single path');
 
   // NOTE: the convergence itself is proven BEHAVIOURALLY, in the adapter lifecycle suite against

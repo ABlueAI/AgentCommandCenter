@@ -405,6 +405,41 @@ async function trustedClick(selector) {
   win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
 }
 
+// S100 (e): real clicks on both ways Blue closes a pane, its own \u2715 and its tab's. window.confirm is
+// replaced by a recorder that gives the next answer (a real one would block the page).
+async function scenarioCloseAsks() {
+  control.ptyOk = true;
+  await open('closeAsks', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', selectedRepo: 'D:\\Workspace\\AgentCommandCenter', uiTab: 'control' }, null, ['D:\\Workspace\\AgentCommandCenter']);
+  await run(`window.__t.waitFor(() => document.documentElement.getAttribute('data-mako-layout') === 'tabs' && !!layoutInstance)`);
+  await run(`window.__asked = []; window.__answer = false; window.confirm = (m) => { window.__asked.push(m); return window.__answer; }; true`);
+  const out = {};
+  // One pane at a time: open it, give it a status, click a \u2715, and read what happened.
+  const close = async (status, via, answer, opts) => {
+    const id = await run(`openInAppTerminal(${JSON.stringify(opts || { cli: 'claude', title: 'Builder' })})`);
+    await run(`window.__t.waitFor(() => terms.get(${JSON.stringify(id)}).ptyState === 'running', 3000)`);
+    const kills = ipc.kills.length;
+    await run(`${status ? `agentPaneStatus.set(${JSON.stringify(id)}, ${JSON.stringify(status)});` : ''} window.__asked.length = 0; window.__answer = ${answer === true}; terms.get(${JSON.stringify(id)}).pane.setAttribute('data-close-test', 'now'); true`);
+    await realClick(via === 'tab' ? '.dv-tab.dv-active-tab .dv-default-tab-action' : '[data-close-test="now"] .term-head .x');
+    await run(`window.__t.sleep(300)`);
+    const r = await run(`({ asked: window.__asked.slice(), open: terms.has(${JSON.stringify(id)}), panel: !!layoutInstance.api().getPanel(${JSON.stringify(id)}) })`);
+    r.kills = ipc.kills.length - kills;
+    if (r.open) await run(`terms.get(${JSON.stringify(id)}).closePane(); true`);
+    return r;
+  };
+  for (const via of ['pane', 'tab']) {
+    out[via] = {
+      workingNo: await close('working', via, false),
+      workingYes: await close('working', via, true),
+      unknown: await close('', via, false),
+      idle: await close('idle', via, false),
+      shell: await close('', via, false, {}),
+    };
+  }
+  control.ptyOk = false;
+  await park();
+  return out;
+}
+
 async function scenarioTopBar() {
   // The usage chip on every tab, the two switches (shown, and on once Mako has started), and the
   // banners on every tab and in the old layout, restored after a restart.
@@ -989,7 +1024,7 @@ app.whenReady().then(async () => {
   }, 4 * 60 * 1000);
   for (const [name, fn] of [
     ['firstRun', scenarioFirstRun], ['palette', scenarioPalette], ['settings', scenarioSettingsAndOldLayout],
-    ['restartOld', scenarioRestartOld], ['topBar', scenarioTopBar], ['buildModeWidth', scenarioBuildModeWidth], ['needsYou', scenarioNeedsYou], ['pauseAll', scenarioPauseAll],
+    ['restartOld', scenarioRestartOld], ['closeAsks', scenarioCloseAsks], ['topBar', scenarioTopBar], ['buildModeWidth', scenarioBuildModeWidth], ['needsYou', scenarioNeedsYou], ['pauseAll', scenarioPauseAll],
     ['pausedResume', scenarioPausedResume], ['refusal', scenarioRefusal], ['saveFails', scenarioSaveFails],
     ['startupSaveFails', scenarioStartupSaveFails], ['preferenceSaves', scenarioPreferenceSaves], ['primaryCheckout', scenarioPrimaryCheckout],
   ]) {

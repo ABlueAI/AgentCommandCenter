@@ -358,6 +358,18 @@ for (const [surface, rows] of [['list', checkout.list], ['grid', checkout.grid]]
     surface + ' excludes the primary checkout on master and includes the main and detached linked worktrees');
 }
 
+process.stdout.write('\nS100 (e): closing an agent that is still working asks first (real clicks)\n');
+for (const [via, what] of [['pane', 'the pane\'s own \u2715'], ['tab', 'its tab\'s \u2715']]) {
+  const c = (S.closeAsks || {})[via] || {};
+  const kept = (r) => !!r && r.asked.length === 1 && r.open && r.panel && r.kills === 0;
+  const gone = (r, asks) => !!r && r.asked.length === asks && !r.open && !r.panel && r.kills === 1;
+  assert(kept(c.workingNo) && /^Builder is still working\./.test(c.workingNo.asked[0]), `${what}: a working agent asks once, and No keeps it and its tab`);
+  assert(gone(c.workingYes, 1), `${what}: Yes closes it, once`);
+  assert(kept(c.unknown) && /may still be working/.test(c.unknown.asked[0]), `${what}: an agent with no known status asks too`);
+  assert(gone(c.idle, 0), `${what}: an idle agent closes at once`);
+  assert(gone(c.shell, 0), `${what}: a plain shell closes at once`);
+}
+
 process.stdout.write('\nnothing reached the network, and no renderer errors\n');
 eq(report.remote, [], 'no remote request');
 eq(report.consoleErrors, [], 'no console errors');

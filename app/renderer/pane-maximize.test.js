@@ -146,7 +146,7 @@ const css = read('styles.css');
   assert(closeStart > 0 && closeBlock.indexOf('paneMaximizer.handlePaneClosed(id)') !== -1
     && closeBlock.indexOf('paneMaximizer.handlePaneClosed(id)') < closeBlock.indexOf('pane.remove()'),
     'close handler restores the grid BEFORE removing the pane');
-  assert(/pane\.querySelector\('\.x'\)\.onclick = closeThisPane;/.test(appSrc),
+  assert(/pane\.querySelector\('\.x'\)\.onclick = \(\) => \{ if \(mayClosePane\(id\)\) closeThisPane\(\); \};/.test(appSrc),
     'the ✕ control still routes through that one close path');
   assert(/const closeThisPane = \(\) => \{\s*\n\s*if \(!terms\.has\(id\)\) return;/.test(appSrc),
     'the close path is idempotent — a second call is a no-op, so a PTY cannot be killed twice');

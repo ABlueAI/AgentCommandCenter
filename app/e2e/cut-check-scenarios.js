@@ -1145,7 +1145,14 @@ const SCENARIOS = [
       await openView(m, 'terminals');
       const scoutPanes = m.page.locator('.term-pane', { has: m.page.locator('.term-head', { hasText: 'Video Scout' }) });
       if (!ctx.check('one Video Scout pane is open', (await scoutPanes.count()) === 1, await paneText())) return;
+      // S100 (e): it is still running, so Mako asks first. No keeps it; yes closes it.
       await scoutPanes.first().locator('.term-head .x').first().click();
+      const asked = m.takeDialog();
+      ctx.check('closing it while it works asks first, and No keeps it running', !!asked && asked.type === 'confirm' && /Close it anyway\?/.test(asked.message)
+        && (await scoutPanes.count()) === 1 && alive(download.pid), JSON.stringify(asked));
+      m.acceptNext = /Close it anyway\?/;
+      await scoutPanes.first().locator('.term-head .x').first().click();
+      m.takeDialog();
       let state = null;
       for (const until = Date.now() + STEP_MS; Date.now() < until;) {
         state = { folders: runFolders(), downloaderAlive: alive(download.pid) };

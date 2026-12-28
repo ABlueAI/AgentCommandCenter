@@ -579,6 +579,22 @@ function openComposerLane(msg) {
   return openInAppTerminal(laneOpts);
 }
 
+// S100 (e): true when this pane may close now: it is a shell, it is at rest or ended, or Blue said yes.
+// Only his own closes ask (the pane's ✕ and its tab's); Mako's (a refused start, an apps pane whose
+// apps were turned off) don't. A missing part asks too, never closes silently.
+function mayClosePane(id) {
+  const t = terms.get(id);
+  if (!t) return true;
+  const name = t.pane.querySelector('.name');
+  const text = window.ccCloseAsk
+    ? window.ccCloseAsk.question({ agent: t.isAgent, name: name ? name.textContent : '', status: agentPaneStatus.get(id) || '', ended: t.ptyState === 'exited' || t.runEnded === true })
+    : 'Close this pane? Mako could not check whether it is still working.';
+  if (text === null) return true;
+  const yes = window.confirm(text);
+  if (!yes && terms.has(id)) { try { t.term.focus(); } catch { /* the pane is still there; only the focus is lost */ } }
+  return yes;
+}
+
 async function openInAppTerminal(opts = {}) {
   // S19: nothing new starts while Pause all is on (pause-all.js says so in Logs and the banner).
   // Every launch and resume path funnels through here (New agent, Resume and Start fresh, the
@@ -948,6 +964,7 @@ async function openInAppTerminal(opts = {}) {
   const paneData = { term, fit, pane, ro, roConnected: true, role, usageParser };
   // S73: which worktree and CLI this pane runs, for the agent list's status and badge.
   paneData.worktree = worktree || null;
+  paneData.isAgent = !!(paneCli || role || opts.videoScout || claudeVideoScout); // S100 (e): a plain shell is not one
   paneData.cli = paneCli || null;
   // S20: what the aquarium's creature and crew row show for this pane (text only).
   paneData.aquarium = { label, repo: aquariumRepoLabel() };
@@ -1026,7 +1043,7 @@ async function openInAppTerminal(opts = {}) {
     scheduleAgentRender();
   };
   paneData.closePane = closeThisPane;
-  pane.querySelector('.x').onclick = closeThisPane;
+  pane.querySelector('.x').onclick = () => { if (mayClosePane(id)) closeThisPane(); };
   pane.addEventListener('mousedown', (event) => {
     if (event.target.closest('.spk, .copy-out, .max')) return;
     activeTermId = id; term.focus();
@@ -1650,6 +1667,8 @@ function buildDockviewHost(container) {
     // terminals. This reports what is actually live so the two can never be confused.
     liveTerminalCount: () => terms.size,
     liveTerminalIds: () => [...terms.keys()],
+    // S100 (e): asked by the adapter before a tab's ✕ closes its panel.
+    mayClosePane: (paneId) => mayClosePane(paneId),
     // The app's single idempotent close path. Calling it twice kills one PTY once.
     closePane: (paneId) => {
       const t = terms.get(paneId);
@@ -4709,6 +4728,8 @@ async function runClaudeVideoInPane(id, url, focus, settings) {
   } catch {
     writeClaudeVideoPane(id, 'Claude Video Scout could not communicate with Mako.');
   }
+  const pane = terms.get(id);
+  if (pane) pane.runEnded = true; // S100 (e): its pane has no process of its own, so its ✕ asks only until here
 }
 
 async function handleClaudeVideoEvent({ id, token, status, estimate, pcm }) {

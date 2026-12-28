@@ -228,6 +228,8 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
   // 6. Closing ends it.
   if (!fs.existsSync(live) || fs.readdirSync(live).length !== 2) fail('the reopened pane has no list and guard copy in user data');
   try {
+    // S100 (e): this test profile has no pane status, so Mako asks before it closes the agent.
+    page.once('dialog', (d) => { if (d.type() === 'confirm' && /may still be working/.test(d.message())) d.accept().catch(() => {}); else d.dismiss().catch(() => {}); });
     await page.locator('.term-pane:has(.apps-tag.apps-on) .x').first().click();
     const endClose = Date.now() + STEP_MS;
     while (Date.now() < endClose && (fs.readdirSync(live).length || fs.readdirSync(rooms).length)) await new Promise((r) => setTimeout(r, 100));
