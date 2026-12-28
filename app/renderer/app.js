@@ -2664,8 +2664,8 @@ function brainDailyRefresh() {
     .finally(() => { brainDailyBusy = false; });
 }
 
-// S18: the brief's own words, this week's merges and the Runner line in "Right now", from
-// brain-right-read (main's brain-right.js: the vault's brief note, git and GitHub's public API).
+// S18: the brief's and the evening summary's own words, this week's merges and the Runner line in "Right now", from
+// brain-right-read (main's brain-right.js: the vault's brief and summary notes, git and GitHub's public API).
 // A failed read is an error in every section, never an empty panel; the Runner line keeps its last
 // numbers with the failure (brain-stage.js setRight).
 let brainRightBusy = false;
@@ -2674,6 +2674,7 @@ function brainRightRefresh() {
   if (!brainStage || typeof brainStage.setRight !== 'function' || brainRightBusy) return;
   const refused = (reason) => ({ ok: true,
     brief: { state: 'error', reason, detail: '' },
+    summary: { state: 'error', reason, detail: '' },
     merges: { ok: false, reason, total: 0, items: [], sources: {} },
     runner: { ok: false, at: null, reason },
     ready: { ok: false, at: null, total: 0, items: [], reason } });
