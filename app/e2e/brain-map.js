@@ -547,6 +547,13 @@ async function tab(ctx) {
   await m.page.click('#makoTab-control'); await m.page.click('.term-pane .term-close, .term-pane [title*="Close" i]'); await m.page.click('#makoTab-brain'); await k.pause(500);
   await m.page.click('#makoStageMap'); await inside(); await k.pause(500);
   ctx.check('a closed pane has no ring', (await page(() => window.brain.page.root.querySelectorAll('.task').length)) === 0);
+  // A change made just before the map closes, and its save fails: the map's own message is gone, so the shark's line says it.
+  const goodState = fs.readFileSync(k.stateFile, 'utf8'), sharkLine = () => page(() => { const n = document.getElementById('makoSharkNote'); return { text: n.textContent, error: n.classList.contains('mk-shark-error') }; });
+  const takeOffAndClose = async () => { await k.hit('slot:head', 'right'); await page(() => { [...window.brain.page.root.querySelectorAll('#menu button')].find((b) => b.textContent === 'Take off the map').click(); brainMapView.close(); }); };
+  fs.writeFileSync(k.stateFile, '{ damaged'); await takeOffAndClose();
+  ctx.check('a last change that was not saved is said on the brain tab once the map is closed', await k.until(() => /last change on the star map was not saved/.test(document.getElementById('makoSharkNote').textContent), undefined, 'the line') && (await sharkLine()).error, JSON.stringify(await sharkLine()));
+  fs.writeFileSync(k.stateFile, goodState); await m.page.click('#makoStageMap'); await inside();
+  ctx.check('and the line goes when the map is opened again, with the change not made', !(await sharkLine()).error && !/not saved/.test((await sharkLine()).text) && await page(() => !!window.brain.byId('slot:head')), JSON.stringify(await sharkLine()));
   await m.page.click('#makoMapBack'); await k.pause(500);
   fs.writeFileSync(k.stateFile, '{ damaged'); await m.page.click('#makoStageMap');
   ctx.check('a map that cannot open says why', await k.until(() => /did not open: .*damaged/.test(document.getElementById('makoMapNote').textContent), undefined, 'the reason'), await page(() => document.getElementById('makoMapNote').textContent));

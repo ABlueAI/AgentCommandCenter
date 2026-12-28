@@ -2562,6 +2562,7 @@ function brainMapOpen() {
 function brainMapRate() { if (brainMapView && shell) brainMapView.setFrameRate(shell.getState().sharkFrameRate); }
 function startBrainMap() {
   if (!window.ccBrainMapOpen || !window.ccBrainMapTasks) return; // said at the click (brainMapOpen)
+  let unsaved = false; // the shark's line says so until the map is opened again
   brainMapView = window.ccBrainMapOpen.createMapView({
     doc: document, win: window, field: brainStage.field,
     load: () => import('./brain-map/map.js'),
@@ -2570,7 +2571,12 @@ function startBrainMap() {
     getTasks: () => brainStage.state().tasks,
     onKnows: (e) => brainStage.sharkClicked(e),
     // The stage is taller while the map is open, and the shark's canvas follows its box.
-    onChange: () => { if (sharkRenderer && brainTabShowing()) sharkRenderer.resize(); brainMapHold(); },
+    onChange: () => {
+      if (sharkRenderer && brainTabShowing()) sharkRenderer.resize();
+      brainMapHold();
+      if (unsaved && brainMapView.isOpen()) { unsaved = false; brainStage.setShark({ note: '' }); }
+    },
+    onUnsaved: () => { unsaved = true; brainStage.setShark({ note: 'Your last change on the star map was not saved. Open the map and make it again.', error: true }); },
     log: (line) => appendLog(line),
   });
   window.addEventListener('mako-shell-change', brainMapRate);

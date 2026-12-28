@@ -50,6 +50,10 @@ async function main() {
   for (const s of ['.env', 'x/.env.local', 'k/server.PEM', 'id_rsa', 'secrets.json', 'a/.npmrc', '.ssh/config', '.mcp.json', 'my.kdbx', '.aws/x', '.azure/x', 'a/.gnupg/x', 'Passwords.md', 'my password.txt', 'api-key.txt', 'apiKeys.json', 'API keys.md', 'client_secret.json', 'credentials-prod.json', 'Notes/gh token.md', 'service-account.json', 'recovery codes.txt', 'prod.env', '.envrc']) assert(B.isSecretName(s), `a key or password by its name: ${s}`);
   for (const s of ['README.md', 'AGENTS.md', 'src/monkey.js', 'envelope.md', 'keyboard.md', 'monkeys.md', 'token-usage.js', 'app/password-box.css', 'secretary.md', 'Key ideas.md']) assert(!B.isSecretName(s), `not one: ${s}`);
 
+  // Common variants: a copy or backup of a key file, other tools' key files, and the words people use (#848's security check).
+  for (const s of ['server.key.bak', 'server.pem.txt', 'k/server.pem.old', 'id_rsa.bak', 'id_ed25519 - Copy', 'id_rsa (1)', '.env~', '.npmrc.save', 'secrets.json.bak.1', 'authkey.p8', 'a.gpg', 'a.asc', 'old.kdb', 'home.ovpn', 'x.tfstate', 'x.tfstate.backup', 'prod.tfvars', '.pgpass', '_netrc', '.s3cfg', '.boto', '.vault_pass', '.dockercfg', 'kubeconfig', 'wallet.dat', '.docker/config.json', '.kube/config', 'auth.json', 'keyfile.json', 'ssh_host_rsa_key', 'deploy_key', 'privkey.txt', 'sshkey.md', 'SSH key.txt', 'master key.md', 'wi-fi key.txt', 'rootkey.csv', 'keys.txt', 'Key.md', 'pwd.txt', 'my-pwds.md', 'Passwort.txt', 'mysecret.txt', 'mytoken.txt', 'logins.csv', 'Login details.md', 'backup codes.txt', '2FA codes.md', 'PIN codes.md', 'otp secret.txt', 'mnemonic.txt', 'connection string.txt', 'connectionStrings.config']) assert(B.isSecretName(s), `a key or password file: ${s}`);
+  for (const s of ['copy.md', 'README.md.bak', 'notes (1).md', 'keynote.md', 'hotkeys.md', 'Key.js', 'login.html', 'login page.md', 'pinboard.md', 'author.json', 'Answer key ideas.md', 'code-signing.md', 'donkey.md', 'forward.md', 'docker/config.json', 'mnemonics.md', 'package.json', 'keys/README.md']) assert(!B.isSecretName(s), `not one: ${s}`);
+
   // ---- a git project
   const light = repo('lighthouse', ['README.md', 'docs/a.md', 'docs/deep/er/b.md', 'gone.txt', '.env']);
   put('lighthouse/loose.txt'); fs.unlinkSync(path.join(light, 'gone.txt'));
@@ -183,6 +187,21 @@ async function main() {
     const broken = path.join(top, 'broken-git'); put('broken-git/x.txt'); fs.mkdirSync(path.join(broken, '.git'));
     m = map(); m.next = broken; r = await m.addFolder();
     assert(!r.ok && /not a git project/.test(r.error), 'a folder holding .git that git cannot read is refused, never a plain folder', r);
+    { // "is this a git project" that can't be answered is never read as "no" (#848's security check)
+      const locked = (hit, code = 'EACCES') => ({ fs: { ...fs, promises: { ...fs.promises, lstat: async (f, ...o) => { if (hit(f)) throw Object.assign(new Error('no'), { code }); return fs.promises.lstat(f, ...o); } } } });
+      const dotGit = (dir) => (f) => f === path.join(dir, '.git');
+      put('mixed/top.txt'); put('mixed/shut/private-name.txt'); put('mixed/open/ok.txt'); const mixed = path.join(top, 'mixed');
+      m = map({ deps: locked(dotGit(plain)) }); m.next = plain; r = await m.addFolder();
+      assert(!r.ok && /cannot be checked for a git project \(EACCES\)/.test(r.error) && !fs.existsSync(m.stateFile), 'a picked folder whose .git cannot be looked up is refused, never a plain folder', r);
+      m = map({ deps: locked((f) => f === path.join(plain, '.obsidian'), 'EPERM') }); m.next = plain; r = await m.addFolder();
+      assert(!r.ok && /cannot be checked for a vault \(EPERM\)/.test(r.error), 'nor one whose .obsidian cannot be', r);
+      m = map({ deps: locked((f) => f === path.join(top, '.obsidian')) }); m.next = plain; r = await m.addFolder();
+      assert(r.ok && r.kind === 'folder', 'a folder above it that cannot be looked into stops nothing', r);
+      m = map({ deps: locked(dotGit(mixed)) }); seed(m, [{ id: 'mixed', dir: mixed, kind: 'folder' }]); d = await m.data();
+      assert(d.files.length === 0 && /cannot be checked for a git project/.test(d.roots[0].error), 'a plain folder on the map that can no longer be checked lists nothing, and says why', d.roots[0]);
+      m = map({ deps: locked(dotGit(path.join(mixed, 'shut'))) }); seed(m, [{ id: 'mixed', dir: mixed, kind: 'folder' }]); d = await m.data();
+      assert(names(d).sort().join() === 'open/ok.txt,top.txt' && /^1 folder in it could not be read\.$/.test(d.roots[0].note), 'a folder inside it that cannot be checked is left off, and counted out loud', [names(d), d.roots[0]]);
+    }
     // other git failures are still named, not taken for a plain folder
     m = map({ deps: { execFile: (f, a, o, cb) => cb(Object.assign(new Error('x'), { killed: true })) } }); m.next = plain; r = await m.addFolder();
     assert(!r.ok && /too long/.test(r.error), 'git failing for another reason is named, not read as a plain folder', r);

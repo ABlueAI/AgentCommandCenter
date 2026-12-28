@@ -69,8 +69,20 @@ function safeRel(rel, isWin) {
 // Does this name say the file holds a key or a password? Names only: a key inside a file with a plain
 // name is not found. Program code is judged by the Composer's list alone, so token-usage.js opens.
 const CODE_FILE = /\.(js|cjs|mjs|jsx|ts|tsx|py|ps1|psm1|cs|css|html|sh|go|rs|java|rb|php|c|h|cpp)$/;
-const SECRET_FOLDER = /(^|[\\/])\.(ssh|aws|azure|gnupg)([\\/]|$)/i;
+const SECRET_FOLDER = /(^|[\\/])\.(ssh|aws|azure|gnupg|kube|docker|password-store)([\\/]|$)/i;
+// Key files the Composer's list doesn't name: a key, an encrypted file, a VPN profile, a tool's own state.
+const KEY_FILES = [
+  /\.(p8|gpg|pgp|asc|kdb|psafe3|ovpn|tfstate|tfvars|agekey)$/,
+  /^[._]netrc$|^\.(pgpass|s3cfg|boto|vault_pass|dockercfg)$|^kubeconfig$|^wallet\.dat$|^auth\.json$/,
+];
 const SECRET_WORDS = [
+  /passwort|(^|[^a-z])pwds?([^a-z]|$)/,
+  /(secret|token)s?\.[a-z]+$/,
+  /(^|[^a-z])(ssh|host|rsa|deploy|master|root|auth|priv|wi-?fi)[ ._-]*keys?([^a-z]|$)/,
+  /^keys?(\.|$)|^keyfile/,
+  /^logins?\.(csv|txt|md|json)$|(^|[^a-z])log[ ._-]?in[ ._-]*details?/,
+  /(^|[^a-z])(backup|2fa|mfa|t?otp|pin)[ ._-]*(codes?|secrets?|seeds?)([^a-z]|$)/,
+  /^mnemonic\.|connection[ ._-]*strings?/,
   /passw(or)?ds?|passphrase|passcode/,
   /(^|[^a-z])(api|private|secret|access|signing|encryption|recovery|licen[cs]e)[ ._-]*keys?([^a-z]|$)/,
   /(^|[^a-z])(secret|credential|token)s?([^a-z]|$)/,
@@ -78,11 +90,17 @@ const SECRET_WORDS = [
   /(^|[^a-z])(client[ ._-]*secret|seed[ ._-]*phrase|recovery[ ._-]*codes?)/,
   /\.env$|^\.envrc$/,
 ];
+// What a copy or a backup adds to a name: server.key.bak, server.pem.txt, "id_rsa - Copy", "id_rsa (1)".
+const COPY_END = /(~|\.(bak|old|orig|save|backup|copy|txt|\d{1,3})| - copy| \(\d{1,3}\))$/;
 function isSecretName(rel) {
   const low = rel.toLowerCase();
   const base = low.slice(low.lastIndexOf('/') + 1);
-  return SECRET_NAMES.some((re) => re.test(base)) || SECRET_FOLDER.test(low.slice(0, low.length - base.length))
-    || (!CODE_FILE.test(base) && SECRET_WORDS.some((re) => re.test(base)));
+  if (SECRET_FOLDER.test(low.slice(0, low.length - base.length))) return true;
+  for (let name = base; ; name = name.replace(COPY_END, '')) {
+    if (SECRET_NAMES.some((re) => re.test(name)) || KEY_FILES.some((re) => re.test(name))
+      || (!CODE_FILE.test(name) && SECRET_WORDS.some((re) => re.test(name)))) return true;
+    if (!COPY_END.test(name)) return false;
+  }
 }
 
 // Git's words without the folder paths in them: the page never gets one.
@@ -206,6 +224,10 @@ function createBrainMap(deps) {
     fs.renameSync(tmp, d.stateFile);
   }
 
+  // Is this name there, itself, no link followed? Only "there is no such name" is a no: a look that
+  // failed any other way throws, so nobody reads "could not check" as "it isn't there".
+  const there = (p) => fsp.lstat(p).catch((e) => { if (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')) return null; throw e; });
+
   // ---- the lists of names
   function git(dir) {
     return new Promise((resolve, reject) => {
@@ -226,8 +248,12 @@ function createBrainMap(deps) {
     let unread = 0, tooDeep = 0, links = 0, repos = 0;
     // A plain folder never shows names from inside a git project: not its own (it became one after it
     // was added), and not one inside it, so no untracked or ignored file's name reaches the map.
-    const isRepo = (rel) => fsp.lstat(path.join(dir, ...rel.split('/').filter(Boolean), '.git')).then(() => true, () => false);
-    if (every && await isRepo('')) throw new Error('it is a git project now: take it off the map and add it again');
+    const isRepo = async (rel) => !!(await there(path.join(dir, ...rel.split('/').filter(Boolean), '.git')));
+    if (every) {
+      let repo;
+      try { repo = await isRepo(''); } catch (e) { throw new Error(`it cannot be checked for a git project (${why(e)})`); }
+      if (repo) throw new Error('it is a git project now: take it off the map and add it again');
+    }
     while (stack.length) {
       const { rel, deep } = stack.pop();
       let entries;
@@ -238,7 +264,12 @@ function createBrainMap(deps) {
         if (ent.isSymbolicLink()) { links++; continue; }
         const child = rel ? `${rel}/${ent.name}` : ent.name;
         if (!safeRel(child, isWin)) continue;
-        if (ent.isDirectory()) { if (every && await isRepo(child)) repos++; else if (deep < vaultDepth) stack.push({ rel: child, deep: deep + 1 }); else tooDeep++; }
+        if (ent.isDirectory()) {
+          let repo = false;
+          // Can't tell whether it is a git project: left off and counted, never listed.
+          if (every) { try { repo = await isRepo(child); } catch { unread++; continue; } }
+          if (repo) repos++; else if (deep < vaultDepth) stack.push({ rel: child, deep: deep + 1 }); else tooDeep++;
+        }
         else if (ent.isFile() && (every || /\.md$/i.test(ent.name))) out.push(child);
         if (out.length > vaultMax) throw new Error(`it holds more than ${vaultMax} ${every ? 'files' : 'notes'}`);
       }
@@ -384,7 +415,12 @@ function createBrainMap(deps) {
       if (rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`))) return 'vault';
     }
     for (let at = dir; ; at = path.dirname(at)) { // an Obsidian vault, or a topic folder inside one
-      const st = await fsp.lstat(path.join(at, '.obsidian')).catch(() => null); // no vault here that can be read: git is asked below
+      let st;
+      try { st = await there(path.join(at, '.obsidian')); } catch (e) {
+        // The picked folder itself must be known; one above it that can't be looked into is no vault of Blue's.
+        if (at === dir) throw new Error(`it cannot be checked for a vault (${why(e)})`);
+        st = null;
+      }
       if (st && st.isDirectory()) return 'vault';
       if (path.dirname(at) === at) break;
     }
@@ -393,7 +429,10 @@ function createBrainMap(deps) {
       // a plain folder; any other git failure (git missing, an untrusted owner) is still named.
       // A folder that holds .git is never drawn as a plain folder, even if git can't read it: that would
       // show the names of its untracked and ignored files.
-      if (/not a git project/.test(why(e)) && !(await fsp.lstat(path.join(dir, '.git')).catch(() => null))) return 'folder';
+      if (!/not a git project/.test(why(e))) throw e;
+      let own;
+      try { own = await there(path.join(dir, '.git')); } catch (x) { throw new Error(`it cannot be checked for a git project (${why(x)})`); }
+      if (!own) return 'folder';
       throw e;
     }
     return 'git';

@@ -9,6 +9,7 @@
 //     load()    -> the map module ({ mountBrainMap }), loaded the first time only
 //     api       Mako's guarded calls: { data, save, file, addFolder, relink }
 //     onKnows   the "What Mako knows" button's click: still one click away
+//     onUnsaved a last change was not saved, known only after the map closed (app.js says it)
 //     onChange  the map opened or closed (app.js stops or wakes the shark under it)
 //     getTasks  -> brain-stage.js's tasks; rings: brain-map-tasks.js
 //   -> { open, close, isOpen, refreshTasks, setHeld, setFrameRate, setShark, map }
@@ -62,9 +63,9 @@
     const inMap = (id) => map.page.root.getElementById(id);
 
     // Close a map that opened: its last change is saved first (dispose's promise), and a save that
-    // failed is said in Logs, since the map's own message closes with it.
+    // failed is said on the brain tab (onUnsaved) and in Logs, since the map's own message closes with it.
     function letGo(m) {
-      Promise.resolve(m.dispose()).then((ok) => { if (ok === false) log('REFUSED: the last change on the map was not saved'); }, (e) => log(`REFUSED: the map did not close cleanly (${words(e)})`));
+      Promise.resolve(m.dispose()).then((ok) => { if (ok === false) { log('REFUSED: the last change on the map was not saved'); d.onUnsaved(); } }, (e) => log(`REFUSED: the map did not close cleanly (${words(e)})`));
     }
 
     async function open() {
