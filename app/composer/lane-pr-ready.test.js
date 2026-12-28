@@ -91,6 +91,7 @@ const FAILS = {
     [/no single verdict line/, (f) => { f.comments.push(review({ at: '2026-12-28T08:20:00Z', body: '## Final security check 1 of 2\nOne HIGH.' })); }],
     [/2 high or medium finding/, (f) => { f.comments = [review({ body: `Independent review (Opus)\n${verdict(HEAD, 2)}` })]; }],
     [/no single verdict line/, (f) => { f.comments = [review({ body: 'Independent review (Opus)\nOne finding.' }), review({ at: '2026-12-28T08:20:00Z', body: `Final security check 1 of 2\n${verdict(HEAD, 0)}` })]; }],
+    [/final security check has no single verdict line/, (f) => { f.comments.unshift(review({ at: '2026-12-28T07:20:00Z', edited_at: '2026-12-28T08:30:00Z', body: 'Final security check 1 of 2\nOne HIGH.' })); }],
     [/no independent review/, (f) => { f.comments = [review({ body: `Final security check 1 of 2\n${verdict(HEAD, 0)}` })]; }],
     [/earlier head/, (f) => { f.comments = [review({ body: `Independent review (Opus)\n${verdict(OLD, 0)}` })]; }],
     [/no single verdict line/, (f) => { f.comments = [review({ body: '## Independent review (Opus), run 1\nNo findings.' })]; }],

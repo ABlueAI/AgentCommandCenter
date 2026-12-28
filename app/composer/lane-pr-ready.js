@@ -202,7 +202,7 @@ const CHECKS = [
     const posted = time(last.at, 'a comment\'s time');
     const security = by(SECURITY_HEADING);
     const newer = security.length ? newest(security) : null;
-    const held = newer && time(newer.at, 'a comment\'s time') >= posted ? verdictProblem(f, newer, 'the final security check') : null;
+    const held = newer && lastTouched(newer) >= posted ? verdictProblem(f, newer, 'the final security check') : null;
     if (held) return no(held);
     return [...loop, ...security].some((c) => c !== last && c !== newer && c.edited_at !== null && lastTouched(c) >= posted)
       ? no('an earlier review comment was edited after the latest one was posted') : yes();
@@ -315,8 +315,8 @@ function decideReady(facts) {
   try { already = f.pr.draft === false; } catch { /* the draft check says so */ }
   const text = already ? (bad.length ? `already marked ready, but ${reasons}` : 'already marked ready')
     : bad.length ? `stays a draft: ${reasons}` : 'may be marked ready';
-  // Which PR and commit this is about: the caller reads both, and Blue's comments, again just before it
-  // acts, and stops on any difference.
+  // Which PR and commit this is about. The caller reads every fact again and decides again just before
+  // it acts.
   let about = { number: null, head_sha: null };
   try { about = { number: isNum(f.pr.number) ? f.pr.number : null, head_sha: SHA.test(f.pr.head_sha) ? f.pr.head_sha : null }; } catch { /* the checks say so */ }
   return { ...about, ready: !bad.length && !already, already, checks, text };

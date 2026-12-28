@@ -599,8 +599,8 @@ reaches it, and its output goes to the window as `pty-data`, which nothing draws
 - **Blue's word** is never interpreted. Once he has said anything on the PR, it stays a draft for a person
   to read, unless his newest comment, never edited, is nothing but "go ahead", "mark it ready" or
   "release it" ("OK, go ahead" too). A hold he gives in Mako counts the same (`app_hold`).
-- The answer names the PR and commit it is about. The caller reads both, and Blue's comments, again just
-  before it acts, and stops on any difference.
+- The answer names the PR and commit it is about. The caller reads every fact again, and
+  runs `decideReady` again, just before it acts.
 
 ## The stand-in server
 
