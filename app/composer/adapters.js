@@ -276,7 +276,8 @@ function common(deps, provider) {
       // The old pane is named only if this run started it: an earlier run's pane id may be handed
       // out again (to this very resume), and recovery leaves the named pane's records out.
       ...(t.pane_id && book.pane(t.pane_id) === t ? { pane_id: t.pane_id } : {}), provider, model: t.model, effort: t.effort, tier: t.tier,
-      ...(t.session_id ? { session_id: t.session_id } : {}), ...(t.role ? { role: t.role } : {}), ...(t.repo ? { repo: t.repo } : {}) });
+      ...(t.session_id ? { session_id: t.session_id } : {}), ...(t.role ? { role: t.role } : {}), ...(t.repo ? { repo: t.repo } : {}),
+      ...(Array.isArray(t.files) ? { files: t.files } : {}) });
     const next = { ...t };
     if (typeof relaunch === 'function') {
       const run = await relaunch(t);
@@ -332,13 +333,15 @@ function createClaudeAdapter(deps) {
 
   const adapter = {
     async start(spec) {
-      const s = c.parseSpec(spec);
+      // The lane's files go in the event log and the task book, never into the launch request.
+      const { files, ...s } = c.parseSpec(spec);
+      const kept = files ? { files } : {};
       const sessionId = deps.mintSessionId();
       if (!schemas.SessionId.safeParse(sessionId).success) throw new AdapterError('launcher_guard_denied', 'the minted session id is not a lower-case UUID');
       return c.once(s, async () => {
         c.logOrRefuse({ kind: 'intent', action: 'start', task_id: s.task_id, lane_id: s.lane_id, provider: 'claude',
-          model: s.model, effort: s.effort, tier: s.tier, session_id: sessionId, repo: s.repo, ...(s.role ? { role: s.role } : {}) });
-        const t = { ...s, pane_id: null, session_id: sessionId, last_state: null, ever_ran: false };
+          model: s.model, effort: s.effort, tier: s.tier, session_id: sessionId, repo: s.repo, ...(s.role ? { role: s.role } : {}), ...kept });
+        const t = { ...s, ...kept, pane_id: null, session_id: sessionId, last_state: null, ever_ran: false };
         c.book.put(t);
         return c.launchAndRecord(t, { ...s, role: s.role || null, session_id: sessionId, resume: false });
       });
@@ -501,7 +504,7 @@ function createCodexAdapter(deps) {
         try { paused = deps.isPaused() !== false; } catch { paused = true; }
         if (paused) throw new AdapterError('paused', 'Pause all is on: the Codex review lane was not started');
         c.logOrRefuse({ kind: 'intent', action: 'start', task_id: s.task_id, lane_id: s.lane_id, provider: 'codex',
-          model: s.model, effort: s.effort, tier: s.tier, repo: s.repo, ...(s.role ? { role: s.role } : {}) });
+          model: s.model, effort: s.effort, tier: s.tier, repo: s.repo, ...(s.role ? { role: s.role } : {}), ...(s.files ? { files: s.files } : {}) });
         const run = reviewRun(s, brief, before.state);
         const t = { ...s, pane_id: null, session_id: null, last_state: null, ever_ran: false, review: run.fields.review, worktree_before: before.state, since: iso() };
         c.book.put(t);

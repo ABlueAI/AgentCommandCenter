@@ -403,7 +403,7 @@ function createDispatchCore(deps) {
       if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
       const startedAt = now();
       const since = watch.mark();
-      const res = await adapter.start({ task_id: plan.task_id, lane_id: lane.lane_id, repo: plan.repo, provider: lane.provider, model: lane.model, effort: lane.effort, tier: lane.tier }, startOpts);
+      const res = await adapter.start({ task_id: plan.task_id, lane_id: lane.lane_id, repo: plan.repo, provider: lane.provider, model: lane.model, effort: lane.effort, tier: lane.tier, files: lane.files }, startOpts);
       approvals.delete(key); // one approval covers one lane, once
       if (lane.tier === 3) usePhrase(plan.plan_id, lane.lane_id);
       plan.started.set(lane.lane_id, res.pane_id);
@@ -805,6 +805,13 @@ function createDispatchCore(deps) {
       if (read) rememberRetry(p, r, read.facts);
     }
     const sigs = watch.onReceipt(p.pane_id, asWatched(r));
+    // S80 (V3a): a first failure with no "failed" receipt to show for it is recorded, so a restart after
+    // Mako stops knows of it. A second one is recorded by signal() below.
+    if (p.provider !== 'codex' && r.receipt_state !== 'ok' && sigs.some((x) => x.type === 'rebrief_allowed')) {
+      const why = record({ kind: 'receipt', pane_id: p.pane_id, receipt_state: r.receipt_state, counted_failed: true,
+        ...(r.receipt_state === 'unreadable' ? { reason: sliceWhole(String(r.reason || 'no reason given'), 300) } : {}) });
+      if (why) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: [`the lane's failed turn was not recorded: ${why}`] });
+    }
     for (const sig of sigs) signal(sig);
     // S91 (V4c): the receipt's check against git and CI marks the node (red on a mismatch, amber
     // when a part couldn't be checked, with the reason), told to the brain tab when it changes.
@@ -934,6 +941,60 @@ function createDispatchCore(deps) {
     onEvent(sig);
   }
 
+  // S80 (V5, V10): restarts a lane that was running when Mako stopped, from its row on the recovery
+  // card. The lane's plan went with the old run, so the row's own facts (recovery.js, from the event
+  // log) stand in for it, and the checks of a start run on them: Pause all, the rail, the model rule,
+  // the sensitive paths, the running lanes' files, the 3-agent count and the build mode. The tier,
+  // the fenced roles and the safe phrase are checked by the adapter's resume. A lane whose files are
+  // not on record is refused: nothing could hold its worker to them. Runs in the starts' own chain.
+  // auto: true for Resume all, false for Blue's click, which also stands for his yes to Opus at max on
+  // this one lane (its row names the model and effort). Returns { pane_id, plan_id, lane_id }; throws a refusal.
+  async function restartRecovered({ caller_id: caller, row, approval, auto }) {
+    if (auto !== true && auto !== false) throw new TypeError('restartRecovered: auto is true or false');
+    const parsed = contracts.schemas.AdapterStartSpec.safeParse(row);
+    if (!parsed.success) throw new Refused('invalid_arguments', `the lane's record can't be used: ${contracts.describeIssues(parsed.error)}`);
+    const { task_id: taskId, repo, role, ...lane } = parsed.data; // eslint-disable-line no-unused-vars
+    if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
+    if (!lane.files) throw new Refused('launcher_guard_denied', `the files lane ${lane.lane_id} may write are not on record, so its worker can't be held to them; Drop it and plan it again`);
+    for (const c of callers.values()) {
+      for (const pl of c.plans.values()) {
+        if (pl.task_id === taskId && pl.lanes.has(lane.lane_id)) throw new Refused('lane_conflict', `lane ${lane.lane_id} of this task is in a plan made since Mako started (${pl.plan_id}); use that one, or Drop this`);
+      }
+    }
+    if (!new Set(d.repos() || []).has(repo)) throw new Refused('unknown_repo', `${repo} is not on the rail`);
+    check(policy.modelRule(lane, { max: !auto }));
+    check(policy.sensitivePathTier(lane));
+    check(policy.codexLane(lane));
+    const plan = { plan_id: `restart-${randomId()}`, task_id: taskId, repo, lanes: new Map([[lane.lane_id, lane]]), lane_check: { ok: true, conflicts: [] }, started: new Map(), label: labels.trusted({ source: 'blue' }), labelTick: 0 };
+    const running = await runningLanes((p) => p.repo === repo);
+    check(policy.runtimeLaneConflict(lane, running.map((p) => p.lane), []));
+    check(policy.agentCap(running.filter((p) => p.task_id === taskId).length));
+    checkBuildMode(plan, lane, running.length);
+    const adapter = adapterFor(lane.provider);
+    if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
+    const startedAt = now();
+    const since = watch.mark();
+    const res = await adapter.resume({ task_id: taskId, lane_id: lane.lane_id }, { approval: approval || null, auto });
+    plan.started.set(lane.lane_id, res.pane_id);
+    callerState(caller).plans.set(plan.plan_id, plan); // so Blue's "start" for a re-brief finds the lane
+    panes.set(res.pane_id, { pane_id: res.pane_id, caller_id: caller, plan_id: plan.plan_id, lane_id: lane.lane_id, task_id: taskId, repo, lane, provider: lane.provider, briefCover: null });
+    callerState(caller).panes.add(res.pane_id);
+    if (res.warnings) onEvent({ type: 'warning', pane_id: res.pane_id, warnings: res.warnings });
+    onEvent({ type: 'lane_restarted', caller_id: caller, plan_id: plan.plan_id, lane_id: lane.lane_id, task_id: taskId, pane_id: res.pane_id });
+    if (lane.provider === 'codex') {
+      // As in startPane: a review's brief goes in with its launch, so its turn is open from here.
+      watch.onBriefSent(res.pane_id, startedAt, since);
+      codexSeen.set(res.pane_id, { state: null, final: false, retry: false, card: 'running' });
+      onEvent({ type: 'codex_review', pane_id: res.pane_id, plan_id: plan.plan_id, lane_id: lane.lane_id, card: codexReview.reviewCard({ lane_id: lane.lane_id, result: null }) });
+      if (paused) {
+        let sent = 'it got Pause all\'s Esc';
+        try { await adapter.interrupt(res.pane_id); } catch (e) { sent = `Esc not sent (${e && e.message ? e.message : String(e)}); check it by hand`; }
+        onEvent({ type: 'warning', pane_id: res.pane_id, warnings: [`${res.pane_id}: the restarted Codex review started while Pause all came on; ${sent}`] });
+      }
+    }
+    return { pane_id: res.pane_id, plan_id: plan.plan_id, lane_id: lane.lane_id };
+  }
+
   // handle(caller, name, args) -> { ok: output } | { refusal: { code, message } }
   async function handle(caller, name, args) {
     const tool = contracts.TOOLS[name];
@@ -970,6 +1031,13 @@ function createDispatchCore(deps) {
     noteInput,
     noteHiddenInput,
     clearContext,
+    // S80 (V5): Blue's Restart on the recovery card, or Resume all (recovery-actions.js), one at a time
+    // with the starts, so the counts and the lane check hold.
+    restartRecovered(input) {
+      const run = startChain.then(() => restartRecovered(input));
+      startChain = run.catch(() => {});
+      return run;
+    },
     // S92: the label of a caller's context, for the brain tab and the tests.
     contextLabel: (caller) => contextLabel(caller).toDict(),
     // S97, Blue's card only: the held words behind a reference, with their source. A reference the
@@ -983,7 +1051,8 @@ function createDispatchCore(deps) {
     releaseLane(paneId) {
       const was = heldLanes.get(paneId);
       if (was === undefined) return false;
-      // The hold lives in memory: its needs_you record is history for Blue, not rebuilt at start-up,
+      // The hold lives in memory: its needs_you record is history for Blue, not a hold again at start-up (it only keeps Resume all off
+      // a lane that got no brief since),
       // and the release writes no state record, which restart recovery would read as the pane's state.
       heldLanes.delete(paneId);
       onEvent({ type: 'lane_released', pane_id: paneId });

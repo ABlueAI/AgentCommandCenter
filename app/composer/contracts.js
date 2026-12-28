@@ -401,6 +401,9 @@ const EventRecord = z.discriminatedUnion('kind', [
     session_id: SessionId.optional(),
     role: Id.optional(),
     repo: RepoName.optional(), // S76: where a restart resumes it (Claude Code keeps sessions per folder)
+    // S80 (V5): the files the lane may write, on a start or resume, so a lane restarted after Mako
+    // itself restarted is held to the same files. Absent on older records: that lane isn't restarted.
+    files: z.array(RepoPath).max(MAX_FILES_PER_LANE).optional(),
   }),
   z.strictObject({
     ...EventBase,
@@ -420,6 +423,9 @@ const EventRecord = z.discriminatedUnion('kind', [
     receipt_state: z.enum(['ok', 'unreadable', 'none']),
     receipt: Receipt.optional(),
     reason: Text(300).optional(),
+    // S80 (V3a): the core counted this missing or unreadable report as the lane's failed turn. Most
+    // such records are only reads (a turn still running, or one ended by Esc) and carry no mark.
+    counted_failed: z.literal(true).optional(),
   })),
   z.strictObject({
     ...EventBase,
@@ -458,6 +464,7 @@ const AdapterStartSpec = z.strictObject({
   effort: Effort,
   tier: Tier,
   role: Id.optional(), // S76: a role pane; fenced roles are never resumed
+  files: z.array(RepoPath).max(MAX_FILES_PER_LANE).optional(), // S80 (V5): kept in the intent, never sent to the launcher
 });
 
 // Checks that an object answers exactly the six calls, each a function. Throws a named error
