@@ -41,7 +41,7 @@ const PLAN = (lanes) => ({ task_id: 'task-a', title: 'A task', repo: 'AgentComma
 const BRIEF = { brief: 'x'.repeat(220), done_checks: ['the tests pass'] };
 const refused = (r, code) => r && r.refusal && r.refusal.code === code;
 // S80 part 3: Blue's "start" for the brief he was shown last (its brief_waiting event).
-const approveShown = (core, events, planId, laneId = 'l1') => core.approve({ caller_id: 'c1', plan_id: planId, lane_id: laneId, kind: 'start',
+const approveShown = (core, events, planId, laneId = 'l1') => core.approveBrief({ caller_id: 'c1', plan_id: planId, lane_id: laneId,
   brief_id: events.filter((e) => e.type === 'brief_waiting' && e.lane_id === laneId).slice(-1)[0].brief_id });
 const pastes = (writes) => writes.filter(([, d]) => d.startsWith('\u001b[200~'));
 

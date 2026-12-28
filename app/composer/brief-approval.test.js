@@ -107,7 +107,7 @@ async function main() {
     const w = r.waiting();
     assert(w && w.brief_id === briefId(pane, A) && w.text.brief === A.brief && w.text.done_checks[0] === 'the tests pass' && w.plan_id === planId && w.lane_id === 'l1' && w.code === 'tier_needs_start',
       'Blue is told which brief waits, with its whole text');
-    r.core.approve({ caller_id: 'c1', plan_id: planId, lane_id: 'l1', kind: 'start', brief_id: w.brief_id });
+    r.core.approveBrief({ caller_id: 'c1', plan_id: planId, lane_id: 'l1', brief_id: w.brief_id });
     const other = await r.send(pane, B);
     assert(refused(other, 'tier_needs_start') && /approved another text/.test(other.refusal.message) && r.pasted.length === 0, 'after his "start", another text is refused and nothing is typed');
     assert((await r.send(pane, A)).ok && r.pasted.length === 1 && r.pasted[0].includes('Fix the failing test'), 'the text he approved goes in');
@@ -122,14 +122,14 @@ async function main() {
   {
     const r = rig();
     const { planId, pane } = await r.failedLane(2);
-    const approve = (briefFp, over) => thrown(() => r.core.approve({ caller_id: 'c1', plan_id: planId, lane_id: 'l1', kind: 'start', brief_id: briefFp, ...over }));
+    const approve = (briefFp, over) => thrown(() => r.core.approveBrief({ caller_id: 'c1', plan_id: planId, lane_id: 'l1', brief_id: briefFp, ...over }));
     assert((approve(briefId(pane, A)) || {}).code === 'brief_changed', 'a brief that never waited can\'t be approved');
     await r.send(pane, A);
     const first = r.waiting().brief_id;
     await r.send(pane, B);
     assert((approve(first) || {}).code === 'brief_changed', 'a click on a card that shows an older text is refused');
     assert(refused(await r.send(pane, A), 'tier_needs_start') && refused(await r.send(pane, B), 'tier_needs_start') && r.pasted.length === 0, 'and approves neither text');
-    assert(approve(first, { lane_id: null }) instanceof TypeError && approve(first, { kind: 'max' }) instanceof TypeError, 'a brief is approved for one lane, with "start" only');
+    assert((approve(first, { lane_id: null }) || {}).code === 'unknown_plan' && (approve(undefined) || {}).code === 'brief_changed', 'a brief is approved for one lane, by its fingerprint');
   }
 
   process.stdout.write('After untrusted text, at Tier 1\n');
@@ -138,7 +138,7 @@ async function main() {
     const { planId, pane } = await r.failedLane(1);
     r.core.noteInput('c1', 'web');
     assert(refused(await r.send(pane, A), 'untrusted_needs_blue') && r.waiting().code === 'untrusted_needs_blue', `the brief waits for Blue (${what})`);
-    r.core.approve({ caller_id: 'c1', plan_id: planId, lane_id: 'l1', kind: 'start', brief_id: r.waiting().brief_id });
+    r.core.approveBrief({ caller_id: 'c1', plan_id: planId, lane_id: 'l1', brief_id: r.waiting().brief_id });
     assert(refused(await r.send(pane, { ...A, ...over }), 'untrusted_needs_blue') && r.pasted.length === 0, `changing ${what} after his "start" is refused`);
     assert((await r.send(pane, A)).ok && r.pasted.length === 1, 'the approved text still goes in');
   }
@@ -147,7 +147,7 @@ async function main() {
     const { planId, pane } = await r.failedLane(1);
     r.core.noteInput('c1', 'web');
     await r.send(pane, A);
-    r.core.approve({ caller_id: 'c1', plan_id: planId, lane_id: 'l1', kind: 'start', brief_id: r.waiting().brief_id });
+    r.core.approveBrief({ caller_id: 'c1', plan_id: planId, lane_id: 'l1', brief_id: r.waiting().brief_id });
     r.core.noteInput('c1', 'github');
     assert(refused(await r.send(pane, A), 'untrusted_needs_blue') && r.pasted.length === 0, 'the same text after newer untrusted input still needs a new "start"');
   }

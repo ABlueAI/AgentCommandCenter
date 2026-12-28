@@ -1015,21 +1015,28 @@ function createDispatchCore(deps) {
     },
     laneHeld: (paneId) => heldLanes.get(paneId) || null,
     // Blue's own click: "start" (one lane, or every lane of the plan with lane_id null) or "max"
-    // (Opus 5.5 at max for that lane). With brief_id, "start" is for the one brief he was shown (the
-    // brief_waiting event's), never for a launch; a lane that waits with another text by now refuses.
-    approve({ caller_id: caller, plan_id: planId, lane_id: laneId, kind, brief_id: briefId }) {
+    // (Opus 5.5 at max for that lane).
+    approve({ caller_id: caller, plan_id: planId, lane_id: laneId, kind }) {
       if (kind !== 'start' && kind !== 'max') throw new TypeError('approve: kind is start or max');
-      if (briefId !== undefined && (kind !== 'start' || !laneId)) throw new TypeError('approve: a brief is approved with start, for one lane');
       const plan = callerState(caller).plans.get(planId);
       if (!plan) throw new Refused('unknown_plan');
       const ids = laneId ? [laneId] : [...plan.lanes.keys()];
       for (const id of ids) {
         if (!plan.lanes.has(id)) throw new Refused('unknown_plan', `no lane ${id}`);
         const key = `${planId}\u0000${id}`;
-        if (briefId !== undefined && waitingBriefs.get(key) !== briefId) throw new Refused('brief_changed');
-        approvals.set(key, { ...(approvals.get(key) || {}), ...(briefId === undefined ? { [kind]: ++tick } : { brief: { id: briefId, tick: ++tick } }) });
+        approvals.set(key, { ...(approvals.get(key) || {}), [kind]: ++tick });
       }
-      onEvent({ type: 'approved', caller_id: caller, plan_id: planId, lanes: ids, kind, ...(briefId === undefined ? {} : { brief_id: briefId }) });
+      onEvent({ type: 'approved', caller_id: caller, plan_id: planId, lanes: ids, kind });
+    },
+    // Blue's own click on a brief he was shown (its brief_waiting event): it covers that text, once,
+    // and no launch. Refused when the lane by now waits with another text, or with none.
+    approveBrief({ caller_id: caller, plan_id: planId, lane_id: laneId, brief_id: briefId }) {
+      const plan = callerState(caller).plans.get(planId);
+      if (!plan || !plan.lanes.has(laneId)) throw new Refused('unknown_plan');
+      const key = `${planId}\u0000${laneId}`;
+      if (typeof briefId !== 'string' || waitingBriefs.get(key) !== briefId) throw new Refused('brief_changed');
+      approvals.set(key, { ...(approvals.get(key) || {}), brief: { id: briefId, tick: ++tick } });
+      onEvent({ type: 'approved', caller_id: caller, plan_id: planId, lanes: [laneId], kind: 'brief', brief_id: briefId });
     },
     pauseAll: (by) => pauseAll(by === 'phrase' ? 'phrase' : 'button'),
     // Resume all also delivers the briefs held during the pause: a pane whose turn ended while

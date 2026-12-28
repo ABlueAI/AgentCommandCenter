@@ -92,7 +92,7 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 | `not_built` | the stand-in server doesn't do this; S77 will |
 | `build_mode_limit` | (S95) the repository's build mode doesn't allow it: one lane more than its count (off 0, steady 2, full tilt 6, in that repository), a build-ahead deeper than it allows (0, 1, 2 levels), or a bundle (only full tilt, up to 5 issues) |
 | `build_mode_unreadable` | (S95) the build mode couldn't be read, so no new lane starts (never the last mode read) |
-| `brief_changed` | (S80 part 3) Blue's "start" named a brief that is no longer the one waiting; app-only, from `approve` |
+| `brief_changed` | (S80 part 3) Blue's "start" named a brief that is no longer the one waiting; app-only, from `approveBrief` |
 | `lane_runs_once` | (S83, V6) a Codex review lane took its brief when it started and runs once: nothing is typed into it |
 | `facts_unreadable` | (S97) the worker's report didn't fit its fixed facts: the lane is held for Blue and its words were not passed on |
 | `words_not_stored` | (S97) the worker's words couldn't be stored: the lane is held for Blue and the words were not passed on |
@@ -337,7 +337,7 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   per-pane token registry (revoking a token ends its live connection when the registry is created
   with `onRevoke` pointing at the pipe's `dropCaller`, as S80 must wire it), and the MCP server for
   one caller. A Codex lane is the read-only review lane (S83, below). A caller reaches only the plans and panes it made. Blue's own actions have no tool:
-  `approve` ("start" for one lane or all, or "max"; or "start" for one brief, below), `resumeAll`, `noteInput(source)` (`'blue'`, or
+  `approve` ("start" for one lane or all, or "max"), `approveBrief` (one brief, below), `resumeAll`, `noteInput(source)` (`'blue'`, or
   an untrusted source: `worker`, `receipt`, `web`, `github`; S80 calls it for each), S92's
   `noteHiddenInput`, `clearContext` (S80 calls it only when Blue starts a new Composer chat, never on
   a compaction or summary, which keep the untrusted words) and `contextLabel`, S97's `openHeld(caller, id)`
@@ -350,8 +350,8 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   `runtime_mode_escalation_denied`, `untrusted_needs_blue`), the core keeps the brief's fingerprint
   (`briefId`: SHA-256 over the pane, the brief, its done checks, Blue's words and the evidence) as the
   lane's waiting one and sends `onEvent({ type: 'brief_waiting', caller_id, pane_id, plan_id, lane_id,
-  tier, code, brief_id, text })`. Blue's `approve({ ..., kind: 'start', brief_id })` counts for that
-  text only; if another brief waits by then it refuses `brief_changed`. A "start" for a lane, or
+  tier, code, brief_id, text })`. Blue's `approveBrief({ caller_id, plan_id, lane_id, brief_id })` (the
+  window's `composer-approve` with `kind: 'start'` and a `brief_id`) counts for that text only; if another brief waits by then it refuses `brief_changed`. A "start" for a lane, or
   "start all", covers a launch and, as V4 says, the first brief of a lane whose plan was untrusted;
   never another brief. The first brief of any other lane waits for no approval, as before.
 - `dispatch-pipe.js`: the listener. A named pipe `\\.\pipe\mako-dispatch-<hex>` on Windows (a

@@ -222,12 +222,13 @@ function createComposerApp(deps) {
     if (!Id.safeParse(a.plan_id).success) return no('bad_approval', 'the approval names no plan');
     const laneId = a.lane_id === undefined ? null : a.lane_id;
     if (laneId !== null && !Id.safeParse(laneId).success) return no('bad_approval', 'the approval\'s lane is not a lane id');
-    if (a.kind !== 'start' && a.kind !== 'max') return no('bad_approval', 'an approval is start or max');
-    if (a.kind === 'max' && laneId === null) return no('bad_approval', 'Opus 5.5 at max is approved for one lane at a time');
     const brief = a.brief_id;
     if (brief !== undefined && (typeof brief !== 'string' || !BRIEF_ID_RE.test(brief) || a.kind !== 'start' || laneId === null)) return no('bad_approval', 'a brief is approved with start, for one lane, by its fingerprint');
+    if (a.kind !== 'start' && a.kind !== 'max') return no('bad_approval', 'an approval is start or max');
+    if (a.kind === 'max' && laneId === null) return no('bad_approval', 'Opus 5.5 at max is approved for one lane at a time');
     try {
-      built.composer.core.approve({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: laneId, kind: a.kind, ...(brief === undefined ? {} : { brief_id: brief }) });
+      if (brief !== undefined) built.composer.core.approveBrief({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: laneId, brief_id: brief });
+      else built.composer.core.approve({ caller_id: a.caller_id, plan_id: a.plan_id, lane_id: laneId, kind: a.kind });
     } catch (e) {
       return no(typeof (e && e.code) === 'string' ? sliceWhole(e.code, 40) : 'approve_failed', why(e));
     }

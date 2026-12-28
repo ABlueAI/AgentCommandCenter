@@ -230,6 +230,7 @@ async function main() {
     const r = ca.approve(input);
     assert(r.ok === false && r.code === 'bad_approval' && typeof r.reason === 'string' && calls.length === 2, `refused before the core: ${what}`);
   }
+  ca.core().approveBrief = (x) => { calls.push(x); };
   assert(ca.approve({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'start', brief_id: FP }).ok === true && calls[2].brief_id === FP, 'the fingerprint of the brief Blue was shown reaches the core');
   ca.core().approve = () => { throw new Error('core broke'); };
   const broke = ca.approve({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'start' });
