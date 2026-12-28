@@ -78,7 +78,7 @@ function createSafePhraseIpc(deps) {
     if (!isText(phrase)) return refuse('approval', 'the phrase must be text');
     if (!scope || typeof scope !== 'object' || Array.isArray(scope)) return refuse('approval', 'the approval must name one lane');
     // Only the scope's own fields go on: a renderer can't add anything the core would read.
-    const clean = { kind: scope.kind, plan_id: scope.plan_id, task_id: scope.task_id, lane_id: scope.lane_id };
+    const clean = { kind: scope.kind, plan_id: scope.plan_id, task_id: scope.task_id, lane_id: scope.lane_id, brief_id: scope.brief_id };
     const c = core('approval');
     if (c.refusal) return c.refusal;
     return guarded('approval', () => c.s.approve(clean, phrase));

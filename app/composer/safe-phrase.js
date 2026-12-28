@@ -11,8 +11,8 @@
 //   - The app's own window asks for it, typed only (safe-phrase-view.js); never a pane. A message
 //     for Mako that is the phrase is refused (checkOutgoingText, for the talk box).
 //   - One approval covers one lane, once: an approval names its scope ("start" of one plan's lane,
-//     or "restart" of one task's lane), and is used up by that start or restart. An approval for
-//     one lane never passes another lane, or a restart of the same lane.
+//     "restart" of one task's lane, or "rebrief" of one lane with one exact text), and is used up by
+//     that. An approval for one lane never passes another lane, a restart, or another text.
 //   - Three wrong tries lock it for 15 minutes; the lock is kept on disk, so a restart of Mako
 //     doesn't clear it.
 //   - The hash file is on every Claude pane's deny list (PHRASE_DENY_RULES) and the app warns if
@@ -44,6 +44,7 @@
 //   scryptParams optional, tests only: cheaper scrypt settings
 
 const crypto = require('crypto');
+const { BRIEF_ID_RE } = require('./brief-approval');
 
 const PHRASE_FILE_NAME = 'mako-safe-phrase.json';
 const FILE_VERSION = 1;
@@ -153,11 +154,13 @@ const digestOf = (enc, lk) => crypto.createHash('sha256')
 // A bounded detail from Windows Hello's answer (helper codes and Windows' own enum words only).
 const helloDetail = (r) => (r && typeof r.detail === 'string' && /^[A-Za-z0-9 _:.-]{1,60}$/.test(r.detail) ? r.detail : null);
 
-// A scope is { kind: 'start', plan_id, lane_id } or { kind: 'restart', task_id, lane_id }.
+// A scope is { kind: 'start', plan_id, lane_id }, { kind: 'restart', task_id, lane_id } or, for the one
+// re-brief of a failed lane, { kind: 'rebrief', plan_id, lane_id, brief_id } (brief-approval.js).
 function scopeKey(scope) {
   if (!scope || typeof scope !== 'object') return null;
   const id = (v) => typeof v === 'string' && ID_RE.test(v);
   if (scope.kind === 'start' && id(scope.plan_id) && id(scope.lane_id)) return `start\u0000${scope.plan_id}\u0000${scope.lane_id}`;
+  if (scope.kind === 'rebrief' && id(scope.plan_id) && id(scope.lane_id) && BRIEF_ID_RE.test(scope.brief_id)) return `rebrief\u0000${scope.plan_id}\u0000${scope.lane_id}\u0000${scope.brief_id}`;
   if (scope.kind === 'restart' && id(scope.task_id) && id(scope.lane_id)) return `restart\u0000${scope.task_id}\u0000${scope.lane_id}`;
   return null;
 }
@@ -471,11 +474,14 @@ function createSafePhrase(deps) {
 
 // The hooks S77's dispatch core and S76's adapters take (dispatch-server.js phraseGate and
 // phraseUsed; adapters.js phraseCheckAvailable and usePhraseApproval), from one safe phrase. A
-// start approval and a restart approval are different scopes, so neither passes the other.
+// start, a re-brief and a restart approval are different scopes, so none passes another.
 function dispatchHooks(sp) {
+  const scope = (planId, laneId, briefId) => (briefId === undefined
+    ? { kind: 'start', plan_id: planId, lane_id: laneId }
+    : { kind: 'rebrief', plan_id: planId, lane_id: laneId, brief_id: briefId });
   return {
-    phraseGate: (planId, laneId) => sp.gate({ kind: 'start', plan_id: planId, lane_id: laneId }),
-    phraseUsed: (planId, laneId) => sp.use({ kind: 'start', plan_id: planId, lane_id: laneId }),
+    phraseGate: (planId, laneId, briefId) => sp.gate(scope(planId, laneId, briefId)),
+    phraseUsed: (planId, laneId, briefId) => sp.use(scope(planId, laneId, briefId)),
     phraseCheckAvailable: () => sp.available(),
     usePhraseApproval: (t) => sp.use({ kind: 'restart', task_id: t && t.task_id, lane_id: t && t.lane_id }),
   };

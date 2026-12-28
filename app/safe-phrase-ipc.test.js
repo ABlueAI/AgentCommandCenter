@@ -66,6 +66,7 @@ async function main() {
     assert((await r.ipc.handleSet(OK, OTHER, OTHER)).code === 'needs_hello', 'a second set needs Windows Hello');
     assert((await r.ipc.handleApprove(OK, { kind: 'start', plan_id: 'p', lane_id: 'l' }, OTHER)).code === 'wrong_phrase', 'a wrong phrase is refused');
     assert((await r.ipc.handleApprove(OK, { kind: 'start', plan_id: 'p', lane_id: 'l', extra: 'x' }, PHRASE)).ok === true, 'the right one approves the lane');
+    assert((await r.ipc.handleApprove(OK, { kind: 'rebrief', plan_id: 'p', lane_id: 'l', brief_id: 'a'.repeat(64) }, PHRASE)).ok === true, 'a re-brief approval keeps the fingerprint of its text');
     assert((await r.ipc.handleApprove(OK, null, PHRASE)).ok === false, 'an approval with no lane is refused');
     assert((await r.ipc.handleApprove(OK, ['start'], PHRASE)).ok === false, 'an array is not a scope');
     assert((await r.ipc.handleReset(OK, OTHER, OTHER)).ok === true, 'a reset after Windows Hello sets a new phrase');
