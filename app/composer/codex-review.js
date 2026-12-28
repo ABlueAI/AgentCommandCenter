@@ -153,7 +153,8 @@ function reviewCommand(spec) {
 
 function parseCodexVersion(text) {
   if (typeof text !== 'string') return null;
-  const m = /^\s*codex(?:-cli)?\s+v?(\d+\.\d+\.\d+)\b/m.exec(text);
+  // The whole answer: 0.142.3-alpha.1, 0.142.3+build and 0.142.3.1 are not 0.142.3.
+  const m = /^\s*codex(?:-cli)?\s+v?(\d+\.\d+\.\d+)\s*$/.exec(text);
   return m ? m[1] : null;
 }
 
