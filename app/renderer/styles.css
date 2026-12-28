@@ -844,6 +844,13 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-card-small .mk-meta { margin: 0; overflow-wrap: anywhere; }
 .mk-card-alert { border-color: var(--mk-status-needs); }
 .mk-convo-line { margin: 0; }
+/* S97: "Workers' own words" (held-words-card.js). */
+.mk-held-card[hidden], .mk-held-words[hidden], .mk-held-row > p[hidden] { display: none; }
+.mk-held-card .mk-meta { margin: 0; }
+.mk-held-note:empty { display: none; }
+.mk-held-list { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.mk-held-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mk-held-words { margin: 6px 0 0; padding: 8px 12px; max-height: 280px; overflow-y: auto; border: 1px solid var(--mk-line); border-radius: 7px; font: 400 12.5px/19px var(--mk-mono); color: var(--mk-ink-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .mk-question { margin: 0; font: 600 18px/24px var(--mk-sans); }
 .mk-message-box { background: var(--mk-composer); border: 1px solid var(--mk-composer-line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .mk-message-input { background: transparent; border: none; resize: vertical; }

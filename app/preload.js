@@ -101,6 +101,8 @@ contextBridge.exposeInMainWorld('cc', {
   composerOpenHeld: (a) => ipcRenderer.invoke('composer-open-held', {
     caller_id: a && a.caller_id, variable_id: a && a.variable_id,
   }),
+  // S97: which held words there are to open (lanes and references, no words); no argument.
+  composerHeldRead: () => ipcRenderer.invoke('composer-held-read'),
   // S96: connected apps. Main checks every call; the open needs Blue's own click in this window.
   appsChoiceGet: (repo) => ipcRenderer.invoke('apps-choice-get', repo),
   appsChoiceSave: (req) => ipcRenderer.invoke('apps-choice-save', req),
