@@ -456,6 +456,26 @@ workers' listener and their tokens, and the `onToolResult` and `onUsageLimit` fe
 `PostToolUseFailure`, if it has one) and where a usage stop's reset time can be read; S80 checks
 both against the installed Claude Code before wiring them.
 
+### Workers' subagents and the 3-agent count (S80, V3 and V14 item 3)
+
+`app/composer/lane-subagents.js` keeps the subagents each worker has running. `start_pane` counts
+them with the task's lanes, and `agent_cap_reached` says how many of the agents are subagents.
+
+- **What Claude Code reports** (verified live on 2.1.358, Linux, 2026-12-28; not on Windows):
+  `SubagentStart` and `SubagentStop` carry `agent_id` and `agent_type`; the main `Stop` carries
+  `background_tasks`, the subagents still running. `SubagentStop`'s own `background_tasks` still lists
+  the one that just ended, so it isn't read.
+- **App-only:** `onSubagent(pane, readSubagentEvent(payload))` takes one event. Past 3 agents it gives
+  one `agents_over_cap` event (a hook can't stop a subagent), again only after the task was back at 3.
+  `subagentView(pane)` is for the card; `fed: false` there means "not counted", never "none".
+- **Reviewers don't count** only when `reviewersOf(pane)` names them: the five reviewers, each with
+  the lane's agent file equal to `main`'s and only Read, Grep and Glob. Without it every subagent counts.
+- **An end that never arrived** (after Esc, for one) keeps the subagent counted until the pane's next
+  `Stop`, or until the pane goes. A `Stop` whose list can't be read lowers nothing.
+
+Not wired: no hook relays these events from a worker's pane yet, nothing passes `reviewersOf`, and
+nothing draws the warning.
+
 ## The safe phrase (S79)
 
 Tier 3's approval (docs/COMPOSER-V1.md "The safe phrase"). Four files:

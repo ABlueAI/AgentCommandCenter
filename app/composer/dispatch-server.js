@@ -42,6 +42,9 @@
 //   watch               optional (S78): createLaneWatch() (lane-watch.js); one is made on the core's
 //                       clock when absent. It counts failed turns (V3a), notices a receipt that never
 //                       arrived (V4a), the long run (V4d), failed tries and a usage stop (V7)
+//   reviewersOf(paneId) optional (S80, V14 item 3): the committed read-only reviewers in that lane's
+//                       worktree (lane-subagents.js reviewersIn), which don't count toward the 3
+//                       agents; absent, every subagent of a worker counts
 //
 // S92, trusted and untrusted data tags (trust-labels.js, a FIDES port): text from a worker, a
 // receipt, a web page or GitHub is tagged untrusted where it enters a Composer's context, and a
@@ -77,6 +80,7 @@ const contracts = require('./contracts');
 const policy = require('./dispatch-policy');
 const { SendError } = require('./send-path');
 const { createLaneWatch } = require('./lane-watch');
+const { createLaneSubagents } = require('./lane-subagents');
 const spotlight = require('../spotlight');
 const buildModeLib = require('../build-mode');
 const labels = require('./trust-labels');
@@ -196,6 +200,8 @@ function createDispatchCore(deps) {
   const onEvent = (e) => { try { d.onEvent(e); } catch { /* the UI is told best effort; the log holds the record */ } };
   const iso = () => now().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const watch = d.watch || createLaneWatch({ now });
+  const subagents = createLaneSubagents({ reviewersOf: d.reviewersOf });
+  const overCap = new Set(); // tasks Blue was told have more than 3 agents
 
   let tick = 0; // orders taint and approvals: an approval counts only if newer than the taint
   let paused = false;
@@ -389,7 +395,9 @@ function createDispatchCore(deps) {
       }
       const running = await runningLanes((p) => p.repo === plan.repo);
       check(policy.runtimeLaneConflict(lane, running.map((p) => p.lane), unfinished));
-      check(policy.agentCap(running.filter((p) => p.task_id === plan.task_id).length));
+      const inTask = running.filter((p) => p.task_id === plan.task_id).map((p) => p.pane_id);
+      const subs = subagents.count(inTask).counted;
+      check(policy.agentCap(inTask.length + subs, subs));
       checkBuildMode(plan, lane, running.length);
       const adapter = adapterFor(lane.provider);
       // S83 (V6): a Codex lane is the read-only review lane. Its brief is built here from the lane as
@@ -1029,6 +1037,7 @@ function createDispatchCore(deps) {
     // or into a stopped lane (its brief is dropped visibly when the lane stops).
     onPaneState(paneId, state) {
       if (panes.has(paneId)) watch.onState(paneId, state);
+      if (state === 'gone' && panes.has(paneId)) { subagents.forget(paneId); overCap.delete(panes.get(paneId).task_id); }
       if (stopped.has(paneId)) return Promise.resolve(null);
       if (paused) return Promise.resolve(null);
       const p = panes.get(paneId);
@@ -1073,6 +1082,24 @@ function createDispatchCore(deps) {
       return sig;
     },
     laneView: (paneId) => watch.view(paneId),
+    // V3, V14 item 3: a worker's subagent started or ended, or its turn ended (lane-subagents.js
+    // readSubagentEvent). A hook can't stop a subagent, so past 3 agents in the task Blue is told,
+    // once until the task is back at 3; the next start_pane is refused by the same count.
+    async onSubagent(paneId, event) {
+      const p = panes.get(paneId);
+      if (!p || !subagents.on(paneId, event)) return null;
+      const inTask = (await runningLanes((x) => x.task_id === p.task_id)).map((x) => x.pane_id);
+      const agents = inTask.length + subagents.count(inTask).counted;
+      if (agents <= policy.AGENT_CAP) { overCap.delete(p.task_id); return null; }
+      if (overCap.has(p.task_id)) return null;
+      overCap.add(p.task_id);
+      const sig = { type: 'agents_over_cap', pane_id: paneId, task_id: p.task_id, agents, label: `${agents} agents at once: more than ${policy.AGENT_CAP}` };
+      onEvent(sig);
+      return sig;
+    },
+    // For the card: the pane's subagents. `fed: false` means the pane has reported nothing, so
+    // the card says they aren't counted, never "0".
+    subagentView: (paneId) => subagents.count([paneId]),
     // A worker is about to write `file` (its PreToolUse hook). Refused writes stop the lane: Esc,
     // a refusal and a state record in the log, and a red node with the reason.
     async onWorkerWrite(paneId, file) {

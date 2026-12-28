@@ -229,8 +229,10 @@ function codexLane(lane) {
   return null;
 }
 
-function agentCap(runningInTask) {
-  return runningInTask >= AGENT_CAP ? refuse('agent_cap_reached', `the task already has ${runningInTask} agents running (at most ${AGENT_CAP})`) : null;
+// `subagents`: how many of them are workers' subagents (lane-subagents.js), named in the reason.
+function agentCap(runningInTask, subagents) {
+  const which = subagents ? `, ${subagents} of them started by its workers` : '';
+  return runningInTask >= AGENT_CAP ? refuse('agent_cap_reached', `the task already has ${runningInTask} agents running${which} (at most ${AGENT_CAP})`) : null;
 }
 
 // A worker's write (reported by its PreToolUse hook). Sensitive paths are refused for Tier 1 and 2
