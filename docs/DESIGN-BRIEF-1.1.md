@@ -73,7 +73,7 @@ heavy shadows, small type. Blue on the old dashboard: "I just think there's a lo
 
 | A shows | Build this instead | Source |
 |---|---|---|
-| Category chips on the shark | **Task nodes only, no memory nodes.** Each node is one live task plus whoever holds it (an agent, Codex or Blue). Categories survive only as the "group by kind" switch | 2026-11-11; Composer scope S4 |
+| Category chips on the shark | **Task nodes only, no memory nodes** (around the shark; the star map inside it shows projects, notes and files, S98, D-166). Each node is one live task plus whoever holds it (an agent, Codex or Blue). Categories survive only as the "group by kind" switch | 2026-11-11; Composer scope S4 |
 | A particle-cloud shark image | **The final shark** (section 7) | 2026-11-18, recorded 2026-11-21 |
 | Nodes placed left and right | **Higher = more urgent**, needs-you on top, oldest first; 8 at most, then groups | Scope S4 (question 2) |
 | Fira Sans, Fira Code | **Inter, Cascadia Code** | Sheet 6.12 (question 1) |
@@ -82,7 +82,7 @@ heavy shadows, small type. Blue on the old dashboard: "I just think there's a lo
 | Quiet-hours toggle in the tab bar | Same; a manual switch only in 1.1 (a schedule is 1.2) | Sheet 6.6 |
 | No Ctrl+F | **Ctrl+F finds a node** by title or content | 2026-11-11 |
 | No plan card | **Plan cards** in the conversation | Scope V3 |
-| No "What Mako knows" | **Clicking the shark opens it** | Scope V9 |
+| No "What Mako knows" | **The Mako button opens it**; a click on the shark opens the star map (S98) | Scope V9; Blue, 2026-12-25: "yes clicking should open the nebula" |
 | Message box with attach and Send | Add chips for **repo, tier and model** (each "auto" by default) and **push-to-talk** (Ctrl Space) | Scope V2 |
 | Permission card with an amber border | **Red card** (question 16) | Scope V2 |
 
@@ -240,7 +240,7 @@ command palette. Each has a focus ring (2 px `focus`), a hover state and a disab
 
 - **One node per live task**, labelled with the task's short title and its holder (an agent, Codex or
   Blue), coloured by state (3.2), with "state · waiting n min" under the label. Needs-you dots are 12
-  px with a soft red halo; others 10 px. No memory nodes, no category chips.
+  px with a soft red halo; others 10 px. No memory nodes around the shark (they are the star map's stars, S98), no category chips.
 - **Position is urgency:** higher on the stage = more urgent; needs-you nodes sit on the top row,
   oldest first; then held, working, queued, and finished last (question 2). Left and right are only
   for spreading nodes out, never meaning.
@@ -257,8 +257,9 @@ command palette. Each has a focus ring (2 px `focus`), a hover state and a disab
   a usage stop shows "waiting for reset at hh:mm" and is never called stalled.
 - **Ctrl+F finds a node** by title or content, and the matching node is focused on the stage (folded
   groups open to show it).
-- **The shark shows only Mako's own state, never a task's** (section 7). Clicking the shark opens
-  **"What Mako knows"** (V9; pending Blue's visual check, question 3).
+- **The shark shows only Mako's own state, never a task's** (section 7), except on its
+  star map, where each live task is a ring at its project's star (D-166). Clicking the shark opens
+  that map (S98; Blue, 2026-12-25); the Mako button opens **"What Mako knows"** (V9).
 
 ### 4.3 Cards in the conversation
 
@@ -506,6 +507,6 @@ Blue's standing ask: state his own time up front and keep manual testing short.
 
 ## 11. Not in 1.1
 
-Clicking a star in the shark zooms into a nebula ("sky and sea", the next pass) · a quiet-hours
+A quiet-hours
 schedule · phone updates · a hyper-realistic aquarium (1.2 revamps it) · pop-outs, if not cheap or if
 the 2026-12-20 checkpoint says behind · a light theme.

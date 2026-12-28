@@ -7,7 +7,7 @@
 // would see it, and with --artifacts takes one picture of each:
 //   1. four-1-whole-summary.png  "What Mako knows" with a 45-line evening summary, scrolled to its
 //                                last line (the "Still blocked" list a 14-line cut used to drop);
-//   2. four-2-shark-click.png    the panel opened by a real mouse click on the shark's body (a click
+//   2. four-2-shark-click.png    the panel opened from the Mako button, after a real mouse click on the shark's body opened the star map (a click
 //                                on empty water, checked first, leaves it closed);
 //   3. four-3-finished.png       an agent under "Finished" with no gh sign-in, from git's merge
 //                                commit alone, and the one plain line saying GitHub could not be read;
@@ -273,6 +273,7 @@ const SCENARIO = {
       }
       return null;
     });
+    const closed = () => m.page.evaluate(() => document.getElementById('makoKnows').hidden === true && !document.getElementById('makoMap'));
     if (drawn) {
       // Find a point on the shark's body and one on empty water, with the renderer's own hit test.
       const points = await m.page.evaluate(() => {
@@ -294,7 +295,7 @@ const SCENARIO = {
       if (points.water) {
         await m.page.mouse.click(points.water.x, points.water.y);
         await new Promise((r) => setTimeout(r, 700));
-        ctx.check('2: a click on empty water does not open the panel', await m.page.evaluate(() => document.getElementById('makoKnows').hidden === true));
+        ctx.check('2: a click on empty water opens neither the star map nor the panel', await closed());
       }
       if (points.body) {
         const near = await findBody();
@@ -302,18 +303,23 @@ const SCENARIO = {
         ctx.check('2: the pointer shows a hand over the shark', await m.page.evaluate(() => getComputedStyle(document.querySelector('.mk-shark-canvas')).cursor === 'pointer'));
         await m.page.mouse.dblclick(points.body.x, points.body.y);
         await new Promise((r) => setTimeout(r, 700));
-        ctx.check('2: a double-click (the view reset) does not open it', await m.page.evaluate(() => document.getElementById('makoKnows').hidden === true));
+        ctx.check('2: a double-click (the view reset) opens neither', await closed());
         await m.page.mouse.move(points.body.x, points.body.y);
         await m.page.mouse.down();
         await m.page.mouse.move(points.body.x + 60, points.body.y + 20, { steps: 5 });
         await m.page.mouse.up();
         await new Promise((r) => setTimeout(r, 700));
-        ctx.check('2: a drag that turns the shark does not open it', await m.page.evaluate(() => document.getElementById('makoKnows').hidden === true));
+        ctx.check('2: a drag that turns the shark opens neither', await closed());
         // The drag turned the shark: find the body again, then click it.
         const again = await findBody();
         if (again) await m.page.mouse.click(again.x, again.y);
-        const opened = await m.waitFor(() => document.getElementById('makoKnows').hidden === false, null, 'the panel', 5000).then(() => true, () => false);
-        ctx.check('2: a click on the shark\'s body opens "What Mako knows"', !!again && opened, JSON.stringify(again));
+        // S98 (Blue, 2026-12-25: "yes clicking should open the nebula"): the body opens the star map; the
+        // Mako button keeps "What Mako knows".
+        const opened = await m.waitFor(() => !!document.getElementById('makoMap'), null, 'the star map', 5000).then(() => true, () => false);
+        ctx.check('2: a click on the shark\'s body opens the star map, not "What Mako knows"', !!again && opened && await m.page.evaluate(() => document.getElementById('makoKnows').hidden === true), JSON.stringify(again));
+        if (opened) await m.page.click('#makoMapBack');
+        await m.page.click('#makoShark');
+        ctx.check('2: the Mako button opens "What Mako knows"', await m.waitFor(() => document.getElementById('makoKnows').hidden === false, null, 'the panel', 5000).then(() => true, () => false));
         await m.page.evaluate(() => { document.getElementById('makoKnows').scrollTop = 0; });
         await shot(m, 'four-2-shark-click.png');
       }

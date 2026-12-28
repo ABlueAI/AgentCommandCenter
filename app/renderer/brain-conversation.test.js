@@ -229,11 +229,13 @@ process.stdout.write('\nThe shark\'s state (S2)\n');
   let stubState = 'idle';
   ctx.sharkClock = { setState: (s) => { stubState = s; ctx.clock.push(s); }, setVoiceLevel: (v) => ctx.voice.push(stubState === 'speaking' ? v : 0) };
   ctx.brainStage = { setShark: (i) => ctx.words.push(i.state) };
+  ctx.map = []; ctx.brainMapView = { setShark: (i) => ctx.map.push(i) }; // S98: the star map's shark follows
   vm.createContext(ctx);
   const api = vm.runInContext(`(function () { ${appSrc.slice(from, to)}
     return { apply: sharkStateApply, voiceStatus: sharkVoiceStatus, set: (l, r) => { sharkListening = l; sharkLogRecords = r; } }; })()`, ctx);
   api.set(false, log); api.apply();
   eq([ctx.clock.pop(), ctx.words.pop()], ['thinking', 'Thinking'], 'Blue\'s message with no reply: the shark and its words say Thinking');
+  eq(ctx.map.pop(), { state: 'thinking', voice: 0 }, 'S98: and so does the shark of the open star map');
   api.set(true, log); api.apply();
   eq([ctx.clock.pop(), ctx.words.pop()], ['listening', 'Listening'], 'Ctrl Space held: Listening wins');
   api.set(false, []); api.apply();
@@ -449,6 +451,7 @@ const convoRefreshChecks = (async () => {
   ctx.cc = { composerLogRead: () => (typeof ctx.answer === 'function' ? ctx.answer() : Promise.resolve(ctx.answer)) };
   ctx.sharkClock = { setState: () => {} };
   ctx.brainStage = { convoLogHost: host, setShark: () => {}, setMarks: () => true };
+  ctx.brainMapView = null; // S98: no star map in this one
   vm.createContext(ctx);
   const refresh = vm.runInContext(`(function () { ${appSrc.slice(from, to)}
     return brainConvoRefresh; })()`, ctx);

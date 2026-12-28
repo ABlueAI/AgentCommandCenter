@@ -1,5 +1,5 @@
 'use strict';
-// Run: node app/e2e/brain-map.js [--only look|views|files|restart|edges] [--artifacts <dir>] [--keep]
+// Run: node app/e2e/brain-map.js [--only look|views|files|restart|edges|tab] [--artifacts <dir>] [--keep]
 //
 // S98: the brain map in the real Mako. It starts the dev copy in a fresh `mako-e2e-*` profile
 // through cut-checks.js's harness, with made-up projects on disk, draws the map in Mako's own window
@@ -10,15 +10,16 @@
 // Mako's: which files are listed, what is refused, and that nothing is lost by a restart. With
 // --artifacts it writes the pictures map-1 to map-7. Every name in them is made up.
 //
-// Five parts, each with its own Mako and its own folders, so app/brain-map-app.test.js runs each on
+// Six parts, each with its own Mako and its own folders, so app/brain-map-app.test.js runs each on
 // its own, in turn on Windows and two at a time elsewhere: `look` (flying around by mouse), `views` (wheel, Find, tasks, the shark switch), `files`
 // (what is listed, what is refused, new files, a folder with an odd name), `restart` (add, drop,
 // undo, move, swap, rename, a restart, a lost folder found again, damaged settings) and `edges` (a box
 // that hides, resizes or closes, the pace, lost graphics, a save that fails, all places taken). They draw the map in a small box away from the window's corner, as the
 // brain tab will; with --artifacts, the first two fill the window for their pictures.
 //
-// Nothing in Mako opens the map yet (S98's second PR puts it in the brain tab), so the test opens it
-// over the window itself, the way that PR will: import mountBrainMap and give it a box.
+// The five draw the map in a box of their own (import mountBrainMap and give it one). A sixth, `tab`,
+// is where Blue finds it: the click on the shark in the brain tab, the way back out, a live pane's
+// ring, and the frames a second the machine draws (brain-map-open.js).
 
 const fs = require('fs');
 const path = require('path');
@@ -452,7 +453,107 @@ async function edges(ctx) {
   k.quiet(); await k.m.close();
 }
 
-const PARTS = { files, look, views, restart, edges }; // the longest first
+// ---- S98 part 2: the map where Blue finds it, inside the shark on the brain tab (brain-map-open.js)
+async function tab(ctx) {
+  const k = kit(ctx), { page, trail, all } = k;
+  // A shell pane in the first made-up project: one live task. (Off Windows a stand-in PowerShell, as in brain-tab.js.)
+  if (process.platform !== 'win32') { const shim = path.join(ctx.paths.bin, 'powershell.exe'); fs.writeFileSync(shim, '#!/bin/sh\nexec /bin/sh -i\n'); fs.chmodSync(shim, 0o755); }
+  ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: k.at.light, authority: 'medium' });
+  k.seed(); await k.launch();
+  const m = k.m, size = m.page.viewportSize() || await page(() => ({ width: innerWidth, height: innerHeight }));
+  await m.page.click('.tab[data-tab="terminals"]'); await m.page.click('#newTermShell');
+  ctx.check('a shell pane opened in the made-up project', await k.until(() => !!document.querySelector('.term-pane .xterm'), undefined, 'the pane'));
+  await m.page.click('#makoTab-brain');
+  ctx.check('the shark draws on the brain tab', await k.until(() => typeof sharkRenderer !== 'undefined' && !!sharkRenderer, undefined, 'the shark'), await page(() => document.getElementById('makoSharkNote').textContent));
+  const open = () => page(() => brainMapView.isOpen());
+  const knowsShown = () => page(() => !document.getElementById('makoKnows').hidden);
+  // The map has opened, and has come to rest in the nebula; `window.brain` is what the other parts use.
+  const inside = async () => {
+    const up = await k.until(() => { window.brain = brainMapView.map(); return !!window.brain && !!window.brain.page.body.dataset.ready; }, undefined, 'the map');
+    if (up) await k.settled();
+    return up;
+  };
+  const body = () => page(() => {
+    const c = document.querySelector('.mk-shark-canvas'), r = c.getBoundingClientRect(), cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+    for (let d = 0; d < r.width / 2; d += 6) for (const [x, y] of [[cx + d, cy], [cx - d, cy], [cx, cy + d], [cx, cy - d]]) if (document.elementFromPoint(x, y) === c && sharkRenderer.hitShark(x, y)) return [x, y];
+    return null;
+  });
+  const clickBody = async () => { const at = await body(); if (at) await m.page.mouse.click(...at); return !!at; };
+  await k.pause(1500); await k.shot('tab-1-shark.png');
+
+  // ---- in: a click on the shark
+  const flat = await page(() => document.getElementById('makoStageField').clientHeight);
+  ctx.check('a click on the shark\'s body opens the star map', await clickBody() && await inside(), await page(() => document.getElementById('makoMapNote')?.textContent || 'no map'));
+  ctx.check('and flies into its nebula', (await trail()) === 'Shark > Nebula' && !(await page(() => window.brain.outside)), await trail());
+  ctx.check('"What Mako knows" did not open with it', !(await knowsShown()));
+  ctx.check('nothing under the map can be reached', await page(() => [...document.getElementById('makoStageField').children].filter((n) => n.id !== 'makoMap').every((n) => getComputedStyle(n).visibility === 'hidden')));
+  ctx.check('the shark under it stops drawing', await page(async () => { const a = sharkClock.state().frames; await new Promise((r) => setTimeout(r, 1000)); return sharkClock.state().frames === a; }));
+  await k.pause(2500); await k.shot('tab-2-nebula.png');
+
+  // ---- the live task
+  ctx.check('the live pane is one ring, at its project\'s star', await k.until(() => [...window.brain.page.root.querySelectorAll('.task')].filter((n) => n.getClientRects().length).length === 1, undefined, 'the ring') && await page(() => { const t = window.brain.page.root.querySelector('.task').getBoundingClientRect(), b = window.brain.page.box(), w = window.brain.where(window.brain.byId('slot:head')); return Math.abs(t.left - b.left - w[0]) < 24 && Math.abs(t.top - b.top - w[1]) < 24; }), (await all('.task')).join(' | '));
+
+  // ---- "What Mako knows" is one click away
+  await m.page.click('#makoMapKnows');
+  ctx.check('"What Mako knows" opens in one click from the map', await knowsShown() && await open());
+  await m.page.click('#makoMapKnows'); ctx.check('and the same click closes it', !(await knowsShown()));
+
+  // ---- zoomed in: another size, another tab
+  await k.hit('slot:head'); await k.settled(); await k.pause(1200); await k.shot('tab-3-project.png');
+  const deep = await trail();
+  await m.page.setViewportSize({ width: size.width - 160, height: size.height - 90 }); await k.pause(700); await k.settled();
+  const fits = () => page(() => { const c = window.brain.page.root.querySelector('#sky canvas').getBoundingClientRect(), h = document.getElementById('makoMapHost').getBoundingClientRect(); return Math.abs(c.width - h.width) < 2 && Math.abs(c.height - h.height) < 2; });
+  ctx.check('a window resized while zoomed in: the map fits it, and stays at the project', (await trail()) === deep && /Lighthouse$/.test(deep) && await fits(), `${deep} / ${await trail()}`);
+  await m.page.setViewportSize(size); await k.pause(500);
+  await m.page.click('#makoTab-control'); await k.pause(400);
+  await m.page.keyboard.press('Escape'); // on another tab: not the map's
+  await m.page.click('#makoTab-brain'); await k.pause(500); await k.settled();
+  ctx.check('another tab and back: still at the project, and an Esc there did not move it', await open() && (await trail()) === deep && await fits(), await trail());
+  await page(() => { const s = document.getElementById('makoMapKnows'); s.focus(); });
+  await k.esc(); ctx.check('Esc goes back one step, also from the map\'s own bar', (await trail()) === 'Shark > Nebula', await trail());
+
+  // ---- speed: how many frames a second this machine draws. Software drawing, never a graphics card.
+  const fps = async (rate) => { await page((r) => brainMapView.setFrameRate(r), rate); await k.pause(3500); return page(() => window.brain.page.body.dataset.fps || 'none'); };
+  const [f30, fMax] = [await fps('30'), await fps('max')]; await page(() => brainMapView.setFrameRate('30'));
+  const gl = await page(() => { const g = document.createElement('canvas').getContext('webgl2'), x = g && g.getExtension('WEBGL_debug_renderer_info'); return x ? g.getParameter(x.UNMASKED_RENDERER_WEBGL) : 'unknown'; });
+  process.stdout.write(`    frames a second in the nebula (${process.platform}, ${gl}): ${f30} at the 30 setting, ${fMax} at the most\n`);
+  ctx.check('the map draws, and counts its frames', Number(f30) > 0 && Number(fMax) > 0, `${f30} / ${fMax}`);
+
+  // ---- out
+  await k.esc(); ctx.check('Esc again: the whole shark with its stars', await open() && (await trail()) === 'Shark', await trail());
+  await k.pause(1500); await k.shot('tab-4-outside.png');
+  await m.page.keyboard.press('Escape'); await k.pause(400);
+  ctx.check('and once more: back to the brain tab\'s shark, the stage as it was', !(await open()) && await page((h) => !document.getElementById('makoMap') && document.getElementById('makoStageField').clientHeight === h && getComputedStyle(document.getElementById('makoSharkHost')).visibility === 'visible', flat));
+  await m.page.click('#makoShark'); ctx.check('the Mako button still opens "What Mako knows"', await knowsShown() && !(await open()));
+  await m.page.click('#makoShark');
+
+  // ---- in by zooming, and by the button; out by the button
+  const at = await body(); await m.page.mouse.move(...at);
+  await m.page.mouse.wheel(0, -300); await k.pause(300); const early = await open();
+  for (let i = 0; i < 14 && !(await open()); i++) { await m.page.mouse.wheel(0, -120); await k.pause(80); }
+  ctx.check('zooming in on the shark, and on past its closest view, opens the map', !early && await open() && await inside(), `early: ${early}`);
+  await m.page.click('#makoMapBack'); ctx.check('"Back to the shark" closes it at once', !(await open()) && await page(() => !document.getElementById('makoMap')));
+  await page(() => { document.querySelector('.mk-shark-canvas').dispatchEvent(new MouseEvent('dblclick')); });
+  await m.page.click('#makoStageMap'); await m.page.click('#makoMapBack'); await k.pause(2500);
+  ctx.check('closed while it was still opening: nothing stays behind', !(await open()) && await page(() => !document.getElementById('makoMap') && brainMapView.map() === null));
+  await m.page.click('#makoStageMap'); ctx.check('the Star map button opens it again', await inside());
+  await k.esc(); const outside = await trail(); await m.page.keyboard.press('Escape'); await k.pause(300);
+  ctx.check('Esc works from there too, and the keyboard is back on the button', outside === 'Shark' && !(await open()) && await page(() => document.activeElement.id === 'makoStageMap'), outside);
+  await m.page.keyboard.press('Enter'); ctx.check('Enter on the button opens it: no mouse needed', await inside());
+  await m.page.click('#makoStageFind'); ctx.check('going to "Find a task" closes the map, so its nodes can be seen', !(await open()));
+
+  // ---- the pane ends; a list that can't be read
+  await m.page.click('#makoTab-control'); await m.page.click('.term-pane .term-close, .term-pane [title*="Close" i]'); await m.page.click('#makoTab-brain'); await k.pause(500);
+  await m.page.click('#makoStageMap'); await inside(); await k.pause(500);
+  ctx.check('a closed pane has no ring', (await page(() => window.brain.page.root.querySelectorAll('.task').length)) === 0);
+  await m.page.click('#makoMapBack'); await k.pause(500);
+  fs.writeFileSync(k.stateFile, '{ damaged'); await m.page.click('#makoStageMap');
+  ctx.check('a map that cannot open says why', await k.until(() => /did not open: .*damaged/.test(document.getElementById('makoMapNote').textContent), undefined, 'the reason'), await page(() => document.getElementById('makoMapNote').textContent));
+  await m.page.keyboard.press('Escape'); ctx.check('and Esc still leads back to the shark', !(await open()));
+  k.quiet(); await m.close();
+}
+
+const PARTS = { files, tab, look, views, restart, edges }; // the longest first
 const scenario = (name) => ({ id: `brain-map-${name}`, steps: [], title: `S98: the approved brain map in the real Mako, with made-up projects (${name})`, run: PARTS[name] });
 
 async function main() {

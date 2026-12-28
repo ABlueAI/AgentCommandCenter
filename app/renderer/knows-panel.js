@@ -1,6 +1,6 @@
 'use strict';
 // S82: the "What Mako knows" panel (docs/COMPOSER-V1.md "V9") and the Topics list (V13), drawn from
-// `cc.knowsRead()` (main's app/composer/knows-ipc.js). Clicking the shark opens it over the right
+// `cc.knowsRead()` (main's app/composer/knows-ipc.js). The Mako button opens it over the right
 // side of the brain tab; the control room shows the same Topics list (renderTopics).
 //
 // Sections: today's brief (with S84's job states), the latest evening summary, recent decisions with dates, recent session notes, a plain-text vault

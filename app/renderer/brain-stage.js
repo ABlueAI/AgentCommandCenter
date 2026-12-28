@@ -578,6 +578,8 @@
    *         readPane(paneId) -> the pane's input for buildTask now (checked at every click),
    *         onOpenPr(paneId) -> Promise<{ok, reason?, number?}> (optional: the finished card's Open PR),
    *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows"),
+   *         onMap(event) (optional, S98: a click on the shark's body opens the star map; without it
+   *         the body opens "What Mako knows" too),
    *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one),
    *         onOpenReadyPr(number) (optional: a "Ready to merge" row opens that PR on GitHub) }
    * Returns { update(inputs), find(query), focusFind(), focusTask(id), state() }.
@@ -848,6 +850,9 @@
     stageTop.appendChild(findBox);
     stageTop.appendChild(groupSel);
     stageTop.appendChild(viewSel);
+    // S98: the way in without a mouse, and while the shark is hidden.
+    const mapBtn = h(doc, 'button', 'mk-btn', 'Star map', { type: 'button', id: 'makoStageMap', title: 'Your projects as stars inside the shark. A click on the shark opens it too.' });
+    if (typeof d.onMap === 'function') { mapBtn.addEventListener('click', (e) => bodyClicked(e)); stageTop.appendChild(mapBtn); }
     stageTop.appendChild(pauseBtn);
     const field = h(doc, 'div', 'mk-stage-field', null, { id: 'makoStageField', role: 'group', 'aria-label': 'Task nodes, most urgent at the top' });
     // The lines from the shark to the nodes, in the stage's own 0..100 coordinates.
@@ -891,6 +896,18 @@
       shark.addEventListener('click', sharkClicked);
     }
     field.appendChild(shark);
+    // S98 (Blue, 2026-12-25: "yes clicking should open the nebula"): a click on the shark's body opens
+    // the star map inside it; the Mako button keeps "What Mako knows". Same isBlueClick check.
+    const bodyClicked = (e) => {
+      if (typeof d.onMap !== 'function') return sharkClicked(e);
+      if (!isBlueClick(e)) {
+        notice('The star map did not open (not-blue): only your own click opens it.');
+        log('[brain] REFUSED: the star map opens only on Blue\'s own click (not-blue)\n');
+        return false;
+      }
+      try { d.onMap(e); } catch { log('[brain] REFUSED: the star map did not open (map-open-failed)\n'); return false; }
+      return true;
+    };
     const countsLine = h(doc, 'p', 'mk-meta mk-stage-counts', '', { id: 'makoStageCounts' });
     const voiceLine = h(doc, 'p', 'mk-meta mk-stage-voice', 'Hold Ctrl Space to talk. The mic is off until you do.');
     const findStatus = h(doc, 'p', 'mk-meta', '', { id: 'makoStageFindStatus', 'aria-live': 'polite' });
@@ -1733,7 +1750,7 @@
         return valid;
       },
       state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null, right: st.right }),
-      root, sharkHost, convoLogHost, knowsHost, sharkClicked,
+      root, field, sharkHost, convoLogHost, knowsHost, sharkClicked, bodyClicked,
     };
   }
 

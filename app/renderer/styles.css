@@ -784,6 +784,14 @@ input:focus { outline: none; border-color: var(--accent); }
    is needed (the Dockview block's guard allows none here). It takes drag, wheel zoom and
    double-click reset where nothing sits over it (shark-renderer.js). */
 .mk-stage-field { position: relative; height: clamp(360px, 47vh, 620px); }
+/* S98: the star map over the stage (brain-map-open.js). What lies under it is hidden, so it can't be
+   clicked or reached with Tab; `isolation` keeps the map's own layers inside its box. */
+.mk-stage-field.mk-map-open { height: clamp(480px, 70vh, 900px); }
+.mk-stage-field.mk-map-open > :not(.mk-map) { visibility: hidden; }
+.mk-map { position: absolute; inset: 0; isolation: isolate; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; background: #04060f; }
+.mk-map-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; background: var(--mk-surface-sunken); }
+.mk-map-note { flex: 1 1 12em; min-width: 0; }
+.mk-map-host { position: relative; flex: 1; min-height: 0; }
 .mk-shark-host { position: static; width: 100%; height: 100%; overflow: hidden; border-radius: 10px; }
 .mk-shark-canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 .mk-shark-canvas:active { cursor: grabbing; }
