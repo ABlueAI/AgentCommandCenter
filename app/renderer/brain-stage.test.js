@@ -1690,6 +1690,17 @@ function await_(...fns) { steps.push(...fns); }
     const tried = B.buildTask(pane('t', 'working', { failedTries: 5, lastOutputAt: NOW - 25 * MIN }), NOW);
     eq(B.activityChanges(new Map([['t', B.buildTask(pane('t', 'working'), NOW)]]), [tried], NOW).map((x) => [x.word, x.at]), [['Stalled', NOW]], 'a stall from failed tries takes the time it was seen, not the silence rule\'s');
     eq(B.activityChanges(new Map(), [B.buildTask(pane('s', 'unknown'), NOW)], NOW).map((x) => x.word), ['New'], 'a new pane with no status yet is just "New"');
+    // Review run 3: a pane waiting for its usage reset is not stalled, so the "Stalled" that follows
+    // the reset takes the time of the change, not 20 minutes after its last output.
+    let wait = NOW; const quietSince = NOW; const resetAt = NOW + 120 * MIN;
+    const sW = B.createBrainStage({ doc, host: new Node('div'), now: () => wait, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    sW.noteActivity([]);
+    const pw = () => [pane('u', 'working', { title: 'Long job', lastOutputAt: quietSince, usageResetAt: wait < resetAt && wait > NOW ? resetAt : null })];
+    sW.noteActivity(pw());
+    for (const m of [1, 60, 119]) { wait = NOW + m * MIN; sW.noteActivity(pw()); }
+    const before = wait; wait = resetAt + 5000; sW.noteActivity(pw());
+    const last = sW.state().activity.slice(-1)[0];
+    assert(last.word === 'Stalled' && last.at >= before, `a stall after a usage wait is the newest line, at the reset (got ${JSON.stringify([last.word, last.at - NOW])})`);
     // Yesterday's line says its day.
     away += 24 * 60 * MIN; sB.update([pb('working')]);
     const day = new Date(opened).toLocaleDateString([], { weekday: 'short' });

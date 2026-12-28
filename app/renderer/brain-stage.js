@@ -341,9 +341,10 @@
 
   // A silence stall is worked out only when the panes are read, so its line takes the time the silence
   // passed the limit (last output + STALL_SILENCE_MS), not the read's; every other change, the read's.
-  function changedAt(task, t) {
+  // Never before the last note (notedAt), which still saw the pane not stalled (a usage wait, say).
+  function changedAt(task, t, notedAt) {
     const silentAt = task.silent === true && typeof task.lastOutputAt === 'number' ? task.lastOutputAt + STALL_SILENCE_MS : null;
-    return silentAt !== null && silentAt <= t ? silentAt : t;
+    return silentAt !== null && silentAt <= t ? Math.max(silentAt, num(notedAt) || 0) : t;
   }
   /**
    * The changes between the last note of each task and this one, for the Activity list: a
@@ -363,7 +364,7 @@
       const old = before.get(b.id);
       // A pane that comes back after it was closed is new again.
       if (!old || (old.state === 'exited' && b.state !== 'exited')) out.push({ at: t, id: b.id, title: b.title, word: b.state === 'exited' ? b.word : b.word === 'Status unknown' ? 'New' : `New, ${b.word}` });
-      else if (old.word !== b.word) out.push({ at: changedAt(b, t), id: b.id, title: b.title, word: b.word });
+      else if (old.word !== b.word) out.push({ at: changedAt(b, t, old.at), id: b.id, title: b.title, word: b.word });
     }
     for (const [id, old] of before) if (!seen.has(id) && old.state !== 'exited') out.push({ at: t, id, title: old.title, word: 'Closed' });
     return out;
@@ -1663,7 +1664,7 @@
         }
       } else st.noted = new Map();
       const open = new Set();
-      for (const b of built) { open.add(b.id); st.noted.set(b.id, { state: b.state, word: b.word, title: b.title }); }
+      for (const b of built) { open.add(b.id); st.noted.set(b.id, { state: b.state, word: b.word, title: b.title, at: t }); }
       // A closed pane needs no memory: it was listed as closed, and if it comes back it is new.
       for (const id of st.noted.keys()) if (!open.has(id)) st.noted.delete(id);
     }
