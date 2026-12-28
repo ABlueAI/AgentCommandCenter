@@ -14,7 +14,7 @@
 // has none, so the recording stops and says which message never came.
 //
 // Nothing personal is kept: clean() replaces every path, id and word, and any field it doesn't know.
-// What stays is the shape, numbers, true/false, and the fixed words listed in KEEP.
+// What stays is the shape, numbers, true/false, and one-word values of the fields listed in KEEP.
 
 const fs = require('fs');
 const os = require('os');
@@ -24,11 +24,12 @@ const { execFileSync } = require('child_process');
 const OUT = path.join(__dirname, '..', 'app', 'pane-status', 'fixtures', 'claude-hooks-recorded.json');
 const EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Notification', 'Stop', 'StopFailure', 'SessionEnd'];
 const KEEP = new Set(['hook_event_name', 'source', 'permission_mode', 'tool_name', 'notification_type', 'reason', 'error', 'level']);
+const FIXED_WORD = /^[A-Za-z_]{1,40}$/; // a sentence, a path or an MCP tool's name under one of those is replaced too
 
 function clean(value, key) {
   if (Array.isArray(value)) return value.map((v) => clean(v, key));
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clean(v, k)]));
-  if (typeof value !== 'string' || value === '' || KEEP.has(key)) return value;
+  if (typeof value !== 'string' || value === '' || (KEEP.has(key) && FIXED_WORD.test(value))) return value;
   if (/_id$/.test(key)) return `made-up-${key.replace(/_/g, '-')}`;
   if (/(_path|^cwd)$/.test(key)) return `C:\\made-up\\${key}`;
   return 'made-up words';
@@ -54,17 +55,22 @@ async function session(name, extraEnv, drive) {
   for (const k of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID']) delete env[k];
   const child = pty.spawn('claude', ['--setting-sources', '', '--settings', settings, '--strict-mcp-config', '--permission-mode', 'default'],
     { cols: 100, rows: 30, cwd: work, env, name: 'xterm-256color' });
-  let exited = false;
-  child.onData(() => {});
-  child.onExit(() => { exited = true; });
+  let exited = null;
+  let tail = ''; // the last of what Claude Code drew, for an error message in this terminal only
+  child.onData((d) => { tail = (tail + d).slice(-4000); });
+  child.onExit((e) => { exited = e; });
   const messages = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(JSON.parse(l))) : []);
   const wait = async (event, count, ms) => {
     const end = Date.now() + ms;
-    while (Date.now() < end) {
+    for (let last = false; !last;) {
+      last = exited !== null || Date.now() >= end; // read once more after either, then stop
+      if (last) await sleep(300);
       if (messages().filter((m) => m.hook_event_name === event).length >= count) return;
-      await sleep(100);
+      if (!last) await sleep(100);
     }
-    throw new Error(`"${name}": ${event} number ${count} never came; got: ${messages().map((m) => m.hook_event_name).join(', ') || 'nothing'}`);
+    const drawn = tail.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b./g, ' ').replace(/[^\P{C}\n]/gu, ' ').replace(/\s+/g, ' ').slice(-800);
+    throw new Error(`"${name}": ${event} number ${count} never came; got: ${messages().map((m) => m.hook_event_name).join(', ') || 'nothing'}; `
+      + `${exited ? `claude had ended with code ${exited.exitCode}` : 'claude was still running'}. Its screen (may name your account: don't post it): ${drawn}`);
   };
   const type = async (text) => { child.write(text); await sleep(500); child.write('\r'); };
   try {
@@ -77,13 +83,15 @@ async function session(name, extraEnv, drive) {
   } finally {
     if (!exited) child.kill();
     await sleep(500);
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (e) {
+      process.stderr.write(`record-claude-hooks: could not remove ${root} (${e.code}); it holds the uncleaned messages, so delete it by hand\n`);
+    }
   }
 }
 
 async function main() {
   const version = execFileSync('claude', ['--version'], { encoding: 'utf8', shell: process.platform === 'win32' }).trim();
-  const [worked, failed] = await Promise.all([
+  const results = await Promise.allSettled([ // both end and clean up, whatever happens to one
     session('worked', {}, async ({ child, wait, type }) => {
       await type("Use the Bash tool twice, one command per call, exactly as written, then say done. First: ls   Second: printf 'made up' > made-up.txt");
       await wait('Notification', 1, 60000); // the permission question
@@ -102,6 +110,9 @@ async function main() {
       await sleep(1000);
     }),
   ]);
+  const errors = results.filter((x) => x.status === 'rejected').map((x) => x.reason.message);
+  if (errors.length) throw new Error(errors.join('\n'));
+  const [worked, failed] = results.map((x) => x.value);
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.writeFileSync(OUT, `${JSON.stringify({ claudeCode: version, recordedOn: `${new Date().toISOString().slice(0, 10)}, ${process.platform}`, sessions: { worked, failed } }, null, 2)}\n`);
   for (const [name, list] of Object.entries({ worked, failed })) process.stdout.write(`${name}: ${list.map((m) => m.hook_event_name).join(' ')}\n`);

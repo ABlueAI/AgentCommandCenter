@@ -68,7 +68,7 @@
           "noOutputExpected": false
         },
         "tool_use_id": "made-up-tool-use-id",
-        "duration_ms": 32
+        "duration_ms": 29
       },
       {
         "session_id": "made-up-session-id",
@@ -127,7 +127,7 @@
           "noOutputExpected": false
         },
         "tool_use_id": "made-up-tool-use-id",
-        "duration_ms": 15
+        "duration_ms": 16
       },
       {
         "session_id": "made-up-session-id",

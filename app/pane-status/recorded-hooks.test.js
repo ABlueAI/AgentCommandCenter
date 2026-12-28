@@ -127,9 +127,11 @@ async function play(hook, messages) {
       other.push(describeView(registry.viewFor('pty2')).label);
     }
   } finally { pipe.stop(); }
-  return { badges, other, hooks, wire };
+  return { badges, other, hooks, wire, connections: pipe.metrics().connections };
 }
 
+// '' when every hook ended with 0 and printed nothing; otherwise the first that didn't.
+const quiet = (r) => { const i = r.hooks.findIndex((h) => h.code !== 0 || h.out !== ''); return i < 0 ? '' : `; message ${i + 1}: code ${r.hooks[i].code}, printed ${JSON.stringify(r.hooks[i].out.slice(0, 500))}`; };
 const wrongAt = (name, badges) => EXPECTED[name].map(([, want], i) => (badges[i] === want ? null : i)).filter((i) => i !== null).join();
 
 (async () => {
@@ -138,7 +140,18 @@ const wrongAt = (name, badges) => EXPECTED[name].map(([, want], i) => (badges[i]
     assert(claudeVersion !== null && version.isVersionSupported(claudeVersion), `recorded on Claude Code ${claudeVersion}, a version Mako shows status for`);
     const all = Object.values(recorded.sessions).flat();
     assert(protocol.ALLOWED_EVENTS.every((e) => all.some((m) => m.hook_event_name === e)), 'every message Mako listens for was recorded');
-    assert(JSON.stringify(all.map((m) => clean(m))) === JSON.stringify(all), 'the recording holds only made-up paths, ids and words');
+    // Judged against words written out here, not by clean() itself, which made the recording.
+    const FIXED = new Set([...protocol.ALLOWED_EVENTS, '', 'startup', 'default', 'Bash', 'medium', 'high', 'permission_prompt', 'idle_prompt', 'server_error', 'prompt_input_exit']);
+    const strings = [];
+    JSON.stringify(all, (k, v) => { if (typeof v === 'string') strings.push(v); return v; });
+    const stray = strings.filter((v) => !FIXED.has(v) && !/^(made-up[ -]|C:\\made-up\\)/.test(v));
+    assert(strings.length > 50 && stray.length === 0, `the recording holds only made-up paths, ids and words, and fixed words${stray.length ? `; stray: ${[...new Set(stray)].join(' | ')}` : ''}`);
+    const cleaned = JSON.stringify(clean({
+      hook_event_name: 'Notification', notification_type: 'permission_prompt', prompt: 'REAL1', cwd: '/REAL2', transcript_path: '/REAL3', session_id: 'REAL4',
+      a_new_field: 'REAL5', tool_name: 'mcp__REAL6__x', error: 'REAL7 went wrong', tool_input: { command: 'REAL8', list: ['REAL9'] }, tool_response: { stdout: 'REAL10', interrupted: false },
+    }));
+    assert(!cleaned.includes('REAL') && cleaned.includes('"Notification"') && cleaned.includes('"permission_prompt"') && cleaned.includes('"interrupted":false'),
+      'the recorder replaces every path, id and word, an unknown field and a sentence under a kept name included');
 
     const real = installReporter('real');
     for (const [name, steps] of Object.entries(EXPECTED)) {
@@ -147,7 +160,7 @@ const wrongAt = (name, badges) => EXPECTED[name].map(([, want], i) => (badges[i]
       const r = await play(real, messages);
       steps.forEach(([event, want, what], i) => assert(r.badges[i] === want, `${name}: ${what} (${event}): the badge says "${want}"${r.badges[i] === want ? '' : `, not "${r.badges[i]}"`}`));
       assert(r.other.every((b) => b === 'unknown'), `${name}: the other open pane's badge never changes`);
-      assert(r.hooks.every((h) => h.code === 0 && h.out === ''), `${name}: every hook ends well and prints nothing into the session`);
+      assert(quiet(r) === '', `${name}: every hook ends well and prints nothing into the session${quiet(r)}`);
       assert(r.wire.length === messages.length && r.wire.every((l, i) => {
         const sent = JSON.parse(l);
         return Object.keys(sent).sort().join() === 'e,t,v' && sent.e === messages[i].hook_event_name;
@@ -156,7 +169,7 @@ const wrongAt = (name, badges) => EXPECTED[name].map(([, want], i) => (badges[i]
 
     // ---- planted breaks ----
     const renamed = await play(real, recorded.sessions.failed.map(({ hook_event_name: event, ...rest }) => ({ ...rest, event })));
-    assert(wrongAt('failed', renamed.badges) === '0,1,2,3', 'planted: Claude Code renames the field that names the message, and every step is caught');
+    assert(wrongAt('failed', renamed.badges) === '0,1,2,3' && quiet(renamed) === '' && renamed.wire.length === 0, 'planted: Claude Code renames the field that names the message, and every step is caught');
 
     const deaf = installReporter('deaf', (file, src) => (file === 'pane-status-protocol.js' ? src.replace("  'StopFailure',\n", '').replace("  'StopFailure',\r\n", '') : src));
     const noFailure = await play(deaf, recorded.sessions.failed);
@@ -164,10 +177,10 @@ const wrongAt = (name, badges) => EXPECTED[name].map(([, want], i) => (badges[i]
 
     const mute = installReporter('mute', (file, src) => (file === 'pane-status-reporter.js' ? src.replace('socket.end(line,', "socket.end('',") : src));
     const nothing = await play(mute, recorded.sessions.failed);
-    assert(wrongAt('failed', nothing.badges) === '0,1,2,3', 'planted: the reporter connects but sends nothing, and every step is caught');
+    assert(wrongAt('failed', nothing.badges) === '0,1,2,3' && quiet(nothing) === '' && nothing.connections === 4 && nothing.wire.length === 0, 'planted: the reporter connects but sends nothing, and every step is caught');
   } finally {
     process.chdir(__dirname);
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (e) { process.stderr.write(`  could not remove ${root}: ${e.code}\n`); }
   }
   process.stdout.write(`\nrecorded-hooks: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
