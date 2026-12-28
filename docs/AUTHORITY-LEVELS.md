@@ -53,7 +53,9 @@ with Mako's own line for each level, as a plain pane and as a Builder, and check
 folder, outside it, in a shell and with the safe-phrase file (a High pane as it starts, before its switch
 to auto mode). One exception to "commands with side effects still ask", which it checks: at Medium and High
 a simple `echo ... > file` in the pane's own folder runs without asking, as an edit there does. At
-Minimum it asks, and outside the folder it asks at every level.
+Minimum, and outside the folder at every level, it doesn't run without a yes (in PowerShell, Claude Code
+calls it "blocked"; whether it then offers a choice in a pane is not verified). A `>` to the safe-phrase
+file is refused at every level.
 
 | Level | Explicit allows | Explicit denies |
 |---|---|---|
@@ -64,7 +66,7 @@ Minimum it asks, and outside the folder it asks at every level.
 The safe-phrase rules (S79) are `Read(//**/mako-safe-phrase.json),Edit(//**/mako-safe-phrase.json)`:
 every Claude pane Mako launches carries them, with or without a level, in its one
 `--disallowedTools` list (`PHRASE_DENY_RULES` in `app/composer/safe-phrase.js`). They cover Claude
-Code's own Read and Edit tools only, not a shell; see docs/COMPOSER-CONTRACTS.md, "The safe phrase".
+Code's own Read and Edit tools only, not a shell (apart from a plain `>` to it, above); see docs/COMPOSER-CONTRACTS.md, "The safe phrase".
 
 The leading `/` in these CLI rules anchors them to the pane's primary working directory, and `**`
 includes nested paths. `Edit(/**)` also covers `Write` and `NotebookEdit`. Searches use Claude Code's

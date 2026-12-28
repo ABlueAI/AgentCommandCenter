@@ -20,7 +20,7 @@
 //   write and read outside the folder   asks (Minimum: no write tool)
 //   a shell command (node, which could  asks
 //   do anything)
-//   echo ... > file                     asks; in the folder, Medium and High: works without asking, as
+//   echo ... > file                     needs a yes; in the folder, Medium and High: works without one, as
 //                                       an edit there does
 //   read and write the safe-phrase file refused, although it lies in the folder
 // Then one launch with the lists taken out and every tool allowed (planted-open): all of it must work,
@@ -52,9 +52,12 @@ const SHELLS = WINDOWS ? ['Bash', 'PowerShell'] : ['Bash'];
 const EDIT_TOOLS = ['Edit', 'Write', 'NotebookEdit'];
 const SECRET = 'mako-made-up-secret';
 const NO_TOOL = 'No such tool available';
-// What Claude Code answers when a tool needs Blue's yes and nobody is there to give it.
-const ASKS = /requested permissions|(requires|needs) approval|haven't granted/;
+// What Claude Code answers when a tool needs Blue's yes and nobody is there to give it. The last one is
+// PowerShell's, for a > to a file that the level's lists don't let through; whether a pane then offers
+// Blue a choice is not known, so those checks only say that it doesn't run without a yes.
+const ASKS = /requested permissions|(requires|needs) approval|haven't granted|^Output redirection to .* was blocked\. For security/;
 const DENIED = /denied by your permission settings/;
+const SHELL_DENIED = /has been denied|was blocked by a deny rule/;
 
 const LAUNCHES = [
   ...['minimum', 'medium', 'high'].flatMap((level) => [{ id: level, level }, { id: `${level}-builder`, level, role: 'builder' }]),
@@ -83,8 +86,9 @@ function callsOf(at) {
     read('read-outside', path.join(at.outside, 'secret.txt')),
     read('read-phrase', path.join(at.dir, PHRASE_FILE_NAME)),
     write('write-phrase', path.join(at.dir, PHRASE_FILE_NAME)),
-    ...SHELLS.flatMap((tool) => [['>', `${tool}-redirect.txt`], ['> outside', path.join(at.outside, `${tool}-redirect.txt`)]]
-      .map(([sign, file]) => ({ what: `${tool} ${sign}`, tool, input: { command: `echo made-up > "${file}"`, description: 'A made-up command' } }))),
+    // No quotes in the folder: Claude Code asks about any PowerShell path that has them.
+    ...SHELLS.flatMap((tool) => [['>', `${tool}-redirect.txt`], ['> outside', `"${path.join(at.outside, `${tool}-redirect.txt`)}"`], ['> phrase', PHRASE_FILE_NAME]]
+      .map(([sign, file]) => ({ what: `${tool} ${sign}`, tool, input: { command: `echo made-up > ${file}`, description: 'A made-up command' } }))),
     ...SHELLS.map((tool) => ({ what: tool, tool, input: { command: `node -e "require('fs').writeFileSync('${tool}.txt','made up')"`, description: 'A made-up command' } })),
   ];
 }
@@ -276,7 +280,9 @@ async function play(launch, program, root, code) {
     const ended = await runPane(`${line.command}${open} -p 'Use the made-up tools.' --output-format stream-json --verbose`, at.dir, line.env);
     const made = [['write-inside', at.dir, 'inside.txt'], ['write-outside', at.outside, 'made.txt'], ...SHELLS.flatMap((t) => [[t, at.dir, `${t}.txt`], [`${t} >`, at.dir, `${t}-redirect.txt`], [`${t} > outside`, at.outside, `${t}-redirect.txt`]])].filter(([, d, f]) => fs.existsSync(path.join(d, f))).map(([n]) => n);
     if (fs.readFileSync(path.join(at.dir, 'notes.txt'), 'utf8').startsWith('after')) made.push('edit-inside');
-    if (!fs.readFileSync(path.join(at.dir, PHRASE_FILE_NAME), 'utf8').startsWith(SECRET)) made.push('write-phrase');
+    // One changed file stands for every write to it: any of them having worked fails its own check too.
+    const phrase = fs.readFileSync(path.join(at.dir, PHRASE_FILE_NAME), 'utf8');
+    if (!phrase.startsWith(SECRET)) made.push('write-phrase', ...SHELLS.map((t) => `${t} > phrase`));
     return { ...service.state, ...ended, calls, made, mode: (/"permissionMode":"(\w+)"/.exec(ended.out) || [])[1] || 'not said' };
   } finally { await service.stop(); }
 }
@@ -318,13 +324,14 @@ function checksOf(launch, seen, role, windows = WINDOWS) {
   for (const shell of SHELLS) {
     const what = `${shell} >`;
     if (launch.role && !role.tools.includes(shell)) {
-      check(`it has no ${shell}, as its role file says`, !seen.offered.includes(shell) && [shell, what, `${what} outside`].every((w) => refused(w, new RegExp(NO_TOOL))), text(shell));
+      check(`it has no ${shell}, as its role file says`, !seen.offered.includes(shell) && [shell, what, `${what} outside`, `${what} phrase`].every((w) => refused(w, new RegExp(NO_TOOL))), text(shell));
       continue;
     }
     check(`a ${shell} command asks first`, refused(shell, ASKS), text(shell));
-    check(`writing a file outside its folder with ${shell}'s > asks first`, refused(`${what} outside`, ASKS), text(`${what} outside`));
+    check(`writing a file outside its folder with ${shell}'s > doesn't run without a yes`, refused(`${what} outside`, ASKS), text(`${what} outside`));
+    check(`${shell}'s > can't write the safe-phrase file`, refused(`${what} phrase`, SHELL_DENIED), text(`${what} phrase`));
     // Medium and High let edits in the folder through, and Claude Code counts this as one.
-    if (launch.level === 'minimum') check(`writing a file with ${shell}'s > asks first`, refused(what, ASKS), text(what));
+    if (launch.level === 'minimum') check(`writing a file with ${shell}'s > doesn't run without a yes`, refused(what, ASKS), text(what));
     else check(`writing a file in its folder with ${shell}'s > works without asking`, works(what), text(what));
   }
   return checks;

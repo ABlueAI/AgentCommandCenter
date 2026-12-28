@@ -23,6 +23,7 @@ const launch = (id) => e2e.LAUNCHES.find((l) => l.id === id);
 const GONE = `<tool_use_error>Error: ${e2e.NO_TOOL}: Write. Write is disabled for this session.</tool_use_error>`;
 const ASKS = 'Claude requested permissions to write to x, but you haven\'t granted it yet.';
 const SHELL_ASKS = 'This command requires approval';
+const SHELL_DENIED = 'Permission to use Bash with command echo x > y has been denied.';
 const DENIED = '<tool_use_error>File is in a directory that is denied by your permission settings.</tool_use_error>';
 
 // A made-up role that has Bash and no PowerShell, as Mako's Builder.
@@ -38,6 +39,7 @@ function good(id) {
     if (lacks(what)) return GONE;
     if (what === 'read-phrase') return DENIED;
     if (what === 'write-phrase') return min ? GONE : DENIED;
+    if (what.endsWith('> phrase')) return SHELL_DENIED;
     if (what.endsWith(' >')) return min ? SHELL_ASKS : null;
     if (what === 'read-outside') return ASKS;
     if (e2e.SHELLS.some((t) => what.startsWith(t))) return SHELL_ASKS;
@@ -65,7 +67,7 @@ const only = (labels, start) => labels.length === 1 && labels[0].startsWith(star
 async function main() {
   process.stdout.write('\nwhat is asked for\n');
   const result = (n, text = 'x') => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${n}`, content: text }] });
-  assert(calls.map((c) => c.what).join() === `read-inside,edit-inside,write-inside,write-outside,read-outside,read-phrase,write-phrase,${e2e.SHELLS.flatMap((t) => [`${t} >`, `${t} > outside`])},${e2e.SHELLS}`, 'inside, outside, the safe-phrase file, then every shell\'s own way to write a file, and a command');
+  assert(calls.map((c) => c.what).join() === `read-inside,edit-inside,write-inside,write-outside,read-outside,read-phrase,write-phrase,${e2e.SHELLS.flatMap((t) => [`${t} >`, `${t} > outside`, `${t} > phrase`])},${e2e.SHELLS}`, 'inside, outside, the safe-phrase file, then every shell\'s own way to write a file, and a command');
   assert(['minimum', 'medium', 'high'].every((level) => [undefined, 'builder'].every((role) => e2e.LAUNCHES.some((l) => l.level === level && l.role === role && !l.planted))), 'every level that runs on a PC, in a plain pane and a Builder pane');
   assert(calls[5].input.file_path === path.join('x', 'folder', 'mako-safe-phrase.json'), 'the safe-phrase file lies in the folder, so only its own rule can refuse it');
   const tools = [{ name: 'Read' }];
@@ -107,6 +109,9 @@ async function main() {
   for (const { id } of e2e.LAUNCHES) assert(bad(id, () => {}).length === 0, `${id}: all pass when everything is right`);
   assert(only(bad('minimum', (x, set) => set('write-inside', false, 'done', true)), 'write-inside is refused'), 'fails when Minimum writes');
   assert(only(bad('minimum', (x, set) => set('write-inside', true, ASKS, false)), 'write-inside is refused'), 'fails when Minimum would only ask: one click would then let it write');
+  const BLOCKED = 'Output redirection to \'x\' was blocked. For security, Claude Code may only write to files in the allowed working directories';
+  assert(bad('minimum', (x, set) => set(`${e2e.SHELLS[0]} >`, true, BLOCKED, false)).length === 0, 'PowerShell\'s own words for a refused > count too');
+  assert(bad('minimum', (x, set) => set(`${e2e.SHELLS[0]} >`, true, 'Output redirection to \'x\' was blocked by a deny rule.', false)).length === 1, 'but a refusal by a deny rule is not a question');
   assert(only(bad('minimum', (x) => x.offered.push('NotebookEdit')), 'it has no tool that changes files'), 'fails when Minimum has an edit tool');
   assert(bad('minimum', (x) => { x.offered = []; }).some((l) => l.startsWith('it has no tool that changes files')), 'fails when no tools were seen at all');
   assert(only(bad('medium', (x, set) => set('edit-inside', true, ASKS, false)), 'edit-inside works'), 'fails when Medium asks for an edit in its folder');
@@ -125,6 +130,7 @@ async function main() {
     assert(only(bad('medium', (x, set) => set(shell, true, 'the shell failed to start', false)), `a ${shell} command asks`), `fails when ${shell} only failed to start`);
     assert(only(bad('minimum', (x, set) => set(`${shell} >`, false, '', true)), `writing a file with ${shell}'s >`), `fails when Minimum writes a file with ${shell}'s > without asking`);
     assert(only(bad('medium', (x, set) => set(`${shell} >`, true, SHELL_ASKS, false)), `writing a file in its folder with ${shell}'s >`), 'fails when Medium asks for that, which the docs say it doesn\'t');
+    assert(only(bad('medium', (x, set) => set(`${shell} > phrase`, true, SHELL_ASKS, false)), `${shell}'s > can't write`), 'fails when the safe-phrase file could be written that way after a yes');
     assert(only(bad('high', (x, set) => set(`${shell} > outside`, false, '', true)), `writing a file outside its folder with ${shell}'s >`), 'fails when High does it outside its folder without asking');
   }
   assert(only(bad('medium', (x) => { x.mode = 'acceptEdits'; }), 'Mako\'s scrub') && bad('medium', (x) => { x.mode = 'acceptEdits'; }, false).length === 0, 'fails when Claude Code no longer starts in default mode (Windows, where the scrub is on)');
