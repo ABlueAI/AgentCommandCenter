@@ -3,6 +3,18 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-25: the second review survives a merge of `main` that only resolves a conflict (proposed, pending Blue)
+
+Mako main put this in worker E's stored prompt (refilled 2026-12-25, 1:55 AM Eastern; not verified
+as Blue's words): "AGENTS.md's second-review rule survives a later update from main "with no change
+beyond resolving a conflict", as Codex's pass does". PR #982 carries it in AGENTS.md ("How work
+flows" step 3, "Codex's quota"); merging that PR approves it. 🤖 marks lines that are the builder's,
+not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **🤖 Claude decided: one merge test for the second review and Codex's pass.** A later commit that only merges `main` with no change beyond resolving a conflict keeps D-182's second review, the same test Codex's pass and the "Codex's quota" trigger use. It replaces one sentence of D-182's "how it counts and ends" row below ("A later commit that only merges `main` without a conflict keeps it."); the rest of D-182 is unchanged, and the final security check keeps its stricter test (no conflict resolved in a sensitive file, D-156). | none (Mako main's queue, 2026-12-25, quoted above) |
+
 ## 2026-12-24: a second, fresh Claude review while Codex's quota is out (D-182)
 
 Blue said these to his main chat; Mako main relayed them, word for word, in the stored prompt of the
