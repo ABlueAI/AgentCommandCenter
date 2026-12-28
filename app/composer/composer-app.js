@@ -115,6 +115,7 @@ function createComposerApp(deps) {
         repos: d.repos,
         buildMode: d.buildMode,
         sleep: d.sleep,
+        openQuestion: d.openQuestion, // optional: dispatch-server.js
         onEvent: d.onEvent,
         onNotDelivered: d.onNotDelivered,
       };

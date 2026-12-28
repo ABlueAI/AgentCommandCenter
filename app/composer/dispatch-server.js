@@ -38,8 +38,8 @@
 //   worktreeOf(pane_id) optional: the pane's worktree folder, to read a worker's absolute write path
 //   sleep(ms), now()    the clock (setTimeout and Date in the app; fakes in the tests)
 //   randomId()          a short lower-case hex id (crypto in the app)
-//   openQuestion(pane)  optional: true while that worker's `ask` card waits for Blue (V7: it stays
-//                       "needs you"); main.js wires it with the ask broker's pending()
+//   openQuestion(pane)  optional: false when that worker has no `ask` card waiting for Blue; else it
+//                       stays "needs you" (V7). main.js wires it with the ask broker's pending()
 //   onEvent(event)      optional: tells the brain tab (S81) about plans, approvals and red nodes
 //   watch               optional (S78): createLaneWatch() (lane-watch.js); one is made on the core's
 //                       clock when absent. It counts failed turns (V3a), notices a receipt that never
@@ -926,7 +926,11 @@ function createDispatchCore(deps) {
   // the usage stop that ended it.
   const flagged = new Map(); // pane_id -> the state written here ('stalled', 'waiting_for_reset'), until 'working' is
   const failedTwice = new Set(); // lane_failed is final for a pane (lane-watch.js)
-  const flaggable = (id) => !stopped.has(id) && !heldLanes.has(id) && !failedTwice.has(id) && !(typeof d.openQuestion === 'function' && d.openQuestion(id));
+  const flaggable = (id) => !stopped.has(id) && !heldLanes.has(id) && !failedTwice.has(id) && !asksBlue(id);
+  function asksBlue(id) {
+    if (typeof d.openQuestion !== 'function') return false;
+    try { return d.openQuestion(id) !== false; } catch { return true; } // unread: "needs you" is never written over
+  }
   const turnOver = (id) => (watch.view(id) || {}).turn_over === true;
   function flag(id, to, reason) {
     if (!flaggable(id) || (to !== 'waiting_for_reset' && turnOver(id))) return;

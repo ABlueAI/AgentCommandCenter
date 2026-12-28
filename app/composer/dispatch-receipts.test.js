@@ -589,6 +589,11 @@ async function main() {
       l.r.log.append({ kind: 'state', pane_id: l.pane, to: 'needs_you', reason: 'asked Blue a question (q1)' });
       l.r.asking.add(l.pane);
     });
+    await keeps('a worker whose questions can\'t be read', async () => {
+      l.r.log.append({ kind: 'state', pane_id: l.pane, to: 'needs_you', reason: 'asked Blue a question (q1)' });
+      l.r.asking.has = () => { throw new Error('broker broke'); };
+    });
+    assert(l.r.events.filter((x) => x.type === 'failed_tries').length === 2, 'and the warning itself still goes out');
 
     // A log that refuses a record: said by its own kind, which is all Logs show; tried again.
     l = await lane();
