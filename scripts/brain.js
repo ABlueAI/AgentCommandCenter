@@ -211,11 +211,21 @@ function citedSteps(text) {
   return [...ids].sort((a, b) => a - b);
 }
 
+// Row IDs in number order within each letter (S99 before S100), not string order.
+function byRowId(a, b) {
+  const x = /^([A-Z]+)(\d+)$/.exec(a);
+  const y = /^([A-Z]+)(\d+)$/.exec(b);
+  if (!x || !y) return a < b ? -1 : a > b ? 1 : 0;
+  if (x[1] !== y[1]) return x[1] < y[1] ? -1 : 1;
+  return +x[2] - +y[2];
+}
+
 function citedRows(text) {
   const ids = new Set();
-  for (const m of text.matchAll(/\bS(\d{2})\s+to\s+S(\d{2})\b/g)) for (const n of expandRange(+m[1], +m[2], 40)) ids.add(`S${String(n).padStart(2, '0')}`);
-  for (const m of text.matchAll(/\b(S\d{2}|R\d)\b/g)) ids.add(m[1]);
-  return [...ids].sort();
+  // A row ID is S and two digits, or three with no leading zero (S100), as plan-sync's parser takes.
+  for (const m of text.matchAll(/\bS([1-9]\d{2}|\d{2})\s+to\s+S([1-9]\d{2}|\d{2})\b/g)) for (const n of expandRange(+m[1], +m[2], 40)) ids.add(`S${String(n).padStart(2, '0')}`);
+  for (const m of text.matchAll(/\b(S[1-9]\d{2}|S\d{2}|R\d)\b/g)) ids.add(m[1]);
+  return [...ids].sort(byRowId);
 }
 
 function citedRefs(text) {
@@ -652,7 +662,7 @@ function rowSlices(ctx, id) {
     // Word match without building a regex from the caller's ID (CodeQL: regular expression
     // injection): the heading's own ID tokens are compared as strings.
     let hit = (h.text.match(/\b[A-Z]{1,2}\d{1,3}\b/g) || []).includes(id);
-    for (const m of h.text.matchAll(/\b([A-Z])(\d{2})\s+to\s+\1(\d{2})\b/g)) {
+    for (const m of h.text.matchAll(/\b([A-Z])([1-9]\d{2}|\d{2})\s+to\s+\1([1-9]\d{2}|\d{2})\b/g)) {
       if (num && id.startsWith(m[1]) && +num[1] >= +m[2] && +num[1] <= +m[3]) hit = true;
     }
     if (hit) out.push(slice(ctx, 'plan', h.line, sectionEnd(ctx.heads.plan, h, ctx.lines.plan.length)));
@@ -731,7 +741,7 @@ function topicTerms(text) {
   const terms = new Set();
   for (const m of text.matchAll(/`([^`\n]{5,80})`/g)) terms.add(m[1].trim());
   for (const m of text.matchAll(/(?:^|[\s(])((?:[\w.-]+\/)+[\w.-]+\.[a-z]{1,5})\b/gm)) terms.add(m[1]);
-  return [...terms].filter((t) => t.length >= 5 && !/^(D-\d{3}|S\d{2}|#\d+|main|true|false|null)$/.test(t));
+  return [...terms].filter((t) => t.length >= 5 && !/^(D-\d{3}|S[1-9]\d{2}|S\d{2}|#\d+|main|true|false|null)$/.test(t));
 }
 
 function topicSlices(ctx, text) {
@@ -831,7 +841,7 @@ function pack(ctx, kind, rawId, { offline = false, gh = ghItem, loadWarnings = t
   if (topics.common && topics.common.length) warnings.push(`names too common to pick passages by (grep the masters if they matter): ${topics.common.map((t) => `\`${t}\``).join(', ')}`);
   if (topics.more) warnings.push(`${topics.more} more master passages name the same code, paths or strings; grep the masters for them`);
   const slices = [...fromMasters.slices, ...fromHistory.slices, ...fromGitHub.slices, ...topics.hits.map((h) => h.slice)];
-  const missingRows = [...new Set([...fromMasters.missingRows, ...fromHistory.missingRows, ...fromGitHub.missingRows])];
+  const missingRows = [...new Set([...fromMasters.missingRows, ...fromHistory.missingRows, ...fromGitHub.missingRows])].sort(byRowId);
   const external = [...new Set([...fromMasters.external, ...fromHistory.external, ...fromGitHub.external])].sort((a, b) => a - b);
   const all = dedupe([...main, ...slices]);
   const out = [`# Pack for ${header} (scripts/brain.js pack) @ ${ctx.commit}`];
