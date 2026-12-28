@@ -36,6 +36,9 @@
 //                       re-brief is sent (one approval covers one lane, once).
 //                       safe-phrase.js dispatchHooks() makes both.
 //   worktreeOf(pane_id) optional: the pane's worktree folder, to read a worker's absolute write path
+//   startPaused         optional { since }: start paused, as when Mako last stopped (pause-link.js)
+//   lastState(pane_id)  optional: a lane's last known pane-status word (lane-pane-calls.js). Without it
+//                       Pause all skips a lane whose working status has aged out
 //   sleep(ms), now()    the clock (setTimeout and Date in the app; fakes in the tests)
 //   randomId()          a short lower-case hex id (crypto in the app)
 //   onEvent(event)      optional: tells the brain tab (S81) about plans, approvals and red nodes
@@ -198,8 +201,11 @@ function createDispatchCore(deps) {
   const watch = d.watch || createLaneWatch({ now });
 
   let tick = 0; // orders taint and approvals: an approval counts only if newer than the taint
-  let paused = false;
-  let pausedSince = null;
+  // S80 part 3: the pause outlives a restart. main reads it before the core is built (pause-link.js).
+  let paused = !!d.startPaused;
+  let pausedSince = paused ? (d.startPaused.since || iso()) : null;
+  let pauseTurn = 0; // grows at each pause and resume, so a pause overtaken by either sends no late Esc
+  const pauseEscs = new Set(); // panes this pause sent an Esc: a second pause call sends them no other
   const callers = new Map(); // caller_id -> { plans: Map, panes: Set, taint: { source, tick } | null }
   const panes = new Map(); // pane_id -> { caller_id, plan_id, lane_id, task_id, lane, provider }
   const approvals = new Map(); // `${plan}\0${lane}` -> { start?: tick, max?: tick }
@@ -554,7 +560,7 @@ function createDispatchCore(deps) {
 
     async pause_all() {
       const problem = await pauseAll('phrase');
-      if (problem) onEvent({ type: 'warning', warnings: [problem] });
+      if (problem) onEvent({ type: 'warning', warnings: [problem], pause_problem: problem });
       return { paused: true, since: pausedSince };
     },
 
@@ -580,28 +586,45 @@ function createDispatchCore(deps) {
     },
   };
 
+  // A lane in a long tool call reads `stalled` once its status ages out; its last known state says
+  // whether it was working. One that never gave a state can't be read.
+  function pauseState(p, st) {
+    if (st !== 'stalled' || p.provider === 'codex' || typeof d.lastState !== 'function') return st;
+    let last;
+    try { last = d.lastState(p.pane_id); } catch { return 'unknown'; }
+    if (last === 'working') return 'working';
+    return last === null || last === 'unknown' ? 'unknown' : st;
+  }
+
   async function pauseAll(by) {
+    let unrecorded = null;
     if (!paused) {
       paused = true;
       pausedSince = iso();
+      pauseTurn += 1;
+      onEvent({ type: 'paused', by, since: pausedSince });
       const why = record({ kind: 'pause', by });
-      if (why) onEvent({ type: 'warning', warnings: [`pause not recorded: ${why}`] });
+      if (why) unrecorded = `the pause is on, but it was not written to the log, so a restart may not know of it: ${why}`;
     }
     // Every working pane gets Esc; panes waiting on Blue stay as they are; nothing is killed.
     const failures = [];
-    for (const p of panes.values()) {
-      const st = await liveState(p);
+    const turn = pauseTurn;
+    for (const p of [...panes.values()]) {
+      const st = pauseState(p, await liveState(p));
+      if (turn !== pauseTurn) break; // Blue resumed meanwhile: the lanes left go on
       if (st === 'unknown') { failures.push(`${p.pane_id}: its state can't be read, so it got no Esc; check it by hand`); continue; }
-      if (st !== 'working') continue;
+      if (st !== 'working' || pauseEscs.has(p.pane_id)) continue;
+      pauseEscs.add(p.pane_id);
       // A turn Pause all ends is not a failed turn (V3a); a Codex review's isn't excused (see interrupt).
       const codex = p.provider === 'codex';
       const was = codex ? null : watch.onInterrupt(p.pane_id);
       try { await adapterFor(p.provider).interrupt(p.pane_id); } catch (e) {
+        pauseEscs.delete(p.pane_id); // another pause call may try it again
         if (!codex) watch.undoInterrupt(p.pane_id, was); // no Esc went in: the turn runs on and still counts
         failures.push(`${p.pane_id}: ${e && e.message ? e.message : String(e)}`);
       }
     }
-    return failures.length ? `Esc not sent to ${failures.join('; ')}` : null;
+    return [unrecorded, failures.length ? `Esc not sent to ${failures.join('; ')}` : null].filter(Boolean).join('; ') || null;
   }
 
   // S92: an unknown source is a bug, said loudly, and its input is still counted as untrusted
@@ -1012,6 +1035,8 @@ function createDispatchCore(deps) {
       if (!paused) return { problem: null, delivered: [] };
       paused = false;
       pausedSince = null;
+      pauseTurn += 1;
+      pauseEscs.clear();
       const problem = record({ kind: 'resume', by: by === 'phrase' ? 'phrase' : 'button' });
       const delivered = [];
       const held = typeof d.sendPath.queuedPanes === 'function' ? d.sendPath.queuedPanes() : [];
