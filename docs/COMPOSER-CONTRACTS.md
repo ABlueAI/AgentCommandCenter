@@ -456,6 +456,23 @@ workers' listener and their tokens, and the `onToolResult` and `onUsageLimit` fe
 `PostToolUseFailure`, if it has one) and where a usage stop's reset time can be read; S80 checks
 both against the installed Claude Code before wiring them.
 
+## A lane that waits for others (S80, V14 item 5)
+
+`composer/lane-after.js` starts a lane with `after` once every lane it waits for has ended done. Nothing
+in the app calls it yet.
+
+- It decides only that those lanes are done: the turn has ended, the receipt is readable and says done, the
+  claim check found no mismatch (one that couldn't check is named in `not_checked`, and holds nothing),
+  and the lane is neither held nor stopped. A failed lane, or one with no readable receipt, gives
+  `not_started` with the reason; a retry that ends done frees it.
+- The start is the dispatch core's own `start_pane`, with every check: Tier 1 starts by itself, Tier 2
+  waits for "start", Tier 3 for the phrase (the app calls `poke(plan, lane)` once it is typed), and Pause
+  all stops it. A refusal is asked for again after Blue's own act, when a pane opens or closes, or, if
+  it waits for no act of his, after 5 minutes.
+- `lane_after` events and `view()` carry `state` (`waiting`, `not_started`, `needs_you`, `paused`,
+  `started`), a `reason` in Mako's own words, and `note`, which the card shows: the lane doesn't get the
+  other lane's work yet (PR #1025).
+
 ## The safe phrase (S79)
 
 Tier 3's approval (docs/COMPOSER-V1.md "The safe phrase"). Four files:
