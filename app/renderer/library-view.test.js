@@ -51,6 +51,10 @@ function entry(o) {
   assert(LV.filterEntries(es, { title: 'cats' }).length === 1, 'title filter is case-insensitive substring');
   assert(LV.filterEntries(es, { mode: 'video' }).length === 1, 'mode filter matches exactly');
   assert(LV.filterEntries(es, { route: 'cli' }).length === 2, 'route filter matches exactly');
+  // Item 3e: a Claude Video Scout run is a route of its own in the filter.
+  assert(LV.ROUTE_VALUES.includes('claude'), 'the claude route is a filter value');
+  assert(LV.filterEntries([...es, entry({ title: 'Claude run', mode: 'video', route: 'claude', outcome: 'completed', dateKind: 'exact' })], { route: 'claude' }).length === 1,
+    'the claude route filter finds only the Claude run');
   assert(LV.filterEntries(es, { outcome: 'incomplete' }).length === 1, 'outcome filter maps null -> incomplete');
   assert(LV.filterEntries(es, { dateKind: 'unknown' }).length === 1, 'dateKind filter matches unknown');
   assert(LV.filterEntries(es, {}).length === 3, 'no filters returns all');

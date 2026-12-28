@@ -34,6 +34,8 @@ const pty = Object.freeze({
 // re-verified by hand every time this file changes.
 const { buildVideoScoutArgs } = require('./video-scout-args');
 const { createClaudeVideoScoutIpc } = require('./claude-video-scout-ipc');
+// Item 3e: a Claude Video Scout run is saved as a Video Scout run (route 'claude') so the Library has it.
+const { createClaudeVideoRunSaver } = require('./claude-video-scout-save');
 // V5b1: MAIN-issued video-scout run identity. main generates the run ID (never the renderer, never
 // from a path, never parsed from terminal output), passes it to feed-gemini.ps1 as -RunId, and keeps
 // a pane->runId registry so a finished pane can open its report in V5b2. See app/video-scout-run-id.js.
@@ -194,11 +196,14 @@ const sessionMemoryMod = require('./session-memory');
 // S76: the Composer's event log, read back at start-up into the restart-recovery card's data.
 const { composerStartup } = require('./composer/startup');
 const { createComposerLogIpc } = require('./composer/log-ipc');
+// Worker C item 6 (2): when this Mako started; the brain tab's node marks use only its records.
+const MAKO_RUN_STARTED_AT = Date.now();
 const { createVaultKnows, projectFromDefaultConfig: vaultProjectFromDefaultConfig } = require('./composer/vault-knows');
 const { createTopics } = require('./composer/topics');
 const { createKnowsIpc } = require('./composer/knows-ipc');
 const { createDailyNotes, readUsageFile } = require('./composer/daily-notes');
 const { createBrainRight } = require('./brain-right');
+const { createBrainReady } = require('./brain-ready');
 const { createMergeHistoryStore } = require('./merge-history');
 let stopDailyNotes = null; // S84: set when the jobs' check starts (app.whenReady below)
 const sessionResume = require('./session-resume');
@@ -320,6 +325,8 @@ const SCRIPTS_DIR = path.join(__dirname, '..', 'scripts'); // new-agent.ps1 etc.
 // feed-gemini.ps1's own default OutDir — now passed explicitly so main is the single owner.
 const VIDEO_SCOUT_RUN_ROOT = 'D:\\Gemini_Video_Review\\downloads';
 const LIBRARY_SCRIPT = path.join(SCRIPTS_DIR, 'video-scout-library.ps1');
+// Item 3e: writes a Claude Video Scout run into the same run root the Library lists.
+const CLAUDE_VIDEO_SAVE_SCRIPT = path.join(SCRIPTS_DIR, 'save-claude-video-scout-run.ps1');
 const LIBRARY_TIMEOUT_MS = 30000;              // fixed timeout: a hung enumeration/read is killed
 const LIBRARY_MAX_BUFFER = 32 * 1024 * 1024;   // bounded stdout/stderr (a 4 MiB report + JSON overhead fits)
 
@@ -522,7 +529,7 @@ function validateVideoUrl(url) {
 const SETTING_KEYS = new Set([
   'projectsRoot', 'selectedRepo', 'theme', 'ttsVoice', 'ttsSpeed', 'authority',
   'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince', 'uiSharkFrameRate', 'uiSharkView', 'agentGroupsOpen',
-  'railFavourites', 'uiSharkGlow',
+  'railFavourites', 'uiSharkGlow', 'uiSharkLook',
 ]);
 // S73: which collapsed groups of the agent list are open (app/renderer/agent-list.js GROUP_ORDER).
 const AGENT_LIST_GROUPS = ['automatic', 'other', 'finished'];
@@ -547,6 +554,10 @@ function validSharkGlow(v) {
     && typeof v.deep === 'string' && /^#[0-9a-f]{6}$/.test(v.deep)
     && Number.isInteger(v.strength) && v.strength >= 0 && v.strength <= 200;
 }
+// S81: the shark's look, one of the colour family's ids (app/renderer/shell-nav.js SHARK_LOOKS; a
+// test keeps the two lists the same). Checked when it is saved, like uiSharkGlow; a bad hand edit
+// falls back to Dusk in the renderer.
+const SHARK_LOOK_IDS = ['dusk', 'duskneb', 'orion', 'carina', 'helix', 'veil', 'pillars', 'rosette'];
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 const defaultSettings = () => ({ projectsRoot: DEFAULT_PROJECTS_ROOT, selectedRepo: '' });
 function settingsError(message) {
@@ -755,6 +766,11 @@ const claudeScout = createClaudeVideoScoutIpc({
   trustedSenderGate: createTrustedSenderGate({ entryUrl: ENTRY_URL, getTrustedWindow: () => win }),
   validateVideoUrl, baseEnv: process.env, killTree: processTree.killTree,
   verifyPolicy: () => roleDefinitionResolver.assertNoManagedScope(),
+  saveRun: createClaudeVideoRunSaver({
+    execFile: helpers.execFile, powershellPath: () => helpers.path('powershell'),
+    scriptPath: CLAUDE_VIDEO_SAVE_SCRIPT, runRoot: VIDEO_SCOUT_RUN_ROOT,
+  }),
+  newRunId: () => generateRunId(),
   log: (reason) => {
     const contents = win && !win.isDestroyed() ? win.webContents : null;
     if (contents && !contents.isDestroyed()) contents.send('main-error', reason);
@@ -1513,6 +1529,9 @@ handleTrustedIpc('save-settings', async (partial) => {
     throw new Error(reportIpcRefusal('save-settings', `unknown-setting ${name}${suffix}`));
   }
   if (Object.hasOwn(partial, 'uiSharkGlow') && !validSharkGlow(partial.uiSharkGlow)) {
+    throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
+  }
+  if (Object.hasOwn(partial, 'uiSharkLook') && !SHARK_LOOK_IDS.includes(partial.uiSharkLook)) {
     throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
   }
   const file = settingsPath();
@@ -2995,6 +3014,7 @@ ipcMain.handle('usage-read', (e) => usageIpc.handleRead(e));
 // Trusted sender only; the renderer sends nothing. Reads the newest part of the log S76 opened
 // (composerRecovery.log), never writes it. app/composer/log-ipc.js.
 const composerLogIpc = createComposerLogIpc({
+  runStartedAt: MAKO_RUN_STARTED_AT,
   assessSender: (e) => launcherGate.assess(e),
   getLogFile: () => {
     const log = composerRecovery && composerRecovery.log;
@@ -3097,7 +3117,8 @@ ipcMain.handle('topics-phrase', (e, text) => knowsIpc.handlePhrase(e, text));
 // minutes, GitHub's public API with no token; the merges are kept in S62's store (merge-history.js)
 // beneath userData, so the list works with gh signed out and survives a restart.
 let brainRight = null;
-handleTrustedIpc('brain-right-read', () => {
+let brainReady = null;
+handleTrustedIpc('brain-right-read', async () => {
   if (!brainRight) {
     brainRight = createBrainRight({
       fs,
@@ -3114,7 +3135,14 @@ handleTrustedIpc('brain-right-read', () => {
       log: (line) => console.log(line),
     });
   }
-  return brainRight.read();
+  // S18: the PRs marked ready (brain-ready.js), from GitHub's public API with no token, at most
+  // every 10 minutes; PR state and labels only, never a PR's body. The reply never waits for that
+  // read: peek() answers with the list as it stands and reads in the background, so a slow or failed
+  // GitHub read never holds back the brief and the merges (the list shows at the next refresh).
+  if (!brainReady) brainReady = createBrainReady({ fetch: globalThis.fetch, log: (line) => console.log(line) });
+  const ready = brainReady.peek();
+  const right = await brainRight.read();
+  return Object.assign({}, right, { ready });
 });
 
 // ---- IPC: ABlueAgent GitHub token (S06; safeStorage, same rules as the Gemini key) ---------------

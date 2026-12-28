@@ -765,6 +765,35 @@ function deps(record, over = {}) {
         r = await rm.checkOldAgentFolder(oldDeps(bad));
         assert(!r.ok && /task name is not one Mako removes/.test(r.error), `old path: task name ${JSON.stringify(bad)} is refused`);
       }
+      // No other program holds the folder (Windows), as the new path checks (worker E's queue, 2026-12-24).
+      {
+        const held = makeOld();
+        const moves = [];
+        const busy = Object.assign({}, fs, {
+          lstatSync: (p) => (p === `${held.dir}.mako-remove-check` ? (() => { const e = new Error('no'); e.code = 'ENOENT'; throw e; })() : fs.lstatSync(p)),
+          renameSync: (f, t2) => { moves.push([f, t2]); const e = new Error('busy'); e.code = 'EBUSY'; throw e; },
+        });
+        r = await rm.checkOldAgentFolder(oldDeps(held.task, { fsImpl: busy, platform: 'win32', heldOptions: { retryMs: 0, sleep: async () => {} } }));
+        assert(!r.ok && /another program has the folder or a file in it open \(Windows said EBUSY\)/.test(r.error) && moves.length >= 1 && moves[0][0] === held.dir,
+          'old path: on Windows, a folder another program holds is refused, as on the new path');
+        assert(fs.existsSync(held.dir), 'old path: a held folder is kept');
+        const free = Object.assign({}, fs, {
+          lstatSync: (p) => (p === `${held.dir}.mako-remove-check` ? (() => { const e = new Error('no'); e.code = 'ENOENT'; throw e; })() : fs.lstatSync(p)),
+          renameSync: (f, t2) => moves.push(['ok', f, t2]),
+        });
+        moves.length = 0;
+        r = await rm.checkOldAgentFolder(oldDeps(held.task, { fsImpl: free, platform: 'win32' }));
+        assert(r.ok === true && moves.length === 2 && moves[0][1] === held.dir && moves[1][2] === held.dir,
+          'old path: on Windows, a folder no program holds is renamed aside and named back, then passes');
+        moves.length = 0;
+        let pane2 = 0;
+        r = await rm.checkOldAgentFolder(oldDeps(held.task, { fsImpl: busy, platform: 'win32', paneInFolder: () => { pane2 += 1; return true; } }));
+        assert(!r.ok && /Close its pane first/.test(r.error) && moves.length === 0 && pane2 === 1,
+          'old path: an open pane is refused before the folder is ever renamed');
+        moves.length = 0;
+        r = await rm.checkOldAgentFolder(oldDeps(held.task, { fsImpl: busy, platform: 'linux' }));
+        assert(r.ok === true && moves.length === 0, 'old path: off Windows nothing is renamed');
+      }
       assert(fs.existsSync(path.join(mainCopy, 'keep-me.txt')), 'old path: the check never touches what a link points at');
     }
 

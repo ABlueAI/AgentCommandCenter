@@ -100,6 +100,15 @@ eq(S.focusState, 'permission', 'a click on a node opens the In-focus card in its
 eq(S.syntheticFocusDenyWrites, [], 'S81: a synthetic Deny on the In-focus card sends nothing');
 eq(S.denyWrites, [{ id: p1, data: '\u001b' }], 'Deny on the In-focus card reached the pane as Esc');
 assert(S.rightNow === true, 'Back to Right now shows the counts');
+// S18: the finished card's Open PR, by real clicks in the running app.
+eq(S.openPrDisabled, false, 'S18: a finished pane\'s In-focus card has Open PR, wired');
+assert(/^Not opened: main-folder\. /.test(S.openPrShellNotice || ''), `S18: Open PR on a + Shell pane says it runs in the project's own folder (got ${JSON.stringify(S.openPrShellNotice)})`);
+assert(/^Not opened: worktrees-not-listed\. Git could not list/.test(S.openPrUnlistedNotice || '') && Array.isArray(S.openPrUnlistedOpened) && S.openPrUnlistedOpened.length === 0, `S18: when git listed no folders, Open PR says git failed and opens nothing, never "pick its project" (got ${JSON.stringify(S.openPrUnlistedNotice)})`);
+eq(S.openPrShellOpened, [], 'S18: and opens nothing');
+eq(S.openPrOpened, ['https://github.com/ABlueAI/AgentCommandCenter/pull/77'], 'S18: on an agent\'s worktree, Blue\'s click opens the PR on its branch through open-external');
+assert(/^Opening PR #77 for .+ in your browser\.$/.test(S.openPrNotice || ''), 'S18: and the find line names the PR, in words');
+assert(/^Not opened: open-failed\./.test(S.openPrRefusedNotice || ''), `S18: when open-external refuses, the find line says the browser was not opened (got ${JSON.stringify(S.openPrRefusedNotice)})`);
+assert((S.openPrRefusedLog || []).some((l) => /url-not-allowed/.test(l)), 'S18: and Logs has open-external\'s reason');
 
 process.stdout.write('\nCtrl+F, grouping and Open pane\n');
 eq(S.findFocused, 'makoStageFind', 'a real Ctrl+F on the brain tab focuses find');
@@ -124,6 +133,15 @@ eq(S.triesBefore, { stalled: false, word: 'Failed' }, 'issue #463: after 4 faile
 assert(S.triedOut && S.triedOut.stalled === true && S.triedOut.word === 'Stalled' && S.triedOut.state === 'needs', `issue #463: the fifth failed try in a row turns the pane Stalled through the real stall watch (got ${JSON.stringify(S.triedOut)})`);
 assert(S.triedOut && S.triedOut.silentMs < 60000, 'issue #463: it was still printing output, so the 20-minute silence did not do it');
 eq(S.triesCleared, { stalled: false }, 'issue #463: a turn that ends normally clears the count, so working again is not Stalled');
+// Queue item 5: a heartbeat that repeats a pane's status redraws nothing; a change while the brain
+// tab is hidden marks it out of date and redraws once when it is shown; a burst joins into one.
+assert(S.repeatHeartbeats && S.repeatHeartbeats.n <= 1, `30 heartbeats repeating 3 panes' status, tab showing: no redraw from them (at most one, the 5-second timer's; main 60eff54 measured 30 redraws reading 240 screen rows) (got ${JSON.stringify(S.repeatHeartbeats)})`);
+assert(S.hiddenChanges && S.hiddenChanges.n === 0 && S.hiddenChanges.stale === true, `heartbeats and a status change while the brain tab is hidden: no redraw, the stage marked out of date (got ${JSON.stringify(S.hiddenChanges)})`);
+assert(S.shownAgain && S.shownAgain.n >= 1 && S.shownAgain.n <= 2 && S.shownAgain.state === 'turn ended' && S.shownAgain.stale === false, `showing the tab again redraws it with the change made while hidden (got ${JSON.stringify(S.shownAgain)})`);
+assert(S.burst && S.burst.n >= 1 && S.burst.n <= 2 && S.burst.states.every((x) => x === 'working'), `three status changes sent together join into one or two redraws and all show (got ${JSON.stringify(S.burst)})`);
+assert(S.windowHidden && S.windowHidden.n === 0 && S.windowHidden.stale === true, `a change while the window is hidden: no redraw, the stage marked out of date (got ${JSON.stringify(S.windowHidden)})`);
+assert(S.windowShown && S.windowShown.n === 1 && S.windowShown.state === 'turn ended' && S.windowShown.stale === false, `the window shown again redraws the stage once, with that change (got ${JSON.stringify(S.windowShown)})`);
+assert(typeof S.hiddenPaneLabel === 'string' && S.hiddenPaneLabel.length > 0 && (S.finishedLine || '').includes(S.hiddenPaneLabel), `a pane opened and closed while the brain tab is hidden is in its finished line (got ${JSON.stringify({ label: S.hiddenPaneLabel, line: S.finishedLine })})`);
 eq(S.afterOpenTab, 'control', 'Open pane goes to the control room');
 eq([S.viewBeforeOpen, S.viewAfterOpen], ['logs', 'terminals'], 'and to its Terminals view, even when the control room was left on Logs');
 
@@ -216,9 +234,30 @@ process.stdout.write('\nthe stage view: hide the shark (the saved view, a pick, 
   eq(V.glowSetRunning, true, 'a glow set on the Settings page is taken');
   eq(V.glowAfterSet, { hot: '#40a8ff', deep: '#7a3cff', core: 1.13 }, 'and reaches the running drawing at once (150% of Dusk\'s 0.75)');
   eq(V.glowStatusRunning, '', 'with no "next starts it" note, since the shark is running');
+  eq(V.lookSetRunning, true, 'S81: a look picked on the Settings page is taken');
+  eq(V.lookAfterSet, { name: 'Rosette', shell: '#4a2fc8', hot: '#ffd6a0', deep: '#ff4f7a', core: 0.9 }, 'and the running drawing switches to Rosette with Rosette\'s own glow at once');
+  eq(V.lookStatusRunning, '', 'with no "next starts it" note');
+  eq(V.lookGlowRunning, true, 'a glow change after it is taken');
+  eq(V.lookGlowAfter, { name: 'Rosette', core: 0.45 }, 'and keeps the look: 50% of Rosette\'s 0.9');
   eq(V.savesAfterPick, [{ uiSharkView: 'glow' }], 'and is saved as uiSharkView');
   assert(V.failBanner && V.failBanner.hidden === false && /Could not save the stage view/.test(V.failBanner.text), `a failed save shows the save-error banner (got ${JSON.stringify(V.failBanner)})`);
   eq(V.failLog, true, 'and Logs say which setting failed');
+}
+
+process.stdout.write('\nS81: a saved shark look comes back after a restart\n');
+{
+  const L = (report.scenarios || {}).sharkLookSaved || {};
+  const o = L.orion || {}; const b = L.badGlow || {}; const u = L.unknown || {};
+  eq(o.started, true, 'the shark starts with uiSharkLook saved');
+  eq(o.drawn, { name: 'Orion', hot: '#ffd1e8', deep: '#ff3fa4', core: 0.8 }, 'a saved Orion is drawn as Orion with its own glow (none saved)');
+  eq([o.list, o.state], ['orion', 'orion'], 'and the Colours list and the shell start on Orion');
+  eq(o.glow, o.ownGlow, 'and the glow controls start on Orion\'s own glow');
+  eq([o.lookLine, o.glowLine], [false, false], 'with no fallback line in Logs');
+  eq(b.drawn, { name: 'Veil', hot: '#ff8fd0', deep: '#7a3cff', core: 0.7 }, 'a bad saved glow gives the look\'s own glow in the drawing, not Dusk\'s');
+  eq(b.glow, b.ownGlow, 'and in the glow controls, so the two agree');
+  eq([b.list, b.glowLine, b.lookLine], ['veil', true, false], 'and Logs say the saved glow was not recognised');
+  eq(u.drawn && u.drawn.name, 'Dusk', 'an unknown saved look falls back to Dusk');
+  eq([u.list, u.state, u.lookLine], ['dusk', 'dusk', true], 'with the list on Dusk and a Logs line');
 }
 
 process.stdout.write(`\nbrain-app-integration: ${passed} passed, ${failed} failed\n`);

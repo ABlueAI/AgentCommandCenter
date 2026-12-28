@@ -11,7 +11,7 @@
 ((global) => {
 
   const MODE_VALUES = ['transcript', 'audio', 'video'];
-  const ROUTE_VALUES = ['sdk', 'cli'];
+  const ROUTE_VALUES = ['sdk', 'cli', 'claude']; // item 3e: 'claude' is a Claude Video Scout run
   const OUTCOME_VALUES = ['completed', 'refused', 'error', 'incomplete'];
   const DATE_KIND_VALUES = ['exact', 'approximate', 'unknown'];
   const SORT_VALUES = ['date-newest', 'date-oldest', 'tokens-highest', 'tokens-lowest', 'title'];
