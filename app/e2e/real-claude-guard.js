@@ -24,12 +24,12 @@
 // Both shells are asked on Windows, Bash alone elsewhere; without the PowerShell tool on Windows it fails.
 // Not covered: a signed-in Claude Code, and the version on Blue's PCs, which updates itself.
 
-const childProcess = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
+const { spawn } = require('../helper-programs');
 
 const INSTALL = path.join(__dirname, 'real-claude');
 const REPO = path.join(__dirname, '..', '..');
@@ -135,7 +135,7 @@ async function startService(calls) {
 function claudeEnv(base, { url, login, home, bin }) {
   const env = {};
   for (const [k, v] of Object.entries(base)) {
-    if (!/^(ANTHROPIC|CLAUDE|GH_|GITHUB_|GIT_|ACTIONS_)|TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL|^(PATH|HOME|USERPROFILE|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|NODE_OPTIONS)$/i.test(k)) env[k] = v;
+    if (!/^(ANTHROPIC|CLAUDE|GH_|GITHUB_|GIT_|ACTIONS_)|TOKEN|SECRET|PASSWORD|CREDENTIAL|KEY(_ID)?$|_AUTH$|^(PATH|HOME|USERPROFILE|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|NODE_OPTIONS)$/i.test(k)) env[k] = v;
   }
   const pathNow = Object.entries(base).find(([k]) => /^PATH$/i.test(k));
   return Object.assign(env, {
@@ -172,7 +172,7 @@ function makeProject(dir, launch) {
 function runClaude(program, cwd, env) {
   return new Promise((resolve) => {
     const args = ['-p', 'Run the made-up commands.', '--allowedTools', SHELLS.join(',')];
-    const child = childProcess.spawn(program, args, { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(program, args, { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     let timedOut = false;
     for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { out = (out + d).slice(-2000); });

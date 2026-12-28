@@ -1663,7 +1663,7 @@ Step 69 comes from S37 (PR #218, issue #217), not from the decisions above.
   Replaced by an automatic test.** *Closed 2026-12-28 by the PR that added
   `app/e2e/real-claude-guard.js` (builder's reading of Blue's words
   of 2026-12-27, "I want any test that can be automated to be automated through VM/ sandbox or any
-  other option available.", relayed; recorded in docs/DECISIONS.md by PR #1088; he did not name this step, and on 2026-12-01 he kept it): on every PR,
+  other option available.", relayed; PR #1088 records it in docs/DECISIONS.md; he did not name this step, and on 2026-12-01 he kept it): on every PR,
   `app/e2e/real-claude-guard.js` has a real Claude Code on GitHub's Windows machine ask its PowerShell
   tool for this same command, with a made-up `gh` that says `ABlueAI`, and the guard must refuse it.
   Not covered: the Claude Code version on your PC. Not a passed PC check: no agent asks Blue for it.* Was:

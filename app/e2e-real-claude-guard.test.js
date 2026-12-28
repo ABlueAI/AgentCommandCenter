@@ -71,7 +71,7 @@ async function main() {
   process.stdout.write('\nClaude Code\'s environment\n');
   const env = e2e.claudeEnv({
     Path: 'C:\\old', ANTHROPIC_API_KEY: 'real', claude_code_oauth_token: 'real', GH_TOKEN: 'real', GITHUB_TOKEN: 'real', GIT_CONFIG_COUNT: 'real',
-    ACTIONS_RUNTIME_TOKEN: 'real', HTTPS_PROXY: 'real', UserProfile: 'real', NODE_OPTIONS: 'real', NPM_TOKEN: 'real', OPENAI_API_KEY: 'real', KEEP: 'kept',
+    ACTIONS_RUNTIME_TOKEN: 'real', HTTPS_PROXY: 'real', UserProfile: 'real', NODE_OPTIONS: 'real', NPM_TOKEN: 'real', OPENAI_API_KEY: 'real', AWS_ACCESS_KEY_ID: 'real', KEEP: 'kept',
   }, { url: 'http://127.0.0.1:1', login: 'made-up-x', home: 'C:\\h', bin: 'C:\\bin' });
   assert(!Object.values(env).includes('real') && env.KEEP === 'kept', 'no login, proxy, profile or anything named like a key is passed on; the rest is');
   assert(Object.keys(env).filter((k) => /^path$/i.test(k)).length === 1 && env.PATH === `C:\\bin${path.delimiter}C:\\old`, 'the made-up gh comes first on the one PATH');
@@ -103,7 +103,7 @@ async function main() {
     && /^sha512-/.test(p.integrity) && p.resolved.startsWith('https://registry.npmjs.org/@anthropic-ai/')), 'the lockfile holds only Claude Code at that version, from npm\'s registry, each with its checksum');
   const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'real-claude-guard.yml'), 'utf8');
   assert(/npm ci --ignore-scripts/.test(workflow) && /node app\/e2e\/real-claude-guard\.js/.test(workflow), 'CI installs it with no install script run, and runs the check');
-  assert(/^    runs-on: windows-latest\s*$/m.test(workflow) && /^  pull_request:\s*$/m.test(workflow), 'on every PR, on Windows');
+  assert(/^    runs-on: windows-latest\s*$/m.test(workflow) && /^  pull_request:\r?\n  push:/m.test(workflow), 'on every PR (no filter), on Windows');
   assert(e2e.SHELLS.join() === (process.platform === 'win32' ? 'PowerShell,Bash' : 'Bash'), 'where PowerShell is asked as well as Bash');
   assert(!/secrets\./.test(workflow) && /^permissions:\r?\n  contents: read\s*$/m.test(workflow), 'and that workflow uses no secret and can only read');
 
