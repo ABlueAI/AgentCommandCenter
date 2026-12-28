@@ -871,7 +871,7 @@ process.stdout.write('\nDOM: Snooze on a question\'s In-focus card (S18, brief 4
   assert(waitingItem('q1') && / · snoozed until /.test(waitingItem('q1').textContent), 'the right panel goes back to Right now and still lists it under Waiting on you, marked snoozed');
   assert(/^Snoozed Pick a store until .*the pane still waits/.test(byId(host, 'makoStageFindStatus').textContent), 'the notice says until when, and that the pane still waits');
   eq(sent, [], 'Snooze sends nothing to the pane');
-  assert(byId(host, 'makoSnoozedLine') && /^1 question snoozed: Pick a store until /.test(byId(host, 'makoSnoozedLine').textContent), 'the conversation column names the snoozed question in one line');
+  assert(byId(host, 'makoSnoozedLine') && /^1 card snoozed: Pick a store until /.test(byId(host, 'makoSnoozedLine').textContent), 'the conversation column names the snoozed question in one line');
 
   at = NOW + 14 * MIN;
   push();
@@ -911,18 +911,55 @@ process.stdout.write('\nDOM: Snooze on a question\'s In-focus card (S18, brief 4
   node('q1').click(); snoozeBtn().click();
   node('q2').click(); snoozeBtn().click();
   assert(!cardFor('q1') && !cardFor('q2') && snoozedMark('q1') && snoozedMark('q2'), 'two questions snoozed at once both stay snoozed');
-  assert(/^2 questions snoozed: /.test(byId(host, 'makoSnoozedLine').textContent), 'and the line names both');
+  assert(/^2 cards snoozed: /.test(byId(host, 'makoSnoozedLine').textContent), 'and the line names both');
   delete live.q2;
   at += 16 * MIN;
   push();
 
-  // A waiting pane whose menu Mako can't read (it may be a permission request) is never snoozed.
+  // Claude's REAL question menu (Claude Code 2.1.358, captured 2026-12-28): each choice has a
+  // description line under it, so readPrompt refuses it and no card may answer it. Snooze works.
+  const real = B.screenLines(require('node:fs').readFileSync(require('node:path').join(__dirname, 'fixtures', 'claude-pane-question-120.txt'), 'utf8')
+    .split(/\r?\n/).map((text) => ({ text, wrapped: false })), { isChrome: require('./pty-parser').isChrome }).lines;
+  assert(real.some((l) => /^\s+❯ 1\. Adapter/.test(l)) && B.readPrompt(real) === null, 'the real menu with description lines is still one readPrompt refuses to answer');
+  const unread = (id) => byId(host, 'makoConvoCards').all((n) => n.attrs['data-kind'] === 'unreadable' && n.attrs['data-task'] === id)[0];
+  live.u1 = pane('u1', 'attention', { title: 'Real menu', lines: real });
+  push();
+  assert(unread('u1'), 'before: its "open the pane" card is in the column');
+  node('u1').click();
+  assert(!byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'answer')[0], 'its In-focus card offers no answer buttons');
+  snoozeBtn().click();
+  assert(!unread('u1') && snoozedMark('u1') && / · snoozed until /.test(waitingItem('u1').textContent), 'Snooze takes it off the column; its node and its Waiting on you line say so');
+  assert(/^1 card snoozed: Real menu until /.test(byId(host, 'makoSnoozedLine').textContent), 'and the column\'s line names it');
+  // Blue moving the menu's cursor is the same question; another question ends the snooze.
+  live.u1 = pane('u1', 'attention', { title: 'Real menu', lines: real.map((l) => l.replace('❯ 1.', '  1.').replace('  2. Port', '❯ 2. Port')) });
+  push();
+  assert(!unread('u1'), 'the menu\'s cursor moved: still snoozed');
+  live.u1 = pane('u1', 'attention', { title: 'Real menu', lines: real.map((l) => l.replace('Which store should the history use?', 'Which store should the cache use?')) });
+  push();
+  assert(unread('u1') && !snoozedMark('u1'), 'another question with the same choices, in the same wait: its card is back at once');
+  node('u1').click();
+  snoozeBtn().click();
+  at += 15 * MIN;
+  push();
+  assert(unread('u1'), 'and a snooze on it ends after 15 minutes too');
+  // The rest of the menu arrives and Mako can read it as a permission request: shown at once.
+  node('u1').click();
+  snoozeBtn().click();
+  live.u1 = pane('u1', 'attention', { title: 'Real menu', lines: PERMISSION_LINES });
+  push();
+  assert(cardFor('u1') && !snoozedMark('u1'), 'a snoozed pane that turns out to ask for a permission shows its card at once');
+  // Waiting with nothing Mako can read at all, and a failed pane.
   live.u1 = pane('u1', 'attention', { title: 'Unread menu', lines: ['something Mako cannot read'] });
   push();
   node('u1').click();
   snoozeBtn().click();
-  assert(/^Not snoozed: only a question Mako could read .*may be a permission request \(not-a-question\)/.test(byId(host, 'makoStageFindStatus').textContent), 'Snooze on a pane with no readable menu is refused, with the reason');
-  assert(byId(host, 'makoConvoCards').all((n) => n.attrs['data-kind'] === 'unreadable' && n.attrs['data-task'] === 'u1')[0], 'and its "open the pane" card stays');
+  assert(!unread('u1') && snoozedMark('u1'), 'a waiting pane with nothing readable can be snoozed');
+  live.u1 = pane('u1', 'failed', { title: 'Failed one', lines: [] });
+  push();
+  assert(!snoozedMark('u1'), 'a pane that failed since is a new thing to look at: not snoozed');
+  node('u1').click();
+  snoozeBtn().click();
+  assert(snoozedMark('u1'), 'a failed pane, which waits on Blue too, can be snoozed');
   delete live.u1;
   push();
 
@@ -932,8 +969,8 @@ process.stdout.write('\nDOM: Snooze on a question\'s In-focus card (S18, brief 4
   live.q1 = pane('q1', 'working', { title: 'Pick a store', statusSince: at });
   push();
   snoozeBtn().click();
-  assert(/^Not snoozed: only a question Mako could read .*\(not-a-question\)/.test(byId(host, 'makoStageFindStatus').textContent), 'a paused view\'s stale question is refused, with the reason');
-  assert(logs.some((l) => /Not snoozed: .*not-a-question/.test(l)), 'and the refusal is logged');
+  assert(/^Not snoozed: that pane no longer waits on you with this .*\(not-waiting\)/.test(byId(host, 'makoStageFindStatus').textContent), 'a paused view\'s stale question is refused, with the reason');
+  assert(logs.some((l) => /Not snoozed: .*not-waiting/.test(l)), 'and the refusal is logged');
   eq(sent, [], 'and nothing reached any pane throughout');
 }
 
