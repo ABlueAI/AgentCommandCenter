@@ -176,8 +176,8 @@ eq(s.sections, ['Layout', 'Today\'s settings', 'Shortcuts', 'Shark', 'Quiet hour
 eq(s.shortcutRows, 9, 'the Shortcuts section shows the one shortcut list (S19 added F8; S73 the rail favourite keys)');
 eq(s.sharkRates, ['30', '60', '120', '144', 'max', 'auto'], 'S81: the Shark section offers the shark clock\'s frame rates');
 eq(s.sharkRate, '30', 'nothing saved: 30 fps');
-eq(s.sharkColours, [['Dusk', false], ['Dusk Nebula', true], ['Orion', true], ['Carina', true], ['Helix', true], ['Veil', true], ['Pillars', true], ['Rosette', true]], 'Dusk is chosen; the seven nebula looks are listed, disabled until their values come');
-eq(s.sharkColour, 'Dusk', 'the colour shown is Dusk');
+eq(s.sharkColours, [['dusk', false], ['duskneb', false], ['orion', false], ['carina', false], ['helix', false], ['veil', false], ['pillars', false], ['rosette', false]], 'the colour family\'s eight looks are all choices now, none disabled');
+eq(s.sharkColour, 'dusk', 'nothing saved: Dusk is chosen');
 eq(s.sharkRateAfter, '60', 'choosing 60 fps takes it');
 assert(/brain tab next starts it/.test(s.sharkStatus || ''), 'with the shark not started yet, it says when the shark takes it, never silent');
 assert((s.saves || []).some((x) => x.uiSharkFrameRate === '60'), 'the frame rate is saved with the settings');
@@ -188,13 +188,23 @@ eq(s.glowBefore, { hot: '#ffb04a', deep: '#ff5a6a', strength: 100 }, 'nothing sa
 eq(s.glowInputs, ['#ffb04a', '#ff5a6a', '100'], 'the glow\'s colour and strength controls show it');
 eq(s.glowDragText, '0% (hidden)', 'dragging the strength to 0 says the glow is hidden');
 eq(s.glowAfter, { hot: '#40a8ff', deep: '#ff5a6a', strength: 0 }, 'the strength and the centre colour are taken from the real inputs');
-eq((s.saves || []).filter((x) => x.uiSharkGlow).map((x) => x.uiSharkGlow), [
+eq((s.saves || []).filter((x) => x.uiSharkGlow).map((x) => x.uiSharkGlow).slice(0, 3), [
   { hot: '#ffb04a', deep: '#ff5a6a', strength: 0 }, { hot: '#40a8ff', deep: '#ff5a6a', strength: 0 }, { hot: '#ffb04a', deep: '#ff5a6a', strength: 100 },
 ], 'each finished change and the reset are saved; a drag step (input) and a refused glow are not');
+eq((s.saves || []).filter((x) => x.uiSharkGlow).map((x) => x.uiSharkGlow).slice(3), [
+  { hot: '#ffd1e8', deep: '#ff3fa4', strength: 100 }, { hot: '#ffd1e8', deep: '#ff3fa4', strength: 40 }, { hot: '#ffd1e8', deep: '#ff3fa4', strength: 100 },
+], 'S81: then the look pick (with its glow), a strength change and the reset to Orion\'s glow; the refused look saves nothing');
 assert(/brain tab next starts it/.test(s.glowStatus || ''), 'with the shark not started yet, it says when the shark takes the glow');
 eq(s.glowRefused, false, 'a strength past 200% is refused');
 eq(s.glowAfterRefusal, [0, '0'], 'and the strength and the range stay as they were');
 eq(s.glowAfterReset, { hot: '#ffb04a', deep: '#ff5a6a', strength: 100 }, 'Reset the glow puts back Dusk\'s');
+eq(s.lookAfter, ['orion', { hot: '#ffd1e8', deep: '#ff3fa4', strength: 100 }, 'orion'], 'S81: picking Orion in the real list sets the look and puts the glow to Orion\'s own');
+eq(s.lookGlowInputs, ['#ffd1e8', '#ff3fa4', '100'], 'and the glow controls show Orion\'s glow');
+assert(/brain tab next starts it/.test(s.lookStatus || ''), 'with the shark not started yet, it says when the shark takes the look');
+assert((s.saves || []).some((x) => x.uiSharkLook === 'orion' && x.uiSharkGlow && x.uiSharkGlow.hot === '#ffd1e8' && x.uiSharkGlow.strength === 100), 'the look is saved with its own glow');
+eq(s.lookGlowAfterReset, { hot: '#ffd1e8', deep: '#ff3fa4', strength: 100 }, 'Reset the glow then puts back Orion\'s glow, not Dusk\'s');
+eq(s.lookRefused, false, 'a look not in the list is refused');
+eq(s.lookAfterRefusal, ['orion', 'orion'], 'and the look and the list stay as they were');
 assert(s.escPrevented === true && s.viewAfterEsc === 'tab', 'Esc closes the Settings page');
 eq(s.focusAfterEsc, 'makoTab-control', 'focus goes back to the selected tab');
 eq(s.layoutAfterSwitch, 'old', '"Use the old layout" switches at once');
