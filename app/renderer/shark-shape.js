@@ -112,7 +112,9 @@
   /**
    * The clock that drives the renderer.
    * deps: { draw({ state, t, dt, voice, motion }), requestFrame(cb), cancelFrame(id), now(),
-   *         isHidden(), prefersReducedMotion(), log }
+   *         isHidden(), prefersReducedMotion(), log, voiceLevel() }
+   * voiceLevel (S81, optional) gives the voice's loudness now, 0 to 1. It is asked once per frame and
+   * only while speaking; null, or a call that throws, leaves the steady level from setVoiceLevel.
    * Rules (brief 3.6 and 7): only the four states; 30 fps by default; nothing is drawn while
    * paused or hidden; under reduced motion one still frame is drawn per state change (it holds
    * still and keeps its glow) and the clock stops.
@@ -124,14 +126,27 @@
     const hidden = typeof d.isHidden === 'function' ? d.isHidden : () => false;
     const reduced = typeof d.prefersReducedMotion === 'function' ? d.prefersReducedMotion : () => false;
     const log = typeof d.log === 'function' ? d.log : () => {};
-    const st = { state: 'idle', mode: DEFAULT_FRAME_RATE, paused: false, failed: false, frameId: null, last: null, t: 0, voice: 0, frames: 0, stateSince: now() };
+    const st = { state: 'idle', mode: DEFAULT_FRAME_RATE, paused: false, failed: false, frameId: null, last: null, t: 0, voice: 0, drawnVoice: 0, voiceFailed: false, frames: 0, stateSince: now() };
 
+    function voiceNow() {
+      if (st.state !== 'speaking' || typeof d.voiceLevel !== 'function') return st.voice;
+      try {
+        const v = d.voiceLevel();
+        if (fin(v)) return Math.max(0, Math.min(1, v));
+      } catch {
+        // Logged once, not on every frame.
+        if (!st.voiceFailed) log('[shark] REFUSED: the voice level could not be read (voice-level-failed); the glow stays steady while Mako speaks\n');
+        st.voiceFailed = true;
+      }
+      return st.voice;
+    }
     // A frame that throws (a shader that won't compile, a lost GPU context) stops the clock and is
     // reported once through onError, never left as a silently frozen shark.
     function drawOnce(dt) {
       st.frames += 1;
+      st.drawnVoice = voiceNow();
       try {
-        d.draw({ state: st.state, t: st.t, dt, voice: st.voice, motion: !reduced(), stateFor: now() - st.stateSince });
+        d.draw({ state: st.state, t: st.t, dt, voice: st.drawnVoice, motion: !reduced(), stateFor: now() - st.stateSince });
         return true;
       } catch {
         st.failed = true;
@@ -177,7 +192,7 @@
 
     return {
       setState, setVoiceLevel, setFrameRate, pause, resume, visibilityChanged, start: schedule, fail,
-      state: () => ({ state: st.state, mode: st.mode, paused: st.paused, running: st.frameId !== null, frames: st.frames, voice: st.voice, failed: !!st.failed }),
+      state: () => ({ state: st.state, mode: st.mode, paused: st.paused, running: st.frameId !== null, frames: st.frames, voice: st.voice, drawnVoice: st.drawnVoice, failed: !!st.failed }),
     };
   }
 

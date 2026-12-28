@@ -17,6 +17,7 @@ import { validateKokoroAudio } from './tts-audio-contract.js';
 import { encodeWavBytes } from './wav-encode.js';
 import { createPlaybackQueue } from './tts-playback-queue.js';
 import { cleanText, chunksOf } from './tts-text.js';
+import { createVoiceMeter } from './voice-level.js';
 
 // --- runtime config -----------------------------------------------------------
 // The model is fetched from Hugging Face on first run and cached by the browser
@@ -98,6 +99,10 @@ async function ensureModel() {
 // blob (wav-encode.js). Probed on Electron 42.5.0: unprefixed preservesPitch is
 // supported and a click-then-synthesis-delayed play() resolves.
 let activeQueue = null;
+// S81: how loud the voice is now, for the shark's glow (voice-level.js); it only watches playback.
+const meter = createVoiceMeter({
+  onError: (reason) => console.error(`[tts] a sentence's loudness could not be read, so the shark's glow stays steady for it: ${reason}`),
+});
 
 function disposeActiveQueue() {
   if (activeQueue) {
@@ -108,9 +113,17 @@ function disposeActiveQueue() {
 
 function makeQueue(mine) {
   return createPlaybackQueue({
-    createAudio: (url) => new Audio(url),
-    createObjectUrl: (bytes) => URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })),
-    revokeObjectUrl: (url) => URL.revokeObjectURL(url),
+    createAudio: (url) => {
+      const el = new Audio(url);
+      meter.started(url, el);
+      return el;
+    },
+    createObjectUrl: (bytes) => {
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+      meter.add(url, bytes);
+      return url;
+    },
+    revokeObjectUrl: (url) => { meter.drop(url); URL.revokeObjectURL(url); },
     // Listening speed, read when each chunk STARTS (a mid-speech change applies from
     // the next chunk) — never a synthesis input.
     getPlaybackRate: () => speed,
@@ -204,6 +217,7 @@ window.ccTTS = {
   getSpeed: () => speed,
   getBackend: () => activeDevice,
   isSpeaking: () => speaking,
+  level: () => meter.level(), // 0 to 1, or null when it can't be read (the shark's glow, S81)
   onStatus: (cb) => { statusCb = cb; },
 };
 
