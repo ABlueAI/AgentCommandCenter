@@ -28,12 +28,12 @@ if (!report || !report.ok) {
   const o = report.out;
   assert(report.consoleErrors.length === 0, `no console errors (${JSON.stringify(report.consoleErrors)})`);
   assert(!o.said.some((s) => s.startsWith('error')) && o.said.includes('speaking') && o.said[o.said.length - 1] === 'idle', `the voice played and ended (${o.said.join(', ')})`);
-  for (const r of [o.one, o.two]) {
+  for (const [r, sentences] of [[o.one, 1], [o.two, 2]]) {
     // Moments, in the sound's own time: the silent part's middle, and the loudest frames.
     const silent = r.frames.filter((f) => f.at > 1.45 && f.at < 2.05);
     const loud = [...r.frames].sort((a, b) => b.voice - a.voice).slice(0, Math.max(2, Math.floor(r.frames.length / 10)));
     const levels = r.frames.map((f) => f.voice);
-    assert(r.sentences === 1 && r.rate === r.speed && r.frames.length >= 8, `${r.speed}x: one sentence, played at ${r.rate}x, seen over ${r.frames.length} frames`);
+    assert(r.sentences === sentences && r.rate === r.speed && r.frames.length >= 8, `${r.speed}x: ${sentences} sentence${sentences === 1 ? '' : 's'}, played at ${r.rate}x, seen over ${r.frames.length} frames`);
     assert(silent.length > 0 && silent.every((f) => f.voice < 0.1), `${r.speed}x: in the silent part the level is about 0 (${silent.map((f) => f.voice.toFixed(2)).join(', ')})`);
     assert(Math.max(...levels) > 0.5, `${r.speed}x: and it rises with the voice (to ${Math.max(...levels).toFixed(2)})`);
     if (r.speed === 1) {
@@ -42,7 +42,9 @@ if (!report || !report.ok) {
     }
     assert(r.after === 0, `${r.speed}x: the level is 0 once it has finished`);
   }
-  assert(o.before > 0.3 && o.stopped === 0, `Stop drops the level to 0 at once (from ${Number(o.before).toFixed(2)})`);
+  const second = o.two.frames.filter((f) => f.n === 2).map((f) => f.voice);
+  assert(Math.max(...second) > 0.5, `the second sentence has its own swell (to ${Math.max(...second).toFixed(2)})`);
+  assert(o.before > 0.3 && o.drawn === 0 && o.stopped === 0, `Stop ends the swell with the next frame (from ${Number(o.before).toFixed(2)})`);
 }
 process.stdout.write(`\nvoice-glow: ${passed} passed, ${failed} failed\n`);
 if (failed > 0) process.exit(1);

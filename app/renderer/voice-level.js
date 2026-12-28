@@ -8,12 +8,15 @@
 // A swell, not a flicker: speech changes loudness about 4 times a second, and a large bright shape
 // that flashes more than 3 times a second is a known risk (WCAG 2.3.1). So the level is averaged
 // over SMOOTH_S either side of the moment being heard, counted in listening time: at 2x speed it
-// covers twice the audio, and the glow is as calm as at 1x.
+// covers twice the audio, and the glow is as calm as at 1x. Very short sentences one after another
+// can still beat faster than that, so the level also never turns round within TURN_MS of its last
+// turn (createSwell): two turns make one flash, so three a second is the most there can be.
 //
 // Pure (no DOM); tested in plain node (voice-level.test.js).
 
 const STEP_S = 0.02;    // one loudness value per 20 ms of audio
 const SMOOTH_S = 0.2;   // the average reaches this far each way, in seconds as heard
+const TURN_MS = 170;    // more than a sixth of a second between two turns
 const QUIET = 0.04;     // under 4% of the sentence's loud parts counts as silence
 const HEADER = 44;      // wav-encode.js's header, before the samples
 
@@ -57,28 +60,51 @@ export function levelAt(track, seconds, rate = 1) {
   return weights > 0 ? sum / weights : 0;
 }
 
+// Follows the values it is given, but holds still instead of turning round too soon.
+export function createSwell() {
+  let shown = 0;
+  let way = 0;            // 1 rising, -1 falling
+  let turnedAt = -Infinity;
+  return (value, nowMs) => {
+    const next = Math.sign(value - shown);
+    if (next !== 0 && next !== way) {
+      if (nowMs - turnedAt < TURN_MS) return shown;
+      way = next;
+      turnedAt = nowMs;
+    }
+    shown = value;
+    return shown;
+  };
+}
+
 /**
  * Follows the sentences tts.js plays, by their object URL.
- * level() is 0 to 1 while a sentence plays, 0 between sentences and after the last one, and null
+ * level() is 0 to 1 while a sentence plays, sinks to 0 between sentences and after the last one, and is null
  * when a sentence is playing whose loudness could not be read (the shark then keeps its steady
  * glow). A sentence that can't be read is named through onError and still plays.
  */
-export function createVoiceMeter({ onError } = {}) {
+export function createVoiceMeter({ onError, now = () => performance.now() } = {}) {
   const tracks = new Map(); // url -> its levels
-  let playing = null;       // { el, track }
+  let playing = null;       // { url, el, track }
+  const swell = createSwell();
+  // The loudness being heard, before the limit on turns.
+  function heard() {
+    if (!playing || playing.el.paused || playing.el.ended) return 0;
+    const seconds = playing.el.currentTime;
+    if (!playing.track || !Number.isFinite(seconds)) return null;
+    const rate = playing.el.playbackRate;
+    return levelAt(playing.track, seconds, rate > 0 ? rate : 1);
+  }
   return {
     add(url, bytes) {
       try { tracks.set(url, wavLevels(bytes)); }
       catch (e) { if (onError) onError(String((e && e.message) || e)); }
     },
-    started(url, el) { playing = { el, track: tracks.get(url) || null }; },
-    drop(url) { tracks.delete(url); },
+    started(url, el) { playing = { url, el, track: tracks.get(url) || null }; },
+    drop(url) { tracks.delete(url); if (playing && playing.url === url) playing = null; },
     level() {
-      if (!playing || playing.el.paused || playing.el.ended) return 0;
-      const seconds = playing.el.currentTime;
-      if (!playing.track || !Number.isFinite(seconds)) return null;
-      const rate = playing.el.playbackRate;
-      return levelAt(playing.track, seconds, rate > 0 ? rate : 1);
+      const v = heard();
+      return v === null ? null : swell(v, now());
     },
   };
 }

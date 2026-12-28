@@ -5,7 +5,7 @@
 
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
-import { wavLevels, levelAt, createVoiceMeter } from './voice-level.js';
+import { wavLevels, levelAt, createSwell, createVoiceMeter } from './voice-level.js';
 import { encodeWavBytes } from './wav-encode.js';
 
 const require = createRequire(import.meta.url);
@@ -63,6 +63,27 @@ process.stdout.write('\na swell, not a flicker\n');
     for (const from of turns) most = Math.max(most, turns.filter((i) => i >= from && i < from + perSecond).length);
     return most / 2;
   };
+  // A list of very short sentences, each its own WAV with its own loudness, straight after another.
+  const joined = (len, speed, limit) => {
+    const all = speechLike(30, RATE);
+    const values = [];
+    const swell = limit ? createSwell() : (v) => v;
+    for (let k = 0; k < 12; k++) {
+      const from = Math.floor((k * 1.7 + 0.1) * RATE);
+      const t = wavLevels(wav(all.slice(from, from + Math.floor(len * RATE))));
+      for (let s = 0; s < len / speed; s += 1 / 30) values.push(swell(levelAt(t, s * speed, speed), (values.length * 1000) / 30));
+      values.push(swell(0, (values.length * 1000) / 30));
+    }
+    return flashes(values, 30);
+  };
+  for (const len of [0.3, 0.4, 0.6, 0.8]) for (const speed of [1, 2]) assert(joined(len, speed, true) <= 3, `sentences of ${len} s one after another at ${speed}x: at most three (${joined(len, speed, true)})`);
+  assert(joined(0.3, 2, false) > 3, `which the limit on turns is needed for (${joined(0.3, 2, false)} without it)`);
+  const wild = createSwell();
+  const flicker = Array.from({ length: 300 }, (_, i) => wild(i % 2, (i * 1000) / 60));
+  assert(flashes(flicker, 60) <= 3 && Math.max(...flicker) === 1, `even a level that jumps on every frame gives at most three (${flashes(flicker, 60)})`);
+  const calm = createSwell();
+  eq([0.2, 0.5, 0.9, 0.4, 0.1].map((v, i) => calm(v, i * 200)), [0.2, 0.5, 0.9, 0.4, 0.1], 'and an ordinary swell passes through unchanged');
+
   const track = wavLevels(wav(speechLike(30, RATE)));
   for (const speed of [0.5, 1, 1.5, 2]) {
     const heard = Array.from({ length: Math.floor((30 / speed) * 30) }, (_, f) => levelAt(track, (f / 30) * speed, speed));
@@ -77,7 +98,8 @@ process.stdout.write('\na swell, not a flicker\n');
 process.stdout.write('\nthe meter tts.js feeds\n');
 {
   const errors = [];
-  const m = createVoiceMeter({ onError: (r) => errors.push(r) });
+  let t = 0;
+  const m = createVoiceMeter({ onError: (r) => errors.push(r), now: () => { t += 1000; return t; } });
   eq(m.level(), 0, 'nothing has played: 0');
   m.add('u1', wav(tones(0, 0.5)));
   const el = { paused: false, ended: false, currentTime: 1.5, playbackRate: 1 };
@@ -89,6 +111,17 @@ process.stdout.write('\nthe meter tts.js feeds\n');
   eq(m.level(), 0, 'stopped: 0');
   el.paused = false; el.ended = true;
   eq(m.level(), 0, 'between sentences: 0');
+  // The next sentence is ready while this one still plays, as in every longer read.
+  el.ended = false;
+  m.add('next', wav(tones(0.5, 0)));
+  assert(m.level() > 0.9, 'a sentence that is ready early doesn\'t change the level of the one playing');
+  m.drop('u1');
+  eq(m.level(), 0, 'its sentence dropped: 0, and nothing of it is kept');
+  const nextEl = { paused: false, ended: false, currentTime: 1.5, playbackRate: 1 };
+  m.started('next', nextEl);
+  eq(m.level(), 0, 'the next sentence is read from its own loudness, not the last one\'s');
+  nextEl.currentTime = 0.5;
+  assert(m.level() > 0.9, 'and follows its own time');
   m.add('u2', new Uint8Array(44));
   eq(errors, ['no samples'], 'a sentence that can\'t be read is named, and nothing throws');
   m.started('u2', { paused: false, ended: false, currentTime: 0, playbackRate: 1 });
@@ -123,11 +156,13 @@ process.stdout.write('\nthe shark\'s clock asks for it\n');
   const broken = run(() => { throw new Error('boom'); });
   broken.clock.setState('speaking'); broken.clock.setVoiceLevel(0.6);
   eq([broken.frame(), broken.frame(), broken.clock.state().failed], [0.6, 0.6, false], 'a level that throws: the steady glow, and the shark keeps drawing');
-  assert(broken.logs.length === 1 && /voice-level-failed/.test(broken.logs[0]) && !/boom/.test(broken.logs[0]), 'logged once, with its fixed reason');
+  assert(broken.logs.length === 1 && /voice-level-failed: Error\)/.test(broken.logs[0]) && !/boom/.test(broken.logs[0]), 'logged once, with its fixed reason');
 }
 
-process.stdout.write('\nthe wiring in app.js\n');
+process.stdout.write('\nthe wiring in tts.js and app.js\n');
 {
+  const tts = readFileSync(new URL('./tts.js', import.meta.url), 'utf8');
+  assert(/revokeObjectUrl: \(url\) => \{ meter\.drop\(url\);/.test(tts), 'a sentence\'s loudness is dropped with its sound');
   const app = readFileSync(new URL('./app.js', import.meta.url), 'utf8');
   const start = app.slice(app.indexOf('window.ccSharkShape.createSharkClock({'));
   assert(/^[\s\S]{0,900}voiceLevel: sharkVoiceLevelNow,/.test(start), 'the shark\'s clock gets sharkVoiceLevelNow');

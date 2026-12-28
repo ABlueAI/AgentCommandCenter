@@ -133,9 +133,10 @@
       try {
         const v = d.voiceLevel();
         if (fin(v)) return Math.max(0, Math.min(1, v));
-      } catch {
-        // Logged once, not on every frame.
-        if (!st.voiceFailed) log('[shark] REFUSED: the voice level could not be read (voice-level-failed); the glow stays steady while Mako speaks\n');
+      } catch (e) {
+        // Logged once, not on every frame, with the error's class name only, never its message.
+        const kind = e && typeof e.name === 'string' && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : 'Error';
+        if (!st.voiceFailed) log(`[shark] REFUSED: the voice level could not be read (voice-level-failed: ${kind}); the glow stays steady while Mako speaks\n`);
         st.voiceFailed = true;
       }
       return st.voice;

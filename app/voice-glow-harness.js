@@ -64,25 +64,28 @@ async function inPage(shapeText, makeSound) {
     clock.setVoiceLevel(state === 'speaking' ? 0.6 : 0);
   });
   clock.start();
+  // The level sinks to 0 within the shortest time between two turns (voice-level.js TURN_MS).
+  const settled = async () => { await new Promise((r) => setTimeout(r, 200)); return window.ccTTS.level(); };
   const read = async (speed, text) => {
     frames = []; audios.length = 0;
     window.ccTTS.setSpeed(speed);
     await window.ccTTS.speak(text);
     const heard = frames.filter((f) => f.n > 0);
-    return { speed, sentences: audios.length, rate: audios[0] && audios[0].playbackRate, frames: heard, after: window.ccTTS.level() };
+    return { speed, sentences: audios.length, rate: audios[0] && audios[0].playbackRate, frames: heard, after: await settled() };
   };
   const one = await read(1, 'One made-up sentence.');
-  const two = await read(2, 'One made-up sentence.');
+  const two = await read(2, 'One made-up sentence. And then another one.');
   // Stop in the middle of a sentence.
   const reading = window.ccTTS.speak('One made-up sentence.');
   const until = performance.now() + 20000;
   while (!(window.ccTTS.level() > 0.3) && performance.now() < until) await new Promise((r) => setTimeout(r, 20));
   const before = window.ccTTS.level();
   window.ccTTS.stop();
-  const stopped = window.ccTTS.level();
+  const drawn = await new Promise((r) => { frames = []; const look = () => (frames.length ? r(frames[0].voice) : setTimeout(look, 10)); look(); });
+  const stopped = await settled();
   await reading;
   clock.pause(); shark.dispose();
-  return { one, two, before, stopped, said };
+  return { one, two, before, drawn, stopped, said };
 }
 
 function finish(payload) {

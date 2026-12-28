@@ -156,6 +156,8 @@ async function main() {
     if (state === 'idle') await shot('shark-reduced-motion-1230x992', l);
     out.still[state] = strip(l);
   }
+  // S81: the live voice level never reaches a still frame.
+  out.stillLoud = strip(await run(`(() => { window.__r.draw({ state: 'speaking', dt: 0, voice: 1, motion: false }); return window.__h.look(false); })()`));
 
   // Drag, wheel zoom and double-click reset, with real input; each asks for a frame (onView).
   const v0 = await run(`window.__h.views`);
