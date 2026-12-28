@@ -114,6 +114,14 @@ process.stdout.write('\nNode marks: receipt unreadable, no receipt, long run (V4
   eq(C.markWords(C.paneMarks(log.concat([ev(7, 40, { kind: 'state', pane_id: 'p-c', to: 'starting' })]), T0 + 41 * MIN).get('p-c')), [], 'a pane that starts again loses the last run\'s receipt mark');
   eq(C.markWords(C.paneMarks(log, T0 + 95 * MIN, T0 + 25 * MIN).get('p-b')), [], 'records from before this run (its start passed in) mark nothing');
   eq(C.markWords(C.paneMarks(log, T0 + 95 * MIN, T0 + 25 * MIN).get('p-c')), ['Receipt unreadable'], 'this run\'s records still mark');
+  // V7: a stall and a usage stop show on the node until the lane's next state or receipt.
+  const flagOf = (at, ...more) => C.markWords(C.paneMarks([ev(1, 0, { kind: 'state', pane_id: 'p-a', to: 'working' }), ev(2, 50, { kind: 'state', pane_id: 'p-a', to: 'stalled' }), ...more], T0 + at * MIN).get('p-a'));
+  eq(flagOf(60), ['Stalled'], 'a stalled lane says so');
+  eq(flagOf(95), ['Stalled', 'Long run'], 'a stall stops nothing: the 90 minutes go on');
+  eq(flagOf(60, ev(3, 55, { kind: 'state', pane_id: 'p-a', to: 'working' })), [], 'it goes once the lane works again');
+  eq(flagOf(95, ev(3, 55, { kind: 'state', pane_id: 'p-a', to: 'working' })), ['Long run'], 'and the run still counts from its start');
+  eq(flagOf(60, ev(3, 55, { kind: 'receipt', pane_id: 'p-a', receipt_state: 'ok' })), [], 'or once its report is in');
+  eq(flagOf(95, ev(3, 55, { kind: 'state', pane_id: 'p-a', to: 'waiting_for_reset' })), ['Waiting for reset'], 'a usage stop is not a stall or a long run');
   const stay = C.paneMarks([ev(1, 0, { kind: 'state', pane_id: 'p-a', to: 'working' }), ev(2, 50, { kind: 'state', pane_id: 'p-a', to: 'working' })], T0 + 91 * MIN);
   eq(C.markWords(stay.get('p-a')), ['Long run'], 'a repeated working report keeps the run\'s first start');
 

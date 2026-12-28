@@ -195,7 +195,7 @@ process.stdout.write('\nThe whole-log pane summary keeps node marks past the tai
   // The fold gives the same marks as the whole log for any order of events (a seeded walk).
   let seed = 7;
   const rand = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
-  const states = ['starting', 'working', 'needs_you', 'turn_ended', 'paused', 'stalled', 'gone'];
+  const states = ['starting', 'working', 'needs_you', 'turn_ended', 'paused', 'stalled', 'waiting_for_reset', 'gone'];
   let allSame = true;
   for (let trial = 0; trial < 200; trial += 1) {
     const recs = [];

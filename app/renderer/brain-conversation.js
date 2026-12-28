@@ -8,7 +8,8 @@
 //     refusals and Pause all / Resume all lines. A record this module can't read is counted and
 //     shown as one "couldn't be read" line, never dropped silently;
 //   * the per-pane marks the stage shows on a node: "receipt unreadable", "no receipt" (V4a) and
-//     "long run" (V4d: working for 90 minutes or more; a warning, it stops nothing);
+//     "long run" (V4d: working for 90 minutes or more; a warning, it stops nothing), "stalled" and
+//     "waiting for reset" (V7);
 //   * the plan card model from propose_plan's call and answer (V3): one row per lane, the lane
 //     check, the agent count, "runs after" notes, and Blocked lanes with their reason;
 //   * what the card's buttons ask for: start and start all become start_pane calls (never more
@@ -176,12 +177,14 @@
     // a pane: pane ids restart with every launch, so an earlier run's mark is not this pane's.
     const thisRun = (e) => typeof since !== 'number' || timeOf(e.at) >= since;
     const marks = new Map();
-    const get = (id) => { if (!marks.has(id)) marks.set(id, { receipt: null, longRun: false, workingSince: null }); return marks.get(id); };
+    const get = (id) => { if (!marks.has(id)) marks.set(id, { receipt: null, longRun: false, workingSince: null, flag: null }); return marks.get(id); };
     for (const e of events) {
       if (!isId(e.pane_id) || !thisRun(e)) continue;
-      if (e.kind === 'receipt' && ['ok', 'unreadable', 'none'].includes(e.receipt_state)) get(e.pane_id).receipt = e.receipt_state;
+      if (e.kind === 'receipt' && ['ok', 'unreadable', 'none'].includes(e.receipt_state)) Object.assign(get(e.pane_id), { receipt: e.receipt_state, flag: null });
       if (e.kind === 'state' && PANE_STATES.includes(e.to)) {
         const m = get(e.pane_id);
+        m.flag = e.to === 'stalled' || e.to === 'waiting_for_reset' ? e.to : null;
+        if (e.to === 'stalled') continue; // V7: it stops nothing, so the working run goes on
         if (e.to === 'starting') m.receipt = null; // a pane that starts has no mark yet
         // A new turn starts: the last turn's receipt no longer describes this one.
         if (e.to === 'working' && m.workingSince === null) m.receipt = null;
@@ -197,6 +200,8 @@
   function markWords(mark) {
     if (!mark) return [];
     const out = [];
+    if (mark.flag === 'stalled') out.push('Stalled');
+    if (mark.flag === 'waiting_for_reset') out.push('Waiting for reset');
     if (mark.receipt === 'unreadable') out.push('Receipt unreadable');
     if (mark.receipt === 'none') out.push('No receipt');
     if (mark.longRun) out.push('Long run');

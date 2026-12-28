@@ -76,7 +76,7 @@ const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const contracts = require('./contracts');
 const policy = require('./dispatch-policy');
 const { SendError } = require('./send-path');
-const { createLaneWatch } = require('./lane-watch');
+const { createLaneWatch, MAX_REBRIEFS } = require('./lane-watch');
 const spotlight = require('../spotlight');
 const buildModeLib = require('../build-mode');
 const labels = require('./trust-labels');
@@ -918,8 +918,31 @@ function createDispatchCore(deps) {
   // The adapter's receipt answer (receipt_state) as the lane watch reads it (state).
   const asWatched = (r) => ({ state: r && r.receipt_state, receipt: r && r.receipt, reason: r && r.reason, why: r && r.why });
 
-  // A lane-watch signal reaches Blue: the brain tab (onEvent), and, for a lane that failed twice,
-  // a state record in the event log, so the red node survives a restart.
+  // V7: a stall or a usage stop, written to the event log as the lane's state, because the brain tab
+  // draws a lane from the log alone. A lane already waiting on Blue (stopped, held or failed twice)
+  // keeps that state. Returns why it wasn't written, or null.
+  const flagged = new Set(); // panes whose last state written here is a stall or a usage stop
+  const flaggable = (id) => !stopped.has(id) && !heldLanes.has(id) && !((watch.view(id) || {}).failures > MAX_REBRIEFS);
+  function flag(sig) {
+    const p = panes.get(sig.pane_id);
+    if (!p) return 'no lane owns this pane';
+    if (!flaggable(p.pane_id)) return null;
+    const stall = sig.type === 'failed_tries';
+    const why = record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: p.pane_id, to: stall ? 'stalled' : 'waiting_for_reset',
+      reason: stall ? `${sig.tries} failed tries in a row` : `back ${resetWords(sig.reset_at)}` });
+    if (!why) flagged.add(p.pane_id);
+    return why;
+  }
+  // "at 13:05" in the PC's time, with the day when it isn't today (a weekly limit).
+  function resetWords(iso) {
+    const w = new Date(iso);
+    const two = (n) => String(n).padStart(2, '0');
+    const day = w.toDateString() === now().toDateString() ? '' : ` on ${w.getFullYear()}-${two(w.getMonth() + 1)}-${two(w.getDate())}`;
+    return `at ${two(w.getHours())}:${two(w.getMinutes())}${day}`;
+  }
+
+  // A lane-watch signal reaches Blue: the brain tab (onEvent), and, for a lane that failed twice, a
+  // stall or a usage stop, a state record in the event log, so it shows and survives a restart.
   function signal(sig) {
     if (!sig) return;
     if (sig.type === 'rebrief_allowed' || sig.type === 'lane_failed') failTicks.set(sig.pane_id, ++tick);
@@ -930,6 +953,10 @@ function createDispatchCore(deps) {
       const why = p ? record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: sig.pane_id, to: 'needs_you',
         reason: sliceWhole(`lane failed twice, no third brief: ${sig.reason}`, 300) }) : 'no lane owns this pane';
       if (why) sig = { ...sig, problems: [`lane failure not recorded: ${why}`] };
+    }
+    if (sig.type === 'failed_tries' || sig.type === 'waiting_for_reset') {
+      const why = flag(sig);
+      if (why) sig = { ...sig, problems: [`lane state not recorded: ${why}`] };
     }
     onEvent(sig);
   }
@@ -1063,6 +1090,12 @@ function createDispatchCore(deps) {
       if (!panes.has(paneId)) return null;
       const sig = watch.onToolResult(paneId, ok === true);
       signal(sig);
+      // The lane got past its stall or its usage stop: it doesn't stay red.
+      if (ok === true && flagged.delete(paneId) && flaggable(paneId)) {
+        const p = panes.get(paneId);
+        const why = record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: paneId, to: 'working' });
+        if (why) onEvent({ type: 'warning', pane_id: paneId, warnings: [`lane state not recorded: ${why}`] });
+      }
       return sig;
     },
     // S78 (V7): a usage stop with its reset time: the node shows "waiting for reset at HH:MM".
