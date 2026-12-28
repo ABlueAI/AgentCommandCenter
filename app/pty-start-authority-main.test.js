@@ -313,8 +313,16 @@ process.exitCode = 1;
     return ptyStart(goodEvent, { cwd: REPO, cols: 80, rows: 24, ...fields }, reservation?.id);
   };
   const shell = await startShell();
-  assert(shell.ok && JSON.stringify(record.spawnArgs.at(-1).args) === JSON.stringify(['-NoLogo', '-NoProfile']),
+  assert(shell.ok && JSON.stringify(record.spawnArgs.at(-1).args) === JSON.stringify(['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'RemoteSigned']),
     '#262: PowerShell receives only the fixed default start-up options');
+  {
+    // S96, issue #756: every pane main starts has Mako's claude wrapper first on its own PATH.
+    const { WRAPPER_DIR } = require('./claude-wrapper');
+    const env = record.spawnArgs.at(-1).env;
+    const name = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+    assert(env[name].split(path.delimiter)[0] === WRAPPER_DIR, 'S96: a shell pane finds the claude wrapper first');
+    assert(!String(process.env.PATH).split(path.delimiter).includes(WRAPPER_DIR), "S96: Mako's own PATH is unchanged");
+  }
 
   section('pane status off: said at startup, and a refused pane says why (BLUE-CHECKLIST.md step 55)');
   {
