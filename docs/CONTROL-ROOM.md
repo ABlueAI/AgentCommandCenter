@@ -60,8 +60,10 @@ No PC check (D-095, AGENTS.md "PC checks"): Pause all and Interrupt only request
 nothing, so a failure would show in normal use and can be fixed afterwards. Windows CI runs the real
 renderer (`app/shell-nav-app-integration.test.js`) with main stubbed and counts writes, starts and
 kills at the IPC boundary; `app/renderer/launch-dialogs.test.js` checks that every launch and resume
-path refuses while paused. They can't show the toast, the taskbar dot, F8 against a live terminal,
-or an Esc reaching a real Claude pane.
+path refuses while paused. They can't show the toast, the taskbar dot or F8 against a live terminal.
+`app/e2e/real-claude-stop.js` (S74) clicks Pause all, and Deny on the permission card, against a real
+Claude Code with a made-up service: the answer or the command it was busy with stops, and it answers
+again after Resume all. Interrupt sends the same Esc and isn't clicked there.
 
 A pane's status after a restart is covered by `app/pane-status/control-room-restart.test.js`. It
 runs the real pane-status controller twice on the same folders, after a clean quit and after a run
