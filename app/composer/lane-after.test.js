@@ -243,6 +243,52 @@ async function main() {
     await m.after.tick();
     assert(m.last().reason === why && m.starts.length === 0, 'and new work brings back what the core last found');
 
+    // The core's match counts here too, whatever this file found itself.
+    const g = rig();
+    const id6 = await g.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    const a6 = await g.start(id6, 'a');
+    g.claims.set(a6, MIS);
+    g.end(a6, receiptText('done'));
+    await g.after.tick();
+    assert(g.last().reason === why, 'a mismatch this file found itself');
+    g.after.onEvent({ type: 'claim_check', pane_id: a6, claim_check: { state: 'match' } });
+    g.claims.set(a6, NOT);
+    await g.after.tick();
+    assert(running(g, 'b'), 'is lifted by the core\'s match, at once');
+
+    // Silence after new work: the core's last result stands, whichever it was.
+    for (const [how, seenWorking, closed] of [['seen', true, false], ['not seen by any tick', false, false], ['seen, in a pane that then closed', true, true]]) {
+      const k = rig();
+      const idk = await k.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+      const ak = await k.start(idk, 'a');
+      k.end(ak, receiptText('done'));
+      k.claims.set(ak, NOT);
+      k.after.onEvent({ type: 'claim_check', pane_id: ak, claim_check: MIS });
+      await k.after.tick();
+      k.after.onEvent({ type: 'claim_check', pane_id: ak, claim_check: NOT });
+      await k.after.tick();
+      const heldFirst = k.last().reason === why && k.starts.length === 0;
+      if (seenWorking) { k.live.get(ak).state = 'working'; await k.after.tick(); }
+      k.end(ak, receiptText('done'), closed ? 'gone' : 'turn_ended');
+      await k.after.tick();
+      assert(heldFirst && running(k, 'b'), `new work lifts it when the core's last check could not run (${how})`);
+    }
+    {
+      const k = rig();
+      const idk = await k.plan([LANE('a'), LANE('x'), LANE('b', { after: ['a', 'x'] })]);
+      const ak = await k.start(idk, 'a');
+      const xk = await k.start(idk, 'x');
+      k.end(ak, receiptText('done'));
+      k.after.onEvent({ type: 'claim_check', pane_id: ak, claim_check: MIS });
+      await k.after.tick();
+      assert(k.last().reason === 'x has not finished', 'lifted by a check here that matches');
+      k.claims.set(ak, NOT);
+      k.end(ak, receiptText('done'));
+      k.end(xk, receiptText('done'));
+      await k.after.tick();
+      assert(k.last().reason === why && k.starts.length === 0, 'but only for that turn, also when no tick saw the next one');
+    }
+
     // It arrives while the lanes are looked at once more, right before the start.
     let a3 = null;
     const l = rig({ deps: { isPaused: () => { l.after.onEvent({ type: 'claim_check', pane_id: a3, claim_check: MIS }); return false; } } });

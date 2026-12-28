@@ -207,7 +207,7 @@ in the app calls it yet.
   claim check found no mismatch (one that couldn't check is named in `not_checked`, and holds nothing),
   and the lane is neither held nor stopped, looked at again right before the start. A mismatch, found
   here or by the core's own `claim_check` event, is lifted only by a check that matches or by new work in that lane
-  (one the core found, by the core's next result after that work). A failed lane, or one with no readable receipt, gives
+  (after which the core's last result stands, since it sends no event for the same one twice). A failed lane, or one with no readable receipt, gives
   `not_started` with the reason; a retry that ends done frees it.
 - The start is the dispatch core's own `start_pane`, with every check: Tier 1 starts by itself, Tier 2
   waits for "start", Tier 3 for the phrase (the app calls `poke(plan, lane)` once it is typed), and Pause

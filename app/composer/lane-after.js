@@ -24,8 +24,7 @@
 // a done one until the pane's state changes, any other for REREAD_MS. A pane seen closed is read once
 // more: it may have worked again unseen before it closed. A mismatch found once is lifted only by a check
 // that matches or by new work, never by a check that could not run. The core reads receipts too, so a
-// mismatch it found counts the same; it sends no second event for the same result, so that one is lifted
-// only by the core's next result after new work, or, until the pane works again, by a check that matches. Held, stopped, a mismatch
+// mismatch or a match it found counts the same (coreBad says how its silence is read). Held, stopped, a mismatch
 // and the turn itself are looked at again right before the start.
 // Reasons are fixed text and lane ids, never a worker's words.
 //
@@ -77,7 +76,8 @@ function createLaneAfter(deps) {
   const reading = new Map(); // pane_id -> { turn, p }: a receipt read under way
   const work = new Map(); // pane_id -> how often it was seen at work
   const mismatched = new Map(); // pane_id -> the turn whose claims did not match, until a match or new work
-  const coreFound = new Map(); // pane_id -> { work, lifted }: a mismatch the core reported; how much work was seen by then, and when a check here matched
+  const coreFound = new Map(); // pane_id -> { last, work, turn, lifted }: a mismatch the core reported; its last result since, the work
+  //                             seen by then, the turn it is about, and the turn a check here matched
   const verdicts = new Map(); // pane_id -> { turn, at, v }: the last receipt judged
 
   const fault = (what, e) => { try { d.log(`[composer] lane-after: ${what} (${sliceWhole(String((e && (e.stack || e.message)) || e), 400)})`); } catch { /* the reason on the card still says it */ } };
@@ -125,14 +125,25 @@ function createLaneAfter(deps) {
     else if (ev.type === 'claim_check' && ev.claim_check) coreChecked(ev.pane_id, ev.claim_check.state);
   }
 
-  // A check here that matched lifts the core's mismatch until the pane works again.
-  const coreBad = (id) => { const f = coreFound.get(id); return !!f && f.lifted !== (work.get(id) || 0); };
+  // Does a mismatch the core reported still hold in this turn? The core says nothing when its result stays
+  // the same, so after new work its last result stands: another mismatch, or a check that could not run.
+  // The event names no turn: it is about the one the pane is next seen in.
+  function coreBad(id, turn) {
+    const f = coreFound.get(id);
+    if (!f) return false;
+    if (f.turn === null) f.turn = turn;
+    const later = (t) => turn !== 'gone' && turn !== t; // a closed pane is no new turn
+    if (f.last !== 'mismatch' && (later(f.turn) || (work.get(id) || 0) !== f.work)) { coreFound.delete(id); return false; }
+    return f.lifted === null || later(f.lifted);
+  }
   // The core's own claim check of a pane. What was judged before it is judged again.
   function coreChecked(id, state) {
     const found = coreFound.get(id);
-    if (state === 'mismatch') coreFound.set(id, { work: work.get(id) || 0, lifted: null });
-    else if (found && (state === 'match' || (work.get(id) || 0) !== found.work)) coreFound.delete(id);
-    else return;
+    if (state === 'mismatch') coreFound.set(id, { last: state, work: work.get(id) || 0, turn: null, lifted: null });
+    else if (state === 'match') { coreFound.delete(id); mismatched.delete(id); } else if (found) {
+      if ((work.get(id) || 0) !== found.work) coreFound.delete(id);
+      else found.last = state;
+    }
     verdicts.delete(id);
   }
 
@@ -176,7 +187,7 @@ function createLaneAfter(deps) {
     // A later ended turn is new work, seen or not; a closed pane is not.
     const bad = () => {
       if (mismatched.has(id) && turn !== 'gone' && mismatched.get(id) !== turn) mismatched.delete(id);
-      return mismatched.has(id) || coreBad(id);
+      return mismatched.has(id) || coreBad(id, turn);
     };
     const slow = (e) => { if (!e || !e.slow) throw e; return bad() ? noMatch(laneId) : not('not_yet', `the report of ${laneId} is still being checked`); };
     let read = reading.get(id);
@@ -206,7 +217,7 @@ function createLaneAfter(deps) {
       if (v.mismatch) mismatched.set(id, turn);
       else if (v.checked) {
         mismatched.delete(id);
-        if (found && coreFound.get(id) === found) found.lifted = w; // not one that arrived during the read
+        if (found && coreFound.get(id) === found) found.lifted = turn; // not one that arrived during the read
       }
     }
     return v;
@@ -245,7 +256,7 @@ function createLaneAfter(deps) {
     for (const [i, s] of seen.entries()) {
       const flag = flagged(s.lane, s.pane);
       if (flag) return not('blocked', flag);
-      if (coreBad(s.pane)) return noMatch(s.lane);
+      if (coreBad(s.pane, s.turn)) return noMatch(s.lane);
       if (turns[i] !== s.turn) return not('not_yet', `${s.lane} changed just now; Mako looks again`);
     }
     return null;
