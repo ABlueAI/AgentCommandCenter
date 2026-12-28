@@ -1821,6 +1821,72 @@ function await_(...fns) { steps.push(...fns); }
     const css2 = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
     assert(/\.mk-usage-fill\.mk-usage-warn\s*\{[^}]*--mk-status-needs/.test(css2), 'a warning bar uses the needs-you colour');
   }
+  // S18 (brief 4.1 item 4): the work-flow strip's boxes are links that list their tasks.
+  process.stdout.write('\nDOM: the work-flow strip lists each box\'s tasks in the right panel\n');
+  {
+    const hostW = new Node('div');
+    const sW = B.createBrainStage({ doc, host: hostW, now: () => NOW, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    sW.update([
+      pane('q1', 'idle', { title: 'Queued one' }),
+      pane('q2', 'unknown', { title: 'Status not read' }),
+      pane('w1', 'working', { title: 'Build it' }),
+      pane('h1', 'working', { title: 'Held one', held: true }),
+      pane('a1', 'attention', { title: 'Pick a store', lines: QUESTION_LINES, statusSince: NOW - 9 * MIN }),
+      pane('e1', 'turn ended', { title: 'Finished one' }),
+      pane('x1', 'exited', { title: 'Gone' }),
+    ]);
+    const box = (id) => byId(hostW, 'makoFlowStrip').children.filter((n) => n.attrs['data-flow'] === id)[0];
+    const right = () => byId(hostW, 'makoBrainRight');
+    const listed = () => (byId(hostW, 'makoFlowList') || new Node('div')).all((n) => n.attrs['data-task']).map((n) => n.attrs['data-task']);
+    eq(['inbox', 'running', 'output'].map((id) => box(id).tagName), ['BUTTON', 'BUTTON', 'BUTTON'], 'each strip box is a button (a link Blue can click or Tab to)');
+    eq(['inbox', 'running', 'output'].map((id) => box(id).textContent), ['Inbox–Plan not read', 'Running3', 'Output1'], 'the counts: the plan\'s ready rows (not read yet here); working, held and waiting on you; finished (an exited pane in none)');
+    assert(/^Running: 3 tasks\. Click to list them/.test(box('running').getAttribute('title')), 'its hover line says what a click does');
+    box('running').click();
+    eq(listed(), ['a1', 'h1', 'w1'], 'Running lists its three tasks: waiting on you first, then held, then working');
+    eq(box('running').getAttribute('aria-pressed'), 'true', 'and the box shows it is open');
+    assert(right().textContent.startsWith('Running · 3'), 'the panel is headed with the box and its count');
+    eq(byId(hostW, 'makoRightNow'), null, 'Right now gives way to the list');
+    box('inbox').click();
+    eq(listed(), ['q1', 'q2'], 'Inbox lists the queued panes, the unread one included');
+    // The Inbox counts the plan's ready rows (#1022), so its list names them first (#1024 with it).
+    assert(right().textContent.startsWith('Inbox · –Plan not read') && right().textContent.includes('Queued panes · 2'), 'with the plan not read, the list says so, then counts the queued panes under their own heading');
+    sW.setRight({ ok: true, brief: { state: 'none', days: 7 }, merges: { ok: true, total: 0, items: [], sources: {} }, plan: { ok: true, at: new Date(NOW).toISOString(), total: 3, items: [{ id: 'S24', title: 'Watcher' }, { id: 'S98', title: 'Star map' }] } });
+    sW.update([pane('q1', 'idle', { title: 'Queued one' }), pane('q2', 'unknown', { title: 'Status not read' }), pane('e1', 'turn ended', { title: 'Finished one' })]);
+    eq([box('inbox').textContent, byId(hostW, 'makoFlowPlan').children.map((n) => n.textContent)], ['Inbox3Ready to start: S24, S98 and 1 more', ['S24: Watcher', 'S98: Star map', 'and 1 more']], 'the box and its list count the same plan rows, and the list says how many it can\'t name');
+    eq(listed(), ['q1', 'q2'], 'with the queued panes still under them');
+    eq([box('inbox').getAttribute('aria-pressed'), box('running').getAttribute('aria-pressed')], ['true', 'false'], 'one box open at a time');
+    box('output').click();
+    eq(listed(), ['e1'], 'Output lists the finished pane');
+    // The counts and the lists agree as the panes change.
+    sW.update([pane('w1', 'working', { title: 'Build it' })]);
+    eq([box('output').textContent, listed().length], ['Output0', 0], 'a refresh redraws the open list with the count');
+    assert(right().textContent.includes('No finished panes right now.'), 'an empty box says so, never a blank panel');
+    box('output').click();
+    assert(byId(hostW, 'makoRightNow') !== null && box('output').getAttribute('aria-pressed') === 'false', 'a second click on the open box goes back to Right now');
+    box('running').click();
+    right().all((n) => n.attrs['data-task'] === 'w1')[0].click();
+    eq(right().children[0] && right().children[0].getAttribute('data-state'), 'working', 'a task in the list opens its In-focus card');
+    eq(box('running').getAttribute('aria-pressed'), 'false', 'while the card covers the list, the box no longer shows as open');
+    box('running').click();
+    eq([listed(), sW.state().focusId], [['w1'], null], 'a click on that box brings its list back (not Right now)');
+    right().all((n) => n.attrs['data-task'] === 'w1')[0].click();
+    box('output').click();
+    eq([byId(hostW, 'makoFlowList') && byId(hostW, 'makoFlowList').attrs['data-flow'], sW.state().focusId], ['output', null], 'a click on another box while a card is open shows that box\'s list');
+    box('running').click();
+    right().all((n) => n.attrs['data-task'] === 'w1')[0].click();
+    right().children[0].all((n) => n.attrs['data-action'] === 'backToRightNow')[0].click();
+    assert(byId(hostW, 'makoRightNow') !== null && box('running').getAttribute('aria-pressed') === 'false', 'Back to Right now on that card goes to Right now, not the list');
+    box('running').click();
+    box('running').focused = false;
+    right().all((n) => n.attrs['data-action'] === 'flowBack')[0].click();
+    assert(byId(hostW, 'makoRightNow') !== null, 'the list\'s own Back to Right now goes back');
+    eq(box('running').focused, true, 'and keyboard focus goes back to the box that was open');
+    eq(hostW.all((n) => n.tagName === 'BUTTON' && n.attrs['data-flow']).length, 3, 'the strip still has exactly its three boxes');
+  }
+  {
+    const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
+    assert(/button\.mk-flow-item:focus-visible\s*\{[^}]*outline:/.test(css), 'a strip box shows keyboard focus');
+  }
   process.stdout.write('\nissue #873: with a measured stage, a row is packed inside it and its lines end on the nodes\n');
   {
     // Sizes as the browser would give them: a 526 x 404 stage field (1280 wide, right panel open)

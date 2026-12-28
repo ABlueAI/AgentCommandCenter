@@ -554,6 +554,15 @@
     return scored.sort((a, b) => b.score - a.score).map((x) => x.t);
   }
 
+  // The work-flow strip's three boxes (brief 4.1 item 4) and the node states each one holds:
+  // the same split the strip counted before it became links (queued; waiting on Blue or working;
+  // finished).
+  const FLOW_BOXES = Object.freeze({
+    inbox: Object.freeze({ label: 'Inbox', states: Object.freeze(['idle']), what: 'Panes queued or not started yet.', empty: 'No queued panes right now.' }),
+    running: Object.freeze({ label: 'Running', states: Object.freeze(['needs', 'held', 'working']), what: 'Panes working, and panes waiting on you.', empty: 'No pane is working or waiting on you.' }),
+    output: Object.freeze({ label: 'Output', states: Object.freeze(['ended']), what: 'Panes whose turn has finished.', empty: 'No finished panes right now.' }),
+  });
+
   // The counts line and the work-flow strip (brief 4.1).
   function counts(tasks) {
     const live = orderTasks(tasks);
@@ -1008,6 +1017,7 @@
       usage: null, // S18: Right now's usage bars, usageRows' answer (setUsage, from S11's usage read)
       briefOpen: false, mergesOpen: false, readyOpen: false, // S18: the "show the rest" toggles, kept across redraws
       activity: [], read: false, // S18: the Activity list's entries (activityChanges), after the first read
+      flowView: null, // S18: the work-flow strip box whose tasks the right panel lists (FLOW_BOXES)
       // S18: Peek (drawPeek): the task it shows, its last read, its log-once flag, and "show the newest line".
       peekId: null, peekAt: null, peekLogged: false, peekPin: false,
     };
@@ -1093,18 +1103,24 @@
     // Work-flow strip
     const strip = h(doc, 'nav', 'mk-flow-strip', null, { id: 'makoFlowStrip', 'aria-label': 'Work flow' });
     const flow = {};
-    const flowItems = {};
-    for (const [id, label] of [['inbox', 'Inbox'], ['running', 'Running'], ['output', 'Output']]) {
-      const b = h(doc, 'div', 'mk-flow-item', null, { 'data-flow': id });
-      b.appendChild(h(doc, 'p', 'mk-overline', label));
-      flow[id] = h(doc, 'p', 'mk-numeral', '0');
+    const flowBtn = {};
+    // S18 (brief 4.1 item 4): each box is a link: a click lists its tasks in the right panel, a
+    // second click (or Back to Right now) goes back. The counts and the lists come from the same
+    // filter (FLOW_BOXES), so a box never counts a task its list leaves out. The Inbox counts the
+    // plan's rows ready to start (inboxWords); its list names those rows, then the queued panes.
+    for (const id of Object.keys(FLOW_BOXES)) {
+      const b = h(doc, 'button', 'mk-flow-item', null, { type: 'button', 'data-flow': id, 'aria-pressed': 'false', 'aria-controls': 'makoBrainRight' });
+      b.appendChild(h(doc, 'span', 'mk-overline', FLOW_BOXES[id].label));
+      flow[id] = h(doc, 'span', 'mk-numeral', '0');
       b.appendChild(flow[id]);
-      flowItems[id] = b;
+      // An open box whose list an In-focus card covers counts as closed: a click brings the list back.
+      b.addEventListener('click', () => { st.flowView = flowShown() === id ? null : id; st.focusId = null; render(); });
+      flowBtn[id] = b;
       strip.appendChild(b);
     }
     // S18: Inbox is the plan's rows ready to start (brief 4.1 item 4), named under the count.
-    const inboxNote = h(doc, 'p', 'mk-meta mk-flow-note', 'Plan not read', { id: 'makoInboxNote' });
-    flowItems.inbox.appendChild(inboxNote);
+    const inboxNote = h(doc, 'span', 'mk-meta mk-flow-note', 'Plan not read', { id: 'makoInboxNote' });
+    flowBtn.inbox.appendChild(inboxNote);
 
     // Conversation and message box
     const convo = h(doc, 'section', 'mk-convo', null, { id: 'makoConvo', 'aria-label': 'Conversation' });
@@ -1148,6 +1164,8 @@
     }
 
     function taskById(id) { return st.tasks.find((t) => t.id === id) || null; }
+    // The box whose list the right panel shows now: none while an In-focus card covers it.
+    function flowShown() { return st.flowView && FLOW_BOXES[st.flowView] && !(st.focusId && taskById(st.focusId)) ? st.flowView : null; }
 
     // The one path from a card to a pane: checked against the prompt on screen at click time,
     // and only a digit the menu offered or Esc goes out.
@@ -1363,9 +1381,9 @@
             interrupt: (_t, _a, e) => (isBlueClick(e) ? act('interrupt', task.id, '') : refuseNotBlue('interrupt')),
             openPane: () => openPane(task.id),
             terminal: () => openPane(task.id),
+            backToRightNow: () => { st.focusId = null; st.flowView = null; render(); },
             // S18: Peek reads the pane now (readPane), shows its last lines, and sends nothing.
             peek: () => { st.peekId = st.peekId === task.id ? null : task.id; st.peekLogged = false; st.peekPin = true; render(); },
-            backToRightNow: () => { st.focusId = null; render(); },
             // S18: Open PR, only when the app gives the bridge (else the card shows it disabled).
             ...(typeof d.onOpenPr === 'function' ? { openPr: (_t, _a, e) => openPr(task.id, e) } : {}),
           });
@@ -1378,6 +1396,7 @@
         return;
       }
       if (st.focusId && !task) st.focusId = null;
+      if (st.flowView && FLOW_BOXES[st.flowView]) { drawFlow(st.flowView); return; }
       if (drawCategory()) return;
       const c = counts(st.tasks);
       right.appendChild(h(doc, 'p', 'mk-overline', 'Right now'));
@@ -1459,6 +1478,38 @@
       }
       const earlier = entries.length - shown.length;
       if (earlier > 0) list.appendChild(h(doc, 'li', 'mk-meta', `and ${earlier} earlier change${earlier === 1 ? '' : 's'} (the last ${ACTIVITY_KEPT} are kept until Mako restarts).`));
+    }
+
+    // S18: a work-flow strip box's tasks, most urgent first, each opening In focus.
+    function drawFlow(id) {
+      const box = FLOW_BOXES[id];
+      const list = orderTasks(st.tasks).filter((t) => box.states.includes(t.state));
+      if (id === 'inbox') {
+        // The rows the box counts (at most those the read lists; the rest are counted), then the panes.
+        const plan = st.right && st.right.plan;
+        const words = inboxWords(plan);
+        right.appendChild(h(doc, 'p', 'mk-overline', `${box.label} · ${words.count}`));
+        const rows = plan && plan.ok ? plan.items : [];
+        right.appendChild(h(doc, 'p', words.error ? 'mk-meta mk-shark-error' : 'mk-meta', rows.length ? 'Plan rows ready to start.' : words.note));
+        const planList = h(doc, 'div', 'mk-flow-list', null, { id: 'makoFlowPlan' });
+        for (const it of rows) planList.appendChild(h(doc, 'p', 'mk-meta', `${it.id}: ${it.title}`, { 'data-row': it.id }));
+        if (rows.length && plan.total > rows.length) planList.appendChild(h(doc, 'p', 'mk-meta', `and ${plan.total - rows.length} more`));
+        right.appendChild(planList);
+      }
+      right.appendChild(h(doc, 'p', 'mk-overline', `${id === 'inbox' ? 'Queued panes' : box.label} · ${list.length}`));
+      right.appendChild(h(doc, 'p', 'mk-meta', box.what));
+      const ul = h(doc, 'div', 'mk-flow-list', null, { id: 'makoFlowList', 'data-flow': id });
+      if (!list.length) ul.appendChild(h(doc, 'p', 'mk-meta', box.empty));
+      for (const t of list) {
+        const b = h(doc, 'button', 'mk-side-item', `${t.title} · ${t.word} · ${t.waitingMin} min`, { type: 'button', 'data-task': t.id, 'data-state': t.state });
+        b.addEventListener('click', () => { st.focusId = t.id; render(); });
+        ul.appendChild(b);
+      }
+      right.appendChild(ul);
+      const back = h(doc, 'button', 'mk-btn', 'Back to Right now', { type: 'button', 'data-action': 'flowBack' });
+      // Keyboard focus goes back to the box that was open, not to the top of the page.
+      back.addEventListener('click', () => { const was = st.flowView; st.flowView = null; render(); if (flowBtn[was]) flowBtn[was].focus(); });
+      right.appendChild(back);
     }
 
     /**
@@ -1775,9 +1826,14 @@
       flow.inbox.textContent = inbox.count;
       inboxNote.textContent = inbox.note;
       inboxNote.className = inbox.error ? 'mk-meta mk-flow-note mk-shark-error' : 'mk-meta mk-flow-note';
-      flowItems.inbox.setAttribute('title', inbox.title);
-      flow.running.textContent = String(c.onAgents + c.waiting);
-      flow.output.textContent = String(c.ready);
+      flowBtn.inbox.setAttribute('title', inbox.title);
+      for (const id of Object.keys(FLOW_BOXES)) {
+        flowBtn[id].setAttribute('aria-pressed', flowShown() === id ? 'true' : 'false');
+        if (id === 'inbox') continue; // its count, note and hover are the plan's, above
+        const n = st.tasks.filter((x) => FLOW_BOXES[id].states.includes(x.state)).length;
+        flow[id].textContent = String(n);
+        flowBtn[id].setAttribute('title', `${FLOW_BOXES[id].label}: ${n} ${n === 1 ? 'task' : 'tasks'}. Click to list ${n === 1 ? 'it' : 'them'} in the right panel.`);
+      }
 
       // Nodes, and the lines from the shark to them (brief 4.2; pending Blue's visual check,
       // question 3): solid faint blue = tracking, dashed red = waiting on Blue, none = queued.
