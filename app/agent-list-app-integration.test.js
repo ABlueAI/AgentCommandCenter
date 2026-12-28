@@ -99,6 +99,22 @@ for (const [name, total, open] of [['mixed11', 11], ['needsFirst11', 11], ['idle
   if (!open && grid.clientHeight >= grid.capPx - 0.5) eq(grid.fully, Math.min(total, MAX), `with room for its cap, ${Math.min(total, MAX)} cards are fully in view (${grid.columns} columns)`);
 }
 
+process.stdout.write('\nS100 (b): a click on an agent opens its pane (real clicks)\n');
+{
+  const c = S.clicks || { agents: [] };
+  const [one, two] = c.agents;
+  const front = (r, folder) => !!r && r.seen.view === 'terminals' && r.seen.active === folder && r.seen.shown.includes(folder);
+  assert(c.engine === true, 'the page runs its normal layout engine');
+  assert(front(c.closed, one) && c.closed.starts.length === 1 && c.closed.starts[0].cwd === one && c.closed.starts[0].cli === 'claude', 'an agent with no pane: one pane opens, its own CLI in its own folder');
+  assert(front(c.otherTab, one) && c.otherTab.starts === 0, 'a pane behind another tab, from the Agents view: brought to the front, nothing started');
+  assert(!!c.enlarged && c.enlarged.active === two && !c.enlarged.shown.includes(one), 'with another pane enlarged, it is hidden');
+  assert(front(c.behindEnlarged, one) && c.behindEnlarged.starts === 0, 'and a click brings it back to the front');
+  assert(front(c.ended, one) && c.ended.starts === 0 && c.ended.state === 'exited', 'an agent that ended: its last screen is shown, nothing started');
+  assert(front(c.reopened, one) && c.reopened.starts.length === 1, 'its pane closed: a double click opens exactly one');
+  assert(!!c.notMakos && c.notMakos.starts === 0 && c.notMakos.seen.view === 'agents' && c.notMakos.focused === 'automatic', 'a routine\'s folder: its card is shown and nothing starts');
+  assert(front(c.keyboard, two) && c.keyboard.starts === 0, 'Enter on an agent\'s name does the same as a click');
+}
+
 process.stdout.write('\nnothing reached the network, and no renderer errors\n');
 eq(report.remote, [], 'no remote request');
 eq(report.consoleErrors, [], 'no console errors');

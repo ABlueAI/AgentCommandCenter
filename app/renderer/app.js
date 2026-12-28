@@ -1575,6 +1575,7 @@ async function startLayoutEngine() {
 // until boot() runs, and every call site tolerates null rather than assuming construction succeeded.
 let paneStatusBadge = null;
 // S19: the "Needs you" strip, at module scope for the same reason: the pane close paths reach it.
+let focusAgentPane = null; // S100 (b): boot's focusPaneFromStrip, for a click in the agent list
 let needsYouStrip = null;
 // S19: what Pause all does to the panes (pause-all.js). Same reason: the close paths and
 // openInAppTerminal reach it.
@@ -1824,12 +1825,7 @@ function shellCommands() {
   // Agents (worktrees) of the repo in use: the Agents view, with that agent's card focused. S73: live
   // agents have a card, and so do the worktrees of each group open in the sidebar.
   state.worktrees.forEach((wt, i) => {
-    cmds.push({ id: `agent:${i}`, label: `Agent: ${displayNameOf(wt)}`, group: 'Agents', run: () => {
-      if (!goToView('agents', 'Agents')) return;
-      const card = agentCards.get(wt.path);
-      const target = card && card.querySelector('button');
-      if (target) target.focus(); else appendLog('[shell] that agent has no card on the Agents view (its sidebar group is closed, or it is no longer listed)\n');
-    } });
+    cmds.push({ id: `agent:${i}`, label: `Agent: ${displayNameOf(wt)}`, group: 'Agents', run: () => showAgentCard(wt.path) });
   });
   // Repos, from the repo picker's own options (text only; the picker's change handler switches).
   const sel = $('#repoSelect');
@@ -3036,6 +3032,7 @@ function focusPaneFromStrip(paneId) {
   try { t.term.focus(); } catch { return false; }
   return true;
 }
+focusAgentPane = focusPaneFromStrip;
 const needsYouHost = document.getElementById('needsYouStrip');
 needsYouStrip = (window.ccNeedsYouStrip && needsYouHost)
   ? window.ccNeedsYouStrip.createNeedsYouStrip({
@@ -3650,6 +3647,7 @@ function agentFocusKey() {
   }
   for (const [folder, row] of agentRows) {
     if (row.querySelector('.x') === active) return { row: folder };
+    if (row.querySelector('.name') === active) return { row: folder, name: true };
   }
   return null;
 }
@@ -3663,7 +3661,8 @@ function restoreAgentFocus(key) {
     // A row whose Remove is now disabled, or that left the list, takes no focus (as a gone card).
     const row = agentRows.get(key.row);
     const x = row ? row.querySelector('.x') : null;
-    if (x && x.getAttribute('disabled') === null) target = x;
+    if (key.name) target = row ? row.querySelector('.name') : null;
+    else if (x && x.getAttribute('disabled') === null) target = x;
   } else {
     const card = agentCards.get(key.folder);
     if (card) target = Array.from(card.querySelectorAll('[data-act]')).find((button) => button.getAttribute('data-act') === key.act) || null;
@@ -3724,6 +3723,42 @@ function removeTargetOf(wt) {
 // S73: live rows by status ("Needs you", "Working", "Idle"), at most MAX_VISIBLE_LIVE showing and the
 // rest scrolling inside the list; then the collapsed groups ("Automatic", "Other apps", "Finished"),
 // whose open state is remembered. A closed group renders no rows.
+// S100 (b): bring an agent's pane to the front, or open it (agent-open.js decides). One start at a
+// time per folder, so a double click opens one pane.
+const openingAgents = new Set();
+async function openAgentFromList(item) {
+  const folder = item.wt.path;
+  const key = window.ccAgentList.pathKey(folder);
+  if (openingAgents.has(key) || (item.record && removingAgents.has(`id:${item.record.id}`))) return;
+  const panes = [];
+  for (const [id, t] of terms) {
+    if (t.worktree && window.ccAgentList.pathKey(t.worktree) === key) panes.push({ id, live: t.ptyState !== 'exited', status: agentPaneStatus.get(id) || '' });
+  }
+  // The pane "in front" only while the panes are showing: from another view, a click shows it first.
+  const tab = document.querySelector('.tab.active');
+  const activeId = tab && tab.dataset.tab === 'terminals' ? activeTermId : null;
+  const choice = window.ccAgentOpen.choose({ panes, activeId, record: item.record });
+  if (choice.kind === 'show') {
+    if (!focusAgentPane || !focusAgentPane(choice.paneId)) appendLog(`[agent] ${choice.paneId} could not be brought to the front\n`);
+    return;
+  }
+  if (choice.kind === 'card') { showAgentCard(folder); return; }
+  if (!goToView('terminals', 'Terminals')) return;
+  openingAgents.add(key);
+  try { await openInAppTerminal({ worktree: folder, cli: choice.cli }); }
+  catch { appendLog('[agent] the pane could not be opened\n'); }
+  finally { openingAgents.delete(key); }
+}
+
+// The Agents view with one agent's card focused (Ctrl K's "Agent:" commands, and a list click on an
+// agent Mako starts nothing for).
+function showAgentCard(folder) {
+  if (!goToView('agents', 'Agents')) return;
+  const card = agentCards.get(folder);
+  const target = card && card.querySelector('button');
+  if (target) target.focus(); else appendLog('[shell] that agent has no card on the Agents view (its sidebar group is closed, or it is no longer listed)\n');
+}
+
 function agentRowFor(item) {
   const wt = item.wt;
   const target = removeTargetOf(wt);
@@ -3740,6 +3775,17 @@ function agentRowFor(item) {
     // Issue #817 item 4: a redraw while this agent's Remove runs keeps the new button grey.
     if (removingAgents.has(removeKeyOf(target))) x.setAttribute('disabled', '');
   }
+  // S100 (b): the row opens the agent's pane, by a click anywhere but Remove, or by Enter or Space on
+  // its name.
+  const name = row.querySelector('.name');
+  name.setAttribute('role', 'button');
+  name.setAttribute('tabindex', '0');
+  row.onclick = (event) => { if (!event.target.closest('.x')) void openAgentFromList(item); };
+  name.onkeydown = (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    void openAgentFromList(item);
+  };
   trackBranchStatusNode(wt.path, row);
   // Issue #479: kept by worktree path, so focus on its Remove button survives a rebuild.
   if (!agentRows.has(wt.path)) agentRows.set(wt.path, row);
