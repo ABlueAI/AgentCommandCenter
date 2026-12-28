@@ -203,6 +203,7 @@ const { createTopics } = require('./composer/topics');
 const { createKnowsIpc } = require('./composer/knows-ipc');
 const { createDailyNotes, readUsageFile } = require('./composer/daily-notes');
 const { createBrainRight } = require('./brain-right');
+const { createBrainReady } = require('./brain-ready');
 const { createMergeHistoryStore } = require('./merge-history');
 let stopDailyNotes = null; // S84: set when the jobs' check starts (app.whenReady below)
 const sessionResume = require('./session-resume');
@@ -528,7 +529,7 @@ function validateVideoUrl(url) {
 const SETTING_KEYS = new Set([
   'projectsRoot', 'selectedRepo', 'theme', 'ttsVoice', 'ttsSpeed', 'authority',
   'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince', 'uiSharkFrameRate', 'uiSharkView', 'agentGroupsOpen',
-  'railFavourites', 'uiSharkGlow',
+  'railFavourites', 'uiSharkGlow', 'uiSharkLook',
 ]);
 // S73: which collapsed groups of the agent list are open (app/renderer/agent-list.js GROUP_ORDER).
 const AGENT_LIST_GROUPS = ['automatic', 'other', 'finished'];
@@ -553,6 +554,10 @@ function validSharkGlow(v) {
     && typeof v.deep === 'string' && /^#[0-9a-f]{6}$/.test(v.deep)
     && Number.isInteger(v.strength) && v.strength >= 0 && v.strength <= 200;
 }
+// S81: the shark's look, one of the colour family's ids (app/renderer/shell-nav.js SHARK_LOOKS; a
+// test keeps the two lists the same). Checked when it is saved, like uiSharkGlow; a bad hand edit
+// falls back to Dusk in the renderer.
+const SHARK_LOOK_IDS = ['dusk', 'duskneb', 'orion', 'carina', 'helix', 'veil', 'pillars', 'rosette'];
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 const defaultSettings = () => ({ projectsRoot: DEFAULT_PROJECTS_ROOT, selectedRepo: '' });
 function settingsError(message) {
@@ -1524,6 +1529,9 @@ handleTrustedIpc('save-settings', async (partial) => {
     throw new Error(reportIpcRefusal('save-settings', `unknown-setting ${name}${suffix}`));
   }
   if (Object.hasOwn(partial, 'uiSharkGlow') && !validSharkGlow(partial.uiSharkGlow)) {
+    throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
+  }
+  if (Object.hasOwn(partial, 'uiSharkLook') && !SHARK_LOOK_IDS.includes(partial.uiSharkLook)) {
     throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
   }
   const file = settingsPath();
@@ -3109,7 +3117,8 @@ ipcMain.handle('topics-phrase', (e, text) => knowsIpc.handlePhrase(e, text));
 // minutes (the Runner line's events: every 15), GitHub's public API with no token; the merges are kept in S62's store (merge-history.js)
 // beneath userData, so the list works with gh signed out and survives a restart.
 let brainRight = null;
-handleTrustedIpc('brain-right-read', () => {
+let brainReady = null;
+handleTrustedIpc('brain-right-read', async () => {
   if (!brainRight) {
     brainRight = createBrainRight({
       fs,
@@ -3126,7 +3135,14 @@ handleTrustedIpc('brain-right-read', () => {
       log: (line) => console.log(line),
     });
   }
-  return brainRight.read();
+  // S18: the PRs marked ready (brain-ready.js), from GitHub's public API with no token, at most
+  // every 10 minutes; PR state and labels only, never a PR's body. The reply never waits for that
+  // read: peek() answers with the list as it stands and reads in the background, so a slow or failed
+  // GitHub read never holds back the brief and the merges (the list shows at the next refresh).
+  if (!brainReady) brainReady = createBrainReady({ fetch: globalThis.fetch, log: (line) => console.log(line) });
+  const ready = brainReady.peek();
+  const right = await brainRight.read();
+  return Object.assign({}, right, { ready });
 });
 
 // ---- IPC: ABlueAgent GitHub token (S06; safeStorage, same rules as the Gemini key) ---------------

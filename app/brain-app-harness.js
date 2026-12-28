@@ -43,7 +43,7 @@ async function shot(name) {
   shots.push(`${name}: written`);
 }
 
-const ipc = { ptyStart: [], ptyWrite: [], ptyKill: [] };
+const ipc = { ptyStart: [], ptyWrite: [], ptyKill: [], openExternal: [] };
 let paneSequence = 0;
 const control = { settings: {}, gate: null, release: () => {}, saves: [], failSave: false };
 const remote = [];
@@ -113,6 +113,12 @@ async function scenarioSharkView() {
   out.glowSetRunning = await run(`shell ? shell.setSharkGlow({ strength: 150 }) : 'no-shell'`);
   out.glowAfterSet = out.started ? await run(`(() => { const s = sharkRenderer.settings(); return { hot: s.hot, deep: s.deep, core: s.core }; })()`) : null;
   out.glowStatusRunning = await run(`document.getElementById('makoSharkGlowStatus').textContent`);
+  // S81: a look picked on the Settings page reaches the running drawing with its own glow.
+  out.lookSetRunning = await run(`shell ? shell.setSharkLook('rosette') : 'no-shell'`);
+  out.lookAfterSet = out.started ? await run(`(() => { const s = sharkRenderer.settings(); return { name: s.name, shell: s.shell, hot: s.hot, deep: s.deep, core: s.core }; })()`) : null;
+  out.lookStatusRunning = await run(`document.getElementById('makoSharkLookStatus').textContent`);
+  out.lookGlowRunning = await run(`shell ? shell.setSharkGlow({ strength: 50 }) : 'no-shell'`);
+  out.lookGlowAfter = out.started ? await run(`(() => { const s = sharkRenderer.settings(); return { name: s.name, core: s.core }; })()`) : null;
   out.pickerAtStart = await run(`document.getElementById('makoStageLook').value`);
   out.showAtStart = out.started ? await run(`sharkRenderer.settings().show`) : null;
   control.saves = [];
@@ -127,6 +133,36 @@ async function scenarioSharkView() {
   out.failBanner = await run(`(() => { const b = document.getElementById('preferenceSaveErrors'); return { hidden: b.classList.contains('hidden'), text: b.textContent }; })()`);
   out.failLog = await run(`window.__t.waitFor(() => /could not save uiSharkView/.test(window.__t.log()), 5000)`);
   await park();
+  return out;
+}
+// S81: a look saved earlier comes back after a restart: the drawing, the Colours list and the
+// shell's state all start on it, with its own glow when none is saved; a bad saved glow also gives
+// the look's own; an unknown saved look falls back to Dusk with a Logs line.
+async function scenarioSharkLookSaved() {
+  const out = {};
+  const read = async () => ({
+    started: await run(`window.__t.waitFor(() => typeof sharkRenderer !== 'undefined' && !!sharkRenderer, 15000)`),
+    drawn: await run(`(() => { if (typeof sharkRenderer === 'undefined' || !sharkRenderer) return null; const s = sharkRenderer.settings(); return { name: s.name, hot: s.hot, deep: s.deep, core: s.core }; })()`),
+    list: await run(`(() => { const n = document.getElementById('makoSharkColours'); return n ? n.value : null; })()`),
+    state: await run(`shell ? shell.getState().sharkLook : null`),
+    glow: await run(`shell ? shell.getState().sharkGlow : null`),
+    ownGlow: await run(`window.ccShellNav.sharkLookGlow(shell ? shell.getState().sharkLook : 'dusk')`),
+    log: await run(`window.__t.log()`),
+  });
+  await open('sharkLookSaved', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain', uiSharkLook: 'orion' });
+  out.orion = await read();
+  await park();
+  await open('sharkLookBadGlow', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain', uiSharkLook: 'veil', uiSharkGlow: { hot: 'red', deep: 7, strength: 'x' } });
+  out.badGlow = await read();
+  await park();
+  await open('sharkLookUnknown', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain', uiSharkLook: 'blend' });
+  out.unknown = await read();
+  await park();
+  for (const k of Object.keys(out)) {
+    out[k].lookLine = /stored shark look not recognised; using Dusk/.test(out[k].log);
+    out[k].glowLine = /stored shark glow not recognised; using the look's own glow/.test(out[k].log);
+    delete out[k].log;
+  }
   return out;
 }
 async function park() {
@@ -399,6 +435,47 @@ async function scenarioStage() {
   out.triedOut = await run(`(() => { const id = [...terms.keys()][2]; const t = brainStage.state().tasks.find((x) => x.id === id); return t ? { state: t.state, stalled: t.stalled, word: t.word, silentMs: Date.now() - terms.get(id).brain.lastOutputAt } : null; })()`);
   send('pane-status-view', { paneId: ids[2], state: 'turn ended' });
   await sleep(50);
+  // S18: the finished card's Open PR, by Blue's real clicks. A + Shell pane runs in the project's
+  // own folder, so it is refused in words; on an agent's worktree with a PR on its branch, the PR's
+  // link goes out through open-external. The lists are set in the page as the agent list would read
+  // them, then put back.
+  {
+    const pid = JSON.stringify(ids[2]);
+    await realClick(`.mk-node[data-task=${pid}]`);
+    await sleep(100);
+    out.openPrDisabled = await run(`(() => { const b = document.querySelector('#makoBrainRight [data-action=openPr]'); return b ? b.disabled : null; })()`);
+    const o0 = ipc.openExternal.length;
+    await realClick('#makoBrainRight [data-action=openPr]');
+    await sleep(150);
+    out.openPrShellNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
+    out.openPrShellOpened = ipc.openExternal.slice(o0);
+    await run(`(() => { window.__openPrSaved = { wts: state.worktrees, prs: state.agentPrs, url: state.githubUrl, wt: terms.get(${pid}).worktree };
+      state.worktrees = [{ path: 'D:\\\\Workspace\\\\acc-wt\\\\s18-open-pr', branch: 'claude/s18-open-pr', head: '' }];
+      state.agentPrs = [{ number: 77, title: 'S18: Open PR', state: 'OPEN', isDraft: true, headRefName: 'claude/s18-open-pr', headRefOid: '', isCrossRepository: false }];
+      state.githubUrl = 'https://github.com/ABlueAI/AgentCommandCenter';
+      terms.get(${pid}).worktree = 'D:\\\\Workspace\\\\acc-wt\\\\s18-open-pr'; window.__openPrSaved.unl = worktreesListedFor; return true; })()`);
+    // The harness's list-worktrees answers [] (git listed nothing), as main does when git fails:
+    // Open PR says git failed, never "another project". Then the list is taken as read.
+    const oU = ipc.openExternal.length;
+    await realClick('#makoBrainRight [data-action=openPr]');
+    await sleep(150);
+    out.openPrUnlistedNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
+    out.openPrUnlistedOpened = ipc.openExternal.slice(oU);
+    await run(`(() => { worktreesListedFor = state.repo; return true; })()`);
+    const o1 = ipc.openExternal.length;
+    await realClick('#makoBrainRight [data-action=openPr]');
+    await sleep(150);
+    out.openPrNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
+    out.openPrOpened = ipc.openExternal.slice(o1);
+    ipc.openExternalRefuse = true;
+    await realClick('#makoBrainRight [data-action=openPr]');
+    await sleep(150);
+    ipc.openExternalRefuse = false;
+    out.openPrRefusedNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
+    out.openPrRefusedLog = (await run(`window.__t.log()`)).split('\n').filter((l) => /could not open PR #77/.test(l));
+    await run(`(() => { const s = window.__openPrSaved; state.worktrees = s.wts; state.agentPrs = s.prs; state.githubUrl = s.url; terms.get(${pid}).worktree = s.wt; worktreesListedFor = s.unl; return true; })()`);
+    await run(`document.querySelector('#makoBrainRight [data-action=backToRightNow]') && document.querySelector('#makoBrainRight [data-action=backToRightNow]').click(); true`);
+  }
   send('pane-status-view', { paneId: ids[2], state: 'working' });
   await sleep(50);
   out.triesCleared = await run(`(() => { const t = brainStage.state().tasks.find((x) => x.id === [...terms.keys()][2]); return t ? { stalled: t.stalled } : null; })()`);
@@ -582,7 +659,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('library-list', () => ({ ok: true, entries: [], total: 0, invalidCount: 0, invalid: [], capExceeded: false }));
   ipcMain.handle('clipboard-read', () => ({ ok: true, text: '' }));
   ipcMain.handle('clipboard-write', () => ({ ok: true }));
-  ipcMain.handle('open-external', () => ({ ok: true }));
+  ipcMain.handle('open-external', (_e, url) => { if (ipc.openExternalRefuse) return { ok: false, reason: 'url-not-allowed' }; ipc.openExternal.push(url); return { ok: true }; });
   // S81: the Composer's event log as main's composer-log-read answers it (app/composer/log-ipc.js).
   // The Composer's reply carries markup, which must be drawn as text; one line could not be read.
   ipcMain.handle('composer-log-read', () => (control.logRecords ? { ok: true, unreadable: 0, truncated: false, records: control.logRecords } : {
@@ -645,7 +722,7 @@ app.whenReady().then(async () => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);
   }, 3 * 60 * 1000);
-  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView]]) {
+  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView], ['sharkLookSaved', scenarioSharkLookSaved]]) {
     try { scenarios[name] = await fn(); progress(`${name}: done`); }
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
   }
