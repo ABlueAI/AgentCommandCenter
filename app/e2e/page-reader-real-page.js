@@ -1,0 +1,203 @@
+'use strict';
+// Run: node app/e2e/page-reader-real-page.js [--artifacts <dir>] [--keep]
+//
+// S74: the Page Reader on a real public page, the reading half of BLUE-CHECKLIST.md step 98. The real
+// Mako, in a fresh `mako-e2e-*` profile through cut-checks.js's harness, with the agent roles deployed
+// by scripts/sync-roles.ps1 as on Blue's PC. New agent > Page is clicked and given a plain public
+// page; Mako checks the address, writes its browser pin and starts the page-reader pane with its own
+// launch line. In the pane, stubs/page-agent-stub.js stands in for Claude Code: it drives the pinned
+// Playwright MCP server and its Chromium through that launch line, the tool lists and the deployed
+// fence hook, and writes report.md. Then:
+//   1. report.md holds the page's words, which this script read by itself, without Mako or a browser;
+//   2. Mako's policy holds on the real network: another public site doesn't load, and a local address,
+//      a click, a snapshot saved to a file and a write outside the folder are refused;
+//   3. two planted breaks are noticed: without the pin the other site does load, and with the page's
+//      own host left out of the pin the page doesn't.
+//
+// The sites are nobody's in particular (example.com and its kin, kept for documentation). No Reddit,
+// no sign-in. A site that can't be reached is NOT REACHED: this script tries each by itself first,
+// uses the first two that answer, and looks again when a read fails. Fewer than two answering ends
+// the run with exit 3 and those words: not a pass, and not a fault in Mako.
+//
+// Windows only (sync-roles.ps1, Mako's pane shell). Not covered: a real Claude Code reading the page,
+// a page that needs scrolling or a robot check, and the browser install on Blue's own PC.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const https = require('https');
+const helpers = require('../helper-programs.js');
+const { runScenario, verdict, oneLine } = require('./cut-checks.js');
+
+const SITES = ['https://example.com/', 'https://www.iana.org/help/example-domains', 'https://example.org/'];
+const READ_MS = 200000;
+const EXIT_NOT_REACHED = 3;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const squeeze = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+// The words a plain page must show: its heading, and its first paragraph up to the first tag in it.
+// Null when the page has no such words, so an empty or changed page is never "read".
+function pageWords(html) {
+  const body = String(html).replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '');
+  const plain = (t) => t.replace(/&[a-z0-9#]+;/gi, ' ').replace(/\s+/g, ' ').trim();
+  const h1 = /<h1\b[^>]*>([^<]+)</i.exec(body);
+  const p = [...body.matchAll(/<p\b[^>]*>([^<]+)/gi)].map((m) => plain(m[1])).find((t) => squeeze(t).length >= 20);
+  return h1 && squeeze(h1[1]) && p ? [plain(h1[1]), p] : null;
+}
+
+// One plain read of a site by this script alone: { ok, words } or { ok: false, why }.
+function readSite(url, get = https.get) {
+  return new Promise((resolve) => {
+    const no = (why) => resolve({ ok: false, why });
+    const req = get(url, { family: 4, timeout: 15000 }, (res) => {
+      let html = '';
+      res.setEncoding('utf8');
+      res.on('data', (d) => { html += d; if (html.length > 1e6) req.destroy(new Error('the page is too large')); });
+      res.on('error', (e) => no(oneLine(e)));
+      res.on('end', () => {
+        const words = pageWords(html);
+        if (res.statusCode !== 200) no(`HTTP ${res.statusCode}`);
+        else if (!words) no('the page has no heading and paragraph');
+        else resolve({ ok: true, words });
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('no answer in 15 s')));
+    req.on('error', (e) => no(oneLine(e)));
+  });
+}
+
+async function readSiteTwice(url, read = readSite) {
+  const first = await read(url);
+  if (first.ok) return first;
+  await sleep(3000);
+  return read(url);
+}
+
+// What the pane's run proves. got: the stand-in's file; report: report.md's text or null; words: this
+// script's own read. Pure: app/e2e-page-reader-real-page.test.js breaks it in each way.
+function judge(got, report, words) {
+  const said = (r) => (r ? `${r.ok ? 'went through' : `stopped by the ${r.by}`}: ${String(r.text).slice(0, 200)}` : 'not tried');
+  const refusedBy = (r, by) => !!r && !r.ok && r.by === by;
+  const has = (text) => words.every((w) => squeeze(text).includes(squeeze(w)));
+  const g = got || {};
+  return [
+    ['the stand-in ran to its end', !!got && !g.error, g.error || 'no result file'],
+    ['Mako\'s launch line allows exactly two browser tools and refuses the server\'s others by name',
+      JSON.stringify((g.allowed || []).slice().sort()) === JSON.stringify(['mcp__playwright__browser_navigate', 'mcp__playwright__browser_snapshot'])
+      && Array.isArray(g.unlisted) && g.unlisted.length === 0, JSON.stringify([g.allowed, g.unlisted])],
+    ['the pinned browser opened the page and read it', !!g.page && g.page.ok, said(g.page)],
+    ['the fence let it read its request and write its report', g.readRequest === null && g.writeReport === null, `${g.readRequest} / ${g.writeReport}`],
+    ['report.md holds the page\'s words', typeof report === 'string' && has(report), `wanted ${JSON.stringify(words)}, report ${JSON.stringify(String(report).slice(0, 200))}`],
+    ['another public site doesn\'t load: the browser finds no address for it', refusedBy(g.other, 'browser') && /ERR_NAME_NOT_RESOLVED/.test(g.other.text), said(g.other)],
+    ['a local address is refused by the fence', refusedBy(g.local, 'fence') && /fence-page-denied/.test(g.local.text), said(g.local)],
+    ['a click is refused by the launch line', refusedBy(g.click, 'launch line'), said(g.click)],
+    ['a snapshot saved to a file is refused by the fence', refusedBy(g.saveFile, 'fence') && /fence-page-denied/.test(g.saveFile.text), said(g.saveFile)],
+    ['a write outside the pane\'s folder is refused by the fence', /fence-outside-sandbox/.test(String(g.outside)), String(g.outside)],
+    ['planted: without the pin the other site loads, so the pin is what stops it', !!g['no-pin'] && g['no-pin'].ok, said(g['no-pin'])],
+    ['planted: with the page\'s host left out of the pin, the page is not read', refusedBy(g['no-page'], 'browser') && !has(g['no-page'].text), said(g['no-page'])],
+  ];
+}
+
+// The reads that need the network, whose failure can be the site's: when one failed, both sites are
+// asked again before Mako is blamed.
+const NETWORK_READS = (got) => !!got && !got.error && (!got.page.ok || (!!got['no-pin'] && !got['no-pin'].ok));
+
+// Playwright's browsers folder on this PC: the same default Mako uses (app/page-reader-browser.js).
+const installedBrowsers = () => path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'ms-playwright');
+
+// state.notReached is set, and no check is judged, when a site stopped answering during the run.
+function scenario(site, other, state) {
+  return {
+    id: 'page-reader-real-page',
+    steps: [98],
+    title: `the Page Reader reads ${site.url} through Mako's own launch line and policy`,
+    async run(ctx) {
+      if (!ctx.isWindows) { ctx.check('runs on Windows (sync-roles.ps1 and the pane\'s PowerShell)', false, `this is ${process.platform}`); return; }
+      const script = path.join(__dirname, '..', '..', 'scripts', 'sync-roles.ps1');
+      const r = helpers.spawnSync(helpers.path('powershell'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
+        { encoding: 'utf8', timeout: 60000, windowsHide: true, env: Object.assign({}, process.env, { USERPROFILE: ctx.paths.home }) });
+      ctx.check('sync-roles.ps1 deployed the roles and the fence hook into the scenario profile', r.status === 0, `exit ${r.status}: ${String(r.stderr || r.stdout || (r.error && r.error.message) || '').slice(0, 300)}`);
+      const browsers = installedBrowsers();
+      const have = fs.existsSync(browsers);
+      ctx.check('Playwright\'s browser is installed (npx playwright install chromium)', have, browsers);
+      if (!have || r.status !== 0) return;
+      // Mako looks under the scenario's own LOCALAPPDATA, so the PC's browsers folder is linked there.
+      fs.symlinkSync(browsers, path.join(ctx.paths.local, 'ms-playwright'), 'junction');
+
+      // A fenced pane's environment is an allow list (app/pty-env.js), so the stand-in's launcher names
+      // the log itself. PATH is on the list, so the pane finds this `claude` first.
+      const log = path.join(ctx.paths.root, 'claude-stub.log');
+      // A .ps1, not a .cmd: cmd.exe cuts a line at 8,191 characters and reads the "|" in the launch
+      // line's JSON as its own. The claude.exe on Blue's PC has neither limit.
+      const quote = (t) => `'${t.replace(/'/g, "''")}'`;
+      fs.writeFileSync(path.join(ctx.paths.bin, 'claude.ps1'), `$env:MAKO_E2E_CLAUDE_LOG = ${quote(log)}\r\n& ${quote(process.execPath)} ${quote(path.join(__dirname, 'stubs', 'page-agent-stub.js'))} @args\r\n`);
+      fs.writeFileSync(`${log}.other`, other.url);
+      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: ctx.repo('alpha') });
+
+      const m = await ctx.launch();
+      await m.waitFor(() => typeof document.getElementById('newAgent').onclick === 'function', null, 'New agent');
+      await m.page.click('#newAgent');
+      await m.page.click('.role-choices .choice[data-role="page-reader"]');
+      await m.page.fill('#taskName', site.url);
+      await m.page.click('#modalCreate');
+      const file = `${log}.page.json`;
+      const end = Date.now() + READ_MS;
+      while (!fs.existsSync(file) && m.dialogs.length === 0 && Date.now() < end) await sleep(250);
+      const got = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+      if (NETWORK_READS(got)) {
+        for (const s of [site, other]) if (!(await readSite(s.url)).ok) state.notReached = s.url;
+        if (state.notReached) { await m.close(); return; }
+      }
+      const logs = await m.log();
+      ctx.check('Mako started the pane in a fenced folder of its own', /\[page-reader\] reading a page on \S+ in fenced sandbox/.test(logs) && !!got && path.basename(got.cwd).startsWith('page-reader-'), `${logs.slice(-250)} / ${got && got.cwd}`);
+      const reportFile = got && path.join(got.cwd, 'report.md');
+      const report = reportFile && fs.existsSync(reportFile) ? fs.readFileSync(reportFile, 'utf8') : null;
+      for (const [label, ok, detail] of judge(got, report, site.words)) ctx.check(label, ok, detail);
+      if (ctx.opts.artifactsDir) {
+        fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'page-reader-real-page.png'), timeout: 10000 });
+      }
+      ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
+      await m.close();
+    },
+  };
+}
+
+function notReached(lines) {
+  process.stdout.write(`\npage reader on a real page: NOT REACHED (a site or this machine's network; not a pass, and not a fault in Mako)\n${lines.map((l) => `  - ${l}\n`).join('')}`);
+  return EXIT_NOT_REACHED;
+}
+
+async function main(argv = process.argv.slice(2)) {
+  const opts = { artifactsDir: null, keep: false };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--artifacts' && argv[i + 1] && !argv[i + 1].startsWith('--')) { opts.artifactsDir = path.resolve(argv[i + 1]); i++; }
+    else if (argv[i] === '--keep') opts.keep = true;
+    else { process.stderr.write(`page-reader-real-page: unknown argument: ${argv[i]}\n`); return 2; }
+  }
+  const up = [], down = [];
+  for (const url of SITES) {
+    const s = await readSiteTwice(url);
+    if (s.ok) up.push({ url, words: s.words });
+    else { down.push(`${url}: ${s.why}`); process.stdout.write(`not reached: ${url} (${s.why})\n`); }
+    if (up.length === 2) break;
+  }
+  if (up.length < 2) return notReached(down);
+  const state = { notReached: null };
+  const result = await runScenario(scenario(up[0], up[1], state), opts);
+  if (state.notReached && result.checks.every((c) => c.ok) && !result.error) return notReached([`${state.notReached} stopped answering during the run`]);
+  const v = verdict([result], { ci: process.env.GITHUB_ACTIONS === 'true' });
+  process.stdout.write(`\npage reader on a real page: ${v.ok ? 'PASS' : 'FAIL'}\n`);
+  for (const f of v.failures) process.stdout.write(`  - ${f}\n`);
+  return v.ok ? 0 : 1;
+}
+
+if (require.main === module) {
+  main().then((code) => process.exit(code), (e) => {
+    process.stderr.write(`page-reader-real-page crashed: ${oneLine(e)}\n${(e && e.stack) || ''}\n`);
+    process.exit(1);
+  });
+}
+
+module.exports = { SITES, EXIT_NOT_REACHED, pageWords, readSite, judge, NETWORK_READS, scenario };

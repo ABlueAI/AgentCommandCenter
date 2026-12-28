@@ -1276,7 +1276,7 @@ you upgrade (step 8).
   - *Done when:* you tell an agent the Reviewer answered from the thread (or what went wrong). It
     ticks this with the date. This is S15's "Done when".
 
-- [ ] **98. Re-install the page reader's browser after PR #346 (PR #346).** About **5 minutes**, on
+- [ ] **98. Re-install the page reader's browser after PR #346 (PR #346).** About **4 minutes**, on
   each PC that has used the page reader, on the next Tuesday or Friday PC-check evening after merging
   PR #346. Step 98 comes from PR #346; step numbers 92 and 94 to 97 belong to open PRs. The PR moves
   Playwright to 1.66.0-alpha-2026-11-18, which needs Chromium build 1255 (the old pin used 1252;
@@ -1287,10 +1287,14 @@ you upgrade (step 8).
   - In PowerShell, run `node --version`: it must be 20 or later (the new `@playwright/mcp` needs it).
   - Pull `main`, run `npm ci` in `app`, then `npx playwright install chromium` in `app`, and restart
     Mako fully.
-  - **New Agent > 📄 Page**, paste any public page URL, **Create & Launch**: a Chromium window opens
-    and the pane writes `report.md`.
-  - *Done when:* you tell an agent the page was read (or what went wrong, with the pane's error). It
-    ticks this with the date and how it checked.
+  - ~~**New Agent > 📄 Page**, paste any public page URL, **Create & Launch**.~~ *Replaced by an
+    automatic test, 2026-12-28 (PR "S74: the Page Reader on a real public page"; builder's reading of
+    Blue's words of 2026-12-27, "I want any test that can be automated to be automated through VM/
+    sandbox or any other option available."): every PR's CI job "Page Reader on a real page (Windows)"
+    installs the same browser with the same command and reads a real page through Mako, with a stand-in
+    for Claude Code. Only the install on your own PCs is left.*
+  - *Done when:* you tell an agent `npx playwright install chromium` finished without an error on each
+    PC (or what it said). It ticks this with the date and how it checked.
 
 - **74. ~~Issue #211 on your PC: run the app tests with page-reader installed.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **5 minutes**
   with dependencies already installed, at the next PC check after the draft fix is available.
