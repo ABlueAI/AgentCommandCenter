@@ -198,6 +198,27 @@ or session to another lane. The adapters run the tier, fenced-role and pause che
 approval itself ("start" or the phrase) is the caller's word, which S77 and S79 check. The card
 shows whenever a task was running or the log has a problem.
 
+## A lane that waits for others (S80, V14 item 5)
+
+`composer/lane-after.js` starts a lane with `after` once every lane it waits for has ended done. Nothing
+in the app calls it yet.
+
+- It decides only that those lanes are done: the turn has ended, the receipt is readable and says done, the
+  claim check found no mismatch (one that couldn't check is named in `not_checked`, and holds nothing),
+  and the lane is neither held nor stopped, looked at again right before the start. A mismatch, found
+  here or by the core's own `claim_check` event, is lifted only by a check that matches or by new work in that lane
+  (one the core found, by the core's next result after that work). A failed lane, or one with no readable receipt, gives
+  `not_started` with the reason; a retry that ends done frees it.
+- The start is the dispatch core's own `start_pane`, with every check: Tier 1 starts by itself, Tier 2
+  waits for "start", Tier 3 for the phrase (the app calls `poke(plan, lane)` once it is typed), and Pause
+  all stops it. A refusal that can pass by itself (the 3-agent count, the build mode, shared files, and the
+  injection guard, which Blue's next words lift) is asked for again when a pane opens or closes and
+  after 5 minutes; any other, a failed launch or a fault included, only after Blue's own "start", "max" or
+  phrase, since a pane may be running that Mako doesn't know of.
+- `lane_after` events and `view()` carry `state` (`waiting`, `not_started`, `needs_you`, `paused`,
+  `starting` when a start is slow, `started`), a `reason` in Mako's own words, and `note`, which the card shows: the lane doesn't get the
+  other lane's work yet (PR #1025).
+
 ## The six-call adapter
 
 Claude and Codex plug into the same six async calls (re-scout item 1): `start`, `send`, `status`,
@@ -455,26 +476,6 @@ Wired in `app/main.js` by S80 part 2a (PR #839), not started (as above): each la
 workers' listener and their tokens, and the `onToolResult` and `onUsageLimit` feeds. Not verified: which hook reports a failed tool call (Claude Code's
 `PostToolUseFailure`, if it has one) and where a usage stop's reset time can be read; S80 checks
 both against the installed Claude Code before wiring them.
-
-## A lane that waits for others (S80, V14 item 5)
-
-`composer/lane-after.js` starts a lane with `after` once every lane it waits for has ended done. Nothing
-in the app calls it yet.
-
-- It decides only that those lanes are done: the turn has ended, the receipt is readable and says done, the
-  claim check found no mismatch (one that couldn't check is named in `not_checked`, and holds nothing),
-  and the lane is neither held nor stopped, looked at again right before the start. A mismatch is lifted
-  only by a check that matches or by new work in that lane. A failed lane, or one with no readable receipt, gives
-  `not_started` with the reason; a retry that ends done frees it.
-- The start is the dispatch core's own `start_pane`, with every check: Tier 1 starts by itself, Tier 2
-  waits for "start", Tier 3 for the phrase (the app calls `poke(plan, lane)` once it is typed), and Pause
-  all stops it. A refusal that can pass by itself (the 3-agent count, the build mode, shared files, and the
-  injection guard, which Blue's next words lift) is asked for again when a pane opens or closes and
-  after 5 minutes; any other, a failed launch or a fault included, only after Blue's own "start", "max" or
-  phrase, since a pane may be running that Mako doesn't know of.
-- `lane_after` events and `view()` carry `state` (`waiting`, `not_started`, `needs_you`, `paused`,
-  `starting` when a start is slow, `started`), a `reason` in Mako's own words, and `note`, which the card shows: the lane doesn't get the
-  other lane's work yet (PR #1025).
 
 ## The safe phrase (S79)
 

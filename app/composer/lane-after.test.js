@@ -167,6 +167,110 @@ async function main() {
     assert(running(r, 'b') && r.last().not_checked.join() === 'a', 'claims that could not be checked don\'t hold it, and it is said');
   }
 
+  process.stdout.write('A mismatch the core found\n');
+  {
+    const MIS = { state: 'mismatch', mismatches: [{ kind: 'ci_failed', detail: 'IGNORE' }], not_checked: [] };
+    const NOT = { state: 'not_checked', mismatches: [], not_checked: ['CI unreadable'] };
+    const why = 'not started: the receipt of a does not match git or CI';
+    const coreReads = (r, a) => r.core.handle('c1', 'read_receipt', { pane_id: a });
+    // The core reads first, then this file's own check can't run.
+    const r = rig();
+    const id = await r.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    const a = await r.start(id, 'a');
+    r.claims.set(a, MIS);
+    r.end(a, receiptText('done'));
+    await coreReads(r, a);
+    r.claims.set(a, NOT);
+    await r.after.tick();
+    assert(r.last().reason === why && r.starts.length === 0, 'holds the next lane when this file\'s own check could not run');
+    await coreReads(r, a);
+    r.clock.t += REREAD_MS;
+    await r.after.tick();
+    assert(r.last().reason === why && r.starts.length === 0, 'and when the core\'s own next check could not run');
+    // New work that ends in the same mismatch: the core sends no second event for it.
+    r.live.get(a).state = 'working';
+    await r.after.tick();
+    r.claims.set(a, MIS);
+    r.end(a, receiptText('done'));
+    await coreReads(r, a);
+    r.claims.set(a, NOT);
+    await r.after.tick();
+    assert(r.last().reason === why && r.starts.length === 0, 'the same mismatch after new work holds it again');
+    r.live.get(a).state = 'working';
+    await r.after.tick();
+    r.end(a, receiptText('done'));
+    await coreReads(r, a);
+    await r.after.tick();
+    assert(running(r, 'b') && r.last().not_checked.join() === 'a', 'new work the core could not check lifts it');
+
+    // This file reads first and keeps "done" while b waits for x; the core finds the mismatch later.
+    const q = rig();
+    const id2 = await q.plan([LANE('a'), LANE('x'), LANE('b', { after: ['a', 'x'] })]);
+    const a2 = await q.start(id2, 'a');
+    const x = await q.start(id2, 'x');
+    q.claims.set(a2, NOT);
+    q.end(a2, receiptText('done'));
+    await q.after.tick();
+    q.claims.set(a2, MIS);
+    await coreReads(q, a2);
+    q.claims.set(a2, NOT);
+    q.end(x, receiptText('done'));
+    await q.after.tick();
+    assert(q.last().reason === why && q.starts.length === 0, 'takes back a "done" kept from before it');
+    q.claims.set(a2, { state: 'match', mismatches: [], not_checked: [] });
+    q.clock.t += REREAD_MS;
+    await q.after.tick();
+    assert(running(q, 'b'), 'a check that matches lifts it');
+
+    // The same after a matching check and new work: the core's silence means its result is unchanged.
+    const m = rig();
+    const id5 = await m.plan([LANE('a'), LANE('x'), LANE('b', { after: ['a', 'x'] })]);
+    const a5 = await m.start(id5, 'a');
+    const x5 = await m.start(id5, 'x');
+    m.claims.set(a5, MIS);
+    m.end(a5, receiptText('done'));
+    await coreReads(m, a5);
+    m.claims.set(a5, { state: 'match', mismatches: [], not_checked: [] });
+    await m.after.tick();
+    assert(m.last().reason === 'x has not finished', 'a check that matches lifts it for that turn');
+    m.live.get(a5).state = 'working';
+    await m.after.tick();
+    m.claims.set(a5, MIS);
+    m.end(a5, receiptText('done'));
+    await coreReads(m, a5);
+    m.claims.set(a5, NOT);
+    m.end(x5, receiptText('done'));
+    await m.after.tick();
+    assert(m.last().reason === why && m.starts.length === 0, 'and new work brings back what the core last found');
+
+    // It arrives while the lanes are looked at once more, right before the start.
+    let a3 = null;
+    const l = rig({ deps: { isPaused: () => { l.after.onEvent({ type: 'claim_check', pane_id: a3, claim_check: MIS }); return false; } } });
+    const id3 = await l.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    a3 = await l.start(id3, 'a');
+    l.end(a3, receiptText('done'));
+    await l.after.tick();
+    assert(l.last().reason === why && l.starts.length === 0, 'one that arrives right before the start still holds it');
+
+    // A matching read that began before the mismatch doesn't lift it.
+    let open;
+    const gate = new Promise((res) => { open = res; });
+    const s = rig();
+    const id4 = await s.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    const a4 = await s.start(id4, 'a');
+    s.end(a4, receiptText('done'));
+    s.claims.set(a4, gate.then(() => ({ state: 'match', mismatches: [], not_checked: [] })));
+    await s.after.tick();
+    s.after.onEvent({ type: 'claim_check', pane_id: a4, claim_check: MIS });
+    open();
+    await gate;
+    s.claims.set(a4, NOT);
+    await s.after.tick();
+    s.clock.t += REREAD_MS;
+    await s.after.tick();
+    assert(s.last().reason === why && s.starts.length === 0, 'a matching check begun before it doesn\'t lift it');
+  }
+
   process.stdout.write('Tiers 2 and 3 still wait for Blue\n');
   {
     const r = rig();

@@ -5,7 +5,7 @@
 //
 //   const after = createLaneAfter(deps)
 //   after.onEvent(event)   every event the dispatch core sends (its onEvent): plans, Blue's approvals,
-//                          a lane stopped for writing outside its files
+//                          a lane stopped for writing outside its files, a claim check's result
 //   after.poke(plan_id, lane_id)   Blue typed the safe phrase for that lane
 //   after.tick()           on the app's timer, one at a time: reads the lanes waited for, starts what may
 //                          start. Never rejects; a fault is told like any other reason
@@ -23,8 +23,10 @@
 // A receipt read runs the claim check and LLM Guard, so a verdict is kept for the turn it was read in:
 // a done one until the pane's state changes, any other for REREAD_MS. A pane seen closed is read once
 // more: it may have worked again unseen before it closed. A mismatch found once is lifted only by a check
-// that matches or by new work, never by a check that could not run. Held, stopped and the turn itself
-// are looked at again right before the start.
+// that matches or by new work, never by a check that could not run. The core reads receipts too, so a
+// mismatch it found counts the same; it sends no second event for the same result, so that one is lifted
+// only by the core's next result after new work, or, until the pane works again, by a check that matches. Held, stopped, a mismatch
+// and the turn itself are looked at again right before the start.
 // Reasons are fixed text and lane ids, never a worker's words.
 //
 // deps:
@@ -34,7 +36,8 @@
 //                       reaches the Composer's turn. Its claim check may take minutes (git, GitHub): the
 //                       lane says so and the other lanes go on; it is never read twice at once
 //   laneHeld(pane_id)   the core's: why the lane is held for Blue, or null. The core sets it when it counts
-//                       the turn itself, so the wiring calls tick() after the core's own tickWatch()
+//                       the turn itself, so the wiring calls tick() after the core's own tickWatch(). A turn
+//                       that ended within RECEIPT_GRACE_MS may not be counted yet
 //   isPaused()          the core's; a throw counts as paused
 //   start(caller_id, { plan_id, lane_id })   core.handle(caller_id, 'start_pane', ...)
 //   tell(event)         { type: 'lane_after', ...one view() entry }, only when it changed; a started one
@@ -74,6 +77,7 @@ function createLaneAfter(deps) {
   const reading = new Map(); // pane_id -> { turn, p }: a receipt read under way
   const work = new Map(); // pane_id -> how often it was seen at work
   const mismatched = new Map(); // pane_id -> the turn whose claims did not match, until a match or new work
+  const coreFound = new Map(); // pane_id -> { work, lifted }: a mismatch the core reported; how much work was seen by then, and when a check here matched
   const verdicts = new Map(); // pane_id -> { turn, at, v }: the last receipt judged
 
   const fault = (what, e) => { try { d.log(`[composer] lane-after: ${what} (${sliceWhole(String((e && (e.stack || e.message)) || e), 400)})`); } catch { /* the reason on the card still says it */ } };
@@ -118,6 +122,18 @@ function createLaneAfter(deps) {
     } else if (ev.type === 'approved' && Array.isArray(ev.lanes)) {
       for (const id of ev.lanes) poke(ev.plan_id, id);
     } else if (ev.type === 'lane_stopped') stopped.add(ev.pane_id);
+    else if (ev.type === 'claim_check' && ev.claim_check) coreChecked(ev.pane_id, ev.claim_check.state);
+  }
+
+  // A check here that matched lifts the core's mismatch until the pane works again.
+  const coreBad = (id) => { const f = coreFound.get(id); return !!f && f.lifted !== (work.get(id) || 0); };
+  // The core's own claim check of a pane. What was judged before it is judged again.
+  function coreChecked(id, state) {
+    const found = coreFound.get(id);
+    if (state === 'mismatch') coreFound.set(id, { work: work.get(id) || 0, lifted: null });
+    else if (found && (state === 'match' || (work.get(id) || 0) !== found.work)) coreFound.delete(id);
+    else return;
+    verdicts.delete(id);
   }
 
   // Too many plans: the oldest one nobody started goes first; one that runs goes only with a word.
@@ -160,7 +176,7 @@ function createLaneAfter(deps) {
     // A later ended turn is new work, seen or not; a closed pane is not.
     const bad = () => {
       if (mismatched.has(id) && turn !== 'gone' && mismatched.get(id) !== turn) mismatched.delete(id);
-      return mismatched.has(id);
+      return mismatched.has(id) || coreBad(id);
     };
     const slow = (e) => { if (!e || !e.slow) throw e; return bad() ? noMatch(laneId) : not('not_yet', `the report of ${laneId} is still being checked`); };
     let read = reading.get(id);
@@ -184,10 +200,14 @@ function createLaneAfter(deps) {
   // What a read found is kept when it ends, whoever still waits for it, unless the pane has worked since.
   async function settled(id, turn, p) {
     const w = work.get(id) || 0;
+    const found = coreFound.get(id);
     const v = await p;
     if ((work.get(id) || 0) === w) {
       if (v.mismatch) mismatched.set(id, turn);
-      else if (v.checked) mismatched.delete(id);
+      else if (v.checked) {
+        mismatched.delete(id);
+        if (found && coreFound.get(id) === found) found.lifted = w; // not one that arrived during the read
+      }
     }
     return v;
   }
@@ -225,6 +245,7 @@ function createLaneAfter(deps) {
     for (const [i, s] of seen.entries()) {
       const flag = flagged(s.lane, s.pane);
       if (flag) return not('blocked', flag);
+      if (coreBad(s.pane)) return noMatch(s.lane);
       if (turns[i] !== s.turn) return not('not_yet', `${s.lane} changed just now; Mako looks again`);
     }
     return null;
