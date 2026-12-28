@@ -68,7 +68,8 @@ async function run(args, v, extra = {}) {
   const err = [];
   const notified = [];
   const code = await vm.main(args, {
-    env: { MAKO_VAULT_MEMORY_CONFIG: v ? v.config : path.join(os.tmpdir(), 'mvm-none', 'missing.json') },
+    // LOCALAPPDATA of its own, so no real stuck-sync marker on the test machine is read.
+    env: { MAKO_VAULT_MEMORY_CONFIG: v ? v.config : path.join(os.tmpdir(), 'mvm-none', 'missing.json'), LOCALAPPDATA: tempDir('localappdata') },
     now: () => extra.now || NOON,
     fetch: extra.fetch || (async () => ({ status: 200, json: async () => [] })),
     out: (s) => out.push(s),
@@ -165,6 +166,15 @@ test('core: a note path never leaves its project\'s Tasks folder, whatever the t
     assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: bad, date: '2026-12-03' }), bad ? /project name may use/ : /Give the note's project/, JSON.stringify(bad));
   }
   assert.throws(() => core.buildNoteData({ title: 't', task: 't', date: '2026-12-03' }), /Give the note's project with --project/, 'a --task note names its project');
+});
+
+test('core: a PuTTY key file of any version is refused (issue #977)', () => {
+  const ppk3 = ['PuTTY-User-Key-File-3', ' ssh-ed25519\nEncryption: none\nPublic-Lines: 2\n'].join(':');
+  assert.deepEqual(core.findSecrets(ppk3), ['PuTTY key file']);
+  assert.throws(() => core.buildNoteData({ title: 'x', task: 't', project: 'Mako', date: '2026-12-03', next: [`use ${ppk3.split('\n')[0]}`] }), (e) => e.code === 'SECRET');
+  assert.deepEqual(core.findSecretsInBuffer(Buffer.from(ppk3, 'utf16le')), ['PuTTY key file'], 'a Notepad "Unicode" copy too');
+  for (const v of ['2', '4', '10']) assert.deepEqual(core.findSecrets(`PuTTY-User-Key-File-${v}` + ': ssh-rsa'), ['PuTTY key file'], `version ${v} too`);
+  assert.deepEqual(core.findSecrets('PuTTYgen writes PuTTY-User-Key-File-3 files by default'), [], 'the name in prose, with no colon, is not a key file');
 });
 
 test('core: credentials are refused in any field', () => {
@@ -444,37 +454,206 @@ test('note: a conflicting edit on another PC is aborted, never forced', async ()
   assert.match(git(v.bare, 'log', '-1', '--format=%s', 'main'), /pc2 edit/, 'the remote was not overwritten');
 });
 
-test('note and sync: uncommitted edits that conflict after a pull are never committed with their conflict markers', async () => {
+test('note and sync: Blue\'s uncommitted edit is committed before the pull, so a conflict leaves it in a commit, never in the stash or with conflict markers', async () => {
   const v = makeVault();
   const pc2 = v.clone('pc2');
   fs.writeFileSync(path.join(pc2, 'Mako', 'Shared', 'README.md'), '# from pc2\n');
   git(pc2, 'commit', '--quiet', '-am', 'pc2 edit');
   git(pc2, 'push', '--quiet');
-  // Blue's uncommitted edit on pc1 to the same line: the note's pull stashes it, and putting it
-  // back conflicts, though the rebase itself exits 0.
+  // Blue's uncommitted edit on pc1 to the same line. The note commits it before its pull (worker E's
+  // queue, 2026-12-24), so the rebase itself conflicts, is aborted, and the edit stays in a commit.
   fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'README.md'), '# from pc1\n');
+  const pushedBefore = git(v.bare, 'rev-parse', 'main');
   const r = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
   assert.equal(r.code, 1, r.err);
-  assert.match(r.err, /unresolved conflicts \(Mako\/Shared\/README\.md\)/);
+  assert.match(r.err, /git pull failed \(nothing was forced; the commit stays local\)/);
   assert.deepEqual(r.notified, ['note-failed']);
-  assert.match(read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl'), /"stage":"conflict"/);
-  assert.notEqual(git(v.vault, 'ls-files', '--unmerged'), '', 'the conflict is left for Blue');
-  const pushedBefore = git(v.bare, 'rev-parse', 'main');
+  assert.equal(git(v.vault, 'ls-files', '--unmerged'), '', 'no file is left unmerged');
+  assert.throws(() => git(v.vault, 'rev-parse', '--verify', '--quiet', 'refs/stash'), 'nothing was left in the stash');
+  assert.equal(fs.existsSync(path.join(v.vault, '.git', 'rebase-merge')), false, 'the rebase was aborted');
+  assert.match(git(v.vault, 'log', '--format=%s', 'HEAD'), /Vault edits on test-pc before a task note/, 'Blue\'s edit is in its own commit');
+  assert.equal(git(v.vault, 'show', 'HEAD:Mako/Shared/README.md').includes('# from pc1'), true, 'his edit is committed whole');
+  assert.equal(read(v.vault, 'Mako/Shared/README.md'), '# from pc1\n', 'and still in his note');
+  assert.equal(git(v.bare, 'rev-parse', 'main'), pushedBefore, 'nothing was pushed');
   const s = await run(['sync'], v);
   assert.equal(s.code, 1);
-  assert.match(s.err, /Refused to sync: 1 file\(s\) in the vault have unresolved conflicts \(Mako\/Shared\/README\.md\)/);
-  assert.equal(git(v.bare, 'rev-parse', 'main'), pushedBefore, 'nothing was pushed');
+  assert.match(s.err, /git pull failed/);
+  assert.equal(git(v.bare, 'rev-parse', 'main'), pushedBefore, 'a later sync pushes nothing either');
   assert.doesNotMatch(git(v.vault, 'show', 'HEAD:Mako/Shared/README.md'), /<<<<<<<|>>>>>>>/, 'no conflict markers were committed');
-  // Once Blue fixes the file, the next sync commits his version and pushes.
-  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'README.md'), '# merged by Blue\n');
-  git(v.vault, 'add', 'Mako/Shared/README.md');
+});
+
+// A note saved while the pull's rebase runs (worker E's queue, 2026-12-24: 8 of 60 tries ended with
+// "success", the other edit gone from its note and left in Git's stash). Git's reference-transaction
+// hook stands in for Blue's two saves: the first lands once the fetch has run (after the sync's own
+// commit, so the rebase's autostash takes it), the second just before the autostash goes back.
+function raceSaves(vault, rel) {
+  const hook = path.join(vault, '.git', 'hooks', 'reference-transaction');
+  fs.writeFileSync(hook, [
+    '#!/bin/sh',
+    '[ "$1" = committed ] || exit 0',
+    'while read old new ref; do',
+    `  if [ "$ref" = refs/remotes/origin/main ] && [ ! -f .git/race-1 ]; then : > .git/race-1; printf 'first save\\n' > '${rel}'; fi`,
+    `  if [ "$ref" = refs/heads/main ] && [ -f .git/race-1 ] && [ ! -f .git/race-2 ]; then : > .git/race-2; printf 'second save\\n' > '${rel}'; fi`,
+    'done',
+    'exit 0',
+    '',
+  ].join('\n'), { mode: 0o755 });
+}
+
+for (const cmd of ['sync', 'note', 'tidy']) {
+  test(`${cmd}: an edit left in Git's stash by a save during the pull stops it as a conflict, never "success"`, async () => {
+    const v = makeVault();
+    const pc2 = v.clone('pc2');
+    fs.mkdirSync(path.join(pc2, 'Mako', 'Projects', 'Mako'), { recursive: true });
+    fs.writeFileSync(path.join(pc2, 'Mako', 'Projects', 'Mako', 'other.md'), '# from pc2\n');
+    git(pc2, 'add', '.');
+    git(pc2, 'commit', '--quiet', '-m', 'pc2 note');
+    git(pc2, 'push', '--quiet');
+    fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'Blue.md'), 'saved before\n');
+    git(v.vault, 'add', '.');
+    git(v.vault, 'commit', '--quiet', '-m', 'Blue note');
+    raceSaves(v.vault, 'Mako/Shared/Blue.md');
+    const pushedBefore = git(v.bare, 'rev-parse', 'main');
+    const r = cmd === 'sync' ? await run(['sync'], v)
+      : cmd === 'note' ? await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v)
+        : await run(['tidy'], v);
+    assert.ok(fs.existsSync(path.join(v.vault, '.git', 'race-2')), 'both saves landed during the run');
+    if (cmd === 'tidy') {
+      // The tidy reports its problems in its night's note; it stops its own sync.
+      assert.match(read(v.vault, `Mako/System/Nightly/${core.localDate(NOON)}.md`), /could not be put back in its note/);
+    } else {
+      assert.equal(r.code, 1, r.err);
+      assert.match(r.err, /an edit not yet committed could not be put back in its note/);
+      assert.match(r.err, /git stash pop/);
+      assert.doesNotMatch(r.out, /pushed|synced with the vault repository/, 'never reported as success');
+    }
+    assert.match(git(v.vault, 'stash', 'list'), /autostash/, 'the first save is in the stash, where the message says');
+    assert.equal(git(v.vault, 'show', 'stash@{0}:Mako/Shared/Blue.md'), 'first save');
+    assert.equal(git(v.bare, 'rev-parse', 'main'), pushedBefore, 'nothing was pushed');
+    if (cmd === 'note') {
+      assert.deepEqual(r.notified, ['note-failed'], 'the note shows its toast');
+      assert.match(read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl'), /"stage":"conflict"/);
+      assert.equal(taskFiles(v.vault).length, 0, 'no note was written over a lost edit');
+    }
+    // The refusal lasts (review run 1 on PR #938): the next sync and note stop too, until the edit is back.
+    fs.rmSync(path.join(v.vault, '.git', 'hooks', 'reference-transaction'));
+    const again = await run(['sync'], v);
+    assert.equal(again.code, 1, again.err);
+    assert.match(again.err, /an edit a pull left in Git's stash is not back in its note yet/);
+    assert.equal(git(v.bare, 'rev-parse', 'main'), pushedBefore, 'the next sync pushes nothing either');
+    const note = await run(['note', '--title', 'y', '--task', 'u', '--project', 'Mako'], v);
+    assert.equal(note.code, 1, note.err);
+    assert.deepEqual(note.notified, ['note-failed']);
+    // Blue puts the edit back (here: drops the second save, then pops), and the next sync goes on.
+    git(v.vault, 'checkout', '--', 'Mako/Shared/Blue.md');
+    git(v.vault, 'stash', 'pop', '--quiet');
+    assert.equal(read(v.vault, 'Mako/Shared/Blue.md'), 'first save\n');
+    const ok = await run(['sync'], v);
+    assert.equal(ok.code, 0, ok.err);
+    assert.equal(git(v.bare, 'show', 'main:Mako/Shared/Blue.md'), 'first save');
+    assert.equal(fs.existsSync(path.join(v.vault, '.git', 'mako-vault-stash-left')), false, 'the marker is gone once the edit is back');
+  });
+}
+
+test('sync: a pop of the left edit that conflicts keeps the entry; the conflict is reported first, and merging by hand then "git stash drop" lets the next sync go on', async () => {
+  const v = makeVault();
+  const pc2 = v.clone('pc2');
+  fs.mkdirSync(path.join(pc2, 'Mako', 'Projects', 'Mako'), { recursive: true });
+  fs.writeFileSync(path.join(pc2, 'Mako', 'Projects', 'Mako', 'other.md'), '# from pc2\n');
+  git(pc2, 'add', '.');
+  git(pc2, 'commit', '--quiet', '-m', 'pc2 note');
+  git(pc2, 'push', '--quiet');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'Blue.md'), 'saved before\n');
+  git(v.vault, 'add', '.');
+  git(v.vault, 'commit', '--quiet', '-m', 'Blue note');
+  raceSaves(v.vault, 'Mako/Shared/Blue.md');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 1, r.err);
+  assert.match(r.err, /If the pop refuses or shows a conflict, Git keeps the entry/);
+  assert.match(r.err, /git stash drop/);
+  fs.rmSync(path.join(v.vault, '.git', 'hooks', 'reference-transaction'));
+  const pushedBefore = git(v.bare, 'rev-parse', 'main');
+  // Blue commits the second save by hand, then pops the first: the pop conflicts and Git keeps it.
+  git(v.vault, 'commit', '--quiet', '-am', 'second save');
+  const pop = spawnSync('git', ['-C', v.vault, 'stash', 'pop', '--quiet'], { encoding: 'utf8' });
+  assert.notEqual(pop.status, 0, 'the pop conflicted');
+  assert.match(git(v.vault, 'stash', 'list'), /autostash/, 'Git kept the entry');
+  const s = await run(['sync'], v);
+  assert.equal(s.code, 1, s.err);
+  assert.match(s.err, /unresolved conflicts \(Mako\/Shared\/Blue\.md\)/, 'the conflict is reported first');
+  assert.match(s.err, /git stash drop/);
+  const n = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
+  assert.equal(n.code, 1, n.err);
+  assert.match(n.err, /unresolved conflicts/);
+  assert.equal(git(v.bare, 'rev-parse', 'main'), pushedBefore, 'nothing was pushed');
+  // Merge by hand, add, drop: the next sync goes on and the marker is gone.
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'Blue.md'), 'first save\nsecond save\n');
+  git(v.vault, 'add', 'Mako/Shared/Blue.md');
   git(v.vault, 'stash', 'drop', '--quiet');
   const ok = await run(['sync'], v);
   assert.equal(ok.code, 0, ok.err);
-  assert.equal(git(v.bare, 'show', 'main:Mako/Shared/README.md'), '# merged by Blue');
-  assert.equal(taskFiles(pc2).length, 0);
-  git(pc2, 'pull', '--quiet');
-  assert.equal(taskFiles(pc2).length, 1, 'the note committed before the conflict is pushed too');
+  assert.equal(git(v.bare, 'show', 'main:Mako/Shared/Blue.md'), 'first save\nsecond save');
+  assert.equal(fs.existsSync(path.join(v.vault, '.git', 'mako-vault-stash-left')), false, 'the marker is gone once the entry left the stash');
+});
+
+test('sync: a stash entry Blue already had is not a pull\'s leftover: a pull with new commits goes on and leaves it as it was', async () => {
+  const v = makeVault();
+  const pc2 = v.clone('pc2');
+  fs.writeFileSync(path.join(pc2, 'Mako', 'Shared', 'pc2.md'), '# pc2\n');
+  git(pc2, 'add', '.');
+  git(pc2, 'commit', '--quiet', '-m', 'pc2 note');
+  git(pc2, 'push', '--quiet');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'README.md'), '# stashed by Blue\n');
+  git(v.vault, 'stash', '--quiet');
+  const tip = git(v.vault, 'rev-parse', 'refs/stash');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /pulled and pushed/);
+  assert.equal(git(v.vault, 'rev-parse', 'refs/stash'), tip, 'his stash entry is unchanged');
+  assert.equal(git(v.bare, 'show', 'main:Mako/Shared/pc2.md'), '# pc2');
+});
+
+test('note and sync: a file left with unresolved conflicts stops both, and nothing is committed with its markers', async () => {
+  const v = makeVault();
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'README.md'), '# stashed\n');
+  git(v.vault, 'stash', '--quiet');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'README.md'), '# committed\n');
+  git(v.vault, 'commit', '--quiet', '-am', 'committed edit');
+  spawnSync('git', ['-C', v.vault, 'stash', 'pop', '--quiet'], { encoding: 'utf8' });
+  assert.notEqual(git(v.vault, 'ls-files', '--unmerged'), '', 'the pop left a conflict');
+  const pushedBefore = git(v.bare, 'rev-parse', 'main');
+  const s = await run(['sync'], v);
+  assert.equal(s.code, 1);
+  assert.match(s.err, /unresolved conflicts \(Mako\/Shared\/README\.md\)/);
+  const n = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
+  assert.equal(n.code, 1, n.err);
+  assert.deepEqual(n.notified, ['note-failed']);
+  assert.match(read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl'), /"stage":"conflict"/);
+  assert.equal(taskFiles(v.vault).length, 0, 'no task note was written');
+  assert.equal(git(v.bare, 'rev-parse', 'main'), pushedBefore, 'nothing was pushed');
+  assert.doesNotMatch(git(v.vault, 'show', 'HEAD:Mako/Shared/README.md'), /<<<<<<<|>>>>>>>/);
+});
+
+test('note: a refused commit of Blue\'s other edits is reported, and the note is still written and synced without them', async () => {
+  const v = makeVault();
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'oops.md'), `token ${'ghp_' + 'q'.repeat(36)}\n`);
+  const r = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.err, /Blue's edits could not be committed before the pull: Refused to commit Mako\/Shared\/oops\.md/);
+  assert.match(r.out, /synced with the vault repository/);
+  assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/oops.md'), 'the file with a credential never reached the vault repository');
+  assert.match(git(v.bare, 'log', '-1', '--format=%s', 'main'), /Task note/);
+});
+
+test('note: the commit before its pull carries notes under Mako/ only, never the vault\'s own files', async () => {
+  const v = makeVault();
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'README.md'), '# edited by Blue\n');
+  fs.writeFileSync(path.join(v.vault, 'AGENTS.md'), '# changed on this PC\n');
+  const r = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(git(v.bare, 'show', 'main:Mako/Shared/README.md'), '# edited by Blue', 'his note edit went first, in its own commit');
+  assert.match(git(v.bare, 'log', '--format=%s', 'main'), /Vault edits on test-pc before a task note/);
+  assert.throws(() => git(v.bare, 'show', 'main:AGENTS.md'), 'the vault\'s own AGENTS.md was not committed by the note');
 });
 
 test('note: a fresh lock refuses a second run; a stale one is removed', async () => {
@@ -581,6 +760,51 @@ test('tidy: a second run on unchanged input changes nothing', async () => {
   assert.equal(count(v.vault), commits);
 });
 
+test('tidy: a Memory.md, Decisions.md or Handoff.md without the tidy\'s line is Blue\'s and is left as it is; the night reports it', async () => {
+  const v = makeVault();
+  const gh = fakeGitHub([pr(1, 'One', '2026-12-03T01:00:00Z')]);
+  assert.equal((await run(['tidy'], v, { fetch: gh })).code, 0);
+  for (const f of ['Memory.md', 'Decisions.md', 'Handoff.md']) {
+    assert.match(read(v.vault, `Mako/Projects/AgentCommandCenter/${f}`), new RegExp(core.ROLLUP_MARK), `the tidy's own ${f} carries its line`);
+  }
+  // Blue replaces Memory.md with his own text (made up here); Decisions.md stays the tidy's.
+  const mine = '# My own memory page\n\nWritten by hand.\n';
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Projects', 'AgentCommandCenter', 'Memory.md'), mine);
+  // The tidy's own two still carry its line, so they are rewritten (stale text here proves it).
+  for (const f of ['Decisions.md', 'Handoff.md']) fs.writeFileSync(path.join(v.vault, 'Mako', 'Projects', 'AgentCommandCenter', f), `${core.ROLLUP_MARK}\nstale\n`);
+  git(v.vault, 'add', '-A'); git(v.vault, '-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'hand edit');
+  const r = await run(['tidy'], v, { fetch: fakeGitHub([pr(1, 'One', '2026-12-03T01:00:00Z'), pr(2, 'Two', '2026-12-03T02:00:00Z')]), now: new Date(NOON.getTime() + 60000) });
+  assert.equal(r.code, 1, 'the night fails, so Blue sees it');
+  assert.match(r.out, /problem: Left Mako\/Projects\/AgentCommandCenter\/Memory\.md as it is: it doesn't carry the tidy's "Rebuilt by the nightly tidy" line/);
+  assert.equal(read(v.vault, 'Mako/Projects/AgentCommandCenter/Memory.md'), mine, 'his Memory.md is untouched');
+  for (const f of ['Decisions.md', 'Handoff.md']) {
+    const t = read(v.vault, `Mako/Projects/AgentCommandCenter/${f}`);
+    assert.ok(t.includes(core.ROLLUP_MARK) && !t.includes('stale'), `the tidy's own ${f}, next to Blue's Memory.md, is still rebuilt`);
+  }
+  assert.match(read(v.vault, `Mako/System/Nightly/${core.localDate(NOON)}.md`), /Left Mako\/Projects\/AgentCommandCenter\/Memory\.md as it is/, 'the night\'s note names it');
+  // Once he moves his file away, the tidy writes its own again.
+  fs.renameSync(path.join(v.vault, 'Mako', 'Projects', 'AgentCommandCenter', 'Memory.md'), path.join(v.vault, 'Mako', 'My memory.md'));
+  const r2 = await run(['tidy'], v, { fetch: fakeGitHub([pr(1, 'One', '2026-12-03T01:00:00Z'), pr(2, 'Two', '2026-12-03T02:00:00Z')]), now: new Date(NOON.getTime() + 120000) });
+  assert.equal(r2.code, 0, r2.out);
+  assert.match(read(v.vault, 'Mako/Projects/AgentCommandCenter/Memory.md'), /Two/);
+  assert.equal(read(v.vault, 'Mako/My memory.md'), mine);
+});
+
+test('tidy: a rollup that is a link is refused before it is read; the file it points at is unchanged', async () => {
+  if (process.platform === 'win32') return; // a file symlink needs admin rights on Windows
+  const v = makeVault();
+  assert.equal((await run(['tidy'], v, { fetch: fakeGitHub([pr(1, 'One', '2026-12-03T01:00:00Z')]) })).code, 0);
+  const outside = path.join(tempDir('outside'), 'elsewhere.md');
+  fs.writeFileSync(outside, 'made-up text outside the vault\n');
+  const memory = path.join(v.vault, 'Mako', 'Projects', 'AgentCommandCenter', 'Memory.md');
+  fs.rmSync(memory);
+  fs.symlinkSync(outside, memory);
+  const r = await run(['tidy'], v, { fetch: fakeGitHub([pr(1, 'One', '2026-12-03T01:00:00Z')]), now: new Date(NOON.getTime() + 60000) });
+  assert.notEqual(r.code, 0);
+  assert.match(r.out + r.err, /goes through a link/);
+  assert.equal(fs.readFileSync(outside, 'utf8'), 'made-up text outside the vault\n');
+});
+
 test('tidy: each project gets its own rollups from its own notes; a mapped repository writes into its project', async () => {
   const v = makeVault();
   fs.writeFileSync(v.config, JSON.stringify({ vault: v.vault, harvestRepos: ['ABlueAI/AgentCommandCenter', 'o/client-site'], projects: { 'ABlueAI/AgentCommandCenter': 'Mako' } }));
@@ -635,6 +859,53 @@ test('check: --date names the night to check, for a calendar that differs from H
   const named = await run(['check', '--date', core.localDate(NOON)], v, { now: later });
   assert.equal(named.code, 0, named.out);
   assert.equal((await run(['check', '--date', '2026-02-30'], v)).code, 2);
+});
+
+test('check: a sync stuck on this PC is reported with its kind and since when, and the night\'s result is unchanged', async () => {
+  const v = makeVault();
+  assert.equal((await run(['tidy'], v)).code, 0);
+  const local = tempDir('mvm-localappdata');
+  const env = { MAKO_VAULT_MEMORY_CONFIG: v.config, LOCALAPPDATA: local };
+  const none = await run(['check'], v, { deps: { env } });
+  assert.equal(none.code, 0, none.out);
+  assert.doesNotMatch(none.out, /Vault sync on this PC/, 'no marker, no line');
+  fs.mkdirSync(path.join(local, 'command-center'));
+  const marker = path.join(local, 'command-center', 'vault-sync-failing');
+  fs.writeFileSync(marker, 'pull\t2026-12-02 09:15:00\t2026-12-03 09:15:00\r\n');
+  const stuck = await run(['check'], v, { deps: { env } });
+  assert.equal(stuck.code, 0, 'the night was fine, so the check still passes');
+  assert.match(stuck.out, /Vault sync on this PC: STILL FAILING since 2026-12-02 09:15:00 \(latest: pull\)/);
+  assert.match(stuck.out, /Vault memory check .*: ok/);
+  // A marker from before the kind was kept: one time stamp.
+  fs.writeFileSync(marker, '2026-12-01 08:00:00\r\n');
+  assert.match((await run(['check'], v, { deps: { env } })).out, /STILL FAILING since 2026-12-01 08:00:00 \(latest: unknown\)/);
+  assert.deepEqual(vm.readSyncMarker(env), { kind: 'unknown', since: '2026-12-01 08:00:00', told: '2026-12-01 08:00:00', file: marker });
+  // A bad kind is never echoed as one.
+  fs.writeFileSync(marker, 'Pull; rm\t2026-12-02\t2026-12-02');
+  assert.equal(vm.readSyncMarker(env).kind, 'unknown');
+  // An unreadable marker says so, never "not failing" (a folder in its place, on Windows too).
+  fs.rmSync(marker); fs.mkdirSync(marker);
+  assert.match((await run(['check'], v, { deps: { env } })).out, /failure marker could not be read \(E[A-Z]+\)/);
+});
+
+test('main: a failure with a stage prints its kind on a line of its own; one without prints none', async () => {
+  const v = makeVault();
+  const lines = [];
+  const failing = () => vm.main(['frobnicate'], { env: {}, out: () => {}, err: (s) => lines.push(s), now: () => NOON });
+  // run() is reached with a real command whose error carries a stage: the sync's lock.
+  fs.writeFileSync(path.join(v.vault, '.git', 'mako-vault-memory.lock'), JSON.stringify({ pid: 1, at: NOON.toISOString() }));
+  const r = await run(['sync'], v);
+  if (r.code === 1 && /in progress/.test(r.err)) assert.match(r.err, /^vault-memory: failure kind: lock$/m);
+  else assert.fail(`expected a busy-lock failure, got ${r.code}: ${r.err}`);
+  // A plain error with no stage reaches the FAILED line (a config that isn't JSON) and names no kind.
+  fs.writeFileSync(v.config, '{ not json');
+  const plain = await run(['sync'], v);
+  assert.equal(plain.code, 1, plain.err);
+  assert.match(plain.err, /FAILED:/);
+  assert.doesNotMatch(plain.err, /failure kind/, 'a failure with no stage names no kind');
+
+  await failing();
+  assert.doesNotMatch(lines.join(''), /failure kind/, 'a usage error names no kind');
 });
 
 test('tidy: a linked project or Tasks folder is a problem in the night\'s report, never a night with no report', async () => {
@@ -858,7 +1129,11 @@ test('tidy and sync: an incoming change to Obsidian\'s folder or the agent rules
   const rules = await run(['sync'], v);
   assert.equal(rules.code, 1);
   assert.match(rules.err, /Refused to pull: 1 incoming change\(s\) touch files only Blue changes by hand \(AGENTS\.md\)/);
-  git(v.vault, 'pull', '--quiet', '--rebase', '--autostash');
+  // The hand step the message gives rebases onto the very commit every other guard passed (#808).
+  const handStep = /run "(git rebase --autostash ([0-9a-f]{40}))" in the vault once by hand/.exec(rules.err);
+  assert.ok(handStep, rules.err);
+  assert.equal(handStep[2], git(v.bare, 'rev-parse', 'main'), 'it names the commit that was checked');
+  git(v.vault, 'rebase', '--quiet', '--autostash', handStep[2]);
   assert.equal(exists(v.vault, '.obsidian/plugins/x/main.js'), false, 'the plug-in never reached this PC');
   const clean = await run(['sync'], v);
   assert.equal(clean.code, 0, clean.err);
@@ -923,8 +1198,9 @@ test('sync and note: an incoming link is refused before the pull, and no write e
     assert.match(r.err, /Refused to pull: 1 incoming change\(s\) add a link or a submodule \(Mako\/Projects\/Mako\)/);
     assert.equal(git(v.vault, 'rev-parse', 'HEAD'), before, 'nothing was pulled');
   }
-  // A link already in the vault folder (a junction on Windows, which needs no admin right): the
-  // note and the failure line are refused, and nothing lands outside the vault.
+  // A link already in the vault folder (a junction on Windows, which needs no admin right): only
+  // the note is refused (its failure line is still logged, in Mako/System/state), and nothing
+  // lands outside the vault.
   fs.mkdirSync(path.join(v.vault, 'Mako', 'Projects'), { recursive: true });
   fs.symlinkSync(outsideDir, path.join(v.vault, 'Mako', 'Projects', 'Mako'), 'junction');
   const note = await run(['note', '--title', 'x', '--task', 'link-t', '--project', 'Mako', '--no-sync'], v);
@@ -1004,11 +1280,54 @@ test('check: a PC whose sync has not pulled the night\'s report reads it from th
   const bad = await run(['check'], { config: cfg });
   assert.equal(bad.code, 1);
   assert.match(bad.out, /nightly report says "failed"/);
-  // A fetch that fails says so, never "the tidy didn't run".
+  // A fetch that keeps failing (no network yet) is tried again, then says "couldn't check" (exit 4),
+  // never "the tidy didn't run" or NOT OK.
   git(pc2, 'remote', 'set-url', 'origin', path.join(v.root, 'gone.git'));
-  const gone = await run(['check'], { config: cfg });
-  assert.equal(gone.code, 1);
-  assert.match(gone.out, /no nightly report for \S+ on this PC, and the vault repository could not be fetched/);
+  const slept = [];
+  const gone = await run(['check'], { config: cfg }, { deps: { sleep: async (ms) => { slept.push(ms); } } });
+  assert.equal(gone.code, 4, gone.out + gone.err);
+  assert.match(gone.out, /COULDN'T CHECK: the \S+ report isn't on this PC, and the vault repository could not be fetched/);
+  assert.match(gone.out, /tried for about 2 minutes/);
+  assert.doesNotMatch(gone.out, /NOT OK|tidy didn't run|the next check looks again/);
+  // It says what covers the gap: no later check looks at this night again.
+  assert.match(gone.out, /No later check looks at this night again: once online, read the newest note in Mako\/System\/Nightly, or run `node scripts\/vault-memory\.js check --date \d{4}-\d{2}-\d{2}`/);
+  assert.deepEqual(slept, Array(8).fill(15000), '9 tries, 15 seconds apart: about 2 minutes');
+  // A fetch that hangs can't stretch the wait: no new try starts after 2.5 minutes.
+  let clockNow = 0;
+  let capTries = 0;
+  const capped = await run(['check'], { config: cfg }, { deps: { clock: () => clockNow, sleep: async () => { capTries++; clockNow += 100000; } } });
+  assert.equal(capped.code, 4, capped.out);
+  assert.equal(capTries, 2, 'tries at 0 s, 100 s and 200 s; none after the 150-second cap');
+  // A sync that takes the lock between tries leaves it "couldn't check", never NOT OK.
+  const lockFile = path.join(pc2, '.git', 'mako-vault-memory.lock');
+  let held = 0;
+  const locked = await run(['check'], { config: cfg }, { deps: { sleep: async () => { held++; fs.writeFileSync(lockFile, '{}'); } } });
+  fs.rmSync(lockFile, { force: true });
+  assert.equal(locked.code, 4, locked.out);
+  assert.match(locked.out, /COULDN'T CHECK: .*could not be fetched/);
+  assert.doesNotMatch(locked.out, /NOT OK|a vault sync was running/);
+  // A sync that pulls the report during the wait ends the retries at once; the report is read.
+  const nightlyDir = path.join(pc2, 'Mako', 'System', 'Nightly');
+  const pulledFile = path.join(nightlyDir, `${core.localDate(NOON)}.md`);
+  let pulls = 0;
+  const pulled = await run(['check'], { config: cfg }, { deps: { sleep: async () => { pulls++; fs.mkdirSync(nightlyDir, { recursive: true }); fs.writeFileSync(pulledFile, '---\nresult: ok\n---\n'); } } });
+  fs.rmSync(pulledFile, { force: true });
+  assert.equal(pulls, 1, 'one wait, then the pulled report ends the retries');
+  assert.equal(pulled.code, 0, pulled.out);
+  // The network comes up on the third try: the report is read from the repository.
+  const realOrigin = v.bare;
+  let tries = 0;
+  const late = await run(['check'], { config: cfg }, { deps: { sleep: async () => { tries++; if (tries === 2) git(pc2, 'remote', 'set-url', 'origin', realOrigin); } } });
+  assert.equal(late.code, 1, late.out);
+  assert.match(late.out, /nightly report says "failed"/, 'the third try reads the failed night from the repository');
+  assert.equal(tries, 2);
+  // A couldn't-check together with a real problem (this PC's push failed) is NOT OK (exit 1).
+  git(pc2, 'remote', 'set-url', 'origin', path.join(v.root, 'gone.git'));
+  const statusFile = path.join(pc2, '.git', 'mako-vault-memory-status.json');
+  fs.writeFileSync(statusFile, JSON.stringify({ night: core.localDate(NOON), pushed: false }));
+  const both = await run(['check'], { config: cfg });
+  assert.equal(both.code, 1, both.out);
+  assert.match(both.out, /NOT OK: .*could not push.*could not be fetched/);
 });
 
 test('check: a vault it cannot look in says why, never "the tidy didn\'t run"; a busy lock is waited for (#812)', async () => {
@@ -1447,6 +1766,36 @@ test('sync: a pushed private note taken out by hand keeps its newer copy when th
   assert.equal(git(v.bare, 'show', 'main:Mako/Shared/n.md'), 'n', 'the other clone\'s work came through');
 });
 
+// git honours replace refs unless GIT_NO_REPLACE_OBJECTS is set at all (even empty), so drop it.
+function withReplaceRefs() { const e = { ...process.env }; delete e.GIT_NO_REPLACE_OBJECTS; return e; }
+
+test('sync: a credential hidden behind a git replace ref (of a file or of a commit) is still found before the push (#895)', async () => {
+  const v = makeVault();
+  const before = git(v.bare, 'rev-parse', 'main');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'key.md'), 'ghp_' + 'k'.repeat(36) + '\n');
+  git(v.vault, 'add', 'Mako/Shared/key.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'by hand');
+  const real = git(v.vault, 'rev-parse', 'HEAD:Mako/Shared/key.md');
+  const clean = spawnSync('git', ['-C', v.vault, 'hash-object', '-w', '--stdin'], { input: 'nothing here\n', encoding: 'utf8' }).stdout.trim();
+  git(v.vault, 'replace', real, clean);
+  // The replace ref works: plain git now shows the clean stand-in for the committed file.
+  assert.equal(spawnSync('git', ['-C', v.vault, 'cat-file', 'blob', 'HEAD:Mako/Shared/key.md'], { encoding: 'utf8', env: withReplaceRefs() }).stdout, 'nothing here\n');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /Refused to push Mako\/Shared\/key\.md: a commit waiting to go to the vault repository holds what looks like a credential/);
+  assert.equal(git(v.bare, 'rev-parse', 'main'), before);
+  // A replaced commit: plain git sees a HEAD whose tree has no key.md, so its listings skip the file.
+  git(v.vault, 'replace', '-d', real);
+  const head = git(v.vault, 'rev-parse', 'HEAD');
+  const stand = git(v.vault, 'commit-tree', 'HEAD~1^{tree}', '-p', 'HEAD~1', '-m', 'stand-in');
+  git(v.vault, 'replace', head, stand);
+  assert.doesNotMatch(spawnSync('git', ['-C', v.vault, 'ls-tree', '-r', '--name-only', 'HEAD'], { encoding: 'utf8', env: withReplaceRefs() }).stdout, /key\.md/);
+  const c = await run(['sync'], v);
+  assert.equal(c.code, 1);
+  assert.match(c.err, /Refused to push Mako\/Shared\/key\.md: a commit waiting to go to the vault repository holds what looks like a credential/);
+  assert.equal(git(v.bare, 'rev-parse', 'main'), before);
+});
+
 test('sync: a commit made by hand is scanned for credentials and links before it is pushed', async () => {
   const v = makeVault();
   const before = git(v.bare, 'rev-parse', 'main');
@@ -1667,6 +2016,199 @@ test('sync: removing more than half of the synced files at once (a renamed Mako 
   const one = await run(['sync'], v);
   assert.equal(one.code, 0, one.err);
   assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/a.md'));
+});
+
+test('#808: the hand-pull guard runs after every other pull guard, so its hand step never skips one', async () => {
+  // A change to the vault's AGENTS.md and a file outside Mako/ arrive together: the outside file is
+  // named first, and the hand step (which would take both in) is not offered.
+  const v = makeVault();
+  const other = v.clone('other');
+  fs.writeFileSync(path.join(other, 'AGENTS.md'), 'changed\n');
+  fs.mkdirSync(path.join(other, 'Notes'));
+  fs.writeFileSync(path.join(other, 'Notes', 'x.md'), 'from elsewhere\n');
+  git(other, 'add', '-f', 'AGENTS.md', 'Notes/x.md');
+  git(other, 'commit', '--quiet', '-m', 'both');
+  git(other, 'push', '--quiet');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /Refused to pull: 1 incoming change\(s\) are outside Mako\/ \(Notes\/x\.md\)/);
+  assert.doesNotMatch(r.err, /git rebase --autostash/);
+  // A file this clone took out but the vault repository still holds, with a protected change: the
+  // at-risk guard speaks first, not the hand step.
+  const w = makeVault();
+  fs.writeFileSync(path.join(w.vault, 'Mako', 'Shared', 'keep.md'), 'v1\n');
+  assert.equal((await run(['sync'], w)).code, 0);
+  const o2 = w.clone('o2');
+  git(w.vault, 'rm', '--cached', '--quiet', 'Mako/Shared/keep.md');
+  git(w.vault, 'commit', '--quiet', '-m', 'untrack by hand');
+  fs.writeFileSync(path.join(o2, 'AGENTS.md'), 'changed\n');
+  git(o2, 'add', 'AGENTS.md');
+  git(o2, 'commit', '--quiet', '-m', 'rules');
+  git(o2, 'push', '--quiet');
+  // The tidy pulls before it writes anything (a sync would first commit the untracked file again).
+  const r2 = await run(['tidy'], w, { fetch: fakeGitHub([]) });
+  assert.equal(r2.code, 1);
+  assert.match(r2.out, /Refused to pull: 1 file\(s\) the vault repository still holds are only on this PC now/);
+  const firstPull = r2.out.split('\n').find((l) => /Refused to pull/.test(l));
+  assert.doesNotMatch(firstPull, /git rebase --autostash/, 'the first pull names the at-risk file, not the hand step');
+  assert.equal(read(w.vault, 'Mako/Shared/keep.md'), 'v1\n', 'this PC\'s copy is untouched');
+});
+
+test('#808: a file link already in Mako/ is refused before the scan and before staging', async () => {
+  if (process.platform === 'win32') return; // file symlinks need extra rights on Windows; Linux covers the logic
+  const v = makeVault();
+  const outsideDir = tempDir('outside808');
+  fs.writeFileSync(path.join(outsideDir, 'secret.md'), 'private\n');
+  // A link to a file outside Mako/, never committed: the sync refuses it before scanning or staging.
+  fs.symlinkSync(path.join(outsideDir, 'secret.md'), path.join(v.vault, 'Mako', 'Shared', 'linked.md'));
+  const before = git(v.vault, 'rev-parse', 'HEAD');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /Refused to sync: 1 changed file\(s\) are or go through a link \(Mako\/Shared\/linked\.md\)/);
+  assert.equal(git(v.vault, 'rev-parse', 'HEAD'), before, 'nothing was committed');
+  assert.equal(git(v.vault, 'diff', '--cached', '--name-only'), '', 'nothing was staged');
+  fs.rmSync(path.join(v.vault, 'Mako', 'Shared', 'linked.md'));
+  assert.equal(vm.linkOnPath(v.vault, 'Mako/Shared/README.md'), null);
+  assert.equal(vm.linkOnPath(v.vault, 'Mako/Shared/not/yet.md'), null);
+});
+
+test('#808: the tidy refuses to read its state logs through a link; readVaultText refuses any link', async () => {
+  if (process.platform === 'win32') return; // file symlinks need extra rights on Windows, as above
+  const v = makeVault();
+  const outsideDir = tempDir('outside808r');
+  fs.writeFileSync(path.join(outsideDir, 'report.md'), '---\nresult: ok\n---\n');
+  fs.writeFileSync(path.join(outsideDir, 'log.jsonl'), '{"at":"x","stage":"s","message":"outside text"}\n');
+  const nightlyDir = path.join(v.vault, ...core.NIGHTLY_DIR.split('/'));
+  fs.mkdirSync(nightlyDir, { recursive: true });
+  fs.symlinkSync(path.join(outsideDir, 'report.md'), path.join(nightlyDir, '2026-12-03.md'));
+  // (One more read waits for #898, which rewrites it: a follow-up of #808.)
+  assert.throws(() => vm.readVaultText(v.vault, `${core.NIGHTLY_DIR}/2026-12-03.md`), /goes through a link \(2026-12-03\.md\)/);
+  assert.equal(vm.readVaultText(v.vault, 'Mako/Shared/README.md'), '# Shared notes\n');
+  // A state log that is a link is reported as not read, never read.
+  const stateDir = path.join(v.vault, ...core.STATE_DIR.split('/'));
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.symlinkSync(path.join(outsideDir, 'log.jsonl'), path.join(stateDir, 'note-failures-other.jsonl'));
+  fs.rmSync(path.join(nightlyDir, '2026-12-03.md'));
+  const t = await run(['tidy'], v, { fetch: fakeGitHub([]) });
+  const nightly = fs.readFileSync(path.join(nightlyDir, '2026-12-03.md'), 'utf8');
+  assert.equal(t.code, 1);
+  assert.match(nightly, /note-failures-other\.jsonl goes through a link and was not read/);
+  assert.doesNotMatch(nightly, /outside text/);
+});
+
+test('#808: project names Windows rewrites are refused', () => {
+  for (const bad of ['Mako.', 'a.b.', 'CON', 'con', 'Nul', 'aux.md', 'COM1', 'COM0', 'lpt0', 'lpt9.x', 'PRN']) {
+    assert.equal(core.isProject(bad), false, bad);
+  }
+  for (const good of ['Mako', 'AgentCommandCenter', 'a.b', 'CONSOLE', 'com10', 'lpt', 'nul-x', 'Mako-Vault_2']) {
+    assert.equal(core.isProject(good), true, good);
+  }
+  assert.throws(() => core.projectFor({ project: 'CON' }), /not a Windows device name/);
+});
+
+test('#808: folder links (junctions, so this runs on Windows too) are refused before staging, before a pull writes through them, and before the hand step', async () => {
+  const v = makeVault();
+  // A linked folder under Mako/Shared, never committed: the sync refuses its files before staging.
+  const linkedDir = tempDir('linked808');
+  fs.writeFileSync(path.join(linkedDir, 'a.md'), 'from outside\n');
+  // A link without a note's extension: Git on Linux sees the link itself (not a note type, so it
+  // is left on this PC); Git for Windows walks into the junction and lists Mako/Shared/L/a.md,
+  // which the link guard refuses (App tests (Windows) on 8ed5322). Either way nothing reaches the
+  // vault repository.
+  fs.symlinkSync(linkedDir, path.join(v.vault, 'Mako', 'Shared', 'L'), 'junction');
+  const s0 = await run(['sync'], v);
+  if (s0.code !== 0) assert.match(s0.err, /Refused to sync: 1 changed file\(s\) are or go through a link \(Mako\/Shared\/L\/a\.md\)/);
+  assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/L'), 'the link never reached the vault repository');
+  assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/L/a.md'), 'nothing inside it did either');
+  fs.rmSync(path.join(v.vault, 'Mako', 'Shared', 'L'), { force: true });
+  // One named like a note is refused before staging.
+  fs.symlinkSync(linkedDir, path.join(v.vault, 'Mako', 'Shared', 'L.md'), 'junction');
+  const before = git(v.vault, 'rev-parse', 'HEAD');
+  const s1 = await run(['sync'], v);
+  assert.equal(s1.code, 1);
+  assert.match(s1.err, /Refused to sync: \d+ changed file\(s\) are or go through a link/);
+  assert.equal(git(v.vault, 'rev-parse', 'HEAD'), before, 'nothing was committed');
+  assert.equal(git(v.vault, 'diff', '--cached', '--name-only'), '', 'nothing was staged');
+  fs.rmSync(path.join(v.vault, 'Mako', 'Shared', 'L.md'), { force: true });
+  // An incoming note, with a protected change in the same push, under a folder linked on this PC:
+  // the link guard speaks, the hand step is never offered, and nothing is written through the link.
+  const other = v.clone('other');
+  fs.mkdirSync(path.join(other, 'Mako', 'Projects', 'P'), { recursive: true });
+  fs.writeFileSync(path.join(other, 'Mako', 'Projects', 'P', 'n.md'), 'incoming\n');
+  fs.writeFileSync(path.join(other, 'AGENTS.md'), 'changed\n');
+  git(other, 'add', '.');
+  git(other, 'commit', '--quiet', '-m', 'note and rules');
+  git(other, 'push', '--quiet');
+  fs.mkdirSync(path.join(v.vault, 'Mako', 'Projects'), { recursive: true });
+  const target = tempDir('target808');
+  fs.symlinkSync(target, path.join(v.vault, 'Mako', 'Projects', 'P'), 'junction');
+  const p = await run(['sync'], v);
+  assert.equal(p.code, 1);
+  assert.match(p.err, /Refused to pull: 1 incoming change\(s\) go through a link already in the vault folder on this PC \(Mako\/Projects\/P\/n\.md\)/);
+  assert.doesNotMatch(p.err, /git rebase --autostash/);
+  assert.deepEqual(fs.readdirSync(target), [], 'nothing was written through the link');
+  // Not "HEAD is unchanged": on Windows the sync may first commit a local change of its own (the
+  // seed file, seen as changed through CRLF) before the pull is refused (App tests (Windows) on
+  // 72dbf27). What matters is that nothing incoming reached HEAD.
+  assert.throws(() => git(v.vault, 'show', 'HEAD:Mako/Projects/P/n.md'), 'the incoming note was not pulled');
+  const incoming = git(v.bare, 'rev-parse', 'main');
+  assert.throws(() => git(v.vault, 'merge-base', '--is-ancestor', incoming, 'HEAD'), 'the incoming commit is not in HEAD');
+  assert.equal(vm.linkOnPath(v.vault, 'Mako/Projects/P/n.md'), 'P');
+});
+
+test('#808: a linked state folder is never listed, and a linked tidy state file stops the tidy before any work', async () => {
+  const v = makeVault();
+  const outsideDir = tempDir('state808');
+  fs.writeFileSync(path.join(outsideDir, 'note-failures-secretname.jsonl'), '{"at":"x","stage":"s","message":"outside text"}\n');
+  fs.mkdirSync(path.join(v.vault, 'Mako', 'System'), { recursive: true });
+  fs.symlinkSync(outsideDir, path.join(v.vault, ...core.STATE_DIR.split('/')), 'junction');
+  const t = await run(['tidy'], v, { fetch: fakeGitHub([]) });
+  assert.equal(t.code, 1);
+  assert.doesNotMatch(t.out + t.err, /secretname|outside text/, 'no name or text from outside the vault');
+  fs.rmSync(path.join(v.vault, ...core.STATE_DIR.split('/')), { force: true });
+  if (process.platform === 'win32') return; // a file symlink needs extra rights on Windows
+  // tidy.json itself a link: refused, the tidy stops, nothing is harvested or written, and this
+  // PC's status says failed.
+  fs.mkdirSync(path.join(v.vault, ...core.STATE_DIR.split('/')), { recursive: true });
+  fs.writeFileSync(path.join(outsideDir, 'tidy.json'), '{}\n');
+  fs.symlinkSync(path.join(outsideDir, 'tidy.json'), path.join(v.vault, ...core.TIDY_STATE_FILE.split('/')));
+  const gh = fakeGitHub([]);
+  const t2 = await run(['tidy'], v, { fetch: gh });
+  assert.equal(t2.code, 1);
+  assert.match(t2.err, /Refused to read Mako\/System\/state\/tidy\.json: it goes through a link/);
+  assert.doesNotMatch(t2.err + t2.out, /was unreadable and was reset/);
+  assert.equal(gh.calls.length, 0, 'nothing was harvested');
+  assert.equal(fs.readFileSync(path.join(outsideDir, 'tidy.json'), 'utf8'), '{}\n', 'nothing was written through the link');
+  const status = JSON.parse(fs.readFileSync(path.join(v.vault, '.git', 'mako-vault-memory-status.json'), 'utf8'));
+  assert.equal(status.result, 'failed');
+});
+
+test('#808: an incoming Git file under Mako/ is refused as a file the sync never carries, with no hand step', async () => {
+  const v = makeVault();
+  const other = v.clone('other');
+  fs.writeFileSync(path.join(other, 'Mako', '.gitignore'), '*.png\n');
+  git(other, 'add', '-f', 'Mako/.gitignore');
+  git(other, 'commit', '--quiet', '-m', 'ignore');
+  git(other, 'push', '--quiet');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /Refused to pull: 1 incoming change\(s\) are files the sync never carries \(Mako\/\.gitignore\)/);
+  assert.doesNotMatch(r.err, /git rebase --autostash/);
+});
+
+test('#808: a conflicting pull names the checked commit for the hand step, never a plain pull', async () => {
+  const v = makeVault();
+  const other = v.clone('other');
+  fs.writeFileSync(path.join(other, 'Mako', 'Shared', 'README.md'), 'theirs\n');
+  git(other, 'commit', '--quiet', '-am', 'theirs');
+  git(other, 'push', '--quiet');
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'README.md'), 'mine\n');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 1);
+  const m = /run "git rebase --autostash ([0-9a-f]{40})" in the vault \(the commit every guard passed\)/.exec(r.err);
+  assert.ok(m, r.err);
+  assert.equal(m[1], git(v.bare, 'rev-parse', 'main'));
+  assert.doesNotMatch(r.err, /git pull --rebase/);
 });
 
 // Issue #913: a failed listing of the tracked files keeps git's reason, so the refusals that read it
