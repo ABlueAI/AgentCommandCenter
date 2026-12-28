@@ -38,4 +38,6 @@ IFS=$old_ifs
 
 [ -n "$past" ] || refuse "Mako's claude wrapper is not on this pane's PATH. Close the pane and open a new one."
 [ -n "$real" ] || refuse "Claude Code was not found on this pane's PATH. Install it, then restart Mako."
+# The agents view takes the flag as its own option, for the sessions it starts.
+if [ "$1" = agents ]; then shift; set -- agents --strict-mcp-config "$@"; fi
 exec "$real" ${strict:+"$strict"} "$@"

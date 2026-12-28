@@ -7,7 +7,8 @@
 // `--strict-mcp-config`; when it can't, it says so and starts nothing.
 //
 // This module puts that folder first on the PATH of one pane's own environment copy. It changes no
-// settings file and nothing in Mako's own environment. The apps pane and the Composer pane start
+// settings file and nothing in Mako's own environment. It helps an honest session, it is not a security
+// boundary: only a `claude` found by that name through PATH goes through it. The apps pane and the Composer pane start
 // Claude Code by its full path and have no shell, so they don't get it.
 
 const fs = require('node:fs');
@@ -16,16 +17,17 @@ const path = require('node:path');
 const WRAPPER_DIR = path.join(__dirname, 'pane-bin');
 const WRAPPER_FILES = Object.freeze(['claude', 'claude.cmd', 'claude.ps1']);
 
-/** { ok: true, dir } when every wrapper script is there, else { ok: false, reason }. */
+/** { ok: true, dir } when every wrapper script is there, else { ok: false, reason, detail }. */
 function checkClaudeWrapper({ dir = WRAPPER_DIR, statSync = fs.statSync, delimiter = path.delimiter } = {}) {
   // A PATH separator or a quote in Mako's own folder name would split the entry in two.
-  if (dir.includes(delimiter) || dir.includes('"')) return { ok: false, reason: 'claude-wrapper-folder-name' };
+  if (dir.includes(delimiter) || dir.includes('"')) return { ok: false, reason: 'claude-wrapper-folder-name', detail: `Mako's folder name has a "${delimiter}" or a quote in it` };
   for (const name of WRAPPER_FILES) {
     try {
       const stat = statSync(path.join(dir, name));
-      if (!stat.isFile() || stat.size === 0) return { ok: false, reason: 'claude-wrapper-missing' };
+      if (!stat.isFile() || stat.size === 0) return { ok: false, reason: 'claude-wrapper-missing', detail: `app/pane-bin/${name} is empty or not a file; restore it from git` };
     } catch (error) {
-      return { ok: false, reason: error && error.code === 'ENOENT' ? 'claude-wrapper-missing' : 'claude-wrapper-unreadable' };
+      const code = (error && error.code) || 'unknown error';
+      return { ok: false, reason: code === 'ENOENT' ? 'claude-wrapper-missing' : 'claude-wrapper-unreadable', detail: `app/pane-bin/${name}: ${code}; restore it from git` };
     }
   }
   return { ok: true, dir };

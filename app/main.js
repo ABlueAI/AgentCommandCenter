@@ -3992,7 +3992,7 @@ function startPtyPane(e, opts, id, lane) {
   if (!definition.ok) return refuse(definition.reason);
   // The same for a `claude` typed in this pane later (app/claude-wrapper.js); without it no pane starts.
   const claudeWrapper = checkClaudeWrapper();
-  if (!claudeWrapper.ok) return refuse(claudeWrapper.reason);
+  if (!claudeWrapper.ok) return refuseLaunch('Pane launch', claudeWrapper.reason, claudeWrapper.detail);
   const admissionLaunch = prepareAdmissionPaneLaunch({
     plan: admissionPlan,
     budget: admissionBudget,
@@ -4085,7 +4085,7 @@ function startPtyPane(e, opts, id, lane) {
   }
   tlog('pty-start: pty.spawn START');
   try {
-    // RemoteSigned, for this process only: with Windows' default policy PowerShell runs no script file,
+    // RemoteSigned, for this pane and any PowerShell started from it, never a saved policy: with Windows' default policy PowerShell runs no script file,
     // so the wrapper's claude.ps1 would refuse every `claude` typed in a shell pane.
     const startupArgs = launch.kind === LAUNCH_KIND.SHELL ? ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'RemoteSigned'] : args;
     p = pty.spawn('powershell.exe', startupArgs, {

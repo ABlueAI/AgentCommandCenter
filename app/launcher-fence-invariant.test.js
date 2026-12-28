@@ -507,13 +507,13 @@ const REGIONS = [
     // one --settings, which appsOffDefinition then merges with the apps-off switches. Nothing else in
     // the handler changed; app/composer/lane-receipt.test.js pins the new wiring.
     // Previous pin retained: 23320 / f973bcf59d65cc3206c643845e6f32528127c25bd2053bb139bc3e04c2f1162e
-    // Re-pinned for S96's claude wrapper (issue #756), 23320 -> 23802 code units: after S96's apps-off
+    // Re-pinned for S96's claude wrapper (issue #756), 23320 -> 23894 code units: after S96's apps-off
     // refusal and before the admission claim, one comment line, `const claudeWrapper =
     // checkClaudeWrapper();` and its visible refusal; the ptyEnv block's one new argument above; and a
     // shell pane's fixed `-ExecutionPolicy RemoteSigned` with its two comment lines. Nothing else in
     // the handler changed; claude-wrapper.test.js pins the new wiring.
-    utf16Length: 23802,
-    sha: 'a6d8475af12dacee1f7f22e479365d0f0a09eb08bfb6c7e102a32047daa24285',
+    utf16Length: 23894,
+    sha: '21d5ff39fd3902a8a90e3e88ec2a3681215dde7241e2a8d27ff93574773416a1',
   },
 ];
 
