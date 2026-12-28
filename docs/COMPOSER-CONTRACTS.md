@@ -475,9 +475,10 @@ them with the task's lanes, and `agent_cap_reached` says how many of the agents 
   Set when the lane has another source of agents: `--agents` on its launch line, managed settings, or a
   `.claude/agents` in a subfolder.
 - **An end that never arrived** (after Esc, for one) keeps the subagent counted until the pane's next
-  `Stop`, or while the pane is gone (a new session in it, as after
-  `/clear`, brings it back with its count). A `Stop` whose list can't be read, or
-  holds a type Mako doesn't know, lowers nothing and sets `unreadable`, which the refusal names.
+  readable `Stop`. A `Stop` whose list can't be read, or holds a type Mako doesn't know, lowers nothing
+  and sets `unreadable`, which the refusal names. While a pane is gone, it and its subagents are left
+  out of the 3; a new session in it, as after `/clear`, brings it back with its count. `subagentView`
+  still gives the kept count of a gone pane, so the card reads the pane's state first.
 
 Not wired: no hook relays these events from a worker's pane yet, nothing passes `reviewersOf`, and
 nothing draws the warning.
