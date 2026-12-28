@@ -1180,7 +1180,15 @@ const SCENARIOS = [
     steps: [],
     rows: ['S100'],
     title: 'the Task typed in New agent is sent once, after a slow start and after a trust question, and is kept when Claude ends early',
+    skipReason: () => (process.platform === 'win32' ? null : 'needs Windows PowerShell, which runs scripts/new-agent.ps1'),
     async run(ctx) {
+      // The Builder pane needs the deployed builder role, as on Blue's PC (screen-fixes.js does the same).
+      const helpers = require('../helper-programs.js');
+      const sync = helpers.spawnSync(helpers.path('powershell'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+        path.join(__dirname, '..', '..', 'scripts', 'sync-roles.ps1')],
+      { encoding: 'utf8', timeout: 60000, windowsHide: true, env: Object.assign({}, process.env, { USERPROFILE: ctx.paths.home }) });
+      ctx.check('sync-roles.ps1 deployed the builder role into the scenario profile',
+        sync.status === 0 && fs.existsSync(path.join(ctx.paths.home, '.claude', 'agents', 'builder.md')), `exit ${sync.status}`);
       const calls = ctx.installClaudeStub();
       const repo = ctx.repo('alpha');
       ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo });
@@ -1205,7 +1213,9 @@ const SCENARIOS = [
       };
       // Characters PowerShell would act on, had the Task gone on the command line.
       const SLOW = 'Add a "search" bar; keep $HOME & `ticks` as they are';
-      if (!ctx.check('the slow agent started', await start({ startMs: 4000 }, SLOW), 'the stub claude was never called')) return;
+      const slowStarted = await start({ startMs: 4000 }, SLOW);
+      // The end of Logs says why Mako refused the pane, when it did.
+      if (!ctx.check('the slow agent started', slowStarted, slowStarted ? '' : `the stub claude was never called; Logs end: ${(await m.log()).slice(-1200)}`)) return;
       await until(() => submits().length > 0);
       await new Promise((r) => setTimeout(r, 7000)); // longer than the wait after which Enter could be pressed again
       ctx.check('a slow start: the Task arrived exactly once, as typed', JSON.stringify(submits()) === JSON.stringify([SLOW]), JSON.stringify(submits()));
