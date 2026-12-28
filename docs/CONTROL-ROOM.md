@@ -63,7 +63,8 @@ kills at the IPC boundary; `app/renderer/launch-dialogs.test.js` checks that eve
 path refuses while paused. They can't show the toast, the taskbar dot or F8 against a live terminal.
 `app/e2e/real-claude-stop.js` (S74) clicks Pause all, and Deny on the permission card, against a real
 Claude Code with a made-up service: the answer or the command it was busy with stops, and it answers
-again after Resume all. Interrupt sends the same Esc and isn't clicked there.
+again after Resume all. Interrupt sends the same Esc and isn't clicked there. Not covered, and by the
+code not stopped: a command Blue allows once the pane already reads "needs you" (issue #1153).
 
 A pane's status after a restart is covered by `app/pane-status/control-room-restart.test.js`. It
 runs the real pane-status controller twice on the same folders, after a clean quit and after a run

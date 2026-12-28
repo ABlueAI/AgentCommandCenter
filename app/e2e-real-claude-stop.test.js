@@ -71,6 +71,8 @@ async function main() {
     await new Promise((r) => setTimeout(r, 600));
     assert(s.endless.parts === parts, 'then it sends no more of it');
     assert(s.turns.join() === 'last,endless', 'every prompt is on the record, in order');
+    await ask(url, { login: s.login, body: JSON.stringify({ model: 'm', messages: [user(P.last)] }) });
+    assert(s.turns.length === 2 && s.titles.length === 1, 'a request for a title is kept apart, and counted');
   } finally { await s.stop(); }
   assert(await ask(`${s.url}/v1/messages`, { login: s.login }).then(() => false, () => true), 'once stopped, nothing listens there');
 
@@ -78,9 +80,10 @@ async function main() {
   const base = {
     Path: 'C:\\old', ANTHROPIC_API_KEY: 'real', anthropic_base_url: 'https://real', CLAUDE_CODE_OAUTH_TOKEN: 'real', CLAUDECODE: '1',
     HTTPS_PROXY: 'http://proxy', no_proxy: 'x', KEEP: 'kept',
+    GH_TOKEN: 'real', AWS_PROFILE: 'real', OPENAI_API_KEY: 'real', my_password: 'real',
   };
   const env = e2e.claudeEnv(base, { url: 'http://127.0.0.1:1', login: 'made-up-x' }, 'C:\\pinned');
-  assert(!Object.values(env).some((v) => /real/.test(v)), 'no login or address this machine has is passed on, whatever its spelling');
+  assert(!Object.values(env).some((v) => /real/.test(v)), 'no Claude login or address, and nothing named as a key, is passed on, whatever its spelling');
   assert(env.ANTHROPIC_BASE_URL === 'http://127.0.0.1:1' && env.ANTHROPIC_AUTH_TOKEN === 'made-up-x', 'only the stand-in\'s');
   assert(!Object.keys(env).some((k) => /proxy/i.test(k)), 'and no proxy, so a request to this machine stays on it');
   assert(Object.keys(env).filter((k) => /^path$/i.test(k)).length === 1 && env.PATH.startsWith(`C:\\pinned${path.delimiter}`) && env.PATH.endsWith('C:\\old'), 'the pinned Claude Code comes first on the one PATH');

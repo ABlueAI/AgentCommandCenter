@@ -26,8 +26,11 @@
 // Windows only, as brain-card-answer.js: Claude status uses a Windows named pipe and cmd.exe. Elsewhere
 // Mako can't know that a pane is working, so Esc is typed into the pane instead of each click, which
 // still shows what Claude Code does with it, and the run then FAILS, saying why.
-// Not covered: a signed-in Claude Code, a pane with a role, several working panes at once, a subagent,
-// and the Claude Code version on Blue's PCs, which updates itself.
+// Not covered: a command allowed only after the pane's badge has turned "needs you" (about 6 seconds
+// after the question). By the code the badge then stays there while the command runs, and Pause all
+// leaves such a pane alone (issue #1153); step 5 allows its command sooner. Nor a signed-in Claude
+// Code, a pane with a role, several working panes at once, a subagent, and the Claude Code version on
+// Blue's PCs, which updates itself.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -107,6 +110,7 @@ function streamEvents(answer, model) {
 async function startService() {
   const login = `made-up-${crypto.randomBytes(16).toString('hex')}`;
   const turns = [];    // the name of each turn asked for, in order
+  const titles = [];   // requests with no tools, taken for the session's title: each step's "nothing more" counts them too
   const endless = { parts: 0, dropped: false }; // the answer with no end: what was sent, and whether Claude Code let go of it
   const problems = []; // requests refused, and the stand-in's own errors
   const other = [];    // what else was asked for, printed at the end of a run: a newer version may ask more
@@ -124,7 +128,7 @@ async function startService() {
       let body;
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { problems.push('refused: not JSON'); fail(400, 'invalid_request_error', 'not JSON'); return; }
       const answer = answerFor(body);
-      if (answer.turn) turns.push(answer.name);
+      (answer.turn ? turns : titles).push(answer.name);
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const send = (e) => res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
       const events = streamEvents(answer, body.model);
@@ -138,19 +142,20 @@ async function startService() {
   server.removeAllListeners('error');
   server.on('error', (e) => problems.push(`the stand-in's own error: ${oneLine(e)}`));
   return {
-    login, turns, endless, problems, other, url: `http://127.0.0.1:${server.address().port}`,
+    login, turns, titles, endless, problems, other, url: `http://127.0.0.1:${server.address().port}`,
     stop: () => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }),
   };
 }
 
 /**
  * The environment Mako is started with, and so its panes. Every Claude or Anthropic name this machine
- * has is left out first (a builder's own login must never reach the pane, nor a real service).
+ * has is left out first (a builder's own login must never reach the pane, nor a real service), and so
+ * is every name that says it holds a key: the pane runs commands.
  */
 function claudeEnv(base, service, programDir) {
   const env = {};
   for (const [k, v] of Object.entries(base)) {
-    if (!/^(ANTHROPIC|CLAUDE)|^(PATH|HTTPS?_PROXY|ALL_PROXY|NO_PROXY)$/i.test(k)) env[k] = v;
+    if (!/^(ANTHROPIC|CLAUDE)|^(PATH|HTTPS?_PROXY|ALL_PROXY|NO_PROXY)$|^AWS_|TOKEN|SECRET|PASSWORD|CREDENTIAL|_KEY$/i.test(k)) env[k] = v;
   }
   const pathNow = Object.entries(base).find(([k]) => /^PATH$/i.test(k));
   return Object.assign(env, {
@@ -229,7 +234,10 @@ async function drive(ctx, service, program, planted) {
     const real = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function getContext(kind, ...rest) { return kind === 'webgl2' ? null : real.call(this, kind, ...rest); };
   });
-  const facts = () => `turns: ${service.turns.join(', ') || 'none'} | endless answer: ${JSON.stringify(service.endless)} | ${service.problems.join(', ') || 'no problems'}`;
+  // GitHub's Windows screen is 1024 by 768, where a new pane is only 11 rows high, too low for the brain
+  // tab to read a permission question. Zoomed out before the pane opens, the question fits.
+  await m.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.setZoomFactor(0.5)));
+  const facts = () => `turns: ${service.turns.join(', ') || 'none'} (and ${service.titles.length} for a title) | endless answer: ${JSON.stringify(service.endless)} | ${service.problems.join(', ') || 'no problems'}`;
   const screen = () => m.page.evaluate(() => { const r = document.querySelector('.xterm-rows'); return r ? r.textContent.replace(/\s+/g, ' ').slice(-250) : 'no terminal'; });
   const badge = () => m.page.evaluate(() => { const b = document.querySelector('.pane-status-badge'); return b ? `${b.textContent.trim()} (${b.getAttribute('title')})` : 'no badge'; });
   const logLines = async (re) => (await m.log()).split(/\r?\n/).filter((l) => re.test(l));
@@ -246,7 +254,13 @@ async function drive(ctx, service, program, planted) {
     ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
     await m.close();
   };
-  const see = (fn, arg, label) => m.waitFor(fn, arg, label, STEP_MS).then(() => true, () => false);
+  const see = (fn, arg, label) => m.waitFor(fn, arg, label, STEP_MS).then(() => true, (e) => { process.stdout.write(`    (not seen: ${label}: ${oneLine(e)})\n`); return false; });
+  // Nothing more was asked of the service, a title included, for a while after a stop.
+  const quiet = async (label, ms, names) => {
+    const { length } = service.titles;
+    await sleep(ms);
+    ctx.check(label, service.turns.join() === names.join() && service.titles.length === length, facts());
+  };
   const shows = (text) => see((t) => { const r = document.querySelector('.xterm-rows'); return !!r && r.textContent.replace(/\s+/g, ' ').includes(t); }, text, `"${text}" in the pane`);
   const terminals = () => m.page.click('.tab[data-tab="terminals"]');
   const say = async (name) => {
@@ -263,10 +277,12 @@ async function drive(ctx, service, program, planted) {
   };
   const typeEsc = async () => { await terminals(); await m.page.click('.xterm-screen'); await m.page.keyboard.press('Escape'); };
   const pauseAll = async (label, escs) => {
+    const before = (await logLines(/^\[pause-all\] paused/)).length;
     await m.page.click('#makoPauseAll');
     if (!ctx.isWindows) { await typeEsc(); return; }
     const want = `[pause-all] paused: Esc requested for ${escs} working pane(s)`;
-    ctx.check(label, (await logLines(/^\[pause-all\] paused/)).slice(-1).join().startsWith(want), (await logLines(/pause-all/)).join(' / '));
+    const said = (await logLines(/^\[pause-all\] paused/)).slice(before);
+    ctx.check(label, said.length === 1 && said[0].startsWith(want), (await logLines(/pause-all/)).join(' / ') || 'nothing in Logs');
   };
   const resumeAll = async (label) => {
     await m.page.click('#makoPauseAll');
@@ -316,29 +332,27 @@ async function drive(ctx, service, program, planted) {
     await terminals();
     const gone = await see(() => { const r = document.querySelector('.xterm-rows'); return !!r && !r.textContent.includes('Do you want to proceed?'); }, null, 'the question gone');
     ctx.check('2: after Deny the question is gone from the pane', gone, await screen());
-    await sleep(3000);
-    ctx.check('2: the command never ran', !fs.existsSync(path.join(work, MADE_FILE)));
-    ctx.check('2: and Claude Code asked the service for nothing more', service.turns.join() === 'denied', facts());
+    await quiet('2: Claude Code asks the service for nothing more', 3000, ['denied']);
+    ctx.check('2: and the command never ran', !fs.existsSync(path.join(work, MADE_FILE)));
     process.stdout.write(`    (3 s after Deny the badge reads: ${await badge()})\n`);
   }
 
   // ---- 3. Pause all, in the middle of an answer ----
   await say('endless');
-  if (!ctx.check('3: Claude Code is in the middle of an answer', await shows('part 3,') && !service.endless.dropped, `${facts()} | ${await screen()}`)) { await close(); return; }
+  if (!ctx.check('3: Claude Code is in the middle of an answer', await until(() => service.endless.parts >= 8) && !service.endless.dropped, `${facts()} | ${await screen()}`)) { await close(); return; }
   if (!planted && !await reads('3: and its badge reads "working"', 'working')) { await close(); return; }
   await pauseAll(`3: Pause all says it sent Esc to ${planted ? 'no pane' : 'the one working pane'}`, planted ? 0 : 1);
   const dropped = await until(() => service.endless.dropped, 10000);
   ctx.check(PLANTED, dropped, facts());
   if (!dropped || planted) { await close(); return; }
   const { parts } = service.endless;
-  await sleep(3000);
-  ctx.check('3: it asked for nothing more, and its answer did not go on', service.turns.filter((t) => t !== 'denied').join() === 'endless' && service.endless.parts === parts, facts());
+  await quiet('3: it asks for nothing more', 3000, ['denied', 'endless']);
+  ctx.check('3: and its answer did not go on', service.endless.parts === parts, facts());
   process.stdout.write(`    (3 s after Pause all the badge reads: ${await badge()})\n`);
 
   // ---- 4. Resume all ----
   await resumeAll('4: Resume all ends the pause');
-  await sleep(3000);
-  ctx.check('4: Mako started nothing by itself', service.turns.slice(-1)[0] === 'endless', facts());
+  await quiet('4: Mako starts nothing by itself', 3000, ['denied', 'endless']);
   if (!await answered('4: Claude Code is still there, and the next prompt is answered', 'afterPause')) { await close(); return; }
 
   // ---- 5. Pause all, while a command runs ----
@@ -349,13 +363,12 @@ async function drive(ctx, service, program, planted) {
   const beat = path.join(work, BEAT_FILE);
   const beats = () => (fs.existsSync(beat) ? fs.statSync(beat).size : 0);
   if (!ctx.check('5: allowed in the pane, the command runs', await until(() => beats() > 5), `${beats()} beats | ${await screen()}`)) { await close(); return; }
-  process.stdout.write(`    (while the allowed command runs the badge reads: ${await badge()})\n`);
+  if (!await reads('5: and its badge reads "working"', 'working')) { await close(); return; }
   await pauseAll('5: Pause all says it sent Esc to the one working pane', 1);
   await sleep(5000); // the time a stop may take
   const then = beats();
-  await sleep(3000);
-  ctx.check('5: the command stopped too', beats() === then, `${then} beats 5 s after Pause all, ${beats()} 3 s later`);
-  ctx.check('5: and Claude Code asked the service for nothing more', service.turns.slice(-1)[0] === 'running', facts());
+  await quiet('5: Claude Code asks the service for nothing more', 3000, ['denied', 'endless', 'afterPause', 'running']);
+  ctx.check('5: and the command stopped too', beats() === then, `${then} beats 5 s after Pause all, ${beats()} 3 s later`);
   await resumeAll('5: Resume all ends the pause');
   await answered('5: Claude Code is still there, and one more prompt is answered', 'last');
 
