@@ -9,11 +9,14 @@
 // The version is read the way the pane finds its program: in PowerShell, with Blue's profile
 // (pane-status-version.js), so an install that comes first on PATH only there is the one checked.
 // pty-start is synchronous on purpose, so the reading happens before it: at start-up and, when there
-// is no good reading, while pty-reserve hands out the pane's number. pty-start then only looks at it.
+// is no good reading, while pty-reserve hands out a Claude pane's number (no other pane waits: the
+// apps pane must open within 3 seconds of Blue's click). pty-start then only looks at it.
 //
-// A good reading is kept while the program's file stays the same; one of a script (npm's claude.cmd
-// stays the same when the package behind it changes) for SCRIPT_KEEP_MS. A refusal is never kept: the
-// next pane reads again, so updating Claude Code is enough and Mako needs no restart.
+// A good reading is kept for KEEP_MS, and only while the program's file stays the same. The limit is
+// for what the file can't show: a launcher (npm's claude.cmd, or a package manager's small .exe) that
+// stays the same when the program behind it changes, and another install that now comes first. A
+// refusal is never kept: the next Claude pane reads again, so updating Claude Code is enough and Mako
+// needs no restart.
 //
 // Pure: the reading, the file's stamp and the clock are injected.
 
@@ -25,11 +28,18 @@ const { compareVersions, parseClaudeVersion } = require('./connector-launch');
 // Measured 2026-12-28 on Linux with PR #1143's check: on 2.1.290 a real Claude Code started with
 // Mako's own pane line asked no planted user, project or plugin server for anything.
 const MIN_PANE_VERSION = '2.1.290';
-const SCRIPT_KEEP_MS = 10 * 60 * 1000;
+const KEEP_MS = 10 * 60 * 1000;
 
 const REASON = Object.freeze({
   UNREAD: 'claude-version-unread',
   TOO_OLD: 'claude-too-old',
+});
+
+// What to do, by pane-status-version's reason for a failed reading.
+const ADVICE = Object.freeze({
+  'provider-not-found': "PowerShell finds no program named claude. Install Claude Code, or put its folder on PATH, then try again.",
+  'provider-unresolved': 'Your PowerShell profile makes claude a function or an alias, so Mako can\'t find its program file. Remove that and put the folder of claude.exe on PATH, then try again.',
+  'version-probe-timeout': 'PowerShell took longer than 15 seconds. Try again; if it keeps happening, look for something slow in your PowerShell profile.',
 });
 
 function unread(why) {
@@ -37,7 +47,7 @@ function unread(why) {
     ok: false,
     reason: REASON.UNREAD,
     message: `Mako couldn't read the installed Claude Code's version (${why}), so it can't confirm that connected apps stay off. `
-      + 'The pane stays closed. Check that "claude --version" works in PowerShell, then try again.',
+      + `The pane stays closed. ${Object.hasOwn(ADVICE, why) ? ADVICE[why] : 'Check that "claude --version" works in PowerShell, then try again.'}`,
   };
 }
 
@@ -72,20 +82,21 @@ function createClaudeSwitchCheck({ readVersion, stampFile, now = () => Date.now(
 
   async function read() {
     kept = null;
+    verdictNow = unread('it is being read again');
     let answer;
-    try { answer = await readVersion(); } catch { answer = null; }
+    let why = 'the check failed';
+    try { answer = await readVersion(); }
+    catch (error) { why += `: ${/^[A-Za-z]{1,40}$/.test(error && error.name) ? error.name : 'unknown error'}`; }
     if (!answer || typeof answer.raw !== 'string') {
-      const why = answer && typeof answer.reason === 'string' && /^[a-z-]{1,60}$/.test(answer.reason) ? answer.reason : 'the check failed';
+      if (answer && typeof answer.reason === 'string' && /^[a-z-]{1,60}$/.test(answer.reason)) why = answer.reason;
       verdictNow = unread(why);
       return;
     }
     verdictNow = judge(answer.raw);
     if (!verdictNow.ok || typeof answer.executable !== 'string') return;
     // Without a stamp the verdict still holds for this pane; the next one reads again.
-    try {
-      const file = answer.executable;
-      kept = { file, stamp: stampFile(file), until: /\.exe$/i.test(file) ? Infinity : now() + SCRIPT_KEEP_MS };
-    } catch { kept = null; }
+    try { kept = { file: answer.executable, stamp: stampFile(answer.executable), until: now() + KEEP_MS }; }
+    catch { kept = null; }
   }
 
   /** null when the last good reading still holds; else a promise, never rejected, that ends with a new one. */
@@ -102,4 +113,4 @@ function createClaudeSwitchCheck({ readVersion, stampFile, now = () => Date.now(
   return { refresh, verdict };
 }
 
-module.exports = { MIN_PANE_VERSION, REASON, SCRIPT_KEEP_MS, createClaudeSwitchCheck, judge };
+module.exports = { MIN_PANE_VERSION, REASON, KEEP_MS, createClaudeSwitchCheck, judge };

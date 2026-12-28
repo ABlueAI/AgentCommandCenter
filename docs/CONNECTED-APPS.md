@@ -242,8 +242,9 @@ Every pane but the apps pane starts Claude Code with connected apps off. An olde
 ignore a switch without a word, so such a pane starts only on **2.1.290 or later** (the apps pane has
 its own, higher limit). An older version, or one Mako can't read, refuses the pane, and the Logs tab
 says why and what to do. Shell and Codex panes are not affected. The version is read in PowerShell, as
-a pane finds `claude`: at start-up, and again when the program changed or the last answer was a
-refusal, so updating Claude Code needs no restart of Mako. Claude Video Scout and the Composer pane
+a pane finds `claude`: at start-up, and again before a Claude pane opens when the program changed, the
+last answer is 10 minutes old or it was a refusal, so updating Claude Code needs no restart of Mako.
+No other pane waits for it, the apps pane included: that one must open within 3 seconds of the click. Claude Video Scout and the Composer pane
 start Claude Code on their own paths and are not checked yet (issue #1156).
 
 ## 4. The pane list (version 1)

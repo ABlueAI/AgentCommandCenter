@@ -310,12 +310,13 @@ test('reservations refuse during navigation and when the pending limit is reache
     pendingPaneIds,
     nextPaneId: 0,
     MAX_PENDING_PANES: 1,
-    claudeSwitches: { refresh: () => null },
+    // Issue #1156: a reading that never ends must not hold a pane that starts no Claude Code.
+    claudeSwitches: { refresh: () => new Promise(() => {}) },
   }).get('pty-reserve');
   assert.equal(channel(true)({}).error, 'renderer-navigating');
   assert.equal(pendingPaneIds.size, 0);
   const reserve = channel(false);
-  assert.equal(reserve({}).id, 'pty1');
+  assert.equal(reserve({}).id, 'pty1', 'the apps pane, a shell and a Codex pane get their number at once');
   assert.equal(reserve({}).error, 'pane-id-limit');
   assert.deepEqual([...pendingPaneIds], ['pty1']);
 });

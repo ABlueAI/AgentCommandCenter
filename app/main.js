@@ -3812,7 +3812,7 @@ handleTrustedIpc('apps-pane-open', async (id, req) => {
   return { ok: true, id, apps: prepared.labels.slice() };
 });
 
-ipcMain.handle('pty-reserve', (e) => {
+ipcMain.handle('pty-reserve', (e, startsClaude) => {
   if (ipcSenderRefusal('pty-reserve', e)) return { ok: false, error: 'untrusted-sender' };
   if (ptyRendererUnavailable) return refusePty('pty-reserve', 'renderer-navigating');
   if (pendingPaneIds.size >= MAX_PENDING_PANES || nextPaneId >= 999999) {
@@ -3820,9 +3820,12 @@ ipcMain.handle('pty-reserve', (e) => {
   }
   const id = 'pty' + (++nextPaneId);
   pendingPaneIds.add(id);
-  // Issue #1156: the pane may be a Claude one, so a version reading that no longer holds ends first.
-  const reading = claudeSwitches.refresh();
-  return reading ? reading.then(() => ({ ok: true, id })) : { ok: true, id };
+  // Issue #1156: a Claude pane waits here for a version reading that holds. No other pane does, and
+  // nothing rests on the window's word: pty-start asks for the verdict itself.
+  const reading = startsClaude === true ? claudeSwitches.refresh() : null;
+  if (!reading) return { ok: true, id };
+  sendMainLog("Checking the installed Claude Code's version before the pane opens; this can take up to 15 seconds.", 'routine');
+  return reading.then(() => ({ ok: true, id }));
 });
 
 ipcMain.on('pty-release', (e, id) => {

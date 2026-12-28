@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { MIN_PANE_VERSION, REASON, SCRIPT_KEEP_MS, createClaudeSwitchCheck, judge } = require('./claude-switch-check');
+const { MIN_PANE_VERSION, REASON, KEEP_MS, createClaudeSwitchCheck, judge } = require('./claude-switch-check');
 const { MIN_CLAUDE_VERSION, compareVersions } = require('./connector-launch');
 
 const line = (v) => `${v} (Claude Code)`;
@@ -27,7 +27,7 @@ test('the limit: 2.1.290 and later pass, older and unreadable versions refuse wi
   for (const v of ['2.1.289', '2.1.63', '2.0.999', '1.9.999']) {
     const r = judge(line(v));
     assert.equal(r.reason, REASON.TOO_OLD, v);
-    assert.match(r.message, new RegExp(`Claude Code ${v.replace(/\./g, '\\.')} is older than 2\\.1\\.290.*claude update`));
+    assert.ok(r.message.startsWith(`Claude Code ${v} is older than 2.1.290,`) && r.message.includes('"claude update"'), r.message);
   }
   for (const raw of ['', 'made up', '2.1.358-beta (Claude Code)', '2.1.358.1', `${line('2.1.358')} extra`, null, undefined, 5]) {
     assert.equal(judge(raw).reason, REASON.UNREAD, String(raw));
@@ -44,7 +44,7 @@ test('a good reading is kept while the program is the same file, and read again 
   const r = rig();
   await r.check.refresh();
   assert.deepEqual(r.check.verdict(), { ok: true, version: '2.1.358' });
-  r.at += 1000 * SCRIPT_KEEP_MS;
+  r.at += KEEP_MS - 1;
   assert.equal(r.check.refresh(), null);
   r.stamp = 'b';
   r.answer = () => ({ ok: true, raw: line('2.1.200'), executable: 'C:\\made-up\\claude.exe' });
@@ -60,14 +60,36 @@ test('a program that is gone is read again', async () => {
   assert.notEqual(r.check.refresh(), null);
 });
 
-test("a script's reading ends after a while, since npm changes the package behind it", async () => {
-  const r = rig({ executable: 'C:\\made-up\\npm\\claude.cmd' });
+test('a good reading ends after a while: another program can come first while the old file stays the same', async () => {
+  for (const executable of ['C:\\made-up\\claude.exe', 'C:\\made-up\\npm\\claude.cmd']) {
+    const r = rig({ executable });
+    await r.check.refresh();
+    r.at += KEEP_MS;
+    r.answer = () => ({ ok: true, raw: line('2.1.100'), executable: 'C:\\made-up\\older\\claude.exe' });
+    await r.check.refresh();
+    assert.equal(r.check.verdict().reason, REASON.TOO_OLD, executable);
+  }
+});
+
+test('while a new reading runs, the old yes no longer counts', async () => {
+  const r = rig();
   await r.check.refresh();
-  r.at += SCRIPT_KEEP_MS - 1;
-  assert.equal(r.check.refresh(), null);
-  r.at += 1;
-  await r.check.refresh();
-  assert.equal(r.reads, 2);
+  r.stamp = 'b';
+  const reading = r.check.refresh();
+  assert.equal(r.check.verdict().ok, false);
+  await reading;
+  assert.equal(r.check.verdict().ok, true);
+});
+
+test('a program whose file can\'t be looked at is good for this pane and read again for the next', async () => {
+  for (const [stamp, executable] of [[null, 'C:\\made-up\\claude.exe'], ['a', null]]) {
+    const r = rig({ executable });
+    r.stamp = stamp;
+    await r.check.refresh();
+    assert.equal(r.check.verdict().ok, true);
+    await r.check.refresh();
+    assert.equal(r.reads, 2);
+  }
 });
 
 test('a refusal is never kept: the next pane reads again', async () => {
@@ -93,7 +115,16 @@ test('the message names a known reason and never an unexpected text', async () =
   const r = rig();
   r.answer = () => ({ ok: false, raw: null, reason: 'provider-not-found' });
   await r.check.refresh();
-  assert.match(r.check.verdict().message, /\(provider-not-found\)/);
+  assert.match(r.check.verdict().message, /\(provider-not-found\).*Install Claude Code/);
+  r.answer = () => ({ ok: false, raw: null, reason: 'provider-unresolved' });
+  await r.check.refresh();
+  assert.match(r.check.verdict().message, /your PowerShell profile makes claude a function or an alias/i);
+  r.answer = () => ({ ok: false, raw: null, reason: 'version-probe-timeout' });
+  await r.check.refresh();
+  assert.match(r.check.verdict().message, /longer than 15 seconds/);
+  r.answer = () => { throw new TypeError('C:\\Users\\made-up'); };
+  await r.check.refresh();
+  assert.match(r.check.verdict().message, /\(the check failed: TypeError\).*claude --version/);
   r.answer = () => ({ ok: false, raw: null, reason: 'C:\\Users\\made-up' });
   await r.check.refresh();
   assert.match(r.check.verdict().message, /\(the check failed\)/);
