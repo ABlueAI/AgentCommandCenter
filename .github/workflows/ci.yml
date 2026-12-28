@@ -85,6 +85,37 @@ jobs:
           MAKO_REQUIRE_FFMPEG: '1'
         run: npm test
 
+  # S74: Mako's real voice reads five lines aloud after a real click, the real speech model writes the
+  # sound down, and no line, number, time or choice may be missing (app/e2e/read-aloud-roundtrip.js).
+  # Its own job, beside the e2e job: both models download on every run, and a site that is down turns
+  # only this one red, as "model not downloaded". Not a required check.
+  read-aloud:
+    name: Read aloud, written down again (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install app dependencies
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - name: Read five lines aloud and write them down again
+        working-directory: app
+        timeout-minutes: 12
+        run: node e2e/read-aloud-roundtrip.js --artifacts e2e-artifacts
+      - name: Keep the sound and the pictures
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: read-aloud-artifacts
+          path: app/e2e-artifacts/
+          retention-days: 14
+          if-no-files-found: warn
+
   # S72: Playwright's _electron.launch starts the real Mako and checks its first window loads
   # (app/e2e/first-window-smoke.js). Two broken fixture apps run first with --expect-fail, so every
   # run also proves the check can fail. Not a required check unless Blue adds it to the ruleset.
