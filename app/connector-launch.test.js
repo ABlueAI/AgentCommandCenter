@@ -130,6 +130,10 @@ const guard = {
   const toolsAt = launch.flags.indexOf('--tools');
   assert(toolsAt !== -1 && launch.flags[toolsAt + 1] === 'ToolSearch' && launch.flags.includes('--no-chrome'),
     'apps pane: only ToolSearch, and no browser');
+  // Issue #1142: no settings file of the user, the project or the folder is read, so the list above is whole.
+  const sourcesAt = launch.flags.indexOf('--setting-sources');
+  assert(sourcesAt !== -1 && launch.flags[sourcesAt + 1] === '' && launch.flags.indexOf('--setting-sources', sourcesAt + 1) === -1,
+    'apps pane: no settings file is loaded beside its own --settings');
   const effortAt = launch.flags.indexOf('--effort');
   assert(effortAt !== -1 && launch.flags[effortAt + 1] === 'medium' && launch.flags.indexOf('--effort', effortAt + 1) === -1,
     'apps pane: Mako passes one effort level, medium (AGENTS.md: effort on every launch)');

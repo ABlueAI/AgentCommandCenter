@@ -65,7 +65,12 @@ const APPS_PANE_DENY = Object.freeze([
 // AGENTS.md: Mako passes the effort level on every launch. The apps pane reads and drafts, so
 // medium, as Video Scout's analysis (Codex's P1 on PR #750).
 const APPS_PANE_EFFORT = 'medium';
-const APPS_PANE_FLAGS = Object.freeze(['--tools', APPS_PANE_TOOLS, '--no-chrome', '--effort', APPS_PANE_EFFORT]);
+// `--setting-sources ''` (issue #1142, security LOW): no user, project or local settings file is read, so
+// this launch's own `--settings` is the whole choice of apps, tools and hooks. The Claude account's
+// login, its linked apps and the folder trust entry are read either way (code.claude.com
+// agent-sdk/claude-code-features, "What settingSources does not control", read 2026-12-28).
+// Managed settings on the PC still apply.
+const APPS_PANE_FLAGS = Object.freeze(['--tools', APPS_PANE_TOOLS, '--setting-sources', '', '--no-chrome', '--effort', APPS_PANE_EFFORT]);
 
 // The apps pane's opening prompt (worker E's queue, 2026-12-24: "If a ticked app isn't linked, or
 // its tools don't load, the pane says so plainly"). Mako can't see which apps the Claude account has

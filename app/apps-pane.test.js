@@ -134,6 +134,8 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
       'open: only the ticked app; a planted .mcp.json or project setting adds nothing');
     assert(!r.args.includes('--strict-mcp-config') && r.args.includes('--no-chrome') && r.args[r.args.indexOf('--tools') + 1] === 'ToolSearch',
       'open: the launch line has only ToolSearch');
+    assert(r.args.filter((a) => a === '--setting-sources').length === 1 && r.args[r.args.indexOf('--setting-sources') + 1] === '',
+      'open: the launch line loads no settings file but Mako\'s own --settings');
     for (const tool of ['Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'Agent', 'Skill', 'Write', 'Edit', 'SendMessage']) {
       assert(!r.args[r.args.indexOf('--tools') + 1].includes(tool) && settings.permissions.deny.includes(tool), `open: ${tool} is absent and denied`);
     }
