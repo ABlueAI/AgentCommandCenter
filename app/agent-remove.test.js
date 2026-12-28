@@ -638,48 +638,7 @@ function deps(record, over = {}) {
       assert(okRes.ok === true && !fs.existsSync(a.worktree) && fs.existsSync(sentinel), 'the real recorded agent is still removed afterwards');
     }
 
-    // On Windows, a link at a path Git tracks is refused (security: "Remove leaves a link at a
-    // tracked path to Git"). The main branch gets a tracked link; off Windows "win32" is passed in.
-    {
-      const target = path.join(top, 'tracked-target');
-      fs.mkdirSync(target);
-      fs.writeFileSync(path.join(target, 'keep.txt'), 'keep');
-      const a = makeAgent();
-      const at = path.join(a.worktree, 'linked');
-      junction(target, at);
-      // Off Windows Git tracks it as a link; on Windows (no core.symlinks) Git sees a changed or new
-      // path, and either refusal must hold.
-      runGit(['add', 'linked'], a.worktree);
-      runGit(['-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'a tracked link'], a.worktree);
-      const head = runGit(['rev-parse', 'HEAD'], a.worktree).trim();
-      const res = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head], platform: 'win32' }));
-      assert(res.ok === false && /(a link or junction sits at a path Git tracks \(linked\))|uncommitted or untracked/.test(res.error),
-        `a link at a tracked path is refused on Windows (got ${res.error})`);
-      assert(fs.lstatSync(at).isSymbolicLink() && fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink()
-        && fs.existsSync(path.join(target, 'keep.txt')), 'and no link is cut, and its target is untouched');
-      // A junction Git reads through as a tracked folder (what Git for Windows does) is refused too.
-      const b = makeAgent();
-      fs.mkdirSync(path.join(b.worktree, 'pkg'));
-      fs.writeFileSync(path.join(b.worktree, 'pkg', 'keep.txt'), 'keep');
-      runGit(['add', 'pkg'], b.worktree);
-      runGit(['-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'a tracked folder'], b.worktree);
-      const bHead = runGit(['rev-parse', 'HEAD'], b.worktree).trim();
-      fs.rmSync(path.join(b.worktree, 'pkg'), { recursive: true });
-      const pkgTarget = path.join(top, 'pkg-target');
-      fs.mkdirSync(pkgTarget);
-      fs.writeFileSync(path.join(pkgTarget, 'keep.txt'), 'keep');
-      junction(pkgTarget, path.join(b.worktree, 'pkg'));
-      const dirRes = await rm.removeRecordedAgent(deps(b, { mergedHeads: [bHead], platform: 'win32' }));
-      assert(dirRes.ok === false && /(sits at a path Git tracks \(pkg\))|uncommitted or untracked/.test(dirRes.error)
-        && fs.lstatSync(path.join(b.worktree, 'pkg')).isSymbolicLink() && fs.existsSync(path.join(pkgTarget, 'keep.txt')),
-        `a junction in place of a tracked folder is refused on Windows, nothing cut (got ${dirRes.error})`);
-      if (process.platform !== 'win32') {
-        const off = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head] }));
-        assert(off.ok === true && fs.existsSync(path.join(target, 'keep.txt')), 'off Windows Git removes a tracked link as a link');
-      }
-    }
-
-    // Issue #767: the refusal above for a link at a tracked path, proved on its own. The block above
+    // Issue #767: the refusal below for a link at a tracked path, proved on its own. The block below
     // accepts either refusal, because on Windows without core.symlinks Git sees a junction as a
     // changed path and the dirty check refuses first. Here the link is a real symlink that Git
     // records as a link (mode 120000) and status calls clean, so only the tracked-link refusal can
@@ -722,6 +681,47 @@ function deps(record, over = {}) {
           if (before === null) runGit(['config', '--local', '--unset', 'core.symlinks'], repo);
           else runGit(['config', '--local', 'core.symlinks', before], repo);
         }
+      }
+    }
+
+    // On Windows, a link at a path Git tracks is refused (security: "Remove leaves a link at a
+    // tracked path to Git"). The main branch gets a tracked link; off Windows "win32" is passed in.
+    {
+      const target = path.join(top, 'tracked-target');
+      fs.mkdirSync(target);
+      fs.writeFileSync(path.join(target, 'keep.txt'), 'keep');
+      const a = makeAgent();
+      const at = path.join(a.worktree, 'linked');
+      junction(target, at);
+      // Off Windows Git tracks it as a link; on Windows (no core.symlinks) Git sees a changed or new
+      // path, and either refusal must hold.
+      runGit(['add', 'linked'], a.worktree);
+      runGit(['-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'a tracked link'], a.worktree);
+      const head = runGit(['rev-parse', 'HEAD'], a.worktree).trim();
+      const res = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head], platform: 'win32' }));
+      assert(res.ok === false && /(a link or junction sits at a path Git tracks \(linked\))|uncommitted or untracked/.test(res.error),
+        `a link at a tracked path is refused on Windows (got ${res.error})`);
+      assert(fs.lstatSync(at).isSymbolicLink() && fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink()
+        && fs.existsSync(path.join(target, 'keep.txt')), 'and no link is cut, and its target is untouched');
+      // A junction Git reads through as a tracked folder (what Git for Windows does) is refused too.
+      const b = makeAgent();
+      fs.mkdirSync(path.join(b.worktree, 'pkg'));
+      fs.writeFileSync(path.join(b.worktree, 'pkg', 'keep.txt'), 'keep');
+      runGit(['add', 'pkg'], b.worktree);
+      runGit(['-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'a tracked folder'], b.worktree);
+      const bHead = runGit(['rev-parse', 'HEAD'], b.worktree).trim();
+      fs.rmSync(path.join(b.worktree, 'pkg'), { recursive: true });
+      const pkgTarget = path.join(top, 'pkg-target');
+      fs.mkdirSync(pkgTarget);
+      fs.writeFileSync(path.join(pkgTarget, 'keep.txt'), 'keep');
+      junction(pkgTarget, path.join(b.worktree, 'pkg'));
+      const dirRes = await rm.removeRecordedAgent(deps(b, { mergedHeads: [bHead], platform: 'win32' }));
+      assert(dirRes.ok === false && /(sits at a path Git tracks \(pkg\))|uncommitted or untracked/.test(dirRes.error)
+        && fs.lstatSync(path.join(b.worktree, 'pkg')).isSymbolicLink() && fs.existsSync(path.join(pkgTarget, 'keep.txt')),
+        `a junction in place of a tracked folder is refused on Windows, nothing cut (got ${dirRes.error})`);
+      if (process.platform !== 'win32') {
+        const off = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head] }));
+        assert(off.ok === true && fs.existsSync(path.join(target, 'keep.txt')), 'off Windows Git removes a tracked link as a link');
       }
     }
 
