@@ -1663,6 +1663,16 @@ function await_(...fns) { steps.push(...fns); }
       for (const k of Object.keys(sizes)) delete Node.prototype[k];
     }
   }
+  {
+    // Mako's state is written about every 5 seconds: it must not take the red off an error that still stands.
+    const host = new Node('div');
+    const stage = B.createBrainStage({ doc, host, now: () => NOW, inFocus: F, readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    const line = () => { const n = host.all((x) => x.attrs.id === 'makoSharkNote' || x.id === 'makoSharkNote')[0]; return [n.textContent, n.className.includes('mk-shark-error')]; };
+    stage.setShark({ note: 'It stopped', error: true }); stage.setShark({ state: 'Idle' });
+    eq(line(), ['It stopped', true], 'a shark error stays red when only the state changes');
+    stage.setShark({ note: 'Drawing again' });
+    eq(line(), ['Drawing again', false], 'and the next line without an error is not red');
+  }
   await new Promise((r) => setImmediate(r));
   process.stdout.write(`\nbrain-stage: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);
