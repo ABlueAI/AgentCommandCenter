@@ -35,6 +35,7 @@
 //   safePhrase           optional: the app's createSafePhrase(...) instance; absent means Tier 3 is
 //                        refused (no phraseGate) and no Tier 3 lane is resumed
 //   repos, buildMode, worktreeOf, sleep, now, randomId, onEvent  as createDispatchCore takes them
+//   startPaused          optional { since }: Pause all was on when Mako last stopped (pause-link.js)
 //   onNotDelivered(info) the red "brief not delivered" node (send-path.js)
 
 const { createClaudeAdapter } = require('./adapters');
@@ -95,6 +96,7 @@ function createComposerCore(deps) {
     onEvent: d.onEvent,
   };
   for (const n of ['now', 'randomId', 'worktreeOf']) if (typeof d[n] === 'function') coreDeps[n] = d[n];
+  if (d.startPaused) coreDeps.startPaused = d.startPaused;
   if (hooks) {
     coreDeps.phraseGate = hooks.phraseGate;
     coreDeps.phraseUsed = hooks.phraseUsed;

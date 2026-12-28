@@ -198,8 +198,10 @@ function createDispatchCore(deps) {
   const watch = d.watch || createLaneWatch({ now });
 
   let tick = 0; // orders taint and approvals: an approval counts only if newer than the taint
-  let paused = false;
-  let pausedSince = null;
+  // S80 part 3: the pause outlives a restart. main reads it before the core is built (pause-link.js).
+  let paused = !!d.startPaused;
+  let pausedSince = paused ? (d.startPaused.since || iso()) : null;
+  let pauseTurn = 0; // grows at each pause and resume, so a pause overtaken by either sends no late Esc
   const callers = new Map(); // caller_id -> { plans: Map, panes: Set, taint: { source, tick } | null }
   const panes = new Map(); // pane_id -> { caller_id, plan_id, lane_id, task_id, lane, provider }
   const approvals = new Map(); // `${plan}\0${lane}` -> { start?: tick, max?: tick }
@@ -584,13 +586,17 @@ function createDispatchCore(deps) {
     if (!paused) {
       paused = true;
       pausedSince = iso();
+      pauseTurn += 1;
+      onEvent({ type: 'paused', by, since: pausedSince });
       const why = record({ kind: 'pause', by });
       if (why) onEvent({ type: 'warning', warnings: [`pause not recorded: ${why}`] });
     }
     // Every working pane gets Esc; panes waiting on Blue stay as they are; nothing is killed.
     const failures = [];
-    for (const p of panes.values()) {
+    const turn = pauseTurn;
+    for (const p of [...panes.values()]) {
       const st = await liveState(p);
+      if (turn !== pauseTurn) break; // Blue resumed meanwhile: the lanes left go on
       if (st === 'unknown') { failures.push(`${p.pane_id}: its state can't be read, so it got no Esc; check it by hand`); continue; }
       if (st !== 'working') continue;
       // A turn Pause all ends is not a failed turn (V3a); a Codex review's isn't excused (see interrupt).
@@ -1012,6 +1018,7 @@ function createDispatchCore(deps) {
       if (!paused) return { problem: null, delivered: [] };
       paused = false;
       pausedSince = null;
+      pauseTurn += 1;
       const problem = record({ kind: 'resume', by: by === 'phrase' ? 'phrase' : 'button' });
       const delivered = [];
       const held = typeof d.sendPath.queuedPanes === 'function' ? d.sendPath.queuedPanes() : [];

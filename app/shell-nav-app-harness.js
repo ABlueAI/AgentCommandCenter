@@ -63,7 +63,7 @@ async function open(name, settings, beforeBoot, repos, worktrees) {
     { path: 'D:\\Workspace\\AgentCommandCenter-search-bar', branch: 'agent/search-bar' },
   ] : []);
   control.gate = new Promise((r) => { control.release = r; });
-  ipc.saves = []; ipc.ptyStart = 0; ipc.reserves = 0; ipc.ptyIds = []; ipc.writes = []; ipc.kills = []; ipc.dismissed = []; ipc.terminals = [];
+  ipc.saves = []; ipc.ptyStart = 0; ipc.reserves = 0; ipc.ptyIds = []; ipc.writes = []; ipc.kills = []; ipc.dismissed = []; ipc.terminals = []; ipc.composerPause = [];
   await withTimeout(win.loadFile(INDEX_FILE), STEP_TIMEOUT_MS, `${name}: loadFile`);
   await run(PRELUDE);
   if (beforeBoot) await run(beforeBoot);
@@ -695,6 +695,24 @@ async function scenarioPauseAll() {
     await pressEnter('makoResumeAll');
     out.keyboardResumed = await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000)`);
     out.keyboardRefusals = (await run(`window.__t.log().split('not-blue-click').length`)) - refusalsBefore;
+    // S80 part 3: the clicks above were passed on; a pause the Composer makes shows the same banner, and
+    // Blue's own click lifts it. A Composer that won't resume puts the banner back.
+    out.composerClicks = ipc.composerPause.slice();
+    ipc.composerPause = [];
+    ipc.writes = [];
+    win.webContents.send('composer-paused', { on: true, handled: true, paused: true, since: '2026-12-28T08:30:00Z', reason: null });
+    out.composerBanner = await run(`window.__t.waitFor(() => window.__t.shown('#makoPausedBanner'), 3000)`);
+    out.composerSince = await run(`shell.getState().pausedSince`);
+    await run(`window.__t.sleep(100)`);
+    out.composerWrites = ipc.writes.slice();
+    control.composerPause = () => ({ ok: false, handled: true, paused: true, since: '2026-12-28T08:30:00Z', problem: 'harness' });
+    await trustedClick('#makoResumeAll');
+    out.composerStuck = await run(`window.__t.waitFor(() => window.__t.shown('#makoPausedBanner') && document.getElementById('makoNotice').textContent.includes('stays paused'), 3000)`);
+    control.composerPause = null;
+    await trustedClick('#makoResumeAll');
+    out.composerResumed = await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000)`);
+    await run(`window.__t.sleep(100)`);
+    out.composerCalls = ipc.composerPause.slice();
     // S19: the stall watch paints the real pane header: five failed turns in a row read "stalled".
     for (let i = 0; i < 5; i += 1) {
       win.webContents.send('pane-status-view', { paneId: working, state: 'failed', reason: null });
@@ -950,6 +968,9 @@ app.whenReady().then(async () => {
   // launch reserved nothing.
   ipcMain.handle('pty-reserve', () => { ipc.reserves += 1; return { ok: true, id: `pty${ipc.reserves}` }; });
   ipcMain.on('pty-release', () => {});
+  // S80 part 3: Pause all is passed on to the Composer; off, as by default, unless a scenario says so.
+  ipcMain.handle('composer-pause-state', () => ({ on: false, handled: false, paused: false, since: null, reason: null }));
+  ipcMain.handle('composer-pause-set', (_e, on) => { ipc.composerPause.push(on); return control.composerPause ? control.composerPause(on) : { ok: true, handled: false, paused: on, since: null }; });
   ipcMain.handle('pty-start', (_e, _o, id) => { ipc.ptyStart += 1; ipc.ptyIds.push(id); return control.ptyOk ? { ok: true, id } : { ok: false, error: 'harness' }; });
   ipcMain.on('pty-kill', (_e, id) => { ipc.kills.push(id); });
   // S19: a Resume offer only for the scenario that sets one; otherwise the invoke is unhandled, as before.

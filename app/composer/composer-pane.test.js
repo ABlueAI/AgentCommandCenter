@@ -96,6 +96,7 @@ function rig(over) {
     mintSessionId: () => crypto.randomUUID(),
     prepare: async () => ({ nodePath: '/usr/bin/node', shimPath: '/m/dispatch-shim.js', settingsFile: '/u/s.json', roleFile: '/m/composer.md', vault: '/v', cwd: '/m' }),
     startPane: async (o) => { calls.started.push(o); return startResults.length ? startResults.shift() : { ok: true }; },
+    isPaused: () => false,
     log: (l) => calls.logs.push(l),
     platform: 'linux',
     now: () => t,
@@ -303,13 +304,62 @@ function rigApp() {
   return { openPane: () => ({ ok: true, env: {} }), closePane: () => true, mcpConfig: () => ({ mcpServers: { 'mako-dispatch': {} } }) };
 }
 
+// S80 part 3 (docs/COMPOSER-V1.md V10, "Pause means: Mako starts nothing new").
+test('Pause all holds the start, and Resume all starts the held pane', async () => {
+  let paused = true;
+  const r = rig({ isPaused: () => paused });
+  assert.deepEqual(await r.pane.start(), { ok: false, reason: 'paused' });
+  assert.deepEqual([r.calls.started.length, r.calls.opened.length, r.pane.status().state], [0, 0, 'paused']);
+  assert.match(r.pane.status().reason, /Pause all is on; it starts at Resume all/);
+  paused = false;
+  assert.equal((await r.pane.resumed()).ok, true);
+  assert.equal(r.pane.status().state, 'running');
+  assert.equal(await r.pane.resumed(), null, 'a running pane is left alone');
+  assert.equal(r.calls.started.length, 1);
+});
+
+test('Pause all holds the restart after a crash, and the crash still counts after Resume all', async () => {
+  let paused = false;
+  const r = rig({ isPaused: () => paused });
+  await r.pane.start();
+  r.pane.onExit('pty1', 1);
+  paused = true;
+  await r.fire();
+  assert.equal(r.pane.status().state, 'paused');
+  assert.equal(r.calls.started.length, 1);
+  paused = false;
+  await r.pane.resumed();
+  assert.deepEqual([r.pane.status().state, r.pane.status().restarts, r.calls.started.length], ['running', 1, 2]);
+});
+
+test('Pause all pressed while the start waits holds it before a token is made', async () => {
+  let paused = false;
+  const r = rig({ isPaused: () => paused, prepare: async () => { paused = true; return { nodePath: '/usr/bin/node', shimPath: '/m/dispatch-shim.js', settingsFile: '/u/s.json', roleFile: '/m/composer.md', vault: '/v', cwd: '/m' }; } });
+  assert.deepEqual(await r.pane.start(), { ok: false, reason: 'paused' });
+  assert.deepEqual([r.calls.started.length, r.calls.opened.length], [0, 0]);
+});
+
+test('a pause that can\'t be read holds the start; a stop or the setting off is not undone by Resume all', async () => {
+  for (const isPaused of [() => { throw new Error('no log'); }, () => undefined]) {
+    const r = rig({ isPaused });
+    assert.deepEqual(await r.pane.start(), { ok: false, reason: 'paused' });
+    r.pane.stop();
+    assert.equal(await r.pane.resumed(), null);
+  }
+  const off = rig({ isPaused: () => true });
+  delete off.settings[cp.COMPOSER_PANE_SETTING];
+  await off.pane.start();
+  assert.equal(off.pane.status().state, 'off');
+  assert.equal(await off.pane.resumed(), null);
+});
+
 test('each dependency is required', () => {
   const r = rig();
   assert.ok(r.pane);
-  for (const k of ['readSettings', 'reservePaneId', 'mintSessionId', 'prepare', 'startPane', 'log']) {
-    assert.throws(() => cp.createComposerPane({ composerApp: { start() {} }, readSettings() {}, reservePaneId() {}, mintSessionId() {}, prepare() {}, startPane() {}, log() {}, [k]: undefined }), new RegExp(k));
+  for (const k of ['readSettings', 'reservePaneId', 'mintSessionId', 'prepare', 'startPane', 'isPaused', 'log']) {
+    assert.throws(() => cp.createComposerPane({ composerApp: { start() {} }, readSettings() {}, reservePaneId() {}, mintSessionId() {}, prepare() {}, startPane() {}, isPaused() {}, log() {}, [k]: undefined }), new RegExp(k));
   }
-  assert.throws(() => cp.createComposerPane({ readSettings() {}, reservePaneId() {}, mintSessionId() {}, prepare() {}, startPane() {}, log() {} }), /composerApp/);
+  assert.throws(() => cp.createComposerPane({ readSettings() {}, reservePaneId() {}, mintSessionId() {}, prepare() {}, startPane() {}, isPaused() {}, log() {} }), /composerApp/);
 });
 
 (async () => {
