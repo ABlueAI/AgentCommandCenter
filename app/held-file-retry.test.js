@@ -40,6 +40,15 @@ for (const [label, error] of [['ENOENT', held('ENOENT')], ['ENOSPC', held('ENOSP
   assert(thrown === error && calls === 1 && slept === 0, `${label} is thrown at once, with no second try`);
 }
 
+{
+  // The real wait, not a stand-in: without it, four tries back to back would outrun any real hold.
+  let calls = 0;
+  const from = process.hrtime.bigint();
+  retryHeldFile(() => { calls++; if (calls < 4) throw held('EBUSY'); });
+  const ms = Number(process.hrtime.bigint() - from) / 1e6;
+  assert(ms >= 150, `the real wait lets time pass between tries (${Math.round(ms)} ms)`);
+}
+
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-held-file-'));
 let n = 0;
 // A store on a fresh folder with one open Claude pane, then a second store on the same folder whose

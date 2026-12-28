@@ -3,9 +3,10 @@
 // One short, bounded wait for a file another program holds for a moment (issue #1107).
 //
 // On Windows a virus scanner or indexer that briefly holds a file fails a read or a rename with
-// EPERM, EACCES or EBUSY. Those codes, and only those, are tried again: four tries, 170 ms at most,
-// then the last error is thrown for the caller to refuse with. The same codes and waits as the
-// rename in app/agent-records.js (#945).
+// EPERM, EACCES or EBUSY. Those codes, and only those, are tried again: four tries, 170 ms at most
+// for each step, then the last error is thrown for the caller to refuse with. A save in
+// session-memory.js has three such steps (look, read, rename), so about half a second at worst. The
+// same codes and waits as the rename in app/agent-records.js (#945).
 
 const RETRY_CODES = Object.freeze(['EPERM', 'EACCES', 'EBUSY']);
 const WAITS_MS = Object.freeze([20, 50, 100]);
