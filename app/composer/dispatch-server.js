@@ -468,7 +468,7 @@ function createDispatchCore(deps) {
     const codex = prev.provider === 'codex';
     const startedAt = now();
     const since = watch.mark();
-    const res = await adapterFor(prev.provider).resume({ task_id: prev.task_id, lane_id: prev.lane_id }, approval);
+    const res = await adapterFor(prev.provider).resume({ task_id: prev.task_id, lane_id: prev.lane_id, pane_id: prev.pane_id }, approval);
     const plan = callerState(prev.caller_id).plans.get(prev.plan_id);
     if (plan) plan.started.set(prev.lane_id, res.pane_id);
     panes.set(res.pane_id, { ...prev, pane_id: res.pane_id });

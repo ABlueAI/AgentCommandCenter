@@ -281,7 +281,8 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
   pane as `start_pane` does (its pane record, the lane watch's open turn, the review card from the
   start), so the restarted review's result reaches the card, the lane watch and the Composer, and a
   lane waiting on it waits for the new pane. Only a lane this run of the core started is restarted
-  there; after Mako restarts it is refused ("not started by this run of Mako"), a lane stopped by
+  there; after Mako restarts it is refused ("not started by this run of Mako"), a lane whose ids a later
+  start took (even one that failed) is refused, a lane stopped by
   the write check stays stopped, and a lane held for Blue is released on its card first. A restart also
   passes `start_pane`'s running-lanes check (a lane it waits for in `after` must have finished, and
   no running lane may write its files) and the 3-agent count for its task, so a restart can't put a

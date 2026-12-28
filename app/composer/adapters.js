@@ -210,7 +210,9 @@ function common(deps, provider) {
     return parsed.data;
   }
 
-  // resume(target, approval): target is { task_id, lane_id } (a recovery card row, for example).
+  // resume(target, approval): target is { task_id, lane_id } (a recovery card row, for example), and,
+  // from the dispatch core, the pane_id of the lane it checked: when a later start of the same ids has
+  // taken that lane's place here, the checks were for another lane and the restart is refused.
   // approval is { approval: 'start' | 'phrase' | null, paused, auto }: the same tier rules as the
   // recovery card (recovery.js restartDecision) are checked again here. Whether the phrase check
   // exists comes only from deps.phraseCheckAvailable, and Pause all from deps.isPaused; a caller's
@@ -227,6 +229,7 @@ function common(deps, provider) {
     if (!t) throw new AdapterError('unknown_plan', 'no such task in the event log');
     if (t.provider !== provider) throw new AdapterError('invalid_arguments', `the task runs on ${t.provider}`);
     if (t.role && fenced.has(t.role)) throw new AdapterError('launcher_guard_denied', `fenced role "${t.role}" is never resumed`);
+    if (target.pane_id !== undefined && t.pane_id !== target.pane_id) throw new AdapterError('launcher_guard_denied', 'another start of this lane came after the one to restart: Drop it and start it again from the plan card');
     const a = approval && typeof approval === 'object' ? approval : {};
     // Whether Pause all is on and whether the safe-phrase check exists come from the app's own hooks,
     // never from the caller. `approval` ('start' or 'phrase') is the caller's word that Blue gave it:

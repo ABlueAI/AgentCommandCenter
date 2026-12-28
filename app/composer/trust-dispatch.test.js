@@ -51,6 +51,7 @@ function rig() {
   const live = new Map();
   const launches = [];
   const writes = [];
+  const launcher = { refuse: false }; // the launcher refuses every start while true
   const refuseWrites = new Set(); // panes whose PTY write fails (a retry that can't start)
   let panes = 0, sids = 0, ids = 0;
   const clock = { t: Date.parse('2026-12-10T08:00:00Z') };
@@ -68,6 +69,7 @@ function rig() {
   const adapter = createClaudeAdapter({
     log, records: [],
     launch: async (req) => {
+      if (launcher.refuse) return { ok: false, reason: 'the test refuses it' };
       launches.push(req);
       const id = `pane-${++panes}`;
       live.set(id, { pane_id: id, state: 'starting', since: '2026-12-10T01:00:00Z', model: req.model, effort: req.effort, tier: req.tier });
@@ -91,7 +93,7 @@ function rig() {
     return core.onPaneState(id, 'turn_ended');
   };
   const records = () => createEventLog({ dir }).readBack().records;
-  return { core, launches, writes, events, endTurn, clock, records, adapter, refuseWrites, live };
+  return { core, launches, writes, events, endTurn, clock, records, adapter, refuseWrites, live, launcher };
 }
 
 // A running Tier 1 lane whose turn has ended with a receipt carrying `text`, read by the Composer.
@@ -754,6 +756,22 @@ async function main() {
       r.live.delete(pane);
       await coreRefuses(r.core.restartLane({ task_id: 'task-a', lane_id: 'l1' }), /held for Blue/, 'a held lane is not restarted');
       assert(r.launches.length === 1, 'and nothing launches');
+    }
+    // A later plan reuses the ids and its start fails: the adapter now holds that plan's lane, not
+    // the one the core checked, so the restart launches neither.
+    for (const [label, running] of [['whose pane is gone', false], ['whose pane still runs', true]]) {
+      const r = rig();
+      const pa = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+      const pane = (await r.core.handle('c1', 'start_pane', { plan_id: pa.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+      const pb = await r.core.handle('c1', 'propose_plan', PLAN([LANE({ model: 'sonnet-5.5', files: ['app/b.js'] })]));
+      r.launcher.refuse = true;
+      const sb = await r.core.handle('c1', 'start_pane', { plan_id: pb.ok.plan_id, lane_id: 'l1' });
+      assert(refused(sb, 'launcher_guard_denied'), 'the second plan\'s lane of the same name fails to launch');
+      r.launcher.refuse = false;
+      if (!running) r.live.delete(pane);
+      const before = r.records().length;
+      await coreRefuses(r.core.restartLane({ task_id: 'task-a', lane_id: 'l1' }), /^launcher_guard_denied .*another start of this lane/, `a lane ${label} is not restarted as another plan's lane`);
+      assert(r.launches.length === 1 && !r.records().slice(before).some((x) => x.kind === 'intent'), 'and nothing launches or is recorded as asked for');
     }
   }
 
