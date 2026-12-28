@@ -143,5 +143,99 @@ process.stdout.write('\nstatus tracking\n');
   eq(threw, 2, 'a missing write or pane list is refused');
 }
 
+// S80 part 3: the Composer pauses with Blue's button (app/composer/pause-link.js answers).
+function composerSetup(answer, over) {
+  const s = { writes: [], notes: [], logs: [], calls: [], shown: [] };
+  s.p = P.createPauseAll({
+    write: (id, data) => s.writes.push([id, data]), livePanes: () => ['pty1', 'lane1'],
+    log: (l) => s.logs.push(l), notify: (t) => s.notes.push(t),
+    composerPause: (on) => { s.calls.push(on); return answer(on); }, showPaused: (since) => s.shown.push(since), ...(over || {}),
+  });
+  s.p.noteComposerLane('lane1');
+  for (const id of ['pty1', 'lane1']) s.p.noteView({ paneId: id, state: 'working' });
+  return s;
+}
+const settle = () => new Promise((r) => setImmediate(r));
+const ESC1 = [['pty1', '\u001b']];
+const ESC2 = [['pty1', '\u001b'], ['lane1', '\u001b']];
+
+async function composerCases() {
+  process.stdout.write('\nthe Composer pauses with it\n');
+  {
+    const s = composerSetup(async (on) => ({ ok: true, handled: true, paused: on }));
+    s.p.setPaused('t');
+    await settle();
+    eq(s.calls, [true], 'the click is passed on once');
+    eq(s.writes, ESC1, 'the Composer\'s lane gets its one Esc from the Composer, not a second one from here');
+    s.p.setPaused(null);
+    await settle();
+    eq(s.calls, [true, false], 'Resume all is passed on too');
+  }
+  {
+    const s = composerSetup(async () => ({ ok: true, handled: false }));
+    s.p.setPaused('t');
+    await settle();
+    eq(s.writes, ESC2, 'a Composer that isn\'t running leaves its lanes to this module');
+  }
+  for (const [what, answer] of [['refuses', async () => ({ ok: false, reason: 'no' })], ['rejects', () => Promise.reject(new Error('no'))], ['throws', () => { throw new Error('no'); }]]) {
+    const s = composerSetup(answer);
+    s.p.setPaused('t');
+    await settle();
+    eq(s.writes, ESC2, `a pause call that ${what} still interrupts its lanes`);
+    assert(s.notes.some((n) => n.includes('could not be paused')) && s.logs.some((l) => l.includes('did not reach the Composer (no)')), 'and Blue is told, with the cause in Logs');
+    s.p.setPaused(null);
+    await settle();
+    eq(s.shown.length, 1, `a resume call that ${what} puts the paused banner back`);
+  }
+  {
+    let answer;
+    const s = composerSetup((on) => (on ? new Promise((r) => { answer = r; }) : Promise.resolve({ ok: true, handled: true })));
+    s.p.setPaused('t');
+    s.p.setPaused(null);
+    answer({ ok: false, reason: 'late' });
+    await settle();
+    eq(s.writes, ESC1, 'an answer Blue has overtaken by Resume all sends no late Esc');
+    assert(s.logs.some((l) => l.includes('(late); a later click replaced it')), 'but its problem is in Logs');
+  }
+  {
+    const s = composerSetup(async () => ({ ok: true, handled: true }), { livePanes: () => { throw new Error('x'); } });
+    s.p.setPaused('t');
+    await settle();
+    eq(s.calls, [true], 'a pane list that can\'t be read still pauses the Composer');
+    const w = composerSetup(async () => ({ ok: true, handled: false }), { write: (id) => { if (id === 'lane1') throw new Error('gone'); } });
+    w.p.setPaused('t');
+    await settle();
+    assert(w.notes.some((n) => n.includes('1 Composer lane(s) could not be interrupted')), 'a lane that could not be interrupted is said');
+  }
+  {
+    const s = composerSetup(async () => ({ ok: true, handled: true }));
+    s.p.setPaused('t', { fromComposer: true });
+    await settle();
+    eq(s.writes, ESC1, 'a pause the Composer made interrupts Blue\'s working panes, not its own lanes again');
+    eq(s.calls, [], 'and is not told back to it');
+    assert(s.p.refuseStart('Builder'), 'and nothing new starts');
+    const r = composerSetup(async () => ({ ok: true }));
+    r.p.setPaused('t', { restored: true });
+    await settle();
+    eq([r.writes, r.calls], [[], []], 'a restored pause sends nothing and tells nobody');
+  }
+  {
+    const m = (state, paused, overtaken) => {
+      const got = [];
+      const r = P.matchComposer(state, { overtaken: () => overtaken === true, isPaused: () => paused, show: (since, o) => got.push(['show', since, o]),
+        tellComposer: (on) => got.push(['tell', on]), log: () => {}, notify: (t) => got.push(['note', t]) });
+      return [r, got];
+    };
+    eq(m({ on: false, paused: true }, false), ['off', []], 'opening with the Composer off changes nothing');
+    eq(m({ on: true, paused: true, since: 't' }, false), ['paused', [['show', 't', { restored: true }]]], 'opening while the Composer is paused shows the banner');
+    eq(m({ on: true, paused: true, since: 't', reason: 'Why' }, true), ['paused', [['note', 'Choose Resume all to go on. Why.']]], 'and says why it started paused');
+    eq(m({ on: true, paused: false }, true), ['told', [['tell', true]]], 'a pause only the window knows is passed on');
+    eq(m({ on: true, paused: false }, false), ['running', []], 'both running: nothing to do');
+    eq(m({ on: true, paused: true }, false, true), ['overtaken', []], 'a click made since wins');
+  }
+}
+
+composerCases().catch((e) => { process.stderr.write(`${e.stack}\n`); failed += 1; }).then(() => {
 process.stdout.write(`\npause-all: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);
+});
