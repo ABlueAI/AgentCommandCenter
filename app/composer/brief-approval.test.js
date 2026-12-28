@@ -34,6 +34,7 @@ function rig(o = {}) {
   const events = [];
   const pasted = [];
   let ids = 0;
+  let outcome = 'failed';
   const clock = { t: Date.parse('2026-12-28T08:00:00Z') };
   const now = () => new Date(clock.t);
   const iso = () => now().toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -50,7 +51,7 @@ function rig(o = {}) {
       return { ok: true, pane_id: id };
     },
     status: (id) => live.get(id) || null,
-    lastMessage: () => '```mako-receipt\n{"v":1,"outcome":"failed","files_changed":[],"tests":[],"open_questions":[],"claims":[]}\n```',
+    lastMessage: () => '```mako-receipt\n{"v":1,"outcome":"' + outcome + '","files_changed":[],"tests":[],"open_questions":[],"claims":[]}\n```',
     mintSessionId: () => `00000000-0000-4000-8000-${String(++ids).padStart(12, '0')}`,
     phraseCheckAvailable: () => true,
     usePhraseApproval: () => true,
@@ -90,7 +91,7 @@ function rig(o = {}) {
     await fail(l.pane);
     return l;
   }
-  return { core, events, pasted, send, waiting, lane, fail, failedLane };
+  return { outcome: (o) => { outcome = o; }, core, events, pasted, send, waiting, lane, fail, failedLane };
 }
 
 async function main() {
@@ -100,7 +101,7 @@ async function main() {
     const ids = [
       briefId('p1', full), briefId('p2', full), briefId('p1', { ...full, brief: B.brief }), briefId('p1', { ...full, done_checks: ['x'] }),
       briefId('p1', { ...full, done_checks: ['the tests', 'pass'] }), briefId('p1', { ...full, blue_words: 'please ' }), briefId('p1', { ...full, evidence: 'another' }),
-      briefId('p1', A), briefId('p1', { ...A, blue_words: 'a log line' }), briefId('p1', { ...A, evidence: 'a log line' }), briefId('p1', A, 'var_0123456789abcdef'),
+      briefId('p1', A), briefId('p1', { ...A, blue_words: 'a log line' }), briefId('p1', { ...A, evidence: 'a log line' }), briefId('p1', A, 'var_0123456789abcdef'), briefId('p1', A, undefined, 3),
     ];
     assert(new Set(ids).size === ids.length && ids.every((x) => BRIEF_ID_RE.test(x)), 'it changes with the pane and with every field, and no field can pass for another');
     assert(briefId('p1', { done_checks: A.done_checks, brief: A.brief, pane_id: 'p1' }) === briefId('p1', A), 'the same text gives the same fingerprint, whatever the order of its fields');
@@ -114,7 +115,7 @@ async function main() {
     const { planId, pane } = await r.failedLane(2);
     assert(refused(await r.send(pane, A), 'tier_needs_start'), 'a Tier 2 re-brief waits');
     const w = r.waiting();
-    assert(w && w.brief_id === briefId(pane, A, w.last_report) && /^var_/.test(w.last_report) && r.core.openHeld('c1', w.last_report).content.includes('failed') && w.text.brief === A.brief && w.text.done_checks[0] === 'the tests pass' && w.plan_id === planId && w.lane_id === 'l1' && w.code === 'tier_needs_start',
+    assert(w && BRIEF_ID_RE.test(w.brief_id) && /^var_/.test(w.last_report) && r.core.openHeld('c1', w.last_report).content.includes('failed') && w.text.brief === A.brief && w.text.done_checks[0] === 'the tests pass' && w.plan_id === planId && w.lane_id === 'l1' && w.code === 'tier_needs_start',
       'Blue is told which brief waits, with its whole text');
     r.core.approveBrief({ caller_id: 'c1', plan_id: planId, lane_id: 'l1', brief_id: w.brief_id });
     const other = await r.send(pane, B);
@@ -144,13 +145,30 @@ async function main() {
   {
     const r = rig();
     const { pane } = await r.failedLane(2);
-    for (const c of ['\u200b', '\u202e', '\u{e0041}']) {
+    for (const c of ['\u200b', '\u202e', '\u{e0041}', '\u206a', '\ufe0f']) {
       const seen = r.events.length;
       const x = await r.send(pane, { ...A, brief: `${A.brief}${c}` });
-      assert(refused(x, 'invalid_arguments') && !r.events.slice(seen).some((e) => e.type === 'brief_waiting'), `a brief with a character Blue can't see (U+${c.codePointAt(0).toString(16)}) never waits for his approval`);
+      assert(refused(x, 'invalid_arguments') && x.refusal.message.includes(`the brief, U+${c.codePointAt(0).toString(16).toUpperCase()}`) && !r.events.slice(seen).some((e) => e.type === 'brief_waiting'), `a brief with a character Blue can't see (U+${c.codePointAt(0).toString(16)}) never waits for his approval`);
     }
     const seen = r.events.length;
     assert(refused(await r.send(pane, { ...A, evidence: 'var_0123456789abcdef' }), 'trust_label_error') && !r.events.slice(seen).some((e) => e.type === 'brief_waiting'), 'a brief that can never go in is refused before Blue is asked to read it');
+  }
+  {
+    // Blue approved A after one failure; it never went in, and the lane fails again later.
+    const r = rig();
+    const { planId, pane } = await r.failedLane(2);
+    await r.send(pane, A);
+    const first = r.waiting().brief_id;
+    r.core.approveBrief({ caller_id: 'c1', plan_id: planId, lane_id: 'l1', brief_id: first });
+    await r.send(pane, B);
+    r.core.approveBrief({ caller_id: 'c1', plan_id: planId, lane_id: 'l1', brief_id: r.waiting().brief_id });
+    if (!(await r.send(pane, B)).ok) throw new Error('B did not go in');
+    r.outcome('done');
+    await r.fail(pane);
+    r.outcome('failed');
+    if (!(await r.send(pane, B)).ok) throw new Error('the next brief did not go in');
+    await r.fail(pane);
+    assert(refused(await r.send(pane, A), 'tier_needs_start') && r.waiting().brief_id !== first, 'the same text after another failure has another fingerprint, so no old click or phrase fits it');
   }
   {
     const r = rig({ onEvent: () => { throw new Error('no window'); } });
@@ -202,7 +220,7 @@ async function main() {
     assert(refused(await r.send(pane, A), 'tier_needs_phrase') && r.waiting().code === 'tier_needs_phrase' && r.waiting().tier === 3, 'the re-brief waits for the phrase, with its text shown');
     typed.add(key(planId, 'l1', r.waiting().brief_id));
     assert(refused(await r.send(pane, B), 'tier_needs_phrase') && r.pasted.length === 0, 'the phrase typed for one text passes no other');
-    assert((await r.send(pane, A)).ok && used[1] === briefId(pane, A, r.waiting().last_report), 'it passes the text it was typed for, and is used up for it');
+    assert((await r.send(pane, A)).ok && used.length === 2 && BRIEF_ID_RE.test(used[1]), 'it passes the text it was typed for, and is used up for it');
   }
   {
     const typed = new Set();

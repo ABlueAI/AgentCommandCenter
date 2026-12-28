@@ -18,7 +18,7 @@
 //
 // What only Blue does never has a tool: approving "start", approving Opus 5.5 at max, the safe
 // phrase (S79), Resume all, answering a permission prompt, ending a process. Those are the core's
-// app-only methods (approve, resumeAll), called from the app's own UI, never from a pane.
+// app-only methods (approve, approveBrief, resumeAll), called from the app's own UI, never from a pane.
 //
 // deps for createDispatchCore:
 //   log                 the event log (event-log.js): { append }
@@ -250,7 +250,8 @@ function createDispatchCore(deps) {
   function orWait(caller, p, args, id, reportId, fn) {
     try { return fn(); } catch (e) {
       if (!(e instanceof Refused) || !BRIEF_WAITS.includes(e.code)) throw e;
-      if (briefApproval.hidden(args)) throw new Refused('invalid_arguments', 'this brief waits for Blue, and it holds characters he can\'t see; write it without them');
+      const unseen = briefApproval.hidden(args);
+      if (unseen) throw new Refused('invalid_arguments', `this brief waits for Blue, and it holds a character he can't see (${unseen}; an emoji can hold one too); write it without`);
       const key = `${p.plan_id}\u0000${p.lane_id}`;
       waitingBriefs.set(key, id);
       // stored and last_report: what else goes into the paste, for the card to open (openHeld).
@@ -503,7 +504,7 @@ function createDispatchCore(deps) {
       // "start" for the lane, or "start all", never covers a brief, apart from briefCover below.
       const held = rebrief ? retryWords.get(p.pane_id) : null;
       const reportId = held && held.caller === caller ? held.id : undefined;
-      const briefId = briefApproval.briefId(p.pane_id, args, reportId);
+      const briefId = briefApproval.briefId(p.pane_id, args, reportId, rebrief ? failTicks.get(p.pane_id) || 0 : undefined);
       const given = (approvals.get(key) || {}).brief;
       const approvedAt = given && given.id === briefId ? given.tick : undefined;
       const gate = (fn) => orWait(caller, p, args, briefId, reportId, fn);

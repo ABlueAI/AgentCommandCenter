@@ -351,13 +351,14 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   (SHA-256 over the pane, the brief, its done checks, Blue's words and the evidence) as the
   lane's waiting one and sends `onEvent({ type: 'brief_waiting', caller_id, pane_id, plan_id, lane_id,
   tier, code, brief_id, text, stored, last_report })`; `stored` and `last_report` name the held words
-  that also go into the paste (`openHeld` opens them), and the fingerprint covers `last_report` too. A
+  that also go into the paste (`openHeld` opens them), and the fingerprint covers `last_report` and the failure
+  the retry follows too. A
   brief with characters Blue can't see is refused before it waits. Blue's `approveBrief({ caller_id, plan_id, lane_id, brief_id })` (the
   window's `composer-approve` with `kind: 'start'` and a `brief_id`) counts for that
   text only; if another brief waits by then it refuses `brief_changed`, and so does the safe phrase
   (`briefWaits`). A "start" for a lane that already started is refused, never accepted for nothing.
-  A "start" for a lane, or "start all", covers a launch and, at Tier 1, the first brief of a lane whose
-  plan was untrusted (V4); never another brief. Any other first brief waits only when one of the four
+  A "start" for a lane, or "start all", covers a launch and the first brief of a lane whose plan was
+  untrusted (V4; at Tier 2 and 3 only once Blue has spoken since); never another brief. Any other first brief waits only when one of the four
   codes applies, and then needs an approval of its own text.
 - `dispatch-pipe.js`: the listener. A named pipe `\\.\pipe\mako-dispatch-<hex>` on Windows (a
   Unix socket file elsewhere, for the tests); never a port. The first line of a connection is

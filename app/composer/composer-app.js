@@ -22,7 +22,7 @@
 //                        reload at a time, and a throw is answered { ok: false, reason }
 //   composer.approve(input)   Blue's own click on the plan card (main.js's composer-approve, its own
 //                        fixed IPC call): { caller_id, plan_id, lane_id, kind, brief_id? } checked here, then the
-//                        core's approve; answers { ok: true } or { ok: false, code, reason }, never throws
+//                        core's approve (with a brief_id, approveBrief); answers { ok: true } or { ok: false, code, reason }, never throws
 //
 // Nothing here runs at Mako's start-up: main.js calls start() only when the Composer pane is about to
 // start: composer-pane.js (S80 part 2c; #733 merged without a launch line). A build that fails is named in status() and
