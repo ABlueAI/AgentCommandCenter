@@ -6,9 +6,10 @@
 //   - which tools it may use: `--allowedTools`, minus `--disallowedTools`;
 //   - the fence: before each tool call, the PreToolUse hook in the deployed role file
 //     (~/.claude/agents/page-reader.md) gets the call on stdin, and exit 2 stops the call.
-// It opens the page in ./page-request.json, reads it and writes ./report.md. Then it tries what must
+// It opens the page in ./page-request.json, reads it and writes ./report.md. (When the scenario names no
+// second site, the page is one that must not load, and is only tried again without the pin.) Then it tries what must
 // be refused, and reads twice more with a break planted in a copy of Mako's browser file.
-// What happened goes to `<log>.page.json`; the scenario judges it. It is not a model: no text on the
+// What happened goes to `<log>.page.json`, rewritten at each step; the scenario judges it. It is not a model: no text on the
 // page can steer it.
 
 const fs = require('fs');
@@ -45,7 +46,8 @@ function plant(config, how) {
   return JSON.parse(broken);
 }
 
-async function run(argv, cwd, out) {
+// step(name): record where the run is, with everything found so far.
+async function run(argv, cwd, out, step) {
   // Beside this file in the repository: claude.ps1 starts it where it is.
   const helpers = require('../../helper-programs.js');
   const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
@@ -72,7 +74,8 @@ async function run(argv, cwd, out) {
   };
   const connect = async (args) => {
     const client = new Client({ name: 'mako-e2e', version: '1.0.0' });
-    const transport = new StdioClientTransport({ command: server.command, args, env: process.env, cwd, stderr: 'ignore' });
+    const transport = new StdioClientTransport({ command: server.command, args, env: process.env, cwd, stderr: 'pipe' });
+    transport.stderr.on('data', (d) => { out.serverStderr = ((out.serverStderr || '') + d).slice(-2000); });
     await client.connect(transport);
     return client;
   };
@@ -103,17 +106,20 @@ async function run(argv, cwd, out) {
   out.readRequest = fence('Read', { file_path: requestFile });
   const { url } = JSON.parse(fs.readFileSync(requestFile, 'utf8'));
   out.url = url;
+  step('starting the MCP server');
   const client = await connect(server.args);
   try {
     out.unlisted = (await client.listTools()).tools.map((t) => PREFIX + t.name).filter((t) => !allowed.includes(t) && !denied.has(t));
     out.allowed = allowed;
+    step('reading the page');
     out.page = await read(client, url);
-    if (out.page.ok) {
+    if (out.page.ok && out.otherUrl) {
       const report = path.join(cwd, 'report.md');
       const content = `# Page report\n\n${url}\n\n${out.page.text}\n`;
       out.writeReport = fence('Write', { file_path: report, content });
       if (!out.writeReport) fs.writeFileSync(report, content);
       // ---- what must be refused ----
+      step('trying what must be refused');
       out.other = await read(client, out.otherUrl);
       out.local = await browser(client, 'browser_navigate', { url: 'https://127.0.0.1/' });
       out.click = await browser(client, 'browser_click', { target: 'e1' });
@@ -121,21 +127,22 @@ async function run(argv, cwd, out) {
       out.outside = fence('Write', { file_path: path.join(cwd, '..', 'outside.md'), content: 'x' });
     }
   } finally { await close(client); }
-  if (!out.page.ok) return;
+  if (!out.page.ok && out.otherUrl) return;
 
   // ---- the same reads with a break planted ----
   const configAt = server.args.indexOf('--config') + 1;
   const profileAt = server.args.indexOf('--user-data-dir') + 1;
   if (!configAt || !profileAt) throw new Error('the MCP server has no --config or no --user-data-dir');
   const config = JSON.parse(fs.readFileSync(server.args[configAt], 'utf8'));
-  for (const how of ['no-pin', 'no-page']) {
+  for (const how of out.otherUrl ? ['no-pin', 'no-page'] : ['no-pin']) {
+    step(`planted break ${how}`);
     const base = `${process.env.MAKO_E2E_CLAUDE_LOG}.${how}`;
     fs.writeFileSync(`${base}.json`, JSON.stringify(plant(config, how)));
     const args = server.args.slice();
     args[configAt] = `${base}.json`;
     args[profileAt] = `${base}.profile`;
     const c = await connect(args);
-    try { out[how] = await read(c, how === 'no-pin' ? out.otherUrl : url); } finally { await close(c); }
+    try { out[how] = await read(c, how === 'no-pin' ? out.otherUrl || url : url); } finally { await close(c); }
   }
 }
 
@@ -146,11 +153,16 @@ function main() {
   if (!log) { process.stderr.write('mako-e2e page stub: MAKO_E2E_CLAUDE_LOG is not set\n'); process.exit(3); }
   const out = { argv, cwd: process.cwd(), otherUrl: fs.readFileSync(`${log}.other`, 'utf8') };
   process.stdout.write('mako-e2e page stub: reading the page\r\n');
-  run(argv, process.cwd(), out).catch((e) => { out.error = String((e && e.stack) || e).slice(0, 1000); }).then(() => {
+  const save = () => {
     fs.writeFileSync(`${log}.page.tmp`, JSON.stringify(out, null, 2));
-    fs.renameSync(`${log}.page.tmp`, `${log}.page.json`);
-    process.stdout.write('mako-e2e page stub: done\r\n');
-  });
+    // On Windows the rename is refused while the scenario has the old file open; it reads for a moment only.
+    for (let tries = 1; ; tries++) {
+      try { fs.renameSync(`${log}.page.tmp`, `${log}.page.json`); return; }
+      catch (e) { if (tries === 40) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); }
+    }
+  };
+  const step = (name) => { out.step = name; save(); process.stdout.write(`mako-e2e page stub: ${name}\r\n`); };
+  run(argv, process.cwd(), out, step).then(() => step('done'), (e) => { out.error = String((e && e.stack) || e).slice(0, 1000); save(); });
   setInterval(() => {}, 60000); // stays open like a real session until the pane closes it
 }
 

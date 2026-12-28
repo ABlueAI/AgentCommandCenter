@@ -66,3 +66,25 @@ merge approves. Nothing is installed on Blue's PCs or shipped with Mako.
 - **Guarded by tests:** `app/ci-hygiene.test.js` fails if either step loses its pinned source, its
   64-digit SHA-256 or its throw on a mismatch before extracting, or if the PowerShell job stops
   passing the provisioned Pester to `run-pester.ps1`.
+
+## Playwright's Chromium (added 2026-12-28, the `page-reader` job)
+
+**ADOPT**, as a download used only in CI: 🤖 builder's default (D-090), which Blue's merge approves.
+It is the browser the Page Reader already uses on Blue's PCs (docs/decisions/OSS-research-capture.md),
+fetched with the same command, `npx playwright install chromium`, so CI tests what he runs.
+
+- **Pin:** `playwright` 1.66.0-alpha-2026-11-18 in `app/package-lock.json`, with its integrity hash.
+  That version's `browsers.json` names one Chromium build, 1255 (**verified:** read in the installed
+  package). `npx --no-install` never fetches another Playwright.
+- **No SHA-256 check of ours, unlike the two above.** `browsers.json` holds no hash (**verified**), so
+  what holds the download is HTTPS to Playwright's own servers (**not verified** whether the installer
+  checks more). Accepted because the job has a read-only token and no secret, nothing it makes is kept
+  or shipped except pictures and a result file after a failure, and a pinned hash would test another
+  way of installing than Blue's.
+- **Also downloaded by that command:** Playwright's headless Chromium, its FFmpeg and a small Windows
+  helper; the job runs only Chromium.
+- **Licence:** Playwright is Apache-2.0; Chromium is BSD-3-Clause with third-party parts. Nothing of it
+  is shipped with Mako.
+- **China-origin rule:** passed. It is not an AI tool and calls no model.
+- **Guarded by tests:** `app/e2e-page-reader-real-page.test.js` fails if the job's install command
+  changes, or if the job gets a secret, more permissions or `continue-on-error`.

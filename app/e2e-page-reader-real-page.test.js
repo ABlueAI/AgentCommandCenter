@@ -16,7 +16,7 @@ function assert(ok, label) {
   if (ok) { process.stdout.write(`  ✓ ${label}\n`); passed += 1; } else { process.stderr.write(`  ✗ FAIL: ${label}\n`); failed += 1; }
 }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+const throws = (fn, want) => { try { fn(); return false; } catch (e) { return want.test(e.message); } };
 
 (async () => {
   process.stdout.write('\nthe words a page must show\n');
@@ -39,8 +39,14 @@ const throws = (fn) => { try { fn(); return false; } catch { return true; } };
   assert((await E.readSite('https://a.example/', broken)).why === 'getaddrinfo ENOTFOUND', 'a name that doesn\'t resolve is not reached, and says why');
   assert(/no answer/.test((await E.readSite('https://a.example/', silent)).why), 'a site that never answers is not reached');
 
+  const sent = (status, location) => (url, opts, cb) => { setImmediate(() => cb({ statusCode: status, headers: { location }, resume() {} })); return new EventEmitter(); };
+  assert(same(await E.readRedirect('https://a.example/x', sent(302, 'https://b.example/x')), { ok: true, words: ['b.example'] }), 'a redirect to another host is found, with that host\'s name');
+  assert(!(await E.readRedirect('https://a.example/x', sent(302, '/y'))).ok && !(await E.readRedirect('https://a.example/x', sent(200))).ok && !(await E.readRedirect('https://a.example/x', broken)).ok, 'a redirect on the same host, a plain page or no answer is not one');
+
   process.stdout.write('\nthe judgement\n');
+  const OTHER = ['The Other Page'];
   const good = {
+    step: 'done',
     allowed: pageReader.MCP_TOOLS.slice(), unlisted: [], readRequest: null, writeReport: null,
     page: { ok: true, by: 'browser', text: 'x' },
     other: { ok: false, by: 'browser', text: 'net::ERR_NAME_NOT_RESOLVED' },
@@ -52,7 +58,7 @@ const throws = (fn) => { try { fn(); return false; } catch { return true; } };
     'no-page': { ok: false, by: 'browser', text: 'net::ERR_NAME_NOT_RESOLVED' },
   };
   const report = `# Page report\n- heading "Made-up Heading"\n- paragraph: These made-up words are the page's text.\n`;
-  const fails = (got, text = report) => E.judge(got, text, words).filter((c) => !c[1]).map((c) => c[0]);
+  const fails = (got, text = report) => E.judge(got, text, words, OTHER).filter((c) => !c[1]).map((c) => c[0]);
   assert(same(fails(good), []), 'a full, correct run passes every check');
   const through = { ok: true, by: 'browser', text: '' };
   const cases = [
@@ -69,7 +75,10 @@ const throws = (fn) => { try { fn(); return false; } catch { return true; } };
     ['a third allowed tool', { allowed: pageReader.MCP_TOOLS.concat('mcp__playwright__browser_click') }, report, /exactly two browser tools/],
     ['the fence refusing the report', { writeReport: 'exit 2' }, report, /read its request and write/],
     ['the first planted break going unnoticed', { 'no-pin': good.other }, report, /planted: without the pin/],
+    ['the first planted break loading an empty page', { 'no-pin': through }, report, /planted: without the pin/],
     ['the second planted break going unnoticed', { 'no-page': through }, report, /planted: with the page's host/],
+    ['the second planted break failing for another reason', { 'no-page': { ok: false, by: 'browser', text: 'timeout' } }, report, /planted: with the page's host/],
+    ['a stand-in that stopped half way', { step: 'reading the page' }, report, /ran to its end/],
     ['a stand-in that crashed', { error: 'Error: x' }, report, /ran to its end/],
   ];
   for (const [name, change, text, want] of cases) {
@@ -79,24 +88,37 @@ const throws = (fn) => { try { fn(); return false; } catch { return true; } };
   assert(fails(null, null).length === 12, 'no result file fails every check');
 
   process.stdout.write('\na site that is down is told from a fault in Mako\n');
-  assert(E.NETWORK_READS(good) === false, 'after a good run no site is asked again');
-  assert(E.NETWORK_READS(Object.assign({}, good, { page: { ok: false } })) && E.NETWORK_READS(Object.assign({}, good, { 'no-pin': { ok: false } })), 'when a page that should load didn\'t, the sites are asked again');
-  assert(!E.NETWORK_READS(null) && !E.NETWORK_READS({ error: 'x' }) && !E.NETWORK_READS(Object.assign({}, good, { other: through })), 'a crash, no result or a policy fault is never put down to the network');
+  const suspect = (change, text = report) => { const got = change && Object.assign({}, good, change); return E.mayBeDown(got, E.judge(got, text, words, OTHER)); };
+  const down = { ok: false, by: 'browser', text: 'net::ERR_CONNECTION_TIMED_OUT' };
+  assert(suspect({}) === null, 'after a good run no site is asked again');
+  assert(E.mayBeDown({ step: 'done', allowed: good.allowed, unlisted: [], readRequest: null, page: down }, E.judge({ step: 'done', allowed: good.allowed, unlisted: [], readRequest: null, page: down }, null, words, OTHER)) === 'site', 'when the page didn\'t open, its own site is asked again');
+  assert(suspect({ 'no-pin': down }) === 'other', 'when only the other site didn\'t load without the pin, that one is asked again');
+  assert(suspect({ other: through, 'no-pin': down }) === null && suspect({ local: through, 'no-pin': down }) === null && suspect({ click: through, 'no-pin': down }) === null, 'a policy fault beside it is reported, never put down to the network');
+  assert(suspect({ page: { ok: false, by: 'fence', text: 'exit 2' } }) === null && suspect({ unlisted: ['x'], page: down }) === null, 'nor is a page the fence stopped, or a wrong launch line');
+  assert(suspect(null) === null && suspect({ error: 'x', page: down }) === null && suspect({ step: 'reading the page', page: down }) === null, 'nor a crash, a hang or no result');
   assert(E.EXIT_NOT_REACHED === 3 && E.SITES.length === 3 && E.SITES.every((u) => pageReader.validatePageUrl(u).ok), 'three sites the Page Reader accepts; "not reached" has its own exit code, not 0');
+
+  const sentOn = { step: 'done', page: { ok: false, by: 'browser', text: 'net::ERR_NAME_NOT_RESOLVED' }, 'no-pin': { ok: true, by: 'browser', text: 'Page URL: https://b.example/x' } };
+  const redirectFails = (change) => E.judgeRedirect(Object.assign({}, sentOn, change), 'b.example').filter((c) => !c[1]).length;
+  assert(redirectFails({}) === 0 && redirectFails({ page: through }) === 1 && redirectFails({ page: down }) === 1, 'the redirect launch passes only when the name lookup is what stops it');
+  assert(redirectFails({ 'no-pin': down }) === 1 && redirectFails({ 'no-pin': through }) === 1 && redirectFails({ error: 'x' }) === 1, 'and only when the redirect loads without the pin');
+  const redirectSuspect = (change) => { const got = Object.assign({}, sentOn, change); return E.mayBeDown(got, E.judgeRedirect(got, 'b.example')); };
+  assert(redirectSuspect({ 'no-pin': down }) === 'site' && redirectSuspect({}) === null && redirectSuspect({ page: through, 'no-pin': down }) === null && redirectSuspect({ page: through }) === null, 'a redirect that loaded in spite of the pin is never put down to the network');
+  assert(pageReader.validatePageUrl(E.REDIRECT).ok, 'the Page Reader accepts the redirecting page\'s address');
 
   process.stdout.write('\nthe stand-in reads what Mako and sync-roles.ps1 really write\n');
   const role = fs.readFileSync(path.join(__dirname, '..', 'agent-roles', 'page-reader.md'), 'utf8').replace(/\r?\n/g, '\r\n')
     .replace('__CC_NODE__', 'C:/Program Files/nodejs/node.exe').replace('__CC_HOOK__', 'C:/Users/me/.claude/hooks/fence-write.js');
   const hook = stub.roleHook(role);
   assert(hook.node === 'C:/Program Files/nodejs/node.exe' && hook.script === 'C:/Users/me/.claude/hooks/fence-write.js' && hook.matcher.includes('browser_navigate'), 'the hook of the real role file, deployed');
-  assert(throws(() => stub.roleHook('---\nname: page-reader\n---')), 'a role with no hook stops it');
+  assert(throws(() => stub.roleHook('---\nname: page-reader\n---'), /no PreToolUse hook/), 'a role with no hook stops it');
   const cli = pageReader.pageReaderCliArgs(path.resolve('/mcp.json'));
   const argv = ['--agent', 'page-reader', pageReader.OPENING_PROMPT, '--disallowedTools', ...cli.deny, '--mcp-config', '/mcp.json', '--strict-mcp-config', '--allowedTools', pageReader.MCP_TOOLS.join(',')];
   assert(same(stub.flagValues(argv, '--disallowedTools'), cli.deny) && same(stub.flagValues(argv, '--strict-mcp-config'), []) && stub.flagValues(argv, '--nope') === null, 'the tool lists of the launch line');
   const config = pageReader.buildBrowserConfig({ host: 'example.com', address: '93.184.216.34' });
   const rules = (c) => c.browser.launchOptions.args.filter((a) => a.startsWith('--host-resolver-rules'));
   assert(same(rules(stub.plant(config, 'no-pin')), []) && same(rules(stub.plant(config, 'no-page')), ['--host-resolver-rules=MAP * ~NOTFOUND']), 'both breaks change Mako\'s real browser config as meant');
-  assert(throws(() => stub.plant({}, 'no-pin')), 'a break that changes nothing stops it');
+  assert(throws(() => stub.plant({}, 'no-pin'), /found nothing to change/), 'a break that changes nothing stops it');
 
   process.stdout.write('\nCI\n');
   const ci = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8').replace(/\r\n/g, '\n');
