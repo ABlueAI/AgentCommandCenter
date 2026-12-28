@@ -28,6 +28,7 @@
 // On a Codex or Dependabot PR it also needs AGENTS.md's "Run by:" line with the session's link.
 
 const { isAgentLogin, sameLogin } = require('../../.github/scripts/agent-logins');
+const { isSensitivePath } = require('./dispatch-policy');
 const { getAll, lockExpiries, ReadError, ERRORS, REPO, API } = require('../commander-read');
 
 const BLUE = 'ABlueAI';
@@ -45,9 +46,9 @@ const ASK = /^[#*_>\s]*@ABlueAI needs Blue:/i;
 const QUOTA = /^\s*You have reached your Codex usage limits for code reviews/i;
 const NO_ISSUES = /\b(?:didn['\u2019]t|did not) find any major issues\b|\bfound no major issues\b/i;
 const CODEX_STATE = /<!-- codex-review-state:v1 (\{[^\n]*\}) -->/;
-// AGENTS.md "Sensitive areas", the ones a path shows; the rest is the label's and the TLDR's to say.
 const RUN_BY = /\bRun by:[^\n]*https:\/\/claude\.ai\/code\/session_\w+/i;
-const SENSITIVE_PATH = /^(?:\.github\/|\.claude\/|AGENTS\.md$|CLAUDE\.md$)/;
+// Words that turn an answer in the TLDR into a condition.
+const IF = '(?:once|when|after|if|unless|until|as soon as)\\b';
 
 class Unread extends Error {}
 const need = (ok, what) => { if (!ok) throw new Unread(what); };
@@ -72,7 +73,8 @@ function failure(e) {
 /**
  * One PR, as the reader found it (every field is needed; a missing one fails the whole list):
  *                         Every login, `editors` included, in GitHub's REST form ("<app>[bot]" for an app)
- *   number, base, branch, author, labels: [name], body
+ *   number, state, draft  read again with the rest: 'open' and false, or the list is out of date
+ *   base, branch, author, labels: [name], body
  *   files                 all of them: [{ path, previous }], previous the old path of a moved file, else null
  *   head_sha, pushed_by   the latest commit, and the login that pushed it
  *   heads                 [{ sha, pushed_at, then }], newest first: the head, then each earlier head after
@@ -168,7 +170,8 @@ function checked(p) {
   }
 }
 function checkShape(p) {
-  need(p && isNum(p.number) && SHA.test(p.head_sha) && isStr(p.base) && isStr(p.branch) && isStr(p.author) && isStr(p.pushed_by) && typeof p.body === 'string', 'a PR');
+  need(p && p.state === 'open' && p.draft === false, 'it is no open, finished PR any more');
+  need(isNum(p.number) && SHA.test(p.head_sha) && isStr(p.base) && isStr(p.branch) && isStr(p.author) && isStr(p.pushed_by) && typeof p.body === 'string', 'a PR');
   need(list(p.labels, 'labels').every(isStr) && list(p.files, 'files').every((f) => f && isStr(f.path) && (f.previous === null || isStr(f.previous))), 'a PR\'s labels or files');
   const heads = list(p.heads, 'heads');
   need(heads.length > 0 && heads[0].sha === p.head_sha && heads[0].then === null, 'the latest head');
@@ -289,7 +292,7 @@ function opening(text) {
 // character, at least as many of them, with nothing after.
 function unfenced(text) {
   let fence = null;
-  return text.replace(/<!--[\s\S]*?(?:-->|$)/g, '').split(/\r?\n/).filter((l) => {
+  return text.replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/).filter((l) => {
     const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
     if (fence) {
       if (m && m[1][0] === fence[0] && m[1].length >= fence.length && !m[2].trim()) fence = null;
@@ -388,21 +391,23 @@ function tldrLine(p, name) {
   const m = new RegExp(`^[-*]\\s*\\*\\*${name}[^*\\n]*\\*\\*:?(.*)$`, 'mi').exec(p.body);
   return m ? m[1].replace(/[*`]/g, '').trim() : null;
 }
-// true, false, or null when nothing says. Any one sign is enough for true.
+// true, false, or null when nothing says. Any one sign is enough for true: the label, a path on the
+// Composer's own list of sensitive ones, or the TLDR.
 function isSensitive(p) {
-  if (p.labels.some((l) => l.toLowerCase() === 'sensitive') || p.files.some((f) => SENSITIVE_PATH.test(f.path) || (f.previous !== null && SENSITIVE_PATH.test(f.previous)))) return true;
+  if (p.labels.some((l) => l.toLowerCase() === 'sensitive') || p.files.some((f) => isSensitivePath(f.path) || (f.previous !== null && isSensitivePath(f.previous)))) return true;
   const said = tldrLine(p, 'Sensitive');
   if (!said) return null;
   // "no" or "none", alone or with its reason after a mark: "no new listeners, but ..." and the template's own
   // "no / yes" are not a no.
-  return !/^(?:no|none)\s*(?:[.,;:(]|$)/i.test(said);
+  return !/^(?:no|none)\s*(?:[.,;:(]|$)/i.test(said) || /\b(?:but|except|apart from|yes)\b/i.test(said);
 }
 function tldrProblem(p) {
   if (!/^##\s*(?:Pictures|TLDR)\b/.test(opening(p.body)) || !/^## TLDR\b/m.test(p.body)) return 'it has no TLDR at its top';
   const said = tldrLine(p, 'Ready to merge');
   if (said === null) return 'its TLDR has no "Ready to merge" line';
   // The words themselves, with no condition: not "yes / no", and not "READY TO MERGE once #12 merges".
-  return /^(?:yes\b[^/]*?)?\bREADY TO MERGE\b(?!\s+(?:once|when|after|if|unless|as soon as)\b)/i.test(said) && !/\bNOT READY\b/i.test(said) ? null : 'its TLDR does not say READY TO MERGE';
+  const says = new RegExp(`^(?:yes\\b(?:(?!\\b${IF})[^/])*?)?\\bREADY TO MERGE\\b(?![\\s(,;:.-]*${IF})`, 'i');
+  return says.test(said) && !/\bNOT READY\b/i.test(said) ? null : 'its TLDR does not say READY TO MERGE';
 }
 
 function blueProblem(p) {
@@ -415,51 +420,57 @@ function blueProblem(p) {
   const states = p.reviews.filter((r) => sameLogin(r.author, BLUE) && r.state !== 'COMMENTED');
   const at = states.map((r) => Date.parse(r.at));
   if (states.length && states[at.lastIndexOf(max(at))].state === 'CHANGES_REQUESTED') return 'Blue requested changes';
-  // His words are never interpreted. Anything he wrote after the change may ask for something, so a person
-  // or an agent reads it first: a push of a change, or an agent's reply that is no review report, shows
-  // someone did. A lasting hold is the label's.
-  const last = max([...blues.map(touched), ...p.reviews.filter((r) => sameLogin(r.author, BLUE) && r.body.trim() && r.state !== 'APPROVED').map((r) => Date.parse(r.at)),
-    ...p.threads.flatMap((t) => [t, ...t.replies]).filter((x) => sameLogin(x.author, BLUE)).map((x) => Date.parse(x.at))]);
-  const replies = [...p.comments.filter((c) => isAgentLogin(c.author) && !REVIEW.test(opening(c.body)) && !SECURITY.test(opening(c.body))),
-    ...p.threads.flatMap((t) => t.replies).filter((x) => isAgentLogin(x.author))].map((x) => Date.parse(x.at));
-  return last > Math.max(changeArrived(p), max(replies)) ? 'Blue wrote on it after its latest change, and no agent has answered him' : null;
+  // His words are never interpreted. Anything he wrote after the change may ask for something, so a person or
+  // an agent reads it first. A push of a change shows someone did; so does an agent's reply: in the thread he
+  // wrote in, or, to a comment or a review of his, a comment that is no review report. A lasting hold is the
+  // label's.
+  const since = changeArrived(p);
+  const unanswered = (his, theirs) => max(his) > Math.max(since, max(theirs));
+  const said = [...blues.map(touched), ...p.reviews.filter((r) => sameLogin(r.author, BLUE) && r.body.trim() && !['APPROVED', 'DISMISSED'].includes(r.state)).map((r) => Date.parse(r.at))];
+  const comments = p.comments.filter((c) => isAgentLogin(c.author) && !REVIEW.test(opening(c.body)) && !SECURITY.test(opening(c.body))).map((c) => Date.parse(c.at));
+  const inThread = (t, who) => [t, ...t.replies].filter((x) => who(x.author)).map((x) => Date.parse(x.at));
+  return unanswered(said, comments) || p.threads.some((t) => unanswered(inThread(t, (a) => sameLogin(a, BLUE)), inThread(t, isAgentLogin)))
+    ? 'Blue wrote on it after its latest change, and no agent has answered him' : null;
 }
 
 // ---------- AGENTS.md "Merge order": the line ----------
 
 // Among the PRs that pass every other rule, a pair that conflicts is ordered: the lower number first, and a
-// Dependabot PR after any other. One that conflicts with a PR that goes first waits (`waits`: its number ->
+// Dependabot PR after any other. One that conflicts with a PR that is ready waits (`waits`: its number ->
 // what it waits for); one that only conflicts with a waiting PR doesn't. Every other PR is "any order".
 function mergeOrder(passing, m) {
   const rank = (p) => (sameLogin(p.author, DEPENDABOT) ? 1 : 0);
-  const sorted = [...passing].sort((a, b) => rank(a) - rank(b) || a.number - b.number);
-  const against = new Map(sorted.map((p) => [p.number, []]));
-  const notes = [];
-  const waits = new Map();
-  sorted.forEach((b, n) => {
-    const before = [];
-    for (const a of sorted.slice(0, n)) {
-      const clean = m.pairs.get(pairKey(a.number, b.number));
-      need(typeof clean === 'boolean', 'a test-merge between two ready PRs is missing');
-      if (clean) continue;
-      before.push(a.number);
-      against.get(a.number).push(b.number);
-      against.get(b.number).push(a.number);
+  const byNumber = [...passing].sort((a, b) => rank(a) - rank(b) || a.number - b.number).map((p) => p.number);
+  const against = new Map(byNumber.map((n) => [n, new Set()]));
+  byNumber.forEach((b, n) => {
+    for (const a of byNumber.slice(0, n)) {
+      const clean = m.pairs.get(pairKey(a, b));
+      need(typeof clean === 'boolean', `the test-merge of #${a} and #${b} is missing`);
+      if (!clean) { against.get(a).add(b); against.get(b).add(a); }
     }
-    const first = before.filter((x) => !waits.has(x));
-    if (first.length) waits.set(b.number, first);
-    if (before.length) notes.push(`#${b.number} needs a conflict fix after ${before.map((x) => `#${x}`).join(' and ')}`);
+  });
+  const first = new Set();
+  for (const n of byNumber) if (![...against.get(n)].some((x) => first.has(x))) first.add(n);
+  // Every PR that waits comes after all that don't, so no ready one is told to wait for it.
+  const sorted = [...byNumber.filter((n) => first.has(n)), ...byNumber.filter((n) => !first.has(n))];
+  const waits = new Map();
+  const notes = [];
+  sorted.forEach((b, n) => {
+    const before = sorted.slice(0, n).filter((a) => against.get(b).has(a));
+    if (!before.length) return;
+    waits.set(b, before.filter((a) => first.has(a)));
+    notes.push(`#${b} needs a conflict fix after ${before.map((x) => `#${x}`).join(' and ')}`);
   });
   const chains = [];
   const seen = new Set();
   for (const p of sorted) {
-    if (seen.has(p.number) || !against.get(p.number).length) continue;
-    const group = new Set([p.number]);
+    if (seen.has(p) || !against.get(p).size) continue;
+    const group = new Set([p]);
     for (const x of group) for (const y of against.get(x)) group.add(y); // a Set's loop reaches what is added to it
     for (const x of group) seen.add(x);
-    chains.push(sorted.filter((q) => group.has(q.number)).map((q) => q.number));
+    chains.push(sorted.filter((q) => group.has(q)));
   }
-  const any = sorted.filter((p) => !seen.has(p.number)).map((p) => p.number);
+  const any = sorted.filter((p) => !seen.has(p));
   const chainText = chains.map((c) => c.map((x) => `#${x}`).join(', then ')).join('; ') || 'none';
   return { chains, any, notes, waits, text: `${chainText}; any order: ${any.map((x) => `#${x}`).join(', ') || 'none'}` };
 }

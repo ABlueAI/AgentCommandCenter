@@ -34,7 +34,7 @@ const body = (ready = 'yes: READY TO MERGE', sensitive = 'no') => `## TLDR\n\n**
 // A PR that meets every rule: pushed at minute 10, reviewed at 20, marked ready at 35, Codex's thumbs-up at 40.
 function pr(number, o = {}) {
   const head = sha(number);
-  return { number, base: 'main', branch: 'claude/x', author: AGENT, labels: [], body: body(), files: [{ path: 'app/x.js', previous: null }], head_sha: head, pushed_by: AGENT,
+  return { number, state: 'open', draft: false, base: 'main', branch: 'claude/x', author: AGENT, labels: [], body: body(), files: [{ path: 'app/x.js', previous: null }], head_sha: head, pushed_by: AGENT,
     heads: [{ sha: head, pushed_at: at(10), then: null }], marked_ready_at: at(35),
     ci: { sha: head, required: ['App tests'], runs: [{ name: 'App tests', status: 'completed', conclusion: 'success' }, { name: 'Extra', status: 'completed', conclusion: 'skipped' }], statuses: [] },
     comments: [review(head)], reviews: [], threads: [], reactions: [thumb(40)], ...o };
@@ -158,11 +158,12 @@ const sens = (extra, o) => pr(1, { labels: ['sensitive'], comments: [review(H), 
 isReady('sensitive, with its final security check', sens([security(H)]));
 isNot('sensitive by its label, no check', sens([]), /final security check: none/);
 isNot('sensitive by its TLDR, no check', pr(1, { body: body(undefined, 'yes (process control)') }), /final security check: none/);
-for (const f of ['.github/workflows/ci.yml', '.claude/settings.json', 'AGENTS.md', 'CLAUDE.md']) {
+for (const f of ['.github/workflows/ci.yml', '.claude/settings.json', 'AGENTS.md', 'CLAUDE.md', 'app/process-tree.js', 'app/pty-env.js']) {
   isNot(`sensitive by its file ${f}, whatever its TLDR says`, pr(1, { files: [{ path: f, previous: null }] }), /final security check: none/);
 }
 isNot('sensitive by a file moved out of .claude/', pr(1, { files: [{ path: 'docs/x.js', previous: '.claude/hooks/x.js' }] }), /final security check: none/);
 isNot('a TLDR that says "no" and then something else', pr(1, { body: body(undefined, 'No new listeners, but changes process killing') }), /final security check: none/);
+isNot('a "no" that a comma takes back', pr(1, { body: body(undefined, 'no, but it changes process killing') }), /final security check: none/);
 isReady('a "no" with its reason', pr(1, { body: body(undefined, 'no (renderer display only)') }));
 isNot('a check nobody asked for, with a finding open', pr(1, { comments: [review(H), security(H, 30, 1)] }), /final security check: 1 high/);
 {
@@ -180,7 +181,7 @@ isNot('the TLDR says no', pr(1, { body: body('no (waits for CI)') }), /does not 
 isNot('the TLDR says NOT READY', pr(1, { body: body('`NOT READY: no Codex pass`') }), /does not say READY TO MERGE/);
 isNot('the TLDR says yes and NOT READY', pr(1, { body: body('yes, but NOT READY: no Codex pass') }), /does not say READY TO MERGE/);
 isNot('the template\'s own "yes / no"', pr(1, { body: body('yes / no (why)') }), /does not say READY TO MERGE/);
-isNot('a condition', pr(1, { body: body('yes: READY TO MERGE once #12 merges') }), /does not say READY TO MERGE/);
+for (const c of ['yes: READY TO MERGE once #12 merges', 'READY TO MERGE (once #12 merges)', 'yes, once #12 merges: READY TO MERGE']) isNot(`a condition: ${c}`, pr(1, { body: body(c) }), /does not say READY TO MERGE/);
 isNot('text before the TLDR', pr(1, { body: `Intro\n\n${body()}` }), /no TLDR at its top/);
 isReady('a marker before the TLDR', pr(1, { body: `<!-- marker -->\n${body()}` }));
 isNot('no "Ready to merge" line', pr(1, { body: '## TLDR\n\n- **Sensitive:** no\n' }), /no "Ready to merge" line/);
@@ -198,6 +199,8 @@ isNot('Blue\'s comment after the change', pr(1, { comments: [review(H), said(BLU
 isNot('a review posted after his comment answers nothing', pr(1, { comments: [said(BLUE, 15, 'Hold this'), review(H, 20)] }), hold);
 isNot('Blue\'s inline comment', pr(1, { threads: [{ author: BLUE, at: at(45), resolved: false, replies: [] }] }), hold);
 isNot('Blue\'s reply in a thread', pr(1, finding({ replies: [{ author: AGENT, at: at(31) }, { author: BLUE, at: at(45) }] })), hold);
+isNot('an agent\'s reply in another thread answers nothing', pr(1, { comments: [review(H), said(BLUE, 45, 'Hold this')], ...finding({ replies: [{ author: AGENT, at: at(46) }] }) }), hold);
+isReady('an agent\'s reply in the thread he wrote in', pr(1, { threads: [{ author: BLUE, at: at(45), resolved: false, replies: [{ author: AGENT, at: at(46) }] }] }));
 const blueReview = (state, body, min = 45) => ({ author: BLUE, at: at(min), body, state });
 isNot('Blue\'s review comment', pr(1, { reviews: [blueReview('COMMENTED', 'hold this')] }), hold);
 isNot('Blue requested changes, with no words', pr(1, { reviews: [blueReview('CHANGES_REQUESTED', '')], comments: [review(H), reply(50)] }), /Blue requested changes/);
@@ -218,7 +221,7 @@ isNot('a Dependabot PR\'s review without its "Run by:" line', bot({ comments: [r
   assert(line() === 'Merge order: none; any order: #1, #2, #3, #4', 'no conflict: any order', line());
   assert(line({ conflicts: [[4, 2]] }) === 'Merge order: #2, then #4; any order: #1, #3; #4 needs a conflict fix after #2', 'a pair that conflicts: the lower number first, with the note', line({ conflicts: [[4, 2]] }));
   assert(line({ conflicts: [[1, 2], [3, 4]] }).startsWith('Merge order: #1, then #2; #3, then #4; any order: none'), 'two pairs', line({ conflicts: [[1, 2], [3, 4]] }));
-  assert(line({ conflicts: [[1, 4], [4, 3]] }).startsWith('Merge order: #1, then #3, then #4; any order: #2'), 'three that hang together', line({ conflicts: [[1, 4], [4, 3]] }));
+  assert(line({ conflicts: [[1, 4], [4, 3]] }).startsWith('Merge order: #1, then #3, then #4; any order: #2; #4 needs a conflict fix after #1 and #3'), 'three that hang together', line({ conflicts: [[1, 4], [4, 3]] }));
   const r = compute(input(all, { main: [3] }));
   assert(r.ready.join() === '1,2,4' && /conflicts with main/.test(r.not_ready[0].why[0]) && r.order.line.endsWith('#3 needs a `main` merge'), 'a conflict with main is off the list, with the note', r);
   const d = line({ conflicts: [[1, 2]] }, [bot(), pr(2)]);
@@ -226,6 +229,7 @@ isNot('a Dependabot PR\'s review without its "Run by:" line', bot({ comments: [r
   const two = compute(input(all, { conflicts: [[2, 4]] }));
   assert(two.ready.join() === '1,2,3' && two.not_ready[0].number === 4 && two.not_ready[0].why[0] === 'it waits for #2, which it conflicts with', 'the later of a pair waits, and is not called ready', two);
   const three = compute(input(all, { conflicts: [[1, 2], [2, 3]] }));
+  assert(three.order.line === 'Merge order: #1, then #3, then #2; any order: #4; #2 needs a conflict fix after #1 and #3' && /^it waits for #1 and #3,/.test(three.not_ready[0].why[0]), 'and it goes before that one in the order', three);
   assert(three.ready.join() === '1,3,4' && three.not_ready.map((x) => x.number).join() === '2', 'one that only conflicts with a waiting PR does not wait', three);
   const off = compute(input([pr(1), pr(2, { labels: ['hold'] })], { conflicts: [[1, 2]] }));
   assert(off.ready.join() === '1' && off.order.line === 'Merge order: none; any order: #1', 'a PR that is not ready orders nothing', off);
@@ -253,6 +257,8 @@ const noList = (r, code) => r.ok === false && r.code === code && r.text === `mer
   bad('CI of another head', (i) => { i.prs[0].ci.sha = OLD; });
   bad('a comment whose time cannot be read', (i) => { i.prs[0].comments[0].at = 'soon'; });
   bad('a PR given twice', (i) => { i.prs[1] = pr(1); });
+  bad('a PR put back to draft while it was read', (i) => { i.prs[0].draft = true; });
+  bad('a PR closed while it was read', (i) => { i.prs[0].state = 'closed'; });
   bad('a known edit by nobody', (i) => { i.prs[0].comments[0].edited_at = at(30); });
   bad('a comment with no edit history given', (i) => { delete i.prs[0].comments[0].editors; });
   bad('a comment that does not say whether it was edited', (i) => { delete i.prs[0].comments[0].edited_at; });
