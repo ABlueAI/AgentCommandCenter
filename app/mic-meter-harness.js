@@ -41,6 +41,9 @@ app.setPath('userData', path.join(dir, 'profile'));
 app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('use-file-for-fake-audio-capture', wavFile);
+// Chromium's audio service opens that file itself, and on Windows its sandbox may refuse to; off for
+// this test's own launch only (the same switch as app/e2e's fake microphone, PR #1110).
+app.commandLine.appendSwitch('disable-features', 'AudioServiceSandbox');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('mute-audio');
@@ -68,11 +71,17 @@ function mount() {
   };
   window.__m = {
     seen, statuses, read, contexts: () => contexts.map((c) => c.state),
+    // Until the voice has been heard for 1.5 s, or `ms` at most: how soon the sound starts is the machine's.
     async record(ms) {
       seen.length = 0;
       await window.ccSTT.toggle();
       const from = performance.now();
-      while (performance.now() - from < ms) { seen.push({ at: performance.now() - from, ...read() }); await new Promise((r) => setTimeout(r, 50)); }
+      let heardAt = null;
+      while (performance.now() - from < ms && !(heardAt !== null && performance.now() - heardAt > 1500)) {
+        seen.push({ at: performance.now() - from, ...read() });
+        if (heardAt === null && /hears you/.test(line.textContent)) heardAt = performance.now();
+        await new Promise((r) => setTimeout(r, 50));
+      }
       return seen;
     },
     // Not awaited to the end: with no model the transcription fails, which is not what is tested.
@@ -109,7 +118,7 @@ app.whenReady().then(async () => {
     await win.loadFile(path.join(__dirname, 'mic-meter-harness.html'));
     const before = await run(`(${mount})()`);
     if (shots) { await new Promise((r) => setTimeout(r, 400)); await shot('off'); }
-    const going = run('window.__m.record(6000)');
+    const going = run('window.__m.record(20000)');
     if (shots) {
       await new Promise((r) => setTimeout(r, 2800)); await shot('quiet');
       await new Promise((r) => setTimeout(r, 1900)); await shot('heard');

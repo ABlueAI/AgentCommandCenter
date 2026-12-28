@@ -157,6 +157,9 @@ function real(M) {
     const o = report.out;
     const quiet = o.seen.filter((s) => s.words === M.WORDS.quiet);
     const heard = o.seen.filter((s) => s.words === M.WORDS.heard);
+    // What the line showed, change by change, for a failure's log.
+    const trace = o.seen.filter((s, i) => i === 0 || s.words !== o.seen[i - 1].words).map((s) => `${Math.round(s.at)} ms "${s.words}"`).join(', ');
+    process.stdout.write(`  the line over ${Math.round(o.seen[o.seen.length - 1].at)} ms: ${trace}\n`);
     assert(report.consoleErrors.length === 0, `real app parts: no console errors (${JSON.stringify(report.consoleErrors)})`);
     assert(o.before.words === OWN && o.before.bar === null, 'before: the real stage\'s line says the mic is off');
     assert(o.statuses.includes('recording') && o.seen[0].words === M.WORDS.on, 'recording: it says the mic is on');
