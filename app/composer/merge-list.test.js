@@ -95,6 +95,7 @@ isNot('a verdict line only quoted in a code block', pr(1, { comments: [said(AGEN
 isNot('two verdict lines', pr(1, { comments: [said(AGENT, 20, `## Independent review (Opus)\n${verdict(H)}\n${verdict(H, 2)}`)] }), /no single verdict line/);
 isNot('a verdict line in a fence that holds a shorter fence', pr(1, { comments: [said(AGENT, 20, `## Independent review (Opus)\n\`\`\`\`\n\`\`\`\n${verdict(H)}\n\`\`\`\n\`\`\`\``)] }), /no single verdict line/);
 isNot('a verdict line in an HTML comment', pr(1, { comments: [said(AGENT, 20, `## Independent review (Opus)\n<!--\n${verdict(H)}\n-->`)] }), /no single verdict line/);
+isReady('a verdict line after an unclosed HTML comment', pr(1, { comments: [said(AGENT, 20, `## Independent review (Opus)\nA quoted \`<!--\` here.\n${verdict(H)}`)] }));
 isReady('a verdict line after a fence on one line', pr(1, { comments: [said(AGENT, 20, `## Independent review (Opus)\n\`\`\`x\`\`\`\n${verdict(H)}`)] }));
 const byline = '\nRun by: Mako worker E (https://claude.ai/code/session_01Abc)';
 isNot('a Codex PR\'s review without its "Run by:" line', pr(1, { branch: 'codex/x' }), /no "Run by:" line/);
@@ -181,7 +182,7 @@ isNot('the TLDR says no', pr(1, { body: body('no (waits for CI)') }), /does not 
 isNot('the TLDR says NOT READY', pr(1, { body: body('`NOT READY: no Codex pass`') }), /does not say READY TO MERGE/);
 isNot('the TLDR says yes and NOT READY', pr(1, { body: body('yes, but NOT READY: no Codex pass') }), /does not say READY TO MERGE/);
 isNot('the template\'s own "yes / no"', pr(1, { body: body('yes / no (why)') }), /does not say READY TO MERGE/);
-for (const c of ['yes: READY TO MERGE once #12 merges', 'READY TO MERGE (once #12 merges)', 'yes, once #12 merges: READY TO MERGE']) isNot(`a condition: ${c}`, pr(1, { body: body(c) }), /does not say READY TO MERGE/);
+for (const c of ['yes: READY TO MERGE once #12 merges', 'READY TO MERGE (once #12 merges)', 'READY TO MERGE, but only after #12 merges', 'READY TO MERGE \u2014 once #12 merges', 'yes, once #12 merges: READY TO MERGE']) isNot(`a condition: ${c}`, pr(1, { body: body(c) }), /does not say READY TO MERGE/);
 isNot('text before the TLDR', pr(1, { body: `Intro\n\n${body()}` }), /no TLDR at its top/);
 isReady('a marker before the TLDR', pr(1, { body: `<!-- marker -->\n${body()}` }));
 isNot('no "Ready to merge" line', pr(1, { body: '## TLDR\n\n- **Sensitive:** no\n' }), /no "Ready to merge" line/);
@@ -204,6 +205,7 @@ isReady('an agent\'s reply in the thread he wrote in', pr(1, { threads: [{ autho
 const blueReview = (state, body, min = 45) => ({ author: BLUE, at: at(min), body, state });
 isNot('Blue\'s review comment', pr(1, { reviews: [blueReview('COMMENTED', 'hold this')] }), hold);
 isNot('Blue requested changes, with no words', pr(1, { reviews: [blueReview('CHANGES_REQUESTED', '')], comments: [review(H), reply(50)] }), /Blue requested changes/);
+isNot('his words in a review that was dismissed', pr(1, { reviews: [blueReview('DISMISSED', 'hold this')] }), hold);
 isReady('Blue approved after he requested changes', pr(1, { reviews: [blueReview('CHANGES_REQUESTED', ''), blueReview('APPROVED', 'ok', 50)] }));
 
 // ---------- Dependabot ----------
@@ -213,6 +215,8 @@ isNot('a Dependabot PR always needs the security check', bot({ comments: bot().c
 
 isNot('a Dependabot PR an agent pushed to', bot({ pushed_by: AGENT }), /not last pushed by Dependabot/);
 isNot('a Dependabot PR\'s review without its "Run by:" line', bot({ comments: [review(H), bot().comments[1]] }), /review loop: .*no "Run by:" line/);
+
+const bot3 = () => { const p = pr(3); return { ...p, author: DEPENDABOT, pushed_by: DEPENDABOT, body: 'Bumps x.', comments: [review(p.head_sha), security(p.head_sha)].map((c) => ({ ...c, body: c.body + byline })) }; };
 
 // ---------- merge order ----------
 {
@@ -231,6 +235,9 @@ isNot('a Dependabot PR\'s review without its "Run by:" line', bot({ comments: [r
   const three = compute(input(all, { conflicts: [[1, 2], [2, 3]] }));
   assert(three.order.line === 'Merge order: #1, then #3, then #2; any order: #4; #2 needs a conflict fix after #1 and #3' && /^it waits for #1 and #3,/.test(three.not_ready[0].why[0]), 'and it goes before that one in the order', three);
   assert(three.ready.join() === '1,3,4' && three.not_ready.map((x) => x.number).join() === '2', 'one that only conflicts with a waiting PR does not wait', three);
+  const bots = compute(input([pr(1), pr(2), bot3()], { conflicts: [[1, 2], [2, 3]] }));
+  assert(bots.ready.join() === '1' && bots.order.line.startsWith('Merge order: #1, then #2, then #3; any order: none') && bots.not_ready[0].why[0] === 'it waits for #1, which it conflicts with'
+    && bots.not_ready[1].why[0] === 'it waits for #2, which it conflicts with', 'a Dependabot PR makes no other wait, and goes after one that waits itself', bots);
   const off = compute(input([pr(1), pr(2, { labels: ['hold'] })], { conflicts: [[1, 2]] }));
   assert(off.ready.join() === '1' && off.order.line === 'Merge order: none; any order: #1', 'a PR that is not ready orders nothing', off);
 }

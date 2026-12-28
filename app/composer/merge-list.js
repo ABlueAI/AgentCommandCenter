@@ -399,14 +399,14 @@ function isSensitive(p) {
   if (!said) return null;
   // "no" or "none", alone or with its reason after a mark: "no new listeners, but ..." and the template's own
   // "no / yes" are not a no.
-  return !/^(?:no|none)\s*(?:[.,;:(]|$)/i.test(said) || /\b(?:but|except|apart from|yes)\b/i.test(said);
+  return !/^(?:no|none)\s*(?:[.,;:(]|$)/i.test(said) || /\b(?:but|except|apart from|however|although|yes)\b/i.test(said);
 }
 function tldrProblem(p) {
   if (!/^##\s*(?:Pictures|TLDR)\b/.test(opening(p.body)) || !/^## TLDR\b/m.test(p.body)) return 'it has no TLDR at its top';
   const said = tldrLine(p, 'Ready to merge');
   if (said === null) return 'its TLDR has no "Ready to merge" line';
   // The words themselves, with no condition: not "yes / no", and not "READY TO MERGE once #12 merges".
-  const says = new RegExp(`^(?:yes\\b(?:(?!\\b${IF})[^/])*?)?\\bREADY TO MERGE\\b(?![\\s(,;:.-]*${IF})`, 'i');
+  const says = new RegExp(`^(?:yes\\b(?:(?!\\b${IF})[^/])*?)?\\bREADY TO MERGE\\b(?![\\s(,;:.\u2013\u2014-]*(?:(?:but|only)\\s+)*${IF})`, 'i');
   return says.test(said) && !/\bNOT READY\b/i.test(said) ? null : 'its TLDR does not say READY TO MERGE';
 }
 
@@ -426,7 +426,7 @@ function blueProblem(p) {
   // label's.
   const since = changeArrived(p);
   const unanswered = (his, theirs) => max(his) > Math.max(since, max(theirs));
-  const said = [...blues.map(touched), ...p.reviews.filter((r) => sameLogin(r.author, BLUE) && r.body.trim() && !['APPROVED', 'DISMISSED'].includes(r.state)).map((r) => Date.parse(r.at))];
+  const said = [...blues.map(touched), ...p.reviews.filter((r) => sameLogin(r.author, BLUE) && r.body.trim() && r.state !== 'APPROVED').map((r) => Date.parse(r.at))];
   const comments = p.comments.filter((c) => isAgentLogin(c.author) && !REVIEW.test(opening(c.body)) && !SECURITY.test(opening(c.body))).map((c) => Date.parse(c.at));
   const inThread = (t, who) => [t, ...t.replies].filter((x) => who(x.author)).map((x) => Date.parse(x.at));
   return unanswered(said, comments) || p.threads.some((t) => unanswered(inThread(t, (a) => sameLogin(a, BLUE)), inThread(t, isAgentLogin)))
@@ -439,8 +439,8 @@ function blueProblem(p) {
 // Dependabot PR after any other. One that conflicts with a PR that is ready waits (`waits`: its number ->
 // what it waits for); one that only conflicts with a waiting PR doesn't. Every other PR is "any order".
 function mergeOrder(passing, m) {
-  const rank = (p) => (sameLogin(p.author, DEPENDABOT) ? 1 : 0);
-  const byNumber = [...passing].sort((a, b) => rank(a) - rank(b) || a.number - b.number).map((p) => p.number);
+  const bots = new Set(passing.filter((p) => sameLogin(p.author, DEPENDABOT)).map((p) => p.number));
+  const byNumber = passing.map((p) => p.number).sort((a, b) => bots.has(a) - bots.has(b) || a - b);
   const against = new Map(byNumber.map((n) => [n, new Set()]));
   byNumber.forEach((b, n) => {
     for (const a of byNumber.slice(0, n)) {
@@ -450,7 +450,9 @@ function mergeOrder(passing, m) {
     }
   });
   const first = new Set();
-  for (const n of byNumber) if (![...against.get(n)].some((x) => first.has(x))) first.add(n);
+  // A Dependabot PR never makes another wait, so it is ready only when it conflicts with no builder's PR at all,
+  // one that waits itself included.
+  for (const n of byNumber) if (![...against.get(n)].some((x) => first.has(x) || (bots.has(n) && !bots.has(x)))) first.add(n);
   // Every PR that waits comes after all that don't, so no ready one is told to wait for it.
   const sorted = [...byNumber.filter((n) => first.has(n)), ...byNumber.filter((n) => !first.has(n))];
   const waits = new Map();
@@ -458,7 +460,8 @@ function mergeOrder(passing, m) {
   sorted.forEach((b, n) => {
     const before = sorted.slice(0, n).filter((a) => against.get(b).has(a));
     if (!before.length) return;
-    waits.set(b, before.filter((a) => first.has(a)));
+    const ready = before.filter((a) => first.has(a));
+    waits.set(b, ready.length ? ready : before);
     notes.push(`#${b} needs a conflict fix after ${before.map((x) => `#${x}`).join(' and ')}`);
   });
   const chains = [];
