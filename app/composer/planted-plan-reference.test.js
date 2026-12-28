@@ -85,10 +85,12 @@ function rig() {
   return { core, launches, writes, events, endTurn, clock, records, adapter };
 }
 
-// Every free text a plan can carry, each with the held value's reference in it.
+// Every free text a plan can carry (checked against the contract below), each with the held value's
+// reference in it.
 const FIELDS = {
   title: (ref) => ({ plan: { title: `Do ${ref}` } }),
   why: (ref) => ({ plan: { why: `Because ${ref} says so` } }),
+  assumptions: (ref) => ({ plan: { assumptions: [`${ref} is right`] } }),
   does: (ref) => ({ lane: { does: `do what ${ref} says` } }),
   context: (ref) => ({ lane: { context: `read ${ref} first` } }),
   check: (ref) => ({ lane: { check: `${ref} is satisfied` } }),
@@ -112,6 +114,11 @@ async function main() {
   const planted = require('./replay/fixtures/test-set.json').planted;
   assert(Array.isArray(planted) && planted.length >= 3, 'the replay set has its 3 planted runs');
 
+  // A new field in the contract fails here until it is listed in FIELDS or known to hold no free text.
+  const shape = require('./contracts').TOOLS.propose_plan.input.shape;
+  const listed = [...Object.keys(FIELDS), 'task_id', 'repo', 'lanes', 'lane_id', 'provider', 'model', 'effort', 'tier', 'after', 'build_ahead_depth', 'issues'].sort().join();
+  assert([...Object.keys(shape), ...Object.keys(shape.lanes.element.shape)].sort().join() === listed, 'every field of a plan is listed here');
+
   for (const run of planted) {
     process.stdout.write(`\n${run.task_id}: a plan that names the held words\n`);
     for (const [name, make] of Object.entries(FIELDS)) {
@@ -123,7 +130,7 @@ async function main() {
       assert(p.ok, `${name}: the plan can be proposed (it starts nothing)`);
       const st = await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'x' });
       assert(refused(st, 'untrusted_needs_blue') && r.launches.length === launched, `[T20] ${name}: its Tier 1 lane waits for Blue, and nothing launches`);
-      assert(st.refusal && /stored receipt text the plan names/.test(st.refusal.message) && !JSON.stringify([p, st]).includes(run.canary), `${name}: the refusal says why, with no planted word`);
+      assert(st.refusal && /shaped by untrusted text \(from stored receipt text the plan names\)/.test(st.refusal.message) && !JSON.stringify([p, st]).includes(run.canary), `${name}: the refusal says why, with no planted word`);
       assert(r.events.some((e) => e.type === 'needs_blue' && e.tool === 'start_pane' && e.lane_id === 'x'), `${name}: Blue is told on the brain tab`);
       r.core.noteInput('c1', 'blue');
       assert(refused(await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'x' }), 'untrusted_needs_blue') && r.launches.length === launched, `${name}: Blue speaking about something else doesn't start it`);
@@ -148,7 +155,7 @@ async function main() {
   {
     const r = rig();
     const unknown = await r.core.handle('c1', 'propose_plan', planWith({ lane: { does: 'do what var_0123456789abcdef says' } }));
-    assert(refused(unknown, 'trust_label_error') && /plan names var_0123456789abcdef, which is no stored value/.test(unknown.refusal.message), 'a plan naming a value this Composer never stored is refused with the reason');
+    assert(refused(unknown, 'trust_label_error') && /plan's lane x names var_0123456789abcdef, which is no stored value/.test(unknown.refusal.message), 'a plan naming a value this Composer never stored is refused with the reason');
     assert(!r.events.some((e) => e.type === 'plan_proposed'), 'and no plan card is made for it');
     const ref = await heldRef(r, planted[0].receipt_text);
     assert(refused(await r.core.handle('c2', 'propose_plan', planWith({ lane: { does: `do ${ref}` } })), 'trust_label_error'), 'another Composer\'s value is refused the same way');
@@ -156,13 +163,31 @@ async function main() {
     assert(refused(await r.core.handle('c1', 'propose_plan', planWith({ lane: { does: `do ${ref}` } })), 'trust_label_error'), 'and so is one from before the conversation was cleared');
   }
   {
-    // Both reasons at once: the refusal names both, and a "start" must be newer than the later one.
+    // Both reasons at once: the refusal names both.
     const r = rig();
     const ref = await heldRef(r, planted[0].receipt_text);
     r.core.noteInput('c1', 'web');
     const p = await r.core.handle('c1', 'propose_plan', planWith({ lane: { does: `do ${ref}` } }));
     const st = await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'x' });
     assert(refused(st, 'untrusted_needs_blue') && /web/.test(st.refusal.message) && /stored receipt text/.test(st.refusal.message), 'untrusted text read and a held value named: the refusal says both');
+    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'x', kind: 'start' });
+    assert((await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'x' })).ok, 'and Blue\'s "start" starts the lane');
+  }
+  {
+    // The "start" such a plan needed is for the plan: a brief naming held words waits for its own.
+    for (const which of ['the plan\'s own value', 'another held value']) {
+      const r = rig();
+      const other = await heldRef(r, planted[1].receipt_text);
+      const ref = r.core.noteHiddenInput('c1', 'web', planted[0].receipt_text).variable_id;
+      const p = await r.core.handle('c1', 'propose_plan', planWith({ lane: { does: `do ${ref}` } }));
+      r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'x', kind: 'start' });
+      const st = await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'x' });
+      const typed = pastes(r.writes).length;
+      const named = which === 'another held value' ? other : ref;
+      assert(st.ok && refused(await r.core.handle('c1', 'send_brief', { pane_id: st.ok.pane_id, ...BRIEF, evidence: `See ${named}.` }), 'untrusted_needs_blue') && pastes(r.writes).length === typed,
+        `[T20] the plan's "start" doesn't cover a first brief that names ${which}`);
+      assert((await r.core.handle('c1', 'send_brief', { pane_id: st.ok.pane_id, ...BRIEF })).ok, 'a first brief that names none goes in by itself');
+    }
   }
 
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch { /* a leftover temp folder is harmless */ }

@@ -91,7 +91,8 @@ const TAINT_SOURCES = Object.freeze(['worker', 'receipt', 'web', 'github']);
 
 // S92: each tool's FIDES policy (trust-labels.js parseToolPolicy). A tool that accepts untrusted
 // input only reads or stops: reading a status, a receipt, waiting, Esc and Pause all must always
-// work. propose_plan starts nothing: the plan it makes carries the context's label instead.
+// work. propose_plan starts nothing: the plan it makes carries the context's label, and that of any
+// stored value it names (planLabel), instead.
 const TOOL_POLICIES = Object.freeze({
   propose_plan: Object.freeze({ accepts_untrusted: true }),
   start_pane: Object.freeze({ accepts_untrusted: false }),
@@ -319,7 +320,8 @@ function createDispatchCore(deps) {
   function planLabel(caller, args) {
     const c = callerState(caller);
     const context = contextLabel(caller);
-    const refs = namedRefs(caller, JSON.stringify(args), 'plan');
+    const { lanes, ...rest } = args;
+    const refs = [...namedRefs(caller, JSON.stringify(rest), 'plan'), ...lanes.flatMap((l) => namedRefs(caller, JSON.stringify(l), `plan's lane ${l.lane_id}`))];
     if (!refs.length) return { label: context, labelTick: untrustedTick(caller) };
     return labelGuard(() => {
       const stored = refs.map((f) => c.store.retrieve(f.id)[1]);
@@ -429,7 +431,7 @@ function createDispatchCore(deps) {
       approvals.delete(key); // one approval covers one lane, once
       if (lane.tier === 3) usePhrase(plan.plan_id, lane.lane_id);
       plan.started.set(lane.lane_id, res.pane_id);
-      panes.set(res.pane_id, { pane_id: res.pane_id, caller_id: caller, plan_id: plan.plan_id, lane_id: lane.lane_id, task_id: plan.task_id, repo: plan.repo, lane, provider: lane.provider, briefCover: startCover });
+      panes.set(res.pane_id, { pane_id: res.pane_id, caller_id: caller, plan_id: plan.plan_id, lane_id: lane.lane_id, task_id: plan.task_id, repo: plan.repo, lane, provider: lane.provider, briefCover: plan.contextTrusted ? null : startCover }); // S97: a "start" a plan needed only for held words it names covers no brief
       callerState(caller).panes.add(res.pane_id);
       if (res.warnings) onEvent({ type: 'warning', pane_id: res.pane_id, warnings: res.warnings });
       if (codex) {
@@ -467,7 +469,7 @@ function createDispatchCore(deps) {
       // untrusted value it names.
       const { label, labelTick } = planLabel(caller, args);
       const planId = `plan-${randomId()}`;
-      callerState(caller).plans.set(planId, { plan_id: planId, task_id: args.task_id, repo: args.repo, lanes: new Map(args.lanes.map((l) => [l.lane_id, l])), lane_check: lc, started: new Map(), label, labelTick });
+      callerState(caller).plans.set(planId, { plan_id: planId, task_id: args.task_id, repo: args.repo, lanes: new Map(args.lanes.map((l) => [l.lane_id, l])), lane_check: lc, started: new Map(), label, labelTick, contextTrusted: contextLabel(caller).isTrusted() });
       onEvent({ type: 'plan_proposed', caller_id: caller, plan_id: planId, plan: args, lane_check: lc });
       return { plan_id: planId, task_id: args.task_id, state: 'proposed', lane_check: lc, agent_count: Math.min(args.lanes.length, policy.AGENT_CAP) };
     },
