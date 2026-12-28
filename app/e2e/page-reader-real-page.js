@@ -17,7 +17,8 @@
 // A second launch opens a page of this repository on github.com that GitHub sends on to another host
 // (step 118's hand check): it must stop at the name lookup, and with the pin taken out it must load.
 //
-// The sites are nobody's in particular (example.com and its kin, kept for documentation). No Reddit,
+// The sites are nobody's in particular (example.com and its kin, kept for documentation, and an old W3C
+// page). No Reddit,
 // no sign-in. A site that can't be reached is NOT REACHED: this script tries each by itself first,
 // uses the first two that answer, and asks a site again when only its read failed. Fewer than two answering ends
 // the run with exit 3 and those words: not a pass, and not a fault in Mako.
@@ -29,10 +30,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const https = require('https');
+const zlib = require('zlib');
 const helpers = require('../helper-programs.js');
 const { runScenario, verdict, oneLine } = require('./cut-checks.js');
 
-const SITES = ['https://example.com/', 'https://www.iana.org/help/example-domains', 'https://example.org/'];
+const SITES = ['https://example.com/', 'https://www.iana.org/help/example-domains', 'https://example.org/', 'https://www.w3.org/Provider/Style/URI'];
 const REDIRECT = 'https://github.com/ABlueAI/AgentCommandCenter/raw/main/README.md';
 const READ_MS = 150000;
 const EXIT_NOT_REACHED = 3;
@@ -40,30 +42,39 @@ const EXIT_NOT_REACHED = 3;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const squeeze = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '');
 
-// The words a plain page must show: its heading, and its first paragraph up to the first tag in it.
-// Null when the page has no such words, so an empty or changed page is never "read".
+// The words a plain page must show: its heading (or its title, which the browser gives too), and its
+// longest run of text between two tags. Null when it has none, so an empty page is never "read".
 function pageWords(html) {
-  const body = String(html).replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '');
   const plain = (t) => t.replace(/&[a-z0-9#]+;/gi, ' ').replace(/\s+/g, ' ').trim();
-  const h1 = /<h1\b[^>]*>([^<]+)</i.exec(body);
-  const p = [...body.matchAll(/<p\b[^>]*>([^<]+)/gi)].map((m) => plain(m[1])).find((t) => squeeze(t).length >= 20);
-  return h1 && squeeze(h1[1]) && p ? [plain(h1[1]), p] : null;
+  const page = String(html).replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1\s*>/gi, '');
+  const head = /<h1\b[^>]*>([^<]*[a-z0-9][^<]*)</i.exec(page) || /<title\b[^>]*>([^<]*[a-z0-9][^<]*)</i.exec(page);
+  const runs = [...page.replace(/<title\b[\s\S]*?<\/title\s*>/i, '').matchAll(/>([^<>]+)</g)].map((m) => plain(m[1]));
+  const run = runs.reduce((a, b) => (squeeze(b).length > squeeze(a).length ? b : a), '');
+  return head && squeeze(run).length >= 20 ? [plain(head[1]), run] : null;
+}
+
+function unpack(body, encoding) {
+  const how = { gzip: zlib.gunzipSync, deflate: zlib.inflateSync, br: zlib.brotliDecompressSync }[encoding];
+  return (how ? how(body) : body).toString('utf8');
 }
 
 // One plain read of a site by this script alone: { ok, words } or { ok: false, why }.
 function readSite(url, get = https.get) {
   return new Promise((resolve) => {
     const no = (why) => resolve({ ok: false, why });
-    const req = get(url, { family: 4, timeout: 15000 }, (res) => {
-      let html = '';
-      res.setEncoding('utf8');
-      res.on('data', (d) => { html += d; if (html.length > 1e6) req.destroy(new Error('the page is too large')); });
+    // Like a browser it names itself, but it asks for the page as it is; one compressed anyway is unpacked.
+    const headers = { 'user-agent': 'Mozilla/5.0 (compatible; mako-e2e)', accept: 'text/html', 'accept-encoding': 'identity' };
+    const req = get(url, { family: 4, timeout: 15000, headers }, (res) => {
+      const parts = [];
+      let size = 0;
+      res.on('data', (d) => { parts.push(d); size += d.length; if (size > 1e6) req.destroy(new Error('the page is too large')); });
       res.on('error', (e) => no(oneLine(e)));
       res.on('end', () => {
+        if (res.statusCode !== 200) { no(`HTTP ${res.statusCode}`); return; }
+        let html;
+        try { html = unpack(Buffer.concat(parts), (res.headers || {})['content-encoding']); } catch (e) { no(`could not unpack the page: ${oneLine(e)}`); return; }
         const words = pageWords(html);
-        if (res.statusCode !== 200) no(`HTTP ${res.statusCode}`);
-        else if (!words) no('the page has no heading and paragraph');
-        else resolve({ ok: true, words });
+        if (words) resolve({ ok: true, words }); else no(`no heading and text in what it sent: ${JSON.stringify(html.slice(0, 600))}`);
       });
     });
     req.on('timeout', () => req.destroy(new Error('no answer in 15 s')));
@@ -78,7 +89,15 @@ function readRedirect(url, get = https.get) {
     const req = get(url, { family: 4, timeout: 15000 }, (res) => {
       res.resume();
       const to = res.statusCode >= 300 && res.statusCode < 400 && URL.canParse(res.headers.location, url) ? new URL(res.headers.location, url).hostname : null;
-      if (to && to !== new URL(url).hostname) resolve({ ok: true, words: [to] });
+      // The page it leads to must answer too, or the run without the pin proves nothing.
+      if (to && to !== new URL(url).hostname) {
+        const next = get(new URL(res.headers.location, url).href, { family: 4, timeout: 15000 }, (r) => {
+          r.resume();
+          if (r.statusCode === 200) resolve({ ok: true, words: [to] }); else no(`${to}: HTTP ${r.statusCode}`);
+        });
+        next.on('timeout', () => next.destroy(new Error('no answer in 15 s')));
+        next.on('error', (e) => no(`${to}: ${oneLine(e)}`));
+      }
       else no(`HTTP ${res.statusCode}, no redirect to another host`);
     });
     req.on('timeout', () => req.destroy(new Error('no answer in 15 s')));
@@ -140,7 +159,7 @@ function judgeRedirect(got, to) {
 function mayBeDown(got, checks) {
   const failed = checks.filter((c) => !c[1]).map((c) => c[0]);
   if (!got || got.error || got.step !== 'done' || !failed.length || failed.includes(TOOLS)) return null;
-  if (checks.some((c) => c[0] === REDIRECT_LOADS)) return got.page && !got.page.ok ? 'site' : null; // one that loaded is a fault
+  if (checks.some((c) => c[0] === REDIRECT_LOADS)) return got.page && !got.page.ok && got.page.by === 'browser' ? 'site' : null; // one that loaded is a fault
   if (got.page && !got.page.ok) return got.page.by === 'browser' ? 'site' : null;
   return failed.length === 1 && failed[0] === OTHER_LOADS ? 'other' : null;
 }

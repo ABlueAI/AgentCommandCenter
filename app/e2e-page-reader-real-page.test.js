@@ -20,27 +20,31 @@ const throws = (fn, want) => { try { fn(); return false; } catch (e) { return wa
 
 (async () => {
   process.stdout.write('\nthe words a page must show\n');
-  const HTML = '<title>T</title><style>p{}</style><h1>Made-up Heading</h1><p>See <a href="x">this</a></p><p>These made-up words are the page&#39;s text. <b>More</b></p>';
+  const HTML = '<title>T</title><style>p{a very long rule that nobody ever gets to see on the page itself}</style><h1>Made-up Heading</h1><p>See <a href="x">this</a></p><p>These made-up words are the page&#39;s text. <b>More</b></p>';
   const words = E.pageWords(HTML);
-  assert(same(words, ['Made-up Heading', 'These made-up words are the page s text.']), 'the heading and the first real paragraph, up to its first tag');
-  assert(E.pageWords('<h1></h1><p>These made-up words are here.</p>') === null && E.pageWords('<h1>Only a heading</h1>') === null && E.pageWords('') === null, 'a page without both has no words, so it can never count as read');
+  assert(same(words, ['Made-up Heading', 'These made-up words are the page s text.']), 'the heading and the longest run of text, never a style or a script');
+  assert(same(E.pageWords('<title>Only a Title</title><body><div>These made-up words are here.</div>'), ['Only a Title', 'These made-up words are here.']), 'the title stands in for a missing heading');
+  assert(E.pageWords('<title></title><h1></h1><p>These made-up words are here.</p>') === null && E.pageWords('<h1>Only a heading</h1>') === null && E.pageWords('') === null, 'a page without both has no words, so it can never count as read');
 
   process.stdout.write('\nthis script\'s own read of a site\n');
-  const answer = (status, html) => (url, opts, cb) => {
-    const res = Object.assign(new EventEmitter(), { statusCode: status, setEncoding() {} });
-    setImmediate(() => { cb(res); res.emit('data', html); res.emit('end'); });
+  const answer = (status, html, encoding) => (url, opts, cb) => {
+    const res = Object.assign(new EventEmitter(), { statusCode: status, headers: { 'content-encoding': encoding } });
+    setImmediate(() => { cb(res); res.emit('data', Buffer.from(html)); res.emit('end'); });
     return Object.assign(new EventEmitter(), { destroy() {} });
   };
   const broken = () => { const req = Object.assign(new EventEmitter(), { destroy() {} }); setImmediate(() => req.emit('error', new Error('getaddrinfo ENOTFOUND'))); return req; };
   const silent = () => { const req = new EventEmitter(); req.destroy = (e) => req.emit('error', e); setImmediate(() => req.emit('timeout')); return req; };
   assert(same(await E.readSite('https://a.example/', answer(200, HTML)), { ok: true, words }), 'a page that answers is reached');
+  assert(same(await E.readSite('https://a.example/', answer(200, require('zlib').gzipSync(HTML), 'gzip')), { ok: true, words }), 'also one that comes compressed without being asked');
+  assert(/could not unpack/.test((await E.readSite('https://a.example/', answer(200, HTML, 'gzip'))).why), 'one that can\'t be unpacked is not reached');
   assert((await E.readSite('https://a.example/', answer(503, HTML))).ok === false, 'an error page is not reached');
-  assert((await E.readSite('https://a.example/', answer(200, '<p>nothing</p>'))).ok === false, 'a page with no words is not reached');
+  assert((await E.readSite('https://a.example/', answer(200, '<p>nothing</p>'))).why.includes('<p>nothing</p>'), 'a page with no words is not reached, and what it sent is printed');
   assert((await E.readSite('https://a.example/', broken)).why === 'getaddrinfo ENOTFOUND', 'a name that doesn\'t resolve is not reached, and says why');
   assert(/no answer/.test((await E.readSite('https://a.example/', silent)).why), 'a site that never answers is not reached');
 
-  const sent = (status, location) => (url, opts, cb) => { setImmediate(() => cb({ statusCode: status, headers: { location }, resume() {} })); return new EventEmitter(); };
+  const sent = (status, location, target = 200) => (url, opts, cb) => { setImmediate(() => cb({ statusCode: url.startsWith('https://a.') ? status : target, headers: { location }, resume() {} })); return new EventEmitter(); };
   assert(same(await E.readRedirect('https://a.example/x', sent(302, 'https://b.example/x')), { ok: true, words: ['b.example'] }), 'a redirect to another host is found, with that host\'s name');
+  assert(!(await E.readRedirect('https://a.example/x', sent(302, 'https://b.example/x', 503))).ok, 'a redirect whose target doesn\'t answer is not reached');
   assert(!(await E.readRedirect('https://a.example/x', sent(302, '/y'))).ok && !(await E.readRedirect('https://a.example/x', sent(200))).ok && !(await E.readRedirect('https://a.example/x', broken)).ok, 'a redirect on the same host, a plain page or no answer is not one');
 
   process.stdout.write('\nthe judgement\n');
@@ -96,14 +100,14 @@ const throws = (fn, want) => { try { fn(); return false; } catch (e) { return wa
   assert(suspect({ other: through, 'no-pin': down }) === null && suspect({ local: through, 'no-pin': down }) === null && suspect({ click: through, 'no-pin': down }) === null, 'a policy fault beside it is reported, never put down to the network');
   assert(suspect({ page: { ok: false, by: 'fence', text: 'exit 2' } }) === null && suspect({ unlisted: ['x'], page: down }) === null, 'nor is a page the fence stopped, or a wrong launch line');
   assert(suspect(null) === null && suspect({ error: 'x', page: down }) === null && suspect({ step: 'reading the page', page: down }) === null, 'nor a crash, a hang or no result');
-  assert(E.EXIT_NOT_REACHED === 3 && E.SITES.length === 3 && E.SITES.every((u) => pageReader.validatePageUrl(u).ok), 'three sites the Page Reader accepts; "not reached" has its own exit code, not 0');
+  assert(E.EXIT_NOT_REACHED === 3 && E.SITES.length === 4 && E.SITES.every((u) => pageReader.validatePageUrl(u).ok), 'four sites the Page Reader accepts; "not reached" has its own exit code, not 0');
 
   const sentOn = { step: 'done', page: { ok: false, by: 'browser', text: 'net::ERR_NAME_NOT_RESOLVED' }, 'no-pin': { ok: true, by: 'browser', text: 'Page URL: https://b.example/x' } };
   const redirectFails = (change) => E.judgeRedirect(Object.assign({}, sentOn, change), 'b.example').filter((c) => !c[1]).length;
   assert(redirectFails({}) === 0 && redirectFails({ page: through }) === 1 && redirectFails({ page: down }) === 1, 'the redirect launch passes only when the name lookup is what stops it');
   assert(redirectFails({ 'no-pin': down }) === 1 && redirectFails({ 'no-pin': through }) === 1 && redirectFails({ error: 'x' }) === 1, 'and only when the redirect loads without the pin');
   const redirectSuspect = (change) => { const got = Object.assign({}, sentOn, change); return E.mayBeDown(got, E.judgeRedirect(got, 'b.example')); };
-  assert(redirectSuspect({ 'no-pin': down }) === 'site' && redirectSuspect({}) === null && redirectSuspect({ page: through, 'no-pin': down }) === null && redirectSuspect({ page: through }) === null, 'a redirect that loaded in spite of the pin is never put down to the network');
+  assert(redirectSuspect({ 'no-pin': down }) === 'site' && redirectSuspect({}) === null && redirectSuspect({ page: through, 'no-pin': down }) === null && redirectSuspect({ page: through }) === null && redirectSuspect({ page: { ok: false, by: 'fence', text: 'exit 2' } }) === null, 'a redirect that loaded in spite of the pin is never put down to the network');
   assert(pageReader.validatePageUrl(E.REDIRECT).ok, 'the Page Reader accepts the redirecting page\'s address');
 
   process.stdout.write('\nthe stand-in reads what Mako and sync-roles.ps1 really write\n');
