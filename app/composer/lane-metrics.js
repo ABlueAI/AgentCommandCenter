@@ -15,7 +15,8 @@
 //   fallback  { count, known, lanes }
 //   steps     { total, needs_you, approvals, stalled, no_task }: at least this often. no_task are the ones the
 //             log ties to no task (a refused start names none, so two tasks' same-named lanes, or two lanes
-//             refused for max effort or after a receipt, can count as one). stalled is null, unknown, while the log holds none
+//             refused for max effort or after a receipt, can count as one, and so can one brief's outside text refused
+//             again after he allowed it). stalled is null, unknown, while the log holds none
 //   gaps      what the log could not give, named with its line: [{ kind, line?, reason }]. `reason`, here and
 //             in the refusal above, can quote the log or a path on this PC: `lines` never repeats it
 //
@@ -147,15 +148,16 @@ function fold(records, gaps) {
   return { tasks, lanes, steps };
 }
 
-// Whether this start, brief or resume shows Blue answered a refusal: work in the refused pane's lane, or, for
-// a refused start, a start that needed his yes. A Tier 1 start, which goes by itself, answers none of those
-// that name no lane.
+// Whether this start, brief or resume shows that Blue answered a refusal, so that the same one after it is a
+// new question. Only work that could not go in without him does; when the log can't tell, it answers nothing,
+// and the count stays an "at least".
 function answers(r, lane, a) {
-  if (a.lane) return a.lane === lane;
+  if (a.code === 'model_needs_ask') return r.action === 'start' && r.effort === 'max' && /^opus-/.test(r.model);
+  if (r.tier === 1) return false; // it goes in by itself
+  // A brief with no outside text goes in by itself at any tier, and the log doesn't say which one this was.
+  if (a.lane) return a.lane === lane && !(a.code === 'untrusted_needs_blue' && r.action === 'send');
   if (r.action !== 'start') return false;
-  if (a.code === 'model_needs_ask') return r.effort === 'max';
-  if (a.code === 'runtime_mode_escalation_denied') return r.tier > 1;
-  return new RegExp(`\\blane ${r.lane_id}(?![a-z0-9_-])`).test(a.message);
+  return a.code === 'runtime_mode_escalation_denied' || new RegExp(`\\blane ${r.lane_id}(?![a-z0-9_-])`).test(a.message);
 }
 
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;

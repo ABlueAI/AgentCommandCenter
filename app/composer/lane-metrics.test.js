@@ -147,6 +147,13 @@ process.stdout.write('\nHow often Blue had to step in\n');
     const x = metrics([[0, ask], [1, ask], [2, intent('start', 'other')], [3, ask], [4, intent('start', 'one', { tier: 2, effort: 'max' })], [5, ask]]);
     assert(x.steps.approvals === 2, `${code}: asked again before he answered is one step, whatever Tier 1 started by itself; after his yes, a new one`, x.steps);
   }
+  // Work that goes in by itself answers nothing.
+  const heldBrief = refused('untrusted_needs_blue', 'send_brief for lane one: x', { tool: 'send_brief', pane_id: 'p1' });
+  assert(metrics([...plain, [20, heldBrief], [21, intent('send', 'one', { pane_id: 'p1' })], [22, heldBrief]]).steps.approvals === 1, 'a plain brief in the same lane does not answer a held one');
+  const gate = refused('tier_needs_start', two);
+  assert(metrics([[0, gate], [1, intent('start', 'one', { task_id: 'task-b' })], [2, gate]]).steps.approvals === 1, 'a Tier 1 start of a same-named lane does not answer a Tier 2 one');
+  const max = refused('model_needs_ask', 'opus-5.5 at max effort: Blue is asked first');
+  assert(metrics([[0, max], [1, intent('start', 'one', { model: 'sonnet-5.5', effort: 'max' })], [2, max]]).steps.approvals === 1, 'Sonnet at max effort does not answer a question about Opus');
   // Two tasks, each with a lane "one", both waiting: their panes tell them apart.
   const wait = (pane) => refused('untrusted_needs_blue', 'send_brief for lane one: x', { tool: 'send_brief', pane_id: pane });
   const twins = metrics([...plain, [11, intent('start', 'one', { task_id: 'task-b' })], [11, state('one', 'p2', 'starting', null, { task_id: 'task-b' })],
