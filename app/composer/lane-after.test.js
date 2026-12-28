@@ -292,7 +292,7 @@ async function main() {
     await q.after.tick();
     const b = await q.start(id2, 'b');
     await q.after.tick();
-    assert(q.last().state === 'started' && q.last().pane_id === b, 'and one it had said was not started is corrected');
+    assert(q.last().state === 'started' && q.last().pane_id === b && !('not_checked' in q.last()), 'and one it had said was not started is corrected');
   }
   {
     // An early "start", then the Composer reads a receipt: the core refuses until Blue speaks.
@@ -333,7 +333,8 @@ async function main() {
   }
   {
     let fail = true;
-    const r = rig({ launch: async (req) => { if (req.lane_id === 'b' && fail) throw new Error('no pane'); } });
+    let blind = false;
+    const r = rig({ deps: { status: async (id) => { if (blind) throw new Error('x'); return r.live.get(id); } }, launch: async (req) => { if (req.lane_id === 'b' && fail) throw new Error('no pane'); } });
     const id = await r.plan([LANE('a'), LANE('x'), LANE('b', { after: ['a'] })]);
     r.end(await r.start(id, 'a'), receiptText('done'));
     await r.after.tick();
@@ -341,6 +342,17 @@ async function main() {
     await r.start(id, 'x');
     for (let i = 0; i < 5; i++) { r.clock.t += RETRY_MS; await r.after.tick(); }
     assert(r.starts.length === 1, 'it is never tried again unasked: a pane may be running that Mako doesn\'t know of');
+    const a = r.core.snapshot().panes.find((p) => p.lane_id === 'a').pane_id;
+    blind = true;
+    await r.after.tick();
+    assert(r.last().state === 'waiting', 'the lane before it can\'t be read for a moment');
+    blind = false;
+    await r.after.tick();
+    r.live.get(a).state = 'working';
+    await r.after.tick();
+    r.end(a, receiptText('done'));
+    await r.after.tick();
+    assert(r.starts.length === 1 && r.last().state === 'needs_you' && /not started/.test(r.last().reason), 'nor after the lane before it could not be read, or ran and ended again');
     fail = false;
     r.core.approve({ caller_id: 'c1', plan_id: id, lane_id: 'b', kind: 'start' });
     await r.after.tick();
@@ -370,7 +382,7 @@ async function main() {
     await r.after.tick();
     r.live.delete(a);
     for (let i = 0; i < 5; i++) { await new Promise((res) => { setTimeout(res, 3); }); await r.after.tick(); }
-    assert(r.reads.receipt === 1 && r.last().reason === 'x has not finished', 'a closed pane\'s receipt is not read again');
+    assert(r.reads.receipt === 2 && r.reads.claim === 2 && r.last().reason === 'x has not finished', 'a closed pane\'s receipt is read once more, not every tick');
   }
   {
     const r = rig();
@@ -388,8 +400,37 @@ async function main() {
     await r.after.tick();
     assert(running(r, 'b'), 'only a check that matches lifts it');
   }
+  {
+    // A finished pane left alone asks for attention by itself, and Blue closes it.
+    const r = rig();
+    const id = await r.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    const a = await r.start(id, 'a');
+    r.claims.set(a, { state: 'mismatch', mismatches: [{ kind: 'ci_failed', detail: 'x' }], not_checked: [] });
+    r.end(a, receiptText('done'));
+    await r.after.tick();
+    r.live.get(a).state = 'needs_you';
+    await r.after.tick();
+    assert(r.last().reason === 'a waits for you', 'a lane that asks for Blue is called that');
+    r.claims.set(a, { state: 'not_checked', mismatches: [], not_checked: ['x'] });
+    r.live.delete(a);
+    await r.after.tick();
+    assert(!running(r, 'b') && /does not match/.test(r.last().reason), 'a mismatch outlives that and the closed pane');
+  }
+  {
+    // Done, then briefed again and closed at work, all between two ticks.
+    const r = rig();
+    const id = await r.plan([LANE('a'), LANE('x'), LANE('b', { after: ['a', 'x'] })]);
+    const a = await r.start(id, 'a');
+    const x = await r.start(id, 'x');
+    r.end(a, receiptText('done'));
+    await r.after.tick();
+    r.end(a, undefined, 'gone');
+    r.end(x, receiptText('done'));
+    await r.after.tick();
+    assert(!running(r, 'b') && r.last().reason === 'not started: a left no receipt', 'an old "done" is not trusted for a pane that worked again and closed unseen');
+  }
   for (const [what, during, state, why] of [['held', (r) => { r.heldNow = true; }, 'not_started', 'not started: a is held for you'], ['stopped', (r, a) => r.after.onEvent({ type: 'lane_stopped', pane_id: a }), 'not_started', 'not started: a was stopped for writing outside its files'],
-    ['briefed again', (r, a) => { r.live.get(a).state = 'working'; }, 'waiting', 'a has not finished']]) {
+    ['briefed again', (r, a) => { r.live.get(a).state = 'working'; }, 'waiting', 'a changed just now; Mako looks again'], ['closed', (r, a) => { r.live.delete(a); }, 'waiting', 'a changed just now; Mako looks again']]) {
     let r = null;
     let a = null;
     let armed = false;
@@ -464,6 +505,9 @@ async function main() {
     const propose = (i) => r.after.onEvent({ type: 'plan_proposed', plan_id: `p${i}`, caller_id: 'c1', plan: { lanes } });
     for (let i = 0; i < MAX_PLANS + 5; i++) propose(i);
     assert(r.after.view().length === 1 && r.after.view()[0].plan_id === live, 'past the limit, plans nobody started go first');
+    const full = rig();
+    for (let i = 0; i < MAX_PLANS; i++) await full.start(await full.plan(lanes.map((l) => ({ ...l, files: [`${i}${l.lane_id}.js`] })), `t${i}`), 'a').catch(() => {});
+    assert(full.after.view().length === 0, 'many plans, none told yet');
   }
   {
     const r = rig();

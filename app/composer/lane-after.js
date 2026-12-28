@@ -21,9 +21,10 @@
 //   blocked  failed, no receipt, unreadable, a mismatch, held or stopped: "not started: <reason>". It
 //            is read again, so a retry that ends done frees the lane
 // A receipt read runs the claim check and LLM Guard, so a verdict is kept for the turn it was read in:
-// a done one until the pane's state changes, any other for REREAD_MS. A mismatch found once in a turn
-// is lifted in that turn only by a check that matches, never by one that could not check. Held, stopped
-// and the turn itself are looked at again right before the start.
+// a done one until the pane's state changes, any other for REREAD_MS. A pane seen closed is read once
+// more: it may have worked again unseen before it closed. A mismatch found once is lifted only by a check
+// that matches or by new work, never by a check that could not run. Held, stopped and the turn itself
+// are looked at again right before the start.
 // Reasons are fixed text and lane ids, never a worker's words.
 //
 // deps:
@@ -37,9 +38,9 @@
 //   isPaused()          the core's; a throw counts as paused
 //   start(caller_id, { plan_id, lane_id })   core.handle(caller_id, 'start_pane', ...)
 //   tell(event)         { type: 'lane_after', ...one view() entry }, only when it changed; a started one
-//                       also has pane_id, and not_checked: the lanes whose claims nothing cross-checked.
-//                       And { type: 'warning', pane_id, warnings } from a receipt read. Throws when it
-//                       did not arrive: it is told again at the next tick
+//                       also has pane_id and, when this file started it, not_checked: the lanes whose
+//                       claims nothing cross-checked. One that throws is told again at the next tick.
+//                       Also { type: 'warning', pane_id, warnings } from a receipt read, told once
 //   log(line)           Logs: a caught error, with what was being done
 //   now()               ms
 
@@ -71,6 +72,7 @@ function createLaneAfter(deps) {
   const stopped = new Set(); // pane ids stopped for writing outside their files
   const endedAt = new Map(); // pane_id -> when its turn was first seen ended without a receipt
   const reading = new Map(); // pane_id -> { turn, p }: a receipt read under way
+  const mismatched = new Set(); // pane ids whose claims did not match, until a match or new work
   const verdicts = new Map(); // pane_id -> { turn, at, v }: the last receipt judged
 
   const fault = (what, e) => { try { d.log(`[composer] lane-after: ${what} (${sliceWhole(String((e && (e.stack || e.message)) || e), 400)})`); } catch { /* the reason on the card still says it */ } };
@@ -111,15 +113,15 @@ function createLaneAfter(deps) {
         waiting.set(l.lane_id, { lane_id: l.lane_id, after, note: noteFor(after), state: 'proposed', reason: null, tried: null, blue: 0, untold: null, starting: false });
       }
       if (waiting.size) plans.set(ev.plan_id, { caller_id: ev.caller_id, waiting });
-      while (plans.size > MAX_PLANS) drop();
+      while (plans.size > MAX_PLANS) drop(ev.plan_id);
     } else if (ev.type === 'approved' && Array.isArray(ev.lanes)) {
       for (const id of ev.lanes) poke(ev.plan_id, id);
     } else if (ev.type === 'lane_stopped') stopped.add(ev.pane_id);
   }
 
   // Too many plans: the oldest one nobody started goes first; one that runs goes only with a word.
-  function drop() {
-    const all = [...plans];
+  function drop(newest) {
+    const all = [...plans].filter(([id]) => id !== newest);
     const [id, p] = all.find(([, x]) => [...x.waiting.values()].every((e) => e.state === 'proposed')) || all[0];
     for (const e of p.waiting.values()) if (e.state !== 'proposed') set(id, p, e, 'not_started', 'not started: Mako has too many plans open and no longer follows this one');
     plans.delete(id);
@@ -134,6 +136,7 @@ function createLaneAfter(deps) {
   const turnOf = (st) => (st.state === 'gone' ? 'gone' : `${st.state}|${st.since}`); // a closed pane has no `since` of its own
   const flagged = (laneId, id) => (stopped.has(id) ? `${laneId} was stopped for writing outside its files` : d.laneHeld(id) ? `${laneId} is held for you` : null);
   const not = (is, why) => ({ is, why });
+  const noMatch = (laneId) => ({ ...not('blocked', `the receipt of ${laneId} does not match git or CI`), mismatch: true });
 
   // -> { is: 'done' | 'not_yet' | 'blocked', why }; a done one also has pane, turn, lane and checked
   async function judge(laneId, pane) {
@@ -144,23 +147,28 @@ function createLaneAfter(deps) {
     let st;
     try { st = await timed(() => d.status(id)); } catch (e) { fault(`the state of pane ${id}`, e); }
     if (!st || typeof st.state !== 'string' || st.state === 'unknown') return not('not_yet', `the state of ${laneId} can't be read`);
-    if (st.state !== 'turn_ended' && st.state !== 'gone') { endedAt.delete(id); verdicts.delete(id); return not('not_yet', st.state === 'stalled' ? `${laneId} has stalled` : `${laneId} has not finished`); }
+    if (st.state !== 'turn_ended' && st.state !== 'gone') {
+      // A finished pane left alone turns to `needs_you` by itself, so only work ends what was found.
+      if (st.state === 'working') { endedAt.delete(id); verdicts.delete(id); mismatched.delete(id); }
+      return not('not_yet', st.state === 'stalled' ? `${laneId} has stalled` : st.state === 'needs_you' ? `${laneId} waits for you` : `${laneId} has not finished`);
+    }
     const turn = turnOf(st);
     const kept = verdicts.get(id);
-    const same = kept && (kept.turn === turn || turn === 'gone'); // closing a pane starts no new turn
-    if (same && (kept.v.is === 'done' || d.now() - kept.at < REREAD_MS)) { kept.turn = turn; return kept.v.is === 'done' ? { ...kept.v, turn } : kept.v; }
+    if (kept && kept.turn === turn && (kept.v.is === 'done' || d.now() - kept.at < REREAD_MS)) return kept.v;
     let read = reading.get(id);
-    if (!read || (read.turn !== turn && turn !== 'gone')) {
+    if (!read || read.turn !== turn) {
       read = { turn, p: readVerdict(laneId, id, st.state) };
       reading.set(id, read);
     }
     let v;
     try { v = { ...await timed(() => read.p) }; } catch (e) {
-      if (e && e.slow) return not('not_yet', `the report of ${laneId} is still being checked`);
+      if (e && e.slow) return mismatched.has(id) ? noMatch(laneId) : not('not_yet', `the report of ${laneId} is still being checked`);
       throw e;
     }
     if (reading.get(id) === read) reading.delete(id);
-    if (same && kept.v.mismatch && !v.checked && !v.mismatch) v = kept.v;
+    if (v.mismatch) mismatched.add(id);
+    else if (v.checked) mismatched.delete(id);
+    else if (v.is === 'done' && mismatched.has(id)) v = noMatch(laneId);
     if (v.is === 'done') Object.assign(v, { pane: id, turn, lane: laneId });
     if (v.is !== 'not_yet') verdicts.set(id, { turn, at: d.now(), v });
     return v;
@@ -183,7 +191,7 @@ function createLaneAfter(deps) {
     endedAt.delete(id);
     if (r.receipt_state !== 'ok' || !r.receipt) return not('blocked', `the receipt of ${laneId} is unreadable`);
     if (r.receipt.outcome !== 'done') return not('blocked', `${laneId} failed`);
-    if (r.claim_check && r.claim_check.state === 'mismatch') return { ...not('blocked', `the receipt of ${laneId} does not match git or CI`), mismatch: true };
+    if (r.claim_check && r.claim_check.state === 'mismatch') return noMatch(laneId);
     return { ...not('done', null), checked: !!r.claim_check && r.claim_check.state === 'match' };
   }
 
@@ -199,7 +207,7 @@ function createLaneAfter(deps) {
     for (const [i, s] of seen.entries()) {
       const flag = flagged(s.lane, s.pane);
       if (flag) return not('blocked', flag);
-      if (turns[i] !== s.turn && turns[i] !== 'gone') return not('not_yet', `${s.lane} has not finished`);
+      if (turns[i] !== s.turn) return not('not_yet', `${s.lane} changed just now; Mako looks again`);
     }
     return null;
   }
@@ -212,7 +220,7 @@ function createLaneAfter(deps) {
     const paneOf = (lane) => all.find((x) => x.plan_id === planId && x.lane_id === lane);
     const own = paneOf(e.lane_id);
     if (own) { // Blue or the Composer started it, or a slow start went through
-      if (e.state !== 'proposed') set(planId, p, e, 'started', null, { pane_id: own.pane_id, not_checked: [] });
+      if (e.state !== 'proposed') set(planId, p, e, 'started', null, { pane_id: own.pane_id });
       if (!e.untold) p.waiting.delete(e.lane_id);
       return;
     }
@@ -235,7 +243,7 @@ function createLaneAfter(deps) {
     const blocked = seen.filter((s) => s.is === 'blocked');
     const open = seen.filter((s) => s.is === 'not_yet');
     if (!blocked.length && !open.length) return false;
-    e.tried = null;
+    if (e.tried && e.tried.passing) e.tried = null; // any other refusal stays until Blue acts
     if (blocked.length) set(planId, p, e, 'not_started', `not started: ${blocked.map((s) => s.why).join('; ')}`);
     else set(planId, p, e, 'waiting', open.map((s) => s.why).join('; '));
     return true;
