@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<!-- S18: the brain tab's mic meter (mic-meter-harness.js): the real stage, styles and dictation
+     module, with Chromium's fake microphone. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://huggingface.co; object-src 'none'; base-uri 'none'; form-action 'none';" />
+  <title>Mic meter harness</title>
+  <link rel="stylesheet" href="renderer/styles.css" />
+</head>
+<body>
+  <div id="host"></div>
+  <script src="renderer/ui-tokens.js"></script>
+  <script src="renderer/in-focus-card.js"></script>
+  <script src="renderer/brain-stage.js"></script>
+  <script type="module" src="renderer/stt.js"></script>
+</body>
+</html>

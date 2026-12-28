@@ -39,6 +39,7 @@ import {
   assertUsableCapture,
   getRecorderOptions,
 } from './stt-audio-quality.js';
+import { createMicMeter } from './mic-meter.js';
 
 // Throws on a wrong/incomplete distribution. An import-time throw here is CAUGHT by
 // app.js's module-failure handler (audioModuleFromFailure recognizes this file's name),
@@ -69,7 +70,9 @@ let resultCb = null;
 
 // `kept` is true only on the failure that has just kept a recording for Try again (item 3f).
 // `log` is true on a status that isn't an error but must still reach Logs (Codex's finding on bd6dfaa).
-function setStatus(state, detail, kept = false, log = false) { if (statusCb) try { statusCb({ state, detail, kept, log }); } catch {} }
+// Any status but 'recording' ends the brain tab's mic meter (S18), so no path can leave it saying "on".
+const micMeter = createMicMeter({ onError: (reason) => console.error(`[stt] the mic meter: ${reason}`) });
+function setStatus(state, detail, kept = false, log = false) { if (state !== 'recording') micMeter.stop(); if (statusCb) try { statusCb({ state, detail, kept, log }); } catch {} }
 
 // --- model load (lazy; webgpu -> wasm via the tested bootstrap contract) --------
 // Item 3f: where the running load reports to. The load started at recording time reports nowhere
@@ -194,7 +197,9 @@ async function start() {
     starting = false;
     if (stream && !recording) stream.getTracks().forEach((track) => track.stop());
   }
-  if (failure) setStatus('error', failure);
+  if (failure) { setStatus('error', failure); return; }
+  const noLevel = micMeter.start(stream);
+  if (noLevel) setStatus('recording', `the mic level can't be shown: ${noLevel}`, false, true);
   else setStatus('recording');
 }
 
