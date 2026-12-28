@@ -91,6 +91,7 @@ function renderer(ipc = {}) {
   control('#videoProviderSelect').value = 'gemini';
   const launches = [];
   const alerts = [];
+  const windowListeners = [];
   // Unused by the renderer since main issues pane IDs (ptyReserve); kept so a stray read is visible.
   const stored = new Map();
   const sessionStorage = { getItem: (k) => (stored.has(k) ? stored.get(k) : null), setItem: (k, v) => { stored.set(k, String(v)); } };
@@ -108,7 +109,12 @@ function renderer(ipc = {}) {
     document: { addEventListener: noop, querySelector: control, querySelectorAll: () => [], createElement: (tag) => new Element(tag) },
     alert: (message) => alerts.push(message),
     window: {
-      addEventListener: noop,
+      addEventListener: (type, fn, capture) => windowListeners.push({ type, fn, capture }),
+      removeEventListener: (type, fn, capture) => {
+        const at = windowListeners.findIndex((l) => l.type === type && l.fn === fn && l.capture === capture);
+        if (at >= 0) windowListeners.splice(at, 1);
+      },
+      ccClickRefusal: require('./click-refusal'),
       ccAuthorityChoice: require('./authority-choice'),
       ccAgentTokenView: require('./agent-token-view'),
       ccAudioModuleHealth: { createAudioModuleHealth: noop },
@@ -146,7 +152,7 @@ function renderer(ipc = {}) {
   });
   if (!ipc.ptyStart) context.openInAppTerminal = (options) => launches.push(options);
   run("Object.assign(state, { repo: '/synthetic/repo', chosenRole: 'video-scout' });");
-  return { run, control, launches, alerts };
+  return { run, control, launches, alerts, windowListeners };
 }
 
 test('Gemini Video Scout hands off a double submission only once', async () => {
@@ -891,4 +897,93 @@ test('the resume banner says why when no Resume button can be pressed', () => {
   selectors.clear();
   assert.equal(app.run('openResumeOffer()'), false);
   assert.match(app.run('logs.join("")'), /\[resume\] nothing left to resume/);
+});
+
+// Item 3a (2026-12-25; docs/DESIGN-BRIEF-1.1.md 3.6): Esc closes the New agent window through the
+// real openModal and closeModal, never reaches the pane behind, and does nothing mid-creation.
+test('Esc closes the New agent window, but not while an agent is being created', async () => {
+  const key = deferred();
+  const app = renderer({ getGeminiKeyStatus: () => key.promise });
+  const esc = () => {
+    const e = { key: 'Escape', prevented: false, stopped: false, preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
+    for (const l of app.windowListeners.filter((x) => x.type === 'keydown' && x.capture === true)) l.fn(e);
+    return e;
+  };
+  const before = app.windowListeners.length;
+  app.run('openModal()');
+  assert.equal(app.windowListeners.length, before + 1, 'one key listener, on window\'s capture phase');
+  assert.equal(app.windowListeners.at(-1).type === 'keydown' && app.windowListeners.at(-1).capture, true);
+  app.run('openModal()');
+  assert.equal(app.windowListeners.length, before + 1, 'opening again adds no second listener');
+  let e = esc();
+  assert.equal(app.control('#modal').classList.contains('hidden'), true, 'Esc closes it');
+  assert.equal(e.prevented && e.stopped, true, 'and stops there');
+  assert.equal(app.windowListeners.length, before, 'closing removes the listener, so Esc reaches panes again');
+  app.run("openModal(); state.chosenRole = 'video-scout';");
+  app.control('#taskName').value = 'https://www.youtube.com/watch?v=synthetic';
+  const creating = app.run('trackAgentCreate(createAgent())');
+  await tick();
+  assert.equal(app.control('#modal').classList.contains('hidden'), false, 'the window is open while the key check waits');
+  e = esc();
+  assert.equal(app.control('#modal').classList.contains('hidden'), false, 'mid-creation, Esc does nothing');
+  assert.equal(e.stopped, true, 'and still never reaches the pane behind');
+  key.resolve({ ok: true, hasKey: true });
+  await creating;
+  assert.equal(app.launches.length, 1);
+});
+
+const escKey = (app) => {
+  const e = { key: 'Escape', prevented: false, stopped: false, preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
+  for (const l of app.windowListeners.filter((x) => x.type === 'keydown' && x.capture === true)) l.fn(e);
+  return e;
+};
+
+test('Esc waits for a Create click that keeps the window open, then closes it again', async () => {
+  const timing = deferred();
+  const app = renderer({ tlogReset: () => timing.promise });
+  app.run('openModal()');
+  app.run("state.chosenRole = 'page-reader';");
+  app.control('#taskName').value = 'not a page link';
+  const creating = app.run('trackAgentCreate(createAgent())');
+  await tick();
+  escKey(app);
+  assert.equal(app.control('#modal').classList.contains('hidden'), false, 'mid-creation (no Video Scout), Esc does nothing');
+  timing.resolve();
+  await creating;
+  assert.match(app.alerts.at(-1), /page URL/, 'the start refused with its reason, the window still open');
+  assert.equal(app.control('#modal').classList.contains('hidden'), false);
+  escKey(app);
+  assert.equal(app.control('#modal').classList.contains('hidden'), true, 'once the click settles, Esc closes the window');
+});
+
+test('a start whose window already closed never holds Esc in the next opening', async () => {
+  const timing = deferred();
+  const app = renderer({ tlogReset: () => timing.promise });
+  app.run('openModal()');
+  app.run("state.chosenRole = 'builder';");
+  app.control('#taskName').value = 'slow-task';
+  const creating = app.run('trackAgentCreate(createAgent())');
+  await tick();
+  assert.equal(app.control('#modal').classList.contains('hidden'), true, 'a worktree agent closes the window at once');
+  app.run('openModal()');
+  escKey(app);
+  assert.equal(app.control('#modal').classList.contains('hidden'), true, 'the reopened window closes on Esc while the earlier start still runs');
+  timing.reject(new Error('synthetic timing stop'));
+  await creating;
+});
+
+// Review run 2 (2026-12-25): an old refusal never comes back beside a row that is shown again.
+test('a refusal line is cleared when its key or token row is shown again', () => {
+  const app = renderer();
+  const R = require('./click-refusal');
+  for (const id of ['#geminiKeyStatus', '#geminiKeyClearStatus', '#agentTokenClearStatus']) R.show(app.control(id), 'Not cleared: synthetic refusal.');
+  app.run('updateKeyBanner({ hasKey: false })');
+  for (const id of ['#geminiKeyStatus', '#geminiKeyClearStatus']) {
+    assert.equal(app.control(id).classList.contains('hidden'), true, `${id} is hidden after Change`);
+    assert.equal(app.control(id).textContent, '', `${id} is empty after Change`);
+  }
+  assert.equal(app.control('#agentTokenClearStatus').classList.contains('hidden'), false, 'the token line waits for its own row');
+  app.run('agentTokenStatusCheck.update({ ok: true, hasToken: true })');
+  assert.equal(app.control('#agentTokenClearStatus').classList.contains('hidden'), true, 'the token line is hidden once its row is shown again');
+  assert.equal(app.control('#agentTokenClearStatus').textContent, '');
 });
