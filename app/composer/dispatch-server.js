@@ -201,7 +201,8 @@ function createDispatchCore(deps) {
   const iso = () => now().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const watch = d.watch || createLaneWatch({ now });
   const subagents = createLaneSubagents({ reviewersOf: d.reviewersOf });
-  const overCap = new Set(); // tasks Blue was told have more than 3 agents
+  const overCap = new Set(); // tasks (repo and task id) Blue was told have more than 3 agents
+  const unfedTold = new Set(); // panes Blue was told report no subagents
 
   let tick = 0; // orders taint and approvals: an approval counts only if newer than the taint
   let paused = false;
@@ -333,6 +334,30 @@ function createDispatchCore(deps) {
     return out;
   }
 
+  // S80 (V3 "Fan-out"): recounts p's task, lanes and their subagents, and tells Blue once while it is
+  // past 3. The same lanes and the same count as start_pane's check.
+  async function tellOverCap(p) {
+    const inTask = (await runningLanes((x) => x.repo === p.repo && x.task_id === p.task_id)).map((x) => x.pane_id);
+    const agents = inTask.length + subagents.count(inTask).counted;
+    const key = `${p.repo}\u0000${p.task_id}`;
+    if (agents <= policy.AGENT_CAP) { overCap.delete(key); return null; }
+    if (overCap.has(key)) return null;
+    overCap.add(key);
+    const sig = { type: 'agents_over_cap', pane_id: p.pane_id, task_id: p.task_id, agents, label: `${agents} agents at once: more than ${policy.AGENT_CAP}` };
+    onEvent(sig);
+    return sig;
+  }
+  // V3: "if a count can't be enforced, the card says so". A worker that has ended a turn without one
+  // readable report isn't being heard, so its 0 subagents is not known: told once per pane.
+  async function tellUnfed(lanes) {
+    for (const p of lanes) {
+      if (p.provider === 'codex' || unfedTold.has(p.pane_id) || subagents.count([p.pane_id]).fed) continue;
+      if ((await liveState(p)) !== 'turn_ended') continue;
+      unfedTold.add(p.pane_id);
+      onEvent({ type: 'warning', pane_id: p.pane_id, warnings: [`${p.pane_id}: its subagents are not reported, so the 3-agent count can't include them`] });
+    }
+  }
+
   // -------------------------------------------------------------------------------------------
   // The tools. Each takes (caller, args already checked against the input schema).
 
@@ -395,9 +420,10 @@ function createDispatchCore(deps) {
       }
       const running = await runningLanes((p) => p.repo === plan.repo);
       check(policy.runtimeLaneConflict(lane, running.map((p) => p.lane), unfinished));
-      const inTask = running.filter((p) => p.task_id === plan.task_id).map((p) => p.pane_id);
-      const subs = subagents.count(inTask).counted;
-      check(policy.agentCap(inTask.length + subs, subs));
+      const inTask = running.filter((p) => p.task_id === plan.task_id);
+      await tellUnfed(inTask);
+      const subs = subagents.count(inTask.map((p) => p.pane_id));
+      check(policy.agentCap(inTask.length + subs.counted, subs.counted, subs.unreadable));
       checkBuildMode(plan, lane, running.length);
       const adapter = adapterFor(lane.provider);
       // S83 (V6): a Codex lane is the read-only review lane. Its brief is built here from the lane as
@@ -417,6 +443,7 @@ function createDispatchCore(deps) {
       plan.started.set(lane.lane_id, res.pane_id);
       panes.set(res.pane_id, { pane_id: res.pane_id, caller_id: caller, plan_id: plan.plan_id, lane_id: lane.lane_id, task_id: plan.task_id, repo: plan.repo, lane, provider: lane.provider, briefCover: startCover });
       callerState(caller).panes.add(res.pane_id);
+      await tellOverCap(panes.get(res.pane_id)); // a worker may have started a subagent while this pane launched
       if (res.warnings) onEvent({ type: 'warning', pane_id: res.pane_id, warnings: res.warnings });
       if (codex) {
         // The brief went in with the start: its turn is open, so the lane watch counts its receipt
@@ -1037,7 +1064,7 @@ function createDispatchCore(deps) {
     // or into a stopped lane (its brief is dropped visibly when the lane stops).
     onPaneState(paneId, state) {
       if (panes.has(paneId)) watch.onState(paneId, state);
-      if (state === 'gone' && panes.has(paneId)) { subagents.forget(paneId); overCap.delete(panes.get(paneId).task_id); }
+      if (state === 'gone' && panes.has(paneId)) { subagents.forget(paneId); void tellOverCap(panes.get(paneId)); }
       if (stopped.has(paneId)) return Promise.resolve(null);
       if (paused) return Promise.resolve(null);
       const p = panes.get(paneId);
@@ -1088,14 +1115,7 @@ function createDispatchCore(deps) {
     async onSubagent(paneId, event) {
       const p = panes.get(paneId);
       if (!p || !subagents.on(paneId, event)) return null;
-      const inTask = (await runningLanes((x) => x.task_id === p.task_id)).map((x) => x.pane_id);
-      const agents = inTask.length + subagents.count(inTask).counted;
-      if (agents <= policy.AGENT_CAP) { overCap.delete(p.task_id); return null; }
-      if (overCap.has(p.task_id)) return null;
-      overCap.add(p.task_id);
-      const sig = { type: 'agents_over_cap', pane_id: paneId, task_id: p.task_id, agents, label: `${agents} agents at once: more than ${policy.AGENT_CAP}` };
-      onEvent(sig);
-      return sig;
+      return tellOverCap(p);
     },
     // For the card: the pane's subagents. `fed: false` means the pane has reported nothing, so
     // the card says they aren't counted, never "0".

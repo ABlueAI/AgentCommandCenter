@@ -463,15 +463,19 @@ them with the task's lanes, and `agent_cap_reached` says how many of the agents 
 
 - **What Claude Code reports** (verified live on 2.1.358, Linux, 2026-12-28; not on Windows):
   `SubagentStart` and `SubagentStop` carry `agent_id` and `agent_type`; the main `Stop` carries
-  `background_tasks`, the subagents still running. `SubagentStop`'s own `background_tasks` still lists
+  `background_tasks`, what still runs (`type` `subagent`, or `shell`). `SubagentStop`'s own `background_tasks` still lists
   the one that just ended, so it isn't read.
 - **App-only:** `onSubagent(pane, readSubagentEvent(payload))` takes one event. Past 3 agents it gives
   one `agents_over_cap` event (a hook can't stop a subagent), again only after the task was back at 3.
-  `subagentView(pane)` is for the card; `fed: false` there means "not counted", never "none".
-- **Reviewers don't count** only when `reviewersOf(pane)` names them: the five reviewers, each with
-  the lane's agent file equal to `main`'s and only Read, Grep and Glob. Without it every subagent counts.
+  `subagentView(pane)` is for the card; `fed: false` there means "not counted", never "none". A worker
+  that ended a turn and reported nothing gives one `warning` at the task's next start.
+- **Reviewers don't count** only when `reviewersOf(pane)` names them: the five reviewers, with only
+  Read, Grep and Glob, and only while the lane's whole `.claude/agents` equals `main`'s (an added file
+  could take a reviewer's name). Without it every subagent counts. Whoever wires it also checks that
+  the lane's launch line gives no `--agents` definition with a reviewer's name.
 - **An end that never arrived** (after Esc, for one) keeps the subagent counted until the pane's next
-  `Stop`, or until the pane goes. A `Stop` whose list can't be read lowers nothing.
+  `Stop`, or until the pane goes. A `Stop` whose list can't be read, or
+  holds a type Mako doesn't know, lowers nothing and sets `unreadable`, which the refusal names.
 
 Not wired: no hook relays these events from a worker's pane yet, nothing passes `reviewersOf`, and
 nothing draws the warning.

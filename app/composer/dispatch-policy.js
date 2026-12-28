@@ -12,7 +12,7 @@
 //                                      web page can't start or raise anything above Tier 1
 //   laneCheck(lanes)                  no two lanes write the same file unless one waits for the other
 //   runtimeLaneConflict(lane, running) a lane can't start while a running lane writes its files
-//   agentCap(running)                 at most 3 agents at once per task
+//   agentCap(running, subagents)      at most 3 agents at once per task, lanes and subagents together
 //   codexLane(lane)                   a Codex lane is the read-only review lane (S83): no files,
 //                                      effort low, medium or high
 //   sensitivePathTier(lane)           a lane declaring a sensitive path must be Tier 3
@@ -229,9 +229,10 @@ function codexLane(lane) {
   return null;
 }
 
-// `subagents`: how many of them are workers' subagents (lane-subagents.js), named in the reason.
-function agentCap(runningInTask, subagents) {
-  const which = subagents ? `, ${subagents} of them started by its workers` : '';
+// `runningInTask` includes them. `subagents`: how many of them are workers' subagents (lane-subagents.js), named in the reason.
+// `unreadable`: a worker's last report of them couldn't be read, so they may have ended.
+function agentCap(runningInTask, subagents, unreadable) {
+  const which = subagents ? `, ${subagents} of them started by its workers${unreadable ? ' (one worker\'s report could not be read, so it may be fewer: close that pane to clear it)' : ''}` : '';
   return runningInTask >= AGENT_CAP ? refuse('agent_cap_reached', `the task already has ${runningInTask} agents running${which} (at most ${AGENT_CAP})`) : null;
 }
 

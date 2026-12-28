@@ -28,6 +28,7 @@ const REC = {
   start: { ...COMMON, agent_id: 'af4779a4a56470196', agent_type: 'general-purpose', hook_event_name: 'SubagentStart' },
   stopWhileRunning: { ...COMMON, permission_mode: 'default', hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'started', background_tasks: BG, session_crons: [] },
   subStop: { ...COMMON, permission_mode: 'default', agent_id: 'af4779a4a56470196', agent_type: 'general-purpose', hook_event_name: 'SubagentStop', stop_hook_active: false, agent_transcript_path: '/x/a.jsonl', last_assistant_message: 'ok', background_tasks: BG, session_crons: [] },
+  stopShell: { ...COMMON, hook_event_name: 'Stop', background_tasks: [{ id: 'b0q1nybr1', type: 'shell', status: 'running', description: 'sleep 8', command: 'sleep 8' }] },
   stop: { ...COMMON, hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'done', background_tasks: [], session_crons: [] },
 };
 const start = (id, type) => readSubagentEvent({ hook_event_name: 'SubagentStart', agent_id: id, agent_type: type || 'general-purpose' });
@@ -40,19 +41,19 @@ const turnEnd = (tasks) => readSubagentEvent({ hook_event_name: 'Stop', backgrou
   same(readSubagentEvent(REC.subStop), { kind: 'stop', id: 'af4779a4a56470196' }, 'a recorded SubagentStop gives only its id (its own background list still names it)');
   same(readSubagentEvent(REC.stopWhileRunning), { kind: 'turn_end', running: [{ id: 'af4779a4a56470196', type: 'general-purpose' }] }, 'a recorded Stop names the subagent still running, without its description');
   same(readSubagentEvent(REC.stop), { kind: 'turn_end', running: [] }, 'a recorded Stop with nothing left running gives an empty list');
-  same(turnEnd([{ id: 'b1', type: 'shell' }]).running, [], 'a background command is not an agent');
-  for (const bad of [undefined, 'x', [null], [{ id: 'a' }], [{ type: 'subagent', id: '../x' }]]) same(turnEnd(bad).running, null, `a background list that can't be read is null (${JSON.stringify(bad)})`);
+  same(readSubagentEvent(REC.stopShell).running, [], 'a recorded background command is not an agent');
+  for (const bad of [undefined, 'x', [null], [{ id: 'a' }], [{ type: 'subagent', id: '../x' }], [{ type: 'workflow', id: 'w1' }]]) same(turnEnd(bad).running, null, `a background list that can't be read is null (${JSON.stringify(bad)})`);
   assert([null, 'x', [], { hook_event_name: 'PreToolUse' }].every((p) => readSubagentEvent(p) === null), 'any other payload is not a subagent event');
 
   process.stdout.write('The count\n');
   {
     const s = createLaneSubagents();
-    same(s.count(['p1']), { counted: 0, reviewers: 0, fed: false }, 'a pane that has reported nothing is not fed');
+    same(s.count(['p1']), { counted: 0, reviewers: 0, fed: false, unreadable: false }, 'a pane that has reported nothing is not fed');
     assert(s.on('p1', null) === false && s.on('p1', { kind: 'other' }) === false && s.count(['p1']).fed === false, 'something that isn\'t an event changes nothing');
     for (const k of ['start', 'stopWhileRunning']) s.on('p1', readSubagentEvent(REC[k]));
     assert(s.count(['p1']).counted === 1, 'a background subagent still counts after its worker\'s turn ended');
     s.on('p1', readSubagentEvent(REC.subStop));
-    same(s.count(['p1']), { counted: 0, reviewers: 0, fed: true }, 'its SubagentStop takes it off');
+    same(s.count(['p1']), { counted: 0, reviewers: 0, fed: true, unreadable: false }, 'its SubagentStop takes it off');
     same(s.count(['p1', 'p2']).fed, false, 'one pane that reports nothing leaves the sum not fed');
   }
   {
@@ -60,28 +61,44 @@ const turnEnd = (tasks) => readSubagentEvent({ hook_event_name: 'Stop', backgrou
     s.on('p1', start('a1')); s.on('p1', start('a1')); s.on('p2', start('a2'));
     assert(s.count(['p1']).counted === 1 && s.count(['p1', 'p2']).counted === 2, 'the same id counts once; panes add up');
     s.on('p1', turnEnd(undefined));
-    assert(s.count(['p1']).counted === 1, 'a turn end whose list can\'t be read lowers nothing');
+    assert(s.count(['p1']).counted === 1 && s.count(['p1']).unreadable, 'a turn end whose list can\'t be read lowers nothing, and says so');
+    s.on('p1', turnEnd([{ id: 'w1', type: 'workflow' }]));
+    assert(s.count(['p1']).counted === 1, 'nor does one that holds a type Mako doesn\'t know');
     s.on('p1', stop(undefined));
-    assert(s.count(['p1']).counted === 1, 'a stop with no readable id lowers nothing');
+    assert(s.count(['p1']).counted === 1 && s.count(['p1', 'p2']).unreadable, 'a stop with no readable id lowers nothing');
     s.on('p1', turnEnd([]));
+    assert(!s.count(['p1']).unreadable, 'the next readable turn end makes the count sure again');
     assert(s.count(['p1']).counted === 0 && s.count(['p2']).counted === 1, 'a lost SubagentStop is corrected by the pane\'s own next turn end');
     s.on('p1', turnEnd(BG));
     assert(s.count(['p1']).counted === 1, 'a running subagent whose start was lost is added');
     s.on('p2', start(undefined)); s.on('p2', start('has space'));
     assert(s.count(['p2']).counted === 3, 'starts with no readable id still count, each');
-    s.forget('p2');
-    same(s.count(['p2']), { counted: 0, reviewers: 0, fed: false }, 'a pane that is gone is forgotten');
+    s.on('p2', turnEnd([]));
+    assert(s.count(['p2']).counted === 0, 'and go at the next readable turn end');
+    s.on('p2', start('a3')); s.forget('p2');
+    assert(s.on('p2', start('late')) === false, 'an event after the pane is gone is not taken');
+    same(s.count(['p2']), { counted: 0, reviewers: 0, fed: false, unreadable: false }, 'a pane that is gone is forgotten');
+    for (const e of [turnEnd(undefined), stop(undefined)]) { const x = createLaneSubagents(); x.on('p', e); assert(x.count(['p']).fed === false && x.count(['p']).unreadable, 'a first event that can\'t be read leaves the pane not fed'); }
   }
 
   process.stdout.write('Reviewers\n');
-  const agents = path.join(__dirname, '..', '..', '.claude', 'agents');
-  const real = (name) => fs.readFileSync(path.join(agents, `${name}.md`), 'utf8');
-  same([...reviewersIn({ onMain: real, inLane: real })], [...REVIEWERS], 'the five committed reviewers don\'t count');
-  same([...reviewersIn({ onMain: (x) => real(x).replace(/\r\n/g, '\n'), inLane: (x) => real(x).replace(/\r?\n/g, '\r\n') })], [...REVIEWERS], 'a Windows checkout\'s line endings make no difference');
-  const lacks = (read, name) => !reviewersIn({ onMain: real, inLane: real, ...read }).has(name);
-  const edit = (f) => (x) => (x === 'pr-reviewer' ? f(real(x).replace(/\r\n/g, '\n')) : real(x));
-  assert(lacks({ inLane: edit((t) => `${t}\nAlso edit files.`) }, 'pr-reviewer'), 'a reviewer file the lane changed counts');
-  assert(lacks({ inLane: edit(() => { throw new Error('gone'); }) }, 'pr-reviewer') && lacks({ inLane: edit(() => null) }, 'pr-reviewer'), 'a file that can\'t be read or is missing counts');
+  const dirOf = path.join(__dirname, '..', '..', '.claude', 'agents');
+  const real = () => Object.fromEntries(fs.readdirSync(dirOf).filter((f) => f.endsWith('.md')).map((f) => [f, fs.readFileSync(path.join(dirOf, f), 'utf8').replace(/\r\n/g, '\n')]));
+  const names = (onMain, inLane) => [...reviewersIn({ onMain, inLane: inLane || onMain })];
+  same(names(real), [...REVIEWERS], 'the five committed reviewers don\'t count');
+  same(names(real, () => Object.fromEntries(Object.entries(real()).map(([f, x]) => [f, x.replace(/\n/g, '\r\n')]))), [...REVIEWERS], 'a Windows checkout\'s line endings make no difference');
+  const FAKE = '---\nname: pr-reviewer\ntools: Bash\n---\nx';
+  for (const [what, inLane] of [
+    ['a reviewer file the lane changed', () => ({ ...real(), 'pr-reviewer.md': `${real()['pr-reviewer.md']}\nAlso edit files.` })],
+    ['one more file, in a subfolder, that takes a reviewer\'s name', () => ({ ...real(), 'sub/other.md': FAKE })],
+    ['a missing file', () => { const r = real(); delete r['planner.md']; return r; }],
+    ['a renamed file', () => { const r = real(); r['x.md'] = r['planner.md']; delete r['planner.md']; return r; }],
+    ['a file whose text is missing', () => ({ ...real(), 'planner.md': null })],
+    ['a folder that can\'t be read', () => { throw new Error('EPERM'); }],
+    ['a folder answered as nothing', () => null],
+  ]) same(names(real, inLane), [], `${what}: every subagent counts`);
+  const others = REVIEWERS.filter((x) => x !== 'pr-reviewer');
+  const edit = (f) => () => ({ ...real(), 'pr-reviewer.md': f(real()['pr-reviewer.md']) });
   for (const [what, f] of [
     ['a tool that writes', (t) => t.replace(/^tools:.*$/m, 'tools: Read, Bash')],
     ['no tools line (every tool)', (t) => t.replace(/^tools:.*\n/m, '')],
@@ -90,11 +107,14 @@ const turnEnd = (tasks) => readSubagentEvent({ hook_event_name: 'Stop', backgrou
     ['a tools list over several lines', (t) => t.replace(/^tools:.*$/m, 'tools: Read\n  - Bash')],
     ['another name', (t) => t.replace(/^name:.*$/m, 'name: builder')],
     ['no front matter', (t) => t.replace(/^---\n/, '')],
-  ]) assert(lacks({ onMain: edit(f), inLane: edit(f) }, 'pr-reviewer') && !lacks({ onMain: edit(f), inLane: edit(f) }, 'security-reviewer'), `${what}: that reviewer counts, the others don't`);
+  ]) same(names(edit(f)), others, `on main too, ${what}: that reviewer counts, the others don't`);
+  same(names(() => ({ ...real(), 'other.md': FAKE })), others, 'on main too, two files with one reviewer\'s name: that name counts');
   {
     const s = createLaneSubagents({ reviewersOf: (p) => { if (p === 'bad') throw new Error('no worktree'); return new Set(['pr-reviewer', 'planner']); } });
     for (const t of ['pr-reviewer', 'security-reviewer', 'planner', 'general-purpose']) s.on('p1', start(`x-${t}`, t));
-    same(s.count(['p1']), { counted: 3, reviewers: 1, fed: true }, 'only a named reviewer is left out; planner counts even if a list names it');
+    same(s.count(['p1']), { counted: 3, reviewers: 1, fed: true, unreadable: false }, 'only a named reviewer is left out; planner counts even if a list names it');
+    s.on('p1', turnEnd([{ id: 'x-pr-reviewer', type: 'subagent', agent_type: 'pr-reviewer' }, { id: 'new', type: 'subagent', agent_type: 'pr-reviewer' }]));
+    assert(s.count(['p1']).counted === 0 && s.count(['p1']).reviewers === 2, 'a reviewer still running after the turn stays left out');
     s.on('bad', start('r', 'pr-reviewer'));
     assert(s.count(['bad']).counted === 1, 'a list of reviewers that can\'t be read counts them all');
   }
@@ -105,22 +125,22 @@ const turnEnd = (tasks) => readSubagentEvent({ hook_event_name: 'Stop', backgrou
     const log = createEventLog({ dir });
     log.readBack();
     const live = new Map(), events = [];
-    let ids = 0;
+    let ids = 0, onLaunch = null;
     const adapter = createClaudeAdapter({
       log, records: [], isPaused: () => false, lastMessage: () => undefined, write: () => ({ ok: true }),
-      launch: async (req) => { const id = `pane-${++ids}`; live.set(id, { pane_id: id, state: 'working', since: '2026-12-28T01:00:00Z', model: req.model, effort: req.effort, tier: req.tier }); return { ok: true, pane_id: id }; },
+      launch: async (req) => { const id = `pane-${++ids}`; live.set(id, { pane_id: id, state: 'working', since: '2026-12-28T01:00:00Z', model: req.model, effort: req.effort, tier: req.tier }); if (onLaunch) await onLaunch(); return { ok: true, pane_id: id }; },
       status: (id) => live.get(id) || null,
       mintSessionId: () => `00000000-0000-4000-8000-${String(++ids).padStart(12, '0')}`,
     });
     const core = createDispatchCore({
-      unguardedAdaptersForTests: true, log, adapters: { claude: adapter }, repos: () => ['AgentCommandCenter'],
+      unguardedAdaptersForTests: true, log, adapters: { claude: adapter }, repos: () => ['AgentCommandCenter', 'Other'],
       sendPath: createSendPath({ write: () => ({ ok: true }), sleep: async () => {}, log, confirmMs: 500, pollMs: 250, onNotDelivered: () => {}, isPaused: () => false }),
       sleep: async () => {}, now: () => new Date('2026-12-28T08:00:00Z'), randomId: () => `id${++ids}`, onEvent: (e) => events.push(e),
       worktreeOf: () => '/w', buildMode: () => buildMode.effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, new Date('2026-12-28T08:00:00Z')),
       reviewersOf: () => new Set(REVIEWERS),
     });
     const lane = (id) => ({ lane_id: id, does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build', files: [`${id}.js`], check: 'tests pass', tier: 1, context: 'the brief' });
-    const plan = async (task, lanes) => (await core.handle('c1', 'propose_plan', { task_id: task, title: 'A task', repo: 'AgentCommandCenter', lanes: lanes.map(lane) })).ok.plan_id;
+    const plan = async (task, lanes, repo) => (await core.handle('c1', 'propose_plan', { task_id: task, title: 'A task', repo: repo || 'AgentCommandCenter', lanes: lanes.map(lane) })).ok.plan_id;
     const go = (plan_id, lane_id) => core.handle('c1', 'start_pane', { plan_id, lane_id });
     const warned = () => events.filter((e) => e.type === 'agents_over_cap');
 
@@ -144,13 +164,48 @@ const turnEnd = (tasks) => readSubagentEvent({ hook_event_name: 'Stop', backgrou
     assert(core.subagentView(b.pane_id).counted === 0, 'the worker\'s turn end clears its subagents');
     await core.onSubagent(b.pane_id, start('s4'));
     assert(warned().length === 2, 'back at 3 and past it again: told again');
+    const p3 = await plan('task-a', ['o1', 'o2'], 'Other');
+    await go(p3, 'o1'); const o2 = (await go(p3, 'o2')).ok;
+    assert(o2, 'the same task id in another repository has its own 3');
+    await core.onSubagent(o2.pane_id, start('o'));
+    assert(warned().length === 2, 'and 3 agents there are not called too many');
+
+    await core.onSubagent(b.pane_id, start('s5')); // the task: 2 lanes, 3 subagents
+    await core.onSubagent(a, turnEnd([])); // 2 lanes, 2 subagents: 4
+    live.get(a).state = 'gone'; // 1 lane, 2 subagents: 3
+    await core.onPaneState(a, 'gone'); await new Promise((r) => setImmediate(r));
+    await core.onSubagent(b.pane_id, start('s6'));
+    assert(warned().length === 3, 'a pane that goes brings the task back to 3: past it again is told again');
     live.get(b.pane_id).state = 'gone';
     await core.onPaneState(b.pane_id, 'gone');
     assert(core.subagentView(b.pane_id).fed === false, 'a pane that is gone takes its subagents with it');
     assert((await go(p1, 'c')).ok, 'and the waiting lane may start');
+
+    const p4 = await plan('task-d', ['d1', 'd2', 'd3', 'd4']);
+    const d1 = (await go(p4, 'd1')).ok.pane_id; const d2 = (await go(p4, 'd2')).ok.pane_id;
+    onLaunch = async () => { onLaunch = null; await core.onSubagent(d1, start('mid')); };
+    const before = warned().length;
+    const d3 = (await go(p4, 'd3')).ok.pane_id;
+    assert(d3 && warned().length === before + 1 && warned().at(-1).agents === 4, 'a subagent that starts while a lane launches: told once the lane is in');
+    await core.onSubagent(d1, start('mid2'));
+    live.get(d2).state = 'gone';
+    await core.onPaneState(d2, 'gone'); await new Promise((r) => setImmediate(r));
+    await core.onSubagent(d1, start('mid3'));
+    assert(warned().length === before + 1, 'a pane that goes while the task stays past 3 brings no second warning');
+    await core.onSubagent(d1, turnEnd(undefined));
+    assert(/could not be read, so it may be fewer/.test((await go(p4, 'd4')).refusal.message), 'a refusal on a count that may be too high says so');
+
+    const p5 = await plan('task-e', ['e1', 'e2', 'e3']);
+    const unheard = () => events.filter((e) => e.type === 'warning' && /subagents are not reported/.test(e.warnings[0]));
+    const e1 = (await go(p5, 'e1')).ok.pane_id;
+    await go(p5, 'e2');
+    assert(unheard().length === 0, 'a worker still in its first turn is not called unheard');
+    live.get(e1).state = 'turn_ended';
+    await go(p5, 'e3'); await go(p5, 'e3');
+    assert(unheard().length === 1 && unheard()[0].pane_id === e1, 'a worker that ended a turn and reported nothing: told once that its subagents aren\'t counted');
     assert(await core.onSubagent('pane-nobody', start('z')) === null && core.subagentView('pane-nobody').counted === 0, 'a pane no lane owns is not counted');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 
-  process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+  process.stdout.write(`\nlane-subagents: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exitCode = 1;
 })().catch((e) => { console.error(e); process.exitCode = 1; });

@@ -10,17 +10,19 @@
 // WHAT CLAUDE CODE REPORTS (checked live on 2.1.358, Linux, 2026-12-28; lane-subagents.test.js holds
 // the recorded payloads): `SubagentStart` and `SubagentStop` each carry the subagent's `agent_id` and
 // `agent_type`; neither can stop a subagent from starting, so past 3 the core only warns. The main
-// `Stop` carries `background_tasks`, the subagents still running after the turn. SubagentStop's own
+// `Stop` carries `background_tasks`, what still runs after the turn, each with a `type`: `subagent`,
+// or `shell` for a background command (the two types recorded). SubagentStop's own
 // `background_tasks` still lists the subagent that just ended, so it is never read.
 //
 // A LOST SubagentStop (Esc, a hook that failed) would leave a subagent counted. The next `Stop`
 // corrects it: what it doesn't list has ended, and one it lists that was never seen is added. A
 // `Stop` whose list can't be read changes nothing, so an unknown never lowers the count.
 //
-// REVIEWERS DON'T COUNT (V14 item 3): only the names in REVIEWERS, and only when the lane's own copy
-// of that agent file is the one on `main` and gives read-only tools (reviewersIn). Anything else
-// counts, planner and agent-evaluator included. That a reviewer looks at the lane's own PR can't be
-// read from these events, so it isn't checked.
+// REVIEWERS DON'T COUNT (V14 item 3): only the names in REVIEWERS, and only when the lane's own
+// `.claude/agents` is the one on `main` and the reviewer's file gives read-only tools (reviewersIn).
+// Anything else counts, planner and agent-evaluator included. An agent given on the command line
+// (`--agents`) is not seen here: whoever wires reviewersOf checks the lane's launch line has none.
+// That a reviewer looks at the lane's own PR can't be read from these events, so it isn't checked.
 
 const { sliceWhole } = require('../slice-whole');
 
@@ -47,18 +49,22 @@ function isReadOnlyReviewer(name, text) {
 
 /**
  * reviewersIn({ onMain, inLane }) -> Set of the reviewer names that don't count for one lane.
- * onMain(name) and inLane(name) answer the text of `.claude/agents/<name>.md` on `main` and in the
- * lane's worktree. A file that is missing, differs or can't be read leaves its name out: it counts.
+ * onMain() and inLane() each answer every file under `.claude/agents`, subfolders included, on `main`
+ * and in the lane's worktree: { 'pr-reviewer.md': text, ... }. Claude Code names an agent by its front
+ * matter, not its file name, so one more file could take a reviewer's name: when the two folders
+ * differ in anything but line endings, or one can't be read, no name is left out and all count.
  */
 function reviewersIn(read) {
-  const lf = (t) => (typeof t === 'string' ? t.replace(/\r\n/g, '\n') : null);
-  const out = new Set();
-  for (const name of REVIEWERS) {
-    let main, lane;
-    try { main = lf(read.onMain(name)); lane = lf(read.inLane(name)); } catch { continue; }
-    if (main !== null && main === lane && isReadOnlyReviewer(name, main)) out.add(name);
-  }
-  return out;
+  const lf = (t) => t.replace(/\r\n/g, '\n');
+  let main, lane;
+  try { main = Object.entries(read.onMain()); lane = new Map(Object.entries(read.inLane())); } catch { return new Set(); }
+  if (main.length !== lane.size) return new Set();
+  for (const [file, text] of main) if (typeof text !== 'string' || typeof lane.get(file) !== 'string' || lf(text) !== lf(lane.get(file))) return new Set();
+  const named = (name) => main.filter(([, text]) => new RegExp(`^name:[ \\t]*["']?${name}["']?[ \\t]*$`, 'm').test(lf(text)));
+  return new Set(REVIEWERS.filter((name) => {
+    const files = named(name);
+    return files.length === 1 && files[0][0] === `${name}.md` && isReadOnlyReviewer(name, lf(files[0][1]));
+  }));
 }
 
 /**
@@ -75,7 +81,8 @@ function readSubagentEvent(payload) {
   if (payload.hook_event_name === 'SubagentStop') return { kind: 'stop', id: id(payload.agent_id) };
   if (payload.hook_event_name !== 'Stop') return null;
   const tasks = payload.background_tasks;
-  if (!Array.isArray(tasks) || tasks.some((t) => !t || typeof t !== 'object' || typeof t.type !== 'string')) return { kind: 'turn_end', running: null };
+  // A type Mako doesn't know could be an agent, so it makes the list unreadable, never shorter.
+  if (!Array.isArray(tasks) || tasks.some((t) => !t || typeof t !== 'object' || (t.type !== 'subagent' && t.type !== 'shell'))) return { kind: 'turn_end', running: null };
   const running = tasks.filter((t) => t.type === 'subagent').map((t) => ({ id: id(t.id), type: type(t.agent_type) }));
   return { kind: 'turn_end', running: running.some((r) => r.id === null) ? null : running };
 }
@@ -86,7 +93,9 @@ function readSubagentEvent(payload) {
  */
 function createLaneSubagents(deps) {
   const d = deps || {};
-  const panes = new Map(); // pane id -> Map(agent id -> { type, reviewer })
+  // pane id -> { agents: Map(agent id -> { reviewer }), fed, unreadable }
+  const panes = new Map();
+  const closed = new Set(); // panes that are gone: a late event doesn't bring one back
   let unnamed = 0;
 
   function isReviewer(paneId, type) {
@@ -96,33 +105,38 @@ function createLaneSubagents(deps) {
       return names instanceof Set && names.has(type);
     } catch { return false; }
   }
-  const entry = (paneId, type) => ({ type, reviewer: isReviewer(paneId, type) });
+  const entry = (paneId, type) => ({ reviewer: isReviewer(paneId, type) });
 
   return {
-    // event: readSubagentEvent's answer. Returns false when it isn't one.
+    // event: readSubagentEvent's answer. Returns false when it isn't one, or the pane is gone.
     on(paneId, event) {
-      if (!event || !['start', 'stop', 'turn_end'].includes(event.kind)) return false;
-      if (!panes.has(paneId)) panes.set(paneId, new Map());
-      const running = panes.get(paneId);
-      if (event.kind === 'start') {
-        // A start with no readable id still counts, until the next readable turn end.
-        running.set(event.id === null ? `unnamed ${++unnamed}` : event.id, entry(paneId, event.type));
-      } else if (event.kind === 'stop') {
-        if (event.id !== null) running.delete(event.id);
-      } else if (event.running) {
-        const next = new Map(event.running.map((r) => [r.id, running.get(r.id) || entry(paneId, r.type)]));
-        panes.set(paneId, next);
+      if (closed.has(paneId) || !event || !['start', 'stop', 'turn_end'].includes(event.kind)) return false;
+      if (!panes.has(paneId)) panes.set(paneId, { agents: new Map(), fed: false, unreadable: false });
+      const p = panes.get(paneId);
+      if (event.kind === 'turn_end' ? event.running === null : event.id === null) {
+        // Something happened that can't be read. A start still counts; an end lowers nothing.
+        p.unreadable = true;
+        if (event.kind === 'start') p.agents.set(`unnamed ${++unnamed}`, entry(paneId, event.type));
+        return true;
+      }
+      p.fed = true;
+      if (event.kind === 'start') p.agents.set(event.id, entry(paneId, event.type));
+      else if (event.kind === 'stop') p.agents.delete(event.id);
+      else {
+        p.agents = new Map(event.running.map((r) => [r.id, p.agents.get(r.id) || entry(paneId, r.type)]));
+        p.unreadable = false;
       }
       return true;
     },
-    forget(paneId) { panes.delete(paneId); },
-    // The subagents running in these panes: those that count toward the 3, and the reviewers. `fed`
-    // is false when a pane has reported nothing yet, so its 0 means "not known", not "none".
+    forget(paneId) { panes.delete(paneId); closed.add(paneId); },
+    // The subagents running in these panes: those that count toward the 3, and the reviewers.
+    //   fed         false when a pane has reported nothing readable yet: its 0 means "not known"
+    //   unreadable  true when a pane's last word couldn't be read: the count may be too high
     count(paneIds) {
-      let counted = 0;
-      let reviewers = 0;
-      for (const id of paneIds) for (const a of (panes.get(id) || new Map()).values()) { if (a.reviewer) reviewers++; else counted++; }
-      return { counted, reviewers, fed: paneIds.every((id) => panes.has(id)) };
+      const all = paneIds.map((id) => panes.get(id));
+      const agents = all.flatMap((p) => (p ? [...p.agents.values()] : []));
+      const reviewers = agents.filter((a) => a.reviewer).length;
+      return { counted: agents.length - reviewers, reviewers, fed: all.every((p) => !!p && p.fed), unreadable: all.some((p) => !!p && p.unreadable) };
     },
   };
 }
