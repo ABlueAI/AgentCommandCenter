@@ -60,12 +60,19 @@ test('the old patterns\' answers on 40,000 random lines', () => {
   const alphabet = [' ', ' ', ' ', '\t', '\r', '\u2028', '\u00a0', '#', '-', ':', '·', ' · ', '[[', ']]', ']', '|', 'x', 'é', ' · [[x]]'];
   const starts = ['', '#', '## ', '- ', 'k:', D, D + 'a', '## 2026-12-08: '];
   let seed = 1052;
-  const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const rand = () => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x80000000; };
+  const lines = new Set();
   for (let n = 0; n < 40000; n++) {
     let line = starts[Math.floor(rand() * starts.length)];
     for (let i = Math.floor(rand() * 10); i > 0; i--) line += alphabet[Math.floor(rand() * alphabet.length)];
+    lines.add(line);
     sameAsOld(line);
   }
+  // Enough different lines, and enough that each old pattern read, to mean something.
+  const read = (re, ok = () => true) => [...lines].filter((l) => { const m = re.exec(l); return m && ok(m); }).length;
+  const counts = { lines: lines.size, heading: read(OLD_HEADING), bullet: read(OLD_BULLET), property: read(OLD_FIELD), rollup: read(OLD_ROLLUP), link: read(OLD_ROLLUP, (m) => m[3]), log: read(OLD_LOG) };
+  console.log(`  ${JSON.stringify(counts)}`);
+  assert.ok(counts.lines > 20000 && Object.values(counts).every((c) => c > 300), JSON.stringify(counts));
 });
 
 // The panel itself, on a made-up vault whose notes hold such lines, beside lines it must still show.
@@ -76,14 +83,16 @@ const put = (rel, text) => {
   fs.writeFileSync(f, text);
   return f;
 };
-const GAP = `${' '.repeat(50000)}a\rb`;
+// Long enough that each old pattern takes over 2 s, short enough that the cubic ones end and say so.
+const GAP = `${' '.repeat(5000)}a\rb`; // headings and decision lines
+const LONG_GAP = `${' '.repeat(200000)}a\rb`; // bullets and properties
 const PROJECT = `Mako/Projects/${knows.DEFAULT_PROJECT}`;
 put('Mako index.md', '# Mako index\n');
-put(`${PROJECT}/Decisions.md`, `${D}${GAP}\n${D}a${' '.repeat(50000)}b\n${D}Kept in the vault · [[${PROJECT}/Tasks/2026-12/n|n]]\n${D}${' · [[x'.repeat(10000)}\n`);
-put(`${PROJECT}/Tasks/2026-12/2026-12-08 n.md`, `---\nodd: ${GAP}\ntitle: Made up\n---\n# ${GAP}\n## Unsure\n- ${GAP}\n- Kept unsure line\n`);
+put(`${PROJECT}/Decisions.md`, `${D}${GAP}\n${D}a${' '.repeat(5000)}b\n${D}  \n${D}Kept in the vault · [[${PROJECT}/Tasks/2026-12/n|n]]\n`);
+put(`${PROJECT}/Tasks/2026-12/2026-12-08 n.md`, `---\nodd: ${LONG_GAP}\ntitle: Made up\n---\n# ${GAP}\n## Unsure\n- ${LONG_GAP}\n- Kept unsure line\n`);
 const log = put('../DECISIONS.md', `## 2026-12-06: ${GAP}\n## 2026-12-08: Kept in the log\n`);
 
-test('the panel reads 50,000-space lines in under 2 s and still shows the rest', () => {
+test('the panel reads lines with very long runs of spaces in under 2 s and still shows the rest', () => {
   const k = knows.createVaultKnows({
     fs, getVaultDir: () => path.join(TMP, 'vault'), getRepoDecisionsFile: () => log, now: () => new Date(2026, 11, 9, 9, 30),
   });
@@ -94,8 +103,21 @@ test('the panel reads 50,000-space lines in under 2 s and still shows the rest',
   assert.ok(ms < 2000, `took ${ms.toFixed(0)} ms`);
   const texts = o.decisions.map((x) => x.text);
   assert.ok(texts.includes('Kept in the vault') && texts.includes('Kept in the log') && texts.includes('a b'), JSON.stringify(texts).slice(0, 300));
+  assert.ok(texts.every(Boolean), 'no empty decision is shown');
   assert.deepEqual(o.sessions.map((s) => s.title), ['Made up']);
   assert.deepEqual(o.unsure.map((u) => u.text), ['Kept unsure line']);
+});
+
+test('a decision line with 10,000 link openings, or 200,000 spaces, before its link is read in under 2 s', () => {
+  const start = process.hrtime.bigint();
+  const many = knows.rollupLine(`${D}a${' · [[x'.repeat(10000)}]]`);
+  const gap = knows.rollupLine(`${D}a${' '.repeat(200000)}b${' ·'.repeat(50000)} · [[x]]`);
+  const none = knows.rollupLine(`${D}a${' · x'.repeat(50000)}]]`);
+  const ms = Number(process.hrtime.bigint() - start) / 1e6;
+  assert.ok(ms < 2000, `took ${ms.toFixed(0)} ms`);
+  assert.equal(many.text, 'a');
+  assert.equal(gap.link, '[[x]]');
+  assert.equal(none.link, '');
 });
 
 test('the note reader takes a 200,000-space property in under 2 s', () => {
