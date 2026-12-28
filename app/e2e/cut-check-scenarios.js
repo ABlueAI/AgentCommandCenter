@@ -817,7 +817,11 @@ const SCENARIOS = [
         ctx.check(`${level}: session-memory.json records the open pane (Claude, in that worktree)`,
           !!open && open.cli === 'claude' && samePath(open.worktree, repo), JSON.stringify(open || records()));
         await openView(m, 'terminals');
+        // S100 (e): this profile has no pane status, so Mako asks before it closes the agent.
+        m.acceptNext = /Close it anyway\?/;
         await m.page.click('#terminalGrid .term-pane .x, #terminalDock .term-pane .x');
+        const question = m.takeDialog();
+        ctx.check(`${level}: closing an agent whose status Mako can't see asks first`, !!question && /may still be working/.test(question.message), JSON.stringify(question));
         const closed = await waitRecord((r) => r.sessionId === sid && r.stoppedAt !== null);
         ctx.check(`${level}: closing the pane records it as closed`, !!closed && closed.stopReason === 'closed', JSON.stringify(closed || records().find((r) => r.sessionId === sid)));
       }
