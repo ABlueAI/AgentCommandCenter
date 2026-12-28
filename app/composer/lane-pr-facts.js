@@ -22,6 +22,7 @@
 // It throws, and gives no facts, when GitHub names a rate limit (the error has GitHub's `status`,
 // `headers` and `message`, so the write gate can stop everything), and when the PR changed while it was
 // read (`code` 'moved'). Facts are true for the moment they were read: read again just before acting.
+// GitHub may not count every small change (a resolved thread, an edited reply) as a change of the PR.
 //
 // Text written by people is passed on in `facts` and never put in `unread` or in an error.
 
@@ -44,9 +45,11 @@ function header(headers, name) {
 }
 function namesLimit(r) {
   if (r.status === 429) return true;
-  return r.status === 403 && (header(r.headers, 'x-ratelimit-remaining') === '0' || !!header(r.headers, 'retry-after')
-    || /rate[ -]limit|abuse/i.test(String(r.message || '')));
+  return r.status === 403 && saysLimit(r.headers, r.message);
 }
+const LIMIT_WORDS = /rate[ _-]?limit|abuse/i;
+const saysLimit = (headers, ...words) => header(headers, 'x-ratelimit-remaining') === '0' || !!header(headers, 'retry-after')
+  || words.some((w) => typeof w === 'string' && LIMIT_WORDS.test(w));
 class RateLimited extends Error {
   constructor(r) { super(r.message || 'rate limit'); Object.assign(this, { code: 'rate_limited', status: r.status, headers: r.headers }); }
 }
@@ -112,6 +115,15 @@ function isOpenFinding(t) {
   return sameLogin(last.author, CODEX);
 }
 
+// The kind of fault git named, in this file's words: its own can hold an address.
+function gitSaid(stderr) {
+  const s = String(stderr || '');
+  if (/not our ref|unadvertised object|bad object/i.test(s)) return ': GitHub no longer has one of the commits';
+  if (/authentication|could not read username|permission denied|repository not found/i.test(s)) return ': GitHub refused the sign-in';
+  if (/could not resolve|unable to access|timed out|connection/i.test(s)) return ': GitHub was not reached';
+  return '';
+}
+
 function createLanePrReader(deps) {
   const d = deps || {};
   for (const n of ['call', 'login', 'git', 'mergeOrder']) if (typeof d[n] !== 'function') throw new TypeError(`the lane PR reader needs ${n}`);
@@ -124,11 +136,16 @@ function createLanePrReader(deps) {
     return r;
   }
   async function graphql(query, variables) {
-    const { data, headers } = await get('/graphql', { query, variables });
-    // GraphQL names a rate limit, and every other fault, with a 200.
-    if (Array.isArray(data.errors) && data.errors.length) {
-      if (data.errors.some((e) => e && e.type === 'RATE_LIMITED')) throw new RateLimited({ status: 429, headers, message: 'GitHub named a rate limit' });
-      throw new Unread('GitHub answered with an error');
+    const { data, headers, message } = await get('/graphql', { query, variables });
+    // GraphQL names a rate limit, and every other fault, with a 200. Which words it uses for a limit
+    // isn't certain, so its type, its code, its message and the headers all count.
+    const errors = Array.isArray(data.errors) ? data.errors.filter(Boolean) : [];
+    if (errors.length || !data.data) {
+      if (saysLimit(headers, message, ...errors.flatMap((e) => [e.type, e.code, e.extensions && e.extensions.code, e.message]))) {
+        throw new RateLimited({ status: 429, headers, message: 'GitHub named a rate limit' });
+      }
+      const type = errors.map((e) => e.type).find((t) => /^[A-Z_]{1,40}$/.test(t));
+      need(!errors.length, `GitHub answered with an error${type ? ` (${type})` : ''}`);
     }
     need(data.data && data.data.repository, WRONG_SHAPE);
     return data.data.repository;
@@ -165,16 +182,18 @@ function createLanePrReader(deps) {
     let total = null;
     const runs = await paged(`${at}/check-runs`, (x) => { total = x.total_count; return x.check_runs; });
     need(runs.length === total, 'some of CI\'s checks are missing from GitHub\'s answer');
-    const statuses = await paged(`${at}/status`, (x) => x.statuses);
+    const statuses = await paged(`${at}/status`, (x) => { total = x.total_count; return x.statuses; });
+    need(statuses.length === total, 'some of CI\'s statuses are missing from GitHub\'s answer');
     const rules = (await paged(`/repos/${repo}/rules/branches/main`)).filter((r) => r.type === 'required_status_checks');
     const required = rules.flatMap((r) => { need(r.parameters && Array.isArray(r.parameters.required_status_checks), WRONG_SHAPE); return r.parameters.required_status_checks; });
     need(required.every((q) => q && isStr(q.context)), WRONG_SHAPE);
     // A run that has a required check's name but isn't from the app `main` names is not that check. It
     // still counts as a check that can fail.
-    const stranger = (r) => required.some((q) => q.context === r.name && q.integration_id && (!r.app || r.app.id !== q.integration_id));
+    // A status doesn't say which app it is from, so it never is.
+    const nameOf = (n, app) => (required.some((q) => q.context === n && q.integration_id && (!app || app.id !== q.integration_id)) ? `${n} (not the required app's)` : n);
     return { sha, required: [...new Set(required.map((q) => q.context))],
-      runs: runs.map((r) => ({ name: stranger(r) ? `${r.name} (another app's)` : r.name, status: r.status, conclusion: r.conclusion })),
-      statuses: statuses.map((s) => ({ context: s.context, state: s.state })) };
+      runs: runs.map((r) => ({ name: nameOf(r.name, r.app), status: r.status, conclusion: r.conclusion })),
+      statuses: statuses.map((s) => ({ context: nameOf(s.context, null), state: s.state })) };
   }
 
   // GitHub's activity list names who pushed; a commit's author line is whatever the pusher wrote.
@@ -195,11 +214,11 @@ function createLanePrReader(deps) {
 
   async function run(args) {
     let r;
-    try { r = await d.git(args); } catch { throw new Unread('git could not run'); }
+    try { r = await d.git(args); } catch (e) { throw new Unread(`git could not run${e && /^[A-Z_]{2,30}$/.test(e.code) ? ` (${e.code})` : ''}`); }
     need(r && Number.isInteger(r.status) && typeof r.stdout === 'string', 'git could not run');
     return r;
   }
-  const out = async (args) => { const r = await run(args); need(r.status === 0, `git ${args[0]} answered ${r.status}`); return r.stdout.trim(); };
+  const out = async (args) => { const r = await run(args); need(r.status === 0, `git ${args[0]} answered ${r.status}${gitSaid(r.stderr)}`); return r.stdout.trim(); };
 
   // The earlier heads whose review still counts: the head, and each before it, only merged `main` in, and
   // git makes the very same files of that merge by itself. One with a conflict isn't in the list, since
@@ -274,21 +293,31 @@ function createLanePrReader(deps) {
         .map((o) => ({ number: o.number, head_sha: o.headRefOid, author: loginOf(o.author), labels: labelsOf(o), from_this_repo: o.isCrossRepository === false })));
       // The commits themselves, by name: no branch and no FETCH_HEAD in the clone moves. When this
       // fails, the commits may still be there; if not, mergeOrder says so and compares files instead.
+      // A fork's commits are never fetched: its PR isn't the lane's, and the decision says so.
+      if (p.isCrossRepository !== false) return finish(facts, unread, p, part, headNow);
       const heads = [...new Set([main, head, ...(ready || []).filter((o) => o.from_this_repo && SHA.test(o.head_sha)).map((o) => o.head_sha)])];
       await part('git_fetch', () => out(['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--refmap=', 'origin', ...heads]));
       facts.same_content = await part('same_content', () => sameContent(head, main));
+      // mergeOrder turns a fault in reading files into an answer of its own; a rate limit must not end there.
+      let limit = null;
+      const files = async (n) => { try { return await filesOf(repo, n); } catch (e) { if (e instanceof RateLimited || namesLimit(e)) limit = e; throw e; } };
       facts.merge_order = ready && await part('merge_order', () => d.mergeOrder({ git: d.git, main, head, number: p.number, ready,
-        files: (n) => filesOf(repo, n), mergeable: { MERGEABLE: true, CONFLICTING: false }[p.mergeable] }));
-
-      // What was read belongs together only if the PR is still what it was at the start.
-      const last = await part('pr_again', headNow);
-      if (!last) facts.pr = null;
-      else if (last.p.headRefOid !== head || last.p.updatedAt !== p.updatedAt) throw Object.assign(new Error('the PR changed while it was read'), { code: 'moved' });
-      // With main as it is now, so that a main that moved meanwhile makes the merge-order check an old one.
-      else if (facts.merge_order) facts.merge_order = { ...facts.merge_order, main_sha: last.main };
-      return { facts, unread };
+        files, mergeable: { MERGEABLE: true, CONFLICTING: false }[p.mergeable] }));
+      if (limit) throw limit;
+      if (facts.merge_order && facts.merge_order.state === 'unread') unread.push({ part: 'merge_order', why: 'neither git nor the lists of changed files gave an answer' });
+      return finish(facts, unread, p, part, headNow);
     },
   };
+
+  // What was read belongs together only if the PR is still what it was at the start.
+  async function finish(facts, unread, p, part, headNow) {
+    const last = await part('pr_again', headNow);
+    if (!last) facts.pr = null;
+    else if (last.p.headRefOid !== p.headRefOid || last.p.updatedAt !== p.updatedAt) throw Object.assign(new Error('the PR changed while it was read'), { code: 'moved' });
+    // With main as it is now, so that a main that moved meanwhile makes the merge-order check an old one.
+    else if (facts.merge_order) facts.merge_order = { ...facts.merge_order, main_sha: last.main };
+    return { facts, unread };
+  }
 }
 
 module.exports = { createLanePrReader, QUERIES };

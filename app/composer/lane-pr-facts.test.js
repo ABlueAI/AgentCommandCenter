@@ -91,7 +91,7 @@ const gitIn = (cwd) => (args) => {
         return reply({ data: { repository: what === 'open' ? { items } : { on: { items } } } });
       }
       if (what.endsWith('/check-runs')) return reply({ total_count: w.runs.length, check_runs: cut(w.runs) });
-      if (what.endsWith('/status')) return reply({ statuses: cut(w.statuses) });
+      if (what.endsWith('/status')) return reply({ total_count: w.statuses.length, statuses: cut(w.statuses) });
       if (what === '/rules/branches/main') return reply(cut(w.rules));
       if (what === '/activity') return reply(w.activity);
       if (/^\/pulls\/\d+\/files$/.test(what)) return reply(cut(w.files));
@@ -152,19 +152,28 @@ const gitIn = (cwd) => (args) => {
   eq(await open(thread(false, finding, inline(AGENT, 'Fixed', 2, [edit(user('stranger'), 3)]))), 1, 'nor an agent\'s that someone else edited');
   eq(await open(thread(false, finding, { ...inline(AGENT, 'Fixed', 2), state: 'PENDING', publishedAt: null })), 1, 'nor one that was never sent');
   eq(await open(thread(false, inline(user('chatgpt-codex-connector'), 'P2', 1))), 0, 'a person with the app\'s name is not Codex');
+  r = await read((w) => { w.threads = [{ isResolved: false, comments: inside([finding], true) }]; });
+  assert(r.facts.open_findings === null && r.facts.comments === null && /longer/.test(whyOf(r, 'threads')), 'a thread that goes on is unread, never cut');
   r = await read((w) => { w.threads = [thread(false, finding, inline(BLUE, 'wait', 60))]; });
   eq(r.facts.comments.map((c) => c.author), ['chatgpt-codex-connector[bot]', 'ABlueAgent', 'ABlueAI'], 'inline comments are among the comments, by time');
   assert(r.facts.comments.some((c) => c.author === 'ABlueAI' && c.body === 'wait'), 'so Blue\'s word in a thread is seen');
 
   console.log('--- CI and the push ---');
   r = await read((w) => { w.runs.push({ name: 'App tests', status: 'completed', conclusion: 'success', app: { id: 1 } }); });
-  eq(r.facts.ci.runs.map((x) => x.name), ['App tests', 'App tests (another app\'s)'], 'a check of the same name from another app is not the required one');
+  eq(r.facts.ci.runs.map((x) => x.name), ['App tests', 'App tests (not the required app\'s)'], 'a check of the same name from another app is not the required one');
   r = await read((w) => { w.statuses = [{ context: 'x', state: 'pending' }]; w.rules = []; });
+  assert(/ref=refs%2Fheads%2Fclaude%2Flane&/.test(r.asked.find((a) => a.what === '/activity').path), 'the push is looked up on the PR\'s own branch');
   eq([r.facts.ci.statuses, r.facts.ci.required], [[{ context: 'x', state: 'pending' }], []], 'statuses are passed on, and no required check is said as none');
+  r = await read((w) => { w.statuses = [{ context: 'App tests', state: 'success' }]; });
+  eq(r.facts.ci.statuses[0].context, 'App tests (not the required app\'s)', 'nor is a status with its name');
+  r = await read((w) => { w.on = (what) => (what.endsWith('/status') ? { data: { total_count: 1, statuses: [] } } : null); });
+  assert(r.facts.ci === null && /statuses are missing/.test(whyOf(r, 'ci')), 'a short list of statuses is unread');
+  r = await read((w) => { w.activity[0].actor.login = 'stranger'; });
+  eq([r.facts.pr.author, r.facts.pr.pushed_by], ['ABlueAgent', 'stranger'], 'who pushed is not who opened it');
   r = await read((w) => { w.activity[0].after = work; });
   assert(r.facts.pr.pushed_by === null && /push of the latest head/.test(whyOf(r, 'pushed_by')), 'a head whose push isn\'t listed: the pusher is unknown');
-  r = await read((w) => { w.pr.isCrossRepository = true; });
-  assert(r.facts.pr.from_this_repo === false && r.facts.pr.pushed_by === null && !r.asked.some((a) => a.what === '/activity'), 'a fork\'s PR is said to be one, and its branch name is not looked up here');
+  r = await read((w) => { w.pr.isCrossRepository = true; }, { git: async () => { throw new Error('git was run'); } });
+  assert(r.facts.pr.from_this_repo === false && r.facts.pr.pushed_by === null && !r.asked.some((a) => a.what === '/activity') && r.facts.merge_order === null && r.facts.same_content === null && !r.unread.some((u) => /git could/.test(u.why)), 'a fork\'s PR is said to be one; its branch is not looked up here and its commits are not fetched');
 
   console.log('--- the other PRs ---');
   r = await read((w) => {
@@ -174,6 +183,12 @@ const gitIn = (cwd) => (args) => {
   });
   eq(r.given().ready, [{ number: 100, head_sha: main, author: 'dependabot[bot]', labels: ['l'], from_this_repo: true }, { number: 300, head_sha: 'f'.repeat(40), author: 'ghost', labels: [], from_this_repo: false }], 'every ready PR of both pages, drafts left out');
   eq([r.given().mergeable, await r.given().files(9), r.unread], [undefined, ['new', 'old'], []], 'GitHub\'s "unknown" is no answer, a moved file counts under both names, and a fork\'s commit is not fetched');
+  r = await read((w) => { w.files = Array.from({ length: 3000 }, (_, i) => ({ filename: `f${i}` })); });
+  let cutOff = null;
+  try { await r.given().files(7); } catch (e) { cutOff = e; }
+  assert(cutOff && /more files than GitHub lists/.test(cutOff.message), 'a list of files that GitHub may have cut is refused');
+  r = await read(undefined, { mergeOrder: async () => ({ state: 'unread', why: 'x' }) });
+  assert(whyOf(r, 'merge_order'), 'a merge-order check with no answer is named for Logs too');
   r = await read((w) => { w.on = (what) => (what === 'open' ? { status: 502, data: {} } : null); });
   assert(r.facts.merge_order === null && whyOf(r, 'ready_prs') === 'GitHub answered 502' && r.given() === null, 'unread ready PRs: no merge-order answer at all');
 
@@ -191,7 +206,14 @@ const gitIn = (cwd) => (args) => {
   gitIn(origin)(['merge', '-q', '--no-edit', 'main']); write('b.txt', 'both\n'); g('add', '-A'); g('commit', '-q', '-m', 'Merge main');
   eq(await sameAt(g('rev-parse', 'HEAD'), main4), [], 'a merge with a conflict: none, since its resolution can\'t be judged here');
   r = await read(undefined, { git: async () => { throw Object.assign(new Error('spawn'), { code: 'ENOENT' }); } });
-  assert(r.facts.same_content === null && whyOf(r, 'same_content') === 'git could not run' && whyOf(r, 'git_fetch') === 'git could not run' && r.given() !== null, 'no git: said, null, and the merge-order check still gets its turn (it has a fallback)');
+  assert(r.facts.same_content === null && whyOf(r, 'same_content') === 'git could not run (ENOENT)' && whyOf(r, 'git_fetch') === 'git could not run (ENOENT)' && r.given() !== null, 'no git: said, null, and the merge-order check still gets its turn (it has a fallback)');
+
+  r = await read((w) => { w.open.push({ ...w.open[0], number: 8, isDraft: false, headRefOid: 'e'.repeat(40) }); });
+  eq(whyOf(r, 'git_fetch'), 'git fetch answered 128: GitHub no longer has one of the commits', 'a failed fetch says what kind of fault it was');
+  for (const [stderr, says1] of [["fatal: Authentication failed for 'https://x@y/'", 'GitHub refused the sign-in'], ["fatal: unable to access 'https://x@y/': Could not resolve host", 'GitHub was not reached']]) {
+    r = await read(undefined, { git: async () => ({ status: 128, stdout: '', stderr }) });
+    eq(whyOf(r, 'git_fetch'), `git fetch answered 128: ${says1}`, `${says1}, without git's own words`);
+  }
 
   console.log('--- a part that can\'t be read ---');
   for (const [what, part, key] of [['threads', 'threads', 'open_findings'], ['comments', 'comments', 'comments'], ['reviews', 'comments', 'comments'], ['/commits/HEAD/check-runs', 'ci', 'ci'], ['/commits/HEAD/status', 'ci', 'ci'], ['/rules/branches/main', 'ci', 'ci']]) {
@@ -201,7 +223,7 @@ const gitIn = (cwd) => (args) => {
   r = await read((w) => { w.on = (x) => (x === 'threads' ? { status: 500, data: {} } : null); });
   assert(r.facts.comments === null, 'without the threads the comments are unread too: Blue\'s word may be in one');
   r = await read((w) => { w.on = (x) => (x === 'head' ? { data: { errors: [{ type: 'NOT_FOUND', message: 'words of theirs' }], data: null } } : null); });
-  assert(r.facts.pr === null && r.facts.merge_order === null && whyOf(r, 'pr') === 'GitHub answered with an error' && r.asked.length === 1, 'no PR: nothing else is asked, and GitHub\'s words aren\'t repeated');
+  assert(r.facts.pr === null && r.facts.merge_order === null && whyOf(r, 'pr') === 'GitHub answered with an error (NOT_FOUND)' && r.asked.length === 1, 'no PR: nothing else is asked, and GitHub\'s words aren\'t repeated');
   r = await read((w) => { w.on = (x) => (x === 'comments' ? { data: { errors: [{ type: 'SOMETHING' }], data: { repository: { on: { items: inside([]) } } } } } : null); });
   assert(r.facts.comments === null, 'an answer that comes with an error is not used');
   r = await read((w) => { w.on = (x) => (x === 'comments' ? Object.assign(new Error('secret words'), { code: 'no_answer' }) : null); });
@@ -215,10 +237,17 @@ const gitIn = (cwd) => (args) => {
 
   console.log('--- a rate limit, and a PR that moves ---');
   for (const [name, answer] of [['429', { status: 429, message: 'slow down' }], ['403 with none left', { status: 403, headers: new Headers({ 'x-ratelimit-remaining': '0' }) }], ['403 with a wait', { status: 403, headers: new Headers({ 'retry-after': '60' }) }],
-    ['403 that says so', { status: 403, message: 'You have exceeded a secondary rate limit' }], ['GraphQL\'s, with a 200', { data: { errors: [{ type: 'RATE_LIMITED' }] } }]]) {
+    ['403 that says so', { status: 403, message: 'You have exceeded a secondary rate limit' }], ['GraphQL\'s, with a 200', { data: { errors: [{ type: 'RATE_LIMITED' }] } }],
+    ['GraphQL\'s other type', { data: { errors: [{ type: 'RATE_LIMIT', code: 'graphql_rate_limit' }] } }], ['GraphQL\'s, in words only', { data: { errors: [{ message: 'You have exceeded a secondary rate limit' }] } }],
+    ['GraphQL\'s, in the headers only', { data: { errors: [{ message: 'x' }] }, headers: new Headers({ 'x-ratelimit-remaining': '0' }) }], ['a 200 with a message alone', { data: { message: 'm' }, message: 'secondary rate limit' }]]) {
     r = await read((w) => { w.on = (x) => (x === 'comments' ? { data: {}, ...answer } : null); });
     assert(r.threw && [403, 429].includes(r.threw.status) && r.threw.headers && r.asked[r.asked.length - 1].what === 'comments', `a rate limit (${name}) ends the read at once`);
   }
+  // As lane-pr-ready.js's mergeOrder does when git can't run: it catches whatever `files` throws.
+  r = await read((w) => { w.on = (x) => (x === '/pulls/9/files' ? { status: 429, data: {} } : null); }, { mergeOrder: async (i) => { try { await i.files(9); } catch { /* its own answer */ } return { state: 'unread', why: 'x' }; } });
+  assert(r.threw && r.threw.status === 429 && r.asked[r.asked.length - 1].what === '/pulls/9/files', 'one met inside the merge-order check ends the read too, with no call after it');
+  r = await read((w) => { w.on = (x) => (x === 'comments' ? { data: { data: { repository: { on: { items: inside([]) } } } }, headers: new Headers({ 'x-ratelimit-remaining': '0' }) } : null); });
+  assert(!r.threw && r.facts.comments.length === 0, 'a good answer that used up the last call is still an answer');
   r = await read(undefined, { login: async () => { throw Object.assign(new Error('x'), { status: 429, headers: null }); } });
   assert(r.threw && r.threw.status === 429 && r.asked.length === 0, 'one named to the account\'s read does too');
   r = await read((w) => { w.on = (x) => (x === 'comments' ? { status: 403, message: 'Resource not accessible', data: {} } : null); });
@@ -242,6 +271,6 @@ const gitIn = (cwd) => (args) => {
   assert(threw instanceof TypeError, 'a reader without its parts is refused');
 })().catch((e) => { process.stderr.write(`  ✗ FAIL: ${e.stack}\n`); failed += 1; }).finally(() => {
   try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch (e) { process.stderr.write(`could not remove ${root}: ${e.code}\n`); }
-  console.log(`\n${passed} passed, ${failed} failed`);
+  console.log(`\nlane-pr-facts: ${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 });
