@@ -13,24 +13,24 @@
 //
 //   const s = createLaneSignals({ fs, fileFor, core, readUsage, onProblem, now });
 //   s.start(paneId)  just before a lane's pane starts: removes a file left by an earlier run under the
-//                    same pane id. Throws when it can't, so old failures never count for a new lane.
+//                    same pane id. Throws when it can't, or when the folder is missing.
 //   s.read(paneId)   feeds the lines added since the last read, in order. Call it on the watch's timer,
 //                    and before the core hears a new state of that pane, so a usage stop is counted
-//                    for the turn it ended and not for the next one.
+//                    for the turn it ended and not for the next one. A pane that wasn't started, or was
+//                    forgotten, is never read.
 //   s.forget(paneId) the pane is gone.
 //
 // deps: fileFor(paneId) the lane's file or null; core.onToolResult(paneId, ok) and
 // core.onUsageLimit(paneId, when) (dispatch-server.js); readUsage() what the usage panel reads
-// ({ ok, fiveHour, sevenDay }); onProblem(paneId, text) one plain line for Blue.
+// ({ ok, reason, fiveHour, sevenDay }); onProblem(paneId, text) one plain line for Blue.
 //
-// The reset time isn't in the hook's payload. It comes from the usage panel's figures, by the control
-// room's own rule (stall-watch.js usageResetMs: a window that is full and not yet reset). When no
-// window is full, or the figures can't be read, the core still hears of the stop, without a time: it
-// says so to Blue and doesn't count the turn against the worker.
-//
-// The worker can write to this file too. All it can reach that way is these warnings: nothing here
-// starts, stops, types or allows anything.
+// A USAGE STOP counts only when the usage panel's own figures agree: a window that is full and not yet
+// reset (stall-watch.js usageResetMs, the control room's rule), which also gives the time, since the
+// hook's payload has none. The core then doesn't charge the turn to the worker. The worker can write to
+// this file, so its word alone must never do that: with no full window Blue is told a rate limit
+// stopped the turn and why no time is known, and the core hears nothing.
 
+const path = require('path');
 const { laneReceiptLaunch, receiptFileFor } = require('./lane-receipt');
 const { FILE_ENV, LINE_VERSION, EVENTS, FILE_MAX_BYTES, isSignalFile } = require('./signal-hook');
 const { usageResetMs } = require('../renderer/stall-watch');
@@ -92,12 +92,8 @@ function createLaneSignals(deps) {
   for (const n of ['fileFor', 'readUsage', 'onProblem']) if (typeof d[n] !== 'function') throw new TypeError(`lane signals need ${n}`);
   for (const n of ['onToolResult', 'onUsageLimit']) if (!d.core || typeof d.core[n] !== 'function') throw new TypeError(`lane signals need core.${n}`);
   const now = typeof d.now === 'function' ? d.now : () => Date.now();
-  const panes = new Map(); // paneId -> { offset, told }
+  const panes = new Map(); // paneId -> { offset, told }, for started panes only
 
-  const pane = (paneId) => {
-    if (!panes.has(paneId)) panes.set(paneId, { offset: 0, told: new Set() });
-    return panes.get(paneId);
-  };
   // Once per kind and pane: a file that stays unreadable must not say so every five seconds.
   const tell = (paneId, p, kind, text) => {
     if (p.told.has(kind)) return;
@@ -106,34 +102,59 @@ function createLaneSignals(deps) {
   };
   const codeOf = (e) => (e && typeof e.code === 'string' && /^[A-Z_]{2,40}$/.test(e.code) ? e.code : 'error');
 
+  // { ms } or { why }, never a guess.
   function resetTime() {
     let usage;
-    try { usage = d.readUsage(); } catch { return NaN; }
-    const ms = usage && usage.ok === true ? usageResetMs(usage, now()) : null;
-    return ms === null ? NaN : ms;
+    try { usage = d.readUsage(); } catch (e) { return { why: `the usage figures can't be read (${codeOf(e)})` }; }
+    if (!usage || usage.ok !== true) {
+      const reason = usage && typeof usage.reason === 'string' && /^[a-z][a-z0-9-]{0,60}$/.test(usage.reason) ? usage.reason : 'no answer';
+      return { why: `the usage figures can't be read (${reason})` };
+    }
+    if (!usage.fiveHour && !usage.sevenDay) return { why: 'Mako has no usage figures yet' };
+    const ms = usageResetMs(usage, now());
+    return ms === null ? { why: 'the usage panel shows no full limit' } : { ms };
+  }
+
+  function usageStop(paneId, p) {
+    const r = resetTime();
+    if (r.ms !== undefined) d.core.onUsageLimit(paneId, new Date(r.ms));
+    else tell(paneId, p, 'no-reset', `a rate limit stopped its turn, and when it ends is not known: ${r.why}`);
   }
 
   function start(paneId) {
     panes.delete(paneId);
     const file = d.fileFor(paneId);
     if (!isSignalFile(file)) throw new Error('lane signals: this pane has no signal file');
+    d.fs.statSync(path.dirname(file)); // a missing folder: the hook could never write
     try { d.fs.unlinkSync(file); } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }
+    panes.set(paneId, { offset: 0, told: new Set() });
   }
 
-  // Returns how many lines were fed.
+  function missing(paneId, p, file) {
+    if (p.offset > 0) {
+      p.offset = 0;
+      tell(paneId, p, 'gone', 'its list of tool calls was deleted, which Mako never does; counting starts again with the next call');
+      return;
+    }
+    try { d.fs.statSync(path.dirname(file)); } catch (e) {
+      tell(paneId, p, 'no-folder', `the folder for its tool calls can't be read (${codeOf(e)}), so failed tries and usage stops go unnoticed`);
+    }
+  }
+
+  // Returns how many lines were taken.
   function read(paneId) {
-    const file = d.fileFor(paneId);
+    const p = panes.get(paneId);
+    const file = p ? d.fileFor(paneId) : null;
     if (!isSignalFile(file)) return 0;
-    const p = pane(paneId);
     let bytes;
     try {
       const { size } = d.fs.statSync(file);
       if (size === p.offset) return 0;
-      if (size > 2 * FILE_MAX_BYTES) { tell(paneId, p, 'full', 'its list of tool calls is far larger than Mako writes, so failed tries are no longer counted for this lane'); return 0; }
+      if (size > 3 * FILE_MAX_BYTES) { tell(paneId, p, 'huge', 'its list of tool calls is far larger than Mako writes, so failed tries and usage stops go unnoticed for this lane'); return 0; }
       bytes = d.fs.readFileSync(file);
     } catch (e) {
-      if (e && e.code === 'ENOENT') return 0; // no tool call has ended yet
-      tell(paneId, p, 'unreadable', `its tool calls can't be read (${codeOf(e)}), so failed tries aren't counted until they can`);
+      if (e && e.code === 'ENOENT') missing(paneId, p, file); // or simply: no tool call has ended yet
+      else tell(paneId, p, 'unreadable', `its tool calls can't be read (${codeOf(e)}), so failed tries and usage stops go unnoticed until they can`);
       return 0;
     }
     p.told.delete('unreadable');
@@ -141,21 +162,23 @@ function createLaneSignals(deps) {
       tell(paneId, p, 'shorter', 'its list of tool calls got shorter, which Mako never does; counting goes on from its start');
       p.offset = 0;
     }
-    // A line still being written waits for the next read.
-    const end = bytes.lastIndexOf(10) + 1;
-    if (end <= p.offset) return 0;
-    const lines = bytes.toString('utf8', p.offset, end).split('\n').slice(0, -1);
-    p.offset = end; // before feeding: a throw from the core must not feed the same lines twice
-    let fed = 0;
-    for (const line of lines) {
-      const event = eventOf(line);
-      if (event === null) { tell(paneId, p, 'bad-line', 'its list of tool calls holds a line Mako didn\'t write; that line was skipped'); continue; }
-      if (event === 'usage_stop') d.core.onUsageLimit(paneId, new Date(resetTime()));
-      else d.core.onToolResult(paneId, event === 'tool_ok');
-      fed += 1;
-    }
     if (bytes.length >= FILE_MAX_BYTES) tell(paneId, p, 'full', 'it has made more tool calls than Mako counts, so failed tries are no longer counted for this lane');
-    return fed;
+    let taken = 0;
+    let stopped = false;
+    // A line still being written has no end yet: it waits for the next read.
+    for (let end = bytes.indexOf(10, p.offset); end !== -1; end = bytes.indexOf(10, p.offset)) {
+      const event = eventOf(bytes.toString('utf8', p.offset, end));
+      p.offset = end + 1; // before feeding: a line whose feed throws is not fed again, and the next ones are
+      if (event === null) { tell(paneId, p, 'bad-line', 'its list of tool calls holds a line Mako didn\'t write; that line was skipped'); continue; }
+      taken += 1;
+      if (event === 'usage_stop') {
+        if (!stopped) { stopped = true; usageStop(paneId, p); } // the figures are read once a read
+        continue;
+      }
+      if (event === 'tool_ok') p.told.delete('no-reset'); // it works again: a later stop is news
+      d.core.onToolResult(paneId, event === 'tool_ok');
+    }
+    return taken;
   }
 
   return Object.freeze({ start, read, forget: (paneId) => { panes.delete(paneId); } });

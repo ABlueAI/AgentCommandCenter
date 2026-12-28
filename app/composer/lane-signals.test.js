@@ -43,6 +43,7 @@ function rig(paneId, usage) {
     onProblem: (p, text) => problems.push(text),
   });
   r.s = r.make();
+  r.s.start(paneId);
   r.add = (...events) => fs.appendFileSync(file, events.map((e) => (hook.EVENTS.includes(e) ? hook.lineFor(e) : e)).join(''));
   return r;
 }
@@ -78,7 +79,26 @@ function rig(paneId, usage) {
       const full = signalFileFor(dir, 'pty3');
       fs.writeFileSync(full, 'x'.repeat(hook.FILE_MAX_BYTES));
       run(full, 'tool_ok', '{}');
-      eq(fs.statSync(full).size, hook.FILE_MAX_BYTES, 'a full file grows no further');
+      eq(fs.statSync(full).size, hook.FILE_MAX_BYTES, 'a full file takes no more tool calls');
+      run(full, 'usage_stop', '{}');
+      assert(fs.readFileSync(full, 'utf8').endsWith(hook.lineFor('usage_stop')), 'but still takes a usage stop');
+      // Input that is never closed: each word is written, and the hook ends by itself.
+      const h = signalFileFor(dir, 'pty31');
+      const codes = await Promise.all(['tool_ok', 'tool_failed'].map((e) => new Promise((done, bad) => {
+        const c = spawn(process.execPath, [HOOK, e], { env: { ...process.env, [hook.FILE_ENV]: h } });
+        let said = '';
+        c.stdout.on('data', (x) => { said += x; }); c.stderr.on('data', (x) => { said += x; });
+        const guard = setTimeout(() => c.kill(), 20000);
+        c.on('error', bad); c.on('exit', (code) => { clearTimeout(guard); done([code, said]); });
+      })));
+      eq([codes, fs.readFileSync(h, 'utf8').trim().split('\n').map((l) => JSON.parse(l).e).sort()], [[[0, ''], [0, '']], ['tool_failed', 'tool_ok']], 'input left open loses no call');
+      const held = (code, times) => {
+        let n = 0, wrote = 0;
+        const f2 = { statSync: () => ({ size: 0 }), appendFileSync: () => { n++; if (n <= times) throw Object.assign(new Error('x'), { code }); wrote++; } };
+        try { hook.addLine(f2, 'x', 'tool_ok', { sleep() {} }); } catch { /* counted below */ }
+        return [n, wrote];
+      };
+      eq([held('EBUSY', 3), held('EPERM', 99), held('ENOSPC', 99)], [[4, 1], [5, 0], [1, 0]], 'a file Windows holds is tried again, five times at most; another fault is not');
     }
 
     console.log('the launch');
@@ -137,19 +157,43 @@ function rig(paneId, usage) {
       r.s.read('pty6');
       eq(r.signals.map((x) => [x.type, x.label]), [['waiting_for_reset', 'waiting for reset at 14:00']], 'the full window\'s reset time, and no "failed tries" while it waits');
       const cases = [
-        ['no window is full', { ok: true, fiveHour: { usedPercentage: 99, resetsAt: at(2) }, sevenDay: { usedPercentage: 40, resetsAt: at(90) } }],
-        ['the window has already reset', { ok: true, fiveHour: { usedPercentage: 100, resetsAt: at(-1) } }],
-        ['the figures were never set up', { ok: true, state: 'not-set-up' }],
-        ['the figures are refused', { ok: false, reason: 'x', fiveHour: { usedPercentage: 100, resetsAt: at(2) } }],
-        ['there is no answer', null],
-        ['the read throws', new Error('x')],
+        ['no window is full', { ok: true, fiveHour: { usedPercentage: 99, resetsAt: at(2) }, sevenDay: { usedPercentage: 40, resetsAt: at(90) } }, 'the usage panel shows no full limit'],
+        ['the window has already reset', { ok: true, fiveHour: { usedPercentage: 100, resetsAt: at(-1) } }, 'the usage panel shows no full limit'],
+        ['the figures were never set up', { ok: true, state: 'not-set-up' }, 'Mako has no usage figures yet'],
+        ['the figures are refused', { ok: false, reason: 'usage-file-unreadable', fiveHour: { usedPercentage: 100, resetsAt: at(2) } }, 'the usage figures can\'t be read (usage-file-unreadable)'],
+        ['a reason that isn\'t a plain word', { ok: false, reason: 'C:\\secret path' }, 'the usage figures can\'t be read (no answer)'],
+        ['there is no answer', null, 'the usage figures can\'t be read (no answer)'],
+        ['the read throws', Object.assign(new Error('secret'), { code: 'EBUSY' }), 'the usage figures can\'t be read (EBUSY)'],
       ];
-      cases.forEach(([name, usage], i) => {
+      cases.forEach(([name, usage, why], i) => {
         const q = rig(`pty7${i}`, usage);
+        q.add('usage_stop', 'usage_stop');
+        q.s.read(`pty7${i}`);
         q.add('usage_stop');
         q.s.read(`pty7${i}`);
-        eq(q.signals.map((x) => x.warnings), [['a usage stop came with no readable reset time']], `${name}: Blue is told there is no time, never a made-up one`);
+        eq([q.signals, q.problems], [[], [`a rate limit stopped its turn, and when it ends is not known: ${why}`]], `${name}: Blue is told why, once, and never a made-up time`);
       });
+      const again = rig('pty79', cases[0][1]);
+      again.add('usage_stop'); again.s.read('pty79');
+      again.add('tool_ok', 'usage_stop'); again.s.read('pty79');
+      eq(again.problems.length, 2, 'a stop after the worker went on is said again');
+      // The worker can write a usage stop itself. Its turn must still count unless the panel agrees.
+      for (const [name, usage, failures] of [['no full window: a failed turn still counts', cases[0][1], 1], ['a full window: it does not', full, 0]]) {
+        const id = `pty8${failures}`;
+        const q = rig(id, usage);
+        q.watch.onBriefSent(id, new Date(NOW));
+        q.watch.onState(id, 'working');
+        q.add('usage_stop');
+        q.s.read(id);
+        q.watch.onReceipt(id, { state: 'ok', receipt: { outcome: 'failed' } });
+        eq(q.watch.failuresOf(id), failures, name);
+      }
+      let reads = 0;
+      const many = rig('pty78', full);
+      const s2 = createLaneSignals({ fs, fileFor: () => many.file, now: () => NOW, readUsage: () => { reads++; return full; }, core: { onToolResult() {}, onUsageLimit() {} }, onProblem() {} });
+      s2.start('pty78');
+      many.add(...Array(500).fill('usage_stop'));
+      eq([s2.read('pty78'), reads], [500, 1], 'however many stops it holds, one read reads the usage figures once');
     }
 
     console.log('faults are said once');
@@ -164,8 +208,13 @@ function rig(paneId, usage) {
       assert(r.problems.length === 2 && /EBUSY/.test(r.problems[1]) && !/secret/.test(r.problems[1]), 'a busy file is said once, with its code only');
       r.fsx = fs;
       eq(r.s.read('pty8'), 1, 'and its line is fed when it can be read');
+      r.add('tool_ok');
+      r.fsx = { ...fs, readFileSync: busy };
+      r.s.read('pty8');
+      r.fsx = fs;
+      eq([r.s.read('pty8'), r.problems.length], [1, 3], 'busy again later: said again');
       fs.writeFileSync(r.file, hook.lineFor('tool_ok'));
-      eq([r.s.read('pty8'), r.problems.length], [1, 3], 'a file that got shorter is said and read from its start');
+      eq([r.s.read('pty8'), r.problems.length], [1, 4], 'a file that got shorter is said and read from its start');
       const before = r.s.read('pty8');
       r.s.start('pty8');
       assert(before === 0 && !fs.existsSync(r.file), 'start removes an earlier run\'s file');
@@ -176,11 +225,41 @@ function rig(paneId, usage) {
       throws(() => r.s.start('pty8'), /./, 'a file that can\'t be removed refuses the start');
       throws(() => r.s.start('pty9'), /no signal file/, 'a pane that is no lane can\'t be started');
       r.fsx = fs;
+      r.s.start('pty8');
       fs.writeFileSync(r.file, hook.lineFor('tool_ok').repeat(Math.ceil(hook.FILE_MAX_BYTES / hook.lineFor('tool_ok').length)));
-      r.s.forget('pty8');
       const n = r.problems.length;
       r.s.read('pty8'); r.s.read('pty8');
       assert(r.problems.length === n + 1 && /more tool calls than Mako counts/.test(r.problems[n]), 'a full file is said once');
+      r.s.forget('pty8');
+      r.add('tool_failed');
+      eq(r.s.read('pty8'), 0, 'a forgotten pane is not read, so its old failures never come back');
+
+      const g = rig('pty90', { ok: true });
+      g.add('tool_ok'); g.s.read('pty90');
+      fs.unlinkSync(g.file);
+      g.s.read('pty90'); g.s.read('pty90');
+      assert(g.problems.length === 1 && /was deleted/.test(g.problems[0]), 'a deleted file is said once');
+      g.add('tool_failed', 'tool_failed');
+      eq(g.s.read('pty90'), 2, 'and the new one is read from its first line');
+      let opened = 0;
+      g.fsx = { ...fs, statSync: () => ({ size: 3 * hook.FILE_MAX_BYTES + 1 }), readFileSync: () => { opened++; return Buffer.alloc(0); } };
+      eq([g.s.read('pty90'), g.s.read('pty90'), opened, g.problems.length], [0, 0, 0, 2], 'a file far too large is never opened, and said once');
+
+      const none = () => { throw Object.assign(new Error('x'), { code: 'ENOENT' }); };
+      const m = rig('pty91', { ok: true });
+      m.fsx = { ...fs, statSync: none };
+      m.s.read('pty91'); m.s.read('pty91');
+      assert(m.problems.length === 1 && /folder/.test(m.problems[0]), 'a missing folder is said once, not taken for "no calls yet"');
+      throws(() => m.s.start('pty91'), /./, 'and refuses the next start');
+
+      const t = rig('pty92', { ok: true });
+      const fed = [];
+      const s3 = createLaneSignals({ fs, fileFor: () => t.file, readUsage: () => null, onProblem() {}, core: { onUsageLimit() {}, onToolResult: (x, ok) => { fed.push(ok); if (fed.length === 1) throw new Error('core'); } } });
+      s3.start('pty92');
+      t.add('tool_failed', 'tool_ok');
+      throws(() => s3.read('pty92'), /core/, 'a fault in the core reaches the caller');
+      s3.read('pty92');
+      eq(fed, [false, true], 'its line is not fed twice, and the next one is not lost');
       for (const n2 of ['fs', 'fileFor', 'readUsage', 'onProblem', 'core']) {
         throws(() => createLaneSignals({ fs, fileFor() {}, readUsage() {}, onProblem() {}, core: { onToolResult() {}, onUsageLimit() {} }, [n2]: undefined }), /lane signals need/, `it is not built without ${n2}`);
       }

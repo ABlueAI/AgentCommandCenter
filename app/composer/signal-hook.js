@@ -16,7 +16,8 @@
 // and nothing of the payload is kept. Adding a line needs no lock, so calls that end together all count.
 //
 // EXIT CODE: always 0 with nothing printed, as receipt-hook.js: a hook's output lands in the worker's
-// transcript. A line that can't be written is a missed warning; it stops and allows nothing.
+// transcript. It can stop and allow nothing. A line that is lost can cost a warning, or give a false
+// one, so it is written as early as it can be, and tried again while Windows holds the file.
 
 const path = require('path');
 
@@ -25,7 +26,10 @@ const LINE_VERSION = 1;
 const EVENTS = Object.freeze(['tool_ok', 'tool_failed', 'usage_stop']);
 const FILE_MAX_BYTES = 1024 * 1024; // about 40,000 calls; lane-signals.js tells Blue when it is reached
 const STDIN_LIMIT_BYTES = 1024 * 1024;
-const TOTAL_BUDGET_MS = 2000;
+const INPUT_BUDGET_MS = 2000;
+const RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const WRITE_TRIES = 5;
+const WRITE_WAIT_MS = 50;
 const FILE_RE = /[\\/]mako-receipts[\\/][a-z0-9][a-z0-9_-]{0,63}\.signals\.jsonl$/;
 
 function isSignalFile(p) {
@@ -40,12 +44,23 @@ function wasInterrupt(payloadText) {
   try { return JSON.parse(payloadText).is_interrupt === true; } catch { return false; }
 }
 
-function addLine(fs, file, event) {
-  let size = 0;
-  try { size = fs.statSync(file).size; } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }
-  if (size >= FILE_MAX_BYTES) return false;
-  fs.appendFileSync(file, lineFor(event), { encoding: 'utf8', mode: 0o600 });
-  return true;
+// opts (for the tests): sleep(ms).
+function addLine(fs, file, event, opts) {
+  const sleep = opts && opts.sleep ? opts.sleep : (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  // A usage stop is rare and matters most, so it still goes into a file full of tool calls.
+  const max = event === 'usage_stop' ? FILE_MAX_BYTES * 2 : FILE_MAX_BYTES;
+  for (let i = 1; ; i++) {
+    try {
+      let size = 0;
+      try { size = fs.statSync(file).size; } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }
+      if (size >= max) return false;
+      fs.appendFileSync(file, lineFor(event), { encoding: 'utf8', mode: 0o600 });
+      return true;
+    } catch (e) {
+      if (i >= WRITE_TRIES || !e || !RETRY_CODES.has(e.code)) throw e;
+      sleep(WRITE_WAIT_MS);
+    }
+  }
 }
 
 function main() {
@@ -54,18 +69,26 @@ function main() {
   const file = process.env[FILE_ENV];
   // Not a lane worker's pane, or a wrong word: read nothing, write nothing.
   if (!EVENTS.includes(event) || !isSignalFile(file)) return;
-  const watchdog = setTimeout(() => process.exit(0), TOTAL_BUDGET_MS);
-  watchdog.unref();
-  let chunks = [];
+  let written = false;
+  const write = () => {
+    if (written) return;
+    written = true;
+    try { addLine(require('fs'), file, event); } catch { /* see EXIT CODE above */ }
+  };
+  // Only a failed call needs its payload (is_interrupt); the others are written at once.
+  if (event !== 'tool_failed') write();
+  const chunks = [];
   let total = 0;
-  process.stdin.on('error', () => {});
+  // Input that stays open or breaks: the call still failed.
+  setTimeout(() => { write(); process.exit(0); }, INPUT_BUDGET_MS).unref();
+  process.stdin.on('error', write);
   process.stdin.on('data', (c) => {
     total += c.length;
-    if (event === 'tool_failed' && total <= STDIN_LIMIT_BYTES) chunks.push(c); else chunks = [];
+    if (event === 'tool_failed' && total <= STDIN_LIMIT_BYTES) chunks.push(c);
   });
   process.stdin.on('end', () => {
     if (event === 'tool_failed' && wasInterrupt(Buffer.concat(chunks).toString('utf8'))) return;
-    try { addLine(require('fs'), file, event); } catch { /* see EXIT CODE above */ }
+    write();
   });
 }
 
