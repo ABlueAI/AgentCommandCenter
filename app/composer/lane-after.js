@@ -21,19 +21,26 @@
 //   blocked  failed, no receipt, unreadable, a mismatch, held or stopped: "not started: <reason>". It
 //            is read again, so a retry that ends done frees the lane
 // A receipt read runs the claim check and LLM Guard, so a verdict is kept for the turn it was read in:
-// a done one until the pane's state changes, any other for REREAD_MS.
+// a done one until the pane's state changes, any other for REREAD_MS. A mismatch found once in a turn
+// is lifted in that turn only by a check that matches, never by one that could not check. Held, stopped
+// and the turn itself are looked at again right before the start.
 // Reasons are fixed text and lane ids, never a worker's words.
 //
 // deps:
 //   panes()             the core's snapshot().panes: [{ pane_id, caller_id, plan_id, lane_id }]
 //   status(pane_id)     the adapter's status: { state, since }
 //   receipt(pane_id)    the adapter's receipt answer. Read here, not through read_receipt, so nothing
-//                       reaches the Composer's turn
-//   laneHeld(pane_id)   the core's: why the lane is held for Blue, or null
+//                       reaches the Composer's turn. Its claim check may take minutes (git, GitHub): the
+//                       lane says so and the other lanes go on; it is never read twice at once
+//   laneHeld(pane_id)   the core's: why the lane is held for Blue, or null. The core sets it when it counts
+//                       the turn itself, so the wiring calls tick() after the core's own tickWatch()
 //   isPaused()          the core's; a throw counts as paused
 //   start(caller_id, { plan_id, lane_id })   core.handle(caller_id, 'start_pane', ...)
 //   tell(event)         { type: 'lane_after', ...one view() entry }, only when it changed; a started one
-//                       also has pane_id, and not_checked: the lanes whose claims nothing cross-checked
+//                       also has pane_id, and not_checked: the lanes whose claims nothing cross-checked.
+//                       And { type: 'warning', pane_id, warnings } from a receipt read. Throws when it
+//                       did not arrive: it is told again at the next tick
+//   log(line)           Logs: a caught error, with what was being done
 //   now()               ms
 
 const { sliceWhole } = require('../slice-whole');
@@ -41,9 +48,13 @@ const { RECEIPT_GRACE_MS } = require('./lane-watch');
 
 const RETRY_MS = 5 * 60 * 1000;
 const REREAD_MS = 60 * 1000;
-const READ_LIMIT_MS = 10 * 1000; // a status or receipt with no answer by then counts as unreadable
-// Refusals only Blue's own act can lift: tried again after it, never on the timer.
-const NEEDS_BLUE = new Set(['tier_needs_start', 'tier_needs_phrase', 'untrusted_needs_blue', 'runtime_mode_escalation_denied', 'model_needs_ask', 'phrase_check_unavailable']);
+const READ_LIMIT_MS = 10 * 1000; // a status with no answer by then counts as unreadable; a receipt goes on being read
+const START_SLOW_MS = 60 * 1000; // a start that takes longer no longer holds the other lanes
+// Refusals the core makes before any launch, which can pass by themselves: tried again when a pane opens
+// or closes, and every RETRY_MS. Any other, a failed launch or a fault included, waits for Blue: after
+// a failed launch a pane may be running that Mako doesn't know of, so it is never tried again unasked.
+const PASSING = new Set(['agent_cap_reached', 'build_mode_limit', 'build_mode_unreadable', 'lane_conflict', 'runtime_mode_escalation_denied']);
+const NEEDS_BLUE = new Set(['tier_needs_start', 'tier_needs_phrase', 'untrusted_needs_blue', 'runtime_mode_escalation_denied', 'model_needs_ask', 'phrase_check_unavailable', 'launcher_guard_denied']);
 const MAX_PLANS = 200;
 
 // What the card says on every such lane until a lane can start from another's branch (PR #1025).
@@ -51,27 +62,42 @@ const noteFor = (after) => `It starts without the work of ${after.join(', ')}: t
 
 function createLaneAfter(deps) {
   const d = deps || {};
-  for (const n of ['panes', 'status', 'receipt', 'laneHeld', 'isPaused', 'start', 'tell', 'now']) {
+  for (const n of ['panes', 'status', 'receipt', 'laneHeld', 'isPaused', 'start', 'tell', 'log', 'now']) {
     if (typeof d[n] !== 'function') throw new TypeError(`lane-after needs ${n}`);
   }
+  const readLimitMs = Number.isInteger(d.readLimitMs) ? d.readLimitMs : READ_LIMIT_MS;
+  const startSlowMs = Number.isInteger(d.startSlowMs) ? d.startSlowMs : START_SLOW_MS;
   const plans = new Map(); // plan_id -> { caller_id, waiting: Map(lane_id -> entry) }
   const stopped = new Set(); // pane ids stopped for writing outside their files
   const endedAt = new Map(); // pane_id -> when its turn was first seen ended without a receipt
+  const reading = new Map(); // pane_id -> { turn, p }: a receipt read under way
   const verdicts = new Map(); // pane_id -> { turn, at, v }: the last receipt judged
-  const limitMs = Number.isInteger(d.readLimitMs) ? d.readLimitMs : READ_LIMIT_MS;
-  function timed(call) {
+
+  const fault = (what, e) => { try { d.log(`[composer] lane-after: ${what} (${sliceWhole(String((e && (e.stack || e.message)) || e), 400)})`); } catch { /* the reason on the card still says it */ } };
+  function delay(ms) {
     let timer;
-    const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('no answer in time')), limitMs); });
-    return Promise.race([Promise.resolve().then(call), late]).finally(() => clearTimeout(timer));
+    return { done: new Promise((res) => { timer = setTimeout(res, ms, 'slow'); }), clear: () => clearTimeout(timer) };
+  }
+  async function timed(call) {
+    const t = delay(readLimitMs);
+    try {
+      const r = await Promise.race([Promise.resolve().then(call).then((value) => ({ value })), t.done]);
+      if (r === 'slow') throw Object.assign(new Error(`no answer in ${readLimitMs} ms`), { slow: true });
+      return r.value;
+    } finally { t.clear(); }
   }
 
   const viewOf = (planId, p, e) => ({ caller_id: p.caller_id, plan_id: planId, lane_id: e.lane_id, state: e.state, reason: e.reason, note: e.note });
 
+  function send(e) {
+    try { d.tell(e.untold); e.untold = null; } catch (err) { fault('a change could not be shown', err); }
+  }
   function set(planId, p, e, state, reason, extra) {
     if (e.state === state && e.reason === reason) return;
     e.state = state;
     e.reason = reason;
-    try { d.tell({ type: 'lane_after', ...viewOf(planId, p, e), ...(extra || {}) }); } catch { /* view() still holds it */ }
+    e.untold = { type: 'lane_after', ...viewOf(planId, p, e), ...(extra || {}) };
+    send(e);
   }
 
   function onEvent(ev) {
@@ -82,13 +108,21 @@ function createLaneAfter(deps) {
         if (!Array.isArray(l.after) || !l.after.length) continue;
         const after = [...new Set(l.after)];
         // proposed: nothing starts a plan whose first lane was never started, so nothing is said yet.
-        waiting.set(l.lane_id, { lane_id: l.lane_id, after, note: noteFor(after), state: 'proposed', reason: null, tried: null, blue: 0 });
+        waiting.set(l.lane_id, { lane_id: l.lane_id, after, note: noteFor(after), state: 'proposed', reason: null, tried: null, blue: 0, untold: null, starting: false });
       }
       if (waiting.size) plans.set(ev.plan_id, { caller_id: ev.caller_id, waiting });
-      while (plans.size > MAX_PLANS) plans.delete(plans.keys().next().value);
+      while (plans.size > MAX_PLANS) drop();
     } else if (ev.type === 'approved' && Array.isArray(ev.lanes)) {
       for (const id of ev.lanes) poke(ev.plan_id, id);
     } else if (ev.type === 'lane_stopped') stopped.add(ev.pane_id);
+  }
+
+  // Too many plans: the oldest one nobody started goes first; one that runs goes only with a word.
+  function drop() {
+    const all = [...plans];
+    const [id, p] = all.find(([, x]) => [...x.waiting.values()].every((e) => e.state === 'proposed')) || all[0];
+    for (const e of p.waiting.values()) if (e.state !== 'proposed') set(id, p, e, 'not_started', 'not started: Mako has too many plans open and no longer follows this one');
+    plans.delete(id);
   }
 
   function poke(planId, laneId) {
@@ -97,28 +131,50 @@ function createLaneAfter(deps) {
     if (e) e.blue += 1;
   }
 
-  // -> { is: 'done' | 'not_yet' | 'blocked', why }
+  const turnOf = (st) => (st.state === 'gone' ? 'gone' : `${st.state}|${st.since}`); // a closed pane has no `since` of its own
+  const flagged = (laneId, id) => (stopped.has(id) ? `${laneId} was stopped for writing outside its files` : d.laneHeld(id) ? `${laneId} is held for you` : null);
+  const not = (is, why) => ({ is, why });
+
+  // -> { is: 'done' | 'not_yet' | 'blocked', why }; a done one also has pane, turn, lane and checked
   async function judge(laneId, pane) {
-    const not = (is, why) => ({ is, why });
     if (!pane) return not('not_yet', `${laneId} has not started`);
     const id = pane.pane_id;
-    if (stopped.has(id)) return not('blocked', `${laneId} was stopped for writing outside its files`);
-    if (d.laneHeld(id)) return not('blocked', `${laneId} is held for you`);
-    let state = 'unknown';
-    let since;
-    try { ({ state, since } = await timed(() => d.status(id))); } catch { /* unknown */ }
-    if (state !== 'turn_ended' && state !== 'gone') { endedAt.delete(id); verdicts.delete(id); return not('not_yet', state === 'unknown' ? `the state of ${laneId} can't be read` : `${laneId} has not finished`); }
-    const turn = `${state}|${since}`;
+    const flag = flagged(laneId, id);
+    if (flag) return not('blocked', flag);
+    let st;
+    try { st = await timed(() => d.status(id)); } catch (e) { fault(`the state of pane ${id}`, e); }
+    if (!st || typeof st.state !== 'string' || st.state === 'unknown') return not('not_yet', `the state of ${laneId} can't be read`);
+    if (st.state !== 'turn_ended' && st.state !== 'gone') { endedAt.delete(id); verdicts.delete(id); return not('not_yet', st.state === 'stalled' ? `${laneId} has stalled` : `${laneId} has not finished`); }
+    const turn = turnOf(st);
     const kept = verdicts.get(id);
-    if (kept && kept.turn === turn && (kept.v.is === 'done' || d.now() - kept.at < REREAD_MS)) return kept.v;
-    const v = await readVerdict(laneId, id, state, not);
+    const same = kept && (kept.turn === turn || turn === 'gone'); // closing a pane starts no new turn
+    if (same && (kept.v.is === 'done' || d.now() - kept.at < REREAD_MS)) { kept.turn = turn; return kept.v.is === 'done' ? { ...kept.v, turn } : kept.v; }
+    let read = reading.get(id);
+    if (!read || (read.turn !== turn && turn !== 'gone')) {
+      read = { turn, p: readVerdict(laneId, id, st.state) };
+      reading.set(id, read);
+    }
+    let v;
+    try { v = { ...await timed(() => read.p) }; } catch (e) {
+      if (e && e.slow) return not('not_yet', `the report of ${laneId} is still being checked`);
+      throw e;
+    }
+    if (reading.get(id) === read) reading.delete(id);
+    if (same && kept.v.mismatch && !v.checked && !v.mismatch) v = kept.v;
+    if (v.is === 'done') Object.assign(v, { pane: id, turn, lane: laneId });
     if (v.is !== 'not_yet') verdicts.set(id, { turn, at: d.now(), v });
     return v;
   }
 
-  async function readVerdict(laneId, id, state, not) {
+  async function readVerdict(laneId, id, state) {
     let r;
-    try { r = await timed(() => d.receipt(id)); } catch { r = null; }
+    try { r = await d.receipt(id); } catch (e) {
+      fault(`the receipt of pane ${id}`, e);
+      return not('blocked', `the receipt of ${laneId} can't be read now`);
+    }
+    if (r && Array.isArray(r.warnings) && r.warnings.length) {
+      try { d.tell({ type: 'warning', pane_id: id, warnings: r.warnings }); } catch (e) { fault('a warning could not be shown', e); }
+    }
     if (!r || r.why === 'read_error') return not('blocked', `the receipt of ${laneId} can't be read now`);
     if (r.receipt_state === 'none') {
       if (!endedAt.has(id)) endedAt.set(id, d.now());
@@ -127,52 +183,95 @@ function createLaneAfter(deps) {
     endedAt.delete(id);
     if (r.receipt_state !== 'ok' || !r.receipt) return not('blocked', `the receipt of ${laneId} is unreadable`);
     if (r.receipt.outcome !== 'done') return not('blocked', `${laneId} failed`);
-    if (r.claim_check && r.claim_check.state === 'mismatch') return not('blocked', `the receipt of ${laneId} does not match git or CI`);
-    return { ...not('done', null), lane: laneId, checked: !!r.claim_check && r.claim_check.state === 'match' };
+    if (r.claim_check && r.claim_check.state === 'mismatch') return { ...not('blocked', `the receipt of ${laneId} does not match git or CI`), mismatch: true };
+    return { ...not('done', null), checked: !!r.claim_check && r.claim_check.state === 'match' };
   }
 
   // Which panes are open: a start refused for the 3-agent count may go in once one has closed.
   async function paneKey(all) {
-    const gone = await Promise.all(all.map((x) => timed(() => d.status(x.pane_id)).then((st) => (st.state === 'gone' ? 0 : 1), () => 1)));
-    return `${all.length}|${gone.reduce((a, b) => a + b, 0)}`;
+    const open = await Promise.all(all.map((x) => timed(() => d.status(x.pane_id)).then((st) => (st.state === 'gone' ? 0 : 1), () => 1)));
+    return `${all.length}|${open.reduce((a, b) => a + b, 0)}`;
   }
 
-  async function one(planId, p, e, all) {
+  // The lanes judged done, looked at once more with nothing awaited between this and the start.
+  async function stillDone(seen) {
+    const turns = await Promise.all(seen.map((s) => timed(() => d.status(s.pane)).then(turnOf, () => null)));
+    for (const [i, s] of seen.entries()) {
+      const flag = flagged(s.lane, s.pane);
+      if (flag) return not('blocked', flag);
+      if (turns[i] !== s.turn && turns[i] !== 'gone') return not('not_yet', `${s.lane} has not finished`);
+    }
+    return null;
+  }
+
+  async function one(planId, p, e) {
+    if (e.untold) send(e);
+    if (e.state === 'started') { if (!e.untold) p.waiting.delete(e.lane_id); return; }
+    if (e.starting) return;
+    const all = d.panes();
     const paneOf = (lane) => all.find((x) => x.plan_id === planId && x.lane_id === lane);
-    if (paneOf(e.lane_id)) { p.waiting.delete(e.lane_id); return; } // Blue or the Composer started it
+    const own = paneOf(e.lane_id);
+    if (own) { // Blue or the Composer started it, or a slow start went through
+      if (e.state !== 'proposed') set(planId, p, e, 'started', null, { pane_id: own.pane_id, not_checked: [] });
+      if (!e.untold) p.waiting.delete(e.lane_id);
+      return;
+    }
     if (!all.some((x) => x.plan_id === planId)) return;
     const seen = [];
     for (const lane of e.after) seen.push(await judge(lane, paneOf(lane)));
-    const blocked = seen.filter((s) => s.is === 'blocked');
-    if (blocked.length) { e.tried = null; set(planId, p, e, 'not_started', `not started: ${blocked.map((s) => s.why).join('; ')}`); return; }
-    const open = seen.filter((s) => s.is === 'not_yet');
-    if (open.length) { e.tried = null; set(planId, p, e, 'waiting', open.map((s) => s.why).join('; ')); return; }
+    if (held(planId, p, e, seen)) return;
     if (paused()) { set(planId, p, e, 'paused', 'Pause all is on'); return; }
-    // A refused start is asked for again when Blue acted on it or a pane opened or closed; one that waits
-    // for no act of his also every RETRY_MS. Each refusal is written to the event log, so not each tick.
-    const key = `${e.blue}|${await paneKey(all)}`;
-    if (e.tried && e.tried.key === key && (e.tried.blue || d.now() - e.tried.at < RETRY_MS)) return;
-    let res;
-    try { res = await d.start(p.caller_id, { plan_id: planId, lane_id: e.lane_id }); } catch { res = null; }
+    // Each refusal is written to the event log, so a refused start is not asked for at each tick.
+    const key = await paneKey(all);
+    const t = e.tried;
+    if (t && t.blue === e.blue && (!t.passing || (t.key === key && d.now() - t.at < RETRY_MS))) { set(planId, p, e, t.state, t.reason); return; }
+    const changed = await stillDone(seen);
+    if (changed) { held(planId, p, e, [changed]); return; }
+    await begin(planId, p, e, key, seen.filter((s) => !s.checked).map((s) => s.lane));
+  }
+
+  // Says why the lane can't start yet; false when every lane it waits for is done.
+  function held(planId, p, e, seen) {
+    const blocked = seen.filter((s) => s.is === 'blocked');
+    const open = seen.filter((s) => s.is === 'not_yet');
+    if (!blocked.length && !open.length) return false;
+    e.tried = null;
+    if (blocked.length) set(planId, p, e, 'not_started', `not started: ${blocked.map((s) => s.why).join('; ')}`);
+    else set(planId, p, e, 'waiting', open.map((s) => s.why).join('; '));
+    return true;
+  }
+
+  async function begin(planId, p, e, key, notChecked) {
+    const blue = e.blue;
+    e.starting = true;
+    const asked = Promise.resolve().then(() => d.start(p.caller_id, { plan_id: planId, lane_id: e.lane_id }))
+      .catch((err) => { fault(`the start of ${e.lane_id} in ${planId}`, err); return null; })
+      .then((res) => { e.starting = false; answered(planId, p, e, res, { key, blue, notChecked }); });
+    const t = delay(startSlowMs);
+    try { if ((await Promise.race([asked, t.done])) === 'slow') set(planId, p, e, 'starting', 'the start is taking long'); } finally { t.clear(); }
+  }
+
+  function answered(planId, p, e, res, { key, blue, notChecked }) {
     if (res && res.ok) {
-      set(planId, p, e, 'started', null, { pane_id: res.ok.pane_id, not_checked: seen.filter((s) => !s.checked).map((s) => s.lane) });
-      p.waiting.delete(e.lane_id);
+      set(planId, p, e, 'started', null, { pane_id: res.ok.pane_id, not_checked: notChecked });
+      if (!e.untold) p.waiting.delete(e.lane_id);
       return;
     }
     const code = res && res.refusal && res.refusal.code;
-    if (code === 'paused') { set(planId, p, e, 'paused', 'Pause all is on'); return; }
-    const blue = NEEDS_BLUE.has(code);
-    e.tried = { key, at: d.now(), blue };
-    set(planId, p, e, blue ? 'needs_you' : 'not_started', code ? sliceWhole(`not started: ${res.refusal.message}`, 300) : 'not started: Mako met a fault');
+    if (code === 'paused') { e.tried = null; set(planId, p, e, 'paused', 'Pause all is on'); return; }
+    const state = !code || NEEDS_BLUE.has(code) || !PASSING.has(code) ? 'needs_you' : 'not_started';
+    const reason = code ? sliceWhole(`not started: ${res.refusal.message}`, 300) : 'not started: Mako met a fault; check the open panes, then "start" tries again';
+    e.tried = { key, at: d.now(), blue, passing: PASSING.has(code), state, reason };
+    set(planId, p, e, state, reason);
   }
 
-  const paused = () => { try { return d.isPaused() !== false; } catch { return true; } };
+  const paused = () => { try { return d.isPaused() !== false; } catch (e) { fault('Pause all', e); return true; } };
 
   let running = null;
   async function pass() {
     for (const [planId, p] of [...plans]) {
       for (const e of [...p.waiting.values()]) {
-        try { await one(planId, p, e, d.panes()); } catch { set(planId, p, e, 'not_started', 'not started: Mako met a fault'); }
+        try { await one(planId, p, e); } catch (err) { fault(`${e.lane_id} in ${planId}`, err); set(planId, p, e, 'not_started', 'not started: Mako met a fault'); }
       }
       if (!p.waiting.size) plans.delete(planId);
     }
@@ -189,4 +288,4 @@ function createLaneAfter(deps) {
   };
 }
 
-module.exports = { createLaneAfter, noteFor, RETRY_MS, REREAD_MS, NEEDS_BLUE };
+module.exports = { createLaneAfter, noteFor, RETRY_MS, REREAD_MS, NEEDS_BLUE, PASSING, MAX_PLANS };

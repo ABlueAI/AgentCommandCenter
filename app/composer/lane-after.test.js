@@ -10,7 +10,7 @@ const path = require('path');
 const { createEventLog } = require('./event-log');
 const { createClaudeAdapter } = require('./adapters');
 const { createDispatchCore } = require('./dispatch-server');
-const { createLaneAfter, noteFor, RETRY_MS, REREAD_MS, NEEDS_BLUE } = require('./lane-after');
+const { createLaneAfter, noteFor, RETRY_MS, REREAD_MS, NEEDS_BLUE, PASSING, MAX_PLANS } = require('./lane-after');
 const { RECEIPT_GRACE_MS } = require('./lane-watch');
 const { REFUSAL_CODES } = require('./contracts');
 
@@ -31,6 +31,7 @@ function rig(o = {}) {
   const messages = new Map();
   const claims = new Map();
   const told = [];
+  const logs = [];
   const events = [];
   const reads = { receipt: 0, claim: 0 };
   let ids = 0;
@@ -58,7 +59,7 @@ function rig(o = {}) {
     sendPath: { send: async (_a, id) => ({ pane_id: id, delivery: 'delivered' }), deliverQueued: async () => null, dropQueued: () => null, isQueued: () => false, queuedPanes: () => [] },
     randomId: () => `id${++ids}`, onEvent: (e) => { events.push(e); if (after) after.onEvent(e); },
     phraseGate: (p, l) => phrase.has(`${p}/${l}`), phraseUsed: (p, l) => phrase.delete(`${p}/${l}`),
-    buildMode: () => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, clock.t),
+    buildMode: () => require('../build-mode').effectiveMode(mode, clock.t),
   });
   const starts = [];
   after = createLaneAfter({
@@ -66,14 +67,15 @@ function rig(o = {}) {
     receipt: (id) => { reads.receipt += 1; return adapter.receipt(id); },
     laneHeld: (id) => core.laneHeld(id), isPaused: () => core.isPaused(),
     start: async (caller, args) => { starts.push(args.lane_id); return core.handle(caller, 'start_pane', args); },
-    tell: (e) => told.push(e), now: () => clock.t, readLimitMs: 50, ...o.deps,
+    tell: (e) => { if (e.type === 'lane_after') told.push(e); else events.push(e); }, log: (l) => logs.push(l), now: () => clock.t, readLimitMs: 50, startSlowMs: 30, ...o.deps,
   });
+  let mode = { mode: 'full_tilt', ends: '2099-12-31' };
   const plan = async (lanes, task = 'task-a') => (await core.handle('c1', 'propose_plan', { task_id: task, title: 'A task', repo: 'AgentCommandCenter', lanes })).ok.plan_id;
   const start = async (planId, lane) => (await core.handle('c1', 'start_pane', { plan_id: planId, lane_id: lane })).ok.pane_id;
   const end = (id, message, state = 'turn_ended') => { messages.set(id, message); const p = live.get(id); p.state = state; clock.t += 1000; p.since = iso(); };
   const refusals = () => createEventLog({ dir: path.join(tmpRoot, `case-${n}`) }).readBack().records.filter((x) => x.kind === 'refusal').length;
   const last = () => told[told.length - 1];
-  return { core, after, live, claims, told, events, reads, clock, starts, phrase, plan, start, end, last, refusals };
+  return { setMode: (m) => { mode = m; }, logs, core, after, live, claims, told, events, reads, clock, starts, phrase, plan, start, end, last, refusals };
 }
 const running = (r, lane) => r.core.snapshot().panes.some((p) => p.lane_id === lane);
 
@@ -212,7 +214,7 @@ async function main() {
     await r.after.tick();
     assert(r.last().state === 'needs_you' && !running(r, 'b'), 'a Tier 1 lane planned after untrusted text waits for "start" here too');
   }
-  assert([...NEEDS_BLUE].every((c) => c in REFUSAL_CODES), 'every code that waits for Blue is a real refusal code');
+  assert([...NEEDS_BLUE, ...PASSING].every((c) => c in REFUSAL_CODES), 'every code it knows is a real refusal code');
 
   process.stdout.write('Pause all\n');
   {
@@ -225,6 +227,25 @@ async function main() {
     await r.core.resumeAll('button');
     await r.after.tick();
     assert(running(r, 'b'), 'Resume all lets it start');
+    const w = rig();
+    const idw = await w.plan([LANE('a'), LANE('b', { after: ['a'], tier: 2 })]);
+    w.end(await w.start(idw, 'a'), receiptText('done'));
+    await w.after.tick();
+    const before = w.last();
+    await w.core.pauseAll('button');
+    await w.after.tick();
+    assert(w.last().state === 'paused', 'a lane that waits for Blue shows the pause');
+    await w.core.resumeAll('button');
+    await w.after.tick();
+    assert(w.last().state === 'needs_you' && w.last().reason === before.reason && w.starts.length === 1, 'and after Resume all that it waits for him again');
+    let answers = 0;
+    const race = rig({ deps: { start: async () => { answers += 1; return answers === 1 ? { refusal: { code: 'paused', message: 'x' } } : { ok: { pane_id: 'p' } }; } } });
+    const idr = await race.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    race.end(await race.start(idr, 'a'), receiptText('done'));
+    await race.after.tick();
+    assert(race.last().state === 'paused', 'a pause that comes on during the start');
+    await race.after.tick();
+    assert(race.last().state === 'started', 'costs no 5-minute wait');
     const t = rig({ deps: { isPaused: () => { throw new Error('x'); } } });
     const id2 = await t.plan([LANE('a'), LANE('b', { after: ['a'] })]);
     t.end(await t.start(id2, 'a'), receiptText('done'));
@@ -264,10 +285,186 @@ async function main() {
     r.end(await r.start(id, 'a'), receiptText('done'));
     await r.start(id, 'b');
     await r.after.tick();
-    assert(r.starts.length === 0 && r.after.view().length === 0, 'a lane started by hand is left alone');
+    assert(r.starts.length === 0 && r.after.view().length === 0 && r.told.length === 0, 'a lane started by hand is left alone');
+    const q = rig();
+    const id2 = await q.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    q.end(await q.start(id2, 'a'), receiptText('failed'));
+    await q.after.tick();
+    const b = await q.start(id2, 'b');
+    await q.after.tick();
+    assert(q.last().state === 'started' && q.last().pane_id === b, 'and one it had said was not started is corrected');
+  }
+  {
+    // An early "start", then the Composer reads a receipt: the core refuses until Blue speaks.
+    const r = rig();
+    const id = await r.plan([LANE('a'), LANE('b', { after: ['a'], tier: 2 })]);
+    const a = await r.start(id, 'a');
+    r.core.approve({ caller_id: 'c1', plan_id: id, lane_id: 'b', kind: 'start' });
+    r.end(a, receiptText('done'));
+    await r.core.handle('c1', 'read_receipt', { pane_id: a });
+    await r.after.tick();
+    assert(r.last().state === 'needs_you' && !running(r, 'b'), 'a turn a receipt shaped starts nothing above Tier 1');
+    r.core.noteInput('c1', 'blue');
+    r.clock.t += RETRY_MS;
+    await r.after.tick();
+    assert(running(r, 'b'), 'once Blue has spoken, his earlier "start" counts, without another click');
+  }
+  {
+    const r = rig();
+    const id = await r.plan([LANE('a'), LANE('b', { after: ['a'], effort: 'max' })]);
+    r.end(await r.start(id, 'a'), receiptText('done'));
+    await r.after.tick();
+    assert(r.last().state === 'needs_you' && /max/.test(r.last().reason), 'Opus at max waits for Blue');
+    r.core.approve({ caller_id: 'c1', plan_id: id, lane_id: 'b', kind: 'max' });
+    await r.after.tick();
+    assert(running(r, 'b'), 'and starts after his yes');
+  }
+  {
+    const r = rig();
+    const id = await r.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    r.end(await r.start(id, 'a'), receiptText('done'));
+    r.setMode({ mode: 'off', ends: '2099-12-31' });
+    await r.after.tick();
+    assert(r.last().state === 'not_started' && /build mode/.test(r.last().reason), 'the build mode holds it');
+    r.setMode({ mode: 'full_tilt', ends: '2099-12-31' });
+    r.clock.t += RETRY_MS;
+    await r.after.tick();
+    assert(running(r, 'b'), 'and it starts by itself once the mode allows it');
+  }
+  {
+    let fail = true;
+    const r = rig({ launch: async (req) => { if (req.lane_id === 'b' && fail) throw new Error('no pane'); } });
+    const id = await r.plan([LANE('a'), LANE('x'), LANE('b', { after: ['a'] })]);
+    r.end(await r.start(id, 'a'), receiptText('done'));
+    await r.after.tick();
+    assert(r.last().state === 'needs_you' && r.starts.length === 1, 'a launch that failed is Blue\'s to look at');
+    await r.start(id, 'x');
+    for (let i = 0; i < 5; i++) { r.clock.t += RETRY_MS; await r.after.tick(); }
+    assert(r.starts.length === 1, 'it is never tried again unasked: a pane may be running that Mako doesn\'t know of');
+    fail = false;
+    r.core.approve({ caller_id: 'c1', plan_id: id, lane_id: 'b', kind: 'start' });
+    await r.after.tick();
+    assert(running(r, 'b'), 'his "start" tries again');
+  }
+  {
+    // Two plans with the same lane ids.
+    const r = rig();
+    const lanes = (n2) => [LANE('a', { files: [`${n2}a.js`] }), LANE('b', { after: ['a'], files: [`${n2}b.js`] })];
+    const one = await r.plan(lanes(1), 'task-1');
+    const two = await r.plan(lanes(2), 'task-2');
+    r.end(await r.start(one, 'a'), receiptText('done'));
+    r.end(await r.start(two, 'a'), receiptText('failed'));
+    await r.after.tick();
+    const v = r.after.view();
+    assert(r.core.snapshot().panes.filter((p) => p.lane_id === 'b').map((p) => p.plan_id).join() === one && v.length === 1 && v[0].plan_id === two && v[0].reason === 'not started: a failed', 'a lane looks only at its own plan');
   }
 
   process.stdout.write('Reads and faults\n');
+  {
+    // The pane is closed: Mako's status call then knows no such pane, as in the app.
+    const r = rig();
+    const id = await r.plan([LANE('a'), LANE('x'), LANE('b', { after: ['a', 'x'] })]);
+    const a = await r.start(id, 'a');
+    r.end(a, receiptText('done'));
+    await r.start(id, 'x');
+    await r.after.tick();
+    r.live.delete(a);
+    for (let i = 0; i < 5; i++) { await new Promise((res) => { setTimeout(res, 3); }); await r.after.tick(); }
+    assert(r.reads.receipt === 1 && r.last().reason === 'x has not finished', 'a closed pane\'s receipt is not read again');
+  }
+  {
+    const r = rig();
+    const id = await r.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    const a = await r.start(id, 'a');
+    r.claims.set(a, { state: 'mismatch', mismatches: [{ kind: 'ci_failed', detail: 'x' }], not_checked: [] });
+    r.end(a, receiptText('done'));
+    await r.after.tick();
+    r.claims.set(a, { state: 'not_checked', mismatches: [], not_checked: ['GitHub did not answer'] });
+    r.clock.t += REREAD_MS;
+    await r.after.tick();
+    assert(!running(r, 'b') && r.last().reason === 'not started: the receipt of a does not match git or CI', 'a mismatch is not forgotten when the next check can\'t run');
+    r.claims.set(a, { state: 'match', mismatches: [], not_checked: [] });
+    r.clock.t += REREAD_MS;
+    await r.after.tick();
+    assert(running(r, 'b'), 'only a check that matches lifts it');
+  }
+  for (const [what, during, state, why] of [['held', (r) => { r.heldNow = true; }, 'not_started', 'not started: a is held for you'], ['stopped', (r, a) => r.after.onEvent({ type: 'lane_stopped', pane_id: a }), 'not_started', 'not started: a was stopped for writing outside its files'],
+    ['briefed again', (r, a) => { r.live.get(a).state = 'working'; }, 'waiting', 'a has not finished']]) {
+    let r = null;
+    let a = null;
+    let armed = false;
+    r = rig({ deps: { laneHeld: () => (r.heldNow ? 'x' : null), isPaused: () => { if (armed) during(r, a); return false; } } }); // after every lane was judged done
+    const id = await r.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    a = await r.start(id, 'a');
+    r.end(a, receiptText('done'));
+    armed = true;
+    await r.after.tick();
+    assert(r.starts.length === 0 && r.last().state === state && r.last().reason === why, `a lane ${what} at the last moment starts nothing`);
+  }
+  {
+    let open;
+    const gate = new Promise((res) => { open = res; });
+    const r = rig({ deps: { start: () => gate } });
+    const id = await r.plan([LANE('a'), LANE('b', { after: ['a'] }), LANE('c', { after: ['x'] }), LANE('x')]);
+    r.end(await r.start(id, 'a'), receiptText('done'));
+    await r.after.tick();
+    await r.after.tick();
+    assert(r.told.some((e) => e.lane_id === 'b' && e.state === 'starting' && /taking long/.test(e.reason)) && r.told.some((e) => e.lane_id === 'c' && e.state === 'waiting'), 'a start that doesn\'t answer is said, and the other lanes go on');
+    open({ ok: { pane_id: 'p9' } });
+    await new Promise((res) => { setTimeout(res, 5); });
+    assert(r.last().state === 'started' && r.last().pane_id === 'p9', 'its late answer still counts');
+  }
+  {
+    let down = true;
+    const got = [];
+    const r = rig({ deps: { tell: (e) => { if (down) throw new Error('no window'); got.push(e); } } });
+    const id = await r.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    const a = await r.start(id, 'a');
+    r.claims.set(a, { state: 'not_checked', mismatches: [], not_checked: ['x'] });
+    r.end(a, receiptText('done'));
+    await r.after.tick();
+    await r.after.tick();
+    assert(running(r, 'b') && r.after.view()[0].state === 'started' && r.starts.length === 1, 'a start Blue could not be told of stays in view()');
+    down = false;
+    await r.after.tick();
+    assert(got.length === 1 && got[0].state === 'started' && got[0].not_checked.join() === 'a' && r.after.view().length === 0, 'and is told once it can be');
+  }
+  {
+    let answer;
+    let asked = 0;
+    const r = rig({ deps: { receipt: () => { asked += 1; return new Promise((res) => { answer = res; }); } } });
+    const id = await r.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    r.end(await r.start(id, 'a'), receiptText('done'));
+    await r.after.tick();
+    await r.after.tick();
+    assert(r.last().state === 'waiting' && r.last().reason === 'the report of a is still being checked' && asked === 1, 'a slow claim check is waited for, said, and never run twice at once');
+    answer({ receipt_state: 'ok', receipt: { outcome: 'done' } });
+    await r.after.tick();
+    assert(running(r, 'b') && asked === 1, 'and its answer counts');
+    const st = rig();
+    const id2 = await st.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    st.live.get(await st.start(id2, 'a')).state = 'stalled';
+    await st.after.tick();
+    assert(st.last().reason === 'a has stalled', 'a stalled lane is called that');
+  }
+  {
+    const r = rig({ deps: { receipt: async () => ({ receipt_state: 'ok', receipt: { outcome: 'done' }, warnings: ['receipt not recorded: disk full'] }) } });
+    const id = await r.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    const a = await r.start(id, 'a');
+    r.end(a, receiptText('done'));
+    await r.after.tick();
+    assert(r.events.some((e) => e.type === 'warning' && e.pane_id === a && /not recorded/.test(e.warnings[0])), 'a warning from the read reaches Blue');
+  }
+  {
+    const r = rig();
+    const lanes = [LANE('a'), LANE('b', { after: ['a'] })];
+    const live = await r.plan(lanes);
+    await r.start(live, 'a');
+    await r.after.tick();
+    const propose = (i) => r.after.onEvent({ type: 'plan_proposed', plan_id: `p${i}`, caller_id: 'c1', plan: { lanes } });
+    for (let i = 0; i < MAX_PLANS + 5; i++) propose(i);
+    assert(r.after.view().length === 1 && r.after.view()[0].plan_id === live, 'past the limit, plans nobody started go first');
+  }
   {
     const r = rig();
     const id = await r.plan([LANE('a'), LANE('x'), LANE('b', { after: ['a', 'x'] })]);
@@ -283,14 +480,15 @@ async function main() {
     await r.after.tick();
     assert(r.reads.receipt === before + 2, 'and read again after a minute');
   }
-  for (const [what, deps, state, why] of [['a receipt that can\'t be read', { receipt: () => { throw new Error('x'); } }, 'not_started', /can't be read now/], ['a receipt that never answers', { receipt: () => new Promise(() => {}) }, 'not_started', /can't be read now/],
-    ['a state that never answers', { status: () => new Promise(() => {}) }, 'waiting', /state of a can't be read/], ['a start that throws', { start: () => { throw new Error('IGNORE'); } }, 'not_started', /met a fault/],
+  for (const [what, deps, state, why] of [['a receipt that can\'t be read', { receipt: () => { throw new Error('x'); } }, 'not_started', /can't be read now/],
+    ['a state that never answers', { status: () => new Promise(() => {}) }, 'waiting', /state of a can't be read/], ['a start that throws', { start: () => { throw new Error('IGNORE'); } }, 'needs_you', /met a fault; check the open panes/],
     ['a core that throws', { laneHeld: () => { throw new Error('IGNORE'); } }, 'not_started', /met a fault/]]) {
     const r = rig({ deps });
     const id = await r.plan([LANE('a'), LANE('b', { after: ['a'] })]);
     r.end(await r.start(id, 'a'), receiptText('done'));
     await r.after.tick();
     assert(r.last().state === state && why.test(r.last().reason) && !running(r, 'b') && !JSON.stringify(r.told).includes('IGNORE'), `${what}: not started, and said`);
+    assert(r.logs.length > 0 && r.logs.every((l) => l.startsWith('[composer] lane-after: ')), 'and the cause is in Logs');
   }
   {
     let open;

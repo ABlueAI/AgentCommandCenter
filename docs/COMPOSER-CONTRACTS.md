@@ -463,14 +463,17 @@ in the app calls it yet.
 
 - It decides only that those lanes are done: the turn has ended, the receipt is readable and says done, the
   claim check found no mismatch (one that couldn't check is named in `not_checked`, and holds nothing),
-  and the lane is neither held nor stopped. A failed lane, or one with no readable receipt, gives
+  and the lane is neither held nor stopped, looked at again right before the start. A mismatch is lifted in
+  the same turn only by a check that matches. A failed lane, or one with no readable receipt, gives
   `not_started` with the reason; a retry that ends done frees it.
 - The start is the dispatch core's own `start_pane`, with every check: Tier 1 starts by itself, Tier 2
   waits for "start", Tier 3 for the phrase (the app calls `poke(plan, lane)` once it is typed), and Pause
-  all stops it. A refusal is asked for again after Blue's own act, when a pane opens or closes, or, if
-  it waits for no act of his, after 5 minutes.
+  all stops it. A refusal that can pass by itself (the 3-agent count, the build mode, shared files, and the
+  injection guard, which Blue's next words lift) is asked for again when a pane opens or closes and
+  after 5 minutes; any other, a failed launch or a fault included, only after Blue's own "start", "max" or
+  phrase, since a pane may be running that Mako doesn't know of.
 - `lane_after` events and `view()` carry `state` (`waiting`, `not_started`, `needs_you`, `paused`,
-  `started`), a `reason` in Mako's own words, and `note`, which the card shows: the lane doesn't get the
+  `starting` when a start is slow, `started`), a `reason` in Mako's own words, and `note`, which the card shows: the lane doesn't get the
   other lane's work yet (PR #1025).
 
 ## The safe phrase (S79)
