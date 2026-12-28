@@ -458,7 +458,8 @@ async function tab(ctx) {
   const k = kit(ctx), { page, trail, all } = k;
   // A shell pane in the first made-up project: one live task. (Off Windows a stand-in PowerShell, as in brain-tab.js.)
   if (process.platform !== 'win32') { const shim = path.join(ctx.paths.bin, 'powershell.exe'); fs.writeFileSync(shim, '#!/bin/sh\nexec /bin/sh -i\n'); fs.chmodSync(shim, 0o755); }
-  ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: k.at.light, authority: 'medium' });
+  // The path as Mako lists it, from projectsRoot: k.at.light is the long spelling, and GitHub's Windows temp folder has a short one.
+  ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: path.join(ctx.paths.projects, 'lighthouse'), authority: 'medium' });
   k.seed(); await k.launch();
   const m = k.m, size = m.page.viewportSize() || await page(() => ({ width: innerWidth, height: innerHeight }));
   await m.page.click('.tab[data-tab="terminals"]'); await m.page.click('#newTermShell');
