@@ -29,18 +29,23 @@ const STEP_MS = 30000;
 const TASKS = [['Fix login page', 'needs you', '#ff5b5b', 'lighthouse/app'], ['Update the plan', 'working', '#ffb340', 'lighthouse/docs'], ['New website text', 'done', '#4fe08a', 'paper-boat/pages']];
 const SECRET = 'made-up-secret-0001';
 
-function write(root, files) {
+function writeFiles(root, files, at) {
   for (const [rel, text] of Object.entries(files)) {
     const f = path.join(root, ...rel.split('/'));
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, text);
+    if (at) fs.utimesSync(f, at, at);
   }
 }
+const write = (root, files) => writeFiles(root, files);
 const many = (dir, n, ext, word) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${dir}/${word}-${String(i + 1).padStart(2, '0')}.${ext}`, `${word} ${i + 1}\n`]));
 
 // Made-up projects: a git project with agents, folders and things the map must leave out; a second
 // git project; a vault; a folder that is neither.
 function makeProjects(at, git) {
+  // All written at one moment: the map lists the newest first, so a second that passed while they were
+  // written would put some files above others and push the one a test clicks out of a small window.
+  const made = Math.floor(Date.now() / 1000), write = (root, files) => writeFiles(root, files, made);
   const light = path.join(at, 'lighthouse');
   write(light, {
     'README.md': '# Lighthouse\n\nA made-up project for a test.\n',
