@@ -197,8 +197,11 @@
     let first = -1;
     for (let i = all.length - 1; i >= 0; i--) { const c = choice(all[i]); if (c && c[0] === 1) { first = i; break; } }
     if (first < 0) return '';
-    const above = all.slice(0, first).filter((l) => l.trim() && !/^[✻✶✳✢✽·*]\s/.test(l)).map((l) => l.trim().replace(/([·(]\s*)(?:\d+[hm] ?)*\d+s\b/g, '$1'));
-    return JSON.stringify([above, all.slice(first).map(choice).filter(Boolean)]);
+    const still = (l) => l.trim().replace(/([·(]\s*)(?:\d+[hm] ?)*\d+s\b/g, '$1');
+    const above = all.slice(0, first).filter((l) => l.trim() && !/^[✻✶✳✢✽·*]\s/.test(l)).map(still);
+    // The choices and everything under them (their descriptions), without the cursor.
+    const menu = all.slice(first).filter((l) => l.trim()).map((l) => still(l.replace(/^[\s│|]*[❯›>]?\s*/, '')));
+    return JSON.stringify([above, menu]);
   }
 
   // A stable signature of a prompt, so a click is checked against the prompt still on screen.

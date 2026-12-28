@@ -1320,6 +1320,15 @@ process.stdout.write('\nDOM: Snooze on a question\'s In-focus card (S18, brief 4
   at += 15 * MIN;
   push();
   assert(unread('u1'), 'and a snooze on it ends after 15 minutes too');
+  // Only a choice's description changes, in the same wait: a changed question (Codex's P2 on d6d7b267).
+  live.u1 = pane('u1', 'attention', { title: 'Real menu', lines: real });
+  push();
+  node('u1').click();
+  snoozeBtn().click();
+  assert(!unread('u1'), 'snoozed');
+  live.u1 = pane('u1', 'attention', { title: 'Real menu', lines: real.map((l) => l.replace('uses the Port store', 'moves to the Port store')) });
+  push();
+  assert(unread('u1') && !snoozedMark('u1'), 'a changed description under a choice brings the card back at once');
   // The rest of the menu arrives and Mako can read it as a permission request: shown at once.
   node('u1').click();
   snoozeBtn().click();
