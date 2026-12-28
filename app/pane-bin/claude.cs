@@ -57,7 +57,7 @@ static class MakoClaude
             bool drive = dir.Length >= 2 && dir[1] == ':' && (dir.Length == 2 || dir[2] == '\\');
             if (!drive && !dir.StartsWith("\\\\", StringComparison.Ordinal)) continue;
             // Another Mako's wrapper before this one has already had its turn, so look only past this one.
-            if (string.Equals(LongName(dir), self, StringComparison.OrdinalIgnoreCase)) { past = true; real = null; continue; }
+            if (string.Equals(dir.IndexOf('~') < 0 ? dir : LongName(dir), self, StringComparison.OrdinalIgnoreCase)) { past = true; real = null; continue; }
             if (!past || real != null) continue;
             real = Existing(dir + "\\claude.exe");
             // npm puts a batch file on PATH; the program it starts is beside it.

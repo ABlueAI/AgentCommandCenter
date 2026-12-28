@@ -56,15 +56,17 @@ function build({ source, dir, env, helpers }) {
       return refusal('claude-wrapper-not-built', `app/pane-bin/claude.cs could not be compiled: ${why}`);
     }
     const notThere = refusal('claude-wrapper-not-built', 'the C# compiler reported success, but claude.exe is not there or is not a program; antivirus may have removed it');
-    if (builtState(work) !== 'ready') return notThere;
     for (let attempt = 1; ; attempt++) {
       try {
+        if (fs.existsSync(work) && builtState(work) !== 'ready') return notThere;
         if (fs.existsSync(dir)) fs.rmdirSync(dir); // only ever an empty one: rmdir refuses the rest
         fs.renameSync(work, dir);
         return builtState(dir) === 'ready' ? { ok: true, dir } : notThere;
       } catch (error) {
         // Another Mako may have just built the same one; antivirus may hold a new program for a moment.
-        if (builtState(dir) === 'ready') return { ok: true, dir };
+        let there = false;
+        try { there = builtState(dir) === 'ready'; } catch { /* still held: tried again below */ }
+        if (there) return { ok: true, dir };
         if (attempt === 10) return refusal('claude-wrapper-not-built', `the built claude.exe could not be put in place: ${codeOf(error)}`);
         pause(100);
       }
