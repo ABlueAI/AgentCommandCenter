@@ -17,8 +17,8 @@
 //   maybeStuck(bundle) -> true when a session may have started on it. For a model of several files:
 //                  they download side by side, so a load on a stuck copy would fail while one still
 //                  downloads, and the next would fetch it a second time. A load after a failed one then
-//                  starts on a new copy, before anything is fetched. A failed download starts no
-//                  session, so it must answer false: being offline then never uses up the copies.
+//                  starts on a new copy, before anything is fetched. While no file has arrived it
+//                  must answer false, so being offline from the start uses up no copy.
 //
 // A stuck copy stays in memory until Mako closes, so there are at most MAX_COPIES new ones. After
 // that the last copy is used as it is, and a failure it repeats says to restart Mako.
