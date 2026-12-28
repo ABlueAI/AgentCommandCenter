@@ -1,5 +1,6 @@
 # CI: the gates a contributor runs locally, on GitHub's Windows machines.
 #   app tests   -> `npm test` in app/ (the full node + Electron chain)
+#   read aloud  -> app/e2e/read-aloud-roundtrip.js (S74), with the real voice and speech models; not a required check
 #   PowerShell  -> scripts/run-pester.ps1 (every *.Tests.ps1, Pester 3.4.0)
 #   e2e smoke   -> app/e2e/first-window-smoke.js (S72), app/e2e/cut-checks.js (S74), app/e2e/screen-fixes.js, app/e2e/remove-agent.js (#405), app/e2e/brain-tab.js (S18), app/e2e/brain-card-answer.js (S18) and app/e2e/quiet-hours.js; not a required check
 # Read-only token. This workflow never merges, approves, labels or pushes anything.
@@ -87,12 +88,13 @@ jobs:
 
   # S74: Mako's real voice reads five lines aloud after a real click, the real speech model writes the
   # sound down, and no line, number, time or choice may be missing (app/e2e/read-aloud-roundtrip.js).
-  # Its own job, beside the e2e job: both models download on every run, and a site that is down turns
-  # only this one red, as "model not downloaded". Not a required check.
+  # Its own job, beside the e2e job: both models download on every run (one more try when that fails), and
+  # a site that is down turns only this one red, as "model not downloaded": run the job again then, no
+  # change can fix it. Not a required check.
   read-aloud:
     name: Read aloud, written down again (Windows)
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -105,7 +107,7 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Read five lines aloud and write them down again
         working-directory: app
-        timeout-minutes: 12
+        timeout-minutes: 18
         run: node e2e/read-aloud-roundtrip.js --artifacts e2e-artifacts
       - name: Keep the sound and the pictures
         if: ${{ failure() }}

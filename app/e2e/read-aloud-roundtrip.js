@@ -9,15 +9,18 @@
 //      (Kokoro) reads them, and every piece of sound is kept in the order the player played it;
 //   2. in a second copy, the speech model Mako ships with (Whisper, through Mako's own loader) writes
 //      that sound down, and the words are compared with LINES, line by line;
-//   3. planted: the same words with one line taken out, for each line in turn, and with one digit
-//      changed, must fail.
+//   3. planted: with a line added that nobody read, at each place in turn, or with one digit of the text
+//      changed, the same words must fail.
 //
 // THE TOLERANCE (compare(), below). Capitals and punctuation don't count, and a number may come back as
 // digits or as words ("#1110" is read "eleven ten"). Every number, the time and every choice's letter
 // must be there, in order; a letter may be written as a word that sounds the same ("see" for C). Of a
-// line's other words, one in four may be misheard. So a missing line, number or choice always fails.
+// line's other words, one in four may be misheard. Up to EXTRA words nobody wrote are let through (the
+// voice says "hash" for "#", which Whisper may write as another word), but never a number. So a missing
+// line, number or choice always fails.
 //
-// A model that can't be downloaded fails the run as "model not downloaded", never as a pass.
+// A model whose download fails is tried once more in a fresh copy of Mako. If it fails again, or stalls, the
+// run fails as "model not downloaded", never as a pass.
 //
 // What it doesn't cover: loudspeakers and how the voice sounds; and, on a machine with no graphics
 // card, the WebGPU build of the voice, which Blue's PC may use (see hideMissingCard).
@@ -26,6 +29,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { runScenario, verdict, oneLine } = require('./cut-checks.js');
+const { BOOTED_TITLE } = require('./first-window-smoke.js');
 
 const LINES = [
   'Merge order: #1110, then #1121; any order: #1004, #982.',
@@ -37,6 +41,7 @@ const LINES = [
 const STEP_MS = 30000;
 const MODEL_MS = 200000; // under cut-checks.js's 4 minutes for one scenario, so the reason is reported here
 const RATE = 16000; // what Whisper takes
+const EXTRA = 4; // fewer than the words of any line, so a line read twice is caught
 
 // ---- pure parts (app/e2e-read-aloud-roundtrip.test.js) -----------------------------------------------
 
@@ -46,10 +51,11 @@ const HASH_NAMES = new Set(['hash', 'hashtag', 'number', 'numbers', 'pound']); /
 const LETTER_SOUNDS = { a: ['a', 'eh', 'ay', 'hey'], b: ['b', 'be', 'bee'], c: ['c', 'see', 'sea'] };
 
 // Lower-case words, with every run of numbers joined into one string of digits, whichever way it was
-// written: "#1110", "11-10", "eleven ten" and "one thousand one hundred ten" are all "1110".
+// written: "#1110", "11-10", "eleven ten" and "one thousand one hundred ten" are all "1110". A "#", its
+// spoken name, or a comma with a space after it starts the next number: "#1004, #982" is two.
 function tokens(text) {
   const raw = String(text).toLowerCase().replace(/\b([ap])\.?\s?m\b\.?/g, '$1m').replace(/(\d)([ap]m)\b/g, '$1 $2')
-    .replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+    .replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/[’']/g, '').replace(/#|[,;]\s/g, ' hash ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
   const out = [];
   let digits = '', value = null, room = 0; // room: a spoken value below this still adds to `value`
   const endValue = () => { if (value !== null) digits += String(value); value = null; room = 0; };
@@ -73,7 +79,7 @@ function tokens(text) {
     } else if (w === 'thousand' && value !== null) { value *= 1000; room = 1000; }
     else if ((w === 'oh' || w === 'o') && inRun) { endValue(); digits += '0'; }
     else if (w === 'and' && value !== null && room >= 100) continue;
-    else if (HASH_NAMES.has(w)) continue;
+    else if (HASH_NAMES.has(w)) endRun();
     else { endRun(); out.push(w); }
   }
   endRun();
@@ -95,7 +101,7 @@ function expectedLine(line) {
 function compare(heard, lines) {
   const h = tokens(heard);
   const e = lines.flatMap((line, at) => expectedLine(line).map((x) => Object.assign(x, { at })));
-  if (!e.length) return { ok: false, why: 'no expected words', extra: 0 };
+  if (!e.length) return { ok: false, why: 'no expected words' };
   const weight = (x) => (x.must ? 3 : 1);
   const best = Array.from({ length: e.length + 1 }, () => new Array(h.length + 1).fill(0));
   for (let i = e.length - 1; i >= 0; i--) {
@@ -103,9 +109,10 @@ function compare(heard, lines) {
       best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], e[i].same.includes(h[j]) ? weight(e[i]) + best[i + 1][j + 1] : 0);
     }
   }
-  let i = 0, j = 0, matched = 0;
+  const used = new Set();
+  let i = 0, j = 0;
   while (i < e.length && j < h.length) {
-    if (e[i].same.includes(h[j]) && best[i][j] === weight(e[i]) + best[i + 1][j + 1]) { e[i].heard = true; matched++; i++; j++; }
+    if (e[i].same.includes(h[j]) && best[i][j] === weight(e[i]) + best[i + 1][j + 1]) { e[i].heard = true; used.add(j); i++; j++; }
     else if (best[i][j] === best[i + 1][j]) i++;
     else j++;
   }
@@ -115,19 +122,29 @@ function compare(heard, lines) {
     const lostPlain = lost.filter((x) => !x.must).length;
     if (lost.some((x) => x.must) || lostPlain > plain.length / 4) wrong.push(`"${line}" lacks ${lost.map((x) => x.word).join(', ')}`);
   });
-  const extra = h.length - matched;
-  // Words nobody wrote: a voice that repeats a line, or a model that makes one up.
-  if (extra > Math.max(3, Math.round(e.length / 8))) wrong.push(`${extra} words too many`);
-  return { ok: wrong.length === 0, why: wrong.join('; '), extra };
+  // What nobody wrote: a voice that repeats itself, or a model that makes words up. A misheard word is
+  // already counted above as a lost one.
+  const added = h.filter((_, at) => !used.has(at)), numbers = added.filter((w) => /^\d+$/.test(w));
+  const extra = added.length - e.filter((x) => !x.must && !x.heard).length;
+  if (numbers.length) wrong.push(`heard a number nobody wrote: ${numbers.join(', ')}`);
+  if (extra > EXTRA) wrong.push(`${extra} words too many`);
+  return { ok: wrong.length === 0, why: wrong.join('; ') };
 }
 
-// Why a model gave nothing, from Mako's own words. A failed download is always named as that. (A local
-// ONNX Runtime file that is missing also says "Failed to fetch"; that is not the model's download.)
+// Why a model gave nothing, from Mako's own words, which join both backends' reasons. A failed download is
+// always named as that. (A local ONNX Runtime file that is missing says "Failed to fetch dynamically
+// imported module"; that is not the model's download.)
 function describeFailure(said) {
-  const s = String(said);
-  if (/dynamically imported module|no available backend found/i.test(s)) return `model did not start: ${s}`;
-  if (/failed to fetch|network ?error|err_[a-z_]+|could not locate file|unauthorized|forbidden|error \(\d{3}\)|while trying to load file/i.test(s)) return `model not downloaded: ${s}`;
+  const s = String(said), other = s.replace(/failed to fetch dynamically imported module/ig, '');
+  if (/failed to fetch|network ?error|err_[a-z_]+|could not locate file|unauthorized|forbidden|error \(\d{3}\)|while trying to load file/i.test(other)) return `model not downloaded: ${s}`;
+  if (other !== s || /no available backend found/i.test(s)) return `model did not start: ${s}`;
   return s;
+}
+
+// The model gave no answer in time. `last`: Mako's last word on it, null when the page didn't answer.
+function describeStall(why, last) {
+  if (/^(loading — .*download|fetching |downloading )/i.test(last || '')) return `model not downloaded, or still loading: ${why}; Mako last showed "${last}"`;
+  return `${why}; ${last === null ? 'the page did not answer' : `Mako last showed "${last}"`}`;
 }
 
 // ---- the running app ---------------------------------------------------------------------------------
@@ -135,15 +152,25 @@ function describeFailure(said) {
 const say = (text) => process.stdout.write(`    · ${text}\n`);
 const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
 
+// A scenario's steps in a started Mako; a page error is reported however the steps end.
+async function inMako(ctx, steps) {
+  const m = await startMako(ctx);
+  try { await steps(m); }
+  finally { ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | ')); }
+  await m.close();
+}
+
 async function startMako(ctx) {
   ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: ctx.repo('alpha') });
   // Off Windows only, so the script runs on a Linux or Mac PC too: a stand-in for powershell.exe, as in
   // brain-tab.js. CI uses the real PowerShell.
   if (!ctx.isWindows) fs.writeFileSync(path.join(ctx.paths.bin, 'powershell.exe'), '#!/bin/sh\nexec /bin/sh -i\n', { mode: 0o755 });
   const m = await ctx.launch({ tempDir: path.join(ctx.paths.root, 'tmp') });
-  await hideMissingCard(m);
   // waitFor, with the reason kept when it fails: '' when it came true.
   m.reason = (...a) => m.waitFor(...a).then(() => '', (e) => oneLine(e));
+  // A busy or crashed page must not hang the report of a failure.
+  m.ask = (fn) => Promise.race([m.page.evaluate(fn).catch(() => null), new Promise((r) => setTimeout(r, 5000, null))]);
+  await hideMissingCard(m);
   return m;
 }
 
@@ -152,13 +179,17 @@ async function startMako(ctx) {
 // has its own test there. Here such a machine's page is loaded again without WebGPU, which is how the
 // page looks where Chromium doesn't offer it. A PC with a card is left alone.
 async function hideMissingCard(m) {
-  const missing = await m.page.evaluate(async () => !!navigator.gpu && !(await navigator.gpu.requestAdapter().catch(() => null)));
+  const missing = await m.page.evaluate(async () => {
+    if (!navigator.gpu) return '';
+    try { return (await navigator.gpu.requestAdapter()) ? '' : 'Chromium found none'; } catch (e) { return String((e && e.message) || e); }
+  });
   if (!missing) return;
   await m.page.addInitScript(() => { delete Navigator.prototype.gpu; });
   await m.page.reload();
-  const gone = await m.waitFor(() => !('gpu' in navigator) && !!window.ccTTS && !!window.ccSTT && /\S/.test(document.title), null, 'the page without WebGPU', STEP_MS).then(() => true, () => false);
-  if (!gone) throw new Error('the page could not be loaded again without WebGPU');
-  say('no graphics card here: WebGPU is hidden from the page, so the processor builds run');
+  // The boot title comes after Mako has wired its buttons, so no click below can come too early.
+  const why = await m.reason((src) => !('gpu' in navigator) && new RegExp(src).test(document.title), BOOTED_TITLE.source, 'Mako started again', 60000);
+  if (why) throw new Error(`Mako did not start again without WebGPU: ${why}; its title is "${await m.ask(() => document.title)}"`);
+  say(`no graphics card to use here (${missing}): WebGPU is hidden from the page, so the processor builds run`);
 }
 
 // The rows of LINES' text on the screen: { from: { x, y }, to: { x, y } } in page pixels, or null.
@@ -220,10 +251,9 @@ function readScenario(outFile) {
   return {
     id: 'read-aloud', steps: [], rows: ['S74'],
     title: 'text selected in a pane is read aloud by a real click, every line of it',
-    async run(ctx) {
+    run: (ctx) => inMako(ctx, async (m) => {
       const file = path.join(ctx.paths.root, 'lines.txt');
       fs.writeFileSync(file, LINES.join('\n') + '\n');
-      const m = await startMako(ctx);
       await m.waitFor(() => !!window.ccTTS, null, 'the read-aloud module', STEP_MS);
       await m.page.click('.tab[data-tab="terminals"]');
       await m.page.click('#newTermShell');
@@ -253,18 +283,16 @@ function readScenario(outFile) {
         const t = document.getElementById('ttsStatus').textContent;
         return /^error/.test(t) || (t === '' && window.__makoE2eHeard.length > 0);
       }, null, 'the voice', MODEL_MS);
-      const status = await m.page.evaluate(() => document.getElementById('ttsStatus').textContent);
-      if (!ctx.check('1: a real click on the speaker button reads it, to the end', !late && !/^error/.test(status),
-        late ? `${late}; Mako last showed "${status}"` : describeFailure(status.replace(/^error — /, '')))) return;
+      const status = await m.ask(() => document.getElementById('ttsStatus').textContent);
+      if (!ctx.check('1: a real click on the speaker button reads it, to the end', !late && !/^error/.test(status || ''),
+        late ? describeStall(late, status) : describeFailure(String(status).replace(/^error — /, '')))) return;
       const ended = await m.page.evaluate(() => window.__makoE2eHeard.map((p) => p.ended));
       ctx.check(`1: ${ended.length} pieces of sound were played, each to its end`, ended.length >= LINES.length && ended.every(Boolean), JSON.stringify(ended));
       const sound = await m.page.evaluate(joinSound);
       ctx.check('1: the sound is not silence', sound.peak > 1000 && sound.seconds > 5, `${sound.seconds.toFixed(1)} s, peak ${sound.peak}`);
       fs.writeFileSync(outFile, Buffer.from(sound.base64, 'base64'));
       say(`read ${secs(sound.seconds * 1000)} of speech with ${await m.page.evaluate(() => `${window.ccTTS.getVoice()} (${window.ccTTS.getBackend()})`)} in ${secs(Date.now() - started)}, voice download and playing included`);
-      ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
-      await m.close();
-    },
+    }),
   };
 }
 
@@ -272,8 +300,7 @@ function writeDownScenario(soundFile) {
   return {
     id: 'written-down-again', steps: [], rows: ['S74'],
     title: 'Whisper writes the reading down, and no line, number or choice is missing',
-    async run(ctx) {
-      const m = await startMako(ctx);
+    run: (ctx) => inMako(ctx, async (m) => {
       await m.waitFor(() => !!window.ccSTT, null, 'the dictation module', STEP_MS);
       const started = Date.now();
       // The answer is kept in the page and waited for from here, so a model that never answers is reported.
@@ -284,12 +311,7 @@ function writeDownScenario(soundFile) {
           .then((r) => { window.__makoE2eText = r; }, (e) => { window.__makoE2eText = { ok: false, error: 'threw', detail: String(e) }; });
       }, fs.readFileSync(soundFile).toString('base64'));
       const late = await m.reason(() => window.__makoE2eText !== null, null, 'the speech model', MODEL_MS);
-      if (late) {
-        // A busy or crashed page must not hang the report.
-        const stage = await Promise.race([m.page.evaluate(() => window.__makoE2eStage).catch(() => null), new Promise((r) => setTimeout(r, 5000, null))]);
-        ctx.check('2: the speech model answered in time', false, `${/download/i.test(stage || '') ? 'model not downloaded: stalled' : late}; it last said "${stage}"`);
-        return;
-      }
+      if (late) { ctx.check('2: the speech model answered in time', false, describeStall(late, await m.ask(() => window.__makoE2eStage))); return; }
       const r = await m.page.evaluate(() => window.__makoE2eText);
       if (!ctx.check('2: the speech model wrote the sound down', r.ok === true, describeFailure(`${r.error}: ${r.detail}`))) return;
       say(`written down in ${secs(Date.now() - started)}, model download included (${await m.page.evaluate(() => window.ccSTT.getBackend())})`);
@@ -298,14 +320,13 @@ function writeDownScenario(soundFile) {
       const right = compare(r.text, LINES);
       ctx.check('2: every line, number, time and choice is there, in order', right.ok, right.why);
       if (right.ok) {
-        const missed = LINES.filter((_, i) => compare(r.text, LINES.slice(0, i).concat('A line that was never read aloud, number 7.', LINES.slice(i))).ok);
-        ctx.check('3: planted: a line that was not read is caught, wherever it stands', missed.length === 0, missed.join(' | '));
+        const planted = 'Nobody spoke this sentence.';
+        const missed = [...LINES, 'the end'].filter((_, i) => !compare(r.text, [...LINES.slice(0, i), planted, ...LINES.slice(i)]).why.includes(planted));
+        ctx.check('3: planted: a line that was not read is caught and named, wherever it stands', missed.length === 0, `not before: ${missed.join(' | ')}`);
         const one = compare(r.text, LINES.map((l) => l.replace('#1121', '#1122')));
         if (ctx.check('3: planted: one wrong digit is caught', !one.ok)) say(`planted digit refused: ${one.why}`);
       }
-      ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
-      await m.close();
-    },
+    }),
   };
 }
 
@@ -332,6 +353,19 @@ function wavOf(pcm) {
   return Buffer.concat([h, pcm]);
 }
 
+// True when what failed is a model's download and nothing else, so a second try may help.
+function onlyDownloadFailed(result) {
+  const bad = result.checks.filter((c) => !c.ok);
+  return !result.error && bad.length > 0 && bad.every((c) => /^model not downloaded: /.test(c.detail));
+}
+
+async function runWithSecondTry(scenario, opts) {
+  const first = await runScenario(scenario, opts);
+  if (!onlyDownloadFailed(first)) return first;
+  say('the model\'s download failed: one more try, in a fresh copy of Mako');
+  return runScenario(scenario, opts);
+}
+
 async function main() {
   let opts;
   try { opts = parseArgs(process.argv.slice(2)); }
@@ -340,10 +374,10 @@ async function main() {
   const results = [];
   try {
     const sound = path.join(dir, 'sound.pcm');
-    results.push(await runScenario(readScenario(sound), opts));
+    results.push(await runWithSecondTry(readScenario(sound), opts));
     if (fs.existsSync(sound)) {
       if (opts.artifactsDir) { fs.mkdirSync(opts.artifactsDir, { recursive: true }); fs.writeFileSync(path.join(opts.artifactsDir, 'read-aloud.wav'), wavOf(fs.readFileSync(sound))); }
-      results.push(await runScenario(writeDownScenario(sound), opts));
+      results.push(await runWithSecondTry(writeDownScenario(sound), opts));
     } else results.push({ id: 'written-down-again', checks: [], error: 'not run: nothing was read aloud', skipped: null });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   const v = verdict(results, { ci: process.env.GITHUB_ACTIONS === 'true' });
@@ -359,4 +393,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { LINES, tokens, compare, describeFailure, parseArgs, wavOf, readScenario, writeDownScenario };
+module.exports = { LINES, tokens, compare, describeFailure, describeStall, onlyDownloadFailed, parseArgs, wavOf, readScenario, writeDownScenario };
