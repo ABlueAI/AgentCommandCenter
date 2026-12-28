@@ -15,7 +15,12 @@ const READ_FAILURES = Object.freeze(['unreadable', 'too-large', 'not-utf8', 'is-
 const TIERS = Object.freeze(['core', 'archive']);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TOPIC = /^[A-Za-z0-9 ._-]{1,64}$/;
-const FACT = /^\s*-\s+\[fact\]\s+(.+?)\s*$/;
+// A fact line's head. The text after it is cut by hand (factBody), not by a regex like
+// `\s+(.+?)\s*$`, which takes quadratic time on a long run of spaces before a last character: a
+// 1 MB note could hold the checker for minutes (S89 follow-up from #882's review run 5).
+const FACT_HEAD = /^\s*-\s+\[fact\]/;
+// What a regex `.` doesn't match: a fact's text and a field's value never hold one.
+const LINE_BREAK = /[\n\r\u2028\u2029]/;
 const MAX_NOTE_BYTES = 1024 * 1024;
 
 function isRealDate(s) {
@@ -71,16 +76,40 @@ function contextStart(rest) {
  * source's note name or URL, are allowed when they pair up. Returns null for a line that isn't a
  * fact, else { text, fields }.
  */
-function readFact(line) {
-  const m = FACT.exec(line);
+/**
+ * The text after `[fact]`, or null when the line isn't a fact: the same fact the regex
+ * `^\s*-\s+\[fact\]\s+(.+?)\s*$` found (its group, trimmed), in linear time. One or more white-space
+ * characters must follow `[fact]`; the text is what is left, trimmed, and holds no line break. A
+ * tail of white space only is a fact with no text when the old regex took one of its characters
+ * as the text (at least two, the second or a later one not a line break), else not a fact.
+ */
+function factBody(line) {
+  const m = FACT_HEAD.exec(line);
   if (!m) return null;
-  const rest = m[1];
+  const tail = line.slice(m[0].length);
+  if (!/^\s/.test(tail)) return null;
+  const body = tail.trim();
+  if (body) return LINE_BREAK.test(body) ? null : body;
+  return /[^\n\r\u2028\u2029]/.test(tail.slice(1)) ? '' : null;
+}
+
+/** One `key: value` part of a fact's context, or null: as `^\s*([a-z_]+)\s*:\s*(.*?)\s*$`, in linear time. */
+function contextField(part) {
+  const m = /^\s*([a-z_]+)\s*:/.exec(part);
+  if (!m) return null;
+  const value = part.slice(m[0].length).trim();
+  return LINE_BREAK.test(value) ? null : [m[1], value];
+}
+
+function readFact(line) {
+  const rest = factBody(line);
+  if (rest === null) return null;
   const fields = {};
   const start = contextStart(rest);
   if (start >= 0) {
     for (const part of rest.slice(start + 1, -1).split(';')) {
-      const kv = /^\s*([a-z_]+)\s*:\s*(.*?)\s*$/.exec(part);
-      if (kv) fields[kv[1]] = kv[2];
+      const kv = contextField(part);
+      if (kv) fields[kv[0]] = kv[1];
     }
   }
   const text = (start >= 0 ? rest.slice(0, start) : rest).trim();
@@ -126,7 +155,12 @@ function splitLines(text) {
 /**
  * Check one note. rel: its path inside the brain folder, with '/'. text: its content, or null when
  * it couldn't be read (readFailure: why, one of READ_FAILURES). Returns { rel, status: 'filed' |
- * 'unfiled', reason, facts, factProblems: [{ line, problems }], bytes, tier }. Nothing of the note's text is in the result.
+ * 'unfiled' | 'loose', reason, facts, factProblems: [{ line, problems }], bytes, tier }. Nothing of the note's text is in the result.
+ * 'loose' (worker E's queue, 2026-12-24: "the checker must cope with loose notes that already sit
+ * in that folder"): a readable note that is not a brain note (no front matter, front matter left
+ * open, or another `type`) and sits outside Core/, Archive/ and Unfiled/, such as a page Blue kept in
+ * the brain folder before any pass. It is Blue's own, not the pass's: listed and counted apart, never
+ * unfiled. A note that isn't a brain note inside the three folders the pass owns stays unfiled.
  */
 function checkNote(rel, text, readFailure) {
   const out = { rel, status: 'unfiled', reason: null, facts: 0, factProblems: [], bytes: 0, tier: null };
@@ -134,10 +168,14 @@ function checkNote(rel, text, readFailure) {
   out.bytes = Buffer.byteLength(text, 'utf8');
   const lines = splitLines(text);
   const fm = frontMatter(lines);
-  if (!fm.ok) { out.reason = fm.reason; return out; }
-  const f = fm.fields;
-  if (f.type !== 'brain-note') { out.reason = 'not-a-brain-note'; return out; }
   const place = placeOf(rel);
+  // Loose is decided by the top folder alone: a page anywhere under Core/, Archive/ or Unfiled/, at
+  // any depth (Archive/x.md, Core/sub/x.md), is the pass's and stays unfiled (review run 1, HIGH).
+  const passOwned = ['Core', 'Archive', 'Unfiled'].includes(rel.split('/')[0]);
+  const loose = (reason) => { out.reason = reason; if (!passOwned) out.status = 'loose'; return out; };
+  if (!fm.ok) return loose(fm.reason);
+  const f = fm.fields;
+  if (f.type !== 'brain-note') return loose('not-a-brain-note');
   if (f.unfiled !== undefined) {
     // The pass's own "unfiled: <reason>" note: listed, never dropped. Only in Unfiled/.
     out.reason = place.area !== 'unfiled' ? 'wrong-folder' : (UNFILED_REASONS.includes(f.unfiled) ? f.unfiled : 'other');
@@ -203,7 +241,7 @@ function readNote(dir, rel) {
 }
 
 /**
- * Check a whole brain folder. Returns { read, filed, unfiled, facts, incompleteFacts, coreBytes,
+ * Check a whole brain folder. Returns { read, filed, unfiled, loose, facts, incompleteFacts, coreBytes,
  * notes: [checkNote results] }. Throws when the folder itself can't be read.
  */
 function checkBrain(dir) {
@@ -215,6 +253,7 @@ function checkBrain(dir) {
     read: notes.length,
     filed: sum((n) => (n.status === 'filed' ? 1 : 0)),
     unfiled: sum((n) => (n.status === 'unfiled' ? 1 : 0)),
+    loose: sum((n) => (n.status === 'loose' ? 1 : 0)),
     facts: sum((n) => n.facts),
     incompleteFacts: sum((n) => n.factProblems.length),
     coreBytes: sum((n) => (n.tier === 'core' && n.status === 'filed' ? n.bytes : 0)),
@@ -225,5 +264,5 @@ function checkBrain(dir) {
 module.exports = {
   splitLines,
   TRUST_TIERS, UNFILED_REASONS, READ_FAILURES, TIERS, MAX_NOTE_BYTES, isRealDate, frontMatter,
-  readFact, factProblems, placeOf, checkNote, listNotes, readNote, readNoteResult, checkBrain,
+  readFact, factBody, contextField, factProblems, placeOf, checkNote, listNotes, readNote, readNoteResult, checkBrain,
 };

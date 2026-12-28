@@ -59,7 +59,7 @@ through; the wrapper refuses an unlisted app.
 ```js
 const policy = require('./connector-policy');
 
-policy.APPS        // frozen array of app entries (below): Google Drive, then Canva
+policy.APPS        // frozen array of app entries (below): Google Drive, Canva, then Gmail
 policy.getApp(id)  // -> the entry, or null (never reads an object by a caller's key)
 
 policy.buildPaneList({ apps, driveFolderId, paneId, logFile })
@@ -104,10 +104,13 @@ Canva, the second app (D-172: "Google Drive first, then Canva, then Gmail"):
 | `argRules` | none |
 | never allowed | `export-design`, `comment-on-design`, `reply-to-comment`, `upload-asset-from-url`, `import-design-from-url`, `create-folder`, `move-item-to-folder`, `resize-design`, `start-editing-transaction`, `perform-editing-operations`, `commit-editing-transaction`, `cancel-editing-transaction`, and every tool not listed above |
 
-- **No folder rule.** A design made from a candidate goes into Blue's own Canva projects, which
-  only he sees until he shares it (not verified: a Canva team account may set another default;
-  Blue's main chat checks it when it confirms the names); `buildPaneList` asks no folder id for
-  Canva. Sharing a design
+- **No folder rule.** A design made from a candidate goes into the projects of the Canva account
+  linked in Claude. That is an account made only for the agents, never Blue's own (D-180,
+  "Separate account", for the Google account; builder's reading: Mako main's queue of 2026-12-24
+  applies it to Canva too, not verified as Blue's words), and nobody else sees a design until it is
+  shared (not verified: a Canva team account may set another default; Blue's main chat checks it
+  when it confirms the names). `buildPaneList` asks no folder id for Canva, and the Connected apps
+  screen shows the Drive folder field only while Google Drive is ticked. Sharing a design
   and inviting people are not tools Mako allows.
 - **Never allowed, and why:** editing a design (the four editing-transaction tools), moving it,
   resizing it (which copies it) and making folders change what Blue or others already see;
@@ -116,6 +119,45 @@ Canva, the second app (D-172: "Google Drive first, then Canva, then Gmail"):
 - The names come from public pages (Canva's own MCP server names its tools with hyphens), not
   from Blue's PC (not verified on a live connector). As for Drive, Blue's main chat confirms them on
   his PC before first use; a wrong name is refused, never widened.
+
+Gmail, the third app (D-172: "Google Drive first, then Canva, then Gmail"). Its sign-in also
+allows sending, so it has its own test, `app/connector-gmail.test.js`:
+
+| Field | Gmail |
+|---|---|
+| `id` | `gmail` |
+| `label` | `Gmail` |
+| `serverUrl` | `https://gmailmcp.googleapis.com/mcp/v1` |
+| `serverName` | `claude.ai Gmail` (the hook input's `mcp_server.name`) |
+| `source` | `claudeai` |
+| `toolPrefix` | `mcp__claude_ai_Gmail__` |
+| `readTools` | `search_threads`, `get_thread`, `list_drafts`, `list_labels` |
+| `draftTools` | `create_draft` |
+| `argRules` | none |
+| `recipientTools` | `create_draft`: `to`, `cc` and `bcc` are checked; `subject` and `body` are its only other arguments (below) |
+| never allowed | `label_message`, `label_thread`, `unlabel_message`, `unlabel_thread`, and every tool not listed above, any send, reply, forward, update or delete tool included |
+
+- **No send tool.** Google's public tool list for its Gmail MCP server names none; a send, reply,
+  forward, update or delete tool it adds later isn't on the list, so the guard refuses it.
+- **Recipients.** `create_draft` is the only allowed tool, of any app, that names a recipient. The
+  guard reads `to`, `cc` and `bcc` from its own fixed copy of this rule, never from the pane list:
+  each may be left out, or be one address or a list of them; each address must be a plain one
+  (such as `someone@example.com`; no display name, no comma, no control character), and at most 20 in all.
+  Its only other allowed arguments are `subject` and `body`: any other argument (a `recipients` list, a
+  raw message, a `To` key) could name a recipient the check never reads, so it is refused by name.
+  A subject must be one plain line of text (no line break or other control character, which could
+  start a header line with a hidden recipient), and a body must be text.
+  Anything else is refused. An allowed draft's answer, which Claude Code shows in the pane, names
+  every recipient ("Draft allowed (to: …, cc: …). It stays in your Gmail drafts until you send it
+  yourself."), and its log line carries them in a `recipients` field. A draft's body is never
+  logged; its subject is the log line's `file`.
+- **Never allowed, and why:** adding or removing a label moves or hides mail in Blue's own inbox
+  (removing `INBOX` archives it).
+- The names come from Google's public reference for the Gmail MCP server, read through a web
+  search's summary (the page itself could not be opened from the cloud session that wrote this),
+  and the claude.ai connector is assumed to be called "Gmail" (not verified on a live connector).
+  As for Drive and Canva, Blue's main chat confirms them on his PC before first use; a wrong name
+  is refused, never widened.
 
 ## 3. `scripts/hooks/connector-guard.js`: the PreToolUse hook
 
@@ -152,7 +194,8 @@ S96 also:
   tools or a draft outside Blue's folder; only the guard stops those.
 
 The guard holds a fixed copy of the most any list may allow (each app's id, server name, source,
-read and draft tools, and the argument rules each draft tool must carry). A list that names
+read and draft tools, the argument rules each draft tool must carry, and a recipient tool's
+recipient and other arguments). A list that names
 anything beyond it is refused as damaged, so an edited list can only narrow what Mako allows.
 `app/connector-guard.test.js` fails if that copy and `app/connector-policy.js` ever differ.
 
@@ -163,6 +206,10 @@ For each call it reads the hook input (JSON on stdin) and allows it only when al
 2. `tool_name` is exactly one of the list's tool names (no case folding, no normalizing);
 3. `mcp_server.source` is `claudeai` and `mcp_server.name` equals that app's `serverName`;
 4. every argument rule for that tool holds (`tool_input[name]` is a string equal to the value).
+5. for a recipient tool (Gmail's `create_draft`, section 2), from the guard's own fixed copy:
+   every argument is one of its recipient arguments (`to`, `cc`, `bcc`) or other arguments
+   (`subject`, `body`), and each recipient is a plain address, at most 20 in all; the answer and the
+   log line name every recipient (`app/connector-gmail.test.js`).
 
 Before deciding, it appends one line to the list's `logFile` (section 5). If it can't, it refuses.
 
@@ -219,11 +266,23 @@ the next opening (Mako main's test, 2026-12-23). The apps pane's `--settings` al
 `crossSessionInbound: "refuse"` (no message from another Claude session reaches it) and
 `syncClaudeAiPlugins: false` (no plugin synced from the Claude account).
 
+The apps pane's launch line ends with one opening prompt, after `--settings`
+(`connector-launch.appsPaneOpeningPrompt`): it names each ticked app and its tool prefix, asks the
+pane to look for those tools with ToolSearch and call no app tool, and to answer one line per app,
+"ready" or "not linked, or its tools did not load", with where to link it (the agents' own account,
+D-180). Mako can't see which apps the Claude account has linked, so this is how an app that isn't
+linked, or whose tools don't load, is said plainly rather than met as silence (Blue's first use,
+2026-12-22). The prompt is built from Mako's own app entries only and holds to the plain-character
+rule of `app/opening-prompt.js` (not verified on a live Claude Code: the cloud has no Claude account
+with these connectors).
+
 ## 5. The log line
 
 One JSON object per line, UTF-8:
 `{"time":"<ISO 8601>","pane":"<pane id>","app":"<app id or unknown>","action":"<tool short name>","file":"<file name or empty>","result":"allowed|refused"}`
 
-No file contents, no tool arguments other than a file name (`title` or `name` when present), no
-addresses (URLs and email addresses in a name are replaced with `[address]`), control characters
-removed, each field cut to 200 characters.
+No file contents, no tool arguments other than a file name (`title`, `name` or a Gmail draft's
+`subject` when present), no addresses (URLs and email addresses in a name are replaced with
+`[address]`), control characters removed, each field cut to 200 characters. One exception: an
+allowed Gmail draft's line ends with `"recipients":["to: <address>", …]`, each address already
+checked as a plain one (section 2), so Blue can see who every draft is for.

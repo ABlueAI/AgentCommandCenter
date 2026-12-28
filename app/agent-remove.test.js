@@ -42,7 +42,8 @@ const sentinel = path.join(mainCopy, 'keep-me.txt');
 let n = 0;
 function makeAgent({ commit = false, nested = false } = {}) {
   n += 1;
-  const id = `agent${'abcdefghijklmnopqrstuvwxyz'[n]}xy`.slice(0, 8);
+  const letters = 'abcdefghijklmnopqrstuvwxyz';
+  const id = `agent${letters[n % 26]}${n < 26 ? 'xy' : `${letters[Math.floor(n / 26)]}z`}`.slice(0, 8);
   const worktree = path.join(key, id);
   runGit(['worktree', 'add', '-q', '-b', `agent/${id}`, worktree, 'origin/main'], repo);
   junction(mainCopy, path.join(worktree, 'node_modules'));
@@ -369,6 +370,76 @@ function deps(record, over = {}) {
       const later = await rm.removeRecordedAgent(deps(b));
       assert(later.ok === false && /a remove was interrupted; this folder is half deleted/.test(later.error), 'and a later click says the folder is half deleted');
       fs.rmSync(b.worktree, { recursive: true, force: true }); notes.clear();
+
+      // #817, item 6: a note that can't be cleared is said, never passed over.
+      const brokenClear = Object.assign({}, inProgress, { clear: () => { throw new Error('disk full'); } });
+      // Finished by hand, but the note can't be cleared: it doesn't claim it was.
+      const f = makeAgent();
+      notes.add(folderKey(f.worktree));
+      fs.rmSync(f.worktree, { recursive: true, force: true }); runGit(['worktree', 'prune'], repo);
+      const kept = await rm.removeRecordedAgent(deps(f, { inProgress: brokenClear }));
+      assert(kept.ok === false && /nothing left to remove/.test(kept.error) && /could not clear its note of that \(disk full\)/.test(kept.error)
+        && !/has cleared its note/.test(kept.error) && notes.has(folderKey(f.worktree)), `a note that can't be cleared isn't called cleared (got ${kept.error})`);
+      notes.clear();
+      // Git refuses its remove with nothing changed (links put back): with a working store the note
+      // goes and nothing more is said; with a broken one the refusal says the note is left.
+      const g = makeAgent();
+      const refusing = async (args, cwd, env) => {
+        if (args.includes('remove')) throw Object.assign(new Error('git failed'), { code: 1, stderrExcerpt: 'fatal: cannot remove a locked working tree' });
+        return git(args, cwd, env);
+      };
+      const plain = await rm.removeRecordedAgent(deps(g, { git: refusing }));
+      assert(plain.ok === false && !plain.partly && /^Not removed: Git said: fatal: cannot remove/.test(plain.error)
+        && !plain.error.includes(rm.NOTE_LEFT_TEXT) && !notes.has(folderKey(g.worktree)), `a refused remove clears its note and says nothing of it (got ${plain.error})`);
+      const left = await rm.removeRecordedAgent(deps(g, { git: refusing, inProgress: brokenClear }));
+      assert(left.ok === false && !left.partly && left.error.endsWith(`${rm.NOTE_LEFT_TEXT} (disk full)`) && notes.has(folderKey(g.worktree)),
+        `a refused remove whose note can't be cleared says so (got ${left.error})`);
+      notes.clear();
+      // An unreadable store's refusal says what to do with the file.
+      const unreadable = await rm.removeRecordedAgent(deps(g, { inProgress: Object.assign({}, inProgress, { has: () => { throw new Error('C:\\u\\agent-removes-in-progress.json is not valid JSON (x)'); } }) }));
+      assert(unreadable.ok === false && unreadable.error.includes('C:\\u\\agent-removes-in-progress.json is not valid JSON') && /move it aside and press Remove again/.test(unreadable.error),
+        `the refusal names the file and what to do (got ${unreadable.error})`);
+      assert((await rm.removeRecordedAgent(deps(g))).ok === true, 'and with a working store the agent is then removed normally');
+    }
+
+    // #817, items 7 and 8: main's store of removes in progress, on a real file.
+    {
+      const file = path.join(top, 'userData', 'agent-removes-in-progress.json');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const store = rm.makeRemovesInProgressStore({ file });
+      assert(store.has('k') === false && !fs.existsSync(file), 'no file yet: nothing is in progress, and reading writes nothing');
+      store.mark('k'); store.mark('k'); store.mark('j');
+      assert(JSON.stringify(JSON.parse(fs.readFileSync(file, 'utf8'))) === JSON.stringify({ version: 1, folders: ['k', 'j'] }) && store.has('k') && store.has('j'),
+        'mark writes each folder once, in the expected form');
+      store.clear('k'); store.clear('missing');
+      assert(!store.has('k') && store.has('j') && fs.readdirSync(path.dirname(file)).length === 1, 'clear drops only that folder, and no temporary file is left');
+      const thrown = (fn) => { try { fn(); return null; } catch (e) { return e.message; } };
+      fs.writeFileSync(file, '{ not json');
+      const bad = thrown(() => store.has('j'));
+      assert(bad && bad.startsWith(`${file} is not valid JSON (`), `a damaged file throws, naming its full path (got ${bad})`);
+      assert(thrown(() => store.mark('x')) && fs.readFileSync(file, 'utf8') === '{ not json', 'mark on a damaged file throws and overwrites nothing');
+      fs.writeFileSync(file, JSON.stringify({ version: 2, folders: [] }));
+      assert(thrown(() => store.has('j')) === `${file} is not in the expected form`, 'a file in another form throws, naming its full path');
+      fs.writeFileSync(file, JSON.stringify({ version: 1, folders: [3] }));
+      assert(thrown(() => store.has('j')) === `${file} is not in the expected form`, 'a folder that is not text is refused too');
+      fs.rmSync(file);
+      const dirStore = rm.makeRemovesInProgressStore({ file: path.dirname(file) });
+      const unread = thrown(() => dirStore.has('j'));
+      assert(unread && unread.startsWith(`${path.dirname(file)} could not be read (`), `an unreadable file throws, naming its path (got ${unread})`);
+      const noWrite = rm.makeRemovesInProgressStore({ file, fsImpl: Object.assign({}, fs, { renameSync: () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } }) });
+      assert(thrown(() => noWrite.mark('j')) === `${file} could not be written (EBUSY)` && fs.readdirSync(path.dirname(file)).length === 0,
+        'a write that fails throws, naming the file and the code, and leaves no temporary file');
+      // The real store, damaged, in a real Remove: refused, naming the file and what to do; the folder kept.
+      const a = makeAgent();
+      fs.writeFileSync(file, '{ not json');
+      const damaged = await rm.removeRecordedAgent(deps(a, { inProgress: rm.makeRemovesInProgressStore({ file }) }));
+      assert(damaged.ok === false && damaged.error.includes(`${file} is not valid JSON`) && /move it aside and press Remove again/.test(damaged.error) && fs.existsSync(a.worktree),
+        `a damaged note file refuses the remove, naming the file (got ${damaged.error})`);
+      fs.rmSync(file);
+      const real = rm.makeRemovesInProgressStore({ file });
+      assert((await rm.removeRecordedAgent(deps(a, { inProgress: real }))).ok === true && !fs.existsSync(a.worktree) && real.has(folderKey(a.worktree)) === false,
+        'once it is moved aside the remove goes ahead, and its note is cleared');
+      assert(thrown(() => rm.makeRemovesInProgressStore({})) !== null, 'the store needs a file');
     }
 
     // Local edits Git hides from status (skip-worktree, assume-unchanged) are refused by name.
@@ -693,6 +764,35 @@ function deps(record, over = {}) {
       for (const bad of ['..', '../x', 'a/b', '']) {
         r = await rm.checkOldAgentFolder(oldDeps(bad));
         assert(!r.ok && /task name is not one Mako removes/.test(r.error), `old path: task name ${JSON.stringify(bad)} is refused`);
+      }
+      // No other program holds the folder (Windows), as the new path checks (worker E's queue, 2026-12-24).
+      {
+        const held = makeOld();
+        const moves = [];
+        const busy = Object.assign({}, fs, {
+          lstatSync: (p) => (p === `${held.dir}.mako-remove-check` ? (() => { const e = new Error('no'); e.code = 'ENOENT'; throw e; })() : fs.lstatSync(p)),
+          renameSync: (f, t2) => { moves.push([f, t2]); const e = new Error('busy'); e.code = 'EBUSY'; throw e; },
+        });
+        r = await rm.checkOldAgentFolder(oldDeps(held.task, { fsImpl: busy, platform: 'win32', heldOptions: { retryMs: 0, sleep: async () => {} } }));
+        assert(!r.ok && /another program has the folder or a file in it open \(Windows said EBUSY\)/.test(r.error) && moves.length >= 1 && moves[0][0] === held.dir,
+          'old path: on Windows, a folder another program holds is refused, as on the new path');
+        assert(fs.existsSync(held.dir), 'old path: a held folder is kept');
+        const free = Object.assign({}, fs, {
+          lstatSync: (p) => (p === `${held.dir}.mako-remove-check` ? (() => { const e = new Error('no'); e.code = 'ENOENT'; throw e; })() : fs.lstatSync(p)),
+          renameSync: (f, t2) => moves.push(['ok', f, t2]),
+        });
+        moves.length = 0;
+        r = await rm.checkOldAgentFolder(oldDeps(held.task, { fsImpl: free, platform: 'win32' }));
+        assert(r.ok === true && moves.length === 2 && moves[0][1] === held.dir && moves[1][2] === held.dir,
+          'old path: on Windows, a folder no program holds is renamed aside and named back, then passes');
+        moves.length = 0;
+        let pane2 = 0;
+        r = await rm.checkOldAgentFolder(oldDeps(held.task, { fsImpl: busy, platform: 'win32', paneInFolder: () => { pane2 += 1; return true; } }));
+        assert(!r.ok && /Close its pane first/.test(r.error) && moves.length === 0 && pane2 === 1,
+          'old path: an open pane is refused before the folder is ever renamed');
+        moves.length = 0;
+        r = await rm.checkOldAgentFolder(oldDeps(held.task, { fsImpl: busy, platform: 'linux' }));
+        assert(r.ok === true && moves.length === 0, 'old path: off Windows nothing is renamed');
       }
       assert(fs.existsSync(path.join(mainCopy, 'keep-me.txt')), 'old path: the check never touches what a link points at');
     }

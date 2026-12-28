@@ -153,6 +153,26 @@ const guard = {
   assert(!JSON.stringify(launch).includes('mcp__claude_ai_Google_Drive__share_file"') || s.permissions.deny.some((r) => r.includes('share_file')),
     'apps pane: a never-allowed Drive tool is only ever named as denied');
 
+  // The opening check (worker E's queue, 2026-12-24): the pane says plainly which ticked app has no tools.
+  {
+    const { isSafeOpeningPrompt } = require('./opening-prompt');
+    const canva = policy.getApp('canva');
+    const p1 = launch.prompt;
+    assert(typeof p1 === 'string' && isSafeOpeningPrompt(p1), 'apps pane: the opening check holds to the plain-character prompt rule');
+    assert(p1.includes('Google Drive (tools named mcp__claude_ai_Google_Drive__') && !p1.includes('Canva'), 'apps pane: the check names only the ticked app, by its tool prefix');
+    assert(/use ToolSearch/.test(p1) && /call no app tool/.test(p1), 'apps pane: the check looks with ToolSearch and calls no app tool');
+    assert(p1.endsWith(cl.NOT_LINKED_LINE) && /not linked, or its tools did not load/.test(cl.NOT_LINKED_LINE)
+      && /claude\.ai\/customize\/connectors/.test(cl.NOT_LINKED_LINE) && /agents' own account, never Blue's own/.test(cl.NOT_LINKED_LINE),
+      'apps pane: an app with no tools is named as not linked, with where to link it and which account (D-180)');
+    const both = cl.appsPaneLaunch({ apps: [drive, canva], neverDenyRules: policy.neverToolDenyRules(), guard }).prompt;
+    assert(both.includes('Google Drive (tools named mcp__claude_ai_Google_Drive__') && both.includes('Canva (tools named mcp__claude_ai_Canva__')
+      && isSafeOpeningPrompt(both), 'apps pane: with two apps ticked the check names both');
+    assert(cl.appsPaneOpeningPrompt([canva]).includes('Canva (tools named mcp__claude_ai_Canva__'), 'apps pane: Canva alone is checked too');
+    assert(throws(() => cl.appsPaneOpeningPrompt([{ ...canva, label: 'Canva"; calc' }]), /no valid name/), 'apps pane: a label with a quote refuses');
+    assert(throws(() => cl.appsPaneOpeningPrompt([{ ...canva, toolPrefix: 'mcp__x__ $(calc)' }]), /no valid tool prefix/), 'apps pane: a bad tool prefix refuses');
+    assert(throws(() => cl.appsPaneOpeningPrompt([]), /No app is ticked/), 'apps pane: no app, no check');
+  }
+
   // Fail closed.
   assert(throws(() => cl.appsPaneLaunch({ apps: [], neverDenyRules: [], guard }), /No app is ticked/), 'apps pane: no ticked app refuses');
   assert(throws(() => cl.appsPaneLaunch({ apps: [drive, drive], neverDenyRules: [], guard }), /twice/), 'apps pane: a repeated app refuses');
@@ -208,10 +228,13 @@ const guard = {
   assert(LAUNCH.test(code("const c = spawn('claude', ['-p']);")) && LAUNCH.test(code("execFile('claude.exe', ['--x'])")) && !LAUNCH.test(code('// claude --resume')),
     'invariant: the scan sees a new spawn of claude and skips a comment');
 
-  // main.js: one place spawns a PTY for a pane's own launch line, plus the apps pane's.
+  // main.js: one place spawns a PTY for a pane's own launch line, plus the apps pane's and the
+  // Composer pane's (S80 part 2c; its settings take appsOffLaunch's switches, composer-pane-host.test.js).
   const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
   const spawns = (main.match(/pty\.spawn\(/g) || []).length;
-  assert(spawns === 2, `invariant: main.js spawns PTYs in exactly two places, pty-start and the apps pane (found ${spawns})`);
+  assert(spawns === 3, `invariant: main.js spawns PTYs in exactly three places, pty-start, the apps pane and the Composer pane (found ${spawns})`);
+  assert(/appsOffLaunch\(\{ settings: composerSettings\(\) \}\)/.test(fs.readFileSync(path.join(ROOT, 'composer', 'composer-pane-host.js'), 'utf8')),
+    'invariant: the Composer pane\'s settings take the apps-off switches');
   const builder = main.slice(main.indexOf('function buildAgentCommand('), main.indexOf('// Video-scout: download a video'));
   const claudeUses = (builder.match(/AGENT_CMD\.claude/g) || []).length;
   const offUses = (builder.match(/appsOffArgs\(/g) || []).length;
