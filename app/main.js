@@ -34,6 +34,8 @@ const pty = Object.freeze({
 // re-verified by hand every time this file changes.
 const { buildVideoScoutArgs } = require('./video-scout-args');
 const { createClaudeVideoScoutIpc } = require('./claude-video-scout-ipc');
+const claudeVideoScoutMod = require('./claude-video-scout');
+const claudeVideoLeftovers = require('./claude-video-scout-leftovers');
 // Item 3e: a Claude Video Scout run is saved as a Video Scout run (route 'claude') so the Library has it.
 const { createClaudeVideoRunSaver } = require('./claude-video-scout-save');
 // V5b1: MAIN-issued video-scout run identity. main generates the run ID (never the renderer, never
@@ -73,6 +75,7 @@ const { createTrustedSenderGate } = require('./trusted-ipc-sender');
 const pageReaderMod = require('./page-reader');
 const spotlight = require('./spotlight');
 const pageReaderBrowser = require('./page-reader-browser');
+const pageReaderLast = require('./page-reader-last');
 const { createUsageIpc } = require('./usage-ipc');
 const { defaultUsageFilePath } = require('./usage/usage-file');
 // FENCE COMPLETION — main-owned launch authority for `pty-start`. Classification happens ONCE here
@@ -1299,6 +1302,12 @@ app.whenReady().then(() => {
   createWindow();
   // S80 part 2c (a): the Composer pane starts with Mako when its setting is on (composerPane below).
   composerPane.start();
+  // A crashed Claude Video Scout run's temp folder: swept once, after the first page loads (Logs).
+  win.webContents.once('did-finish-load', () => {
+    claudeVideoLeftovers.sweepClaudeVideoLeftovers({ inUse: claudeVideoScoutMod.activeRunDirs })
+      .then((result) => { for (const { line, kind } of claudeVideoLeftovers.leftoverLogLines(result)) tlog(line, kind); })
+      .catch((err) => tlog(`[claude-video-scout] the leftover folder sweep failed (${(err && err.code) || 'unexpected error'})`, 'error'));
+  });
 });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 // TURN ADMISSION BUDGET — SHUTDOWN CLOSURE. node-pty's onExit is asynchronous, so a quit that kills the
@@ -2504,6 +2513,8 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
   preparedSandboxes.prepare(sandbox.dir, pageReaderMod.ROLE);
   pageReaderLaunchConfigs.set(sandbox.dir, cfgPath);
   lastPageReaderDir = sandbox.dir;
+  const savedLast = pageReaderLast.recordPrepared(app.getPath('userData'), sandbox.dir);
+  if (!savedLast.ok) tlog(`page-reader-prepare: the folder could not be saved for after a restart (${savedLast.error}); its report can be sent to the Reviewer only until Mako closes`, 'error');
   tlog('page-reader-prepare: ready');
   return { ok: true, dir: sandbox.dir };
 });
@@ -2515,8 +2526,31 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
 ipcMain.handle('page-report-to-reviewer', async (e) => {
   const sender = pageReaderGate.assess(e);
   if (!sender.ok) return { ok: false, error: sender.reason };
-  if (!lastPageReaderDir) return { ok: false, error: 'page-report-no-page-reader' };
-  const src = path.join(lastPageReaderDir, pageReaderMod.REPORT_FILE);
+  // Worker B item 8 (1): after a restart no folder was prepared in this run, so the newest saved one
+  // that really holds a report is used, checked to be inside the outputs folder (page-reader-last.js).
+  let reportDir = lastPageReaderDir;
+  if (!reportDir) {
+    let saved;
+    try {
+      saved = pageReaderLast.savedReportDir({
+        userDataDir: app.getPath('userData'),
+        outputsRoot: outputSandboxRoot(loadSettings().projectsRoot, false),
+        reportFile: pageReaderMod.REPORT_FILE,
+        role: pageReaderMod.ROLE,
+      });
+    } catch (err) {
+      tlog(`page-report-to-reviewer: the outputs folder could not be read (${(err && err.code) || (err && err.message) || 'error'})`, 'error');
+      return { ok: false, error: 'page-report-no-page-reader', hint: 'Mako could not read its outputs folder, so no earlier Page Reader report can be found.' };
+    }
+    for (const line of saved.notices) tlog(line, 'error');
+    if (!saved.ok) {
+      return { ok: false, error: saved.error, hint: saved.notices.length
+        ? 'A saved Page Reader folder was refused or could not be checked; Logs says why.'
+        : 'There is no Page Reader report yet: start the Page Reader on a page first.' };
+    }
+    reportDir = saved.dir;
+  }
+  const src = path.join(reportDir, pageReaderMod.REPORT_FILE);
   let text;
   try {
     const st = fs.lstatSync(src);
