@@ -76,7 +76,7 @@ const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const contracts = require('./contracts');
 const policy = require('./dispatch-policy');
 const { SendError } = require('./send-path');
-const { createLaneWatch, MAX_REBRIEFS } = require('./lane-watch');
+const { createLaneWatch } = require('./lane-watch');
 const spotlight = require('../spotlight');
 const buildModeLib = require('../build-mode');
 const labels = require('./trust-labels');
@@ -922,7 +922,8 @@ function createDispatchCore(deps) {
   // draws a lane from the log alone. A lane already waiting on Blue (stopped, held or failed twice)
   // keeps that state. Returns why it wasn't written, or null.
   const flagged = new Set(); // panes whose last state written here is a stall or a usage stop
-  const flaggable = (id) => !stopped.has(id) && !heldLanes.has(id) && !((watch.view(id) || {}).failures > MAX_REBRIEFS);
+  const failedTwice = new Set(); // lane_failed is final for a pane (lane-watch.js)
+  const flaggable = (id) => !stopped.has(id) && !heldLanes.has(id) && !failedTwice.has(id);
   function flag(sig) {
     const p = panes.get(sig.pane_id);
     if (!p) return 'no lane owns this pane';
@@ -949,6 +950,7 @@ function createDispatchCore(deps) {
     // S83: a Codex review lane is never re-briefed (lane_runs_once); its red card already says what failed.
     if (sig.type === 'rebrief_allowed' && panes.has(sig.pane_id) && panes.get(sig.pane_id).provider === 'codex') return;
     if (sig.type === 'lane_failed') {
+      failedTwice.add(sig.pane_id);
       const p = panes.get(sig.pane_id);
       const why = p ? record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: sig.pane_id, to: 'needs_you',
         reason: sliceWhole(`lane failed twice, no third brief: ${sig.reason}`, 300) }) : 'no lane owns this pane';

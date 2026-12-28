@@ -543,6 +543,18 @@ async function main() {
     l.tries(1, true); l.tries(5, false); l.r.core.onUsageLimit(l.pane, soon);
     assert(l.states().length === n && l.states()[n - 1][0] === 'needs_you', 'a stopped lane stays "needs you" whatever its tools do');
 
+    l = await lane();
+    l.tries(5, false);
+    await l.r.endTurn(l.pane, null);
+    await l.r.core.handle('c1', 'read_receipt', { pane_id: l.pane });
+    l.r.clock.t += 60000; await l.r.core.tickWatch();
+    await l.r.core.handle('c1', 'send_brief', { pane_id: l.pane, ...BRIEF });
+    await l.r.endTurn(l.pane, null);
+    l.r.clock.t += 60000; await l.r.core.tickWatch();
+    assert(l.r.core.laneView(l.pane).failures === 2, 'a lane that failed twice');
+    l.tries(1, true); l.tries(5, false);
+    assert(l.states().pop()[0] === 'needs_you', 'keeps "needs you" too');
+
     // A log that refuses the record: Blue's event says so.
     l = await lane();
     l.r.log.append = () => ({ ok: false, reason: 'disk full' });
