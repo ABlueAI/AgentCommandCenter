@@ -141,9 +141,10 @@ function describeFailure(said) {
   return s;
 }
 
-// The model gave no answer in time. `last`: Mako's last word on it, null when the page didn't answer.
+// The model gave no answer in time. `last`: Mako's last word on it, null when the page didn't answer. Every
+// word it shows until a model is ready counts as loading, since most of that time is the download.
 function describeStall(why, last) {
-  if (/^(loading — .*download|fetching |downloading )/i.test(last || '')) return `model not downloaded, or still loading: ${why}; Mako last showed "${last}"`;
+  if (/^(loading — |fetching |downloading |initializing )|unavailable — using| complete$/i.test(last || '')) return `model not downloaded, or still loading: ${why}; Mako last showed "${last}"`;
   return `${why}; ${last === null ? 'the page did not answer' : `Mako last showed "${last}"`}`;
 }
 
@@ -152,12 +153,12 @@ function describeStall(why, last) {
 const say = (text) => process.stdout.write(`    · ${text}\n`);
 const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
 
-// A scenario's steps in a started Mako; a page error is reported however the steps end.
+// A scenario's steps in a started Mako; a page error is reported however the steps end. Mako is left open:
+// runScenario takes its picture when a check failed, and then closes it.
 async function inMako(ctx, steps) {
   const m = await startMako(ctx);
   try { await steps(m); }
   finally { ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | ')); }
-  await m.close();
 }
 
 async function startMako(ctx) {

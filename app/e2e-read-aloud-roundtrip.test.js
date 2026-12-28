@@ -64,7 +64,7 @@ async function run() {
   assert(/^model not downloaded: /.test(R.describeFailure('failed: speech model failed to initialize (wasm: Failed to fetch)')), 'a failed download is named as one');
   assert(/^model did not start: /.test(R.describeFailure('no available backend found. ERR: [webgpu] TypeError: Failed to fetch dynamically imported module')), 'a model that did not start is not');
   assert(/^model not downloaded: /.test(R.describeFailure('voice model failed to initialize (webgpu: no available backend found. ERR: x; wasm: Failed to fetch)')), 'a failed download is named even when the other backend failed for another reason');
-  assert(/^model not downloaded, or still loading: /.test(R.describeStall('timeout', 'loading — first run downloads the voice model (WebGPU ~326MB; WASM ~92MB)…')) && /^model not downloaded/.test(R.describeStall('timeout', 'fetching encoder.onnx…')), 'so is a download that stalls');
+  assert(/^model not downloaded, or still loading: /.test(R.describeStall('timeout', 'loading — first run downloads the voice model (WebGPU ~326MB; WASM ~92MB)…')) && ['loading — webgpu unavailable — using wasm…', 'webgpu unavailable — using wasm…', 'fetching encoder.onnx…', 'initializing wasm — first use downloads ~1.1 GB…', 'encoder.onnx complete'].every((last) => /^model not downloaded/.test(R.describeStall('timeout', last))), 'so is a download that stalls');
   assert(/^timeout; Mako last/.test(R.describeStall('timeout', 'Whisper large-v3-turbo · wasm/q8')) && /did not answer/.test(R.describeStall('timeout', null)), 'a slow model, or a page that is gone, is not');
   const result = (...details) => ({ error: null, checks: details.map((detail) => ({ ok: detail === '', detail })) });
   assert(R.onlyDownloadFailed(result('', 'model not downloaded: x')) && !R.onlyDownloadFailed(result('', '')) && !R.onlyDownloadFailed(result('model not downloaded: x', 'y'))
@@ -79,7 +79,7 @@ async function run() {
   assert(/^    runs-on: windows-latest$/m.test(job) && /run: node e2e\/read-aloud-roundtrip\.js --artifacts e2e-artifacts$/m.test(job), 'CI runs it in its own Windows job');
   assert(!/continue-on-error|permissions:|secrets\./.test(job), 'the job may not hide a failure, and gets no extra permission or secret');
   const limit = Number((job.match(/^        timeout-minutes: (\d+)$/m) || [])[1]);
-  assert(limit >= 10, 'its step\'s limit leaves room for both 4-minute halves, so a slow run is reported with its reason');
+  assert(limit >= 18, 'its step\'s limit leaves room for both 4-minute halves and a second try of each, so a slow run is reported with its reason');
 
   process.stdout.write(`\ne2e-read-aloud-roundtrip: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);
