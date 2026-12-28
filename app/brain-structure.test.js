@@ -423,6 +423,22 @@ try {
   const oddB = fs.mkdtempSync(path.join(tmp, 'oddbrain-'));
   write(oddB, 'Archive/Boat/Boat.md', note({ title: 'Boat', type: 'brain-note', tier: 'archive', topic: 'Boat' }, '- [fact] Made-up (source: Work/Boat, engine.md; valid_at: 2026-12-01; trust: notes)\n- [fact] Made-up (source: [[Caf\u00e9]]; valid_at: 2026-12-01; trust: notes)'));
   assert(C.checkCoverage(odd, oddB, { since: '2026-09-24' }).missing === 0, 'a source path with a comma in it, and an accent stored another way, account for their notes');
+  // Codex on #988: a path with a comma is one source, so it can't account for the notes its pieces name.
+  write(odd, 'Work/Boat.md', 'Made-up.\n');
+  write(odd, 'engine.md', 'Made-up.\n');
+  assert(JSON.stringify(C.checkCoverage(odd, oddB, { since: '2026-09-24' }).missingNotes.sort()) === JSON.stringify(['Work/Boat.md', 'engine.md']), 'a path with a comma accounts for its own note only, never for notes named like its pieces');
+  fs.rmSync(path.join(odd, 'Work', 'Boat, engine.md'));
+  assert(C.checkCoverage(odd, oddB, { since: '2026-09-24' }).missing === 0, 'where no note has the whole path, the commas split a list of sources');
+  assert(JSON.stringify(C.splitSources('[[a, b]], c.md, [[d]]')) === JSON.stringify(['[[a, b]]', ' c.md', ' [[d]]']) && JSON.stringify(C.splitSources('[[a, b')) === JSON.stringify(['[[a', ' b']), 'a comma inside a link does not split it; one in a link never closed does');
+  const cm = fs.mkdtempSync(path.join(tmp, 'comma-'));
+  write(cm, 'Boat, engine.md', 'Made-up.\n'); write(cm, 'Work/Boat, engine.md', 'Made-up.\n');
+  const cmB = fs.mkdtempSync(path.join(tmp, 'commabrain-'));
+  write(cmB, 'Archive/Boat/Boat.md', note({ title: 'Boat', type: 'brain-note', tier: 'archive', topic: 'Boat' }, '- [fact] Made-up (source: [[Boat, engine]]; valid_at: 2026-12-01; trust: notes)'));
+  assert(C.checkCoverage(cm, cmB, { since: '2026-09-24' }).missing === 2, 'a bare link with a comma, shared by two notes, still accounts for neither');
+  // The old split took minutes at this size (its time grew with the square of the commas).
+  const took = (n) => { const s = '[[x,'.repeat(n); const t0 = process.hrtime.bigint(); C.splitSources(s); return Number(process.hrtime.bigint() - t0) / 1e6; };
+  took(20000);
+  assert(took(200000) < 1500, 'a source list of 200,000 commas and links never closed is split in one pass');
   // A vault note that can't be read as text is still checked by name, and counted as unreadable.
   const badV = fs.mkdtempSync(path.join(tmp, 'bad-'));
   fs.writeFileSync(path.join(badV, 'Broken.md'), Buffer.from([0xff, 0xfe, 0x00]));

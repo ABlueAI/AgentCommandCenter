@@ -61,16 +61,30 @@ function isBareName(raw) {
   return /^\[\[[^\]/\\|#]+(?:[|#][^\]]*)?\]\]$/.test(s);
 }
 
+/** A fact's `source` split at its commas, except inside a closed `[[link]]`, in one pass over the text. */
+function splitSources(s) {
+  const parts = [];
+  let start = 0, close = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === ',') { parts.push(s.slice(start, i)); start = i + 1; }
+    else if (close !== -1 && s.startsWith('[[', i)) {
+      close = s.indexOf(']]', i + 2);
+      if (close !== -1) i = close + 1;
+    }
+  }
+  parts.push(s.slice(start));
+  return parts;
+}
+
 /**
  * Every key the brain points back to: fact sources in every brain note it can read, and Unfiled
  * notes' `original:`. A page that is not a brain note (one Blue kept in the folder before the pass)
  * points to nothing: it is not the pass's work. Returns { paths, names }: `names` holds bare links
  * (`[[name]]`, no folder), which stand for a note only when its name is unique in the vault; `paths`
  * holds the rest (a link with a folder, a path, an `original:`), which stand only for the note at
- * that very path.
+ * that very path. `vaultKeys`: the keys of the vault notes with a comma in their path.
  */
-
-function brainTargets(brainDir) {
+function brainTargets(brainDir, vaultKeys = new Set()) {
   const paths = new Set();
   const names = new Set();
   for (const rel of F.listNotes(brainDir)) {
@@ -83,13 +97,14 @@ function brainTargets(brainDir) {
     for (const line of lines) {
       const fact = F.readFact(line);
       if (!fact || !fact.fields.source) continue;
-      // A fact may name more than one source, split by commas outside a link.
-      for (const part of fact.fields.source.split(/,(?![^[]*\]\])/)) {
+      // A path may have a comma in it (`Work/Boat, engine.md`): when a vault note has that whole path, it is
+      // the one source. Otherwise the value is a list, split by commas outside a link.
+      const whole = targetKey(fact.fields.source);
+      if (!fact.fields.source.includes('[[') && vaultKeys.has(whole)) { paths.add(whole); continue; }
+      for (const part of splitSources(fact.fields.source)) {
         const k = targetKey(part);
         if (k) (isBareName(part) ? names : paths).add(k);
       }
-      // A path may have a comma in it (`Work/Boat, engine.md`): the whole value names a note too.
-      if (fact.fields.source.includes(',') && !fact.fields.source.includes('[[')) paths.add(targetKey(fact.fields.source));
     }
   }
   return { paths, names };
@@ -133,7 +148,7 @@ function checkCoverage(vaultDir, brainDir, opts) {
   });
   const inBrain = (rel) => prefix !== null && (process.platform === 'win32' ? rel.toLowerCase() : rel).startsWith(prefix);
   const checked = (rel) => !folders.length || inBrain(rel) || folders.some((key) => rel.normalize('NFC').toLowerCase().startsWith(key));
-  const targets = brainTargets(brainDir);
+  const targets = brainTargets(brainDir, new Set(notes.filter((rel) => rel.includes(',')).map(targetKey)));
   const out = { since, inWindow: 0, accounted: 0, missing: 0, undated: 0, unreadable: 0, outOfWindow: 0, olderChanged: 0, notChecked: 0, missingNotes: [], olderChangedNotes: [] };
   for (const rel of notes) {
     if (!checked(rel)) { out.notChecked += 1; continue; }
@@ -157,4 +172,4 @@ function checkCoverage(vaultDir, brainDir, opts) {
   return out;
 }
 
-module.exports = { monthsBefore, noteDay, targetKey, brainTargets, checkCoverage };
+module.exports = { monthsBefore, noteDay, targetKey, splitSources, brainTargets, checkCoverage };
