@@ -98,11 +98,47 @@ function errCode(e) {
 }
 
 // "[[Mako/Projects/P/Tasks/x|Title]]" -> "Title"; "[[x]]" -> "x"; "[t](u)" -> "t".
+// Three passes in this order: titled wiki links, plain ones, Markdown ones. The answers are those of
+//   /\[\[([^\]|]*)\|([^\]]*)\]\]/g   /\[\[([^\]]*)\]\]/g   /\[([^\]]*)\]\([^)]*\)/g
+// which start over at every "[" and so froze Mako on a long line of them (issue #1126). Every opening
+// before the same "]" (or "|") ends the same way, so a miss goes on after that mark, never one on.
 function plainLinks(text) {
-  return String(text)
-    .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, '$2')
-    .replace(/\[\[([^\]]*)\]\]/g, '$1')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
+  let s = String(text);
+  s = relabel(s, '[[', (from, next) => {
+    const bar = next('|', from), end = next(']', from);
+    if (bar < 0 || end < 0) return null;
+    if (end < bar) return { on: end + 1 };
+    return s[end + 1] === ']' ? { label: s.slice(bar + 1, end), on: end + 2 } : { on: bar + 1 };
+  });
+  s = relabel(s, '[[', (from, next) => {
+    const end = next(']', from);
+    if (end < 0) return null;
+    return s[end + 1] === ']' ? { label: s.slice(from, end), on: end + 2 } : { on: end + 1 };
+  });
+  return relabel(s, '[', (from, next) => {
+    const end = next(']', from);
+    if (end < 0) return null;
+    if (s[end + 1] !== '(') return { on: end + 1 };
+    const close = next(')', end + 2);
+    return close < 0 ? null : { label: s.slice(from, end), on: close + 1 };
+  });
+}
+// read(from, next) -> { label, on }: the link that opened just before `from` becomes its label;
+// { on }: no link here, look again from there; null: no link in the rest of the line either.
+function relabel(s, open, read) {
+  const seen = {}; // each mark's last found place, so a far one is looked for once
+  const next = (mark, from) => {
+    if (seen[mark] === undefined || (seen[mark] >= 0 && seen[mark] < from)) seen[mark] = s.indexOf(mark, from);
+    return seen[mark];
+  };
+  let out = '', kept = 0;
+  for (let at = s.indexOf(open); at >= 0;) {
+    const r = read(at + open.length, next);
+    if (!r) break;
+    if (r.label !== undefined) { out += s.slice(kept, at) + r.label; kept = r.on; }
+    at = s.indexOf(open, r.on);
+  }
+  return out + s.slice(kept);
 }
 
 function isNetworkOrDevicePath(p, isWin) {

@@ -75,6 +75,41 @@ test('the old patterns\' answers on 40,000 random lines', () => {
   assert.ok(counts.lines > 20000 && Object.values(counts).every((c) => c > 300), JSON.stringify(counts));
 });
 
+// Issue #1126: the links of a line, read as their labels, one pattern after the other.
+const oldLinks = (line) => line
+  .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, '$2')
+  .replace(/\[\[([^\]]*)\]\]/g, '$1')
+  .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
+
+test('links: the old patterns\' answers on edge lines and 60,000 random lines', () => {
+  const same = (line) => assert.equal(knows.plainLinks(line), oldLinks(line), `links of ${JSON.stringify(line)}`);
+  for (const line of [
+    '', '[', '[[', '[[]]', '[[|]]', '[]()', '[](', '[[a]]', '[[a|b]]', '[[a|b|c]]', '[[a|b]', '[[a]|b]]', '[[a|[[b|c]]', '[[[a|b]]]', '[[a|b]] [[c]] [d](e)',
+    '[[a\nb|c]]', '[a](b', '[a](b)c)', '[a] (b)', '[a][b](c)', '[[a](b)', '[[a]](b)', '[[[a]](b)](c)', '[[a|b] [[c|d]]', '[a]([[b|c]])', '[[$1|$2]] [$&]($1)',
+  ]) same(line);
+  const alphabet = ['[', '[', '[[', ']', ']', ']]', '|', '(', ')', '](', 'a', ' ', '\n', '$1'];
+  let seed = 1126, read = 0;
+  const rand = () => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x80000000; };
+  for (let n = 0; n < 60000; n++) {
+    let line = '';
+    for (let i = Math.floor(rand() * 16); i > 0; i--) line += alphabet[Math.floor(rand() * alphabet.length)];
+    same(line);
+    if (oldLinks(line) !== line) read++;
+  }
+  assert.ok(read > 5000, `only ${read} lines held a link`);
+});
+
+test('links: a 512 KB line of openings, of any kind, is read in under 2 s', () => {
+  const size = 512 * 1024;
+  for (const part of ['[', '[[a|', '[[a|b] ', '[a](', '[a] ', '[[a] ', '|[[', '[[a|b]] ', '[[a]] ', '[a](b) ']) {
+    const line = part.repeat(Math.floor(size / part.length));
+    const start = process.hrtime.bigint();
+    knows.plainLinks(line);
+    const ms = Number(process.hrtime.bigint() - start) / 1e6;
+    assert.ok(ms < 2000, `${JSON.stringify(part)} took ${ms.toFixed(0)} ms`);
+  }
+});
+
 // The panel itself, on a made-up vault whose notes hold such lines, beside lines it must still show.
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-vault-lines-'));
 const put = (rel, text) => {
