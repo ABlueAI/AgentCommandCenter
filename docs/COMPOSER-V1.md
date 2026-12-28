@@ -375,6 +375,8 @@ use Playwright, on S72's set-up (merged in PR #306).
   reads the Topics index whenever its own pane starts, restarts or compacts, so a new conversation picks
   up every open topic by itself. Topic panes run on their own; replacing the Composer pane never closes
   them; after a PC restart the run ledger brings them back. Fields shared with S46's session hygiene.
+  Since S97 the index's text is held for Blue: Mako learns only that it is there and how long it is
+  (`read_note`, docs/COMPOSER-CONTRACTS.md).
 - Limit: this fixes it inside Mako; the Claude desktop app keeps nesting subchats.
 
 ## V14. Aligned with the scheduled workers (weekend row R5; proposed, pending Blue)

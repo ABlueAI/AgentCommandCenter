@@ -13,7 +13,7 @@
 //                              mode's limits (S95), the launcher's
 //                              guards (inside the adapter's launch), the checked send path
 //                              (send-path.js) and the write check that stops a lane
-//   createDispatchMcpServer(core, caller)  the eight tools, registered with the MCP SDK from the
+//   createDispatchMcpServer(core, caller)  the nine tools, registered with the MCP SDK from the
 //                              same schemas as the stand-in server, answering for one caller
 //
 // What only Blue does never has a tool: approving "start", approving Opus 5.5 at max, the safe
@@ -38,6 +38,8 @@
 //   worktreeOf(pane_id) optional: the pane's worktree folder, to read a worker's absolute write path
 //   sleep(ms), now()    the clock (setTimeout and Date in the app; fakes in the tests)
 //   randomId()          a short lower-case hex id (crypto in the app)
+//   readNote(path)      S97: reads one vault note (vault-knows.js readNote): { ok: true, text },
+//                       { ok: false, missing: true } or { ok: false, detail }; absent refuses read_note
 //   onEvent(event)      optional: tells the brain tab (S81) about plans, approvals and red nodes
 //   watch               optional (S78): createLaneWatch() (lane-watch.js); one is made on the core's
 //                       clock when absent. It counts failed turns (V3a), notices a receipt that never
@@ -67,7 +69,8 @@
 // Tier 1 work goes on by itself; S77's taint still applies, so nothing above Tier 1 starts or is
 // re-briefed after a receipt without Blue. A report whose facts can't be read, or whose words can't
 // be stored, holds the lane for Blue (lane_held until he releases it), never passes the words on and
-// never reads as done. Blue opens held words on the card (openHeld, app-only).
+// never reads as done. Blue opens held words on the card (openHeld, app-only). A vault note goes the
+// same way: read_note is the only way to one, since the pane's own file tools don't reach the vault.
 
 const { sliceWhole } = require('../slice-whole');
 const crypto = require('crypto');
@@ -101,6 +104,7 @@ const TOOL_POLICIES = Object.freeze({
   interrupt: Object.freeze({ accepts_untrusted: true }),
   pause_all: Object.freeze({ accepts_untrusted: true }),
   read_receipt: Object.freeze({ accepts_untrusted: true }),
+  read_note: Object.freeze({ accepts_untrusted: true }),
 });
 const REF_RE = /var_[0-9a-f]{16}/g;
 const VIOLATION_WORDS = {
@@ -211,12 +215,13 @@ function createDispatchCore(deps) {
   const heldLanes = new Map(); // S97: pane_id -> why the lane is held for Blue (facts unreadable, words not stored)
   const retryWords = new Map(); // S97: pane_id -> { caller, id, key, ref } of a failed turn's held words, for its own one retry
   const RETRY_WORDS_MAX = 1800;
+  const NOTE_CAP = 512 * 1024; // S97: vault-knows.js reads no larger file
   const PAST_HELD_MAX = 20; // S97: conversations whose held words Blue's card can still open
 
   function callerState(id) {
     if (!callers.has(id)) {
       const store = new labels.ContentVariableStore();
-      callers.set(id, { plans: new Map(), panes: new Set(), taint: null, untrusted: null, store, hidden: new Map(), held: heldWords.createHeldStore({ store, now }) });
+      callers.set(id, { plans: new Map(), panes: new Set(), taint: null, untrusted: null, store, hidden: new Map(), notes: new Map(), held: heldWords.createHeldStore({ store, now }) });
     }
     return callers.get(id);
   }
@@ -578,6 +583,34 @@ function createDispatchCore(deps) {
       if (hidden) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: [hidden.replace(/^stripped (.+) from (.+)$/, 'found $1 in the held words of $2 (kept as they came, for your card)')] });
       return answer;
     },
+
+    // S97: a vault note's text can come from a worker, so it goes through the same hold: facts and a
+    // reference for the Composer, the text for Blue's card.
+    async read_note(caller, args) {
+      const note = args.note.replace(/\\/g, '/');
+      let r;
+      try { r = typeof d.readNote === 'function' ? await d.readNote(note) : { ok: false, detail: 'the vault reader is not connected' }; } catch (e) {
+        r = { ok: false, detail: (e && e.code) || 'the reader failed' };
+      }
+      noteTaint(caller, 'worker'); // as read_receipt: a worker can have written the note
+      if (r && r.ok === false && r.missing === true) return { note, facts: { ...heldWords.textFacts('', NOTE_CAP) } };
+      if (!r || r.ok !== true || typeof r.text !== 'string') throw new Refused('note_unreadable', sliceWhole(String((r && r.detail) || 'no answer'), 200));
+      const facts = { ...heldWords.textFacts(r.text, NOTE_CAP) };
+      if (!facts.present) return { note, facts };
+      const c = callerState(caller);
+      // The same text read again keeps its reference, so Blue's card shows it once.
+      let ref = c.notes.get(note);
+      if (!ref || !c.held.store.exists(ref.variableId) || c.held.store.retrieve(ref.variableId)[0] !== r.text) {
+        try { ref = c.held.hold('vault_note', r.text); } catch (e) {
+          if (!(e instanceof heldWords.HeldWordsError)) throw e;
+          throw new Refused('note_unreadable', e.message);
+        }
+        c.notes.set(note, ref);
+        c.hidden.set(ref.variableId, ++tick);
+        onEvent({ type: 'held_words', caller_id: caller, variable_id: ref.variableId, source: 'vault_note', note });
+      }
+      return { note, facts, words: heldWords.heldPlaceholder(ref, 'vault_note') };
+    },
   };
 
   async function pauseAll(by) {
@@ -761,6 +794,7 @@ function createDispatchCore(deps) {
     c.store = new labels.ContentVariableStore();
     c.held = heldWords.createHeldStore({ store: c.store, now });
     c.hidden = new Map();
+    c.notes = new Map();
   }
 
   // S92 (FIDES's store_untrusted_content): untrusted text the app hands the Composer behind a

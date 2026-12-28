@@ -143,7 +143,7 @@ async function main() {
   try {
     await withTimeout(client.connect(transport), 8000, 'connect');
     const listed = await client.listTools();
-    assert(JSON.stringify(listed.tools.map((t) => t.name)) === JSON.stringify(contracts.TOOL_NAMES), 'the pane sees the eight dispatch tools');
+    assert(JSON.stringify(listed.tools.map((t) => t.name)) === JSON.stringify(contracts.TOOL_NAMES), 'the pane sees the nine dispatch tools');
     const res = await withTimeout(client.callTool({ name: 'pause_all', arguments: {} }), 8000, 'pause_all');
     assert(!res.isError, 'pause_all is answered');
     assert(c.core().isPaused() === true, 'the Composer\'s pause_all paused this app\'s own core (the pipe serves the real core)');

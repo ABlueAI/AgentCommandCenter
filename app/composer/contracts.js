@@ -129,6 +129,7 @@ const REFUSAL_CODES = {
   // S97 (held-words.js): a worker's words are held back from the Composer.
   facts_unreadable: 'The worker\'s report did not fit its fixed facts, so the lane is held for Blue and its words were not passed on.',
   words_not_stored: 'The worker\'s words could not be stored, so the lane is held for Blue and the words were not passed on.',
+  note_unreadable: 'The vault note could not be read or held for Blue, so nothing of it was passed on.',
   lane_held: 'The lane is held for Blue after a report Mako could not check; he releases it on the card.',
 };
 const RefusalCode = z.enum(Object.keys(REFUSAL_CODES));
@@ -330,6 +331,18 @@ const ReadReceiptOutput = z.strictObject({
   words: HeldRef.optional(), // the held words, when there were any
 }).refine((r) => r.facts.receipt_state === r.receipt_state, 'the facts name the same receipt state');
 
+// S97: a vault note the Composer asks for, by its path in the vault. The answer is the same as a
+// worker's words: whether it is there and its size band, and a reference to the held text, never a
+// word of it. A path is a RepoPath (no "..", drive letter or leading slash) to a .md file, with no
+// part that starts with a dot (.obsidian, .git).
+const NotePath = RepoPath.refine((p) => /\.md$/i.test(p) && !p.split(/[\\/]/).some((part) => part.startsWith('.')), 'a Markdown note in the vault, such as "Mako/Topics.md"');
+const ReadNoteInput = z.strictObject({ note: NotePath });
+const ReadNoteOutput = z.strictObject({
+  note: NotePath,
+  facts: factsSchema(heldWords.TEXT_FACTS),
+  words: HeldRef.optional(), // the held text, when there was any
+}).refine((r) => (r.words !== undefined) === r.facts.present, 'a note with text comes with its held reference');
+
 // How a worker writes its receipt: the last fenced block of its final message, fenced as
 // ```mako-receipt ... ``` and holding one JSON object. parseReceiptMessage() reads it.
 const RECEIPT_FENCE = 'mako-receipt';
@@ -374,8 +387,8 @@ function parseReceiptMessage(message) {
 // effect it records (intent first). S76 writes and reads it; this is the record format.
 
 const EVENT_KINDS = ['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume', 'drop'];
-// The eight tool names, in the spec's order; TOOLS below must list exactly these (tested).
-const TOOL_NAME_LIST = ['propose_plan', 'start_pane', 'send_brief', 'read_status', 'wait', 'interrupt', 'pause_all', 'read_receipt'];
+// The nine tool names, V4's eight in the spec's order and S97's read_note; TOOLS below must list exactly these (tested).
+const TOOL_NAME_LIST = ['propose_plan', 'start_pane', 'send_brief', 'read_status', 'wait', 'interrupt', 'pause_all', 'read_receipt', 'read_note'];
 const EventBase = {
   v: z.literal(CONTRACT_VERSION),
   seq: z.number().int().min(1), // strictly increasing within one log file
@@ -523,6 +536,11 @@ const TOOLS = {
     description: 'Read the facts of a worker\'s receipt: its state, outcome and counts. The worker\'s own words are held for Blue and never returned; "words" names where they are held.',
     input: ReadReceiptInput,
     output: ReadReceiptOutput,
+  },
+  read_note: {
+    description: 'Check one note in Blue\'s vault by its path, such as "Mako/Topics.md": whether it is there and how long it is. Its text is held for Blue and never returned; "words" names where it is held.',
+    input: ReadNoteInput,
+    output: ReadNoteOutput,
   },
 };
 

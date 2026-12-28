@@ -34,7 +34,7 @@
 //   fencedRoles          Set of fenced role names (main.js FENCED_ROLES)
 //   safePhrase           optional: the app's createSafePhrase(...) instance; absent means Tier 3 is
 //                        refused (no phraseGate) and no Tier 3 lane is resumed
-//   repos, buildMode, worktreeOf, sleep, now, randomId, onEvent  as createDispatchCore takes them
+//   repos, buildMode, worktreeOf, readNote, sleep, now, randomId, onEvent  as createDispatchCore takes them
 //   onNotDelivered(info) the red "brief not delivered" node (send-path.js)
 
 const { createClaudeAdapter } = require('./adapters');
@@ -94,7 +94,7 @@ function createComposerCore(deps) {
     sleep: d.sleep,
     onEvent: d.onEvent,
   };
-  for (const n of ['now', 'randomId', 'worktreeOf']) if (typeof d[n] === 'function') coreDeps[n] = d[n];
+  for (const n of ['now', 'randomId', 'worktreeOf', 'readNote']) if (typeof d[n] === 'function') coreDeps[n] = d[n];
   if (hooks) {
     coreDeps.phraseGate = hooks.phraseGate;
     coreDeps.phraseUsed = hooks.phraseUsed;

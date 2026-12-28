@@ -93,6 +93,13 @@ function createComposerPaneHost(deps) {
     const vault = d.vaultDir();
     if (typeof vault !== 'string' || !vault) throw new Error('no vault folder is set (choose it in the brain tab first)');
     if (!fs.existsSync(vault)) throw new Error('the vault folder does not exist');
+    // S97: the pane's file tools read Mako's folder, so a vault inside it would be read around the hold.
+    let inside;
+    try {
+      const rel = path.relative(fs.realpathSync(d.makoDir()), fs.realpathSync(vault));
+      inside = rel === '' || !(rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel));
+    } catch (e) { throw new Error(`the vault folder could not be checked (${(e && e.code) || 'error'})`); }
+    if (inside) throw new Error('the vault folder is inside Mako\'s own folder, where the Composer could read it directly; move the vault');
     const shimPath = path.join(d.composerDir, SHIM_FILE);
     if (!fs.existsSync(shimPath)) throw new Error(`${SHIM_FILE} is missing`);
     const nodePath = need(d.resolveNode(), 'node');

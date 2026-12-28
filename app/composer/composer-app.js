@@ -39,7 +39,7 @@
 //   paneCalls            { write, status, readReceipt | lastMessage }, the calls on a running pane
 //                        (adapters.js); null until part 2's step 4, so start() refuses until then
 //   launch, mintSessionId, fencedRoles, repos, buildMode, sleep, notify, onEvent, onNotDelivered,
-//   worktreeOf           as createComposerCore takes them
+//   worktreeOf, readNote as createComposerCore takes them
 //   watchTimer           { set(fn, ms) -> handle, clear(handle) }, main's timer for the lane watch
 //                        (S80 part 2, step 4): once started, the core's tickWatch() runs every
 //                        WATCH_TICK_MS, one tick at a time, so a receipt that never arrived (V4a) and a
@@ -121,7 +121,7 @@ function createComposerApp(deps) {
       if (typeof pc.readReceipt === 'function') coreDeps.readReceipt = pc.readReceipt;
       else coreDeps.lastMessage = pc.lastMessage;
       if (safePhrase) coreDeps.safePhrase = safePhrase;
-      for (const n of ['worktreeOf', 'now']) if (typeof d[n] === 'function') coreDeps[n] = d[n];
+      for (const n of ['worktreeOf', 'readNote', 'now']) if (typeof d[n] === 'function') coreDeps[n] = d[n];
       const composer = createComposerCore(coreDeps);
       const wiring = createComposerWiring({
         net: d.net,

@@ -47,8 +47,10 @@ function absolute(p, name, platform) {
 }
 
 /**
- * input: { mcpConfig (the JSON text of composer-wiring.js mcpConfig), settingsFile, roleFile, vault,
+ * input: { mcpConfig (the JSON text of composer-wiring.js mcpConfig), settingsFile, roleFile,
  *          sessionId, platform }
+ * No --add-dir for the vault (S97): --restricted keeps the file tools in the working folder, so a
+ * vault note reaches the Composer only through the dispatch server's read_note, which holds its text.
  * Returns the argument list, in one place so a test pins it. No print mode: the pane is interactive.
  */
 function composerLaunchArgs(input) {
@@ -69,7 +71,6 @@ function composerLaunchArgs(input) {
     '--tools', TOOLS,
     '--strict-mcp-config', '--mcp-config', i.mcpConfig,
     '--settings', absolute(i.settingsFile, 'settingsFile', platform),
-    '--add-dir', absolute(i.vault, 'vault', platform),
     '--model', MODEL,
     '--effort', EFFORT,
     '--session-id', i.sessionId,
@@ -176,7 +177,7 @@ function createComposerPane(deps) {
       let args;
       try {
         const mcpConfig = JSON.stringify(d.composerApp.mcpConfig({ nodePath: prep.nodePath, shimPath: prep.shimPath }));
-        args = composerLaunchArgs({ mcpConfig, settingsFile: prep.settingsFile, roleFile: prep.roleFile, vault: prep.vault, sessionId: d.mintSessionId(), platform: d.platform });
+        args = composerLaunchArgs({ mcpConfig, settingsFile: prep.settingsFile, roleFile: prep.roleFile, sessionId: d.mintSessionId(), platform: d.platform });
       } catch (e) {
         closeQuietly(id);
         return fail(`its start command could not be built (${errText(e)})`);

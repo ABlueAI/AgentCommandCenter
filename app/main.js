@@ -3552,6 +3552,7 @@ const composerApp = createComposerApp({
   fencedRoles: FENCED_ROLES,
   repos: railRepoNames,
   buildMode: (repo) => getBuildModeStore().effective(repo),
+  readNote: (note) => vaultKnows.readNote(note), // S97: its text is held for Blue, never handed to the Composer
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   // Until S81 draws them in the brain tab, Logs name each warning and event by its kind only: their
   // text can quote a worker, so it stays in the Composer's event log, never in Logs.

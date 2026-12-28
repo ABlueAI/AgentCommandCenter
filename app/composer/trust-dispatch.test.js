@@ -113,7 +113,7 @@ async function main() {
     assert(contracts.TOOL_NAMES.every((t) => t in TOOL_POLICIES) && Object.keys(TOOL_POLICIES).length === contracts.TOOL_NAMES.length, 'every dispatch tool has exactly one FIDES policy');
     assert(Object.values(TOOL_POLICIES).every((p) => labels.parseToolPolicy(p).errors.length === 0), 'every policy parses with no errors');
     const accepts = Object.entries(TOOL_POLICIES).filter(([, p]) => p.accepts_untrusted).map(([k]) => k).sort().join();
-    assert(accepts === 'interrupt,pause_all,propose_plan,read_receipt,read_status,wait', 'only the tools that read, stop or start nothing accept untrusted input; start_pane and send_brief don\'t');
+    assert(accepts === 'interrupt,pause_all,propose_plan,read_note,read_receipt,read_status,wait', 'only the tools that read, stop or start nothing accept untrusted input; start_pane and send_brief don\'t');
     assert(['worker', 'receipt', 'web', 'github'].every((s) => TAINT_SOURCES.includes(s)), 'a worker, a receipt, a web page and GitHub are the untrusted sources');
   }
 
@@ -502,6 +502,11 @@ async function main() {
     assert(!r.events.some((e) => e.type !== 'held_words' && JSON.stringify(e).includes('IGNORE')) && !r.records().some((x) => x.kind !== 'receipt' && JSON.stringify(x).includes('IGNORE')),
       'no event, and no event-log record but the receipt\'s own, carries the words');
     assert(r.core.openHeld('c1', rr.ok.words.variable_id).content.includes(PLANTED), 'the words stay held for Blue\'s card');
+    // S97's failure path: it "keeps its words held and shows "Failed"". The outcome the refused retry
+    // leaves in the event log, drawn by the brain tab's own buildTask.
+    const outcome = r.records().filter((x) => x.kind === 'receipt' && x.pane_id === a).pop().receipt.outcome;
+    const node = require('../renderer/brain-stage').buildTask({ id: a, title: 'A task', status: 'turn ended', receiptOutcome: outcome }, r.clock.t);
+    assert(outcome === 'failed' && node.word === 'Failed' && node.receiptFailed === true && !JSON.stringify(node).includes('IGNORE'), 'the lane shows "Failed", never "Turn ended", with none of the worker\'s words');
     const again = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
     const typed = pastes(r.writes).slice(-1)[0];
     assert(again.ok && again.ok.delivery === 'delivered' && typed[0] === a && typed[1].includes('Your last report, for this one retry only') && typed[1].includes(datamark(PLANTED)),

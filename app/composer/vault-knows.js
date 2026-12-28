@@ -218,6 +218,12 @@ function createVaultKnows(deps) {
     return { ok: true, root };
   }
 
+  // S97: one note for the dispatch server's read_note, which holds its text back from the Composer.
+  function readNote(rel) {
+    const v = openVault();
+    return v.ok ? readRel(v.root, rel) : { ok: false, detail: v.reason };
+  }
+
   function abs(root, rel) { return path.join(root, ...rel.split('/')); }
 
   // Every folder from the vault root down to (and including) `dirRel` must be a real folder, not a
@@ -567,7 +573,7 @@ function createVaultKnows(deps) {
     return { ok: true, file: real, root: v.root };
   }
 
-  return { openVault, overview, search, servedLink, serveTopicLinks, _served: served };
+  return { openVault, readNote, overview, search, servedLink, serveTopicLinks, _served: served };
 }
 
 // Obsidian opens a note by its absolute path (obsidian://open?path=...). docs/DESIGN-BRIEF-1.1.md

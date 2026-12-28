@@ -21,7 +21,7 @@ register these same schemas with the MCP SDK, so a tool can't drift from its con
   `model_not_allowed`, so a refused model gets its named refusal, not a schema error.
 - **Version 1.** Receipts and event records carry `v: 1`; a different version is refused.
 
-## The eight tools
+## The nine tools
 
 | Tool | Takes | Returns |
 |---|---|---|
@@ -33,6 +33,7 @@ register these same schemas with the MCP SDK, so a tool can't drift from its con
 | `interrupt` | `pane_id` | `pane_id`, `sent: "esc"` (never a kill) |
 | `pause_all` | nothing | `paused: true`, `since` |
 | `read_receipt` | `pane_id` | S97: only fixed facts, never a worker's words: `pane_id`, `receipt_state` (`ok`, `unreadable`, `none`), `facts` (`held-words.js` `RECEIPT_FACTS`: the state, `outcome` (`done`, `failed`, `no_receipt`), counts of files changed, tests passed, failed and not run, open questions and claims, and the claim check's state (`match`, `mismatch`, `not_checked`, `not_wired`) with its mismatch count), `codex_findings` on a Codex review lane (its card's state, `running`, `passed` or `failed`, where a review with findings Mako can't read is `failed`; counts by severity from the card's list; and `more`, the findings beyond it), and `words`, a reference (`var_` id, tagged untrusted, source `receipt`) to the held words when there were any. The words (the receipt, the reason it was unreadable, a Codex review's card with its findings and reason, and the claim check's details) are held in the caller's variable store (FIDES's hide-by-default); Blue opens them on the card (`openHeld`, app-only), and a brief naming the reference waits for his "start" (S92). The adapter's full answer is `ReceiptAnswer` (the receipt exactly when `ok`, a reason exactly when `unreadable`, and S91's `claim_check` only with a receipt; `claim-check.js` `createClaimCheck` builds it; the dispatch core sends `onEvent({ type: 'claim_check', pane_id, plan_id, lane_id, mark, claim_check })` to the brain tab when a pane's mark changes; live wiring is issue #666). Facts that don't fit their shape refuse `facts_unreadable` (checked whichever path reads the receipt, so a queued brief is dropped before it could go in) and words the store can't write refuse `words_not_stored`; either holds the lane for Blue (`lane_held` until `releaseLane`, app-only, and an `onEvent({ type: 'lane_held' })` with a `needs_you` state record) |
+| `read_note` | `note`, a Markdown note's path in Blue's vault (no `..`, drive letter, leading slash or part starting with a dot) | S97, the only way from the Composer pane to a vault note: `note`, `facts` (`held-words.js` `TEXT_FACTS`: `present`, and `size`: `empty`, `short`, `long` or `over_cap`) and `words`, a reference (source `vault_note`) to the held text when there is any. The text is never returned; it is held as a receipt's words are, Blue opens it on the card (`openHeld`), and a brief naming the reference waits for his "start". The same text read again keeps its reference. `vault-knows.js` `readNote` reads it: no links followed, at most 512 KB. A note that isn't there is a fact (`present: false`); one that can't be read or held refuses `note_unreadable` |
 
 A **lane** (V3) is: `lane_id`, `does`, `provider` (`claude` or `codex`), `model`, `effort` (`low`,
 `medium`, `high`, `xhigh`, `max`), `model_reason`, up to 50 `files` it writes (none for a
@@ -94,6 +95,7 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 | `build_mode_unreadable` | (S95) the build mode couldn't be read, so no new lane starts (never the last mode read) |
 | `lane_runs_once` | (S83, V6) a Codex review lane took its brief when it started and runs once: nothing is typed into it |
 | `facts_unreadable` | (S97) the worker's report didn't fit its fixed facts: the lane is held for Blue and its words were not passed on |
+| `note_unreadable` | (S97) the vault note could not be read (a link, a folder, too large, no vault) or held for Blue, so nothing of it was passed on |
 | `words_not_stored` | (S97) the worker's words couldn't be stored: the lane is held for Blue and the words were not passed on |
 | `lane_held` | (S97) the lane is held for Blue after a report Mako couldn't check, until he releases it on the card |
 
@@ -534,7 +536,7 @@ line is S80's next PR; the replay's planner already uses the same lock-down
 | `--strict-mcp-config` with `--mcp-config` | Only the named server connects. A server in the folder's `.mcp.json` did not start | As specified |
 | `--settings <file>` | Applied under `--restricted`: its deny rule refused a Read. In print mode a settings file that fails validation is silently ignored (the help text), so the app must write valid JSON and check that it took effect | Carries the deny rules, the status hooks and the allow rules below |
 | `permissions.denyInsteadOfPrompting` | A key 2.1.355 knows (its program's own text: "where prompts are switched off (denyInsteadOfPrompting) or the host app cannot answer, it is refused"). A `--settings` file carrying it still applied its deny rule, so it rides in `--settings`. Its effect in an interactive pane is not verified: print mode refuses every prompt anyway | Checked in a live pane when the line is wired |
-| `--add-dir <vault>` | A note in the added folder was readable | As specified |
+| `--add-dir <vault>` | A note in the added folder was readable; without the flag, Read, Grep and Glob on it were each refused (checked again on 2.1.358, Linux, 2026-12-28) | Not used since S97: a note's text would reach the Composer unheld. `read_note` is the way in |
 | `--model` | Full names run what they say: `claude-opus-5-5` ran Opus 5.5 and `claude-sonnet-5-5` ran Sonnet 5.5. The aliases don't: `opus` ran `claude-opus-5-6` and `sonnet` ran `claude-sonnet-5-6` | `claude-opus-5-5`; the triage helper `claude-sonnet-5-5` |
 | `--effort high` | Accepted | As specified |
 | `--session-id <uuid>` | The init record carries the id given | As S76's adapter uses it |
@@ -562,7 +564,8 @@ names only `mako-dispatch`, `--settings` (`composerSettings`: allow `mcp__mako-d
 Edit, Write, NotebookEdit, Bash, PowerShell, WebFetch, WebSearch and the safe-phrase file,
 `denyInsteadOfPrompting`; the pane-status hooks are not in it yet, so the brain tab sees no
 turn state from this pane until a later part adds them),
-`--add-dir` for the vault, `--model claude-opus-5-5`, `--effort high`, `--session-id` and
+no `--add-dir` (S97: `read_note` is the only way to a vault note, and a vault inside Mako's own folder refuses
+the start), `--model claude-opus-5-5`, `--effort high`, `--session-id` and
 `--append-system-prompt-file` for `composer.md`. Each start is a fresh pane id, dispatch token and
 session id; an exit revokes the token at once and restarts it after 2, 10 and 30 seconds, and a
 fourth exit within 10 minutes stops it with the reason in Logs. It is off unless settings.json holds
@@ -579,7 +582,7 @@ reaches it, and its output goes to the window as `pty-data`, which nothing draws
 ## The stand-in server
 
 `node app/composer/stand-in-server.js` runs a mock dispatch server over stdio, so S81's brain tab
-and S85's replay can be built before S77. It registers the eight tools with the schemas above and
+and S85's replay can be built before S77. It registers the nine tools with the schemas above and
 answers each from `app/composer/fixtures/valid.json`, echoing the ids it was given. It starts
 nothing, types into nothing, reads no pane and opens no port; the app never launches it. The pane
 id `pane-waiting-on-you` is a pane waiting on Blue: `send_brief` refuses it with
@@ -591,12 +594,12 @@ from the SDK; a tool that doesn't exist is a tool error too.
 - `app/composer/fixtures/valid.json`: a valid input and output for each tool, a refusal, and an
   event of every kind.
 - `app/composer/fixtures/malformed.json`: cases that start from a valid fixture, change one thing,
-  and name where the refusal must point (61 today).
+  and name where the refusal must point (73 today).
 - `app/composer/contracts.test.js`: every valid fixture passes, every malformed one is refused at
   its path, the JSON Schema export is strict, no tool takes an identity argument, the closed lists,
   receipts, refusals and the adapter check.
 - `app/composer/stand-in-server.test.js`: starts the server as a child process and talks to it with
-  the SDK's own client: exactly eight strict tools, every answer fits its contract, the refusal, and
+  the SDK's own client: exactly nine strict tools, every answer fits its contract, the refusal, and
   malformed and unknown calls as visible errors.
 - S77: `dispatch-policy.test.js` (each check, the sensitive-path guards), `send-path.test.js` (never
   typed into a waiting pane, submit confirmation and the retry cap, "brief not delivered"),
