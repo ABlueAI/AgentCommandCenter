@@ -9,6 +9,7 @@ const { createWriteGate, namesLimit, STOP_AT } = require('./app-write-gate');
 const { createLlmGuard } = require('./llm-guard/guard');
 const { ReadError } = require('../commander-read');
 const { createSecretMasker } = require('./llm-guard/secrets');
+const { resultText, resultStructured } = require('./dispatch-server');
 const { parseReceiptMessage, schemas: { Receipt } } = require('./contracts');
 
 let passed = 0, failed = 0;
@@ -78,7 +79,7 @@ async function main() {
   }
 
   process.stdout.write('Codex\'s handle\n');
-  for (const t of [HANDLE, `please ${HANDLE} review`, HANDLE.toUpperCase(), `@\u200bcodex`, '\uFF20codex', '\\@codex', '@co\u00addex', '@\u206acodex', '@<!-- x -->codex', '@<b>codex</b>', '@**codex**', '@chatgpt-codex-connector']) {
+  for (const t of [HANDLE, `please ${HANDLE} review`, HANDLE.toUpperCase(), `@\u200bcodex`, '\uFF20codex', '\\@codex', '@co\u00addex', '@\u206acodex', '@<!-- x -->codex', '@<b>codex</b>', '@**codex**', `<${HANDLE}>`, `<${HANDLE} review>`, `a < b, ask ${HANDLE} to check, c > d`, `<!-- ${HANDLE} -->`, `<a title="${HANDLE}">x</a>`, '@~~codex~~', '@chatgpt-codex-connector']) {
     const r = rig();
     const x = await r.post({ text: `Note: ${t} here.` });
     assert(x.code === 'codex_handle' && r.sends.length === 0, `refused: ${JSON.stringify(t)}`);
@@ -89,7 +90,7 @@ async function main() {
     for (const t of ['&#64;codex', '&#x40;codex', '&commat;codex', '@c&#111;dex', '@&#x63;odex', '@&#8203;codex', '@&ZeroWidthSpace;codex', '@&shy;codex']) {
       assert(buildComment(receipt({ text: t })).code === 'coded_text', `characters written in code are refused: ${t}`);
     }
-    assert(buildComment(receipt({ text: 'R&D, a &amp; b, x &lt; y' })).ok, 'ordinary ampersands are fine');
+    for (const t of ['R&D, a &amp; b, x &lt; y', 'a && item.id', '&&item.id', '?page=1&after=abc&icon=2&item=3', '&iter']) assert(buildComment(receipt({ text: t })).ok, `ordinary ampersands are fine: ${t}`);
     const late = rig({ guard: { maskOutgoing: () => ({ state: 'masked', masked: [], text: HANDLE }) } });
     assert((await late.post({ text: 'x' })).code === 'codex_handle' && late.sends.length === 0, 'the text is checked again after masking');
     assert(!holdsHandle('at-codex, Codex, codex/branch, a@b.example') && (await r.post({ text: 'Codex passed it; at-codex.' })).ok, 'its name without the at-sign is fine');
@@ -114,6 +115,8 @@ async function main() {
       ['a line of 12', 'see it\nabcdef ghijk', 'x abcdef ghijk y'], ['a short whole detail', 'C:\\t.txt', 'look at C:/t.txt now'], ['short lines, copied whole', 'in a.js\nrun b\nget c', 'in a.js, run b, get c']]) {
       assert(sec(detail, text) === 'security_details', `found ${what}`);
     }
+    for (const t of ['The token is <b></b>written to a file', 'The token is <!-- x -->written to a file', 'The token&nbsp;is written to a file']) assert(sec('The token is written to a file.', t) === 'security_details', `found behind markup: ${t}`);
+    assert(buildComment(receipt({ findings: [FOUND, { ...FOUND, title: 'Read it with type %TEMP%\\token.txt and reuse it', detail: undefined }] })).code === 'security_details', 'found in another security finding\'s title');
     assert(sec('see it\nabcdef ghij', 'x abcdef ghij y') === undefined, 'a line of 11 alone is not looked for');
     assert(sec(FOUND.title, 'One finding.') === undefined, 'a detail that says what the title says is fine: the title is public');
     const asyncTell = rig({ tell: async () => { throw new Error('no window'); } });
@@ -164,7 +167,7 @@ async function main() {
 
   process.stdout.write('A rate limit\n');
   for (const [what, answer] of [['429', { status: 429 }], ['403 "secondary rate limit"', { status: 403, message: 'You have exceeded a secondary rate limit.' }], ['403 "abuse detection"', { status: 403, message: 'You have triggered an abuse detection mechanism.' }],
-    ['403 with none left', { status: 403, headers: { 'X-RateLimit-Remaining': '0' } }], ['403 with Retry-After', { status: 403, headers: new Map([['retry-after', '60']]) }], ['a thrown 429', Object.assign(new Error('x'), { status: 429 })]]) {
+    ['403 with none left', { status: 403, headers: { 'X-RateLimit-Remaining': '0' } }], ['403 with Retry-After', { status: 403, headers: new Map([['retry-after', '60']]) }], ['a 200 whose errors name it', { status: 200, errors: [{ type: 'RATE_LIMITED' }] }], ['a thrown 429', Object.assign(new Error('x'), { status: 429 })]]) {
     const r = rig({ state: { answer: (n) => (n === 1 ? answer : { status: 201 }) } });
     const xs = await Promise.all([r.post({ text: 'one' }), r.post({ text: 'two' })]);
     r.clock.t += 24 * 60 * 60 * 1000;
@@ -183,6 +186,8 @@ async function main() {
     const r = rig({ state: { [at]: Object.assign(new Error('x'), { status: 429 }) } });
     const x = await r.post({ text: 'one' });
     const byReader = rig({ state: { [at]: new ReadError('rate-limited', 403, 0) } });
+    const resolved = rig({ state: { [at]: { status: 429 } } });
+    assert((await resolved.post({ text: 'one' })).code === 'rate_limited' && resolved.gate.stopped() !== null, `also when the reader answers it instead of throwing (${what})`);
     assert((await byReader.post({ text: 'one' })).code === 'rate_limited', `commander-read.js's own error too (${what})`);
     r.state.login = 'ABlueAgent';
     r.state.writes = { count: 0, complete: true };
@@ -247,12 +252,16 @@ async function main() {
     const xs = await Promise.all([r.post({ text: 'same' }), r.post({ text: 'same' })]);
     assert(xs[0].ok && xs[1].code === 'already_sent' && r.sends.length === 1, 'the same comment asked for twice goes out once');
   }
-  for (const [what, answer] of [['a call that broke off', new Error('socket hang up')], ['a 502', { status: 502 }], ['no answer', null]]) {
+  for (const [what, answer] of [['a call that broke off', new Error('socket hang up')], ['a client\'s own network error', new ReadError('network-error', 0)], ['a 502', { status: 502 }], ['no answer', null]]) {
     const r = rig({ state: { answer } });
     assert((await r.post({ text: 'x' })).code === 'outcome_unknown' && (await r.post({ text: 'x' })).code === 'already_sent' && r.sends.length === 1, `${what}: Blue is told it may have gone in, and it is not sent again`);
   }
 
   process.stdout.write('Wiring\n');
+  {
+    const ok = { pane_id: 'p1', receipt_state: 'ok', receipt: receipt({ text: 'FOR THE PR' }) };
+    assert(!resultText('read_receipt', ok).includes('FOR') && !JSON.stringify(resultStructured('read_receipt', ok)).includes('FOR'), 'the comment is in no answer the Composer could get');
+  }
   {
     const throws = (fn) => { try { fn(); return false; } catch (e) { return e instanceof TypeError; } };
     assert(throws(() => createLanePrComments({})) && throws(() => createWriteGate({})) && throws(() => createLanePrComments({ lanePr() {}, send() {}, tell() {}, guard: { maskOutgoing() {} } })), 'neither part is built without its guard, its gate and its way to Blue');

@@ -47,10 +47,15 @@ const REASONS = Object.freeze({
 
 const visible = (t) => stripHidden(String(t)).text.replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu, '');
 // Numeric references, and the named ones that stand for an at-sign or for nothing.
-const CODED = /&(?:#x?[0-9a-f]+|commat|ZeroWidthSpace|shy|zwn?j|[lr]rm|NoBreak|Negative\w*Space|Invisible\w+|ApplyFunction|af|ic|it);?/i;
+const CODED = /&(?:#\d+|#x[0-9a-f]+|(?:commat|ZeroWidthSpace|shy|zwn?j|[lr]rm|NoBreak|Negative\w*Space|Invisible\w+|ApplyFunction|af|ic|it);|shy\b)/i;
 
+const noTags = (t) => t.replace(/<!--[^]*?-->|<[^<>]*>/g, '');
+
+// The text as written, without its tags, and without only their brackets: what looks like a tag may be
+// shown as text, and a handle inside a real one is still in the comment GitHub hands on.
 function holdsHandle(text) {
-  return /@[\w-]*codex/i.test(visible(text).normalize('NFKC').replace(/<!--[^]*?-->|<[^<>]*>/g, '').replace(/[\\*`]/g, ''));
+  const t = visible(text).normalize('NFKC').replace(/[\\*`~]/g, '');
+  return [t, noTags(t), t.replace(/[<>]/g, '')].some((x) => /@[\w-]*codex/i.test(x));
 }
 
 const flat = (t) => ` ${visible(t).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
@@ -89,8 +94,13 @@ function buildComment(receipt) {
   if (body.trim() === '') return no('no_comment', null, security);
   if (CODED.test(body)) return no('coded_text', null, security);
   if (holdsHandle(body)) return no('codex_handle', null, security);
-  const open = flat(free.join('\n'));
-  if (security.some((f) => f.detail !== null && pieces(f.detail).some((p) => open.includes(p)))) return no('security_details', null, security);
+  // As written, and as GitHub shows it: without tags and named references.
+  const shown = (t) => [flat(t), flat(noTags(t).replace(/&[a-z]\w*;/gi, ' '))];
+  const repeated = (f) => {
+    const open = shown([...free, ...security.filter((o) => o !== f).map((o) => o.title)].join('\n'));
+    return shown(f.detail).some((d) => d.trim() !== '') && [...pieces(f.detail), ...pieces(noTags(f.detail).replace(/&[a-z]\w*;/gi, ' '))].some((p) => open.some((o) => o.includes(p)));
+  };
+  if (security.some((f) => f.detail !== null && repeated(f))) return no('security_details', null, security);
   if (body.length > MAX_BODY) return no('too_long', null, security);
   return { ok: true, body, security };
 }

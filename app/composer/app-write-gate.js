@@ -49,6 +49,7 @@ function header(res, name) {
 
 function namesLimit(res) {
   if (!res) return false;
+  if (Array.isArray(res.errors) && res.errors.some((e) => e && e.type === 'RATE_LIMITED')) return true; // GraphQL says it with a 200
   if (res.status === 429) return true;
   return res.status === 403 && (header(res, 'x-ratelimit-remaining') === '0' || header(res, 'retry-after') !== null
     || /rate[ -]limit|abuse/i.test(String(res.message || '')));
@@ -56,9 +57,10 @@ function namesLimit(res) {
 
 // GitHub's answer, when a client throws it: some put the headers on `response`, and commander-read.js's
 // ReadError names a limit in its message ("rate-limited").
-const answerOf = (e) => (e && Number.isInteger(e.status)
+const isAnswer = (r) => !!r && Number.isInteger(r.status) && r.status >= 100 && r.status < 600; // a client's own 0 is no answer
+const answerOf = (e) => (isAnswer(e)
   ? { status: e.status, headers: e.headers || (e.response && e.response.headers) || null, message: typeof e.message === 'string' ? e.message : '' } : null);
-const said = (e) => (e && Number.isInteger(e.status) ? `HTTP ${e.status}` : sliceWhole(String((e && (e.code || e.name)) || 'error'), 40));
+const said = (e) => (isAnswer(e) ? `HTTP ${e.status}` : sliceWhole(String((e && (e.code || e.name)) || 'error'), 40));
 
 const goodState = (s) => s && typeof s === 'object' && Array.isArray(s.writes) && s.writes.every(Number.isFinite)
   && (s.stop === null || (typeof s.stop === 'object' && typeof s.stop.since === 'string'));
@@ -105,7 +107,11 @@ function createWriteGate(deps) {
   }
   // A read before the write: { value }, or { refusal }.
   async function read(call, code) {
-    try { return { value: await timed(call) }; } catch (e) {
+    try {
+      const value = await timed(call);
+      const refusal = await limited(value);
+      return refusal ? { refusal } : { value };
+    } catch (e) {
       watchLate(e);
       return { refusal: (await limited(answerOf(e))) || no(code, said(e)) };
     }
@@ -133,7 +139,7 @@ function createWriteGate(deps) {
     }
     const over = await limited(answer);
     if (over) return over;
-    if (!answer || !Number.isInteger(answer.status)) return no('outcome_unknown');
+    if (!isAnswer(answer)) return no('outcome_unknown');
     if (answer.status >= 200 && answer.status < 300) return { ok: true, answer };
     // GitHub's own faults (5xx) say nothing about whether the write went in.
     if (answer.status >= 500) return no('outcome_unknown', `HTTP ${answer.status}`, answer);
