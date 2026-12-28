@@ -36,14 +36,14 @@ async function rules() {
   assert(Math.abs(M.rmsOf(Float32Array.from([0.5, -0.5])) - 0.5) < 1e-6 && M.rmsOf(new Float32Array(0)) === 0, 'loudness is measured from both sides of the wave');
 
   // One meter with its clock, sound and audio context in the test's hands.
-  function rig({ reduced = false, broken = false, state = 'running', noLine = false, closeFails = false } = {}) {
-    const r = { line: node('mk-stage-voice'), t: 0, level: 0, next: null, opened: 0, closed: 0, resumed: 0, played: 0, errors: [] };
+  function rig({ reduced = false, broken = false, state = 'running', noLine = false, closeFails = false, sourceFails = false, resumeFails = false } = {}) {
+    const r = { line: node('mk-stage-voice'), t: 0, level: 0, next: null, opened: 0, closed: 0, resumed: 0, played: 0, errors: [], lost: [] };
     r.line.textContent = OWN;
     r.ctx = {
       state, destination: {},
       createAnalyser: () => ({ fftSize: 0, connect: () => { r.played++; }, getFloatTimeDomainData: (a) => a.fill(r.level) }),
-      createMediaStreamSource: () => ({ connect: (to) => { if (to === r.ctx.destination) r.played++; } }),
-      resume: async () => { r.resumed++; },
+      createMediaStreamSource: () => { if (sourceFails) throw new Error('no track'); return { connect: (to) => { if (to === r.ctx.destination) r.played++; } }; },
+      resume: async () => { r.resumed++; if (resumeFails) throw new Error('resume refused'); },
       close: async () => { r.closed++; if (closeFails) throw new Error('close refused'); },
     };
     r.meter = M.createMicMeter({
@@ -51,7 +51,7 @@ async function rules() {
       createContext: () => { r.opened++; if (broken) throw new Error('no audio device'); return r.ctx; },
       requestFrame: (cb) => { r.next = cb; return 1; },
       cancelFrame: () => { r.next = null; },
-      now: () => r.t, reducedMotion: () => reduced, onError: (e) => r.errors.push(e),
+      now: () => r.t, reducedMotion: () => reduced, onError: (e) => r.errors.push(e), onLost: (e) => r.lost.push(e),
     });
     r.run = (ms) => { for (const end = r.t + ms; r.t < end;) { r.t += 16; if (r.next) r.next(); } };
     r.words = () => r.line.kids[0].textContent;
@@ -65,8 +65,10 @@ async function rules() {
   assert(a.words() === M.WORDS.on, 'a short pause before the first word is no warning');
   a.run(300);
   assert(a.words() === M.WORDS.quiet, 'nothing heard for 2 seconds: it says so while Blue can still act');
-  a.level = 0.05; a.run(100);
-  assert(a.words() === M.WORDS.heard && a.bar() > 0.5, 'a voice: the words change at once and the bar rises');
+  a.level = 0.5; a.run(60); a.level = 0; a.run(200);
+  assert(a.words() === M.WORDS.quiet, 'a key click is not a voice: the warning stays');
+  a.level = 0.05; a.run(200);
+  assert(a.words() === M.WORDS.heard && a.bar() > 0.5, 'a voice: the words change and the bar rises');
   a.level = 0; a.run(60);
   assert(a.bar() > 0 && a.bar() < 0.8, 'the bar sinks, it does not drop');
   a.run(5000);
@@ -76,6 +78,23 @@ async function rules() {
   a.meter.stop(); await 0; await 0;
   assert(a.closed === 1 && a.played === 0, 'a second stop does nothing, and the mic was never played aloud');
 
+  for (const [times, words] of [[0.9, 'quiet'], [1.1, 'heard']]) {
+    const s = rig();
+    s.level = NEAR_SILENT_RMS * times;
+    s.meter.start({}); s.run(2300);
+    assert(s.words() === M.WORDS[words], `a level ${times} times the recording's own limit: "${M.WORDS[words]}"`);
+  }
+
+  const k = rig();
+  k.meter.start({}); k.run(300); k.t += 8000; k.run(300);
+  assert(k.words() === M.WORDS.on, 'time with the window hidden, when it could not listen, does not count as silence');
+
+  const l = rig();
+  l.meter.start({}); l.run(100); l.level = 0.05; l.line.offsetParent = null; l.run(300);
+  assert(l.bar() === 0 && l.words() === M.WORDS.heard, 'on another tab: it listens on, but moves no bar');
+  l.line.offsetParent = {}; l.run(100);
+  assert(l.bar() > 0.5 && l.line.kids[0].attrs['aria-live'] === 'polite', 'back on the tab the bar moves; a screen reader is told the words');
+
   const b = rig();
   b.meter.start({}); b.meter.start({}); await 0; await 0;
   assert(b.opened === 2 && b.closed === 1, 'a second start closes the first');
@@ -83,7 +102,7 @@ async function rules() {
   assert(b.line.textContent === OWN, 'and the line still gets its own words back');
 
   const c = rig({ reduced: true });
-  c.meter.start({}); c.level = 0.05; c.run(100);
+  c.meter.start({}); c.level = 0.05; c.run(200);
   assert(c.bar() === null && c.words() === M.WORDS.heard, 'reduced motion: words only, no moving bar');
 
   const d = rig({ broken: true });
@@ -92,10 +111,23 @@ async function rules() {
   assert(d.line.textContent === OWN, 'and stop still puts the words back');
 
   const e = rig({ state: 'suspended' });
-  e.meter.start({}); e.run(5000);
+  e.meter.start({}); e.run(1500);
   assert(e.resumed === 1 && e.words() === M.WORDS.on, 'sound not running yet: no claim that nothing is heard');
   e.ctx.state = 'running'; e.run(1000);
   assert(e.words() === M.WORDS.on, 'and the 2 seconds count from when it listens');
+
+  e.ctx.state = 'interrupted'; e.run(2300);
+  assert(e.bar() === null && e.words() === M.WORDS.on && e.lost.join() === 'the sound is interrupted' && e.next === null, 'sound that stays stopped: no dead bar, and the reason is named once');
+  const h = rig({ state: 'suspended', resumeFails: true });
+  h.meter.start({}); await new Promise((r) => setTimeout(r, 0));
+  assert(h.bar() === null && h.lost.join() === 'resume refused', 'sound that may not start: the same');
+  const i = rig({ state: 'suspended', resumeFails: true });
+  i.meter.start({}); i.meter.stop(); await new Promise((r) => setTimeout(r, 0));
+  assert(i.lost.length === 0 && i.line.textContent === OWN, 'a refusal after the stop changes nothing');
+  const j = rig({ sourceFails: true });
+  assert(j.meter.start({}) === 'no track' && j.line.kids.length === 1, 'a stream that can\'t be read: the reason, no bar');
+  j.meter.stop(); await 0; await 0;
+  assert(j.closed === 1, 'and the context it opened is closed');
 
   const f = rig({ noLine: true });
   assert(f.meter.start({}) === '' && f.opened === 0, 'the old layout has no stage: nothing is opened');
@@ -128,7 +160,7 @@ function real(M) {
     assert(report.consoleErrors.length === 0, `real app parts: no console errors (${JSON.stringify(report.consoleErrors)})`);
     assert(o.before.words === OWN && o.before.bar === null, 'before: the real stage\'s line says the mic is off');
     assert(o.statuses.includes('recording') && o.seen[0].words === M.WORDS.on, 'recording: it says the mic is on');
-    assert(quiet.length > 0 && quiet[0].at >= 1900 && quiet.every((s) => s.bar < 0.05), `silence: it says it hears nothing (after ${quiet.length ? Math.round(quiet[0].at) : '-'} ms), the bar is empty`);
+    assert(quiet.length > 0 && quiet[0].at >= 1900 && quiet.filter((s) => s.at < 3000).every((s) => s.bar < 0.05), `silence: it says it hears nothing (after ${quiet.length ? Math.round(quiet[0].at) : '-'} ms), the bar is empty`);
     assert(heard.length > 0 && heard[0].at > quiet[0]?.at && Math.max(...heard.map((s) => s.bar)) > 0.5, `then the voice: it hears it and the drawn bar rises (to ${Math.max(0, ...heard.map((s) => s.bar)).toFixed(2)})`);
     assert(o.atStop.words === OWN && o.after.words === OWN && o.after.bar === null, 'stop: the line says the mic is off at once, also while the words are worked out');
     assert(o.contexts.length > 0 && o.contexts.every((s) => s === 'closed'), `every audio context is closed (${o.contexts.join(', ')})`);

@@ -71,7 +71,9 @@ let resultCb = null;
 // `kept` is true only on the failure that has just kept a recording for Try again (item 3f).
 // `log` is true on a status that isn't an error but must still reach Logs (Codex's finding on bd6dfaa).
 // Any status but 'recording' ends the brain tab's mic meter (S18), so no path can leave it saying "on".
-const micMeter = createMicMeter({ onError: (reason) => console.error(`[stt] the mic meter: ${reason}`) });
+// A level that can't be read goes to the Dictate status and Logs; the recording goes on.
+const noMicLevel = (reason) => setStatus('recording', `the mic level can't be shown: ${reason}`, false, true);
+const micMeter = createMicMeter({ onLost: noMicLevel, onError: (reason) => console.error(`[stt] the mic meter: ${reason}`) });
 function setStatus(state, detail, kept = false, log = false) { if (state !== 'recording') micMeter.stop(); if (statusCb) try { statusCb({ state, detail, kept, log }); } catch {} }
 
 // --- model load (lazy; webgpu -> wasm via the tested bootstrap contract) --------
@@ -199,7 +201,7 @@ async function start() {
   }
   if (failure) { setStatus('error', failure); return; }
   const noLevel = micMeter.start(stream);
-  if (noLevel) setStatus('recording', `the mic level can't be shown: ${noLevel}`, false, true);
+  if (noLevel) noMicLevel(noLevel);
   else setStatus('recording');
 }
 

@@ -3,7 +3,7 @@
 // While a dictation records, the stage's line "The mic is off until you do" says that the mic is on
 // and shows how loud it hears Blue. When nothing at all has been heard for QUIET_MS it says so then,
 // not only after he has finished speaking: the limit is the one the finished recording is refused
-// at (stt-audio-quality.js), so the line warns about a recording that would be refused.
+// at on average (stt-audio-quality.js), so a recording that stays as silent would be refused.
 //
 // It only watches the microphone stream stt.js already opened: nothing is played, kept or logged,
 // and a meter that can't start never stops a dictation. ES module; imported by stt.js.
@@ -16,6 +16,7 @@ export const WORDS = Object.freeze({
   heard: 'The mic is on and hears you.',
   quiet: 'The mic is on but hears nothing. Check the microphone.',
 });
+const HEARD_LOOKS = 3;    // looks in a row above the limit: a key click is shorter than that, a word is not
 const DRAW_MS = 50;       // 20 looks a second are enough for a bar
 const FALL = 0.8;         // the bar rises at once and sinks by a fifth per look, so it doesn't jitter
 const LOW_DB = -54;       // about the near-silent limit: an empty bar
@@ -37,6 +38,8 @@ export function barOf(rms) {
 /**
  * start(stream) shows the meter and returns '' (or why the level can't be shown; the line still says
  * the mic is on). stop() puts the line's own words back. Both are safe to call at any time.
+ * A level that fails or stops later is named through onLost(reason), and its bar goes: a bar that
+ * never moves would look like silence.
  * With reduced motion only the words change. Without a stage line (the old layout) it does nothing.
  */
 export function createMicMeter({
@@ -46,6 +49,7 @@ export function createMicMeter({
   cancelFrame = (id) => cancelAnimationFrame(id),
   now = () => performance.now(),
   reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches,
+  onLost = () => {},
   onError = () => {},
 } = {}) {
   let run = null; // { line, own, words, fill, ctx, frame }
@@ -60,32 +64,50 @@ export function createMicMeter({
     if (ctx) Promise.resolve().then(() => ctx.close()).catch((e) => onError(reasonOf(e)));
   }
 
+  function lost(mine, reason) {
+    if (run !== mine) return;
+    if (mine.frame !== null) cancelFrame(mine.frame);
+    mine.frame = null;
+    mine.words.textContent = WORDS.on;
+    mine.line.replaceChildren(mine.words);
+    onLost(reason);
+  }
+
   function watch(stream) {
     const mine = run;
     const ctx = mine.ctx = createContext();
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 4096; // about 85 ms of sound, more than one look apart, so no word is missed
     ctx.createMediaStreamSource(stream).connect(analyser); // never connected to the speakers
-    if (ctx.state === 'suspended') ctx.resume().catch((e) => onError(reasonOf(e)));
+    if (ctx.state === 'suspended') ctx.resume().catch((e) => lost(mine, reasonOf(e)));
     const samples = new Float32Array(analyser.fftSize);
+    let inARow = 0;
     let heard = false;
-    let listeningSince = null;
+    let listened = 0; // ms really listened: a hidden window draws no frames, so that time doesn't count
+    let runningAt = now();
     let drawnAt = -Infinity;
     let shown = 0;
     const look = () => {
       if (run !== mine) return;
       mine.frame = requestFrame(look);
       const t = now();
-      if (ctx.state !== 'running' || t - drawnAt < DRAW_MS) return; // not listening yet: claim nothing
+      if (ctx.state !== 'running') { // not listening: claim nothing about what is heard
+        if (t - runningAt >= QUIET_MS) lost(mine, `the sound is ${ctx.state}`);
+        return;
+      }
+      runningAt = t;
+      if (t - drawnAt < DRAW_MS) return;
+      listened += Math.min(t - drawnAt, 2 * DRAW_MS);
       drawnAt = t;
-      if (listeningSince === null) listeningSince = t;
       analyser.getFloatTimeDomainData(samples);
       const rms = rmsOf(samples);
-      if (rms >= NEAR_SILENT_RMS) heard = true;
-      const words = heard ? WORDS.heard : (t - listeningSince >= QUIET_MS ? WORDS.quiet : WORDS.on);
+      inARow = rms >= NEAR_SILENT_RMS ? inARow + 1 : 0;
+      if (inARow >= HEARD_LOOKS) heard = true;
+      const words = heard ? WORDS.heard : (listened >= QUIET_MS ? WORDS.quiet : WORDS.on);
       if (mine.words.textContent !== words) mine.words.textContent = words;
       shown = Math.max(barOf(rms), shown * FALL);
-      if (mine.fill) mine.fill.style.transform = `scaleX(${shown.toFixed(3)})`;
+      // On another tab (offsetParent is null) it goes on listening, but draws nothing (brief 3.6).
+      if (mine.fill && mine.line.offsetParent !== null) mine.fill.style.transform = `scaleX(${shown.toFixed(3)})`;
     };
     look();
   }
@@ -96,6 +118,7 @@ export function createMicMeter({
     if (!line) return '';
     const el = (cls) => { const n = line.ownerDocument.createElement('span'); n.className = cls; return n; };
     run = { line, own: line.textContent, words: el('mk-mic-words'), fill: null, ctx: null, frame: null };
+    run.words.setAttribute('aria-live', 'polite');
     run.words.textContent = WORDS.on;
     line.replaceChildren(run.words);
     try {

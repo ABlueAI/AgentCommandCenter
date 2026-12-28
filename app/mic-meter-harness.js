@@ -3,7 +3,7 @@
 // Chromium's fake microphone, which plays a made-up sound: 3.5 s of silence, then 3 s with the
 // timing of speech, over and over. The real stage's own line is read while it records. The speech
 // model is never fetched: every request to the network is refused here. Output is one JSON line on
-// stdout; mic-meter.test.js reads it. A folder as the last argument also saves pictures there.
+// stdout; mic-meter.test.js reads it. --shots=<folder> as the last argument also saves pictures.
 
 const { app, BrowserWindow, session } = require('electron');
 const fs = require('fs');
