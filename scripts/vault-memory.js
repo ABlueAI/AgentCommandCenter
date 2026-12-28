@@ -834,7 +834,10 @@ async function cmdNote(opts, deps) {
       if (!existing && fs.existsSync(path.join(vault, ...rel.split('/')))) {
         throw Object.assign(new Error(`Another task's note is already at ${rel}; nothing was written. Give this task a different --title.`), { stage: 'write' });
       }
-      const changed = writeVaultFile(vault, rel, built.text);
+      // What Blue typed into the note stays in it (issue #961).
+      const note = existing ? core.keepHandText(built.text, readVaultText(vault, rel)) : { text: built.text, kept: 0 };
+      const changed = writeVaultFile(vault, rel, note.text);
+      if (note.kept) deps.out(`kept ${note.kept} line(s) added by hand\n`);
       deps.out(`${changed ? (existing ? 'updated' : 'written') : 'unchanged'}: ${rel}\n`);
       if (opts.noSync) return 0;
       try {
