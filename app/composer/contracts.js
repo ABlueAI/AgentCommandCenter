@@ -262,6 +262,11 @@ const MAX_RECEIPT_ITEMS = 50;
 const Receipt = z.strictObject({
   v: z.literal(CONTRACT_VERSION),
   outcome: z.enum(['done', 'failed']),
+  // V14 item 2: what the worker read at its start: "slim" (the brief and the pack) or "fallback" (the
+  // full files, because scripts/brain.js failed). Any other value is refused. A receipt without it
+  // didn't say, and is never counted as slim. receipt-store.js sets "fallback" itself when the
+  // receipt hook saw a brief or pack call fail, even if a later call worked.
+  brain: z.enum(heldWords.BRAIN_READS).optional(),
   files_changed: z.array(RepoPath).max(200),
   tests: z.array(z.strictObject({
     command: Text(300),

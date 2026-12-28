@@ -16,6 +16,7 @@ const { createClaudeAdapter } = require('./adapters');
 const { createSendPath } = require('./send-path');
 const { createDispatchCore } = require('./dispatch-server');
 const { createReceiptStore, receiptReader } = require('./receipt-store');
+const { brainFileFor } = require('./receipt-hook');
 const { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS } = require('./lane-watch');
 const { compareReceipt } = require('./claim-check');
 
@@ -145,6 +146,31 @@ async function main() {
     r.core.noteInput('c1', 'blue');
     r.core.approve({ caller_id: 'c1', plan_id: planId, lane_id: 'l2', kind: 'start' });
     assert((await r.core.handle('c1', 'start_pane', { plan_id: planId, lane_id: 'l2' })).ok, 'only Blue speaking and approving again starts it');
+  }
+
+  process.stdout.write('V14 item 2: a worker that fell back to the full brain files is seen\n');
+  {
+    const r = rig();
+    const { pane_id: pane } = await started(r, [LANE()]);
+    await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    r.clock.t += 1000;
+    fs.writeFileSync(brainFileFor(r.receiptFile(pane)), JSON.stringify({ v: 1, at: r.now().toISOString() })); // what the hook writes when scripts/brain.js fails
+    r.clock.t += 1000;
+    await r.endTurn(pane, null); // the turn in which the brief failed ends with no receipt
+    const none = await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    assert(none.ok && none.ok.receipt_state === 'none' && none.ok.facts.brain === 'not_said', 'no receipt says nothing yet');
+    assert((await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF })).ok, 'the one re-brief goes in');
+    r.clock.t += 1000;
+    await r.endTurn(pane, fenced(RECEIPT({ brain: 'slim' })));
+    const rr = await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    assert(rr.ok && rr.ok.facts.brain === 'fallback' && rr.ok.facts.outcome === 'done', 'after the re-brief the Composer still reads "fallback", though the worker wrote "slim", and the lane is done');
+    const rec = r.records().find((x) => x.kind === 'receipt' && x.pane_id === pane && x.receipt_state === 'ok');
+    assert(rec && rec.receipt.brain === 'fallback', 'the event log keeps it, where the metrics count it');
+    await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(pane, fenced(RECEIPT({ brain: 'full' })));
+    const bad = await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    assert(bad.ok && bad.ok.receipt_state === 'unreadable' && bad.ok.facts.brain === 'not_said', 'a third value makes the receipt unreadable, never "slim"');
   }
 
   process.stdout.write('V3a: one re-brief, then red, never a third brief\n');
