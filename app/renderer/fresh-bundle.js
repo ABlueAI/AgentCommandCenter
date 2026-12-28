@@ -14,9 +14,11 @@
 //   importAgain(n) -> Promise of a new copy of it, the nth
 //   load(bundle, ...args) -> Promise of the model
 //   name           for the log line
-//   renewFirst     true for a model of several files: they download side by side, so a load on a stuck
-//                  copy would fail while one still downloads, and the next would fetch it a second time.
-//                  Every load after a failed one then starts on a new copy, before anything is fetched.
+//   maybeStuck(bundle) -> true when a session may have started on it. For a model of several files:
+//                  they download side by side, so a load on a stuck copy would fail while one still
+//                  downloads, and the next would fetch it a second time. A load after a failed one then
+//                  starts on a new copy, before anything is fetched. A failed download starts no
+//                  session, so it must answer false: being offline then never uses up the copies.
 //
 // A stuck copy stays in memory until Mako closes, so there are at most MAX_COPIES new ones. After
 // that the last copy is used as it is, and a failure it repeats says to restart Mako.
@@ -24,7 +26,7 @@ export const MAX_COPIES = 4;
 
 const reasonOf = (e) => String((e && e.message) || e);
 
-export function createFreshBundleLoad({ first, importAgain, load, name = 'speech model', renewFirst = false }) {
+export function createFreshBundleLoad({ first, importAgain, load, name = 'speech model', maybeStuck = () => false }) {
   let current = first;
   let renewing = null;
   let copies = 0;
@@ -55,7 +57,7 @@ export function createFreshBundleLoad({ first, importAgain, load, name = 'speech
 
   return async function loadWithFreshBundle(...args) {
     let used = current;
-    if (renewFirst && failures.has(used) && copies < MAX_COPIES) used = await renew(used);
+    if (failures.has(used) && copies < MAX_COPIES && maybeStuck(used)) used = await renew(used);
     let result = await attempt(used, args);
     if (result.repeated && (current !== used || copies < MAX_COPIES)) result = await attempt(await renew(used), args);
     if (result.repeated) throw new Error(`restart Mako to try again: ${reasonOf(result.error)}`, { cause: result.error });

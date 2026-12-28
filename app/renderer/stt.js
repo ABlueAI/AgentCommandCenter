@@ -48,16 +48,22 @@ configureSttEnv(env);
 
 // Issue #1112: a graphics card whose first session fails leaves the bundle unable to load anything,
 // so the processor (WASM) load then runs on a new copy of it (fresh-bundle.js).
+// Whisper's files arrive side by side, and a session starts only once one is here, so a copy that has
+// reported a finished model file may be stuck; one whose downloads all failed is not.
+const gotModelFile = new WeakSet();
 const loadWhisper = createWhisperLoader(createFreshBundleLoad({
   name: 'dictation',
-  renewFirst: true, // Whisper is two large files
+  maybeStuck: (bundle) => gotModelFile.has(bundle),
   first: { pipeline },
   importAgain: async (n) => {
     const again = await import(`../node_modules/@huggingface/transformers/dist/transformers.min.js?again=${n}`);
     configureSttEnv(again.env);
     return again;
   },
-  load: (bundle, ...args) => bundle.pipeline(...args),
+  load: (bundle, task, model, options) => bundle.pipeline(task, model, { ...options, progress_callback: (event) => {
+    if (event && event.status === 'done' && /\.onnx$/.test(event.file)) gotModelFile.add(bundle);
+    options.progress_callback(event);
+  } }),
 }));
 
 let asr = null;         // resolved pipeline (only ever set from a RESOLVED bootstrap)

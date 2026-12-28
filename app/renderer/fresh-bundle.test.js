@@ -94,7 +94,7 @@ test('ONNX Runtime\'s bare number counts as the same failure', async () => {
 test('a model of several files moves to a new copy before the next load fetches anything', async () => {
   const one = bundle('one', { webgpu: 'card' });
   warned.length = 0;
-  const { load, imports } = setUp(one, [bundle('two')], { renewFirst: true, name: 'dictation' });
+  const { load, imports } = setUp(one, [bundle('two')], { maybeStuck: () => true, name: 'dictation' });
   await assert.rejects(load('webgpu'), /^Error: card$/);
   assert.equal(await load('wasm'), 'two/wasm');
   assert.deepEqual(one.asked, ['webgpu'], 'the stuck copy is asked for nothing more');
@@ -102,10 +102,10 @@ test('a model of several files moves to a new copy before the next load fetches 
   assert.match(warned.join('|'), /^\[dictation\] a load failed \(card\); .*\(1 of 4\)$/, 'and the reason is logged, once');
 });
 
-for (const renewFirst of [false, true]) {
-  test(`at most ${MAX_COPIES} new copies; then a stuck copy says to restart Mako (renewFirst ${renewFirst})`, async () => {
+for (const early of [false, true]) {
+  test(`at most ${MAX_COPIES} new copies; then a stuck copy says to restart Mako (moves early: ${early})`, async () => {
     const broken = (n) => bundle(`b${n}`, { webgpu: `card ${n}`, wasm: `memory ${n}` });
-    const { load, imports } = setUp(broken(0), [1, 2, 3, 4, 5, 6].map(broken), { renewFirst });
+    const { load, imports } = setUp(broken(0), [1, 2, 3, 4, 5, 6].map(broken), { maybeStuck: () => early });
     let last;
     for (let i = 0; i < 12; i++) last = await load(i % 2 ? 'wasm' : 'webgpu').then(() => 'loaded', (e) => e.message);
     assert.equal(imports.length, MAX_COPIES);
@@ -113,12 +113,15 @@ for (const renewFirst of [false, true]) {
   });
 }
 
-test('failed downloads use up the copies, and the last one still loads when the network is back', async () => {
+test('being offline uses up no copy, so a card that fails later still gives way to the processor', async () => {
   let online = false;
-  const flaky = () => ({ start: async (device) => { if (!online) throw new Error('offline'); return `loaded/${device}`; } });
-  const { load, imports } = setUp(flaky(), [1, 2, 3, 4, 5].map(flaky), { renewFirst: true });
-  for (let i = 0; i < 8; i++) await assert.rejects(load('wasm'), /^Error: offline$/);
-  assert.equal(imports.length, MAX_COPIES);
+  const got = new Set();
+  const withDownload = (b) => ({ start: async (device) => { if (!online) throw new Error('offline'); got.add(b.name); return b.start(device); }, name: b.name });
+  const { load, imports } = setUp(withDownload(bundle('one', { webgpu: 'card' })), [withDownload(bundle('two'))], { maybeStuck: (b) => got.has(b.name) });
+  for (let i = 0; i < 10; i++) await assert.rejects(load(i % 2 ? 'wasm' : 'webgpu'), /^Error: offline$/);
+  assert.deepEqual(imports, []);
   online = true;
-  assert.equal(await load('webgpu'), 'loaded/webgpu');
+  await assert.rejects(load('webgpu'), /^Error: card$/);
+  assert.equal(await load('wasm'), 'two/wasm');
+  assert.deepEqual(imports, [1]);
 });

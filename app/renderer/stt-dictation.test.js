@@ -56,13 +56,15 @@ async function dictation(t, { decodeError, closeError, stopMode, model, emptyAud
   );
   const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
-      if (/\/transformers\.min\.js(\?again=\d+)?$/.test(specifier)) return { url: stub, shortCircuit: true };
+      if (specifier.endsWith('/transformers.min.js')) return { url: stub, shortCircuit: true };
       return nextResolve(specifier, context);
     },
   });
-  // Kept for the whole test: a load after a failed one imports the bundle again (issue #1112).
-  t.after(() => hooks.deregister());
-  await import(`./stt.js?${encodeURIComponent(t.name)}`);
+  try {
+    await import(`./stt.js?${encodeURIComponent(t.name)}`);
+  } finally {
+    hooks.deregister();
+  }
   const stt = win.ccSTT;
   stt.onStatus((status) => statuses.push(status));
   // app.js's consumer returns true only when the words reached a pane (item 3f).
