@@ -42,7 +42,7 @@ function claudeProgram() {
 function claudeEnv(base, url, programDir) {
   const env = {};
   for (const [k, v] of Object.entries(base)) {
-    if (!/^(ANTHROPIC|CLAUDE)|^(PATH|HTTPS?_PROXY|ALL_PROXY|NO_PROXY)$|^AWS_|TOKEN|SECRET|PASSWORD|CREDENTIAL|_KEY$/i.test(k)) env[k] = v;
+    if (!/^(ANTHROPIC|CLAUDE)|^(PATH|HTTPS?_PROXY|ALL_PROXY|NO_PROXY)$|^AWS_|TOKEN|SECRET|PASS(WORD|WD)?$|PASSWORD|CREDENTIAL|_?KEY$|_PAT$/i.test(k)) env[k] = v;
   }
   const pathNow = Object.entries(base).find(([k]) => /^PATH$/i.test(k));
   return Object.assign(env, {
@@ -69,9 +69,11 @@ const SCENARIO = {
   title: 'a pane started at High reaches auto mode in a real Claude Code',
   async run(ctx) {
     const program = claudeProgram();
-    const prompts = [];
+    const prompts = [], asked = [];
     const server = http.createServer((req, res) => {
-      if (req.method === 'POST') prompts.push(String(req.url).split('?')[0]);
+      const url = String(req.url).split('?')[0];
+      asked.push(`${req.method} ${url}`);
+      if (req.method === 'POST') prompts.push(url);
       req.resume();
       res.writeHead(404, { 'content-type': 'application/json' });
       res.end('{"type":"error","error":{"type":"not_found_error","message":"made up"}}');
@@ -83,6 +85,7 @@ const SCENARIO = {
       // The harness starts Mako with this process's own environment.
       setEnv(claudeEnv(before, `http://127.0.0.1:${server.address().port}`, path.dirname(program)));
       await drive(ctx, program);
+      process.stdout.write(`    (Claude Code asked the stand-in for: ${[...new Set(asked)].join(', ') || 'nothing'})\n`);
       ctx.check('Mako typed nothing that Claude Code sent on as a prompt', !prompts.includes('/v1/messages'), prompts.join(', '));
     } finally {
       setEnv(before);
@@ -116,16 +119,18 @@ async function drive(ctx, program) {
   const ended = await m.waitFor((sel) => {
     const t = document.querySelector(sel);
     return !!t && /Mako switched it|could NOT/.test(t.getAttribute('title') || '');
-  }, TAG, 'the end of the switch', SWITCH_MS).then(() => true, () => false);
+  }, TAG, 'the end of the switch', SWITCH_MS).then(() => null, (e) => oneLine(e));
   const title = await tag();
   const screen = await rows();
-  ctx.check('Mako says it switched the pane to auto mode', ended && /^High: .*Mako switched it to auto mode/.test(title), title);
+  ctx.check('Mako says it switched the pane to auto mode', ended === null && /^High: .*Mako switched it to auto mode/.test(title), [title, ended].filter(Boolean).join(' | '));
   ctx.check('and Claude Code shows auto mode on', screen.some((l) => /auto mode on/.test(l)), screen.slice(-5).join(' / '));
   const said = (await m.log()).split(/\r?\n/).filter((l) => /\] \[authority\] Mako /.test(l));
   ctx.check('and Logs says so once', said.length === 1 && /\[authority\] Mako switched the pane to auto mode \(\d Shift\+Tab press/.test(said[0]), said.join(' / ') || 'nothing');
   // Printed, not checked: which mark this version draws here is Claude Code's choice.
   const box = screen.find((l) => /^\s*[❯>](\s|$)/.test(l));
-  process.stdout.write(`    (the input box starts with ${box ? JSON.stringify(box.trim()[0]) : 'neither mark'})\n`);
+  const mark = box ? box.trim()[0] : null;
+  process.stdout.write(`    (the input box starts with ${mark ? JSON.stringify(mark) : 'neither mark'})\n`);
+  if (mark !== '>') process.stdout.write('::warning::real-claude-mode: the input box was not drawn with ">", so this run did not try issue #1154\n');
   ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
 }
 

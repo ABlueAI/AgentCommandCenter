@@ -108,14 +108,17 @@ assert(!S.promptReady(PLAIN_ASK), 'a permission question drawn with > is never r
 assert(!S.promptReady([...PLAIN_ASK.slice(0, -5), RULE, '> x', RULE, ' > 1. Yes', '   2. No']), 'nor with a box faked above its choice: "> 1." alone holds the switch');
 assert(!S.promptReady([...BANNER, RULE, '> 1. Yes', RULE]), 'nor is a numbered choice drawn in the box itself');
 assert(!S.promptReady(PLAIN_TRUST) && !S.promptReady([RULE, ...PLAIN_TRUST.slice(3)]), 'nor is the trust question drawn with >');
+assert(!S.promptReady([...PLAIN_TRUST.slice(0, 5), RULE, '>\u00a0 ', RULE]), 'nor with a real input box under it, from its own wording');
 assert(!S.promptReady([...BANNER, RULE, '  > a quoted line', RULE]), 'an indented > under a rule is a quote, not the input box');
 assert(!S.promptReady([...BANNER, RULE, '>>> x', RULE]), 'nor is any other line that only starts with >');
 
 // A simulated Claude Code: Shift+Tab steps through `cycle`; the screen shows the prompt from `readyAt`.
 function simulate(opts = {}) {
-  const o = Object.assign({ cycle: ['default', 'acceptEdits', 'plan', 'auto'], start: 0, readyAt: 1000, answers: true, firstStatus: 'initial', dialogUntil: 0, history: [] }, opts);
+  const o = Object.assign({ cycle: ['default', 'acceptEdits', 'plan', 'auto'], start: 0, readyAt: 1000, answers: true, firstStatus: 'initial', dialogUntil: 0, history: [], plain: false }, opts);
   const sim = { t: 0, at: o.start, cycled: false, writes: [], results: [], timers: [], cleared: [], dropped: 0 };
-  sim.lines = () => {
+  // plain: the same screens as a Claude Code that draws > draws them (#1154).
+  sim.lines = () => (o.plain ? sim.drawn().map((l) => l.replace('❯', '>')) : sim.drawn());
+  sim.drawn = () => {
     if (sim.t < o.readyAt) return [...BANNER];
     if (sim.t < o.dialogUntil) return trust;
     if (o.dialogAfterPress && sim.writes.length >= o.dialogAfterPress) return spoof;
@@ -202,6 +205,15 @@ for (const [target, presses] of [['acceptEdits', 1], ['plan', 2]]) {
   sim.run(30000);
   eq(sim.results.map((r) => [r.ok, r.mode, r.presses]), [[true, 'auto', 3]], 'a redraw that drops the mode line for a moment causes no extra press');
   eq(sim.dropped, 3, 'the mode line really was missing for those reads');
+}
+{
+  // #1154: the whole switch on screens drawn with >.
+  const sim = simulate({ plain: true });
+  sim.sw.start(); sim.run(20000);
+  eq([sim.writes.length, sim.results.map((r) => [r.ok, r.mode])], [3, [[true, 'auto']]], 'an input box drawn with >: three presses to auto, then none');
+  const asked = simulate({ plain: true, dialogAfterPress: 1 });
+  asked.sw.start(); asked.run(20000);
+  eq([asked.writes.length, asked.results.map((r) => r.ok)], [1, [false]], 'and a question drawn with > that opens after a press gets no key');
 }
 {
   const sim = simulate({ dialogAfterPress: 1 });

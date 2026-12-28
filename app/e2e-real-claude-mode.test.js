@@ -17,7 +17,7 @@ function assert(cond, label) {
 process.stdout.write('\nthe pane\'s environment\n');
 const env = e2e.claudeEnv({
   Path: 'C:\\old', ANTHROPIC_API_KEY: 'real', anthropic_base_url: 'https://real', CLAUDE_CODE_OAUTH_TOKEN: 'real', CLAUDECODE: 'real',
-  HTTPS_PROXY: 'http://real', no_proxy: 'real', GH_TOKEN: 'real', AWS_PROFILE: 'real', OPENAI_API_KEY: 'real', my_password: 'real', KEEP: 'kept',
+  HTTPS_PROXY: 'http://real', no_proxy: 'real', GH_TOKEN: 'real', AWS_PROFILE: 'real', OPENAI_API_KEY: 'real', my_password: 'real', GH_PAT: 'real', DB_PASS: 'real', SOMEAPIKEY: 'real', KEEP: 'kept',
 }, 'http://127.0.0.1:1', 'C:\\pinned');
 assert(!Object.values(env).some((v) => /real/.test(v)), 'no Claude login or address, no proxy, and nothing named as a key, is passed on, whatever its spelling');
 assert(env.ANTHROPIC_BASE_URL === 'http://127.0.0.1:1' && env.ANTHROPIC_AUTH_TOKEN === 'made-up-login', 'only the made-up ones');
@@ -36,7 +36,8 @@ assert(lock.some(([k]) => k.endsWith('claude-code-win32-x64')) && lock.every(([k
 process.stdout.write('\nits workflow\n');
 const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'real-claude-mode.yml'), 'utf8');
 assert(/npm ci --ignore-scripts/.test(workflow) && /node e2e\/real-claude-mode\.js/.test(workflow), 'installs it with no install script run, and runs the check');
-assert(!/secrets\./.test(workflow) && /^permissions:\r?\n  contents: read\s*$/m.test(workflow), 'uses no secret and can only read');
+assert(!/\bsecrets\b\s*[.[]/.test(workflow), 'uses no secret');
+assert((workflow.match(/^\s*permissions:/gm) || []).length === 1 && /^permissions:\r?\n  contents: read\r?\n\r?\n/m.test(workflow), 'and can only read: one permissions block, with one line in it');
 
 process.stdout.write(`\ne2e-real-claude-mode: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
