@@ -204,11 +204,12 @@ test('a credential in a line he typed is never synced, and the note says it fail
 });
 
 (async () => {
+  let passed = 0;
   let failed = 0;
   for (const t of tests) {
-    try { await t.fn(); } catch (e) { failed += 1; console.error(`FAIL: ${t.label}\n${e.stack}`); }
+    try { await t.fn(); passed += 1; } catch (e) { failed += 1; console.error(`FAIL: ${t.label}\n${e.stack}`); }
   }
   for (const d of temps) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
-  console.log(`\nvault-note-hand-lines: ${tests.length - failed} passed, ${failed} failed`);
+  console.log(`\nvault-note-hand-lines: ${passed} passed, ${failed} failed`);
   process.exitCode = failed ? 1 : 0;
 })();
