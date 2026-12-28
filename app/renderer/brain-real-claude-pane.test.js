@@ -1,8 +1,8 @@
 'use strict';
 // Run: node app/renderer/brain-real-claude-pane.test.js
 // Audit fix (b), Blue's "57 yes" (2026-12-27): the brain tab reads real Claude panes right.
-// The two fixtures are a real Claude Code 2.1.358 screen captured from tmux (120 x 40), with the
-// folder path replaced by a made-up one: one after a turn ended, one while a turn was working.
+// The fixtures are real Claude Code 2.1.358 screens captured from tmux (120 or 84 columns, 40 rows),
+// with the folder path replaced by a made-up one.
 // They go through the same path the app uses: rows -> screenLines (with the pane parser's own
 // isChrome) -> buildTask, so "Latest" and Ctrl+F see what the agent last said, not the footer.
 
@@ -34,7 +34,7 @@ function boxed(above, typed, under, cols) {
   const rule = '─'.repeat(cols || 84);
   return B.screenLines(rowsOf(above.concat([rule, `❯\u00a0${typed || ''}`, rule], under || ['  ⏸ manual mode on · ? for shortcuts']).join('\n'), cols || 84), { isChrome });
 }
-const plain = (lines) => ({ lines }); // a screen with no Claude input box
+const plain = (lines) => B.screenLines(rowsOf(lines.join('\n'), 84), { isChrome }); // read as the app reads it; no Claude input box in it
 const pane = (id, status, scr, extra) => Object.assign({ id, title: `Task ${id}`, repo: 'demo-app', role: 'builder', status,
   statusSince: NOW - 5 * MIN, lastOutputAt: NOW - MIN, lines: scr.lines, inputAt: scr.inputAt }, extra || {});
 
@@ -63,6 +63,8 @@ process.stdout.write('\n"Latest" is what the agent last said, not Claude\'s foot
   eq(latest(plain(['● Text', '❯ a line that is not in a box', 'last'])), 'last', 'a "❯" line outside Claude\'s box is output');
   eq(latest(boxed(['● Reading the notes.', '', '✻ Working… (7s · ↓ 207 tokens)', '  ⎿  Tip: Use /btw to ask a side question'])), 'Reading the notes.', 'a tip under the spinner is not the latest line');
   eq(latest(boxed(['● Reading the notes.', '', '✶ Writing essay two… (1m 4s · ↓ 2.1k tokens)', '  ⎿  ✔ Read notes', '     ◼ Write essay', '     ◻ Check essay', '     ◻ Send it'])), 'Reading the notes.', 'nor is a to-do list under it');
+  eq(latest(boxed(['● Here is the code:', `${' '.repeat(20)}return x;`, '', '✻ Baked for 3s · done 8:13 AM'])), 'return x;', 'a deeply indented last line of the reply is still the latest line');
+  eq(latest(boxed(['  the banner', `${' '.repeat(60)}◐ medium · /effort`])), 'the banner', 'a hint set to the right just above the box is not');
   eq(latest(boxed(['● First reply.', '✻ Baked for 3s · done 8:13 AM', '❯ And the next?', '● Second reply', '  goes on here'])), 'goes on here', 'an earlier turn\'s spinner line cuts nothing of the reply after it');
   eq(latest(boxed(['● Bash(sleep 25)', '  ⎿  $ sleep 25 (5s)', '     (ctrl+b twice to run in background)', '', '· Working… (5s · ↓ 51 tokens)'])), '⎿  $ sleep 25 (5s)', 'a key hint under a running command is not it either');
   eq(B.latestLine([]), '', 'no lines: empty');
@@ -120,7 +122,7 @@ process.stdout.write('\na finished pane stays finished when Claude\'s idle remin
   stays('a menu drawn under an old copy of the input box stays "Needs you"', boxed(['● Done.'], '', readFixture('claude-pane-question-120.txt').split('\n').slice(-16)));
   const seven = ['Pick one', '❯ 1. A', '  2. B', '  3. C', '  4. D', '  5. E', '  6. F', '  7. G'];
   assert(B.readPrompt(seven) === null, 'a 7-option menu is one readPrompt refuses');
-  stays('so a menu readPrompt refuses, with its cursor row near the bottom, stays "Needs you"', seven);
+  stays('so a menu readPrompt refuses, whatever its length, stays "Needs you"', seven);
   stays('a menu split by description lines stays "Needs you"', ['Pick', '❯ 1. Option A', '    what A does', '  2. Option B', '    what B does']);
   // The box on screen, whatever is in it or under it: the reminder, never "Needs you".
   const reminder = (label, scr) => { const x = B.buildTask(pane('x', 'attention', scr, { afterEnd: true }), NOW); eq([x.state, x.word], ['ended', 'Turn ended'], label); };
@@ -133,6 +135,8 @@ process.stdout.write('\na finished pane stays finished when Claude\'s idle remin
   }
   reminder('a grey placeholder in the box', boxed(['● Done.'], 'Try "how does brain-stage.js work?"'));
   reminder('grey suggested text, or half-typed words', boxed(['● Done.'], 'run the tests again'));
+  reminder('a numbered list typed in the box', boxed(['● Done.'], '1. fix the bug\n  2. add a test'));
+  assert(B.buildTask(pane('x', 'attention', boxed(['● Done.'], '1. fix the bug\n  2. add a test')), NOW).prompt === null, 'and it never becomes a card with answer buttons');
   reminder('typed text over two rows', boxed(['● Done.'], 'one long line\n  and its second row'));
   const fr = B.buildTask(pane('f', 'attention', ended, { afterEnd: true, receiptOutcome: 'failed' }), NOW);
   eq([fr.state, fr.word], ['ended', 'Failed'], 'a turn that ended with a failed receipt still says "Failed" after the reminder');

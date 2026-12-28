@@ -305,8 +305,13 @@
     let i = claude ? inputAt - 1 : all.length - 1;
     // The spinner line of this turn: the first one going up, before any reply or prompt of Blue's.
     if (claude) for (let k = i; k >= 0 && !/^[●⏺❯]/.test(all[k]); k--) if (CLAUDE_STATUS.test(all[k])) { i = k - 1; break; }
+    // With no spinner line under the reply, a hint set to the right may sit just above the box's rule.
+    if (claude && i === inputAt - 1) {
+      while (i >= 0 && (!all[i].trim() || CLAUDE_RULE.test(all[i]))) i--;
+      if (i >= 0 && CLAUDE_SIDE_HINT.test(all[i])) i--;
+    }
     for (; i >= 0; i--) {
-      if (claude && (CLAUDE_RULE.test(all[i]) || CLAUDE_STATUS.test(all[i]) || CLAUDE_KEY_HINT.test(all[i]) || CLAUDE_SIDE_HINT.test(all[i]))) continue;
+      if (claude && (CLAUDE_RULE.test(all[i]) || CLAUDE_STATUS.test(all[i]) || CLAUDE_KEY_HINT.test(all[i]))) continue;
       const l = str(all[i], 200).trim();
       if (l) return claude ? l.replace(CLAUDE_BULLET, '') : l;
     }
@@ -365,7 +370,8 @@
     task.latest = latestLine(lines, p.inputAt);
     let state = mapped;
     if (mapped === 'needs' && p.status === 'attention') {
-      task.prompt = readPrompt(lines, { truncated: p.linesTruncated === true });
+      // Words in Claude's input box are never a menu, a numbered list typed there included.
+      task.prompt = readPrompt(Number.isInteger(p.inputAt) ? lines.slice(0, p.inputAt) : lines, { truncated: p.linesTruncated === true });
       // A real question or permission prompt replaces Claude's input box with its menu, so any
       // screen without the box (a menu readPrompt refuses, a shell, nothing read) still needs
       // Blue. What is in the box doesn't matter: a grey hint, suggested text or typed words.
