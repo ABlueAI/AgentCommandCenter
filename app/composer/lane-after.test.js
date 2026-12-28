@@ -289,6 +289,43 @@ async function main() {
       assert(k.last().reason === why && k.starts.length === 0, 'but only for that turn, also when no tick saw the next one');
     }
 
+    // A lift ends with new work, also once the pane is closed.
+    for (const seenEnded of [true, false]) {
+      const k = rig();
+      const idk = await k.plan([LANE('a'), LANE('x'), LANE('b', { after: ['a', 'x'] })]);
+      const ak = await k.start(idk, 'a');
+      const xk = await k.start(idk, 'x');
+      k.end(ak, receiptText('done'));
+      k.after.onEvent({ type: 'claim_check', pane_id: ak, claim_check: MIS });
+      await k.after.tick();
+      const lifted = k.last().reason === 'x has not finished';
+      k.live.get(ak).state = 'working';
+      await k.after.tick();
+      k.claims.set(ak, NOT);
+      if (seenEnded) { k.end(ak, receiptText('done')); await k.after.tick(); }
+      k.end(ak, receiptText('done'), 'gone');
+      k.end(xk, receiptText('done'));
+      await k.after.tick();
+      assert(lifted && k.last().reason === why && k.starts.length === 0, `closing the pane does not bring an old lift back (new turn ${seenEnded ? 'seen ended' : 'never seen ended'})`);
+    }
+    {
+      // The new turn's work was seen by no tick, only its end; then the pane closes.
+      const k = rig();
+      const idk = await k.plan([LANE('a'), LANE('x'), LANE('b', { after: ['a', 'x'] })]);
+      const ak = await k.start(idk, 'a');
+      const xk = await k.start(idk, 'x');
+      k.end(ak, receiptText('done'));
+      k.after.onEvent({ type: 'claim_check', pane_id: ak, claim_check: MIS });
+      await k.after.tick();
+      k.claims.set(ak, NOT);
+      k.end(ak, receiptText('done'));
+      await k.after.tick();
+      k.end(ak, receiptText('done'), 'gone');
+      k.end(xk, receiptText('done'));
+      await k.after.tick();
+      assert(k.last().reason === why && k.starts.length === 0, 'nor when only the new turn\'s end was seen');
+    }
+
     // It arrives while the lanes are looked at once more, right before the start.
     let a3 = null;
     const l = rig({ deps: { isPaused: () => { l.after.onEvent({ type: 'claim_check', pane_id: a3, claim_check: MIS }); return false; } } });

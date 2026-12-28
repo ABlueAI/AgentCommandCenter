@@ -77,7 +77,7 @@ function createLaneAfter(deps) {
   const work = new Map(); // pane_id -> how often it was seen at work
   const mismatched = new Map(); // pane_id -> the turn whose claims did not match, until a match or new work
   const coreFound = new Map(); // pane_id -> { last, work, turn, lifted }: a mismatch the core reported; its last result since, the work
-  //                             seen by then, the turn it is about, and the turn a check here matched
+  //                             seen by then, the turn it is about, and the turn (and liftedWork) a check here matched
   const verdicts = new Map(); // pane_id -> { turn, at, v }: the last receipt judged
 
   const fault = (what, e) => { try { d.log(`[composer] lane-after: ${what} (${sliceWhole(String((e && (e.stack || e.message)) || e), 400)})`); } catch { /* the reason on the card still says it */ } };
@@ -134,7 +134,8 @@ function createLaneAfter(deps) {
     if (f.turn === null) f.turn = turn;
     const later = (t) => turn !== 'gone' && turn !== t; // a closed pane is no new turn
     if (f.last !== 'mismatch' && (later(f.turn) || (work.get(id) || 0) !== f.work)) { coreFound.delete(id); return false; }
-    return f.lifted === null || later(f.lifted);
+    if (f.lifted !== null && (later(f.lifted) || (work.get(id) || 0) !== f.liftedWork)) f.lifted = null; // new work ends a lift for good
+    return f.lifted === null;
   }
   // The core's own claim check of a pane. What was judged before it is judged again.
   function coreChecked(id, state) {
@@ -217,7 +218,7 @@ function createLaneAfter(deps) {
       if (v.mismatch) mismatched.set(id, turn);
       else if (v.checked) {
         mismatched.delete(id);
-        if (found && coreFound.get(id) === found) found.lifted = turn; // not one that arrived during the read
+        if (found && coreFound.get(id) === found) Object.assign(found, { lifted: turn, liftedWork: w }); // not one that arrived during the read
       }
     }
     return v;
