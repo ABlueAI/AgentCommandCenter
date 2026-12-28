@@ -480,8 +480,16 @@ them with the task's lanes, and `agent_cap_reached` says how many of the agents 
   out of the 3; a new session in it, as after `/clear`, brings it back with its count. `subagentView`
   still gives the kept count of a gone pane, so the card reads the pane's state first.
 
-Not wired: no hook relays these events from a worker's pane yet, nothing passes `reviewersOf`, and
-nothing draws the warning.
+- **From the pane to the core:** `subagent-hook.js` runs in a lane worker's pane on the three events and
+  adds one line to the pane's own `MAKO_SUBAGENT_FILE`: the payload cut down to the fields above. One
+  it can't read is written as the event's name alone. `subagent-feed.js` builds its settings
+  (`laneSubagentLaunch`, `withSubagentHooks`) and hands new lines to `onSubagent` in order
+  (`start`, `read`, `forget`). A file that is damaged, gone, full or unreadable lowers no count and
+  makes it unsure. The worker could write to that file itself, so this counts an honest worker's
+  subagents and is no wall against one that lies.
+
+Not wired: the launch adds neither the hook nor its variable yet, nothing calls the feed or passes
+`reviewersOf`, and nothing draws the warning.
 
 ## The safe phrase (S79)
 

@@ -4,8 +4,8 @@
 // for the rule "at most 3 agents at once per task, lanes and their subagents together".
 //
 // Pure bookkeeping in the main process, fed by the dispatch core's `onSubagent` (dispatch-server.js).
-// It starts, types and stops nothing. Nothing sends it anything in the app yet: the hook that relays
-// a worker's events is the next step, so until then `count()` answers 0 with `fed: false`.
+// It starts, types and stops nothing. Nothing sends it anything in the app yet: subagent-feed.js
+// relays a worker's events once main.js wires it; until then `count()` answers 0 with `fed: false`.
 //
 // WHAT CLAUDE CODE REPORTS (checked live on 2.1.358, Linux, 2026-12-28; lane-subagents.test.js holds
 // the recorded payloads): `SubagentStart` and `SubagentStop` each carry the subagent's `agent_id` and
