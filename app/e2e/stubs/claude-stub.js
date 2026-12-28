@@ -101,6 +101,56 @@ async function questionMode(menu) {
   }
 }
 
+// Task mode (S100 (a), the first-task scenario), only when the scenario wrote `<log>.task.json`
+// ({ startMs, trust, exitMs }): the stub draws Claude Code's input box after startMs, first asking
+// the trust question if `trust` is set (Enter answers it), and takes a bracketed paste, Shift+Tab and
+// Enter as Claude Code does. What Enter submits is appended to `<log>.submits.jsonl` as { text, at },
+// and every key read while the question shows to `<log>.keys.jsonl`. With exitMs it ends then, before
+// any box, and leaves the pane's shell.
+function taskMode(cfg) {
+  let box = null, asking = false, buf = '';
+  const said = [];
+  const modes = ['? for shortcuts', '⏵⏵ accept edits on (shift+tab to cycle)', '⏸ plan mode on (shift+tab to cycle)', '⏵⏵ auto mode on (shift+tab to cycle)', '⏸ manual mode on'];
+  let mode = 0;
+  const draw = () => {
+    const rule = '─'.repeat(Math.max(30, (process.stdout.columns || 80) - 1));
+    const lines = ['Claude Code v2.1.330 (stub)', ...said];
+    if (asking) lines.push(rule, ' Do you trust the files in this folder?', ' ❯ 1. Yes, proceed', '   2. No, exit', ' Enter to confirm · Esc to cancel');
+    else lines.push('', rule, `❯ ${box}`, rule, `  ${modes[mode]}`);
+    process.stdout.write(`\x1b[2J\x1b[H${lines.join('\r\n')}`);
+  };
+  if (process.stdin.isTTY && typeof process.stdin.setRawMode === 'function') process.stdin.setRawMode(true);
+  else event({ step: 'keys', ok: false, reason: 'stdin is not a terminal' });
+  process.stdin.on('data', (chunk) => {
+    if (box === null && !asking) { event({ step: 'early-input', data: chunk.toString('utf8') }); return; }
+    if (asking) {
+      fs.appendFileSync(`${log}.keys.jsonl`, JSON.stringify({ key: chunk.toString('utf8') }) + '\n');
+      if (chunk.includes('\r')) { asking = false; box = ''; draw(); }
+      return;
+    }
+    buf += chunk.toString('utf8').replace(/\x1b\[20[01]~/g, '');
+    while (buf) {
+      if (buf.startsWith('\x1b[Z')) { mode = mode >= 4 ? 1 : mode + 1; buf = buf.slice(3); continue; }
+      const c = buf[0]; buf = buf.slice(1);
+      if (c === '\r') {
+        fs.appendFileSync(`${log}.submits.jsonl`, JSON.stringify({ text: box, at: new Date().toISOString() }) + '\n');
+        said.push(`❯ ${box}`, '● Got it'); box = '';
+      } else if (c >= ' ') box += c;
+    }
+    draw();
+  });
+  process.stdin.resume();
+  process.stdout.write('\x1b[?2004h');
+  if (cfg.exitMs) setTimeout(() => { process.stdout.write('\x1b[?2004l\r\nstub: ended early\r\n'); process.exit(0); }, cfg.exitMs);
+  else setTimeout(() => { if (cfg.trust) asking = true; else box = ''; draw(); }, cfg.startMs || 0);
+}
+
+let task = null;
+try { task = JSON.parse(fs.readFileSync(`${log}.task.json`, 'utf8')); } catch (e) {
+  if (!e || e.code !== 'ENOENT') event({ step: 'task', ok: false, reason: `task unreadable: ${(e && e.code) || 'parse'}` });
+}
+if (task) taskMode(task);
+
 let menu = null;
 try { menu = JSON.parse(fs.readFileSync(`${log}.menu.json`, 'utf8')); } catch (e) {
   if (!e || e.code !== 'ENOENT') event({ step: 'menu', ok: false, reason: `menu unreadable: ${(e && e.code) || 'parse'}` });

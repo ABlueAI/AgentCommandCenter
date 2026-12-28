@@ -545,6 +545,7 @@ const PTY_WRITE_CHUNK_UNITS = 16384;
 function stopModeSwitch(id) {
   const t = terms.get(id);
   if (t && t.modeSwitch) t.modeSwitch.noteUserInput();
+  if (t && t.firstTask) t.firstTask.stop('you paused or interrupted the pane first');
 }
 
 function ptyWriteChunked(id, data) {
@@ -699,7 +700,8 @@ async function openInAppTerminal(opts = {}) {
   // custom key handler and paste listeners below take before xterm sees them (Shift+Enter, Ctrl+V,
   // right-click and native paste). Pause all and Interrupt stop it through stopModeSwitch (boot).
   let modeSwitch = null;
-  const noteBlueInput = () => { if (modeSwitch) modeSwitch.noteUserInput(); };
+  let firstTask = null; // S100 (a): sends New agent's Task once the pane is ready (startFirstTask below)
+  const noteBlueInput = () => { if (modeSwitch) modeSwitch.noteUserInput(); if (firstTask) firstTask.noteUserInput(); };
   term.onKey(noteBlueInput);
   term.onResize(({ cols, rows }) => resizeLivePty(id, cols, rows));
   // Clipboard, mirroring Windows Terminal / VS Code (not the purist xterm convention):
@@ -991,6 +993,7 @@ async function openInAppTerminal(opts = {}) {
     }
     else cancelPty();
     if (modeSwitch) modeSwitch.noteExit('the pane closed');
+    if (firstTask) { closing = true; firstTask.stop('the pane was closed first'); }
     if (appsPane) appsView.paneClosed(id); // S96: the Connected apps screen says its apps are off
     term.dispose(); pane.remove(); terms.delete(id);
     agentPaneStatus.delete(id);
@@ -1077,6 +1080,15 @@ async function openInAppTerminal(opts = {}) {
   // #510: switch this pane to the mode main named, once Claude Code's prompt is up. Reads the live
   // screen (not scrolled history) from xterm's buffer; never fails silently: a missing module, or any
   // outcome, is one Logs line, and a failure also marks the pane's High tag.
+  function readScreen() {
+    const buf = term.buffer.active;
+    const lines = [];
+    for (let i = 0; i < term.rows; i += 1) {
+      const line = buf.getLine(buf.baseY + i);
+      lines.push(line ? line.translateToString(true) : '');
+    }
+    return lines;
+  }
   function startModeSwitch(mode) {
     const switcher = window.ccPermissionModeSwitch;
     const head = pane.querySelector('.term-head');
@@ -1088,15 +1100,7 @@ async function openInAppTerminal(opts = {}) {
     }
     const s = switcher.createPermissionModeSwitch({
       target: mode,
-      readLines: () => {
-        const buf = term.buffer.active;
-        const lines = [];
-        for (let i = 0; i < term.rows; i += 1) {
-          const line = buf.getLine(buf.baseY + i);
-          lines.push(line ? line.translateToString(true) : '');
-        }
-        return lines;
-      },
+      readLines: readScreen,
       write: (data) => cc.ptyWrite(id, data),
       onDone: (r) => {
         modeSwitch = null;
@@ -1108,6 +1112,52 @@ async function openInAppTerminal(opts = {}) {
     modeSwitch = s;
     paneData.modeSwitch = s;
     s.start();
+  }
+
+  // S100 (a): the Task from New agent, sent once as the agent's first message (first-task.js). Every
+  // outcome is one Logs line without the text; when it isn't sent, the pane keeps it with the reason.
+  let closing = false;
+  function taskNotSent(r, paneGoes) {
+    const said = window.ccFirstTask ? window.ccFirstTask.describeFailure(r) : `Your Task was not sent: ${r.reason}.`;
+    appendLog(`[terminal ${id}] [task] ${said} It stays the agent's title in the Agents list.\n`);
+    if (closing) return; // Blue closed the pane himself: the Logs line and the agent's title are enough
+    if (paneGoes || !window.ccFirstTask || !terms.has(id)) { alert(`${said}\n\nTask: ${opts.firstTask}`); return; }
+    window.ccFirstTask.showBar(document, pane, {
+      message: said, text: opts.firstTask,
+      onCopy: (button) => {
+        const failed = () => { button.textContent = 'Copy failed'; appendLog(`[terminal ${id}] [task] the Task could not be copied\n`); };
+        clip.writeText(opts.firstTask).then((res) => { if (res && res.ok) button.textContent = 'Copied'; else failed(); }).catch(failed);
+      },
+    });
+  }
+  function startFirstTask() {
+    if (!opts.firstTask) return;
+    if (paneCli !== 'claude') { taskNotSent({ reason: 'Mako can send a Task only to a Claude agent for now' }); return; }
+    if (!window.ccFirstTask || !window.ccPermissionModeSwitch) { taskNotSent({ reason: 'a part of Mako is missing (first-task.js)' }); return; }
+    firstTask = window.ccFirstTask.createFirstTask({
+      text: opts.firstTask,
+      screen: window.ccPermissionModeSwitch,
+      readLines: readScreen,
+      paste: (text) => {
+        if (!terms.has(id) || term.options.disableStdin) throw new Error('pane-not-writable');
+        term.paste(text);
+      },
+      write: (data) => cc.ptyWrite(id, data),
+      isBusy: () => modeSwitch !== null,
+      isPaused: () => !!(pauseAll && pauseAll.isPaused()),
+      onWait: (on) => {
+        if (on) window.ccFirstTask.showBar(document, pane, { message: window.ccFirstTask.WAIT_TEXT, text: opts.firstTask });
+        else window.ccFirstTask.clearBar(pane);
+      },
+      onDone: (r) => {
+        firstTask = null;
+        paneData.firstTask = null;
+        if (r.ok) appendLog(`[terminal ${id}] [task] Mako sent the Task to the agent as its first message.\n`);
+        else taskNotSent(r);
+      },
+    });
+    paneData.firstTask = firstTask;
+    firstTask.start();
   }
 
   // Exactly one ptyStart for shell or agent launches, after the pane is visible and owned.
@@ -1135,6 +1185,7 @@ async function openInAppTerminal(opts = {}) {
     term.options.disableStdin = true;
     appendLog(`[pty] start FAILED for ${id}: ${reason}`
       + (layoutInstance ? ' — removing the pane and its layout panel\n' : '\n'));
+    if (opts.firstTask) taskNotSent({ reason: 'the agent did not start (see Logs)' }, !!layoutInstance);
     if (layoutInstance) closeThisPane();
   };
   Promise.resolve(startResult).then(
@@ -1144,7 +1195,9 @@ async function openInAppTerminal(opts = {}) {
       acknowledgeStart({ ok: true, id });
       if (authorityNotice) appendLog(authorityNotice);
       if (appsPane && window.ccPaneHeader) window.ccPaneHeader.markApps(pane.querySelector('.term-head'), res.apps);
+      if (opts.firstTask && !terms.has(id)) { closing = true; taskNotSent({ reason: 'the pane was closed first' }); }
       if (!terms.has(id)) return;
+      if (opts.firstTask && paneData.ptyState === 'exited') taskNotSent({ reason: 'its process exited' });
       if (paneData.ptyState !== 'exited') {
         paneData.ptyState = 'running';
         term.options.disableStdin = false;
@@ -1153,6 +1206,7 @@ async function openInAppTerminal(opts = {}) {
         // High); the renderer never picks one. It reads the pane's live screen and presses Shift+Tab
         // through the same pty-write path as typing. Its outcome goes to Logs and the High tag.
         if (res.switchMode) startModeSwitch(res.switchMode);
+        startFirstTask();
       }
       // `ptyStart` is the operation that lets main bind an eligible pane. Boot's earlier snapshot can
       // therefore be legitimately unbound; pull main's post-start truth before Blue uses the bar.
@@ -2925,6 +2979,7 @@ async function boot() {
     if (t && !closed) {
       t.ptyState = 'exited';
       if (t.modeSwitch) t.modeSwitch.noteExit('its process exited');
+      if (t.firstTask) t.firstTask.stop('its process exited');
       scheduleAgentRender();
       t.term.options.disableStdin = true;
       t.usageParser?.flush();
@@ -3366,6 +3421,8 @@ function setupSTTControls() {
     });
     appendLog(action.log); // pane id + char count only, by construction — never the text
     if (!action.deliver) return false; // stt.js keeps the recording and shows Try again (item 3f)
+    const dictated = terms.get(targetId);
+    if (dictated && dictated.firstTask) dictated.firstTask.noteUserInput(); // S100 (a): his words first
     ptyWriteChunked(targetId, text + ' ');
     return true;
   });
@@ -4496,7 +4553,8 @@ function openModal() {
   releaseVideoSubmission();
   $('#taskName').value = '';
   const agentTaskText = $('#agentTaskText');
-  if (agentTaskText) agentTaskText.value = '';
+  if (agentTaskText) agentTaskText.value = keptAgentTask;
+  keptAgentTask = '';
   // reset to Builder default
   state.chosenRole = 'builder'; state.hardTask = false;
   $('#hardTask').checked = false;
@@ -4865,6 +4923,9 @@ async function resetCreateAgentTiming() {
   appendLog('[TIMING] createAgent: START\n');
 }
 
+// S100 (a): a Task whose agent was never made, for the next New agent window.
+let keptAgentTask = '';
+
 async function createAgent() {
   if (videoSubmission) return;
   // S19: while Pause all is on, refuse before any worktree, branch, sandbox or Video Scout check is
@@ -4946,7 +5007,12 @@ async function createAgent() {
   }
 
   if (needsWorktree) {
-    await launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText });
+    const made = await launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText, sendTask: true });
+    // No agent was made: the Task is filled in again the next time New agent opens.
+    if (made === false && agentTaskText) {
+      keptAgentTask = agentTaskText;
+      appendLog('[agent] the Task was not sent; it is filled in again when you open New agent\n');
+    }
   } else {
     if (!taskCheck.ok) { refuseTask(); return; }
     closeModal();
@@ -4979,11 +5045,20 @@ async function createAgent() {
 // false after saying why in Logs and an alert, or (with `waitForStart`) 'unconfirmed' when main gave
 // no answer within 60 seconds.
 // A crew's Builder pane passes `initialPrompt` (its task, its opening message) and `onRefused`, which
-// hears main's refusal reason; the dialog's own launch passes neither and is unchanged.
-async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText, waitForStart, initialPrompt, onRefused }) {
+// hears main's refusal reason. The dialog passes neither: its `sendTask` has the pane send the Task
+// itself once the agent is ready (S100 (a)), so a Task can hold any character.
+async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText, waitForStart, initialPrompt, onRefused, sendTask }) {
   const meta = role !== 'plain' ? ROLES[role] : null;
   const opened = (opts) => {
-    if (!waitForStart) { openInAppTerminal(opts); return true; }
+    if (!waitForStart) {
+      const opening = openInAppTerminal(opts);
+      // No pane was made (Pause all, Maximum's cloud session, a refused pane): say so, with the text.
+      if (opts.firstTask) {
+        const noPane = () => alert(`${state.authority === 'maximum' ? 'Maximum opens a cloud session, so paste your Task there.' : 'Your Task was not sent: no pane was opened (see Logs).'}\n\nTask: ${opts.firstTask}`);
+        Promise.resolve(opening).then((paneId) => { if (paneId === null || paneId === undefined) noPane(); }, noPane);
+      }
+      return true;
+    }
     return new Promise((resolve) => {
       let settled = false;
       const settle = (value) => { if (!settled) { settled = true; clearTimeout(timer); resolve(value); } };
@@ -5032,14 +5107,15 @@ async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name:
     return false;
   }
   if (!worktreeOk(res, shown)) return false;
+  const firstTask = sendTask && agentTaskText ? agentTaskText : undefined;
   if (role === 'plain') {
     appendLog('[TIMING] createAgent: openInAppTerminal (plain)\n');
-    return opened({ worktree: res.worktree, cli: chosenCli });
+    return opened({ worktree: res.worktree, cli: chosenCli, firstTask });
   }
   const model = hardTask ? 'opus' : undefined;
   const effort = hardTask ? 'xhigh' : undefined;
   appendLog('[TIMING] createAgent: openInAppTerminal (builder)\n');
-  return opened({ worktree: res.worktree, role, cli: 'claude', model, effort, initialPrompt, title: `${meta.label} · ${input || agentTaskText || res.id || 'agent'}` });
+  return opened({ worktree: res.worktree, role, cli: 'claude', model, effort, initialPrompt, firstTask, title: `${meta.label} · ${input || agentTaskText || res.id || 'agent'}` });
 }
 
 

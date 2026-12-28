@@ -339,7 +339,7 @@
       <input id="taskName" placeholder="e.g. Search bar" aria-describedby="videoUrlError" />
       <p id="videoUrlError" class="range-error hidden" role="alert"></p>
       <div id="agentTaskRow" class="modal-opt">
-        <label for="agentTaskText">Task <span class="muted">(optional, one line; titles the agent until it has a PR)</span></label>
+        <label for="agentTaskText">Task <span class="muted">(optional, one line; sent to a Claude agent as its first message, and its title until it has a PR)</span></label>
         <input id="agentTaskText" placeholder="e.g. Add a search bar to the Library" />
       </div>
       <label>Role</label>
@@ -520,6 +520,8 @@
   <script src="pane-header.js"></script>
   <!-- #510: switches a High pane to auto mode after start; app.js creates one per pane. -->
   <script src="permission-mode-switch.js"></script>
+  <!-- S100 (a): sends the Task from New agent as the first message; app.js creates one per pane. -->
+  <script src="first-task.js"></script>
   <!-- S19: the right panel (the In-focus card for the selected pane). -->
   <script src="control-focus.js"></script>
   <!-- S20: the aquarium tab, on the engine forked from Pixel Agents; builds only when app.js creates it. -->

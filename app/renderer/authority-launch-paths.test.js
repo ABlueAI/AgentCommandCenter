@@ -114,11 +114,13 @@ assert(/if \(!terms\.has\(id\)\) return;[\s\S]*if \(paneData\.ptyState !== 'exit
   'it starts only after main accepted the start, for a pane still open whose process has not exited');
 const switchFn = (app.match(/function startModeSwitch\(mode\) \{[\s\S]*?\n  \}\r?\n/) || [''])[0];
 assert(/write: \(data\) => cc\.ptyWrite\(id, data\)/.test(switchFn), 'its keys go through pty-write, the same checked path as typing');
-assert(/buf\.getLine\(buf\.baseY \+ i\)/.test(switchFn) && /i < term\.rows/.test(switchFn), 'it reads the live screen, not scrolled history');
+// S100 (a): the reader is its own function now, shared with the Task sender (first-task.js).
+const readFn = (app.match(/function readScreen\(\) \{[\s\S]*?\n  \}\r?\n/) || [''])[0];
+assert(/readLines: readScreen,/.test(switchFn) && /buf\.getLine\(buf\.baseY \+ i\)/.test(readFn) && /i < term\.rows/.test(readFn), 'it reads the live screen, not scrolled history');
 assert(/appendLog\(`\[terminal \$\{id\}\] \$\{switcher\.describeResult\(r\)\}`\)/.test(switchFn) && /markModeSwitch\(head, r\)/.test(switchFn),
   'every outcome goes to the Logs tab and the pane\'s High tag');
 assert(/if \(!switcher\) \{[\s\S]*?appendLog\([\s\S]*?markModeSwitch\(head, r\)[\s\S]*?return;/.test(switchFn), 'a missing module is reported, never skipped silently');
-assert(/const noteBlueInput = \(\) => \{ if \(modeSwitch\) modeSwitch\.noteUserInput\(\); \};\r?\n\s*term\.onKey\(noteBlueInput\);/.test(app), 'a key Blue presses in the pane stops the switch');
+assert(/const noteBlueInput = \(\) => \{ if \(modeSwitch\) modeSwitch\.noteUserInput\(\); if \(firstTask\) firstTask\.noteUserInput\(\); \};\r?\n\s*term\.onKey\(noteBlueInput\);/.test(app), 'a key Blue presses in the pane stops the switch');
 assert(/if \(remap\.handled\) \{\r?\n\s*noteBlueInput\(\);/.test(app), 'so does a key the custom handler takes (Shift+Enter)');
 assert(/const pasteFromClipboard = \(\) => \{ noteBlueInput\(\); clip\.pasteIntoPty\(\)/.test(app) && /handlePasteKey\(e, pasteFromClipboard\)/.test(app)
   && /else pasteFromClipboard\(\);/.test(app), 'so does a paste: Ctrl+V and right-click both go through pasteFromClipboard');

@@ -1173,6 +1173,66 @@ const SCENARIOS = [
       ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
     },
   },
+  // S100 (a): the Task typed in New agent reaches the agent once, as its first message. The stub draws
+  // Claude Code's input box (stubs/claude-stub.js, task mode); a real Claude Code is not covered.
+  {
+    id: 'first-task',
+    steps: [],
+    rows: ['S100'],
+    title: 'the Task typed in New agent is sent once, after a slow start and after a trust question, and is kept when Claude ends early',
+    async run(ctx) {
+      const calls = ctx.installClaudeStub();
+      const repo = ctx.repo('alpha');
+      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo });
+      const logFile = path.join(ctx.paths.root, 'claude-stub.log');
+      const read = (suffix) => (fs.existsSync(logFile + suffix) ? fs.readFileSync(logFile + suffix, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+      const submits = () => read('.submits.jsonl').map((s) => s.text);
+      const until = async (fn, ms) => { const end = Date.now() + (ms || STEP_MS); let v; while (!(v = fn()) && Date.now() < end) await new Promise((r) => setTimeout(r, 150)); return v; };
+      const m = await ctx.launch({ tempDir: path.join(ctx.paths.root, 'tmp') });
+      await m.waitFor(() => typeof document.getElementById('newAgent').onclick === 'function', null, 'New agent');
+      const start = async (stub, task) => {
+        const n = calls().length;
+        fs.writeFileSync(`${logFile}.task.json`, JSON.stringify(stub));
+        await m.page.click('#newAgent');
+        await m.page.fill('#agentTaskText', task);
+        await m.page.click('#modalCreate');
+        return !!(await until(() => calls().length > n, 60000));
+      };
+      const picture = async (name) => {
+        if (!ctx.opts.artifactsDir) return;
+        fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, `first-task-${name}.png`), timeout: 10000 });
+      };
+      // Characters PowerShell would act on, had the Task gone on the command line.
+      const SLOW = 'Add a "search" bar; keep $HOME & `ticks` as they are';
+      if (!ctx.check('the slow agent started', await start({ startMs: 4000 }, SLOW), 'the stub claude was never called')) return;
+      await until(() => submits().length > 0);
+      await new Promise((r) => setTimeout(r, 7000)); // longer than the wait after which Enter could be pressed again
+      ctx.check('a slow start: the Task arrived exactly once, as typed', JSON.stringify(submits()) === JSON.stringify([SLOW]), JSON.stringify(submits()));
+      ctx.check('nothing was typed before the box was up', !read('.events.jsonl').some((e) => e.step === 'early-input' && /search/.test(e.data)), JSON.stringify(read('.events.jsonl')));
+      await picture('sent');
+
+      const TRUST = 'Read the plan first';
+      if (!ctx.check('the agent with a trust question started', await start({ startMs: 200, trust: true }, TRUST), 'the stub claude was never called')) return;
+      const waits = await m.waitFor(() => /Your Task is waiting/.test((document.querySelector('.first-task-bar') || {}).textContent || ''), null, 'the waiting line').then(() => true, () => false);
+      ctx.check('a trust question: the pane says the Task is waiting', waits);
+      await picture('waiting');
+      ctx.check('and Mako typed nothing into the question', read('.keys.jsonl').length === 0 && submits().length === 1, JSON.stringify([read('.keys.jsonl'), submits()]));
+      await m.page.locator('.term-pane', { has: m.page.locator('.first-task-bar') }).locator('.term-body').click();
+      await m.page.keyboard.press('Enter');
+      await until(() => submits().length > 1);
+      await new Promise((r) => setTimeout(r, 7000));
+      ctx.check('once Blue answers it, the Task arrives, once', JSON.stringify(submits()) === JSON.stringify([SLOW, TRUST]), JSON.stringify(submits()));
+
+      const EARLY = 'Fix the login page';
+      if (!ctx.check('the agent that ends early started', await start({ exitMs: 1500 }, EARLY), 'the stub claude was never called')) return;
+      const kept = await m.waitFor((t) => { const b = document.querySelector('.first-task-bar'); return !!b && /was not sent/.test(b.textContent) && b.textContent.includes(t); }, EARLY, 'the kept Task').then(() => true, () => false);
+      ctx.check('Claude ends early: the pane says the Task was not sent, and keeps it', kept, (await m.log()).slice(-400));
+      await picture('kept');
+      ctx.check('it was never sent anywhere', submits().length === 2, JSON.stringify(submits()));
+      ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
+    },
+  },
   // S74 (Blue, 2026-12-22, on #674: "build them in a new PR"; his most-clicked controls with no
   // real-window test): hide and show the shark. The brain tab's shark draws only while that tab is
   // showing and the window is visible (app.js startShark, brief 3.6). Here the tabs are clicked for
