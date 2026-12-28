@@ -165,6 +165,73 @@ async function scenarioSharkLookSaved() {
   }
   return out;
 }
+// Issue #974 (from #973): a real graphics reset in the running app. WEBGL_lose_context loses and
+// restores the shark canvas's own context, so the renderer's webglcontextlost and
+// webglcontextrestored events reach app.js's startShark and sharkRestored, not a stand-in. Four
+// resets in one session (three restarts, then the limit), then a fresh session where the canvas a
+// restart let go sends its own events, which must be ignored.
+const SHARK_PAGE = `(() => {
+  window.__shark = {
+    canvases() { return document.querySelectorAll('#makoSharkHost .mk-shark-canvas').length; },
+    canvas() { return document.querySelector('#makoSharkHost .mk-shark-canvas'); },
+    ext(c) { const gl = c && (c.getContext('webgl2') || c.getContext('webgl')); return gl ? gl.getExtension('WEBGL_lose_context') : null; },
+    note() { const n = document.getElementById('makoSharkNote'); return { text: n.textContent, error: n.classList.contains('mk-shark-error') }; },
+    // One reset: lose, wait for the stop note, restore, wait for the stage to answer.
+    async reset(want) {
+      const c = window.__shark.canvas(); const ext = window.__shark.ext(c); const before = sharkRenderer;
+      if (!ext) return { ext: false };
+      ext.loseContext();
+      await window.__t.waitFor(() => /The shark stopped/.test(window.__shark.note().text), 5000);
+      const lostNote = window.__shark.note();
+      ext.restoreContext();
+      await window.__t.waitFor(() => want.test(window.__shark.note().text), 8000);
+      const now = window.__shark.canvas();
+      return { ext: true, lostNote, note: window.__shark.note(), canvases: window.__shark.canvases(), newCanvas: !!now && now !== c, newRenderer: !!sharkRenderer && sharkRenderer !== before };
+    },
+  };
+  return true;
+})()`;
+async function scenarioSharkRestart() {
+  const settings = { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain' };
+  const out = { rounds: [] };
+  await open('sharkRestart', settings);
+  await run(SHARK_PAGE);
+  out.started = await run(`window.__t.waitFor(() => typeof sharkRenderer !== 'undefined' && !!sharkRenderer && window.__shark.canvases() === 1, 15000)`);
+  out.loseContext = out.started ? await run(`!!window.__shark.ext(window.__shark.canvas())`) : false;
+  out.plainColour = await run(`(() => { const n = document.getElementById('makoSharkNote'); n.classList.remove('mk-shark-error'); return getComputedStyle(n).color; })()`);
+  if (out.loseContext) {
+    for (let i = 1; i <= 4; i++) {
+      const want = i <= 3 ? '/The shark is drawing again/' : '/stays off until Mako restarts/';
+      const r = await run(`window.__shark.reset(${want})`);
+      const line = i <= 3 ? `the shark started again \\(${i} of 3\\)` : 'already started again 3 times; it stays stopped until Mako restarts';
+      r.logLine = await run(`new RegExp(${JSON.stringify(line)}).test(window.__t.log())`);
+      out.rounds.push(r);
+    }
+    out.errorColour = await run(`getComputedStyle(document.getElementById('makoSharkNote')).color`);
+  }
+  await park();
+  // A fresh session: one reset, then the canvas it let go sends "lost" and "restored" itself.
+  await open('sharkRestartOld', settings);
+  await run(SHARK_PAGE);
+  const O = {};
+  O.started = await run(`window.__t.waitFor(() => typeof sharkRenderer !== 'undefined' && !!sharkRenderer && window.__shark.canvases() === 1, 15000)`);
+  if (O.started) {
+    await run(`(() => { window.__oldCanvas = window.__shark.canvas(); return true; })()`);
+    O.firstNote = (await run(`window.__shark.reset(/The shark is drawing again/)`)).note.text;
+    await run(`(() => { window.__kept = sharkRenderer; window.__oldCanvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true })); return true; })()`);
+    await sleep(300);
+    O.afterOldLost = await run(`(() => { const n = window.__shark.note(); return { text: n.text, error: n.error, sameRenderer: sharkRenderer === window.__kept, clock: !!sharkClock }; })()`);
+    await run(`(() => { window.__oldCanvas.dispatchEvent(new Event('webglcontextrestored')); return true; })()`);
+    await sleep(300);
+    O.afterOldRestored = await run(`({ sameRenderer: sharkRenderer === window.__kept, restarts: sharkRecovery ? sharkRecovery.count() : null })`);
+    O.secondNote = (await run(`window.__shark.reset(/The shark is drawing again/)`)).note.text;
+    O.restartsAfter = await run(`sharkRecovery ? sharkRecovery.count() : null`);
+    O.canvases = await run(`window.__shark.canvases()`);
+  }
+  out.oldCanvas = O;
+  await park();
+  return out;
+}
 async function park() {
   try { await withTimeout(win.loadURL('about:blank'), 10000, 'park'); } catch { /* the scenario's own result stands */ }
 }
@@ -722,7 +789,7 @@ app.whenReady().then(async () => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);
   }, 3 * 60 * 1000);
-  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView], ['sharkLookSaved', scenarioSharkLookSaved]]) {
+  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView], ['sharkLookSaved', scenarioSharkLookSaved], ['sharkRestart', scenarioSharkRestart]]) {
     try { scenarios[name] = await fn(); progress(`${name}: done`); }
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
   }
