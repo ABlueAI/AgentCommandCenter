@@ -518,8 +518,8 @@
    * A merge matches when every word of the query is in its "#number title session" text; a word
    * written as #N (or only digits) matches the PR number exactly, so "#12" never finds #123.
    * -> [{ session, number, title, mergedAt }], sessions newest first, each session's newest first.
-   * The history carries each session's newest merges only (brain-right.js HISTORY_PER_SESSION), so
-   * an older merge is not found; the find line says so (mergeFindWords).
+   * The history carries at most HISTORY_SESSIONS sessions (brain-right.js); past that the oldest are
+   * not searched, and the find line says so (mergeFindWords).
    */
   function findMerges(history, query) {
     const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
@@ -548,7 +548,7 @@
     if (history.ok !== true) return ` The merged-work history could not be searched (${history.reason || 'history-not-read'}).`;
     const k = mergeHits.length;
     const partial = history.sessions.some((s) => s.count > s.merges.length) || history.sessionCount > history.sessions.length;
-    if (!k) return taskCount || !partial ? '' : ' No merge matches either (only each plan session\'s newest merges are searched).';
+    if (!k) return taskCount || !partial ? '' : ' No merge matches either (the history here is not complete, so an older one may be missing).';
     const first = mergeHits[0];
     const name = `#${first.number}${first.title === null ? '' : ` ${first.title}`}`;
     const where = first.session === 'other' ? 'no plan session' : first.session;
@@ -736,15 +736,25 @@
 
   // S18: the right panel's helpers.
   const MERGES_SHOWN = 5;
-  // S62: the most sessions and merges per session one history may hold. They equal HISTORY_SESSIONS and
-  // HISTORY_PER_SESSION in app/brain-right.js (brain-stage.test.js checks they match).
+  // S62: the most sessions and merges one history may hold. They equal HISTORY_SESSIONS in
+  // app/brain-right.js and the store's MAX_RECORDS (brain-stage.test.js checks they match).
   const HISTORY_MAX_SESSIONS = 300;
-  const HISTORY_MAX_PER_SESSION = 10;
+  const HISTORY_MAX_MERGES = 5000;
+  const HISTORY_SHOWN = 10; // an opened session shows this many merges; "Show older" adds HISTORY_STEP
+  const HISTORY_STEP = 50;
   const READY_SHOWN = MERGES_SHOWN; // S18: the marked-ready list shows as many before "Show all"
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const pad2 = (n) => String(n).padStart(2, '0');
   function localDay(ms) { const t = new Date(ms); return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`; }
   function shortDay(iso) { const t = new Date(iso); return Number.isFinite(t.getTime()) ? `${DAYS[t.getDay()]} ${t.getDate()}` : 'date unknown'; }
+  // A day in the merged-work history, which goes back months: "Tue 25 Nov", with the year when it isn't this one.
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function historyDay(iso, nowMs) {
+    const t = new Date(iso);
+    if (!Number.isFinite(t.getTime())) return 'date unknown';
+    const year = t.getFullYear() === new Date(nowMs).getFullYear() ? '' : ` ${t.getFullYear()}`;
+    return `${shortDay(iso)} ${MONTHS[t.getMonth()]}${year}`;
+  }
   function shortTime(iso) { const t = new Date(iso); return Number.isFinite(t.getTime()) ? `${pad2(t.getHours())}:${pad2(t.getMinutes())}` : 'at an unknown time'; }
   const textOk = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max;
   const linesOk = (v, max) => Array.isArray(v) && v.length <= max && v.every((l) => textOk(l, 400));
@@ -766,8 +776,11 @@
     const sessionCount = y.sessionCount === undefined ? y.sessions.length : y.sessionCount;
     if (!Number.isInteger(sessionCount) || sessionCount < y.sessions.length) return null;
     const sessions = [];
+    let held = 0;
     for (const s of y.sessions) {
-      if (!s || !textOk(s.id, 20) || !Number.isInteger(s.count) || s.count < 1 || typeof s.lastMergedAt !== 'string' || !Array.isArray(s.merges) || s.merges.length > HISTORY_MAX_PER_SESSION || s.merges.length > s.count) return null;
+      if (!s || !textOk(s.id, 20) || !Number.isInteger(s.count) || s.count < 1 || typeof s.lastMergedAt !== 'string' || !Array.isArray(s.merges) || s.merges.length > s.count) return null;
+      held += s.merges.length;
+      if (held > HISTORY_MAX_MERGES) return null;
       const list = [];
       for (const it of s.merges) {
         if (!it || !Number.isInteger(it.number) || it.number <= 0 || typeof it.mergedAt !== 'string' || (it.title !== null && !textOk(it.title, 400))) return null;
@@ -885,7 +898,7 @@
       updatedAt: null, frozenAt: null, findQuery: '', findHits: [], findKey: '', findMergeHits: [], findMergeKey: '', notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
-      mergeHistory: null, historyOpen: false, historySession: null, // S62: the merged-work history (setHistory), its fold and the one session open
+      mergeHistory: null, historyOpen: false, historySession: null, historyShown: HISTORY_SHOWN, // S62: the merged-work history (setHistory), its fold, the one session open and how many of its merges show
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
       briefOpen: false, mergesOpen: false, readyOpen: false, // S18: the "show the rest" toggles, kept across redraws
       // S18: Peek (drawPeek): the task it shows, its last read, its log-once flag, and "show the newest line".
@@ -1469,7 +1482,7 @@
 
     // S62 (issue #878): every merge the store kept, by plan session (merge-history.js buildTree, read
     // in brain-right.js). Folded at first; open, it lists the sessions newest first, and a session
-    // opens to its newest merges. Only one session is open at a time.
+    // opens to its newest merges, with a button for the older ones. Only one session is open at a time.
     function renderHistory() {
       right.appendChild(h(doc, 'p', 'mk-overline', 'Merged-work history'));
       const box = h(doc, 'div', 'mk-right-merges', null, { id: 'makoRightHistory' });
@@ -1488,19 +1501,26 @@
         const open = st.historySession === s.id;
         const li = h(doc, 'li', 'mk-right-line', null, { 'data-session': s.id });
         const name = s.id === 'other' ? 'Other (no plan session)' : s.id;
-        const btn = h(doc, 'button', 'mk-btn mk-right-more', `${name} · ${s.count} merge${s.count === 1 ? '' : 's'} · last ${shortDay(s.lastMergedAt)}`, { type: 'button', 'data-action': 'historySession', 'aria-expanded': open ? 'true' : 'false' });
-        btn.addEventListener('click', () => { st.historySession = open ? null : s.id; render(); });
+        const btn = h(doc, 'button', 'mk-btn mk-right-more', `${name} · ${s.count} merge${s.count === 1 ? '' : 's'} · last ${historyDay(s.lastMergedAt, now())}`, { type: 'button', 'data-action': 'historySession', 'aria-expanded': open ? 'true' : 'false' });
+        btn.addEventListener('click', () => { st.historySession = open ? null : s.id; st.historyShown = HISTORY_SHOWN; render(); });
         li.appendChild(btn);
         if (open) {
           const inner = h(doc, 'ul', 'mk-right-list', null, { id: 'makoRightHistorySession' });
-          for (const it of s.merges) {
+          for (const it of s.merges.slice(0, st.historyShown)) {
             // Issue #878: a merge Ctrl+F found is marked, as a found node is.
             const hit = st.findMergeHits.includes(`${s.id}#${it.number}`);
             const attrs = { 'data-pr': String(it.number) };
             if (hit) attrs['data-find-hit'] = 'true';
-            inner.appendChild(h(doc, 'li', `mk-right-line${hit ? ' mk-node-hit' : ''}`, `#${it.number} ${it.title === null ? '(title not known)' : it.title} · ${shortDay(it.mergedAt)}`, attrs));
+            inner.appendChild(h(doc, 'li', `mk-right-line${hit ? ' mk-node-hit' : ''}`, `#${it.number} ${it.title === null ? '(title not known)' : it.title} · ${historyDay(it.mergedAt, now())}`, attrs));
           }
-          if (s.count > s.merges.length) inner.appendChild(h(doc, 'li', 'mk-meta', `and ${s.count - s.merges.length} older`));
+          const left = s.merges.length - st.historyShown;
+          if (left > 0) {
+            const row = h(doc, 'li', 'mk-right-line');
+            const older = h(doc, 'button', 'mk-btn mk-right-more', left > HISTORY_STEP ? `Show ${HISTORY_STEP} older (${left} left)` : `Show the ${left} oldest`, { type: 'button', id: 'makoHistoryOlder', 'data-action': 'historyOlder' });
+            older.addEventListener('click', () => { st.historyShown += HISTORY_STEP; render(); });
+            row.appendChild(older);
+            inner.appendChild(row);
+          } else if (s.count > s.merges.length) inner.appendChild(h(doc, 'li', 'mk-meta', `and ${s.count - s.merges.length} older`));
           li.appendChild(inner);
         }
         ul.appendChild(li);
@@ -1568,7 +1588,7 @@
       if (a && regionOf(a)) return; // focus is still on a live control
       const like = controlsIn(REGIONS[saved.name], saved.key);
       const target = like[Math.max(0, Math.min(saved.index, like.length - 1))];
-      if (target) target.focus();
+      if (target) target.focus({ preventScroll: true }); // a redraw must not move the list under Blue
     }
 
     function render() {
@@ -1752,7 +1772,13 @@
       st.findMergeKey = st.findMergeHits.join('\n') + (st.mergeHistory ? `:${st.mergeHistory.ok}` : ':none');
       const extra = mergeFindWords(st.mergeHistory, mh, hits.length);
       if (extra) findStatus.textContent = (hits.length ? findStatus.textContent : 'No task matches.') + extra;
-      if (openHistory && !live && mh.length) { st.historyOpen = true; st.historySession = mh[0].session; }
+      if (openHistory && !live && mh.length) {
+        const of = st.mergeHistory.sessions.find((s) => s.id === mh[0].session);
+        st.historyOpen = true;
+        st.historySession = mh[0].session;
+        // Show down to the merge the line names, however old it is.
+        st.historyShown = Math.max(HISTORY_SHOWN, of.merges.findIndex((m) => m.number === mh[0].number) + 1);
+      }
       return live;
     }
 
@@ -1858,7 +1884,8 @@
         }
         return valid;
       },
-      historyCaps: () => ({ sessions: HISTORY_MAX_SESSIONS, perSession: HISTORY_MAX_PER_SESSION }),
+      findMergeHits: () => st.findMergeHits.slice(),
+      historyCaps: () => ({ sessions: HISTORY_MAX_SESSIONS, merges: HISTORY_MAX_MERGES }),
       setDaily: (lines) => {
         const valid = Array.isArray(lines) && lines.length > 0 && lines.length <= 6
           && lines.every((l) => l && typeof l.text === 'string' && l.text.length > 0 && l.text.length <= 400 && typeof l.error === 'boolean');
@@ -1879,7 +1906,7 @@
         if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
         return valid;
       },
-      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), findMergeHits: st.findMergeHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null, right: st.right }),
+      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null, right: st.right }),
       root, sharkHost, convoLogHost, knowsHost, sharkClicked,
     };
   }
@@ -1893,8 +1920,9 @@
     prLinkFor, OPEN_PR_TEXT,
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
     mergeTrend, trendWords, TREND_DAYS,
+    findMerges, mergeFindWords,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
-    findTasks, findMerges, mergeFindWords, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
+    findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, peekLines, PEEK_LINES, PEEK_LINE_CHARS,
     READY_SHOWN,
   };

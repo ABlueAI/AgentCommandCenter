@@ -658,13 +658,15 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     assert(byId(host, 'makoRightHistory').textContent.includes('No merges recorded yet.'), 'an empty store says so');
     // The renderer's caps are main's (brain-right.js), and an answer right at them is taken.
     const R = require('../brain-right');
-    eq(stage.historyCaps(), { sessions: R.HISTORY_SESSIONS, perSession: R.HISTORY_PER_SESSION }, 'the renderer\'s history caps equal brain-right.js\'s');
-    const atCap = (sessions, per) => ({ ok: true, total: sessions * per, sessionCount: sessions, sessions: Array.from({ length: sessions }, (_, i) => ({ id: `S${i}`, count: per, lastMergedAt: iso(1), merges: Array.from({ length: per }, (_, j) => ({ number: i * 100 + j + 1, title: 't', mergedAt: iso(1) })) })) });
-    eq(stage.setHistory(atCap(R.HISTORY_SESSIONS, R.HISTORY_PER_SESSION)), true, 'a history at both caps is taken');
+    const { MAX_RECORDS: MAX_MERGES } = require('../merge-history');
+    eq(stage.historyCaps(), { sessions: R.HISTORY_SESSIONS, merges: MAX_MERGES }, 'the renderer\'s history caps equal brain-right.js\'s and the store\'s');
+    const atCap = (sessions, per) => ({ ok: true, total: sessions * per, sessionCount: sessions, sessions: Array.from({ length: sessions }, (_, i) => ({ id: `S${i}`, count: per, lastMergedAt: iso(1), merges: Array.from({ length: per }, (_, j) => ({ number: i * 10000 + j + 1, title: 't', mergedAt: iso(1) })) })) });
+    eq([stage.setHistory(atCap(R.HISTORY_SESSIONS, 16)), stage.setHistory(atCap(1, MAX_MERGES))], [true, true], 'a history at either cap is taken');
     const one = { id: 'S1', count: 1, lastMergedAt: iso(1), merges: [] };
     for (const [label, bad] of [
       ['one session over the cap', atCap(R.HISTORY_SESSIONS + 1, 1)],
-      ['one merge over the per-session cap', atCap(1, R.HISTORY_PER_SESSION + 1)],
+      ['one merge over the store\'s cap', atCap(1, MAX_MERGES + 1)],
+      ['more merges than the store holds, over several sessions', atCap(2, MAX_MERGES / 2 + 1)],
       ['a session with no id', { ok: true, total: 1, sessions: [{ count: 1, lastMergedAt: iso(1), merges: [] }] }],
       ['a session with no merges counted', { ok: true, total: 1, sessions: [Object.assign({}, one, { count: 0 })] }],
       ['a session with no newest time', { ok: true, total: 1, sessions: [Object.assign({}, one, { lastMergedAt: 5 })] }],
@@ -1266,7 +1268,9 @@ process.stdout.write('\nIssue #878: Ctrl+F finds merges in the merged-work histo
   eq(B.findMerges({ ok: false, reason: 'merge-history-invalid', total: 0, sessions: [] }, 'S62'), [], 'a history that could not be read finds nothing');
   eq(B.findMerges(null, 'S62'), [], 'nor does one not read yet');
   assert(/could not be searched \(merge-history-invalid\)/.test(B.mergeFindWords({ ok: false, reason: 'merge-history-invalid', total: 0, sessions: [] }, [], 0)), 'the find line names a history it could not search, never "no merge"');
-  assert(/newest merges are searched/.test(B.mergeFindWords(hist, [], 0)), 'with no merge found in a history cut to each session\'s newest, the line says only those were searched');
+  assert(/history here is not complete, so an older one may be missing/.test(B.mergeFindWords(hist, [], 0)), 'with no merge found in a cut history, the line says an older one may be missing');
+  const whole = { ok: true, total: 1, sessionCount: 1, sessions: [{ id: 'S62', count: 1, lastMergedAt: iso(1), merges: [{ number: 5, title: 'x', mergedAt: iso(1) }] }] };
+  eq(B.mergeFindWords(whole, [], 0), '', 'in a whole history, no match needs no such warning');
 
   // In the running stage: a query no task matches opens the history at the merge it found.
   const host = new Node('div');
@@ -1284,15 +1288,32 @@ process.stdout.write('\nIssue #878: Ctrl+F finds merges in the merged-work histo
   assert(inner && inner.parentNode && inner.parentNode.attrs['data-session'] === 'S62', 'at the plan session that holds the merge');
   const marked = inner.children.filter((n) => n.attrs['data-find-hit'] === 'true').map((n) => n.attrs['data-pr']);
   eq(marked, ['123'], 'and only the found merge is marked');
-  eq(stage.state().findMergeHits, ['S62#123'], 'the stage keeps the merge it found');
+  eq(stage.findMergeHits(), ['S62#123'], 'the stage keeps the merge it found');
+  // Every merge can be reached: a long session opens step by step, and find goes straight to an old one.
+  const long = { ok: true, total: 120, sessionCount: 1, sessions: [{ id: 'other', count: 120, lastMergedAt: iso(0), merges: Array.from({ length: 120 }, (_, i) => ({ number: 2000 - i, title: i === 90 ? 'Fix the lighthouse' : `Merge ${i}`, mergedAt: iso(i * 4) })) }] };
+  stage.setHistory(long);
+  const lines = () => byId(host, 'makoRightHistorySession').children.filter((n) => n.attrs['data-pr']);
+  const older = () => byId(host, 'makoHistoryOlder');
+  byId(host, 'makoRightHistoryList').children[0].children[0].click();
+  eq([lines().length, older().textContent], [10, 'Show 50 older (110 left)'], 'a long session shows its newest 10 and offers the older ones');
+  older().click();
+  eq([lines().length, older().textContent], [60, 'Show 50 older (60 left)'], 'each click shows 50 more');
+  older().click(); older().click();
+  eq([lines().length, older()], [120, null], 'down to the very first merge');
+  const day = (n) => lines()[n].textContent.split(' · ').pop();
+  const far = new Date(iso(119 * 4));
+  assert(/^\w{3} \d+ \w{3}$/.test(day(0)) && day(119).endsWith(` ${far.getFullYear()}`), `a date has its month, and its year when that isn't this one (got ${day(0)} and ${day(119)})`);
+  stage.find('lighthouse');
+  eq([lines().length, lines()[90].attrs['data-find-hit']], [91, 'true'], 'Ctrl+F shows the list down to an old merge and marks it');
+  stage.setHistory(hist);
   // A query that finds a task and a merge: the task keeps the focus; the line counts the merge.
   eq(stage.find('harbour'), ['pty1'], 'a task match comes first');
   eq(status(), '1 found; showing Write the harbour report; also 1 merge in the merged-work history.', 'and the line also counts the merge');
   eq(stage.state().focusId, 'pty1', 'the focus goes to the task, not the history');
   stage.find('');
-  eq([status(), stage.state().findMergeHits], ['', []], 'clearing the box clears the merge marks too');
+  eq([status(), stage.findMergeHits()], ['', []], 'clearing the box clears the merge marks too');
   eq(stage.find('#999'), [], 'a PR no one merged');
-  assert(/^No task matches\. No merge matches either/.test(status()), 'says no merge matched, and that only the newest are searched');
+  assert(/^No task matches\. No merge matches either/.test(status()), 'says no merge matched, and that the history here is cut');
 }
 
 process.stdout.write('\nDOM: an In-focus answer acts only on Blue\'s own click (#716, #714)\n');

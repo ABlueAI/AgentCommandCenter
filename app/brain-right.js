@@ -44,10 +44,9 @@ const BRIEF_MAX_BYTES = 64 * 1024;
 const MAX_LINE = 300;
 const MAX_MERGES = 200; // a week's list; more than this is counted, not listed
 // S62's tree (issue #878): every recorded merge of this repository, by plan session. The store keeps
-// up to 5,000 merges, so each read sends at most HISTORY_SESSIONS sessions and each session's newest
-// HISTORY_PER_SESSION merges; the counts always cover all of them.
+// up to 5,000 merges (MAX_RECORDS); each read sends all of a session's, so Blue can open the older ones
+// and Ctrl+F finds them, for at most HISTORY_SESSIONS sessions; the counts always cover all of them.
 const HISTORY_SESSIONS = 300;
-const HISTORY_PER_SESSION = 10;
 const GIT_EVERY_MS = 5 * MINUTE;
 const GITHUB_EVERY_MS = 30 * MINUTE;
 const GITHUB_PAGES = 3; // at most 3 of the 60 unauthenticated requests an hour, every 30 minutes
@@ -326,7 +325,7 @@ function createBrainRight(deps) {
   }
 
   // The merged-work history (S62's tree, app/merge-history.js buildTree): this repository's sessions,
-  // newest first, each with its count and newest merges. A store that can't be read is named.
+  // newest first, each with its count and merges. A store that can't be read is named.
   function history(cur) {
     if (!cur || cur.ok !== true) return { ok: false, reason: oneLine((cur && cur.reason) || 'store-failed', 60), total: 0, sessions: [] };
     const repo = commander.REPO.toLowerCase();
@@ -342,7 +341,7 @@ function createBrainRight(deps) {
         count: s.count,
         lastMergedAt: s.lastMergedAt,
         // A title that is only blanks or control characters is sent as unknown (null), never as ''.
-        merges: s.merges.slice(0, HISTORY_PER_SESSION).map((m) => ({ number: m.number, title: m.title === null ? null : oneLine(m.title, 200) || null, mergedAt: m.mergedAt })),
+        merges: s.merges.map((m) => ({ number: m.number, title: m.title === null ? null : oneLine(m.title, 200) || null, mergedAt: m.mergedAt })),
       })),
     };
   }
@@ -387,5 +386,5 @@ function withTimeout(fetchImpl) {
 
 module.exports = {
   createBrainRight, stripFrontMatter, noteLine,
-  BRIEF_DIR, BRIEF_DAYS, BRIEF_HEAD, BRIEF_REST, BRIEF_MAX_BYTES, MAX_MERGES, HISTORY_SESSIONS, HISTORY_PER_SESSION, GIT_EVERY_MS, GIT_TIMEOUT_MS, GITHUB_PAGES, withLimit, GITHUB_EVERY_MS, WEEK_MS,
+  BRIEF_DIR, BRIEF_DAYS, BRIEF_HEAD, BRIEF_REST, BRIEF_MAX_BYTES, MAX_MERGES, HISTORY_SESSIONS, GIT_EVERY_MS, GIT_TIMEOUT_MS, GITHUB_PAGES, withLimit, GITHUB_EVERY_MS, WEEK_MS,
 };

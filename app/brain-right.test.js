@@ -9,7 +9,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createBrainRight, stripFrontMatter, BRIEF_HEAD, BRIEF_REST, GIT_EVERY_MS, GITHUB_EVERY_MS, HISTORY_SESSIONS, HISTORY_PER_SESSION } = require('./brain-right');
+const { createBrainRight, stripFrontMatter, BRIEF_HEAD, BRIEF_REST, GIT_EVERY_MS, GITHUB_EVERY_MS, HISTORY_SESSIONS } = require('./brain-right');
 const { createMergeHistoryStore, FILENAME } = require('./merge-history');
 
 let passed = 0, failed = 0;
@@ -500,16 +500,16 @@ function make(over) {
     eq(h.sessions[0].lastMergedAt, new Date(NOW - 2 * DAY).toISOString(), 'a session says when its newest merge was');
   }
   {
-    // At real size the read stays small: counts cover everything, the lists are cut.
+    // At real size: every merge of a session is sent, the sessions are cut, and the counts cover everything.
     const store = createMergeHistoryStore({ userDataDir: freshDir() });
     const many = [];
     for (let i = 0; i < HISTORY_SESSIONS + 5; i++) many.push({ repo: REPO, number: 1000 + i, mergeSha: (1000 + i).toString(16).padStart(40, 'e'), mergedAt: new Date(NOW - (i + 1) * 60000).toISOString(), title: `S${100 + i}: row`, branch: null });
-    for (let i = 0; i < HISTORY_PER_SESSION + 3; i++) many.push({ repo: REPO, number: 2000 + i, mergeSha: (2000 + i).toString(16).padStart(40, 'f'), mergedAt: new Date(NOW - i * 1000).toISOString(), title: 'S62: part', branch: null });
+    for (let i = 0; i < 260; i++) many.push({ repo: REPO, number: 2000 + i, mergeSha: (2000 + i).toString(16).padStart(40, 'f'), mergedAt: new Date(NOW - i * 1000).toISOString(), title: 'S62: part', branch: null });
     store.recordMerges(many);
     const h = (await make({ store }).r.read()).history;
     eq([h.total, h.sessionCount, h.sessions.length], [many.length, HISTORY_SESSIONS + 6, HISTORY_SESSIONS], 'every merge and session is counted, at most HISTORY_SESSIONS sessions are sent');
     const s62 = (await make({ store }).r.read()).history.sessions.find((s) => s.id === 'S62');
-    eq([s62 && s62.count, s62 && s62.merges.length], [HISTORY_PER_SESSION + 3, HISTORY_PER_SESSION], 'a session counts all its merges and sends its newest HISTORY_PER_SESSION');
+    eq([s62 && s62.count, s62 && s62.merges.length, s62 && s62.merges[259].number], [260, 260, 2259], 'a long session sends every merge, the oldest last');
   }
   {
     // A damaged store or one that throws is named in the history too, never shown as empty.

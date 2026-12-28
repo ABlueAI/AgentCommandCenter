@@ -69,14 +69,14 @@ and newest merge time, so a folded node still says how much is under it.
 
 The brain tab's right panel shows it as "Merged-work history" (issue #878): folded, it counts every
 merge and session; "Show by plan session" lists this repository's sessions newest first, and a
-session opens to its newest 10 merges. Each read sends at most 300 sessions (`HISTORY_SESSIONS` and
-`HISTORY_PER_SESSION` in app/brain-right.js); the counts cover all of them.
+session opens to its newest 10 merges, with "Show 50 older" down to its first. Each read sends every
+merge of at most 300 sessions (`HISTORY_SESSIONS` in app/brain-right.js); the counts cover all of them.
 
 Ctrl+F on the brain tab searches those merges too (issue #878; `findMerges` in
 app/renderer/brain-stage.js): a merge matches when every word of the query is in its PR number,
 title or plan session, and a word written `#N` matches PR N only. With no task match, the find
 line names the first merge found and the history opens at its plan session, with each found merge
 marked; with a task match, the task keeps the focus and the line counts the merges. It searches
-what the panel holds, each session's newest 10 merges, so an older merge isn't found, and a find
-that matches no merge in a cut history says so. A history not read yet, or one that couldn't be
+every merge the panel holds, old ones included, and shows the list down to the first one found. Past
+300 sessions the oldest aren't sent, and a find that matches no merge then says so. A history not read yet, or one that couldn't be
 read, is named on the find line, never taken for "no merge".

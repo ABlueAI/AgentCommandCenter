@@ -113,7 +113,8 @@ assert((S.openPrRefusedLog || []).some((l) => /url-not-allowed/.test(l)), 'S18: 
 process.stdout.write('\nCtrl+F, grouping and Open pane\n');
 eq(S.findFocused, 'makoStageFind', 'a real Ctrl+F on the brain tab focuses find');
 assert(/^1 found/.test((S.findByContent || {}).status || ''), 'find matches by content (the question on screen)');
-eq(S.findNone, 'No task matches.', 'no match says so');
+// This harness has no brain-right-read handler, so the history is named as not searched (issue #878).
+assert(/^No task matches\. The merged-work history (could not be searched \(|is not read yet)/.test(S.findNone || ''), `no match says so, and names a history it couldn't search (got ${JSON.stringify(S.findNone)})`);
 eq((S.groups || []).length, 1, 'nine tasks in one repo: one group node');
 assert(/· 9/.test(((S.groups || [])[0] || {}).text || ''), 'the group shows its count');
 eq(S.nodesWhenGrouped, 0, 'no single nodes while grouped');
