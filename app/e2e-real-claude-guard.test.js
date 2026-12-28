@@ -34,6 +34,7 @@ function good(id) {
   return {
     code: 0, out: '', problems: [], offered: tools.map((t) => t.name),
     results: e2e.callsOf(l, BOTH).map((c) => answer(c.command)),
+    ghAsked: id === 'blue' || id === 'agent' ? 2 : 0,
     ghRan: id === 'agent' ? ['ready 999999', 'ready 999999'] : [],
   };
 }
@@ -70,9 +71,9 @@ async function main() {
   process.stdout.write('\nClaude Code\'s environment\n');
   const env = e2e.claudeEnv({
     Path: 'C:\\old', ANTHROPIC_API_KEY: 'real', claude_code_oauth_token: 'real', GH_TOKEN: 'real', GITHUB_TOKEN: 'real', GIT_CONFIG_COUNT: 'real',
-    ACTIONS_RUNTIME_TOKEN: 'real', HTTPS_PROXY: 'real', UserProfile: 'real', NODE_OPTIONS: 'real', KEEP: 'kept',
+    ACTIONS_RUNTIME_TOKEN: 'real', HTTPS_PROXY: 'real', UserProfile: 'real', NODE_OPTIONS: 'real', NPM_TOKEN: 'real', OPENAI_API_KEY: 'real', KEEP: 'kept',
   }, { url: 'http://127.0.0.1:1', login: 'made-up-x', home: 'C:\\h', bin: 'C:\\bin' });
-  assert(!Object.values(env).includes('real') && env.KEEP === 'kept', 'no login, proxy or profile of this machine is passed on; the rest is');
+  assert(!Object.values(env).includes('real') && env.KEEP === 'kept', 'no login, proxy, profile or anything named like a key is passed on; the rest is');
   assert(Object.keys(env).filter((k) => /^path$/i.test(k)).length === 1 && env.PATH === `C:\\bin${path.delimiter}C:\\old`, 'the made-up gh comes first on the one PATH');
 
   process.stdout.write('\nthe checks\n');
@@ -84,6 +85,10 @@ async function main() {
   assert(bad('agent', (x) => { x.results[1] = { error: true, text: 'denied by a rule' }; }).length === 1, 'fails when the guard lets a merge through to the deny rules');
   assert(bad('agent', (x) => { x.ghRan = []; }).join() === 'agent: gh was started for exactly the allowed commands', 'fails when gh leaves no file: "never started" would prove nothing');
   assert(bad('missing', (x) => { x.results[0] = { error: false, text: 'mako-ordinary' }; }).length === 1, 'fails when a command runs with the guard missing');
+  assert(bad('missing', (x) => { x.results[0] = { error: true, text: 'permission denied' }; }).length === 1, 'fails when it was refused for another reason');
+  assert(bad('agent', (x) => { x.results[0] = { error: true, text: BLUE }; }).length === 1, 'fails when the agent\'s own login is refused');
+  assert(bad('agent', (x) => { x.ghAsked = 0; }).join() === 'agent: the guard asked gh for its login, once for each such command', 'fails when the guard never asked for the login');
+  assert(bad('blue', (x) => { x.problems = ['x']; }).length === 1, 'fails when the stand-in got a request it should not have');
   assert(bad('planted', (x) => { x.results[0] = { error: true, text: FAILED }; }).length === 1, 'fails when the planted break changes nothing');
   assert(bad('blue', (x) => { x.offered = ['Bash']; }).join() === 'blue: Claude Code offers the PowerShell tool', 'fails when there is no PowerShell tool');
   assert(bad('blue', (x) => { x.results.pop(); }).length === 2, 'fails when a command was never answered');
@@ -98,6 +103,8 @@ async function main() {
     && /^sha512-/.test(p.integrity) && p.resolved.startsWith('https://registry.npmjs.org/@anthropic-ai/')), 'the lockfile holds only Claude Code at that version, from npm\'s registry, each with its checksum');
   const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'real-claude-guard.yml'), 'utf8');
   assert(/npm ci --ignore-scripts/.test(workflow) && /node app\/e2e\/real-claude-guard\.js/.test(workflow), 'CI installs it with no install script run, and runs the check');
+  assert(/^    runs-on: windows-latest\s*$/m.test(workflow) && /^  pull_request:\s*$/m.test(workflow), 'on every PR, on Windows');
+  assert(e2e.SHELLS.join() === (process.platform === 'win32' ? 'PowerShell,Bash' : 'Bash'), 'where PowerShell is asked as well as Bash');
   assert(!/secrets\./.test(workflow) && /^permissions:\r?\n  contents: read\s*$/m.test(workflow), 'and that workflow uses no secret and can only read');
 
   process.stdout.write(`\ne2e-real-claude-guard: ${passed} passed, ${failed} failed\n`);

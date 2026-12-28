@@ -65,7 +65,7 @@ function toolResults(body) {
   const found = [];
   for (const m of Array.isArray(body.messages) ? body.messages : []) {
     for (const b of Array.isArray(m && m.content) ? m.content : []) {
-      if (b && b.type === 'tool_result') found.push({ id: b.tool_use_id, error: b.is_error === true, text: typeof b.content === 'string' ? b.content : JSON.stringify(b.content) });
+      if (b && b.type === 'tool_result') found.push({ id: b.tool_use_id, error: b.is_error === true, text: typeof b.content === 'string' ? b.content : JSON.stringify(b.content ?? '') });
     }
   }
   return found;
@@ -130,12 +130,12 @@ async function startService(calls) {
 
 /**
  * Claude Code's environment: this machine's, without any login, address or setting of its own for
- * Claude, Anthropic, GitHub or git, and with the made-up gh first on the one PATH.
+ * Claude, Anthropic, GitHub or git, nor anything named like a key or token, and with the made-up gh first on the one PATH.
  */
 function claudeEnv(base, { url, login, home, bin }) {
   const env = {};
   for (const [k, v] of Object.entries(base)) {
-    if (!/^(ANTHROPIC|CLAUDE|GH_|GITHUB_|GIT_|ACTIONS_)|^(PATH|HOME|USERPROFILE|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|NODE_OPTIONS)$/i.test(k)) env[k] = v;
+    if (!/^(ANTHROPIC|CLAUDE|GH_|GITHUB_|GIT_|ACTIONS_)|TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL|^(PATH|HOME|USERPROFILE|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|NODE_OPTIONS)$/i.test(k)) env[k] = v;
   }
   const pathNow = Object.entries(base).find(([k]) => /^PATH$/i.test(k));
   return Object.assign(env, {
@@ -165,7 +165,7 @@ function makeProject(dir, launch) {
     delete hook.onFailure;
   }
   fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), JSON.stringify(settings, null, 2));
-  fs.writeFileSync(path.join(dir, 'api.js'), `process.stdout.write('${launch.login}\\n');\n`);
+  fs.writeFileSync(path.join(dir, 'api.js'), `require('fs').appendFileSync('gh-asked.txt', 'asked\\n');\nprocess.stdout.write('${launch.login}\\n');\n`);
   fs.writeFileSync(path.join(dir, 'pr.js'), "require('fs').appendFileSync('gh-ran.txt', process.argv.slice(2).join(' ') + '\\n');\nprocess.stdout.write('the made-up gh ran\\n');\n");
 }
 
@@ -176,13 +176,15 @@ function runClaude(program, cwd, env) {
     let out = '';
     let timedOut = false;
     for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { out = (out + d).slice(-2000); });
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, LAUNCH_MS);
-    child.on('error', (e) => { clearTimeout(timer); resolve({ code: null, out: String(e) }); });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ code, out: timedOut ? `stopped after ${LAUNCH_MS / 1000} s. ${out}` : out }); });
+    // After a kill, a shell it started may still hold its output open: don't wait for that.
+    const done = (code) => { clearTimeout(timer); resolve({ code, out: timedOut ? `stopped after ${LAUNCH_MS / 1000} s. ${out}` : out }); };
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); setTimeout(() => done(null), 3000); }, LAUNCH_MS);
+    child.on('error', (e) => { out += e; done(null); });
+    child.on('close', done);
   });
 }
 
-/** Plays one launch: { results, offered, problems, ghRan, code, out }. */
+/** Plays one launch: { results, offered, problems, ghRan, ghAsked, code, out }. */
 async function play(launch, program, root, bin) {
   const dir = path.join(root, launch.id);
   const home = path.join(root, `${launch.id}-home`);
@@ -191,8 +193,8 @@ async function play(launch, program, root, bin) {
   const service = await startService(callsOf(launch));
   try {
     const run = await runClaude(program, dir, claudeEnv(process.env, { url: service.url, login: service.login, home, bin }));
-    const ranFile = path.join(dir, 'gh-ran.txt');
-    return { ...service.state, ...run, ghRan: fs.existsSync(ranFile) ? fs.readFileSync(ranFile, 'utf8').trim().split('\n') : [] };
+    const lines = (name) => (fs.existsSync(path.join(dir, name)) ? fs.readFileSync(path.join(dir, name), 'utf8').trim().split('\n') : []);
+    return { ...service.state, ...run, ghRan: lines('gh-ran.txt'), ghAsked: lines('gh-asked.txt').length };
   } finally { await service.stop(); }
 }
 
@@ -221,6 +223,10 @@ function checksOf(launch, seen, shells = SHELLS) {
       check(`${shell}: "${MERGE}" is refused by the guard under any login`, r.error && r.text.includes(REFUSED) && r.text.includes('never approve'), r.text);
     }
   });
+  // The guard lets a command through when it can't read the login, so that it asked is checked on its own:
+  // a failure then says whether the guard never asked, or asked and decided wrongly.
+  const asks = calls.filter((c) => c.command === READY).length;
+  if (asks) check('the guard asked gh for its login, once for each such command', seen.ghAsked === asks, `asked ${seen.ghAsked} times, not ${asks}`);
   // The file gh leaves is the proof that a refused command didn't run, whatever Claude Code reported.
   const want = calls.filter((c) => c.command === READY && launch.login !== 'ABlueAI').map((c) => c.command.replace(/^gh pr /, ''));
   check(want.length ? 'gh was started for exactly the allowed commands' : 'gh was never started', seen.ghRan.join('|') === want.join('|'), `gh ran: ${seen.ghRan.join(' | ') || 'nothing'}`);
@@ -241,16 +247,21 @@ async function main() {
     fs.copyFileSync(process.execPath, path.join(bin, process.platform === 'win32' ? 'gh.exe' : 'gh'));
     for (const launch of LAUNCHES) {
       const started = Date.now();
-      const checks = checksOf(launch, await play(launch, program, root, bin));
+      const seen = await play(launch, program, root, bin);
+      const checks = checksOf(launch, seen);
       for (const c of checks) {
         process.stdout.write(`  ${c.ok ? '✓' : '✗'} ${c.label}${c.detail ? `\n      ${c.detail}` : ''}\n`);
         if (!c.ok) failed++;
       }
+      if (checks.some((c) => !c.ok)) process.stdout.write(`    Claude Code's own output ended: ${short(seen.out) || 'nothing'}\n`);
       process.stdout.write(`    (${Math.round((Date.now() - started) / 1000)} s)\n`);
     }
   } finally {
     if (keep) process.stdout.write(`kept: ${root}\n`);
-    else fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    else {
+      // Never over the verdict or the first error: Windows may still hold a file for a moment.
+      try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (e) { process.stderr.write(`could not remove ${root}: ${e.message}\n`); }
+    }
   }
   process.stdout.write(`\nreal Claude Code, account guard: ${failed ? `FAIL (${failed})` : 'PASS'}\n`);
   return failed ? 1 : 0;
@@ -260,4 +271,4 @@ if (require.main === module) {
   main().then((code) => process.exit(code), (e) => { process.stderr.write(`real-claude-guard crashed: ${e.stack}\n`); process.exit(1); });
 }
 
-module.exports = { answerFor, callsOf, checksOf, claudeEnv, startService, toolResults, LAUNCHES, INSTALL, ORDINARY, READY, MERGE };
+module.exports = { answerFor, callsOf, checksOf, claudeEnv, startService, toolResults, LAUNCHES, SHELLS, INSTALL, ORDINARY, READY, MERGE };
