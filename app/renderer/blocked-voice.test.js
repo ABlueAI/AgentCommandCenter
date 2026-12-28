@@ -38,6 +38,7 @@ async function main() {
   eq(V.lineFor([t('Fix login', 'permission')]), 'Fix login asks for your permission.', 'a permission request');
   eq(V.lineFor([t('Fix login')]), 'Fix login needs you.', 'a prompt Mako can\'t read');
   eq(V.lineFor([t('A'), t('B', 'question')]), '2 agents need you.', 'several agents are one line');
+  eq(V.lineFor([{ title: 'Fix login', stalled: true, prompt: null }]), 'Fix login has stalled.', 'a stall');
   eq(V.lineFor([]), '', 'nobody: nothing');
   eq(V.lineFor([t('🔨│ \u0000')]), 'An agent needs you.', 'a name with nothing to say');
   assert(V.spokenName('word '.repeat(40)).length <= 60, 'a long name is cut');
@@ -92,6 +93,39 @@ async function main() {
     r.needs('p1', 'A'); await r.fire(); r.needs('p2', 'B'); await r.fire();
     eq([r.said.length, r.logs.length], [0, 1], 'no voice on this PC: nothing is downloaded or said, and Logs say so once');
     assert(/isn't on this PC yet/.test(r.logs[0]), 'the log line says why');
+  }
+
+  process.stdout.write('\na stalled agent is told once\n');
+  {
+    const r = rig();
+    const stall = (id, title) => { r.tasks[id] = { state: 'needs', stalled: true, title, prompt: null }; };
+    r.v.observe('p1', 'working', ''); stall('p1', 'Fix login'); r.looking = 'p1';
+    r.v.stalled(['p1']);
+    eq(await r.fire(), [V.SETTLE_MS], 'one timer');
+    eq(r.said, ['Fix login has stalled.'], 'one line, also with the cursor in that pane');
+    r.v.stalled(['p1']); r.v.observe('p1', 'failed', ''); r.v.observe('p1', 'working', ''); r.v.stalled([]); r.v.stalled(['p1']);
+    await r.fire();
+    eq([r.said.length, r.timers.length], [1, 0], 'not again on the next checks, a retry, or a short sign of life');
+    r.v.observe('p1', 'turn ended', ''); r.v.observe('p1', 'working', ''); r.v.stalled(['p1']);
+    await r.fire();
+    eq(r.said.length, 2, 'a stall in a later turn is said');
+  }
+  {
+    const r = rig(); r.dictating = true;
+    r.tasks.p1 = { state: 'needs', stalled: true, title: 'A', prompt: null }; r.v.stalled(['p1']); r.needs('p2', 'B');
+    await r.fire(); r.v.observe('p1', 'failed', ''); r.v.observe('p1', 'working', ''); r.dictating = false; await r.fire();
+    eq(r.said, ['2 agents need you.'], 'a stall that waited for the microphone survives a retry, and joins a question in one line');
+  }
+  {
+    const r = rig(); r.v.stalled(['p1']); r.tasks.p1 = { state: 'working', stalled: false, title: 'A', prompt: null };
+    await r.fire();
+    eq(r.said, [], 'moving again before the line: nothing');
+  }
+  for (const [key, value] of [['quiet', true], ['on', false]]) {
+    const r = rig(); r[key] = value;
+    r.tasks.p1 = { state: 'needs', stalled: true, title: 'A', prompt: null }; r.v.stalled(['p1']);
+    await r.fire(); r[key] = !value; r.v.stalled(['p1']); await r.fire();
+    eq(r.said, [], `${key} = ${value}: a stall is not said, nor later`);
   }
 
   process.stdout.write('\nwhile the voice or the microphone is in use\n');

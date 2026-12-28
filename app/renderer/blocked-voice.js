@@ -1,7 +1,8 @@
 ((global) => {
   'use strict';
   // S81 (docs/COMPOSER-V1.md V2 and V7): when an agent is blocked on Blue, Mako says one short line,
-  // once. During quiet hours it says nothing.
+  // once. During quiet hours it says nothing. V7's stall watch ("turns the node red ... and Mako tells
+  // Blue once") is said the same way.
   //
   // This module decides when and what; tts.js speaks. It knows a pane id, the brain tab's own reading
   // of that pane (brain-stage.js buildTask, so Claude's idle reminder a minute after a turn ends is not
@@ -24,6 +25,7 @@
     if (!tasks.length) return '';
     if (tasks.length > 1) return `${tasks.length} agents need you.`;
     const name = spokenName(tasks[0].title) || 'An agent';
+    if (tasks[0].stalled === true) return `${name} has stalled.`;
     const kind = tasks[0].prompt && tasks[0].prompt.kind;
     if (kind === 'permission') return `${name} asks for your permission.`;
     if (kind === 'question') return `${name} has a question for you.`;
@@ -40,14 +42,17 @@
    *   isOn(), shellState() -> shell-nav.js getState() (its quietSince is quiet hours), isDictating(), isBusy() (dictating, or the voice in use), isLookingAt(paneId),
    *   log(line), setTimer(fn, ms),
    * }
-   * Returns { observe(paneId, state, reason), hush() }: observe on every change of a pane's status;
+   * Returns { observe(paneId, state, reason), stalled(paneIds), hush() }: observe on every change of a
+   * pane's status; stalled with every pane the stall watch calls stalled now, each time it looks (a
+   * silent pane sends no status, so observe never sees it);
    * hush when Blue starts to dictate, so the microphone doesn't hear Mako.
    */
   function createBlockedVoice(deps) {
     const setTimer = deps.setTimer || ((fn, ms) => setTimeout(fn, ms));
     const isQuiet = () => { const st = deps.shellState(); return !!(st && st.quietSince); };
     const waits = new Set();   // panes whose status is `attention` now
-    const pending = new Set(); // of those, the ones not decided on yet
+    const told = new Set();    // panes whose stall was handled, until their turn ends or they ask
+    const pending = new Set(); // panes of either kind not decided on yet
     let timer = false;
     let saying = false;
     let noVoiceLogged = false;
@@ -58,9 +63,8 @@
       setTimer(() => { timer = false; settle(); }, ms);
     }
     function blocked(id) {
-      if (!waits.has(id)) return null;
       const task = deps.read(id);
-      return task && task.state === 'needs' ? task : null;
+      return task && task.state === 'needs' && (waits.has(id) || task.stalled === true) ? task : null;
     }
     async function settle() {
       try {
@@ -76,7 +80,9 @@
         }
         const ids = [...pending];
         pending.clear();
-        const found = ids.filter((id) => !deps.isLookingAt(id)).map((id) => ({ id, task: blocked(id) })).filter((x) => x.task);
+        const found = ids.map((id) => ({ id, task: blocked(id) }))
+          // A stall is said even for the pane the cursor is in: nothing on it moves to catch Blue's eye.
+          .filter((x) => x.task && (x.task.stalled === true || !deps.isLookingAt(x.id)));
         const text = lineFor(found.map((x) => x.task));
         if (!text) return;
         const stillWanted = () => deps.isOn() && !isQuiet() && !deps.isDictating() && found.some((x) => blocked(x.id) !== null);
@@ -92,14 +98,24 @@
       if (typeof paneId !== 'string' || !paneId) return;
       // A status that only aged out is no change (as needs-you-strip.js).
       if (state === 'unknown' && reason === 'stale') return;
-      if (state !== 'attention') { waits.delete(paneId); pending.delete(paneId); return; }
+      // A failed try or the next one doesn't end a stall; anything else does, so a later one is new.
+      if (state !== 'working' && state !== 'failed') told.delete(paneId);
+      if (state !== 'attention') { waits.delete(paneId); return; } // settle reads the pane again, so an answered one stays silent
       if (waits.has(paneId)) return; // once for each wait
       waits.add(paneId);
       pending.add(paneId);
       arm(SETTLE_MS);
     }
+    function stalled(paneIds) {
+      for (const id of paneIds) {
+        if (told.has(id)) continue;
+        told.add(id);
+        pending.add(id);
+        arm(SETTLE_MS);
+      }
+    }
     function hush() { if (saying) deps.stop(); }
-    return { observe, hush };
+    return { observe, stalled, hush };
   }
 
   global.ccBlockedVoice = { SETTLE_MS, RETRY_MS, spokenName, lineFor, createBlockedVoice };

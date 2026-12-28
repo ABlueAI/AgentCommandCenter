@@ -251,6 +251,8 @@ process.stdout.write('\nthe spoken line when an agent is blocked on Blue, with t
   assert(!!L.label, 'the asking pane has a name');
   eq((L.question || []).length, 1, 'a real question is said once');
   assert(/ has a question for you\.$/.test((L.question || [''])[0]), `and says what it is (got ${JSON.stringify(L.question)})`);
+  eq(L.stall, [`${L.stallLabel} has stalled.`], 'an agent that failed five times in a row is said once, by the stall watch\'s own check');
+  eq(L.stallAgain, [], 'and not again on the next check');
   eq([L.quietOn, L.quiet], [true, []], 'quiet hours: nothing is said');
   eq(L.switchAtStart, true, 'the Settings switch starts on');
   eq(L.saves, [{ uiSayNeedsYou: false }], 'turning it off is saved');

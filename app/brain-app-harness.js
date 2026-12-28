@@ -165,6 +165,20 @@ async function scenarioSpokenLine() {
   await sleep(2200);
   out.label = await run(`terms.get(${JSON.stringify(ids[1])}).brain.label`);
   out.question = await said();
+  // Five failed tries in a row stall a pane; the stall watch's own 30-second check finds it (run here at once).
+  for (let i = 0; i < 5; i++) {
+    send('pane-status-view', { paneId: ids[2], state: 'working' });
+    send('pane-status-view', { paneId: ids[2], state: 'failed' });
+  }
+  await sleep(100);
+  await run(`stallWatchTick().then(() => true)`);
+  await sleep(1800);
+  out.stallLabel = await run(`terms.get(${JSON.stringify(ids[2])}).brain.label`);
+  out.stall = await said();
+  await run(`stallWatchTick().then(() => true)`);
+  await sleep(1800);
+  out.stallAgain = await said();
+  send('pane-status-view', { paneId: ids[2], state: 'turn ended' });
   // Quiet hours.
   out.quietOn = await run(`!!shell.setQuiet(true)`);
   send('pane-status-view', { paneId: ids[2], state: 'working' });

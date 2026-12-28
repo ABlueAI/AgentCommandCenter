@@ -1583,6 +1583,7 @@ let pauseAll = null;
 let cheatSheet = null;
 // S19: the stall watch in the pane headers (stall-watch.js); the PTY data and close paths reach it.
 let stallWatch = null;
+let stallWatchTick = null; // its 30-second check
 // S19: the control room's right panel (control-focus.js); pane focus, views and closes reach it.
 let controlFocus = null;
 
@@ -3083,7 +3084,7 @@ try {
 if (stallWatch) {
   let stallBusy = false;
   let usageFailLogged = false;
-  setInterval(async () => {
+  stallWatchTick = async () => {
     if (stallBusy) return;
     stallBusy = true;
     try {
@@ -3092,9 +3093,12 @@ if (stallWatch) {
       catch { if (!usageFailLogged) { usageFailLogged = true; appendLog('[stall-watch] usage figures unreadable (usage-read-failed); a usage stop may show as stalled\n'); } }
       brainUsage = usage && usage.ok !== false ? usage : null; // the brain tab's usage stop (S18)
       stallWatch.setUsage(usage);
-      stallWatch.tick();
+      const shown = stallWatch.tick();
+      // S81 (V7): a stall is told once out loud too; a silent pane sends no status to hear it from.
+      if (blockedVoice) blockedVoice.stalled([...shown].filter(([, s]) => s && s.kind === 'stalled').map(([id]) => id));
     } finally { stallBusy = false; }
-  }, 30000);
+  };
+  setInterval(stallWatchTick, 30000);
 }
 // S19: the right panel: S66's In-focus card for the selected pane. Open pane and Terminal focus it;
 // Interrupt sends one Esc to that pane through cc.ptyWrite (process control); nothing is killed.
