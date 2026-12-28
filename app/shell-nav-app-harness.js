@@ -18,7 +18,7 @@ const PRELOAD_FILE = path.join(__dirname, 'preload.js');
 const STEP_TIMEOUT_MS = 30000;
 
 const ipc = { saves: [], ptyStart: 0, reserves: 0, ptyIds: [], writes: [], kills: [], dismissed: [], terminals: [] };
-const control = { settings: {}, gate: null, release: () => {}, repos: [], saveFail: false, worktrees: [], ptyOk: false, resumeRows: null, savePreference: null, usage: null, buildMode: null };
+const control = { settings: {}, gate: null, release: () => {}, repos: [], saveFail: false, saveFailQuiet: false, worktrees: [], ptyOk: false, resumeRows: null, savePreference: null, usage: null, buildMode: null };
 const remote = [];
 const consoleErrors = [];
 let win = null;
@@ -333,6 +333,17 @@ async function scenarioSettingsAndOldLayout() {
     out.glowAfterRefusal = [shell.getState().sharkGlow.strength, glowStrength && glowStrength.value];
     document.getElementById('makoSharkGlowReset').click();
     out.glowAfterReset = shell.getState().sharkGlow;
+    // S81: the colour family: a real pick in the list sets the look, puts the glow controls to its
+    // own glow, and saves both; Reset the glow then gives that look's glow.
+    if (colourSel) { colourSel.value = 'orion'; colourSel.dispatchEvent(new Event('change')); }
+    out.lookAfter = [shell.getState().sharkLook, shell.getState().sharkGlow, colourSel && colourSel.value];
+    out.lookGlowInputs = [glowHot && glowHot.value, document.getElementById('makoSharkGlowDeep').value, glowStrength && glowStrength.value];
+    out.lookStatus = document.getElementById('makoSharkLookStatus').textContent;
+    if (glowStrength) { glowStrength.value = '40'; glowStrength.dispatchEvent(new Event('change')); }
+    document.getElementById('makoSharkGlowReset').click();
+    out.lookGlowAfterReset = shell.getState().sharkGlow;
+    out.lookRefused = shell.setSharkLook('blend');
+    out.lookAfterRefusal = [shell.getState().sharkLook, colourSel && colourSel.value];
     out.escPrevented = t.key('Escape');
     out.viewAfterEsc = t.root().view;
     out.focusAfterEsc = document.activeElement && document.activeElement.id;
@@ -395,7 +406,7 @@ async function trustedClick(selector) {
 }
 
 async function scenarioTopBar() {
-  // The usage chip on every tab, the two switches (shown, disabled until S18 and S19), and the
+  // The usage chip on every tab, the two switches (shown, and on once Mako has started), and the
   // banners on every tab and in the old layout, restored after a restart.
   await open('topBar', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'brain', uiShowAquarium: true, uiPausedSince: '2026-11-24T19:05:00.000Z', uiQuietSince: 'not-a-time' });
   await run(`window.__t.waitFor(() => document.documentElement.getAttribute('data-mako-layout') === 'tabs')`);
@@ -413,9 +424,9 @@ async function scenarioTopBar() {
       out.usageOnTab[tab] = t.shown('#usagePanel') && document.getElementById('usagePanel').parentNode.id === 'makoStatusSlot';
       out.pausedOnTab[tab] = t.shown('#makoPausedBanner');
     }
+    // S19 turns Pause all and Quiet hours on late in boot, after the shell starts: wait for both (or time out).
+    await t.waitFor(() => document.getElementById('makoPauseAll').disabled === false && document.getElementById('makoQuiet').disabled === false, 5000);
     out.quietDisabled = document.getElementById('makoQuiet').disabled;
-    // S19 turns Pause all on late in boot, after the shell starts: wait for it (or time out).
-    await t.waitFor(() => document.getElementById('makoPauseAll').disabled === false, 5000);
     out.pauseDisabled = document.getElementById('makoPauseAll').disabled;
     // Quiet hours on (as S18 and S19 will do), on every tab.
     shell.setQuiet(true);
@@ -453,6 +464,17 @@ async function scenarioTopBar() {
   r.pausedAfterResume = await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000).then((ok) => !ok)`);
   await run(`window.__t.sleep(50)`); // the save from that click reaches main before ipc.saves is read
   r.saves = ipc.saves.slice();
+  // A quiet-hours click whose save fails puts the switch back and says so (main holds pop-ups by
+  // the saved value, so the screen must not show a state main doesn't have).
+  control.saveFailQuiet = true;
+  r.quietSaveFail = await run(`(async () => {
+    const t = window.__t;
+    document.getElementById('makoQuiet').click();
+    const back = await t.waitFor(() => document.getElementById('makoQuiet').getAttribute('aria-pressed') === 'false' && !t.shown('#makoQuietBanner'), 3000);
+    return { back, quietSince: shell.getState().quietSince, notice: document.getElementById('makoNotice').textContent, noticeShown: t.shown('#makoNotice'),
+      logged: t.log().includes('could not save settings (uiQuietSince): save-failed') };
+  })()`);
+  control.saveFailQuiet = false;
   await park();
   return r;
 }
@@ -464,22 +486,27 @@ async function scenarioTopBar() {
 async function scenarioBuildModeWidth() {
   const nowS = Math.floor(Date.now() / 1000);
   control.usage = { ok: true, state: 'ok', capturedAt: Date.now(), fiveHour: { usedPercentage: 95, resetsAt: nowS + 7200 }, sevenDay: { usedPercentage: 95, resetsAt: nowS + 3 * 86400 } };
+  // End days in this year (the short label, no year) and one in next year (the widest label, with
+  // its year), from the real clock the switch reads, so the check holds in any year.
+  const y = new Date().getFullYear();
   const modes = {
-    full_tilt: { ok: true, mode: 'full_tilt', label: 'Full tilt', ends: '2026-12-30', line: 'Full tilt until 2026-12-30', notice: null, lanes: 6 },
-    off: { ok: true, mode: 'off', label: 'Off', ends: '2026-12-26', line: 'Off until 2026-12-26', notice: null, lanes: 0 },
+    full_tilt: { ok: true, mode: 'full_tilt', label: 'Full tilt', ends: `${y}-12-30`, line: `Full tilt until ${y}-12-30`, notice: null, lanes: 6 },
+    off: { ok: true, mode: 'off', label: 'Off', ends: `${y}-12-26`, line: `Off until ${y}-12-26`, notice: null, lanes: 0 },
+    full_tilt_next: { ok: true, mode: 'full_tilt', label: 'Full tilt', ends: `${y + 1}-12-30`, line: `Full tilt until ${y + 1}-12-30`, notice: null, lanes: 6 },
   };
+  const wants = { full_tilt: 'Full tilt to Dec 30', off: 'Off to Dec 26', full_tilt_next: `Full tilt to Dec 30, ${y + 1}` };
   control.buildMode = modes.full_tilt;
   await open('buildModeWidth', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'control' }, null, ['D:\\Workspace\\AgentCommandCenter']);
   await run(`window.__t.waitFor(() => document.documentElement.getAttribute('data-mako-layout') === 'tabs')`);
   const out = { sizes: [] };
   for (const width of [1280, 1306, 1600]) {
     win.setContentSize(width, 900);
-    for (const mode of ['full_tilt', 'off']) {
+    for (const mode of ['full_tilt', 'off', 'full_tilt_next']) {
       control.buildMode = modes[mode];
       const m = await run(`(async () => {
         const t = window.__t;
         window.dispatchEvent(new Event('focus'));
-        const want = ${JSON.stringify(mode === 'full_tilt' ? 'Full tilt to Dec 30' : 'Off to Dec 26')};
+        const want = ${JSON.stringify(wants[mode])};
         const btn = () => document.getElementById('makoBuildMode');
         const textOk = await t.waitFor(() => btn() && btn().textContent === want, 5000);
         const warnOk = await t.waitFor(() => document.getElementById('usagePanel').classList.contains('usage-warn'), 5000);
@@ -638,6 +665,8 @@ async function scenarioPauseAll() {
     out.kills = ipc.kills.slice();
     out.banner = await run(`window.__t.shown('#makoPausedBanner')`);
     out.logged = await run(`window.__t.log().includes('Esc requested for 1 working pane(s)') && window.__t.log().includes('nothing killed')`);
+    // A pane waiting on Blue is named in Logs, not silently left alone (pause-all.js WAITING).
+    out.waitingLogged = await run(`window.__t.log().includes(${JSON.stringify('(1 waiting on you: ' + waiting + ')')})`);
     const before = ipc.ptyStart;
     const reservesBefore = ipc.reserves;
     await run(`(async () => { document.getElementById('newTermShell').click(); await window.__t.sleep(200); })()`);
@@ -906,6 +935,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('save-settings', (_e, partial) => {
     ipc.saves.push(partial);
     if (control.saveFail && partial && 'uiLayout' in partial) throw new Error('EPERM: harness write refused');
+    if (control.saveFailQuiet && partial && 'uiQuietSince' in partial) throw new Error('EPERM: harness write refused');
     return control.savePreference?.(partial) ?? { ...control.settings, ...partial };
   });
   ipcMain.handle('list-repos', () => ({ repos: control.repos.slice(), selectedRepo: control.repos[0] || '' }));
