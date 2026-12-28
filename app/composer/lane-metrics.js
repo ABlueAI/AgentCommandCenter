@@ -92,7 +92,8 @@ function fold(records, gaps) {
     steps[kind] = (steps[kind] || 0) + 1;
     if (taskId) taskOf(taskId).steps += 1; else steps.no_task += 1;
   };
-  const drop = (lane) => { for (const [pane, l] of byPane) if (l === lane) byPane.delete(pane); };
+  // A lane is tied to one pane at most, its own `pane`, unless another lane has taken that pane since.
+  const drop = (lane) => { if (byPane.get(lane.pane) === lane) byPane.delete(lane.pane); };
 
   for (const r of records) {
     const at = Date.parse(r.at);
@@ -115,7 +116,7 @@ function fold(records, gaps) {
     } else if (r.kind === 'state') {
       const named = r.task_id && r.lane_id ? laneOf(r.task_id, r.lane_id) : null;
       if (named) taskOf(r.task_id); // a lane whose start was archived still has a task to show it under
-      if (named && named.pane === null && r.pane_id !== named.oldPane) { drop(named); named.pane = r.pane_id; byPane.set(r.pane_id, named); }
+      if (named && named.pane === null && r.pane_id !== named.oldPane) { named.pane = r.pane_id; byPane.set(r.pane_id, named); }
       const lane = named || byPane.get(r.pane_id) || null;
       const kind = r.to === 'needs_you' ? 'needs_you' : r.to === 'stalled' ? 'stalled' : null;
       // The same card written twice in a row is one step.

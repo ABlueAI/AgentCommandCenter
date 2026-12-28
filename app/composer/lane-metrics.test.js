@@ -174,6 +174,15 @@ process.stdout.write('\nLanes that fell back to the full files\n');
   assert(m.fallback.count === 1 && has(m, 'full files: 1 of 2; 1 lane did not say.'), 'counted among the lanes that said, and once is enough', m.lines);
 }
 
+{
+  // Pane p1 went to lane two before lane one was resumed: letting go of lane one's old pane must not cut lane two off.
+  const b = { task_id: 'task-b' };
+  const out = metrics([[0, intent('start', 'one')], [0, state('one', 'p1', 'starting')], [1, intent('start', 'two', b)], [1, state('two', 'p1', 'starting', null, b)],
+    [2, intent('resume', 'one', { pane_id: 'p1' })], [2, state('one', 'p2', 'starting')], [9, receipt('p1')]]);
+  const last = (id) => out.tasks.find((t) => t.task_id === id).last_receipt_at;
+  assert(out.gaps.length === 0 && last('task-b') !== null && last('task-a') === null, 'a pane another lane has taken stays with that lane', out);
+}
+
 process.stdout.write('\nA damaged log\n');
 {
   const log = logOf(plain);
@@ -205,6 +214,11 @@ process.stdout.write('\nA damaged log\n');
   const t = Date.now();
   const m = laneMetrics({ state: 'ok', records, problems: [] });
   assert(m.tasks.length === 40000 && Date.now() - t < 20000, 'a log of 120,000 records is read in one pass', Date.now() - t);
+  // Mako gives each pane a new number, so a real log names as many panes as lanes.
+  const own = records.map((r, i) => (r.pane_id ? { ...r, pane_id: `p${Math.floor(i / 3)}` } : r));
+  const t2 = Date.now();
+  const m2 = laneMetrics({ state: 'ok', records: own, problems: [] });
+  assert(m2.tasks.length === 40000 && m2.gaps.length === 0 && Date.now() - t2 < 5000, 'and as fast when every lane has a pane of its own', Date.now() - t2);
 }
 
 fs.rmSync(root, { recursive: true, force: true });
