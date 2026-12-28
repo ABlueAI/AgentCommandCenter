@@ -16,7 +16,8 @@
 // microphone. Mako's own permission handler (media-permission-policy.js) still decides the request.
 //
 // It also stands in for GitHub's public API in main (below), so no scenario reaches the real one
-// (MAKO_E2E_GITHUB_PULLS: a fixture answer for one listing, when a scenario asks).
+// (MAKO_E2E_GITHUB_PULLS: a fixture answer for one listing, when a scenario asks;
+// MAKO_E2E_GITHUB_ANSWERS: the same for any listing, by its exact address).
 //
 // Nothing in app/main.js knows about this file; it is only ever loaded from the command line.
 
@@ -84,6 +85,21 @@ if (process.env.MAKO_E2E_SOFTWARE_GL === '1') app.commandLine.appendSwitch('enab
 // GitHub path (S62's restart check, review run 3 on #856). Every other api.github.com URL is
 // still refused. The file is read on each answer, and a file that can't be read or isn't a JSON
 // list fails the fetch, so a broken fixture shows as "GitHub: not read", never as an empty week.
+//
+// A second exception, for the brain tab's buttons (app/e2e/brain-tab-buttons.js): with
+// MAKO_E2E_GITHUB_ANSWERS naming a JSON file inside a mako-e2e- folder, { "<path and query>": [...] },
+// a read whose URL is exactly one of those keys on api.github.com is answered with that list. The
+// file is read and checked here, before Mako starts, so a broken one stops the launch.
+const answers = new Map();
+if (process.env.MAKO_E2E_GITHUB_ANSWERS) {
+  let doc;
+  try { doc = JSON.parse(fs.readFileSync(checkedFile('MAKO_E2E_GITHUB_ANSWERS'), 'utf8')); }
+  catch (e) { throw new Error(`isolated-profile: MAKO_E2E_GITHUB_ANSWERS could not be read (${e.message})`); }
+  for (const [key, list] of Object.entries(doc)) {
+    if (!key.startsWith('/repos/') || !Array.isArray(list)) throw new Error(`isolated-profile: not a GitHub answer: ${key.slice(0, 120)}`);
+    answers.set(`https://api.github.com${key}`, JSON.stringify(list));
+  }
+}
 const PULLS_RE = /^https:\/\/api\.github\.com\/repos\/ABlueAI\/AgentCommandCenter\/pulls\?state=closed&/;
 {
   const realFetch = globalThis.fetch;
@@ -98,6 +114,7 @@ const PULLS_RE = /^https:\/\/api\.github\.com\/repos\/ABlueAI\/AgentCommandCente
         return Promise.reject(new TypeError(`mako-e2e: the GitHub pulls fixture could not be read (${e.message})`));
       }
     }
+    if (answers.has(u)) return Promise.resolve(new Response(answers.get(u), { status: 200, headers: { 'content-type': 'application/json' } }));
     if (/^https:\/\/api\.github\.com\//.test(u)) return Promise.reject(new TypeError('mako-e2e: no network to api.github.com'));
     return realFetch(url, opts);
   };

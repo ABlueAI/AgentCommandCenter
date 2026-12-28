@@ -232,6 +232,8 @@ function createContext(id, root, opts) {
       // A scenario may answer GitHub's closed-PR listing from its own fixture file (lo.githubPulls,
       // isolated-profile.js); without it every api.github.com read is refused.
       if (lo.githubPulls) env.MAKO_E2E_GITHUB_PULLS = lo.githubPulls; else delete env.MAKO_E2E_GITHUB_PULLS;
+      // The same for any other listing, by its exact path and query (lo.githubAnswers).
+      if (lo.githubAnswers) env.MAKO_E2E_GITHUB_ANSWERS = lo.githubAnswers; else delete env.MAKO_E2E_GITHUB_ANSWERS;
       const args = ['-r', PRELOAD, APP_DIR];
       if (instance === 'dev') args.push('--dev-instance');
       if (ctx.cancelled) throw new Error('the scenario timed out; no new launch');

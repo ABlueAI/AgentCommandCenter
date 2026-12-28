@@ -5,7 +5,9 @@
 // line into the pane, and stays running like an interactive session until the pane closes it.
 // It reads nothing else and talks to no network. Only the scenarios put it on PATH.
 //
-// Two more behaviours, for S18's card-answer check (app/e2e/brain-card-answer.js):
+// A turn that ends when the scenario says so is described at the end of this file (turn-end mode, for
+// app/e2e/brain-tab-buttons.js). Two more behaviours, for S18's card-answer check
+// (app/e2e/brain-card-answer.js):
 //   * `claude --version` prints a made-up Claude Code version line and exits, without logging, so
 //     pane status's version probe (app/pane-status/pane-status-version.js) can pass in a scenario
 //     that sets pane status up. No other scenario sets it up, so no other scenario probes.
@@ -111,4 +113,20 @@ try { menu = JSON.parse(fs.readFileSync(`${log}.menu.json`, 'utf8')); } catch (e
   if (!e || e.code !== 'ENOENT') event({ step: 'menu', ok: false, reason: `menu unreadable: ${(e && e.code) || 'parse'}` });
 }
 if (menu) questionMode(menu).catch((e) => event({ step: 'question', ok: false, reason: String((e && e.message) || e).slice(0, 200) }));
+
+// Turn-end mode, only when the scenario wrote `<log>.turns.json` (app/e2e/brain-tab-buttons.js): once
+// `<log>.end-turn` exists, the stub runs the Stop hook pane status installed, as Claude Code does when
+// it ends its turn (Mako then reads the pane as "Turn ended"), once.
+if (fs.existsSync(`${log}.turns.json`)) {
+  const wait = setInterval(() => {
+    if (!fs.existsSync(`${log}.end-turn`)) return;
+    clearInterval(wait);
+    const home = process.env.USERPROFILE || process.env.HOME || '';
+    const found = hooksFor(path.join(home, '.claude', 'settings.json'), 'Stop');
+    if (!found.ok) { event({ step: 'stop-hook', ok: false, reason: found.reason }); return; }
+    (async () => {
+      for (const h of found.hooks) event(Object.assign({ step: 'stop-hook' }, await runHook(h, { hook_event_name: 'Stop' })));
+    })().catch((e) => event({ step: 'stop-hook', ok: false, reason: String((e && e.message) || e).slice(0, 200) }));
+  }, 200);
+}
 setInterval(() => {}, 60000);
