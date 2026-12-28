@@ -12,6 +12,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { retryHeldFile } = require('./held-file-retry');
 
 const FILENAME = 'session-memory.json';
 const VERSION = 1;
@@ -159,7 +160,7 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
 
   function read() {
     let stat;
-    try { stat = fsImpl.lstatSync(filePath); }
+    try { stat = retryHeldFile(() => fsImpl.lstatSync(filePath)); }
     catch (error) {
       if (error && error.code === 'ENOENT') return { ok: true, records: [] };
       return refuse(REASON.READ_FAILED);
@@ -168,7 +169,7 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
     if (!stat.isFile()) return refuse(REASON.NOT_REGULAR_FILE);
     if (stat.size > MAX_FILE_BYTES) return refuse(REASON.TOO_LARGE);
     let text;
-    try { text = fsImpl.readFileSync(filePath, 'utf8'); }
+    try { text = retryHeldFile(() => fsImpl.readFileSync(filePath, 'utf8')); }
     catch { return refuse(REASON.READ_FAILED); }
     return parseText(text);
   }
@@ -185,11 +186,13 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
       fsImpl.fsyncSync(fd);
       fsImpl.closeSync(fd);
       fd = null;
-      fsImpl.renameSync(tempPath, filePath);
-    } catch {
+      // Issue #1107: a file held for a moment gets a short second chance, above all at quit, when this
+      // is Mako's last save.
+      retryHeldFile(() => fsImpl.renameSync(tempPath, filePath));
+    } catch (error) {
       if (fd !== null) { try { fsImpl.closeSync(fd); } catch { /* bounded cleanup */ } }
       try { fsImpl.rmSync(tempPath, { force: true }); } catch { /* bounded cleanup */ }
-      return refuse(REASON.WRITE_FAILED);
+      return { ...refuse(REASON.WRITE_FAILED), cause: errorCause(error) };
     }
     return { ok: true, records };
   }
