@@ -16,7 +16,9 @@ export const WORDS = Object.freeze({
   heard: 'The mic is on and hears you.',
   quiet: 'The mic is on but hears nothing. Check the microphone.',
 });
-const HEARD_LOOKS = 3;    // looks in a row above the limit: a key click is shorter than that, a word is not
+// Looks in a row above the limit before it counts as a voice, 200 ms or more from first to last. Each
+// look still sees the last 85 ms, so a click or knock under about a tenth of a second never counts.
+const HEARD_LOOKS = 5;
 const DRAW_MS = 50;       // 20 looks a second are enough for a bar
 const FALL = 0.8;         // the bar rises at once and sinks by a fifth per look, so it doesn't jitter
 const LOW_DB = -54;       // about the near-silent limit: an empty bar

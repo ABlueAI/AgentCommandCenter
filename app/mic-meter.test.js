@@ -65,9 +65,9 @@ async function rules() {
   assert(a.words() === M.WORDS.on, 'a short pause before the first word is no warning');
   a.run(300);
   assert(a.words() === M.WORDS.quiet, 'nothing heard for 2 seconds: it says so while Blue can still act');
-  a.level = 0.5; a.run(60); a.level = 0; a.run(200);
-  assert(a.words() === M.WORDS.quiet, 'a key click is not a voice: the warning stays');
-  a.level = 0.05; a.run(200);
+  a.level = 0.5; a.run(145); a.level = 0; a.run(200);
+  assert(a.words() === M.WORDS.quiet, 'a 60 ms knock (145 ms as the meter sees it) is not a voice: the warning stays');
+  a.level = 0.05; a.run(400);
   assert(a.words() === M.WORDS.heard && a.bar() > 0.5, 'a voice: the words change and the bar rises');
   a.level = 0; a.run(60);
   assert(a.bar() > 0 && a.bar() < 0.8, 'the bar sinks, it does not drop');
@@ -90,7 +90,7 @@ async function rules() {
   assert(k.words() === M.WORDS.on, 'time with the window hidden, when it could not listen, does not count as silence');
 
   const l = rig();
-  l.meter.start({}); l.run(100); l.level = 0.05; l.line.offsetParent = null; l.run(300);
+  l.meter.start({}); l.run(100); l.level = 0.05; l.line.offsetParent = null; l.run(400);
   assert(l.bar() === 0 && l.words() === M.WORDS.heard, 'on another tab: it listens on, but moves no bar');
   l.line.offsetParent = {}; l.run(100);
   assert(l.bar() > 0.5 && l.line.kids[0].attrs['aria-live'] === 'polite', 'back on the tab the bar moves; a screen reader is told the words');
@@ -102,7 +102,7 @@ async function rules() {
   assert(b.line.textContent === OWN, 'and the line still gets its own words back');
 
   const c = rig({ reduced: true });
-  c.meter.start({}); c.level = 0.05; c.run(200);
+  c.meter.start({}); c.level = 0.05; c.run(400);
   assert(c.bar() === null && c.words() === M.WORDS.heard, 'reduced motion: words only, no moving bar');
 
   const d = rig({ broken: true });
