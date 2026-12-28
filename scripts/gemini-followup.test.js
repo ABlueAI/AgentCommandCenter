@@ -10,6 +10,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { stripComments } = require('../app/test-helpers/strip-comments');
 const http = require('http');
 const { Readable } = require('stream');
 const { execFile } = require('child_process');
@@ -255,7 +256,7 @@ const PAYLOAD = { report: 'SECRET-REPORT-TEXT with facts', question: 'SECRET-QUE
     assert((fuSrc.match(loopRe) || []).length === 0, 'gemini-followup.js contains NO attempt loop of its own');
     assert(!/classifyHttpFailure|retryDelayMs/.test(fuSrc), 'gemini-followup.js does not re-implement or call classification/backoff directly');
     assert(/submitGeminiRequest/.test(fuSrc), 'gemini-followup.js submits ONLY through the shared transport');
-    const fuCode = fuSrc.split(/\r?\n/).map((l) => l.replace(/\/\/.*$/, '')).join('\n');
+    const fuCode = stripComments(fuSrc);
     assert(!/process\.exit\s*\(/.test(fuCode), 'gemini-followup.js contains no process.exit( in executable code (K5 shutdown contract)');
     assert(!/setInterval|setTimeout/.test(fuCode), 'gemini-followup.js schedules no timers of its own (no second retry/backoff)');
   }

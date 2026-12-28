@@ -17,6 +17,7 @@ const {
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { stripComments } = require('../app/test-helpers/strip-comments');
 const http = require('http');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
@@ -791,12 +792,11 @@ const textCount = (logs) => logs.filter((l) => l.includes('ANALYSIS RESULT')).le
   section('K5 no forced exit in production source');
   {
     const src = fs.readFileSync(path.join(__dirname, 'gemini-video-sdk.js'), 'utf8');
-    // Strip //-comment tails first: the shutdown-contract COMMENTS mention process.exit() by
-    // name; the check is that no executable code calls it. Split on \r?\n — on a CRLF
-    // checkout (git autocrlf materializes CRLF on fresh worktrees) a plain '\n' split leaves
-    // a trailing \r on every line, and JS '$' will not match before '\r', so the comment
-    // strip silently no-ops and the comments themselves trip the regex.
-    const codeOnly = src.split(/\r?\n/).map((l) => l.replace(/\/\/.*$/, '')).join('\n');
+    // Strip comments first: the shutdown-contract COMMENTS mention process.exit() by name; the
+    // check is that no executable code calls it. The shared strip (issue #1068) keeps strings
+    // whole, so a '//' inside a string no longer hides the code after it on that line, and it
+    // reads CRLF and LF checkouts the same.
+    const codeOnly = stripComments(src);
     assert(!/process\.exit\s*\(/.test(codeOnly), 'gemini-video-sdk.js contains no process.exit( in executable code');
     assert(/if \(require\.main === module\) runCliEntry\(\);/.test(src), 'require.main invokes the exported runCliEntry adapter (same one the child fixture calls)');
   }
