@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · Claude subscription
+ ▝▝   ▝▝   C:\Users\example\projects\demo-app
+
+⚠ 1 MCP server needs authentication · run /mcp
+
+  Dream even bigger with Opus 5.6 and Sonnet 5.6. /model to switch
+
+❯ Reply with exactly these two lines and use no tools: First, the tests pass on main. Second, the PR is ready for
+  review.
+
+● First, the tests pass on main.
+  Second, the PR is ready for review.
+
+✻ Churned for 0s · done 8:23 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts
