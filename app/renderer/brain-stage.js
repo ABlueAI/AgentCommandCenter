@@ -46,6 +46,7 @@
   const STALL_FAILED_TRIES = 5;
   const GROUP_MODES = Object.freeze(['repo', 'kind', 'none']);
   const MAX_PROMPT_LINES = 40;
+  const MAX_DETAIL_CHARS = 2000; // one line of a request on its card; a wide pane's line passes 200
   const MAX_OPTIONS = 6; // the In-focus card shows 6 answers; a longer menu is answered in the pane
 
   // Pane status (pane-status-protocol.js STATES) -> node state. `exited` leaves the stage (it stays
@@ -125,8 +126,13 @@
     for (let i = 0; i < qAt; i++) { const t = clean(recent[i]); if (t) block.push(t); }
     let top = -1;
     for (let k = 0; k < block.length; k++) if (TOOL_HEADER.test(block[k])) { top = k; break; }
-    const complete = top >= 0 && !truncated;
-    const detail = (top >= 0 ? block.slice(top) : block.slice(-12)).map((t) => str(t, 200));
+    // S74, from a real prompt: in a pane too low for it, Claude Code cuts the prompt's top off and
+    // says "↑ 7 more lines" under the menu. The header is then gone, and a line of the command that
+    // reads like one must not stand in for it. A line too long for the card is cut, so it counts too.
+    const topCut = recent.slice(end + 1).some((l) => /^[\s│|]*↑ \d+ more lines?\b/.test(l));
+    const shown = top >= 0 ? block.slice(top) : block.slice(-12);
+    const complete = top >= 0 && !truncated && !topCut && shown.every((t) => t.length <= MAX_DETAIL_CHARS);
+    const detail = shown.map((t) => str(t, MAX_DETAIL_CHARS));
     // Any menu that offers an approving choice ("Yes", "Allow", "Approve", "Proceed" ...) anywhere,
     // or asks "Do you want to ...", is treated as a permission request, whatever else the line above
     // it says (a wrapped question can hide "Do you want to"), so the brain tab never approves
