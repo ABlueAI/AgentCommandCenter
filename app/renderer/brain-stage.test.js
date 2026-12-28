@@ -948,6 +948,32 @@ process.stdout.write('\nDOM: Snooze on a question\'s In-focus card (S18, brief 4
   live.u1 = pane('u1', 'attention', { title: 'Real menu', lines: PERMISSION_LINES });
   push();
   assert(cardFor('u1') && !snoozedMark('u1'), 'a snoozed pane that turns out to ask for a permission shows its card at once');
+  // Two permission menus readPrompt refuses (choice 2 wraps), in one wait, that differ only in their
+  // command: the second is a new request, so its card shows (review run 4). A running tool's clock
+  // above the menu is not a new question.
+  const wrapped = (cmd, secs) => ['● Bash(sleep 60)', `  Running sleep 60 · ${secs}s`, ' Bash command', `   ${cmd}`, ' Do you want to proceed?', ' ❯ 1. Yes', '   2. Yes, and don\'t ask again for commands like this in', '      this folder', '   3. No'];
+  assert(B.readPrompt(wrapped('npm test', 5)) === null, 'a permission menu with a wrapped choice is one readPrompt refuses');
+  live.u1 = pane('u1', 'attention', { title: 'Real menu', lines: wrapped('npm test', 5) });
+  push();
+  node('u1').click();
+  snoozeBtn().click();
+  live.u1 = pane('u1', 'attention', { title: 'Real menu', lines: wrapped('npm test', 48) });
+  push();
+  assert(!unread('u1') && snoozedMark('u1'), 'a running tool\'s clock moved: still snoozed');
+  live.u1 = pane('u1', 'attention', { title: 'Real menu', lines: wrapped('git push', 49) });
+  push();
+  assert(unread('u1') && !snoozedMark('u1'), 'the next request, same choices but another command: its card is back at once');
+  // The same while the view is paused (review run 3): a snooze that ended never comes back.
+  node('u1').click();
+  snoozeBtn().click();
+  byId(host, 'makoStagePause').click();
+  live.u1 = pane('u1', 'attention', { title: 'Real menu', lines: wrapped('npm test', 50) });
+  push();
+  live.u1 = pane('u1', 'attention', { title: 'Real menu', lines: wrapped('git push', 51) });
+  push();
+  byId(host, 'makoStagePause').click();
+  push();
+  assert(unread('u1') && !snoozedMark('u1'), 'a question that changed and came back while the view was paused is not snoozed');
   // Waiting with nothing Mako can read at all, and a failed pane.
   live.u1 = pane('u1', 'attention', { title: 'Unread menu', lines: ['something Mako cannot read'] });
   push();
@@ -960,6 +986,7 @@ process.stdout.write('\nDOM: Snooze on a question\'s In-focus card (S18, brief 4
   node('u1').click();
   snoozeBtn().click();
   assert(snoozedMark('u1'), 'a failed pane, which waits on Blue too, can be snoozed');
+  assert(/^Marked Failed one snoozed until /.test(byId(host, 'makoStageFindStatus').textContent), 'and the notice promises no card, since a failed pane has none in the column');
   delete live.u1;
   push();
 

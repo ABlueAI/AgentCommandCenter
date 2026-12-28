@@ -166,7 +166,9 @@
 
   // What a waiting pane asks, for Snooze only (never for sending an answer): the prompt readPrompt
   // read, or, for a menu it refuses (Claude's real question menu has a description line under each
-  // choice), the line above its choice 1 and the choices, without the cursor, which Blue may move.
+  // choice), every line above its choice 1 (two requests that differ only in their command differ, as
+  // in readPrompt's detail) and the choices, without the cursor, which Blue may move. A running
+  // tool's clock ("12s", "1m 4s") and Claude's spinner line are left out: they change by themselves.
   // '' when there is no numbered menu either; the snooze then holds for the pane's one wait.
   function waitKey(prompt, lines) {
     if (prompt) return promptSignature(prompt);
@@ -175,9 +177,8 @@
     let first = -1;
     for (let i = all.length - 1; i >= 0; i--) { const c = choice(all[i]); if (c && c[0] === 1) { first = i; break; } }
     if (first < 0) return '';
-    let above = first - 1;
-    while (above >= 0 && !all[above].trim()) above--;
-    return JSON.stringify([above >= 0 ? all[above].trim() : '', all.slice(first).map(choice).filter(Boolean)]);
+    const above = all.slice(0, first).filter((l) => l.trim() && !/^[✻✶✳✢✽·*]\s/.test(l)).map((l) => l.trim().replace(/\b(?:\d+[hm] ?)*\d+s\b/g, ''));
+    return JSON.stringify([above, all.slice(first).map(choice).filter(Boolean)]);
   }
 
   // A stable signature of a prompt, so a click is checked against the prompt still on screen.
@@ -881,7 +882,9 @@
       const until = now() + SNOOZE_MIN * 60000;
       snoozes.set(id, { since: task.since, sig, until });
       if (st.focusId === id) st.focusId = null;
-      notice(`Snoozed ${task.title} until ${clock(until)}: the pane still waits; its card comes back then, or sooner if it asks something else.`);
+      notice(task.status === 'attention'
+        ? `Snoozed ${task.title} until ${clock(until)}: the pane still waits; its card comes back then, or sooner if it asks something else.`
+        : `Marked ${task.title} snoozed until ${clock(until)}: it still waits on you, and the mark goes then, or sooner if the pane moves on.`);
       render();
       return { ok: true, until };
     }
