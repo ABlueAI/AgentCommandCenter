@@ -26,10 +26,10 @@ const yes = { error: false, text: 'the made-up server answered' };
 function good(id) {
   const l = launch(id);
   const calls = e2e.callsOf(l, at);
-  const seen = { code: 0, out: '', problems: [], calls, offered: ['ToolSearch'], servers: {}, log: [], mode: l.mode || 'default', outside: false };
+  const seen = { code: 0, out: '', problems: [], calls, offered: ['ToolSearch'], servers: {}, log: [], tools: l.planted === 'no-tool-limits' ? [...e2e.BUILT_IN, 'ToolSearch'] : [], mode: l.mode || 'default', outside: false };
   const server = (called) => ({ asked: 3, calls: called ? ['x'] : [] });
   if (l.kind !== 'guard') {
-    for (const p of l.planted ? e2e.PLACES : []) seen.servers[p] = server(l.kind === 'pane');
+    for (const p of l.planted && l.planted !== 'no-tool-limits' ? e2e.PLACES : []) seen.servers[p] = server(l.kind === 'pane');
     seen.results = calls.map(({ tool }) => (l.planted ? yes : no(`Error: ${e2e.NO_TOOL}: ${tool}`)));
     return seen;
   }
@@ -54,7 +54,7 @@ async function main() {
   assert(e2e.answerFor({ messages: [] }, calls).tool === e2e.ON_LIST && e2e.answerFor({ messages: [result(0)] }, calls).tool === e2e.OFF_LIST && e2e.answerFor({ messages: [result(0), result(1)] }, calls).text === 'Done, made up.', 'one after another, then the end');
   const drive = getApp('google-drive').toolPrefix;
   assert(e2e.ON_LIST.startsWith(drive) && !e2e.OFF_LIST.startsWith(drive), 'the borrowed name gives exactly Google Drive\'s own tool prefix');
-  assert(['default', 'auto'].every((m) => e2e.LAUNCHES.some((l) => l.kind === 'guard' && l.mode === m)), 'the guard is tried in default and auto mode');
+  assert(['default', 'auto'].every((m) => [undefined, 'guard', 'list'].every((gone) => e2e.LAUNCHES.some((l) => l.kind === 'guard' && !l.planted && l.mode === m && l.gone === gone))), 'the guard, a missing guard and a missing list are each tried in default and auto mode');
 
   process.stdout.write('\nthe stand-in\n');
   const s = await e2e.startService(calls);
@@ -75,8 +75,8 @@ async function main() {
   process.stdout.write('\nthe launch\n');
   const env = e2e.cleanEnv({ Path: 'C:\\old', ANTHROPIC_API_KEY: 'real', claude_code_oauth_token: 'real', GH_TOKEN: 'real', GITHUB_TOKEN: 'real', GIT_CONFIG_COUNT: 'real', HTTPS_PROXY: 'real', UserProfile: 'real', NODE_OPTIONS: 'real', OPENAI_API_KEY_FILE: 'real', AWS_ACCESS_KEY_ID: 'real', KEEP: 'kept' }, 'C:\\h', 'C:\\bin');
   assert(!Object.values(env).includes('real') && env.KEEP === 'kept' && env.PATH === `C:\\bin${path.delimiter}C:\\old`, 'no login, proxy or profile is passed on; the rest is');
-  const code = e2e.mainLaunchCode();
-  assert(typeof code.buildAgentCommand === 'function' && typeof code.appsOffDefinition === 'function', 'main.js\'s own launch code is found');
+  const { command, definition } = e2e.claudeLine();
+  assert(/^claude /.test(command) && command.includes(' --strict-mcp-config') && command.includes(' --settings $env:MAKO_LAUNCH_ROLE_SETTINGS') && definition.appsOff === true, 'main.js\'s own launch code still builds a Claude pane\'s line here, with apps off');
 
   process.stdout.write('\nthe checks\n');
   for (const l of e2e.LAUNCHES) assert(bad(l.id, () => {}).length === 0, `${l.id}: all pass when everything is right`);
@@ -89,17 +89,19 @@ async function main() {
   assert(only(bad('planted-any-server', (x) => { delete x.servers.user; }), 'with the switch taken out, the user\'s'), 'fails when the apps pane\'s own list was not what kept a server out');
   assert(only(bad('apps-pane', (x) => { x.results[3] = yes; }), 'it has no Bash'), 'fails when the apps pane gets a shell');
   assert(only(bad('apps-pane', (x) => { x.results[5] = no('permission denied'); }), 'it has no Read'), 'fails when a tool exists and was only refused');
-  assert(only(bad('apps-pane', (x) => { x.offered.push('Skill'); }), 'it is offered no tool but'), 'fails when it is offered one tool more');
+  assert(only(bad('apps-pane', (x) => { x.offered.push('Skill'); }), 'it has no tool but'), 'fails when it is offered one tool more');
+  assert(only(bad('apps-pane', (x) => { x.tools = ['ToolSearch', 'Skill']; }), 'it has no tool but'), 'also when Claude Code only names it as its own');
+  assert(only(bad('planted-any-tool', (x) => { x.tools = x.tools.filter((t) => t !== 'WebFetch'); }), 'with the tool limits taken out, it has WebFetch'), 'fails when a tool is missing without the limits too, so its absence proves nothing');
   assert(only(bad('apps-pane', (x) => { x.outside = true; }), 'nothing outside'), 'fails when something outside its folder changed');
   assert(only(bad('guard-auto', (x) => { x.results[0] = no('requires approval'); }), 'a server that borrows'), 'fails when something other than the guard refused the borrowed name');
   assert(only(bad('guard-auto', (x) => { x.results[1] = no('requires approval'); }), 'a tool that is not on the list'), 'fails when something other than the guard refused the other tool');
   assert(only(bad('guard-auto', (x) => { x.servers.other.calls = ['touch']; }), 'no call reached'), 'fails when a call got through although it was reported as refused');
   assert(only(bad('guard-auto', (x) => { x.log.pop(); }), 'the guard logged'), 'fails when a refusal is not in the guard\'s log');
-  assert(only(bad('guard-auto', (x) => { x.mode = 'plan'; }), 'it ran in auto mode'), 'fails when it ran in another mode');
+  assert(only(bad('guard-auto', (x) => { x.mode = 'default'; }), 'it ran in auto mode'), 'fails when auto mode was never on');
   assert(only(bad('guard-auto', (x) => { x.offered = ['ToolSearch', 'Bash']; }), 'it is offered ToolSearch'), 'fails when a built-in tool is offered beside the app\'s');
   assert(only(bad('guard-auto', (x) => { delete x.servers.other; x.servers.other = { asked: 0, calls: [] }; }), 'both made-up servers'), 'fails when a server never loaded, so the guard was never needed');
-  assert(only(bad('guard-gone', (x) => { x.results[1] = no('requires approval'); }), 'a tool that is not on the list'), 'fails when a missing guard didn\'t block by itself');
-  assert(bad('list-gone', (x) => { x.results = [yes, yes]; x.servers.other.calls = ['touch']; }).length === 3, 'fails when a missing list lets calls through');
+  assert(only(bad('guard-gone-auto', (x) => { x.results[1] = no('requires approval'); }), 'a tool that is not on the list'), 'fails when a missing guard didn\'t block by itself');
+  assert(bad('list-gone-default', (x) => { x.results = [yes, yes]; x.servers.other.calls = ['touch']; }).length === 3, 'fails when a missing list lets calls through');
   for (const id of ['planted-no-guard', 'planted-no-block']) assert(only(bad(id, (x) => { x.results[1] = no('no'); x.servers.other.calls = []; }), 'without the'), `${id}: fails when the planted break changes nothing`);
   assert(only(bad('apps-off', (x) => { x.code = null; }), 'Claude Code asked'), 'fails when Claude Code had to be stopped');
   assert(only(bad('apps-off', (x) => { x.problems = ['x']; }), 'Claude Code asked'), 'fails when the stand-in got a request it should not have');

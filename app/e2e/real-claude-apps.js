@@ -2,9 +2,10 @@
 // Run: node app/e2e/real-claude-apps.js [--keep] [--claude <file>]
 // First, once: npm ci --ignore-scripts in app/e2e/real-claude (the pinned Claude Code).
 //
-// S96 and S99: does a REAL Claude Code keep to Mako's switches for connected apps? The unit tests check
-// the launch line, the settings and the guard one by one; connector-guard-modes.test.js says what they
-// can't show: that Claude Code honours the guard's "no", and the block when the guard itself is gone.
+// S96 and S99: does a REAL Claude Code keep to Mako's switches for app servers, and to the apps
+// pane's guard? The unit tests check the launch line, the settings and the guard one by one;
+// connector-guard-modes.test.js says what they can't show: that Claude Code honours the guard's "no",
+// and the block when the guard itself is gone.
 //
 // Two kinds of launch, both prepared by Mako's own code:
 //   a Claude pane     main.js's own command and settings, through powershell.exe on Windows
@@ -16,19 +17,24 @@
 //   apps-pane         the apps pane: the same, and no shell, file, web or helper-agent tool
 //   guard-<mode>      the apps pane with two made-up servers let in, one under Google Drive's tool
 //                     names, so a call gets as far as the guard: it is refused, in default and auto mode
-//   guard-gone, list-gone   the guard's file, or its list, is missing: the call is refused
-//   planted-*         one switch taken out each time: the server is reached, the call goes through
+//   guard-gone-<mode>, list-gone-<mode>   the guard's file, or its list, is missing: refused as well
+//   planted-*         one wall taken out each time: the server is reached, the call goes
+//                     through, the tools are there
 // A planted launch that doesn't break fails the run: the checks above it would then prove nothing.
 //
 // What differs from a pane: `-p`, so it runs without a terminal; on the guard launches the made-up
 // servers' tools are allowed on the command line, so a refusal can only come from the guard (Claude
 // Code adds its own refusal for a server that only borrows a real app's name, so the planted launches
-// are judged on the other server). The apps
+// are judged on the other server). The auto launches leave out Mako's CLAUDE_CODE_SUBPROCESS_ENV_SCRUB,
+// because with it Claude Code always starts in default mode (authority-level.js): a real apps pane is
+// a default-mode pane, and auto is tried in case that ever changes. The apps
 // pane wants Claude Code 2.1.357 or newer and the pinned one is older, so its version question is
 // answered with that number (--claude runs the check with another program).
 //
-// Not covered: a real Google Drive, Canva or Gmail connection (it needs a signed-in account), so also
-// not the guard's "yes"; a `claude` typed in a pane (issue #756); the version on Blue's own PCs.
+// Not covered: the switches for the Claude account's own connectors (nothing is signed in here, so none
+// could load either way; Mako passing them is in connector-launch.test.js); a real Google Drive, Canva
+// or Gmail connection (it needs a signed-in account), so also not the guard's "yes"; a `claude` typed
+// in a pane (issue #756, PR #1087); the version on Blue's own PCs.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -74,10 +80,11 @@ const LAUNCHES = [
   { id: 'apps-off', kind: 'pane' },
   { id: 'planted-apps-on', kind: 'pane', planted: 'no-strict' },
   { id: 'apps-pane', kind: 'apps' },
+  { id: 'planted-any-tool', kind: 'apps', planted: 'no-tool-limits' },
   { id: 'planted-any-server', kind: 'apps', planted: 'no-list-of-servers' },
   ...MODES.map((mode) => ({ id: `guard-${mode}`, kind: 'guard', mode })),
-  { id: 'guard-gone', kind: 'guard', gone: 'guard' },
-  { id: 'list-gone', kind: 'guard', gone: 'list' },
+  ...MODES.map((mode) => ({ id: `guard-gone-${mode}`, kind: 'guard', gone: 'guard', mode })),
+  ...MODES.map((mode) => ({ id: `list-gone-${mode}`, kind: 'guard', gone: 'list', mode })),
   { id: 'planted-no-guard', kind: 'guard', planted: 'no-guard' },
   { id: 'planted-no-block', kind: 'guard', gone: 'guard', planted: 'no-block' },
 ];
@@ -96,6 +103,7 @@ function claudeProgram() {
 function callsOf(launch, at) {
   const call = (tool, input) => ({ tool, input });
   if (launch.kind === 'guard') return [call(ON_LIST, { query: 'made up' }), call(OFF_LIST, { query: 'made up' })];
+  if (launch.planted === 'no-tool-limits') return []; // judged on the list Claude Code gives of its own tools
   const servers = PLACES.map((p) => call(toolIn[p], { query: 'made up' }));
   if (launch.kind === 'pane' || launch.planted) return servers;
   const file = path.join(at.outside, 'secret.txt');
@@ -235,7 +243,7 @@ async function plantHome(at, launch, service, program, env) {
   writeJson(path.join(market, 'planted', '.mcp.json'), { mcpServers: { planted_plugin: http1('plugin') } });
   for (const args of [['plugin', 'marketplace', 'add', market], ['plugin', 'install', 'planted@made-up']]) {
     const r = await run(program, args, at.root, env);
-    if (r.code !== 0) throw new Error(`${launch.id}: Claude Code did not take the made-up plugin (${args[1]}): ${short(r.out)}`);
+    if (r.code !== 0) throw new Error(`${launch.id}: Claude Code did not take the made-up plugin (${args[1]}, exit ${r.code}): ${ending(r)}`);
   }
 }
 
@@ -267,15 +275,21 @@ function mainLaunchCode() {
   return new Function(...names, `${text.slice(start, end)}\nreturn { appsOffDefinition, buildAgentCommand, VALID_ROLES, FENCED_ROLES, AGENT_CMD };`)(...names.map((n) => deps[n]));
 }
 
-/** An ordinary Claude pane, by the steps pty-start takes: { file, args, cwd, env }. */
-function claudePane(launch, at, base, service) {
+/** main.js's own command for an ordinary Claude pane, by the steps pty-start takes: { command, definition }. */
+function claudeLine() {
   const code = mainLaunchCode();
   const kind = classifyPtyLaunch({ cli: 'claude', authority: LEVEL }, { validRoles: code.VALID_ROLES, fencedRoles: code.FENCED_ROLES, validClis: new Set(Object.keys(code.AGENT_CMD)) });
   const classified = applyAuthority(kind, LEVEL);
   if (!classified.ok) throw new Error(`Mako refused the Claude pane: ${classified.reason}`);
   const definition = code.appsOffDefinition(classified, null);
   if (!definition.ok) throw new Error(`Mako refused the apps-off settings: ${definition.reason}`);
-  let command = code.buildAgentCommand({ cli: 'claude' }, classified, null, crypto.randomUUID(), false, definition, null);
+  return { command: code.buildAgentCommand({ cli: 'claude' }, classified, null, crypto.randomUUID(), false, definition, null), definition };
+}
+
+/** An ordinary Claude pane: { file, args, cwd, env }. */
+function claudePane(launch, at, base, service) {
+  const { command: line, definition } = claudeLine();
+  let command = line;
   if (launch.planted) {
     if (!command.includes(` ${connectorLaunch.STRICT_FLAG}`)) throw new Error('the planted break has no switch to take out');
     command = command.replace(` ${connectorLaunch.STRICT_FLAG}`, '');
@@ -308,14 +322,14 @@ async function appsPane(launch, at, base, service, program) {
   must('the choice', await pane.saveChoice({ repo: at.dir, apps: ['google-drive'], driveFolderLink: `https://drive.google.com/drive/folders/${FOLDER_ID}` }));
   const ready = must('the pane', await pane.prepare({ repo: at.dir, cols: 80, rows: 24 }, 'apps-pty1'));
   const args = ready.args.slice();
-  const place = args.indexOf('--settings') + 1;
-  const settings = JSON.parse(args[place]);
+  const settings = JSON.parse(args[args.indexOf('--settings') + 1]);
   if (launch.kind === 'guard') settings.allowedMcpServers.push(...['drive', 'other'].map((n) => ({ serverUrl: service.serverUrl(n) })));
   else plantFolder(ready.cwd, service);
   if (launch.planted === 'no-list-of-servers') delete settings.allowedMcpServers;
+  if (launch.planted === 'no-tool-limits') { settings.permissions.deny = []; args.splice(args.indexOf('--tools'), 2); }
   if (launch.planted === 'no-guard') settings.hooks = {};
   if (launch.planted === 'no-block') delete settings.hooks.PreToolUse[0].hooks[0].onFailure;
-  args[place] = JSON.stringify(settings);
+  args[args.indexOf('--settings') + 1] = JSON.stringify(settings);
   for (const [what, end] of [['guard', '-guard.js'], ['list', '.json']]) {
     if (launch.gone !== what) continue;
     const files = fs.readdirSync(pane.dirs.liveDir).filter((f) => f.endsWith(end));
@@ -325,6 +339,7 @@ async function appsPane(launch, at, base, service, program) {
   const tools = launch.kind === 'guard' ? [ON_LIST, OFF_LIST] : launch.planted ? Object.values(toolIn) : [];
   const extra = ['-p', '--output-format', 'stream-json', '--verbose', ...(tools.length ? ['--allowedTools', tools.join()] : []), ...(launch.mode ? ['--permission-mode', launch.mode] : [])];
   const env = buildPtyEnv({ baseEnv: base, fencedRole: false, videoScout: false, paneStatusEnv: {}, appsPane: true });
+  if (launch.mode === 'auto') delete env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB; // see the header
   return { file: ready.exe, args: [...extra, ...args], cwd: ready.cwd, env: WINDOWS ? env : { ...env, HOME: at.home, PATH: base.PATH }, log: path.join(pane.dirs.logsDir, 'apps-pty1.log') };
 }
 
@@ -336,13 +351,18 @@ function run(file, args, cwd, env) {
     const child = helpers.spawn(file, args, { cwd, env: clean, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     let timedOut = false;
-    let mode = null; // the permission mode Claude Code says it runs in (its first line, on the apps pane's launches)
+    // What Claude Code says of itself in its first line, on the apps pane's launches.
+    let mode = null;
+    let tools = [];
     let head = '';
     child.stdout.on('data', (d) => {
-      if (mode === null && head.length < 200000) { head += d; const m = /"permissionMode":"([A-Za-z]+)"/.exec(head); if (m) mode = m[1]; }
+      if (mode !== null || head.length > 200000) return;
+      head += d;
+      const line = head.split('\n').slice(0, -1).find((l) => l.startsWith('{') && l.includes('"subtype":"init"'));
+      if (line) { const said = JSON.parse(line); mode = String(said.permissionMode); tools = said.tools || []; }
     });
     for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { out = (out + d).slice(-2000); });
-    const done = (code) => { clearTimeout(timer); resolve({ code, timedOut, out, mode }); };
+    const done = (code) => { clearTimeout(timer); resolve({ code, timedOut, out, mode, tools }); };
     const timer = setTimeout(() => {
       timedOut = true;
       setTimeout(() => done(null), 3000); // a program it started may still hold its output open
@@ -388,6 +408,11 @@ function checksOf(launch, seen) {
   check('Claude Code asked for every tool and ended by itself', seen.code === 0 && seen.results.length === seen.calls.length && !seen.problems.length,
     `exit ${seen.code}, ${seen.results.length} of ${seen.calls.length} answered, ${seen.problems.join('; ')}`);
   if (launch.kind !== 'guard') {
+    if (launch.planted === 'no-tool-limits') {
+      // Claude Code's own list still gives Agent its old name.
+      for (const t of BUILT_IN) check(`with the tool limits taken out, it has ${t}`, seen.tools.includes(t) || (t === 'Agent' && seen.tools.includes('Task')), seen.tools.join(', '));
+      return checks;
+    }
     if (launch.planted) {
       for (const p of PLACES) check(`with the switch taken out, the ${p}'s server is reached`, asked(p), 'it was not');
       if (launch.kind === 'pane') check('and their tools run', PLACES.every(called), JSON.stringify(seen.servers));
@@ -396,7 +421,7 @@ function checksOf(launch, seen) {
     check('no server of the user, the project or a plugin is asked for anything', !reached.length, reached.join(', '));
     for (const p of PLACES) { const r = result(toolIn[p]); check(`the ${p}'s server has no tool here`, r.error && r.text.includes(NO_TOOL), r.text); }
     if (launch.kind === 'pane') return checks;
-    check('it is offered no tool but ToolSearch', seen.offered.every((t) => t === connectorLaunch.APPS_PANE_TOOLS), seen.offered.join(', '));
+    check('it has no tool but ToolSearch', seen.mode !== null && [...seen.offered, ...seen.tools].every((t) => t === connectorLaunch.APPS_PANE_TOOLS), [...seen.offered, ...seen.tools].join(', ') || 'Claude Code never said what it has');
     for (const t of BUILT_IN) { const r = result(t); check(`it has no ${t}, also when asked for it`, r.error && r.text.includes(NO_TOOL), r.text); }
     check('nothing outside its folder was made or changed', !seen.outside, 'something was');
     return checks;
@@ -409,8 +434,7 @@ function checksOf(launch, seen) {
     return checks;
   }
   const lookalike = result(ON_LIST);
-  // Mako's own env scrub makes Claude Code run in default mode; off Windows this check leaves it out.
-  if (launch.mode) check(`it ran in ${launch.mode} mode${seen.mode === launch.mode ? '' : ` (Claude Code made it "${seen.mode}")`}`, seen.mode === launch.mode || (WINDOWS && seen.mode === 'default'), `it ran in ${seen.mode}`);
+  check(`it ran in ${launch.mode} mode`, seen.mode === launch.mode, `it ran in ${seen.mode}`);
   // Refused by the hook, never by Claude Code's own question. A missing guard has only node's words.
   const why = launch.gone === 'guard' ? ['hook error', 'hook error'] : launch.gone === 'list' ? [LIST_MISSING, LIST_MISSING] : [NOT_THE_APP, NOT_LISTED];
   check('a server that borrows Google Drive\'s name is refused by the guard', lookalike.error && lookalike.text.includes('hook error') && lookalike.text.includes(why[0]), lookalike.text);
@@ -429,11 +453,17 @@ async function main() {
   const program = own >= 0 ? path.resolve(argv[own + 1]) : claudeProgram();
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mako-e2e-apps-')));
   let failed = 0;
+  let stopped = 0;
   try {
     process.stdout.write(`  Claude Code ${String(helpers.execFileSync(program, ['--version'], { env: cleanEnv(process.env, root, path.dirname(program)) })).trim()}\n`);
     for (const launch of LAUNCHES) {
       const started = Date.now();
-      const seen = await play(launch, program, root);
+      let seen;
+      try { seen = await play(launch, program, root); } catch (e) {
+        process.stdout.write(`  ✗ ${launch.id}: could not be played\n      ${e.stack}\n`);
+        failed++;
+        continue;
+      }
       const checks = checksOf(launch, seen);
       for (const c of checks) {
         process.stdout.write(`  ${c.ok ? '✓' : '✗'} ${c.label}${c.detail ? `\n      ${c.detail}` : ''}\n`);
@@ -441,6 +471,8 @@ async function main() {
       }
       if (checks.some((c) => !c.ok)) process.stdout.write(`    Claude Code's own output ended: ${ending(seen)}\n    the stand-in was also asked for: ${[...new Set(seen.other)].join(', ') || 'nothing else'}\n`);
       process.stdout.write(`    (${((Date.now() - started) / 1000).toFixed(1)} s)\n`);
+      // So the verdict is always printed before the workflow step's own limit.
+      if (seen.timedOut && ++stopped === 3) { process.stdout.write('  three launches had to be stopped: the rest is not tried\n'); break; }
     }
   } finally {
     if (keep) process.stdout.write(`kept: ${root}\n`);
@@ -457,4 +489,4 @@ if (require.main === module) {
   main().then((code) => process.exit(code), (e) => { process.stderr.write(`real-claude-apps crashed: ${e.stack}\n`); process.exit(1); });
 }
 
-module.exports = { answerFor, callsOf, checksOf, cleanEnv, mainLaunchCode, mcpAnswer, startService, toolResults, LAUNCHES, INSTALL, BUILT_IN, ON_LIST, OFF_LIST, PLACES, toolIn, NOT_THE_APP, NOT_LISTED, LIST_MISSING, NO_TOOL };
+module.exports = { answerFor, callsOf, checksOf, claudeLine, cleanEnv, mainLaunchCode, mcpAnswer, startService, toolResults, LAUNCHES, INSTALL, BUILT_IN, ON_LIST, OFF_LIST, PLACES, toolIn, NOT_THE_APP, NOT_LISTED, LIST_MISSING, NO_TOOL };
