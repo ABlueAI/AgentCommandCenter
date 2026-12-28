@@ -202,6 +202,8 @@ process.stdout.write('\nThe whole-log pane summary keeps node marks past the tai
     for (let s = 1; s <= 40; s += 1) {
       const pane = `p${rand(3)}`;
       recs.push(JSON.parse(rand(3) === 0 ? receiptRec(s, pane, ['unreadable', 'none'][rand(2)]) : stateRec(s, pane, states[rand(states.length)])));
+      const last = recs[recs.length - 1];
+      if (last.kind === 'state' && last.to === 'working' && rand(2)) last.from = ['stalled', 'waiting_for_reset'][rand(2)];
     }
     const f = createPaneFold();
     for (const r of recs) f.add(r);

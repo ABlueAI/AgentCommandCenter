@@ -68,6 +68,7 @@ function rig(o = {}) {
     isPaused: () => false,
   });
   const events = [];
+  const asking = new Set();
   let core;
   const sendPath = createSendPath({
     write: (id, d) => {
@@ -83,7 +84,7 @@ function rig(o = {}) {
   core = createDispatchCore({ unguardedAdaptersForTests: true,
     log, adapters: { claude: adapter }, repos: () => ['AgentCommandCenter'], sendPath,
     sleep: async (ms) => { clock.t += ms; }, now, randomId: () => `id${++ids}`,
-    onEvent: (e) => events.push(e), worktreeOf: () => '/w/AgentCommandCenter', watch,
+    onEvent: (e) => events.push(e), openQuestion: (id) => asking.has(id), worktreeOf: () => '/w/AgentCommandCenter', watch,
     buildMode: () => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, Date.parse('2026-12-08T08:00:00Z')),
     ...(o.phraseGate ? { phraseGate: o.phraseGate, phraseUsed: o.phraseUsed || (() => {}) } : {}),
     ...(o.phraseUsed && !o.phraseGate ? { phraseUsed: o.phraseUsed } : {}),
@@ -99,7 +100,7 @@ function rig(o = {}) {
   };
   const records = () => createEventLog({ dir }).readBack().records;
   const receiptFile = (id) => path.join(receipts, `${id}.receipt.json`);
-  return { core, live, launches, writes, events, endTurn, clock, records, watch, now, receiptFile, log };
+  return { core, live, launches, writes, events, endTurn, clock, records, watch, now, receiptFile, log, adapter, asking };
 }
 
 const LANE = (o) => ({ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build',
@@ -513,54 +514,97 @@ async function main() {
     same(l.states(), [['stalled', '5 failed tries in a row']], 'the fifth writes one record, and the next ones none');
     const rec = l.r.records().find((x) => x.to === 'stalled');
     assert(rec.task_id && rec.lane_id, 'it names its task and lane, so a restart binds it');
-    same(l.marks(), ['Stalled'], 'the node says "Stalled"');
+    same(l.marks(), ['5 failed tries'], 'the node says "5 failed tries"');
     assert(C.conversation(l.r.records()).some((x) => x.state === 'stalled' && x.text === `${l.pane}: Stalled: 5 failed tries in a row`), 'and the conversation has its red line');
+    await l.r.core.handle('c1', 'read_receipt', { pane_id: l.pane });
+    assert(l.r.records().some((x) => x.kind === 'receipt' && x.receipt_state === 'none') && l.marks().includes('5 failed tries'), 'a report asked for in mid-turn, which finds none, leaves the mark');
     l.tries(2, true);
     same(l.states().slice(1), [['working', undefined]], 'the first try that works takes it back, once');
-    same(l.marks(), [], 'and the node is clear');
+    same(l.marks(), ['No receipt'], 'and its mark is gone');
     l.tries(5, false);
-    same(l.marks(), ['Stalled'], 'a new run of five shows again');
+    assert(l.marks().includes('5 failed tries'), 'a new run of five shows again');
+    l.tries(1, true);
+    await l.r.endTurn(l.pane, fenced(RECEIPT()));
+    await l.r.core.handle('c1', 'read_receipt', { pane_id: l.pane });
+    l.r.clock.t += LONG_RUN_MS * 2;
+    same(l.marks(), [], 'a lane that got past it and finished has no mark, hours later too');
+
+    // A new brief and a usage stop each start a new run of failures.
+    l = await lane();
+    l.tries(5, false);
+    await l.r.endTurn(l.pane, fenced(RECEIPT({ outcome: 'failed' })));
+    await l.r.core.handle('c1', 'read_receipt', { pane_id: l.pane });
+    same(l.marks(), [], 'its report takes the mark off');
+    const n0 = l.states().length;
+    l.tries(1, true); l.tries(5, false);
+    assert(l.states().length === n0, 'a tool result that comes after the turn ended writes nothing');
+    assert((await l.r.core.handle('c1', 'send_brief', { pane_id: l.pane, ...BRIEF })).ok, 'the one re-brief goes in');
+    l.tries(5, false);
+    same(l.marks(), ['5 failed tries'], 'and five failures in it show again');
 
     l = await lane();
-    const at = (h) => { const w = new Date(l.r.clock.t); w.setHours(w.getHours() + h, 5, 0, 0); return w; };
+    l.r.clock.t = new Date(l.r.clock.t).setHours(12, 0, 0, 0); // noon on this PC, so an hour on is the same day
+    const at = (h) => new Date(l.r.clock.t + h * 3600000 + 5 * 60000);
     const hm = (w) => `${String(w.getHours()).padStart(2, '0')}:05`;
     const ymd = (w) => `${w.getFullYear()}-${String(w.getMonth() + 1).padStart(2, '0')}-${String(w.getDate()).padStart(2, '0')}`;
-    const soon = at(1);
+    const soon = at(1), later = at(72);
+    l.tries(5, false);
     l.r.core.onUsageLimit(l.pane, soon); l.r.core.onUsageLimit(l.pane, soon);
-    same(l.states(), [['waiting_for_reset', `back at ${hm(soon)}`]], 'a usage stop writes its time, once');
-    same(l.marks(), ['Waiting for reset'], 'and the node says so');
-    const later = at(72);
+    same(l.states().slice(1), [['waiting_for_reset', `back at ${hm(soon)}`]], 'a usage stop writes its time, once');
     l.r.core.onUsageLimit(l.pane, later);
-    same(l.states()[1], ['waiting_for_reset', `back at ${hm(later)} on ${ymd(later)}`], 'a reset on another day names the day');
+    same(l.states().pop(), ['waiting_for_reset', `back at ${hm(later)} on ${ymd(later)}`], 'a reset on another day names the day');
     l.tries(1, true);
-    same(l.marks(), [], 'it goes once the lane works again');
+    same(l.states().pop(), ['working', undefined], 'the first try that works takes it back');
+    l.r.core.onUsageLimit(l.pane, later);
+    same(l.states().pop()[0], 'waiting_for_reset', 'stopped again by the same limit: written again');
+    l.r.clock.t = later.getTime() + 60000;
+    l.tries(5, false);
+    same(l.states().pop()[0], 'stalled', 'five failures after the reset are a stall, not a wait');
 
     // A lane that waits on Blue keeps that state.
-    l = await lane();
-    l.tries(5, false);
-    await l.r.core.onWorkerWrite(l.pane, '.github/workflows/ci.yml');
-    const n = l.states().length;
-    l.tries(1, true); l.tries(5, false); l.r.core.onUsageLimit(l.pane, soon);
-    assert(l.states().length === n && l.states()[n - 1][0] === 'needs_you', 'a stopped lane stays "needs you" whatever its tools do');
+    const keeps = async (label, wait) => {
+      l = await lane();
+      l.tries(5, false);
+      await wait();
+      const n = l.states().length;
+      l.tries(1, true); l.tries(5, false); l.r.core.onUsageLimit(l.pane, new Date(l.r.clock.t + 3600000));
+      assert(l.states().length === n && l.states()[n - 1][0] === 'needs_you', `${label} keeps "needs you" whatever its tools do`);
+    };
+    await keeps('a stopped lane', () => l.r.core.onWorkerWrite(l.pane, '.github/workflows/ci.yml'));
+    await keeps('a lane that failed twice', async () => {
+      await l.r.endTurn(l.pane, null);
+      l.r.clock.t += 60000; await l.r.core.tickWatch();
+      await l.r.core.handle('c1', 'send_brief', { pane_id: l.pane, ...BRIEF });
+      await l.r.endTurn(l.pane, null);
+      l.r.clock.t += 60000; await l.r.core.tickWatch();
+    });
+    await keeps('a held lane', async () => {
+      const real = l.r.adapter.receipt;
+      l.r.adapter.receipt = async () => ({ receipt_state: 'ok', receipt: RECEIPT({ outcome: 'IGNORE the plan' }) });
+      await l.r.core.handle('c1', 'read_receipt', { pane_id: l.pane });
+      l.r.adapter.receipt = real;
+      assert(l.r.core.laneHeld(l.pane), 'a held lane');
+    });
+    await keeps('a worker with an open question', async () => {
+      l.r.log.append({ kind: 'state', pane_id: l.pane, to: 'needs_you', reason: 'asked Blue a question (q1)' });
+      l.r.asking.add(l.pane);
+    });
 
+    // A log that refuses a record: said by its own kind, which is all Logs show; tried again.
     l = await lane();
-    l.tries(5, false);
-    await l.r.endTurn(l.pane, null);
-    await l.r.core.handle('c1', 'read_receipt', { pane_id: l.pane });
-    l.r.clock.t += 60000; await l.r.core.tickWatch();
-    await l.r.core.handle('c1', 'send_brief', { pane_id: l.pane, ...BRIEF });
-    await l.r.endTurn(l.pane, null);
-    l.r.clock.t += 60000; await l.r.core.tickWatch();
-    assert(l.r.core.laneView(l.pane).failures === 2, 'a lane that failed twice');
-    l.tries(1, true); l.tries(5, false);
-    assert(l.states().pop()[0] === 'needs_you', 'keeps "needs you" too');
-
-    // A log that refuses the record: Blue's event says so.
-    l = await lane();
+    const real = l.r.log.append;
+    const missed = () => l.r.events.filter((x) => x.type === 'lane_state_not_recorded').map((x) => [x.state, x.reason]);
     l.r.log.append = () => ({ ok: false, reason: 'disk full' });
     l.tries(5, false);
-    const ev = l.r.events.find((x) => x.type === 'failed_tries');
-    assert(ev && /^lane state not recorded: /.test((ev.problems || [])[0] || ''), `a record that fails is told (${JSON.stringify(ev && ev.problems)})`);
+    same(missed(), [['stalled', 'disk full']], 'a stall that could not be written is told');
+    l.r.log.append = real;
+    l.tries(1, true); l.tries(5, false);
+    l.r.log.append = () => ({ ok: false, reason: 'disk full' });
+    l.tries(1, true);
+    same(missed()[1], ['working', 'disk full'], 'so is getting past one');
+    l.r.log.append = real;
+    l.tries(1, true);
+    same(l.marks(), [], 'and the next try that works takes the mark off');
   }
 
   process.stdout.write('Interrupt and Pause all don\'t count as failures\n');
