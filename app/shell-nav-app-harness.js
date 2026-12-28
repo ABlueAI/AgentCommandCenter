@@ -695,6 +695,37 @@ async function scenarioPauseAll() {
     await pressEnter('makoResumeAll');
     out.keyboardResumed = await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000)`);
     out.keyboardRefusals = (await run(`window.__t.log().split('not-blue-click').length`)) - refusalsBefore;
+    // Issue #1153: a pane that asked while it worked, then Blue's real keys in it. The question stays on
+    // its screen first (no Esc), then is gone, as when the command he allowed runs (one Esc).
+    const answerThenPause = async (screen) => {
+      win.webContents.send('pane-status-view', { paneId: waiting, state: 'working', reason: null });
+      win.webContents.send('pane-status-view', { paneId: waiting, state: 'attention', reason: null });
+      win.webContents.send('pty-data', { id: waiting, data: `\u001b[2J\u001b[H${screen.join('\r\n')}` });
+      await run(`window.__t.sleep(300)`);
+      win.focus();
+      win.webContents.focus();
+      await run(`terms.get(${JSON.stringify(waiting)}).term.focus()`);
+      ipc.writes = [];
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: '1' });
+      win.webContents.sendInputEvent({ type: 'char', keyCode: '1' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: '1' });
+      await run(`window.__t.sleep(200)`);
+      const typed = ipc.writes.slice();
+      ipc.writes = [];
+      await trustedClick('#makoPauseAll');
+      await run(`window.__t.waitFor(() => window.__t.shown('#makoPausedBanner'), 3000)`);
+      await run(`window.__t.sleep(100)`);
+      const escs = ipc.writes.slice();
+      await trustedClick('#makoResumeAll');
+      await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000)`);
+      return { typed, escs };
+    };
+    const clicksBefore = ipc.composerPause.length;
+    out.waiting = waiting;
+    out.stillAsking = await answerThenPause(['Do you want to proceed?', '❯ 1. Yes', '  2. No']);
+    out.ranOn = await answerThenPause(['● Bash(npm test)', '  ⎿  Running…']);
+    win.webContents.send('pane-status-view', { paneId: waiting, state: 'idle', reason: null });
+    ipc.composerPause.length = clicksBefore; // counted below for the clicks above only
     // S80 part 3: the clicks above were passed on; a pause the Composer makes shows the same banner, and
     // Blue's own click lifts it. A Composer that won't resume puts the banner back.
     out.composerClicks = ipc.composerPause.slice();

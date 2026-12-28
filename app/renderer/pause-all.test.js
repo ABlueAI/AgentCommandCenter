@@ -143,6 +143,71 @@ process.stdout.write('\nstatus tracking\n');
   eq(threw, 2, 'a missing write or pane list is refused');
 }
 
+// Issue #1153: Claude Code keeps reading "needs you" while a command Blue has just allowed runs.
+const { readPrompt } = require('./brain-stage.js');
+const QUESTION = ['Bash command', '  npm test', 'Do you want to proceed?', '❯ 1. Yes', '  2. Yes, and don\'t ask again for npm test', '  3. No, and tell Claude what to do differently (esc)', '', 'Esc to cancel · Tab to amend'];
+const RUNNING = ['● Bash(npm test)', '  ⎿  Running…', '────────', '❯', '────────', '  ? for shortcuts'];
+function asked(screen, o) {
+  const s = { writes: [], logs: [], notes: [], screen };
+  s.p = P.createPauseAll({
+    write: (id, data) => s.writes.push([id, data]), livePanes: () => ['pty1'], log: (l) => s.logs.push(l), notify: (t) => s.notes.push(t),
+    questionOpen: () => P.questionOnScreen(s.screen, readPrompt), ...(o || {}),
+  });
+  s.p.noteView({ paneId: 'pty1', state: 'working' });
+  s.p.noteView({ paneId: 'pty1', state: 'attention' });
+  return s;
+}
+const ONE = [['pty1', '\u001b']];
+process.stdout.write('\na command Blue allowed while the pane read "needs you" (issue #1153)\n');
+for (const [key, name] of [['1', 'the digit'], ['\r', 'Enter'], ['y', 'y']]) {
+  const s = asked(QUESTION);
+  s.p.noteInput('pty1', key);
+  s.screen = RUNNING;
+  s.p.noteView({ paneId: 'pty1', state: 'attention' }); // the heartbeat repeats it
+  const r = s.p.setPaused('t');
+  eq(s.writes, ONE, `answered with ${name}, it runs on: one Esc`);
+  eq([r.answered, r.waiting, r.untouched], [['pty1'], [], 0], 'and it isn\'t counted as waiting on Blue');
+  assert(s.logs.some((l) => l.includes('Esc requested for 1 working pane(s)') && l.includes('(pty1 still read "needs you", but ran on after your answer)')), 'Logs says why it got Esc');
+  s.p.setPaused(null); s.p.setPaused('t2');
+  eq(s.writes, ONE, 'a second Pause all, with nothing answered since, sends no second Esc');
+}
+{
+  const leaves = (label, s) => { const r = s.p.setPaused('t'); eq([s.writes, r.waiting], [[], ['pty1']], label); };
+  leaves('a question nobody answered is left alone, even when the screen shows none', asked(RUNNING));
+  let s = asked(QUESTION); s.p.noteInput('pty1', '\r');
+  leaves('a question still on the screen is left alone (a second one came up)', s);
+  s = asked(QUESTION); s.p.noteInput('pty1', '\u001b[B'); s.screen = RUNNING;
+  leaves('an arrow key is no answer', s);
+  s = asked(QUESTION); s.p.noteInput('pty1', '\u001b'); s.screen = RUNNING;
+  leaves('Esc is no answer', s);
+  s = asked(QUESTION); s.p.noteInput('pty1', '1'); s.p.noteInput('pty1', '\u001b'); s.screen = RUNNING;
+  leaves('allowed, then stopped by Blue\'s own Esc: no second Esc (it opens the rewind menu)', s);
+  s = asked(QUESTION); s.p.noteInput('pty1', '1'); s.screen = null;
+  leaves('a screen that can\'t be read is left alone', s);
+  s = asked(QUESTION, { questionOpen: () => { throw new Error('x'); } }); s.p.noteInput('pty1', '1');
+  leaves('a screen read that throws is left alone', s);
+  assert(s.logs.some((l) => l.includes('screen-failed')), 'and that is in Logs');
+  s = asked(QUESTION, { questionOpen: undefined }); s.p.noteInput('pty1', '1');
+  leaves('without a way to read the screen, as before', s);
+  s = asked(RUNNING);
+  s.p.noteView({ paneId: 'pty1', state: 'turn ended' }); s.p.noteView({ paneId: 'pty1', state: 'attention' }); s.p.noteInput('pty1', '1');
+  leaves('the reminder of a finished pane is no question, whatever Blue types there', s);
+  s = asked(QUESTION); s.p.noteInput('pty1', '1'); s.screen = RUNNING;
+  s.p.noteView({ paneId: 'pty1', state: 'working' }); s.p.noteView({ paneId: 'pty1', state: 'attention' });
+  leaves('an answer counts for its own question only', s);
+}
+{
+  const s = asked(QUESTION); s.p.noteInput('pty1', '1'); s.screen = RUNNING;
+  s.p.setPaused('t', { restored: true });
+  eq(s.writes, [], 'a restored pause still sends nothing');
+}
+{
+  const open = (lines) => P.questionOnScreen(lines, readPrompt);
+  eq([open(QUESTION), open(RUNNING), open(null), open([])], [true, false, true, false], 'a question, none, no lines to read, an empty screen');
+  assert(open(['Do you want to proceed?', '> 1. Yes', '  2. No']), 'a menu drawn with ">" (Windows) counts');
+  assert(open(['  2. Yes, and', '     wrapped', '  3. No', '', 'Esc to cancel · Tab to amend']), 'and so does the lower part of one in a low pane');
+}
+
 // S80 part 3: the Composer pauses with Blue's button (app/composer/pause-link.js answers).
 function composerSetup(answer, over) {
   const s = { writes: [], notes: [], logs: [], calls: [], shown: [] };
@@ -170,6 +235,14 @@ async function composerCases() {
     s.p.setPaused(null);
     await settle();
     eq(s.calls, [true, false], 'Resume all is passed on too');
+  }
+  {
+    const s = composerSetup(async (on) => ({ ok: true, handled: true, paused: on }), { questionOpen: () => false });
+    s.p.noteView({ paneId: 'lane1', state: 'attention' });
+    s.p.noteInput('lane1', '1');
+    s.p.setPaused('t');
+    await settle();
+    eq(s.writes, ESC2, 'issue #1153: a lane Blue has answered gets its Esc from here: the Composer leaves a lane that reads "needs you" alone');
   }
   {
     const s = composerSetup(async () => ({ ok: true, handled: false }));

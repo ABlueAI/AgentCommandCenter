@@ -694,7 +694,7 @@ async function openInAppTerminal(opts = {}) {
     term.loadAddon(webgl);
   } catch { /* no WebGL here — xterm keeps its DOM renderer */ }
   fit.fit();
-  if (!claudeVideoScout) term.onData((d) => ptyWriteChunked(id, d));
+  if (!claudeVideoScout) term.onData((d) => { ptyWriteChunked(id, d); if (pauseAll) pauseAll.noteInput(id, d); });
   // #510: the switch to auto mode for a High pane (created once main accepts the start, below). Blue's
   // own input in the pane stops it, so his keys win over Mako's: a key (onKey), and the inputs the
   // custom key handler and paste listeners below take before xterm sees them (Shift+Enter, Ctrl+V,
@@ -2558,6 +2558,7 @@ function startBrainStage() {
       onKeys: (id, keys) => {
         if (!terms.has(id)) return { ok: false, reason: 'pane-closed' };
         cc.ptyWrite(id, keys);
+        if (pauseAll) pauseAll.noteInput(id, keys);
         return { ok: true };
       },
       // S18: the finished card's Open PR. The PR on the pane's own branch, from the agent list's
@@ -2917,6 +2918,11 @@ async function boot() {
     ? window.ccPauseAll.createPauseAll({
         write: (paneId, data) => { stopModeSwitch(paneId); cc.ptyWrite(paneId, data); },
         livePanes: () => [...terms.keys()],
+        // Issue #1153: read only for a pane that reads "needs you" and that Blue has answered.
+        questionOpen: (paneId) => {
+          const t = terms.get(paneId);
+          return !t || window.ccPauseAll.questionOnScreen(brainScreenLines(t).lines, window.ccBrainStage.readPrompt);
+        },
         log: appendLog,
         notify: (text, ms) => { if (shell) shell.showNotice(text, ms); },
         composerPause: typeof cc.composerPauseSet === 'function' ? (on) => cc.composerPauseSet(on) : undefined,
