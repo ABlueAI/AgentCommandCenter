@@ -14,6 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 const F = require('./brain-format.js');
+const { brainPrefix } = require('./brain-recall.js');
 
 const NAME_DATE = /^(\d{4}-\d{2}-\d{2})/;
 
@@ -43,13 +44,13 @@ function noteDay(rel, text) {
   return null;
 }
 
-/** A source or `original:` value as the key it names: `[[a/b|alias]]` -> 'a/b'; a path keeps its folders; `.md` and a leading `./` dropped; '\' read as '/'; lower case, as Obsidian's links and Windows' file names ignore case. */
+/** A source or `original:` value as the key it names: `[[a/b|alias]]` -> 'a/b'; a path keeps its folders; `.md` and a leading `./` dropped; '\' read as '/'; lower case, as Obsidian's links and Windows' file names ignore case; an accent in one form (NFC), however it was typed or stored. */
 function targetKey(raw) {
   let s = String(raw || '').trim();
   const link = /^\[\[([^\]]+)\]\]$/.exec(s);
   if (link) s = link[1].split('|')[0].split('#')[0];
   s = s.trim().replace(/\\/g, '/').replace(/^\.\//, '');
-  s = s.toLowerCase();
+  s = s.normalize('NFC').toLowerCase();
   if (s.endsWith('.md')) s = s.slice(0, -3);
   return s;
 }
@@ -87,6 +88,8 @@ function brainTargets(brainDir) {
         const k = targetKey(part);
         if (k) (isBareName(part) ? names : paths).add(k);
       }
+      // A path may have a comma in it (`Work/Boat, engine.md`): the whole value names a note too.
+      if (fact.fields.source.includes(',') && !fact.fields.source.includes('[[')) paths.add(targetKey(fact.fields.source));
     }
   }
   return { paths, names };
@@ -95,37 +98,49 @@ function brainTargets(brainDir) {
 /**
  * Compare a vault with a brain. opts: { since: 'YYYY-MM-DD' }. A note dated before `since` is out of
  * the window; an undated note is always in it (never dropped for lack of a date). Returns
- * { since, inWindow, accounted, missing, undated, unreadable, outOfWindow, missingNotes: [rel] }.
+ * { since, inWindow, accounted, missing, undated, unreadable, outOfWindow, olderChanged, missingNotes: [rel], olderChangedNotes: [rel] }.
+ * `olderChangedNotes` are notes dated before the window whose file changed since its first day and
+ * that nothing cites: named, but not missing, since a sync or a fresh copy changes a file's time too.
+ * With the brain inside the vault (Brain/ beside Blue's notes), the pass's own notes there are its
+ * output, not its input; a loose page there (checkNote 'loose': Blue's own) is a vault note like any
+ * other, as in brain-recall.js's plainCandidates.
  * `unreadable` counts the notes in the window that couldn't be read as text (a link, over 1 MB, not
  * UTF-8, a read error); they are still checked by name.
- * Throws when either folder can't be read.
+ * Throws when either folder can't be read, or the brain folder is the vault or holds it.
  */
 function checkCoverage(vaultDir, brainDir, opts) {
   const since = opts && opts.since;
   if (!F.isRealDate(since)) throw new Error(`not a date: ${since}`);
   for (const d of [vaultDir, brainDir]) if (!fs.statSync(d).isDirectory()) throw new Error('not a folder');
-  // A brain kept inside the vault (Brain/ beside Blue's notes) is the pass's output, not its input.
-  const brainAbs = path.resolve(brainDir);
-  const insideBrain = (rel) => { const r = path.relative(brainAbs, path.resolve(vaultDir, ...rel.split('/'))); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
-  const notes = F.listNotes(vaultDir).filter((rel) => !insideBrain(rel));
+  const prefix = brainPrefix(vaultDir, brainDir);
+  const passNote = (rel) => {
+    if (prefix === null || !(process.platform === 'win32' ? rel.toLowerCase() : rel).startsWith(prefix)) return false;
+    const r = F.readNoteResult(vaultDir, rel);
+    return F.checkNote(rel.slice(prefix.length), r.text, r.failure).status !== 'loose';
+  };
+  const notes = F.listNotes(vaultDir).filter((rel) => !passNote(rel));
   const byName = new Map();
   for (const rel of notes) {
     const base = targetKey(rel.split('/').pop());
     byName.set(base, (byName.get(base) || 0) + 1);
   }
   const targets = brainTargets(brainDir);
-  const out = { since, inWindow: 0, accounted: 0, missing: 0, undated: 0, unreadable: 0, outOfWindow: 0, missingNotes: [] };
+  const out = { since, inWindow: 0, accounted: 0, missing: 0, undated: 0, unreadable: 0, outOfWindow: 0, olderChanged: 0, missingNotes: [], olderChangedNotes: [] };
   for (const rel of notes) {
     const r = F.readNoteResult(vaultDir, rel);
     const day = noteDay(rel, r.text);
-    if (day && day < since) { out.outOfWindow += 1; continue; }
-    out.inWindow += 1;
-    if (!day) out.undated += 1;
-    if (typeof r.text !== 'string') out.unreadable += 1;
     const full = targetKey(rel);
     const base = targetKey(rel.split('/').pop());
     // A bare link names a note only when no other vault note shares its name; a path always does.
     const found = targets.paths.has(full) || (byName.get(base) === 1 && targets.names.has(base));
+    if (day && day < since) {
+      out.outOfWindow += 1;
+      if (!found && fs.lstatSync(path.join(vaultDir, ...rel.split('/'))).mtime.toISOString().slice(0, 10) >= since) { out.olderChanged += 1; out.olderChangedNotes.push(rel); }
+      continue;
+    }
+    out.inWindow += 1;
+    if (!day) out.undated += 1;
+    if (typeof r.text !== 'string') out.unreadable += 1;
     if (found) out.accounted += 1;
     else { out.missing += 1; out.missingNotes.push(rel); }
   }

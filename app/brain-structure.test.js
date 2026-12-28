@@ -375,6 +375,37 @@ try {
   fs.cpSync(full, path.join(inner, 'Brain'), { recursive: true });
   const ic = C.checkCoverage(inner, path.join(inner, 'Brain'), { since: '2026-09-01' });
   assert(ic.inWindow === 29 && ic.missing === 0, 'a brain folder inside the vault is left out of the vault\'s notes');
+  // Worker D's last look on #988 (2026-12-28): a page of Blue's own in a brain folder inside the vault is a vault note too.
+  write(inner, 'Brain/2026-12-20 idea.md', 'A made-up idea.\n');
+  const mine = C.checkCoverage(inner, path.join(inner, 'Brain'), { since: '2026-09-01' });
+  assert(mine.inWindow === 30 && JSON.stringify(mine.missingNotes) === JSON.stringify(['Brain/2026-12-20 idea.md']), 'a page of Blue\'s own inside the brain folder is named as missing until the brain cites it');
+  write(inner, 'Brain/Archive/Boat/Idea.md', note({ title: 'Idea', type: 'brain-note', tier: 'archive', topic: 'Boat' }, '- [fact] Made-up (source: [[2026-12-20 idea]]; valid_at: 2026-12-20; trust: notes)'));
+  assert(C.checkCoverage(inner, path.join(inner, 'Brain'), { since: '2026-09-01' }).missing === 0, 'and is accounted for once a brain note cites it');
+  assert(C.checkCoverage(VAULT, own, { since: '2026-09-01' }).inWindow === 29, 'a brain folder outside the vault adds no notes to the vault');
+  // A wrong folder is refused, never "missing 0".
+  const same = cli(check.main, [BRAIN, '--vault', BRAIN]);
+  assert(same.code === 2 && same.out === '' && same.err.includes('the brain folder is the vault itself'), '--vault set to the brain folder itself exits 2 and says why');
+  const within = cli(check.main, [inner, '--vault', path.join(inner, 'Daily')]);
+  assert(within.code === 2 && within.out === '' && within.err.includes('the vault is inside the brain folder'), 'a vault inside the brain folder exits 2 and says why');
+  // An older note changed since the window's first day is named, but is not a failure.
+  const aged = fs.mkdtempSync(path.join(tmp, 'aged-'));
+  const stamp = (rel, day) => { write(aged, rel, 'Made-up.\n'); fs.utimesSync(path.join(aged, rel), new Date(`${day}T12:00:00Z`), new Date(`${day}T12:00:00Z`)); };
+  stamp('2026-01-05 kept.md', '2026-01-05'); stamp('2026-01-06 edited.md', '2026-12-20'); stamp('2026-01-07 cited.md', '2026-12-20');
+  const agedB = fs.mkdtempSync(path.join(tmp, 'agedbrain-'));
+  write(agedB, 'Archive/Boat/Boat.md', note({ title: 'Boat', type: 'brain-note', tier: 'archive', topic: 'Boat' }, '- [fact] Made-up (source: [[2026-01-07 cited]]; valid_at: 2026-01-07; trust: notes)'));
+  const ag = C.checkCoverage(aged, agedB, { since: '2026-09-24' });
+  assert(ag.outOfWindow === 3 && ag.missing === 0 && JSON.stringify(ag.olderChangedNotes) === JSON.stringify(['2026-01-06 edited.md']), 'an older note whose file changed since, and that nothing cites, is named apart');
+  const agc = cli(check.main, [agedB, '--vault', aged, '--since', '2026-09-24']);
+  assert(agc.code === 0 && agc.out.includes('3 older left out, 1 of them changed since') && agc.out.includes('older, changed since 2026-09-24 (not a failure): 2026-01-06 edited.md'), 'the command lists it and still exits 0');
+  const agj = JSON.parse(cli(check.main, [agedB, '--vault', aged, '--since', '2026-09-24', '--json']).out);
+  assert(agj.vault.olderChanged === 1 && agj.vault.olderChangedNotes.length === 1, '--json carries it too');
+  // A comma in a path, and an accent stored as one character or as two, still find their note.
+  const odd = fs.mkdtempSync(path.join(tmp, 'odd-'));
+  write(odd, 'Work/Boat, engine.md', 'Made-up.\n');
+  write(odd, 'Work/Cafe\u0301.md', 'Made-up.\n');
+  const oddB = fs.mkdtempSync(path.join(tmp, 'oddbrain-'));
+  write(oddB, 'Archive/Boat/Boat.md', note({ title: 'Boat', type: 'brain-note', tier: 'archive', topic: 'Boat' }, '- [fact] Made-up (source: Work/Boat, engine.md; valid_at: 2026-12-01; trust: notes)\n- [fact] Made-up (source: [[Caf\u00e9]]; valid_at: 2026-12-01; trust: notes)'));
+  assert(C.checkCoverage(odd, oddB, { since: '2026-09-24' }).missing === 0, 'a source path with a comma in it, and an accent stored another way, account for their notes');
   // A vault note that can't be read as text is still checked by name, and counted as unreadable.
   const badV = fs.mkdtempSync(path.join(tmp, 'bad-'));
   fs.writeFileSync(path.join(badV, 'Broken.md'), Buffer.from([0xff, 0xfe, 0x00]));
@@ -409,6 +440,7 @@ try {
 
   process.stdout.write('\nthe format note\n');
   const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'BRAIN-FORMAT.md'), 'utf8');
+  assert(/## What S89 still needs after this[\s\S]*--vault/.test(doc), "the pass's to-do list asks for the vault check");
   for (const word of [...F.TRUST_TIERS, ...F.UNFILED_REASONS, ...F.READ_FAILURES, 'valid_at', 'invalid_at', 'Brain/Core/', 'Brain/Archive/<topic>/', 'Brain/Unfiled/', 'original:', '--vault']) {
     assert(doc.includes(word), `docs/BRAIN-FORMAT.md names ${word}`);
   }

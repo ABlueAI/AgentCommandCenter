@@ -185,18 +185,25 @@ several sources split by commas), or an Unfiled note names it in `original:`. Na
 matched in any case, as Obsidian's links and Windows' file names are. A bare link names a note only
 when no other vault note shares its name; a path (with its folder, or `name.md` for a note at the
 vault's top) always does, so one note can't hide another's absence. Only a `brain-note` counts: a page Blue kept in the
-brain folder himself accounts for nothing. A brain folder kept inside the
-vault is left out of the vault's notes. A note that can't be read as text is still checked by its
+brain folder himself accounts for nothing. When the brain folder is inside the vault, the pass's own notes
+there are left out of the vault's notes, but such a page of his is a vault note like any other, and is
+listed until the brain cites it. A vault folder that is the brain folder, or is inside it, is refused (exit 2). A note that can't be read as text is still checked by its
 name and counted as unreadable. A note's day is the date its file name starts with, else its front matter's `date` or
 `created`; a note with neither stays in the window (counted as undated), never left out for lack
-of a date. Each note not accounted for is listed as `missing: <path>`, with the counts (in the
-window, accounted, missing, undated, unreadable, older ones left out), never a note's text, and the run exits
-1. `--counts` and `--json` work as above.
+of a date. An older note that nothing cites, but whose file changed since the window's first day, is listed as
+`older, changed since <date> (not a failure): <path>`: a sync or a fresh copy changes a file's time too, so it doesn't fail the run. Each note not accounted for is listed as `missing: <path>`, with the counts (in the
+window, accounted, missing, undated, unreadable, older ones left out and how many of those changed since), never a note's text, and the run
+exits 1. `--counts` and `--json` work as above.
+
+`<vault folder>` is the folder the pass sorted, never a wider one: the check prints the path of every
+note it finds missing. Which of Blue's notes the pass covers is his to say (D-142). On the whole vault it would also
+list Mako's own files under `Mako/` as missing.
 
 ## What S89 still needs after this
 
 - The pass itself over Blue's vault (on his PC, after S48 and checklist step 56), writing notes in
-  this format, with the checker's counts in its PR.
+  this format, with the checker's counts in its PR, and the vault check's (`scripts/brain-check.js <brain folder>
+  --vault <the folder it sorted> --counts`), which must say `missing 0`.
 - A sample of 20 facts, each with a source and dates: `scripts/brain-sample.js --counts`, its one line with
   the seed, in the pass's PR (the checker's report covers every fact).
 - Blue's word that the topics read right (checklist step 108).

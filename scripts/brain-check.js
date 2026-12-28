@@ -10,7 +10,8 @@
 // or a fact is incomplete, 2 when the folder can't be read or the arguments are wrong.
 // --vault also compares the vault with the brain (lib/brain-coverage.js): every vault note from
 // --since on (default: 3 months before --today, which defaults to today in UTC) that no brain note
-// cites or names in `original:` is listed as "missing: <path>", and the run exits 1.
+// cites or names in `original:` is listed as "missing: <path>", and the run exits 1. An older note
+// that nothing cites but whose file changed since is listed too, and is not a failure.
 
 const path = require('path');
 const { checkBrain, isRealDate } = require('./lib/brain-format.js');
@@ -18,23 +19,24 @@ const { checkCoverage, monthsBefore } = require('./lib/brain-coverage.js');
 
 function report(r, opts, cov) {
   const counts = { read: r.read, filed: r.filed, unfiled: r.unfiled, loose: r.loose, facts: r.facts, incompleteFacts: r.incompleteFacts, coreBytes: r.coreBytes };
-  const vaultCounts = cov && { since: cov.since, inWindow: cov.inWindow, accounted: cov.accounted, missing: cov.missing, undated: cov.undated, unreadable: cov.unreadable, outOfWindow: cov.outOfWindow };
+  const vaultCounts = cov && { since: cov.since, inWindow: cov.inWindow, accounted: cov.accounted, missing: cov.missing, undated: cov.undated, unreadable: cov.unreadable, outOfWindow: cov.outOfWindow, olderChanged: cov.olderChanged };
   if (opts.json) {
     const out = opts.counts ? counts : Object.assign({}, counts, {
       unfiledNotes: r.notes.filter((n) => n.status === 'unfiled').map((n) => ({ path: n.rel, reason: n.reason })),
       looseNotes: r.notes.filter((n) => n.status === 'loose').map((n) => n.rel),
       incomplete: r.notes.flatMap((n) => n.factProblems.map((p) => ({ path: n.rel, line: p.line, problems: p.problems }))),
     });
-    if (cov) out.vault = opts.counts ? vaultCounts : Object.assign({}, vaultCounts, { missingNotes: cov.missingNotes });
+    if (cov) out.vault = opts.counts ? vaultCounts : Object.assign({}, vaultCounts, { missingNotes: cov.missingNotes, olderChangedNotes: cov.olderChangedNotes });
     return `${JSON.stringify(out, null, 2)}\n`;
   }
   const lines = [`read ${r.read}, filed ${r.filed}, unfiled ${r.unfiled}, loose ${r.loose}; facts ${r.facts}, incomplete ${r.incompleteFacts}; core ${r.coreBytes} bytes`];
-  if (cov) lines.push(`vault since ${cov.since}: ${cov.inWindow} notes, accounted ${cov.accounted}, missing ${cov.missing} (undated ${cov.undated}, unreadable ${cov.unreadable}; ${cov.outOfWindow} older left out)`);
+  if (cov) lines.push(`vault since ${cov.since}: ${cov.inWindow} notes, accounted ${cov.accounted}, missing ${cov.missing} (undated ${cov.undated}, unreadable ${cov.unreadable}; ${cov.outOfWindow} older left out, ${cov.olderChanged} of them changed since and cited by nothing)`);
   if (!opts.counts) {
     for (const n of r.notes) if (n.status === 'unfiled') lines.push(`unfiled: ${n.reason}  ${n.rel}`);
     for (const n of r.notes) if (n.status === 'loose') lines.push(`loose (not a brain note, outside Core, Archive and Unfiled): ${n.rel}`);
     for (const n of r.notes) for (const p of n.factProblems) lines.push(`fact: ${p.problems.join(', ')}  ${n.rel}:${p.line}`);
     if (cov) for (const rel of cov.missingNotes) lines.push(`missing: ${rel}`);
+    if (cov) for (const rel of cov.olderChangedNotes) lines.push(`older, changed since ${cov.since} (not a failure): ${rel}`);
   }
   return `${lines.join('\n')}\n`;
 }
