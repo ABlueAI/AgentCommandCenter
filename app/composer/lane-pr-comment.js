@@ -36,7 +36,7 @@ const REASONS = Object.freeze({
   no_receipt: 'the lane has no readable receipt',
   no_comment: 'the receipt asks for no comment',
   codex_handle: 'the text holds Codex\'s handle, which Mako never writes on GitHub',
-  coded_text: 'the text holds characters written in code, which GitHub would show as others',
+  coded_text: 'the text holds characters written in code, or tags inside tags, which GitHub would show otherwise',
   security_details: 'the text repeats the details of a finding marked as security',
   too_long: 'the text is too long for one comment',
   not_masked: 'the text could not be checked for secrets',
@@ -49,13 +49,27 @@ const visible = (t) => stripHidden(String(t)).text.replace(/[\p{Default_Ignorabl
 // Numeric references, and the named ones that stand for an at-sign or for nothing.
 const CODED = /&(?:#\d+|#x[0-9a-f]+|(?:commat|ZeroWidthSpace|shy|zwn?j|[lr]rm|NoBreak|Negative\w*Space|Invisible\w+|ApplyFunction|af|ic|it);|shy\b)/i;
 
-const noTags = (t) => t.replace(/<!--[^]*?-->|<[^<>]*>/g, '');
+// The text as written, then without its tags, again and again until nothing changes: taking one tag out
+// can leave another. Every step is kept, since GitHub shows some of what looks like a tag as text, and a
+// later step may drop words an earlier one still had. Null when tags are nested too deep to check.
+const DEEPEST = 10;
+function tagSteps(t) {
+  const steps = [t];
+  let text = t;
+  for (let i = 0; i < DEEPEST; i++) {
+    text = text.replace(/<!--[^]*?-->|<[^<>]*>/g, '');
+    if (text === steps[steps.length - 1]) return steps;
+    steps.push(text);
+  }
+  return null;
+}
 
-// The text as written, without its tags, and without only their brackets: what looks like a tag may be
+// Every step without its tags, and without only their brackets: what looks like a tag may be
 // shown as text, and a handle inside a real one is still in the comment GitHub hands on.
 function holdsHandle(text) {
   const t = visible(text).normalize('NFKC').replace(/[\\*`~]/g, '');
-  return [t, noTags(t), t.replace(/[<>]/g, '')].some((x) => /@[\w-]*codex/i.test(x));
+  const steps = tagSteps(t);
+  return steps === null || [...steps, t.replace(/[<>]/g, '')].some((x) => /@[\w-]*codex/i.test(x));
 }
 
 const flat = (t) => ` ${visible(t).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
@@ -92,13 +106,16 @@ function buildComment(receipt) {
   }
   const body = visible(out.join('\n\n'));
   if (body.trim() === '') return no('no_comment', null, security);
-  if (CODED.test(body)) return no('coded_text', null, security);
+  if (CODED.test(body) || tagSteps(body) === null) return no('coded_text', null, security);
   if (holdsHandle(body)) return no('codex_handle', null, security);
-  // As written, and as GitHub shows it: without tags and named references.
-  const shown = (t) => [flat(t), flat(noTags(t).replace(/&[a-z]\w*;/gi, ' '))];
+  // As written, and at every step without tags and named references.
+  const forms = (t) => { const steps = tagSteps(t); return steps && [steps[0], ...steps.map((x) => x.replace(/&[a-z]\w*;/gi, ' '))]; };
   const repeated = (f) => {
-    const open = shown([...free, ...security.filter((o) => o !== f).map((o) => o.title)].join('\n'));
-    return shown(f.detail).some((d) => d.trim() !== '') && [...pieces(f.detail), ...pieces(noTags(f.detail).replace(/&[a-z]\w*;/gi, ' '))].some((p) => open.some((o) => o.includes(p)));
+    const open = forms([...free, ...security.filter((o) => o !== f).map((o) => o.title)].join('\n'));
+    const detail = forms(f.detail);
+    if (open === null || detail === null) return true; // it can't be compared
+    const shown = open.map(flat);
+    return detail.some((d) => flat(d).trim() !== '') && detail.flatMap(pieces).some((p) => shown.some((o) => o.includes(p)));
   };
   if (security.some((f) => f.detail !== null && repeated(f))) return no('security_details', null, security);
   if (body.length > MAX_BODY) return no('too_long', null, security);

@@ -79,7 +79,7 @@ async function main() {
   }
 
   process.stdout.write('Codex\'s handle\n');
-  for (const t of [HANDLE, `please ${HANDLE} review`, HANDLE.toUpperCase(), `@\u200bcodex`, '\uFF20codex', '\\@codex', '@co\u00addex', '@\u206acodex', '@<!-- x -->codex', '@<b>codex</b>', '@**codex**', `<${HANDLE}>`, `<${HANDLE} review>`, `a < b, ask ${HANDLE} to check, c > d`, `<!-- ${HANDLE} -->`, `<a title="${HANDLE}">x</a>`, '@~~codex~~', '@chatgpt-codex-connector']) {
+  for (const t of [HANDLE, `please ${HANDLE} review`, HANDLE.toUpperCase(), `@\u200bcodex`, '\uFF20codex', '\\@codex', '@co\u00addex', '@\u206acodex', '@<!-- x -->codex', '@<b>codex</b>', '@**codex**', `<${HANDLE}>`, `<${HANDLE} review>`, `a < b, ask ${HANDLE} to check, c > d`, `<!-- ${HANDLE} -->`, `<a title="${HANDLE}">x</a>`, '@~~codex~~', '@chatgpt-codex-connector', '<@co<b></b>dex>', '@co<<i>b>dex', '@co<!<!-- x -->-- y -->dex']) {
     const r = rig();
     const x = await r.post({ text: `Note: ${t} here.` });
     assert(x.code === 'codex_handle' && r.sends.length === 0, `refused: ${JSON.stringify(t)}`);
@@ -116,6 +116,14 @@ async function main() {
       assert(sec(detail, text) === 'security_details', `found ${what}`);
     }
     for (const t of ['The token is <b></b>written to a file', 'The token is <!-- x -->written to a file', 'The token&nbsp;is written to a file']) assert(sec('The token is written to a file.', t) === 'security_details', `found behind markup: ${t}`);
+    for (const t of ['<The token is <b></b>written to a file>', 'The token is <<i>b>written to a file']) assert(sec('The token is written to a file.', t) === 'security_details', `found with one tag inside another: ${t}`);
+    assert(sec('<The token is <b></b>written to a file>', 'The token is written to a file') === 'security_details', 'found when the detail has the nested tags');
+    const deep = (n) => `${'<'.repeat(n)}b${'>'.repeat(n)}`;
+    assert(buildComment(receipt({ text: `x ${deep(9)} y` })).ok && buildComment(receipt({ text: `x ${deep(11)} y` })).code === 'coded_text', 'tags nested too deep to check are refused');
+    assert(sec(`see ${deep(11)} there`, 'One finding.') === 'security_details', 'a detail nested too deep to compare is refused');
+    const began = Date.now();
+    buildComment(receipt({ text: '<'.repeat(3000) + '>'.repeat(3000), findings: Array.from({ length: 30 }, () => ({ ...FOUND, detail: '<!--'.repeat(500) })) }));
+    assert(Date.now() - began < 2000, 'brackets by the thousand are answered quickly');
     assert(buildComment(receipt({ findings: [FOUND, { ...FOUND, title: 'Read it with type %TEMP%\\token.txt and reuse it', detail: undefined }] })).code === 'security_details', 'found in another security finding\'s title');
     assert(sec('see it\nabcdef ghij', 'x abcdef ghij y') === undefined, 'a line of 11 alone is not looked for');
     assert(sec(FOUND.title, 'One finding.') === undefined, 'a detail that says what the title says is fine: the title is public');
