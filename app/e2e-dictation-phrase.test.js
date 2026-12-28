@@ -32,6 +32,14 @@ assert(/^model not downloaded: /.test(D.describeFailure('speech model failed to 
 assert(/^model not downloaded: /.test(D.describeFailure('speech model failed to initialize (wasm: Could not locate file: "https://huggingface.co/x".)')), 'so is a missing file');
 assert(/^model did not start: /.test(D.describeFailure('speech model failed to initialize (wasm: no available backend found)')), 'a model that downloaded but did not start is not called a download failure');
 assert(D.describeFailure('No speech was recognized. Try again.') === 'No speech was recognized. Try again.', 'Mako\'s other errors keep their own words');
+assert(/^model did not start: /.test(D.describeFailure('speech model failed to initialize (wasm: no available backend found. ERR: [wasm] TypeError: Failed to fetch dynamically imported module: file:///x)')), 'a missing local file is not called a download failure');
+assert(/^model not downloaded: stalled; .*43%/.test(D.describeStall({ why: 'timeout', crashed: false, last: 'loading — downloading encoder_model.onnx — 43%' })), 'a download that stalls is named as one, with how far it got');
+assert(/^the page crashed/.test(D.describeStall({ why: 'x', crashed: true, last: null })), 'a crashed page is named as a crash');
+assert(/^timeout; .*transcribing/.test(D.describeStall({ why: 'timeout', crashed: false, last: 'transcribing — Whisper' })), 'a slow transcription is not called a download failure');
+
+process.stdout.write('\nthe Logs check\n');
+assert(D.holdsWords(`[stt] x\n${D.PHRASE}`, D.PHRASE) && D.holdsWords('said: read the evening summary', D.PHRASE), 'the whole phrase, or four words of it, is found');
+assert(!D.holdsWords('[stt] dictation requested, the brain tab', D.PHRASE) && !D.holdsWords('anything', ''), 'a word or two is not a leak');
 
 process.stdout.write('\nthe recording\n');
 function wav(seconds, level, rate = 24000) {
@@ -97,8 +105,11 @@ const steps = ci.slice(ci.indexOf('\n  e2e:'), ci.indexOf('\n  pester:')).split(
 const at = (re) => steps.findIndex((s) => re.test(s));
 const run = at(/run: node e2e\/dictation-phrase\.js --artifacts e2e-artifacts --model-cache /);
 assert(run > at(/first-window-smoke\.js --apps-pane/) && at(/first-window-smoke\.js --apps-pane/) > 0, 'CI\'s Windows e2e job runs it, right after the first-window steps');
-assert(/timeout-minutes: \d+/.test(steps[run]) && !/\n        if:/.test(steps[run]), 'with its own time limit, on every run');
-assert(/uses: actions\/cache@[0-9a-f]{40} # v/.test(steps[run - 1]) && /mako-speech-model$/m.test(steps[run - 1]), 'the step before it brings back the saved speech model');
+const limit = Number((steps[run].match(/timeout-minutes: (\d+)/) || [])[1]);
+assert(D.recordingScenario('x').timeoutMs + D.dictationScenario('x', null).timeoutMs <= (limit - 2) * 60000, 'the script gives up, with its reason, at least 2 minutes before CI would cut it off');
+assert(limit > 0 && !/\n        if:/.test(steps[run]), 'with its own time limit, on every run');
+assert(/uses: actions\/cache\/restore@[0-9a-f]{40} # v/.test(steps[run - 1]) && /mako-speech-model$/m.test(steps[run - 1]), 'the step before it brings back the saved speech model');
+assert(/uses: actions\/cache\/save@[0-9a-f]{40} # v/.test(steps[run + 1]) && !/always\(\)|failure\(\)/.test(steps[run + 1]), 'the step after it saves the model, only when the dictation passed');
 
 process.stdout.write(`\ne2e-dictation-phrase: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

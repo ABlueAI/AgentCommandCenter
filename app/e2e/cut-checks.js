@@ -226,6 +226,8 @@ function createContext(id, root, opts) {
       // A scenario that draws the shark asks for Chromium's software WebGL (isolated-profile.js).
       if (lo.softwareGl) env.MAKO_E2E_SOFTWARE_GL = '1'; else delete env.MAKO_E2E_SOFTWARE_GL;
       if (lo.fakeMedia) env.MAKO_E2E_FAKE_MEDIA = '1'; else delete env.MAKO_E2E_FAKE_MEDIA;
+      // A recording the fake microphone plays once (isolated-profile.js), only for the launch that asks.
+      if (lo.fakeAudio) env.MAKO_E2E_FAKE_AUDIO = lo.fakeAudio; else delete env.MAKO_E2E_FAKE_AUDIO;
       if (claudeLog) env.MAKO_E2E_CLAUDE_LOG = claudeLog; else delete env.MAKO_E2E_CLAUDE_LOG;
       // A scenario may answer GitHub's closed-PR listing from its own fixture file (lo.githubPulls,
       // isolated-profile.js); without it every api.github.com read is refused.
