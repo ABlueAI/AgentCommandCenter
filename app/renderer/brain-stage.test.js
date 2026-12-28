@@ -661,7 +661,7 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     // the error colour and keeps the last good numbers.
     stage.setRight(withRunner(good));
     const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
-    assert(/runner: \{ ok: false, at: null, reason \}(?: \}\);|,\n\s*ready: \{ ok: false, at: null, total: 0, items: \[\], reason \} \}\);)/.test(appSrc), 'app.js\'s refusal carries the Runner line\'s failure');
+    assert(/runner: \{ ok: false, at: null, reason \},\s*ready: \{ ok: false, at: null, total: 0, items: \[\], reason \} \}\);/.test(appSrc), 'app.js\'s refusal carries the Runner line\'s failure');
     const refusedShape = (reason) => ({ ok: true, brief: { state: 'error', reason, detail: '' }, merges: { ok: false, reason, total: 0, items: [], sources: {} }, runner: { ok: false, at: null, reason } });
     eq(stage.setRight(refusedShape('read-failed: TypeError')), true, 'app.js\'s refusal is a valid answer');
     assert(/^GitHub: not read \(read-failed: TypeError\); last read /.test(runnerLine('source').textContent) && runnerLine('source').className.includes('mk-shark-error'), 'and the Runner line shows the failure in red');
