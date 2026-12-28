@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createEventLog, LOG_FILE, PROBLEM } = require('./event-log');
+const { REFUSAL_CODES } = require('./contracts');
 const { laneMetrics } = require('./lane-metrics');
 
 let passed = 0, failed = 0;
@@ -35,7 +36,8 @@ const intent = (action, lane, o) => ({ kind: 'intent', action, task_id: 'task-a'
 const state = (lane, pane, to, reason, o) => ({ kind: 'state', task_id: 'task-a', lane_id: lane, pane_id: pane, to, ...(reason ? { reason } : {}), ...o });
 const work = { v: 1, outcome: 'done', files_changed: ['app/x.js'], tests: [], open_questions: [], claims: [] };
 const receipt = (pane, o) => ({ kind: 'receipt', pane_id: pane, receipt_state: 'ok', receipt: work, ...o });
-const refused = (code, message, o) => ({ kind: 'refusal', tool: 'start_pane', code, message, ...o });
+// The message as dispatch-server.js writes it: the code's own words, then the detail.
+const refused = (code, detail, o) => ({ kind: 'refusal', tool: 'start_pane', code, message: `${REFUSAL_CODES[code]} (${detail})`, ...o });
 const has = (m, text) => m.lines.some((l) => l.includes(text));
 
 process.stdout.write('Time per task\n');
@@ -43,12 +45,12 @@ process.stdout.write('Time per task\n');
   const m = metrics([[0, intent('start', 'one')], [0, state('one', 'p1', 'starting')], [5, intent('start', 'two')], [5, state('two', 'p2', 'starting')],
     [30, receipt('p1')], [75, receipt('p2', { receipt: { ...work, outcome: 'failed' } })]]);
   assert(m.ok && m.tasks.length === 1 && m.tasks[0].ms === 75 * 60000, 'from the first start to the last receipt, a failed one included', m.tasks);
-  assert(has(m, 'Task task-a: 1 h 15 min; you stepped in 0 times.'), 'in words', m.lines);
+  assert(has(m, 'Task task-a: 1 h 15 min; you stepped in at least 0 times.'), 'in words', m.lines);
   assert(m.since === '2026-12-28T10:00:00.000Z' && m.until === '2026-12-28T11:15:00.000Z', 'it says which time the log covers', [m.since, m.until]);
 }
 {
   const m = metrics([[0, intent('start', 'one')], [0, state('one', 'p1', 'starting')], [0, intent('start', 'two')], [0, state('two', 'p2', 'starting')], [30, receipt('p1')]]);
-  assert(has(m, '30 min so far (1 lane has no receipt yet)'), 'a task with a lane still out is "so far"', m.lines);
+  assert(has(m, '30 min so far (1 lane still out)'), 'a task with a lane still out is "so far"', m.lines);
 }
 {
   const m = metrics([[0, intent('start', 'one')], [0, state('one', 'p1', 'starting')], [9, { kind: 'receipt', pane_id: 'p1', receipt_state: 'none' }]]);
@@ -78,7 +80,25 @@ process.stdout.write('Time per task\n');
     [100, intent('start', 'two', { task_id: 'task-b' })], [100, state('two', 'p1', 'starting', null, { task_id: 'task-b' })], [130, receipt('p1')]]);
   assert(m.tasks[0].ms === 10 * 60000 && m.tasks[1].ms === 30 * 60000, 'a reused pane id gives its receipt to the newer lane', m.tasks);
   const moved = metrics([[0, intent('start', 'one')], [0, state('one', 'p1', 'starting')], [20, intent('resume', 'one', { pane_id: 'p1' })], [20, state('one', 'p1', 'gone')], [21, state('one', 'p2', 'starting')], [50, receipt('p2')]]);
+  // Restarted after Mako was: the intent names no pane, and the new pane gets the old one's id.
+  const reused = metrics([[0, intent('start', 'one')], [0, state('one', 'p1', 'starting')], [10, receipt('p1')], [60, intent('resume', 'one')], [60, state('one', 'p1', 'starting')], [90, receipt('p1')]]);
+  assert(reused.tasks[0].ms === 90 * 60000 && !reused.gaps.length, 'a resumed lane whose new pane has the old id keeps its receipts', reused.tasks);
   assert(moved.tasks[0].ms === 50 * 60000, 'a resumed lane\'s receipt comes from its new pane', moved.tasks);
+}
+
+{
+  const start = [[0, intent('start', 'one')], [0, state('one', 'p1', 'starting')]];
+  const bad = { kind: 'receipt', pane_id: 'p1', receipt_state: 'unreadable', reason: 'C:/Users/secret' };
+  const out = metrics([...start, [10, receipt('p1')], [15, intent('send', 'one', { pane_id: 'p1' })]]);
+  assert(has(out, '10 min so far (1 lane still out)'), 'a lane briefed again is out again', out.lines);
+  const cut = metrics([...start, [10, receipt('p1')], [15, intent('interrupt', 'one', { pane_id: 'p1' })], [40, receipt('p1')]]);
+  assert(cut.tasks[0].ms === 10 * 60000 && cut.tasks[0].waiting_lanes === 0, 'an interrupt is no new work', cut.tasks);
+  const only = metrics([...start, [30, bad]]);
+  assert(only.tasks[0].ms === null && has(only, 'time unknown (its report could not be read)'), 'an unreadable report ends no time, and is said', only.lines);
+  const between = metrics([...start, [10, receipt('p1')], [200, bad], [201, receipt('p1')]]);
+  assert(between.tasks[0].ms === 10 * 60000, 'an unreadable read between two of the same report changes nothing', between.tasks);
+  const lost = metrics([[0, intent('start', 'one')], [30, receipt('p1')]]);
+  assert(lost.gaps[0].kind === 'receipt_without_lane' && has(lost, 'Gap in the log, line 2: a report names a pane'), 'a report the log ties to no lane is a named gap', lost.lines);
 }
 
 process.stdout.write('\nTokens per lane\n');
@@ -106,7 +126,10 @@ process.stdout.write('\nHow often Blue had to step in\n');
     [11, state('one', 'p1', 'needs_you', 'asked Blue a question (q1)')], [12, state('one', 'p1', 'needs_you', 'asked Blue a question (q1)')],
     [13, { kind: 'state', pane_id: 'p1', to: 'needs_you', reason: 'asked Blue a question (q2)' }],
     [14, state('one', 'p1', 'working')], [15, state('one', 'p1', 'stalled', 'no output')]]);
-  assert(m.steps.needs_you === 2 && m.steps.stalled === 1 && m.tasks[0].steps === 3, 'each question and each stall once; the same card twice in a row is one', m.steps);
+  assert(m.steps.needs_you === 2 && m.steps.stalled === 1 && m.tasks[0].steps === 3, 'each question once, and a stall once the log carries one; the same card twice in a row is one', m.steps);
+  const none = metrics(plain);
+  assert(none.steps.stalled === null && has(none, 'Permission prompts, stalls and long-run warnings are not in the log, so they are not counted.'), 'no stall in the log is unknown, not 0, and the words say so', none.lines);
+  assert(has(m, 'Permission prompts and long-run warnings are not'), 'once it carries one, stalls are counted', m.lines);
 }
 {
   const two = 'lane one is Tier 2: waits for Blue to say "start"', ten = 'lane one-b is Tier 2: waits for Blue to say "start"';
@@ -117,7 +140,16 @@ process.stdout.write('\nHow often Blue had to step in\n');
   assert(m.steps.no_task === 4 && m.tasks[0].steps === 0 && has(m, '4 of them with no task named in the log'), 'a refused start names no task in the log, and the words say so', m.lines);
   const brief = metrics([...plain, [20, refused('untrusted_needs_blue', 'send_brief for lane one: x; waits', { tool: 'send_brief', pane_id: 'p1' })]]);
   assert(brief.tasks[0].steps === 1 && brief.steps.no_task === 0, 'a refused brief is tied to its lane\'s task by its pane', brief.steps);
-  assert(has(m, 'Long-run warnings are not in the log, so they are not counted.'), 'what the log does not hold is said');
+  for (const code of ['model_needs_ask', 'runtime_mode_escalation_denied']) {
+    const ask = refused(code, 'the newest input came from a receipt; Tier 2 waits for Blue');
+    const x = metrics([[0, ask], [1, ask], [2, intent('start', 'one')], [3, ask]]);
+    assert(x.steps.approvals === 2, `${code}: asked twice before a start is one step, after it a new one`, x.steps);
+  }
+  // Two tasks, each with a lane "one", both waiting: their panes tell them apart.
+  const wait = (pane) => refused('untrusted_needs_blue', 'send_brief for lane one: x', { tool: 'send_brief', pane_id: pane });
+  const twins = metrics([...plain, [11, intent('start', 'one', { task_id: 'task-b' })], [11, state('one', 'p2', 'starting', null, { task_id: 'task-b' })],
+    [20, wait('p1')], [21, wait('p2')], [22, intent('send', 'one', { pane_id: 'p1' })], [23, wait('p2')]]);
+  assert(twins.tasks.map((t) => t.steps).join() === '1,1', 'same-named lanes of two tasks are told apart by their panes', twins.tasks);
 }
 
 process.stdout.write('\nLanes that fell back to the full files\n');
@@ -128,8 +160,9 @@ process.stdout.write('\nLanes that fell back to the full files\n');
   const rs = rb.records.filter((r) => r.kind === 'receipt');
   rs[0].receipt = { ...rs[0].receipt, brain: 'fallback' };
   rs[1].receipt = { ...rs[1].receipt, brain: 'slim' };
-  const m = laneMetrics(rb);
-  assert(m.fallback.count === 1 && has(m, 'full files: 1 of 2; 1 lane did not say.'), 'counted among the lanes that said', m.lines);
+  const later = { ...rs[0], at: new Date(T0 + 50 * 60000).toISOString(), receipt: { ...rs[0].receipt, brain: 'slim' } };
+  const m = laneMetrics({ ...rb, records: [...rb.records, later] });
+  assert(m.fallback.count === 1 && has(m, 'full files: 1 of 2; 1 lane did not say.'), 'counted among the lanes that said, and once is enough', m.lines);
 }
 
 process.stdout.write('\nA damaged log\n');
@@ -138,7 +171,7 @@ process.stdout.write('\nA damaged log\n');
   fs.appendFileSync(log.file, '{"kind":"receipt","pane');
   const m = laneMetrics(log.read());
   assert(m.ok && m.tasks[0].ms === 10 * 60000, 'a torn last line still gives the rest', m.tasks);
-  assert(m.gaps.length === 1 && m.gaps[0].kind === PROBLEM.TORN && has(m, 'Gap in the log, line 4: not JSON'), 'and names the gap', m.lines);
+  assert(m.gaps.length === 1 && m.gaps[0].kind === PROBLEM.TORN && has(m, 'Gap in the log, line 4: the last record was cut off'), 'and names the gap', m.lines);
   const all = logOf([]);
   fs.writeFileSync(all.file, 'rubbish\n');
   const none = laneMetrics(all.read());
@@ -150,19 +183,19 @@ process.stdout.write('\nA damaged log\n');
   const dir = path.join(root, 'unreadable');
   fs.mkdirSync(path.join(dir, LOG_FILE), { recursive: true }); // a folder where the file should be
   const m = laneMetrics(createEventLog({ dir }).readBack());
-  assert(!m.ok && m.tasks === undefined && /^Metrics: unavailable \(the event log could not be read/.test(m.lines[0]), 'a log that will not open is unavailable, with no numbers', m);
+  assert(!m.ok && m.tasks === undefined && m.lines.join() === 'Metrics: unavailable (the event log could not be read).' && !m.lines[0].includes(root), 'a log that will not open is unavailable, with no numbers', m);
   assert(laneMetrics(null).ok === false, 'nothing read is unavailable');
 }
 {
-  // A big log. A search through every lane for every task took 10 seconds here; one pass takes well under one.
+  // A big log. A search through every lane for every task took 10 seconds for half of it.
   const records = [];
-  for (let i = 0; i < 20000; i++) {
+  for (let i = 0; i < 40000; i++) {
     const at = new Date(T0 + i * 1000).toISOString();
     records.push({ ...intent('start', 'x', { task_id: `t${i}` }), at }, { ...state('x', `p${i % 50}`, 'starting', null, { task_id: `t${i}` }), at }, { ...receipt(`p${i % 50}`), at });
   }
   const t = Date.now();
   const m = laneMetrics({ state: 'ok', records, problems: [] });
-  assert(m.tasks.length === 20000 && Date.now() - t < 6000, 'a log of 60,000 records is read in one pass', Date.now() - t);
+  assert(m.tasks.length === 40000 && Date.now() - t < 20000, 'a log of 120,000 records is read in one pass', Date.now() - t);
 }
 
 fs.rmSync(root, { recursive: true, force: true });
