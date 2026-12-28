@@ -14,8 +14,9 @@
 // Claude Code's trust entry covers the pane's folder and nothing wider; the header names
 // the apps that are on; the launch line has only ToolSearch, no browser, and
 // none of the off switches, with S99's guard; the pane runs in a Mako-owned folder with no token
-// and no saved prompt history; closing the pane removes its list and folder; and a shell pane shows
-// no apps tag.
+// and no saved prompt history; closing the pane removes its list and folder; no settings file
+// outside the pane and nothing in main's environment has changed by then; and a shell pane shows no
+// apps tag.
 
 const fs = require('fs');
 const path = require('path');
@@ -28,6 +29,46 @@ const STEP_MS = 15000;
 
 function oneLine(e) { return String((e && e.message) || e).split(/\r?\n/)[0].slice(0, 300); }
 
+// S96: "no settings file outside the pane and no environment of Mako's main process changes (checked
+// before and after)". Claude Code's own files in this run's home folder and in the project, each with
+// something of Blue's in it that an apps pane must leave alone.
+const OWN_SETTINGS = {
+  '.claude.json': { numStartups: 3, mcpServers: { 'blues-own': { command: 'never-started' } } },
+  '.claude/settings.json': { env: { BLUES_OWN: '1' } },
+  '.claude/settings.local.json': { permissions: { allow: ['Read'] } },
+};
+const PROJECT_SETTINGS = { '.mcp.json': { mcpServers: { 'projects-own': { command: 'never-started' } } }, '.claude/settings.json': { env: { PROJECTS_OWN: '1' } } };
+function writeSettings(root, files) {
+  for (const [name, value] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    fs.writeFileSync(path.join(root, name), JSON.stringify(value, null, 2));
+  }
+}
+// Every file under `.claude`, and the two files beside it, as { name: content }.
+function settingsFiles(root) {
+  const out = {};
+  const add = (rel) => {
+    const at = path.join(root, rel);
+    if (!fs.existsSync(at)) return;
+    if (fs.statSync(at).isDirectory()) fs.readdirSync(at).forEach((n) => add(`${rel}/${n}`));
+    else out[rel] = fs.readFileSync(at, 'utf8');
+  };
+  ['.claude', '.claude.json', '.mcp.json'].forEach(add);
+  return out;
+}
+// What changed between two readings, by name. `.claude.json` is compared without the one entry the
+// apps pane writes on purpose: the trust of Mako's own rooms folder (isRooms).
+function settingsChanges(before, after, isRooms) {
+  const plain = (name, text) => {
+    if (name !== '.claude.json' || text === undefined) return text;
+    const o = JSON.parse(text);
+    for (const k of Object.keys(o.projects || {})) if (isRooms(k)) delete o.projects[k];
+    if (o.projects && !Object.keys(o.projects).length) delete o.projects;
+    return JSON.stringify(o);
+  };
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((n) => plain(n, before[n]) !== plain(n, after[n]));
+}
+
 // The project and the stand-in, in the temporary profile. Returns what runAppsPaneChecks needs.
 function prepareAppsPaneProfile(profile) {
   const projects = path.join(profile, 'projects');
@@ -36,6 +77,8 @@ function prepareAppsPaneProfile(profile) {
   const git = helpers.path('git');
   helpers.execFileSync(git, ['init', '-q', repo]);
   helpers.execFileSync(git, ['-C', repo, '-c', 'user.name=mako-e2e', '-c', 'user.email=mako-e2e@invalid', 'commit', '-q', '--allow-empty', '-m', 'seed']);
+  writeSettings(profile, OWN_SETTINGS);
+  writeSettings(repo, PROJECT_SETTINGS);
   const bin = path.join(profile, 'bin');
   fs.mkdirSync(bin);
   fs.copyFileSync(path.join(__dirname, 'stubs', 'claude-apps-stub.js'), path.join(bin, 'claude-apps-stub.js'));
@@ -71,6 +114,13 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
       return execFile(file, args, opts, cb);
     };
   }, { stub: prepared.stub, version: STUB_VERSION, nodeExe: process.execPath });
+
+  // Read before Blue's first click, and again after the last apps pane has closed (step 6).
+  const mainEnv = () => electronApp.evaluate(() => ({ ...process.env }));
+  const settingsBefore = { home: settingsFiles(prepared.home), project: settingsFiles(prepared.repo), env: await mainEnv() };
+  for (const [where, files] of [['home', OWN_SETTINGS], ['project', PROJECT_SETTINGS]]) {
+    for (const n of Object.keys(files)) if (!(n in settingsBefore[where])) fail(`the ${where} folder's ${n} was gone before the first click`);
+  }
 
   // 1. The screen draws for the selected project.
   const box = page.locator('#appsList input[type="checkbox"][data-app="google-drive"]');
@@ -233,6 +283,20 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
     while (Date.now() < endClose && (fs.readdirSync(live).length || fs.readdirSync(rooms).length)) await new Promise((r) => setTimeout(r, 100));
     if (fs.readdirSync(live).length || fs.readdirSync(rooms).length) fail('closing the pane left its list or folder');
   } catch (e) { fail(`closing the pane: ${oneLine(e)}`); }
+
+  // 6b. Nothing outside the pane has changed: Claude Code's files in the home folder and the project,
+  // and main's environment.
+  try {
+    const roomsKeys = new Set([rooms, fs.realpathSync(rooms), fs.realpathSync.native(rooms)].map((p) => p.replace(/\\/g, '/')));
+    const isRooms = (k) => roomsKeys.has(k);
+    for (const [where, root] of [['home', prepared.home], ['project', prepared.repo]]) {
+      const changed = settingsChanges(settingsBefore[where], settingsFiles(root), isRooms);
+      if (changed.length) fail(`the apps pane changed Claude Code's files in the ${where} folder: ${changed.join(', ')}`);
+    }
+    const envAfter = await mainEnv();
+    const names = [...new Set([...Object.keys(settingsBefore.env), ...Object.keys(envAfter)])].filter((n) => settingsBefore.env[n] !== envAfter[n]);
+    if (names.length) fail(`the apps pane changed main's environment: ${names.join(', ')}`);
+  } catch (e) { fail(`the settings files before and after: ${oneLine(e)}`); }
 
   // 7. A shell pane says nothing about apps: Mako turns nothing off there (Blue's first use: Codex
   // panes said "apps off"). Seen as it is drawn, so a shell that can't start on this OS still counts.
