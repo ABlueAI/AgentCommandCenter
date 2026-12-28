@@ -10,7 +10,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { CHECK_IDS, HOLD_LABELS, mergeOrder, decideReady } = require('./lane-pr-ready');
+const { CHECK_IDS, mergeOrder, decideReady } = require('./lane-pr-ready');
 
 let passed = 0, failed = 0;
 const queue = [];
@@ -32,6 +32,8 @@ function good() {
     ci: { sha: HEAD, required: ['App tests (Windows)'], runs: [{ name: 'App tests (Windows)', status: 'completed', conclusion: 'success' }, { name: 'CodeQL', status: 'completed', conclusion: 'neutral' }], statuses: [] },
     comments: [review()],
     same_content: [],
+    open_findings: 0,
+    app_hold: false,
     merge_order: { state: 'clean', by: 'git', head: HEAD, main: MAIN, main_sha: MAIN, waits_for: [], skipped: [] },
   };
 }
@@ -69,6 +71,7 @@ const FAILS = {
     [/opened or last pushed as Blue/, (f) => { f.pr.author = 'ABlueAI'; }],
     [/opened or last pushed as Blue/, (f) => { f.pr.pushed_by = 'ABlueAI'; }],
     [/not opened and last pushed by an agent/, (f) => { f.pr.pushed_by = 'someone'; }],
+    [/not opened and last pushed by an agent/, (f) => { f.pr.author = 'someone'; }],
   ],
   ci: [
     [/a check failed/, (f) => { f.ci.runs[1].conclusion = 'failure'; }],
@@ -83,16 +86,20 @@ const FAILS = {
   review: [
     [/no independent review/, (f) => { f.comments = []; }],
     [/no independent review/, (f) => { f.comments = [review({ author: 'someone' })]; }],
-    [/no independent review/, (f) => { f.comments = [review({ body: `## Independent review (Opus), second review 1 of 2 (D-182)\n${verdict(HEAD, 0)}` })]; }],
+    [/1 high or medium finding/, (f) => { f.comments.push(review({ at: '2026-12-28T08:20:00Z', body: `## Independent review (Opus), second review 1 of 2 (D-182)\n${verdict(HEAD, 1)}` })); }],
+    [/no single verdict line/, (f) => { f.comments.push(review({ at: '2026-12-28T08:20:00Z', body: '## Final security check 1 of 2\nOne HIGH.' })); }],
     [/2 high or medium finding/, (f) => { f.comments = [review({ body: `Independent review (Opus)\n${verdict(HEAD, 2)}` })]; }],
     [/earlier head/, (f) => { f.comments = [review({ body: `Independent review (Opus)\n${verdict(OLD, 0)}` })]; }],
     [/no single verdict line/, (f) => { f.comments = [review({ body: '## Independent review (Opus), run 1\nNo findings.' })]; }],
     [/no single verdict line/, (f) => { f.comments = [review({ body: `Independent review (Opus)\n${verdict(HEAD, 0)}\n${verdict(HEAD, 1)}` })]; }],
     [/no single verdict line/, (f) => { f.comments = [review({ body: `Independent review (Opus)\n> ${verdict(HEAD, 0)}` })]; }],
     [/no single verdict line/, (f) => { f.comments.push(review({ at: '2026-12-28T08:10:00Z', body: '## Independent review (Opus), run 3 of 5\nOne finding.' })); }],
+    [/no single verdict line/, (f) => { f.comments.unshift(review({ at: '2026-12-28T08:10:00Z', body: '<!-- x -->\n**Independent review (Opus), run 3**\nOne finding.' })); }],
+    [/no single verdict line/, (f) => { f.comments.push(review({ body: '## Independent review (Opus), run 3 of 5\nThe same second, later in the list.' })); }],
     [/edited by someone else/, (f) => { f.comments = [review({ editors: ['ABlueAgent', 'someone'] })]; }],
     [/edit history could not be read/, (f) => { f.comments = [review({ editors: null })]; }],
   ],
+  findings: [[/2 are open/, (f) => { f.open_findings = 2; }]],
   tldr: [
     [/does not start with a TLDR/, (f) => { f.pr.body = `Hello\n${f.pr.body}`; }],
     [/no "Ready to merge" line/, (f) => { f.pr.body = '## TLDR\n'; }],
@@ -105,18 +112,23 @@ const FAILS = {
     [/earlier head or an earlier main/, (f) => { f.merge_order.main = OLD; }],
     [/answer is not known/, (f) => { f.merge_order.state = 'odd'; }],
   ],
-  labels: HOLD_LABELS.map((l) => [new RegExp(`it carries ${l}`), (f) => { f.pr.labels.push(l); }]),
+  labels: ['needs-blue', 'hold', 'waits-for-merge', 'builds-ahead'].map((l) => [new RegExp(`it carries ${l}`), (f) => { f.pr.labels.push(l); }]),
   blue: [
+    [/asked in Mako for it to wait/, (f) => { f.app_hold = true; }],
     [/a question to Blue is still open/, (f) => { f.comments.push(ask()); }],
     [/a question to Blue is still open/, (f) => { f.comments.push(blue('ok', { at: '2026-12-28T08:20:00Z' }), ask()); }],
     [/may ask for it to wait/, (f) => { f.comments.push(blue('Keep this a draft for now')); }],
-    [/may ask for it to wait/, (f) => { f.comments.push(blue('Don\'t mark it ready')); }],
+    ...['Don\'t mark it ready', 'Don\u2019t mark it ready', 'dont', 'do not', 'Wait', 'waiting on X', 'hold', 'Holding this', 'Stop', 'stopped', 'pause it', 'paused', 'park it', 'parked',
+      'later', 'not yet', 'not ready', 'never', 'leave it', 'Leave this', 'draft', 'Go ahead, but wait for #7'].map((t) => [/may ask for it to wait/, (f) => { f.comments.push(blue(t)); }]),
+    [/may ask for it to wait/, (f) => { f.comments.push(blue('Keep this a draft'), blue('What does lane 2 do?', { at: '2026-12-28T09:30:00Z' })); }],
+    [/may ask for it to wait/, (f) => { f.comments.push(blue('Wait', { at: '2026-12-28T09:30:00Z' }), blue('go ahead')); }],
     [/edited by someone else/, (f) => { f.comments.push(ask(), blue('Yes, go', { editors: ['ABlueAgent'] })); }],
     [/edit history could not be read/, (f) => { f.comments.push(blue('Yes, go', { editors: null })); }],
   ],
 };
 test('there are failing fixtures for every check', () => {
-  assert.deepEqual(['account', ...Object.keys(FAILS)], [...CHECK_IDS]);
+  assert.deepEqual(['account', ...Object.keys(FAILS), 'draft'], [...CHECK_IDS], 'account and draft have their own tests');
+  assert.ok(Object.values(FAILS).every((c) => c.length > 0));
 });
 for (const [id, cases] of Object.entries(FAILS)) {
   test(`${id}: each way it fails keeps the PR a draft, and only that check says so (${cases.length})`, () => {
@@ -129,7 +141,8 @@ test('each fact that can\'t be read keeps the PR a draft and is named', () => {
     ['account', (f) => { delete f.login; }], ['lane_pr', (f) => { f.lane = null; }], ['lane_pr', (f) => { delete f.pr.from_this_repo; }],
     ['authors', (f) => { f.pr.pushed_by = null; }], ['ci', (f) => { f.ci = null; }], ['ci', (f) => { f.ci.runs = null; }],
     ['ci', (f) => { f.ci.required = []; }], ['ci', (f) => { delete f.ci.statuses; }], ['tldr', (f) => { f.pr.body = null; }],
-    ['merge_order', (f) => { f.merge_order = null; }], ['merge_order', (f) => { f.merge_order.state = 'unread'; }],
+    ['merge_order', (f) => { f.merge_order = null; }], ['merge_order', (f) => { f.merge_order.state = 'unread'; }], ['draft', (f) => { delete f.pr.draft; }], ['findings', (f) => { f.open_findings = null; }], ['blue', (f) => { delete f.app_hold; }], ['authors', (f) => { delete f.pr.author; }],
+    ['ci', (f) => { delete f.ci.sha; }], ['ci', (f) => { f.ci.runs.push({}); }], ['lane_pr', (f) => { delete f.lane.branch; }],
     ['merge_order', (f) => { delete f.merge_order.main_sha; }], ['labels', (f) => { f.pr.labels = null; }],
     ['review', (f) => { f.same_content = null; f.comments = [review({ body: `Independent review (Opus)\n${verdict(OLD, 0)}` })]; }],
   ];
@@ -156,13 +169,13 @@ test('nothing at all, or a fact that throws, never reads as ready', () => {
   assert.ok(!d.text.includes('secret text'));
 });
 
-test('a PR already marked ready is left alone; an unknown draft state is a stop', () => {
+test('a PR already marked ready is left alone, and what no longer holds is still said', () => {
   const f = good();
   f.pr.draft = false;
   assert.deepEqual([decideReady(f).ready, decideReady(f).already], [false, true]);
-  delete f.pr.draft;
-  assert.equal(decideReady(f).ready, false);
-  assert.match(decideReady(f).text, /whether it is a draft could not be read/);
+  f.ci.runs[1].conclusion = 'failure';
+  assert.deepEqual([decideReady(f).ready, decideReady(f).already], [false, true]);
+  assert.match(decideReady(f).text, /^already marked ready, but CI on the latest head: a check failed$/, 'never called a draft');
 });
 
 test('a review of an earlier head counts when only main was merged in since', () => {
@@ -170,6 +183,34 @@ test('a review of an earlier head counts when only main was merged in since', ()
   f.comments = [review({ body: `Independent review (Opus)\n${verdict(OLD, 0)}` })];
   f.same_content = [OLD];
   assert.equal(decideReady(f).ready, true);
+});
+
+test('what may vary without holding a PR back', () => {
+  for (const change of [
+    (f) => { f.comments[0].editors = ['ABlueAgent']; },
+    (f) => { f.comments.push(review({ at: '2026-12-28T08:20:00Z', body: '## Independent review (Opus), second review 1 of 2 (D-182)\nNo findings.\n' + verdict(HEAD, 0) })); },
+    (f) => { f.pr.body = `<!-- a -->\n<!-- b -->\n${f.pr.body}`; },
+    (f) => { f.ci.required.push('legacy'); f.ci.statuses = [{ context: 'legacy', state: 'success' }]; },
+    (f) => { f.comments.push(blue('Hold this'), blue('OK, go ahead', { at: '2026-12-28T09:30:00Z' })); },
+    (f) => { f.merge_order.by = 'files'; },
+  ]) {
+    const f = good();
+    change(f);
+    assert.equal(decideReady(f).ready, true, `${change}: ${decideReady(f).text}`);
+  }
+  const f = good();
+  Object.assign(f.merge_order, { by: 'files', why: 'git was missing' });
+  assert.match(decideReady(f).checks.find((c) => c.id === 'merge_order').why, /files each PR changes; git was missing/, 'the fallback is never silent');
+  Object.assign(f.merge_order, { state: 'unread', why: 'the other ready PRs could not be listed' });
+  assert.match(decideReady(f).text, /could not be listed/);
+});
+
+test('a body of many comments and no TLDR is read at once', () => {
+  const f = good();
+  f.pr.body = '<!-- x -->\n'.repeat(5000);
+  const t = Date.now();
+  assert.equal(decideReady(f).ready, false);
+  assert.ok(Date.now() - t < 2000);
 });
 
 test('Blue\'s later answer closes a question; a reason never repeats what people wrote', () => {
@@ -249,6 +290,19 @@ test('the fallback: a file both PRs change counts as a conflict', async () => {
   assert.equal((await mergeOrder(input({ git: git128, files, mergeable: false }))).state, 'needs_main');
   assert.equal((await mergeOrder(input({ git: git128, files, mergeable: null }))).state, 'unread', 'GitHub has not worked it out yet');
   assert.equal((await mergeOrder(input({ git: git128, files: async () => [], mergeable: true }))).state, 'unread');
+});
+
+test('a git that stops half-way falls back; another PR whose files can\'t be read, or a fault, is "unread"', async () => {
+  const half = async (args) => (args.includes('commit-tree') ? { status: 128, stdout: '', stderr: 'fatal: no\nmore' } : git(args));
+  const files = async (n) => (n === 12 ? ['a.txt'] : ['b.txt']);
+  const m = await mergeOrder(input({ git: half, files, mergeable: true }));
+  assert.deepEqual([m.state, m.by], ['clean', 'files']);
+  assert.match(m.why, /commit-tree gave no commit: fatal: no\)/);
+  const one = await mergeOrder(input({ git: half, files: async (n) => (n === 12 ? ['a.txt'] : null), mergeable: true }));
+  assert.equal(one.state, 'unread');
+  assert.match(one.why, /files of #3/);
+  const fault = await mergeOrder(input({ files, mergeable: true, git: async () => ({ status: 0, get stdout() { throw new TypeError('x'); } }) }));
+  assert.deepEqual([fault.state, fault.by], ['unread', null]);
 });
 
 test('a list or a commit that can\'t be read is "unread", never clean', async () => {

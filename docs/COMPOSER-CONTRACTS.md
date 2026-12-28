@@ -581,18 +581,23 @@ reaches it, and its output goes to the window as `pty-data`, which nothing draws
 `composer/lane-pr-ready.js` decides, and calls nothing on GitHub; nothing in the app calls it yet.
 
 - `decideReady(facts)` runs one named check for each condition of AGENTS.md "How work flows" step 5:
-  `account`, `lane_pr`, `authors`, `ci`, `review`, `tldr`, `merge_order`, `labels`, `blue`. One that fails,
+  `account`, `lane_pr`, `authors`, `ci`, `review`, `findings` (Codex's inline ones), `tldr`, `merge_order`, `labels`, `blue`, `draft`. One that fails,
   or whose facts are missing, gives "stays a draft: <which>: <why>". Blue's own login is always refused.
   Codex's pass and the final security check gate READY TO MERGE (V14 item 4), not this step.
 - `mergeOrder(input)` runs AGENTS.md's test-merges through a `git` function the caller passes in, or, when
   they can't run, compares the files both PRs change.
 - **The verdict line.** The review loop counts as done only when the newest "Independent review (Opus)"
-  comment, by an agent login and edited by no one else, holds this line once, on a line of its own:
+  or "Final security check" comment (D-182's second review included), by an agent login and edited by no one else, holds this line once, on a line of its own:
 
   `Review verdict: loop done on <40-digit head SHA>; open high or medium findings: 0`
 
-  A finding answered in the PR isn't open. A comment of Blue's that holds a word such as "wait", "hold"
-  or "draft" keeps the PR a draft for a person to read.
+  A finding answered in the PR isn't open.
+- **The "Ready to merge" line** of the TLDR must name the latest head's commit (7 or more of its hex
+  digits), which shows the TLDR was updated for it, for example "NOT READY: waiting for Codex's pass on
+  1a2b3c4".
+- **Blue's word.** A comment of Blue's that holds a word such as "wait", "hold"
+  or "draft" keeps the PR a draft, until a later one of his says "go ahead", "go on", "mark it ready",
+  "ready to go" or "release it" and no such word.
 
 ## The stand-in server
 
