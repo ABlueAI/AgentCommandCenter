@@ -238,8 +238,18 @@ const bot3 = () => { const p = pr(3); return { ...p, author: DEPENDABOT, pushed_
   const bots = compute(input([pr(1), pr(2), bot3()], { conflicts: [[1, 2], [2, 3]] }));
   assert(bots.ready.join() === '1' && bots.order.line.startsWith('Merge order: #1, then #2, then #3; any order: none') && bots.not_ready[0].why[0] === 'it waits for #1, which it conflicts with'
     && bots.not_ready[1].why[0] === 'it waits for #2, which it conflicts with', 'a Dependabot PR makes no other wait, and goes after one that waits itself', bots);
+  // AGENTS.md "Merge order" checks against every other open, non-draft PR, not only those that pass the rest.
   const off = compute(input([pr(1), pr(2, { labels: ['hold'] })], { conflicts: [[1, 2]] }));
-  assert(off.ready.join() === '1' && off.order.line === 'Merge order: none; any order: #1', 'a PR that is not ready orders nothing', off);
+  assert(off.ready.join() === '1' && off.order.line === 'Merge order: #1, then #2; any order: none', 'a later PR that is not ready makes no other wait', off);
+  const noPass = compute(input([pr(1, { reactions: [] }), pr(2)], { conflicts: [[1, 2]] }));
+  assert(!noPass.ready.length && noPass.not_ready.map((x) => x.number).join() === '1,2' && noPass.not_ready[0].why.length === 1 && /Codex/.test(noPass.not_ready[0].why[0])
+    && noPass.not_ready[1].why.join() === 'it waits for #1, which it conflicts with' && noPass.order.line === 'Merge order: #1, then #2; any order: none; #2 needs a conflict fix after #1', 'an earlier PR that only lacks Codex\'s pass still makes a conflicting one wait', noPass);
+  const aside = compute(input([pr(1, { labels: ['waits-for-merge'] }), pr(2)], { conflicts: [[1, 2]] }));
+  assert(aside.ready.join() === '2' && aside.order.line === 'Merge order: none; any order: #2', 'one labelled waits-for-merge makes no other wait', aside);
+  const stale = compute(input([pr(1, { reactions: [] }), pr(2)], { main: [1], conflicts: [[1, 2]] }));
+  assert(stale.ready.join() === '2' && stale.order.line === 'Merge order: none; any order: #2; #1 needs a `main` merge', 'nor does one that conflicts with main by itself', stale);
+  const both = compute(input([pr(1, { reactions: [] }), pr(2, { reactions: [] }), pr(3)], { conflicts: [[1, 2]] }));
+  assert(both.ready.join() === '3' && both.not_ready.every((x) => x.why.length === 1) && both.order.line === 'Merge order: none; any order: #3', 'two that are both not ready are not in the order line', both);
 }
 
 // ---------- a partial read is never a list ----------

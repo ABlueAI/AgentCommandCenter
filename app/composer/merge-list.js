@@ -97,7 +97,8 @@ function failure(e) {
  *   codex_last_word_at    when Codex last posted a review, findings, a pass or a thumbs-up on any PR in
  *                         this repository, its usage-limit notices left out; null when it never has
  *   merges                { main_sha, with_main: [{ number, head_sha, clean }],
- *                           pairs: [{ a, b, a_sha, b_sha, clean }] }: AGENTS.md "Merge order"'s test-merges
+ *                           pairs: [{ a, b, a_sha, b_sha, clean }] }: AGENTS.md "Merge order"'s test-merges,
+ *                         with a pair for every two PRs that are clean with main and not `waits-for-merge`
  */
 function compute(input) {
   try {
@@ -119,7 +120,10 @@ function compute(input) {
       if (why.length) notReady.push({ number: p.number, why });
       else passing.push(p);
     }
-    const order = mergeOrder(passing, m);
+    // AGENTS.md "Merge order" checks a PR against every other open, non-draft one, ready or not, but for one
+    // that conflicts with main by itself or carries `waits-for-merge`.
+    const counted = prs.filter((p) => m.withMain.get(p.number) && !p.labels.some((l) => l.toLowerCase() === 'waits-for-merge'));
+    const order = mergeOrder(counted, new Set(passing.map((p) => p.number)), m);
     // Of two that conflict only the first is ready; the other waits, and keeps its place in the order line.
     const ready = passing.filter((p) => !order.waits.has(p.number));
     for (const [number, before] of order.waits) notReady.push({ number, why: [`it waits for ${before.map((x) => `#${x}`).join(' and ')}, which it conflicts with`] });
@@ -444,12 +448,14 @@ function blueProblem(p) {
 
 // ---------- AGENTS.md "Merge order": the line ----------
 
-// Among the PRs that pass every other rule, a pair that conflicts is ordered: the lower number first, and a
-// Dependabot PR after any other. One that conflicts with a PR that is ready waits (`waits`: its number ->
-// what it waits for); one that only conflicts with a waiting PR doesn't. Every other PR is "any order".
-function mergeOrder(passing, m) {
-  const bots = new Set(passing.filter((p) => sameLogin(p.author, DEPENDABOT)).map((p) => p.number));
-  const byNumber = passing.map((p) => p.number).sort((a, b) => bots.has(a) - bots.has(b) || a - b);
+// Among the `counted` PRs, a pair that conflicts is ordered: the lower number first, and a Dependabot PR
+// after any other. One that conflicts with a PR that comes first waits; one that only conflicts with a
+// waiting PR doesn't. Every other PR is "any order". `passing` holds the numbers that meet every other rule:
+// only those are in `waits` (its number -> what it waits for), the notes and "any order", and a group of
+// conflicting PRs is named only when one of them is in it.
+function mergeOrder(counted, passing, m) {
+  const bots = new Set(counted.filter((p) => sameLogin(p.author, DEPENDABOT)).map((p) => p.number));
+  const byNumber = counted.map((p) => p.number).sort((a, b) => bots.has(a) - bots.has(b) || a - b);
   const against = new Map(byNumber.map((n) => [n, new Set()]));
   byNumber.forEach((b, n) => {
     for (const a of byNumber.slice(0, n)) {
@@ -468,7 +474,7 @@ function mergeOrder(passing, m) {
   const notes = [];
   sorted.forEach((b, n) => {
     const before = sorted.slice(0, n).filter((a) => against.get(b).has(a));
-    if (!before.length) return;
+    if (!before.length || !passing.has(b)) return;
     const ready = before.filter((a) => first.has(a));
     waits.set(b, ready.length ? ready : before);
     notes.push(`#${b} needs a conflict fix after ${before.map((x) => `#${x}`).join(' and ')}`);
@@ -480,9 +486,9 @@ function mergeOrder(passing, m) {
     const group = new Set([p]);
     for (const x of group) for (const y of against.get(x)) group.add(y); // a Set's loop reaches what is added to it
     for (const x of group) seen.add(x);
-    chains.push(sorted.filter((q) => group.has(q)));
+    if ([...group].some((x) => passing.has(x))) chains.push(sorted.filter((q) => group.has(q)));
   }
-  const any = sorted.filter((p) => !seen.has(p));
+  const any = sorted.filter((p) => !seen.has(p) && passing.has(p));
   const chainText = chains.map((c) => c.map((x) => `#${x}`).join(', then ')).join('; ') || 'none';
   return { chains, any, notes, waits, text: `${chainText}; any order: ${any.map((x) => `#${x}`).join(', ') || 'none'}` };
 }
