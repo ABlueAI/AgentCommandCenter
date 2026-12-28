@@ -91,6 +91,26 @@ eq(S.modeOnScreen([...BANNER, RULE, '❯ ', '  ⏵⏵ auto mode on']), null, 'an
 eq(S.modeOnScreen([...BANNER, RULE, '❯ first line', '  second line of what Blue typed', RULE, '  ⏸ plan mode on']), 'plan',
   'a multi-line input box: the mode is read under its closing rule');
 
+// #1154: Claude Code draws > instead of ❯ where it takes the terminal for one without ❯, as on GitHub's
+// Windows machines. These are the screens xterm.js held for a real 2.1.346 that did so (2026-12-28, the
+// path and the command replaced).
+const plainBox = (status, above = []) => [' ▐▛███▛█   Claude Code v2.1.346', ...above, RULE, '>\u00a0 ', RULE, status, ''];
+const PLAIN_DEFAULT = '  ⏸ manual mode on · ? for shortcuts · ← for agents';
+const PLAIN_ASK = [' ▐▛███▛█   Claude Code v2.1.346', '> please make the file', '  ⎿  $ node make.js', RULE, ' Bash command', ' node make.js',
+  ' Do you want to proceed?', ' > 1. Yes', '   2. Yes, and don’t ask again for: node *', '   3. Yes, and switch to auto mode', '   4. No'];
+const PLAIN_TRUST = [RULE, ' Accessing workspace:', ' Quick safety check: Is this a project you created or one you trust?', ' > No, exit',
+  '   Yes, I trust this folder', ' enter to confirm · esc to cancel'];
+assert(S.promptReady(plainBox(PLAIN_DEFAULT)), 'an input box drawn with > is the ready prompt');
+eq(S.modeOnScreen(plainBox(PLAIN_DEFAULT)), 'default', 'and its mode is read');
+eq(S.modeOnScreen(plainBox(STATUS.auto)), 'auto', 'auto included');
+assert(S.promptReady(plainBox(PLAIN_DEFAULT, ['> 1. an earlier message', '● Done, made up.', ''])), 'with a conversation above it too');
+assert(!S.promptReady(PLAIN_ASK), 'a permission question drawn with > is never ready');
+assert(!S.promptReady([...PLAIN_ASK.slice(0, -5), RULE, '> x', RULE, ' > 1. Yes', '   2. No']), 'nor with a box faked above its choice: "> 1." alone holds the switch');
+assert(!S.promptReady([...BANNER, RULE, '> 1. Yes', RULE]), 'nor is a numbered choice drawn in the box itself');
+assert(!S.promptReady(PLAIN_TRUST) && !S.promptReady([RULE, ...PLAIN_TRUST.slice(3)]), 'nor is the trust question drawn with >');
+assert(!S.promptReady([...BANNER, RULE, '  > a quoted line', RULE]), 'an indented > under a rule is a quote, not the input box');
+assert(!S.promptReady([...BANNER, RULE, '>>> x', RULE]), 'nor is any other line that only starts with >');
+
 // A simulated Claude Code: Shift+Tab steps through `cycle`; the screen shows the prompt from `readyAt`.
 function simulate(opts = {}) {
   const o = Object.assign({ cycle: ['default', 'acceptEdits', 'plan', 'auto'], start: 0, readyAt: 1000, answers: true, firstStatus: 'initial', dialogUntil: 0, history: [] }, opts);
