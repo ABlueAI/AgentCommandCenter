@@ -348,12 +348,17 @@ The real server, in the main process, on the same eight schemas as the stand-in.
 - `brief-approval.js` (S80 part 3): an approval of a brief covers only the text Blue was shown. When
   `send_brief` must wait for him (`tier_needs_start`, `tier_needs_phrase`,
   `runtime_mode_escalation_denied`, `untrusted_needs_blue`), the core keeps the brief's fingerprint
-  (`briefId`: SHA-256 over the pane, the brief, its done checks, Blue's words and the evidence) as the
+  (SHA-256 over the pane, the brief, its done checks, Blue's words and the evidence) as the
   lane's waiting one and sends `onEvent({ type: 'brief_waiting', caller_id, pane_id, plan_id, lane_id,
-  tier, code, brief_id, text })`. Blue's `approveBrief({ caller_id, plan_id, lane_id, brief_id })` (the
-  window's `composer-approve` with `kind: 'start'` and a `brief_id`) counts for that text only; if another brief waits by then it refuses `brief_changed`. A "start" for a lane, or
-  "start all", covers a launch and, as V4 says, the first brief of a lane whose plan was untrusted;
-  never another brief. The first brief of any other lane waits for no approval, as before.
+  tier, code, brief_id, text, stored, last_report })`; `stored` and `last_report` name the held words
+  that also go into the paste (`openHeld` opens them), and the fingerprint covers `last_report` too. A
+  brief with characters Blue can't see is refused before it waits. Blue's `approveBrief({ caller_id, plan_id, lane_id, brief_id })` (the
+  window's `composer-approve` with `kind: 'start'` and a `brief_id`) counts for that
+  text only; if another brief waits by then it refuses `brief_changed`, and so does the safe phrase
+  (`briefWaits`). A "start" for a lane that already started is refused, never accepted for nothing.
+  A "start" for a lane, or "start all", covers a launch and, at Tier 1, the first brief of a lane whose
+  plan was untrusted (V4); never another brief. Any other first brief waits only when one of the four
+  codes applies, and then needs an approval of its own text.
 - `dispatch-pipe.js`: the listener. A named pipe `\\.\pipe\mako-dispatch-<hex>` on Windows (a
   Unix socket file elsewhere, for the tests); never a port. The first line of a connection is
   `{"token":"<64 hex>"}`; an unknown token, anything else in the handshake, a late or over-long
@@ -424,7 +429,7 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   `receipt_pending` while it may still be landing), and a brief queued while the pane worked is
   delivered only after the turn before it is counted, and dropped visibly if that turn failed or
   the lane is red, so the Composer decides the re-brief through `send_brief`. A Tier 2 re-brief
-  needs a "start" Blue gave after the failure. A done receipt ends the episode (the failure count
+  needs a "start" Blue gave after the failure, for that very text. A done receipt ends the episode (the failure count
   goes back to 0). The reasons the watch keeps, and the refusal the Composer gets, are fixed
   categories; the parser's words and the worker's go only to Blue. **V4a:** a briefed pane whose
   turn ended 15 seconds ago without its receipt counted is due a receipt read; no record is

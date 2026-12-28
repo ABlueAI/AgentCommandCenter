@@ -195,7 +195,7 @@ function createDispatchCore(deps) {
   }
   const now = typeof d.now === 'function' ? d.now : () => new Date();
   const randomId = typeof d.randomId === 'function' ? d.randomId : () => crypto.randomBytes(6).toString('hex');
-  const onEvent = (e) => { try { d.onEvent(e); } catch { /* the UI is told best effort; the log holds the record */ } };
+  const onEvent = (e) => { try { d.onEvent(e); return true; } catch { return false; /* the UI is told best effort; the log holds the record (brief_waiting says so itself) */ } };
   const iso = () => now().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const watch = d.watch || createLaneWatch({ now });
 
@@ -247,12 +247,16 @@ function createDispatchCore(deps) {
   // Runs a brief's checks that wait for Blue. A refusal by one of them makes this brief the lane's
   // waiting one and shows Blue its text, so the "start" he gives next names what he read.
   const BRIEF_WAITS = ['tier_needs_start', 'tier_needs_phrase', 'runtime_mode_escalation_denied', 'untrusted_needs_blue'];
-  function orWait(caller, p, args, id, fn) {
+  function orWait(caller, p, args, id, reportId, fn) {
     try { return fn(); } catch (e) {
       if (!(e instanceof Refused) || !BRIEF_WAITS.includes(e.code)) throw e;
+      if (briefApproval.hidden(args)) throw new Refused('invalid_arguments', 'this brief waits for Blue, and it holds characters he can\'t see; write it without them');
       const key = `${p.plan_id}\u0000${p.lane_id}`;
       waitingBriefs.set(key, id);
-      onEvent({ type: 'brief_waiting', caller_id: caller, pane_id: p.pane_id, plan_id: p.plan_id, lane_id: p.lane_id, tier: p.lane.tier, code: e.code, brief_id: id, text: briefApproval.shown(args) });
+      // stored and last_report: what else goes into the paste, for the card to open (openHeld).
+      const told = onEvent({ type: 'brief_waiting', caller_id: caller, pane_id: p.pane_id, plan_id: p.plan_id, lane_id: p.lane_id, tier: p.lane.tier, code: e.code, brief_id: id,
+        text: briefApproval.shown(args), stored: briefApproval.storedIds(args), last_report: reportId === undefined ? null : reportId });
+      if (!told) throw new Refused(e.code, `${e.message}; the brief could not be shown to Blue, so he can't approve it yet`);
       const a = approvals.get(key);
       if (a && a.brief && a.brief.id !== id) throw new Refused(e.code, `${e.message}; Blue approved another text for this lane, so this one waits for its own approval`);
       throw e;
@@ -497,10 +501,15 @@ function createDispatchCore(deps) {
       const key = `${p.plan_id}\u0000${p.lane_id}`;
       // Blue's "start" for a brief counts only for the text he was shown (brief-approval.js); a
       // "start" for the lane, or "start all", never covers a brief, apart from briefCover below.
-      const briefId = briefApproval.briefId(p.pane_id, args);
+      const held = rebrief ? retryWords.get(p.pane_id) : null;
+      const reportId = held && held.caller === caller ? held.id : undefined;
+      const briefId = briefApproval.briefId(p.pane_id, args, reportId);
       const given = (approvals.get(key) || {}).brief;
       const approvedAt = given && given.id === briefId ? given.tick : undefined;
-      const gate = (fn) => orWait(caller, p, args, briefId, fn);
+      const gate = (fn) => orWait(caller, p, args, briefId, reportId, fn);
+      // S92: any stored untrusted value the brief names. First, so a brief that can never go in is
+      // refused before Blue is asked to read it.
+      const refs = resolveRefs(caller, args);
       if (rebrief && p.lane.tier > 1) {
         // Only a "start" Blue gave after the failure counts for the re-brief.
         const fresh = typeof approvedAt === 'number' && approvedAt > (failTicks.get(p.pane_id) || 0);
@@ -508,9 +517,7 @@ function createDispatchCore(deps) {
       }
       const ctx = taintCtx(caller, approvedAt);
       gate(() => check(policy.injectionGuard(p.lane.tier, ctx)));
-      // S92: a brief is written now, so the caller's context label judges it, with any stored
-      // untrusted value it names.
-      const refs = resolveRefs(caller, args);
+      // S92: a brief is written now, so the caller's context label judges it, with those values.
       const usedTrust = gate(() => trustCheck('send_brief', p.plan_id, p.lane_id, contextLabel(caller), refs.argumentLbl, Math.max(untrustedTick(caller), refs.argTick), approvedAt, p.briefCover));
       waitingBriefs.delete(key);
       p.briefCover = null; // the launching "start" covers the first brief only, used or not
@@ -1020,7 +1027,10 @@ function createDispatchCore(deps) {
       if (kind !== 'start' && kind !== 'max') throw new TypeError('approve: kind is start or max');
       const plan = callerState(caller).plans.get(planId);
       if (!plan) throw new Refused('unknown_plan');
-      const ids = laneId ? [laneId] : [...plan.lanes.keys()];
+      // A "start" covers a launch, so a lane that already started is skipped by "start all" and refused
+      // by itself: said, never a click that quietly does nothing. A waiting brief has approveBrief.
+      const ids = laneId ? [laneId] : [...plan.lanes.keys()].filter((id) => kind !== 'start' || !plan.started.has(id));
+      if (!ids.length || (laneId && kind === 'start' && plan.started.has(laneId))) throw new Refused('lane_conflict', 'already started; a brief that waits is approved by itself');
       for (const id of ids) {
         if (!plan.lanes.has(id)) throw new Refused('unknown_plan', `no lane ${id}`);
         const key = `${planId}\u0000${id}`;
@@ -1028,6 +1038,9 @@ function createDispatchCore(deps) {
       }
       onEvent({ type: 'approved', caller_id: caller, plan_id: planId, lanes: ids, kind });
     },
+    // Whether this very text is the one the lane waits with (safe-phrase-ipc.js asks before Blue's phrase
+    // for a re-brief counts).
+    briefWaits: ({ plan_id: planId, lane_id: laneId, brief_id: briefId }) => typeof briefId === 'string' && waitingBriefs.get(`${planId}\u0000${laneId}`) === briefId,
     // Blue's own click on a brief he was shown (its brief_waiting event): it covers that text, once,
     // and no launch. Refused when the lane by now waits with another text, or with none.
     approveBrief({ caller_id: caller, plan_id: planId, lane_id: laneId, brief_id: briefId }) {

@@ -160,7 +160,7 @@ function scopeKey(scope) {
   if (!scope || typeof scope !== 'object') return null;
   const id = (v) => typeof v === 'string' && ID_RE.test(v);
   if (scope.kind === 'start' && id(scope.plan_id) && id(scope.lane_id)) return `start\u0000${scope.plan_id}\u0000${scope.lane_id}`;
-  if (scope.kind === 'rebrief' && id(scope.plan_id) && id(scope.lane_id) && BRIEF_ID_RE.test(scope.brief_id)) return `rebrief\u0000${scope.plan_id}\u0000${scope.lane_id}\u0000${scope.brief_id}`;
+  if (scope.kind === 'rebrief' && id(scope.plan_id) && id(scope.lane_id) && typeof scope.brief_id === 'string' && BRIEF_ID_RE.test(scope.brief_id)) return `rebrief\u0000${scope.plan_id}\u0000${scope.lane_id}\u0000${scope.brief_id}`;
   if (scope.kind === 'restart' && id(scope.task_id) && id(scope.lane_id)) return `restart\u0000${scope.task_id}\u0000${scope.lane_id}`;
   return null;
 }

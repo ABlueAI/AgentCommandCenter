@@ -252,6 +252,7 @@ function createComposerApp(deps) {
     core: () => (built ? built.composer.core : null),
     onPaneState,
     approve,
+    briefWaits: (scope) => !!built && built.composer.core.briefWaits(scope),
     retryDetector,
     detectorStatus: () => (built ? built.composer.detectorStatus() : { state: 'not_started', reason }),
   };

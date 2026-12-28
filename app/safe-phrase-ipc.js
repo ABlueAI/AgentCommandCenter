@@ -12,13 +12,15 @@
 //   safe-phrase-set   (p, c)    -> the first phrase; refused once one is set (needs Hello)
 //   safe-phrase-reset (p, c)    -> a new phrase after Windows Hello
 //   safe-phrase-approve (scope, p) -> one lane's approval: scope { kind: 'start', plan_id, lane_id }
-//                                  or { kind: 'restart', task_id, lane_id }
+//                                  or { kind: 'restart', task_id, lane_id }, or for a failed
+//                                  lane's re-brief { kind: 'rebrief', plan_id, lane_id, brief_id },
+//                                  only while that text is the one the lane waits with
 
 const MAX_INPUT_CHARS = 1024;
 
 function createSafePhraseIpc(deps) {
   const d = deps || {};
-  for (const name of ['assessSender', 'getSafePhrase', 'logRefusal']) {
+  for (const name of ['assessSender', 'getSafePhrase', 'logRefusal', 'briefWaits']) {
     if (typeof d[name] !== 'function') throw new Error(`safe-phrase-ipc: ${name} must be a function.`);
   }
 
@@ -81,7 +83,16 @@ function createSafePhraseIpc(deps) {
     const clean = { kind: scope.kind, plan_id: scope.plan_id, task_id: scope.task_id, lane_id: scope.lane_id, brief_id: scope.brief_id };
     const c = core('approval');
     if (c.refusal) return c.refusal;
-    return guarded('approval', () => c.s.approve(clean, phrase));
+    return guarded('approval', async () => {
+      if (clean.kind !== 'rebrief') return c.s.approve(clean, phrase);
+      // The Composer may write another brief before or while the phrase is checked (scrypt is slow).
+      const changed = () => ({ ...refuse('approval', 'the brief that waits is not the one that was shown'), code: 'brief_changed' });
+      if (d.briefWaits(clean) !== true) return changed();
+      const r = await c.s.approve(clean, phrase);
+      if (!r.ok || d.briefWaits(clean) === true) return r;
+      c.s.use(clean);
+      return changed();
+    });
   }
 
   return { handleStatus, handleSet, handleReset, handleApprove };

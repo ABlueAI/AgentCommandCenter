@@ -34,7 +34,9 @@ function rig(o = {}) {
     assessSender: (e) => (e && e.trusted ? { ok: true } : { ok: false, reason: 'untrusted IPC sender' }),
     getSafePhrase: o.getSafePhrase || (() => core),
     logRefusal: (l) => r.refusals.push(l),
+    briefWaits: o.briefWaits || (() => true),
   });
+  r.core = core;
   return r;
 }
 const OK = { trusted: true };
@@ -67,6 +69,14 @@ async function main() {
     assert((await r.ipc.handleApprove(OK, { kind: 'start', plan_id: 'p', lane_id: 'l' }, OTHER)).code === 'wrong_phrase', 'a wrong phrase is refused');
     assert((await r.ipc.handleApprove(OK, { kind: 'start', plan_id: 'p', lane_id: 'l', extra: 'x' }, PHRASE)).ok === true, 'the right one approves the lane');
     assert((await r.ipc.handleApprove(OK, { kind: 'rebrief', plan_id: 'p', lane_id: 'l', brief_id: 'a'.repeat(64) }, PHRASE)).ok === true, 'a re-brief approval keeps the fingerprint of its text');
+    const REBRIEF = { kind: 'rebrief', plan_id: 'p', lane_id: 'l', brief_id: 'b'.repeat(64) };
+    for (const [answers, what] of [[[false], 'before the phrase is checked'], [[true, false], 'while it is checked']]) {
+      let calls = 0;
+      const c = rig({ briefWaits: () => answers[calls++] });
+      await c.core.setPhrase(PHRASE, PHRASE);
+      const x = await c.ipc.handleApprove(OK, REBRIEF, PHRASE);
+      assert(x.ok === false && x.code === 'brief_changed' && c.core.gate(REBRIEF) === false, `another brief ${what}: Blue is told, and no approval is left`);
+    }
     assert((await r.ipc.handleApprove(OK, null, PHRASE)).ok === false, 'an approval with no lane is refused');
     assert((await r.ipc.handleApprove(OK, ['start'], PHRASE)).ok === false, 'an array is not a scope');
     assert((await r.ipc.handleReset(OK, OTHER, OTHER)).ok === true, 'a reset after Windows Hello sets a new phrase');

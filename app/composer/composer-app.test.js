@@ -232,6 +232,8 @@ async function main() {
   }
   ca.core().approveBrief = (x) => { calls.push(x); };
   assert(ca.approve({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'start', brief_id: FP }).ok === true && calls[2].brief_id === FP, 'the fingerprint of the brief Blue was shown reaches the core');
+  assert(ca.briefWaits({ plan_id: 'plan-abc', lane_id: 'l1', brief_id: FP }) === false && ca0.briefWaits({}) === false, 'no brief waits before one was refused, nor before the build');
+  assert(/briefWaits: \(scope\) => composerApp\.briefWaits\(scope\),/.test(mainSrc), 'main.js: the phrase asks the core whether the brief still waits');
   ca.core().approve = () => { throw new Error('core broke'); };
   const broke = ca.approve({ caller_id: 'pty1', plan_id: 'plan-abc', lane_id: 'l1', kind: 'start' });
   assert(broke.ok === false && broke.code === 'approve_failed' && broke.reason === 'core broke', 'a throw from the core is answered, never thrown to the renderer');
