@@ -213,7 +213,7 @@ failure count starts at zero, which is why Resume all leaves out a lane that las
 report came in (`already_reported`) and one whose last counted turn failed (`failed_before`); only
 his click restarts those, and a restart that was tried and got no pane keeps the marks. A Pause all
 recorded before the stop refuses every restart until Resume all. A refused restart keeps its row,
-with the code and the reason. A drop writes no record when this run already started a lane of the
+with the code and the reason. A drop waits for a start under way, and writes no record when this run already started a lane of the
 same task and name, whose own start took the old one's place in the log.
 
 ## The six-call adapter

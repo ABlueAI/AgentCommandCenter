@@ -148,7 +148,7 @@ async function afterCrash(lanes, during, o) {
     await assert.rejects(m.core.restartRecovered({ caller_id: 'composer-1', row: { ...row, files: [] } }), /auto is true or false/);
     assert.equal(m.launches.length, 0);
     assert.equal(m.actions.list().tasks.length, 1);
-    assert.equal(m.actions.drop(at()).ok, true);
+    assert.equal((await m.actions.drop(at())).ok, true);
   });
 
   await test('Tier 2 waits for "start"; Tier 3 for the phrase typed for it; a click never stands in for the phrase', async () => {
@@ -261,11 +261,11 @@ async function afterCrash(lanes, during, o) {
   await test('Drop is recorded and stays dropped after the next start; one that is not recorded keeps the row', async () => {
     const { two, dir } = await afterCrash([LANE()]);
     const bad = createRecoveryActions({ card: two.st.card, core: () => two.core, callerId: () => 'composer-1', log: { append: () => ({ ok: false, reason: 'disk full' }) }, fencedRoles: FENCED, phraseCheck: () => true, report() {} });
-    const no = bad.drop(at());
+    const no = (await bad.drop(at()));
     assert.equal(no.code, 'not_recorded');
     assert.match(no.reason, /disk full/);
     assert.equal(bad.list().tasks.length, 1);
-    assert.equal(two.actions.drop(at()).ok, true);
+    assert.equal((await two.actions.drop(at())).ok, true);
     assert.deepEqual(two.actions.list().tasks, []);
     assert.equal((await two.actions.restart(at())).code, 'not_on_card');
     assert.equal(two.records().at(-1).kind, 'drop');
@@ -283,9 +283,9 @@ async function afterCrash(lanes, during, o) {
     two.core = core; two.caller = 'composer-1';
     for (const bad of [null, [], 'x', {}, { task_id: 'task-a' }, at('l1', { files: ['x'] }), at('l1', { tier: 1 }), { task_id: '../x', lane_id: 'l1' }]) {
       assert.equal((await two.actions.restart(bad)).code, 'bad_request', JSON.stringify(bad));
-      assert.equal(two.actions.drop(bad).code, 'bad_request');
+      assert.equal((await two.actions.drop(bad)).code, 'bad_request');
     }
-    assert.equal(two.actions.drop(at('l1', { approval: 'start' })).code, 'bad_request');
+    assert.equal((await two.actions.drop(at('l1', { approval: 'start' }))).code, 'bad_request');
     assert.equal((await two.actions.restart(at('l9'))).code, 'not_on_card');
     assert.equal(two.launches.length, 0);
     assert.ok(two.lines.every((l) => /^\[composer\] a (restart|drop)( of task-a \/ l1)? was refused \([a-z_]+\)$/.test(l)), 'Logs name the lane and the code only');
@@ -410,12 +410,22 @@ async function afterCrash(lanes, during, o) {
     assert.deepEqual((await bad.two.actions.resumeAll()).waiting.map((x) => x.code), ['failed_before']);
   });
 
-  await test('a drop that lands while this run\'s lane of the same name is still launching leaves that lane on the next card', async () => {
+  await test('a drop clicked while this run\'s lane of the same name is launching waits, and writes nothing over it', async () => {
     const { two, dir } = await afterCrash([LANE()]);
     const p = await two.core.handle('composer-1', 'propose_plan', { task_id: 'task-a', title: 'Again', repo: 'AgentCommandCenter', lanes: [LANE({ files: ['docs/new.md'] })] });
-    two.launchAnswer = () => { assert.equal(two.actions.drop(at()).ok, true); return { ok: true, pane_id: 'pty-7' }; };
+    let dropped = null;
+    let midLaunch = null;
+    two.launchAnswer = async () => {
+      dropped = two.actions.drop(at());
+      await new Promise((r) => { setTimeout(r, 20); });
+      midLaunch = mako(dir).actions.list().tasks.map((t) => t.files); // Mako stops here: the new start is still on the card
+      assert.equal((await two.actions.drop(at())).code, 'in_progress');
+      return { ok: true, pane_id: 'pty-7' };
+    };
     assert.ok((await two.core.handle('composer-1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok);
-    assert.equal(two.records().filter((e) => e.kind === 'drop').length, 1);
+    assert.deepEqual(midLaunch, [['docs/new.md']]);
+    assert.deepEqual(await dropped, { ok: true, recorded: false });
+    assert.equal(two.records().filter((e) => e.kind === 'drop').length, 0);
     assert.deepEqual(mako(dir).actions.list().tasks.map((t) => t.files), [['docs/new.md']]);
   });
 
@@ -446,7 +456,7 @@ async function afterCrash(lanes, during, o) {
     const { two, dir } = await afterCrash([LANE()]);
     await startLanes(two, [LANE({ files: ['docs/new.md'] })]);
     assert.equal((await two.actions.restart(at())).code, 'lane_conflict');
-    assert.deepEqual(two.actions.drop(at()), { ok: true, recorded: false });
+    assert.deepEqual((await two.actions.drop(at())), { ok: true, recorded: false });
     assert.deepEqual(two.actions.list().tasks, []);
     assert.deepEqual(mako(dir).actions.list().tasks.map((t) => t.files), [['docs/new.md']]);
   });
@@ -476,11 +486,11 @@ async function afterCrash(lanes, during, o) {
     assert.equal(two.launches.length, 0);
   });
 
-  await test('a card with no log still lists, and its Drop says why it can\'t', () => {
+  await test('a card with no log still lists, and its Drop says why it can\'t', async () => {
     const { two } = { two: { card: { log: { state: 'unreadable' }, paused: null, tasks: [{ ...at(), tier: 1, true_state: 'pane_gone', files: [] }] } } };
     const a = createRecoveryActions({ card: two.card, core: () => null, callerId: () => null, log: null, fencedRoles: FENCED, phraseCheck: () => true, report() {} });
     assert.equal(a.list().tasks[0].restart.code, 'not_started');
-    assert.equal(a.drop(at()).code, 'not_recorded');
+    assert.equal((await a.drop(at())).code, 'not_recorded');
   });
 
   await test('a missing dependency is named', () => {

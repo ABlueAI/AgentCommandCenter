@@ -1038,6 +1038,13 @@ function createDispatchCore(deps) {
       startChain = run.catch(() => {});
       return run;
     },
+    // Runs fn with no start or restart under way, and none beginning until it is done: a Drop on the
+    // recovery card, whose record must not land after a new start's intent for the same lane.
+    betweenStarts(fn) {
+      const run = startChain.then(() => fn());
+      startChain = run.catch(() => {});
+      return run;
+    },
     // S92: the label of a caller's context, for the brain tab and the tests.
     contextLabel: (caller) => contextLabel(caller).toDict(),
     // S97, Blue's card only: the held words behind a reference, with their source. A reference the

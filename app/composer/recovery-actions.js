@@ -159,14 +159,26 @@ function createRecoveryActions(deps) {
     return run(row, row.tier === 3 ? 'phrase' : (input.approval || null), false);
   }
 
-  function drop(input) {
+  async function drop(input) {
     const { row, refusal } = find(input, ['task_id', 'lane_id'], 'a drop');
     if (refusal) return refusal;
+    const key = keyOf(row);
+    busy.add(key);
+    try {
+      let core = null;
+      try { core = d.core(); } catch (e) { return no('a drop', 'not_started', `the Composer could not be asked which lanes run: ${why(e)}`, row); }
+      // With a core, the drop waits its turn among the starts, so it sees a lane that is launching now.
+      return core ? await core.betweenStarts(() => dropNow(row, core.snapshot().panes)) : dropNow(row, []);
+    } catch (e) {
+      return no('a drop', codeOf(e, 'drop_failed'), why(e), row);
+    } finally {
+      busy.delete(key);
+    }
+  }
+  function dropNow(row, running) {
     // A lane of the same task and name that this run started: its own start already took the old one's
     // place in the log, and a drop record names no run, so it would take the new lane off the next card.
-    let mine;
-    try { const core = d.core(); mine = core ? core.snapshot().panes : []; } catch (e) { return no('a drop', 'not_started', `the Composer could not be asked which lanes run: ${why(e)}`, row); }
-    if (mine.some((p) => p.task_id === row.task_id && p.lane_id === row.lane_id)) { rows.delete(keyOf(row)); return { ok: true, recorded: false }; }
+    if (running.some((p) => p.task_id === row.task_id && p.lane_id === row.lane_id)) { rows.delete(keyOf(row)); return { ok: true, recorded: false }; }
     if (!d.log) return no('a drop', 'not_recorded', 'the event log is not open, so the drop could not be recorded; the task stays on the card', row);
     let res;
     try { res = d.log.append(dropEvent(row)); } catch (e) { res = { ok: false, reason: why(e) }; }
