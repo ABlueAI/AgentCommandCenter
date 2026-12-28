@@ -65,7 +65,8 @@ The Windows voice check was BLUE-CHECKLIST.md step 15, on 42.11.16; Blue cut it 
 
 Measured with `npm audit --package-lock-only` against the public registry on 2026-10-19.
 
-**Keeping it current.** Nothing refreshes this automatically yet. CI doesn't run `npm audit`, and
+**Keeping it current.** Since S88, `.github/workflows/scan.yml` checks the lockfile against the public
+advisories on every PR (`.github/osv-scanner.toml` lists what it leaves out). CI doesn't run `npm audit`, and
 the GitHub Actions in `.github/workflows/` are pinned to commit SHAs, so they no longer pick up new
 minor or patch releases by themselves. Until that changes, any session that touches dependencies or
 workflows re-runs `npm audit --package-lock-only` in `app/`, checks each action's tag with

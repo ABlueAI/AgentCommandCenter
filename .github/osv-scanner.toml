@@ -1,0 +1,27 @@
+# Advisories osv-scanner leaves out for app/package-lock.json (S88). Each entry is one exact version
+# with the reason Mako isn't reached and an end date, after which the scan is red again. A bump to
+# another version takes the entry away by itself. Background: docs/DEPENDENCY-ADVISORIES.md.
+
+[[PackageOverrides]]
+name = "tar"
+version = "7.5.22"
+ecosystem = "npm"
+vulnerability.ignore = true
+effectiveUntil = 2027-02-28
+reason = "Used only by onnxruntime-node's install script; Mako never unpacks an archive with it. Fixed in 8.x, outside the range onnxruntime-node allows."
+
+[[PackageOverrides]]
+name = "sharp"
+version = "0.34.5"
+ecosystem = "npm"
+vulnerability.ignore = true
+effectiveUntil = 2027-02-28
+reason = "Installed for transformers' Node image code, which Mako never loads. Fixed in 0.35.5, outside transformers' range."
+
+[[PackageOverrides]]
+name = "hono"
+version = "4.13.19"
+ecosystem = "npm"
+vulnerability.ignore = true
+effectiveUntil = 2027-01-31
+reason = "The Composer loads only the MCP SDK's stdio modules, never hono (app/composer/stand-in-server.test.js). The bump is Dependabot's #1028."

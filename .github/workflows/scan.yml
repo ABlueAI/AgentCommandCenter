@@ -1,0 +1,79 @@
+# S88: the CI scanner. Four checks by outside tools, each run on a planted bad case first (so every
+# run also proves the check can fail) and then on this repository:
+#   zizmor         the workflow files
+#   gitleaks       the commits a PR adds, and the PR's whole change, for secrets
+#   osv-scanner    app/package-lock.json against the public OSV advisories
+#   npm audit signatures   the registry's signature on every installed package
+# The fifth check, Electron's settings, is app/electron-settings.test.js, which `npm test` runs.
+# The logic is in scripts/ci-scan.js (app/ci-scan.test.js); each tool's pin, licence and scan are in
+# docs/decisions/OSS-ci-scanner.md. Read-only token, no secret. Not a required check: only Blue makes
+# one required. A match is never printed, only the kind of secret, the file and the line.
+name: Security scan
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scan-${{ github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scan:
+    name: Security scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      # gitleaks and osv-scanner are built from their release commits; Go checks each module against
+      # its public checksum log, and the grep checks the built program against our own pin.
+      - name: Install the pinned scanners
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/scanners"
+          mkdir -p "$bin"
+          export GOBIN="$bin"
+          go install github.com/zricethezav/gitleaks/v8@8d1f98c7967eb1e79cb44ac6241a124e145d2165 # v8.30.1
+          go version -m "$bin/gitleaks" | grep -F 'h1:98mD9Xt4ouj2j5a+DgdYH1RB5g8baQ3Th2/fxssqkhQ='
+          go install github.com/google/osv-scanner/v2/cmd/osv-scanner@02f96a40691c2d155fdda799af436e111231e365 # v2.7.1
+          go version -m "$bin/osv-scanner" | grep -F 'h1:U7tpL4Gjajxb/laKd9Is1YswSZVu/mbLhReVlUpi57g='
+          python3 -m venv "$RUNNER_TEMP/zizmor"
+          echo 'zizmor==1.33.1 --hash=sha256:49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e9db68df14c08e25e151' > "$RUNNER_TEMP/zizmor.txt"
+          "$RUNNER_TEMP/zizmor/bin/pip" install --quiet --disable-pip-version-check --no-deps --only-binary :all: --require-hashes -r "$RUNNER_TEMP/zizmor.txt"
+          ln -s "$RUNNER_TEMP/zizmor/bin/zizmor" "$bin/zizmor"
+          echo "$bin" >> "$GITHUB_PATH"
+      # Each check runs even when an earlier one failed, so one run shows every problem.
+      - name: Workflows (zizmor)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-scan.js zizmor
+      - name: Secrets (gitleaks)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        env:
+          SCAN_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/ci-scan.js gitleaks
+      - name: Known advisories (osv-scanner)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: node scripts/ci-scan.js osv
+      # The packages as Blue's Windows PC gets them, with no install script run.
+      - name: Install the Windows packages for the signature check
+        if: ${{ !cancelled() }}
+        working-directory: app
+        timeout-minutes: 5
+        run: npm ci --os=win32 --cpu=x64 --ignore-scripts --no-audit --no-fund
+      - name: Package signatures (npm audit signatures)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: node scripts/ci-scan.js signatures
