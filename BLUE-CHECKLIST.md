@@ -1875,8 +1875,9 @@ Step 81 comes from PR #283.
   drew into a pane, reads the card and clicks Deny. It is a recording, made on Linux: what Claude Code
   does with the key is not tested. Not a passed PC check: no agent asks Blue for it. Bringing "Allow
   once" back stays his decision (issue #320), whatever the old text below says.
-  Only this card check is closed: S18's row (docs/PLAN-1.1.md) still asks for one PC-check session, for
-  your look at the stage and its lines (questions 3 and 4 of step 77) and the full-screen frame rate.
+  Only this card check is closed: S18's row (docs/PLAN-1.1.md) still asks for one PC-check session. The
+  design brief (docs/DESIGN-BRIEF-1.1.md section 9) lists it: your look at the stage and its lines
+  (questions 3 and 4 of step 77) and the full-screen frame rate.
   S18's PR adds that as its own step when the tab is finished.* Was: **about 5 minutes**, at the first
   Tuesday or Friday PC-check evening after the S18 PR (#311) merges. Pull `main` and fully restart
   Mako, then:

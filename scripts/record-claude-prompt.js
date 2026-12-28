@@ -22,7 +22,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const OUT = path.join(__dirname, '..', 'app', 'e2e', 'fixtures', 'claude-permission-prompt.json');
-// A new pane in Mako's window at its first size is 86 by 23, so "whole" has to fit well inside that.
+// Kept low, so the pane the e2e check plays it in (zoomed out on GitHub's small screen) holds it.
 const SIZES = { whole: { cols: 80, rows: 20 }, cut: { cols: 80, rows: 14 } };
 const COMMAND = [
   "printf 'line one of the made-up note, long enough that the terminal has to wrap it onto a second row and then even onto a third row, so a card that cuts it is caught, END-OF-LONG-LINE' > made-up-one.txt",

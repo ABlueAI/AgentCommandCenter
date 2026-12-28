@@ -82,6 +82,9 @@ async function askingPane(ctx, menu) {
   if (!on) { await m.close(); return null; }
 
   // ---- a Claude pane asks ----
+  // GitHub's Windows screen is 1024 by 768, where a new pane is only 11 rows high. Zoomed out, the
+  // recorded screen fits in the pane.
+  if (menu.screen) await m.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.setZoomFactor(0.5)));
   await m.page.click('.tab[data-tab="agents"]');
   await m.page.click('#agentGrid [data-act="claude"]');
   const end = Date.now() + STEP_MS;
