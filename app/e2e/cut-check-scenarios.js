@@ -1237,7 +1237,13 @@ const SCENARIOS = [
       const EARLY = 'Fix the login page';
       if (!ctx.check('the agent that ends early started', await start({ exitMs: 1500 }, EARLY), 'the stub claude was never called')) return;
       const kept = await m.waitFor((t) => { const b = document.querySelector('.first-task-bar'); return !!b && /was not sent/.test(b.textContent) && b.textContent.includes(t); }, EARLY, 'the kept Task').then(() => true, () => false);
-      ctx.check('Claude ends early: the pane says the Task was not sent, and keeps it', kept, (await m.log()).slice(-400));
+      // On a failure, what the newest pane's screen really showed (app.js's top-level `terms`).
+      const seen = kept ? '' : await m.page.evaluate(() => {
+        const t = [...terms.values()].pop();
+        const b = t && t.term && t.term.buffer.active;
+        return b ? JSON.stringify(Array.from({ length: t.term.rows }, (_, i) => b.getLine(b.baseY + i).translateToString(true)).filter(Boolean)) : 'no terminal';
+      }).catch((e) => String(e.message || e));
+      ctx.check('Claude ends early: the pane says the Task was not sent, and keeps it', kept, `the pane shows: ${seen}`);
       await picture('kept');
       ctx.check('it was never sent anywhere', submits().length === 2, JSON.stringify(submits()));
       ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));

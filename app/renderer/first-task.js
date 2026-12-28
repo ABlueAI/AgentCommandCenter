@@ -50,12 +50,28 @@
     return null;
   }
 
+  // The same prompt as the last thing on screen, wrapped over a narrow pane's rows (a long worktree
+  // path): every row but the last is full, so they are equally long (one less if a space was trimmed).
+  const WRAPPED_PROMPT = /^\s*(PS )?[A-Za-z]:\\[^>]*>\s*$/;
+  const MAX_PROMPT_ROWS = 12;
+  function wrappedPrompt(lines) {
+    let end = lines.length - 1;
+    while (end >= 0 && !lines[end].trim()) end -= 1;
+    for (let i = end - 1; i >= 0 && end - i < MAX_PROMPT_ROWS; i -= 1) {
+      const full = lines.slice(i, end).map((l) => l.length);
+      const width = Math.max(...full);
+      if (full.some((n) => n < width - 1) || lines[end].length > width) return false;
+      if (WRAPPED_PROMPT.test(lines.slice(i, end + 1).join(''))) return true;
+    }
+    return false;
+  }
+
   // A shell prompt under the input box, or as the last line on a screen with no box.
   function shellShown(screen, lines) {
     const at = screen.promptLine(lines);
-    if (at >= 0) return lines.slice(at + 1).some((l) => SHELL_PROMPT.test(l));
+    if (at >= 0) return lines.slice(at + 1).some((l) => SHELL_PROMPT.test(l)) || wrappedPrompt(lines.slice(at + 1));
     const last = lines.filter((l) => l.trim()).pop();
-    return !!last && SHELL_PROMPT.test(last);
+    return (!!last && SHELL_PROMPT.test(last)) || wrappedPrompt(lines);
   }
 
   /**

@@ -101,6 +101,17 @@ const reason = (p) => (p.done[0] && !p.done[0].ok ? p.done[0].reason : null);
   assert(/not running/.test(reason(p)) && p.pastes.length === 0, 'the same when its last box is still on screen above the shell prompt');
 }
 {
+  // A narrow pane wraps PowerShell's prompt over several rows, and readLines gives them one by one.
+  const long = 'PS C:\\Users\\blue\\projects\\alpha-worktrees\\agent-fix-the-login-page>';
+  const rows = long.match(/.{1,24}/g);
+  const p = pane({ linesNow: (x) => (x.t >= 1000 ? ['stub: ended early', ...rows, ''] : ['Claude Code', '']) }); p.run(3000);
+  assert(rows.length > 2 && /not running/.test(reason(p)) && p.pastes.length === 0, 'the same when the shell prompt is wrapped over several rows');
+  const q = pane({ linesNow: () => [...boxed(''), ...rows, ''] }); q.run(3000);
+  assert(/not running/.test(reason(q)) && q.pastes.length === 0, 'and when the wrapped prompt sits under the last box');
+  const r = pane({ readyAt: Infinity, linesNow: () => ['Reading', 'C:\\work\\repo\\a.js', 'then b -> c>', ''] }); r.run(3000);
+  assert(r.done.length === 0, 'a path on a short row, with other text under it, is not taken for a prompt');
+}
+{
   const p = pane({ takesPaste: false }); p.run(20000);
   eq([p.pastes.length, p.enters], [1, 0], 'text that never shows in the box (a shell took it): Enter is never pressed');
   assert(/didn't press Enter/.test(reason(p)) && p.done[0].typed === true, 'and the reason says so');
