@@ -169,9 +169,9 @@ function permissionScenario({ id, title, n, screen, want, deny }) {
       const pane = await askingPane(ctx, { screen: screen.bytes });
       if (!pane) return;
       const { m, shot, keys, events } = pane;
+      const up = await m.waitFor((sel) => !!document.querySelector(sel), PERMISSION_CARD, 'the permission card', STAGE_MS).then(() => true, () => false);
       const size = events().find((e) => e.step === 'screen') || {};
       ctx.check(`${n}: the pane is large enough for the recorded screen (${screen.cols} x ${screen.rows})`, size.cols >= screen.cols && size.rows >= screen.rows, JSON.stringify(size));
-      const up = await m.waitFor((sel) => !!document.querySelector(sel), PERMISSION_CARD, 'the permission card', STAGE_MS).then(() => true, () => false);
       ctx.check(`${n}: the brain tab shows a permission card`, up, JSON.stringify(events()));
       if (!up) { await m.close(); return; }
       const card = await m.page.evaluate((sel) => {

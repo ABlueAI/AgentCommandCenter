@@ -32,7 +32,7 @@ function rowsOf({ cols, rows, bytes }) {
     else if (code === 'G') x = (Number(args) || 1) - 1;
     else if (code === 'B') y += Number(args) || 1;
     else if (code === 'C') x += Number(args) || 1;
-    else if (code === 'K') grid[y].fill(' ', x);
+    else if (code === 'K' && (args === '' || args === '0')) grid[y].fill(' ', x);
     else if (code === 'J' && args === '2') grid.forEach((r) => r.fill(' '));
     else if (code !== 'm' && !(args.startsWith('?') && /[hl]/.test(code))) throw new Error(`unknown code ${JSON.stringify(esc)}`);
   }
@@ -58,17 +58,20 @@ const cut = read(rowsOf(screens.cut));
 assert(verdict(cut, command) === 'says it is cut', 'the card says it can\'t show the whole request');
 // The command's own words can look like the prompt's header once the real one is off the screen.
 const lookalike = (row) => read(rowsOf(screens.cut).map((r) => (r.text.includes("'two'") ? { ...r, text: ` │ ${row}` } : r)));
-assert(['Fetch', 'Bash command', 'Read file'].every((row) => verdict(lookalike(row), command) === 'says it is cut'), 'also when a line of the command reads like the prompt\'s own header');
+assert(['Fetch', 'Bash command', 'Read file'].every((row) => lookalike(row).detail.includes(row) && verdict(lookalike(row), command) === 'says it is cut'), 'also when a line of the command reads like the prompt\'s own header');
 
 process.stdout.write('\na very wide pane\n');
 // Claude Code draws a line up to the pane's width; a pane across a wide monitor has more than 200 columns.
-const wide = (length) => {
+const wide = (length, question = 'Do you want to proceed?') => {
   const line = `echo ${'made-up '.repeat(400)}`.slice(0, length - 4) + 'LAST';
-  const p = read([' Bash command', ' Run shell command', ` │ ${line}`, '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ' esc to cancel'].map((text) => ({ text })));
-  return [verdict(p, line), p.complete];
+  const p = read([' Bash command', ' Run shell command', ` │ ${line}`, '', ` ${question}`, ' ❯ 1. Yes', '   2. No', ' esc to cancel'].map((text) => ({ text })));
+  return [verdict(p, line), p.complete, p.question === question];
 };
-assert(JSON.stringify(wide(230)) === '["whole",true]', 'a command line of 230 characters is shown whole');
-assert(JSON.stringify(wide(2500)) === '["says it is cut",false]', 'one too long for the card is cut, and the card says so');
+const is = (got, ...want) => JSON.stringify(got) === JSON.stringify(want);
+assert(is(wide(230), 'whole', true, true) && is(wide(2000), 'whole', true, true), 'a command line of 230 characters is shown whole, and one of 2,000 too');
+assert(is(wide(2001), 'says it is cut', false, true), 'one of 2,001 is cut, and the card says so');
+const asks = (length) => `Do you want to edit ${'a'.repeat(length)}?`;
+assert(is(wide(50, asks(300)), 'whole', true, true) && is(wide(50, asks(2100)), 'says it is cut', false, false), 'the same holds for a long question');
 
 process.stdout.write('\nplanted break\n');
 const dropped = read(rowsOf(screens.whole).filter((r) => !r.text.includes("'two'")));

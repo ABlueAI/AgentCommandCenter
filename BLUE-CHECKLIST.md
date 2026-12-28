@@ -1874,7 +1874,7 @@ Step 81 comes from PR #283.
   PR's Windows e2e job runs `app/e2e/brain-card-answer.js`, which plays the screen a real Claude Code
   drew into a pane, reads the card and clicks Deny. It is a recording, made on Linux: what Claude Code
   does with the key is not tested. Not a passed PC check: no agent asks Blue for it. Bringing "Allow
-  once" back stays his (issue #320).* Was: **about 5 minutes**, at the first
+  once" back stays his decision (issue #320), whatever the old text below says.* Was: **about 5 minutes**, at the first
   Tuesday or Friday PC-check evening after the S18 PR (#311) merges. Pull `main` and fully restart
   Mako, then:
   1. Start two Claude panes in the control room. In one, ask for something that needs a permission
