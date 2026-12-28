@@ -204,6 +204,7 @@ const { createKnowsIpc } = require('./composer/knows-ipc');
 const { createDailyNotes, readUsageFile } = require('./composer/daily-notes');
 const { createBrainRight } = require('./brain-right');
 const { createBrainReady } = require('./brain-ready');
+const { createTaskNotes } = require('./vault-task-notes');
 const { createMergeHistoryStore } = require('./merge-history');
 let stopDailyNotes = null; // S84: set when the jobs' check starts (app.whenReady below)
 const sessionResume = require('./session-resume');
@@ -3111,6 +3112,11 @@ ipcMain.handle('knows-search', (e, query) => knowsIpc.handleSearch(e, query));
 ipcMain.handle('knows-open', (e, link) => knowsIpc.handleOpen(e, link));
 ipcMain.handle('knows-choose-vault', (e) => knowsIpc.handleChooseVault(e));
 ipcMain.handle('topics-phrase', (e, text) => knowsIpc.handlePhrase(e, text));
+// ---- S81: absorb: which finished PRs have their vault note (app/vault-task-notes.js) -------------
+// Read-only, trusted sender only; the repo name and the numbers are checked there, and only numbers
+// come back, never a note's text.
+const taskNotes = createTaskNotes({ fs, openVault: () => vaultKnows.openVault() });
+handleTrustedIpc('brain-task-notes', (repo, numbers) => taskNotes.read(repo, numbers));
 // ---- S18: the brain tab's right panel: the brief's own words and this week's merges -----------
 // app/brain-right.js. Read-only, no arguments, trusted sender only. It reads the vault's
 // Mako/Briefs note, this checkout's origin/main merges with git (no fetch) and, at most every 30

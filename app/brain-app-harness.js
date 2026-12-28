@@ -45,7 +45,7 @@ async function shot(name) {
 
 const ipc = { ptyStart: [], ptyWrite: [], ptyKill: [], openExternal: [] };
 let paneSequence = 0;
-const control = { settings: {}, gate: null, release: () => {}, saves: [], failSave: false };
+const control = { settings: {}, noteAsks: [], noted: { ok: true, noted: [] }, gate: null, release: () => {}, saves: [], failSave: false };
 const remote = [];
 const consoleErrors = [];
 let win = null;
@@ -585,6 +585,71 @@ async function scenarioAway() {
   await park();
   return out;
 }
+// S81 absorb (docs/COMPOSER-V1.md V8): two finished tasks and one still at work, all three with a merged
+// PR. Nothing leaves while no note is written or the vault can't be read; then the finished task
+// flies into the shark and fades, and Ctrl+F still names it. A second one goes under reduced motion.
+async function scenarioAbsorb() {
+  const repo = 'D:\\Workspace\\AgentCommandCenter';
+  const dir = (n) => `D:\\Workspace\\AgentCommandCenter-${n}`;
+  control.worktrees = [{ path: repo, branch: 'main' }, ...['one', 'two', 'three'].map((n) => ({ path: dir(n), branch: `claude/${n}` }))];
+  control.githubUrl = 'https://github.com/ABlueAI/AgentCommandCenter';
+  control.prs = ['one', 'two', 'three'].map((n, i) => ({ number: 501 + i, title: n, state: 'MERGED', isDraft: false, headRefName: `claude/${n}`, headRefOid: '0'.repeat(40), isCrossRepository: false }));
+  control.noted = { ok: false, reason: 'vault-not-set' };
+  control.noteAsks = [];
+  await open('absorb', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain' });
+  const dbg = win.webContents.debugger;
+  const motion = (value) => dbg.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
+  dbg.attach('1.3');
+  const out = {};
+  try {
+    await motion('no-preference');
+    for (const n of ['one', 'two', 'three']) { await run(`openInAppTerminal({ worktree: ${JSON.stringify(dir(n))}, title: 'Task ${n}' }); true`); await sleep(250); }
+    const ids = await run(`[...terms.keys()]`);
+    for (const [i, state] of [[0, 'turn ended'], [1, 'turn ended'], [2, 'working']]) send('pane-status-view', { paneId: ids[i], state });
+    await run(`document.getElementById('makoTab-brain').click(); window.__t.waitFor(() => window.__t.nodes().length === 3 && Array.isArray(state.agentPrs) && state.agentPrs.length === 3)`);
+    const nodes = async () => (await run(`window.__t.nodes().map((n) => n.id)`)).map((id) => ids.indexOf(id)).sort();
+    const ask = async () => { const n = control.noteAsks.length; await run(`brainAbsorbRefresh(); true`); const end = Date.now() + 5000; while (control.noteAsks.length === n && Date.now() < end) await sleep(20); await sleep(100); };
+    await ask();
+    out.unreadable = await nodes();
+    out.unreadableLog = await run(`/finished tasks stay on the stage: their vault notes could not be checked \\(vault-not-set\\)/.test(window.__t.log())`);
+    control.noted = { ok: true, noted: [] };
+    await ask();
+    out.noNote = await nodes();
+    out.asked = control.noteAsks[control.noteAsks.length - 1];
+    await run(`window.__t.waitFor(() => typeof sharkClock !== 'undefined' && !!sharkClock, 12000)`);
+    await sleep(300); await shot('absorb-1-start');
+    // The flight is held half way, so its picture and place don't depend on this machine's speed.
+    await run(`(() => { const real = Element.prototype.animate; Element.prototype.animate = function (...a) { const r = real.apply(this, a); if (this.className === 'mk-absorb') { window.__flight = r; r.pause(); r.currentTime = 0; } return r; }; return true; })()`);
+    control.noted = { ok: true, noted: [501, 503] };
+    await ask();
+    const at = (t) => run(`(() => { const c = document.querySelector('.mk-absorb'); const f = document.getElementById('makoStageField').getBoundingClientRect(); if (!c || !window.__flight) return null; window.__flight.currentTime = ${t}; const r = c.getBoundingClientRect(); return { x: (r.left + r.width / 2 - f.left) / f.width, y: (r.top + r.height / 2 - f.top) / f.height, w: r.width, opacity: Number(getComputedStyle(c).opacity), text: c.textContent }; })()`);
+    out.flight = [await at(0), await at(750), await at(1099)];
+    await at(750); await sleep(100); await shot('absorb-2-middle');
+    out.left = await nodes();
+    await run(`window.__flight.play(); window.__t.waitFor(() => !document.querySelector('.mk-absorb'), 4000)`);
+    out.copyGone = await run(`!document.querySelector('.mk-absorb')`);
+    await sleep(200); await shot('absorb-3-end');
+    out.paneStays = await run(`terms.size`);
+    out.find = await run(`(() => { const f = document.getElementById('makoStageFind'); f.value = 'Task one'; f.dispatchEvent(new Event('input')); const s = document.getElementById('makoStageFindStatus').textContent; f.value = ''; f.dispatchEvent(new Event('input')); return s; })()`);
+    out.finishedLine = await run(`(document.querySelector('#makoConvoCards .mk-finished-line') || {}).textContent || ''`);
+    out.word = await run(`brainStage.state().activity.map((a) => a.word).filter((w) => /into the shark/.test(w))`);
+    // It works again: back on the stage by itself.
+    send('pane-status-view', { paneId: ids[0], state: 'working' });
+    await run(`window.__t.waitFor(() => window.__t.nodes().length === 3, 3000)`);
+    out.back = await nodes();
+    // Less motion: the second task only fades, where it stands.
+    await motion('reduce');
+    control.noted = { ok: true, noted: [502] };
+    await ask();
+    out.reduced = [await at(0), await at(200)];
+    out.reducedLeft = await nodes();
+  } finally {
+    dbg.detach();
+    for (const k of ['worktrees', 'githubUrl', 'prs']) control[k] = null;
+  }
+  await park();
+  return out;
+}
 async function scenarioKnows() {
   makeKnowsVault();
   // S84: one check writes each job's latest note (the brief, if today's isn't in the fixture yet,
@@ -665,8 +730,11 @@ app.whenReady().then(async () => {
     return Object.assign({}, control.settings, partial);
   });
   ipcMain.handle('list-repos', () => ({ repos: ['D:\\Workspace\\AgentCommandCenter'], selectedRepo: 'D:\\Workspace\\AgentCommandCenter' }));
-  ipcMain.handle('list-worktrees', () => []);
-  ipcMain.handle('repo-github-url', () => '');
+  // The absorb scenario fills these in: the project's folders, its PRs and the PRs with a vault note.
+  ipcMain.handle('list-worktrees', () => control.worktrees || []);
+  ipcMain.handle('repo-github-url', () => control.githubUrl || '');
+  ipcMain.handle('agent-prs', () => (control.prs ? { ok: true, prs: control.prs } : { ok: false, error: 'not in this scenario' }));
+  ipcMain.handle('brain-task-notes', (_e, repo, numbers) => { control.noteAsks.push([repo, numbers]); return control.noted; });
   ipcMain.handle('get-gemini-key-status', () => ({ ok: true, hasKey: true, available: true }));
   ipcMain.handle('get-agent-token-status', () => ({ ok: true, hasToken: true }));
   ipcMain.handle('tlog-reset', () => ({ ok: true }));
@@ -743,6 +811,8 @@ app.whenReady().then(async () => {
   // On its own, before the others: the Activity list with the brain tab hidden.
   try { scenarios.away = await scenarioAway(); progress('away: done'); }
   catch (e) { fatal = { scenario: 'away', error: String((e && e.message) || e) }; progress(`away: FAILED ${fatal.error}`); }
+  try { scenarios.absorb = await scenarioAbsorb(); progress('absorb: done'); }
+  catch (e) { fatal = { scenario: 'absorb', error: String((e && e.message) || e) }; progress(`absorb: FAILED ${fatal.error}`); }
   const watchdog = setTimeout(() => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);

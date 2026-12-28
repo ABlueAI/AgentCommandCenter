@@ -231,6 +231,27 @@ process.stdout.write('\nthe Activity list: changes made while Blue is on the con
   assert((A.lines || []).length === 4 && /: Working$/.test(A.lines[0]) && /: New$/.test(A.lines[3]), `and drawn newest first (got ${JSON.stringify(A.lines)})`);
 }
 
+process.stdout.write('\nS81 absorb: a finished task flies into the shark once its note is written\n');
+{
+  const B = (report.scenarios || {}).absorb || {};
+  eq([B.unreadable, B.unreadableLog], [[0, 1, 2], true], 'a vault that can\'t be read keeps every task on the stage, and Logs say why');
+  eq(B.noNote, [0, 1, 2], 'so does a merged PR with no note yet');
+  eq(B.asked, ['ABlueAI/AgentCommandCenter', [501, 502, 503]], 'main is asked about the open panes\' finished PRs');
+  eq(B.left, [1, 2], 'with the note written the ended task leaves; a working one with a note too stays');
+  const [f0, f1, f2] = B.flight || [];
+  assert(f0 && f1 && f2 && /Task one/.test(f0.text) && f0.opacity === 1, `its copy starts where the node stood (got ${JSON.stringify(B.flight)})`);
+  assert(f2 && Math.abs(f2.x - 0.5) < 0.02 && Math.abs(f2.y - 0.45) < 0.03 && f2.w < f0.w * 0.2 && f2.opacity < 0.05, 'and ends small and faded at the shark');
+  assert(f1 && Math.abs(f1.x - 0.5) < Math.abs(f0.x - 0.5) && f1.w < f0.w, 'on its way in between');
+  eq([B.copyGone, B.paneStays], [true, 3], 'then the copy is gone; no pane was closed');
+  assert(/^1 found, all finished: Task one/.test(B.find || ''), `Ctrl+F still finds it (got ${JSON.stringify(B.find)})`);
+  assert(/1 finished: Task one/.test(B.finishedLine || ''), `the finished line names it (got ${JSON.stringify(B.finishedLine)})`);
+  eq(B.word, ['PR #501 merged, note written: into the shark'], 'and the Activity list says where it went, once');
+  eq(B.back, [0, 1, 2], 'a pane that works again is back on the stage');
+  const [r0, r1] = B.reduced || [];
+  assert(r0 && r1 && Math.abs(r0.x - r1.x) < 0.001 && Math.abs(r0.y - r1.y) < 0.001 && r0.w === r1.w && r1.opacity < 1, `with less motion asked for it fades without moving (got ${JSON.stringify(B.reduced)})`);
+  eq(B.reducedLeft, [0, 2], 'and leaves the stage the same way');
+}
+
 process.stdout.write('\nnothing reached the network, and no renderer errors\n');
 eq(report.remote, [], 'no remote request');
 eq(report.consoleErrors, [], 'no console errors');

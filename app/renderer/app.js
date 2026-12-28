@@ -2564,6 +2564,7 @@ function startBrainStage() {
     if (note) note.remove();
     brainStage = window.ccBrainStage.createBrainStage({
       doc: document, host, inFocus: window.ccInFocusCard,
+      absorb: window.ccBrainAbsorb, reducedMotion: () => window.matchMedia('(prefers-reduced-motion: reduce)').matches, // S81
       onViewPaused: (paused) => { if (sharkClock) { if (paused) sharkClock.pause(); else sharkClock.resume(); } },
       log: (line) => appendLog(line),
       readPane: (id) => brainInput(id),
@@ -2678,12 +2679,48 @@ function brainDailyRefresh() {
     .finally(() => { brainDailyBusy = false; });
 }
 
+// S81 (absorb): the open panes whose branch's PR is merged or closed, and which of those PRs have
+// their vault note; brain-absorb.js then lets those tasks fly into the shark. Asked every 30 seconds
+// while the brain tab is on screen, and only when there is such a pane. A read that fails keeps every
+// task on the stage and is logged once until a read works again.
+let brainAbsorbBusy = false;
+let brainAbsorbLogged = '';
+function brainAbsorbRefresh() {
+  const A = window.ccBrainAbsorb;
+  if (!A || !brainStage || brainAbsorbBusy || !brainStageOnScreen()) return;
+  const repo = state.repo;
+  const name = A.repoName(state.githubUrl);
+  const found = new Map();
+  for (const [id, t] of terms) {
+    const pr = name && worktreesListedFor === repo ? A.donePrFor({ worktree: t.worktree, repo, worktrees: state.worktrees, prs: state.agentPrs }) : null;
+    if (pr) found.set(id, pr);
+  }
+  if (!found.size) { brainStage.setDone(new Map()); return; }
+  const refused = (why) => {
+    if (brainAbsorbLogged !== why) appendLog(`[brain] finished tasks stay on the stage: their vault notes could not be checked (${why})\n`);
+    brainAbsorbLogged = why;
+    brainStage.setDone(new Map());
+  };
+  brainAbsorbBusy = true;
+  Promise.resolve().then(() => cc.brainTaskNotes(name, Array.from(new Set(Array.from(found.values(), (p) => p.number))).slice(0, 50)))
+    .then((r) => {
+      if (repo !== state.repo) return; // another project was picked meanwhile; the next read asks for it
+      if (!r || r.ok !== true || !Array.isArray(r.noted)) { refused(String((r && r.reason) || 'malformed').slice(0, 80)); return; }
+      brainAbsorbLogged = '';
+      brainStage.setDone(new Map(Array.from(found).filter(([, p]) => r.noted.includes(p.number))));
+      brainRefresh();
+    })
+    .catch((e) => refused(`read-failed: ${String((e && e.name) || 'Error').replace(/[^A-Za-z]/g, '').slice(0, 40)}`))
+    .finally(() => { brainAbsorbBusy = false; });
+}
+
 // S18: the brief's own words and this week's merges in "Right now", from brain-right-read (main's
 // brain-right.js: the vault's brief note, git and, at most every 30 minutes, GitHub's public API).
 // A failed read is an error in both sections, never an empty panel.
 let brainRightBusy = false;
 let brainRightMalformedLogged = false;
 function brainRightRefresh() {
+  brainAbsorbRefresh();
   if (!brainStage || typeof brainStage.setRight !== 'function' || brainRightBusy) return;
   const refused = (reason) => ({ ok: true,
     brief: { state: 'error', reason, detail: '' },

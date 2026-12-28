@@ -74,6 +74,8 @@ contextBridge.exposeInMainWorld('cc', {
   knowsDaily: () => ipcRenderer.invoke('knows-read', 'daily'),
   // S18: the brain tab's right panel: the brief's words and this week's merges (app/brain-right.js).
   brainRightRead: () => ipcRenderer.invoke('brain-right-read'),
+  // S81 (absorb): which of these PRs of a project have their vault note; numbers only come back.
+  brainTaskNotes: (repo, numbers) => ipcRenderer.invoke('brain-task-notes', repo, numbers),
   knowsSearch: (query) => ipcRenderer.invoke('knows-search', query),
   knowsOpen: (link) => ipcRenderer.invoke('knows-open', link),
   knowsChooseVault: () => ipcRenderer.invoke('knows-choose-vault'),
