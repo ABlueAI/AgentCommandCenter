@@ -14,7 +14,7 @@
 // its own, in turn on Windows and two at a time elsewhere: `look` (flying around by mouse), `views` (wheel, Find, tasks, the shark switch), `files`
 // (what is listed, what is refused, new files, a folder with an odd name), `restart` (add, drop,
 // undo, move, swap, rename, a restart, a lost folder found again, damaged settings) and `edges` (a box
-// that hides, resizes or closes, the pace, lost graphics, a save that fails, all places taken). They draw the map in a small box away from the window's corner, as the
+// that hides, resizes or closes, the pace, lost graphics, a drawing error, a save that fails, all places taken). They draw the map in a small box away from the window's corner, as the
 // brain tab will; with --artifacts, the first two fill the window for their pictures.
 //
 // The five draw the map in a box of their own (import mountBrainMap and give it one). A sixth, `tab`,
@@ -464,6 +464,31 @@ async function edges(ctx) {
   await k.click('#add');
   ctx.check('a ninth project is refused, with the reason', (await page(() => window.brain.stars.filter((s) => s.kind === 'project').length)) === 8 && /All 8 places are taken/.test((await all('#menu')).join()), (await all('#menu')).join());
   await k.esc();
+  await page(() => window.brain.dispose());
+  // ---- a drawing error: the graphics card's own call throws
+  k.seed(); const o4 = await mount({}); await k.until(() => !!window.brain.page.body.dataset.fps, undefined, 'the map to draw');
+  const threw = await page(async () => {
+    const c = window.brain.page.root.querySelector('canvas'), gl = c.getContext('webgl2') || c.getContext('webgl'); let calls = 0;
+    gl.drawArrays = gl.drawElements = () => { calls++; throw new Error('made-up drawing error'); };
+    window.brain.setFrameRate('max'); for (const end = Date.now() + 15000; !calls && Date.now() < end;) await new Promise((r) => setTimeout(r, 100)); const first = calls, stop = window.brain.page.root.querySelector('#stop');
+    await new Promise((r) => setTimeout(r, 1000)); return { first, later: calls, said: stop.hidden ? '' : stop.textContent };
+  });
+  ctx.check('a drawing error stops the picture once and says what to do', o4 === 'opened' && threw.first === 1 && threw.later === 1 && /The picture stopped \(made-up drawing error\)\. Close the map and open it again\./.test(threw.said), JSON.stringify([o4, threw]));
+  const o5 = await mount({});
+  ctx.check('and closing and opening it again brings the picture back', o5 === 'opened' && await k.until(() => !!window.brain.page.body.dataset.fps && window.brain.page.root.querySelector('#stop').hidden, undefined, 'the map to draw again'), o5);
+  // ---- the map's own copy of the shark refuses what Mako's shark refuses (shark-render.test.js runs only on that one)
+  const copy = await page(async () => {
+    const { create } = await import('./brain-map/shark.js'), { SHAPE } = await import('./brain-map/shark-shape-B3.js');
+    const host = Object.assign(document.createElement('div'), { style: 'position:fixed;left:0;top:0;width:200px;height:120px' }); document.body.append(host);
+    const kind = (shape, h = host) => { try { create({ host: h, shape, before() {} }).dispose(); return 'created'; } catch (e) { return e.kind || e.message; } };
+    const bent = (fn) => { const x = structuredClone(SHAPE.shape); fn(x); return kind(x); };
+    const kinds = [kind(SHAPE.shape, null), kind(SHAPE), bent((x) => { x.gills.s.pop(); }), bent((x) => { x.mouth.corner = x.mouth.front; })], left = host.childElementCount;
+    const logs = [], shark = create({ host, shape: SHAPE.shape, before() {}, log: (l) => logs.push(l) }), was = JSON.stringify(shark.settings());
+    const bad = [{ water: 2 }, { look: 'not-a-look' }].map((v) => shark.setLook(v)), same = JSON.stringify(shark.settings()) === was, good = shark.setLook({ water: 0.5 });
+    shark.dispose(); const after = host.childElementCount; host.remove(); return { kinds, left, bad, same, good, logs, after };
+  });
+  ctx.check('the map\'s shark refuses a shape it can\'t draw, and leaves nothing behind', JSON.stringify(copy.kinds) === JSON.stringify(['deps-missing', 'shape-not-checked', 'shape-unsupported', 'shape-unsupported']) && copy.left === 0 && copy.after === 0, JSON.stringify(copy));
+  ctx.check('a bad look changes nothing and says why; a good one applies', copy.bad.every((v) => v === false) && copy.same && copy.good === true && copy.logs.length === 2 && copy.logs.every((l) => /REFUSED: the look was not changed/.test(l)), JSON.stringify(copy));
   await page(() => window.brain.dispose()); fs.writeFileSync(k.stateFile, '{ damaged');
   const o3 = await mount({});
   ctx.check('a damaged settings file is named on the screen', /damaged/.test(o3) && await page(() => /could not read its projects: brain-map\.json is damaged/.test(document.getElementById('e2eMap').firstElementChild.shadowRoot.querySelector('#stop').textContent)), o3);
