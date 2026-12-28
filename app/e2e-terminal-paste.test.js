@@ -13,6 +13,7 @@ const { SCENARIOS, PLANTED } = require('./e2e/terminal-paste.js');
 
 const read = (...p) => fs.readFileSync(path.join(__dirname, ...p), 'utf8').replace(/\r\n/g, '\n');
 let passed = 0;
+const failed = 0; // a failed check throws, and the run ends with exit code 1
 const ok = (cond, label) => { assert.ok(cond, label); process.stdout.write(`  ✓ ${label}\n`); passed += 1; };
 
 (async () => {
@@ -59,5 +60,5 @@ const ok = (cond, label) => { assert.ok(cond, label); process.stdout.write(`  �
     ok(JSON.parse(fs.readFileSync(log, 'utf8')).tty === false, 'and says when it has no terminal');
     ok(out.startsWith('\x1b[?2004h') && out.includes('\x1b]52;c;?\x07') && out.includes(`\x1b]52;c;${Buffer.from('planted').toString('base64')}\x07`), 'it turns bracketed paste on and sends real OSC 52 requests');
   } finally { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
-  process.stdout.write(`\ne2e-terminal-paste: ${passed} passed, 0 failed\n`);
+  process.stdout.write(`\ne2e-terminal-paste: ${passed} passed, ${failed} failed\n`);
 })().catch((e) => { process.stderr.write(`  ✗ FAIL: ${e && e.stack}\n`); process.exit(1); });
