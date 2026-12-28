@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/demo-app
+
+
+❯ demo run the long command
+
+● A made-up command
+  ⎿  $ node -e
+     "setInterval(()=>require('fs').appendFileSync('demo-beat.txt','x'),200);setTimeout(()=>process.exit(),60000)"
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ A made-up command
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ node -e
+ │  "setInterval(()=>require('fs').appendFileSync('demo-beat.txt','x'),200);setTimeout(()=>process.exit(),60000)"
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for: node *
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · esc to cancel

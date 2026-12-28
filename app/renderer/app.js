@@ -2058,20 +2058,40 @@ function brainInput(id) {
     usageResetAt: window.ccBrainStage.usageResetAt({ status: s ? s.state : 'unknown', staleFrom: s && s.staleFrom ? s.staleFrom : '', lastOutputAt: t.brain.lastOutputAt },
       brainUsage, Date.now(), window.ccStallWatch),
     lines: screen.lines, linesTruncated: screen.truncated, inputAt: screen.inputAt,
+    running: screen.running === true, // #1153: at work again after an answer, though its status still waits
   };
 }
 // Output can reach the screen after its pane's "needs you" status (xterm parses writes in batches),
 // so a pane that waits on Blue refreshes the stage once its output is on screen, at most every 100 ms.
+// #1153: a pane drawn as running (Blue answered it) prints its spinner several times a second. A
+// redraw replaces the card, and with it a button Blue is pressing, so while such a pane still runs
+// its output redraws nothing; the 5-second timer moves its clock, as for any working pane.
 let brainOutputTimer = null;
+const brainOutputIds = new Set();
+const brainDrawnRunning = new Set(); // panes the last redraw read as running
 function brainOutputParsed(id) {
-  if (!brainStage || brainOutputTimer !== null) return;
+  if (!brainStage) return;
   const s = brainStatus.get(id);
   if (!s || s.state !== 'attention') return;
-  brainOutputTimer = setTimeout(() => { brainOutputTimer = null; brainRefreshSoon(); }, 100);
+  brainOutputIds.add(id);
+  if (brainOutputTimer !== null) return;
+  brainOutputTimer = setTimeout(() => {
+    brainOutputTimer = null;
+    const ids = [...brainOutputIds];
+    brainOutputIds.clear();
+    const same = (x) => brainDrawnRunning.has(x) && terms.has(x) && brainScreenLines(terms.get(x)).running === true;
+    if (!brainStageOnScreen() || !ids.every(same)) brainRefreshSoon(); // hidden: only marked out of date
+  }, 100);
 }
 function brainInputs() {
   const out = [];
-  for (const id of terms.keys()) { const p = brainInput(id); if (p) out.push(p); }
+  brainDrawnRunning.clear();
+  for (const id of terms.keys()) {
+    const p = brainInput(id);
+    if (!p) continue;
+    out.push(p);
+    if (p.running) brainDrawnRunning.add(id);
+  }
   return out;
 }
 // A redraw reads up to 400 screen rows per pane, so it runs only while the brain tab is on screen.

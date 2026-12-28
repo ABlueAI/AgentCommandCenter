@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/demo-app
+
+
+❯ demo run the long command
+
+  No result recorded for 1 call
+  ⎿  $ node -e
+     "setInterval(()=>require('fs').appendFileSync('demo-beat.txt','x'),200);setTimeout(()=>process.exit(),60000)"
+  ⎿  Interrupted · What should Claude do instead?
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

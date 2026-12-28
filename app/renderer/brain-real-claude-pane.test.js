@@ -153,6 +153,34 @@ process.stdout.write('\na finished pane stays finished when Claude\'s idle remin
   eq(B.nextStatus(s2, { state: 'attention' }), null, 'the same attention again: no change');
 }
 
+process.stdout.write('\na command Blue allowed late: the status still waits, the screen shows it runs (#1153)\n');
+{
+  // Real Claude Code 2.1.358 screens (tmux), one turn: the request, the command running, stopped by Esc.
+  const late = (scr, extra) => B.buildTask(pane('l', 'attention', scr, Object.assign({ running: scr.running === true }, extra || {})), NOW);
+  const keys = (t) => B.keysForAction('interrupt', t, '', '');
+  for (const cols of [120, 84]) for (const marks of [true, false]) {
+    const t = late(screen(`claude-pane-allowed-running-${cols}.txt`, cols, marks));
+    eq([t.state, t.word, t.prompt], ['working', 'Working', null], `the command runs: Working, at ${cols} columns, ${marks ? 'with' : 'without'} Windows' wrap marks`);
+    eq(keys(t), { ok: true, keys: '\u001b' }, 'and Interrupt sends its Esc');
+  }
+  const asks = late(screen('claude-pane-permission-120.txt'));
+  eq([asks.state, asks.prompt && asks.prompt.kind], ['needs', 'permission'], 'the request itself is a red permission card');
+  eq(keys(asks).reason, 'not-working', 'and Interrupt sends it nothing (Esc would answer it)');
+  const same = (label, scr, extra) => { const x = late(scr, extra); eq([x.state, keys(x).reason], ['needs', 'not-working'], label); };
+  same('stopped by Esc, it waits on Blue', screen('claude-pane-interrupted-120.txt'));
+  same('a real question menu waits on Blue', screen('claude-pane-question-120.txt'));
+  same('a request drawn under an old copy of the running screen waits on Blue',
+    boxed(['✽ Working… (6s · ↓ 5 tokens)'], '', readFixture('claude-pane-permission-120.txt').trimEnd().split('\n').slice(-20)));
+  same('a finished turn\'s line is no spinner', boxed(['● Done.', '', '✻ Baked for 2m 3s']));
+  same('an earlier turn\'s spinner above a newer reply or prompt is not this turn\'s', boxed(['✽ Working… (6s)', '❯ and the next', '● Done.']));
+  same('the agent\'s own indented words never count', boxed(['● Look:', '  ✽ Working… (6s)']));
+  same('nor a spinner line with no Claude input box', plain(['✽ Working… (6s)', '12 passed']));
+  const after = late(screen('claude-pane-allowed-running-120.txt'), { afterEnd: true });
+  eq(after.state, 'ended', 'an attention after a turn\'s end keeps "Turn ended", as before');
+  eq(late(screen('claude-pane-allowed-running-120.txt'), { held: true }).state, 'held', 'a held pane stays held');
+  eq(late(screen('claude-pane-allowed-running-120.txt'), { lastOutputAt: NOW - 21 * MIN }).word, 'Stalled', 'and the stall watch covers it like any working pane');
+}
+
 process.stdout.write('\nrows with Windows\' wrap marks\n');
 {
   const raw = rowsOf(readFixture('claude-pane-turn-ended.txt'), 120);

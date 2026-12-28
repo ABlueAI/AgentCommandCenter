@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/demo-app
+
+
+❯ demo run the long command
+
+  A made-up command · 5s
+  ⎿  $ node -e "setInterval(()=>require('fs').appendFileSync('demo-beat.txt','x'
+     ),200);setTimeout(()=>process.exit(),60000)" (6s)
+     (ctrl+b twice to run in background)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✽ Pollinating… (6s · ↓ 5 tokens)
+
+────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt

@@ -147,6 +147,7 @@
    * A row is never joined onto a rule: the rule above Claude Code's input box fills the pane's whole
    * width, so on Windows xterm marks the row under it as wrapped (Mako main, 2026-12-28).
    * inputAt, only when Claude Code's input box is on screen: the index in lines of its "❯" line.
+   * running, only then too: true while Claude's live spinner line stands above that box (claudeRunning).
    */
   function screenLines(rows, opts) {
     const o = opts || {};
@@ -170,6 +171,7 @@
     const cut = Math.max(0, lines.length - max);
     const out = { lines: cut ? lines.slice(cut) : lines, truncated };
     if (inputAt >= cut) out.inputAt = inputAt - cut;
+    if (out.inputAt !== undefined && claudeRunning(joined, box)) out.running = true;
     return out;
   }
   // Claude Code draws the line Blue types in as a box: a full-width rule, "❯" at the left edge with
@@ -188,6 +190,16 @@
       if (AFTER_BOX.test(rows[i])) return -1;
     }
     return -1;
+  }
+
+  // Issue #1153: Claude Code is in the middle of a turn while its input box is on screen with a live
+  // spinner line above it ("✽ Working… (6s · ↓ 5 tokens)"). A finished turn's line has no "…"
+  // ("✻ Baked for 3s"), a stopped one has none at all, and a question or permission request takes the
+  // box away, so none of those counts. Looks up from the box, only as far as the last reply or prompt.
+  const CLAUDE_SPINNER = /^[✻✶✳✢✽·*]\s+[^…]*…(?:\s|$)/;
+  function claudeRunning(rows, box) {
+    for (let i = box - 1; i >= 0 && !/^[●⏺❯]/.test(rows[i]); i--) if (CLAUDE_SPINNER.test(rows[i])) return true;
+    return false;
   }
 
   // S18 (brief 4.4): Peek, on the In-focus card of a working pane, shows its last lines as they are on
@@ -335,6 +347,9 @@
    *   ended (or on an idle pane). With no menu read and Claude's input box on screen (inputAt,
    *   from screenLines), it is Claude Code's idle reminder: the pane keeps "Turn ended" (or "Queued"), and
    *   afterEndSince (the turn's end, when the app knows it) as its time, never "Needs you".
+   * running: screenLines' word that Claude is in the middle of a turn. Claude sends nothing when Blue
+   *   allows a command, so the pane's status stays "attention" while it runs (#1153): the screen then
+   *   says it works. Never for an attention that came after a turn's end.
    * Returns null for an exited pane (it leaves the stage) or input without an id.
    */
   function buildTask(input, now) {
@@ -377,6 +392,9 @@
       // A real question or permission prompt replaces Claude's input box with its menu, so any
       // screen without the box (a menu readPrompt refuses, a shell, nothing read) still needs
       // Blue. What is in the box doesn't matter: a grey hint, suggested text or typed words.
+      if (boxed && p.running === true && p.afterEnd !== true) {
+        state = 'working'; task.state = state; task.word = STATE_INFO.working.word;
+      }
       if (boxed && p.afterEnd === true) {
         state = p.afterEndFrom === 'idle' ? 'idle' : 'ended';
         task.state = state; task.word = STATE_INFO[state].word;

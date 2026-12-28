@@ -328,6 +328,51 @@ async function scenarioStage() {
   await run(`document.querySelector('#makoBrainRight [data-action=backToRightNow]').click(); true`);
   out.rightNow = await run(`!!document.getElementById('makoRightNow')`);
 
+  // Issue #1153: Blue allows a command late, so the pane's status stays "attention" while it runs.
+  // Real Claude Code screens (renderer/fixtures): the request, the command running, stopped by Esc.
+  {
+    const real = (name) => `\u001b[2J\u001b[3J\u001b[H${fs.readFileSync(path.join(__dirname, 'renderer', 'fixtures', name), 'utf8').replace(/\r/g, '').trimEnd().replace(/\n{3,}/g, '\n\n').replace(/\n/g, '\r\n')}`;
+    const seen = () => run(`(() => { const t = brainStage.state().tasks.find((x) => x.id === ${JSON.stringify(ids[2])}); const c = document.querySelector('#makoBrainRight .mk-infocus'); return { status: t.status, state: t.state, word: t.word, card: c ? c.getAttribute('data-state') : null }; })()`);
+    const until = (state) => run(`window.__t.waitFor(() => brainStage.state().tasks.find((x) => x.id === ${JSON.stringify(ids[2])}).state === '${state}', 3000)`);
+    const button = '#makoBrainRight [data-action=interrupt]';
+    out.lateAllow = {};
+    send('pane-status-view', { paneId: ids[2], state: 'attention' });
+    send('pty-data', { id: ids[2], data: real('claude-pane-permission-120.txt') });
+    await sleep(400);
+    await run(`document.querySelector('#makoStageField .mk-node[data-task="${ids[2]}"]').click(); true`);
+    out.lateAllow.asked = await seen();
+    send('pty-data', { id: ids[2], data: real('claude-pane-allowed-running-120.txt') });
+    await until('working');
+    out.lateAllow.running = await seen();
+    // Blue presses the button; the pane's spinner goes on printing before he lets go.
+    // Pressed just after a tick of the page's own 5-second redraw, which would replace the button too.
+    await run(`new Promise((done) => { const real = brainStage.update; const end = (r) => { brainStage.update = real; setTimeout(done, 50); return r; }; const t = setTimeout(end, 8000); brainStage.update = (inputs) => { clearTimeout(t); return end(real(inputs)); }; })`);
+    const wRun = ipc.ptyWrite.length;
+    const at = await run(`(() => { const el = document.querySelector('${button}'); if (!el) return null; el.scrollIntoView({ block: 'center' }); const b = el.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+    if (at) {
+      const mouse = (type) => win.webContents.sendInputEvent({ type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+      mouse('mouseDown');
+      for (let i = 0; i < 3; i++) { send('pty-data', { id: ids[2], data: real('claude-pane-allowed-running-120.txt') }); await sleep(130); }
+      mouse('mouseUp');
+      await sleep(200);
+    }
+    out.lateAllow.writes = ipc.ptyWrite.slice(wRun).map((w) => ({ mine: w.id === ids[2], data: w.data }));
+    send('pty-data', { id: ids[2], data: real('claude-pane-interrupted-120.txt') });
+    await until('needs');
+    out.lateAllow.stopped = await seen();
+    // A new request while the status never moved: its red card is back.
+    send('pty-data', { id: ids[2], data: real('claude-pane-allowed-running-120.txt') });
+    await until('working');
+    send('pty-data', { id: ids[2], data: real('claude-pane-permission-120.txt') });
+    await until('needs');
+    out.lateAllow.askedAgain = await seen();
+    await run(`document.querySelector('#makoBrainRight [data-action=backToRightNow]').click(); true`);
+    send('pane-status-view', { paneId: ids[2], state: 'working' });
+    send('pty-data', { id: ids[2], data: '\u001b[2J\u001b[3J\u001b[HBuilding the stage\r\n' });
+    await sleep(150);
+  }
+
   // Ctrl+F (a real key event) focuses the find box; typing finds a node by title and by content.
   win.focus();
   win.webContents.focus();
