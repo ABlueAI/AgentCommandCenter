@@ -9,6 +9,7 @@ export const env = vendor.env;
 
 export const KokoroTTS = {
   from_pretrained: createFreshBundleLoad({
+    name: 'read aloud',
     first: vendor,
     importAgain: async (n) => {
       const again = await import(`./vendor/kokoro.web.js?again=${n}`);

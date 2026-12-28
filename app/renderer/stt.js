@@ -49,6 +49,8 @@ configureSttEnv(env);
 // Issue #1112: a graphics card whose first session fails leaves the bundle unable to load anything,
 // so the processor (WASM) load then runs on a new copy of it (fresh-bundle.js).
 const loadWhisper = createWhisperLoader(createFreshBundleLoad({
+  name: 'dictation',
+  renewFirst: true, // Whisper is two large files
   first: { pipeline },
   importAgain: async (n) => {
     const again = await import(`../node_modules/@huggingface/transformers/dist/transformers.min.js?again=${n}`);

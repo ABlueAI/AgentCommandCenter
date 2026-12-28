@@ -5,7 +5,13 @@
 // nothing is downloaded. Output is one JSON document on stdout.
 
 const { app, BrowserWindow } = require('electron');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
+
+// A profile of its own, so no run sees the files an earlier one kept.
+const PROFILE = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-voice-fallback-'));
+app.setPath('userData', PROFILE);
 
 // A one-step ONNX model, written byte by byte: Identity(x) -> y, one float.
 function tinyModel() {
@@ -31,7 +37,7 @@ function plantCard() {
 async function scenario(model) {
   const out = {};
   const says = (e) => String((e && e.message) || e);
-  const within = (step, p) => Promise.race([p, new Promise((_, no) => { setTimeout(() => no(new Error(`timed out: ${step} ${JSON.stringify(out)}`)), 15000); })]);
+  const within = (step, p) => Promise.race([p, new Promise((_, no) => { setTimeout(() => no(new Error(`timed out: ${step} ${JSON.stringify(out)}`)), 30000); })]);
   const asked = [];
   const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'content-type': 'application/json' } });
   const realFetch = window.fetch.bind(window);
@@ -39,6 +45,8 @@ async function scenario(model) {
     const u = String(url && url.url ? url.url : url);
     if (!u.startsWith('https://huggingface.co/')) return realFetch(url, opts);
     asked.push(u.split('/').pop());
+    // One of Whisper's two processor files comes late, so a load that fails before it is here shows.
+    if (u.endsWith('/decoder_model_merged_quantized.onnx')) await new Promise((r) => { setTimeout(r, 500); });
     if (u.endsWith('.onnx')) return new Response(new Uint8Array(model), { status: 200 });
     if (u.endsWith('/config.json')) return json(/whisper/.test(u) ? { model_type: 'whisper' } : { model_type: 'style_text_to_speech_2' });
     if (u.endsWith('/tokenizer.json')) return json({ version: '1.0', added_tokens: [], normalizer: null, pre_tokenizer: null, post_processor: null, decoder: null, model: { type: 'WordPiece', vocab: { a: 0, '[UNK]': 1 }, unk_token: '[UNK]', continuing_subword_prefix: '##' } });
@@ -68,20 +76,24 @@ async function scenario(model) {
   out.dictatePlain = await within('the Dictate bundle', attempt(async () => { let device = ''; const m = await createWhisperLoader(lib.pipeline)({ onSelected: (d) => { device = d; } }); return { model: m, device }; }));
 
   // Mako's own read aloud. The tiny model can't speak, so the read ends in an error after it loaded.
-  const before = window.plantedDevices;
+  let before = window.plantedDevices;
   out.read = [];
   window.ccTTS.onStatus((e) => out.read.push(`${e.state}: ${e.detail || ''}`));
   await within('read aloud', window.ccTTS.speak('Hello there.'));
+  out.readAskedCard = window.plantedDevices - before;
+  before = window.plantedDevices;
+  asked.length = 0;
+  for (const key of await caches.keys()) await caches.delete(key); // the files the steps above kept
   // Mako's own Whisper, through Video Scout's door: it needs no microphone.
   out.dictate = [];
   await within('Dictate', window.ccSTT.transcribeVideoPcm(new Uint8Array(32000), (line) => out.dictate.push(line)));
-  out.cardAsked = window.plantedDevices - before;
-  out.asked = [...new Set(asked)];
+  out.dictateAskedCard = window.plantedDevices - before;
+  out.dictateFiles = asked.filter((f) => /quantized\.onnx$/.test(f)).sort();
   return out;
 }
 
-const report = (o) => { process.stdout.write(`${JSON.stringify(o)}\n`); app.exit(0); };
-setTimeout(() => report({ ok: false, fatal: `timed out: ${step}` }), 50000);
+const report = (o) => { process.stdout.write(`${JSON.stringify({ ...o, profile: PROFILE })}\n`); app.exit(0); };
+setTimeout(() => report({ ok: false, fatal: `timed out: ${step}` }), 100000);
 let step = 'starting';
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
