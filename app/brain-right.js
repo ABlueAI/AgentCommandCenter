@@ -21,6 +21,8 @@
 //   * GitHub's public REST API with no token (commander-read.js getJson, as daily-notes.js reads it):
 //     one page of recently closed PRs, at most once every GITHUB_EVERY_MS, so the 60-an-hour
 //     unauthenticated limit is never near. A clone that hasn't fetched still sees the newest merges.
+//     Older merges that git recorded without a title get it from the same listing, read further back
+//     in the background until none is missing (fillTitles; issue #878).
 // A failed source is named in the result with its reason, never dropped; the store's own refusal
 // (a damaged file) is shown as one, and the list is then empty with that reason.
 //
@@ -50,6 +52,11 @@ const HISTORY_SESSIONS = 300;
 const GIT_EVERY_MS = 5 * MINUTE;
 const GITHUB_EVERY_MS = 30 * MINUTE;
 const GITHUB_PAGES = 3; // at most 3 of the 60 unauthenticated requests an hour, every 30 minutes
+// Merges recorded with no title (this repository's older merge commits carry none, and the week's
+// reading above never reaches them) get theirs from the same listing, walked back to its first page
+// in the background: at most this many pages every GITHUB_EVERY_MS, so both readings together stay
+// under half of the 60 requests an hour.
+const TITLE_PAGES = 10;
 const FETCH_TIMEOUT_MS = 20 * 1000;
 const GIT_TIMEOUT_MS = 30 * 1000; // a git that hangs (a slow drive, a stuck helper) becomes a named failure
 
@@ -107,6 +114,9 @@ function createBrainRight(deps) {
     github: { ok: null, at: null, reason: null, lastTry: -Infinity },
   };
   let busy = null;
+  // fillTitles: the pass in flight, when it last ran, the next page of the listing, why it stopped
+  // (null while it is still going), and the merges a whole pass found no title for.
+  const titles = { busy: null, lastTry: -Infinity, page: 1, reason: null, gaveUpOn: null };
   // The newest commit of the last git read that recorded everything it found; null until then, so
   // the first read (and the next one after any failure) takes the whole merge log.
   let gitSeen = null;
@@ -292,6 +302,72 @@ function createBrainRight(deps) {
     return reached ? { ok: true } : { ok: false, reason: `partial (the listing stopped after ${GITHUB_PAGES} pages; older merges may be missing)` };
   }
 
+  // This repository's stored merges that still have no title; [] when the store can't be read (the
+  // history then names that itself).
+  function untitled(cur) {
+    if (!cur || cur.ok !== true) return [];
+    const repo = commander.REPO.toLowerCase();
+    return cur.records.filter((r) => r.title === null && r.repo.toLowerCase() === repo);
+  }
+  function untitledKey(list) { return list.map((r) => r.number).sort((a, b) => a - b).join(','); }
+
+  // Gives stored merges without a title the one GitHub has. Only the title of a merge already
+  // stored under the same merge commit is filled in: this never adds a merge or changes another
+  // field. Newest PR first; a pass that stops at TITLE_PAGES, or on a failure, goes on from that
+  // page next time. A PR closed meanwhile only moves later ones further down, so none is skipped.
+  // Merges a whole pass found nothing for are not asked about again until another one is missing.
+  // Never rejects; resolves when this round is over.
+  function fillTitles(cur = storeList()) {
+    if (titles.busy) return titles.busy;
+    const t = now();
+    const missing = untitled(cur);
+    if (!missing.length || untitledKey(missing) === titles.gaveUpOn) return Promise.resolve();
+    if (t - titles.lastTry < GITHUB_EVERY_MS) return Promise.resolve();
+    titles.lastTry = t;
+    titles.busy = (async () => {
+      const stop = (reason) => {
+        if (titles.reason !== reason) log(`[brain] REFUSED: older merges' titles could not be read from GitHub (${reason})`);
+        titles.reason = reason;
+      };
+      if (!fetchImpl) { stop('no-fetch'); return; }
+      const want = new Map(missing.map((r) => [r.number, r]));
+      try {
+        for (let i = 0; i < TITLE_PAGES && want.size; i += 1) {
+          const got = await commander.getJson(fetchImpl, `${commander.API}/pulls?state=closed&base=main&sort=created&direction=desc&per_page=100&page=${titles.page}`);
+          if (!Array.isArray(got)) { stop('bad-response'); return; }
+          const found = [];
+          for (const pr of got) {
+            const had = pr && want.get(pr.number);
+            if (!had || pr.merge_commit_sha !== had.mergeSha || typeof pr.title !== 'string') continue;
+            const title = safeTitle(pr.title);
+            if (title) found.push({ repo: had.repo, number: had.number, mergeSha: had.mergeSha, mergedAt: had.mergedAt, branch: had.branch, title });
+          }
+          const bad = record(found, 'GitHub');
+          if (bad) { stop(bad.reason); return; }
+          for (const f of found) want.delete(f.number);
+          if (got.length < 100) {
+            // The listing's end: what is still missing has no title there.
+            titles.page = 1;
+            titles.gaveUpOn = untitledKey(Array.from(want.values()));
+            break;
+          }
+          titles.page += 1;
+        }
+        if (!want.size) titles.page = 1;
+        titles.reason = null;
+      } catch (e) { stop(e instanceof commander.ReadError ? e.code : `internal-error (${errCode(e)})`); }
+    })().finally(() => { titles.busy = null; });
+    return titles.busy;
+  }
+
+  // What the panel says about missing titles: how many, and whether Mako is still asking.
+  function titlesLeft(cur) {
+    const missing = untitled(cur);
+    if (!missing.length) return { missing: 0, state: 'done' };
+    if (titles.reason) return { missing: missing.length, state: 'failed', reason: oneLine(titles.reason, 80) };
+    return { missing: missing.length, state: untitledKey(missing) === titles.gaveUpOn ? 'none' : 'asking' };
+  }
+
   async function refresh(kind, every, fn, since) {
     const s = src[kind];
     const t = now();
@@ -335,6 +411,7 @@ function createBrainRight(deps) {
     return {
       ok: true,
       total: node.count,
+      titles: titlesLeft(cur),
       sessionCount: node.sessions.length,
       sessions: node.sessions.slice(0, HISTORY_SESSIONS).map((s) => ({
         id: s.id,
@@ -353,7 +430,7 @@ function createBrainRight(deps) {
   }
 
   // -> { ok: true, brief, merges: { ok, total, items, since, sources, reason? },
-  //      history: { ok, total, sessionCount?, sessions: [{ id, count, lastMergedAt, merges }], reason? } }. One read at a time:
+  //      history: { ok, total, titles?: { missing, state, reason? }, sessionCount?, sessions: [{ id, count, lastMergedAt, merges }], reason? } }. One read at a time:
   // a second call while one runs gets the same answer.
   function read() {
     if (busy) return busy;
@@ -367,13 +444,15 @@ function createBrainRight(deps) {
       await refresh('git', GIT_EVERY_MS, fromGit, since);
       await refresh('github', GITHUB_EVERY_MS, fromGitHub, since);
       const cur = storeList();
+      // Not waited for: the panel shows now, and a later read shows the titles found.
+      fillTitles(cur);
       const merges = Object.assign(weekMerges(since, cur), { since: new Date(since).toISOString(), sources: sources() });
       return { ok: true, brief, merges, history: history(cur) };
     })().finally(() => { busy = null; });
     return busy;
   }
 
-  return { read, readBrief };
+  return { read, readBrief, fillTitles };
 }
 
 // fetch with a time limit: a stalled connection aborts, and getJson reports it as network-error.
@@ -386,5 +465,5 @@ function withTimeout(fetchImpl) {
 
 module.exports = {
   createBrainRight, stripFrontMatter, noteLine,
-  BRIEF_DIR, BRIEF_DAYS, BRIEF_HEAD, BRIEF_REST, BRIEF_MAX_BYTES, MAX_MERGES, HISTORY_SESSIONS, GIT_EVERY_MS, GIT_TIMEOUT_MS, GITHUB_PAGES, withLimit, GITHUB_EVERY_MS, WEEK_MS,
+  BRIEF_DIR, BRIEF_DAYS, BRIEF_HEAD, BRIEF_REST, BRIEF_MAX_BYTES, MAX_MERGES, HISTORY_SESSIONS, GIT_EVERY_MS, GIT_TIMEOUT_MS, GITHUB_PAGES, TITLE_PAGES, withLimit, GITHUB_EVERY_MS, WEEK_MS,
 };

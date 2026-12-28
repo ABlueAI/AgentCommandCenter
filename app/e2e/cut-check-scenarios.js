@@ -351,7 +351,15 @@ const SCENARIOS = [
         session: 'S62',
         recordedAt: new Date(Date.now() - (i + 1) * hour).toISOString(),
       })).reverse();
-      ctx.writeJson(store, { version: 1, records: seeded });
+      // One merge from before the week, recorded with no title: Mako fills it in from the same listing
+      // (brain-right.js fillTitles), and it shows only in the merged-work history (issue #878).
+      const old = {
+        repo: 'ABlueAI/AgentCommandCenter', number: 9000021, mergeSha: '9'.repeat(40),
+        mergedAt: new Date(Date.now() - 40 * 24 * hour).toISOString(), title: null, branch: null, session: null,
+        recordedAt: new Date(Date.now() - 40 * 24 * hour).toISOString(),
+      };
+      const oldTitle = 'S62: e2e old merge titled by GitHub';
+      ctx.writeJson(store, { version: 1, records: [old].concat(seeded) });
       // GitHub's answer, in its own shape (only the fields brain-right.js reads).
       const fixture = [9000011, 9000012, 9000013].map((number, i) => ({
         number,
@@ -363,7 +371,10 @@ const SCENARIOS = [
         head: { ref: `claude/s62-e2e-github-${i + 1}` },
       }));
       const pulls = path.join(ctx.paths.root, 'github-pulls.json');
-      ctx.writeJson(pulls, fixture);
+      ctx.writeJson(pulls, fixture.concat({
+        number: old.number, title: oldTitle, merge_commit_sha: old.mergeSha, merged_at: old.mergedAt,
+        updated_at: old.mergedAt, base: { ref: 'main' }, head: { ref: 'claude/e2e-old' },
+      }));
 
       // The brain tab's "Merged this week" once main has answered (both sources tried), every merge
       // shown ("Show all" when there are more than five), as PR numbers in the order listed.
@@ -406,6 +417,14 @@ const SCENARIOS = [
         ctx.check(`on the first start #${f.number} (from GitHub) is listed once, with its title`, rows.length === 1 && rows[0].text.includes(f.title), JSON.stringify(rows));
       }
       ctx.check('on the first start no merge is listed twice', onceEach(before).length === 0, onceEach(before).join(', '));
+      // The history by real clicks: it opens, its S62 session opens, and the old merge is there with
+      // the title the app fetched after the first read (the panel shows it on a later one).
+      await m.page.click('#makoHistoryMore');
+      await m.page.click('#makoRightHistoryList li[data-session="S62"] > button');
+      const titled = await m.waitFor((t) => ((document.getElementById('makoRightHistorySession') || {}).textContent || '').includes(t), oldTitle, 'the old merge\'s title', 120000).then(() => true, () => false);
+      const historyText = await m.page.evaluate(() => (document.getElementById('makoRightHistory') || {}).textContent || '');
+      ctx.check('two clicks open the merged-work history at a plan session, and an old merge has the title GitHub gave it', titled, historyText.slice(0, 400));
+      ctx.check('the history\'s S62 session lists every seeded merge', seeded.concat(fixture).every((s) => historyText.includes(`#${s.number} `)), historyText.slice(0, 400));
       ctx.check('no uncaught page error on the first start', m.pageErrors.length === 0, m.pageErrors.join(' | '));
       await m.close();
 

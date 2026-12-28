@@ -54,7 +54,10 @@ pull request #N from owner/branch". GitHub puts the PR title on the first line o
 body when its merge message includes it, so such a merge gets its title and, from a `Sxx:` title, its
 plan session. This repository's merge commits carry no body (checked 2026-11-25 on #225 and #282), so
 here the session comes from a branch named like `claude/s62-…`, and the rest go under `other` until a
-caller supplies their titles (app/brain-right.js, S18, gives them from GitHub's public API). Other merges (a local
+caller supplies their titles. app/brain-right.js gives them from GitHub's public API: the last 7 days'
+with its usual reading, and older ones in the background (`fillTitles`), at most 10 pages of the closed-PR
+listing every 30 minutes, until none is missing or the listing ends. It fills in a title only for a merge
+already stored under the same merge commit; the panel says how many are missing and why. Other merges (a local
 `main` merge, for instance) are skipped and counted, each with its subject, commit and index; output in another format (the
 earlier tab-separated one, or a log read without `-z`) refuses the whole log with the index of the
 record that broke it. Squash

@@ -650,6 +650,14 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     const again = JSON.parse(JSON.stringify(hist)); again.total = 15; again.sessions[1].count = 2;
     stage.setHistory(again);
     eq([byId(host, 'makoHistoryMore').getAttribute('aria-expanded'), !!byId(host, 'makoRightHistorySession')], ['true', true], 'a later read keeps the history open where Blue left it');
+    // Merges with no title: how many, and whether Mako is still asking GitHub (brain-right.js fillTitles).
+    const said = (titles) => { stage.setHistory(Object.assign({}, again, { titles })); const p = byId(host, 'makoHistoryTitles'); return p && p.textContent; };
+    eq(said({ missing: 196, state: 'asking' }), '196 merges have no title here yet: Mako is asking GitHub.', 'missing titles are counted while Mako asks for them');
+    eq(said({ missing: 1, state: 'failed', reason: 'rate-limited' }), '1 merge has no title here yet: GitHub could not be read (rate-limited). Mako tries again within the hour.', 'a failure is named');
+    eq(said({ missing: 2, state: 'none' }), "2 merges have no title: GitHub's list has none for them.", 'and so is a listing without them');
+    eq(said({ missing: 0, state: 'done' }), null, 'with every title known there is no line');
+    eq([stage.setHistory(Object.assign({}, again, { titles: { missing: -1, state: 'asking' } })), stage.setHistory(Object.assign({}, again, { titles: { missing: 1, state: 'maybe' } }))], [false, false], 'a malformed count or state is refused');
+    stage.setHistory(again);
     eq(stage.setHistory({ ok: false, reason: 'merge-history-invalid', total: 0, sessions: [] }), true, 'a history the store could not give is a valid answer');
     assert(byId(host, 'makoRightHistory').textContent.includes('could not be read (merge-history-invalid)'), 'and is named as an error, not shown as empty');
     stage.setHistory({ ok: false, total: 0, sessions: [] });

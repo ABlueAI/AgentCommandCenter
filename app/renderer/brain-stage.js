@@ -789,6 +789,13 @@
       sessions.push({ id: s.id, count: s.count, lastMergedAt: s.lastMergedAt, merges: list });
     }
     const out = { ok: y.ok, total: y.total, sessionCount, sessions };
+    // How many merges still have no title, and whether Mako is still asking GitHub for them.
+    if (y.titles !== undefined) {
+      const t = y.titles;
+      if (!t || !Number.isInteger(t.missing) || t.missing < 0 || !['done', 'asking', 'none', 'failed'].includes(t.state)) return null;
+      out.titles = { missing: t.missing, state: t.state };
+      if (t.state === 'failed') out.titles.reason = textOk(t.reason, 80) ? t.reason : 'no reason given';
+    }
     if (!y.ok) out.reason = textOk(y.reason, 80) ? y.reason : 'history-not-read';
     return out;
   }
@@ -1496,6 +1503,15 @@
       fold.addEventListener('click', () => { st.historyOpen = !st.historyOpen; render(); });
       box.appendChild(fold);
       if (!st.historyOpen) return;
+      if (y.titles && y.titles.missing) {
+        const k = `${y.titles.missing} merge${y.titles.missing === 1 ? ' has' : 's have'} no title`;
+        const said = {
+          asking: `${k} here yet: Mako is asking GitHub.`,
+          failed: `${k} here yet: GitHub could not be read (${y.titles.reason}). Mako tries again within the hour.`,
+          none: `${k}: GitHub's list has none for ${y.titles.missing === 1 ? 'it' : 'them'}.`,
+        }[y.titles.state];
+        if (said) box.appendChild(h(doc, 'p', `mk-meta${y.titles.state === 'failed' ? ' mk-shark-error' : ''}`, said, { id: 'makoHistoryTitles' }));
+      }
       const ul = h(doc, 'ul', 'mk-right-list', null, { id: 'makoRightHistoryList' });
       for (const s of y.sessions) {
         const open = st.historySession === s.id;
