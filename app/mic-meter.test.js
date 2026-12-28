@@ -163,6 +163,7 @@ function real(M) {
     assert(report.consoleErrors.length === 0, `real app parts: no console errors (${JSON.stringify(report.consoleErrors)})`);
     assert(o.before.words === OWN && o.before.bar === null, 'before: the real stage\'s line says the mic is off');
     assert(o.statuses.includes('recording') && o.seen[0].words === M.WORDS.on, 'recording: it says the mic is on');
+    assert(o.seen.every((s) => typeof s.bar === 'number'), 'and a bar is drawn beside the words');
     assert(quiet.length > 0 && quiet[0].at >= 1900 && quiet.filter((s) => s.at < 3000).every((s) => s.bar < 0.05), `silence: it says it hears nothing (after ${quiet.length ? Math.round(quiet[0].at) : '-'} ms), the bar is empty`);
     assert(heard.length > 0 && heard[0].at > quiet[0]?.at && Math.max(...heard.map((s) => s.bar)) > 0.5, `then the voice: it hears it and the drawn bar rises (to ${Math.max(0, ...heard.map((s) => s.bar)).toFixed(2)})`);
     assert(o.atStop.words === OWN && o.after.words === OWN && o.after.bar === null, 'stop: the line says the mic is off at once, also while the words are worked out');

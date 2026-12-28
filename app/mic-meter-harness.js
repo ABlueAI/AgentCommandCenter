@@ -41,13 +41,9 @@ app.setPath('userData', path.join(dir, 'profile'));
 app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('use-file-for-fake-audio-capture', wavFile);
-// Chromium's audio service opens that file itself, and on Windows its sandbox may refuse to; off for
-// this test's own launch only (the same switch as app/e2e's fake microphone, PR #1110).
-app.commandLine.appendSwitch('disable-features', 'AudioServiceSandbox');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('mute-audio');
-if (reduced) app.commandLine.appendSwitch('force-prefers-reduced-motion');
 
 const consoleErrors = [];
 const refused = [];
@@ -116,6 +112,9 @@ app.whenReady().then(async () => {
   };
   try {
     await win.loadFile(path.join(__dirname, 'mic-meter-harness.html'));
+    // Said for both runs, never left to the machine: GitHub's Windows machines have animations off.
+    win.webContents.debugger.attach('1.3');
+    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] });
     const before = await run(`(${mount})()`);
     if (shots) { await new Promise((r) => setTimeout(r, 400)); await shot('off'); }
     const going = run('window.__m.record(20000)');
