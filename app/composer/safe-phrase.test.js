@@ -189,6 +189,17 @@ async function main() {
     assert(h.phraseGate('p9', 'l9') === true && h.phraseGate('p9', 'l8') === false, 'phraseGate answers for the start of one lane');
     h.phraseUsed('p9', 'l9');
     assert(h.phraseGate('p9', 'l9') === false, 'phraseUsed uses it up');
+    // S80 part 3: a re-brief's approval names the exact text (brief-approval.js).
+    const [B1, B2] = ['1'.repeat(64), '2'.repeat(64)];
+    const REBRIEF = (brief) => ({ kind: 'rebrief', plan_id: 'p9', lane_id: 'l9', brief_id: brief });
+    await s.approve(START('p9', 'l9'), PHRASE);
+    assert(h.phraseGate('p9', 'l9', B1) === false, 'a start approval passes no re-brief');
+    h.phraseUsed('p9', 'l9');
+    await s.approve(REBRIEF(B1), PHRASE);
+    assert(h.phraseGate('p9', 'l9', B1) === true && h.phraseGate('p9', 'l9', B2) === false && h.phraseGate('p9', 'l9') === false, 'a re-brief approval passes its own text only, and no start');
+    h.phraseUsed('p9', 'l9', B1);
+    assert(h.phraseGate('p9', 'l9', B1) === false, 'and is used up once');
+    assert((await s.approve(REBRIEF('not a fingerprint'), PHRASE)).code === 'invalid_scope' && (await s.approve(REBRIEF(undefined), PHRASE)).code === 'invalid_scope', 'a re-brief approval without a fingerprint is refused');
     await s.approve(START('p9', 'l9'), PHRASE);
     assert(h.usePhraseApproval({ task_id: 'p9', lane_id: 'l9' }) === false, 'usePhraseApproval (a restart) is not passed by a start approval');
     await s.approve(RESTART('task-9', 'l9'), PHRASE);
