@@ -207,13 +207,14 @@ their notes are checked and printed, and the rest are only counted. Without it t
 note it finds missing in the whole vault, Mako's own files under `Mako/` too. Which of Blue's notes the pass covers is
 his to say (D-142). His own pages in the brain folder are always checked. A folder that holds no note is refused (exit 2).
 
-In a list of sources, write a path that has a comma in it as a `[[link]]`; alone, it is read whole.
+In a list of sources, write a path that has a comma in it as a `[[link]]`; alone, it is read whole. A comma inside a web address
+(`https://...`) doesn't split it, so its pieces never stand for a note.
 
 ## What S89 still needs after this
 
 - The pass itself over Blue's vault (on his PC, after S48 and checklist step 56), writing notes in
   this format, with the checker's counts in its PR, and the vault check's (`scripts/brain-check.js <brain folder>
-  --vault <vault folder> --only <each folder it sorted> --counts`), which must say `missing 0` and exit 0 once every note is filed.
+  --vault <vault folder> --only <each folder it sorted> --counts`), which must say `missing 0`, with notes in the window and nothing `not looked into`, and exit 0 once every note is filed.
 - A sample of 20 facts, each with a source and dates: `scripts/brain-sample.js --counts`, its one line with
   the seed, in the pass's PR (the checker's report covers every fact).
 - Blue's word that the topics read right (checklist step 108).

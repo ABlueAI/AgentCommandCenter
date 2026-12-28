@@ -62,11 +62,25 @@ function isBareName(raw) {
   return /^\[\[[^\]/\\|#]+(?:[|#][^\]]*)?\]\]$/.test(s);
 }
 
-/** A fact's `source` split at its commas, except inside a closed `[[link]]`, in one pass over the text. */
+/**
+ * A fact's `source` split at its commas, except inside a closed `[[link]]` or a web address, in one pass over the
+ * text. An address (`https://...`) runs to the next white space or `,[[`; a comma that ends it splits as usual.
+ */
 function splitSources(s) {
   const parts = [];
-  let start = 0, close = 0;
+  const address = /\s*[a-z][a-z0-9+.-]*:\/\//iy;
+  const addressEnd = /,?(?:\s|$)|,(?=\[\[)/g;
+  let start = 0, close = 0, seen = -1;
   for (let i = 0; i < s.length; i++) {
+    if (seen !== start) {
+      seen = start;
+      address.lastIndex = start;
+      if (address.test(s)) {
+        addressEnd.lastIndex = address.lastIndex;
+        const end = addressEnd.exec(s);
+        i = end ? end.index : s.length;
+      }
+    }
     if (s[i] === ',') { parts.push(s.slice(start, i)); start = i + 1; }
     else if (close !== -1 && s.startsWith('[[', i)) {
       close = s.indexOf(']]', i + 2);
@@ -95,7 +109,8 @@ function brainTargets(brainDir, vaultKeys = new Set()) {
     const fm = F.frontMatter(lines);
     if (!fm.ok || fm.fields.type !== 'brain-note') continue;
     if (fm.fields.original && F.placeOf(rel).area === 'unfiled') paths.add(targetKey(fm.fields.original));
-    for (const line of lines) {
+    // The body only, as checkNote reads it: an example fact inside the front matter is not a fact.
+    for (const line of lines.slice(fm.bodyStart)) {
       const fact = F.readFact(line);
       if (!fact || !fact.fields.source) continue;
       // A path may have a comma in it (`Work/Boat, engine.md`): when a vault note has that whole path, it is

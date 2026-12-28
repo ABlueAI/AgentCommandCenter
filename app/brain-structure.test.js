@@ -435,9 +435,25 @@ try {
   const cmB = fs.mkdtempSync(path.join(tmp, 'commabrain-'));
   write(cmB, 'Archive/Boat/Boat.md', note({ title: 'Boat', type: 'brain-note', tier: 'archive', topic: 'Boat' }, '- [fact] Made-up (source: [[Boat, engine]]; valid_at: 2026-12-01; trust: notes)'));
   assert(C.checkCoverage(cm, cmB, { since: '2026-09-24' }).missing === 2, 'a bare link with a comma, shared by two notes, still accounts for neither');
+  // Codex on #988 (2026-12-28): a web address with a comma, or an example fact in the front matter, accounts for no note.
+  const web = fs.mkdtempSync(path.join(tmp, 'web-'));
+  write(web, 'engine.md', 'Made-up.\n');
+  const webB = fs.mkdtempSync(path.join(tmp, 'webbrain-'));
+  const webFact = (source, extra = '') => write(webB, 'Core/Me.md', `---\ntitle: "Me"\ntype: "brain-note"\ntier: "core"\n${extra}---\n\n- [fact] Made-up (source: ${source}; valid_at: 2026-12-01; trust: notes)\n`);
+  const webMissing = () => C.checkCoverage(web, webB, { since: '2026-09-24' }).missing;
+  for (const source of ['https://example.com/search?q=boat,engine.md', '[[Other]],HTTPS://example.com/a,engine.md,b']) {
+    webFact(source);
+    assert(webMissing() === 1, `a piece of a web address accounts for no note: ${source}`);
+  }
+  for (const source of ['https://example.com/a,b, engine.md', 'https://example.com/a,[[engine]]', 'engine.md,https://example.com/a,b', 'https://example.com/a , engine.md']) {
+    webFact(source);
+    assert(webMissing() === 0, `a note listed beside a web address still counts: ${source}`);
+  }
+  webFact('https://example.com', 'description: |\n  - [fact] An example (source: engine.md; valid_at: 2026-12-01; trust: notes)\n');
+  assert(webMissing() === 1, 'an example fact inside the front matter accounts for no note');
   // A list of plain paths was slow with the first split (2.6 s for 40,000, growing with the square); links never closed are this one's own worst case.
   const took = (s) => { const t0 = process.hrtime.bigint(); C.splitSources(s); return Number(process.hrtime.bigint() - t0) / 1e6; };
-  assert(took('a.md,'.repeat(200000)) < 1500 && took('[[x,'.repeat(200000)) < 1500, 'a source of 200,000 commas, or of 200,000 links never closed, is split in one pass');
+  assert(took('a.md,'.repeat(200000)) < 1500 && took('[[x,'.repeat(200000)) < 1500 && took('a://b,'.repeat(200000)) < 1500 && took('a://b, '.repeat(200000)) < 1500 && took('a'.repeat(1000000)) < 1500 && took(`a://${','.repeat(1000000)}`) < 1500 && took(`a://${' '.repeat(1000000)}`) < 1500, 'a source of 200,000 commas, of 200,000 links never closed, or of as many web addresses, is split in one pass');
   // A vault note that can't be read as text is still checked by name, and counted as unreadable.
   const badV = fs.mkdtempSync(path.join(tmp, 'bad-'));
   fs.writeFileSync(path.join(badV, 'Broken.md'), Buffer.from([0xff, 0xfe, 0x00]));
