@@ -184,6 +184,26 @@
     return { lines: all.slice(start), cut };
   }
 
+  // What a waiting pane asks, for Snooze only (never for sending an answer): the prompt readPrompt
+  // read, or, for a menu it refuses (Claude's real question menu has a description line under each
+  // choice), every line above its choice 1 (two requests that differ only in their command differ, as
+  // in readPrompt's detail) and the choices, without the cursor, which Blue may move. A running
+  // tool's clock ("· 12s", "(1m 4s") and Claude's spinner line are left out: they change by themselves.
+  // '' when there is no numbered menu either; the snooze then holds for the pane's one wait.
+  function waitKey(prompt, lines) {
+    if (prompt) return promptSignature(prompt);
+    const all = Array.isArray(lines) ? lines.map((l) => String(l == null ? '' : l)) : [];
+    const choice = (l) => { const m = /^[\s│|]*(?:[❯›>]\s*)?([1-9])[.)]\s+(.+?)[\s│|]*$/.exec(l); return m ? [Number(m[1]), m[2]] : null; };
+    let first = -1;
+    for (let i = all.length - 1; i >= 0; i--) { const c = choice(all[i]); if (c && c[0] === 1) { first = i; break; } }
+    if (first < 0) return '';
+    const still = (l) => l.trim().replace(/([·(]\s*)(?:\d+[hm] ?)*\d+s\b/g, '$1');
+    const above = all.slice(0, first).filter((l) => l.trim() && !/^[✻✶✳✢✽·*]\s/.test(l)).map(still);
+    // The choices and everything under them (their descriptions), without the cursor.
+    const menu = all.slice(first).filter((l) => l.trim()).map((l) => still(l.replace(/^[\s│|]*[❯›>]?\s*/, '')));
+    return JSON.stringify([above, menu]);
+  }
+
   // A stable signature of a prompt, so a click is checked against the prompt still on screen.
   function promptSignature(prompt) {
     if (!prompt) return '';
@@ -329,6 +349,7 @@
       const silent = last !== null && t - last >= STALL_SILENCE_MS;
       if (silent) { task.state = 'needs'; task.stalled = true; task.word = 'Stalled'; }
     }
+    if (task.state === 'needs') task.waitKey = `${task.status} ${p.status === 'attention' ? waitKey(task.prompt, lines) : ''}`;
     return task;
   }
 
@@ -1042,10 +1063,62 @@
       b.appendChild(h(doc, 'span', 'mk-node-dot', null, { 'aria-hidden': 'true' }));
       b.appendChild(h(doc, 'span', 'mk-node-label', `${t.title} · ${t.holder}`));
       b.appendChild(h(doc, 'span', 'mk-node-sub', `${t.word} · waiting ${t.waitingMin} min`));
+      const until = snoozedUntil(t);
+      if (until !== null) b.appendChild(h(doc, 'span', 'mk-node-mark mk-node-snoozed', `Snoozed until ${clock(until)}`, { 'data-snoozed': 'true' }));
       const words = st.marks.get(t.id) || [];
       if (words.length) b.appendChild(h(doc, 'span', 'mk-node-mark', words.join(' · '), { 'data-marks': String(words.length) }));
       b.addEventListener('click', () => { st.focusId = t.id; render(); });
       return b;
+    }
+
+    // S18 (brief 4.4): Snooze on the In-focus card of a pane that waits on Blue. Its card leaves the
+    // conversation column for SNOOZE_MIN minutes; the pane still waits, nothing is sent to it, its
+    // node stays on the stage marked "snoozed until ...", and the right panel's "Waiting on you"
+    // list still names it. The snooze lasts only for that one question (waitKey): it ends when the
+    // time is up, when the pane asks something else or stops waiting, or when it is closed. A menu
+    // Mako can't read for an answer can be snoozed too: nothing is sent, and the column names every
+    // snoozed card in one line, so a folded group or a long list never hides one. A request Mako
+    // read as a permission has no Snooze (brief 4.4), and one that shows up under a snooze ends it.
+    const SNOOZE_MIN = 15;
+    const snoozes = new Map(); // pane id -> { since, sig, until }
+    function canSnooze(task) { return !!task && task.state === 'needs' && !(task.prompt && task.prompt.kind === 'permission'); }
+    function snoozedUntil(task) {
+      const s = snoozes.get(task.id);
+      if (!s) return null;
+      if (!canSnooze(task) || s.since !== task.since || s.sig !== task.waitKey || now() >= s.until) return null;
+      return s.until;
+    }
+    function snoozeTask(id) {
+      const task = taskById(id);
+      if (!task) { notice('Not snoozed: that task is no longer on the stage (not-on-stage).'); render(); return { ok: false, reason: 'not-on-stage' }; }
+      // Checked against the pane as last reported (st.history keeps updating while the view is
+      // paused), so an out-of-date card never snoozes a question the pane no longer asks.
+      const cur = st.history.get(id);
+      const sig = task.waitKey;
+      if (!canSnooze(task) || !canSnooze(cur) || cur.since !== task.since || cur.waitKey !== sig) {
+        notice('Not snoozed: that pane no longer waits on you with this question, or it asks for a permission (not-waiting).');
+        render();
+        return { ok: false, reason: 'not-waiting' };
+      }
+      dropEndedSnoozes();
+      const until = now() + SNOOZE_MIN * 60000;
+      snoozes.set(id, { since: task.since, sig, until });
+      if (st.focusId === id) st.focusId = null;
+      notice(task.status === 'attention'
+        ? `Snoozed ${task.title} until ${clock(until)}: the pane still waits; its card comes back then, or sooner if it asks something else.`
+        : `Marked ${task.title} snoozed until ${clock(until)}: it still waits on you, and the mark goes then, or sooner if the pane moves on.`);
+      render();
+      return { ok: true, until };
+    }
+    // A snooze ends for good once its pane, as last reported, no longer asks that same question
+    // (or its time is up): dropped at every update and whenever a new snooze is set, so a pane
+    // that asks something else and then the snoozed question again shows its card (Codex's P2 on
+    // 59a5df5), and the map stays as small as the questions on the stage.
+    function dropEndedSnoozes() {
+      for (const [id] of snoozes) {
+        const cur = st.history.get(id);
+        if (!cur || snoozedUntil(cur) === null) snoozes.delete(id);
+      }
     }
 
     function promptCard(t) {
@@ -1164,6 +1237,8 @@
           card = d.inFocus.buildInFocusCard(doc, focusTask(task, now()), {
             deny: (_t, _a, e) => (isBlueClick(e) ? act('deny', task.id, sig) : refuseNotBlue()),
             answer: (_t, answerId, e) => (isBlueClick(e) ? act('answer', task.id, sig, answerId) : refuseNotBlue()),
+            // S18: Snooze sends nothing to the pane, so any click may set it (snoozeTask above).
+            snooze: () => snoozeTask(task.id),
             // #836: Interrupt sends Esc, so it takes Blue's own click too, like the control room's (#833).
             interrupt: (_t, _a, e) => (isBlueClick(e) ? act('interrupt', task.id, '') : refuseNotBlue('interrupt')),
             openPane: () => openPane(task.id),
@@ -1196,7 +1271,8 @@
       if (waiting.length) {
         right.appendChild(h(doc, 'p', 'mk-overline', 'Waiting on you'));
         for (const t of waiting) {
-          const b = h(doc, 'button', 'mk-side-item', `${t.title} · ${t.waitingMin} min`, { type: 'button', 'data-task': t.id });
+          const until = snoozedUntil(t);
+          const b = h(doc, 'button', 'mk-side-item', `${t.title} · ${t.waitingMin} min${until === null ? '' : ` · snoozed until ${clock(until)}`}`, { type: 'button', 'data-task': t.id });
           b.addEventListener('click', () => { st.focusId = t.id; render(); });
           right.appendChild(b);
         }
@@ -1545,8 +1621,10 @@
 
       // Cards: one per pane waiting on a prompt, most urgent first.
       while (cards.firstChild) cards.removeChild(cards.firstChild);
+      const snoozedNow = [];
       for (const task of orderTasks(st.tasks)) {
         if (task.state !== 'needs') continue;
+        if (snoozedUntil(task) !== null) { snoozedNow.push(task); continue; }
         if (task.prompt) { cards.appendChild(promptCard(task)); continue; }
         if (task.status !== 'attention') continue;
         // Waiting on Blue, but no menu Mako can read: say so, and offer only the pane.
@@ -1558,6 +1636,7 @@
         c.appendChild(b);
         cards.appendChild(c);
       }
+      if (snoozedNow.length) cards.appendChild(h(doc, 'p', 'mk-meta mk-snoozed-line', `${snoozedNow.length} card${snoozedNow.length === 1 ? '' : 's'} snoozed: ${snoozedNow.map((x) => `${x.title} until ${clock(snoozedUntil(x))}`).join(', ')}`, { id: 'makoSnoozedLine' }));
       if (st.tasks.length && st.tasks.every((x) => x.status === 'unknown')) {
         cards.appendChild(h(doc, 'p', 'mk-meta mk-status-note', 'Pane status isn\'t reporting, so the stage can\'t show who needs you. Check "Claude status" in the control room\'s terminal bar.', { id: 'makoStatusNote' }));
       }
@@ -1573,6 +1652,8 @@
       // A pane that is gone entirely (closed) is finished: it leaves the stage, stays in history.
       const liveIds = new Set(built.map((b) => b.id));
       for (const [id, old] of st.history) if (!liveIds.has(id) && old.state !== 'exited') st.history.set(id, Object.assign({}, old, { state: 'exited', word: 'Closed' }));
+      // Checked while the view is paused too: the history above still updates then.
+      dropEndedSnoozes();
       if (st.paused) return false;
       st.tasks = built.filter((b) => b.state !== 'exited');
       st.updatedAt = t;
