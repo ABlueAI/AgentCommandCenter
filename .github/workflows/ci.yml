@@ -1,4 +1,5 @@
 # CI: the gates a contributor runs locally, on GitHub's Windows machines.
+#   page reader -> app/e2e/page-reader-real-page.js (S74), on the real web; not a required check
 #   app tests   -> `npm test` in app/ (the full node + Electron chain)
 #   PowerShell  -> scripts/run-pester.ps1 (every *.Tests.ps1, Pester 3.4.0)
 #   e2e smoke   -> app/e2e/first-window-smoke.js (S72), app/e2e/cut-checks.js (S74), app/e2e/screen-fixes.js, app/e2e/remove-agent.js (#405), app/e2e/brain-tab.js (S18), app/e2e/brain-card-answer.js (S18), app/e2e/quiet-hours.js and app/e2e/terminal-paste.js (S74); not a required check
@@ -235,3 +236,39 @@ jobs:
           if (-not $env:MAKO_CI_PESTER_MODULE) { throw 'The pinned Pester manifest was not provisioned.' }
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-pester.ps1 -PesterModulePath $env:MAKO_CI_PESTER_MODULE
           exit $LASTEXITCODE
+
+  # S74 (checklist steps 98 and 118): the Page Reader reads a real public page (example.com or a page like it)
+  # through Mako's own launch line, tool lists, fence and browser pin (app/e2e/page-reader-real-page.js).
+  # A second launch checks that a redirect to another host is stopped.
+  # Its own job, because it downloads Playwright's browser (docs/decisions/OSS-ci-tools.md) and needs the web. Not a required check. When
+  # the sites can't be reached it is red with "NOT REACHED": not a pass, and not a fault in Mako.
+  page-reader:
+    name: Page Reader on a real page (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install app dependencies
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - name: Install the browser the lockfile's Playwright pins (step 98's own command)
+        working-directory: app
+        timeout-minutes: 8
+        run: npx --no-install playwright install chromium
+      - name: Read a real page
+        working-directory: app
+        timeout-minutes: 10
+        run: node e2e/page-reader-real-page.js --artifacts e2e-artifacts
+      - name: Keep the picture
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page-reader-artifacts
+          path: app/e2e-artifacts/
+          retention-days: 14
+          if-no-files-found: warn

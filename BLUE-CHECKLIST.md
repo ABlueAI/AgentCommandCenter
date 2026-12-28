@@ -1287,10 +1287,14 @@ you upgrade (step 8).
   - In PowerShell, run `node --version`: it must be 20 or later (the new `@playwright/mcp` needs it).
   - Pull `main`, run `npm ci` in `app`, then `npx playwright install chromium` in `app`, and restart
     Mako fully.
-  - **New Agent > 📄 Page**, paste any public page URL, **Create & Launch**: a Chromium window opens
-    and the pane writes `report.md`.
-  - *Done when:* you tell an agent the page was read (or what went wrong, with the pane's error). It
-    ticks this with the date and how it checked.
+  - ~~**New Agent > 📄 Page**, paste any public page URL, **Create & Launch**.~~ *Replaced by an
+    automatic test, 2026-12-28 (PR "S74: the Page Reader reads a real public page in CI"; builder's reading of
+    Blue's words of 2026-12-27, "I want any test that can be automated to be automated through VM/
+    sandbox or any other option available."): every PR's CI job "Page Reader on a real page (Windows)"
+    installs the same browser with the same command and reads a real page through Mako, with a stand-in
+    for Claude Code. Only the install on your own PCs is left.*
+  - *Done when:* you tell an agent `npx playwright install chromium` finished without an error on each
+    PC (or what it said). It ticks this with the date and how it checked.
 
 - **74. ~~Issue #211 on your PC: run the app tests with page-reader installed.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **5 minutes**
   with dependencies already installed, at the next PC check after the draft fix is available.
@@ -2419,7 +2423,14 @@ refusal until it is done.
     is byte-identical to the one in the checkout.
   - Until you do, those four panes refuse to start, and say so in the Logs tab.
   - That part is a set-up step, not a PC check (D-095).
-  - Then one PC check on H1, **about 3 minutes**: open a Page Reader pane on
+  - ~~Then one PC check on H1.~~ *Replaced by an automatic test, 2026-12-28 (PR "S74: the Page Reader
+    reads a real public page in CI"; builder's reading of Blue's words of 2026-12-27, "I want any test
+    that can be automated to be automated through VM/ sandbox or any other option available."; he did
+    not name this step). It was a PC check only because no automatic test started that Chromium on
+    Windows. Every PR's CI job "Page Reader on a real page (Windows)" now does: it opens the second
+    page below through Mako, and passes only on the name-lookup error and only if that page does load
+    with the pin taken out. Not a passed PC check: no agent asks Blue for it.* Was: **about 3
+    minutes**, open a Page Reader pane on
     `https://github.com/ABlueAI/AgentCommandCenter` and confirm its report has the page's text. Close
     that pane and its browser window (the Page Reader's profile serves one browser at a time, so a
     second window while the first is open fails to start, which proves nothing). Then open one on
@@ -2431,8 +2442,8 @@ refusal until it is done.
     security guard (the Page Reader's browser pin), and no automatic test starts the Page Reader's
     Chromium on Windows today: adding Chromium to the Windows CI run is a change to `.github/`, listed
     as a follow-up on the PR (D-095, both conditions).
-  - *Done when:* you tell any agent "step 118 done" with what the two reports said, or an agent finds a
-    fenced pane running with the new hook and both reports as above. It ticks this with the date.
+  - *Done when:* you tell any agent "step 118 done", or an agent finds a fenced pane running with the
+    new hook. It ticks this with the date.
 
 ## From your Duet decision (2026-12-17, D-151)
 
