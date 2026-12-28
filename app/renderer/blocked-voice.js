@@ -37,7 +37,7 @@
    *   speak(text, stillWanted) -> promise, done when the line is over; stillWanted() is asked again
    *     once the voice model is loaded, which can take some seconds the first time,
    *   stop(),
-   *   isOn(), isQuiet(), isDictating(), isBusy() (dictating, or the voice in use), isLookingAt(paneId),
+   *   isOn(), shellState() -> shell-nav.js getState() (its quietSince is quiet hours), isDictating(), isBusy() (dictating, or the voice in use), isLookingAt(paneId),
    *   log(line), setTimer(fn, ms),
    * }
    * Returns { observe(paneId, state, reason), hush() }: observe on every change of a pane's status;
@@ -45,6 +45,7 @@
    */
   function createBlockedVoice(deps) {
     const setTimer = deps.setTimer || ((fn, ms) => setTimeout(fn, ms));
+    const isQuiet = () => { const st = deps.shellState(); return !!(st && st.quietSince); };
     const waits = new Set();   // panes whose status is `attention` now
     const pending = new Set(); // of those, the ones not decided on yet
     let timer = false;
@@ -65,7 +66,7 @@
       try {
         if (!pending.size) return;
         // Off or quiet: these waits are never spoken later either; the red node and the dot stay.
-        if (!deps.isOn() || deps.isQuiet()) { pending.clear(); return; }
+        if (!deps.isOn() || isQuiet()) { pending.clear(); return; }
         if (saying || deps.isDictating() || deps.isBusy()) { arm(RETRY_MS); return; }
         if (!(await deps.hasVoice())) {
           pending.clear();
@@ -78,7 +79,7 @@
         const found = ids.filter((id) => !deps.isLookingAt(id)).map((id) => ({ id, task: blocked(id) })).filter((x) => x.task);
         const text = lineFor(found.map((x) => x.task));
         if (!text) return;
-        const stillWanted = () => deps.isOn() && !deps.isQuiet() && !deps.isDictating() && found.some((x) => blocked(x.id) !== null);
+        const stillWanted = () => deps.isOn() && !isQuiet() && !deps.isDictating() && found.some((x) => blocked(x.id) !== null);
         deps.log(`[voice] saying who needs you: ${found.map((x) => x.id).join(', ')}\n`);
         saying = true;
         try { await deps.speak(text, stillWanted); } finally { saying = false; }

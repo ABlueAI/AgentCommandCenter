@@ -184,6 +184,8 @@ select {
 .apps-list { display: flex; flex-direction: column; gap: 3px; }
 .apps-row { display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
 .apps-row input { margin: 0; accent-color: var(--accent); }
+.apps-drive-folder { display: flex; flex-direction: column; gap: 5px; }
+.apps-drive-folder[hidden] { display: none; }
 .apps-folder { color: var(--muted); font-size: 10.5px; }
 .apps-link { width: 100%; min-width: 0; box-sizing: border-box; }
 .apps-status { min-height: 15px; color: var(--muted); font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }

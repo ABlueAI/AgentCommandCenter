@@ -21,7 +21,7 @@ function rig(over) {
     hasVoice: async () => r.voice,
     speak: (text, wanted) => { r.said.push(text); r.wanted.push(wanted); return r.hold ? new Promise((res) => { r.end = res; }) : Promise.resolve(); },
     stop: () => { r.stops += 1; if (r.end) r.end(); },
-    isOn: () => r.on, isQuiet: () => r.quiet, isDictating: () => r.dictating, isBusy: () => r.busy,
+    isOn: () => r.on, shellState: () => ({ quietSince: r.quiet ? '2026-12-28T17:00:00.000Z' : null }), isDictating: () => r.dictating, isBusy: () => r.busy,
     isLookingAt: (id) => r.looking === id,
     log: (l) => r.logs.push(l),
     setTimer: (fn, ms) => r.timers.push({ fn, ms }),

@@ -41,6 +41,7 @@ const voice = fs.readdirSync(path.join(__dirname, 'renderer')).filter((f) => /^(
 for (const f of ['tts.js', 'tts-selection.js', 'tts-playback-queue.js', 'stt.js']) assert(voice.includes(f), `the voice file renderer/${f} is found`);
 assert(voice.length >= 8, `every read-aloud and dictation file is checked (${voice.length} found)`);
 for (const f of voice) assert(!/quiet/i.test(fs.readFileSync(path.join(__dirname, 'renderer', f), 'utf8')), `renderer/${f} never reads the quiet state`);
+assert(/quietSince/.test(read('app', 'renderer', 'blocked-voice.js')), 'Mako\'s own spoken line (S81), which no click starts, does read it');
 const taskbar = read('app', 'needs-you-taskbar.js').replace(/\/\/[^\n]*/g, '');
 assert(!/quiet/i.test(taskbar), 'the taskbar dot never reads the quiet state (it still shows while quiet)');
 

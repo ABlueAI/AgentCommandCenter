@@ -120,9 +120,11 @@ const GOOGLE_DRIVE = deepFreeze({
 // comes from public pages, not from Blue's PC (not verified on a live connector): Canva's own MCP
 // server names its tools with hyphens, and the claude.ai connector is assumed to be called
 // "Canva". Blue's main chat confirms them on his PC before first use; a wrong name only refuses.
-// Canva has no folder rule: a design made from a candidate goes into Blue's own Canva projects,
-// which only he sees until he shares it (not verified: a Canva team account may differ;
-// Blue's main chat checks it with the names). Editing, moving, commenting, exporting and importing are
+// Canva has no folder rule: a design made from a candidate goes into the projects of the Canva
+// account linked in Claude, an account only for the agents, never Blue's own (D-180, "Separate
+// account", is for the Google account; applying it to Canva is a builder's reading of Mako main's
+// queue of 2026-12-24, not verified as Blue's words); nobody else sees a design until it is shared (not verified: a Canva team account
+// may differ; Blue's main chat checks it with the names). Editing, moving, commenting, exporting and importing are
 // never allowed: they change a design others may see, put a copy outside Canva or bring outside
 // content in.
 const CANVA = deepFreeze({
