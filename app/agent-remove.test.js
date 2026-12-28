@@ -108,6 +108,11 @@ function deps(record, over = {}) {
       // after the config read empties the filter the agent named in its worktree config.
       assert(gitCalls.length > 0 && gitCalls.every((c) => c.env && c.env.GIT_CONFIG_COUNT && c.env.GIT_OPTIONAL_LOCKS === '0'),
         'every Git call runs with the hardened environment');
+      // Issue #767: a successful Remove runs `git status` twice (the first check and the check again
+      // before the cut), and both skip submodules, never only the first one.
+      const statusCalls = gitCalls.filter((c) => c.args.includes('status'));
+      assert(statusCalls.length >= 2 && statusCalls.every((c) => c.args.includes('--ignore-submodules=all')),
+        `every status call of a successful Remove, the check again before the cut included, ignores submodules (got ${statusCalls.length} calls)`);
 
     }
 
@@ -191,8 +196,9 @@ function deps(record, over = {}) {
       assert(!statusRan, 'and no git status ran before the refusal');
       assert(res.error.includes(`cmd /c rmdir "${path.join(a.worktree, 'node_modules')}"`) && /git worktree prune/.test(res.error),
         'its "by hand" steps name the node_modules link to remove first');
-      const statusCall = gitCalls.find((c) => c.args.includes('status'));
-      assert(statusCall && statusCall.args.includes('--ignore-submodules=all'), 'every status call ignores submodules');
+      const statusCalls = gitCalls.filter((c) => c.args.includes('status'));
+      assert(statusCalls.length > 0 && statusCalls.every((c) => c.args.includes('--ignore-submodules=all')),
+        `every status call recorded so far ignores submodules, not only the first (got ${statusCalls.length} calls)`);
     }
 
     // A Git remove that fails while Git keeps the folder's record: Git's words are shown and the
