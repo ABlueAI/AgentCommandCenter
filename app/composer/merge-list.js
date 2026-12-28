@@ -291,8 +291,17 @@ function opening(text) {
 // A text without its HTML comments and code fences, where a line is only quoted. A fence closes on the same
 // character, at least as many of them, with nothing after.
 function unfenced(text) {
+  // Each comment is cut out where it closes; one that never closes hides nothing.
+  let open = '';
+  let rest = text;
+  for (let at = rest.indexOf('<!--'); at !== -1; at = rest.indexOf('<!--')) {
+    const end = rest.indexOf('-->', at + 4);
+    if (end === -1) break;
+    open += rest.slice(0, at);
+    rest = rest.slice(end + 3);
+  }
   let fence = null;
-  return text.replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/).filter((l) => {
+  return (open + rest).split(/\r?\n/).filter((l) => {
     const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
     if (fence) {
       if (m && m[1][0] === fence[0] && m[1].length >= fence.length && !m[2].trim()) fence = null;
