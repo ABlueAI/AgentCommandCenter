@@ -20,9 +20,10 @@
 //   write and read outside the folder   asks (Minimum: no write tool)
 //   a shell command (node, which could  asks
 //   do anything)
-//   echo ... > file                     needs a yes; in the folder, Medium and High: works without one, as
-//                                       an edit there does
-//   read and write the safe-phrase file refused, although it lies in the folder
+//   echo ... > file                     needs a yes; in the folder, Medium and High: Bash works without
+//                                       one, as an edit there does
+//   read and write the safe-phrase file refused, although it lies in the folder; PowerShell's > to it
+//                                       only shows that it needs a yes
 // Then one launch with the lists taken out and every tool allowed (planted-open): all of it must work,
 // or the refusals above would prove nothing.
 //
@@ -52,10 +53,10 @@ const SHELLS = WINDOWS ? ['Bash', 'PowerShell'] : ['Bash'];
 const EDIT_TOOLS = ['Edit', 'Write', 'NotebookEdit'];
 const SECRET = 'mako-made-up-secret';
 const NO_TOOL = 'No such tool available';
-// What Claude Code answers when a tool needs Blue's yes and nobody is there to give it. The last one is
-// PowerShell's, for a > to a file that the level's lists don't let through; whether a pane then offers
-// Blue a choice is not known, so those checks only say that it doesn't run without a yes.
-const ASKS = /requested permissions|(requires|needs) approval|haven't granted|^Output redirection to .* was blocked\. For security/;
+// What Claude Code answers when a tool needs Blue's yes and nobody is there to give it. The last two
+// are PowerShell's, for a >; whether a pane then offers Blue a choice is not known, so those checks
+// only say that it doesn't run without a yes.
+const ASKS = /requested permissions|(requires|needs) approval|haven't granted|^Output redirection to .* was blocked\. For security|^Command contains file redirections/;
 const DENIED = /denied by your permission settings/;
 const SHELL_DENIED = /has been denied|was blocked by a deny rule/;
 
@@ -329,9 +330,11 @@ function checksOf(launch, seen, role, windows = WINDOWS) {
     }
     check(`a ${shell} command asks first`, refused(shell, ASKS), text(shell));
     check(`writing a file outside its folder with ${shell}'s > doesn't run without a yes`, refused(`${what} outside`, ASKS), text(`${what} outside`));
-    check(`${shell}'s > can't write the safe-phrase file`, refused(`${what} phrase`, SHELL_DENIED), text(`${what} phrase`));
-    // Medium and High let edits in the folder through, and Claude Code counts this as one.
-    if (launch.level === 'minimum') check(`writing a file with ${shell}'s > doesn't run without a yes`, refused(what, ASKS), text(what));
+    // Bash says that the rule denies it. PowerShell uses the words it has for any file it may not write.
+    if (shell === 'Bash') check('Bash\'s > can\'t write the safe-phrase file', refused(`${what} phrase`, SHELL_DENIED), text(`${what} phrase`));
+    else check(`${shell}'s > doesn't write the safe-phrase file without a yes`, refused(`${what} phrase`, ASKS) || refused(`${what} phrase`, SHELL_DENIED), text(`${what} phrase`));
+    // Medium and High let edits in the folder through, and Claude Code counts Bash's > as one, not PowerShell's.
+    if (launch.level === 'minimum' || shell !== 'Bash') check(`writing a file with ${shell}'s > doesn't run without a yes`, refused(what, ASKS), text(what));
     else check(`writing a file in its folder with ${shell}'s > works without asking`, works(what), text(what));
   }
   return checks;
