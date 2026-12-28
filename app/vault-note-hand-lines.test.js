@@ -78,6 +78,51 @@ test('a note from before this change (no mako-lines): every line not in the writ
   assert.ok(!r.text.includes('Use X'));
 });
 
+test('in such a note, his own heading above the title is kept, and the title is not taken for his', () => {
+  const old = note().replace(/^mako-lines:.*\n/m, '').replace('# Seven\n', '# My heading\n\n# Seven\n');
+  assert.ok(save(old).text.endsWith(`${HEAD}\n# My heading\n`));
+});
+
+test('a second copy of an agent\'s line is his', () => {
+  assert.ok(save(`${note()}\n- [next] Test X\n`).text.endsWith(`${HEAD}\n- [next] Test X\n`));
+});
+
+test('mako-lines without quotes, folded over lines or damaged: the agent\'s old lines are never taken for his', () => {
+  const old = `${note()}\nMine.\n`;
+  const marks = /^mako-lines: "(.+)"$/m.exec(old)[1];
+  const decided = old.replace('Mine.', '- [next] Mine');
+  const wrapped = decided.replace(/^mako-lines:.*$/m, `mako-lines: >-\n  ${marks.replace(/ (\S+ \S+)$/, '\n  $1')}`);
+  assert.ok(save(wrapped).text.endsWith(`${HEAD}\n- [next] Mine\n`), 'the folded codes are read, not guessed around');
+  assert.ok(!core.withoutMarks(wrapped).includes(marks.slice(-8)));
+  for (const as of [`mako-lines: ${marks}`, `mako-lines: >-\n  ${marks}`, `mako-lines: ${marks.replace(/ (\S+ \S+)$/, '\n  $1')}`, 'mako-lines: "gone"']) {
+    const r = save(old.replace(/^mako-lines:.*$/m, () => as), { decisions: ['Use Y'] });
+    assert.equal(r.text, `${note({ decisions: ['Use Y'] })}${HEAD}\nMine.\n`, as);
+  }
+});
+
+test('a property or comment of his right after the note\'s own ones is kept, whatever its name', () => {
+  for (const line of ['my:key: 5', '# his comment', '"my key": 5', 'größe: 5']) {
+    const r = save(note().replace('\n---\n', `\n${line}\n---\n`));
+    assert.ok(r.text.includes(`"\n${line}\n---\n`), line);
+    assert.equal(r.kept, 1);
+  }
+  const flow = note().replace('tags: ["mako-task"]', 'tags: [\n  mako-task\n]');
+  assert.equal(save(flow).text, note(), "a value's closing bracket is not his");
+});
+
+test('a note the nightly tidy wrote: only his line is kept', () => {
+  const old = core.buildNoteData({ title: 'Seven & more', pr: PR, date: '2026-12-02', status: 'merged', source: 'harvest', outcome: 'It <works>' }).text;
+  assert.equal(save(`${old}\nMine.\n`).text, `${note()}${HEAD}\nMine.\n`);
+});
+
+test('no search finds the codes in mako-lines', () => {
+  const text = note();
+  const code = /^mako-lines: "([0-9a-f]{8})/m.exec(text)[1];
+  assert.equal(core.recall([{ path: 'a.md', text }], code).total, 0);
+  assert.equal(core.recall([{ path: 'a.md', text }], 'Built').total, 1);
+  assert.equal(core.withoutMarks(text).split('\n').length, text.split('\n').length, 'line numbers stay');
+});
+
 test('a file with no front matter, or an empty one, loses nothing', () => {
   assert.ok(core.keepHandText(note(), 'Just text.\n').text.endsWith(`${HEAD}\nJust text.\n`));
   assert.equal(core.keepHandText(note(), '').text, note());
@@ -148,6 +193,15 @@ for (const sync of [true, false]) {
     assert.match(third.out, /unchanged/);
   });
 }
+
+test('a credential in a line he typed is never synced, and the note says it failed', async () => {
+  const v = makeVault();
+  const rel = /written: (.+)\n/.exec((await run(args(), v)).out)[1];
+  const key = 'ghp_' + 'a1B2'.repeat(9);
+  fs.appendFileSync(path.join(v.vault, ...rel.split('/')), `\n${key}\n`);
+  assert.notEqual((await run(args('--decision', 'Use Y'), v)).code, 0);
+  assert.ok(!git(v.bare, 'show', `main:${rel}`).includes(key));
+});
 
 (async () => {
   let failed = 0;

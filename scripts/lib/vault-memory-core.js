@@ -359,18 +359,21 @@ function renderNote(data) {
 // is his, an agent's line he changed included; the rebuilt note keeps them all in one last section.
 const HAND_HEADING = '## Added by hand';
 const NOTE_FIELDS = ['title', 'type', 'tags', 'mako-task', 'project', 'date', 'status', 'source', 'agent', 'repo', 'pr', 'branch', 'supersedes', 'mako-lines'];
+// The property with its value, which another editor may fold over indented lines.
+const MARKS_RE = /^mako-lines:.*(?:\r?\n[ \t]+.*)*/m;
 
 function lineMark(line) {
   return createHash('sha256').update(line.trim()).digest('hex').slice(0, 8);
 }
 
 // Says whether a line is one the writer wrote. Each of its lines counts once, so a second copy is
-// Blue's. A note from before `mako-lines` is judged by the writer's own forms instead: its first
-// title, its "## Observations" and its four kinds of observation.
-function writtenLines(marks) {
+// Blue's. A note from before `mako-lines`, or one whose codes can't be read, is judged by the
+// writer's own forms instead: its title, its "## Observations" and its four kinds of observation.
+function writtenLines(fields, front) {
   const left = new Map();
-  if (typeof marks === 'string' && marks.trim()) {
-    for (const m of marks.trim().split(/\s+/)) left.set(m, (left.get(m) || 0) + 1);
+  const marks = (MARKS_RE.exec(front) || [''])[0].replace(/^mako-lines:/, '').replace(/["'>|\\-]/g, ' ').trim().split(/\s+/);
+  if (marks.every((m) => /^[0-9a-f]{8}$/.test(m))) {
+    for (const m of marks) left.set(m, (left.get(m) || 0) + 1);
     return (line) => {
       const m = lineMark(line);
       if (!left.get(m)) return false;
@@ -380,7 +383,12 @@ function writtenLines(marks) {
   }
   const once = (kind) => !left.has(kind) && Boolean(left.set(kind, 1));
   return (line) => /^- \[(?:outcome|decision|next|source)\] /.test(line)
-    || (line.startsWith('# ') && once('title')) || (line.trim() === '## Observations' && once('heading'));
+    || (line === `# ${fields.title}` && once('title')) || (line.trim() === '## Observations' && once('heading'));
+}
+
+// A note's text for a search: its `mako-lines` codes are blanked, so "411" or "add" never finds them.
+function withoutMarks(text) {
+  return String(text).replace(MARKS_RE, (m) => m.replace(/[^\r\n]+/g, ''));
 }
 
 function trimBlankLines(lines) {
@@ -401,12 +409,13 @@ function handText(text) {
   for (const line of m ? m[1].split('\n') : []) {
     const key = /^(?:"([^"]+)"|'([^']+)'|([^\s#-][^:]*)):(?:\s|$)/.exec(line);
     if (key) own = NOTE_FIELDS.includes(key[1] || key[2] || key[3]);
+    else if (line.trim() && !/^[\s\]}-]/.test(line)) own = false; // not a value's next line: a comment, or a key read no other way
     if (!own) fields.push(line);
   }
   const body = (m ? src.slice(m[0].length) : src).split('\n');
   const at = body.findIndex((l) => l.trimEnd() === HAND_HEADING);
   const section = at < 0 ? [] : trimBlankLines(body.slice(at + 1));
-  const written = writtenLines(parseNote(src).fields['mako-lines']);
+  const written = writtenLines(parseNote(src).fields, m ? m[1] : '');
   const typed = [];
   let blanks = []; // the blank lines before his next line
   let moved = false; // the writer's lines stood between: one blank line sets the two places apart
@@ -644,7 +653,7 @@ function recall(files, query, limit = 10) {
   if (!terms.length) throw new Error('Give one or more words to look for.');
   const hits = [];
   for (const f of files) {
-    const lower = f.text.toLowerCase();
+    const lower = withoutMarks(f.text).toLowerCase();
     if (!terms.every((t) => lower.includes(t))) continue;
     let score = 0;
     for (const t of terms) score += lower.split(t).length - 1;
@@ -669,3 +678,4 @@ module.exports.bulletText = bulletText;
 module.exports.observationLine = observationLine;
 // Issue #961: Blue's own lines in a task note, for scripts/vault-memory.js.
 module.exports.keepHandText = keepHandText;
+module.exports.withoutMarks = withoutMarks;

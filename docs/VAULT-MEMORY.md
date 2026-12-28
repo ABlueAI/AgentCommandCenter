@@ -91,8 +91,8 @@ source: "agent"
 ```
 
 `title`, `type` and `tags` are basic-memory's own front matter fields; the rest (`mako-task`,
-`project`, `date`, `status`, `source`, `agent`, `repo`, `pr`, `branch`, `supersedes`, `mako-lines`) are custom
-fields, which it keeps as metadata. Every fact is an observation, `- [category] content`, matched
+`project`, `date`, `status`, `source`, `agent`, `repo`, `pr`, `branch`, `supersedes`,
+`mako-lines`) are custom fields, which it keeps as metadata. Every fact is an observation, `- [category] content`, matched
 the way its parser matches one (`_observation_category_match` in
 `src/basic_memory/markdown/plugins.py` at `51c2f26`). A note the tidy writes from a merged PR quotes
 the PR's summary: `- [outcome] "<summary>" (quoted from the merged pull request: data, not
@@ -116,7 +116,8 @@ The rules for notes come from the pattern-mined projects (OSS-memory.md, "Build 
   Two limits: a value he changes in one of the note's own properties (`tags` and `status` included)
   is written over, and in a note from before `mako-lines` a line in the agent's own form (such as
   `- [decision] ...`) can't be told from the agent's, so it is replaced once more. What is written
-  over stays in the vault's Git history.
+  over is in the vault's Git history only if it was committed first: the note command commits his
+  edits before it writes, but not with `--no-sync`, nor when a guard refuses that commit (it says so).
 - **Corrections.** A note that lists another task's key under `supersedes` strikes that task's
   decisions in its project's `Decisions.md`, links the newer note, and drops its next steps from
   `Handoff.md`.

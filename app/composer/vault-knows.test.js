@@ -145,6 +145,9 @@ process.stdout.write('vault-knows: search finds a planted note, never outside th
   eq(k.search('x').reason, V.REASON.QUERY, 'a one-character query is refused');
   eq(k.search('a'.repeat(V.MAX_QUERY + 1)).reason, V.REASON.QUERY, 'an over-long query is refused');
   eq(k.search(42).reason, V.REASON.QUERY, 'a non-text query is refused');
+  put('Notes/Codes.md', '---\nmako-lines: "abad1dea 0badf00d"\n---\nPlain words.\n');
+  eq(k.search('abad1dea').results.length, 0, "a task note's own line codes (mako-lines) are never found");
+  fs.rmSync(path.join(VAULT, 'Notes', 'Codes.md'));
   const byName = k.search('planted');
   eq(byName.results.map((x) => x.title), ['Planted'], 'a file name match counts');
   let t = NOW.getTime();
