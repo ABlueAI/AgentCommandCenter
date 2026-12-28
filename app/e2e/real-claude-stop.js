@@ -262,7 +262,8 @@ async function drive(ctx, service, program, planted) {
     ctx.check(label, service.turns.join() === names.join() && service.titles.length === length, facts());
   };
   const shows = (text) => see((t) => { const r = document.querySelector('.xterm-rows'); return !!r && r.textContent.replace(/\s+/g, ' ').includes(t); }, text, `"${text}" in the pane`);
-  const terminals = () => m.page.click('.tab[data-tab="terminals"]');
+  // The control room's own tabs are out of sight while the brain tab shows.
+  const terminals = async () => { await m.page.click('#makoTab-control'); await m.page.click('.tab[data-tab="terminals"]'); };
   const say = async (name) => {
     await m.page.click('.xterm-screen');
     await m.page.keyboard.type(PROMPTS[name]);
@@ -323,8 +324,8 @@ async function drive(ctx, service, program, planted) {
     await say('denied');
     if (!ctx.check('2: Claude Code asks for permission to run the command', await shows('Do you want to proceed?'), `${facts()} | ${await screen()}`)) { await close(); return; }
     await sleep(2000); // Claude Code takes no answer in the first moment a question is up
+    await m.page.click('#makoTab-brain');
     if (ctx.isWindows) {
-      await m.page.click('#makoTab-brain');
       const card = await see((sel) => !!document.querySelector(sel), DENY, 'the permission card');
       if (!ctx.check('2: the brain tab shows the permission card with Deny', card, `badge: ${await badge()}`)) { await close(); return; }
       await m.page.click(DENY);
