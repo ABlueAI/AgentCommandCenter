@@ -36,6 +36,9 @@
 //                       re-brief is sent (one approval covers one lane, once).
 //                       safe-phrase.js dispatchHooks() makes both.
 //   worktreeOf(pane_id) optional: the pane's worktree folder, to read a worker's absolute write path
+//   startPaused         optional { since }: start paused, as when Mako last stopped (pause-link.js)
+//   lastState(pane_id)  optional: a lane's last known pane-status word (lane-pane-calls.js). Without it
+//                       Pause all skips a lane whose working status has aged out
 //   sleep(ms), now()    the clock (setTimeout and Date in the app; fakes in the tests)
 //   randomId()          a short lower-case hex id (crypto in the app)
 //   onEvent(event)      optional: tells the brain tab (S81) about plans, approvals and red nodes
