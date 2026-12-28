@@ -344,7 +344,7 @@ const REGIONS = [
     // non-apps pane and only as a path receipt-hook.isReceiptFile accepts (pty-env.test.js).
     // Previous pin retained: 453 / ef7d4bf80686b6cb4e08a968ca6536b97a6bc18131840790a27c011b26afa40d
     // Re-pinned for S96's claude wrapper (issue #756), 487 -> 528 code units: one buildPtyEnv
-    // argument, `claudeWrapperDir: claudeWrapper.dir,`, which puts app/pane-bin first on the pane's own
+    // argument, `claudeWrapperDir: claudeWrapper.dir,`, which puts the built wrapper's folder first on the pane's own
     // PATH copy (claude-wrapper.test.js). Every other argument is unchanged.
     // Previous pin retained: 487 / ca27e148b51f01df947075ce3437d3c7db374ff318591c84686a4efd3ff92036
     end: 'let p;',
@@ -507,13 +507,12 @@ const REGIONS = [
     // one --settings, which appsOffDefinition then merges with the apps-off switches. Nothing else in
     // the handler changed; app/composer/lane-receipt.test.js pins the new wiring.
     // Previous pin retained: 23320 / f973bcf59d65cc3206c643845e6f32528127c25bd2053bb139bc3e04c2f1162e
-    // Re-pinned for S96's claude wrapper (issue #756), 23320 -> 23894 code units: after S96's apps-off
+    // Re-pinned for S96's claude wrapper (issue #756), 23320 -> 23618 code units: after S96's apps-off
     // refusal and before the admission claim, one comment line, `const claudeWrapper =
-    // checkClaudeWrapper();` and its visible refusal; the ptyEnv block's one new argument above; and a
-    // shell pane's fixed `-ExecutionPolicy RemoteSigned` with its two comment lines. Nothing else in
-    // the handler changed; claude-wrapper.test.js pins the new wiring.
-    utf16Length: 23894,
-    sha: '21d5ff39fd3902a8a90e3e88ec2a3681215dde7241e2a8d27ff93574773416a1',
+    // checkClaudeWrapper();` and its visible refusal; and the ptyEnv block's one new argument above.
+    // Nothing else in the handler changed; claude-wrapper.test.js pins the new wiring.
+    utf16Length: 23618,
+    sha: '4b0c512ef198ff730bb28da84c9a8f1b74e3112682ff4fa7e9bb70c585d8c1f2',
   },
 ];
 

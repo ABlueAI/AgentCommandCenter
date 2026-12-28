@@ -370,7 +370,7 @@ test('PTY spawn failure releases status enrollment, closes the failed launch, an
   assert.equal(start({}, {}, id).error, 'unknown-reservation');
   assert.deepEqual(operations, [
     ['enroll', id],
-    ['spawn', 'powershell.exe', ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'RemoteSigned'], cwd, env],
+    ['spawn', 'powershell.exe', ['-NoLogo', '-NoProfile'], cwd, env],
     ['release', id],
     ['close', budget, id, admissionLaunch],
   ]);

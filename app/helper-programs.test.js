@@ -113,7 +113,7 @@ test('invalid install roots and missing executables are refused', () => {
     env: { SystemRoot: '\\OS', ProgramFiles: 'relative', LOCALAPPDATA: 'Z:\\User\\..\\Other' },
     isExecutable() { assert.fail('An invalid root must never be searched'); },
   });
-  for (const name of ['powershell', 'taskkill', 'reg', 'where', 'git', 'gh', 'node', 'code', 'wt', 'firefox', 'claude', 'ffmpeg', 'ffprobe', 'yt-dlp']) {
+  for (const name of ['powershell', 'taskkill', 'reg', 'where', 'csc', 'git', 'gh', 'node', 'code', 'wt', 'firefox', 'claude', 'ffmpeg', 'ffprobe', 'yt-dlp']) {
     assert.throws(() => helpers.path(name), { code: name + '-not-found' });
   }
 });

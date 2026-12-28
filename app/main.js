@@ -4085,9 +4085,7 @@ function startPtyPane(e, opts, id, lane) {
   }
   tlog('pty-start: pty.spawn START');
   try {
-    // RemoteSigned, for this pane and any PowerShell started from it, never a saved policy: with Windows' default policy PowerShell runs no script file,
-    // so the wrapper's claude.ps1 would refuse every `claude` typed in a shell pane.
-    const startupArgs = launch.kind === LAUNCH_KIND.SHELL ? ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'RemoteSigned'] : args;
+    const startupArgs = launch.kind === LAUNCH_KIND.SHELL ? ['-NoLogo', '-NoProfile'] : args;
     p = pty.spawn('powershell.exe', startupArgs, {
       name: 'xterm-256color',
       cols, rows,

@@ -262,6 +262,8 @@ const admissionEnvBefore = {};
 for (const k of Object.keys(process.env)) {
   if (/^BLUE_HELM_ADMISSION_/i.test(k)) { admissionEnvBefore[k] = process.env[k]; delete process.env[k]; }
 }
+const WRAPPER_DIR = path.join(USER_DATA, 'claude-wrapper-fixture');
+let wrapperAnswer = { ok: true, dir: WRAPPER_DIR };
 Module._load = function (request, parent) {
   if (request === 'electron') return makeElectronStub(USER_DATA, record);
   if (request === '@lydell/node-pty') return ptyStub;
@@ -272,6 +274,10 @@ Module._load = function (request, parent) {
         killTreesSync: (pids) => { record.treeKills.push(pids); },
       }),
     };
+  }
+  // S96: claude-wrapper.test.js builds the real one; here a fixed folder stands in for it.
+  if (request === './claude-wrapper' && parent && parent.filename === MAIN_PATH) {
+    return { ...realLoad.apply(this, arguments), checkClaudeWrapper: () => wrapperAnswer };
   }
   if (request === './helper-programs' && parent && parent.filename === MAIN_PATH) {
     const helpers = createHelperPrograms({ childProcess: cpWrapped });
@@ -313,15 +319,21 @@ process.exitCode = 1;
     return ptyStart(goodEvent, { cwd: REPO, cols: 80, rows: 24, ...fields }, reservation?.id);
   };
   const shell = await startShell();
-  assert(shell.ok && JSON.stringify(record.spawnArgs.at(-1).args) === JSON.stringify(['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'RemoteSigned']),
+  assert(shell.ok && JSON.stringify(record.spawnArgs.at(-1).args) === JSON.stringify(['-NoLogo', '-NoProfile']),
     '#262: PowerShell receives only the fixed default start-up options');
   {
     // S96, issue #756: every pane main starts has Mako's claude wrapper first on its own PATH.
-    const { WRAPPER_DIR } = require('./claude-wrapper');
     const env = record.spawnArgs.at(-1).env;
     const name = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
     assert(env[name].split(path.delimiter)[0] === WRAPPER_DIR, 'S96: a shell pane finds the claude wrapper first');
     assert(!String(process.env.PATH).split(path.delimiter).includes(WRAPPER_DIR), "S96: Mako's own PATH is unchanged");
+    const spawns = record.spawnArgs.length;
+    wrapperAnswer = { ok: false, reason: 'claude-wrapper-not-built', detail: 'fixture cause' };
+    const refused = await startShell();
+    wrapperAnswer = { ok: true, dir: WRAPPER_DIR };
+    assert(!refused.ok && refused.error === 'claude-wrapper-not-built' && record.spawnArgs.length === spawns,
+      'S96: without the wrapper no pane starts');
+    assert((await startShell()).ok, 'S96: and the refusal left nothing claimed');
   }
 
   section('pane status off: said at startup, and a refused pane says why (BLUE-CHECKLIST.md step 55)');

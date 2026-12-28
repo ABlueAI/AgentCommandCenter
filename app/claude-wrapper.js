@@ -1,36 +1,98 @@
 'use strict';
 // S96, issue #756 (Blue, 2026-12-27: "S96 gap: build the wrapper"): A `claude` TYPED IN A PANE.
 // Mako's own launch lines start Claude Code with only Mako's own MCP servers (connector-launch.js).
-// The three small scripts in app/pane-bin do the same for a `claude` typed by hand in a pane, or run
-// by an agent's own shell there: claude.ps1 (PowerShell), claude.cmd (cmd.exe) and claude (Git Bash).
-// Each finds the real Claude Code, the first one on PATH after its own folder, and starts it with
-// `--strict-mcp-config`; when it can't, it says so and starts nothing.
+// The small program pane-bin/claude.cs does the same for a `claude` typed by hand in a pane, or run by
+// a shell or a tool there: it finds the real Claude Code, the first one on PATH after its own folder,
+// and starts it with `--strict-mcp-config`; when it can't, it says so and starts nothing.
+//
+// It is built here, on this PC, by the C# compiler that is part of Windows, the first time a pane
+// starts after its source changed (about a second), into pane-bin/build/<source hash>/claude.exe.
 //
 // This module puts that folder first on the PATH of one pane's own environment copy. It changes no
 // settings file and nothing in Mako's own environment. It helps an honest session, it is not a security
-// boundary: only a `claude` found by that name through PATH goes through it. The apps pane and the Composer pane start
-// Claude Code by its full path and have no shell, so they don't get it.
+// boundary: only a `claude` found by that name through PATH goes through it. The apps pane and the
+// Composer pane start Claude Code by its full path and have no shell, so they don't get it.
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const helperPrograms = require('./helper-programs');
 
-const WRAPPER_DIR = path.join(__dirname, 'pane-bin');
-const WRAPPER_FILES = Object.freeze(['claude', 'claude.cmd', 'claude.ps1']);
+const WRAPPER_SOURCE = path.join(__dirname, 'pane-bin', 'claude.cs');
+const BUILD_DIR = path.join(__dirname, 'pane-bin', 'build');
+const EXE = 'claude.exe';
 
-/** { ok: true, dir } when every wrapper script is there, else { ok: false, reason, detail }. */
-function checkClaudeWrapper({ dir = WRAPPER_DIR, statSync = fs.statSync, delimiter = path.delimiter } = {}) {
-  // A PATH separator or a quote in Mako's own folder name would split the entry in two.
-  if (dir.includes(delimiter) || dir.includes('"')) return { ok: false, reason: 'claude-wrapper-folder-name', detail: `Mako's folder name has a "${delimiter}" or a quote in it` };
-  for (const name of WRAPPER_FILES) {
-    try {
-      const stat = statSync(path.join(dir, name));
-      if (!stat.isFile() || stat.size === 0) return { ok: false, reason: 'claude-wrapper-missing', detail: `app/pane-bin/${name} is empty or not a file; restore it from git` };
-    } catch (error) {
-      const code = (error && error.code) || 'unknown error';
-      return { ok: false, reason: code === 'ENOENT' ? 'claude-wrapper-missing' : 'claude-wrapper-unreadable', detail: `app/pane-bin/${name}: ${code}; restore it from git` };
+const refusal = (reason, detail) => ({ ok: false, reason, detail });
+const codeOf = (error) => (error && error.code) || 'unknown error';
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** What is in a build folder: 'none' (not there, or empty), 'ready', or 'changed' (anything else). */
+function builtState(dir) {
+  let names;
+  try { names = fs.readdirSync(dir); } catch (error) { if (error.code === 'ENOENT') return 'none'; throw error; }
+  if (!names.length) return 'none';
+  if (names.length !== 1 || names[0] !== EXE) return 'changed';
+  const fd = fs.openSync(path.join(dir, EXE), 'r');
+  try {
+    const head = Buffer.alloc(2);
+    fs.readSync(fd, head, 0, 2, 0);
+    return head.toString('latin1') === 'MZ' ? 'ready' : 'changed';
+  } finally { fs.closeSync(fd); }
+}
+
+/** Compile `source` into `dir`. Built beside it first, so a build that stops halfway is never used. */
+function build({ source, dir, env, helpers }) {
+  const compiler = helpers.resolve('csc');
+  if (!compiler.ok) return refusal('claude-wrapper-not-built', `Windows' own C# compiler (.NET Framework 4): ${compiler.reason}`);
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  const work = fs.mkdtempSync(path.join(path.dirname(dir), 'new-'));
+  try {
+    const made = helpers.spawnSync(compiler.exe, ['/nologo', '/target:exe', '/platform:anycpu', '/codepage:65001', `/out:${path.join(work, EXE)}`, source],
+      { cwd: work, env: { SystemRoot: env.SystemRoot, TEMP: work, TMP: work }, encoding: 'utf8', timeout: 30000, windowsHide: true });
+    if (made.error || made.status !== 0) {
+      const why = made.error ? codeOf(made.error) : String(made.stdout || made.stderr || '').trim().split(/\r?\n/)[0] || `exit code ${made.status}`;
+      return refusal('claude-wrapper-not-built', `app/pane-bin/claude.cs could not be compiled: ${why}`);
     }
+    for (let attempt = 1; ; attempt++) {
+      try {
+        if (fs.existsSync(dir)) fs.rmdirSync(dir); // only ever an empty one: rmdir refuses the rest
+        fs.renameSync(work, dir);
+        return { ok: true, dir };
+      } catch (error) {
+        // Another Mako may have just built the same one; antivirus may hold a new program for a moment.
+        if (builtState(dir) === 'ready') return { ok: true, dir };
+        if (attempt === 10) return refusal('claude-wrapper-not-built', `the built claude.exe could not be put in place: ${codeOf(error)}`);
+        pause(100);
+      }
+    }
+  } finally {
+    // A leftover new-... folder is never used, so failing to delete it must not refuse a good build.
+    try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* above */ }
   }
-  return { ok: true, dir };
+}
+
+/** { ok: true, dir } when the wrapper is there, built now if needed; else { ok: false, reason, detail }. */
+function checkClaudeWrapper({
+  source = WRAPPER_SOURCE, buildDir = BUILD_DIR, delimiter = path.delimiter, platform = process.platform,
+  env = process.env, helpers = helperPrograms,
+} = {}) {
+  // A PATH separator or a quote in Mako's own folder name would split the entry in two.
+  if (buildDir.includes(delimiter) || buildDir.includes('"')) return refusal('claude-wrapper-folder-name', `Mako's folder name has a "${delimiter}" or a quote in it`);
+  if (platform !== 'win32') return refusal('claude-wrapper-needs-windows', 'the claude wrapper is a Windows program');
+  let text;
+  try { text = fs.readFileSync(source, 'utf8').replace(/\r\n/g, '\n'); } catch (error) {
+    return refusal(codeOf(error) === 'ENOENT' ? 'claude-wrapper-missing' : 'claude-wrapper-unreadable', `app/pane-bin/claude.cs: ${codeOf(error)}; restore it from git`);
+  }
+  if (!text.trim()) return refusal('claude-wrapper-missing', 'app/pane-bin/claude.cs is empty; restore it from git');
+  const dir = path.join(buildDir, crypto.createHash('sha256').update(text).digest('hex').slice(0, 16));
+  try {
+    const state = builtState(dir);
+    if (state === 'ready') return { ok: true, dir };
+    if (state === 'changed') return refusal('claude-wrapper-changed', `${dir} holds something other than the claude.exe Mako built. Delete that folder; Mako builds it again`);
+    return build({ source, dir, env, helpers });
+  } catch (error) {
+    return refusal('claude-wrapper-unreadable', `${dir}: ${codeOf(error)}`);
+  }
 }
 
 /**
@@ -52,4 +114,4 @@ function withClaudeWrapper(env, dir, { delimiter = path.delimiter, windows = pro
   return out;
 }
 
-module.exports = { WRAPPER_DIR, WRAPPER_FILES, checkClaudeWrapper, withClaudeWrapper };
+module.exports = { WRAPPER_SOURCE, checkClaudeWrapper, withClaudeWrapper };

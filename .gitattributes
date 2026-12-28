@@ -5,14 +5,8 @@
 # Shell scripts MUST stay LF or they break on bash/WSL2.
 *.sh text eol=lf
 
-# Git Bash runs this one (no extension), so it stays LF too (app/claude-wrapper.js).
-app/pane-bin/claude text eol=lf
-
 # PowerShell scripts are happiest as CRLF on Windows.
 *.ps1 text eol=crlf
-
-# cmd.exe can miss a label in an LF file.
-app/pane-bin/*.cmd text eol=crlf
 
 # Docs/config are plain text.
 *.md   text
