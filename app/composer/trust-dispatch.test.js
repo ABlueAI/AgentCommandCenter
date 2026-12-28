@@ -42,7 +42,7 @@ const BRIEF = { brief: 'x'.repeat(220), done_checks: ['the tests pass'] };
 const refused = (r, code) => r && r.refusal && r.refusal.code === code;
 const pastes = (writes) => writes.filter(([, d]) => d.startsWith('\u001b[200~'));
 
-function rig() {
+function rig(coreDeps = {}) {
   const dir = path.join(tmpRoot, `case-${++n}`);
   const receipts = path.join(dir, 'mako-receipts');
   fs.mkdirSync(receipts, { recursive: true });
@@ -84,6 +84,7 @@ function rig() {
     sleep: async (ms) => { clock.t += ms; }, now, randomId: () => `id${++ids}`, onEvent: (e) => events.push(e), worktreeOf: () => '/w/AgentCommandCenter', watch,
     // S95: the core needs the build mode; full tilt here, so it never limits this suite's lanes.
     buildMode: () => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, now()),
+    ...coreDeps,
   });
   const endTurn = (id, message) => {
     fs.writeFileSync(path.join(receipts, `${id}.receipt.json`), JSON.stringify({ v: 1, at: now().toISOString(), state: 'text', message }));
@@ -533,6 +534,41 @@ async function main() {
     const typed = pastes(r.writes).slice(-1)[0];
     assert(again.ok && typed[0] === a && typed[1].includes('Your last report, for this one retry only') && typed[1].includes(datamark(PLANTED)),
       'after Blue\'s "start", the retry carries the worker\'s own report');
+  }
+
+  process.stdout.write('\nS97: a vault note shapes a turn as a receipt does\n');
+  {
+    const noteRig = (text) => rig({ readNote: () => ({ ok: true, text }) });
+    const plan = async (r, o) => (await r.core.handle('c1', 'propose_plan', PLAN([LANE(o)]))).ok.plan_id;
+    const start = (r, planId) => r.core.approve({ caller_id: 'c1', plan_id: planId, lane_id: 'l1', kind: 'start' });
+    const readNote = async (r) => (await r.core.handle('c1', 'read_note', { note: 'a.md' })).ok.words.variable_id;
+    const r = noteRig(PLANTED);
+    const p2 = await plan(r, { tier: 2 });
+    start(r, p2);
+    await readNote(r);
+    assert(refused(await r.core.handle('c1', 'start_pane', { plan_id: p2, lane_id: 'l1' }), 'runtime_mode_escalation_denied') && r.launches.length === 0, 'a "start" given before the note was read doesn\'t start a Tier 2 lane');
+    start(r, p2);
+    assert((await r.core.handle('c1', 'start_pane', { plan_id: p2, lane_id: 'l1' })).ok, 'one given after it does');
+
+    for (const [text, name] of [['Next: ship it', 'a short note'], ['Next:\r\nship it\r\n', 'a note with Windows line ends']]) {
+      const n = noteRig(text);
+      const p1 = await plan(n);
+      const pane = (await n.core.handle('c1', 'start_pane', { plan_id: p1, lane_id: 'l1' })).ok.pane_id;
+      start(n, p1);
+      const id = await readNote(n);
+      const brief = { pane_id: pane, ...BRIEF, evidence: `the note: ${id}` };
+      assert(refused(await n.core.handle('c1', 'send_brief', brief), 'untrusted_needs_blue') && pastes(n.writes).length === 0, `${name}: a brief naming it waits for a "start" given after it was read, and types nothing`);
+      start(n, p1);
+      const sent = await n.core.handle('c1', 'send_brief', brief);
+      const typed = (pastes(n.writes).pop() || [])[1] || '';
+      assert(sent.ok && /untrusted.vault_note/.test(typed) && typed.includes('ship') && !typed.slice(0, -1).includes('\r') && n.core.openHeld('c1', id).content === text, `${name}: after it, the text goes in marked as untrusted; Blue's copy is as it came`);
+    }
+    const long = noteRig('x'.repeat(2500));
+    const pl = await plan(long);
+    const lp = (await long.core.handle('c1', 'start_pane', { plan_id: pl, lane_id: 'l1' })).ok.pane_id;
+    const lid = await readNote(long);
+    start(long, pl);
+    assert(refused(await long.core.handle('c1', 'send_brief', { pane_id: lp, ...BRIEF, evidence: lid }), 'invalid_arguments') && pastes(long.writes).length === 0, 'a long note is refused in a brief, never cut without a word');
   }
 
   process.stdout.write('\nS97: failure paths (S51 details)\n');

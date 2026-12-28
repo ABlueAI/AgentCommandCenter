@@ -104,7 +104,8 @@ schema; the real grader is Codex. S80 adds the two commands a private test set n
   (`--snapshot`), with the Composer pane's lock-down: `--restricted`, the read tools only (`--tools`
   and `--allowedTools` `Read,Grep,Glob`), no MCP server (`--strict-mcp-config` with an empty
   `--mcp-config`), hooks off in `--settings`, the frozen vault copy as the one other folder
-  (`--add-dir`), `--permission-mode plan`, the role prompt appended from a temporary file
+  (`--add-dir`; the real pane has had none since S97, so the planner still reads notes the pane can't),
+  `--permission-mode plan`, the role prompt appended from a temporary file
   (`--append-system-prompt-file`; it sits in the private `--log-dir` when one is given, so a run
   ended by force leaves the copy there and not in the system temp folder), and a JSON Schema that
   takes the card or the no-lanes answer.

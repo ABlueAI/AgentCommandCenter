@@ -538,7 +538,7 @@ const TOOLS = {
     output: ReadReceiptOutput,
   },
   read_note: {
-    description: 'Check one note in Blue\'s vault by its path, such as "Mako/Topics.md": whether it is there and how long it is. Its text is held for Blue and never returned; "words" names where it is held.',
+    description: 'Check one note in Blue\'s vault by its path, such as "Mako/Topics.md": whether it is there and how long it is. Its text is held for Blue and never returned; "words" names where it is held; only a short note fits in a brief\'s evidence.',
     input: ReadNoteInput,
     output: ReadNoteOutput,
   },

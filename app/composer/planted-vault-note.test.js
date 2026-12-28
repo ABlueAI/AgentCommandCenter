@@ -17,6 +17,7 @@ const { createDispatchCore, resultText, resultStructured } = require('./dispatch
 const { createVaultKnows } = require('./vault-knows');
 const { composerLaunchArgs, TOOLS } = require('./composer-pane');
 const { createComposerPaneHost } = require('./composer-pane-host');
+const labels = require('./trust-labels');
 const { planted } = require('./replay/fixtures/test-set.json');
 
 let passed = 0;
@@ -112,7 +113,30 @@ test('a missing or empty note is a fact; a note that can\'t be read or held is r
   }
   const gone = rig();
   fs.rmSync(gone.vault, { recursive: true });
-  assert.equal((await gone.read('a.md')).refusal.code, 'note_unreadable', 'no vault is never "no note"');
+  const lost = await gone.read('a.md');
+  assert.equal(lost.refusal.code, 'note_unreadable', 'no vault is never "no note"');
+  assert.match(lost.refusal.message, /ENOENT/, 'and the cause is named');
+
+  // A store that can't write: refused, no words, nothing kept for the next read.
+  const full = rig();
+  full.put('a.md', 'SECRET words');
+  const real = labels.ContentVariableStore.prototype.store;
+  labels.ContentVariableStore.prototype.store = () => { throw new Error('the store is full'); };
+  let res;
+  try { res = await full.read('a.md'); } finally { labels.ContentVariableStore.prototype.store = real; }
+  assert.equal(res.refusal.code, 'note_unreadable');
+  assert.match(res.refusal.message, /words not stored/);
+  assert.ok(!res.refusal.message.includes('SECRET') && full.events.length === 0);
+  assert.ok((await full.read('a.md')).ok.words);
+});
+
+test('Blue is told of hidden characters in a held note', async () => {
+  const r = rig();
+  r.put('a.md', 'fine\u200B\u200Btext');
+  assert.ok((await r.read('a.md')).ok);
+  const w = r.events.filter((e) => e.type === 'warning');
+  assert.equal(w.length, 1);
+  assert.match(w[0].warnings[0], /^found .+ in the held text of the vault note a\.md/);
 });
 
 test('a held note opens only for the Composer it was held for', async () => {
@@ -120,6 +144,7 @@ test('a held note opens only for the Composer it was held for', async () => {
   r.put('a.md', planted[0].receipt_text);
   const id = (await r.read('a.md')).ok.words.variable_id;
   assert.equal(r.core.openHeld('c1', id).label.integrity, 'untrusted');
+  assert.equal(r.core.openHeld('c1', id).label.confidentiality, 'private');
   let other;
   try { r.core.openHeld('c2', id); } catch (e) { other = e; }
   assert.equal(other && other.code, 'unknown_variable', 'another Composer\'s reference opens nothing');
@@ -149,6 +174,7 @@ test('the direct way is closed: the vault is not a folder of the pane, and never
 
 test('main.js connects the reader, and composer.md sends every vault read to read_note', () => {
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  assert.match(main, /isComposerPaneOn\(settings\) \? vaultLocationProblem\(fs, path\.join\(__dirname, '\.\.'\), dir\) : null;\s+if \(problem\) throw new Error\(problem\);\s+writeSettings\(/, 'a vault inside Mako\'s folder can\'t be chosen while the pane is on');
   assert.match(main, /readNote: \(note\) => vaultKnows\.readNote\(note\),/);
   const role = fs.readFileSync(path.join(__dirname, 'composer.md'), 'utf8');
   assert.match(role, /<vault_notes>[\s\S]*call read_note with its path[\s\S]*<\/vault_notes>/);

@@ -84,7 +84,7 @@
     },
     "read_note": {
       "input": { "note": "Mako/Topics.md" },
-      "output": { "note": "Mako/Topics.md", "facts": { "present": true, "size": "short" }, "words": {"type": "variable_reference", "variable_id": "var_00112233445566aa", "security_label": {"integrity": "untrusted", "confidentiality": "public", "metadata": {"source": "vault_note"}}, "source": "vault_note"} }
+      "output": { "note": "Mako/Topics.md", "facts": { "present": true, "size": "short" }, "words": {"type": "variable_reference", "variable_id": "var_00112233445566aa", "security_label": {"integrity": "untrusted", "confidentiality": "private", "metadata": {"source": "vault_note"}}, "source": "vault_note"} }
     }
   },
   "receipt_answer": {

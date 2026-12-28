@@ -86,12 +86,13 @@ re-scout's verdicts to it.
 - **Launch line** (re-scout item 3, agreed): `--restricted` (removes command-running and web tools), a
   `--tools` allowlist (read tools, the dispatch tools, its Sonnet helper), `--strict-mcp-config` with
   `--mcp-config` naming only the dispatch server, `--settings` carrying the deny rules and status hooks
-  (restricted mode ignores the repo's and the user's settings files), and `--add-dir` for the vault.
+  (restricted mode ignores the repo's and the user's settings files). `--add-dir` for the vault was
+  dropped by S97: a note's text is held for Blue (`read_note`, V4).
   Not verified: the flags were read from `claude --help` on 2.1.319 on 2026-11-17; S80 checks each
   against the installed Claude Code before relying on it.
 - File edits, the shell and web tools are blocked outright, not "ask". Build tests: subagents of the
   pane inherit the restriction; whether `--settings` can carry `permissions.denyInsteadOfPrompting`.
-- It reads the vault index and `STATUS.md` before any task. A Sonnet 5.5 subagent sorts small asks
+- It reads `STATUS.md` before any task, and checks the vault's Topics index through `read_note`. A Sonnet 5.5 subagent sorts small asks
   first (which repo, question or task, how urgent). It answers small questions itself and splits only
   work that needs a worker. Long-term memory lives in the vault, not the chat; compaction is Claude
   Code's own.
@@ -152,7 +153,7 @@ re-scout's verdicts to it.
 ## V4. Dispatch tools, tiers and the safe phrase (the app's code; sensitive)
 
 **The tools** (the Composer's only way to act): propose a plan, start a pane, send a brief, read a
-pane's status, wait for it, interrupt it, pause all, read a worker's receipt. `wait` also returns
+pane's status, wait for it, interrupt it, pause all, read a worker's receipt, check a vault note (`read_note`, S97: facts only). `wait` also returns
 when Blue speaks, and a lane's end reaches the Composer as a wake notice (V14 item 1). Server: the official MCP
 TypeScript SDK over stdio, one shim per pane, bridged to the main process by a named pipe with a
 per-pane token (the pane-status pipe's pattern). The caller's identity comes from the token, never

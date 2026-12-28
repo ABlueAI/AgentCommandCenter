@@ -51,6 +51,18 @@ const ROWS = 32;
  *   exited(id, code)        main's onExit for this pane (composer-pane.js onExit)
  *   log(line)               the app's error log; never receives a token or the role text
  */
+// Why the Composer pane may not run with this vault, or null (S97). realpathSync.native, so a link, a
+// Windows short name or a substituted drive is compared as the folder it really is.
+function vaultLocationProblem(fs, makoDir, vault) {
+  const real = {};
+  for (const [name, dir] of [['Mako\'s own folder', makoDir], ['the vault folder', vault]]) {
+    try { real[name] = fs.realpathSync.native(dir); } catch (e) { return `${name} could not be checked (${(e && e.code) || 'error'})`; }
+  }
+  const rel = path.relative(real['Mako\'s own folder'], real['the vault folder']);
+  const outside = rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+  return outside ? null : 'the vault folder is inside Mako\'s own folder, where the Composer could read it directly; move the vault';
+}
+
 function createComposerPaneHost(deps) {
   const d = deps || {};
   for (const k of ['userDataDir', 'makoDir', 'vaultDir', 'resolveNode', 'resolveClaude', 'randomHex', 'reserveId', 'buildEnv', 'spawn', 'track', 'killTree', 'exited', 'log']) {
@@ -94,12 +106,8 @@ function createComposerPaneHost(deps) {
     if (typeof vault !== 'string' || !vault) throw new Error('no vault folder is set (choose it in the brain tab first)');
     if (!fs.existsSync(vault)) throw new Error('the vault folder does not exist');
     // S97: the pane's file tools read Mako's folder, so a vault inside it would be read around the hold.
-    let inside;
-    try {
-      const rel = path.relative(fs.realpathSync(d.makoDir()), fs.realpathSync(vault));
-      inside = rel === '' || !(rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel));
-    } catch (e) { throw new Error(`the vault folder could not be checked (${(e && e.code) || 'error'})`); }
-    if (inside) throw new Error('the vault folder is inside Mako\'s own folder, where the Composer could read it directly; move the vault');
+    const problem = vaultLocationProblem(fs, d.makoDir(), vault);
+    if (problem) throw new Error(problem);
     const shimPath = path.join(d.composerDir, SHIM_FILE);
     if (!fs.existsSync(shimPath)) throw new Error(`${SHIM_FILE} is missing`);
     const nodePath = need(d.resolveNode(), 'node');
@@ -162,4 +170,4 @@ function createComposerPaneHost(deps) {
   return { prepare, startPane, endPane, reservePaneId, isComposerPane, pids };
 }
 
-module.exports = { createComposerPaneHost, FOLDER, SHIM_FILE, ROLE_FILE };
+module.exports = { vaultLocationProblem, createComposerPaneHost, FOLDER, SHIM_FILE, ROLE_FILE };

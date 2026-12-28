@@ -106,8 +106,10 @@ function createHeldStore(opts) {
       return { hidden: true, ref: hideItem(content, label, source) };
     },
     // Hides always (the Composer's path: there is no switch to turn it off).
+    // A vault note is Blue's private text and is labelled so.
     hold(source, content) {
-      return hideItem(content, labels.untrusted({ source }), source);
+      const label = labels.untrusted({ source });
+      return hideItem(content, source === 'vault_note' ? new labels.ContentLabel({ integrity: label.integrity, confidentiality: labels.ConfidentialityLabel.PRIVATE, metadata: label.metadata }) : label, source);
     },
     // get_variable_metadata: null when the value isn't in the store.
     metadataOf(varId) {

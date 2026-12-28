@@ -221,7 +221,7 @@ function createVaultKnows(deps) {
   // S97: one note for the dispatch server's read_note, which holds its text back from the Composer.
   function readNote(rel) {
     const v = openVault();
-    return v.ok ? readRel(v.root, rel) : { ok: false, detail: v.reason };
+    return v.ok ? readRel(v.root, rel) : { ok: false, detail: v.detail ? `${v.reason}: ${v.detail}` : v.reason };
   }
 
   function abs(root, rel) { return path.join(root, ...rel.split('/')); }

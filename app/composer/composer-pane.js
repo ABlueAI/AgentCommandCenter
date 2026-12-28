@@ -16,8 +16,8 @@
 //                                  MAX_RESTARTS times in RESTART_WINDOW_MS, then stops and says so
 //
 // Each start is a fresh pane id, a fresh dispatch token (composer-wiring.js openPane) and a fresh
-// session id; the role file's <on_start> makes the Composer read the vault and STATUS.md again, so
-// nothing is lost that the vault holds. An exit revokes the pane's token at once (closePane). This
+// session id; the role file's <on_start> makes the Composer read STATUS.md again and check the
+// Topics index through read_note, whose text stays held for Blue (S97). An exit revokes the pane's token at once (closePane). This
 // module spawns nothing itself: `startPane` is main's, and it kills nothing.
 
 const path = require('path');

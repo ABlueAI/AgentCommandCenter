@@ -125,7 +125,7 @@ async function main() {
 
   process.stdout.write('Built once, end to end through the pipe\n');
   const live = rig();
-  const c = createComposerApp(live.deps);
+  const c = createComposerApp({ ...live.deps, readNote: (note) => ({ ok: true, text: `SECRET in ${note}` }) });
   const [s1, s2] = await Promise.all([c.start(), c.start()]);
   assert(s1.ok && s2.ok && s1.pipeName === s2.pipeName, 'start() twice opens one listener');
   assert(live.counts.guards === 1, 'LLM Guard is made once');
@@ -144,6 +144,8 @@ async function main() {
     await withTimeout(client.connect(transport), 8000, 'connect');
     const listed = await client.listTools();
     assert(JSON.stringify(listed.tools.map((t) => t.name)) === JSON.stringify(contracts.TOOL_NAMES), 'the pane sees the nine dispatch tools');
+    const noted = await withTimeout(client.callTool({ name: 'read_note', arguments: { note: 'Mako/Topics.md' } }), 8000, 'read_note');
+    assert(!noted.isError && noted.structuredContent.facts.present === true && /^var_/.test(noted.structuredContent.words.variable_id) && !JSON.stringify(noted).includes('SECRET'), 'S97: read_note reaches the app\'s vault reader, and the pane gets facts and a reference, no text');
     const res = await withTimeout(client.callTool({ name: 'pause_all', arguments: {} }), 8000, 'pause_all');
     assert(!res.isError, 'pause_all is answered');
     assert(c.core().isPaused() === true, 'the Composer\'s pause_all paused this app\'s own core (the pipe serves the real core)');

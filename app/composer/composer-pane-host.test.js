@@ -72,6 +72,7 @@ test('prepare refuses with the reason when anything it needs is missing, and lea
     [{ roleSource: null, roleSourceError: 'ENOENT' }, /composer\.md could not be read at start-up \(ENOENT\)/],
     [{ vaultDir: () => '' }, /no vault folder is set/],
     [{ vaultDir: () => '/nowhere/at/all' }, /vault folder does not exist/],
+    [{ makoDir: () => '/nowhere/at/all' }, /Mako's own folder could not be checked \(ENOENT\)/],
     [{ resolveNode: () => ({ ok: false, reason: 'not-found' }) }, /node was not found \(not-found\)/],
     [{ resolveClaude: () => ({ ok: false, reason: 'not-found' }) }, /Claude Code was not found/],
   ];
