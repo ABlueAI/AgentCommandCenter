@@ -100,10 +100,11 @@
     }
     // The menu must count 1, 2, 3 ... with no gaps, or it isn't a menu we can answer.
     if (options.length < 2 || options.length > MAX_OPTIONS) return null;
-    // ... and it has a cursor (❯) on one of its options, which a plain list never has.
-    let cursor = false;
-    for (let i = start; i <= end; i++) if (/^[\s│|]*[❯›]/.test(recent[i])) cursor = true;
-    if (!cursor) return null;
+    // ... and it has a cursor on one of its options, which a plain list never has: ❯, or the ">"
+    // Claude Code draws on Windows (seen on GitHub's machine, S74). A quoted list has ">" on every line.
+    const menu = recent.slice(start, end + 1);
+    const plain = menu.filter((l) => /^[\s│|]*>/.test(l)).length;
+    if (!menu.some((l) => /^[\s│|]*[❯›]/.test(l)) && plain !== 1) return null;
     for (let i = 0; i < options.length; i++) if (options[i].n !== i + 1) return null;
     const clean = (l) => l.replace(/^[\s│|╭╰─]+|[\s│|╮╯─]+$/g, '');
     let question = '';
