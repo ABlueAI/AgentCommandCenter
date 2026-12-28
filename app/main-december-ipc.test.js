@@ -310,6 +310,7 @@ test('reservations refuse during navigation and when the pending limit is reache
     pendingPaneIds,
     nextPaneId: 0,
     MAX_PENDING_PANES: 1,
+    claudeSwitches: { refresh: () => null },
   }).get('pty-reserve');
   assert.equal(channel(true)({}).error, 'renderer-navigating');
   assert.equal(pendingPaneIds.size, 0);

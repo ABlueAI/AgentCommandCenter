@@ -156,6 +156,7 @@ async function bootMain(admissionEnv, options) {
   Module._load = function (request, parent) {
     if (request === 'electron') return electronStub;
     if (request === '@lydell/node-pty') return ptyStub;
+    if (request === './claude-switch-check') return require('./test-helpers/new-enough-claude');
     if (request === 'fs' && parent?.filename === MAIN_PATH && opt.mainFs) return opt.mainFs;
     // main.js starts every helper through helper-programs (PR #323), so a test's child-process
     // stub, or its `execFile` alone, is handed to that boundary.

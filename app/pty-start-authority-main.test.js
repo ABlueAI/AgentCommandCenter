@@ -214,8 +214,23 @@ function fakeReg(mode, args) {
 const { createHelperPrograms } = require('./helper-programs');
 const GIT = createHelperPrograms().path('git');
 const POWERSHELL = process.platform === 'win32' ? createHelperPrograms().path('powershell') : process.execPath;
+// Issue #1156: the installed Claude Code as main reads it (PowerShell's answer in the form
+// pane-status-version.js asks for). `record.claude` is what is installed; null is a failed read.
+const CLAUDE_EXE = path.join(FIX, 'claude.exe');
+const installClaude = (version, answer) => {
+  fs.writeFileSync(CLAUDE_EXE, `made-up program ${version}`);
+  record.claude = version && { version, answer: answer || ((done) => done()) };
+};
+installClaude('2.1.358');
+record.claudeReads = 0;
 const cpWrapped = Object.assign({}, realCp, {
   execFile(file, args, options, callback) {
+    if (file === POWERSHELL && String(args[args.length - 1]).includes('PANE_STATUS_VERSION=')) {
+      record.claudeReads += 1;
+      if (!record.claude) return callback(new Error('fixture: no answer'), '');
+      const { version, answer } = record.claude;
+      return answer(() => callback(null, `PANE_STATUS_SOURCE=${CLAUDE_EXE}\r\nPANE_STATUS_VERSION=${version} (Claude Code)\r\n`));
+    }
     if (file !== POWERSHELL || !args.includes(path.join(__dirname, '..', 'scripts', 'new-agent.ps1'))) {
       return realCp.execFile.apply(realCp, arguments);
     }
@@ -315,6 +330,39 @@ process.exitCode = 1;
   const shell = await startShell();
   assert(shell.ok && JSON.stringify(record.spawnArgs.at(-1).args) === JSON.stringify(['-NoLogo', '-NoProfile']),
     '#262: PowerShell receives only the fixed default start-up options');
+
+  section('#1156: a Claude Code that may not keep connected apps off starts no pane');
+  {
+    const LAUNCHES = [['a bare Claude pane', { cli: 'claude', cwd: REPO }], ['a role pane', { role: 'reviewer', cli: 'claude', cwd: REPO }]];
+    const open = async (opts) => { const held = await reserve(); return ptyStart(goodEvent, { cols: 80, rows: 24, ...opts }, held.id); };
+    assert(record.claudeReads === 1, 'the version is read once at start-up (got ' + record.claudeReads + ')');
+    for (const [name, opts] of LAUNCHES) assert((await open(opts)).ok === true, name + ' starts on a new enough Claude Code');
+    assert(record.claudeReads === 1, 'and an unchanged program is not read again');
+    for (const [what, install, reason, words] of [
+      ['an older Claude Code', () => installClaude('2.1.289'), 'claude-too-old', /Claude Code 2\.1\.289 is older than 2\.1\.290.*claude update/],
+      ['a version Mako cannot read', () => installClaude('made up'), 'claude-version-unread', /couldn't read the installed Claude Code's version.*claude --version/],
+      ['a read that fails', () => installClaude(null), 'claude-version-unread', /couldn't read the installed Claude Code's version \(version-probe-failed\)/],
+    ]) {
+      installClaude('2.1.358'); await reserve();
+      install();
+      for (const [name, opts] of LAUNCHES) {
+        const spawns = record.ptySpawns;
+        const lines = record.mainErrors.length;
+        const refused = await open(opts);
+        assert(refused.ok === false && refused.error === reason && record.ptySpawns === spawns, `${what}: ${name} is refused as ${reason} and nothing starts (got ${JSON.stringify(refused)})`);
+        assert(record.mainErrors.slice(lines).some((l) => words.test(l)), `${what}: the Logs tab says why and what to do`);
+      }
+      assert((await startShell()).ok === true && (await open({ cli: 'codex', cwd: REPO })).ok === true, `${what}: a shell pane and a Codex pane still start`);
+    }
+    // Updated while Mako runs: the next pane reads again and waits for the answer, with no restart.
+    let answerNow;
+    installClaude('2.1.358', (done) => { answerNow = done; });
+    const waiting = reserve();
+    assert(typeof waiting.then === 'function', 'a pane opened while the version is being read waits for it');
+    answerNow();
+    assert((await ptyStart(goodEvent, { cli: 'claude', cwd: REPO, cols: 80, rows: 24 }, (await waiting).id)).ok === true, 'after an update the next Claude pane starts');
+    installClaude('2.1.358'); await reserve();
+  }
 
   section('pane status off: said at startup, and a refused pane says why (BLUE-CHECKLIST.md step 55)');
   {

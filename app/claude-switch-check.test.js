@@ -1,0 +1,115 @@
+'use strict';
+// Run: node app/claude-switch-check.test.js. Issue #1156 part 1 (row S96): the version check for every
+// Claude pane but the apps pane. How main.js uses it: pty-start-authority-main.test.js, "#1156".
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { MIN_PANE_VERSION, REASON, SCRIPT_KEEP_MS, createClaudeSwitchCheck, judge } = require('./claude-switch-check');
+const { MIN_CLAUDE_VERSION, compareVersions } = require('./connector-launch');
+
+const line = (v) => `${v} (Claude Code)`;
+function rig({ executable = 'C:\\made-up\\claude.exe', version = '2.1.358' } = {}) {
+  const r = { reads: 0, stamp: 'a', at: 1000, answer: () => ({ ok: true, raw: line(version), executable }) };
+  r.check = createClaudeSwitchCheck({
+    readVersion: async () => { r.reads += 1; return r.answer(); },
+    stampFile: () => { if (r.stamp === null) throw new Error('gone'); return r.stamp; },
+    now: () => r.at,
+  });
+  return r;
+}
+
+test('the limit: 2.1.290 and later pass, older and unreadable versions refuse with what to do', () => {
+  assert.equal(MIN_PANE_VERSION, '2.1.290');
+  assert.ok(compareVersions(MIN_PANE_VERSION, MIN_CLAUDE_VERSION) < 0, "below the apps pane's own limit, so no working pane is blocked for that");
+  for (const v of ['2.1.290', '2.1.346', '2.1.358', '2.2.0', '3.0.0']) assert.deepEqual(judge(line(v)), { ok: true, version: v });
+  for (const v of ['2.1.289', '2.1.63', '2.0.999', '1.9.999']) {
+    const r = judge(line(v));
+    assert.equal(r.reason, REASON.TOO_OLD, v);
+    assert.match(r.message, new RegExp(`Claude Code ${v.replace(/\./g, '\\.')} is older than 2\\.1\\.290.*claude update`));
+  }
+  for (const raw of ['', 'made up', '2.1.358-beta (Claude Code)', '2.1.358.1', `${line('2.1.358')} extra`, null, undefined, 5]) {
+    assert.equal(judge(raw).reason, REASON.UNREAD, String(raw));
+  }
+});
+
+test('before any reading the answer is no', () => {
+  const v = rig().check.verdict();
+  assert.equal(v.ok, false);
+  assert.equal(v.reason, REASON.UNREAD);
+});
+
+test('a good reading is kept while the program is the same file, and read again when it changes', async () => {
+  const r = rig();
+  await r.check.refresh();
+  assert.deepEqual(r.check.verdict(), { ok: true, version: '2.1.358' });
+  r.at += 1000 * SCRIPT_KEEP_MS;
+  assert.equal(r.check.refresh(), null);
+  r.stamp = 'b';
+  r.answer = () => ({ ok: true, raw: line('2.1.200'), executable: 'C:\\made-up\\claude.exe' });
+  await r.check.refresh();
+  assert.equal(r.check.verdict().reason, REASON.TOO_OLD);
+  assert.equal(r.reads, 2);
+});
+
+test('a program that is gone is read again', async () => {
+  const r = rig();
+  await r.check.refresh();
+  r.stamp = null;
+  assert.notEqual(r.check.refresh(), null);
+});
+
+test("a script's reading ends after a while, since npm changes the package behind it", async () => {
+  const r = rig({ executable: 'C:\\made-up\\npm\\claude.cmd' });
+  await r.check.refresh();
+  r.at += SCRIPT_KEEP_MS - 1;
+  assert.equal(r.check.refresh(), null);
+  r.at += 1;
+  await r.check.refresh();
+  assert.equal(r.reads, 2);
+});
+
+test('a refusal is never kept: the next pane reads again', async () => {
+  const r = rig();
+  const good = r.answer;
+  for (const bad of [
+    () => { throw new Error('made up'); },
+    () => null,
+    () => ({ ok: false, raw: null, reason: 'provider-not-found' }),
+    () => ({ ok: true, raw: line('2.1.100'), executable: 'C:\\made-up\\claude.exe' }),
+  ]) {
+    r.answer = bad;
+    await r.check.refresh();
+    assert.equal(r.check.verdict().ok, false);
+    r.answer = good;
+    await r.check.refresh();
+    assert.equal(r.check.verdict().ok, true);
+    r.stamp += 'x';
+  }
+});
+
+test('the message names a known reason and never an unexpected text', async () => {
+  const r = rig();
+  r.answer = () => ({ ok: false, raw: null, reason: 'provider-not-found' });
+  await r.check.refresh();
+  assert.match(r.check.verdict().message, /\(provider-not-found\)/);
+  r.answer = () => ({ ok: false, raw: null, reason: 'C:\\Users\\made-up' });
+  await r.check.refresh();
+  assert.match(r.check.verdict().message, /\(the check failed\)/);
+});
+
+test('panes opened together share one reading', async () => {
+  const r = rig();
+  const [a, b] = [r.check.refresh(), r.check.refresh()];
+  assert.equal(a, b);
+  await a;
+  assert.equal(r.reads, 1);
+});
+
+test('main.js asks for the verdict wherever it switches apps off, and reads the version as the pane finds it', () => {
+  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace(/\r\n/g, '\n');
+  const body = main.slice(main.indexOf('function appsOffDefinition('), main.indexOf('// Resolve a launch spec to the command'));
+  assert.ok(body.indexOf('claudeSwitches.verdict()') > 0 && body.indexOf('claudeSwitches.verdict()') < body.indexOf('appsOffLaunch('));
+  assert.match(main, /createClaudeSwitchCheck\(\{\n\s*readVersion: \(\) => paneStatusVersionMod\.createClaudeVersionResolver\(/);
+});
