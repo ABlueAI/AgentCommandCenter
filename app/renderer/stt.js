@@ -21,6 +21,7 @@
 
 import { pipeline, env } from '../node_modules/@huggingface/transformers/dist/transformers.min.js';
 import { configureSttEnv } from './stt-env-config.js';
+import { createFreshBundleLoad } from './fresh-bundle.js';
 import {
   createWhisperLoader,
   describeTranscriptionError,
@@ -45,7 +46,17 @@ import {
 // so the refusal is visible in the control strip and Logs, never a silent dead button.
 configureSttEnv(env);
 
-const loadWhisper = createWhisperLoader(pipeline);
+// Issue #1112: a graphics card whose first session fails leaves the bundle unable to load anything,
+// so the processor (WASM) load then runs on a new copy of it (fresh-bundle.js).
+const loadWhisper = createWhisperLoader(createFreshBundleLoad({
+  first: { pipeline },
+  importAgain: async (n) => {
+    const again = await import(`../node_modules/@huggingface/transformers/dist/transformers.min.js?again=${n}`);
+    configureSttEnv(again.env);
+    return again;
+  },
+  load: (bundle, ...args) => bundle.pipeline(...args),
+}));
 
 let asr = null;         // resolved pipeline (only ever set from a RESOLVED bootstrap)
 let loading = null;     // in-flight load promise

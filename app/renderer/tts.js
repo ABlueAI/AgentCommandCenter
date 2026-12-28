@@ -9,7 +9,7 @@
 // This is an ES module; it exposes a small API on window.ccTTS for the classic
 // app.js to call. Nothing here speaks automatically — the UI drives it.
 
-import { KokoroTTS, env as kokoroEnv } from './vendor/kokoro.web.js';
+import { KokoroTTS, env as kokoroEnv } from './tts-bundle.js'; // vendor/kokoro.web.js
 import { configureTtsRuntime } from './speech-runtime-paths.js';
 import { bootstrapModel } from './tts-bootstrap.js';
 import { getKokoroLoadOptions, getKokoroModelLoadOptions } from './tts-device-config.js';
