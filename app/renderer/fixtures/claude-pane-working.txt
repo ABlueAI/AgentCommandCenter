@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 · Claude subscription
+ ▝▝   ▝▝   C:\Users\example\projects\demo-app
+
+⚠ 1 MCP server needs authentication · run /mcp
+
+  Dream even bigger with Opus 5.6 and Sonnet 5.6. /model to switch
+
+❯ Reply with exactly these two lines and use no tools: First, the tests pass on main. Second, the PR is ready for
+  review.
+
+● First, the tests pass on main.
+  Second, the PR is ready for review.
+
+✻ Churned for 0s · done 8:23 PM
+
+❯ Write a 300-word paragraph about tide pools. Use no tools.
+
+● Twice a day the ocean pulls back from rocky shores and leaves behind small basins of seawater that serve as some of
+  the most demanding homes on Earth. A tide pool may look tranquil, a clear window onto waving anemones and darting
+  fish, yet its residents endure conditions that would overwhelm most marine life. On a warm afternoon, water trapped in
+  a shallow hollow can heat rapidly, losing oxygen as evaporation drives its salinity upward. A sudden rainstorm can
+  dilute it just as quickly. Then the tide returns, and waves strike with enough force to tear loose anything poorly
+  anchored. Survival depends on clever solutions. Barnacles seal themselves behind hard plates, mussels clamp their
+  shells and cling with tough byssal threads, and limpets grind snug seats into the rock to hold in moisture. Sea stars
+
+
+
+
+
+
+
+
+✻ Working… (2s · ↓ 193 tokens)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt
