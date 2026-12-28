@@ -7,15 +7,15 @@
 //   laneMetrics(readBack) -> { ok: true, since, until, tasks, lanes, fallback, steps, gaps, lines }
 //                         or { ok: false, reason, lines } when the log could not be read
 //
-//   tasks     [{ task_id, started_at, last_receipt_at, ms, waiting_lanes, steps }]: `ms` runs from the task's
+//   tasks     [{ task_id, started_at, last_receipt_at, ms, waiting_lanes, unreadable_lanes, steps }]: `ms` runs from the task's
 //             first start to its last readable receipt, waiting and pauses included; null, with `why`, when it
-//             has none. waiting_lanes: lanes with no readable receipt since their last brief, start or resume
+//             has none. waiting_lanes: lanes with no readable receipt since their last brief, start or resume; unreadable_lanes: those of them whose report could not be read
 //   lanes     [{ task_id, lane_id, tokens, brain }]: tokens null when unknown (never 0); brain 'slim',
 //             'fallback' or null when no receipt said
 //   fallback  { count, known, lanes }
 //   steps     { total, needs_you, approvals, stalled, no_task }: at least this often. no_task are the ones the
 //             log ties to no task (a refused start names none, so two tasks' same-named lanes, or two lanes
-//             asking for max effort, can count as one). stalled is null, unknown, while the log holds none
+//             refused for max effort or after a receipt, can count as one). stalled is null, unknown, while the log holds none
 //   gaps      what the log could not give, named with its line: [{ kind, line?, reason }]. `reason`, here and
 //             in the refusal above, can quote the log or a path on this PC: `lines` never repeats it
 //
@@ -27,9 +27,8 @@
 
 const MINUTE = 60 * 1000;
 // Refusals that wait for Blue. runtime_mode_escalation_denied is what a Tier 2 or 3 start gets once the
-// Composer has read a receipt. These two name no lane in their message; the others do.
-const NAMES_NO_LANE = new Set(['model_needs_ask', 'runtime_mode_escalation_denied']);
-const ASKS_BLUE = new Set(['tier_needs_start', 'tier_needs_phrase', 'untrusted_needs_blue', ...NAMES_NO_LANE]);
+// Composer has read a receipt. The last two name no lane in their message; the others do.
+const ASKS_BLUE = new Set(['tier_needs_start', 'tier_needs_phrase', 'untrusted_needs_blue', 'model_needs_ask', 'runtime_mode_escalation_denied']);
 const laneKey = (taskId, laneId) => `${taskId}\u0000${laneId}`;
 
 function laneMetrics(readBack) {
@@ -46,7 +45,8 @@ function laneMetrics(readBack) {
     const ends = mine.map((l) => l.receiptAt).filter((x) => x !== null);
     const waiting = mine.filter((l) => l.owes).length;
     const last = ends.length ? Math.max(...ends) : null;
-    const row = { task_id: t.task_id, started_at: iso(t.startedAt), last_receipt_at: iso(last), ms: null, waiting_lanes: waiting, steps: t.steps };
+    const row = { task_id: t.task_id, started_at: iso(t.startedAt), last_receipt_at: iso(last), ms: null, waiting_lanes: waiting, steps: t.steps,
+      unreadable_lanes: mine.filter((l) => l.owes && l.unreadable).length };
     if (t.startedAt === null) row.why = 'its start is not in this log';
     else if (last === null) row.why = mine.some((l) => l.unreadable) ? 'its report could not be read' : 'no receipt yet';
     else if (last < t.startedAt) row.why = 'the PC\'s clock went back';
@@ -101,9 +101,9 @@ function fold(records, gaps) {
       if (r.action !== 'interrupt') { // new work: its next report and its next question are new ones
         lane.lastReceipt = null;
         lane.lastStep = null;
-        const names = new RegExp(`\\blane ${r.lane_id}(?![a-z0-9_-])`);
-        asked = asked.filter((a) => (a.lane ? a.lane !== lane : !NAMES_NO_LANE.has(a.code) && !names.test(a.message)));
         lane.owes = true;
+        lane.unreadable = false;
+        asked = asked.filter((a) => !answers(r, lane, a));
       }
       if (r.action === 'start' && task.startedAt === null) task.startedAt = at;
       if (r.action === 'start' || r.action === 'resume') {
@@ -147,6 +147,17 @@ function fold(records, gaps) {
   return { tasks, lanes, steps };
 }
 
+// Whether this start, brief or resume shows Blue answered a refusal: work in the refused pane's lane, or, for
+// a refused start, a start that needed his yes. A Tier 1 start, which goes by itself, answers none of those
+// that name no lane.
+function answers(r, lane, a) {
+  if (a.lane) return a.lane === lane;
+  if (r.action !== 'start') return false;
+  if (a.code === 'model_needs_ask') return r.effort === 'max';
+  if (a.code === 'runtime_mode_escalation_denied') return r.tier > 1;
+  return new RegExp(`\\blane ${r.lane_id}(?![a-z0-9_-])`).test(a.message);
+}
+
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 function duration(ms) {
   const min = Math.floor(ms / MINUTE);
@@ -162,7 +173,7 @@ function toLines(m) {
   if (!m.lanes.length) lines.push(m.gaps.length ? 'No lane could be read from the log.' : 'No lane has run yet.');
   const byTask = byTaskId(m.lanes);
   for (const t of m.tasks) {
-    const time = t.ms === null ? `time unknown (${t.why})` : `${duration(t.ms)}${t.waiting_lanes ? ` so far (${count(t.waiting_lanes, 'lane', 'lanes')} still out)` : ''}`;
+    const time = t.ms === null ? `time unknown (${t.why})` : `${duration(t.ms)}${t.waiting_lanes ? ` so far (${count(t.waiting_lanes, 'lane', 'lanes')} still out${t.unreadable_lanes ? `, ${t.unreadable_lanes} with a report that could not be read` : ''})` : ''}`;
     lines.push(`Task ${t.task_id}: ${time}; you stepped in at least ${count(t.steps, 'time', 'times')}.`);
     for (const l of byTask.get(t.task_id) || []) lines.push(`Lane ${l.lane_id} of task ${l.task_id}: ${l.tokens === null ? 'tokens unknown' : `${l.tokens.toLocaleString('en-US')} tokens at its last report`}.`);
   }

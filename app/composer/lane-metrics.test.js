@@ -97,6 +97,8 @@ process.stdout.write('Time per task\n');
   assert(only.tasks[0].ms === null && has(only, 'time unknown (its report could not be read)'), 'an unreadable report ends no time, and is said', only.lines);
   const between = metrics([...start, [10, receipt('p1')], [200, bad], [201, receipt('p1')]]);
   assert(between.tasks[0].ms === 10 * 60000, 'an unreadable read between two of the same report changes nothing', between.tasks);
+  const mixed = metrics([...start, [0, intent('start', 'two')], [0, state('two', 'p2', 'starting')], [10, receipt('p1')], [20, { ...bad, pane_id: 'p2' }]]);
+  assert(has(mixed, '10 min so far (1 lane still out, 1 with a report that could not be read)'), 'an unreadable report beside a good one is said too', mixed.lines);
   const lost = metrics([[0, intent('start', 'one')], [30, receipt('p1')]]);
   assert(lost.gaps[0].kind === 'receipt_without_lane' && has(lost, 'Gap in the log, line 2: a report names a pane'), 'a report the log ties to no lane is a named gap', lost.lines);
 }
@@ -142,8 +144,8 @@ process.stdout.write('\nHow often Blue had to step in\n');
   assert(brief.tasks[0].steps === 1 && brief.steps.no_task === 0, 'a refused brief is tied to its lane\'s task by its pane', brief.steps);
   for (const code of ['model_needs_ask', 'runtime_mode_escalation_denied']) {
     const ask = refused(code, 'the newest input came from a receipt; Tier 2 waits for Blue');
-    const x = metrics([[0, ask], [1, ask], [2, intent('start', 'one')], [3, ask]]);
-    assert(x.steps.approvals === 2, `${code}: asked twice before a start is one step, after it a new one`, x.steps);
+    const x = metrics([[0, ask], [1, ask], [2, intent('start', 'other')], [3, ask], [4, intent('start', 'one', { tier: 2, effort: 'max' })], [5, ask]]);
+    assert(x.steps.approvals === 2, `${code}: asked again before he answered is one step, whatever Tier 1 started by itself; after his yes, a new one`, x.steps);
   }
   // Two tasks, each with a lane "one", both waiting: their panes tell them apart.
   const wait = (pane) => refused('untrusted_needs_blue', 'send_brief for lane one: x', { tool: 'send_brief', pane_id: pane });
