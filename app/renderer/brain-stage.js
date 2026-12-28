@@ -920,7 +920,7 @@
     let plan = planModel(data.plan);
     if (plan === null) plan = { ok: false, total: 0, items: [], reason: 'plan-malformed' };
     else if (data.plan === undefined && brief.state === 'error' && !merges.ok && brief.reason === merges.reason) plan.reason = merges.reason;
-    // The Runner line (brain-right.js fromEvents). Absent is "not read yet"; malformed refuses all.
+    // The Runner line (brain-right.js fromActivity). Absent is "not read yet"; malformed refuses all.
     let runner = null;
     if (data.runner !== undefined) {
       runner = runnerModel(data.runner);
@@ -988,7 +988,7 @@
 
   // The Runner line's words. -> [{ text, error, key }]. A push older than RUNNER_QUIET_MS is said in
   // the error colour (the workers may be paused or out of usage), and so is no push on a page that
-  // reaches that far back or holds every event; a page that reaches less far says only how far.
+  // reaches that far back or holds the whole day; a page that reaches less far says only how far.
   // After a failed read the numbers are the last good read's, said "as of" its time, and the read's
   // failure is the only cause given.
   function runnerWords(r, nowMs) {
@@ -1005,9 +1005,9 @@
         const back = r.lookedBackTo ? ` since ${shortDay(r.lookedBackTo)} ${shortTime(r.lookedBackTo)}` : '';
         const farEnough = r.wholePage === true || (r.lookedBackTo !== null && nowMs - Date.parse(r.lookedBackTo) >= RUNNER_QUIET_MS);
         const quiet = !stale && farEnough;
-        lines.push({ text: `No agent push in GitHub's latest events${back}${quiet ? ': the workers may be paused or out of usage.' : (stale ? asOf : ' (the page of events reaches only that far)')}`, error: quiet, key: 'last' });
+        lines.push({ text: `No agent push in GitHub's activity list${back}${quiet ? ': the workers may be paused or out of usage.' : (stale ? asOf : ' (the page reaches only that far)')}`, error: quiet, key: 'last' });
       }
-      lines.push({ text: `${r.pushesLastHour}${r.hourCounted ? '' : ' or more'} agent push${r.pushesLastHour === 1 ? '' : 'es'} in the last hour${stale ? asOf : ''} (GitHub's list can lag by minutes to hours)`, error: false, key: 'hour' });
+      lines.push({ text: `${r.pushesLastHour}${r.hourCounted ? '' : ' or more'} agent push${r.pushesLastHour === 1 ? '' : 'es'} in the last hour${stale ? asOf : ''}`, error: false, key: 'hour' });
     }
     if (r.ok === false) lines.push({ text: `GitHub: not read (${r.reason})${r.at ? `; last read ${shortTime(r.at)}` : ''}`, error: true, key: 'source' });
     else if (r.ok === true) lines.push({ text: `GitHub: read ${shortTime(r.at)}`, error: false, key: 'source' });
@@ -1841,7 +1841,7 @@
       }
     }
 
-    // S18, brief 4.1 item 7: "Runner", whether the agent account is pushing (brain-right.js fromEvents).
+    // S18, brief 4.1 item 7: "Runner", whether the agent account is pushing (brain-right.js fromActivity).
     function renderRunner() {
       right.appendChild(h(doc, 'p', 'mk-overline', 'Runner'));
       const box = h(doc, 'ul', 'mk-right-list', null, { id: 'makoRightRunner' });

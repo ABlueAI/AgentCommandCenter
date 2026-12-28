@@ -566,35 +566,36 @@ function make(over) {
     assert(ms < 5000, `in one read of ${ms} ms (under 5 s)`);
   }
 
-  section('the Runner line: the agent account\'s pushes in the public events');
+  section('the Runner line: the agent account\'s pushes in the activity list');
   {
     const { RUNNER_EVERY_MS } = require('./brain-right');
     const iso = (ms) => new Date(ms).toISOString();
-    const ev = (type, login, ago, ref) => ({ type, actor: { login }, created_at: iso(NOW - ago), payload: ref ? { ref } : {} });
+    const ev = (type, login, ago, ref) => ({ activity_type: type, actor: { login }, timestamp: iso(NOW - ago), ref });
     const MIN = 60000;
     const events = [
-      ev('PushEvent', 'ABlueAgent', 12 * MIN, 'refs/heads/claude/s18-runner-line'),
-      ev('IssueCommentEvent', 'ABlueAgent', 13 * MIN),
-      ev('PushEvent', 'someone-else', 5 * MIN, 'refs/heads/fork-branch'),
-      ev('PushEvent', 'ABlueAgent', 40 * MIN, 'refs/heads/claude/older'),
-      ev('PushEvent', 'ABlueAgent', 70 * MIN, 'refs/heads/claude/oldest'),
+      ev('push', 'ABlueAgent', 12 * MIN, 'refs/heads/claude/s18-runner-line'),
+      ev('branch_deletion', 'ABlueAgent', 13 * MIN),
+      ev('push', 'someone-else', 5 * MIN, 'refs/heads/fork-branch'),
+      ev('branch_creation', 'ABlueAgent', 40 * MIN, 'refs/heads/claude/older'),
+      ev('force_push', 'ABlueAgent', 70 * MIN, 'refs/heads/claude/oldest'),
     ];
-    const answer = (url) => (/\/events\?/.test(url) ? events : []);
+    const answer = (url) => (/\/activity\?/.test(url) ? events : []);
     const f = async (url, opts) => { f.calls.push({ url, opts }); return { status: 200, ok: true, headers: { get: () => null }, json: async () => answer(url) }; };
     f.calls = [];
     const m = make({ fetch: f });
     const out = await m.r.read();
-    const evCalls = () => f.calls.filter((c) => /\/events\?/.test(c.url));
-    eq(evCalls().length, 1, 'one page of the repository\'s events is read');
-    assert(/\/repos\/ABlueAI\/AgentCommandCenter\/events\?per_page=100&page=1$/.test(evCalls()[0].url), 'this repository\'s public events, one page of 100');
+    const evCalls = () => f.calls.filter((c) => /\/activity\?/.test(c.url));
+    eq(evCalls().length, 1, 'one page of the repository\'s activity is read');
+    assert(/\/repos\/ABlueAI\/AgentCommandCenter\/activity\?time_period=day&per_page=100$/.test(evCalls()[0].url), 'this repository\'s activity of the last day, one page of 100');
     assert(!/authorization/i.test(JSON.stringify(evCalls()[0].opts.headers)), 'with no Authorization header');
     eq(out.runner.ok, true, 'the read is good');
     eq(out.runner.at, iso(NOW), 'with its time');
     eq(out.runner.lastPushAt, iso(NOW - 12 * MIN), 'the newest push by an agent login, not by anyone else');
     eq(out.runner.lastPushBranch, 'claude/s18-runner-line', 'its branch, without refs/heads/');
-    eq(out.runner.pushesLastHour, 2, 'pushes by an agent login in the last hour only');
-    eq(out.runner.hourCounted, true, 'a page shorter than 100 holds every event: the hour is whole');
-    eq(out.runner.lookedBackTo, iso(NOW - 70 * MIN), 'and how far back the page reached');
+    eq(out.runner.pushesLastHour, 2, 'pushes by an agent login in the last hour only, a new branch\'s first push included');
+    assert(!f.calls.some((c) => /\/events\b/.test(c.url)), 'the events list, whose pushes can be a day late, is never read (#1129)');
+    eq(out.runner.hourCounted, true, 'a page shorter than 100 holds the whole day: the hour is whole');
+    eq(out.runner.lookedBackTo, iso(NOW - 24 * 60 * MIN), 'and it is the whole last day');
     m.advance(RUNNER_EVERY_MS - 1);
     await m.r.read();
     eq(evCalls().length, 1, `not read again within ${RUNNER_EVERY_MS / 60000} minutes`);
@@ -605,27 +606,28 @@ function make(over) {
   {
     // A full page that doesn't reach an hour back: the hour's count is a floor, and says so.
     const iso = (ms) => new Date(ms).toISOString();
-    const full = Array.from({ length: 100 }, (_, i) => ({ type: 'PushEvent', actor: { login: 'ABlueAgent' }, created_at: iso(NOW - i * 1000), payload: { ref: 'refs/heads/x\u202ey' } }));
-    const out = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? full : []) }) }).r.read();
+    const full = Array.from({ length: 100 }, (_, i) => ({ activity_type: 'push', actor: { login: 'ABlueAgent' }, timestamp: iso(NOW - i * 1000), ref: 'refs/heads/x\u202ey' }));
+    const out = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/activity\?/.test(url) ? full : []) }) }).r.read();
     eq([out.runner.pushesLastHour, out.runner.hourCounted], [100, false], 'a full page within the hour is counted as a floor');
     eq(out.runner.lastPushBranch, 'x y', 'a branch name is cleaned of invisible direction marks');
-    eq(out.runner.wholePage, false, 'a full page is not every event');
+    eq(out.runner.wholePage, false, 'a full page is not the whole day');
     // A full page that reaches past an hour: the count is whole, and only the hour's pushes count
     // (one exactly 60 minutes old included).
-    const reach = Array.from({ length: 100 }, (_, i) => ({ type: i % 2 ? 'IssueCommentEvent' : 'PushEvent', actor: { login: 'ABlueAgent' }, created_at: iso(NOW - i * 60000), payload: { ref: 'refs/heads/z' } }));
-    const rr = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? reach : []) }) }).r.read();
+    const reach = Array.from({ length: 100 }, (_, i) => ({ activity_type: i % 2 ? 'pr_merge' : 'push', actor: { login: 'ABlueAgent' }, timestamp: iso(NOW - i * 60000), ref: 'refs/heads/z' }));
+    const rr = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/activity\?/.test(url) ? reach : []) }) }).r.read();
     eq([rr.runner.pushesLastHour, rr.runner.hourCounted, rr.runner.wholePage], [31, true, false], 'a full page reaching past an hour counts the hour whole, the push at 60 minutes included');
+    eq(rr.runner.lookedBackTo, iso(NOW - 99 * 60000), 'and a full page says how far it reached');
     // One event with no readable time on a short page: skipped, and the count is no longer whole.
-    const mixed = [{ type: 'PushEvent', actor: { login: 'ABlueAgent' }, created_at: iso(NOW - 60000), payload: {} }, { type: 'PushEvent', actor: { login: 'ABlueAgent' }, created_at: 'nope' }];
-    const mx = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? mixed : []) }) }).r.read();
+    const mixed = [{ activity_type: 'push', actor: { login: 'ABlueAgent' }, timestamp: iso(NOW - 60000) }, { activity_type: 'push', actor: { login: 'ABlueAgent' }, timestamp: 'nope' }];
+    const mx = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/activity\?/.test(url) ? mixed : []) }) }).r.read();
     eq([mx.runner.ok, mx.runner.pushesLastHour, mx.runner.hourCounted, mx.runner.wholePage], [true, 1, false, false], 'an unreadable event makes the count a floor and the page not whole');
     // No agent push on the page: none, and the page's reach.
-    const quiet = [{ type: 'WatchEvent', actor: { login: 'a-stranger' }, created_at: iso(NOW - 3 * 3600000) }];
-    const q = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? quiet : []) }) }).r.read();
+    const quiet = [{ activity_type: 'push', actor: { login: 'a-stranger' }, timestamp: iso(NOW - 3 * 3600000) }];
+    const q = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/activity\?/.test(url) ? quiet : []) }) }).r.read();
     eq([q.runner.ok, q.runner.lastPushAt, q.runner.pushesLastHour], [true, null, 0], 'no agent push: none, with a good read');
-    eq(q.runner.wholePage, true, 'and a short, readable page is every event');
+    eq(q.runner.wholePage, true, 'and a short, readable page is the whole day');
     // A page whose events carry no readable time is a bad answer, never "no push".
-    const junk = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? [{ type: 'PushEvent' }] : []) }) }).r.read();
+    const junk = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/activity\?/.test(url) ? [{ activity_type: 'push' }] : []) }) }).r.read();
     eq([junk.runner.ok, junk.runner.reason], [false, 'bad-response'], 'events with no time are refused as bad-response');
   }
   {
@@ -633,10 +635,10 @@ function make(over) {
     const iso = (ms) => new Date(ms).toISOString();
     const { RUNNER_EVERY_MS } = require('./brain-right');
     let fail = false;
-    const good = [{ type: 'PushEvent', actor: { login: 'ABlueAgent' }, created_at: iso(NOW - 60000), payload: { ref: 'refs/heads/claude/a' } }];
+    const good = [{ activity_type: 'push', actor: { login: 'ABlueAgent' }, timestamp: iso(NOW - 60000), ref: 'refs/heads/claude/a' }];
     const f = async (url) => {
-      if (/\/events\?/.test(url) && fail) return { status: 403, ok: false, headers: { get: (k) => (k === 'x-ratelimit-remaining' ? '0' : null) }, json: async () => ({}), text: async () => '' };
-      return { status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/events\?/.test(url) ? good : []) };
+      if (/\/activity\?/.test(url) && fail) return { status: 403, ok: false, headers: { get: (k) => (k === 'x-ratelimit-remaining' ? '0' : null) }, json: async () => ({}), text: async () => '' };
+      return { status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/activity\?/.test(url) ? good : []) };
     };
     const m = make({ fetch: f });
     await m.r.read();

@@ -775,7 +775,7 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     eq(stage.setRight(withRunner(good)), true, 'setRight takes the Runner line');
     eq(runnerLine('last').textContent, 'Last agent push 12 minutes ago (claude/s18-runner-line)', 'the last agent push, how long ago and its branch');
     assert(!runnerLine('last').className.includes('mk-shark-error'), 'a recent push is not an error');
-    eq(runnerLine('hour').textContent, '3 agent pushes in the last hour (GitHub\'s list can lag by minutes to hours)', 'the hour\'s pushes, with the lag said');
+    eq(runnerLine('hour').textContent, '3 agent pushes in the last hour', 'the hour\'s pushes');
     assert(/^GitHub: read /.test(runnerLine('source').textContent), 'and when GitHub was read');
     stage.setRight(withRunner(Object.assign({}, good, { pushesLastHour: 100, hourCounted: false })));
     assert(runnerLine('hour').textContent.startsWith('100 or more agent pushes'), 'a count from a page that did not reach an hour back is a floor');
@@ -783,12 +783,12 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     eq(runnerLine('last').textContent, 'Last agent push 3 hours ago (claude/s18-runner-line): the workers may be paused or out of usage.', 'a push over 2 hours old warns');
     assert(runnerLine('last').className.includes('mk-shark-error'), 'in the error colour');
     stage.setRight(withRunner(Object.assign({}, good, { lastPushAt: null, lastPushBranch: null, pushesLastHour: 0 })));
-    assert(/^No agent push in GitHub's latest events since .+: the workers may be paused or out of usage\.$/.test(runnerLine('last').textContent) && runnerLine('last').className.includes('mk-shark-error'), 'no push on the page warns, and says how far back it looked');
+    assert(/^No agent push in GitHub's activity list since .+: the workers may be paused or out of usage\.$/.test(runnerLine('last').textContent) && runnerLine('last').className.includes('mk-shark-error'), 'no push on the page warns, and says how far back it looked');
     // A full page of recent events with no push among them: not a warning, it says how far it looked.
     stage.setRight(withRunner(Object.assign({}, good, { lastPushAt: null, lastPushBranch: null, pushesLastHour: 0, hourCounted: false, wholePage: false, lookedBackTo: iso(NOW - 10 * 60000) })));
-    assert(/\(the page of events reaches only that far\)$/.test(runnerLine('last').textContent) && !runnerLine('last').className.includes('mk-shark-error'), 'no push on a page that reaches only 10 minutes back is not a warning');
+    assert(/\(the page reaches only that far\)$/.test(runnerLine('last').textContent) && !runnerLine('last').className.includes('mk-shark-error'), 'no push on a page that reaches only 10 minutes back is not a warning');
     stage.setRight(withRunner(Object.assign({}, good, { lastPushAt: null, lastPushBranch: null, pushesLastHour: 0, wholePage: true, lookedBackTo: iso(NOW - 10 * 60000) })));
-    assert(runnerLine('last').className.includes('mk-shark-error'), 'but a page holding every event GitHub lists, with no push, warns');
+    assert(runnerLine('last').className.includes('mk-shark-error'), 'but a page holding the whole day, with no push, warns');
     // After 3 hours of failed reads, the old push is not blamed on the workers.
     stage.setRight(withRunner(Object.assign({}, good, { ok: false, reason: 'rate-limited', lastPushAt: iso(NOW - 3 * 3600000) })));
     assert(!/may be paused/.test(runnerText()) && /as of the last read/.test(runnerLine('last').textContent) && !runnerLine('last').className.includes('mk-shark-error'), 'a failed read gives the read failure as the only cause');
@@ -826,7 +826,7 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     const { runnerWords, RUNNER_QUIET_MS } = require('./brain-stage.js');
     eq(RUNNER_QUIET_MS, 2 * 3600000, 'the quiet warning starts at 2 hours');
     eq(runnerWords(Object.assign({}, good, { lastPushAt: iso(NOW - 30000) }), NOW)[0].text, 'Last agent push just now (claude/s18-runner-line)', 'under a minute is "just now"');
-    eq(runnerWords(Object.assign({}, good, { lastPushAt: iso(NOW - 60000), pushesLastHour: 1 }), NOW).map((l) => l.text).slice(0, 2), ['Last agent push 1 minute ago (claude/s18-runner-line)', '1 agent push in the last hour (GitHub\'s list can lag by minutes to hours)'], 'one is singular');
+    eq(runnerWords(Object.assign({}, good, { lastPushAt: iso(NOW - 60000), pushesLastHour: 1 }), NOW).map((l) => l.text).slice(0, 2), ['Last agent push 1 minute ago (claude/s18-runner-line)', '1 agent push in the last hour'], 'one is singular');
     eq(runnerWords(Object.assign({}, good, { lastPushAt: iso(NOW - 3 * 86400000) }), NOW)[0].text.slice(0, 26), 'Last agent push 3 days ago', 'days past 48 hours');
 
     // Ctrl+F finds a node and focuses it.
