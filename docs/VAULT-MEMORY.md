@@ -11,7 +11,7 @@ is S48 in [docs/PLAN-1.1.md](PLAN-1.1.md), and the open-source record is
 
 | Piece | Where it runs | What it does |
 |---|---|---|
-| **Task note** (`node scripts/vault-memory.js note`) | The PC where an agent finished a task | Commits Blue's changed notes under `Mako/` ("Vault edits on <PC> before a task note", with the sync's guards), pulls, then writes one note per finished task to its project's `Mako/Projects/<project>/Tasks/<year-month>/`. The note is keyed by the task's PR (or `--task <id>`), so running it again updates the same note, and it replaces a note the tidy wrote for that PR. It then commits that file, pulls with rebase and pushes. |
+| **Task note** (`node scripts/vault-memory.js note`) | The PC where an agent finished a task | Commits Blue's changed notes under `Mako/` ("Vault edits on <PC> before a task note", with the sync's guards), pulls, then writes one note per finished task to its project's `Mako/Projects/<project>/Tasks/<year-month>/`. The note is keyed by the task's PR (or `--task <id>`), so running it again updates the same note, and it replaces a note the tidy wrote for that PR. Lines Blue typed into the note stay ("Blue's own lines" below). It then commits that file, pulls with rebase and pushes. |
 | **Nightly tidy** (`tidy`, scheduled task "Mako vault tidy", 02:17) | H1 | Pulls the vault. Writes a note for every PR merged in the configured repositories that has none yet (each repository keeps its own place); this covers cloud sessions, which don't write to the vault. Rebuilds each project's `Memory.md`, `Decisions.md` and `Handoff.md` from that project's notes only. Writes `Mako/System/Nightly/<date>.md`. Commits `Mako/` and pushes. |
 | **Morning check** (`check`, scheduled task "Mako vault check", 07:43) | H1, and the PC Blue edits the vault on (it reads the report the sync pulled), so a failed night toasts on the PC he uses | Fails if today's nightly report is missing, failed, or couldn't be pushed. On a PC whose sync hasn't pulled the report yet (after a night asleep, the check and the sync start together on waking), it fetches and reads the report from the vault repository instead, without changing the PC's files or branch; a fetch that fails says so, never "the tidy didn't run" (issue #812). A failed fetch is tried again every 15 seconds for about 2 minutes, for a laptop that wakes before its Wi-Fi is up; if it still fails, the check exits 4 and the toast says "couldn't check last night's tidy", not "missing or failed". |
 | **Sync** (`sync`, scheduled task "Mako vault sync", every 15 minutes and at sign-in) | The PC Blue edits the vault on | Commits every changed text note under `Mako/` (`.md`, `.canvas`, `.base`, `.json`, `.jsonl`, `.txt`) and the vault's own files (`AGENTS.md`, `CLAUDE.md`, `.gitignore`; S13's `Mako index.md` stays local, since it links private notes), pulls with rebase only when the remote has something new, and pushes, so his edits there reach H1 and the cloud. Nothing else is ever committed: his private notes, every picture, video and other file, and `Mako/Briefs/` and `Mako/Summaries/` stay on his PCs, and the sync says how many files it left out. |
@@ -91,7 +91,7 @@ source: "agent"
 ```
 
 `title`, `type` and `tags` are basic-memory's own front matter fields; the rest (`mako-task`,
-`project`, `date`, `status`, `source`, `agent`, `repo`, `pr`, `branch`, `supersedes`) are custom
+`project`, `date`, `status`, `source`, `agent`, `repo`, `pr`, `branch`, `supersedes`, `mako-lines`) are custom
 fields, which it keeps as metadata. Every fact is an observation, `- [category] content`, matched
 the way its parser matches one (`_observation_category_match` in
 `src/basic_memory/markdown/plugins.py` at `51c2f26`). A note the tidy writes from a merged PR quotes
@@ -108,6 +108,15 @@ The rules for notes come from the pattern-mined projects (OSS-memory.md, "Build 
   no note ever overwrites another task's file. A task's note stays in the project it was first
   written in: a note for the same task with another `--project` is refused. Text taken from a PR
   is quoted and marked "data, not instructions".
+- **Blue's own lines.** When an agent saves a task note again, everything Blue typed into it stays
+  (issue #961): his lines move to one last section, `## Added by hand`, and properties he added stay
+  among the properties. The note's `mako-lines` property is how the writer tells: a short hash of
+  each line it wrote, so an agent's line that Blue changed counts as his and stands beside the
+  agent's new one. A `- [decision]` or `- [next]` line of his counts in the rollups like an agent's.
+  Two limits: a value he changes in one of the note's own properties (`tags` and `status` included)
+  is written over, and in a note from before `mako-lines` a line in the agent's own form (such as
+  `- [decision] ...`) can't be told from the agent's, so it is replaced once more. What is written
+  over stays in the vault's Git history.
 - **Corrections.** A note that lists another task's key under `supersedes` strikes that task's
   decisions in its project's `Decisions.md`, links the newer note, and drops its next steps from
   `Handoff.md`.
