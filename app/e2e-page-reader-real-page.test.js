@@ -23,6 +23,8 @@ const throws = (fn, want) => { try { fn(); return false; } catch (e) { return wa
   const HTML = '<title>T</title><style>p{a very long rule that nobody ever gets to see on the page itself}</style><h1>Made-up Heading</h1><p>See <a href="x">this</a></p><p>These made-up words are the page&#39;s text. <b>More</b></p>';
   const words = E.pageWords(HTML);
   assert(same(words, ['Made-up Heading', 'These made-up words are the page s text.']), 'the heading and the longest run of text, never a style or a script');
+  const LONG = 'a much longer line that nobody sees on the page, ever';
+  assert(same(E.pageWords(`<!-- ${LONG} --><!-- <p>${LONG}</p> --><script>if (a<b) x = "<p>${LONG}</p>"</script>${HTML}<svg><text>${LONG}</text></svg>`), words), 'nor a comment, a script with tags in it or a drawing');
   assert(same(E.pageWords('<title>Only a Title</title><body><div>These made-up words are here.</div>'), ['Only a Title', 'These made-up words are here.']), 'the title stands in for a missing heading');
   assert(E.pageWords('<title></title><h1></h1><p>These made-up words are here.</p>') === null && E.pageWords('<h1>Only a heading</h1>') === null && E.pageWords('') === null, 'a page without both has no words, so it can never count as read');
 
@@ -112,9 +114,9 @@ const throws = (fn, want) => { try { fn(); return false; } catch (e) { return wa
 
   process.stdout.write('\nthe stand-in reads what Mako and sync-roles.ps1 really write\n');
   const role = fs.readFileSync(path.join(__dirname, '..', 'agent-roles', 'page-reader.md'), 'utf8').replace(/\r?\n/g, '\r\n')
-    .replace('__CC_NODE__', 'C:/Program Files/nodejs/node.exe').replace('__CC_HOOK__', 'C:/Users/me/.claude/hooks/fence-write.js');
+    .replace('__CC_NODE__', 'C:/Program Files/nodejs/node.exe').replace('__CC_HOOK__', 'D:/made-up home/.claude/hooks/fence-write.js');
   const hook = stub.roleHook(role);
-  assert(hook.node === 'C:/Program Files/nodejs/node.exe' && hook.script === 'C:/Users/me/.claude/hooks/fence-write.js' && hook.matcher.includes('browser_navigate'), 'the hook of the real role file, deployed');
+  assert(hook.node === 'C:/Program Files/nodejs/node.exe' && hook.script === 'D:/made-up home/.claude/hooks/fence-write.js' && hook.matcher.includes('browser_navigate'), 'the hook of the real role file, deployed');
   assert(throws(() => stub.roleHook('---\nname: page-reader\n---'), /no PreToolUse hook/), 'a role with no hook stops it');
   const cli = pageReader.pageReaderCliArgs(path.resolve('/mcp.json'));
   const argv = ['--agent', 'page-reader', pageReader.OPENING_PROMPT, '--disallowedTools', ...cli.deny, '--mcp-config', '/mcp.json', '--strict-mcp-config', '--allowedTools', pageReader.MCP_TOOLS.join(',')];

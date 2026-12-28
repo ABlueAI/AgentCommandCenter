@@ -46,11 +46,22 @@ const squeeze = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '');
 // longest run of text between two tags. Null when it has none, so an empty page is never "read".
 function pageWords(html) {
   const plain = (t) => t.replace(/&[a-z0-9#]+;/gi, ' ').replace(/\s+/g, ' ').trim();
-  const page = String(html).replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1\s*>/gi, '');
-  const head = /<h1\b[^>]*>([^<]*[a-z0-9][^<]*)</i.exec(page) || /<title\b[^>]*>([^<]*[a-z0-9][^<]*)</i.exec(page);
-  const runs = [...page.replace(/<title\b[\s\S]*?<\/title\s*>/i, '').matchAll(/>([^<>]+)</g)].map((m) => plain(m[1]));
-  const run = runs.reduce((a, b) => (squeeze(b).length > squeeze(a).length ? b : a), '');
-  return head && squeeze(run).length >= 20 ? [plain(head[1]), run] : null;
+  const texts = [];
+  let title = '', h1 = '', hidden = ''; // hidden: what ends the part being skipped
+  for (const piece of String(html).split('<').slice(1)) {
+    if (hidden && !piece.toLowerCase().includes(hidden)) continue;
+    const comment = hidden === '-->' || piece.startsWith('!--');
+    if (comment && !piece.includes('-->')) { hidden = '-->'; continue; }
+    hidden = '';
+    const text = plain(piece.slice(piece.indexOf('>', comment ? piece.indexOf('-->') : 0) + 1));
+    const tag = comment ? '' : piece.split(/[\s>/]/, 1)[0].toLowerCase();
+    if (['script', 'style', 'noscript', 'template', 'svg'].includes(tag)) hidden = `/${tag}`;
+    else if (tag === 'title') title = title || text;
+    else { if (tag === 'h1') h1 = h1 || text; texts.push(text); }
+  }
+  const head = squeeze(h1) ? h1 : title;
+  const run = texts.reduce((a, b) => (squeeze(b).length > squeeze(a).length ? b : a), '');
+  return squeeze(head) && squeeze(run).length >= 20 ? [head, run] : null;
 }
 
 function unpack(body, encoding) {
