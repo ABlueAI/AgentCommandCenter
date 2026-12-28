@@ -576,6 +576,24 @@ with Mako and stops it before quit. The pane is not one of the window's panes: n
 reaches it, and its output goes to the window as `pty-data`, which nothing draws yet (Send is part
 (b)).
 
+## May the app mark a lane's PR ready? (S80 part 3, V14 item 3)
+
+`composer/lane-pr-ready.js` decides, and calls nothing on GitHub; nothing in the app calls it yet.
+
+- `decideReady(facts)` runs one named check for each condition of AGENTS.md "How work flows" step 5:
+  `account`, `lane_pr`, `authors`, `ci`, `review`, `tldr`, `merge_order`, `labels`, `blue`. One that fails,
+  or whose facts are missing, gives "stays a draft: <which>: <why>". Blue's own login is always refused.
+  Codex's pass and the final security check gate READY TO MERGE (V14 item 4), not this step.
+- `mergeOrder(input)` runs AGENTS.md's test-merges through a `git` function the caller passes in, or, when
+  they can't run, compares the files both PRs change.
+- **The verdict line.** The review loop counts as done only when the newest "Independent review (Opus)"
+  comment, by an agent login and edited by no one else, holds this line once, on a line of its own:
+
+  `Review verdict: loop done on <40-digit head SHA>; open high or medium findings: 0`
+
+  A finding answered in the PR isn't open. A comment of Blue's that holds a word such as "wait", "hold"
+  or "draft" keeps the PR a draft for a person to read.
+
 ## The stand-in server
 
 `node app/composer/stand-in-server.js` runs a mock dispatch server over stdio, so S81's brain tab
