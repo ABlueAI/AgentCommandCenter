@@ -2615,6 +2615,11 @@ function startBrainStage() {
     appendLog(`[brain] REFUSED: the brain tab did not start (${refusalKind(e, 'start-failed')}); your agents are in the control room\n`);
     return;
   }
+  // The Activity list's own notes, with their own timer, which runs while the tab is hidden too: a
+  // stall is time passing, not an event. This first one is the starting point: a pane opened from
+  // now on is a change.
+  brainActivityNote();
+  setInterval(brainActivityNote, 5000);
   // The shark's shape file (brief 7): checked strictly; a bad or missing file is shown and logged,
   // and the last good shape stays. shark-renderer.js draws it (startShark).
   if (window.ccSharkShape) {
@@ -2638,9 +2643,7 @@ function startBrainStage() {
     if (brainStage && brainTabShowing() && window.ccBrainStage.isFindChord(e)) { e.preventDefault(); e.stopPropagation(); brainStage.focusFind(); }
   }, true);
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
-  // The Activity list's own notes go on while the tab is hidden: a stall is time passing, not an event.
-  brainActivityNote(); // the starting point: a pane opened from now on is a change
-  setInterval(() => { if (!document.hidden && brainTabShowing()) { brainRefresh(); brainConvoRefresh(); } else brainActivityNote(); }, 5000);
+  setInterval(() => { if (!document.hidden && brainTabShowing()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
   setInterval(() => { if (!document.hidden && brainTabShowing()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);
   window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainDailyRefresh(); brainRightRefresh(); } });
   brainRefresh();

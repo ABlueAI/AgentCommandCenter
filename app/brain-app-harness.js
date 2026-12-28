@@ -740,11 +740,14 @@ app.whenReady().then(async () => {
 
   const scenarios = {};
   let fatal = null;
+  // On its own, before the others: the Activity list with the brain tab hidden.
+  try { scenarios.away = await scenarioAway(); progress('away: done'); }
+  catch (e) { fatal = { scenario: 'away', error: String((e && e.message) || e) }; progress(`away: FAILED ${fatal.error}`); }
   const watchdog = setTimeout(() => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);
   }, 3 * 60 * 1000);
-  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView], ['sharkLookSaved', scenarioSharkLookSaved], ['away', scenarioAway]]) {
+  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView], ['sharkLookSaved', scenarioSharkLookSaved]]) {
     try { scenarios[name] = await fn(); progress(`${name}: done`); }
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
   }
