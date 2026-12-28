@@ -88,7 +88,7 @@ process.stdout.write('Time per task\n');
 
 {
   const start = [[0, intent('start', 'one')], [0, state('one', 'p1', 'starting')]];
-  const bad = { kind: 'receipt', pane_id: 'p1', receipt_state: 'unreadable', reason: 'C:/Users/secret' };
+  const bad = { kind: 'receipt', pane_id: 'p1', receipt_state: 'unreadable', reason: 'not valid JSON' };
   const out = metrics([...start, [10, receipt('p1')], [15, intent('send', 'one', { pane_id: 'p1' })]]);
   assert(has(out, '10 min so far (1 lane still out)'), 'a lane briefed again is out again', out.lines);
   const cut = metrics([...start, [10, receipt('p1')], [15, intent('interrupt', 'one', { pane_id: 'p1' })], [40, receipt('p1')]]);
