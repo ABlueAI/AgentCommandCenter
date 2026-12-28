@@ -468,13 +468,15 @@ them with the task's lanes, and `agent_cap_reached` says how many of the agents 
 - **App-only:** `onSubagent(pane, readSubagentEvent(payload))` takes one event. Past 3 agents it gives
   one `agents_over_cap` event (a hook can't stop a subagent), again only after the task was back at 3.
   `subagentView(pane)` is for the card; `fed: false` there means "not counted", never "none". A worker
-  that ended a turn and reported nothing gives one `warning` at the task's next start.
+  that ended a turn and reported nothing readable gives one `warning` at the task's next start.
 - **Reviewers don't count** only when `reviewersOf(pane)` names them: the five reviewers, with only
   Read, Grep and Glob, and only while the lane's whole `.claude/agents` equals `main`'s (an added file
-  could take a reviewer's name). Without it every subagent counts. Whoever wires it also checks that
-  the lane's launch line gives no `--agents` definition with a reviewer's name.
+  could take a reviewer's name). Without it every subagent counts. Whoever wires it answers an empty
+  Set when the lane has another source of agents: `--agents` on its launch line, managed settings, or a
+  `.claude/agents` in a subfolder.
 - **An end that never arrived** (after Esc, for one) keeps the subagent counted until the pane's next
-  `Stop`, or until the pane goes. A `Stop` whose list can't be read, or
+  `Stop`, or while the pane is gone (a new session in it, as after
+  `/clear`, brings it back with its count). A `Stop` whose list can't be read, or
   holds a type Mako doesn't know, lowers nothing and sets `unreadable`, which the refusal names.
 
 Not wired: no hook relays these events from a worker's pane yet, nothing passes `reviewersOf`, and

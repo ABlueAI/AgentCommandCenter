@@ -348,13 +348,15 @@ function createDispatchCore(deps) {
     return sig;
   }
   // V3: "if a count can't be enforced, the card says so". A worker that has ended a turn without one
-  // readable report isn't being heard, so its 0 subagents is not known: told once per pane.
+  // readable report, or whose last one couldn't be read, may have subagents Mako doesn't know of: told
+  // once per pane.
   async function tellUnfed(lanes) {
     for (const p of lanes) {
-      if (p.provider === 'codex' || unfedTold.has(p.pane_id) || subagents.count([p.pane_id]).fed) continue;
+      const c = subagents.count([p.pane_id]);
+      if (p.provider === 'codex' || unfedTold.has(p.pane_id) || (c.fed && !c.unreadable)) continue;
       if ((await liveState(p)) !== 'turn_ended') continue;
       unfedTold.add(p.pane_id);
-      onEvent({ type: 'warning', pane_id: p.pane_id, warnings: [`${p.pane_id}: its subagents are not reported, so the 3-agent count can't include them`] });
+      onEvent({ type: 'warning', pane_id: p.pane_id, warnings: [`${p.pane_id}: its subagents are ${c.fed ? 'reported in a form Mako can\'t read' : 'not reported'}, so the 3-agent count may miss some`] });
     }
   }
 
@@ -423,7 +425,8 @@ function createDispatchCore(deps) {
       const inTask = running.filter((p) => p.task_id === plan.task_id);
       await tellUnfed(inTask);
       const subs = subagents.count(inTask.map((p) => p.pane_id));
-      check(policy.agentCap(inTask.length + subs.counted, subs.counted, subs.unreadable));
+      const unsure = inTask.some((p) => { const c = subagents.count([p.pane_id]); return c.unreadable && c.counted > 0; });
+      check(policy.agentCap(inTask.length + subs.counted, subs.counted, unsure));
       checkBuildMode(plan, lane, running.length);
       const adapter = adapterFor(lane.provider);
       // S83 (V6): a Codex lane is the read-only review lane. Its brief is built here from the lane as
@@ -1064,7 +1067,7 @@ function createDispatchCore(deps) {
     // or into a stopped lane (its brief is dropped visibly when the lane stops).
     onPaneState(paneId, state) {
       if (panes.has(paneId)) watch.onState(paneId, state);
-      if (state === 'gone' && panes.has(paneId)) { subagents.forget(paneId); void tellOverCap(panes.get(paneId)); }
+      if (state === 'gone' && panes.has(paneId)) { subagents.paneGone(paneId); void tellOverCap(panes.get(paneId)); }
       if (stopped.has(paneId)) return Promise.resolve(null);
       if (paused) return Promise.resolve(null);
       const p = panes.get(paneId);

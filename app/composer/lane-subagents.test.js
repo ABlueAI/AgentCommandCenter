@@ -75,9 +75,10 @@ const turnEnd = (tasks) => readSubagentEvent({ hook_event_name: 'Stop', backgrou
     assert(s.count(['p2']).counted === 3, 'starts with no readable id still count, each');
     s.on('p2', turnEnd([]));
     assert(s.count(['p2']).counted === 0, 'and go at the next readable turn end');
-    s.on('p2', start('a3')); s.forget('p2');
-    assert(s.on('p2', start('late')) === false, 'an event after the pane is gone is not taken');
-    same(s.count(['p2']), { counted: 0, reviewers: 0, fed: false, unreadable: false }, 'a pane that is gone is forgotten');
+    s.on('p2', start('a3')); s.paneGone('p2'); s.on('p2', start('a4'));
+    same(s.count(['p2']), { counted: 2, reviewers: 0, fed: true, unreadable: true }, 'a pane that was gone and comes back keeps counting, as unsure');
+    s.on('p2', turnEnd([{ id: 'a4', type: 'subagent' }]));
+    same(s.count(['p2']), { counted: 1, reviewers: 0, fed: true, unreadable: false }, 'until its next readable turn end');
     for (const e of [turnEnd(undefined), stop(undefined)]) { const x = createLaneSubagents(); x.on('p', e); assert(x.count(['p']).fed === false && x.count(['p']).unreadable, 'a first event that can\'t be read leaves the pane not fed'); }
   }
 
@@ -178,8 +179,13 @@ const turnEnd = (tasks) => readSubagentEvent({ hook_event_name: 'Stop', backgrou
     assert(warned().length === 3, 'a pane that goes brings the task back to 3: past it again is told again');
     live.get(b.pane_id).state = 'gone';
     await core.onPaneState(b.pane_id, 'gone');
-    assert(core.subagentView(b.pane_id).fed === false, 'a pane that is gone takes its subagents with it');
-    assert((await go(p1, 'c')).ok, 'and the waiting lane may start');
+    const c = (await go(p1, 'c')).ok;
+    assert(c, 'a pane that is gone frees its place and its subagents\': the waiting lane may start');
+    live.get(b.pane_id).state = 'working'; // a new session in the same pane, as after /clear
+    await core.onPaneState(b.pane_id, 'working');
+    const had = warned().length;
+    await core.onSubagent(b.pane_id, start('s7'));
+    assert(warned().length === had + 1 && warned().at(-1).agents === 6, 'a pane that comes back under its id counts again: 2 lanes, its 3 subagents and a new one');
 
     const p4 = await plan('task-d', ['d1', 'd2', 'd3', 'd4']);
     const d1 = (await go(p4, 'd1')).ok.pane_id; const d2 = (await go(p4, 'd2')).ok.pane_id;
@@ -196,13 +202,24 @@ const turnEnd = (tasks) => readSubagentEvent({ hook_event_name: 'Stop', backgrou
     assert(/could not be read, so it may be fewer/.test((await go(p4, 'd4')).refusal.message), 'a refusal on a count that may be too high says so');
 
     const p5 = await plan('task-e', ['e1', 'e2', 'e3']);
-    const unheard = () => events.filter((e) => e.type === 'warning' && /subagents are not reported/.test(e.warnings[0]));
+    const unheard = () => events.filter((e) => e.type === 'warning' && /subagents are (not reported|reported in a form)/.test(e.warnings[0]));
     const e1 = (await go(p5, 'e1')).ok.pane_id;
     await go(p5, 'e2');
     assert(unheard().length === 0, 'a worker still in its first turn is not called unheard');
     live.get(e1).state = 'turn_ended';
     await go(p5, 'e3'); await go(p5, 'e3');
     assert(unheard().length === 1 && unheard()[0].pane_id === e1, 'a worker that ended a turn and reported nothing: told once that its subagents aren\'t counted');
+
+    for (const x of live.values()) x.state = 'gone'; // full tilt allows 6 lanes in a repository
+    const p6 = await plan('task-f', ['f1', 'f2', 'f3']);
+    const f1 = (await go(p6, 'f1')).ok.pane_id;
+    await core.onSubagent(f1, turnEnd([]));
+    live.get(f1).state = 'turn_ended';
+    await go(p6, 'f2');
+    assert(unheard().length === 1, 'a worker whose report was read gives no such warning');
+    await core.onSubagent(f1, turnEnd([{ id: 'w1', type: 'workflow' }]));
+    await go(p6, 'f3');
+    assert(unheard().length === 2 && unheard()[1].pane_id === f1, 'one whose last report couldn\'t be read does');
     assert(await core.onSubagent('pane-nobody', start('z')) === null && core.subagentView('pane-nobody').counted === 0, 'a pane no lane owns is not counted');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 

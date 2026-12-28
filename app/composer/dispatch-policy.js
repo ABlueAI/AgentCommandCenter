@@ -232,7 +232,7 @@ function codexLane(lane) {
 // `runningInTask` includes them. `subagents`: how many of them are workers' subagents (lane-subagents.js), named in the reason.
 // `unreadable`: a worker's last report of them couldn't be read, so they may have ended.
 function agentCap(runningInTask, subagents, unreadable) {
-  const which = subagents ? `, ${subagents} of them started by its workers${unreadable ? ' (one worker\'s report could not be read, so it may be fewer: close that pane to clear it)' : ''}` : '';
+  const which = subagents ? `, ${subagents} of them started by its workers${unreadable ? ' (one worker\'s last report could not be read, so it may be fewer; its next finished turn clears that)' : ''}` : '';
   return runningInTask >= AGENT_CAP ? refuse('agent_cap_reached', `the task already has ${runningInTask} agents running${which} (at most ${AGENT_CAP})`) : null;
 }
 

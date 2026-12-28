@@ -21,7 +21,8 @@
 // REVIEWERS DON'T COUNT (V14 item 3): only the names in REVIEWERS, and only when the lane's own
 // `.claude/agents` is the one on `main` and the reviewer's file gives read-only tools (reviewersIn).
 // Anything else counts, planner and agent-evaluator included. An agent given on the command line
-// (`--agents`) is not seen here: whoever wires reviewersOf checks the lane's launch line has none.
+// (`--agents`), by managed settings or in a subfolder's own `.claude/agents` is not seen here: whoever
+// wires reviewersOf checks for those and answers an empty Set when there is one.
 // That a reviewer looks at the lane's own PR can't be read from these events, so it isn't checked.
 
 const { sliceWhole } = require('../slice-whole');
@@ -95,7 +96,6 @@ function createLaneSubagents(deps) {
   const d = deps || {};
   // pane id -> { agents: Map(agent id -> { reviewer }), fed, unreadable }
   const panes = new Map();
-  const closed = new Set(); // panes that are gone: a late event doesn't bring one back
   let unnamed = 0;
 
   function isReviewer(paneId, type) {
@@ -108,9 +108,9 @@ function createLaneSubagents(deps) {
   const entry = (paneId, type) => ({ reviewer: isReviewer(paneId, type) });
 
   return {
-    // event: readSubagentEvent's answer. Returns false when it isn't one, or the pane is gone.
+    // event: readSubagentEvent's answer. Returns false when it isn't one.
     on(paneId, event) {
-      if (closed.has(paneId) || !event || !['start', 'stop', 'turn_end'].includes(event.kind)) return false;
+      if (!event || !['start', 'stop', 'turn_end'].includes(event.kind)) return false;
       if (!panes.has(paneId)) panes.set(paneId, { agents: new Map(), fed: false, unreadable: false });
       const p = panes.get(paneId);
       if (event.kind === 'turn_end' ? event.running === null : event.id === null) {
@@ -128,10 +128,13 @@ function createLaneSubagents(deps) {
       }
       return true;
     },
-    forget(paneId) { panes.delete(paneId); closed.add(paneId); },
+    // The pane reads as gone. That isn't final: a new session in the same pane (`/clear`) brings it
+    // back under its id. So its subagents are kept, as unsure, until its next readable turn end; the
+    // core leaves a pane that stays gone out of the count itself.
+    paneGone(paneId) { const p = panes.get(paneId); if (p) p.unreadable = true; },
     // The subagents running in these panes: those that count toward the 3, and the reviewers.
     //   fed         false when a pane has reported nothing readable yet: its 0 means "not known"
-    //   unreadable  true when a pane's last word couldn't be read: the count may be too high
+    //   unreadable  true when a pane's last word couldn't be read or it was gone: the count may be wrong
     count(paneIds) {
       const all = paneIds.map((id) => panes.get(id));
       const agents = all.flatMap((p) => (p ? [...p.agents.values()] : []));
