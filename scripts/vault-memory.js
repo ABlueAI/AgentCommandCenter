@@ -431,7 +431,7 @@ function pullGuarded(vault) {
   // Last, once every other guard has passed on exactly these commits: the files only Blue changes
   // by hand. The way past it he is given rebases onto the commit checked here, never a new pull,
   // so nothing that arrives later skips the guards above (#808).
-  const checked = upstream; // already a commit id (rev-parse of @{u} above), so later fetches don't move it
+  const checked = upstream; // already a commit id (rev-parse of the upstream above), so later fetches don't move it
   const blocked = incoming.filter(core.isProtectedPath);
   if (blocked.length) {
     throw Object.assign(new Error(`Refused to pull: ${blocked.length} incoming change(s) touch files only Blue changes by hand (${blocked.slice(0, 5).join(', ')}). Nothing was pulled. Check those commits in the vault repository; if they are Blue's own, run "git rebase --autostash ${checked}" in the vault once by hand: it takes in exactly the commits every other guard just passed (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard', checked });
