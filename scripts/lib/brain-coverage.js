@@ -6,7 +6,7 @@
 // there. This compares the vault with the brain and names each vault note nothing in the brain
 // points back to. It returns paths and counts only, never a note's text.
 //
-// A vault note is accounted for when a fact in any brain note cites it as its source (`[[name]]`,
+// A vault note is accounted for when a fact in any brain note (`type: "brain-note"`) cites it as its source (`[[name]]`,
 // `[[folder/name]]`, or the path itself), or an Unfiled note names it in `original:`
 // (docs/BRAIN-FORMAT.md). A bare name shared by two vault notes points to neither: only the path
 // counts then, so one note can't hide another's absence.
@@ -54,16 +54,20 @@ function targetKey(raw) {
   return s;
 }
 
-/**
- * Every key the brain points back to: fact sources in every note it can read, and Unfiled notes'
- * `original:`. Returns { paths, names }: `names` holds bare links (`[[name]]`, no folder), which
- * stand for a note only when its name is unique in the vault; `paths` holds the rest (a link with a
- * folder, a path, an `original:`), which stand for the note at that path.
- */
+/** A link with no folder in its target: `[[name]]`, `[[name|a/b]]`, `[[name#heading]]`. */
 function isBareName(raw) {
   const s = String(raw || '').trim();
-  return /^\[\[[^\]/\\]+\]\]$/.test(s);
+  return /^\[\[[^\]/\\|#]+(?:[|#][^\]]*)?\]\]$/.test(s);
 }
+
+/**
+ * Every key the brain points back to: fact sources in every brain note it can read, and Unfiled
+ * notes' `original:`. A page that is not a brain note (one Blue kept in the folder before the pass)
+ * points to nothing: it is not the pass's work. Returns { paths, names }: `names` holds bare links
+ * (`[[name]]`, no folder), which stand for a note only when its name is unique in the vault; `paths`
+ * holds the rest (a link with a folder, a path, an `original:`), which stand only for the note at
+ * that very path.
+ */
 
 function brainTargets(brainDir) {
   const paths = new Set();
@@ -73,7 +77,8 @@ function brainTargets(brainDir) {
     if (typeof text !== 'string') continue;
     const lines = F.splitLines(text);
     const fm = F.frontMatter(lines);
-    if (fm.ok && fm.fields.original && F.placeOf(rel).area === 'unfiled') paths.add(targetKey(fm.fields.original));
+    if (!fm.ok || fm.fields.type !== 'brain-note') continue;
+    if (fm.fields.original && F.placeOf(rel).area === 'unfiled') paths.add(targetKey(fm.fields.original));
     for (const line of lines) {
       const fact = F.readFact(line);
       if (!fact || !fact.fields.source) continue;
@@ -120,7 +125,7 @@ function checkCoverage(vaultDir, brainDir, opts) {
     const full = targetKey(rel);
     const base = targetKey(rel.split('/').pop());
     // A bare link names a note only when no other vault note shares its name; a path always does.
-    const found = targets.paths.has(full) || (byName.get(base) === 1 && (targets.names.has(base) || targets.paths.has(base)));
+    const found = targets.paths.has(full) || (byName.get(base) === 1 && targets.names.has(base));
     if (found) out.accounted += 1;
     else { out.missing += 1; out.missingNotes.push(rel); }
   }

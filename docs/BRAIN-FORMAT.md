@@ -184,7 +184,8 @@ defaults to today, UTC) must be accounted for: a fact in some brain note cites i
 several sources split by commas), or an Unfiled note names it in `original:`. Names and paths are
 matched in any case, as Obsidian's links and Windows' file names are. A bare link names a note only
 when no other vault note shares its name; a path (with its folder, or `name.md` for a note at the
-vault's top) always does, so one note can't hide another's absence. A brain folder kept inside the
+vault's top) always does, so one note can't hide another's absence. Only a `brain-note` counts: a page Blue kept in the
+brain folder himself accounts for nothing. A brain folder kept inside the
 vault is left out of the vault's notes. A note that can't be read as text is still checked by its
 name and counted as unreadable. A note's day is the date its file name starts with, else its front matter's `date` or
 `created`; a note with neither stays in the window (counted as undated), never left out for lack

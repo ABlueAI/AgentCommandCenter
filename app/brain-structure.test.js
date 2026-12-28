@@ -348,6 +348,27 @@ try {
   assert(JSON.stringify(C.checkCoverage(root, rootB, { since: '2026-09-24' }).missingNotes) === JSON.stringify(['Plan.md', 'Work/plan.md']), 'a bare link shared by a root note and a twin in a folder (names differing only in case) accounts for neither');
   write(rootB, 'Archive/Plans/More.md', note({ title: 'More', type: 'brain-note', tier: 'archive', topic: 'Plans' }, '- [fact] Made-up (source: Plan.md, [[work/PLAN]]; valid_at: 2026-12-01; trust: notes)'));
   assert(C.checkCoverage(root, rootB, { since: '2026-09-24' }).missing === 0, 'a path, in any case, accounts for its own note');
+  // Codex on #988: a path means the note at that path, never one of the same name in a folder.
+  const one = fs.mkdtempSync(path.join(tmp, 'one-'));
+  write(one, 'Work/Plan.md', '# Plan\n');
+  const missingFor = (source) => {
+    const b = fs.mkdtempSync(path.join(tmp, 'oneb-'));
+    write(b, 'Archive/Plans/Plans.md', note({ title: 'Plans', type: 'brain-note', tier: 'archive', topic: 'Plans' }, `- [fact] Made-up (source: ${source}; valid_at: 2026-12-01; trust: notes)`));
+    return C.checkCoverage(one, b, { since: '2026-09-24' }).missing;
+  };
+  assert(missingFor('Plan.md') === 1 && missingFor('[[Plan.md]]') === 0 && missingFor('[[Plan]]') === 0 && missingFor('Work/Plan.md') === 0, 'a path at the vault\'s top does not account for a note of that name in a folder; a link by its unique name, or its own path, does');
+  assert(missingFor('[[Plan|this/that]]') === 0 && missingFor('[[Plan#a/b]]') === 0, 'a slash in a link\'s alias or heading does not make it a path');
+  const orig = fs.mkdtempSync(path.join(tmp, 'orig-'));
+  write(orig, 'Unfiled/Plan.md', '---\ntitle: "Plan"\ntype: "brain-note"\nunfiled: "no-source"\noriginal: "Plan.md"\n---\n\n# Plan\n');
+  assert(C.checkCoverage(one, orig, { since: '2026-09-24' }).missing === 1, 'an `original:` path at the top does not account for it either');
+  // Codex on #988: only the pass's own notes account for one. A page Blue kept in the brain folder does not.
+  const own = fs.mkdtempSync(path.join(tmp, 'own-'));
+  const line = '- [fact] Made-up (source: [[Plan]]; valid_at: 2026-12-01; trust: notes)\n';
+  write(own, 'My page.md', line);
+  write(own, 'Archive/Other.md', note({ title: 'Other', type: 'journal' }, line));
+  write(own, 'Unfiled/Other.md', '---\ntitle: "Other"\noriginal: "Work/Plan.md"\n---\n');
+  assert(C.checkCoverage(one, own, { since: '2026-09-24' }).missing === 1, 'a page that is not a brain note accounts for nothing');
+  assert(cli(check.main, [own, '--vault', one, '--since', '2026-09-24']).out.includes('missing: Work/Plan.md'), 'and the command names the note it would have hidden');
   // A brain kept inside the vault is not counted as vault notes.
   const inner = fs.mkdtempSync(path.join(tmp, 'inner-'));
   fs.cpSync(VAULT, inner, { recursive: true });
