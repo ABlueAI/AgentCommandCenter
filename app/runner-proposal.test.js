@@ -398,6 +398,8 @@ assert(rulesFlat.includes('`app/build-mode-read.js` (its header says how)') && f
 const decisionsModes = read('docs', 'DECISIONS.md');
 assert(decisionsModes.includes('"we run full tilt till wednesday 12/30 at 1pm EST"') && decisionsModes.includes('"we need to be in full tilt running as hard as we can"'),
   'docs/DECISIONS.md records D-174 and D-175 in Blue\'s words');
+assert(/^## .*\(D-192\)$/m.test(decisionsModes) && decisionsModes.includes('"keep wednesday but change it to 9pm.'),
+  'docs/DECISIONS.md records D-192, the new end of full tilt, in Blue\'s words');
 assert(read('docs', 'SWEEPER.md').replace(/\s+/g, ' ').includes('**Build modes (S95; AGENTS.md "Build modes").** Once S95 is merged, this schedule follows the build mode of this repository: hourly at :37 Eastern in full tilt, the default above in off and steady.'),
   'docs/SWEEPER.md "Schedule" follows the build mode');
 const decisionsText = read('docs', 'DECISIONS.md');

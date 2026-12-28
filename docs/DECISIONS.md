@@ -71,12 +71,14 @@ marks lines that are the builder's, not Blue's.
 ## 2026-12-28: automatic tests, ready for testing, full tilt to Wednesday 9 PM (D-192)
 
 Blue said these to Mako main on 2026-12-27 and 2026-12-28; they reached this PR through worker F's
-stored prompt, which quotes him (relayed: not verified as typed here).
+stored prompt, which quotes him (relayed: not verified as typed here). What questions 68 and 69 asked,
+and that Mako main is the one who turns full tilt on again, are that prompt's summary, not his own
+words (not verified; the questions are in his chat with Mako main).
 
 | Decision | Blue's words |
 |---|---|
 | **Every test that can be automated is automated.** Blue does the full working day with Mako himself and says what needs changing. | "I want any test that can be automated to be automated through VM/ sandbox or any other option available. I will complete the daily driver full day exhaustive use of mako and provide feedback on what needs changed." (2026-12-27) |
-| **Where the automatic tests run.** On GitHub's Windows machines plus a virtual machine, with no new spending. Which machine hosts the virtual machine is still open. | "1" (his answer to question 68) |
+| **Where the automatic tests run.** On GitHub's Windows machines plus a virtual machine, with no new spending. Which machine hosts the virtual machine is still open. Row S74 (the sandboxed test lane, D-103) holds the design so far. | "1" (his answer to question 68) |
 | **What "ready for testing" means.** Every 1.1 row is done except his full working day (S86, the Composer's acceptance day). | "yes" (his answer to question 69) |
 | **Full tilt ends Wednesday 2026-12-30 at 9:00 PM Eastern**, instead of 1:00 PM (D-175). Mako main may turn it on again when he says so. | "keep wednesday but change it to 9pm. id like to also be able to turn it on again if usage wasnt used quite as fast as i need it to be" (2026-12-28, on D-175) |
 
