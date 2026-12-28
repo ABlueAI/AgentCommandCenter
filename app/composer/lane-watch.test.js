@@ -466,6 +466,10 @@ process.stdout.write('A turn Blue types into a lane after its counted done recei
   for (const [label, r] of [
     ['the earlier turn\'s done record', { ...OK, at: '2026-12-08T10:00:00.500Z' }],
     ['a done record with no time', OK],
+    // The same for an earlier turn's record that says anything else: too large, not text, no receipt.
+    ['the earlier turn\'s unreadable record', { state: 'unreadable', reason: 'message larger than 65536 bytes', at: '2026-12-08T10:00:00.500Z' }],
+    ['an unreadable record with no time', { state: 'unreadable', reason: 'the receipt record is not JSON' }],
+    ['the earlier turn\'s record without a receipt', { state: 'none', why: 'no_receipt', at: '2026-12-08T10:00:00.500Z' }],
   ]) {
     const { w, advance } = rig();
     w.onBriefSent('p'); w.onState('p', 'turn_ended'); w.onReceipt('p', { ...OK, at: '2026-12-08T10:00:00.500Z' });
@@ -476,6 +480,20 @@ process.stdout.write('A turn Blue types into a lane after its counted done recei
     assert(w.tick().some((x) => x.type === 'receipt_due' && x.pane_id === 'p'), `${label} inside the grace time: still due past it`);
     const s = w.onReceipt('p', { ...OK, at: '2026-12-08T10:02:05.000Z' });
     assert(s.length === 0 && w.countedDone('p') && w.failuresOf('p') === 0, `${label} first, then the turn's own done record: finished, no failure`);
+  }
+}
+{
+  // An unbriefed turn's own record settles it at once; so does a wiring fault, which no wait mends.
+  for (const [label, r] of [
+    ['its own unreadable record', { state: 'unreadable', reason: 'not JSON', at: '2026-12-08T10:02:00.500Z' }],
+    ['no receipt file set up', { state: 'none', why: 'no_receipt_file' }],
+    ['no receipts folder', { state: 'none', why: 'no_receipts_folder' }],
+  ]) {
+    const { w, advance } = rig();
+    w.onBriefSent('p'); w.onState('p', 'turn_ended'); w.onReceipt('p', { ...OK, at: '2026-12-08T10:00:00.500Z' });
+    advance(60000); w.onState('p', 'working'); advance(60000); w.onState('p', 'turn_ended'); advance(1000);
+    const s = w.onReceipt('p', r);
+    assert(s.length === 0 && !w.unsettled('p') && !w.countedDone('p') && w.failuresOf('p') === 0, `${label} inside the grace time: counted at once, not finished, no failure`);
   }
 }
 {

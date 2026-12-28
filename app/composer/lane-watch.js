@@ -260,16 +260,16 @@ function createLaneWatch(deps) {
     // record), is counted with no failure, whatever its record says. It finishes the lane only with
     // a done receipt whose time is at or after the turn's start: an earlier turn's record, or one
     // with no time, never does.
-    // Codex's P2 on d348ce2: an `ok` record from before the turn (or with no time) is the earlier
-    // turn's, read before this turn's Stop hook wrote its own; like a missing record, it settles the
-    // turn only past the grace time, so the later read of the turn's own record still counts.
+    // Codex's P2 on d348ce2: a record from before the turn (or with no time), whatever it says, is
+    // the earlier turn's, read before this turn's Stop hook wrote its own; like a missing record, it
+    // settles the turn only past the grace time, so the later read of the turn's own record still
+    // counts. Only a wiring fault settles it at once: waiting brings no record.
     if (l.manualSince !== null) {
       if (!ended(l, nowMs)) return out;
       const at = typeof r.at === 'string' ? Date.parse(r.at) : NaN;
       const fresh = Number.isFinite(at) && at >= l.manualSince;
-      const pending = (r.state === 'none' && (r.why === 'not_received' || r.why === 'earlier_turn'))
-        || (r.state === 'ok' && !fresh);
-      if (pending && !pastGrace(l, nowMs)) return out;
+      const noFile = r.state === 'none' && (r.why === 'no_receipt_file' || r.why === 'no_receipts_folder');
+      if (!fresh && !noFile && !pastGrace(l, nowMs)) return out;
       l.turnHandled = true;
       l.doneCounted = done && fresh;
       return out;
