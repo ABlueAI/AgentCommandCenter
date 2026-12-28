@@ -19,7 +19,7 @@ function assert(condition, label) {
 const eq = (a, b, label) => assert(JSON.stringify(a) === JSON.stringify(b), `${label} (got ${JSON.stringify(a)})`);
 const caught = async (p) => { try { return { value: await p }; } catch (e) { return e; } };
 
-const EXE = 'C:\\Users\\somebody\\AppData\\Roaming\\npm\\codex.ps1';
+const EXE = 'D:\\tools\\somebody\\codex.ps1';
 const out = (version, source = EXE) => `a profile's banner\r\nPANE_STATUS_SOURCE=${source}\r\n${version === null ? '' : `PANE_STATUS_VERSION=${version}\r\n`}`;
 
 function rig(answers) {
@@ -121,6 +121,6 @@ function rig(answers) {
     console.log('  - skipped here: the real Windows PowerShell (runs in CI, "App tests (Windows)")');
   }
 
-  console.log(`\n${passed} passed, ${failed} failed`);
+  console.log(`\ncomposer-codex-version: ${passed} passed, ${failed} failed`);
   if (failed) process.exitCode = 1;
 })().catch((err) => { console.error(err); process.exit(1); });
