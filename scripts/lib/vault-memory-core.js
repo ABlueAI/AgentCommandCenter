@@ -60,8 +60,8 @@ const SECRET_PATTERNS = [
 // BLOCK-----") and an SSH2 key ("---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----"); its PuTTY header is
 // skipped, since the PuTTY pattern above catches every version.
 // Upstream's patterns are bare names; here each must stand as a real header (a "BEGIN ..." name
-// between runs of four or five dashes, any other name followed by its colon), so a note that only
-// names a header in prose doesn't block the vault's sync. The list is read, never copied, so the
+// between runs of four or five dashes, any other name followed by its colon), so a note that gives
+// only the bare name in prose doesn't block the vault's sync; one written with its dashes does. The list is read, never copied, so the
 // two checks can't drift; a missing list, or a pattern with flags this can't carry, fails loudly.
 function privateKeyPattern() {
   const { DETECTORS } = require('../../app/composer/llm-guard/secret-patterns');
@@ -142,13 +142,14 @@ function cleanLine(value, max = MAX_LINE) {
 }
 
 // A list item (a decision, a next step, a source) is never cut: one over MAX_LINE characters is
-// refused, so nothing is saved shorter than it was given.
+// refused, so nothing is saved shorter than it was given. Its code lets the note command tell Blue
+// (a toast and the nightly report), as it does for a credential; the message quotes none of the item.
 function cleanList(values) {
   const list = (Array.isArray(values) ? values : values == null ? [] : [values])
     .map((v) => {
       const whole = cleanLine(v, Infinity);
       if (whole.length > MAX_LINE) {
-        throw new Error(`Refused: a list item is ${whole.length} characters, over the ${MAX_LINE} allowed. Shorten it or split it in two. Nothing was written.`);
+        throw Object.assign(new Error(`Refused: a list item is ${whole.length} characters, over the ${MAX_LINE} allowed. Shorten it or split it in two. Nothing was written.`), { code: 'TOO_LONG' });
       }
       return whole;
     }).filter(Boolean);

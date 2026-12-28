@@ -727,6 +727,8 @@ async function cmdNote(opts, deps) {
     built = core.buildNoteData({ ...input, project, date: input.date || core.localDate(deps.now()), source: 'agent' });
   } catch (e) {
     if (e.code === 'SECRET') { fail('refused-secret', 'the note looked like it held a credential; nothing was written'); throw e; }
+    // Its message quotes none of the item, so it can go in the log as it is.
+    if (e.code === 'TOO_LONG') { fail('refused-too-long', e.message); throw e; }
     throw new UsageError(e.message);
   }
   try {

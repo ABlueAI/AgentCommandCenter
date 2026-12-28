@@ -152,8 +152,8 @@ The rules for notes come from the pattern-mined projects (OSS-memory.md, "Build 
 Failures are never silent:
 
 - **A task note that fails** returns exit code 1 and the reason. That covers a credential in it, a
-  push that fails, a conflict, a refused pull, a busy lock (after about 30 seconds of retries), a
-  missing or refused vault folder, and a config file that can't be read. It shows a Windows toast,
+  decision, next step, supersedes key or source over 600 characters, a push that fails, a conflict,
+  a refused pull, a busy lock (after about 30 seconds of retries), a missing or refused vault folder, and a config file that can't be read. It shows a Windows toast,
   and, once the vault folder is usable, it adds a line to `Mako/System/state/note-failures-<pc>.jsonl`,
   which the next nightly report lists as a problem. The agent puts the exit code and message in
   its final message.
@@ -179,9 +179,10 @@ Toasts carry fixed text only, never a path, a title or vault text.
 
 - **Credentials.** Every write is checked for credential-shaped text: GitHub, Anthropic, OpenAI,
   Google, AWS and Slack tokens, and private keys (every header the Composer's secret scan knows:
-  PEM, PGP key blocks and SSH2 key files; a header only named in prose is not a key), and PuTTY
-  key files of any version. A note with one is refused before anything is written. A sync or tidy refuses to commit a file with one, and pushes nothing. Every changed
-  file is read in full, whatever its size or encoding (UTF-8, UTF-16 and binary).
+  PEM, PGP key blocks and SSH2 key files), and PuTTY key files of any version. A header written with
+  its dashes (a PuTTY one with its colon) is refused even in a sentence; its bare name is not. A note with
+  one is refused before anything is written. A sync or tidy refuses to commit a file with one, and
+  pushes nothing. Every changed file is read in full, whatever its size or encoding (UTF-8, UTF-16 and binary).
 - **Commits made by hand.** Before every pull and again before every push, the commits waiting to
   go up are checked: a file the sync never carries, a link or a submodule refuses the run, and
   every version of a file that an outgoing commit adds or changes is scanned for credentials, so a

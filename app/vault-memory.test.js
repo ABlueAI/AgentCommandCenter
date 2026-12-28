@@ -196,8 +196,11 @@ test('core: credentials are refused in any field', () => {
   // A PuTTY header is named once, by its own pattern, not also as a private key.
   assert.deepEqual(core.findSecrets(['key:', 'PuTTY-User-Key-File-2: ssh-rsa', 'AAAA'].join('\n')), ['PuTTY key file']);
   assert.deepEqual(core.findSecrets('a public key: -----BEGIN PUBLIC KEY-----'), [], 'a public key is not a credential');
-  // A header only named in prose is not a key, so a note about keys never blocks the sync.
-  assert.deepEqual(core.findSecrets('the BEGIN RSA PRIVATE KEY header and a PuTTY-User-Key-File-2 file'), [], 'a header named in prose is not refused');
+  // A header's bare name in prose is not a key; written with its dashes (or a PuTTY one with its
+  // colon) it is refused, in a sentence too, since that is what a key file's first line looks like.
+  assert.deepEqual(core.findSecrets('the BEGIN RSA PRIVATE KEY header and a PuTTY-User-Key-File-2 file'), [], 'a header\'s bare name in prose is not refused');
+  assert.deepEqual(core.findSecrets(`the ${['-----BEGIN RSA', 'PRIVATE KEY-----'].join(' ')} header`), ['private key'], 'with its dashes it is refused, in prose too');
+  assert.deepEqual(core.findSecrets(`a ${['PuTTY-User-Key-File', '2:'].join('-')} ssh-rsa line`), ['PuTTY key file'], 'with its colon it is refused, in prose too');
   // The sync's and the push's file scan (findSecretsInBuffer) refuse the new shapes, in UTF-8 and UTF-16.
   const pgp = ['-----BEGIN PGP', 'PRIVATE KEY BLOCK-----'].join(' ');
   assert.deepEqual(core.findSecretsInBuffer(Buffer.from(`x\n${pgp}\n`, 'utf8')), ['private key']);
@@ -409,6 +412,27 @@ test('note: a credential is refused, nothing is written, the failure is logged a
   const log = read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl');
   assert.match(log, /refused-secret/);
   assert.doesNotMatch(log, /ghp_/);
+});
+
+// Blue, 2026-12-27 on PR #976 ("Hold for the fix"): the same way out as the credential refusal.
+test('note: a list item over 600 characters is refused, logged and Blue is notified, and the nightly report names it', async () => {
+  for (const flag of ['--decision', '--next', '--supersedes', '--source']) {
+    const v = makeVault();
+    const r = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako', flag, 'zq'.repeat(301)], v);
+    assert.equal(r.code, 1, flag);
+    assert.match(r.err, /FAILED: Refused: a list item is 602 characters, over the 600 allowed/, flag);
+    assert.equal(taskFiles(v.vault).length, 0, flag);
+    assert.deepEqual(r.notified, ['note-failed'], flag);
+    const lines = read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl').trim().split('\n');
+    assert.equal(lines.length, 1, flag);
+    assert.equal(JSON.parse(lines[0]).stage, 'refused-too-long', flag);
+    assert.match(JSON.parse(lines[0]).message, /602 characters, over the 600 allowed.*Nothing was written/, flag);
+    assert.doesNotMatch(lines[0], /zq/, 'the log quotes none of the item');
+    if (flag !== '--decision') continue;
+    const t = await run(['tidy'], v, { fetch: fakeGitHub([]) });
+    assert.equal(t.code, 1, 'a night with a refused note is a failed night');
+    assert.match(t.out, /problem: A task note failed on test-pc at .*refused-too-long.*over the 600 allowed/);
+  }
 });
 
 test('note: not set up on this PC exits 3 and writes nothing', async () => {
