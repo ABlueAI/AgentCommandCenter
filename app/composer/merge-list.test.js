@@ -34,7 +34,7 @@ const body = (ready = 'yes: READY TO MERGE', sensitive = 'no') => `## TLDR\n\n**
 // A PR that meets every rule: pushed at minute 10, reviewed at 20, marked ready at 35, Codex's thumbs-up at 40.
 function pr(number, o = {}) {
   const head = sha(number);
-  return { number, base: 'main', author: AGENT, labels: [], body: body(), files: ['app/x.js'], head_sha: head, pushed_by: AGENT,
+  return { number, base: 'main', branch: 'claude/x', author: AGENT, labels: [], body: body(), files: [{ path: 'app/x.js', previous: null }], head_sha: head, pushed_by: AGENT,
     heads: [{ sha: head, pushed_at: at(10), then: null }], marked_ready_at: at(35),
     ci: { sha: head, required: ['App tests'], runs: [{ name: 'App tests', status: 'completed', conclusion: 'success' }, { name: 'Extra', status: 'completed', conclusion: 'skipped' }], statuses: [] },
     comments: [review(head)], reviews: [], threads: [], reactions: [thumb(40)], ...o };
@@ -77,9 +77,13 @@ isNot('a failed commit status', pr(1, { ci: { ...pr(1).ci, statuses: [{ state: '
 isNot('a PR that does not target main', pr(1, { base: 'claude/other' }), /does not target main/);
 isNot('opened as ABlueAI', pr(1, { author: BLUE }), /as ABlueAI/);
 isNot('last pushed as ABlueAI, whatever the case', pr(1, { pushed_by: 'ablueai' }), /as ABlueAI/);
+isNot('last pushed by a stranger', pr(1, { pushed_by: 'someone' }), /agent account/);
+isNot('it changes no files', pr(1, { files: [] }), /changes no files/);
 isNot('opened by a stranger', pr(1, { author: 'someone' }), /agent account/);
+assert(HOLD_LABELS.join() === 'needs-blue,hold,waits-for-merge,builds-ahead', 'the labels that hold a PR');
 for (const l of HOLD_LABELS) isNot(`the label ${l}`, pr(1, { labels: [l] }), new RegExp(l));
 isNot('a live runner lock', pr(1, { body: `${body()}\n<!-- runner-lock: expires=2026-12-28T05:00Z -->` }), /runner lock/);
+isNot('a runner lock that cannot be read', pr(1, { body: `${body()}\n<!-- runner-lock: expires=2026-12-28T05:00:00.000Z -->` }), /runner lock could not be read/);
 isReady('an expired runner lock holds nothing', pr(1, { body: `${body()}\n<!-- runner-lock: expires=2026-12-28T00:30Z -->` }));
 
 // ---------- the review loop ----------
@@ -88,6 +92,13 @@ isNot('a review with a finding open', pr(1, { comments: [review(H, 20, 2)] }), /
 isNot('a newer review with a finding open', pr(1, { comments: [review(H, 20), review(H, 25, 1)] }), /1 high or medium/);
 isNot('a review with no verdict line', pr(1, { comments: [said(AGENT, 20, '## Independent review (Opus)\n\nLooks good, no findings.')] }), /no single verdict line/);
 isNot('a verdict line only quoted in a code block', pr(1, { comments: [said(AGENT, 20, `## Independent review (Opus)\n\n\`\`\`\n${verdict(H)}\n\`\`\``)] }), /no single verdict line/);
+isNot('two verdict lines', pr(1, { comments: [said(AGENT, 20, `## Independent review (Opus)\n${verdict(H)}\n${verdict(H, 2)}`)] }), /no single verdict line/);
+isNot('a verdict line in a fence that holds a shorter fence', pr(1, { comments: [said(AGENT, 20, `## Independent review (Opus)\n\`\`\`\`\n\`\`\`\n${verdict(H)}\n\`\`\`\n\`\`\`\``)] }), /no single verdict line/);
+isNot('a verdict line in an HTML comment', pr(1, { comments: [said(AGENT, 20, `## Independent review (Opus)\n<!--\n${verdict(H)}\n-->`)] }), /no single verdict line/);
+isReady('a verdict line after a fence on one line', pr(1, { comments: [said(AGENT, 20, `## Independent review (Opus)\n\`\`\`x\`\`\`\n${verdict(H)}`)] }));
+const byline = '\nRun by: Mako worker E (https://claude.ai/code/session_01Abc)';
+isNot('a Codex PR\'s review without its "Run by:" line', pr(1, { branch: 'codex/x' }), /no "Run by:" line/);
+isReady('a Codex PR\'s review with it', pr(1, { branch: 'codex/x', comments: [said(AGENT, 20, `${review(H).body}${byline}`)] }));
 isNot('a review of an earlier head', pr(1, { comments: [review(OLD)] }), /earlier head/);
 isNot('a review by a stranger', pr(1, { comments: [{ ...review(H), author: 'someone' }] }), /none is posted/);
 isNot('a review someone else edited', pr(1, { comments: [review(H, 20, 0, { edited_at: at(21), editors: ['someone'] })] }), /edited by someone else/);
@@ -106,11 +117,16 @@ isReady('Codex\'s summary, clean on the latest head', onlyComment(summary(H, 5, 
 isNot('Codex\'s summary, clean on an earlier head', onlyComment(summary(OLD, 40)), /no Codex pass/);
 isNot('Codex\'s summary with findings', onlyComment(summary(H, 40, { any: true })), /no Codex pass/);
 isNot('Codex\'s summary of a review still running', onlyComment(summary(H, 40, { status: 'in_progress' })), /no Codex pass/);
+const half = (security_review) => { const c = summary(H, 40); return { ...c, body: c.body.replace(/"security_review":\{[^}]*\}/, `"security_review":${JSON.stringify(security_review)}`) }; };
+isNot('Codex\'s summary, clean but for its security review', onlyComment(half({ status: 'completed', has_any_findings: true, has_unresolved_findings: true })), /no Codex pass/);
+isNot('Codex\'s summary with its security review still running', onlyComment(half({ status: 'in_progress', has_any_findings: null, has_unresolved_findings: null })), /no Codex pass/);
+isNot('Codex\'s summary with no status', onlyComment({ ...summary(H, 40), body: summary(H, 40).body.replace('"completed"', 'null') }), /no Codex pass/);
+isNot('a second review with a finding still open once Codex passed', pr(1, { comments: [review(H), second(H, 50, 1)], reactions: [thumb(60)] }), /second review: 1 high/);
 isReady('Codex\'s comment naming the latest head', onlyComment(said(CODEX, 40, `Codex Review: Didn't find any major issues.\n\n**Reviewed commit:** \`${H.slice(0, 10)}\``)));
 isNot('Codex\'s comment naming no head', onlyComment(said(CODEX, 40, 'Codex Review: Didn\'t find any major issues.')), /no Codex pass/);
 isNot('the same words by an agent', onlyComment(said(AGENT, 40, `Didn't find any major issues on ${H}`)), /no Codex pass/);
 isNot('Codex\'s pass edited by someone else', onlyComment({ ...summary(H, 40), edited_at: at(41), editors: [CODEX, 'someone'] }), /no Codex pass/);
-isNot('Codex reviewed again after its pass', pr(1, { reviews: [{ author: CODEX, at: at(45), body: 'Here are some suggestions.' }] }), /no Codex pass/);
+isNot('Codex reviewed again after its pass', pr(1, { reviews: [{ author: CODEX, at: at(45), body: 'Here are some suggestions.', state: 'COMMENTED' }] }), /no Codex pass/);
 isNot('Codex started another review after its pass', pr(1, { comments: [review(H), summary(H, 30, { edited: 45, status: 'in_progress' })] }), /no Codex pass/);
 const finding = (o) => ({ threads: [{ author: CODEX, at: at(30), resolved: false, replies: [], ...o }] });
 isNot('a Codex finding nobody answered', pr(1, finding()), /1 of Codex's findings not answered/);
@@ -142,8 +158,19 @@ const sens = (extra, o) => pr(1, { labels: ['sensitive'], comments: [review(H), 
 isReady('sensitive, with its final security check', sens([security(H)]));
 isNot('sensitive by its label, no check', sens([]), /final security check: none/);
 isNot('sensitive by its TLDR, no check', pr(1, { body: body(undefined, 'yes (process control)') }), /final security check: none/);
-isNot('sensitive by a file, whatever its TLDR says', pr(1, { files: ['.github/workflows/ci.yml'] }), /final security check: none/);
-isNot('its TLDR does not say', pr(1, { body: '## TLDR\n\n- **Ready to merge:** yes\n' }), /does not say whether it touches/);
+for (const f of ['.github/workflows/ci.yml', '.claude/settings.json', 'AGENTS.md', 'CLAUDE.md']) {
+  isNot(`sensitive by its file ${f}, whatever its TLDR says`, pr(1, { files: [{ path: f, previous: null }] }), /final security check: none/);
+}
+isNot('sensitive by a file moved out of .claude/', pr(1, { files: [{ path: 'docs/x.js', previous: '.claude/hooks/x.js' }] }), /final security check: none/);
+isNot('a TLDR that says "no" and then something else', pr(1, { body: body(undefined, 'No new listeners, but changes process killing') }), /final security check: none/);
+isReady('a "no" with its reason', pr(1, { body: body(undefined, 'no (renderer display only)') }));
+isNot('a check nobody asked for, with a finding open', pr(1, { comments: [review(H), security(H, 30, 1)] }), /final security check: 1 high/);
+{
+  const heads = (then) => [{ sha: H, pushed_at: at(60), then: null }, { sha: OLD, pushed_at: at(30), then }, { sha: OLDER, pushed_at: at(10), then: 'clean' }];
+  isNot('a check from before a sensitive conflict stays old, whatever merged before it', pr(1, { labels: ['sensitive'], heads: heads('conflict_sensitive'), comments: [review(H, 61), security(OLDER)] }), /final security check: it is for an earlier head/);
+  isNot('and so does a second review from before a conflict', out([second(OLDER)], { heads: heads('conflict') }), /D-182\): it is for an earlier head/);
+}
+isNot('its TLDR does not say', pr(1, { body: '## TLDR\n\n- **Ready to merge:** READY TO MERGE\n' }), /does not say whether it touches/);
 isNot('a check with a finding open', sens([security(H, 30, 1)]), /final security check: 1 high/);
 isReady('a check kept through a conflict in no sensitive file', sens([security(OLD)], merged('conflict')));
 isNot('a check not kept through a conflict in a sensitive file', sens([security(OLD)], merged('conflict_sensitive')), /final security check: it is for an earlier head/);
@@ -152,20 +179,37 @@ isNot('a check not kept through a conflict in a sensitive file', sens([security(
 isNot('the TLDR says no', pr(1, { body: body('no (waits for CI)') }), /does not say READY TO MERGE/);
 isNot('the TLDR says NOT READY', pr(1, { body: body('`NOT READY: no Codex pass`') }), /does not say READY TO MERGE/);
 isNot('the TLDR says yes and NOT READY', pr(1, { body: body('yes, but NOT READY: no Codex pass') }), /does not say READY TO MERGE/);
+isNot('the template\'s own "yes / no"', pr(1, { body: body('yes / no (why)') }), /does not say READY TO MERGE/);
+isNot('a condition', pr(1, { body: body('yes: READY TO MERGE once #12 merges') }), /does not say READY TO MERGE/);
+isNot('text before the TLDR', pr(1, { body: `Intro\n\n${body()}` }), /no TLDR at its top/);
+isReady('a marker before the TLDR', pr(1, { body: `<!-- marker -->\n${body()}` }));
 isNot('no "Ready to merge" line', pr(1, { body: '## TLDR\n\n- **Sensitive:** no\n' }), /no "Ready to merge" line/);
 isReady('READY TO MERGE in code marks', pr(1, { body: body('`READY TO MERGE` on 0101010') }));
 
 // ---------- Blue ----------
 const ask = said(AGENT, 25, '@ABlueAI needs Blue: may I?');
 isNot('an open question to Blue', pr(1, { comments: [review(H), ask] }), /question to Blue is open/);
-isReady('a question Blue answered, with a review after his answer', pr(1, { comments: [ask, said(BLUE, 26, 'yes'), review(H, 30)] }));
-isNot('an answer someone else edited does not count', pr(1, { comments: [ask, said(BLUE, 26, 'yes', { edited_at: at(27), editors: ['someone'] }), review(H, 30)] }), /question to Blue is open/);
-isNot('Blue wrote after the latest review', pr(1, { comments: [review(H), said(BLUE, 45, 'Hold this PR until this is fixed')] }), /Blue wrote on it/);
+const reply = (min) => said(AGENT, min, 'Done as you asked.');
+isReady('a question Blue answered, and an agent acted on it', pr(1, { comments: [ask, said(BLUE, 26, 'yes'), review(H, 30), reply(31)] }));
+isNot('an answer someone else edited does not count', pr(1, { comments: [ask, said(BLUE, 26, 'yes', { edited_at: at(27), editors: ['someone'] }), review(H, 30), reply(31)] }), /question to Blue is open/);
+isNot('a second question after his answer to the first', pr(1, { comments: [said(AGENT, 12, ask.body), said(BLUE, 13, 'yes'), review(H), ask] }), /question to Blue is open/);
+const hold = /Blue wrote on it/;
+isNot('Blue\'s comment after the change', pr(1, { comments: [review(H), said(BLUE, 45, 'Hold this PR until this is fixed')] }), hold);
+isNot('a review posted after his comment answers nothing', pr(1, { comments: [said(BLUE, 15, 'Hold this'), review(H, 20)] }), hold);
+isNot('Blue\'s inline comment', pr(1, { threads: [{ author: BLUE, at: at(45), resolved: false, replies: [] }] }), hold);
+isNot('Blue\'s reply in a thread', pr(1, finding({ replies: [{ author: AGENT, at: at(31) }, { author: BLUE, at: at(45) }] })), hold);
+const blueReview = (state, body, min = 45) => ({ author: BLUE, at: at(min), body, state });
+isNot('Blue\'s review comment', pr(1, { reviews: [blueReview('COMMENTED', 'hold this')] }), hold);
+isNot('Blue requested changes, with no words', pr(1, { reviews: [blueReview('CHANGES_REQUESTED', '')], comments: [review(H), reply(50)] }), /Blue requested changes/);
+isReady('Blue approved after he requested changes', pr(1, { reviews: [blueReview('CHANGES_REQUESTED', ''), blueReview('APPROVED', 'ok', 50)] }));
 
 // ---------- Dependabot ----------
-const bot = (o) => pr(1, { author: DEPENDABOT, pushed_by: DEPENDABOT, body: 'Bumps x.', files: ['app/package.json'], comments: [review(H), security(H)], ...o });
+const bot = (o) => pr(1, { author: DEPENDABOT, pushed_by: DEPENDABOT, body: 'Bumps x.', files: [{ path: 'app/package.json', previous: null }], comments: [review(H), security(H)].map((c) => ({ ...c, body: c.body + byline })), ...o });
 isReady('a Dependabot PR needs no TLDR, but its reviews and Codex\'s pass', bot());
-isNot('a Dependabot PR always needs the security check', bot({ comments: [review(H)] }), /final security check: none/);
+isNot('a Dependabot PR always needs the security check', bot({ comments: bot().comments.slice(0, 1) }), /final security check: none/);
+
+isNot('a Dependabot PR an agent pushed to', bot({ pushed_by: AGENT }), /not last pushed by Dependabot/);
+isNot('a Dependabot PR\'s review without its "Run by:" line', bot({ comments: [review(H), bot().comments[1]] }), /review loop: .*no "Run by:" line/);
 
 // ---------- merge order ----------
 {
@@ -179,12 +223,16 @@ isNot('a Dependabot PR always needs the security check', bot({ comments: [review
   assert(r.ready.join() === '1,2,4' && /conflicts with main/.test(r.not_ready[0].why[0]) && r.order.line.endsWith('#3 needs a `main` merge'), 'a conflict with main is off the list, with the note', r);
   const d = line({ conflicts: [[1, 2]] }, [bot(), pr(2)]);
   assert(d === 'Merge order: #2, then #1; any order: none; #1 needs a conflict fix after #2', 'a Dependabot PR goes after the PR it conflicts with', d);
+  const two = compute(input(all, { conflicts: [[2, 4]] }));
+  assert(two.ready.join() === '1,2,3' && two.not_ready[0].number === 4 && two.not_ready[0].why[0] === 'it waits for #2, which it conflicts with', 'the later of a pair waits, and is not called ready', two);
+  const three = compute(input(all, { conflicts: [[1, 2], [2, 3]] }));
+  assert(three.ready.join() === '1,3,4' && three.not_ready.map((x) => x.number).join() === '2', 'one that only conflicts with a waiting PR does not wait', three);
   const off = compute(input([pr(1), pr(2, { labels: ['hold'] })], { conflicts: [[1, 2]] }));
   assert(off.ready.join() === '1' && off.order.line === 'Merge order: none; any order: #1', 'a PR that is not ready orders nothing', off);
 }
 
 // ---------- a partial read is never a list ----------
-const noList = (r, code) => r.ok === false && r.code === code && r.text === `merge list unavailable (${code})` && Object.keys(r).sort().join() === 'code,ok,text';
+const noList = (r, code) => r.ok === false && r.code === code && r.text === `merge list unavailable (${code})` && Object.keys(r).sort().join() === 'code,detail,ok,text' && typeof r.detail === 'string';
 {
   // Each field of one PR left out in turn, beside a PR that is fine.
   for (const k of Object.keys(pr(1))) {
@@ -205,11 +253,24 @@ const noList = (r, code) => r.ok === false && r.code === code && r.text === `mer
   bad('CI of another head', (i) => { i.prs[0].ci.sha = OLD; });
   bad('a comment whose time cannot be read', (i) => { i.prs[0].comments[0].at = 'soon'; });
   bad('a PR given twice', (i) => { i.prs[1] = pr(1); });
+  bad('a known edit by nobody', (i) => { i.prs[0].comments[0].edited_at = at(30); });
+  bad('a comment with no edit history given', (i) => { delete i.prs[0].comments[0].editors; });
+  bad('a comment that does not say whether it was edited', (i) => { delete i.prs[0].comments[0].edited_at; });
+  bad('no required checks known', (i) => { i.prs[0].ci.required = []; });
+  bad('no runs given', (i) => { delete i.prs[0].ci.runs; });
+  bad('a file with no word on its old path', (i) => { delete i.prs[0].files[0].previous; });
+  bad('a thread that does not say whether it is resolved', (i) => { i.prs[0].threads = [{ author: CODEX, at: at(30), replies: [] }]; });
+  bad('a thread with no replies given', (i) => { i.prs[0].threads = [{ author: CODEX, at: at(30), resolved: false }]; });
+  bad('a review with no state', (i) => { i.prs[0].reviews = [{ author: BLUE, at: at(30), body: '' }]; });
+  bad('two answers for one pair', (i) => { i.merges.pairs.push({ ...i.merges.pairs[0], clean: false }); });
+  bad('two answers for one PR with main', (i) => { i.merges.with_main.push({ ...i.merges.with_main[0], clean: false }); });
+  const named = input([pr(1), pr(2)]); named.prs[1].ci.sha = OLD;
+  assert(compute(named).detail === '#2: CI on the latest head', 'what it was, and on which PR, for Logs', compute(named));
   assert(noList(compute(null), 'bad-response'), 'nothing read at all', compute(null));
 }
 
 // ---------- the reader ----------
-const row = (p, o) => ({ number: p.number, draft: false, head: { sha: p.head_sha, repo: { full_name: REPO } }, ...o });
+const row = (p, o) => ({ number: p.number, draft: false, head: { sha: p.head_sha, repo: { full_name: REPO } }, base: { repo: { full_name: REPO } }, ...o });
 const answers = (pages) => { const urls = []; const f = async (url) => { urls.push(url); const page = Number(/[?&]page=(\d+)/.exec(url)[1]); return { ok: true, status: 200, json: async () => pages[page - 1] || [] }; }; f.urls = urls; return f; };
 (async () => {
   {
@@ -236,6 +297,13 @@ const answers = (pages) => { const urls = []; const f = async (url) => { urls.pu
   assert(noList(missing, 'bad-response'), 'a PR on the list that was not read', missing);
   const moved = await mergeList({ fetch: answers([[row(pr(1), { head: { sha: OLD, repo: { full_name: REPO } } })]]), details: async () => input([pr(1)]) });
   assert(noList(moved, 'bad-response'), 'a PR pushed to while it was read', moved);
+  for (const [label, o] of [['no draft state', { draft: undefined }], ['no head', { head: null }], ['a head with no word on its repository', { head: { sha: H } }], ['a renamed repository', { base: { repo: { full_name: 'ABlueAI/Other' } } }]]) {
+    const r = await mergeList({ fetch: answers([[row(pr(1), o)]]), details: async () => input([]) });
+    assert(noList(r, 'bad-response'), `a row with ${label}`, r);
+  }
+  const more = await mergeList({ fetch: list1(), details: async () => input([pr(1), pr(2)]) });
+  assert(noList(more, 'bad-response'), 'a PR nobody asked for', more);
+  assert(limited.detail === 'GitHub answered 429' && !JSON.stringify(thrown).includes('secret'), 'the detail for Logs', [limited, thrown]);
   const empty = await mergeList({ fetch: list1(), details: async () => undefined });
   assert(noList(empty, 'bad-response'), 'a reader that gives nothing', empty);
 

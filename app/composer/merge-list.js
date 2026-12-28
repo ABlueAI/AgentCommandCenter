@@ -10,11 +10,12 @@
 //
 // Both answer one of:
 //   { ok: true, read_at, main_sha, ready: [number], not_ready: [{ number, why: [text] }], order, lines, text }
-//   { ok: false, code, text: 'merge list unavailable (<code>)' }
+//   { ok: false, code, text: 'merge list unavailable (<code>)', detail }
 //
 // The second form is given whenever anything needed could not be read, whichever PR it is about, and it
 // carries no list: an empty or an older list is never shown in its place. `code` is one of
-// commander-read.js's ERRORS; a missing, malformed or contradictory part is `bad-response`.
+// commander-read.js's ERRORS; a missing, malformed or contradictory part is `bad-response`. `detail` says for
+// Logs what it was and on which PR, in this file's own words.
 //
 // Every PR that is no draft and not from a fork is in `ready` or in `not_ready` with each reason, so
 // none goes missing without a word. Text written by people is matched here and never repeated.
@@ -23,6 +24,8 @@
 // #1092 proposes for the app's "mark ready" step):
 //
 //   Review verdict: loop done on <40-digit head SHA>; open high or medium findings: 0
+//
+// On a Codex or Dependabot PR it also needs AGENTS.md's "Run by:" line with the session's link.
 
 const { isAgentLogin, sameLogin } = require('../../.github/scripts/agent-logins');
 const { getAll, lockExpiries, ReadError, ERRORS, REPO, API } = require('../commander-read');
@@ -43,6 +46,7 @@ const QUOTA = /^\s*You have reached your Codex usage limits for code reviews/i;
 const NO_ISSUES = /\b(?:didn['\u2019]t|did not) find any major issues\b|\bfound no major issues\b/i;
 const CODEX_STATE = /<!-- codex-review-state:v1 (\{[^\n]*\}) -->/;
 // AGENTS.md "Sensitive areas", the ones a path shows; the rest is the label's and the TLDR's to say.
+const RUN_BY = /\bRun by:[^\n]*https:\/\/claude\.ai\/code\/session_\w+/i;
 const SENSITIVE_PATH = /^(?:\.github\/|\.claude\/|AGENTS\.md$|CLAUDE\.md$)/;
 
 class Unread extends Error {}
@@ -53,24 +57,35 @@ const list = (v, what) => { need(Array.isArray(v), what); return v; };
 const time = (v, what) => { const t = isStr(v) ? Date.parse(v) : NaN; need(Number.isFinite(t), what); return t; };
 const max = (all) => all.reduce((a, b) => Math.max(a, b), -Infinity);
 
-const unavailable = (code) => {
+const unavailable = (code, detail) => {
   const c = ERRORS.includes(code) ? code : 'internal-error';
-  return { ok: false, code: c, text: `merge list unavailable (${c})` };
+  return { ok: false, code: c, text: `merge list unavailable (${c})`, detail };
 };
+
+// What a caught error says: a ReadError's status, this file's own words, or only an unexpected error's kind.
+function failure(e) {
+  if (e instanceof Unread) return unavailable('bad-response', e.message);
+  if (e instanceof ReadError) return unavailable(e.code, `GitHub answered ${e.status || 'nothing'}${e.resetAt ? `; its limit resets at ${new Date(e.resetAt).toISOString()}` : ''}`);
+  return unavailable('internal-error', `a fault in the merge list (${(e && e.name) || 'error'})`);
+}
 
 /**
  * One PR, as the reader found it (every field is needed; a missing one fails the whole list):
- *   number, base, author, labels: [name], body, files: [path]
+ *                         Every login, `editors` included, in GitHub's REST form ("<app>[bot]" for an app)
+ *   number, base, branch, author, labels: [name], body
+ *   files                 all of them: [{ path, previous }], previous the old path of a moved file, else null
  *   head_sha, pushed_by   the latest commit, and the login that pushed it
  *   heads                 [{ sha, pushed_at, then }], newest first: the head, then each earlier head after
  *                         which only `main` was merged in. `then` says how the head after it was made:
  *                         'clean', 'conflict' (a conflict, in no sensitive file) or 'conflict_sensitive';
  *                         null for the first
  *   marked_ready_at       when it was last marked ready; null when it was opened ready
- *   ci                    { sha, required: [name], runs: [{ name, status, conclusion }], statuses: [{ state }] }
+ *   ci                    { sha, required: [name] (main's own, whatever the PR targets),
+ *                           runs: [{ name, status, conclusion }], statuses: [{ state }] }
  *   comments              issue comments: [{ author, at, edited_at, editors, body }]; edited_at null when never
  *                         edited; editors: the logins that edited it, null when that could not be read
- *   reviews               [{ author, at, body }]
+ *   reviews               [{ author, at, body, state }], state as GitHub gives it ('APPROVED', 'CHANGES_REQUESTED',
+ *                         'COMMENTED', 'DISMISSED')
  *   threads               inline comment threads: [{ author, at, resolved, replies: [{ author, at }] }]
  *   reactions             on the PR itself: [{ author, content, at }]
  *
@@ -87,22 +102,26 @@ function compute(input) {
     const i = input || {};
     const now = time(i.read_at, 'when it was read');
     need(SHA.test(i.main_sha), 'main');
-    const prs = list(i.prs, 'the PRs').map(checkShape).sort((a, b) => a.number - b.number);
+    const prs = list(i.prs, 'the PRs').map(checked).sort((a, b) => a.number - b.number);
     need(new Set(prs.map((p) => p.number)).size === prs.length, 'a PR is listed twice');
     need(i.codex_last_word_at !== undefined, 'when Codex last spoke');
     const m = readMerges(i.merges, i.main_sha, prs);
     const codexSpoke = max([i.codex_last_word_at === null ? -Infinity : time(i.codex_last_word_at, 'when Codex last spoke'),
       ...prs.map(codexLastWord)]);
 
-    const ready = [];
+    const passing = [];
     const notReady = [];
     for (const p of prs) {
       const why = reasons(p, { now, codexSpoke });
       if (!m.withMain.get(p.number)) why.push('it conflicts with main, which must be merged in first');
       if (why.length) notReady.push({ number: p.number, why });
-      else ready.push(p);
+      else passing.push(p);
     }
-    const order = mergeOrder(ready, m);
+    const order = mergeOrder(passing, m);
+    // Of two that conflict only the first is ready; the other waits, and keeps its place in the order line.
+    const ready = passing.filter((p) => !order.waits.has(p.number));
+    for (const [number, before] of order.waits) notReady.push({ number, why: [`it waits for ${before.map((x) => `#${x}`).join(' and ')}, which it conflicts with`] });
+    notReady.sort((a, b) => a.number - b.number);
     const needsMain = prs.filter((p) => !m.withMain.get(p.number)).map((p) => `#${p.number} needs a \`main\` merge`);
     const lines = [...ready.map((p) => `READY TO MERGE: #${p.number}`),
       ...notReady.map((p) => `NOT READY: #${p.number}: ${p.why.join('; ')}`)];
@@ -111,7 +130,7 @@ function compute(input) {
       order: { chains: order.chains, any: order.any, line: orderLine }, lines,
       text: [ready.length ? null : 'Nothing is ready to merge.', ...lines, orderLine].filter(Boolean).join('\n') };
   } catch (e) {
-    return unavailable(e instanceof Unread ? 'bad-response' : 'internal-error');
+    return failure(e);
   }
 }
 
@@ -124,7 +143,10 @@ function compute(input) {
 async function mergeList(reader) {
   try {
     const open = await getAll(reader.fetch, `${API}/pulls?state=open`);
-    need(open.every((p) => p && isNum(p.number) && typeof p.draft === 'boolean' && p.head && SHA.test(p.head.sha)), 'the list of PRs');
+    need(open.every((p) => p && isNum(p.number) && typeof p.draft === 'boolean' && p.head && SHA.test(p.head.sha)
+      && (p.head.repo === null || (p.head.repo && isStr(p.head.repo.full_name)))
+      // A renamed repository would otherwise make every PR look like a fork's, and the list look empty.
+      && p.base && p.base.repo && p.base.repo.full_name === REPO), 'the list of PRs');
     // A fork whose repository was deleted has no head.repo, and is no PR from this repository.
     const mine = open.filter((p) => !p.draft && p.head.repo && p.head.repo.full_name === REPO);
     const input = await reader.details(mine);
@@ -133,16 +155,21 @@ async function mergeList(reader) {
     need(got.size === mine.length && mine.every((p) => got.get(p.number) === p.head.sha), 'the PRs changed while they were read');
     return compute(input);
   } catch (e) {
-    if (e instanceof ReadError) return unavailable(e.code);
-    return unavailable(e instanceof Unread ? 'bad-response' : 'internal-error');
+    return failure(e);
   }
 }
 
 // ---------- what was read has the right shape, or the whole list is unavailable ----------
 
+function checked(p) {
+  try { return checkShape(p); } catch (e) {
+    if (e instanceof Unread && p && isNum(p.number)) throw new Unread(`#${p.number}: ${e.message}`);
+    throw e;
+  }
+}
 function checkShape(p) {
-  need(p && isNum(p.number) && SHA.test(p.head_sha) && isStr(p.base) && isStr(p.author) && isStr(p.pushed_by) && typeof p.body === 'string', 'a PR');
-  need(list(p.labels, 'labels').every(isStr) && list(p.files, 'files').length > 0 && p.files.every(isStr), 'a PR\'s labels or files');
+  need(p && isNum(p.number) && SHA.test(p.head_sha) && isStr(p.base) && isStr(p.branch) && isStr(p.author) && isStr(p.pushed_by) && typeof p.body === 'string', 'a PR');
+  need(list(p.labels, 'labels').every(isStr) && list(p.files, 'files').every((f) => f && isStr(f.path) && (f.previous === null || isStr(f.previous))), 'a PR\'s labels or files');
   const heads = list(p.heads, 'heads');
   need(heads.length > 0 && heads[0].sha === p.head_sha && heads[0].then === null, 'the latest head');
   heads.forEach((h, n) => {
@@ -158,8 +185,10 @@ function checkShape(p) {
   for (const x of list(p.comments, 'comments')) {
     need(x && isStr(x.author) && typeof x.body === 'string' && (x.edited_at === null || isStr(x.edited_at)), 'a comment');
     touched(x);
+    // null: its edit history could not be read. A known edit by nobody, or an editor of no edit, is no answer.
+    need(x.editors === null || (Array.isArray(x.editors) && x.editors.every(isStr) && (x.editors.length > 0) === (x.edited_at !== null)), 'a comment\'s edit history');
   }
-  for (const r of list(p.reviews, 'reviews')) { need(r && isStr(r.author) && typeof r.body === 'string', 'a review'); time(r.at, 'a review\'s time'); }
+  for (const r of list(p.reviews, 'reviews')) { need(r && isStr(r.author) && typeof r.body === 'string' && isStr(r.state), 'a review'); time(r.at, 'a review\'s time'); }
   for (const t of list(p.threads, 'inline comments')) {
     need(t && isStr(t.author) && typeof t.resolved === 'boolean', 'an inline comment');
     time(t.at, 'an inline comment\'s time');
@@ -175,12 +204,14 @@ function readMerges(m, main, prs) {
   const withMain = new Map();
   for (const r of list(m.with_main, 'the test-merges with main')) {
     need(r && typeof r.clean === 'boolean' && heads.get(r.number) === r.head_sha, 'a test-merge with main');
+    need(!withMain.has(r.number), 'a test-merge with main is given twice');
     withMain.set(r.number, r.clean);
   }
   need(prs.every((p) => withMain.has(p.number)), 'a test-merge with main is missing');
   const pairs = new Map();
   for (const r of list(m.pairs, 'the test-merges between PRs')) {
     need(r && typeof r.clean === 'boolean' && r.a !== r.b && heads.get(r.a) === r.a_sha && heads.get(r.b) === r.b_sha, 'a test-merge between two PRs');
+    need(!pairs.has(pairKey(r.a, r.b)), 'a test-merge between two PRs is given twice');
     pairs.set(pairKey(r.a, r.b), r.clean);
   }
   return { withMain, pairs };
@@ -197,17 +228,20 @@ function reasons(p, ctx) {
   // "No PR work under ABlueAI's login": he could not approve it.
   if (sameLogin(p.author, BLUE) || sameLogin(p.pushed_by, BLUE)) no('opened or pushed as ABlueAI');
   else if (!dependabot && !(isAgentLogin(p.author) && isAgentLogin(p.pushed_by))) no('not opened and last pushed by an agent account');
-  else if (dependabot && !sameLogin(p.pushed_by, DEPENDABOT) && !isAgentLogin(p.pushed_by)) no('not last pushed by Dependabot or an agent account');
+  else if (dependabot && !sameLogin(p.pushed_by, DEPENDABOT)) no('not last pushed by Dependabot');
+  if (!p.files.length) no('it changes no files');
   no(ciProblem(p));
   const held = HOLD_LABELS.filter((l) => p.labels.some((x) => x.toLowerCase() === l));
   if (held.length) no(`it carries the label ${held.join(' and ')}`);
-  if (lockExpiries(p.body).some((t) => t > ctx.now)) no('a builder is working on it (runner lock)');
+  const locks = lockExpiries(p.body);
+  if (locks.some((t) => t > ctx.now)) no('a builder is working on it (runner lock)');
+  else if ((p.body.match(/<!--\s*runner-lock:/g) || []).length > locks.length) no('its runner lock could not be read');
   no(verdictProblem(p, newestBy(p, REVIEW, SECOND), 'conflict_sensitive', 'the review loop'));
   no(codexProblem(p, ctx));
   if (openFindings(p)) no(`${openFindings(p)} of Codex's findings not answered`);
   const sensitive = dependabot || isSensitive(p);
   if (sensitive === null) no('its TLDR does not say whether it touches a sensitive area');
-  else if (sensitive) no(verdictProblem(p, newestBy(p, SECURITY), 'conflict', 'the final security check'));
+  else no(sensitive ? verdictProblem(p, newestBy(p, SECURITY), 'conflict', 'the final security check') : openIn(p, SECURITY, 'the final security check'));
   // A Dependabot PR has no builder and no TLDR; its reviews and Codex's pass decide.
   if (!dependabot) no(tldrProblem(p));
   no(blueProblem(p));
@@ -251,12 +285,18 @@ function opening(text) {
   }
   return rest;
 }
-// Lines inside a code fence or a quote are only quoted.
+// A text without its HTML comments and code fences, where a line is only quoted. A fence closes on the same
+// character, at least as many of them, with nothing after.
 function unfenced(text) {
-  let fenced = false;
-  return text.split(/\r?\n/).filter((l) => {
-    if (/^\s*(```|~~~)/.test(l)) { fenced = !fenced; return false; }
-    return !fenced;
+  let fence = null;
+  return text.replace(/<!--[\s\S]*?(?:-->|$)/g, '').split(/\r?\n/).filter((l) => {
+    const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
+    if (fence) {
+      if (m && m[1][0] === fence[0] && m[1].length >= fence.length && !m[2].trim()) fence = null;
+      return false;
+    }
+    if (m && !(m[1][0] === '`' && m[2].includes('`'))) { fence = m[1]; return false; }
+    return true;
   }).join('\n');
 }
 // The newest comment by an agent login with this heading, by when it was posted; of two in the same
@@ -268,11 +308,21 @@ function newestBy(p, heading, except) {
   const last = all[at.lastIndexOf(max(at))];
   return { last, edited: all.some((c) => c !== last && c.edited_at !== null && touched(c) >= time(last.at, 'a comment\'s time')) };
 }
+const verdicts = (c) => [...unfenced(c.body).matchAll(VERDICT)];
+// Codex may be able to comment as the agent account, and a Dependabot PR has no builder (AGENTS.md step 3).
+const needsRunBy = (p) => /^codex\//i.test(p.branch) || sameLogin(p.author, DEPENDABOT);
+// A review nobody had to run still holds the PR while its newest report on this change has something open.
+function openIn(p, heading, what) {
+  const found = newestBy(p, heading);
+  const open = found ? verdicts(found.last).find(([, sha, n]) => Number(n) > 0 && coveredHeads(p, 'conflict_sensitive').some((h) => h.sha === sha)) : null;
+  return open ? `${what}: ${Number(open[2])} high or medium finding(s) open` : null;
+}
 function verdictProblem(p, found, worst, what) {
   if (!found) return `${what}: none is posted`;
   if (!untouched(found.last)) return `${what}: its comment was edited by someone else, or its edit history could not be read`;
   if (found.edited) return `${what}: an earlier comment was edited after the latest one was posted`;
-  const lines = [...unfenced(found.last.body).matchAll(VERDICT)];
+  if (needsRunBy(p) && !RUN_BY.test(found.last.body)) return `${what}: its comment has no "Run by:" line with the session's link`;
+  const lines = verdicts(found.last);
   if (lines.length !== 1) return `${what}: its comment has no single verdict line`;
   const [, sha, open] = lines[0];
   if (!coveredHeads(p, worst).some((h) => h.sha === sha)) return `${what}: it is for an earlier head`;
@@ -286,10 +336,13 @@ function codexSays(c) {
   if (QUOTA.test(opening(c.body))) return { kind: 'quota' };
   const state = CODEX_STATE.exec(c.body);
   if (state) {
-    let r = null;
-    try { r = JSON.parse(state[1]).code_review; } catch { /* unreadable: not a pass */ }
-    if (r && isStr(r.status) && r.status !== 'completed') return { kind: 'progress' };
-    if (r && r.has_any_findings === false && r.has_unresolved_findings === false && SHA.test(r.commit_sha)) return { kind: 'pass', names: (sha) => sha === r.commit_sha };
+    let all = {};
+    try { all = JSON.parse(state[1]) || {}; } catch { /* unreadable: not a pass */ }
+    // Its security half counts too, once it was run (null: it was not).
+    const [code, sec] = [all.code_review || {}, all.security_review || {}];
+    if ([code, sec].some((r) => isStr(r.status) && r.status !== 'completed')) return { kind: 'progress' };
+    if (code.status === 'completed' && code.has_any_findings === false && code.has_unresolved_findings === false && SHA.test(code.commit_sha)
+      && !sec.has_any_findings && !sec.has_unresolved_findings) return { kind: 'pass', names: (sha) => sha === code.commit_sha };
     return { kind: 'other' };
   }
   const named = c.body.match(/\b[0-9a-f]{7,40}\b/g) || [];
@@ -315,7 +368,7 @@ function codexProblem(p, ctx) {
   const against = max([...comments.filter((x) => ['other', 'progress'].includes(x.says.kind)).map((x) => x.at),
     ...p.reviews.filter((r) => isCodex(r) && !NO_ISSUES.test(r.body)).map((r) => time(r.at, 'a review\'s time')),
     ...p.threads.filter(isCodex).map((t) => time(t.at, 'an inline comment\'s time'))]);
-  if (pass > -Infinity && pass > against) return null;
+  if (pass > -Infinity && pass > against) return openIn(p, SECOND, 'the second review');
 
   // Exhausted for this PR: the bot answered its latest trigger with the notice, and has said nothing
   // anywhere in the repository since.
@@ -337,16 +390,19 @@ function tldrLine(p, name) {
 }
 // true, false, or null when nothing says. Any one sign is enough for true.
 function isSensitive(p) {
-  if (p.labels.some((l) => l.toLowerCase() === 'sensitive') || p.files.some((f) => SENSITIVE_PATH.test(f))) return true;
+  if (p.labels.some((l) => l.toLowerCase() === 'sensitive') || p.files.some((f) => SENSITIVE_PATH.test(f.path) || (f.previous !== null && SENSITIVE_PATH.test(f.previous)))) return true;
   const said = tldrLine(p, 'Sensitive');
   if (!said) return null;
-  return !/^(?:no|none)\b/i.test(said);
+  // "no" or "none", alone or with its reason after a mark: "no new listeners, but ..." and the template's own
+  // "no / yes" are not a no.
+  return !/^(?:no|none)\s*(?:[.,;:(]|$)/i.test(said);
 }
 function tldrProblem(p) {
   if (!/^##\s*(?:Pictures|TLDR)\b/.test(opening(p.body)) || !/^## TLDR\b/m.test(p.body)) return 'it has no TLDR at its top';
   const said = tldrLine(p, 'Ready to merge');
   if (said === null) return 'its TLDR has no "Ready to merge" line';
-  return /^(?:yes\b|READY TO MERGE\b)/i.test(said) && !/\bNOT READY\b/i.test(said) ? null : 'its TLDR does not say READY TO MERGE';
+  // The words themselves, with no condition: not "yes / no", and not "READY TO MERGE once #12 merges".
+  return /^(?:yes\b[^/]*?)?\bREADY TO MERGE\b(?!\s+(?:once|when|after|if|unless|as soon as)\b)/i.test(said) && !/\bNOT READY\b/i.test(said) ? null : 'its TLDR does not say READY TO MERGE';
 }
 
 function blueProblem(p) {
@@ -355,22 +411,31 @@ function blueProblem(p) {
   const answered = max(blues.filter(untouched).map((c) => time(c.at, 'a comment\'s time')));
   const asked = p.comments.some((c) => isAgentLogin(c.author) && ASK.test(opening(c.body)) && time(c.at, 'a comment\'s time') >= answered);
   if (asked) return 'a question to Blue is open';
-  // His words are never interpreted. One he wrote after the change and after its newest review may ask
-  // for something, so a person reads it first; a push or a review after it shows someone did.
-  const last = max(blues.map(touched));
-  const reviews = p.comments.filter((c) => isAgentLogin(c.author) && (REVIEW.test(opening(c.body)) || SECURITY.test(opening(c.body)))).map((c) => time(c.at, 'a comment\'s time'));
-  return last > Math.max(changeArrived(p), max(reviews)) ? 'Blue wrote on it after its latest change and review' : null;
+  // GitHub keeps his "changes requested" until he approves, or it is dismissed.
+  const states = p.reviews.filter((r) => sameLogin(r.author, BLUE) && r.state !== 'COMMENTED');
+  const at = states.map((r) => Date.parse(r.at));
+  if (states.length && states[at.lastIndexOf(max(at))].state === 'CHANGES_REQUESTED') return 'Blue requested changes';
+  // His words are never interpreted. Anything he wrote after the change may ask for something, so a person
+  // or an agent reads it first: a push of a change, or an agent's reply that is no review report, shows
+  // someone did. A lasting hold is the label's.
+  const last = max([...blues.map(touched), ...p.reviews.filter((r) => sameLogin(r.author, BLUE) && r.body.trim() && r.state !== 'APPROVED').map((r) => Date.parse(r.at)),
+    ...p.threads.flatMap((t) => [t, ...t.replies]).filter((x) => sameLogin(x.author, BLUE)).map((x) => Date.parse(x.at))]);
+  const replies = [...p.comments.filter((c) => isAgentLogin(c.author) && !REVIEW.test(opening(c.body)) && !SECURITY.test(opening(c.body))),
+    ...p.threads.flatMap((t) => t.replies).filter((x) => isAgentLogin(x.author))].map((x) => Date.parse(x.at));
+  return last > Math.max(changeArrived(p), max(replies)) ? 'Blue wrote on it after its latest change, and no agent has answered him' : null;
 }
 
 // ---------- AGENTS.md "Merge order": the line ----------
 
-// Among the ready PRs, a pair that conflicts is ordered: the lower number first, and a Dependabot PR
-// after any other. Every other PR is "any order".
-function mergeOrder(ready, m) {
+// Among the PRs that pass every other rule, a pair that conflicts is ordered: the lower number first, and a
+// Dependabot PR after any other. One that conflicts with a PR that goes first waits (`waits`: its number ->
+// what it waits for); one that only conflicts with a waiting PR doesn't. Every other PR is "any order".
+function mergeOrder(passing, m) {
   const rank = (p) => (sameLogin(p.author, DEPENDABOT) ? 1 : 0);
-  const sorted = [...ready].sort((a, b) => rank(a) - rank(b) || a.number - b.number);
+  const sorted = [...passing].sort((a, b) => rank(a) - rank(b) || a.number - b.number);
   const against = new Map(sorted.map((p) => [p.number, []]));
   const notes = [];
+  const waits = new Map();
   sorted.forEach((b, n) => {
     const before = [];
     for (const a of sorted.slice(0, n)) {
@@ -381,6 +446,8 @@ function mergeOrder(ready, m) {
       against.get(a.number).push(b.number);
       against.get(b.number).push(a.number);
     }
+    const first = before.filter((x) => !waits.has(x));
+    if (first.length) waits.set(b.number, first);
     if (before.length) notes.push(`#${b.number} needs a conflict fix after ${before.map((x) => `#${x}`).join(' and ')}`);
   });
   const chains = [];
@@ -394,7 +461,7 @@ function mergeOrder(ready, m) {
   }
   const any = sorted.filter((p) => !seen.has(p.number)).map((p) => p.number);
   const chainText = chains.map((c) => c.map((x) => `#${x}`).join(', then ')).join('; ') || 'none';
-  return { chains, any, notes, text: `${chainText}; any order: ${any.map((x) => `#${x}`).join(', ') || 'none'}` };
+  return { chains, any, notes, waits, text: `${chainText}; any order: ${any.map((x) => `#${x}`).join(', ') || 'none'}` };
 }
 
 module.exports = { mergeList, compute, HOLD_LABELS };
