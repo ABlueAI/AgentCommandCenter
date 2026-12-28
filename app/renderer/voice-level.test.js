@@ -126,6 +126,17 @@ process.stdout.write('\nthe meter tts.js feeds\n');
   eq(errors, ['no samples'], 'a sentence that can\'t be read is named, and nothing throws');
   m.started('u2', { paused: false, ended: false, currentTime: 0, playbackRate: 1 });
   eq(m.level(), null, 'while it plays the level is unknown (null), not a made-up number');
+  // The limit on turns holds in the meter itself: from loud to silent within 170 ms, it waits.
+  let ms = 0;
+  const limited = createVoiceMeter({ now: () => ms });
+  const quick = { paused: false, ended: false, currentTime: 0.5, playbackRate: 1 };
+  limited.add('q', wav(tones(0.5, 0)));
+  limited.started('q', quick);
+  const top = limited.level();
+  quick.currentTime = 1.5; ms = 100;
+  const held = limited.level();
+  ms = 180;
+  eq([top > 0.9, held === top, limited.level()], [true, true, 0], 'a turn 100 ms after the last one is held; at 180 ms the level goes on');
   m.add('u3', wav(tones(0.5)));
   m.drop('u3');
   m.started('u3', { paused: false, ended: false, currentTime: 0.5, playbackRate: 1 });
