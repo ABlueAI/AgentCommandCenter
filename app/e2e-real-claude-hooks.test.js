@@ -44,7 +44,7 @@ async function main() {
   assert(noShell.kind === 'text' && /No shell tool/.test(noShell.text), 'no shell tool offered: it says so, and the e2e check then fails at the question');
 
   process.stdout.write('\nthe stand-in service\n');
-  const s = await e2e.startService({ thinkMs: 0 });
+  const s = await e2e.startService();
   try {
     const url = `${s.url}/v1/messages?beta=true`;
     assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(s.url), `it listens on this machine only (${s.url})`);
@@ -54,7 +54,14 @@ async function main() {
     assert((await ask(`${s.url}/v1/other`, { login: s.login })).status === 404, 'any other address is not found');
     assert((await ask(url, { login: s.login, method: 'GET' })).status === 404, 'and so is any other method');
     assert((await ask(url, { login: s.login, body: 'not json' })).status === 400, 'a body that is not JSON is refused');
-    const ok = await ask(url, { login: s.login, body: JSON.stringify({ model: 'm', tools, messages: [user(e2e.FIRST_PROMPT)] }) });
+    assert(s.other.join() === 'POST /v1/other,GET /v1/messages', 'and both are kept, to be printed at the end of a run');
+    let answered = false;
+    const turn = ask(url, { login: s.login, body: JSON.stringify({ model: 'm', tools, messages: [user(e2e.FIRST_PROMPT)] }) }).then((x) => { answered = true; return x; });
+    const title = await ask(url, { login: s.login, body: JSON.stringify({ model: 'm', messages: [user(e2e.FIRST_PROMPT)] }) });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert(title.status === 200 && !answered, 'a turn waits until it is let go, and a title doesn\'t');
+    s.release();
+    const ok = await turn;
     const events = ok.text.split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)));
     assert(ok.status === 200 && events[0].type === 'message_start' && events[events.length - 1].type === 'message_stop', 'a turn is answered as a stream, from message_start to message_stop');
     assert(events.some((e) => e.delta && e.delta.stop_reason === 'tool_use') && JSON.parse(events[2].delta.partial_json).command === first.command, 'which carries the whole command');

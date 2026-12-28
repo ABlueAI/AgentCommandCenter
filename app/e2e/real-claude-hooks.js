@@ -4,12 +4,13 @@
 //
 // S74 (b), the real-hooks check, as far as it goes without a sign-in: a REAL Claude Code, started by
 // the real Mako in one of its own panes, runs the hooks Mako installed, and the pane's badge shows
-// the right word. The other e2e checks use a stub `claude`; app/pane-status/recorded-hooks.test.js
-// plays recorded messages. Neither has Claude Code itself start the hook on Windows. This does:
+// the right word. The other e2e checks use a stub `claude`, and PR #1105 plays
+// recorded messages. Neither has Claude Code itself start the hook on Windows. This does:
 //   1. Mako starts as the stable copy in a fresh `mako-e2e-*` profile (cut-checks.js's harness), and
 //      Claude status is set up from its own button;
 //   2. a Claude pane opened from the Agents grid reads "idle" once Claude Code has started;
-//   3. a prompt typed into the pane reads "working";
+//   3. a prompt typed into the pane reads "working" (the stand-in holds its answer until that has been
+//      read, so only the hook for a sent prompt can have done it, never the one for a command);
 //   4. Claude Code asks for permission to run a command: "needs you";
 //   5. "1" (Yes) is typed, the command runs and the turn ends: "turn ended";
 //   6. a second prompt gets an error from the service: "failed";
@@ -24,7 +25,7 @@
 //
 // Windows only, as brain-card-answer.js: pane status uses a Windows named pipe and cmd.exe. Elsewhere
 // the same turn is played and the stand-in's side of it checked, and the run then FAILS, saying why.
-// Not covered: a signed-in Claude Code, and the reminder a minute after a turn (recorded-hooks.test.js).
+// Not covered: a signed-in Claude Code, and the reminder a minute after a turn (PR #1105).
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -91,10 +92,13 @@ function streamEvents(answer, model) {
   ];
 }
 
-/** thinkMs: how long a turn's answer takes, so "working" is on screen long enough to be read. */
-async function startService({ thinkMs }) {
+/** A turn's answers wait until release() is called; from then on they come at once. */
+async function startService() {
   const login = `made-up-${crypto.randomBytes(16).toString('hex')}`;
-  const seen = []; // the kind of each answer given, and each request refused
+  const seen = []; // the kind of each of the turn's answers, and each request refused
+  const other = []; // what else was asked for, printed at the end of a run: a newer version may ask more
+  let release;
+  const released = new Promise((resolve) => { release = resolve; });
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('error', () => res.destroy());
@@ -104,23 +108,25 @@ async function startService({ thinkMs }) {
       const fail = (status, type, message) => json(status, { type: 'error', error: { type, message } });
       if (req.headers.authorization !== `Bearer ${login}`) { seen.push('refused: not this run\'s login'); fail(401, 'authentication_error', 'not this run'); return; }
       const url = String(req.url).split('?')[0];
-      if (req.method !== 'POST' || !url.startsWith('/v1/messages')) { fail(404, 'not_found_error', 'the stand-in has only /v1/messages'); return; }
+      if (req.method !== 'POST' || !url.startsWith('/v1/messages')) { other.push(`${req.method} ${url}`); fail(404, 'not_found_error', 'the stand-in has only /v1/messages'); return; }
       if (url === '/v1/messages/count_tokens') { json(200, { input_tokens: 10 }); return; }
       let body;
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { seen.push('refused: not JSON'); fail(400, 'invalid_request_error', 'not JSON'); return; }
       const answer = answerFor(body);
       if (answer.turn) seen.push(answer.kind);
-      setTimeout(() => {
+      (answer.turn ? released : Promise.resolve()).then(() => {
         if (answer.kind === 'error') { fail(400, 'invalid_request_error', 'a made-up error from the stand-in'); return; }
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         for (const e of streamEvents(answer, body.model)) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
         res.end();
-      }, answer.turn ? thinkMs : 0);
+      });
     });
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  server.removeAllListeners('error');
+  server.on('error', (e) => seen.push(`the stand-in's own error: ${oneLine(e)}`));
   return {
-    login, seen, url: `http://127.0.0.1:${server.address().port}`,
+    login, seen, other, release, url: `http://127.0.0.1:${server.address().port}`,
     stop: () => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }),
   };
 }
@@ -166,7 +172,7 @@ function scenario({ planted }) {
     title: planted ? 'the same, with the Stop hook taken out: step 5 must fail' : 'a real Claude Code runs Mako\'s hooks, and the badge follows its turn',
     async run(ctx) {
       const program = claudeProgram();
-      const service = await startService({ thinkMs: 2500 });
+      const service = await startService();
       const before = { ...process.env };
       try {
         // The harness starts Mako with this process's own environment.
@@ -174,6 +180,7 @@ function scenario({ planted }) {
         for (const k of Object.keys(process.env)) delete process.env[k];
         Object.assign(process.env, env);
         await drive(ctx, service, program, planted);
+        process.stdout.write(`    the stand-in was also asked for: ${[...new Set(service.other)].join(', ') || 'nothing else'}\n`);
       } finally {
         for (const k of Object.keys(process.env)) delete process.env[k];
         Object.assign(process.env, before);
@@ -202,17 +209,36 @@ async function drive(ctx, service, program, planted) {
   const work = ctx.agentWorktree(main, 'real-task');
   ctx.writeJson(path.join(ctx.paths.home, '.claude.json'), firstRunAnswers([main, work]));
   const m = await ctx.launch({ instance: 'stable' });
+  // The checks read the pane's words from the page. With WebGL, xterm paints them on a canvas instead
+  // (seen on GitHub's Windows machine), so the panes opened below get none and Mako's own fallback
+  // (renderer/app.js, "no WebGL here") draws them as text.
+  await m.page.evaluate(() => {
+    const real = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function getContext(kind, ...rest) { return kind === 'webgl2' ? null : real.call(this, kind, ...rest); };
+  });
+  // Closing Mako takes it from the harness, which then has no window to photograph: so a run with a
+  // failed check takes its picture here first.
+  const close = async () => {
+    if (ctx.checks.some((c) => !c.ok)) {
+      try { await shot(m, `${ctx.id}-failed.png`); } catch (e) { process.stdout.write(`    (no picture of the failure: ${oneLine(e)})\n`); }
+    }
+    await m.close();
+  };
 
   // ---- 1. Claude status set up from its own button ----
   const settingsFile = path.join(ctx.paths.home, '.claude', 'settings.json');
   if (ctx.isWindows) {
     await m.page.click('.tab[data-tab="terminals"]');
+    const said = async () => `${await m.page.evaluate(() => (document.getElementById('paneStatusHost') || {}).textContent || 'no status control')} | ${(await m.log()).split(/\r?\n/).filter((l) => /pane-status/.test(l)).slice(-3).join(' / ')}`;
     const offered = await m.waitFor((sel) => { const el = document.querySelector(`${sel}.ps-setup-off .pane-status-setup-action`); return !!el && !el.hidden; }, SETUP, 'the Set up button', STEP_MS).then(() => true, () => false);
-    if (offered) await m.page.click(`${SETUP} .pane-status-setup-action`);
-    const on = offered && await m.waitFor((sel) => !!document.querySelector(`${sel}.ps-setup-on`), SETUP, 'Claude status on', STEP_MS).then(() => true, () => false);
-    ctx.check('1: Claude status is on after a click on Set up, with the real Claude Code asked for its version', on,
-      (await m.log()).split(/\r?\n/).filter((l) => /pane-status/.test(l)).slice(-4).join(' / '));
-    if (!on) { await m.close(); return; }
+    ctx.check('1: the Set up button is offered', offered, await said());
+    if (!offered) { await close(); return; }
+    await m.page.click(`${SETUP} .pane-status-setup-action`);
+    const on = await m.waitFor((sel) => !!document.querySelector(`${sel}.ps-setup-on`), SETUP, 'Claude status on', STEP_MS).then(() => true, () => false);
+    ctx.check('1: after the click Claude status is on, with the real Claude Code asked for its version', on, await said());
+    if (!on) { await close(); return; }
+    const pinned = ctx.readJson(path.join(INSTALL, 'package.json')).dependencies['@anthropic-ai/claude-code'];
+    ctx.check(`1: and the version it found is the pinned one, ${pinned}`, (await m.log()).split(/\r?\n/).some((l) => /\[pane-status\]/.test(l) && l.includes(pinned)), await said());
     if (planted) {
       const s = ctx.readJson(settingsFile);
       if (!s.hooks || !Array.isArray(s.hooks.Stop) || !s.hooks.Stop.length) throw new Error('the planted break has no Stop hook to take out');
@@ -238,19 +264,21 @@ async function drive(ctx, service, program, planted) {
   // Its input box's last line, whichever of its two forms this version draws.
   const started = await m.waitFor(() => { const r = document.querySelector('.xterm-rows'); return !!r && /\? for shortcuts|shift\+tab to cycle|mode on/.test(r.textContent); }, null, 'Claude Code\'s input box', STEP_MS).then(() => true, () => false);
   ctx.check('2: a real Claude Code started in the pane and is waiting for a prompt', started, await screen());
-  if (!started) { await m.close(); return; }
+  if (!started) { await close(); return; }
   await reads('2: the badge reads "idle"', 'idle');
   await m.page.click('.xterm-screen');
 
   // ---- 3 to 5. one turn: working, needs you, turn ended ----
   await type(FIRST_PROMPT);
   await reads('3: after the prompt the badge reads "working"', 'working');
+  service.release();
   const asked = await shows('Do you want to proceed?', 'the permission question');
   ctx.check('4: Claude Code asks for permission to run the command', asked, `service: ${service.seen.join(', ')} | screen: ${await screen()}`);
-  if (!asked) { await m.close(); return; }
+  if (!asked) { await close(); return; }
   await reads('4: while it asks the badge reads "needs you"', 'needs you');
   ctx.check('4: and nothing has run yet', !fs.existsSync(path.join(work, MADE_FILE)));
   await shot(m, 'real-claude-hooks-needs-you.png');
+  await sleep(2000); // Claude Code takes no answer in the first moment a question is up
   await m.page.keyboard.press('1');
   const done = await shows('Done, made up.', 'the end of the turn');
   ctx.check('5: the answer reached Claude Code: the command ran and the turn ended', done && fs.existsSync(path.join(work, MADE_FILE)), await screen());
@@ -269,15 +297,15 @@ async function drive(ctx, service, program, planted) {
   // Claude Code asks again a few times after an error, so the errors are not counted.
   ctx.check('the stand-in saw exactly this run: a command, its result, then only the error', /^tool,text(,error)+$/.test(service.seen.join(',')), service.seen.join(', '));
   ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
-  await m.close();
+  await close();
   if (!ctx.isWindows) ctx.check('the badge was read (Windows only: pane status uses a Windows named pipe and cmd.exe)', false, `this is ${process.platform}; everything above it ran`);
 }
 
 /** The planted launch is right only when its one failure is the check the break spoils. Pure. */
 function plantedVerdict(result) {
   if (result.error) return `the planted launch did not finish: ${result.error}`;
-  const bad = result.checks.filter((c) => !c.ok).map((c) => c.label);
-  return bad.length === 1 && bad[0] === PLANTED ? null : `the planted break should fail exactly "${PLANTED}"; failed: ${bad.join('; ') || 'nothing'}`;
+  const bad = result.checks.filter((c) => !c.ok);
+  return bad.length === 1 && bad[0].label === PLANTED ? null : `the planted break should fail exactly "${PLANTED}"; failed: ${bad.map((c) => `${c.label}${c.detail ? ` (${c.detail})` : ''}`).join('; ') || 'nothing'}`;
 }
 
 async function main() {
@@ -288,8 +316,11 @@ async function main() {
     else if (argv[i] === '--keep') opts.keep = true;
     else { process.stderr.write(`real-claude-hooks: unknown argument: ${argv[i]}\n`); return 2; }
   }
-  const { failures } = verdict([await runScenario(scenario({ planted: false }), opts)], { ci: process.env.GITHUB_ACTIONS === 'true' });
-  if (process.platform === 'win32') {
+  const first = await runScenario(scenario({ planted: false }), opts);
+  const { failures } = verdict([first], { ci: process.env.GITHUB_ACTIONS === 'true' });
+  // A first launch that threw or timed out may still be running, and would share this process's environment.
+  if (first.error) failures.push('the planted break was not run: the first launch did not finish');
+  else if (process.platform === 'win32') {
     process.stdout.write('\n(planted break: one "x" is expected below)\n');
     const wrong = plantedVerdict(await runScenario(scenario({ planted: true }), { ...opts, artifactsDir: null }));
     if (wrong) failures.push(wrong);
