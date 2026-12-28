@@ -295,6 +295,21 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
   so the check ran on 0.172.0. `checkPin` refuses every review lane until the pin and the installed
   CLI agree, so no review lane runs on an unchecked version.
 
+### A comment on the lane's PR (S80 part 3, V14 item 3)
+
+A receipt may carry `pr_comment`: `{ text?, findings?: [{ title, severity, security, detail? }] }`, with
+at least one of the two. `composer/lane-pr-comment.js` posts it on the PR the app recorded for the lane;
+no field names a PR. Nothing in the app calls it yet, and no worker is told of the field yet.
+
+- A finding with `security: true` goes out as its title and severity; its `detail` goes to Blue's
+  window only (the `pr_comment` event's `security`). A text that repeats that detail is refused.
+- A text with Codex's handle is refused (hidden characters, wide forms and entities undone first).
+  Secrets are masked by LLM Guard; when it can't run, nothing is posted.
+- Every write by the app goes through `composer/app-write-gate.js`: the token's login must be an agent's;
+  the account's writes in the last hour are counted first, this gate's own added, and refused at 100 or
+  when they can't be counted; the first 403 or 429 that names a rate limit stops every app write until
+  Blue resumes them. Nothing is sent twice: an unknown outcome counts as sent.
+
 ## The dispatch server (S77)
 
 The real server, in the main process, on the same eight schemas as the stand-in. Five files in
