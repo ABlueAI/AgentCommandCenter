@@ -7,7 +7,7 @@
 //   mergeOrder(input)     AGENTS.md "Merge order": git's test-merges of one PR with main and each other
 //                         ready PR, or, when they can't run, the files both PRs change
 //   decideReady(facts)    every condition of AGENTS.md "How work flows" step 5 as one named check;
-//                         { ready, already, checks: [{ id, name, ok, why }], text }. `already` means it is
+//                         { number, head_sha, ready, already, checks: [{ id, name, ok, why }], text }. `already` means it is
 //                         no draft any more; `text` then still names what no longer holds
 //
 // A check that fails, or whose facts are missing or can't be read, means the PR stays a draft, and
@@ -15,7 +15,7 @@
 // ready is what starts Codex's review, and both gate READY TO MERGE (V14 item 4), not this step.
 //
 // The review loop is read from one fixed line (REVIEW_LINE), which the worker that ran the last review
-// puts in its "Independent review (Opus)" or "Final security check" comment, on a line of its own:
+// puts in its "Independent review (Opus)" comment, on a line of its own:
 //
 //   Review verdict: loop done on <40-digit head SHA>; open high or medium findings: 0
 //
@@ -32,17 +32,15 @@ const BASE = 'main';
 const SHA = /^[0-9a-f]{40}$/;
 const GREEN = new Set(['success', 'neutral', 'skipped']);
 const HOLD_LABELS = Object.freeze(['needs-blue', 'hold', 'waits-for-merge', 'builds-ahead']);
-// Every review a Claude session posts: the loop's, D-182's second review and the final security check. The
-// newest one speaks, so a later review with something open is never hidden by an older "loop done".
-// Read from the comment's first line of text, however it is marked up, so a newer one is never missed.
-const REVIEW_HEADING = /^[#*_>\s]*(Independent review \(Opus\)|Final security check)/i;
+// The loop's comments and D-182's second review: the newest one speaks, so a later review with something
+// open is never hidden by an older "loop done". A newer final security check can only hold the PR.
+const REVIEW_HEADING = /^[#*_>\s]*(?:Run \d+:\s*)?Independent review \(Opus\)/i;
+const SECURITY_HEADING = /^[#*_>\s]*Final security check/i;
 const REVIEW_LINE = /^Review verdict: loop done on ([0-9a-f]{40}); open high or medium findings: (\d{1,3})\s*$/gm;
-const ASK = /^\s*@ABlueAI needs Blue:/i;
-// Words in a comment of Blue's that may ask for the PR to wait. Wide on purpose: a false match leaves a
-// draft for a person to look at, a missed one would go against his word. Such a comment counts until a
-// later one of his says one of RELEASE_WORDS and none of these.
-const HOLD_WORDS = /\b(drafts?|hold(ing|s)?|held|wait(ing|s|ed)?|stop(ped|s|ping)?|paus(e|es|ed|ing)|park(ed|ing)?|later|not yet|not ready|don['\u2019]?t|do not|never|leave (it|this))\b/i;
-const RELEASE_WORDS = /\b(mark it ready|ready to go|go ahead|go on|release it)\b/i;
+const ASK = /^[#*_>\s]*@ABlueAI needs Blue:/i;
+// Blue's comments are never interpreted: once he has said anything on the PR, a person reads it, unless
+// his newest comment is nothing but one of these.
+const RELEASE = /^(?:(?:ok|okay|yes)[,.!]?\s+)?(?:go ahead|mark it ready|release it)[.!]?$/i;
 
 class Unread extends Error {}
 const need = (ok, what) => { if (!ok) throw new Unread(`${what} could not be read`); };
@@ -148,7 +146,9 @@ async function byFiles(i, others, base, gitWhy) {
  *   pr             { number, state, draft, base, branch, from_this_repo, author, head_sha, pushed_by, labels, body }
  *                  pushed_by: who pushed the latest commit
  *   ci             { sha, required: [name], runs: [{ name, status, conclusion }], statuses: [{ context, state }] }
- *   comments       every comment on the PR: [{ author, at, body, editors }]
+ *   comments       everything said on the PR, its issue comments, reviews (an approval or a "changes
+ *                  requested" with no text too) and inline comments: [{ author, at, edited_at, body, editors }].
+ *                  at: when it was posted; edited_at: its last edit, null when it was never edited
  *   same_content   SHAs of earlier heads after which only `main` was merged in, with no change beyond a
  *                  conflict (a review of one still counts, AGENTS.md "The review loop"); [] when none
  *   open_findings  how many of Codex's inline findings on the PR are neither fixed nor answered
@@ -187,20 +187,25 @@ const CHECKS = [
     if (runs.some((r) => r.status !== 'completed') || statuses.some((s) => s.state === 'pending')) return no('a check is still running');
     if (runs.some((r) => !GREEN.has(r.conclusion)) || statuses.some((s) => s.state !== 'success')) return no('a check failed');
     // A required check must have passed itself: one that was skipped proves nothing.
-    const missing = c.required.filter((n) => !runs.some((r) => r.name === n && r.conclusion === 'success') && !statuses.some((s) => s.context === n));
+    const missing = c.required.filter((n) => !runs.some((r) => r.name === n && r.conclusion === 'success'));
     return missing.length ? no('a required check has not run') : yes();
   }],
   ['review', 'the review loop', (f) => {
     need(f.pr && SHA.test(f.pr.head_sha), 'the latest head');
-    const all = comments(f).filter((c) => isAgentLogin(c.author) && REVIEW_HEADING.test(afterComments(c.body)));
-    if (!all.length) return no('no independent review is posted');
-    const last = newest(all);
-    if (!untouched(last)) return no('the latest review comment was edited by someone else, or its edit history could not be read');
-    const lines = [...last.body.replace(/\r\n/g, '\n').matchAll(REVIEW_LINE)];
-    if (lines.length !== 1) return no('the latest review comment has no single verdict line, so the loop is not known to be done');
-    const [, sha, open] = lines[0];
-    if (sha !== f.pr.head_sha && !list(f.same_content, 'what was pushed since the review').includes(sha)) return no('the latest review is for an earlier head');
-    return Number(open) === 0 ? yes() : no(`${Number(open)} high or medium finding(s) are open`);
+    const by = (heading) => comments(f).filter((c) => isAgentLogin(c.author) && heading.test(afterComments(c.body)));
+    const loop = by(REVIEW_HEADING);
+    if (!loop.length) return no('no independent review is posted');
+    const last = newest(loop);
+    const bad = verdictProblem(f, last, 'the latest review');
+    if (bad) return no(bad);
+    // A security check never stands in for the loop, but a newer one with something open holds the PR.
+    const posted = time(last.at, 'a comment\'s time');
+    const security = by(SECURITY_HEADING);
+    const newer = security.length ? newest(security) : null;
+    const held = newer && time(newer.at, 'a comment\'s time') >= posted ? verdictProblem(f, newer, 'the final security check') : null;
+    if (held) return no(held);
+    return [...loop, ...security].some((c) => c !== last && c !== newer && c.edited_at !== null && lastTouched(c) >= posted)
+      ? no('an earlier review comment was edited after the latest one was posted') : yes();
   }],
   ['findings', 'Codex\'s findings', (f) => {
     need(Number.isInteger(f.open_findings) && f.open_findings >= 0, 'how many are open');
@@ -229,7 +234,7 @@ const CHECKS = [
     need(f.pr, 'the PR');
     const labels = list(f.pr.labels, 'the labels');
     need(labels.every(isStr), 'the labels');
-    const held = HOLD_LABELS.filter((l) => labels.includes(l));
+    const held = HOLD_LABELS.filter((l) => labels.some((x) => x.toLowerCase() === l));
     return held.length ? no(`it carries ${held.join(' and ')}`) : yes();
   }],
   ['blue', 'Blue\'s word', (f) => {
@@ -237,14 +242,15 @@ const CHECKS = [
     if (f.app_hold) return no('Blue asked in Mako for it to wait');
     const all = comments(f);
     const blues = all.filter((c) => sameLogin(c.author, BLUE));
-    if (!blues.every(untouched)) return no('a comment of Blue\'s was edited by someone else, or its edit history could not be read');
-    const at = (c) => time(c.at, 'a comment\'s time');
-    const latest = (items) => items.reduce((t, c) => Math.max(t, at(c)), -Infinity);
-    const held = latest(blues.filter((c) => HOLD_WORDS.test(c.body)));
-    const released = latest(blues.filter((c) => RELEASE_WORDS.test(c.body) && !HOLD_WORDS.test(c.body)));
-    if (held > -Infinity && held >= released) return no('a comment of Blue\'s may ask for it to wait, and none since says to go on');
-    const answered = latest(blues);
-    const open = all.some((c) => isAgentLogin(c.author) && ASK.test(c.body) && at(c) >= answered);
+    if (blues.length) {
+      const last = newest(blues);
+      const posted = time(last.at, 'a comment\'s time');
+      if (blues.some((c) => c !== last && lastTouched(c) >= posted) || lastTouched(last) !== posted || !untouched(last) || !RELEASE.test(last.body.trim())) {
+        return no('Blue has commented, and his newest comment is not a plain "go ahead", so a person reads it first');
+      }
+    }
+    const answered = blues.length ? time(newest(blues).at, 'a comment\'s time') : -Infinity;
+    const open = all.some((c) => isAgentLogin(c.author) && ASK.test(afterComments(c.body)) && lastTouched(c) >= answered);
     return open ? no('a question to Blue is still open') : yes();
   }],
   ['draft', 'the draft state', (f) => {
@@ -268,7 +274,29 @@ function comments(f) {
   need(all.every((c) => c && isStr(c.author) && typeof c.body === 'string'), 'a comment');
   return all;
 }
-// Newest by its own time; of two in the same second, the later in the list.
+// When a comment last said something new: its last edit, or its posting.
+function lastTouched(c) {
+  need(c.edited_at === null || isStr(c.edited_at), 'whether a comment was edited');
+  return c.edited_at === null ? time(c.at, 'a comment\'s time') : Math.max(time(c.at, 'a comment\'s time'), time(c.edited_at, 'a comment\'s time'));
+}
+// A text without its fenced code, where a line may be only quoted.
+function unfenced(text) {
+  let fenced = false;
+  return text.split(/\r?\n/).filter((l) => {
+    if (/^\s*(```|~~~)/.test(l)) { fenced = !fenced; return false; }
+    return !fenced;
+  }).join('\n');
+}
+// Why a review comment doesn't say that nothing is open on this head, or null when it does.
+function verdictProblem(f, c, what) {
+  if (!untouched(c)) return `the comment of ${what} was edited by someone else, or its edit history could not be read`;
+  const lines = [...unfenced(c.body).matchAll(REVIEW_LINE)];
+  if (lines.length !== 1) return `the comment of ${what} has no single verdict line, so the loop is not known to be done`;
+  const [, sha, open] = lines[0];
+  if (sha !== f.pr.head_sha && !list(f.same_content, 'what was pushed since the review').includes(sha)) return `${what} is for an earlier head`;
+  return Number(open) === 0 ? null : `${Number(open)} high or medium finding(s) are open`;
+}
+// Newest by when it was posted; of two in the same second, the later in the list.
 function newest(items) {
   const at = items.map((c) => time(c.at, 'a comment\'s time'));
   return items[at.lastIndexOf(Math.max(...at))];
@@ -287,7 +315,11 @@ function decideReady(facts) {
   try { already = f.pr.draft === false; } catch { /* the draft check says so */ }
   const text = already ? (bad.length ? `already marked ready, but ${reasons}` : 'already marked ready')
     : bad.length ? `stays a draft: ${reasons}` : 'may be marked ready';
-  return { ready: !bad.length && !already, already, checks, text };
+  // Which PR and commit this is about: the caller reads both, and Blue's comments, again just before it
+  // acts, and stops on any difference.
+  let about = { number: null, head_sha: null };
+  try { about = { number: isNum(f.pr.number) ? f.pr.number : null, head_sha: SHA.test(f.pr.head_sha) ? f.pr.head_sha : null }; } catch { /* the checks say so */ }
+  return { ...about, ready: !bad.length && !already, already, checks, text };
 }
 
 module.exports = { CHECK_IDS: Object.freeze(CHECKS.map((c) => c[0])), HOLD_LABELS, mergeOrder, decideReady };

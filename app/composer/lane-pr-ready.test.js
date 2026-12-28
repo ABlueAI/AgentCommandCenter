@@ -20,9 +20,9 @@ const HEAD = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
 const MAIN = 'c'.repeat(40);
 const verdict = (sha, n) => `Review verdict: loop done on ${sha}; open high or medium findings: ${n}`;
-const review = (over) => ({ author: 'ABlueAgent', at: '2026-12-28T08:00:00Z', editors: [], body: `## Independent review (Opus), run 2 of 5\n\nNo findings.\n\n${verdict(HEAD, 0)}\n`, ...over });
-const blue = (body, over) => ({ author: 'ABlueAI', at: '2026-12-28T09:00:00Z', editors: [], body, ...over });
-const ask = (over) => ({ author: 'ABlueAgent', at: '2026-12-28T08:30:00Z', editors: [], body: '@ABlueAI needs Blue: which one?', ...over });
+const review = (over) => ({ author: 'ABlueAgent', at: '2026-12-28T08:00:00Z', edited_at: null, editors: [], body: `## Independent review (Opus), run 2 of 5\n\nNo findings.\n\n${verdict(HEAD, 0)}\n`, ...over });
+const blue = (body, over) => ({ author: 'ABlueAI', at: '2026-12-28T09:00:00Z', edited_at: null, editors: [], body, ...over });
+const ask = (over) => ({ author: 'ABlueAgent', at: '2026-12-28T08:30:00Z', edited_at: null, editors: [], body: '@ABlueAI needs Blue: which one?', ...over });
 function good() {
   return {
     login: 'ABlueAgent',
@@ -50,7 +50,7 @@ function onlyFails(id, why, change) {
 
 test('every condition holds: it may be marked ready', () => {
   const d = decideReady(good());
-  assert.deepEqual([d.ready, d.already, d.text], [true, false, 'may be marked ready']);
+  assert.deepEqual([d.ready, d.already, d.text, d.number, d.head_sha], [true, false, 'may be marked ready', 12, HEAD]);
   assert.deepEqual(d.checks.map((c) => c.id), [...CHECK_IDS]);
 });
 
@@ -82,6 +82,7 @@ const FAILS = {
     [/another head/, (f) => { f.ci.sha = OLD; }],
     [/a required check has not run/, (f) => { f.ci.required = ['App tests (Windows)', 'PowerShell tests (Windows)']; }],
     [/a required check has not run/, (f) => { f.ci.runs[0].conclusion = 'skipped'; }],
+    [/a required check has not run/, (f) => { f.ci.runs.shift(); f.ci.statuses = [{ context: 'App tests (Windows)', state: 'success' }]; }],
   ],
   review: [
     [/no independent review/, (f) => { f.comments = []; }],
@@ -89,6 +90,8 @@ const FAILS = {
     [/1 high or medium finding/, (f) => { f.comments.push(review({ at: '2026-12-28T08:20:00Z', body: `## Independent review (Opus), second review 1 of 2 (D-182)\n${verdict(HEAD, 1)}` })); }],
     [/no single verdict line/, (f) => { f.comments.push(review({ at: '2026-12-28T08:20:00Z', body: '## Final security check 1 of 2\nOne HIGH.' })); }],
     [/2 high or medium finding/, (f) => { f.comments = [review({ body: `Independent review (Opus)\n${verdict(HEAD, 2)}` })]; }],
+    [/no single verdict line/, (f) => { f.comments = [review({ body: 'Independent review (Opus)\nOne finding.' }), review({ at: '2026-12-28T08:20:00Z', body: `Final security check 1 of 2\n${verdict(HEAD, 0)}` })]; }],
+    [/no independent review/, (f) => { f.comments = [review({ body: `Final security check 1 of 2\n${verdict(HEAD, 0)}` })]; }],
     [/earlier head/, (f) => { f.comments = [review({ body: `Independent review (Opus)\n${verdict(OLD, 0)}` })]; }],
     [/no single verdict line/, (f) => { f.comments = [review({ body: '## Independent review (Opus), run 1\nNo findings.' })]; }],
     [/no single verdict line/, (f) => { f.comments = [review({ body: `Independent review (Opus)\n${verdict(HEAD, 0)}\n${verdict(HEAD, 1)}` })]; }],
@@ -96,6 +99,9 @@ const FAILS = {
     [/no single verdict line/, (f) => { f.comments.push(review({ at: '2026-12-28T08:10:00Z', body: '## Independent review (Opus), run 3 of 5\nOne finding.' })); }],
     [/no single verdict line/, (f) => { f.comments.unshift(review({ at: '2026-12-28T08:10:00Z', body: '<!-- x -->\n**Independent review (Opus), run 3**\nOne finding.' })); }],
     [/no single verdict line/, (f) => { f.comments.push(review({ body: '## Independent review (Opus), run 3 of 5\nThe same second, later in the list.' })); }],
+    [/edited after the latest one was posted/, (f) => { f.comments.unshift(review({ at: '2026-12-28T07:00:00Z', edited_at: '2026-12-28T08:30:00Z' })); }],
+    [/no single verdict line/, (f) => { f.comments = [review({ body: `Independent review (Opus)\n\`\`\`\n${verdict(HEAD, 0)}\n\`\`\`` })]; }],
+    [/no single verdict line/, (f) => { f.comments.push(review({ at: '2026-12-28T08:10:00Z', body: '## Run 3: Independent review (Opus)\nOne finding.' })); }],
     [/edited by someone else/, (f) => { f.comments = [review({ editors: ['ABlueAgent', 'someone'] })]; }],
     [/edit history could not be read/, (f) => { f.comments = [review({ editors: null })]; }],
   ],
@@ -112,18 +118,20 @@ const FAILS = {
     [/earlier head or an earlier main/, (f) => { f.merge_order.main = OLD; }],
     [/answer is not known/, (f) => { f.merge_order.state = 'odd'; }],
   ],
-  labels: ['needs-blue', 'hold', 'waits-for-merge', 'builds-ahead'].map((l) => [new RegExp(`it carries ${l}`), (f) => { f.pr.labels.push(l); }]),
+  labels: ['needs-blue', 'hold', 'waits-for-merge', 'builds-ahead'].map((l) => [new RegExp(`it carries ${l}`), (f) => { f.pr.labels.push(l === 'hold' ? 'Hold' : l); }]),
   blue: [
     [/asked in Mako for it to wait/, (f) => { f.app_hold = true; }],
     [/a question to Blue is still open/, (f) => { f.comments.push(ask()); }],
-    [/a question to Blue is still open/, (f) => { f.comments.push(blue('ok', { at: '2026-12-28T08:20:00Z' }), ask()); }],
-    [/may ask for it to wait/, (f) => { f.comments.push(blue('Keep this a draft for now')); }],
-    ...['Don\'t mark it ready', 'Don\u2019t mark it ready', 'dont', 'do not', 'Wait', 'waiting on X', 'hold', 'Holding this', 'Stop', 'stopped', 'pause it', 'paused', 'park it', 'parked',
-      'later', 'not yet', 'not ready', 'never', 'leave it', 'Leave this', 'draft', 'Go ahead, but wait for #7'].map((t) => [/may ask for it to wait/, (f) => { f.comments.push(blue(t)); }]),
-    [/may ask for it to wait/, (f) => { f.comments.push(blue('Keep this a draft'), blue('What does lane 2 do?', { at: '2026-12-28T09:30:00Z' })); }],
-    [/may ask for it to wait/, (f) => { f.comments.push(blue('Wait', { at: '2026-12-28T09:30:00Z' }), blue('go ahead')); }],
-    [/edited by someone else/, (f) => { f.comments.push(ask(), blue('Yes, go', { editors: ['ABlueAgent'] })); }],
-    [/edit history could not be read/, (f) => { f.comments.push(blue('Yes, go', { editors: null })); }],
+    [/a question to Blue is still open/, (f) => { f.comments.push(blue('go ahead', { at: '2026-12-28T08:20:00Z' }), ask({ body: '<!-- x -->\n**@ABlueAI needs Blue:** which one?' })); }],
+    ...['Don\u2019t mark it ready', 'This isn\'t ready to go', 'No go ahead from me', 'Is it OK to go ahead?', 'Go ahead?', 'Not until I\'ve looked', 'Hang on', 'Go ahead, but wait for #7', 'Nice work', '']
+      .map((t) => [/a person reads it first/, (f) => { f.comments.push(blue(t)); }]),
+    [/a person reads it first/, (f) => { f.comments.push(blue('go ahead'), blue('What does lane 2 do?', { at: '2026-12-28T09:30:00Z' })); }],
+    [/a person reads it first/, (f) => { f.comments.push(blue('What does lane 2 do?', { at: '2026-12-28T09:30:00Z' }), blue('go ahead')); }],
+    [/a person reads it first/, (f) => { f.comments.push(blue('Keep this a draft', { edited_at: '2026-12-28T10:00:00Z' }), blue('go ahead', { at: '2026-12-28T09:30:00Z' })); }],
+    [/a person reads it first/, (f) => { f.comments.push(blue('go ahead', { edited_at: '2026-12-28T10:00:00Z', editors: ['ABlueAI'] })); }],
+    [/a person reads it first/, (f) => { f.comments.push(blue('go ahead', { editors: ['ABlueAgent'] })); }],
+    [/a person reads it first/, (f) => { f.comments.push(blue('go ahead', { editors: null })); }],
+    [/whether a comment was edited could not be read/, (f) => { f.comments.push(blue('go ahead', { edited_at: undefined })); }],
   ],
 };
 test('there are failing fixtures for every check', () => {
@@ -187,11 +195,13 @@ test('a review of an earlier head counts when only main was merged in since', ()
 
 test('what may vary without holding a PR back', () => {
   for (const change of [
-    (f) => { f.comments[0].editors = ['ABlueAgent']; },
+    (f) => { f.comments[0].editors = ['ABlueAgent']; f.comments[0].edited_at = '2026-12-28T08:05:00Z'; },
     (f) => { f.comments.push(review({ at: '2026-12-28T08:20:00Z', body: '## Independent review (Opus), second review 1 of 2 (D-182)\nNo findings.\n' + verdict(HEAD, 0) })); },
     (f) => { f.pr.body = `<!-- a -->\n<!-- b -->\n${f.pr.body}`; },
-    (f) => { f.ci.required.push('legacy'); f.ci.statuses = [{ context: 'legacy', state: 'success' }]; },
-    (f) => { f.comments.push(blue('Hold this'), blue('OK, go ahead', { at: '2026-12-28T09:30:00Z' })); },
+    (f) => { f.ci.statuses = [{ context: 'legacy', state: 'success' }]; },
+    (f) => { f.comments.push(blue('Hold this'), blue('OK, go ahead.', { at: '2026-12-28T09:30:00Z' })); },
+    (f) => { f.comments.push(review({ at: '2026-12-28T08:20:00Z', body: `Final security check 1 of 2\n${verdict(HEAD, 0)}` })); },
+    (f) => { f.comments.unshift(review({ at: '2026-12-28T07:20:00Z', body: 'Final security check 1 of 2\nOne HIGH, fixed since.' })); },
     (f) => { f.merge_order.by = 'files'; },
   ]) {
     const f = good();
@@ -215,7 +225,7 @@ test('a body of many comments and no TLDR is read at once', () => {
 
 test('Blue\'s later answer closes a question; a reason never repeats what people wrote', () => {
   const f = good();
-  f.comments.push(ask(), blue('Yes, go with A'));
+  f.comments.push(ask(), blue('Yes, go ahead'));
   assert.equal(decideReady(f).ready, true);
   const g = good();
   g.comments.push(blue('hold <img src=x> PLANTED'));

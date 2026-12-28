@@ -587,17 +587,20 @@ reaches it, and its output goes to the window as `pty-data`, which nothing draws
 - `mergeOrder(input)` runs AGENTS.md's test-merges through a `git` function the caller passes in, or, when
   they can't run, compares the files both PRs change.
 - **The verdict line.** The review loop counts as done only when the newest "Independent review (Opus)"
-  or "Final security check" comment (D-182's second review included), by an agent login and edited by no one else, holds this line once, on a line of its own:
+  comment (D-182's second review included), by an agent login and edited by no one else, holds this line once, on a line of its own:
 
   `Review verdict: loop done on <40-digit head SHA>; open high or medium findings: 0`
 
-  A finding answered in the PR isn't open.
+  A finding answered in the PR isn't open. A newer "Final security check" comment must hold the line
+  too; it can only hold the PR, never stand in for the loop.
 - **The "Ready to merge" line** of the TLDR must name the latest head's commit (7 or more of its hex
   digits), which shows the TLDR was updated for it, for example "NOT READY: waiting for Codex's pass on
   1a2b3c4".
-- **Blue's word.** A comment of Blue's that holds a word such as "wait", "hold"
-  or "draft" keeps the PR a draft, until a later one of his says "go ahead", "go on", "mark it ready",
-  "ready to go" or "release it" and no such word.
+- **Blue's word** is never interpreted. Once he has said anything on the PR, it stays a draft for a person
+  to read, unless his newest comment, never edited, is nothing but "go ahead", "mark it ready" or
+  "release it" ("OK, go ahead" too). A hold he gives in Mako counts the same (`app_hold`).
+- The answer names the PR and commit it is about. The caller reads both, and Blue's comments, again just
+  before it acts, and stops on any difference.
 
 ## The stand-in server
 
