@@ -1893,11 +1893,22 @@ function fillGeneralSettings() {
   folder.id = 'makoChangeRoot';
   folder.textContent = 'Change projects folder';
   folder.onclick = () => root.click();
+  const say = document.createElement('label');
+  say.className = 'mk-check';
+  const sayBox = document.createElement('input');
+  sayBox.type = 'checkbox';
+  sayBox.id = 'makoSayNeedsYou';
+  sayBox.checked = sayNeedsYou;
+  sayBox.onchange = () => { sayNeedsYou = sayBox.checked; return savePreference('uiSayNeedsYou', sayNeedsYou, 'the spoken alert'); };
+  say.appendChild(sayBox);
+  say.appendChild(document.createTextNode(' Say one short line out loud when an agent needs you (never during quiet hours)'));
   body.appendChild(label);
   body.appendChild(folder);
+  body.appendChild(say);
   window.addEventListener('mako-shell-change', () => { pick.value = theme.value; });
 }
 function startShell(settings) {
+  sayNeedsYou = !(settings && settings.uiSayNeedsYou === false);
   storedSharkView = settings ? settings.uiSharkView : undefined;
   // shell-nav.js reports a bad stored glow in Logs; here it only falls back to Dusk's.
   storedSharkGlow = window.ccShellNav && typeof window.ccShellNav.normalizeSharkGlow === 'function' ? window.ccShellNav.normalizeSharkGlow(settings ? settings.uiSharkGlow : undefined).glow : null;
@@ -2025,6 +2036,7 @@ function brainNoteStatus(view) {
     // Only a changed state or reason redraws the stage: a heartbeat that repeats the status (one per
     // pane every 5 seconds) changes nothing on it, and the 5-second timer below moves the clocks.
     brainRefreshSoon();
+    if (blockedVoice) blockedVoice.observe(view.paneId, state, next.reason);
   }
 }
 // Which project and branch the brain tab names for a pane, from its own folder (pane-header.js
@@ -2838,6 +2850,7 @@ async function boot() {
   bindPushToTalk();
   if (s && s.ttsVoice) state.ttsVoice = s.ttsVoice;
   if (s && s.ttsSpeed) state.ttsSpeed = s.ttsSpeed;
+  if (!blockedVoice) appendLog('[voice] blocked-voice.js is missing; Mako won\'t say when an agent needs you\n');
   {
     // S10: the remembered authority level. An unknown stored value falls back to the default, visibly.
     const a = window.ccAuthorityChoice.normalizeLevel(s ? s.authority : undefined);
@@ -3224,6 +3237,7 @@ function setupSTTControls() {
     // S18: the shark listens while Blue holds Ctrl Space (Mako's own state, never a task's);
     // S81: otherwise it thinks while Blue's newest message has no reply (sharkStateApply).
     sharkListening = st === 'recording';
+    if (sharkListening && blockedVoice) blockedVoice.hush();
     sharkStateApply();
   };
   // start() and stopAndTranscribe() report their expected failures themselves; anything that
@@ -3344,9 +3358,29 @@ function setupTTSControls() {
     if (stopBtn) stopBtn.classList.toggle('hidden', st !== 'speaking' && st !== 'synthesizing' && st !== 'loading');
     if (st === 'error' && detail) appendLog('[tts] ' + detail + '\n');
     if (st === 'ready' && detail) appendLog('[tts] engine ready: ' + detail + '\n');
+    voiceInUse = st !== 'idle' && st !== 'error';
     sharkVoiceStatus(st);
   });
 }
+
+// S81 (V2, V7): when an agent is blocked on Blue, Mako says one short line, once (blocked-voice.js).
+// Whether it is blocked is the brain tab's own reading, on any tab and also while Mako is minimized.
+// Silent during quiet hours, with the Settings switch off, and for the pane Blue has the cursor in.
+let sayNeedsYou = true;
+let voiceInUse = false; // tts.js is loading, synthesizing or speaking
+const dictating = () => !!window.ccSTT && (window.ccSTT.isStarting() || window.ccSTT.isRecording());
+const blockedVoice = window.ccBlockedVoice ? window.ccBlockedVoice.createBlockedVoice({
+  read: (id) => { const p = brainInput(id); return p ? window.ccBrainStage.buildTask(p, Date.now()) : null; },
+  hasVoice: async () => !!window.ccTTS && window.ccTTS.isDownloaded(),
+  speak: (text, stillWanted) => window.ccTTS.speak(text, stillWanted),
+  stop: () => window.ccTTS.stop(),
+  isOn: () => sayNeedsYou,
+  isQuiet: () => !!(shell && shell.getState().quietSince),
+  isDictating: dictating,
+  isBusy: () => voiceInUse,
+  isLookingAt: (id) => { const t = terms.get(id); return !!t && document.hasFocus() && t.pane.contains(document.activeElement); },
+  log: (line) => appendLog(line),
+}) : null;
 
 let repoChangeGeneration = 0;
 let worktreeRefreshGeneration = 0;

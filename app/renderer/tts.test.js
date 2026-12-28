@@ -483,6 +483,21 @@ section('#858: empty text while a read plays leaves it alone; a throwing listene
     'a throwing status listener is named in the console, once');
 }
 
+section('S81: the app\'s own line (stillWanted) and the check for a downloaded voice');
+{
+  let made = 0;
+  currentGenerate = async () => { made++; return { audio: new Float32Array([0.25]), sampling_rate: 24000 }; };
+  const events = [];
+  window.ccTTS.onStatus((e) => events.push(e.state));
+  await window.ccTTS.speak('no longer needed.', () => false);
+  assert(made === 0 && events[events.length - 1] === 'idle', 'a line no longer wanted once the model is loaded is never made, and the status goes idle');
+  await window.ccTTS.speak('still needed.', () => true);
+  assert(made === 1, 'a line still wanted is spoken');
+  assert(await window.ccTTS.isDownloaded() === true, 'a loaded voice counts as downloaded');
+  currentGenerate = null;
+  window.ccTTS.onStatus(() => {});
+}
+
 // Results
 // ══════════════════════════════════════════════════════════════════════════════
 

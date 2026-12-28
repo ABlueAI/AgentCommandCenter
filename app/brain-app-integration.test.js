@@ -239,5 +239,18 @@ process.stdout.write('\nthe stage view: hide the shark (the saved view, a pick, 
   eq(V.failLog, true, 'and Logs say which setting failed');
 }
 
+process.stdout.write('\nthe spoken line when an agent is blocked on Blue, with the control room on screen (S81)\n');
+{
+  const L = (report.scenarios || {}).spokenLine || {};
+  eq(L.idleReminder, [], 'Claude\'s idle reminder on a finished pane says nothing');
+  assert(!!L.label, 'the asking pane has a name');
+  eq((L.question || []).length, 1, 'a real question is said once');
+  assert(/ has a question for you\.$/.test((L.question || [''])[0]), `and says what it is (got ${JSON.stringify(L.question)})`);
+  eq([L.quietOn, L.quiet], [true, []], 'quiet hours: nothing is said');
+  eq(L.switchAtStart, true, 'the Settings switch starts on');
+  eq(L.saves, [{ uiSayNeedsYou: false }], 'turning it off is saved');
+  eq(L.off, [], 'and then nothing is said');
+}
+
 process.stdout.write(`\nbrain-app-integration: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);
