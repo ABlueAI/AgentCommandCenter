@@ -1934,6 +1934,22 @@ gh pr create #'`, 'gh pr create'],
     [`$\\\n'\\x67h' pr merge 5`, 'gh pr merge'],
     [`echo "\${x#'"'}"; $\\\n'\\x67h' pr create #'`, 'gh pr create'],
     [`echo "\${x#'"'}"; gh p$"r" merge 5 #'`, 'gh pr merge'],
+    // Review run 9 and final security check 4 on #838 (aff776d7). A line continuation inside `$$` or
+    // before a `(` in double quotes, and an escaped backslash at a line's end, which is none.
+    [`echo $\\\n$'\\' ; gh pr merge 5 #'`, 'gh pr merge'],
+    [`echo $\\\n$'a\\'; git push origin HEAD #'`, 'git push'],
+    [`echo $(echo $\\\n$'\\' ; gh pr create #')\n)`, 'gh pr create'],
+    [`echo "$\\\n(gh pr merge 5)"`, 'gh pr merge'],
+    [`echo a\\\\\ng$\\\n"h" pr merge 5`, 'gh pr merge'],
+    // `\x{HH...}`: any number of digits, the low byte, the brace optional.
+    [`$'\\x{67}h' pr merge 5`, 'gh pr merge'],
+    [`$'\\x{67'h pr create`, 'gh pr create'],
+    [`$'g\\x{168}' pr review 5`, 'gh pr review'],
+    // Backticks: bash unescapes the text before it reads it as a script.
+    [`{ \`echo \\\\$'a\\'; gh pr merge 5 >&2 #'\`; } 2>&1`, 'gh pr merge'],
+    [`{ \`g\\\\h pr merge 5 >&2\`; } 2>&1`, 'gh pr merge'],
+    [`{ echo "\`g\\\\h pr create >&2\`"; } 2>&1`, 'gh pr create'],
+    [`{ echo \`echo \\\`git push origin HEAD >&2\\\`\`; } 2>&1`, 'git push'],
     // A `$'...'` with an escaped quote and a `)` inside a command substitution: the substitution
     // ends where bash ends it, bare, in double quotes and in a heredoc body (#838's final check).
     [`echo $(echo $'\\')'; $'\\x67h' pr create)`, 'gh pr create'],
@@ -1951,6 +1967,17 @@ gh pr create #'`, 'gh pr create'],
     `IFS=$'\\n'; x="\${y#'}"; echo $'\\t' $'a\\n'`,
     `printf %s $\\\n'a'`,
   ]) assert(guard.findGuardedCommand(cmd) === null, `#838: ${JSON.stringify(cmd)} -> not guarded`);
+  // After a wrapper, or in PowerShell, `A+=b/gh` and `a[0]=b/gh` are a program's path, not an
+  // assignment (final security check 4 on #838); as an assignment of a plain value they still are one.
+  for (const [cmd, want, tool] of [
+    ['command A+=b/gh pr merge 5 )', 'gh pr merge'],
+    ['exec a[0]=b/gh pr merge 5 )', 'gh pr merge'],
+    ['nohup A+=b/git push origin HEAD )', 'git push'],
+    ['A+=b\\gh pr merge 5', 'gh pr merge', 'ps'],
+    ['A+=b gh pr merge 5 )', 'gh pr merge'],
+    ['PATH+=:/opt/bin npm test', null],
+    ['a[0]=/tmp/x ls', null],
+  ]) assert(guard.findGuardedCommand(cmd, 0, tool || 'bash') === want, `#838: ${tool || 'bash'} ${JSON.stringify(cmd)} -> ${want}`);
   const many = (n) => `echo "\${x#'}"; ${"echo $'a\\tb'; ".repeat(n)}`;
   assert(guard.findGuardedCommand(many(6)) === null, '#838: six differing $\'...\' are read in every combination');
   assert(guard.findGuardedCommand(many(7)) === 'command scan limit', '#838: a seventh is refused as over the scan limit');

@@ -490,13 +490,26 @@ function bodySubstitutions(body, ctx) {
       found.push(body.slice(i + 2, close));
       i = close;
     } else if (c === '`') {
-      const close = body.indexOf('`', i + 1);
-      if (close === -1) { if (ctx) ctx.unbalanced = true; found.push(body.slice(i + 1)); break; }
-      found.push(body.slice(i + 1, close));
-      i = close;
+      const tick = readBacktick(body, i + 1, false);
+      if (!tick.closed && ctx) ctx.unbalanced = true;
+      found.push(...tick.texts);
+      i = tick.stop;
     }
   }
   return found;
+}
+
+// A backtick substitution, read from just after its opening backtick to the first unescaped one. Bash
+// turns `\\`, `\$` and an escaped backtick in it (and `\"` inside double quotes) into the bare character before
+// it reads the text as a script, so a `$'` or a quote in it can differ from the text as written. Both
+// texts are read when they differ (review run 9 on #838).
+function readBacktick(s, start, inQuotes) {
+  let stop = start;
+  while (stop < s.length && s[stop] !== '`') stop += s[stop] === '\\' ? 2 : 1;
+  const closed = stop < s.length;
+  const raw = s.slice(start, stop);
+  const bare = raw.replace(inQuotes ? /\\([\\$`"])/g : /\\([\\$`])/g, '$1');
+  return { stop: Math.min(stop, s.length), closed, texts: bare === raw ? [raw] : [bare, raw] };
 }
 
 // Find the index of the `)` closing a `$(` that starts at `open` (the index after `$(`).
@@ -547,7 +560,7 @@ function matchParen(s, open, ctx) {
 
 // Bash's ANSI-C quoting (`$'...'`, bash(1) "QUOTING"), read from just after `$'`. Returns the
 // decoded text and the index of the closing quote (-1 if there is none). Escapes: \a \b \e \E \f
-// \n \r \t \v \\ \' \" \?, \nnn (one to three octal digits), \xHH (one or two hex digits),
+// \n \r \t \v \\ \' \" \?, \nnn (one to three octal digits), \xHH (one or two hex digits), \x{HH...},
 // \uHHHH (one to four), \UHHHHHHHH (one to eight) and \cx (a control character). Any other
 // backslash is kept with the character after it, as bash keeps it. A decoded NUL ends the quoted part
 // (`$'gh\0x'y` is the word ghy), as bash's C strings do.
@@ -573,6 +586,13 @@ function readAnsiC(s, start) {
       const k = digits(/[0-7]/, 3, j + 1);
       text += String.fromCharCode(parseInt(body.slice(j + 1, k), 8) & 0xff);
       j = k - 1;
+      continue;
+    }
+    if (e === 'x' && body[j + 2] === '{') {
+      // `\x{HH...}`: any number of hex digits, the low byte kept; the `}` is optional, no digit is a NUL.
+      const k = digits(/[0-9A-Fa-f]/, Infinity, j + 3);
+      text += String.fromCharCode(parseInt(body.slice(Math.max(j + 3, k - 2), k) || '0', 16));
+      j = body[k] === '}' ? k : k - 1;
       continue;
     }
     const hex = { x: 2, u: 4, U: 8 }[e];
@@ -607,8 +627,16 @@ function readAnsiC(s, start) {
 // `'` of a real `$'...'` that follows it, whose `$` is then this body's last character, so the walk goes
 // on from that `$` and the real one is read too (run 7 on #838, e392318).
 const MAX_ANSI_C_CHOICES = 6;
-// A word as bash joins it: no line continuation, backslash or quote, nor the `$` of a `$"..."`.
-const dropQuoting = (t) => t.replace(/\\\r?\n/g, '').replace(/\$(?=")/g, '').replace(/[\\'"]/g, '');
+// The text with its line continuations joined; an escaped backslash at a line's end is no continuation.
+const joinLines = (t) => t.replace(/\\\\|\\\r?\n/g, (m) => (m === '\\\\' ? m : ''));
+// Words as bash joins them: no backslash or quote, nor the `$` of a `$"..."`.
+const dropQuoting = (t) => t.replace(/\$(?=")/g, '').replace(/[\\'"]/g, '');
+// The text scan of one text in each spelling: as written, as bash joins it, and as joined with every
+// line break kept (decoded text can end in a backslash before a real one).
+function scanSpellings(text, work) {
+  charge(work, 2 * text.length);
+  return [...new Set([text, dropQuoting(joinLines(text)), dropQuoting(text)])].flatMap((t) => rawScanAll(t, work));
+}
 function ansiCReadings(s, work) {
   charge(work, 2 * s.length);
   let readings = [''];
@@ -625,7 +653,7 @@ function ansiCReadings(s, work) {
     }
     const plain = s.slice(from, i);
     const written = s.slice(i + 2, end);
-    if (dropQuoting(written) === decoded) readings = readings.map((r) => r + plain + decoded);
+    if (dropQuoting(joinLines(written)) === decoded) readings = readings.map((r) => r + plain + decoded);
     else {
       if (++choices > MAX_ANSI_C_CHOICES) throw new ScanLimit("the command holds too many $'...' quotes next to a quote the guard can't read");
       readings = readings.flatMap((r) => [r + plain + decoded, r + plain + written]);
@@ -767,11 +795,10 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
           continue;
         }
         if (s[j] === '`') {
-          const close = s.indexOf('`', j + 1);
-          if (close === -1) ctx.unbalanced = true;
-          const stop = close === -1 ? s.length : close;
-          sub(s.slice(j + 1, stop));
-          j = stop;
+          const tick = readBacktick(s, j + 1, true);
+          if (!tick.closed) ctx.unbalanced = true;
+          for (const text of tick.texts) sub(text);
+          j = tick.stop;
           continue;
         }
         text += s[j];
@@ -789,12 +816,11 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
       continue;
     }
     if (c === '`') {
-      const close = s.indexOf('`', i + 1);
-      if (close === -1) ctx.unbalanced = true;
-      const stop = close === -1 ? s.length : close;
-      sub(s.slice(i + 1, stop));
+      const tick = readBacktick(s, i + 1, false);
+      if (!tick.closed) ctx.unbalanced = true;
+      for (const text of tick.texts) sub(text);
       word = (word || '') + '``';
-      i = stop;
+      i = tick.stop;
       continue;
     }
     if (c === '#' && word === null) { // comment to end of line
@@ -1431,8 +1457,21 @@ function classifySimpleCommand(words, depth, mode, work) {
     // is one word to bash but two to the splitter, so the words up to the one that closes it are read
     // as the assignment.
     const name = assignName(w);
+    const open = !name && isOpenSubscript(w);
+    // After a wrapper (`command`, `exec`, `xargs`) or in PowerShell, `A+=b/gh` and `a[0]=b/gh` are no
+    // assignment but a program's path, so such a word that names a path is read as a program too
+    // (final security check 3 on #838, aff776d7). The plain `X=v` form is read as it always was.
+    if ((open || (name && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w))) && /[\\/]/.test(w)) {
+      const before = words.slice(0, i).filter((x) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(x));
+      const asProgram = classifySimpleCommand([...before, programName(w), ...words.slice(i + 1)], depth + 1, mode, work);
+      if (asProgram) {
+        if (ALWAYS_BLOCKED.has(asProgram)) return asProgram;
+        work.pushEnv = true;
+        return pickHit([asProgram, classifySimpleCommand(words.slice(i + 1), depth + 1, mode, work)].filter(Boolean));
+      }
+    }
     if (name) { assigned.push(name); i++; continue; }
-    if (isOpenSubscript(w)) {
+    if (open) {
       const k = words.findIndex((x, n) => n > i && /\](?:\+)?=/.test(x));
       if (k !== -1 && !words.slice(i + 1, k).some((x) => x.includes(']'))) {
         assigned.push(w.slice(0, w.indexOf('[')));
@@ -1666,9 +1705,9 @@ function scanCommand(command, depth, mode, work) {
     // Bash drops a backslash-newline before it reads `${`, so the walk also reads the joined text;
     // the text as given is read too, since joining can hide an escaped backslash's own `${`.
     if (bracedExpansionHoldsQuote(script) || bracedExpansionHoldsQuote(script.replace(/\\\r?\n/g, ''))) ctx.unbalanced = true;
-    // Bash also joins a `$` and the quote after it across a line continuation (`$\<newline>'...'`), which the
-    // splitter doesn't; the text scan does (ansiCReadings).
-    if (/\$(?:\\\r?\n)+['"]/.test(script)) ctx.unbalanced = true;
+    // Bash also joins a `$` and the quote, `$` or `(` after it across a line continuation
+    // (`$\<newline>'...'`), which the splitter doesn't; the text scan does (ansiCReadings).
+    if (/\$(?:\\\r?\n)+['"$(]/.test(script)) ctx.unbalanced = true;
   }
   const hits = [];
   const split = mode === 'ps' ? splitPowerShell : splitCommands;
@@ -1681,23 +1720,18 @@ function scanCommand(command, depth, mode, work) {
   // login-dependent command, because a review or merge command may be hiding behind the quote.
   // For PowerShell, a backtick line continuation is joined first (`git `<newline>`push`).
   if (ctx.unbalanced) {
-    for (const hit of rawScanAll(mode === 'ps' ? script.replace(/`\n/g, ' ') : script, work)) hits.push(hit);
-    // Bash also joins a line continuation and drops the backslashes and quotes inside a word
-    // (`g\h`, `g""h`, `gi''t`, `mer\<newline>ge`), so the text is scanned once more without them.
-    if (mode !== 'ps') {
-      const joined = dropQuoting(script);
-      if (joined !== script) for (const hit of rawScanAll(joined, work)) hits.push(hit);
+    if (mode === 'ps') hits.push(...rawScanAll(script.replace(/`\n/g, ' '), work));
+    else {
+      // Bash also joins a line continuation and drops the backslashes and quotes inside a word
+      // (`g\h`, `g""h`, `gi''t`, `mer\<newline>ge`), so the text is scanned without them too.
+      hits.push(...scanSpellings(script, work));
       // The splitter decodes `$'...'` only where it reaches it; behind a quote it reads differently
       // from bash, it never does, so the text is scanned again in every reading of its `$'...'`
       // (ansiCReadings). Bash joins a line continuation before it reads a `$'`, so a script with one
       // is read joined as well.
-      const unbroken = script.replace(/\\\r?\n/g, '');
-      for (const text of unbroken === script ? [script] : [script, unbroken]) {
+      for (const text of new Set([script, joinLines(script)])) {
         if (!text.includes("$'")) continue;
-        for (const reading of ansiCReadings(text, work)) {
-          for (const hit of rawScanAll(reading, work)) hits.push(hit);
-          for (const hit of rawScanAll(dropQuoting(reading), work)) hits.push(hit);
-        }
+        for (const reading of ansiCReadings(text, work)) hits.push(...scanSpellings(reading, work));
       }
     }
   }
