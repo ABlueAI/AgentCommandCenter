@@ -136,7 +136,7 @@ file), `at` and `kind`:
 
 | Kind | Fields |
 |---|---|
-| `intent` | `action` (`start`, `send`, `resume`, `interrupt`), `task_id`, `lane_id`, optional `pane_id`, `provider`, `model`, `effort`, `tier`, optional `brief`, (S76) optional `session_id`, `role` and `repo`, and (S80) optional `files`: the files the lane may write, on a `start` or `resume` |
+| `intent` | `action` (`start`, `send`, `resume`, `interrupt`), `task_id`, `lane_id`, optional `pane_id`, `provider`, `model`, `effort`, `tier`, optional `brief`, (S76) optional `session_id`, `role` and `repo`, and (S80) optional `files`: the files the lane may write, with its `build_ahead_depth` and `issues`, on a `start` or `resume` |
 | `state` | optional `task_id`, `pane_id`, optional `from`, `to`, optional `reason`, and (S76) optional `session_id` |
 | `receipt` | `pane_id`, `receipt_state`, the `receipt` exactly when `ok`, a `reason` exactly when `unreadable`; (S80) `counted_failed: true` on the core's own record of a missing or unreadable report it counted as a failed turn |
 | `refusal` | `tool`, optional `pane_id`, `code`, `message` |
@@ -203,8 +203,8 @@ shows whenever a task was running or the log has a problem.
 through the dispatch core's app-only `restartRecovered`, in the same queue as `start_pane`. The plan
 went with the old run, so the row's own facts from the event log stand in for it: Pause all, the
 rail, the model rule, the sensitive paths, the running lanes' files, the 3-agent count and the build
-mode's lane limit are checked again (the lane's `after`, build-ahead depth and issue bundle are not
-on record; they were checked when it first started), and its worker is held to the files its intent
+mode's lane, build-ahead and bundle limits are checked again (the lane's `after` is not on record; it
+was checked when it first started), and its worker is held to the files its intent
 names. A lane with no files on record (started before they were kept) is refused: Drop it and plan it
 again. So is a lane that a plan made since Mako started also names. The worker's session comes back
 in a new pane that belongs to the open Composer pane; nothing is typed into it. The new pane's
@@ -223,7 +223,7 @@ Claude and Codex plug into the same six async calls (re-scout item 1): `start`, 
 or has another function, its own or inherited from its class (a `kill`, for example), so a
 half-built adapter fails at start-up. `start`
 takes `AdapterStartSpec`: `task_id`, `lane_id`, `repo`, `provider`, `model`, `effort`, `tier`, and
-(S76) optional `role` and (S80) optional `files` (kept in the event log, never sent to the launcher). S76 builds the Claude half and Codex `start`
+(S76) optional `role` and (S80) optional `files`, `build_ahead_depth` and `issues` (kept in the event log, never sent to the launcher). S76 builds the Claude half and Codex `start`
 (`app/composer/adapters.js`); S83 the Codex review lane (below).
 
 Every call with a side effect writes its intent first and does nothing if that write fails. The

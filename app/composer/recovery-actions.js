@@ -37,7 +37,7 @@
 
 const { restartDecision, resumeAllPlan, dropEvent } = require('./recovery');
 const { modelRule } = require('./dispatch-policy');
-const { schemas: { Id } } = require('./contracts');
+const { modeFacts, schemas: { Id } } = require('./contracts');
 const { sliceWhole } = require('../slice-whole');
 
 const RESTARTABLE = new Set(['not_started', 'pane_gone']);
@@ -118,7 +118,7 @@ function createRecoveryActions(deps) {
     busy.add(key);
     try {
       const spec = { task_id: row.task_id, lane_id: row.lane_id, repo: row.repo, provider: row.provider, model: row.model, effort: row.effort, tier: row.tier,
-        ...(row.role ? { role: row.role } : {}), ...(Array.isArray(row.files) ? { files: row.files } : {}) };
+        ...(row.role ? { role: row.role } : {}), ...(Array.isArray(row.files) ? { files: row.files } : {}), ...modeFacts(row) };
       const out = await r.core.restartRecovered({ caller_id: r.caller, row: spec, approval, auto });
       rows.delete(key);
       return { ok: true, pane_id: out.pane_id, plan_id: out.plan_id };

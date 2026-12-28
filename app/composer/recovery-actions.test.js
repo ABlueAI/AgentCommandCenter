@@ -163,6 +163,27 @@ async function afterCrash(lanes, during, o) {
     assert.equal(two.usedPhrase, 1);
   });
 
+  await test('a lane started further ahead, or with a bundle, than the mode now allows is not restarted', async () => {
+    const lanes = [LANE({ build_ahead_depth: 2 }), LANE({ lane_id: 'l2', files: ['docs/b.md'], issues: [10, 11] })];
+    const { two, dir } = await afterCrash(lanes);
+    assert.ok(two.records().filter((r) => r.kind === 'intent' && r.action === 'start').length === 2);
+    two.mode = 'steady';
+    for (const [id, why] of [['l1', /build/i], ['l2', /bundle/]]) {
+      const r = await two.actions.restart(at(id));
+      assert.equal(r.code, 'build_mode_limit');
+      assert.match(r.reason, why);
+    }
+    const all = await two.actions.resumeAll();
+    assert.deepEqual([all.restarted.length, all.refused.map((x) => x.code)], [0, ['build_mode_limit', 'build_mode_limit']]);
+    assert.equal(two.launches.length, 0);
+    two.mode = 'full_tilt';
+    for (const id of ['l1', 'l2']) assert.equal((await two.actions.restart(at(id))).ok, true);
+    for (const req of two.launches) assert.ok(!('build_ahead_depth' in req) && !('issues' in req), 'the launcher never gets them');
+    // The restart keeps them on record, so a second stop loses nothing.
+    const three = mako(dir);
+    three.mode = 'steady';
+    for (const id of ['l1', 'l2']) assert.equal((await three.actions.restart(at(id))).code, 'build_mode_limit');
+  });
   await test('the checks of a start run on a restart: pause, rail, build mode, running files, 3 agents, a newer plan', async () => {
     const four = ['l1', 'l2', 'l3'].map((id, i) => LANE({ lane_id: id, files: [`docs/${i}.md`] }));
     const { two } = await afterCrash(four);

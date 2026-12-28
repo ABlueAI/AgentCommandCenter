@@ -144,6 +144,21 @@ const MAX_LANES = 8; // lanes run at most 3 at a time (the agent count, S77); mo
 const MAX_FILES_PER_LANE = 50;
 const MAX_ASSUMPTIONS = 10; // the plan card's assumptions list (S80, D-161)
 
+// S95: how many levels a lane builds ahead on unmerged work (AGENTS.md "Build ahead"), and the issues
+// it bundles. The build mode decides how far each may go (build_mode_limit at start); the schema only
+// caps the shape, so a value over the mode's limit gets its named refusal. S80 (V5): kept with the
+// lane's start in the event log, so a restart after Mako itself restarted is checked for them too.
+const ModeFacts = {
+  build_ahead_depth: z.number().int().min(0).max(9).optional(),
+  issues: z.array(z.number().int().min(1).max(9999999)).max(20).optional(),
+};
+// modeFacts(x): the ones x names, copied by themselves.
+function modeFacts(x) {
+  const out = {};
+  if (Number.isInteger(x.build_ahead_depth)) out.build_ahead_depth = x.build_ahead_depth;
+  if (Array.isArray(x.issues)) out.issues = x.issues.slice();
+  return out;
+}
 const Lane = z.strictObject({
   lane_id: Id,
   does: Text(300), // what the lane does, one line
@@ -156,11 +171,7 @@ const Lane = z.strictObject({
   tier: Tier,
   context: Text(600), // what context the lane gets
   after: z.array(Id).max(MAX_LANES).optional(), // lanes it waits for (lane check: shared files)
-  // S95: how many levels this lane builds ahead on unmerged work (AGENTS.md "Build ahead"), and the
-  // issues it bundles. The build mode decides how far each may go (build_mode_limit at start);
-  // the schema only caps the shape, so a value over the mode's limit gets its named refusal.
-  build_ahead_depth: z.number().int().min(0).max(9).optional(),
-  issues: z.array(z.number().int().min(1).max(9999999)).max(20).optional(),
+  ...ModeFacts,
 });
 
 const ProposePlanInput = z.strictObject({
@@ -404,6 +415,7 @@ const EventRecord = z.discriminatedUnion('kind', [
     // S80 (V5): the files the lane may write, on a start or resume, so a lane restarted after Mako
     // itself restarted is held to the same files. Absent on older records: that lane isn't restarted.
     files: z.array(RepoPath).max(MAX_FILES_PER_LANE).optional(),
+    ...ModeFacts, // S80 (V5): kept beside `files`, for the build mode's check on a restart
   }),
   z.strictObject({
     ...EventBase,
@@ -465,6 +477,7 @@ const AdapterStartSpec = z.strictObject({
   tier: Tier,
   role: Id.optional(), // S76: a role pane; fenced roles are never resumed
   files: z.array(RepoPath).max(MAX_FILES_PER_LANE).optional(), // S80 (V5): kept in the intent, never sent to the launcher
+  ...ModeFacts, // as `files`: kept in the intent, never sent to the launcher
 });
 
 // Checks that an object answers exactly the six calls, each a function. Throws a named error
@@ -618,6 +631,7 @@ module.exports = {
   TOOLS,
   TOOL_NAMES,
   WORKER_TOOLS,
+  modeFacts,
   ASK_QUESTION_MAX,
   ASK_OPTIONS_MAX,
   parseReceiptMessage,

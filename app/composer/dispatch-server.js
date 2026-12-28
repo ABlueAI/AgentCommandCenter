@@ -403,7 +403,7 @@ function createDispatchCore(deps) {
       if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
       const startedAt = now();
       const since = watch.mark();
-      const res = await adapter.start({ task_id: plan.task_id, lane_id: lane.lane_id, repo: plan.repo, provider: lane.provider, model: lane.model, effort: lane.effort, tier: lane.tier, files: lane.files }, startOpts);
+      const res = await adapter.start({ task_id: plan.task_id, lane_id: lane.lane_id, repo: plan.repo, provider: lane.provider, model: lane.model, effort: lane.effort, tier: lane.tier, files: lane.files, ...contracts.modeFacts(lane) }, startOpts);
       approvals.delete(key); // one approval covers one lane, once
       if (lane.tier === 3) usePhrase(plan.plan_id, lane.lane_id);
       plan.started.set(lane.lane_id, res.pane_id);

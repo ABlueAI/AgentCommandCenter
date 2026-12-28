@@ -28,7 +28,7 @@
 //     the last; a report counts as the last one until a new brief.
 // Pure: no Electron, filesystem or process.
 
-const { REFUSAL_CODES } = require('./contracts');
+const { REFUSAL_CODES, modeFacts } = require('./contracts');
 
 const TRUE_STATES = Object.freeze(['not_started', 'pane_gone', 'waiting_on_you', 'resumed']);
 // The pane states that mean the task was still running when the log ends.
@@ -66,7 +66,7 @@ function foldTasks(records) {
       if (!t) {
         t = { task_id: r.task_id, lane_id: r.lane_id, pane_id: null, session_id: null, role: null,
           last_state: null, last_reason: null, last_at: r.at, dropped: false, started_at: r.at, intents: 0,
-          ever_ran: false, pane_lost: false, gone_unfinished: false, files: null, waits_on_blue: null, reported: false, failed_before: false };
+          ever_ran: false, pane_lost: false, gone_unfinished: false, files: null, build_ahead_depth: null, issues: null, waits_on_blue: null, reported: false, failed_before: false };
         tasks.set(key, t);
       }
       t.intents += 1;
@@ -78,7 +78,7 @@ function foldTasks(records) {
         Object.assign(t, { provider: r.provider, model: r.model, effort: r.effort, tier: r.tier,
           role: r.role || null, repo: r.repo || t.repo || null,
           // The files of this very start or resume, never an older one's: null when it names none.
-          files: Array.isArray(r.files) ? r.files.slice() : null, last_action: r.action, last_at: r.at, dropped: false });
+          files: Array.isArray(r.files) ? r.files.slice() : null, build_ahead_depth: null, issues: null, ...modeFacts(r), last_action: r.action, last_at: r.at, dropped: false });
         // Neither has a pane until the launch answers: a resume always runs in a new pane, and the
         // old pane (named in the intent) no longer speaks for the task.
         // It also drops any other pane id still pointing at the task (an intent that names no pane, or
@@ -241,7 +241,7 @@ function recoveryCard(readBack, livePanes, ctx) {
       task_id: t.task_id, lane_id: t.lane_id, pane_id: t.pane_id, provider: t.provider, model: t.model,
       effort: t.effort, tier: t.tier, role: t.role, last_state: t.last_state, since: t.last_at,
       session_id: t.session_id, ever_ran: t.ever_ran, repo: t.repo,
-      files: t.files, waits_on_blue: t.waits_on_blue, reported: t.reported, failed_before: t.failed_before,
+      files: t.files, ...modeFacts(t), waits_on_blue: t.waits_on_blue, reported: t.reported, failed_before: t.failed_before,
       true_state: state,
       fenced: !!(t.role && c.fencedRoles instanceof Set && c.fencedRoles.has(t.role)),
       restart: restart.ok ? { ready: true, action: restart.action } : { ready: false, code: restart.code, message: restart.message, reason: restart.reason },

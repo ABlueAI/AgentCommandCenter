@@ -40,7 +40,7 @@
 //                         for another lane, never passes it.
 
 const { sliceWhole } = require('../slice-whole');
-const { schemas, describeIssues, parseReceiptMessage, assertAdapter, REFUSAL_CODES } = require('./contracts');
+const { schemas, describeIssues, parseReceiptMessage, assertAdapter, modeFacts, REFUSAL_CODES } = require('./contracts');
 const { foldTasks, restartDecision } = require('./recovery');
 const codexReview = require('./codex-review');
 
@@ -277,7 +277,7 @@ function common(deps, provider) {
       // out again (to this very resume), and recovery leaves the named pane's records out.
       ...(t.pane_id && book.pane(t.pane_id) === t ? { pane_id: t.pane_id } : {}), provider, model: t.model, effort: t.effort, tier: t.tier,
       ...(t.session_id ? { session_id: t.session_id } : {}), ...(t.role ? { role: t.role } : {}), ...(t.repo ? { repo: t.repo } : {}),
-      ...(Array.isArray(t.files) ? { files: t.files } : {}) });
+      ...(Array.isArray(t.files) ? { files: t.files } : {}), ...modeFacts(t) });
     const next = { ...t };
     if (typeof relaunch === 'function') {
       const run = await relaunch(t);
@@ -333,9 +333,10 @@ function createClaudeAdapter(deps) {
 
   const adapter = {
     async start(spec) {
-      // The lane's files go in the event log and the task book, never into the launch request.
-      const { files, ...s } = c.parseSpec(spec);
-      const kept = files ? { files } : {};
+      // The lane's files, build-ahead depth and issues go in the event log and the task book, never
+      // into the launch request.
+      const { files, build_ahead_depth: _depth, issues: _issues, ...s } = c.parseSpec(spec); // eslint-disable-line no-unused-vars
+      const kept = { ...(files ? { files } : {}), ...modeFacts(spec) };
       const sessionId = deps.mintSessionId();
       if (!schemas.SessionId.safeParse(sessionId).success) throw new AdapterError('launcher_guard_denied', 'the minted session id is not a lower-case UUID');
       return c.once(s, async () => {
@@ -504,7 +505,7 @@ function createCodexAdapter(deps) {
         try { paused = deps.isPaused() !== false; } catch { paused = true; }
         if (paused) throw new AdapterError('paused', 'Pause all is on: the Codex review lane was not started');
         c.logOrRefuse({ kind: 'intent', action: 'start', task_id: s.task_id, lane_id: s.lane_id, provider: 'codex',
-          model: s.model, effort: s.effort, tier: s.tier, repo: s.repo, ...(s.role ? { role: s.role } : {}), ...(s.files ? { files: s.files } : {}) });
+          model: s.model, effort: s.effort, tier: s.tier, repo: s.repo, ...(s.role ? { role: s.role } : {}), ...(s.files ? { files: s.files } : {}), ...modeFacts(s) });
         const run = reviewRun(s, brief, before.state);
         const t = { ...s, pane_id: null, session_id: null, last_state: null, ever_ran: false, review: run.fields.review, worktree_before: before.state, since: iso() };
         c.book.put(t);
