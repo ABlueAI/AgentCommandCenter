@@ -73,6 +73,9 @@ process.stdout.write('\nThe conversation from the event log (V2)\n');
 
   const ok = C.conversation([ev(1, 0, { kind: 'receipt', pane_id: 'pane-1', receipt_state: 'ok', receipt: { v: 1, outcome: 'done', files_changed: ['a.js'], tests: [{ command: 'npm test', result: 'fail' }], open_questions: ['Keep the old flag?'], claims: [{ text: 'The delay is gone.', certainty: 'not_verified' }] } })]);
   assert(/done · 1 file changed · 1 test, 1 failing/.test(ok[0].text), 'a receipt shows its outcome, files and failing tests');
+  const read = (brain) => C.conversation([ev(1, 0, { kind: 'receipt', pane_id: 'pane-1', receipt_state: 'ok', receipt: { v: 1, outcome: 'done', files_changed: [], tests: [], open_questions: [], claims: [], ...(brain ? { brain } : {}) } })])[0].text;
+  assert(/a short-brief command failed$/.test(read('fallback')), 'a receipt whose worker fell back to the full brain files says so (V14 item 2)');
+  assert(!/brief/.test(read('slim')) && !/brief/.test(read()), 'and says nothing when it did not, or did not say');
   eq(ok[0].claims, [{ text: 'The delay is gone.', certainty: 'not_verified' }], 'claims keep the certainty the worker gave (V4b), never upgraded');
   eq(ok[0].questions, ['Keep the old flag?'], 'open questions are passed on');
   const ctl = C.conversation([ev(1, 0, { kind: 'message', from: 'composer', text: 'a\u001b[31mb' })]);
