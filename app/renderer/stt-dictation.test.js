@@ -53,6 +53,7 @@ async function dictation(t, { decodeError, closeError, stopMode, model, emptyAud
   const stub = 'data:text/javascript,' + encodeURIComponent(
     'export const env = { backends: { onnx: { wasm: {} } } }; ' +
     'export const pipeline = async (_task, _id, opts) => { globalThis.dictationPipelineCalls = (globalThis.dictationPipelineCalls || 0) + 1; ' +
+    '(globalThis.dictationDevices = globalThis.dictationDevices || []).push(opts && opts.device); ' +
     'if (globalThis.dictationPipelineFailDevice && opts && opts.device === globalThis.dictationPipelineFailDevice) throw new Error("fixture " + opts.device + " failure"); ' +
     'if (globalThis.dictationPipelineHold) await globalThis.dictationPipelineHold; ' +
     'if (globalThis.dictationPipelineFails) throw new Error("fixture model load failure"); globalThis.dictationLoads = (globalThis.dictationLoads || 0) + 1; return globalThis.dictationTestModel; };',
@@ -219,7 +220,7 @@ test('a speech model that fails is dropped, so the next Dictate loads it again',
   await capture.start();
   assert.equal(await capture.stt.toggle(), '');
   assert.equal(capture.statuses.at(-1).state, 'error');
-  assert.match(capture.statuses.at(-1).detail, /transcription failed: device lost \(the speech model loads again on the next try\)/);
+  assert.match(capture.statuses.at(-1).detail, /transcription failed: device lost \(the speech model loads again on the next try, on WASM until Mako restarts, because the graphics card failed\)/);
   assert.equal(logged.mock.callCount(), 1);
   assert.match(String(logged.mock.calls[0].arguments[0]), /speech model failed and was dropped/);
   assert.equal(capture.stt.getBackend(), '', 'no backend is claimed once the model is dropped');
@@ -272,7 +273,7 @@ test('a model that fails mid-run is dropped, and Try again loads it again and de
   globalThis.dictationLoads = 0;
   await capture.start();
   assert.equal(await capture.stt.toggle(), '');
-  assert.match(capture.statuses.at(-1).detail, /device lost \(the speech model loads again on the next try\)/);
+  assert.match(capture.statuses.at(-1).detail, /device lost \(the speech model loads again on the next try, on WASM until Mako restarts, because the graphics card failed\)/);
   assert.match(capture.statuses.at(-1).detail, /recording is kept in memory: press Try again/);
   assert.equal(capture.stt.hasRetry(), true);
   assert.deepEqual(await capture.stt.retryLast(), { ok: true });
@@ -305,10 +306,63 @@ test('a speech model that fails during Video Scout is dropped too', async (t) =>
   globalThis.dictationLoads = 0;
   const first = await capture.stt.transcribeVideoPcm(new Uint8Array(2), () => {});
   assert.equal(first.ok, false);
-  assert.match(first.detail, /device lost \(the speech model loads again on the next try\)/);
+  assert.match(first.detail, /device lost \(the speech model loads again on the next try, on WASM until Mako restarts, because the graphics card failed\)/);
   const second = await capture.stt.transcribeVideoPcm(new Uint8Array(2), () => {});
   assert.equal(second.ok, true);
   assert.equal(globalThis.dictationLoads, 2);
+});
+
+// Issue #1079: the bundled ONNX Runtime keeps its first WebGPU backend for the window's life, so after
+// a model that ran on WebGPU fails, a reload there would most likely reuse the lost device. Later loads
+// in this window ask for WASM only, and say so; a model that ran on WASM and failed changes nothing.
+test('after a model that ran on WebGPU fails, the next load asks for WASM only and says so', async (t) => {
+  let calls = 0;
+  const capture = await dictation(t, { model: async () => {
+    calls++;
+    if (calls === 1) throw new Error('device lost');
+    return { text: 'synthetic transcript' };
+  } });
+  t.mock.method(console, 'error', () => {});
+  globalThis.dictationDevices = [];
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), '');
+  assert.deepEqual(globalThis.dictationDevices, ['webgpu'], 'the first load ran on WebGPU');
+  assert.match(capture.statuses.at(-1).detail, /on WASM until Mako restarts, because the graphics card failed/);
+  capture.statuses.length = 0;
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), 'synthetic transcript');
+  assert.deepEqual(globalThis.dictationDevices, ['webgpu', 'wasm'], 'the reload never tries the graphics card again');
+  assert.equal(capture.stt.getBackend(), 'wasm');
+  assert.ok(capture.statuses.some((st) => /graphics card failed on an earlier run, so the speech model loads on WASM \(slower\) until Mako restarts/.test(st.detail || '')),
+    `the load says why it is on WASM (${capture.statuses.map((st) => st.detail).join(' | ')})`);
+  // A failure on WASM keeps WASM: nothing goes back to the graphics card in this window.
+  calls = 0;
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), '');
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), 'synthetic transcript');
+  assert.deepEqual(globalThis.dictationDevices, ['webgpu', 'wasm', 'wasm']);
+});
+
+test('a model that ran on WASM and fails is reloaded with WebGPU tried first, as before', async (t) => {
+  let calls = 0;
+  const capture = await dictation(t, { model: async () => {
+    calls++;
+    if (calls === 1) throw new Error('wasm run failed');
+    return { text: 'synthetic transcript' };
+  } });
+  t.mock.method(console, 'error', () => {});
+  globalThis.dictationDevices = [];
+  globalThis.dictationPipelineFailDevice = 'webgpu';
+  t.after(() => { globalThis.dictationPipelineFailDevice = undefined; });
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), '');
+  assert.match(capture.statuses.at(-1).detail, /wasm run failed \(the speech model loads again on the next try\)/);
+  globalThis.dictationPipelineFailDevice = undefined;
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), 'synthetic transcript');
+  assert.deepEqual(globalThis.dictationDevices, ['webgpu', 'wasm', 'webgpu'], 'no graphics card failure was seen, so WebGPU is tried first');
+  assert.equal(capture.stt.getBackend(), 'webgpu');
 });
 
 // Item 3f (2026-12-25): dictated words survive a speech model that can't load.

@@ -79,6 +79,13 @@ function setStatus(state, detail) {
 // a stopped read's generation can still be in flight when a newer read drops it, and a live read
 // keeps its model between chunks, so a read holds its model from the moment it takes it
 // (takeModel) until it ends (letGo), not only while one generation runs (review run 2).
+// Issue #1079: dropping the model is not enough after a driver reset on the graphics card. The
+// vendored ONNX Runtime sets up its WebGPU backend once per window and keeps it
+// (`if(t.initialized)return t.backend` in vendor/kokoro.web.js, with no handler for a lost device), so
+// a fresh load would most likely reuse the lost device and fail the same way. Once a model that ran
+// on WebGPU fails, every later load in this window uses WASM only (slower, on the processor), says
+// so, and the graphics card is tried again only after Mako restarts.
+let gpuFailed = false;
 const runsInFlight = new Map(); // model -> reads still using it
 const droppedModels = new WeakSet();
 
@@ -120,6 +127,7 @@ async function takeModel() {
 
 function dropModel(failed) {
   if (!failed || tts !== failed) return false;
+  if (activeDevice === 'webgpu') gpuFailed = true; // #1079: later loads in this window use WASM only
   tts = null;
   activeDevice = '';
   droppedModels.add(failed);
@@ -131,13 +139,16 @@ async function ensureModel() {
   if (tts) return tts;
   if (loading) return loading;
   loading = (async () => {
-    setStatus('loading', 'first run downloads the voice model (WebGPU ~326MB; WASM ~92MB)…');
+    const wasmOnly = gpuFailed;
+    setStatus('loading', wasmOnly
+      ? 'the graphics card failed on an earlier read, so the voice model loads on WASM (slower) until Mako restarts; first run downloads ~92MB…'
+      : 'first run downloads the voice model (WebGPU ~326MB; WASM ~92MB)…');
     tts = await bootstrapModel(
       (device) => {
         configureTtsRuntime(kokoroEnv);
         return KokoroTTS.from_pretrained(MODEL_ID, getKokoroModelLoadOptions(device));
       },
-      { onStatus: setStatus, onSelected: (device) => { activeDevice = device; } },
+      { onStatus: setStatus, onSelected: (device) => { activeDevice = device; }, ...(wasmOnly ? { devices: ['wasm'] } : {}) },
     );
     const options = getKokoroLoadOptions(activeDevice);
     setStatus('ready', `English · ${activeDevice}/${options.dtype}`);
@@ -245,7 +256,7 @@ async function speakOn(model, text, mine) {
     if (mine !== requestId) return;
     disposeActiveQueue();
     speaking = false;
-    setStatus('error', 'speech failed: ' + (e && e.message) + (e && e.modelDropped ? ' (the voice model loads again on the next read)' : ''));
+    setStatus('error', 'speech failed: ' + (e && e.message) + (e && e.modelDropped ? (gpuFailed ? ' (the voice model loads again on the next read, on WASM until Mako restarts, because the graphics card failed)' : ' (the voice model loads again on the next read)') : ''));
     return;
   }
   queue.end();

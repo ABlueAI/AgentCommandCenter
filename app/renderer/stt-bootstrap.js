@@ -234,7 +234,8 @@ export function createProgressReporter(report, { intervalMs = 250, now = Date.no
 export function createWhisperLoader(pipelineFn, {
   modelId = WHISPER_MODEL_ID, revision = WHISPER_MODEL_REVISION, intervalMs, now,
 } = {}) {
-  return async function loadWhisper({ onStatus, onSelected } = {}) {
+  // `devices` narrows the backends tried (issue #1079: ['wasm'] once the graphics card failed in this window).
+  return async function loadWhisper({ onStatus, onSelected, devices } = {}) {
     if (revision !== null && (typeof revision !== 'string' || !/^[0-9a-f]{40}$/.test(revision))) {
       throw new Error('Whisper model revision must be an exact Hugging Face commit hash');
     }
@@ -249,7 +250,7 @@ export function createWhisperLoader(pipelineFn, {
           progress_callback: progress,
         });
       },
-      { onStatus, onSelected, label: 'speech model' },
+      { onStatus, onSelected, label: 'speech model', ...(devices ? { devices } : {}) },
     );
   };
 }

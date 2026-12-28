@@ -78,6 +78,18 @@ function setStatus(state, detail, kept = false, log = false) { if (statusCb) try
 // A dropped pipeline's ONNX sessions hold native memory that garbage collection never frees, so it
 // is disposed through its own `dispose()`, but only once every run still going on it has settled
 // (the same fix as tts.js, after Codex's P2 on 0c005e9).
+// Issue #1079: dropping the pipeline is not enough after a driver reset on the graphics card. The
+// bundled ONNX Runtime sets up its WebGPU backend once per window and keeps it (it has no handler for
+// a lost device), so a fresh load would most likely reuse the lost device and fail the same way. Once a
+// pipeline that ran on WebGPU fails, every later load in this window uses WASM only (slower, on the
+// processor), says so, and the graphics card is tried again only after Mako restarts.
+let gpuFailed = false;
+const GPU_FAILED_LOAD = `the graphics card failed on an earlier run, so the speech model loads on WASM (slower) until Mako restarts; first use downloads ${WHISPER_DOWNLOADS.wasm}…`;
+function modelDroppedNote() {
+  return gpuFailed
+    ? ' (the speech model loads again on the next try, on WASM until Mako restarts, because the graphics card failed)'
+    : ' (the speech model loads again on the next try)';
+}
 const runsInFlight = new Map(); // pipeline -> runs still going on it
 const droppedModels = new WeakSet();
 
@@ -95,6 +107,7 @@ function releaseModel(model) {
 
 function dropModel(failed) {
   if (!failed || asr !== failed) return false;
+  if (activeDevice === 'webgpu') gpuFailed = true; // #1079: later loads in this window use WASM only
   asr = null;
   activeDevice = '';
   droppedModels.add(failed);
@@ -131,7 +144,7 @@ let loadReporter = () => {};
 // even when that load had already finished. Never dropped silently.
 let heldLoadNotice = '';
 const warmReporter = (state, detail) => {
-  if (state === 'loading' && / unavailable — using /.test(detail || '')) heldLoadNotice = detail;
+  if (state === 'loading' && (/ unavailable — using /.test(detail || '') || detail === GPU_FAILED_LOAD)) heldLoadNotice = detail;
 };
 function takeHeldLoadNotice() { const n = heldLoadNotice; heldLoadNotice = ''; return n; }
 async function ensureModel(reportStatus = setStatus) {
@@ -141,13 +154,15 @@ async function ensureModel(reportStatus = setStatus) {
   if (loading) return loading;
   const report = (...args) => loadReporter(...args);
   loading = (async () => {
-    report('loading', `first use downloads the speech model (WebGPU ${WHISPER_DOWNLOADS.webgpu}; WASM ${WHISPER_DOWNLOADS.wasm})…`);
+    const wasmOnly = gpuFailed;
+    report('loading', wasmOnly ? GPU_FAILED_LOAD : `first use downloads the speech model (WebGPU ${WHISPER_DOWNLOADS.webgpu}; WASM ${WHISPER_DOWNLOADS.wasm})…`);
     // createWhisperLoader: webgpu-then-wasm with a VISIBLE fallback status, throttled
     // download progress on both attempts, falsy-result-is-failure, and a combined
     // both-backends error. activeDevice is set only after a pipeline actually resolves.
     const model = await loadWhisper({
       onStatus: report,
       onSelected: (device) => { activeDevice = device; },
+      ...(wasmOnly ? { devices: ['wasm'] } : {}),
     });
     asr = model;
     report('loading', `model ready — Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)}`);
@@ -201,7 +216,6 @@ async function toPcm16k(blob) {
 const VIDEO_BUSY_STATUS = 'Whisper is transcribing a Video Scout clip. Try again when it finishes.';
 const MICROPHONE_STOPPED = 'the microphone stopped before dictation ended';
 const RECORDER_STOP_TIMEOUT_MS = 5_000;
-const MODEL_DROPPED_NOTE = ' (the speech model loads again on the next try)';
 
 async function start() {
   if (starting || recording || busy) return;
@@ -317,7 +331,7 @@ function failTranscription(e) {
   busy = false;
   // "No speech was recognized" would repeat on a retry, so only a model failure keeps it.
   if (e && e.message === 'No speech was recognized. Try again.') lastCapture = null;
-  let detail = describeTranscriptionError(e) + (e && e.modelDropped ? MODEL_DROPPED_NOTE : '');
+  let detail = describeTranscriptionError(e) + (e && e.modelDropped ? modelDroppedNote() : '');
   if (warmFailure && !detail.includes(warmFailure)) detail += ` (Loading the model when recording started also failed: ${warmFailure})`;
   if (lastCapture) detail += ` ${KEPT_NOTE}`;
   warmFailure = '';
@@ -396,7 +410,7 @@ async function transcribeVideoPcm(bytes, onProgress, owner = null) {
     return { ok: true, text: result.text };
   } catch (e) {
     // Same bounded wording Dictate shows, so a model that fails to load says why.
-    return { ok: false, error: 'failed', detail: describeTranscriptionError(e) + (e && e.modelDropped ? MODEL_DROPPED_NOTE : '') };
+    return { ok: false, error: 'failed', detail: describeTranscriptionError(e) + (e && e.modelDropped ? modelDroppedNote() : '') };
   } finally {
     videoBusy = false;
     videoOwner = null;

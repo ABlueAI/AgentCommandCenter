@@ -217,6 +217,7 @@ section('Fast Clear invariant: natural-speed synthesis, listening-speed playback
 // sections cannot re-stub from_pretrained. Install ONE delegating model here and let
 // each section swap `currentGenerate` on it instead.
 let currentGenerate = null;
+const loadDevices = []; // the device each stubbed load was asked for (issue #1079)
 
 {
   const kokoro = await import('./vendor/kokoro.web.js');
@@ -227,7 +228,8 @@ let currentGenerate = null;
     return { audio: new Float32Array([0.25, -0.5]), sampling_rate: 24000 };
   };
   const wasmPathsAtLoad = [];
-  kokoro.KokoroTTS.from_pretrained = async () => {
+  kokoro.KokoroTTS.from_pretrained = async (_id, opts) => {
+    loadDevices.push(opts && opts.device);
     wasmPathsAtLoad.push(kokoro.env.wasmPaths);
     return { generate: (text, opts) => currentGenerate(text, opts), model: { dispose: async () => {} } };
   };
@@ -313,6 +315,9 @@ section('#238: a synthesis failure stops live audio and discards queued speech b
       'the active chunk is paused and both URLs released by the time the error is shown');
     assert(errorReport?.detail.includes('simulated synthesis failure') && !errorReport.speaking,
       'the synthesis error is visible and the engine reports playback has stopped');
+    assert(loadDevices.join(',') === 'webgpu', `the failed model was loaded on WebGPU (loads: ${loadDevices})`);
+    assert(errorReport?.detail.includes('loads again on the next read, on WASM until Mako restarts, because the graphics card failed'),
+      `issue #1079: a model that failed on WebGPU says the next read uses WASM (${errorReport && errorReport.detail})`);
     playedElements[played].fire('ended');
     assert(playedElements.length === played + 1, 'a late ended event cannot start the discarded chunk');
   } finally {
@@ -338,7 +343,8 @@ let disposeImpl = null;
 {
   ttsKokoro = await import('./vendor/kokoro.web.js');
   ttsOriginalLoad = ttsKokoro.KokoroTTS.from_pretrained;
-  ttsKokoro.KokoroTTS.from_pretrained = async () => {
+  ttsKokoro.KokoroTTS.from_pretrained = async (_id, opts) => {
+    loadDevices.push(opts && opts.device);
     const load = ++reloads;
     return {
       generate: (text, opts) => currentGenerate(text, opts),
@@ -355,6 +361,11 @@ let disposeImpl = null;
     currentGenerate = async () => ({ audio: new Float32Array([0.1]), sampling_rate: 24000 });
     await window.ccTTS.speak('the read after a failure.');
     assert(reloads === 1, `the read after a synthesis failure loads the voice model again (loads: ${reloads})`);
+    assert(loadDevices.join(',') === 'webgpu,wasm',
+      `issue #1079: after a failure on WebGPU the reload asks for WASM only, never the graphics card (loads: ${loadDevices})`);
+    assert(events.some((e) => e.state === 'loading' && /graphics card failed on an earlier read, so the voice model loads on WASM \(slower\) until Mako restarts/.test(e.detail)),
+      'and the load says why it is on WASM');
+    assert(window.ccTTS.getBackend() === 'wasm', 'the reloaded model reports the WASM backend');
     assert(events.at(-1)?.state === 'idle' && !events.some((e) => e.state === 'error'), 'and it is read to the end');
     await window.ccTTS.speak('a second read.');
     assert(reloads === 1, 'a read that worked keeps its model: the next read loads nothing');
