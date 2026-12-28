@@ -1,0 +1,54 @@
+# S74 (b), Resume: a real Claude Code, in a pane of the real Mako, goes on with its own conversation
+# after Mako was closed and opened again, on GitHub's Windows machines (app/e2e/real-claude-resume.js).
+# Nothing is signed in and nothing is paid for: Claude Code talks to a stand-in service on the same
+# machine, with a made-up login. The version is pinned in app/e2e/real-claude/package-lock.json.
+# Its own file, so it is never one of main's required checks. Read-only token, no secret.
+name: Real Claude Code resume
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-claude-resume-${{ github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  resume:
+    name: Real Claude Code resume (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install app dependencies
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - name: Install the pinned Claude Code
+        working-directory: app/e2e/real-claude
+        timeout-minutes: 5
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Resume and Start fresh, with a real Claude Code
+        working-directory: app
+        timeout-minutes: 10
+        run: node e2e/real-claude-resume.js --artifacts e2e-artifacts
+      # Only made-up words and this run's temporary folders show on them. Kept only after a failure.
+      - name: Keep the pictures
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-claude-resume-artifacts
+          path: app/e2e-artifacts/
+          retention-days: 14
+          if-no-files-found: warn
