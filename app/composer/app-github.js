@@ -31,8 +31,8 @@
 // The count needs two listings. The events listing has the comments and PR changes, but its pushes
 // can come a day late, among today's events (measured 2026-12-28, 13:08 UTC, on this repository:
 // its 300 events held no push of that day, which had 86, and 21 of the two days before). So pushes are
-// counted from the repository's activity listing, and an old push among the events never counts as
-// having reached an hour back. That only pushes come out of order is what one day here showed; GitHub
+// counted from the repository's activity listing, and an old push on a full page of events never counts
+// as having reached an hour back. That only pushes come out of order is what one day here showed; GitHub
 // doesn't document it.
 
 const { isAgentLogin } = require('../../.github/scripts/agent-logins');
@@ -154,8 +154,9 @@ function createAppGithub(deps) {
         count += 1;
       }
       if (reached) return { count, reached: true };
-      // The whole listing was read: anything old in it, a push too, shows that it goes back an hour.
-      if (page.length < PAGE_SIZE && !more) return { count, reached: anyOld };
+      // The whole listing was read: anything old in it, a push too, shows that it goes back an hour. Not
+      // on the last page GitHub gives: its cap may have ended that one.
+      if (page.length < PAGE_SIZE && !more) return { count, reached: anyOld && n < MAX_EVENT_PAGES };
     }
     return { count, reached: false };
   }

@@ -112,6 +112,9 @@ const times = (n, f) => Array.from({ length: n }, (_, i) => f(i));
   eq((await count([], [event(1), oldPush()])).complete, true, 'a short listing, read whole, that holds an old push does reach back');
   answer = (url) => (url.includes('/activity?') ? { status: 200, body: [push(5)], headers: { Link: '<https://api.github.com/x>; rel="next"' } } : { status: 200, body: [event(61)] });
   eq((await make().countWrites()).short, [`${REPO} activity`], 'a short page that says another follows is not the whole listing');
+  eq((await count([], times(100, () => event(1)), times(100, () => event(2)), [event(3), oldPush()])).complete, false, 'a short third page, where GitHub\'s cap may have ended the listing: an old push proves nothing');
+  answer = (url) => (url.includes('/activity?') ? { status: 200, body: [] } : { status: 200, body: /[?&]page=1$/.test(url) ? [event(1), oldPush()] : [event(20), event(61)], headers: /[?&]page=1$/.test(url) ? { Link: '<https://api.github.com/x>; rel="next"' } : {} });
+  eq(await make().countWrites(), { count: 2, pushes: 0, complete: true, short: [] }, 'a short page of events that says another follows is read on');
   eq((await count([], [])).complete, false, 'no events at all: not complete');
   eq(await count(times(100, () => push(5, 'ABlueAI')), [event(61)]), { count: 0, pushes: 0, complete: false, short: [`${REPO} activity`] }, 'a full page of pushes inside the hour: not complete');
   eq(await count([push(5)], [event(61)]), { count: 1, pushes: 1, complete: true, short: [] }, 'a day with one push is a whole listing');
@@ -190,6 +193,6 @@ const times = (n, f) => Array.from({ length: n }, (_, i) => f(i));
 
   server.closeAllConnections();
   await new Promise((done) => { server.close(done); });
-  console.log(`\n${passed} passed, ${failed} failed`);
+  console.log(`\ncomposer-app-github: ${passed} passed, ${failed} failed`);
   if (failed) process.exitCode = 1;
 })().catch((err) => { console.error(err); process.exit(1); });
