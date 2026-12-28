@@ -58,8 +58,13 @@ function namesLimit(res) {
 // GitHub's answer, when a client throws it: some put the headers on `response`, and commander-read.js's
 // ReadError names a limit in its message ("rate-limited").
 const isAnswer = (r) => !!r && Number.isInteger(r.status) && r.status >= 100 && r.status < 600; // a client's own 0 is no answer
-const answerOf = (e) => (isAnswer(e)
-  ? { status: e.status, headers: e.headers || (e.response && e.response.headers) || null, message: typeof e.message === 'string' ? e.message : '' } : null);
+// A GraphQL client throws the answer's `errors`, on the error or on its `response`, some with no status.
+function answerOf(e) {
+  const errors = [e, e && e.response].map((x) => x && x.errors).find(Array.isArray);
+  const status = isAnswer(e) ? e.status : namesLimit({ errors }) ? 200 : null;
+  if (status === null) return null;
+  return { status, headers: e.headers || (e.response && e.response.headers) || null, message: typeof e.message === 'string' ? e.message : '', ...(errors ? { errors } : {}) };
+}
 const said = (e) => (isAnswer(e) ? `HTTP ${e.status}` : sliceWhole(String((e && (e.code || e.name)) || 'error'), 40));
 
 const goodState = (s) => s && typeof s === 'object' && Array.isArray(s.writes) && s.writes.every(Number.isFinite)
@@ -132,15 +137,17 @@ function createWriteGate(deps) {
     own.push(now());
     if (!save()) { own.pop(); return no('not_saved'); }
     let answer;
+    let thrown = false;
     try { answer = await timed(fn); } catch (e) {
       watchLate(e);
       answer = answerOf(e);
+      thrown = true;
       if (!answer) return no('outcome_unknown', said(e));
     }
     const over = await limited(answer);
     if (over) return over;
     if (!isAnswer(answer)) return no('outcome_unknown');
-    if (answer.status >= 200 && answer.status < 300) return { ok: true, answer };
+    if (answer.status >= 200 && answer.status < 300) return thrown ? no('outcome_unknown', `an error with HTTP ${answer.status}`, answer) : { ok: true, answer };
     // GitHub's own faults (5xx) say nothing about whether the write went in.
     if (answer.status >= 500) return no('outcome_unknown', `HTTP ${answer.status}`, answer);
     const words = sliceWhole(String(answer.message || '').replace(/\s+/g, ' ').trim(), 120);

@@ -175,7 +175,9 @@ async function main() {
 
   process.stdout.write('A rate limit\n');
   for (const [what, answer] of [['429', { status: 429 }], ['403 "secondary rate limit"', { status: 403, message: 'You have exceeded a secondary rate limit.' }], ['403 "abuse detection"', { status: 403, message: 'You have triggered an abuse detection mechanism.' }],
-    ['403 with none left', { status: 403, headers: { 'X-RateLimit-Remaining': '0' } }], ['403 with Retry-After', { status: 403, headers: new Map([['retry-after', '60']]) }], ['a 200 whose errors name it', { status: 200, errors: [{ type: 'RATE_LIMITED' }] }], ['a thrown 429', Object.assign(new Error('x'), { status: 429 })]]) {
+    ['403 with none left', { status: 403, headers: { 'X-RateLimit-Remaining': '0' } }], ['403 with Retry-After', { status: 403, headers: new Map([['retry-after', '60']]) }], ['a 200 whose errors name it', { status: 200, errors: [{ type: 'RATE_LIMITED' }] }], ['a thrown 429', Object.assign(new Error('x'), { status: 429 })],
+    ['a thrown 200 whose errors name it', Object.assign(new Error('x'), { status: 200, errors: [{ type: 'RATE_LIMITED' }] })], ['a thrown error with no status whose errors name it', Object.assign(new Error('x'), { errors: [{ type: 'RATE_LIMITED' }] })],
+    ['a thrown error whose response names it', Object.assign(new Error('x'), { response: { errors: [{ type: 'RATE_LIMITED' }] } })]]) {
     const r = rig({ state: { answer: (n) => (n === 1 ? answer : { status: 201 }) } });
     const xs = await Promise.all([r.post({ text: 'one' }), r.post({ text: 'two' })]);
     r.clock.t += 24 * 60 * 60 * 1000;
@@ -190,6 +192,10 @@ async function main() {
     assert((await r.post({ text: 'one' })).ok, 'and the same text may be asked for again');
   }
 
+  {
+    const r = rig({ state: { answer: Object.assign(new Error('x'), { status: 200, errors: [{ type: 'NOT_FOUND' }] }) } });
+    assert((await r.post({ text: 'one' })).code === 'outcome_unknown' && r.gate.stopped() === null, 'an error thrown with a 200 is not a success');
+  }
   for (const [what, at] of [['login', 'login'], ['count', 'writes']]) {
     const r = rig({ state: { [at]: Object.assign(new Error('x'), { status: 429 }) } });
     const x = await r.post({ text: 'one' });
