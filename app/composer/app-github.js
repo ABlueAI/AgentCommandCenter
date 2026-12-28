@@ -31,9 +31,11 @@
 // The count needs two listings. The events listing has the comments and PR changes, but its pushes
 // can come a day late, among today's events (measured 2026-12-28, 13:08 UTC, on this repository:
 // its 300 events held no push of that day, which had 86, and 21 of the two days before). So pushes are
-// counted from the repository's activity listing, and an old push on a full page of events never counts
-// as having reached an hour back. That only pushes come out of order is what one day here showed; GitHub
-// doesn't document it.
+// counted from the repository's activity listing. The other events come out of order too, by up to 27
+// minutes that day, so one old event proves nothing: the count ends only after a page that closes a run
+// of OLD_RUN of them, or when the whole listing was read and holds anything old. GitHub documents none of
+// this. OLD_RUN is measured: that day's events, replayed from 200 starting points at 1 to 4 times the
+// day's pace, gave no short count called complete with 5, 10 or 20 in a row; one alone gave 6.
 
 const { isAgentLogin } = require('../../.github/scripts/agent-logins');
 const { isAgentToken } = require('../agent-git-env');
@@ -45,6 +47,7 @@ const CALL_MS = 25 * 1000;
 const NET_FAULT = /^(?:E[A-Z_]{3,30}|UND_ERR_[A-Z_]{3,30}|CERT_[A-Z_]{3,30}|[A-Z_]{3,30}_CERT[A-Z_]{0,30})$/;
 const PAGE_SIZE = 100;
 const MAX_EVENT_PAGES = 3; // GitHub lists at most 300 events, and refuses a fourth page
+const OLD_RUN = 10; // this many old events in a row, pushes and the like not counted: an hour back is reached
 const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[\w.-]{1,100}$/;
 
 const REASONS = Object.freeze({
@@ -140,20 +143,20 @@ function createAppGithub(deps) {
 
   async function eventsIn(repo) {
     const seen = new Set(); // an event moves to the next page when a new one comes in between
-    let count = 0, anyOld = false;
+    let count = 0, anyOld = false, oldRun = 0; // oldRun: how many of the last events read are old, in a row
     for (let n = 1; n <= MAX_EVENT_PAGES; n++) {
       const { page, since, more } = await list(`/repos/${repo}/events?per_page=${PAGE_SIZE}&page=${n}`);
-      let reached = false;
       for (const e of page) {
         const old = timeOf(e && e.created_at) < since;
         if (typeof e.id !== 'string' || typeof e.type !== 'string') throw fail('bad_answer');
-        if (old) anyOld = true;
-        if (!isGit(e)) reached = old; // of the page's last one: they come newest first, give or take seconds
-        if (old || inActivity(e) || !byAgent(e) || seen.has(e.id)) continue;
+        if (seen.has(e.id)) continue;
         seen.add(e.id);
+        if (old) anyOld = true;
+        if (!isGit(e)) oldRun = old ? oldRun + 1 : 0;
+        if (old || inActivity(e) || !byAgent(e)) continue;
         count += 1;
       }
-      if (reached) return { count, reached: true };
+      if (oldRun >= OLD_RUN) return { count, reached: true };
       // The whole listing was read: anything old in it, a push too, shows that it goes back an hour. Not
       // on the last page GitHub gives: its cap may have ended that one.
       if (page.length < PAGE_SIZE && !more) return { count, reached: anyOld && n < MAX_EVENT_PAGES };

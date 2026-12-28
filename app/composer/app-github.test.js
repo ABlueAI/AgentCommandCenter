@@ -90,6 +90,8 @@ const times = (n, f) => Array.from({ length: n }, (_, i) => f(i));
   eq(await count([push(5), push(20, 'ABlueAgent', 'branch_creation'), push(30, 'ABlueAI', 'pr_merge'), push(70)],
     [event(1), event(2, 'PullRequestEvent'), event(3, 'IssueCommentEvent', 'chatgpt-codex-connector[bot]'), event(4, 'IssueCommentEvent', 'mako-agents[bot]'), event(61)]),
   { count: 5, pushes: 2, complete: true, short: [] }, 'both agent logins count, others and older ones do not');
+  // An hour back is reached by ten old events in a row, never by one.
+  const old10 = (from = 61) => times(10, (i) => event(from + i));
   // The real shape of 2026-12-28: old pushes among the newest events.
   const oldPush = () => event(1080, 'PushEvent');
   const oldBranch = () => event(1700, 'CreateEvent', 'ABlueAgent', { ref_type: 'branch' });
@@ -102,6 +104,19 @@ const times = (n, f) => Array.from({ length: n }, (_, i) => f(i));
   eq(await count([...times(99, () => push(5)), push(70)], [event(61)]), { count: 99, pushes: 99, complete: true, short: [] }, 'a full page of pushes that reaches an hour back is whole');
   eq(await count([push(5), push(70)], [event(4, 'PushEvent'), event(5, 'CreateEvent', 'ABlueAgent', { ref_type: 'branch' }), event(6, 'CreateEvent', 'ABlueAgent', { ref_type: 'tag' }), event(61)]),
     { count: 2, pushes: 1, complete: true, short: [] }, 'a push in both listings counts once; a new tag still counts');
+  // The other shape of that day: a label or a closed PR up to 27 minutes out of place.
+  const label = (min) => event(min, 'IssuesEvent', 'ABlueAgent', { action: 'labeled' });
+  eq(await count([push(70)], [...times(99, () => event(10)), label(61)], [...times(16, () => event(55)), ...old10()]),
+    { count: 115, pushes: 0, complete: true, short: [] }, 'a label out of place at the end of page one does not end the count: the 16 writes on page two are in it');
+  eq((await count([push(70)], [...times(91, () => event(10)), ...times(9, () => label(61))], [...times(16, () => event(55)), ...old10()])).count, 107, 'nor do nine in a row');
+  eq(await count([push(70)], [...times(90, () => event(10)), ...old10()], [event(20)]), { count: 90, pushes: 0, complete: true, short: [] }, 'ten in a row do');
+  eq(await count([push(70)], [...times(95, () => event(10)), ...times(5, () => event(61))], [...times(5, () => event(62)), ...times(95, () => event(20))], old10()),
+    { count: 190, pushes: 0, complete: true, short: [] }, 'a run that a newer event breaks starts again, also over two pages');
+  eq((await count([push(70)], [...times(95, () => event(10)), ...times(5, () => event(61))], [...times(5, () => event(62)), ...times(95, oldPush)], [event(20)])).count, 95, 'a run goes on over two pages, and old pushes in between neither add to it nor break it');
+  const five = times(5, (i) => event(61 + i));
+  eq((await count([push(70)], [...times(95, () => event(10)), ...five], [...five, ...times(95, oldPush)], [event(20)])).count, 96, 'the same five old events seen on two pages are five, not ten');
+  eq((await count([push(70)], times(100, () => event(1)), times(100, () => event(2)), [...times(91, () => event(3)), ...times(9, () => event(61))])).complete, false, 'nine old events at the end of the last page GitHub gives: not complete');
+  eq((await count([push(70)], times(100, () => event(1)), times(100, () => event(2)), [...times(90, () => event(3)), ...old10()])).complete, true, 'ten there: complete');
   const shared = event(10);
   eq(await count([push(70)], [...times(99, () => event(10)), shared], [shared, event(61)]),
     { count: 100, pushes: 0, complete: true, short: [] }, 'an event that moved to the next page counts once');
