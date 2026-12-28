@@ -104,7 +104,8 @@ const SCENARIO = {
       return shell.openExternal === record;
     });
     ctx.check('links are recorded instead of opened', recording);
-    if (!recording) { await m.close(); return; }
+    // A failed step just returns: runScenario takes the failure's picture, then closes the copy.
+    if (!recording) return;
     const links = () => m.app.evaluate(() => globalThis.makoE2eLinks.slice());
     // The links after `n` of them, once there are more or `ms` has passed.
     const linksAfter = async (n, ms) => {
@@ -121,7 +122,7 @@ const SCENARIO = {
       await m.page.click(`${SETUP}.ps-setup-off .pane-status-setup-action`, { timeout: STEP_MS });
       const on = await m.waitFor((sel) => !!document.querySelector(`${sel}.ps-setup-on`), SETUP, 'pane status on', 30000).then(() => true, () => false);
       ctx.check('pane status is on, from its own button', on, (await m.log()).split(/\r?\n/).filter((l) => /pane-status/.test(l)).slice(-4).join(' / '));
-      if (!on) { await m.close(); return; }
+      if (!on) return;
     }
     for (const [i, a] of AGENTS.entries()) {
       await m.page.click('.tab[data-tab="agents"]');
@@ -129,7 +130,7 @@ const SCENARIO = {
       const end = Date.now() + STEP_MS;
       while (calls().length <= i && Date.now() < end) await new Promise((r) => setTimeout(r, 200));
       ctx.check(`the Claude button on ${a}'s card started a pane in its folder`, calls().length === i + 1 && path.basename(calls()[i].cwd) === `alpha-${a}`, JSON.stringify(calls().map((c) => c.cwd)));
-      if (calls().length !== i + 1) { await m.close(); return; }
+      if (calls().length !== i + 1) return;
     }
 
     // ---- the brain tab: each pane's node, by its branch ----
@@ -137,7 +138,7 @@ const SCENARIO = {
     const NODES = '#makoStageField .mk-node[data-task]';
     const nodesUp = await m.waitFor((sel) => document.querySelectorAll(sel).length === 2, NODES, 'two nodes', STAGE_MS).then(() => true, () => false);
     ctx.check('both panes have a node on the stage', nodesUp);
-    if (!nodesUp) { await m.close(); return; }
+    if (!nodesUp) return;
     const CARD = '#makoBrainRight .mk-infocus';
     const card = () => m.page.evaluate((sel) => { const c = document.querySelector(sel); return c ? { state: c.getAttribute('data-state'), text: c.textContent } : null; }, CARD);
     const ids = await m.page.$$eval(NODES, (ns) => ns.map((n) => n.getAttribute('data-task')));
@@ -149,7 +150,7 @@ const SCENARIO = {
       if (a) nodeOf[a] = `${NODES}[data-task="${id}"]`;
     }
     ctx.check('a click on each node opens its card, which names its branch', AGENTS.every((a) => nodeOf[a]), JSON.stringify(nodeOf));
-    if (!AGENTS.every((a) => nodeOf[a])) { await m.close(); return; }
+    if (!AGENTS.every((a) => nodeOf[a])) return;
 
     // ---- 1. Peek ----
     const peek = () => m.page.evaluate(() => { const p = document.getElementById('makoPeek'); return p ? { read: !!p.querySelector('[data-peek="read"]'), says: p.textContent, lines: (document.getElementById('makoPeekLines') || {}).textContent || '' } : null; });
@@ -160,22 +161,26 @@ const SCENARIO = {
     ctx.check('1: Peek shows the line the pane printed', !!p && p.read && p.lines.includes(STUB_LINE), JSON.stringify(p));
     ctx.check('1: and says it only reads', !!p && /Read only: nothing is sent to it\./.test(p.says), JSON.stringify(p));
     await shot(m, 'brain-buttons-peek.png');
+    // Marked first: Read again draws a new box from a new read, so the mark is gone only if it worked.
+    await m.page.evaluate(() => document.getElementById('makoPeek').setAttribute('data-e2e-old', '1'));
     await m.page.click('#makoPeek [data-action="peekAgain"]');
+    const redrawn = await m.page.evaluate(() => { const b = document.getElementById('makoPeek'); return !!b && !b.hasAttribute('data-e2e-old'); });
     p = await peek();
-    ctx.check('1: Read again reads the pane again', !!p && p.read && p.lines.includes(STUB_LINE), JSON.stringify(p));
+    ctx.check('1: Read again reads the pane again', redrawn && !!p && p.read && p.lines.includes(STUB_LINE), JSON.stringify(p));
     await m.page.click('#makoPeek [data-action="peekHide"]');
     ctx.check('1: Hide peek takes it away', await peek() === null && await card() !== null);
 
     // ---- 2. Open PR on finished agents ----
     if (ctx.isWindows) fs.writeFileSync(`${stubLog}.end-turn`, '\n');
     else {
+      process.stdout.write('    (off Windows: this script sends "turn ended" to the page; no hook ran)\n');
       await m.app.evaluate(({ BrowserWindow }, panes) => {
         for (const paneId of panes) BrowserWindow.getAllWindows()[0].webContents.send('pane-status-view', { paneId, state: 'turn ended', reason: null });
       }, ids);
     }
     const ended = await m.waitFor((sel) => { const ns = [...document.querySelectorAll(sel)]; return ns.length === 2 && ns.every((n) => n.getAttribute('data-state') === 'ended'); }, NODES, 'both turns ended', STAGE_MS).then(() => true, () => false);
     ctx.check('2: both agents\' turns ended', ended, `${JSON.stringify(await m.page.$$eval(NODES, (ns) => ns.map((n) => n.getAttribute('data-state'))))} / hook: ${JSON.stringify(hookEvents())}`);
-    if (!ended) { await m.close(); return; }
+    if (!ended) return;
     const said = () => m.page.evaluate(() => (document.getElementById('makoStageFindStatus') || {}).textContent || '');
     const saidMatches = (re) => m.waitFor((src) => new RegExp(src).test((document.getElementById('makoStageFindStatus') || {}).textContent || ''), re.source, 'the line', 5000).then(() => true, () => false);
     const OPEN_PR = `${CARD}[data-state="finished"] [data-action="openPr"]`;
@@ -204,7 +209,7 @@ const SCENARIO = {
     const listed = await m.waitFor((sel) => document.querySelectorAll(sel).length > 0, ROWS, 'the ready list', READY_MS).then(() => true, () => false);
     ctx.check('3: the list shows the first five', listed && JSON.stringify(await rows()) === JSON.stringify(READY.slice(0, READY_SHOWN)),
       `${JSON.stringify(await rows())} / ${await m.page.evaluate(() => (document.getElementById('makoRightReady') || {}).textContent || 'no list')}`);
-    if (!listed) { await m.close(); return; }
+    if (!listed) return;
     const more = () => m.page.evaluate(() => { const b = document.getElementById('makoReadyMore'); return b ? `${b.textContent} ${b.getAttribute('aria-expanded')}` : 'no button'; });
     ctx.check('3: with a button for the rest', await more() === `Show all ${READY.length} false`, await more());
     await m.page.click('#makoReadyMore');

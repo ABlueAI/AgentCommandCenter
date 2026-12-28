@@ -62,7 +62,7 @@ const lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').spl
     };
     const ok = probe(JSON.stringify({ '/repos/o/n/pulls?state=open': [1] }));
     assert(ok.stdout.trim() === ['[1]', 'mako-e2e: no network to api.github.com', 'mako-e2e: no network to api.github.com'].join('\n'), `the named address is answered, any other is refused (${ok.stdout.trim()} ${ok.stderr.slice(0, 200)})`);
-    assert(probe('not json').status !== 0, 'a file that isn\'t JSON stops the launch');
+    assert(/MAKO_E2E_GITHUB_ANSWERS could not be read/.test(probe('not json').stderr), 'a file that isn\'t JSON stops the launch, by name');
     assert(/not a GitHub answer/.test(probe(JSON.stringify({ '/repos/o/n': {} })).stderr), 'an answer that isn\'t a list stops the launch, by name');
 
     process.stdout.write('\nthe stub claude: turn-end mode\n');
@@ -78,7 +78,7 @@ const lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').spl
       await until(() => lines(log).length > 0, 8000);
       await new Promise((r) => setTimeout(r, 600));
       const early = lines(`${log}.events.jsonl`).length;
-      if (endTurn) { fs.writeFileSync(`${log}.end-turn`, ''); await until(() => lines(`${log}.events.jsonl`).length > 0, 8000); }
+      if (endTurn) { fs.writeFileSync(`${log}.end-turn`, ''); await until(() => lines(`${log}.events.jsonl`).length > 0, 8000); await new Promise((r) => setTimeout(r, 600)); }
       child.kill();
       return early;
     };

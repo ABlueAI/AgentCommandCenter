@@ -16,7 +16,8 @@
 // microphone. Mako's own permission handler (media-permission-policy.js) still decides the request.
 //
 // It also stands in for GitHub's public API in main (below), so no scenario reaches the real one
-// (MAKO_E2E_GITHUB_PULLS: a fixture answer for one listing, when a scenario asks).
+// (MAKO_E2E_GITHUB_PULLS: a fixture answer for one listing, when a scenario asks;
+// MAKO_E2E_GITHUB_ANSWERS: the same for any listing, by its exact address).
 //
 // Nothing in app/main.js knows about this file; it is only ever loaded from the command line.
 
@@ -81,7 +82,9 @@ if (process.env.MAKO_E2E_SOFTWARE_GL === '1') app.commandLine.appendSwitch('enab
 // file is read and checked here, before Mako starts, so a broken one stops the launch.
 const answers = new Map();
 if (process.env.MAKO_E2E_GITHUB_ANSWERS) {
-  const doc = JSON.parse(fs.readFileSync(checkedFile('MAKO_E2E_GITHUB_ANSWERS'), 'utf8'));
+  let doc;
+  try { doc = JSON.parse(fs.readFileSync(checkedFile('MAKO_E2E_GITHUB_ANSWERS'), 'utf8')); }
+  catch (e) { throw new Error(`isolated-profile: MAKO_E2E_GITHUB_ANSWERS could not be read (${e.message})`); }
   for (const [key, list] of Object.entries(doc)) {
     if (!key.startsWith('/repos/') || !Array.isArray(list)) throw new Error(`isolated-profile: not a GitHub answer: ${key.slice(0, 120)}`);
     answers.set(`https://api.github.com${key}`, JSON.stringify(list));

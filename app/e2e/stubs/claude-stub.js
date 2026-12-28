@@ -5,7 +5,9 @@
 // line into the pane, and stays running like an interactive session until the pane closes it.
 // It reads nothing else and talks to no network. Only the scenarios put it on PATH.
 //
-// Two more behaviours, for S18's card-answer check (app/e2e/brain-card-answer.js):
+// A turn that ends when the scenario says so is described at the end of this file (turn-end mode, for
+// app/e2e/brain-tab-buttons.js). Two more behaviours, for S18's card-answer check
+// (app/e2e/brain-card-answer.js):
 //   * `claude --version` prints a made-up Claude Code version line and exits, without logging, so
 //     pane status's version probe (app/pane-status/pane-status-version.js) can pass in a scenario
 //     that sets pane status up. No other scenario sets it up, so no other scenario probes.
