@@ -96,9 +96,11 @@ function brainTargets(brainDir) {
 }
 
 /**
- * Compare a vault with a brain. opts: { since: 'YYYY-MM-DD' }. A note dated before `since` is out of
+ * Compare a vault with a brain. opts: { since: 'YYYY-MM-DD', only: [folder] }. `only` names folders by their path from
+ * the vault's top: no other note is checked or named (`notChecked` counts them), but paths and unique names still
+ * come from the whole vault. Loose pages in the brain folder are always checked. A note dated before `since` is out of
  * the window; an undated note is always in it (never dropped for lack of a date). Returns
- * { since, inWindow, accounted, missing, undated, unreadable, outOfWindow, olderChanged, missingNotes: [rel], olderChangedNotes: [rel] }.
+ * { since, inWindow, accounted, missing, undated, unreadable, outOfWindow, olderChanged, notChecked, missingNotes: [rel], olderChangedNotes: [rel] }.
  * `olderChangedNotes` are notes dated before the window whose file changed since its first day and
  * that nothing cites: named, but not missing, since a sync or a fresh copy changes a file's time too.
  * With the brain inside the vault (Brain/ beside Blue's notes), the pass's own notes there are its
@@ -124,9 +126,17 @@ function checkCoverage(vaultDir, brainDir, opts) {
     const base = targetKey(rel.split('/').pop());
     byName.set(base, (byName.get(base) || 0) + 1);
   }
+  const folders = ((opts && opts.only) || []).map((d) => {
+    const key = `${String(d).trim().normalize('NFC').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '').toLowerCase()}/`;
+    if (!notes.some((rel) => rel.normalize('NFC').toLowerCase().startsWith(key))) throw new Error(`no note in the folder given to --only: ${d}`);
+    return key;
+  });
+  const inBrain = (rel) => prefix !== null && (process.platform === 'win32' ? rel.toLowerCase() : rel).startsWith(prefix);
+  const checked = (rel) => !folders.length || inBrain(rel) || folders.some((key) => rel.normalize('NFC').toLowerCase().startsWith(key));
   const targets = brainTargets(brainDir);
-  const out = { since, inWindow: 0, accounted: 0, missing: 0, undated: 0, unreadable: 0, outOfWindow: 0, olderChanged: 0, missingNotes: [], olderChangedNotes: [] };
+  const out = { since, inWindow: 0, accounted: 0, missing: 0, undated: 0, unreadable: 0, outOfWindow: 0, olderChanged: 0, notChecked: 0, missingNotes: [], olderChangedNotes: [] };
   for (const rel of notes) {
+    if (!checked(rel)) { out.notChecked += 1; continue; }
     const r = F.readNoteResult(vaultDir, rel);
     const day = noteDay(rel, r.text);
     const full = targetKey(rel);

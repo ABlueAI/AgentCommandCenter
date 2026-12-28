@@ -195,15 +195,19 @@ of a date. An older note that nothing cites, but whose file changed since the wi
 window, accounted, missing, undated, unreadable, older ones left out and how many of those changed since), never a note's text, and the run
 exits 1. `--counts` and `--json` work as above.
 
-`<vault folder>` is the folder the pass sorted, never a wider one: the check prints the path of every
-note it finds missing. Which of Blue's notes the pass covers is his to say (D-142). On the whole vault it would also
-list Mako's own files under `Mako/` as missing.
+`<vault folder>` is always the vault's top, because sources and `original:` are paths from there. Add
+`--only <folder>` (its path from the vault's top; again for each further folder) for the folders the pass sorted: only
+their notes are checked and printed, and the rest are only counted. Without it the check prints the path of every
+note it finds missing in the whole vault, Mako's own files under `Mako/` too. Which of Blue's notes the pass covers is
+his to say (D-142). His own pages in the brain folder are always checked. A folder that holds no note is refused (exit 2).
+
+In a list of sources, write a path that has a comma in it as a `[[link]]`; alone, it is read whole.
 
 ## What S89 still needs after this
 
 - The pass itself over Blue's vault (on his PC, after S48 and checklist step 56), writing notes in
   this format, with the checker's counts in its PR, and the vault check's (`scripts/brain-check.js <brain folder>
-  --vault <the folder it sorted> --counts`), which must say `missing 0`.
+  --vault <vault folder> --only <each folder it sorted> --counts`), which must say `missing 0`.
 - A sample of 20 facts, each with a source and dates: `scripts/brain-sample.js --counts`, its one line with
   the seed, in the pass's PR (the checker's report covers every fact).
 - Blue's word that the topics read right (checklist step 108).

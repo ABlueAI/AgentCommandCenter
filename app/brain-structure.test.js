@@ -399,6 +399,23 @@ try {
   assert(agc.code === 0 && agc.out.includes('3 older left out, 1 of them changed since') && agc.out.includes('older, changed since 2026-09-24 (not a failure): 2026-01-06 edited.md'), 'the command lists it and still exits 0');
   const agj = JSON.parse(cli(check.main, [agedB, '--vault', aged, '--since', '2026-09-24', '--json']).out);
   assert(agj.vault.olderChanged === 1 && agj.vault.olderChangedNotes.length === 1, '--json carries it too');
+  // Review run 4 on #988: --only limits what is checked and printed; paths and unique names still come from the whole vault.
+  const only = C.checkCoverage(VAULT, full, { since: '2026-09-01', only: ['Daily'] });
+  const inDaily = F.listNotes(VAULT).filter((n) => n.startsWith('Daily/')).length;
+  assert(only.missing === 0 && only.inWindow === inDaily && only.notChecked === 29 - inDaily, 'with --only, notes cited or named by their path from the vault\'s top still count as kept, and the rest are counted as not checked');
+  const plans = C.checkCoverage(twin, tb, { since: '2026-09-24', only: ['work\\'] });
+  assert(JSON.stringify(plans.missingNotes) === JSON.stringify(['Work/Plan.md']) && plans.inWindow === 1, 'a name shared with a note outside --only still accounts for neither; only that folder\'s notes are printed');
+  const two = C.checkCoverage(twin, tb, { since: '2026-09-24', only: ['Work', 'Home'] });
+  assert(two.inWindow === 2 && two.missing === 1, '--only takes more than one folder');
+  fs.rmSync(path.join(inner, 'Brain', 'Archive', 'Boat', 'Idea.md'));
+  assert(JSON.stringify(C.checkCoverage(inner, path.join(inner, 'Brain'), { since: '2026-09-01', only: ['Daily'] }).missingNotes) === JSON.stringify(['Brain/2026-12-20 idea.md']), 'a page of Blue\'s own in the brain folder is checked whatever --only says');
+  const oc = cli(check.main, [tb, '--vault', twin, '--since', '2026-09-24', '--only', 'Work', '--only', 'Home']);
+  assert(oc.code === 1 && oc.out.includes('missing: Work/Plan.md') && !oc.out.includes('Loose.md') && oc.out.includes('3 outside --only not checked'), 'the command takes --only twice and names nothing outside those folders');
+  for (const bad of ['None', '..', '.', 'Wor']) {
+    const b = cli(check.main, [tb, '--vault', twin, '--only', bad]);
+    assert(b.code === 2 && b.out === '' && b.err.includes('no note in the folder given to --only'), `--only ${bad}, which holds no note, exits 2, never "missing 0"`);
+  }
+  assert(cli(check.main, [BRAIN, '--only', 'Daily']).code === 2 && cli(check.main, [BRAIN, '--vault', VAULT, '--only']).code === 2, '--only without --vault, or without a folder, exits 2');
   // A comma in a path, and an accent stored as one character or as two, still find their note.
   const odd = fs.mkdtempSync(path.join(tmp, 'odd-'));
   write(odd, 'Work/Boat, engine.md', 'Made-up.\n');
