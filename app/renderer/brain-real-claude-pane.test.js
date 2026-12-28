@@ -137,6 +137,7 @@ process.stdout.write('\na finished pane stays finished when Claude\'s idle remin
   reminder('grey suggested text, or half-typed words', boxed(['● Done.'], 'run the tests again'));
   reminder('a numbered list typed in the box', boxed(['● Done.'], '1. fix the bug\n  2. add a test'));
   assert(B.buildTask(pane('x', 'attention', boxed(['● Done.'], '1. fix the bug\n  2. add a test')), NOW).prompt === null, 'and it never becomes a card with answer buttons');
+  reminder('a numbered message Blue already sent, just above a short reply', boxed(['❯ 1. fix the bug', '  2. add a test', '', '● Done.', '', '✻ Baked for 3s · done 8:13 AM']));
   reminder('typed text over two rows', boxed(['● Done.'], 'one long line\n  and its second row'));
   const fr = B.buildTask(pane('f', 'attention', ended, { afterEnd: true, receiptOutcome: 'failed' }), NOW);
   eq([fr.state, fr.word], ['ended', 'Failed'], 'a turn that ended with a failed receipt still says "Failed" after the reminder');

@@ -370,12 +370,14 @@
     task.latest = latestLine(lines, p.inputAt);
     let state = mapped;
     if (mapped === 'needs' && p.status === 'attention') {
-      // Words in Claude's input box are never a menu, a numbered list typed there included.
-      task.prompt = readPrompt(Number.isInteger(p.inputAt) ? lines.slice(0, p.inputAt) : lines, { truncated: p.linesTruncated === true });
+      // With Claude's input box on screen no menu is live, so none is read: a numbered list typed in
+      // the box, or in a message Blue already sent, is never one.
+      const boxed = Number.isInteger(p.inputAt);
+      task.prompt = boxed ? null : readPrompt(lines, { truncated: p.linesTruncated === true });
       // A real question or permission prompt replaces Claude's input box with its menu, so any
       // screen without the box (a menu readPrompt refuses, a shell, nothing read) still needs
       // Blue. What is in the box doesn't matter: a grey hint, suggested text or typed words.
-      if (!task.prompt && p.afterEnd === true && Number.isInteger(p.inputAt)) {
+      if (boxed && p.afterEnd === true) {
         state = p.afterEndFrom === 'idle' ? 'idle' : 'ended';
         task.state = state; task.word = STATE_INFO[state].word;
         if (state === 'ended' && p.receiptOutcome === 'failed') { task.word = 'Failed'; task.receiptFailed = true; }
