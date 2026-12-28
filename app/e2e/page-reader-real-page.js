@@ -63,7 +63,7 @@ function readSite(url, get = https.get) {
   return new Promise((resolve) => {
     const no = (why) => resolve({ ok: false, why });
     // Like a browser it names itself, but it asks for the page as it is; one compressed anyway is unpacked.
-    const headers = { 'user-agent': 'Mozilla/5.0 (compatible; mako-e2e)', accept: 'text/html', 'accept-encoding': 'identity' };
+    const headers = { 'user-agent': 'Mozilla/5.0 (compatible; mako-e2e)', accept: 'text/html', 'accept-language': 'en-US,en;q=0.9', 'accept-encoding': 'identity' };
     const req = get(url, { family: 4, timeout: 15000, headers }, (res) => {
       const parts = [];
       let size = 0;
