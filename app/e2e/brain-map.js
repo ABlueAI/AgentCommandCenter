@@ -1,5 +1,5 @@
 'use strict';
-// Run: node app/e2e/brain-map.js [--only look|views|files|restart|edges|tab] [--artifacts <dir>] [--keep]
+// Run: node app/e2e/brain-map.js [--only look|views|files|restart|edges|tab|big] [--artifacts <dir>] [--keep]
 //
 // S98: the brain map in the real Mako. It starts the dev copy in a fresh `mako-e2e-*` profile
 // through cut-checks.js's harness, with made-up projects on disk, draws the map in Mako's own window
@@ -10,7 +10,7 @@
 // Mako's: which files are listed, what is refused, and that nothing is lost by a restart. With
 // --artifacts it writes the pictures map-1 to map-7. Every name in them is made up.
 //
-// Six parts, each with its own Mako and its own folders, so app/brain-map-app.test.js runs each on
+// Seven parts, each with its own Mako and its own folders, so app/brain-map-app.test.js runs each on
 // its own, in turn on Windows and two at a time elsewhere: `look` (flying around by mouse), `views` (wheel, Find, tasks, the shark switch), `files`
 // (what is listed, what is refused, new files, a folder with an odd name), `restart` (add, drop,
 // undo, move, swap, rename, a restart, a lost folder found again, damaged settings) and `edges` (a box
@@ -19,7 +19,8 @@
 //
 // The five draw the map in a box of their own (import mountBrainMap and give it one). A sixth, `tab`,
 // is where Blue finds it: the click on the shark in the brain tab, the way back out, a live pane's
-// ring, and the frames a second the machine draws (brain-map-open.js).
+// ring, and the frames a second the machine draws (brain-map-open.js). A seventh, `big`, is the map at
+// its largest: eight projects, each past the 3,000-file cap (row S98's "Part 2 tests").
 
 const fs = require('fs');
 const path = require('path');
@@ -106,7 +107,7 @@ const BOX = { left: '130px', top: '70px', width: '760px', height: '500px' };
 // What every part needs: the projects on disk, Mako, and hands and eyes for the map.
 function kit(ctx) {
   const helpers = require('../helper-programs.js');
-  const git = (args, cwd) => String(helpers.execFileSync(helpers.path('git'), ['-c', 'user.name=mako-e2e', '-c', 'user.email=mako-e2e@invalid', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })).trim();
+  const git = (args, cwd, input) => String(helpers.execFileSync(helpers.path('git'), ['-c', 'user.name=mako-e2e', '-c', 'user.email=mako-e2e@invalid', ...args], { cwd, encoding: 'utf8', input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] })).trim();
   const at = makeProjects(fs.realpathSync.native(ctx.paths.projects), git);
   const k = { git, at, m: null, asked: [], stateFile: path.join(ctx.userData(), 'brain-map.json') };
   ctx.writeSettings({ projectsRoot: ctx.paths.projects, authority: 'medium' });
@@ -594,7 +595,52 @@ async function tab(ctx) {
   k.quiet(); await m.close();
 }
 
-const PARTS = { files, tab, look, views, restart, edges }; // the longest first
+// ---- the map at the size row S98 names: eight projects, each past the star cap
+const BIG_KEYS = ['head', 'top', 'heart', 'fin', 'tail', 'low', 'sky', 'deep'], BIG_FILES = 3050;
+// 100 folders of 30 files and 50 at the top. The files are empty, and git gets their names in one go.
+function makeBig(at, k) {
+  const names = [...Array.from({ length: 50 }, (_, i) => `top-${i}.md`), ...Array.from({ length: BIG_FILES - 50 }, (_, i) => `part-${i % 100}/item-${i}.js`)];
+  return BIG_KEYS.map((key) => {
+    const dir = path.join(at, `big-${key}`);
+    for (let i = 0; i < 100; i++) fs.mkdirSync(path.join(dir, `part-${i}`), { recursive: true });
+    for (const n of names) fs.closeSync(fs.openSync(path.join(dir, ...n.split('/')), 'w'));
+    k.git(['init', '-q', '-b', 'main'], dir);
+    const blob = k.git(['hash-object', '-w', path.join(dir, 'top-0.md')], dir);
+    k.git(['update-index', '-z', '--index-info'], dir, names.map((n) => `100644 ${blob}\t${n}\0`).join(''));
+    return { id: `big-${key}`, dir, kind: 'git' };
+  });
+}
+async function big(ctx) {
+  const k = kit(ctx), { page } = k, CAP = 3000, dirs = makeBig(fs.realpathSync.native(ctx.paths.projects), k);
+  // The most frames a second this machine gives. Software drawing, so only the two maps are compared.
+  const pace = async () => { await page(() => window.brain.setFrameRate('max')); await k.settled(); await k.pause(1200); await page(() => { delete window.brain.page.body.dataset.fps; }); await k.until(() => !!window.brain.page.body.dataset.fps, undefined, 'a second of frames'); await k.pause(1200); return Number(await page(() => window.brain.page.body.dataset.fps)); };
+  k.seed(); await k.launch(); await k.open({ box: BOX }); await page(() => window.brain.go(null));
+  const small = [await k.count(), await pace()];
+  await page(() => window.brain.dispose());
+  ctx.writeJson(k.stateFile, { version: 1, roots: dirs, slots: Object.fromEntries(BIG_KEYS.map((key) => [key, { root: `big-${key}` }])), places: {}, names: {} });
+  const t0 = Date.now(); await k.open({ box: BOX }); const opened = Date.now() - t0;
+  const each = await page(() => window.brain.stars.filter((s) => s.kind === 'project').map((p) => [window.brain.stars.filter((s) => s.kind === 'file' && s.root === p.root).length, p.note, p.error]));
+  ctx.check('eight projects past the cap: each shows exactly 3,000 files, and says how many are left off', each.length === 8 && each.every(([n, note, error]) => n === CAP && /^50 more files are left off/.test(note) && !error), JSON.stringify(each));
+  ctx.check('each project\'s star is bigger than every star of its folders and files', await page(() => { const s = window.brain.stars, least = Math.min(...s.filter((x) => x.kind === 'project').map((x) => x.size)); return s.every((x) => x.kind === 'project' || x.size < least); }));
+  await page(() => window.brain.go(null)); const nebula = [await k.count(), await pace()];
+  await page(() => window.brain.go(window.brain.byId('slot:deep'))); const inside = await pace();
+  process.stdout.write(`    opened in ${opened} ms; frames a second at the most (${process.platform}): ${small[1]} with ${small[0]} stars, ${nebula[1]} with ${nebula[0]}, ${inside} inside one project\n`);
+  ctx.check('the full map draws at no less than a third of the small one\'s pace, in the nebula and in a project', small[1] > 0 && nebula[1] >= small[1] / 3 && inside >= small[1] / 3, JSON.stringify([small, nebula, inside]));
+  // Milliseconds of this window's own work, no drawing in it: the middle one of many, so one hiccup doesn't count.
+  const work = await page(() => {
+    const root = window.brain.page.root, sky = root.querySelector('#sky canvas'), q = root.querySelector('#q'), b = sky.getBoundingClientRect();
+    const mid = (n, fn) => Array.from({ length: n }, (_, i) => { const a = performance.now(); fn(i); return performance.now() - a; }).sort((x, y) => x - y)[n >> 1];
+    const move = mid(31, (i) => sky.dispatchEvent(new PointerEvent('pointermove', { clientX: b.left + 40 + i * 10, clientY: b.top + 150 + (i % 5) * 30, bubbles: true })));
+    const find = mid(9, (i) => { q.value = `item-${i}`; q.dispatchEvent(new Event('input')); });
+    q.value = ''; q.dispatchEvent(new Event('input')); return { move: Math.round(move * 10) / 10, find: Math.round(find * 10) / 10 };
+  });
+  ctx.check('moving the mouse and typing in Find each take less than one frame at 30 a second', work.move < 33 && work.find < 33, JSON.stringify(work));
+  await page(() => window.brain.go(null)); await k.settled(); await k.m.page.keyboard.press('/'); await k.m.page.keyboard.type('item-2949'); await k.m.page.keyboard.press('Enter');
+  ctx.check('Find reaches a file in a full project', await k.until(() => window.brain.page.root.querySelector('#file').dataset.is === 'text' && window.brain.page.root.querySelector('#file h2').textContent === 'item-2949.js', undefined, 'the file'), await page(() => window.brain.page.root.querySelector('#file').textContent.slice(0, 80)));
+  k.quiet(); await k.m.close();
+}
+
+const PARTS = { files, tab, look, views, restart, edges, big }; // the longest first
 const scenario = (name) => ({ id: `brain-map-${name}`, steps: [], title: `S98: the approved brain map in the real Mako, with made-up projects (${name})`, run: PARTS[name] });
 
 async function main() {

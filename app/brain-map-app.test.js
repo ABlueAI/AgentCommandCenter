@@ -1,7 +1,7 @@
 'use strict';
 // Run: node app/brain-map-app.test.js
 //
-// S98: the brain map in the real Mako. Starts app/e2e/brain-map.js's five parts, each a real Mako
+// S98: the brain map in the real Mako. Starts app/e2e/brain-map.js's parts, each a real Mako
 // (main, preload and page) with its own profile and made-up projects, and fails when any check in any
 // of them fails. What they check is listed in that file. Set MAKO_SHOT_DIR to a folder to get its
 // pictures.
