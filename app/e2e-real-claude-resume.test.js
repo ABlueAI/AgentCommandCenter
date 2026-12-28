@@ -60,7 +60,10 @@ async function main() {
     const events = ok.text.split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)));
     assert(events[0].type === 'message_start' && events[events.length - 1].type === 'message_stop' && events[2].delta.text === one.answer, 'a prompt gets its own answer, as a whole stream');
     await ask(url, { login: s.login, body: JSON.stringify({ model: 'm', messages: [user(one.prompt)] }) });
-    assert(s.turns.length === 1 && s.turns[0].turn === 0, 'only the prompt is counted, not the title');
+    assert(s.turns.length === 1 && s.turns[0].turn === 0 && s.problems.length === 3, 'only the prompt is counted, not the title');
+    await ask(url, { login: s.login, body: JSON.stringify({ model: 'm', tools, messages: [user('garbled')] }) });
+    assert(s.turns.length === 1 && s.problems.length === 4 && /none of this run's.*garbled/.test(s.problems[3]), 'a prompt that is none of this run\'s is on the record, with its words');
+    assert((await ask(`${s.url}/v1/messages/batches`, { login: s.login })).status === 404, 'and nothing else under /v1/messages is answered as one');
   } finally { await s.stop(); }
   assert(await ask(`${s.url}/v1/messages`, { login: s.login }).then(() => false, () => true), 'once stopped, nothing listens there');
 
@@ -74,6 +77,7 @@ async function main() {
   assert(env.ANTHROPIC_BASE_URL === 'http://127.0.0.1:1' && env.ANTHROPIC_AUTH_TOKEN === 'made-up-x', 'only the stand-in\'s');
   assert(!Object.keys(env).some((k) => /proxy/i.test(k)), 'and no proxy, so a request to this machine stays on it');
   assert(Object.keys(env).filter((k) => /^path$/i.test(k)).length === 1 && env.PATH.startsWith(`C:\\pinned${path.delimiter}`) && env.PATH.endsWith('C:\\old'), 'the pinned Claude Code comes first on the one PATH');
+  assert(env.DISABLE_AUTOUPDATER === '1' && env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC === '1' && env.CLAUDE_CODE_MAX_RETRIES === '0', 'and it neither updates itself, nor calls anything else, nor tries again');
   assert(env.KEEP === 'kept', 'everything else is left as it was');
 
   process.stdout.write('\nthe conversation files\n');
@@ -85,6 +89,12 @@ async function main() {
     fs.writeFileSync(path.join(dir, 'abc.jsonl'), '');
     fs.writeFileSync(path.join(home, '.claude', 'projects', 'loose.txt'), '');
     assert(same(e2e.conversations(home), { abc: path.join(dir, 'abc.jsonl') }), 'found by session ID, and nothing else is taken for one');
+    const line = (o) => `${JSON.stringify(o)}\n`;
+    fs.writeFileSync(path.join(dir, 'abc.jsonl'), line({ type: 'user', version: '1.2.3', message: user(one.answer) }));
+    assert(!e2e.readConversation(path.join(dir, 'abc.jsonl')).has(one.answer), 'an answer counts as saved only from the assistant');
+    fs.appendFileSync(path.join(dir, 'abc.jsonl'), `${line({ type: 'assistant', version: '1.2.3', message: assistant(one.answer) })}{"type":"assist`);
+    const read = e2e.readConversation(path.join(dir, 'abc.jsonl'));
+    assert(read.has(one.answer) && !read.has(two.answer) && same(read.versions, ['1.2.3']), 'then it does, with the version that wrote it, and a half-written last line does no harm');
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 
   process.stdout.write('\nthe planted break\n');

@@ -88,23 +88,24 @@ function streamEvents(text, model) {
 async function startService() {
   const login = `made-up-${crypto.randomBytes(16).toString('hex')}`;
   const turns = [];   // what each prompt's request held (readRequest)
-  const problems = []; // requests refused, and the stand-in's own errors
+  const problems = []; // requests refused, a turn that is none of ours, and the stand-in's own errors
   const other = [];   // what else was asked for, printed at the end of a run: a newer version may ask more
   const server = http.createServer((req, res) => {
     const chunks = [];
-    req.on('error', () => res.destroy());
+    req.on('error', () => res.destroy()); // closing Mako ends Claude Code mid-request: expected, and a missing answer fails its own check
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
       const json = (status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
       const fail = (status, type, message) => json(status, { type: 'error', error: { type, message } });
       if (req.headers.authorization !== `Bearer ${login}`) { problems.push('refused: not this run\'s login'); fail(401, 'authentication_error', 'not this run'); return; }
       const url = String(req.url).split('?')[0];
-      if (req.method !== 'POST' || !url.startsWith('/v1/messages')) { other.push(`${req.method} ${url}`); fail(404, 'not_found_error', 'the stand-in has only /v1/messages'); return; }
+      if (req.method !== 'POST' || !['/v1/messages', '/v1/messages/count_tokens'].includes(url)) { other.push(`${req.method} ${url}`); fail(404, 'not_found_error', 'the stand-in has only /v1/messages'); return; }
       if (url === '/v1/messages/count_tokens') { json(200, { input_tokens: 10 }); return; }
       let body;
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { problems.push('refused: not JSON'); fail(400, 'invalid_request_error', 'not JSON'); return; }
       const asked = readRequest(body);
       if (asked.turn >= 0) turns.push(asked);
+      else if (Array.isArray(body.tools) && body.tools.length) problems.push(`a prompt that is none of this run's: ${JSON.stringify((Array.isArray(body.messages) ? body.messages : []).slice(-1)).slice(0, 200)}`);
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       for (const e of streamEvents(asked.turn >= 0 ? TURNS[asked.turn].answer : 'Made-up title', body.model)) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
       res.end();
@@ -163,6 +164,20 @@ function conversations(home) {
   return found;
 }
 
+/** What one conversation file holds: whether an answer is saved, and the Claude Code versions that wrote it. */
+function readConversation(file) {
+  const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  const versions = new Set();
+  let saved = '';
+  for (const l of lines) {
+    let entry;
+    try { entry = JSON.parse(l); } catch { continue; } // the last line, while it is being written
+    if (entry && entry.version) versions.add(entry.version);
+    if (entry && entry.type === 'assistant') saved += JSON.stringify(entry.message);
+  }
+  return { has: (text) => saved.includes(text), versions: [...versions] };
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function scenario({ planted }) {
@@ -181,8 +196,8 @@ function scenario({ planted }) {
         for (const k of Object.keys(process.env)) delete process.env[k];
         Object.assign(process.env, env);
         await drive(ctx, service, program, planted);
-        process.stdout.write(`    the stand-in was also asked for: ${[...new Set(service.other)].join(', ') || 'nothing else'}\n`);
       } finally {
+        process.stdout.write(`    the stand-in was also asked for: ${[...new Set(service.other)].join(', ') || 'nothing else'}\n`);
         for (const k of Object.keys(process.env)) delete process.env[k];
         Object.assign(process.env, before);
         await service.stop();
@@ -219,8 +234,10 @@ async function drive(ctx, service, program, planted) {
   // Closing Mako takes it from the harness, which then has no window to photograph: so a run with a
   // failed check takes its picture here first.
   const close = async (m) => {
-    if (ctx.opts.artifactsDir && ctx.checks.some((c) => !c.ok)) {
-      try {
+    if (ctx.checks.some((c) => !c.ok)) {
+      // Mako says in Logs why a pane or the offer didn't come.
+      try { process.stdout.write(`    Mako's last Logs lines:\n${(await m.log()).split(/\r?\n/).filter(Boolean).slice(-12).map((l) => `      ${l.slice(0, 300)}\n`).join('')}`); } catch (e) { process.stdout.write(`    (Logs could not be read: ${oneLine(e)})\n`); }
+      if (ctx.opts.artifactsDir) try {
         fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
         await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, `${ctx.id}-failed.png`), timeout: 10000 });
       } catch (e) { process.stdout.write(`    (no picture of the failure: ${oneLine(e)})\n`); }
@@ -243,7 +260,15 @@ async function drive(ctx, service, program, planted) {
     await m.waitFor(() => document.querySelectorAll('#resumeHost .resume-row').length > 0, null, 'the offer', STEP_MS).catch(() => {});
     return m.page.$$eval('#resumeHost .resume-row', (ns) => ns.map((n) => n.textContent));
   };
-  const facts = () => JSON.stringify({ turns: service.turns, problems: service.problems });
+  const facts = () => JSON.stringify({ turns: service.turns, problems: service.problems, other: service.other });
+  // Closing Mako ends Claude Code at once (taskkill), so each answer must be in the conversation's file
+  // first, not only on the screen: otherwise a slow write would look like a Resume that lost it.
+  const saved = async (i, label) => {
+    const holding = () => Object.values(conversations(ctx.paths.home)).some((f) => readConversation(f).has(TURNS[i].answer));
+    const until = Date.now() + STEP_MS;
+    while (!holding() && Date.now() < until) await sleep(100);
+    return ctx.check(label, holding(), Object.keys(conversations(ctx.paths.home)).join() || 'no conversation file');
+  };
 
   // ---- 1. a conversation ----
   let m = await start();
@@ -255,14 +280,17 @@ async function drive(ctx, service, program, planted) {
   if (!up) { await close(m); return; }
   const first = await say(m, 0);
   ctx.check('1: the first prompt is answered', first, `${await screen(m)} | ${facts()}`);
+  if (!first || !await saved(0, '1: and the answer is saved in a conversation file')) { await close(m); return; }
   const id = (records()[0] || {}).sessionId;
   ctx.check('1: Claude Code keeps the conversation under the session ID Mako recorded, and no other',
     records().length === 1 && Object.keys(conversations(ctx.paths.home)).join() === id, `${id} | ${Object.keys(conversations(ctx.paths.home)).join()}`);
-  if (!first) { await close(m); return; }
+  const pinned = ctx.readJson(path.join(INSTALL, 'package.json')).dependencies['@anthropic-ai/claude-code'];
+  const file = conversations(ctx.paths.home)[id];
+  const wrote = file ? readConversation(file).versions.join() : 'no file';
+  ctx.check(`1: written by the pinned Claude Code, ${pinned}`, wrote === pinned, wrote);
   await close(m);
 
   if (planted) {
-    const file = conversations(ctx.paths.home)[id];
     if (!file) throw new Error('the planted break has no conversation file to take away');
     fs.renameSync(file, path.join(ctx.paths.root, 'taken-away.jsonl'));
   }
@@ -282,6 +310,7 @@ async function drive(ctx, service, program, planted) {
   const second = service.turns[1] || {};
   ctx.check('3: Claude Code sent it with the old prompt and its answer in front', second.turn === 1 && String(second.prompts) === '0' && String(second.answers) === '0', facts());
   ctx.check('3: in the same conversation file, with no second one', Object.keys(conversations(ctx.paths.home)).join() === id, Object.keys(conversations(ctx.paths.home)).join());
+  if (!await saved(1, '3: and the answer is saved')) { await close(m); return; }
   await close(m);
 
   // ---- 4. offered again, and Start fresh ----
@@ -297,6 +326,7 @@ async function drive(ctx, service, program, planted) {
   ctx.check('4: a prompt there is answered', await say(m, 2), `${await screen(m)} | ${facts()}`);
   const third = service.turns[2] || {};
   ctx.check('4: Claude Code sent it with nothing of the old conversation', third.turn === 2 && String(third.prompts) === '' && String(third.answers) === '', facts());
+  await saved(2, '4: and the answer is saved');
   const files = Object.keys(conversations(ctx.paths.home));
   ctx.check('4: in a conversation file of its own, beside the old one', files.length === 2 && files.includes(id), files.join());
 
@@ -327,7 +357,7 @@ async function main() {
   if (first.error) failures.push('the planted break was not run: the first launch did not finish');
   else {
     process.stdout.write('\n(planted break: one "x" is expected below)\n');
-    const wrong = plantedVerdict(await runScenario(scenario({ planted: true }), { ...opts, artifactsDir: null }));
+    const wrong = plantedVerdict(await runScenario(scenario({ planted: true }), opts));
     if (wrong) failures.push(wrong);
   }
   process.stdout.write(`\nreal Claude Code resume: ${failures.length ? 'FAIL' : 'PASS'}\n`);
@@ -342,4 +372,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { readRequest, streamEvents, startService, claudeEnv, firstRunAnswers, conversations, plantedVerdict, PLANTED, NOT_FOUND, TURNS, INSTALL };
+module.exports = { readRequest, streamEvents, startService, claudeEnv, firstRunAnswers, conversations, readConversation, plantedVerdict, PLANTED, NOT_FOUND, TURNS, INSTALL };
