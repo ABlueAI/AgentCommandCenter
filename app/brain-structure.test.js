@@ -435,10 +435,9 @@ try {
   const cmB = fs.mkdtempSync(path.join(tmp, 'commabrain-'));
   write(cmB, 'Archive/Boat/Boat.md', note({ title: 'Boat', type: 'brain-note', tier: 'archive', topic: 'Boat' }, '- [fact] Made-up (source: [[Boat, engine]]; valid_at: 2026-12-01; trust: notes)'));
   assert(C.checkCoverage(cm, cmB, { since: '2026-09-24' }).missing === 2, 'a bare link with a comma, shared by two notes, still accounts for neither');
-  // The old split took minutes at this size (its time grew with the square of the commas).
-  const took = (n) => { const s = '[[x,'.repeat(n); const t0 = process.hrtime.bigint(); C.splitSources(s); return Number(process.hrtime.bigint() - t0) / 1e6; };
-  took(20000);
-  assert(took(200000) < 1500, 'a source list of 200,000 commas and links never closed is split in one pass');
+  // A list of plain paths was slow with the first split (2.6 s for 40,000, growing with the square); links never closed are this one's own worst case.
+  const took = (s) => { const t0 = process.hrtime.bigint(); C.splitSources(s); return Number(process.hrtime.bigint() - t0) / 1e6; };
+  assert(took('a.md,'.repeat(200000)) < 1500 && took('[[x,'.repeat(200000)) < 1500, 'a source of 200,000 commas, or of 200,000 links never closed, is split in one pass');
   // A vault note that can't be read as text is still checked by name, and counted as unreadable.
   const badV = fs.mkdtempSync(path.join(tmp, 'bad-'));
   fs.writeFileSync(path.join(badV, 'Broken.md'), Buffer.from([0xff, 0xfe, 0x00]));
