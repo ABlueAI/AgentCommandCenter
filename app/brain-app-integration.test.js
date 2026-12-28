@@ -239,5 +239,17 @@ process.stdout.write('\nthe stage view: hide the shark (the saved view, a pick, 
   eq(V.failLog, true, 'and Logs say which setting failed');
 }
 
+process.stdout.write('\nthe Activity list: changes made while Blue is on the control room\n');
+{
+  const A = (report.scenarios || {}).away || {};
+  const got = A.entries || [];
+  const sent = A.sent || [];
+  assert(A.tabHidden === true, 'the brain tab was not on screen while the pane changed');
+  eq(got.map((e) => e.word), ['New', 'Working', 'Needs you', 'Working'], 'a pane opened, asked and answered while the tab was hidden: every change is listed once');
+  // Each line's time is its own change's (within half a second), not the time the tab was shown.
+  assert(sent.length === 3 && sent.every((t, i) => got[i + 1] && Math.abs(got[i + 1].at - t) < 500), `each with the time it happened (got ${JSON.stringify(got.map((e) => e.at - (sent[0] || 0)))} against ${JSON.stringify(sent.map((t) => t - sent[0]))}, shown at ${(A.shownAt || 0) - (sent[0] || 0)})`);
+  assert((A.lines || []).length === 4 && /: Working$/.test(A.lines[0]) && /: New$/.test(A.lines[3]), `and drawn newest first (got ${JSON.stringify(A.lines)})`);
+}
+
 process.stdout.write(`\nbrain-app-integration: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

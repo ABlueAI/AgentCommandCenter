@@ -1631,11 +1631,57 @@ function await_(...fns) { steps.push(...fns); }
     byId(hostA, 'makoStagePause').click();
     const t3 = new Date(2026, 11, 25, 15, 8).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     eq(activity().all((n) => n.className === 'mk-activity-item')[0].textContent, `${t3} · Build S18: Working`, 'after Resume, the change made while paused is there, with the time it happened');
-    // Real size: a long day keeps the last 50 and shows 8, and says how many are not shown.
-    for (let i = 0; i < 60; i++) { at += MIN; sA.update([pa('p1', i % 2 ? 'working' : 'turn ended', { title: 'Build S18' }), pa('p3', 'working', { title: 'New lane' })]); }
-    eq(sA.state().activity.length, B.ACTIVITY_KEPT, 'at most 50 changes are kept');
-    eq(activity().all((n) => n.className === 'mk-activity-item').length, B.ACTIVITY_SHOWN, 'and 8 are shown');
-    assert(/and 42 earlier changes \(the last 50 are kept until Mako restarts\)\.$/.test(activity().textContent), 'the rest are counted, never silently dropped');
+    // Real size: a long day keeps the last 200 and shows 8, with the rest one click away.
+    for (let i = 0; i < 210; i++) { at += MIN; sA.update([pa('p1', i % 2 ? 'working' : 'turn ended', { title: 'Build S18' }), pa('p3', 'working', { title: 'New lane' })]); }
+    eq([B.ACTIVITY_KEPT, sA.state().activity.length], [200, 200], 'at most 200 changes are kept');
+    const lines = () => activity().all((n) => n.className === 'mk-activity-item').length;
+    eq(lines(), B.ACTIVITY_SHOWN, 'and 8 are shown');
+    eq(byId(hostA, 'makoActivityMore').textContent, 'Show all 200', 'the rest are counted on the button, never silently dropped');
+    byId(hostA, 'makoActivityMore').click();
+    eq([lines(), byId(hostA, 'makoActivityMore').textContent, byId(hostA, 'makoActivityMore').attrs['aria-expanded']], [200, 'Show fewer', 'true'], 'a click lists every kept change');
+    assert(/at most the last 200/.test(byId(hostA, 'makoActivityNote').textContent), 'and says how many are kept');
+    at += MIN;
+    sA.update([pa('p1', 'working', { title: 'Build S18' }), pa('p3', 'working', { title: 'New lane' })]);
+    eq(lines(), 200, 'the open list stays open over a redraw');
+    byId(hostA, 'makoActivityMore').click();
+    eq(lines(), B.ACTIVITY_SHOWN, 'and a second click folds it');
+
+    // Worker B's last look on b6998ee: the brain tab was hidden, and every change took the time of
+    // Blue's return, with the ones in between missing. noteActivity records each as it happens.
+    let away = new Date(2026, 11, 25, 14, 0).getTime();
+    const hostB = new Node('div');
+    const sB = B.createBrainStage({ doc, host: hostB, now: () => away, inFocus: F, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+    const pb = (status, extra) => pane('w', status, Object.assign({ title: 'Fix #935', statusSince: away, lastOutputAt: away }, extra));
+    sB.noteActivity([]); // Mako starts on the control room, with no pane
+    away += MIN; const opened = away; sB.noteActivity([pb('working')]);
+    away += 4 * MIN; const asked = away; sB.noteActivity([pb('attention')]);
+    away += 5 * MIN; const answered = away; sB.noteActivity([pb('working')]);
+    eq(sB.state().tasks, [], 'recording a change draws nothing on the stage');
+    away += 50 * MIN; sB.update([pb('working')]);
+    eq(sB.state().activity.map((x) => [x.word, x.at]), [['New, Working', opened], ['Needs you', asked], ['Working', answered]], 'tab hidden, asked and answered, tab shown: each change is there with its own time, once');
+    away += MIN; const closedAt = away; sB.noteActivity([]); away += MIN; sB.update([]); away += MIN; sB.noteActivity([]);
+    eq(sB.state().activity.slice(3).map((x) => [x.word, x.at]), [['Closed', closedAt]], 'a pane closed while the tab is hidden is one "Closed" line at its own time');
+    // A silence stall found late goes in at its own time, not after newer lines.
+    away += MIN; const silentFrom = away; sB.noteActivity([pb('working')]);
+    away += 22 * MIN; sB.noteActivity([pb('working', { lastOutputAt: silentFrom }), pane('v', 'working', { title: 'Newer', lastOutputAt: away })]);
+    away += MIN; sB.noteActivity([pb('working', { lastOutputAt: silentFrom }), pane('v', 'attention', { title: 'Newer', lastOutputAt: away })]);
+    const ats = sB.state().activity.map((x) => x.at);
+    eq(ats, ats.slice().sort((a, b) => a - b), 'the list stays in time order');
+    const tried = B.buildTask(pane('t', 'working', { failedTries: 5, lastOutputAt: NOW - 25 * MIN }), NOW);
+    eq(B.activityChanges(new Map([['t', B.buildTask(pane('t', 'working'), NOW)]]), [tried], NOW).map((x) => [x.word, x.at]), [['Stalled', NOW]], 'a stall from failed tries takes the time it was seen, not the silence rule\'s');
+    eq(B.activityChanges(new Map(), [B.buildTask(pane('s', 'unknown'), NOW)], NOW).map((x) => x.word), ['New'], 'a new pane with no status yet is just "New"');
+    // Yesterday's line says its day.
+    away += 24 * 60 * MIN; sB.update([pb('working')]);
+    const day = new Date(opened).toLocaleDateString([], { weekday: 'short' });
+    byId(hostB, 'makoActivityMore').click();
+    const texts = byId(hostB, 'makoActivity').all((n) => n.className === 'mk-activity-item').map((n) => n.textContent);
+    assert(texts[texts.length - 1].startsWith(`${day} `), `a change from another day names the day (got ${texts[texts.length - 1]})`);
+    assert(!texts[0].startsWith(`${new Date(away).toLocaleDateString([], { weekday: 'short' })} `), 'one from today does not');
+
+    // app.js records at every status change and on the timer, whether or not the tab is on screen.
+    const src = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+    const noteSrc = src.slice(src.indexOf('function brainNoteStatus('), src.indexOf('// Which project and branch the brain tab names'));
+    assert(/brainActivityNote\(\);\s*brainRefreshSoon\(\);/.test(noteSrc), 'app.js records a changed status before it asks for a redraw');
   }
   process.stdout.write('\nissue #873: with a measured stage, a row is packed inside it and its lines end on the nodes\n');
   {
