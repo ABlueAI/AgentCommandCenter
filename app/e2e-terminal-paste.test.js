@@ -19,12 +19,13 @@ const ok = (cond, label) => { assert.ok(cond, label); process.stdout.write(`  âœ
   ok(SCENARIOS.length === 1 + PLANTED.length && SCENARIOS[0].id === 'terminal-paste', 'Mako as it is runs first, then one launch per planted break');
   const src = read('e2e', 'terminal-paste.js');
   const ids = [...src.matchAll(/^ +check\('([a-z0-9-]+)'/gm)].map((m) => m[1])
-    .concat([...src.matchAll(/^ +\['([a-z-]+)', '[^']+', \(\) =>/gm)].map((m) => m[1]));
-  ok(ids.length === 11 && new Set(ids).size === ids.length, `every check has its own id (${ids.join(', ')})`);
+    .concat([...src.matchAll(/^ +\['([a-z-]+)', '[^']+', \(\) =>/gm)].map((m) => m[1]), ['lines-ctrl-v', 'lines-right-click', 'shell-one']);
+  ok(src.includes('checkPaste(`lines-${id}`') && src.includes("'shell-one'"), 'the three-line pastes and the shell\'s one line are checked');
+  ok(ids.length === 14 && new Set(ids).size === ids.length, `every check has its own id (${ids.join(', ')})`);
   const caught = new Set(PLANTED.flatMap((p) => p.mustFail));
   ok([...caught].every((id) => ids.includes(id)), 'every break names checks that exist');
-  // The two left have no break of their own: they hold in both planted launches.
-  ok(ids.filter((id) => !caught.has(id)).sort().join() === 'copy-no-key,interrupt', 'every other check is tripped by at least one planted break');
+  // The two left have no break of their own: they must hold in both planted launches.
+  ok(ids.filter((id) => !caught.has(id)).sort().join() === 'interrupt,osc52-read', 'every other check is tripped by at least one planted break');
   // app.js must read these from window at call time, or a planted break would change nothing.
   const appJs = read('renderer', 'app.js');
   for (const name of ['ccTermKeys.handlePasteKey(', 'ccClipboardConsumer.createClipboardConsumer(', 'ccClipboardConsumer.createOscClipboardRefusal(', 'ccClipboardConsumer.pastePolicyFor(']) {
@@ -42,19 +43,21 @@ const ok = (cond, label) => { assert.ok(cond, label); process.stdout.write(`  âœ
     fs.writeFileSync(`${log}.osc52`, 'planted');
     const child = spawn(process.execPath, [path.join(__dirname, 'e2e', 'stubs', 'paste-stub.js'), '--x'],
       { env: Object.assign({}, process.env, { MAKO_E2E_CLAUDE_LOG: log }), stdio: ['pipe', 'pipe', 'inherit'] });
+    // Listened for from the start, so a stub that dies at once can't leave this waiting for ever.
+    const exited = new Promise((r) => { child.once('exit', r); child.once('error', r); });
+    child.stdin.on('error', () => { /* a stub that died; the checks below fail */ });
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stdin.write('\x1b[200~a\rb\x1b[201~');
     const end = Date.now() + 8000;
     const done = () => [log, `${log}.input.jsonl`, `${log}.osc52.sent`].every((f) => fs.existsSync(f));
     while (Date.now() < end && !done()) await new Promise((r) => setTimeout(r, 50));
-    const exited = new Promise((r) => child.once('exit', r));
     child.kill();
     await exited;
     ok(done(), 'the stub logs its start, its input and its clipboard request');
     ok(JSON.parse(fs.readFileSync(`${log}.input.jsonl`, 'utf8').split('\n')[0]).text === '\x1b[200~a\rb\x1b[201~', 'the stub records its input character for character');
     ok(JSON.parse(fs.readFileSync(log, 'utf8')).tty === false, 'and says when it has no terminal');
-    ok(out.startsWith('\x1b[?2004h') && out.includes(`\x1b]52;c;${Buffer.from('planted').toString('base64')}\x07`), 'it turns bracketed paste on and sends a real OSC 52 request');
+    ok(out.startsWith('\x1b[?2004h') && out.includes('\x1b]52;c;?\x07') && out.includes(`\x1b]52;c;${Buffer.from('planted').toString('base64')}\x07`), 'it turns bracketed paste on and sends real OSC 52 requests');
   } finally { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
   process.stdout.write(`\ne2e-terminal-paste: ${passed} passed, 0 failed\n`);
 })().catch((e) => { process.stderr.write(`  âœ— FAIL: ${e && e.stack}\n`); process.exit(1); });

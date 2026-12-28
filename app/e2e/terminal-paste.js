@@ -6,10 +6,11 @@
 // harness, with a stub `claude` (stubs/paste-stub.js) that reads keys raw and turns bracketed paste
 // on, as Claude Code does. The clipboard is set from Electron's main process. Then:
 //   one line pasted with Ctrl+V, Shift+Insert and right-click reaches the program exactly once each;
-//   three lines arrive as ONE bracketed paste, with nothing after it, so no line is submitted;
+//   three lines (Ctrl+V and right-click) arrive as ONE bracketed paste, so no line is submitted;
 //   Ctrl+C with text selected copies it and sends no key; with nothing selected it sends Ctrl+C;
-//   a program asking for the clipboard (OSC 52) doesn't get it, and Logs says so;
-//   in a plain shell pane, several lines ask first, and Cancel pastes nothing.
+//   a program asking to set the clipboard (OSC 52) doesn't change it, and Logs says so; one asking
+//   to read it gets no answer;
+//   in a plain shell pane, several lines ask first and Cancel pastes nothing; one line pastes once.
 // Each paste is read twice: what the page sent to the pane (an extra listener on main's `pty-write`
 // channel) and what the program inside the pane read.
 //
@@ -18,6 +19,9 @@
 // Not covered: a real Claude Code or Gemini reading the paste (Gemini's plain-text paste is unit
 // tested in clipboard-consumer.test.js), and keys pressed on a real keyboard (Playwright's are sent
 // to the page, so the window menu's own shortcuts never see them).
+//
+// It uses the machine's real clipboard: a run on a PC replaces what was copied, so copy nothing while
+// it runs. Off CI, text that isn't the test's own is reported by its length only.
 
 const fs = require('fs');
 const path = require('path');
@@ -30,14 +34,19 @@ const START = '\x1b[200~';
 const END = '\x1b[201~';
 const WORD = 'makocopyword';
 const KEPT = 'what Blue had copied before';
+const PLANTED_TEXT = 'planted by a program';
+const SHELL_LINES = ['echo mako-a', 'echo mako-b'];
+const SHELL_ONE = 'echo mako-one';
 const STEP_MS = 20000;
 // How long a second, unwanted copy of a paste gets to arrive.
 const SETTLE_MS = 1000;
 
-// The breaks planted in the page before any pane opens, and the checks each launch must fail.
+// The breaks planted in the page before any pane opens, and the checks each launch must fail. A
+// failed paste must also be wrong in the planted way (`wrong`), so a paste that never arrived is not
+// taken for a caught break.
 const PLANTED = [
   { id: 'a',
-    title: 'Ctrl+V keeps the browser\'s own paste too, copy writes nothing, OSC 52 is obeyed, the shell never asks',
+    title: 'every way of pasting pastes more than once, copy writes nothing, OSC 52 is obeyed, the shell never asks',
     plant() {
       window.ccTermKeys.handlePasteKey = (e, paste) => {
         if (e.type !== 'keydown' || !e.ctrlKey || String(e.key).toLowerCase() !== 'v') return false;
@@ -50,39 +59,47 @@ const PLANTED = [
       // Off Windows the browser's own copy can still take xterm's selection, so that goes too.
       document.addEventListener('copy', (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true);
       window.ccClipboardConsumer.createOscClipboardRefusal = () => (data) => {
-        window.cc.clipboardWrite(atob(String(data).split(';').pop()));
+        const b64 = String(data).split(';').pop();
+        if (b64 !== '?') window.cc.clipboardWrite(atob(b64));
         return true;
       };
+      document.addEventListener('paste', (e) => {
+        if (!e.isTrusted) return;
+        const again = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: new DataTransfer() });
+        again.clipboardData.setData('text/plain', e.clipboardData.getData('text/plain'));
+        setTimeout(() => e.target.dispatchEvent(again), 50);
+      }, true);
+      document.addEventListener('contextmenu', (e) => {
+        if (!e.isTrusted || !e.target.closest('.term-body')) return;
+        setTimeout(() => e.target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })), 50);
+      }, true);
     },
-    mustFail: ['ctrl-v', 'lines', 'copy', 'osc52', 'osc52-log', 'shell-asks', 'shell-cancel'] },
+    // The whole paste, two or more times.
+    wrong: (sent, want) => sent.length > want.length && sent === want.repeat(sent.length / want.length),
+    mustFail: ['ctrl-v', 'shift-insert', 'right-click', 'lines-ctrl-v', 'lines-right-click', 'copy', 'osc52', 'osc52-log', 'shell-asks', 'shell-cancel', 'shell-one'] },
   { id: 'b',
-    title: 'pastes are never bracketed; Shift+Insert and right-click paste twice',
+    title: 'pastes are never bracketed, and copy also sends the program a Ctrl+C',
     plant() {
       const policy = window.ccClipboardConsumer.pastePolicyFor;
       window.ccClipboardConsumer.pastePolicyFor = (f) => Object.assign(policy(f), { ignoreBracketedPaste: true });
-      const twice = (e) => {
-        const t = e.clipboardData.getData('text/plain');
-        setTimeout(() => {
-          const copy = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: new DataTransfer() });
-          copy.clipboardData.setData('text/plain', t);
-          e.target.dispatchEvent(copy);
-        }, 50);
+      const make = window.ccClipboardConsumer.createClipboardConsumer;
+      window.ccClipboardConsumer.createClipboardConsumer = (deps) => {
+        const real = make(deps);
+        return Object.assign({}, real, { writeClip: (t) => { deps.paste('\x03'); return real.writeClip(t); } });
       };
-      document.addEventListener('paste', (e) => { if (e.isTrusted) twice(e); }, true);
-      let again = false;
-      document.addEventListener('contextmenu', (e) => {
-        if (again || !e.target.closest('.term-body')) return;
-        setTimeout(() => {
-          again = true;
-          e.target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-          again = false;
-        }, 50);
-      }, true);
     },
-    mustFail: ['ctrl-v', 'shift-insert', 'right-click', 'lines'] },
+    // The paste once, without its markers.
+    wrong: (sent, want) => sent === want.slice(START.length, -END.length),
+    mustFail: ['ctrl-v', 'shift-insert', 'right-click', 'lines-ctrl-v', 'lines-right-click', 'copy-no-key'] },
 ];
 
 const readLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+// What a failed check prints of text that came from the clipboard (see "real clipboard" above).
+function shown(text) {
+  const own = [START, END, '\x03', ...LINES, ONE, WORD, KEPT, SHELL_ONE, ...SHELL_LINES, PLANTED_TEXT, '\r', '\n']
+    .reduce((left, t) => left.split(t).join(''), String(text)) === '';
+  return own || process.env.GITHUB_ACTIONS === 'true' ? JSON.stringify(text) : `other text, ${String(text).length} characters`;
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms) {
   const end = Date.now() + (ms || STEP_MS);
@@ -102,7 +119,13 @@ function scenario(planted) {
       const check = (id, label, ok, detail) => {
         if (!planted) { ctx.check(label, ok, detail); return; }
         if (!ok) failed.push(id);
-        process.stdout.write(`    . ${ok ? 'holds' : 'fails'}: ${label}\n`);
+        process.stdout.write(`    . ${ok ? 'holds' : 'fails'}: ${label}${ok ? '' : ` (${detail})`}\n`);
+      };
+      // r: { sent, got }; want: the exact characters.
+      const checkPaste = (id, label, r, want) => {
+        const ok = r.sent === want && r.got === want;
+        const asPlanted = ok || !planted || planted.wrong(r.sent, want);
+        check(asPlanted ? id : `${id} (not in the planted way)`, label, ok, `sent ${shown(r.sent)}, read ${shown(r.got)}`);
       };
       const { bin, root } = ctx.paths;
       const stub = path.join(__dirname, 'stubs', 'paste-stub.js');
@@ -119,6 +142,15 @@ function scenario(planted) {
       ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo });
       ctx.agentWorktree(repo, 'paste-task');
       const m = await ctx.launch();
+      // The harness takes its pictures of failures after this closes the window, so take one here.
+      const close = async () => {
+        if (ctx.opts.artifactsDir && ctx.checks.some((k) => !k.ok)) {
+          fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+          await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, `${ctx.id}-failed.png`), timeout: 10000 })
+            .catch((e) => process.stderr.write(`    ! no picture of the failure: ${oneLine(e)}\n`));
+        }
+        await m.close();
+      };
       if (planted) await m.page.evaluate(planted.plant);
       await m.app.evaluate(({ ipcMain }) => {
         globalThis.__makoE2eWrites = [];
@@ -147,7 +179,7 @@ function scenario(planted) {
       const up = await until(() => readLines(log).length > 0);
       const info = readLines(log)[0] || {};
       ctx.check('a Claude pane runs the stub in a real terminal', up && info.tty === true, JSON.stringify(info));
-      if (!up) { await m.close(); return; }
+      if (!up) { await close(); return; }
       const PANE = '.term-pane';
       const screen = m.page.locator(`${PANE} .xterm-screen`).first();
       await screen.waitFor({ state: 'visible', timeout: STEP_MS });
@@ -162,13 +194,13 @@ function scenario(planted) {
       const bracketed = `${START}${ONE}${END}`;
       for (const [id, name, act] of ROUTES) {
         await setClip(ONE);
-        const r = await after(act, bracketed.length);
-        check(id, `${name} pastes one line into the pane exactly once, byte for byte`, r.sent === bracketed && r.got === bracketed, JSON.stringify(r));
+        checkPaste(id, `${name} pastes one line into the pane exactly once, byte for byte`, await after(act, bracketed.length), bracketed);
       }
-      await setClip(LINES.join('\r\n'));
       const many = `${START}${LINES.join('\r')}${END}`;
-      const r = await after(ROUTES[0][2], many.length);
-      check('lines', 'three lines arrive as one bracketed paste, with no Enter outside it', r.sent === many && r.got === many, JSON.stringify(r));
+      for (const [id, name, act] of ROUTES.filter((x) => x[0] !== 'shift-insert')) {
+        await setClip(LINES.join('\r\n'));
+        checkPaste(`lines-${id}`, `${name} pastes three lines as one bracketed paste, with no Enter outside it`, await after(act, many.length), many);
+      }
 
       // ---- copy: the word at the top left, selected with a real double-click ----
       await setClip(KEPT);
@@ -178,21 +210,26 @@ function scenario(planted) {
       await m.page.keyboard.press('Control+C');
       await until(async () => await getClip() === WORD, 5000);
       const copied = await getClip();
-      check('copy', 'Ctrl+C with a word selected copies that word', copied === WORD, copied);
-      check('copy-no-key', 'and sends the program nothing', await sent() === '' && got() === '', JSON.stringify([await sent(), got()]));
+      await sleep(SETTLE_MS);
+      check('copy', 'Ctrl+C with a word selected copies that word', copied === WORD, shown(copied));
+      check('copy-no-key', 'and sends the program nothing', await sent() === '' && got() === '', `sent ${shown(await sent())}, read ${shown(got())}`);
       const c = await after(() => m.page.keyboard.press('Control+C'), 1);
-      check('interrupt', 'Ctrl+C with nothing selected still reaches the program as Ctrl+C, once', c.sent === '\x03' && c.got === '\x03', JSON.stringify(c));
+      check('interrupt', 'Ctrl+C with nothing selected still reaches the program as Ctrl+C, once', c.sent === '\x03' && c.got === '\x03', `sent ${shown(c.sent)}, read ${shown(c.got)}`);
 
       // ---- a program asks for the clipboard ----
       await setClip(KEPT);
-      fs.writeFileSync(`${log}.osc52`, 'planted by a program');
+      await reset();
+      fs.writeFileSync(`${log}.osc52`, PLANTED_TEXT);
       const asked = await until(() => fs.existsSync(`${log}.osc52.sent`));
       // The refusal is one Logs line; wait for it, so "unchanged" is read after the request arrived.
-      const said = await m.waitFor(() => /\[osc52 [^\]]*\] A program asked to set the clipboard/.test((document.getElementById('logView') || {}).textContent || ''), null, 'the refusal', 5000).then(() => true, () => false);
+      let notSaid = '';
+      const said = await m.waitFor(() => /\[osc52 [^\]]*\] A program asked to set the clipboard/.test((document.getElementById('logView') || {}).textContent || ''), null, 'the refusal', 5000).then(() => true, (e) => { notSaid = oneLine(e); return false; });
       await sleep(SETTLE_MS);
-      ctx.check('the program sent its clipboard request', asked);
-      check('osc52', 'a program\'s clipboard request (OSC 52) leaves the clipboard as it was', await getClip() === KEPT, await getClip());
-      check('osc52-log', 'and Logs says it was blocked', said, (await m.log()).slice(-300));
+      ctx.check('the program sent its clipboard requests', asked);
+      const now = await getClip();
+      check('osc52', 'a program asking to set the clipboard (OSC 52) leaves it as it was', now === KEPT, shown(now));
+      check('osc52-log', 'and Logs says it was blocked', said, `${notSaid} / ${(await m.log()).slice(-200)}`);
+      check('osc52-read', 'a program asking to read the clipboard gets no answer', await sent() === '' && got() === '', `sent ${shown(await sent())}, read ${shown(got())}`);
       if (!planted && ctx.opts.artifactsDir) {
         fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
         await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'terminal-paste.png'), timeout: 10000 });
@@ -205,10 +242,10 @@ function scenario(planted) {
       await m.page.click('#newTermShell');
       const shellUp = await until(async () => await shells() > before);
       ctx.check('a shell pane opened', shellUp, (await m.log()).slice(-300));
-      if (!shellUp) { await m.close(); return; }
+      if (!shellUp) { await close(); return; }
       await sleep(2 * SETTLE_MS);
       await screen.click();
-      await setClip('echo mako-a\r\necho mako-b');
+      await setClip(SHELL_LINES.join('\r\n'));
       await reset();
       await m.page.keyboard.press('Control+V'); // the harness answers every dialog with Cancel
       await until(() => m.dialogs.length > 0, 3000);
@@ -216,14 +253,23 @@ function scenario(planted) {
       const dialog = m.takeDialog();
       check('shell-asks', 'a shell pane asks before pasting several lines', !!dialog && dialog.type === 'confirm' && /multiple lines/i.test(dialog.message), JSON.stringify(dialog || null));
       const shellGot = await sent();
-      check('shell-cancel', 'and Cancel pastes nothing', shellGot === '', JSON.stringify(shellGot));
+      check('shell-cancel', 'and Cancel pastes nothing', shellGot === '', shown(shellGot));
+      await setClip(SHELL_ONE);
+      await reset();
+      await m.page.keyboard.press('Shift+Insert');
+      await until(async () => (await sent()).includes(SHELL_ONE), 5000);
+      await sleep(SETTLE_MS);
+      // PowerShell may have bracketed paste on or off; the text is what counts here.
+      const one = (await sent()).split(START).join('').split(END).join('');
+      check(!planted || one === SHELL_ONE || one === SHELL_ONE.repeat(2) ? 'shell-one' : 'shell-one (not in the planted way)',
+        'Shift+Insert pastes one line into a shell pane once, without asking', one === SHELL_ONE && m.dialogs.length === 0, `${shown(one)}, ${m.dialogs.length} question(s)`);
 
       if (planted) {
         const want = planted.mustFail.slice().sort().join(', ');
         ctx.check('exactly the checks the planted break should trip failed', failed.slice().sort().join(', ') === want, `failed: ${failed.join(', ') || 'none'}; wanted: ${want}`);
       }
       ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
-      await m.close();
+      await close();
     },
   };
 }

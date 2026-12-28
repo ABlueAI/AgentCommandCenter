@@ -5,8 +5,8 @@
 // network:
 //   <log>              one line at start: { argv, cwd, tty, cols, rows }
 //   <log>.input.jsonl  one line per read: { text }, exactly the characters the pane gave it
-// When <log>.osc52 appears (the text to plant), it asks the terminal once to set the clipboard to that
-// text (OSC 52, as Claude Code's "Copied!" does), then writes <log>.osc52.sent.
+// When <log>.osc52 appears (the text to plant), it asks the terminal once to tell it the clipboard, then to
+// set the clipboard to that text (OSC 52, as Claude Code's "Copied!" does), and writes <log>.osc52.sent.
 
 const fs = require('fs');
 
@@ -27,6 +27,6 @@ const timer = setInterval(() => {
   if (!fs.existsSync(`${log}.osc52`)) return;
   clearInterval(timer);
   const text = fs.readFileSync(`${log}.osc52`, 'utf8');
-  process.stdout.write(`\x1b]52;c;${Buffer.from(text, 'utf8').toString('base64')}\x07osc52 sent\r\n`, () => fs.writeFileSync(`${log}.osc52.sent`, '1'));
+  process.stdout.write(`\x1b]52;c;?\x07\x1b]52;c;${Buffer.from(text, 'utf8').toString('base64')}\x07osc52 sent\r\n`, () => fs.writeFileSync(`${log}.osc52.sent`, '1'));
 }, 200);
 setInterval(() => {}, 60000);

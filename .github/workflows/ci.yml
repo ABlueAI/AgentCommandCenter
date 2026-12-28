@@ -167,7 +167,7 @@ jobs:
       # Two more launches plant breaks that must be caught (app/e2e/terminal-paste.js).
       - name: Terminal paste and copy (S74)
         working-directory: app
-        timeout-minutes: 8
+        timeout-minutes: 13
         run: node e2e/terminal-paste.js --artifacts e2e-artifacts
       # The e2e screenshots and reports, kept 14 days, only when an earlier step of this job failed
       # (Blue, 2026-12-23: "yes, only save failures"); after a pass nothing is uploaded. Anyone can
