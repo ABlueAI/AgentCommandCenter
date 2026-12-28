@@ -18,7 +18,7 @@
 //
 // What only Blue does never has a tool: approving "start", approving Opus 5.5 at max, the safe
 // phrase (S79), Resume all, answering a permission prompt, ending a process. Those are the core's
-// app-only methods (approve, resumeAll), called from the app's own UI, never from a pane.
+// app-only methods (approve, approveBrief, resumeAll), called from the app's own UI, never from a pane.
 //
 // deps for createDispatchCore:
 //   log                 the event log (event-log.js): { append }
@@ -29,10 +29,11 @@
 //                       start; if it throws or answers anything else, no lane starts
 //                       (build_mode_unreadable), never the last mode read.
 //   sendPath            createSendPath(...) (send-path.js)
-//   phraseGate(plan_id, lane_id)  optional, S79's: true when Blue typed the phrase for this lane,
+//   phraseGate(plan_id, lane_id, brief_id)  optional, S79's: true when Blue typed the phrase for this
+//                       lane (for a re-brief, brief_id names the brief he was shown),
 //                       'unavailable' or { unavailable: reason } when the check can't run; absent
 //                       means Tier 3 is refused. It only looks: the approval is used up by
-//   phraseUsed(plan_id, lane_id)  S79's, called once a Tier 3 start went through, or as a Tier 3
+//   phraseUsed(plan_id, lane_id, brief_id)  S79's, called once a Tier 3 start went through, or as a Tier 3
 //                       re-brief is sent (one approval covers one lane, once).
 //                       safe-phrase.js dispatchHooks() makes both.
 //   worktreeOf(pane_id) optional: the pane's worktree folder, to read a worker's absolute write path
@@ -86,6 +87,7 @@ const labels = require('./trust-labels');
 const codexReview = require('./codex-review');
 const { receiptMark } = require('./claim-check');
 const heldWords = require('./held-words');
+const briefApproval = require('./brief-approval');
 const { isGuarded } = require('./llm-guard/guard');
 
 const SERVER_NAME = 'mako-dispatch';
@@ -196,7 +198,7 @@ function createDispatchCore(deps) {
   }
   const now = typeof d.now === 'function' ? d.now : () => new Date();
   const randomId = typeof d.randomId === 'function' ? d.randomId : () => crypto.randomBytes(6).toString('hex');
-  const onEvent = (e) => { try { d.onEvent(e); } catch { /* the UI is told best effort; the log holds the record */ } };
+  const onEvent = (e) => { try { d.onEvent(e); return true; } catch { return false; /* the UI is told best effort; the log holds the record (brief_waiting says so itself) */ } };
   const iso = () => now().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const watch = d.watch || createLaneWatch({ now });
 
@@ -208,7 +210,9 @@ function createDispatchCore(deps) {
   const pauseEscs = new Set(); // panes this pause sent an Esc: a second pause call sends them no other
   const callers = new Map(); // caller_id -> { plans: Map, panes: Set, taint: { source, tick } | null }
   const panes = new Map(); // pane_id -> { caller_id, plan_id, lane_id, task_id, lane, provider }
-  const approvals = new Map(); // `${plan}\0${lane}` -> { start?: tick, max?: tick }
+  // `start` and `max` cover a lane's launch; `brief` covers one brief, by its fingerprint.
+  const approvals = new Map(); // `${plan}\0${lane}` -> { start?: tick, max?: tick, brief?: { id, tick } }
+  const waitingBriefs = new Map(); // `${plan}\0${lane}` -> fingerprint of the brief that waits for Blue
   const stopped = new Set(); // pane ids stopped by the write check
   const failTicks = new Map(); // pane_id -> tick of the lane's latest counted failure (V3a)
   const codexSeen = new Map(); // S83: Codex review pane -> { state, final, retry, card }: tickWatch polls it
@@ -240,11 +244,30 @@ function createDispatchCore(deps) {
     const res = d.log.append(event);
     return res && res.ok === true ? null : ((res && res.reason) || 'no answer from the event log');
   }
-  function taintCtx(caller, planId, laneId, kind) {
+  // approvedAt: the tick of Blue's approval for this very call, or undefined.
+  function taintCtx(caller, approvedAt) {
     const c = callerState(caller);
-    const a = approvals.get(`${planId}\u0000${laneId}`) || {};
     if (!c.taint) return { tainted: false };
-    return { tainted: true, taintSource: `a ${c.taint.source}`, approvedSinceTaint: typeof a[kind] === 'number' && a[kind] > c.taint.tick };
+    return { tainted: true, taintSource: `a ${c.taint.source}`, approvedSinceTaint: typeof approvedAt === 'number' && approvedAt > c.taint.tick };
+  }
+  // Runs a brief's checks that wait for Blue. A refusal by one of them makes this brief the lane's
+  // waiting one and shows Blue its text, so the "start" he gives next names what he read.
+  const BRIEF_WAITS = ['tier_needs_start', 'tier_needs_phrase', 'runtime_mode_escalation_denied', 'untrusted_needs_blue'];
+  function orWait(caller, p, args, id, reportId, fn) {
+    try { return fn(); } catch (e) {
+      if (!(e instanceof Refused) || !BRIEF_WAITS.includes(e.code)) throw e;
+      const unseen = briefApproval.hidden(args);
+      if (unseen) throw new Refused('invalid_arguments', `this brief waits for Blue, and it holds a character he can't see (${unseen}; an emoji can hold one too); write it without`);
+      const key = `${p.plan_id}\u0000${p.lane_id}`;
+      waitingBriefs.set(key, id);
+      // stored and last_report: what else goes into the paste, for the card to open (openHeld).
+      const told = onEvent({ type: 'brief_waiting', caller_id: caller, pane_id: p.pane_id, plan_id: p.plan_id, lane_id: p.lane_id, tier: p.lane.tier, code: e.code, brief_id: id,
+        text: briefApproval.shown(args), stored: briefApproval.storedIds(args), last_report: reportId === undefined ? null : reportId });
+      if (!told) throw new Refused(e.code, `${e.message}; the brief could not be shown to Blue, so he can't approve it yet`);
+      const a = approvals.get(key);
+      if (a && a.brief && a.brief.id !== id) throw new Refused(e.code, `${e.message}; Blue approved another text for this lane, so this one waits for its own approval`);
+      throw e;
+    }
   }
   // S92: the label of everything in a caller's context: untrusted from the first untrusted input
   // until the app clears the Composer's conversation (clearContext). Blue speaking doesn't clear
@@ -256,12 +279,12 @@ function createDispatchCore(deps) {
   const untrustedTick = (caller) => { const c = callerState(caller); return c.untrusted ? c.untrusted.tick : 0; };
   // FIDES's decision for one call, asking Blue where upstream asks for approval. sinceTick: when the
   // untrusted input behind it arrived; only Blue's "start" for this lane given after it counts.
+  // approvedAt: the tick of that "start" (for a brief, only one given for this very text).
   // coverTick: the "start" that launched the lane, which also covers its first brief. Returns which
   // approval let it through ('cover' or 'start'; the caller uses it up), or null when none was needed.
-  function trustCheck(tool, planId, laneId, contextLbl, argumentLbl, sinceTick, coverTick) {
-    const a = approvals.get(`${planId}\u0000${laneId}`) || {};
+  function trustCheck(tool, planId, laneId, contextLbl, argumentLbl, sinceTick, approvedAt, coverTick) {
     const covered = typeof coverTick === 'number' && coverTick > sinceTick;
-    const approved = covered || (typeof a.start === 'number' && a.start > sinceTick);
+    const approved = covered || (typeof approvedAt === 'number' && approvedAt > sinceTick);
     const r = labelGuard(() => labels.decide({ tool, contextLabel: contextLbl, argumentLabel: argumentLbl, policy: TOOL_POLICIES[tool], approvalOnViolation: true, approved }));
     if (r.decision === 'allow') return r.violations.length === 0 ? null : (covered ? 'cover' : 'start');
     // TOOL_POLICIES set no confidentiality limit, so a block can only be a policy that doesn't
@@ -342,9 +365,9 @@ function createDispatchCore(deps) {
   // the approval also expires by itself.
   // Returns false when it threw: a start (already launched) warns; a re-brief is refused instead,
   // so a live approval is never left open by it.
-  function usePhrase(planId, laneId) {
+  function usePhrase(planId, laneId, briefId) {
     if (typeof d.phraseUsed !== 'function') return true;
-    try { d.phraseUsed(planId, laneId); return true; } catch (e) {
+    try { d.phraseUsed(planId, laneId, briefId); return true; } catch (e) {
       const code = e && typeof e.code === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(e.code) ? ` [${e.code}]` : '';
       onEvent({ type: 'warning', plan_id: planId, lane_id: laneId, warnings: [`the safe-phrase approval could not be marked used${code}; it expires by itself`] });
       return false;
@@ -378,12 +401,12 @@ function createDispatchCore(deps) {
       const key = `${plan.plan_id}\u0000${lane.lane_id}`;
       const a = approvals.get(key) || {};
       check(policy.modelRule(lane, { max: typeof a.max === 'number' }));
-      check(policy.injectionGuard(lane.tier, taintCtx(caller, plan.plan_id, lane.lane_id, 'start')));
+      check(policy.injectionGuard(lane.tier, taintCtx(caller, a.start)));
       // S92: plan, then execute. The lane was fixed when the plan was proposed, so the plan's label
       // is the context this start is judged in.
       // A "start" Blue gave for an untrusted plan also covers the lane's first brief: one click at
       // Tier 1. Above it, S77's injectionGuard still asks for a new "start" until Blue speaks.
-      const startCover = trustCheck('start_pane', plan.plan_id, lane.lane_id, plan.label, labels.trusted(), plan.labelTick) ? a.start : null;
+      const startCover = trustCheck('start_pane', plan.plan_id, lane.lane_id, plan.label, labels.trusted(), plan.labelTick, a.start) ? a.start : null;
       check(policy.tierGate(lane, { approvals: { start: typeof a.start === 'number' }, phraseGate: typeof d.phraseGate === 'function' ? () => d.phraseGate(plan.plan_id, lane.lane_id) : undefined }));
       if (plan.started.has(lane.lane_id)) throw new Refused('lane_conflict', `lane ${lane.lane_id} was already started (pane ${plan.started.get(lane.lane_id)})`);
       const unfinished = [];
@@ -483,18 +506,27 @@ function createDispatchCore(deps) {
       check(watch.mayBrief(p.pane_id));
       const rebrief = watch.isRebrief(p.pane_id);
       const key = `${p.plan_id}\u0000${p.lane_id}`;
+      // Blue's "start" for a brief counts only for the text he was shown (brief-approval.js); a
+      // "start" for the lane, or "start all", never covers a brief, apart from briefCover below.
+      const held = rebrief ? retryWords.get(p.pane_id) : null;
+      const reportId = held && held.caller === caller ? held.id : undefined;
+      const briefId = briefApproval.briefId(p.pane_id, args, reportId, rebrief ? failTicks.get(p.pane_id) || 0 : undefined);
+      const given = (approvals.get(key) || {}).brief;
+      const approvedAt = given && given.id === briefId ? given.tick : undefined;
+      const gate = (fn) => orWait(caller, p, args, briefId, reportId, fn);
+      // S92: any stored untrusted value the brief names. First, so a brief that can never go in is
+      // refused before Blue is asked to read it.
+      const refs = resolveRefs(caller, args);
       if (rebrief && p.lane.tier > 1) {
         // Only a "start" Blue gave after the failure counts for the re-brief.
-        const a = approvals.get(key) || {};
-        const fresh = typeof a.start === 'number' && a.start > (failTicks.get(p.pane_id) || 0);
-        check(policy.tierGate(p.lane, { approvals: { start: fresh }, phraseGate: typeof d.phraseGate === 'function' ? () => d.phraseGate(p.plan_id, p.lane_id) : undefined }));
+        const fresh = typeof approvedAt === 'number' && approvedAt > (failTicks.get(p.pane_id) || 0);
+        gate(() => check(policy.tierGate(p.lane, { approvals: { start: fresh }, phraseGate: typeof d.phraseGate === 'function' ? () => d.phraseGate(p.plan_id, p.lane_id, briefId) : undefined })));
       }
-      const ctx = taintCtx(caller, p.plan_id, p.lane_id, 'start');
-      check(policy.injectionGuard(p.lane.tier, ctx));
-      // S92: a brief is written now, so the caller's context label judges it, with any stored
-      // untrusted value it names.
-      const refs = resolveRefs(caller, args);
-      const usedTrust = trustCheck('send_brief', p.plan_id, p.lane_id, contextLabel(caller), refs.argumentLbl, Math.max(untrustedTick(caller), refs.argTick), p.briefCover);
+      const ctx = taintCtx(caller, approvedAt);
+      gate(() => check(policy.injectionGuard(p.lane.tier, ctx)));
+      // S92: a brief is written now, so the caller's context label judges it, with those values.
+      const usedTrust = gate(() => trustCheck('send_brief', p.plan_id, p.lane_id, contextLabel(caller), refs.argumentLbl, Math.max(untrustedTick(caller), refs.argTick), approvedAt, p.briefCover));
+      waitingBriefs.delete(key);
       p.briefCover = null; // the launching "start" covers the first brief only, used or not
       const parts = [args.brief, '', 'Done when:', ...args.done_checks.map((x) => `- ${x}`)];
       if (args.blue_words) parts.push('', 'Blue\'s words:', args.blue_words);
@@ -510,7 +542,7 @@ function createDispatchCore(deps) {
       if (built.notices.length) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: built.notices });
       // Used up before the send's first await, so two briefs in flight can't both use one approval.
       if (usedTrust === 'start' || ((ctx.tainted || rebrief) && p.lane.tier > 1)) approvals.delete(key);
-      if (rebrief && p.lane.tier === 3 && !usePhrase(p.plan_id, p.lane_id)) { // S79: the same, for the phrase
+      if (rebrief && p.lane.tier === 3 && !usePhrase(p.plan_id, p.lane_id, briefId)) { // S79: the same, for the phrase
         throw new Refused('phrase_check_unavailable', 'the safe-phrase approval could not be marked used, so the re-brief was not sent');
       }
       const sentAt = now();
@@ -1019,13 +1051,29 @@ function createDispatchCore(deps) {
       if (kind !== 'start' && kind !== 'max') throw new TypeError('approve: kind is start or max');
       const plan = callerState(caller).plans.get(planId);
       if (!plan) throw new Refused('unknown_plan');
-      const ids = laneId ? [laneId] : [...plan.lanes.keys()];
+      // A "start" covers a launch, so a lane that already started is skipped by "start all" and refused
+      // by itself: said, never a click that quietly does nothing. A waiting brief has approveBrief.
+      const ids = laneId ? [laneId] : [...plan.lanes.keys()].filter((id) => kind !== 'start' || !plan.started.has(id));
+      if (!ids.length || (laneId && kind === 'start' && plan.started.has(laneId))) throw new Refused('lane_conflict', 'already started; a brief that waits is approved by itself');
       for (const id of ids) {
         if (!plan.lanes.has(id)) throw new Refused('unknown_plan', `no lane ${id}`);
         const key = `${planId}\u0000${id}`;
         approvals.set(key, { ...(approvals.get(key) || {}), [kind]: ++tick });
       }
       onEvent({ type: 'approved', caller_id: caller, plan_id: planId, lanes: ids, kind });
+    },
+    // Whether this very text is the one the lane waits with (safe-phrase-ipc.js asks before Blue's phrase
+    // for a re-brief counts).
+    briefWaits: ({ plan_id: planId, lane_id: laneId, brief_id: briefId }) => typeof briefId === 'string' && waitingBriefs.get(`${planId}\u0000${laneId}`) === briefId,
+    // Blue's own click on a brief he was shown (its brief_waiting event): it covers that text, once,
+    // and no launch. Refused when the lane by now waits with another text, or with none.
+    approveBrief({ caller_id: caller, plan_id: planId, lane_id: laneId, brief_id: briefId }) {
+      const plan = callerState(caller).plans.get(planId);
+      if (!plan || !plan.lanes.has(laneId)) throw new Refused('unknown_plan');
+      const key = `${planId}\u0000${laneId}`;
+      if (typeof briefId !== 'string' || waitingBriefs.get(key) !== briefId) throw new Refused('brief_changed');
+      approvals.set(key, { ...(approvals.get(key) || {}), brief: { id: briefId, tick: ++tick } });
+      onEvent({ type: 'approved', caller_id: caller, plan_id: planId, lanes: [laneId], kind: 'brief', brief_id: briefId });
     },
     pauseAll: (by) => pauseAll(by === 'phrase' ? 'phrase' : 'button'),
     // Resume all also delivers the briefs held during the pause: a pane whose turn ended while

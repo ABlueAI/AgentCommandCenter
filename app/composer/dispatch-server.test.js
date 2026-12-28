@@ -89,6 +89,9 @@ const LANE = (o) => ({ lane_id: 'l1', does: 'build the thing', provider: 'claude
 const PLAN = (lanes, o) => ({ task_id: 'task-a', title: 'A task', repo: 'AgentCommandCenter', lanes, ...o });
 const BRIEF = { brief: 'x'.repeat(220), done_checks: ['the tests pass'] };
 const refused = (r, code) => r && r.refusal && r.refusal.code === code;
+// S80 part 3: Blue's "start" for the brief he was shown last (its brief_waiting event).
+const approveShown = (core, events, planId, laneId = 'l1') => core.approveBrief({ caller_id: 'c1', plan_id: planId, lane_id: laneId,
+  brief_id: events.filter((e) => e.type === 'brief_waiting' && e.lane_id === laneId).slice(-1)[0].brief_id });
 
 async function plan(core, caller, lanes, o) {
   const r = await core.handle(caller, 'propose_plan', PLAN(lanes, o));
@@ -459,13 +462,14 @@ async function main() {
     assert((await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'a' })).ok && (await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'b' })).ok, '"start all" approves every lane of the plan');
   }
   {
-    const { core, live } = rig({ lastMessage: () => undefined });
+    const { core, live, events } = rig({ lastMessage: () => undefined });
     const id = await plan(core, 'c1', [LANE({ tier: 2 })]);
     core.approve({ caller_id: 'c1', plan_id: id, lane_id: 'l1', kind: 'start' });
     const p = (await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' })).ok.pane_id;
     await core.handle('c1', 'read_receipt', { pane_id: p });
-    core.approve({ caller_id: 'c1', plan_id: id, lane_id: 'l1', kind: 'start' });
     live.get(p).state = 'turn_ended';
+    assert(refused(await core.handle('c1', 'send_brief', { pane_id: p, ...BRIEF }), 'runtime_mode_escalation_denied'), 'a re-brief after the receipt waits, and Blue is shown it');
+    approveShown(core, events, id);
     assert((await core.handle('c1', 'send_brief', { pane_id: p, ...BRIEF })).ok, 'a re-brief Blue approved after the receipt goes through once');
     live.get(p).state = 'turn_ended';
     assert(refused(await core.handle('c1', 'send_brief', { pane_id: p, ...BRIEF }), 'runtime_mode_escalation_denied'), 'the next re-brief needs a new approval');
