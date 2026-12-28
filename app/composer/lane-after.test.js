@@ -417,6 +417,39 @@ async function main() {
     assert(!running(r, 'b') && /does not match/.test(r.last().reason), 'a mismatch outlives that and the closed pane');
   }
   {
+    // A retry that starts and ends between two ticks.
+    const r = rig();
+    const id = await r.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    const a = await r.start(id, 'a');
+    r.claims.set(a, { state: 'mismatch', mismatches: [{ kind: 'file_not_in_receipt', detail: 'x' }], not_checked: [] });
+    r.end(a, receiptText('done'));
+    await r.after.tick();
+    r.claims.set(a, { state: 'not_checked', mismatches: [], not_checked: ['x'] });
+    r.end(a, receiptText('done'));
+    await r.after.tick();
+    assert(running(r, 'b'), 'a quick retry nobody saw working is new work, and lifts the mismatch');
+  }
+  for (const how of ['needs_you, then closed', 'closed at once', 'at work again']) {
+    // The check that finds the mismatch ends only after the pane has changed.
+    let answer;
+    let asked = 0;
+    const ok = (state) => ({ receipt_state: 'ok', receipt: { outcome: 'done' }, claim_check: { state } });
+    const r = rig({ deps: { receipt: () => { asked += 1; return asked === 1 ? new Promise((res) => { answer = res; }) : Promise.resolve(ok('not_checked')); } } });
+    const id = await r.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    const a = await r.start(id, 'a');
+    r.end(a, receiptText('done'));
+    await r.after.tick();
+    if (how === 'closed at once') { r.live.delete(a); await r.after.tick(); assert(asked === 1, 'a pane closed during its check is not checked twice at once'); } else {
+      r.live.get(a).state = how === 'at work again' ? 'working' : 'needs_you';
+      await r.after.tick();
+    }
+    answer(ok('mismatch'));
+    await new Promise((res) => { setTimeout(res, 5); });
+    if (how === 'at work again') r.end(a, receiptText('done')); else r.live.delete(a);
+    await r.after.tick();
+    assert(running(r, 'b') === (how === 'at work again') && asked === 2, `a slow mismatch, the pane ${how}: ${how === 'at work again' ? 'it says nothing about the new work' : 'it still holds the next lane'}`);
+  }
+  {
     // Done, then briefed again and closed at work, all between two ticks.
     const r = rig();
     const id = await r.plan([LANE('a'), LANE('x'), LANE('b', { after: ['a', 'x'] })]);
@@ -454,6 +487,20 @@ async function main() {
     open({ ok: { pane_id: 'p9' } });
     await new Promise((res) => { setTimeout(res, 5); });
     assert(r.last().state === 'started' && r.last().pane_id === 'p9', 'its late answer still counts');
+  }
+  {
+    let fail;
+    const gate = new Promise((res, rej) => { fail = rej; });
+    const r = rig({ deps: { start: () => gate } });
+    const id = await r.plan([LANE('a'), LANE('b', { after: ['a'] })]);
+    r.end(await r.start(id, 'a'), receiptText('done'));
+    await r.after.tick();
+    r.after.poke(id, 'b');
+    fail(new Error('x'));
+    await new Promise((res) => { setTimeout(res, 5); });
+    const seen = r.told.length;
+    await r.after.tick();
+    assert(r.last().state === 'needs_you' && r.told.length === seen && r.logs.length === 1, 'a click during a slow start that then fails doesn\'t start it again');
   }
   {
     let down = true;
@@ -505,9 +552,14 @@ async function main() {
     const propose = (i) => r.after.onEvent({ type: 'plan_proposed', plan_id: `p${i}`, caller_id: 'c1', plan: { lanes } });
     for (let i = 0; i < MAX_PLANS + 5; i++) propose(i);
     assert(r.after.view().length === 1 && r.after.view()[0].plan_id === live, 'past the limit, plans nobody started go first');
-    const full = rig();
-    for (let i = 0; i < MAX_PLANS; i++) await full.start(await full.plan(lanes.map((l) => ({ ...l, files: [`${i}${l.lane_id}.js`] })), `t${i}`), 'a').catch(() => {});
-    assert(full.after.view().length === 0, 'many plans, none told yet');
+    const full = rig({ deps: { panes: () => Array.from({ length: MAX_PLANS }, (_, i) => ({ pane_id: `q${i}`, plan_id: `q${i}`, lane_id: 'a', caller_id: 'c1' })), status: async () => ({ state: 'working', since: 'x' }) } });
+    const say = (id) => full.after.onEvent({ type: 'plan_proposed', plan_id: id, caller_id: 'c1', plan: { lanes } });
+    for (let i = 0; i < MAX_PLANS; i++) say(`q${i}`);
+    await full.after.tick();
+    assert(full.after.view().length === MAX_PLANS, 'the most plans it follows, each with a lane that waits');
+    say('one-more');
+    const gone = full.last();
+    assert(gone.plan_id === 'q0' && gone.state === 'not_started' && /too many plans/.test(gone.reason) && full.after.view().every((v) => v.plan_id !== 'q0'), 'one more drops the oldest, not itself, and says so');
   }
   {
     const r = rig();

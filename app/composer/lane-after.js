@@ -72,7 +72,8 @@ function createLaneAfter(deps) {
   const stopped = new Set(); // pane ids stopped for writing outside their files
   const endedAt = new Map(); // pane_id -> when its turn was first seen ended without a receipt
   const reading = new Map(); // pane_id -> { turn, p }: a receipt read under way
-  const mismatched = new Set(); // pane ids whose claims did not match, until a match or new work
+  const work = new Map(); // pane_id -> how often it was seen at work
+  const mismatched = new Map(); // pane_id -> the turn whose claims did not match, until a match or new work
   const verdicts = new Map(); // pane_id -> { turn, at, v }: the last receipt judged
 
   const fault = (what, e) => { try { d.log(`[composer] lane-after: ${what} (${sliceWhole(String((e && (e.stack || e.message)) || e), 400)})`); } catch { /* the reason on the card still says it */ } };
@@ -149,28 +150,45 @@ function createLaneAfter(deps) {
     if (!st || typeof st.state !== 'string' || st.state === 'unknown') return not('not_yet', `the state of ${laneId} can't be read`);
     if (st.state !== 'turn_ended' && st.state !== 'gone') {
       // A finished pane left alone turns to `needs_you` by itself, so only work ends what was found.
-      if (st.state === 'working') { endedAt.delete(id); verdicts.delete(id); mismatched.delete(id); }
+      if (st.state === 'working') { work.set(id, (work.get(id) || 0) + 1); endedAt.delete(id); verdicts.delete(id); mismatched.delete(id); }
       return not('not_yet', st.state === 'stalled' ? `${laneId} has stalled` : st.state === 'needs_you' ? `${laneId} waits for you` : `${laneId} has not finished`);
     }
     const turn = turnOf(st);
     const kept = verdicts.get(id);
     if (kept && kept.turn === turn && (kept.v.is === 'done' || d.now() - kept.at < REREAD_MS)) return kept.v;
+    // One read at a time: a read begun before the pane changed is waited for, then a new one is made.
+    // A later ended turn is new work, seen or not; a closed pane is not.
+    const bad = () => {
+      if (mismatched.has(id) && turn !== 'gone' && mismatched.get(id) !== turn) mismatched.delete(id);
+      return mismatched.has(id);
+    };
+    const slow = (e) => { if (!e || !e.slow) throw e; return bad() ? noMatch(laneId) : not('not_yet', `the report of ${laneId} is still being checked`); };
     let read = reading.get(id);
-    if (!read || read.turn !== turn) {
-      read = { turn, p: readVerdict(laneId, id, st.state) };
+    if (read && read.turn !== turn) {
+      try { await timed(() => read.p); } catch (e) { return slow(e); }
+      read = null;
+    }
+    if (!read) {
+      read = { turn, p: settled(id, turn, readVerdict(laneId, id, st.state)) };
       reading.set(id, read);
     }
     let v;
-    try { v = { ...await timed(() => read.p) }; } catch (e) {
-      if (e && e.slow) return mismatched.has(id) ? noMatch(laneId) : not('not_yet', `the report of ${laneId} is still being checked`);
-      throw e;
-    }
-    if (reading.get(id) === read) reading.delete(id);
-    if (v.mismatch) mismatched.add(id);
-    else if (v.checked) mismatched.delete(id);
-    else if (v.is === 'done' && mismatched.has(id)) v = noMatch(laneId);
+    try { v = { ...await timed(() => read.p) }; } catch (e) { return slow(e); }
+    reading.delete(id);
+    if (bad() && v.is === 'done') v = noMatch(laneId);
     if (v.is === 'done') Object.assign(v, { pane: id, turn, lane: laneId });
     if (v.is !== 'not_yet') verdicts.set(id, { turn, at: d.now(), v });
+    return v;
+  }
+
+  // What a read found is kept when it ends, whoever still waits for it, unless the pane has worked since.
+  async function settled(id, turn, p) {
+    const w = work.get(id) || 0;
+    const v = await p;
+    if ((work.get(id) || 0) === w) {
+      if (v.mismatch) mismatched.set(id, turn);
+      else if (v.checked) mismatched.delete(id);
+    }
     return v;
   }
 
@@ -269,7 +287,9 @@ function createLaneAfter(deps) {
     if (code === 'paused') { e.tried = null; set(planId, p, e, 'paused', 'Pause all is on'); return; }
     const state = !code || NEEDS_BLUE.has(code) || !PASSING.has(code) ? 'needs_you' : 'not_started';
     const reason = code ? sliceWhole(`not started: ${res.refusal.message}`, 300) : 'not started: Mako met a fault; check the open panes, then "start" tries again';
-    e.tried = { key, at: d.now(), blue, passing: PASSING.has(code), state, reason };
+    // After a failed launch or a fault only a "start" given now that Blue can know of it counts.
+    const launched = !code || code === 'launcher_guard_denied';
+    e.tried = { key, at: d.now(), blue: launched ? e.blue : blue, passing: PASSING.has(code), state, reason };
     set(planId, p, e, state, reason);
   }
 
