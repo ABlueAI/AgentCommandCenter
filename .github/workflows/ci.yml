@@ -124,6 +124,19 @@ jobs:
         working-directory: app
         timeout-minutes: 5
         run: node e2e/first-window-smoke.js --apps-pane --artifacts e2e-artifacts
+      # S74: a phrase in Mako's own read-aloud voice, played into Chromium's fake microphone, dictated by
+      # real clicks through the real speech model, and compared word by word (app/e2e/dictation-phrase.js).
+      # The model (about 1.1 GB) is kept in GitHub's cache; without it the app downloads it, and a failed
+      # download fails the step as "model not downloaded". The cache is saved only when the job passes.
+      - name: Keep the speech model between runs (S74)
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/mako-speech-model
+          key: mako-speech-model-v1-${{ hashFiles('app/renderer/stt-bootstrap.js', 'app/e2e/dictation-phrase.js') }}
+      - name: Dictation of a spoken phrase (S74)
+        working-directory: app
+        timeout-minutes: 16
+        run: node e2e/dictation-phrase.js --artifacts e2e-artifacts --model-cache "${{ runner.temp }}/mako-speech-model"
       # Fix four: the four screen fixes in the real Mako (whole notes, the shark click, Finished
       # without gh, a crew pane's task), with made-up notes and agents; a picture of each goes to
       # e2e-artifacts (app/e2e/screen-fixes.js), which the last step keeps only when a step failed.

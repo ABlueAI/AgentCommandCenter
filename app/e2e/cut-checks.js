@@ -324,7 +324,7 @@ async function runScenario(s, opts) {
   try {
     ctx = createContext(s.id, root, opts);
     result.checks = ctx.checks;
-    await withTimeout(s.run(ctx), SCENARIO_TIMEOUT_MS, s.id);
+    await withTimeout(s.run(ctx), s.timeoutMs || SCENARIO_TIMEOUT_MS, s.id);
   } catch (e) {
     // A timed-out run keeps going in the background: stop it launching another copy. (A check it
     // still adds can only add a failure to a scenario that has already failed.)
