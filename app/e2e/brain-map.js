@@ -354,6 +354,17 @@ async function restart(ctx) {
   ctx.check('a folder off the map can be forgotten, with its stars\' places, and its files stay', forgot && !left.roots.some((r) => r.id === 'just-a-folder') && !Object.keys(left.places).some((id) => id.startsWith('just-a-folder/')) && fs.readdirSync(at.plain).length > 0, JSON.stringify(left.roots.map((r) => r.id)));
   await k.click('#add');
   ctx.check('and the add menu no longer offers it', !(await all('#menu button')).some((b) => b === 'just-a-folder' || b === 'Forget a folder…'), (await all('#menu button')).join(', ')); await k.esc();
+  // ---- a menu that still offers a folder the map took meanwhile: closing "Where should ... go?" puts the picked folder at the first
+  // free place (above), and the menu opened by that same click was made just before. place() and link() must refuse it (S98, #848).
+  const placesOf = () => page(() => window.brain.slots && Object.entries(window.brain.slots).filter(([, u]) => u?.root === 'just-a-folder').map(([key]) => key).join());
+  const askWhere = async () => { await k.choose(at.plain); await k.until(() => !!window.brain.page.root.querySelector('#menu input'), undefined, 'the name box'); await k.m.page.keyboard.press('Enter'); await k.until(() => /^Where should/.test(window.brain.page.root.querySelector('#menu small')?.textContent || ''), undefined, 'the place menu'); };
+  await askWhere(); await k.click('#add'); await k.click('#menu button', 'just-a-folder'); const first = await placesOf(); await k.place();
+  ctx.check('a folder the map took while its menu was open is not added twice', first === 'top' && (await placesOf()) === 'top' && /on the map already/.test(await k.toast()), `${first} / ${await placesOf()} / ${await k.toast()}`);
+  await k.esc(3); await k.hit('slot:top', 'right'); await k.click('#menu button', 'Take off the map'); await k.pause(500);
+  await k.hit('slot:fin'); await k.settled(); await askWhere(); await page(() => window.brain.page.root.querySelector('#dots').focus()); await k.m.page.keyboard.press('Enter'); await k.pause(300); // by keyboard: the place menu lies over the dots
+  await k.click('#menu button', 'Link a folder'); await k.click('#menu button', 'just-a-folder'); await k.pause(300);
+  ctx.check('nor linked to a second project', (await placesOf()) === 'top' && /on the map already/.test(await k.toast()), `${await placesOf()} / ${await k.toast()}`);
+  await k.esc(3);
   // ---- the settings file
   await k.pause(600); await page(() => { window.brain.dispose(); window.brain = null; });
   fs.writeFileSync(k.stateFile, '{ damaged');
@@ -520,11 +531,28 @@ async function tab(ctx) {
   process.stdout.write(`    frames a second in the nebula (${process.platform}, ${gl}): ${f30} at the 30 setting, ${fMax} at the most\n`);
   ctx.check('the map draws, and counts its frames', Number(f30) > 0 && Number(fMax) > 0, `${f30} / ${fMax}`);
 
+  // ---- a graphics reset (a driver update, sleep) with the map open: it takes the map's picture and the shark's under it
+  const lostBoth = await page(async () => {
+    const map = window.brain.page.root.querySelector('#sky canvas'), shark = document.querySelector('.mk-shark-canvas');
+    const ext = [map, shark].map((c) => c.getContext('webgl2').getExtension('WEBGL_lose_context'));
+    if (ext.some((x) => !x)) return 'no WEBGL_lose_context';
+    window.oldShark = sharkRenderer;
+    for (const x of ext) x.loseContext();
+    await new Promise((r) => setTimeout(r, 800));
+    delete window.brain.page.body.dataset.fps;
+    for (const x of ext) x.restoreContext();
+    return 'ok';
+  });
+  ctx.check('a graphics reset with the map open: the map draws again by itself', lostBoth === 'ok' && await k.until(() => window.brain.page.body.dataset.fps !== undefined && window.brain.page.root.querySelector('#stop').hidden, undefined, 'the map after the reset'), lostBoth);
+  ctx.check('and it is still open, at the same place', await open() && (await trail()) === 'Shark > Nebula' && await fits(), await trail());
+  ctx.check('the shark under it starts anew, and still does not draw', await k.until(() => !!sharkRenderer && sharkRenderer !== window.oldShark && document.querySelectorAll('.mk-shark-canvas').length === 1, undefined, 'the new shark') && await page(async () => { await new Promise((r) => setTimeout(r, 500)); const a = sharkClock.state().frames; await new Promise((r) => setTimeout(r, 1000)); return sharkClock.state().frames === a; }), await page(() => document.getElementById('makoSharkNote').textContent));
+
   // ---- out
   await k.esc(); ctx.check('Esc again: the whole shark with its stars', await open() && (await trail()) === 'Shark', await trail());
   await k.pause(1500); await k.shot('tab-4-outside.png');
   await m.page.keyboard.press('Escape'); await k.pause(400);
   ctx.check('and once more: back to the brain tab\'s shark, the stage as it was', !(await open()) && await page((h) => !document.getElementById('makoMap') && document.getElementById('makoStageField').clientHeight === h && getComputedStyle(document.getElementById('makoSharkHost')).visibility === 'visible', flat));
+  ctx.check('the shark that started under the map draws once the map is closed', await page(async () => { const a = sharkClock.state().frames; await new Promise((r) => setTimeout(r, 1000)); return sharkClock.state().frames > a; }) && !(await page(() => document.getElementById('makoSharkNote').classList.contains('mk-shark-error'))), await page(() => document.getElementById('makoSharkNote').textContent));
   await m.page.click('#makoShark'); ctx.check('the Mako button still opens "What Mako knows"', await knowsShown() && !(await open()));
   await m.page.click('#makoShark');
 
