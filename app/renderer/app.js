@@ -2057,7 +2057,7 @@ function brainInput(id) {
     recovered: stallWatch ? stallWatch.recovered(id) : false, // its new turn clearly worked since
     usageResetAt: window.ccBrainStage.usageResetAt({ status: s ? s.state : 'unknown', staleFrom: s && s.staleFrom ? s.staleFrom : '', lastOutputAt: t.brain.lastOutputAt },
       brainUsage, Date.now(), window.ccStallWatch),
-    lines: screen.lines, linesTruncated: screen.truncated,
+    lines: screen.lines, linesTruncated: screen.truncated, inputAt: screen.inputAt,
   };
 }
 // Output can reach the screen after its pane's "needs you" status (xterm parses writes in batches),

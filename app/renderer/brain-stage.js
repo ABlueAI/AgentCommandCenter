@@ -144,6 +144,9 @@
    * did, and screen noise (blank lines, borders, spinners, "esc to interrupt") is dropped with that
    * parser's own isChrome. At most `max` lines are kept (the newest); truncated says that older
    * lines were left out, here or by the caller (cutAbove), so readPrompt marks a request incomplete.
+   * A row is never joined onto a rule: the rule above Claude Code's input box fills the pane's whole
+   * width, so on Windows xterm marks the row under it as wrapped (Mako main, 2026-12-28).
+   * inputAt, only when Claude Code's input box is on screen: the index in lines of its "❯" line.
    */
   function screenLines(rows, opts) {
     const o = opts || {};
@@ -152,16 +155,39 @@
     const joined = [];
     for (const row of Array.isArray(rows) ? rows : []) {
       const text = row && typeof row.text === 'string' ? row.text : '';
-      if (row && row.wrapped === true && joined.length) joined[joined.length - 1] += text;
+      if (row && row.wrapped === true && joined.length && !CLAUDE_RULE.test(joined[joined.length - 1])) joined[joined.length - 1] += text;
       else joined.push(text);
     }
+    const box = claudeInputBox(joined);
+    let inputAt = -1;
     const lines = [];
-    for (const raw of joined) {
-      const text = raw.replace(/^[│┃]\s?|\s?[│┃]$/g, '').trimEnd();
+    for (let i = 0; i < joined.length; i++) {
+      const text = joined[i].replace(/^[│┃]\s?|\s?[│┃]$/g, '').trimEnd();
+      if (i === box) inputAt = lines.length;
       if (!o.isChrome(text)) lines.push(text);
     }
     const truncated = o.cutAbove === true || lines.length > max;
-    return { lines: lines.length > max ? lines.slice(-max) : lines, truncated };
+    const cut = Math.max(0, lines.length - max);
+    const out = { lines: cut ? lines.slice(cut) : lines, truncated };
+    if (inputAt >= cut) out.inputAt = inputAt - cut;
+    return out;
+  }
+  // Claude Code draws the line Blue types in as a box: a full-width rule, "❯" at the left edge with
+  // whatever is in it (nothing, a grey hint or suggestion, typed words, over one row or more), and
+  // a second rule, with its footer or a list of any length under that. A renamed session's name sits in the upper
+  // rule ("──── my-task ─"). A question or permission request REPLACES the box with its menu, whose
+  // "❯" is indented. Returns the row of the last box's "❯", or -1: none, or something that came
+  // after it (another "❯", a reply, "esc to cancel") shows it is an old copy.
+  const CLAUDE_RULE = /^─{2,}(?:.*─)?\s*$/;
+  const AFTER_BOX = /^[\s│|]*[❯›]|^[●⏺]|\besc to cancel\b/i;
+  function claudeInputBox(rows) {
+    let close = -1; // the nearest rule below
+    for (let i = rows.length - 1; i > 0; i--) {
+      if (CLAUDE_RULE.test(rows[i])) { close = i; continue; }
+      if (close >= 0 && /^❯/.test(rows[i]) && CLAUDE_RULE.test(rows[i - 1])) return i;
+      if (AFTER_BOX.test(rows[i])) return -1;
+    }
+    return -1;
   }
 
   // S18 (brief 4.4): Peek, on the In-focus card of a working pane, shows its last lines as they are on
@@ -260,38 +286,29 @@
     return { ok: false, reason: 'unknown-action' };
   }
 
-  // Audit fix (b): a real Claude pane's last lines are its own frame, not what the agent said:
-  // the input line ("❯" at the left edge, where Blue types), the footer under it ("⏸ manual mode
-  // on · ? for shortcuts", "esc to interrupt") and the spinner line above it ("✻ Working…",
-  // "✻ Churned for 0s · done"). The input line counts only near the bottom, so a "❯" line further
-  // up (Blue's own prompt as Claude echoes it, or a shell's output) stays output.
-  // A menu's cursor row ("❯ 1. Yes") uses the same glyph and column, so an option row is not it.
-  const CLAUDE_INPUT = /^❯(?![\s\u00a0]*[1-9][.)]\s)(?:\s|$)/;
-  const CLAUDE_EMPTY_INPUT = /^❯[\s\u00a0]*$/;
-  const CLAUDE_INPUT_NEAR_BOTTOM = 4; // at most this many lines under it: the footer, typed lines
-  const CLAUDE_STATUS = /^[✻✶✳✢✽·*]\s/;
+  // Audit fix (b): a real Claude pane's last lines are its own frame, not what the agent said: the
+  // input box (screenLines' inputAt) with the footer under it, and above it the spinner line
+  // ("✻ Working… (7s", "✻ Churned for 0s · done"), with a tip or a to-do list under that. Claude
+  // indents everything it says or draws "●" first, so a spinner glyph at the left edge is its frame.
+  const CLAUDE_STATUS = /^[✻✶✳✢✽·*]\s+(?:[^…]*…(?:\s|$)|\S+ for \d)/;
   const CLAUDE_BULLET = /^[●⏺]\s+/;
-  function claudeInputAt(lines, re) {
-    const all = Array.isArray(lines) ? lines : [];
-    const pattern = re || CLAUDE_INPUT;
-    for (let i = all.length - 1; i >= 0 && all.length - 1 - i <= CLAUDE_INPUT_NEAR_BOTTOM; i--) {
-      if (typeof all[i] === 'string' && pattern.test(all[i])) return i;
-    }
-    return -1;
-  }
+  const CLAUDE_KEY_HINT = /^\s+\(ctrl\+/; // "(ctrl+b twice to run in background)" under a running command
+  const CLAUDE_SIDE_HINT = /^\s{16,}\S/; // a hint set to the right just above the box ("◐ medium · /effort")
   /**
    * The pane's latest line, as the stage and Ctrl+F show it: the last line with text. In a Claude
-   * pane (its input line near the bottom), the input line, everything under it and the spinner
-   * line just above it are left out, and the reply's "●" is dropped, so it is what the agent said.
+   * pane (inputAt: where screenLines found its input box) it is the last line above that frame,
+   * without the reply's "●", so it is what the agent said.
    */
-  function latestLine(lines) {
+  function latestLine(lines, inputAt) {
     const all = Array.isArray(lines) ? lines.map((l) => (typeof l === 'string' ? l : '')) : [];
-    const input = claudeInputAt(all);
-    let i = input >= 0 ? input - 1 : all.length - 1;
-    if (input >= 0) while (i >= 0 && (!all[i].trim() || CLAUDE_STATUS.test(all[i]))) i--;
+    const claude = Number.isInteger(inputAt) && inputAt >= 0 && inputAt < all.length;
+    let i = claude ? inputAt - 1 : all.length - 1;
+    // The spinner line of this turn: the first one going up, before any reply or prompt of Blue's.
+    if (claude) for (let k = i; k >= 0 && !/^[●⏺❯]/.test(all[k]); k--) if (CLAUDE_STATUS.test(all[k])) { i = k - 1; break; }
     for (; i >= 0; i--) {
+      if (claude && (CLAUDE_RULE.test(all[i]) || CLAUDE_STATUS.test(all[i]) || CLAUDE_KEY_HINT.test(all[i]) || CLAUDE_SIDE_HINT.test(all[i]))) continue;
       const l = str(all[i], 200).trim();
-      if (l) return input >= 0 ? l.replace(CLAUDE_BULLET, '') : l;
+      if (l) return claude ? l.replace(CLAUDE_BULLET, '') : l;
     }
     return '';
   }
@@ -310,8 +327,8 @@
    *   whose turn hasn't ended, keeps the pane status's own word, so a receipt from an earlier turn
    *   can't mark a pane that is working again.
    * afterEnd, afterEndFrom: nextStatus's mark that this attention came straight after a turn
-   *   ended (or on an idle pane). With no menu on screen and Claude's EMPTY input line at the
-   *   bottom, it is Claude Code's idle reminder: the pane keeps "Turn ended" (or "Queued"), and
+   *   ended (or on an idle pane). With no menu read and Claude's input box on screen (inputAt,
+   *   from screenLines), it is Claude Code's idle reminder: the pane keeps "Turn ended" (or "Queued"), and
    *   afterEndSince (the turn's end, when the app knows it) as its time, never "Needs you".
    * Returns null for an exited pane (it leaves the stage) or input without an id.
    */
@@ -345,15 +362,14 @@
     if (p.status === 'failed') task.word = 'Failed';
     if (mapped === 'ended' && p.receiptOutcome === 'failed') { task.word = 'Failed'; task.receiptFailed = true; }
     const lines = Array.isArray(p.lines) ? p.lines : [];
-    task.latest = latestLine(lines);
+    task.latest = latestLine(lines, p.inputAt);
     let state = mapped;
     if (mapped === 'needs' && p.status === 'attention') {
       task.prompt = readPrompt(lines, { truncated: p.linesTruncated === true });
-      // A real question or permission prompt replaces Claude's input line with its menu, so a
-      // menu on screen, or no input line at the bottom, still needs Blue.
-      // Any other screen (a menu readPrompt refuses, typed words, no input line, nothing read)
-      // stays "Needs you".
-      if (!task.prompt && p.afterEnd === true && claudeInputAt(lines, CLAUDE_EMPTY_INPUT) >= 0) {
+      // A real question or permission prompt replaces Claude's input box with its menu, so any
+      // screen without the box (a menu readPrompt refuses, a shell, nothing read) still needs
+      // Blue. What is in the box doesn't matter: a grey hint, suggested text or typed words.
+      if (!task.prompt && p.afterEnd === true && Number.isInteger(p.inputAt)) {
         state = p.afterEndFrom === 'idle' ? 'idle' : 'ended';
         task.state = state; task.word = STATE_INFO[state].word;
         if (state === 'ended' && p.receiptOutcome === 'failed') { task.word = 'Failed'; task.receiptFailed = true; }
