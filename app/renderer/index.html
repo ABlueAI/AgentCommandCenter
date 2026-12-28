@@ -144,12 +144,16 @@
         <!-- Blue's first use, 2026-12-22: without a linked Drive the pane opened with no Drive tools and
              said nothing. He decided on 2026-12-23: "Separate account" (D-142: agents never get his
              personal files). Mako can't see which Google account is linked, so this says what to do
-             and never that Mako checks it. -->
-        <p id="appsDriveFirst" class="apps-note small">First link Google Drive in your Claude account: <button id="appsConnectorsLink" class="apps-link-button" type="button" title="Opens in your browser">claude.ai/customize/connectors</button></p>
-        <p id="appsDriveAccount" class="apps-note apps-note-warn small">Link the agents' own Google account there, not yours: the pane can read everything in the linked account.</p>
+             and never that Mako checks it. D-180 ("Separate account") is for the Google account;
+             naming Canva too is a builder's reading of Mako main's queue of 2026-12-24 (not verified
+             as Blue's words), and the Drive folder shows only while Google Drive is ticked. -->
+        <p id="appsDriveFirst" class="apps-note small">First link each app you tick in your Claude account: <button id="appsConnectorsLink" class="apps-link-button" type="button" title="Opens in your browser">claude.ai/customize/connectors</button></p>
+        <p id="appsDriveAccount" class="apps-note apps-note-warn small">Link the agents' own Google and Canva accounts there, not yours: the pane can read everything in a linked account.</p>
         <div id="appsList" class="apps-list"></div>
-        <label class="apps-folder" for="appsDriveLink">Drive folder for drafts</label>
-        <input id="appsDriveLink" class="apps-link" type="text" placeholder="Paste the Drive folder link" autocomplete="off" spellcheck="false" disabled />
+        <div id="appsDriveFolder" class="apps-drive-folder" hidden>
+          <label class="apps-folder" for="appsDriveLink">Drive folder for drafts</label>
+          <input id="appsDriveLink" class="apps-link" type="text" placeholder="Paste the Drive folder link" autocomplete="off" spellcheck="false" disabled />
+        </div>
         <button id="appsPaneOpen" class="action" type="button" disabled>🔌 Open apps pane</button>
         <div id="appsStatus" class="apps-status" role="status" aria-live="polite"></div>
       </div>
