@@ -14,13 +14,14 @@
 // Claude Code's trust entry covers the pane's folder and nothing wider; the header names
 // the apps that are on; the launch line has only ToolSearch, no browser, and
 // none of the off switches, with S99's guard; the pane runs in a Mako-owned folder with no token
-// and no saved prompt history; closing the pane removes its list and folder; no settings file
-// outside the pane and nothing in main's environment has changed by then; and a shell pane shows no
+// and no saved prompt history; closing the pane removes its list and folder; none of Claude Code's
+// settings files outside the pane and nothing in main's environment has changed by then; and a shell pane shows no
 // apps tag.
 
 const fs = require('fs');
 const path = require('path');
 const helpers = require('../helper-programs.js');
+const { TRUST_FIELDS } = require('../claude-trust.js');
 
 const FOLDER_ID = '1MakoSmokeDriveFolder0001';
 const DRIVE_URL = 'https://drivemcp.googleapis.com/mcp/v1';
@@ -44,7 +45,8 @@ function writeSettings(root, files) {
     fs.writeFileSync(path.join(root, name), JSON.stringify(value, null, 2));
   }
 }
-// Every file under `.claude`, and the two files beside it, as { name: content }.
+// Every file under `.claude`, and those beside it (a leftover copy of `.claude.json` included), as
+// { name: content }.
 function settingsFiles(root) {
   const out = {};
   const add = (rel) => {
@@ -53,16 +55,18 @@ function settingsFiles(root) {
     if (fs.statSync(at).isDirectory()) fs.readdirSync(at).forEach((n) => add(`${rel}/${n}`));
     else out[rel] = fs.readFileSync(at, 'utf8');
   };
-  ['.claude', '.claude.json', '.mcp.json'].forEach(add);
+  ['.claude', '.mcp.json', ...fs.readdirSync(root).filter((n) => n.startsWith('.claude.json'))].forEach(add);
   return out;
 }
 // What changed between two readings, by name. `.claude.json` is compared without the one entry the
-// apps pane writes on purpose: the trust of Mako's own rooms folder (isRooms).
+// apps pane writes on purpose: the trust of Mako's own rooms folder (isRooms), and nothing
+// more than that trust.
 function settingsChanges(before, after, isRooms) {
   const plain = (name, text) => {
     if (name !== '.claude.json' || text === undefined) return text;
-    const o = JSON.parse(text);
-    for (const k of Object.keys(o.projects || {})) if (isRooms(k)) delete o.projects[k];
+    let o;
+    try { o = JSON.parse(text); } catch (e) { throw new Error(`${name} is not valid JSON: ${oneLine(e)}`); }
+    for (const k of Object.keys(o.projects || {})) if (isRooms(k) && JSON.stringify(o.projects[k]) === JSON.stringify(TRUST_FIELDS)) delete o.projects[k];
     if (o.projects && !Object.keys(o.projects).length) delete o.projects;
     return JSON.stringify(o);
   };
@@ -293,10 +297,12 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
       const changed = settingsChanges(settingsBefore[where], settingsFiles(root), isRooms);
       if (changed.length) fail(`the apps pane changed Claude Code's files in the ${where} folder: ${changed.join(', ')}`);
     }
+  } catch (e) { fail(`Claude Code's files before and after: ${oneLine(e)}`); }
+  try {
     const envAfter = await mainEnv();
     const names = [...new Set([...Object.keys(settingsBefore.env), ...Object.keys(envAfter)])].filter((n) => settingsBefore.env[n] !== envAfter[n]);
     if (names.length) fail(`the apps pane changed main's environment: ${names.join(', ')}`);
-  } catch (e) { fail(`the settings files before and after: ${oneLine(e)}`); }
+  } catch (e) { fail(`main's environment before and after: ${oneLine(e)}`); }
 
   // 7. A shell pane says nothing about apps: Mako turns nothing off there (Blue's first use: Codex
   // panes said "apps off"). Seen as it is drawn, so a shell that can't start on this OS still counts.
