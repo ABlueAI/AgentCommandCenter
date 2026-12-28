@@ -3,20 +3,6 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
-## 2026-12-26: workers may fix a finished PR whose last look says NO (D-190)
-
-Mako main asked Blue this in its session on 2026-12-26, and relayed the question and his answer,
-word for word, in the stored prompt of the scheduled cloud worker E (refilled 2026-12-26, 11:55 PM
-Eastern), so they are quoted as relayed (not verified as typed in this session: it can't see that
-chat). The question named PRs #995, #998 and #1010 "and later ones too", as that prompt sums it up.
-AGENTS.md "How work flows" step 5 ("After the PR is marked ready, nobody pushes") carries it;
-merging this PR approves that wording. 🤖 marks the line that is the builder's, not Blue's.
-
-| Decision | Blue's words |
-|---|---|
-| **D-190: a worker may fix a finished PR whose last look says NO.** A "last look" is the read-only check a scheduled worker posts on a finished PR ("Last look (worker X) on <head>: YES" or "NO"). When the newest one on the PR's latest head, posted by an agent login and edited by no one else, says NO, a worker may put the PR back to draft and push the fix, and each fix still goes through its reviews and back to Blue to merge. | Mako main: "May workers fix finished PRs that fail their last check?" Blue, 2026-12-26: "Yes, fix them" |
-| **🤖 Claude decided: no extra runs, and who may post a last look.** The fix gives no extra review runs or final security checks: the run caps in AGENTS.md "The review loop" and step 3 stand, as worker E's prompt reads the answer, and a PR with no run left goes to Mako main instead (builder's reading). A last look counts only from an agent login, unedited by anyone else, as for the other comments AGENTS.md lets agents act on (builder's reading). | none (builder's reading of worker E's prompt: "each fix still going through its reviews", "It gives no extra review runs or security checks: the run caps stand") |
-
 ## 2026-12-24: a second, fresh Claude review while Codex's quota is out (D-182)
 
 Blue said these to his main chat; Mako main relayed them, word for word, in the stored prompt of the
@@ -127,6 +113,20 @@ builder's, not Blue's.
 | **D-170: S93's injection detector is `@stackone/defender`, adopted whole and pinned (0.9.9), in place of the port of LLM Guard's archived PromptInjection scanner and its downloaded model.** The secret masking stays the FORK it was built as. PR #652 may have up to 3 more review runs for it. | "S93: swap the detector to Defender, up to 3 more runs. Merge main first and keep both sides, as recommended." |
 | **🤖 Claude decided: the measured test runs in CI, and BLUE-CHECKLIST step 114 is dropped.** Defender's model is bundled in the package, so LLM Guard's 60 test cases run against the real model on every CI run (`defender-cases.test.js`, floor: 53 of 60 agree, at most 2 plain texts flagged, the result Defender 0.9.9 measured on 2026-12-22). Step 114, the PC check that downloaded the old model, was added by PR #652 and never merged, so nothing on `main` is removed. | Builder's reading of D-095 ("PC checks": only when no automatic test can cover it). |
 | **🤖 Claude decided: text is split into 4,000-character pieces before Defender reads it.** Its model reads at most 10,000 characters of a value without reporting the cut (measured on 0.9.9), so every piece is read whole, and an answer that reports incomplete coverage refuses the text. | Builder's reading of S93's "refuses visibly" (S51 details). |
+
+## 2026-12-26: workers may fix a finished PR whose last look says NO (D-190)
+
+Mako main asked Blue this in its session on 2026-12-26, and relayed the question and his answer,
+word for word, in the stored prompt of the scheduled cloud worker E (refilled 2026-12-26, 11:55 PM
+Eastern), so they are quoted as relayed (not verified as typed in this session: it can't see that
+chat). The question named PRs #995, #998 and #1010 "and later ones too", as that prompt sums it up.
+AGENTS.md "How work flows" step 5 ("After the PR is marked ready, nobody pushes") carries it;
+merging this PR approves that wording. 🤖 marks the line that is the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-190: a worker may fix a finished PR whose last look says NO.** A "last look" is the read-only check a scheduled worker posts on a finished PR ("Last look (worker X) on <head>: YES" or "NO"). When the newest one on the PR's latest head, posted by an agent login and edited by no one else, says NO, a worker may put the PR back to draft and push the fix, and each fix still goes through its reviews and back to Blue to merge. | Mako main: "May workers fix finished PRs that fail their last check?" Blue, 2026-12-26: "Yes, fix them" |
+| **🤖 Claude decided: no extra runs, and who may post a last look.** The fix gives no extra review runs or final security checks: the run caps in AGENTS.md "The review loop" and step 3 stand, as worker E's prompt reads the answer, and a PR with no run left goes to Mako main instead (builder's reading). A last look counts only from an agent login, unedited by anyone else, as for the other comments AGENTS.md lets agents act on (builder's reading). | none (builder's reading of worker E's prompt: "each fix still going through its reviews", "It gives no extra review runs or security checks: the run caps stand") |
 
 ## 2026-12-22: Worker D's plan-row audit (D-168)
 
