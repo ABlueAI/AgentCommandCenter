@@ -3,7 +3,8 @@
 // S80 part 2, step 4a: the calls the Composer's Claude adapter makes on a lane's running pane
 // (adapters.js `write(pane_id, data)` and `status(pane_id)`), on main's own pieces.
 //
-//   const calls = createLanePaneCalls({ writeDirect, viewFor, now });
+//   const calls = createLanePaneCalls({ writeDirect, viewFor, now, eventAt, log });
+//     eventAt(paneId): when pane-status took the pane's last hook event (ms), or null; log: Logs
 //   calls.noteLanePane(paneId, fields)  lane-pty-start.js's onStarted: the pane runs for a lane
 //   calls.write(paneId, data)           { ok: true } or { ok: false, reason }
 //   calls.status(paneId)                the contract's PaneStatus, or null when no lane pane has it
@@ -32,6 +33,7 @@
 //   failed      -> stalled       the turn failed (StopFailure); its own "Failed" state is a later
 //                                step of part 2 (#839's TLDR), so for now it is held, not sent to
 //   unknown     -> stalled       no hook signal: a brief is never sent into a pane Mako can't read
+// One attention is not a question: Claude Code's idle reminder, about a minute after a turn ends (asLaneView).
 // A view the registry doesn't have (the pane was closed and released) is null, so "gone".
 //
 // stateChange (S80 part 2, step 4c): the feed of pane states into the dispatch core
@@ -73,6 +75,10 @@ const STATE_REASON = Object.freeze({
   unknown: 'the pane\'s state is unknown (pane-status has no signal)',
 });
 
+// Claude Code sends its idle reminder 60 s after a turn ends. An attention sooner than this is taken as
+// a real question.
+const IDLE_REMINDER_MIN_MS = 45 * 1000;
+
 const REASON = Object.freeze({
   NOT_LANE: 'not-a-lane-pane',
   NOT_TEXT: 'lane-write-not-text',
@@ -90,6 +96,44 @@ function createLanePaneCalls(deps) {
   if (d.readStore !== undefined && typeof d.readStore !== 'function') throw new TypeError('lane pane calls: readStore must be a function');
   // paneId -> { model, effort, tier, state, since, fed, wroteAt }
   const lanes = new Map();
+
+  const say = (line) => { if (typeof d.log === 'function') d.log(`[composer] ${line}`); };
+  let eventAtFailed = false;
+  function eventAt(paneId) {
+    try { return typeof d.eventAt === 'function' ? d.eventAt(paneId) : null; } catch (e) {
+      if (!eventAtFailed) say(`lane panes: event times can't be read, so a finished lane may show needs you (${sliceWhole(String((e && e.message) || e), 200)})`);
+      eventAtFailed = true;
+      return null;
+    }
+  }
+  // lane -> { raw, endedAt, reminderAt }: pane-status's last state, and when the events came that ended the
+  // turn and that were taken for the reminder
+  const lastEvent = new WeakMap();
+  // pane-status passes on that Claude Code sent a notification, never which kind, so its idle reminder
+  // reads as attention, and a finished lane would look as if it waited on Blue: its next brief would be
+  // queued and never typed. The reminder is told apart by what came before it: the turn had ended at least
+  // IDLE_REMINDER_MIN_MS earlier, and since then no hook reported and the Composer typed nothing. (Blue's
+  // own typing shows only through its hooks.) A later attention is a new event, so it is a question again.
+  // Without event times nothing is taken for the reminder.
+  function asLaneView(lane, paneId, view) {
+    if (!view || typeof view !== 'object') return view;
+    const t = lastEvent.get(lane) || { raw: null, endedAt: null, reminderAt: null };
+    lastEvent.set(lane, t);
+    const was = t.raw;
+    t.raw = view.state;
+    if (view.state !== 'turn ended' && view.state !== 'attention') return view;
+    const at = eventAt(paneId);
+    if (!Number.isFinite(at)) { t.endedAt = null; return view; }
+    if (view.state === 'turn ended') { t.endedAt = at; return view; }
+    if (at !== t.reminderAt) {
+      const quiet = was === 'turn ended' && t.endedAt !== null && at - t.endedAt >= IDLE_REMINDER_MIN_MS
+        && !(lane.wroteAt !== null && Date.parse(lane.wroteAt) >= t.endedAt);
+      if (!quiet) return view;
+      t.reminderAt = at;
+      say(`lane pane ${paneId} stays finished: its needs-you is taken for Claude's idle reminder (${Math.round((at - t.endedAt) / 1000)} s after its turn ended)`);
+    }
+    return { ...view, state: 'turn ended' };
+  }
 
   function noteLanePane(paneId, fields) {
     if (!schemas.Id.safeParse(paneId).success) throw new TypeError('lane pane calls: a lane pane needs a pane id');
@@ -116,7 +160,7 @@ function createLanePaneCalls(deps) {
   function status(paneId) {
     const lane = lanes.get(paneId);
     if (!lane) return null;
-    const view = d.viewFor(paneId);
+    const view = asLaneView(lane, paneId, d.viewFor(paneId));
     if (!view || typeof view !== 'object') return null;
     const raw = typeof view.state === 'string' && Object.prototype.hasOwnProperty.call(STATE_MAP, view.state) ? view.state : 'unknown';
     const state = STATE_MAP[raw];
@@ -129,10 +173,11 @@ function createLanePaneCalls(deps) {
     return out;
   }
 
-  function stateChange(view) {
-    if (!view || typeof view !== 'object') return null;
-    const lane = typeof view.paneId === 'string' ? lanes.get(view.paneId) : undefined;
+  function stateChange(published) {
+    if (!published || typeof published !== 'object') return null;
+    const lane = typeof published.paneId === 'string' ? lanes.get(published.paneId) : undefined;
     if (!lane) return null;
+    const view = asLaneView(lane, published.paneId, published);
     const raw = typeof view.state === 'string' && Object.prototype.hasOwnProperty.call(STATE_MAP, view.state) ? view.state : 'unknown';
     // A published change also moves status()'s own state and `since`, so a turn that starts and ends
     // between two of send-path.js's polls still shows a `since` later than the send (Codex, #839).
@@ -159,4 +204,4 @@ function createLanePaneCalls(deps) {
   return Object.freeze(api);
 }
 
-module.exports = { createLanePaneCalls, STATE_MAP, REASON };
+module.exports = { createLanePaneCalls, STATE_MAP, REASON, IDLE_REMINDER_MIN_MS };
