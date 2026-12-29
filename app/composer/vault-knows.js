@@ -508,7 +508,7 @@ function createVaultKnows(deps) {
       bytes += r.text.length;
       if (bytes > lim.searchBytes) { partial = 'size limit'; break; }
       searched += 1;
-      const lines = r.text.split(/\r?\n/);
+      const lines = vaultCore.withoutMarks(r.text).split(/\r?\n/);
       const nameHit = f.rel.toLowerCase().includes(needle);
       const idx = lines.findIndex((l) => l.toLowerCase().includes(needle));
       if (idx < 0 && !nameHit) continue;
