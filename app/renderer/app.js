@@ -277,7 +277,7 @@ document.addEventListener('keydown', (e) => {
 // innerHTML/Markdown/URL attributes. Copy Report and Maximize REUSE the V1a clipboard consumer and
 // the pane-maximize controller (no duplicate implementations).
 const LV = window.ccLibraryView;
-const libState = { entries: [], selectedHandle: null, currentReportText: '', loaded: false, scanning: false, scanError: '', rootExists: null, rootPath: null };
+const libState = { entries: [], selectedHandle: null, currentReportText: '', loaded: false, scanning: false, rescanAfter: false, scanError: '', rootExists: null, rootPath: null };
 const libClip = window.ccClipboardConsumer.createClipboardConsumer({
   invokeRead: () => cc.clipboardRead(),
   invokeWrite: (s) => cc.clipboardWrite(s),
@@ -389,7 +389,28 @@ async function refreshLibrary({ preserveReader = false } = {}) {
     $('#libRefresh').disabled = false;
     renderLibraryList();
   }
+  // A run saved while this scan was going on may have been missed by it: scan once more for it.
+  if (libState.rescanAfter) {
+    libState.rescanAfter = false;
+    showNewLibraryRun();
+  }
   return outcome;
+}
+
+// Mako worker D, item 0 (c): a Claude Video Scout run saved to the Library shows there at once.
+// Returns false when it can't, so the pane can say to press Refresh:
+// - a Library never opened in this window scans when it is first opened, so it needs nothing (true);
+// - a Library report open in the reader holds a handle that every scan replaces in main
+//   (library-ipc.js), so a scan behind Blue's back would leave its Ask refused as stale: no scan;
+// - a scan already going on may have listed the folder before this run was saved, so it is
+//   followed by one more scan.
+// The reader stays as it is (preserveReader): it shows a Library report only in the case above.
+function showNewLibraryRun() {
+  if (!libState.loaded) return true;
+  if (libState.selectedHandle !== null) return false;
+  if (libState.scanning) { libState.rescanAfter = true; return true; }
+  refreshLibrary({ preserveReader: true });
+  return true;
 }
 
 function clearReader() {
@@ -4759,6 +4780,9 @@ async function runClaudeVideoInPane(id, url, focus, settings) {
       writeClaudeVideoPane(id, result.saved.ok
         ? (result.ok ? 'Saved to the Library.' : 'Saved to the Library as a failed run.')
         : `Not saved to the Library: ${result.saved.error}`);
+      if (result.saved.ok && !showNewLibraryRun()) {
+        writeClaudeVideoPane(id, 'Press Refresh in the Library to list it (a report is open there).');
+      }
     }
   } catch {
     writeClaudeVideoPane(id, 'Claude Video Scout could not communicate with Mako.');

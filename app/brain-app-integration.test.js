@@ -272,5 +272,36 @@ process.stdout.write('\nS81: a saved shark look comes back after a restart\n');
   eq([u.list, u.state, u.lookLine], ['dusk', 'dusk', true], 'with the list on Dusk and a Logs line');
 }
 
+  process.stdout.write('\nIssue #974 (from #973): the shark starts again after a graphics reset, in the running app\n');
+{
+  const R = (report.scenarios || {}).sharkRestart || {};
+  const rounds = Array.isArray(R.rounds) ? R.rounds : [];
+  eq(R.started, true, 'the shark starts on the brain tab');
+  eq(R.loseContext, true, 'the shark\'s canvas offers WEBGL_lose_context, so a real reset can be made');
+  eq(rounds.length, 4, 'four resets are made in one session');
+  for (let i = 0; i < 3; i++) {
+    const r = rounds[i] || {};
+    eq(r.lostNote, { text: 'The shark stopped (webgl-context-lost)', error: true }, `reset ${i + 1}: losing the graphics says the shark stopped, in the error colour`);
+    eq(r.canvases, 1, `reset ${i + 1}: after the graphics come back there is exactly one canvas in the stage`);
+    eq(r.newCanvas, true, `reset ${i + 1}: and it is a new canvas, not the lost one`);
+    eq(r.newRenderer, true, `reset ${i + 1}: and a new renderer draws it`);
+    eq(r.note, { text: 'The shark is drawing again', error: false }, `reset ${i + 1}: the stage says "The shark is drawing again", not in the error colour`);
+    eq(r.logLine, true, `reset ${i + 1}: Logs say it started again (${i + 1} of 3)`);
+  }
+  const last = rounds[3] || {};
+  eq(last.note, { text: 'The shark stopped after a graphics reset; it started again 3 times, so it stays off until Mako restarts', error: true }, 'reset 4: past the limit the stage says the shark stays off, in the error colour');
+  eq(last.newRenderer, false, 'reset 4: and no new renderer starts');
+  eq(last.logLine, true, 'reset 4: and Logs say it was refused at the limit');
+  assert(typeof R.errorColour === 'string' && typeof R.plainColour === 'string' && R.errorColour !== R.plainColour, `the error colour differs from the plain note's colour (got ${JSON.stringify([R.errorColour, R.plainColour])})`);
+  const O = R.oldCanvas || {};
+  eq(O.started, true, 'old canvas: a fresh session\'s shark starts');
+  eq(O.firstNote, 'The shark is drawing again', 'old canvas: the first reset starts the shark again');
+  eq(O.afterOldLost, { text: 'The shark is drawing again', error: false, sameRenderer: true, clock: true }, 'old canvas: a "lost" event from the canvas the restart let go is ignored (the new shark keeps drawing)');
+  eq(O.afterOldRestored, { sameRenderer: true, restarts: 1 }, 'old canvas: a "restored" event from it is ignored too, and uses up no restart');
+  eq(O.secondNote, 'The shark is drawing again', 'old canvas: a second real reset straight after still starts the shark again');
+  eq(O.restartsAfter, 2, 'old canvas: and that one counts as the second restart');
+  eq(O.canvases, 1, 'old canvas: one canvas in the stage at the end');
+}
+
 process.stdout.write(`\nbrain-app-integration: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);
