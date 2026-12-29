@@ -63,7 +63,7 @@ let busy = false;       // transcribing
 let lastCapture = null;
 let warmFailure = '';
 // Said on every failure that keeps a recording (stt.js status detail and app.js's notice).
-const KEPT_NOTE = 'The recording is kept in memory: press Try again in the control room once the problem is fixed.';   // why the load started at recording time failed (shown if stop fails too)
+const KEPT_NOTE = 'The recording is kept in memory: press Try again on the Terminals tab of the control room once the problem is fixed.';   // why the load started at recording time failed (shown if stop fails too)
 let statusCb = null;
 let resultCb = null;
 

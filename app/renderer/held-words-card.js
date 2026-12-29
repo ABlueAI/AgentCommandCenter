@@ -22,6 +22,8 @@
     not_started: 'The Composer is not running, so its held words can\'t be opened.',
     'not-blue': 'Only your own click opens these words.',
   });
+  const ABOUT = 'Kept away from the Composer. Written by a worker, not checked by Mako.';
+  const ABOUT_NOTES = 'Kept away from the Composer. Written by a worker or from your vault, not checked by Mako.';
   const MAX_DEPTH = 8;
 
   // Characters that draw nothing or turn text around (a worker could hide or reverse words with
@@ -72,7 +74,8 @@
     const card = el(doc, 'section', 'mk-card mk-held-card', null, { 'aria-label': 'Workers\' own words' });
     card.hidden = true;
     card.appendChild(el(doc, 'h3', 'mk-card-title', 'Workers\' own words'));
-    card.appendChild(el(doc, 'p', 'mk-meta', 'Kept away from the Composer. Written by a worker, not checked by Mako.'));
+    const about = el(doc, 'p', 'mk-meta', ABOUT);
+    card.appendChild(about);
     const list = el(doc, 'ul', 'mk-held-list');
     card.appendChild(list);
     const note = el(doc, 'p', 'mk-meta mk-held-note', '', { 'aria-live': 'polite' });
@@ -81,9 +84,10 @@
 
     function row(e) {
       const li = el(doc, 'li', 'mk-held-row');
+      const from = e.source === 'vault_note' ? visible(e.note) : e.lane_id; // a note has a path, not a lane
       const head = el(doc, 'div', 'mk-held-head');
-      head.appendChild(el(doc, 'span', 'mk-meta', [e.lane_id, SOURCE_WORDS[e.source] || 'its words', clock(e.at)].filter(Boolean).join(' · ')));
-      const btn = el(doc, 'button', 'mk-btn', 'Read', { type: 'button', 'aria-expanded': 'false', 'aria-label': `Read the words of ${e.lane_id}` });
+      head.appendChild(el(doc, 'span', 'mk-meta', [from, SOURCE_WORDS[e.source] || 'its words', clock(e.at)].filter(Boolean).join(' · ')));
+      const btn = el(doc, 'button', 'mk-btn', 'Read', { type: 'button', 'aria-expanded': 'false', 'aria-label': `Read the words of ${from}` });
       head.appendChild(btn);
       li.appendChild(head);
       const words = el(doc, 'pre', 'mk-held-words', '', { tabindex: '0' });
@@ -138,6 +142,7 @@
         else list.insertBefore(li, before);
       }
       for (const [key, li] of rows) if (!keep.has(key)) { li.remove(); rows.delete(key); }
+      about.textContent = answer.held.some((e) => e.source === 'vault_note') ? ABOUT_NOTES : ABOUT;
       note.textContent = answer.dropped > 0 ? `${answer.dropped} older ${answer.dropped === 1 ? 'one is' : 'ones are'} no longer listed.` : '';
       card.hidden = !rows.size;
       return true;

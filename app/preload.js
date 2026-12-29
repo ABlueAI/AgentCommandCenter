@@ -103,6 +103,10 @@ contextBridge.exposeInMainWorld('cc', {
   }),
   // S97: which held words there are to open (lanes and references, no words); no argument.
   composerHeldRead: () => ipcRenderer.invoke('composer-held-read'),
+  // S80 part 2c (d): a worker's open questions (no argument) and Blue's answer to one; only these two
+  // fields are sent.
+  composerQuestionsRead: () => ipcRenderer.invoke('composer-questions-read'),
+  composerQuestionAnswer: (a) => ipcRenderer.invoke('composer-question-answer', { question_id: a && a.question_id, answer: a && a.answer }),
   // S96: connected apps. Main checks every call; the open needs Blue's own click in this window.
   appsChoiceGet: (repo) => ipcRenderer.invoke('apps-choice-get', repo),
   appsChoiceSave: (req) => ipcRenderer.invoke('apps-choice-save', req),

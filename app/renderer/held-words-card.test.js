@@ -59,6 +59,18 @@ function rig(open) {
     await a.btn.on.click(BLUE);
     assert(a.words.hidden && a.words.textContent === '' && r.asked.length === 1, 'Hide takes the words off the page');
   }
+  {
+    const r = rig(() => ({ ok: true, source: 'vault_note', content: '# Topics' }));
+    const about = () => r.card.el.all('p')[0].textContent;
+    r.card.update(list(1));
+    assert(!/vault/.test(about()), 'with workers\' words only, the card doesn\'t speak of the vault');
+    r.card.update({ ok: true, held: [{ caller_id: 'pty1', variable_id: id(9), note: 'Mako/To\u202Epics.md', source: 'vault_note', at: '2026-12-28T15:00:00Z' }, entry(1)], dropped: 0 });
+    const a = r.row(0);
+    assert(a.li.all('span')[0].textContent.startsWith('Mako/To[U+202E]pics.md · a vault note · ') && a.btn.attrs['aria-label'] === 'Read the words of Mako/To[U+202E]pics.md', 'a held note\'s row shows its path, with hidden characters written out');
+    assert(/from your vault/.test(about()), 'and the card says some words come from the vault');
+    await a.btn.on.click(BLUE);
+    assert(r.asked[0].variable_id === id(9) && a.words.textContent === '# Topics', 'it opens like any other');
+  }
   for (const [open, re, logged, what] of [
     [() => ({ ok: false, code: 'unknown_variable', reason: 'SECRET' }), /no longer keeps/, 0, 'words no longer kept'],
     [() => ({ ok: false, code: 'constructor', reason: 'SECRET' }), /could not be opened/, 0, 'any other refusal'],
@@ -85,7 +97,7 @@ function rig(open) {
   {
     const app = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
     const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-    assert(/setInterval\(\(\) => \{ if \(!document\.hidden && brainTabShowing\(\)\) brainHeldRefresh\(\); \}, 5000\);/.test(app) && /open: \(a\) => cc\.composerOpenHeld\(a\), isBlueClick: conv\.isBlueClick/.test(app), 'app.js refreshes the card while the brain tab shows, and opens through the checked route');
+    assert(/setInterval\(\(\) => \{ if \(brainStageOnScreen\(\)\) brainHeldRefresh\(\); \}, 5000\);/.test(app) && /open: \(a\) => cc\.composerOpenHeld\(a\), isBlueClick: conv\.isBlueClick/.test(app), 'app.js refreshes the card while the brain tab shows, and opens through the checked route');
     assert(html.indexOf('held-words-card.js') > 0 && html.indexOf('held-words-card.js') < html.indexOf('<script src="app.js">'), 'index.html loads it before app.js');
   }
 

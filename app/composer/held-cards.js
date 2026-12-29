@@ -9,10 +9,12 @@
 
 const { VAR_ID_RE } = require('./trust-labels');
 const { WORD_SOURCES } = require('./held-words');
-const { schemas: { Id } } = require('./contracts');
+const { schemas: { Id, RepoPath } } = require('./contracts');
 
 const MAX_HELD = 50;
 const isId = (v) => Id.safeParse(v).success;
+// A held vault note (read_note, #1098) has a path in the vault, and no pane or lane.
+const isNote = (v) => RepoPath.safeParse(v).success && /\.md$/i.test(v);
 
 function createHeldCards(opts = {}) {
   const max = Number.isInteger(opts.max) && opts.max > 0 ? opts.max : MAX_HELD;
@@ -24,12 +26,15 @@ function createHeldCards(opts = {}) {
    *  event it can't list, so main names it in Logs: a missing entry is never silent. */
   function note(event) {
     if (!event || typeof event !== 'object' || event.type !== 'held_words') return false;
-    if (!isId(event.caller_id) || !isId(event.pane_id) || !isId(event.lane_id)) throw new TypeError('held words with no usable pane or lane');
+    const fromNote = event.source === 'vault_note';
+    if (!isId(event.caller_id)) throw new TypeError('held words with no usable Composer pane');
+    if (fromNote ? !isNote(event.note) : !isId(event.pane_id) || !isId(event.lane_id)) throw new TypeError(fromNote ? 'a held vault note with no usable path' : 'held words with no usable pane or lane');
     if (typeof event.variable_id !== 'string' || !VAR_ID_RE.test(event.variable_id)) throw new TypeError('held words with no usable reference');
     if (!WORD_SOURCES.includes(event.source)) throw new TypeError('held words from an unknown source');
     const key = `${event.caller_id}\u0000${event.variable_id}`;
     if (held.has(key)) return false;
-    held.set(key, { caller_id: event.caller_id, variable_id: event.variable_id, pane_id: event.pane_id, lane_id: event.lane_id, source: event.source, at: now().toISOString() });
+    const from = fromNote ? { note: event.note } : { pane_id: event.pane_id, lane_id: event.lane_id };
+    held.set(key, { caller_id: event.caller_id, variable_id: event.variable_id, ...from, source: event.source, at: now().toISOString() });
     while (held.size > max) { held.delete(held.keys().next().value); dropped += 1; }
     return true;
   }

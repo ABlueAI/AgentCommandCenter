@@ -26,7 +26,15 @@ const now = () => new Date('2026-12-28T15:00:00Z');
   assert(c.read().held.every((e) => e.lane_id === 'lane-1'), 'what a reader changes doesn\'t change the list');
   assert(c.note({ type: 'approved' }) === false && c.note(null) === false, 'other events are left alone');
 }
-for (const [over, what] of [[{ variable_id: 'var_XYZ' }, 'a bad reference'], [{ caller_id: 'PTY 1' }, 'a bad Composer pane'], [{ lane_id: undefined }, 'no lane'], [{ source: 'toString' }, 'an unknown source']]) {
+{
+  // The event read_note sends (#1098, dispatch-server.js): a path, and no pane or lane.
+  const c = createHeldCards({ now });
+  const e = { type: 'held_words', caller_id: 'c1', variable_id: id(7), source: 'vault_note', note: 'Mako/Topics.md' };
+  assert(c.note(e) === true, 'a held vault note is listed without a lane');
+  assert(JSON.stringify(c.read().held) === JSON.stringify([{ caller_id: 'c1', variable_id: id(7), note: 'Mako/Topics.md', source: 'vault_note', at: '2026-12-28T15:00:00.000Z' }]), 'its entry names the note\'s path');
+}
+for (const [over, what] of [[{ variable_id: 'var_XYZ' }, 'a bad reference'], [{ caller_id: 'PTY 1' }, 'a bad Composer pane'], [{ lane_id: undefined }, 'no lane'],
+  [{ source: 'vault_note' }, 'a vault note with no path'], [{ source: 'vault_note', note: '../private.md' }, 'a vault note outside the vault'], [{ source: 'vault_note', note: 'Mako/run.js' }, 'a path that is no note'], [{ source: 'toString' }, 'an unknown source']]) {
   const c = createHeldCards({ now });
   let threw = false;
   try { c.note(ev(1, over)); } catch { threw = true; }

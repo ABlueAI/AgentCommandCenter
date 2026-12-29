@@ -372,7 +372,8 @@ opened for it. The detector's Try again is its own fixed IPC call (`composer-det
 `composer-detector-status`). S97: Blue opens a worker's held words on the card through its own fixed IPC
 call (`composer-open-held`, `caller_id` and `variable_id` only); the words go to Mako's window, never
 to Logs or the Composer. The list of what there is to open (`composer-held-read`, no argument) holds
-lanes and references only, the newest 50 of this run (`composer/held-cards.js`, from the core's
+lanes and references only (a held vault note's path in place of a lane), the newest 50 of this run
+(`composer/held-cards.js`, from the core's
 `held_words` events). The brain tab draws it as "Workers' own words" (`renderer/held-words-card.js`):
 one row each, opened by Blue's own click, drawn as text with invisible characters written out.
 
@@ -444,6 +445,17 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   listener and shim as the dispatch server (`dispatch-pipe.js`, `dispatch-shim.js`), as a second
   listener with its own token registry, minted with `role: "worker"`; the dispatch server refuses a
   worker token and the worker server refuses any other.
+- `worker-wiring.js` (S80 part 2c (d), first piece): that second listener. `composer-app.js` starts
+  it right after the dispatch listener, on its own random pipe with its own token registry, and
+  exposes it as `composer.workers` (`openPane`, `closePane`, `mcpConfig`, `status`, `questions`,
+  `answer`). A worker pane's `--mcp-config` is the same shim under the name `mako-worker`, so its one
+  tool is `mcp__mako-worker__ask`; its token reaches the shim only through the pane's own
+  `MAKO_DISPATCH_PANE_REF`, as the Composer's does. Closing a pane revokes its token, ends its
+  connection and closes its waiting questions. A listener that can't open is named in Logs and in
+  `workers.status()`; the Composer still starts. Blue's answer is main's `composer-question-answer`;
+  an answer that reaches a worker who has stopped waiting closes the card but is reported as not
+  delivered (`ok: false`, named in Logs). The builder role lists `mcp__mako-worker__ask`. Not wired
+  yet: a lane pane's start giving it this token and config, and the question card.
 
 The dispatch core takes the watch as `watch` (or makes one on its clock), feeds it from
 `send_brief`, `read_receipt`, `interrupt`, Pause all and `onPaneState`, and adds app-only
