@@ -340,6 +340,7 @@ process.exitCode = 1;
     const open = async (opts) => { const held = await (opts.cli === 'claude' ? reserveClaude() : reserve()); return ptyStart(goodEvent, { cols: 80, rows: 24, ...opts }, held.id); };
     assert(record.claudeReads === 1, 'the version is read once at start-up (got ' + record.claudeReads + ')');
     for (const [name, opts] of LAUNCHES) assert((await open(opts)).ok === true, name + ' starts on a new enough Claude Code');
+    assert((await record.handled.get('claude-version-check')(goodEvent)).ok === true && (await reserveClaude()).refusal === undefined, 'and the window hears no refusal');
     assert(record.claudeReads === 1, 'and an unchanged program is not read again');
     for (const [what, install, reason, words] of [
       ['an older Claude Code', () => installClaude('2.1.289'), 'claude-too-old', /Claude Code 2\.1\.289 is older than 2\.1\.290.*claude update/],
@@ -355,6 +356,11 @@ process.exitCode = 1;
         assert(refused.ok === false && refused.error === reason && record.ptySpawns === spawns, `${what}: ${name} is refused as ${reason} and nothing starts (got ${JSON.stringify(refused)})`);
         assert(record.mainErrors.slice(lines).some((l) => words.test(l)), `${what}: the Logs tab says why and what to do`);
       }
+      const early = await record.handled.get('claude-version-check')(goodEvent);
+      assert(early.ok === false && early.reason === reason && words.test(early.message), `${what}: the window hears it before it makes a folder (got ${JSON.stringify(early)})`);
+      const told = await reserveClaude();
+      assert(told.ok === true && told.refusal && told.refusal.reason === reason && words.test(told.refusal.message), `${what}: and with the pane's number, so no pane is drawn (got ${JSON.stringify(told)})`);
+      record.on.get('pty-release')(goodEvent, told.id);
       const spawnsBefore = record.ptySpawns;
       const fencedRole = await open({ role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
       assert(fencedRole.ok === false && fencedRole.error === reason && record.ptySpawns === spawnsBefore, `${what}: a fenced role is refused too (got ${JSON.stringify(fencedRole)})`);

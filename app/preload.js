@@ -83,6 +83,7 @@ contextBridge.exposeInMainWorld('cc', {
   openTerminalLink: (u) => ipcRenderer.invoke('open-terminal-link', u),
   tlogReset: () => ipcRenderer.invoke('tlog-reset'),
   ptyReserve: (startsClaude) => ipcRenderer.invoke('pty-reserve', startsClaude === true),
+  claudeVersionCheck: () => ipcRenderer.invoke('claude-version-check'),
   ptyRelease: (id) => ipcRenderer.send('pty-release', id),
   ptyStart: (id, opts) => ipcRenderer.invoke('pty-start', opts, id),
   // S80 part 2: a Composer lane's pane. Main asks with only a request id (composer-lane-open); the

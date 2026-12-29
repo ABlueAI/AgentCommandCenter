@@ -3820,6 +3820,13 @@ handleTrustedIpc('apps-pane-open', async (id, req) => {
   return { ok: true, id, apps: prepared.labels.slice() };
 });
 
+// Issue #1156: the window asks before it makes a folder and a branch for a Claude agent, so a refused
+// one leaves nothing behind. It is an early answer only: pty-start asks for the verdict itself.
+handleTrustedIpc('claude-version-check', async () => {
+  await claudeSwitches.refresh();
+  return claudeSwitches.verdict();
+});
+
 ipcMain.handle('pty-reserve', (e, startsClaude) => {
   if (ipcSenderRefusal('pty-reserve', e)) return { ok: false, error: 'untrusted-sender' };
   if (ptyRendererUnavailable) return refusePty('pty-reserve', 'renderer-navigating');
@@ -3833,7 +3840,11 @@ ipcMain.handle('pty-reserve', (e, startsClaude) => {
   const reading = startsClaude === true ? claudeSwitches.refresh() : null;
   if (!reading) return { ok: true, id };
   sendMainLog("Checking the installed Claude Code's version before the pane opens; this can take up to 15 seconds.", 'routine');
-  return reading.then(() => ({ ok: true, id }));
+  // `refusal` lets the window say why at the click and draw no pane.
+  return reading.then(() => {
+    const verdict = claudeSwitches.verdict();
+    return verdict.ok ? { ok: true, id } : { ok: true, id, refusal: { reason: verdict.reason, message: verdict.message } };
+  });
 });
 
 ipcMain.on('pty-release', (e, id) => {
