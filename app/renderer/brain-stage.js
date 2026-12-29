@@ -884,9 +884,9 @@
     for (const [v, label] of [['repo', 'Group by repo'], ['kind', 'Group by kind'], ['none', 'No grouping']]) {
       const o = h(doc, 'option', null, label); o.value = v; groupSel.appendChild(o);
     }
-    // #1200: folds the fanned-out repo or kind again; shown only while one is fanned out (draw).
+    // #1200: folds the fanned-out repo or kind again; in the stage's top bar only while one is
+    // fanned out (draw puts it there and takes it away).
     const foldBtn = h(doc, 'button', 'mk-btn', 'Fold', { type: 'button', id: 'makoStageFold' });
-    foldBtn.hidden = true;
     foldBtn.addEventListener('click', () => {
       const key = st.expanded;
       st.expanded = null;
@@ -907,7 +907,6 @@
     stageTop.appendChild(liveLine);
     stageTop.appendChild(findBox);
     stageTop.appendChild(groupSel);
-    stageTop.appendChild(foldBtn);
     stageTop.appendChild(viewSel);
     stageTop.appendChild(pauseBtn);
     const field = h(doc, 'div', 'mk-stage-field', null, { id: 'makoStageField', role: 'group', 'aria-label': 'Task nodes, most urgent at the top' });
@@ -1621,8 +1620,15 @@
       while (lines.firstChild) lines.removeChild(lines.firstChild);
       const items = stageItems(st.tasks, st.mode, st.expanded);
       const open = items.find((it) => it.type === 'task' && it.group !== undefined);
-      foldBtn.hidden = !open;
-      foldBtn.textContent = open ? `Fold ${str(open.group, 40)}` : 'Fold';
+      if (open) {
+        const text = `Fold ${str(open.group, 40)}`;
+        if (foldBtn.textContent !== text) foldBtn.textContent = text;
+        if (!foldBtn.parentNode) stageTop.appendChild(foldBtn);
+      } else if (foldBtn.parentNode) {
+        // A refresh that takes the button away hands its keyboard focus to the grouping list.
+        if (doc.activeElement === foldBtn) groupSel.focus();
+        foldBtn.remove();
+      }
       if (items.length === 0) {
         const empty = h(doc, 'p', 'mk-node mk-node-empty mk-meta', 'No live tasks. Start an agent from the control room.');
         field.appendChild(empty);
