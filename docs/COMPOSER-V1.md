@@ -313,7 +313,11 @@ S18 builds the stage, the shark and the task nodes; S81 adds what S18 leaves out
   (Esc); a finished one shows its READY TO MERGE or NOT READY line, Open PR, What next? and Archive.
   Hover shows one line.
 
-## V9. "What Mako knows" (click the shark)
+## V9. "What Mako knows" (the Mako button)
+
+It opens from the Mako button on the brain tab's stage. A click on the shark's body opens the star
+map's nebula instead, once row S98's part 2 moves it (D-181; Blue, 2026-12-25: "yes clicking should
+open the nebula").
 
 A panel over the right side: today's brief, recent decisions with dates, recent session notes, a vault
 search box (plain text search), and **"What Mako is unsure of"**: things it can't confirm, so a guess

@@ -1,12 +1,13 @@
 'use strict';
 // S95: the build mode switch in the top bar, next to Pause all (docs/PLAN-1.1.md "S95 details").
 //
-//   chipView(r)                 what the top-bar button says for one answer from build-mode-get:
+//   chipView(r, now)            what the top-bar button says for one answer from build-mode-get:
 //                               "Full tilt to Dec 16", "Steady", "Off to Dec 26" (short, so it stays
 //                               on one line in the top bar; the full line with the year is its
-//                               tooltip), or the steady notice when a mode file is damaged or an
-//                               end date passed
-//   shortLabel(r)               that short text for one readable answer
+//                               tooltip; an end day in another year than now's shows it: "Off to
+//                               Jan 2, 2027"), or the steady notice when a mode file is damaged or
+//                               an end date passed. now: a Date, the real clock when left out
+//   shortLabel(r, now)          that short text for one readable answer
 //   requestFrom(repo, mode, ends) the payload build-mode-set takes ({ repo, mode, ends }); steady
 //                               carries no end date
 //   resultText(r)               the dialog's line after a set: the new mode, or why it was refused
@@ -15,7 +16,7 @@
 //                               { refresh } for app.js to call when the repository changes. It also
 //                               reads again every minute and when the window gets focus, so an end
 //                               date that passes while Mako stays open shows the drop to steady
-//                               (opts: { everyMs, setInterval, window }, for tests)
+//                               (opts: { everyMs, setInterval, window, now }, for tests)
 //
 // The mode itself lives in main (build-mode-store.js) and is checked again there; this module only
 // shows it and passes Blue's choice on. Pure helpers are tested in build-mode-switch.test.js.
@@ -29,18 +30,21 @@
   const cut = (s, n) => String(s).slice(0, n);
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-  // "Full tilt to Dec 30": the mode's label and its end day without the year. Falls back to main's
-  // own line when the answer has no mode Mako knows or no end day it can read.
-  function shortLabel(r) {
+  // "Full tilt to Dec 30": the mode's label and its end day, with the year only when it isn't now's
+  // (local time). Falls back to main's own line when the answer has no mode Mako knows or no end
+  // day it can read.
+  function shortLabel(r, now) {
     const m = MODES.find((x) => x.id === r.mode);
     if (!m) return cut(r.line, 60);
     if (!m.endRequired) return m.label;
-    const d = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(r.ends || ''));
-    if (!d || +d[1] < 1 || +d[1] > 12) return cut(r.line, 60);
-    return `${m.label} to ${MONTHS[+d[1] - 1]} ${+d[2]}`;
+    const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(r.ends || ''));
+    if (!d || +d[2] < 1 || +d[2] > 12) return cut(r.line, 60);
+    const clock = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+    const year = +d[1] === clock.getFullYear() ? '' : `, ${d[1]}`;
+    return `${m.label} to ${MONTHS[+d[2] - 1]} ${+d[3]}${year}`;
   }
 
-  function chipView(r) {
+  function chipView(r, now) {
     if (!r || r.ok !== true || typeof r.line !== 'string') {
       const why = r && typeof r.error === 'string' ? r.error : 'no answer';
       return { text: 'Build mode: not readable', tone: 'bad', title: `The build mode could not be read (${cut(why, 80)}). Dispatch starts no new lane until it can.` };
@@ -49,7 +53,7 @@
       return { text: `${cut(r.line, 60)} (notice)`, tone: 'warn', title: cut(`${r.line}: ${r.notice}`, 300) };
     }
     const lanes = Number.isInteger(r.lanes) ? `${r.lanes} ${r.lanes === 1 ? 'lane' : 'lanes'} at once` : '';
-    return { text: shortLabel(r), tone: TONES[r.mode] || 'ok', title: cut(`Build mode: ${r.line}${lanes ? `. ${lanes}` : ''}. Click to change it.`, 300) };
+    return { text: shortLabel(r, now), tone: TONES[r.mode] || 'ok', title: cut(`Build mode: ${r.line}${lanes ? `. ${lanes}` : ''}. Click to change it.`, 300) };
   }
 
   function requestFrom(repo, mode, ends) {
@@ -111,7 +115,7 @@
     }
     function show(r) {
       current = r && r.ok === true ? r : null;
-      const v = chipView(r);
+      const v = chipView(r, typeof o.now === 'function' ? o.now() : new Date());
       button.textContent = v.text;
       button.setAttribute('title', v.title);
       button.setAttribute('data-tone', v.tone);

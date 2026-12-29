@@ -71,6 +71,10 @@ function offerView(records, deps) {
         // null when that isn't known, which the view shows as "unknown time".
         stoppedAt: shownStop,
         stopReason: r.stopReason,
+        // The model and effort it was started with (null: the defaults), so Resume and Start fresh
+        // pass them again. Older records have neither.
+        model: typeof r.model === 'string' ? r.model : null,
+        effort: typeof r.effort === 'string' ? r.effort : null,
         worktreeMissing: missing,
         mayBeExpired: now().getTime() - Date.parse(shownStop || r.stoppedAt) > days * DAY_MS,
       };

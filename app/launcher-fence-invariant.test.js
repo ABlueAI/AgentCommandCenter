@@ -502,8 +502,14 @@ const REGIONS = [
     // ordinary pane's launch is as before; for a lane's role pane it adds the receipt Stop hook to the
     // one --settings, which appsOffDefinition then merges with the apps-off switches. Nothing else in
     // the handler changed; app/composer/lane-receipt.test.js pins the new wiring.
-    utf16Length: 23320,
-    sha: 'f973bcf59d65cc3206c643845e6f32528127c25bd2053bb139bc3e04c2f1162e',
+    // Previous pin retained: 23320 / f973bcf59d65cc3206c643845e6f32528127c25bd2053bb139bc3e04c2f1162e (main after #839)
+    // Re-pinned for Resume and Start fresh keeping "Hard task" (worker F's item 0 (3)), 23320 -> 23523
+    // code units: two comment lines and one argument line in the session record written after a
+    // successful spawn, `model: opts.model, effort: opts.effort,` (both already checked by
+    // ptyLaunchInputRefusal, and checked again by session-memory.js). Nothing else in the handler
+    // changed; app/session-hard-task.test.js pins the new wiring.
+    utf16Length: 23523,
+    sha: '10be358a7ff2d5a497b539e7a7a244e300b6ae8af29eb13ea0dbcba9719c4c23',
   },
 ];
 

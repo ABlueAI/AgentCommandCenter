@@ -551,6 +551,41 @@ process.stdout.write('\n-- main-owned page-reader URL policy --\n');
     assert(!Object.keys(env).some((name) => name.toUpperCase() === key),
       'ambient validators are absent from panes without a fenced page-reader policy');
   }
+  // Worker F item 4c: the page reader keeps an over-long page in its context, cut, instead of in a
+  // file under Claude Code's own folder that the fence refuses to read (app/fence-long-page.test.js).
+  const LARGE = 'ENABLE_MCP_LARGE_OUTPUT_FILES';
+  const longAmbient = { ...baseEnv, [LARGE]: '1', [LARGE.toLowerCase()]: 'true' };
+  const reader = buildPtyEnv({ baseEnv: longAmbient, fencedRole: true, pageReaderPolicy: policy });
+  assert(reader[LARGE] === '0' && Object.keys(reader).filter((name) => name.toUpperCase() === LARGE).length === 1,
+    'a page-reader pane gets ENABLE_MCP_LARGE_OUTPUT_FILES=0 and no ambient spelling of it');
+  const TOKENS = 'MAX_MCP_OUTPUT_TOKENS';
+  const tokensReader = buildPtyEnv({ baseEnv: { ...longAmbient, [TOKENS]: '200000', [TOKENS.toLowerCase()]: '9' }, fencedRole: true, pageReaderPolicy: policy });
+  assert(tokensReader[TOKENS] === '16000' && Object.keys(tokensReader).filter((name) => name.toUpperCase() === TOKENS).length === 1,
+    'a page-reader pane gets MAX_MCP_OUTPUT_TOKENS=16000 and no ambient spelling of it');
+  // Claude Code cuts a snapshot's text at tokens x 4 characters, adds a notice of about 330, and saves a
+  // tool result whose JSON form is over 100,000 characters to a file the fence refuses. A long Reddit
+  // thread's snapshot (an aria tree: one line per element, quotes round nearly every name) is cut and
+  // measured as Claude Code measures it.
+  const line = (i) => `    - listitem [ref=e${i}]:\n      - link "u/someone_${i}" [ref=e${i}a]\n      - paragraph: "I said \\"yes\\" to it, then \\"no\\""\n      - button "Reply" [ref=e${i}b]\n`;
+  let snapshot = '- generic [ref=e0]:\n';
+  for (let i = 1; snapshot.length < 400000; i++) snapshot += line(i);
+  const cut = snapshot.slice(0, Number(tokensReader[TOKENS]) * 4);
+  const notice = '\n\n[OUTPUT TRUNCATED - exceeded ' + tokensReader[TOKENS] + ' token limit]\n\n' + 'x'.repeat(330);
+  const measured = JSON.stringify([{ type: 'text', text: cut }, { type: 'text', text: notice }]).length;
+  assert(measured < 100000, `a cut long-thread snapshot stays under the 100,000-character save limit as JSON (${measured})`);
+  // Claude Code cuts only when the counted tokens are over the limit, so a result at the limit goes
+  // through uncut. At an assumed worst 5 characters a token (deep indentation counts cheaply), that
+  // uncut result, measured as JSON with a notice's room, must stay under the save limit too.
+  const uncut = snapshot.slice(0, Number(tokensReader[TOKENS]) * 5);
+  const uncutMeasured = JSON.stringify([{ type: 'text', text: uncut }, { type: 'text', text: notice }]).length;
+  assert(uncutMeasured < 100000, `an uncut long-thread snapshot at the limit (5 characters a token) stays under the 100,000-character save limit as JSON (${uncutMeasured})`);
+  const oldUncut = JSON.stringify([{ type: 'text', text: snapshot.slice(0, 20000 * 5) }]).length;
+  assert(oldUncut > 100000, `the old 20,000 limit would let an uncut snapshot over the save limit, so this check catches it (${oldUncut})`);
+  const otherFenced = buildPtyEnv({ baseEnv: longAmbient, fencedRole: true });
+  assert(!Object.keys(otherFenced).some((name) => name.toUpperCase() === LARGE || name.toUpperCase() === TOKENS),
+    'another fenced role gets neither large-output setting (its Tier 1 allowlist leaves them out)');
+  const unfenced = buildPtyEnv({ baseEnv: { [LARGE]: '1' }, fencedRole: false, pageReaderPolicy: policy });
+  assert(unfenced[LARGE] === '1', 'an unfenced pane keeps Blue\'s own setting, if any: the change is the page reader\'s alone');
 }
 
 process.stdout.write('\n-- controlled WebFetch mode (main-issued, fenced only, exact values) --\n');

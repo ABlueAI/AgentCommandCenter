@@ -604,6 +604,35 @@ function fakeRun(answers, calls) {
       git('symbolic-ref', 'HEAD', 'refs/heads/same');
       assert(/git folder changed/.test(cmp(a4, await read())), 'a switch to another branch at the same commit is caught');
       git('symbolic-ref', 'HEAD', 'refs/heads/main');
+      {
+        // #801 (security, LOW): the git folder's location. A byte-for-byte copy of it, which git is
+        // told to read instead, has the same content, so only the location tells them apart.
+        const copy = path.join(root, 'moved-git');
+        fs.cpSync(path.join(repo, '.git'), copy, { recursive: true, verbatimSymlinks: true });
+        // .native on both sides: on Windows the temp folder can be an 8.3 short name (RUNNER~1),
+        // which fs.realpathSync keeps and git expands, so the prefix would never match.
+        const real = fs.realpathSync.native(path.join(repo, '.git'));
+        const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+        let swapped = 0;
+        const moved = (args) => {
+          if (!(args.includes('rev-parse') && args.includes('--git-common-dir'))) return undefined;
+          return execFileSync('git', ['-C', repo, ...args.slice(2)], { stdio: 'pipe' }).toString().split(/\r?\n/)
+            .map((l) => {
+              const r = fs.existsSync(l) ? fs.realpathSync.native(l) : l;
+              if (!fold(r).startsWith(fold(real))) return l;
+              swapped += 1;
+              return copy + r.slice(real.length);
+            }).join('\n');
+        };
+        const swapRun = async (cmd, args, opts) => { const r = moved(args); return r === undefined ? run(cmd, args, opts) : r; };
+        const here = await read();
+        const there = await cc.readWorktreeState({ run: swapRun, dir: repo, env: process.env });
+        assert(swapped > 0, `the fixture is armed: git's paths were pointed at the copy (${swapped} swapped)`);
+        assert(there.state === 'ok' && there.head === here.head, `the moved git folder reads (${there.reason || 'ok'})`);
+        assert(/git folder changed \(its location/.test(cmp(here, there) || ''), `a worktree pointed at a copy of its git folder is caught (${cmp(here, there)})`);
+        assert(cmp(here, await read()) === null, 'and the same location read again is not');
+        fs.rmSync(copy, { recursive: true, force: true });
+      }
       git('config', '--unset', 'filter.evil.clean'); // the fixture's own git add below would run it
       assert(/git folder changed/.test(cmp(a, await read())), 'removing a config value is caught too');
       const a2 = await read(); // the new baseline, without the filter
