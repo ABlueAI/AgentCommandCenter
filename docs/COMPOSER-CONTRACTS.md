@@ -92,6 +92,7 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 | `not_built` | the stand-in server doesn't do this; S77 will |
 | `build_mode_limit` | (S95) the repository's build mode doesn't allow it: one lane more than its count (off 0, steady 2, full tilt 6, in that repository), a build-ahead deeper than it allows (0, 1, 2 levels), or a bundle (only full tilt, up to 5 issues) |
 | `build_mode_unreadable` | (S95) the build mode couldn't be read, so no new lane starts (never the last mode read) |
+| `brief_changed` | (S80 part 3) Blue's "start" named a brief that is no longer the one waiting; app-only, from `approveBrief` |
 | `lane_runs_once` | (S83, V6) a Codex review lane took its brief when it started and runs once: nothing is typed into it |
 | `facts_unreadable` | (S97) the worker's report didn't fit its fixed facts: the lane is held for Blue and its words were not passed on |
 | `words_not_stored` | (S97) the worker's words couldn't be stored: the lane is held for Blue and the words were not passed on |
@@ -297,7 +298,7 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
 
 ## The dispatch server (S77)
 
-The real server, in the main process, on the same eight schemas as the stand-in. Five files in
+The real server, in the main process, on the same eight schemas as the stand-in. Six files in
 `app/composer/`:
 
 - `dispatch-policy.js`: the pure checks. Model rule: an allowlist (`opus-5.5` and `sonnet-5.5` for
@@ -336,7 +337,7 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   per-pane token registry (revoking a token ends its live connection when the registry is created
   with `onRevoke` pointing at the pipe's `dropCaller`, as S80 must wire it), and the MCP server for
   one caller. A Codex lane is the read-only review lane (S83, below). A caller reaches only the plans and panes it made. Blue's own actions have no tool:
-  `approve` ("start" for one lane or all, or "max"), `resumeAll`, `noteInput(source)` (`'blue'`, or
+  `approve` ("start" for one lane or all, or "max"), `approveBrief` (one brief, below), `resumeAll`, `noteInput(source)` (`'blue'`, or
   an untrusted source: `worker`, `receipt`, `web`, `github`; S80 calls it for each), S92's
   `noteHiddenInput`, `clearContext` (S80 calls it only when Blue starts a new Composer chat, never on
   a compaction or summary, which keep the untrusted words) and `contextLabel`, S97's `openHeld(caller, id)`
@@ -344,6 +345,21 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   `laneHeld(pane)`, and
   `onWorkerWrite` (a worker's write, from its PreToolUse hook: a refused write sends Esc, records
   the stop and turns the node red) are app-only methods.
+- `brief-approval.js` (S80 part 3): an approval of a brief covers only the text Blue was shown. When
+  `send_brief` must wait for him (`tier_needs_start`, `tier_needs_phrase`,
+  `runtime_mode_escalation_denied`, `untrusted_needs_blue`), the core keeps the brief's fingerprint
+  (SHA-256 over the pane, the brief, its done checks, Blue's words and the evidence) as the
+  lane's waiting one and sends `onEvent({ type: 'brief_waiting', caller_id, pane_id, plan_id, lane_id,
+  tier, code, brief_id, text, stored, last_report })`; `stored` and `last_report` name the held words
+  that also go into the paste (`openHeld` opens them), and the fingerprint covers `last_report` and the failure
+  the retry follows too. A
+  brief with characters Blue can't see is refused before it waits. Blue's `approveBrief({ caller_id, plan_id, lane_id, brief_id })` (the
+  window's `composer-approve` with `kind: 'start'` and a `brief_id`) counts for that
+  text only; if another brief waits by then it refuses `brief_changed`, and so does the safe phrase
+  (`briefWaits`). A "start" for a lane that already started is refused, never accepted for nothing.
+  A "start" for a lane, or "start all", covers a launch and the first brief of a lane whose plan was
+  untrusted (V4; at Tier 2 and 3 only once Blue has spoken since); never another brief. Any other first brief waits only when one of the four
+  codes applies, and then needs an approval of its own text.
 - `dispatch-pipe.js`: the listener. A named pipe `\\.\pipe\mako-dispatch-<hex>` on Windows (a
   Unix socket file elsewhere, for the tests); never a port. The first line of a connection is
   `{"token":"<64 hex>"}`; an unknown token, anything else in the handshake, a late or over-long
@@ -439,7 +455,7 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   `receipt_pending` while it may still be landing), and a brief queued while the pane worked is
   delivered only after the turn before it is counted, and dropped visibly if that turn failed or
   the lane is red, so the Composer decides the re-brief through `send_brief`. A Tier 2 re-brief
-  needs a "start" Blue gave after the failure. A done receipt ends the episode (the failure count
+  needs a "start" Blue gave after the failure, for that very text. A done receipt ends the episode (the failure count
   goes back to 0). The reasons the watch keeps, and the refusal the Composer gets, are fixed
   categories; the parser's words and the worker's go only to Blue. **V4a:** a briefed pane whose
   turn ended 15 seconds ago without its receipt counted is due a receipt read; no record is
@@ -508,8 +524,9 @@ Tier 3's approval (docs/COMPOSER-V1.md "The safe phrase"). Four files:
     warned once, and it stays changed for the run even if the file is put back). The first phrase
     is set without Windows Hello only in `not_set`; any other state, or changing a set phrase, needs
     Windows Hello (`resetWithHello`). Nothing is ever stored in plain text.
-  - Approvals: `approve(scope, phrase)` with scope `{ kind: 'start', plan_id, lane_id }` or
-    `{ kind: 'restart', task_id, lane_id }`. A correct phrase gives that scope one approval for 10
+  - Approvals: `approve(scope, phrase)` with scope `{ kind: 'start', plan_id, lane_id }`,
+    `{ kind: 'restart', task_id, lane_id }` or, for a failed lane's one re-brief,
+    `{ kind: 'rebrief', plan_id, lane_id, brief_id }` (that exact text only, S80 part 3). A correct phrase gives that scope one approval for 10
     minutes; `gate(scope)` looks, `use(scope)` uses it up. An approval for one lane never passes
     another lane, or a restart of the same lane. Three wrong tries lock it for 15 minutes; the lock
     and the count of wrong tries are kept in the file, so a restart of Mako clears neither. A reset
