@@ -58,6 +58,41 @@ eq(speak('The plan for Mako\n1.1 is ready and PR\n#934 merged.'), ['The plan for
 eq(speak('It ran (twice.) Then "it stopped." Done.'), ['It ran (twice.)', 'Then "it stopped."', 'Done.'],
   'a sentence ending in .) or ." is cut after the closing mark');
 
+// Blue's audit fix (a), 2026-12-27 ("57 yes"): "a. Merge now" and "b. Wait" ran together, so
+// "Merge now b." was one spoken sentence and the letter was heard with the wrong choice.
+process.stdout.write('\nlettered choices are their own sentences, like numbered ones\n');
+eq(speak('Pick one:\na. Merge now\nb. Wait'), ['Pick one:', 'a. Merge now', 'b. Wait'],
+  'a lettered choice with a dot starts its own sentence and keeps its letter');
+eq(speak('Pick one:\n  a) Merge now\n  b) Wait for CI'), ['Pick one:', 'a) Merge now', 'b) Wait for CI'],
+  'an indented lettered choice with a bracket starts its own sentence');
+eq(speak('Pick one:\n(a) Merge now\n(b) Wait'), ['Pick one:', '(a) Merge now', '(b) Wait'],
+  'a choice written "(a)" starts its own sentence');
+eq(speak('Options:\nA. Merge now. It is safe.\nB. Wait'), ['Options:', 'A. Merge now.', 'It is safe.', 'B. Wait'],
+  'capital letters work the same, and a choice\'s own sentences still split after its first');
+eq(speak('Do this:\n1. Merge #935\n   a. check CI\n   b. read the summary\n2. Wait'),
+  ['Do this:', '1. Merge #935', 'a. check CI', 'b. read the summary', '2. Wait'],
+  'a mixed list (numbers with lettered sub-items) gives each item its own sentence');
+eq(speak('a. Merge now, the checks\n   are green\nb. Wait'), ['a. Merge now, the checks are green', 'b. Wait'],
+  'a lettered choice that wraps joins its own continuation line');
+
+process.stdout.write('\n"e.g.", "i.e." and initials are not cut\n');
+eq(speak('Use a flag, e.g. the dry run.'), ['Use a flag, e.g. the dry run.'], '"e.g." followed by a space does not end the sentence');
+eq(speak('One way, i.e. the slow one. Then stop.'), ['One way, i.e. the slow one.', 'Then stop.'], '"i.e." does not end the sentence; the dot after it does');
+eq(speak('Written by J. R. Tolkien in 1937.'), ['Written by J. R. Tolkien in 1937.'], 'initials are not cut');
+eq(speak('The book is by\nJ. R. Tolkien and it is long.'), ['The book is by J. R. Tolkien and it is long.'],
+  'a wrapped line that starts with an initial and a capital letter joins the line above');
+eq(speak('Take plan B. Then stop.'), ['Take plan B. Then stop.'],
+  'a sentence ending in one capital letter runs into the next (the cost of keeping initials whole), and every word is spoken');
+eq(speak('Take plan b. Then stop.'), ['Take plan b.', 'Then stop.'], 'a lower-case single letter mid-text still ends a sentence');
+eq(speak('The book is by\nJ. R.\nTolkien'), ['The book is by J. R. Tolkien'], 'a wrapped line that ends at the second initial is still prose');
+eq(speak('The book is by\nJ. Smith and it is long.'), ['The book is by', 'J. Smith and it is long.'],
+  'a wrapped line starting with one initial is taken for a choice (the known cost; every word is spoken)');
+eq(speak('Use a flag (e.g. the dry run). E.g. this one.'), ['Use a flag (e.g. the dry run).', 'E.g. this one.'],
+  '"(e.g." and a capital "E.g." do not end the sentence either');
+eq(speak('Pick one: a. Merge now b. Wait'), ['Pick one: a.', 'Merge now b.', 'Wait'],
+  'a lettered list written on one line is spoken as before (only a choice at the start of a line counts)');
+eq(speak('e.g. this line\nwraps'), ['e.g. this line wraps'], 'a line starting with "e.g." is not taken for a lettered choice');
+
 process.stdout.write('\nno chunk passes the voice model\'s limit\n');
 const fits = (cs) => cs.every((c) => spokenCost(c) <= MAX_SPOKEN_COST);
 // Blue's evening merge line: on the 300-character cap this was one chunk past the model's 510

@@ -310,9 +310,9 @@ const sharkGlowChecks = sharkRateChecks.then(async () => {
   }
   assert(/Object\.hasOwn\(partial, 'uiSharkGlow'\) && !validSharkGlow\(partial\.uiSharkGlow\)/.test(mainSrc) && !/validSharkGlow\(settings\.uiSharkGlow\)/.test(mainSrc) && /'uiSharkGlow'/.test(/const SETTING_KEYS = new Set\(\[([\s\S]*?)\]\)/.exec(mainSrc)[1]), 'main accepts uiSharkGlow, checks its shape on save and not on read');
 
-  const consts = slice('  const DEFAULT_SHARK_GLOW = Object.freeze(', '  function normalizeSharkGlow(value) {');
+  const consts = slice('  const SHARK_LOOKS = Object.freeze([', '  function normalizeSharkGlow(value) {');
   const kind = slice('  function errorKind(e) {', '  function h(doc, tag, opts, children) {');
-  const fn = slice('    function setSharkGlow(next, opts) {', '    // A row that gives a switch its effect');
+  const fn = slice('    function setSharkGlow(next, opts) {', '    // The shark\'s look (S81, the colour family)');
   const make = (onGlow, saveOk) => {
     const ctx = { logs: [], saved: [], shown: 0, Promise, String, Object, Number };
     ctx.glowStatus = { textContent: '' };
@@ -368,12 +368,100 @@ const sharkGlowChecks = sharkRateChecks.then(async () => {
   // app.js: the running shark takes it through setLook; one not started yet takes the saved glow
   // when startShark creates it.
   const appSrc = fs.readFileSync(pathMod.join(__dirname, 'app.js'), 'utf8');
-  assert(/onSharkGlow: \(glow\) => \{\s*storedSharkGlow = glow;\s*if \(!sharkRenderer\) return 'not-started';\s*return sharkRenderer\.setLook\(window\.ccShellNav\.sharkGlowLook\(glow\)\);/.test(appSrc), 'app.js hands the glow to the running shark, or answers not-started');
+  assert(/onSharkGlow: \(glow\) => \{\s*storedSharkGlow = glow;\s*if \(!sharkRenderer\) return 'not-started';\s*return sharkRenderer\.setLook\(window\.ccShellNav\.sharkGlowLook\(glow, storedSharkLook\)\);/.test(appSrc), 'app.js hands the glow, on the chosen look, to the running shark, or answers not-started');
   const start = appSrc.slice(appSrc.indexOf('function startShark('), appSrc.indexOf('function startShark(') + 4000);
-  assert(/storedSharkGlow \? window\.ccShellNav\.sharkGlowLook\(storedSharkGlow\)/.test(start), 'startShark creates the shark with the saved glow');
+  assert(/storedSharkGlow \? window\.ccShellNav\.sharkGlowLook\(storedSharkGlow, storedSharkLook\)/.test(start), 'startShark creates the shark with the saved glow');
 });
 
-sharkGlowChecks.then(() => {
+process.stdout.write('\nSettings: the shark\'s look, the colour family (SHARK_LOOKS, setSharkLook, run as written)\n');
+const sharkLookChecks = sharkGlowChecks.then(async () => {
+  const vm = require('vm');
+  const fs = require('fs');
+  const pathMod = require('path');
+  const src = fs.readFileSync(pathMod.join(__dirname, 'shell-nav.js'), 'utf8');
+  const slice = (start, endMarker) => { const a = src.indexOf(start); const b = src.indexOf(endMarker, a); assert(a > 0 && b > a, `shell-nav.js has ${start.trim()}`); return src.slice(a, b); };
+  eq(N.SHARK_LOOKS.map((l) => l.name), Array.from(N.SHARK_COLOURS), 'the looks offered are the colour family\'s eight, in its order, Dusk first');
+  eq(N.DEFAULT_SHARK_LOOK, 'dusk', 'Dusk is the default');
+  // Each look's id and glow are the renderer's own (shark-renderer.js LOOKS), so a pick draws what it says.
+  const renderer = fs.readFileSync(pathMod.join(__dirname, 'shark-renderer.js'), 'utf8');
+  for (const l of N.SHARK_LOOKS) {
+    const m = new RegExp(`\\b${l.id}:\\s*\\{([^}]*)\\}`).exec(renderer);
+    assert(!!m, `shark-renderer.js has the look ${l.id}`);
+    const body = m ? m[1] : '';
+    assert(body.includes(`name: '${l.name}'`) && body.includes(`hot: '${l.hot}'`) && body.includes(`deep: '${l.deep}'`) && new RegExp(`core: ${String(l.core).replace('.', '\\.')}\\b`).test(body),
+      `${l.name}: its name, glow colours and strength (${l.core}) are the renderer's`);
+  }
+  eq(N.normalizeSharkLook(undefined), { look: 'dusk', fellBack: false }, 'nothing stored: Dusk');
+  eq(N.normalizeSharkLook('orion'), { look: 'orion', fellBack: false }, 'a stored look on the list is kept');
+  for (const bad of ['Orion', 'blend', '', 3, {}, ['dusk']]) eq(N.normalizeSharkLook(bad), { look: 'dusk', fellBack: true }, `${JSON.stringify(bad)}: Dusk, reported`);
+  eq(N.sharkLookGlow('veil'), { hot: '#ff8fd0', deep: '#7a3cff', strength: 100 }, 'a look\'s own glow is its colours at 100%');
+  eq(N.sharkGlowLook({ hot: '#112233', deep: '#445566', strength: 100 }, 'rosette').core, 0.9, '100% on Rosette is Rosette\'s core, not Dusk\'s');
+  eq(N.sharkGlowLook({ hot: '#112233', deep: '#445566', strength: 50 }, 'carina').core, 0.43, 'and the percent is of the chosen look\'s strength');
+  // main.js refuses a look not on the list when it saves; the lists are the same.
+  const mainSrc = fs.readFileSync(pathMod.join(__dirname, '..', 'main.js'), 'utf8');
+  const ids = /const SHARK_LOOK_IDS = (\[[^\]]*\]);/.exec(mainSrc);
+  assert(!!ids, 'main.js has SHARK_LOOK_IDS');
+  eq(ids ? vm.runInNewContext(ids[1]) : null, N.SHARK_LOOKS.map((l) => l.id), 'main.js\'s look ids are the renderer\'s');
+  assert(/Object\.hasOwn\(partial, 'uiSharkLook'\) && !SHARK_LOOK_IDS\.includes\(partial\.uiSharkLook\)/.test(mainSrc) && /'uiSharkLook'/.test(/const SETTING_KEYS = new Set\(\[([\s\S]*?)\]\)/.exec(mainSrc)[1]), 'main accepts uiSharkLook and checks it on save');
+
+  const consts = slice('  const SHARK_LOOKS = Object.freeze([', '  function normalizeSharkGlow(value) {');
+  const kind = slice('  function errorKind(e) {', '  function h(doc, tag, opts, children) {');
+  const fn = slice('    function setSharkLook(id) {', '    // A row that gives a switch its effect');
+  const make = (onLook, saveOk) => {
+    const ctx = { logs: [], saved: [], shown: 0, Promise, String, Object, Number };
+    ctx.lookStatus = { textContent: '' };
+    ctx.glowStatus = { textContent: 'old note' };
+    ctx.sharkColourSel = { value: 'dusk' };
+    ctx.state = { sharkLook: 'dusk', sharkGlow: { hot: '#40a8ff', deep: '#ff5a6a', strength: 0 } };
+    ctx.deps = onLook === undefined ? {} : { onSharkLook: onLook };
+    ctx.log = (l) => ctx.logs.push(l);
+    ctx.showGlowControls = () => { ctx.shown++; };
+    ctx.save = (p) => { ctx.saved.push(p); return Promise.resolve(saveOk !== false); };
+    vm.createContext(ctx);
+    ctx.set = vm.runInContext(`(function () { ${consts}\n${kind}\n${fn}\n return setSharkLook; })()`, ctx);
+    return ctx;
+  };
+  const settle = () => new Promise((r) => setImmediate(r));
+  const orionGlow = { hot: '#ffd1e8', deep: '#ff3fa4', strength: 100 };
+
+  const taken = [];
+  const ok = make((look, g) => { taken.push([look, g]); return true; });
+  eq(ok.set('orion'), true, 'Orion is taken');
+  await settle();
+  eq(taken, [['orion', orionGlow]], 'a running shark gets the look with its own glow at once');
+  eq([ok.state.sharkLook, ok.state.sharkGlow, ok.sharkColourSel.value], ['orion', orionGlow, 'orion'], 'the look and the glow controls now hold Orion\'s, replacing a custom glow');
+  eq([ok.lookStatus.textContent, ok.glowStatus.textContent, ok.shown], ['', '', 1], 'no status left over, and the glow controls are redrawn');
+  eq(ok.saved, [{ uiSharkLook: 'orion', uiSharkGlow: orionGlow }], 'the look is saved with its glow, so both agree after a restart');
+
+  const later = make(() => 'not-started');
+  later.set('helix'); await settle();
+  assert(/brain tab next starts it/.test(later.lookStatus.textContent) && later.saved.length === 1, 'with the shark not started, it is saved and says when the shark takes it');
+  const refused = make(() => false);
+  refused.set('veil'); await settle();
+  assert(/^Saved, but not applied/.test(refused.lookStatus.textContent) && refused.logs.some((l) => /refused the new look/.test(l)), 'a running shark that refuses it: said on the page and in Logs');
+  const threw = make(() => { throw new TypeError('x'); });
+  threw.set('carina'); await settle();
+  assert(/^Saved, but not applied/.test(threw.lookStatus.textContent) && threw.logs.some((l) => /could not take the look \(TypeError\)/.test(l)), 'a shark that throws: said on the page and in Logs');
+  const noSave = make(() => true, false);
+  noSave.set('pillars'); await settle();
+  assert(/^Not saved/.test(noSave.lookStatus.textContent), 'a save that fails says so');
+  const bad = make(() => true);
+  for (const b of ['blend', 'Orion', '', undefined]) eq(bad.set(b), false, `${JSON.stringify(b)} is refused`);
+  eq([bad.state.sharkLook, bad.sharkColourSel.value, bad.saved.length, /^Not changed/.test(bad.lookStatus.textContent)], ['dusk', 'dusk', 0, true], 'the look stays, the list goes back to it, nothing is saved, and it says so');
+
+  // The list is real choices now, with Dusk marked as the default; Reset the glow is the look's own.
+  assert(!/no values yet/.test(src) && !/waits for Blue's answer on the looks setting/.test(src), 'no look is shown as "no values yet" or waiting');
+  assert(/glowReset\.addEventListener\('click', \(\) => setSharkGlow\(sharkLookGlow\(state\.sharkLook\)\)\)/.test(src), 'Reset the glow puts back the chosen look\'s own glow');
+  assert(/sharkColourSel\.addEventListener\('change', \(\) => setSharkLook\(sharkColourSel\.value\)\)/.test(src), 'a pick in the list sets the look');
+
+  // app.js: the running shark takes the look and its glow in one setLook; startShark starts with them.
+  const appSrc = fs.readFileSync(pathMod.join(__dirname, 'app.js'), 'utf8');
+  assert(/onSharkLook: \(look, glow\) => \{\s*storedSharkLook = look;\s*storedSharkGlow = glow;\s*if \(!sharkRenderer\) return 'not-started';\s*return sharkRenderer\.setLook\(\{ look, \.\.\.window\.ccShellNav\.sharkGlowLook\(glow, look\) \}\);/.test(appSrc), 'app.js hands the look and its glow to the running shark, or answers not-started');
+  const start = appSrc.slice(appSrc.indexOf('function startShark('), appSrc.indexOf('function startShark(') + 4000);
+  assert(/storedSharkLook \? \{ look: storedSharkLook \} : \{\}/.test(start), 'startShark creates the shark with the saved look');
+});
+
+sharkLookChecks.then(() => {
   process.stdout.write(`\nshell-nav: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);
 }, (e) => { process.stdout.write(`\nshell-nav: the shark frame-rate or glow checks threw: ${e && e.message}\n`); process.exit(1); });
