@@ -1679,6 +1679,10 @@
       for (const [id, old] of st.history) if (!liveIds.has(id) && old.state !== 'exited') st.history.set(id, Object.assign({}, old, { state: 'exited', word: 'Closed' }));
       if (st.paused) return false;
       st.tasks = built.filter((b) => b.state !== 'exited');
+      if (st.nobody && (st.nobody !== NOBODY_WAITS || st.tasks.some((x) => x.state === 'needs'))) {
+        if (findStatus.textContent === st.nobody) findStatus.textContent = '';
+        st.nobody = '';
+      }
       st.updatedAt = t;
       // An active find is searched again on every read; when its matches change (a pane that
       // prints the word was read after Blue typed it), the find line says so too (#876).
@@ -1750,9 +1754,10 @@
     }
 
     /**
-     * V7 (docs/COMPOSER-V1.md): "the jump key goes to the oldest red node". Shows the red node that
-     * has waited longest, with its In-focus card, and puts the keyboard on it; from a red node that
-     * is already in focus it goes on to the next, and round again. Nothing is sent to a pane.
+     * V7 (docs/COMPOSER-V1.md): "the jump key goes to the oldest red node". Shows the first red node
+     * in the stage's own order (orderTasks: the oldest status first), with its In-focus card, and puts
+     * the keyboard on it; from a red node that is already in focus it goes on to the next, and round
+     * again. Red is a pane that asks, has failed or has stalled. Nothing is sent to a pane.
      * Returns the pane id, or null when there is no red node here or the view is frozen (its nodes
      * may be out of date, so the app goes to the pane instead).
      */
@@ -1766,7 +1771,15 @@
       render();
       const node = Array.from(field.querySelectorAll('.mk-node')).find((n) => n.getAttribute('data-task') === next.id);
       if (node) node.focus();
+      else notice('The agent is in focus, but its node could not take the keyboard (node-missing).');
       return next.id;
+    }
+    // What F8 says when it finds nobody. sure: false when the stage may be out of date. Both are
+    // statements about now, so update() takes them down once they no longer hold.
+    const NOBODY_WAITS = 'Nothing is waiting on you.';
+    function sayNobodyWaits(sure) {
+      notice(sure ? NOBODY_WAITS : `No pane is asking you anything, but ${st.paused ? 'this view is paused: press Resume' : 'the stage could not update: see Logs'} to check for stalled or failed agents.`);
+      st.nobody = st.notice;
     }
 
     findBox.addEventListener('input', () => find(findBox.value));
@@ -1815,7 +1828,7 @@
       sharkView: () => st.sharkView,
       focusFind: () => { findBox.focus(); if (typeof findBox.select === 'function') findBox.select(); },
       focusTask: (id) => { st.focusId = id; render(); },
-      jumpToRed, notice,
+      jumpToRed, sayNobodyWaits,
       // The shark slot's words: Mako's own state (never a task's) and the shape file's load
       // result; an error is shown in the needs-you colour, with its reason.
       setShark: (info) => {

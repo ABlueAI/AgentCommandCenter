@@ -2147,8 +2147,8 @@ function brainRefresh(opts) {
   if (!(opts && opts.force) && !brainStageOnScreen()) { brainStageStale = true; return; }
   if (brainRefreshFrame !== null) { clearTimeout(brainRefreshFrame); brainRefreshFrame = null; }
   brainStageStale = false;
-  try { brainStage.update(brainInputs()); }
-  catch { appendLog('[brain] REFUSED: the stage could not update (update-failed)\n'); }
+  try { brainStage.update(brainInputs()); return true; }
+  catch { appendLog('[brain] REFUSED: the stage could not update (update-failed)\n'); return false; }
 }
 function brainRefreshSoon() {
   if (!brainStage) return;
@@ -3163,11 +3163,13 @@ try {
   appendLog('[cheat-sheet] REFUSED: the cheat sheet did not start (start-failed); the keys are on the Settings page\n');
 }
 // S18 (COMPOSER-V1 V7): on the brain tab the jump key goes to the oldest red node, not away to the
-// control room. False (a frozen view, no red node, or another tab) leaves the key to the strip.
+// control room. true: it went there. null: no node is red. false: another tab, or a stage that may be
+// out of date (its view is paused, or it could not update). null and false leave the key to the strip.
 function jumpToRedNode() {
-  if (!brainStage || !brainTabShowing()) return false;
-  brainRefresh(); // a pane that turned red a moment ago is on the stage before the key looks
-  if (!brainStage.jumpToRed()) return false;
+  if (!brainStage || !brainTabShowing() || brainStage.state().paused) return false;
+  if (brainRefresh() !== true) return false; // a pane that turned red a moment ago is on the stage first
+  try { if (!brainStage.jumpToRed()) return null; }
+  catch { appendLog('[brain] REFUSED: F8 could not show the red node (jump-failed)\n'); return false; }
   if (knowsOpen) knowsToggle(false); // "What Mako knows" lies over the card
   return true;
 }
@@ -3177,8 +3179,9 @@ if (needsYouStrip) {
   window.addEventListener('keydown', (e) => {
     if (!window.ccNeedsYouStrip.isJumpKey(e)) return;
     e.preventDefault(); e.stopPropagation();
-    if (jumpToRedNode()) return;
-    if (needsYouStrip.jumpNext() === null && brainStage && brainTabShowing()) brainStage.notice('Nothing is waiting on you.');
+    const went = jumpToRedNode();
+    if (went === true) return;
+    if (needsYouStrip.jumpNext() === null && brainStage && brainTabShowing()) brainStage.sayNobodyWaits(went === null);
   }, true);
   // Keep the waiting minutes current.
   setInterval(() => needsYouStrip.render(), 30000);

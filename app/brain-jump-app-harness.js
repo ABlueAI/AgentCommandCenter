@@ -79,6 +79,8 @@ async function status(id, state) {
 }
 const nodeState = (id, state) => until(() => run(`(() => { brainRefresh(); const n = brainStage.state().tasks.find((t) => t.id === ${JSON.stringify(id)}); return !!n && n.state === ${JSON.stringify(state)}; })()`), `${id} is ${state}`);
 
+const line = () => run(`document.getElementById('makoStageFindStatus').textContent`);
+const freeze = () => run(`document.getElementById('makoStagePause').click(); true`);
 async function scenario(out) {
   const [a, b, c] = await openPanes(3);
   out.ids = [a, b, c];
@@ -86,11 +88,12 @@ async function scenario(out) {
   for (const id of [a, b, c]) await status(id, 'working');
   await nodeState(c, 'working');
   out.none = await f8();
-  out.noneSaid = await run(`document.getElementById('makoStageFindStatus').textContent`);
+  out.noneSaid = await line();
 
   // b has waited longest, then a; c works.
   await status(b, 'attention'); await status(a, 'attention');
   await nodeState(a, 'needs'); await nodeState(b, 'needs');
+  out.lineOnceRed = await line(); // no key pressed: the line about nobody waiting is gone
   out.first = await f8();
   // The stage's own redraw, as its timer runs it, leaves the keyboard on the node.
   await run('brainRefresh(); true');
@@ -124,12 +127,58 @@ async function scenario(out) {
   await status(c, 'attention');
 
   // A frozen view may be out of date: the key goes to the pane, as in the control room.
-  await run(`document.getElementById('makoStagePause').click(); true`);
+  await freeze();
   out.frozen = await f8();
-  // From the control room it stays the pane's key.
-  out.control = await f8();
   await brainTab();
-  await run(`document.getElementById('makoStagePause').click(); true`);
+  await freeze();
+  // In the control room it stays the pane's key, with the stage live and another terminal in front.
+  await status(b, 'attention'); await nodeState(b, 'needs');
+  await run(`document.getElementById('makoTab-control').click(); layoutInstance.api().getPanel(${JSON.stringify(a)}).api.setActive(); terms.get(${JSON.stringify(a)}).term.focus(); true`);
+  out.controlFrom = await seen();
+  out.control = [await f8(), await f8()].map((s) => [s.tab, s.terminal]).sort();
+  await brainTab();
+
+  // Only a failed agent is red: F8 stops there; a frozen view never says that nothing waits.
+  await status(b, 'failed'); await status(c, 'working');
+  await nodeState(b, 'needs'); await nodeState(c, 'working');
+  await run(`brainStage.focusTask(null); true`);
+  out.failed = await f8();
+  await freeze();
+  out.failedFrozen = await f8();
+  out.failedFrozenSaid = await line();
+  await freeze();
+  await run('brainRefresh(); true');
+  out.lineAfterResume = await line();
+  // A redraw that fails: no jump to an old node, no all-clear, and Logs say so.
+  await run(`window.__inputs = brainInputs; brainInputs = () => { throw new Error('planted'); }; brainStage.focusTask(null); true`);
+  out.broken = await f8();
+  out.brokenSaid = await line();
+  await run(`brainInputs = window.__inputs; true`);
+  // The jump itself fails: the key still reaches the pane that asks.
+  await status(a, 'attention'); await nodeState(a, 'needs');
+  await run(`window.__jump = brainStage.jumpToRed; brainStage.jumpToRed = () => { throw new Error('planted'); }; true`);
+  out.jumpFailed = await f8();
+  await run(`brainStage.jumpToRed = window.__jump; true`);
+  await brainTab();
+  await status(a, 'working'); await status(b, 'working');
+
+  // Asking, stalled and failed alike, in the stage's order; then folded by kind, from group to group.
+  out.kinds = await run(`(() => {
+    const now = Date.now(); const min = 60000;
+    const p = (id, status, ago, role, silent) => ({ id, title: id, repo: 'r', role, status, statusSince: now - ago * min, lastOutputAt: now - (silent || 0) * min, lines: [] });
+    const red = [p('asks', 'attention', 10, 'scout'), p('stalled', 'working', 30, 'builder', 25), p('failed', 'failed', 20, 'scout')];
+    const go = (n) => Array.from({ length: n }, () => { const id = brainStage.jumpToRed(); return [id, brainStage.state().expanded, document.activeElement.getAttribute('data-task')]; });
+    brainStage.focusTask(null); brainStage.update(red);
+    const few = go(4).map((x) => x[0]);
+    const sel = document.getElementById('makoStageGroup');
+    sel.value = 'kind'; sel.dispatchEvent(new Event('change'));
+    brainStage.focusTask(null);
+    brainStage.update(red.concat(Array.from({ length: 7 }, (_, i) => p('w' + i, 'working', 1, 'builder'))));
+    const many = go(3);
+    sel.value = 'repo'; sel.dispatchEvent(new Event('change'));
+    brainRefresh();
+    return { few, many };
+  })()`);
 
   // More than 8 agents fold into one node per repo: the folded node opens and the agent has the keyboard.
   const more = await openPanes(7);

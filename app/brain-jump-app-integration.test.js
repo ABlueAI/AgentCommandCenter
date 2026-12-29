@@ -7,7 +7,7 @@
 // opens a folded repo, says when nothing waits, and sends nothing to any agent. A frozen view and
 // the control room keep the key's old meaning: the pane itself.
 //
-// Not covered: a stalled node (red by the same state, tested in brain-stage.test.js); real agents.
+// Not covered: real agents; the old layout; a dialog open under F8.
 
 const { spawnSync } = require('child_process');
 const path = require('path');
@@ -42,10 +42,11 @@ const J = (report && report.scenarios && report.scenarios.jump) || {};
 const [a, b, c] = J.ids || [];
 // On the brain tab, that agent in focus, its card open and the keyboard on its node.
 const onNode = (id) => ({ tab: 'brain', focusId: id, node: id, card: true, terminal: null });
-const onPane = (s) => [s && s.tab, !!(s && s.terminal)];
+const onPane = (s) => [s && s.tab, s && s.terminal];
 
 process.stdout.write('\nF8 on the brain tab\n');
 eq([J.none && J.none.tab, J.none && J.none.focusId, J.noneSaid], ['brain', null, 'Nothing is waiting on you.'], 'nothing waits: the stage says so, and Blue stays where he is');
+eq(J.lineOnceRed, '', 'that line goes once someone waits, without a key');
 eq(J.first, onNode(b), 'it goes to the agent that has waited longest, with its card, and the keyboard is on its node');
 eq(J.afterRedraw, onNode(b), 'and stays there when the stage redraws');
 eq(J.second, onNode(a), 'pressed again, to the next one');
@@ -56,8 +57,17 @@ eq([J.knowsWasOpen, J.fromKnows, J.knowsOpen], [true, onNode(a), false], '"What 
 eq(J.fresh, { before: 0, drawn: 0, focusId: c }, 'an agent that turned red before the stage redrew is found');
 
 process.stdout.write('\nwhere it still goes to the pane\n');
-eq(onPane(J.frozen), ['control', true], 'a frozen view may be out of date: F8 opens the pane itself');
-eq(onPane(J.control), ['control', true], 'and so it does in the control room, as before');
+eq(onPane(J.frozen), ['control', c], 'a frozen view may be out of date: F8 opens the pane that waits');
+eq([onPane(J.controlFrom), J.control], [['control', a], [['control', b], ['control', c]].sort()], 'in the control room it goes round the panes that wait, as before');
+
+process.stdout.write('\nfailed and stalled agents, and faults\n');
+eq(J.failed, onNode(b), 'a failed agent is red, so F8 stops there');
+eq([J.failedFrozen && J.failedFrozen.tab, J.failedFrozenSaid], ['brain', 'No pane is asking you anything, but this view is paused: press Resume to check for stalled or failed agents.'], 'on a frozen view F8 does not claim that nothing waits');
+eq(J.lineAfterResume, '', 'and that line goes after Resume');
+eq([J.broken && J.broken.focusId, J.brokenSaid], [null, 'No pane is asking you anything, but the stage could not update: see Logs to check for stalled or failed agents.'], 'a stage that could not update: no jump to an old node, and it says so');
+eq(onPane(J.jumpFailed), ['control', a], 'a jump that fails still opens the pane that asks');
+eq(J.kinds && J.kinds.few, ['stalled', 'failed', 'asks', 'stalled'], 'stalled, failed and asking alike, oldest first, and round again');
+eq(J.kinds && J.kinds.many, [['stalled', 'builder', 'stalled'], ['failed', 'scout', 'failed'], ['asks', 'scout', 'asks']], 'grouped by kind, each jump opens the group it lands in');
 
 process.stdout.write('\nmore than 8 agents\n');
 eq(J.foldedBefore, 0, 'they are folded into one node');
