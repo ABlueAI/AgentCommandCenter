@@ -83,6 +83,7 @@ assert(!N.isPushToTalkChord({ ctrlKey: true, shiftKey: true, code: 'Space', key:
 assert(!N.isPushToTalkChord({ ctrlKey: false, code: 'Space', key: ' ' }), 'plain Space is typing');
 assert(!N.isPushToTalkChord({ ctrlKey: true, code: 'KeyK', key: 'k' }), 'Ctrl+K is not');
 assert(N.SHORTCUTS.some((x) => x.keys.startsWith('Ctrl Space')), 'Ctrl Space is in the one shortcut list');
+assert(N.SHORTCUTS.some((x) => x.keys.startsWith('Ctrl Space') && /message box if the cursor is in it, otherwise into the last pane/.test(x.action)), 'S81: the shortcut list says where push to talk types');
 assert(N.SHORTCUTS.some((x) => x.keys === 'F8' && /needs you/.test(x.action)), 'S19: F8, the needs-you jump key, is in the one shortcut list');
 assert(N.SHORTCUTS.some((x) => x.keys === 'F or right-click' && /[Ff]avourite/.test(x.action)), 'S73: the rail\'s favourite key is in the one shortcut list');
 assert(N.SHORTCUTS.some((x) => x.keys === 'Alt Up / Alt Down' && /favourite/.test(x.action)), 'S73: moving a favourite is in the one shortcut list');

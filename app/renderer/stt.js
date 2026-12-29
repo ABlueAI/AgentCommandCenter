@@ -279,7 +279,7 @@ function failTranscription(e) {
 // status detail from here. Item 3f (Mako main's look at a4e66b0): the kept recording is dropped
 // only after delivery; a refused delivery (the pane closed meanwhile) keeps it for Try again,
 // which then delivers to the pane in focus. Returns whether the words were delivered.
-const DELIVERY_REFUSED = 'The words could not be typed: their pane is no longer open.';
+const DELIVERY_REFUSED = 'The words could not be typed: the place they were for is no longer open.';
 function finishTranscription(text) {
   busy = false;
   warmFailure = '';

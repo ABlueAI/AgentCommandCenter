@@ -5,7 +5,7 @@
 // pane locked at recording start, or refused visibly — and the decision layer can never
 // leak the transcript because it only ever receives a character count.
 
-const { resolveTranscriptDelivery } = require('./stt-target-lock.js');
+const { resolveTranscriptDelivery, MESSAGE_BOX, typeInto } = require('./stt-target-lock.js');
 
 let passed = 0;
 let failed = 0;
@@ -45,6 +45,33 @@ section('Refusals are visible, never a silent redirect');
   assert(closed.log.includes('t3') && /closed before/.test(closed.log) && /refusing/.test(closed.log),
     'the closed-pane refusal names the pane and refuses explicitly');
   assert(/different pane/.test(closed.log), 'the refusal states the transcript is NOT rerouted to another pane');
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+section('S81: the message box as the destination');
+// ══════════════════════════════════════════════════════════════════════════════
+
+{
+  const ok = resolveTranscriptDelivery({ targetId: MESSAGE_BOX, paneExists: true, charCount: 5 });
+  assert(ok.deliver && /delivered to the message box \(5 chars\)/.test(ok.log), 'the log says the message box, not a pane');
+  const gone = resolveTranscriptDelivery({ targetId: MESSAGE_BOX, paneExists: false, charCount: 5 });
+  assert(!gone.deliver && /the message box closed before/.test(gone.log), 'a missing box is refused, never rerouted');
+  const type = (value, start, end, text) => {
+    let events = 0;
+    const box = {
+      value, selectionStart: start, selectionEnd: end,
+      setRangeText(t, a, b) { this.value = this.value.slice(0, a) + t + this.value.slice(b); },
+      dispatchEvent(e) { if (e.type === 'input') events++; },
+      ownerDocument: { defaultView: { Event: class { constructor(t) { this.type = t; } } } },
+    };
+    typeInto(box, text);
+    return [box.value, events];
+  };
+  const is = (got, want, label) => assert(JSON.stringify(got) === JSON.stringify(want), `${label} (got ${JSON.stringify(got)})`);
+  is(type('', 0, 0, 'one two'), ['one two ', 1], 'an empty box gets the words and one input event');
+  is(type('Start', 5, 5, 'S19'), ['Start S19 ', 1], 'a space is added after a word');
+  is(type('ab cd', 2, 2, 'x'), ['ab x cd', 1], 'in the middle, at the cursor, with single spaces');
+  is(type('keep this', 0, 4, 'and'), ['keep and this', 1], 'selected text is kept; the words go after it');
 }
 
 // ══════════════════════════════════════════════════════════════════════════════

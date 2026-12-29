@@ -9,7 +9,8 @@
 //
 // Typed only: every phrase field takes typing and deleting, and refuses paste, drop, dictation,
 // autofill, and any insert that doesn't follow a real key press (typedOnlyAllows). Mako's own
-// dictation never targets a text field (stt-target-lock.js: panes only). Limits: Windows' own voice
+// dictation types only into panes and the brain tab's message box, never into a phrase field
+// (stt-target-lock.js). Limits: Windows' own voice
 // typing (Win+H) arrives as key presses and can't be told apart; a script in Mako's own page could
 // still set a field's value, but no pane can run one there. The phrase
 // goes to main once and is cleared from the field at once; it is never logged, shown or kept here.
