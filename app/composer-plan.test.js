@@ -130,6 +130,7 @@ for (const [what, re] of [
 for (const [what, re] of [
   ['typed phrase pauses with the banner', /Typing "pause all" alone in the talk-or-type box pauses exactly as the button does, with the same "Paused since HH:MM" banner, and "resume all" resumes/],
   ['dictated phrase pauses', /a dictated "Pause all\." \(a stand-in Ctrl Space transcript\) pauses the same way/],
+  ['it works with the Composer off too', /each typed and dictated phrase pauses and resumes with the Composer pane on and with it off \(tested both ways\)/],
   ['no pane write, no Composer send', /the phrase message reaches no pane write and no Composer send/],
   ['other text pauses nothing', /the phrase inside a longer message, or in text from a pane, a receipt or the Composer, pauses nothing/],
   ['a failure is shown', /a pause or resume that fails shows the failure naming the phrase and keeps the text/],
