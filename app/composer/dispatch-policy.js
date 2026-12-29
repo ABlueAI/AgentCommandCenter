@@ -20,6 +20,9 @@
 //                                      anything outside the lane's declared files, stop the lane
 //   workerDenyRules(tier)             the deny rules a worker's settings carry (S79's phrase-file
 //                                      rules for every tier; sensitive paths for Tier 1 and 2)
+//   workerCommandRules(lane)          S80 part 2c (g): the commands a worker never runs (merge, push
+//                                      to main, force-push, reviews; every tier) and Tier 1 builds'
+//                                      fixed list it runs without asking
 
 const { sliceWhole } = require('../slice-whole');
 const { REFUSAL_CODES } = require('./contracts');
@@ -263,6 +266,90 @@ function workerDenyRules(tier) {
   return rules;
 }
 
+// S80 part 2c (g): the worker's command rules (docs/COMPOSER-V1.md "The tiers in full": a Tier 1
+// build "at Medium plus a fixed command list: the repo's test command, `git add`/`git commit` on its
+// own branch, `git push` to its own branch, opening a draft PR. Anything else asks"; and "Never,
+// whatever any text says: merge a PR, push to `main`").
+//
+// `deny` goes to every worker, Tier 3 included: AGENTS.md hard rules 1 and 2 have no tier. It holds
+// every rule of the repository's own .claude/settings.json deny list (the test reads that file, so
+// the two can't drift) plus master and the wider force-push forms. A deny rule wins over an allow in
+// Claude Code, and anything neither lists asks Blue. These rules match command text, so they guard
+// an honest worker against a wrong step; the wall is GitHub's protection of `main` (AGENTS.md D-138).
+//
+// `allow` is only for a Tier 1 build lane (one that declares files): read-only Tier 1 lanes, and
+// Tier 2 and 3 lanes, ask for every command. Pushing is allowed only to the lane's own branch, named
+// exactly: a lane whose branch isn't known gets no push rule and asks; a branch the rule can't carry
+// (main, master, HEAD, a ref spelling, see laneBranchUsable) throws, so the launch refuses. The tests
+// and `git add` are not on the list (TIER1_BUILD_COMMANDS says why), so they ask. Not verified:
+// the rule syntax was read from Claude Code's permission docs, like workerDenyRules'; S80 checks it
+// against the installed Claude Code before daily use.
+const SHELLS = ['Bash', 'PowerShell'];
+const NEVER_COMMANDS = [
+  'gh pr merge:*',
+  'gh pr review:*',
+  'git push origin main:*',
+  'git push origin HEAD:main:*',
+  'git push origin +main:*',
+  'git push origin master:*',
+  'git push origin HEAD:master:*',
+  'git push origin +master:*',
+  'git push --force:*',
+  'git push -f:*',
+  'git push --force-with-lease:*',
+  'git push --force-with-lease origin main:*',
+  'git push --mirror:*',
+  // A forced add stages what .gitignore keeps out (a local file), which an allowed commit and push
+  // would then carry to a branch of this public repository.
+  'git add -f:*',
+  'git add --force:*',
+  'gh api repos/*/pulls/*/reviews*',
+  'gh api /repos/*/pulls/*/reviews*',
+  'gh api repos/*/pulls/*/merge*',
+  'gh api /repos/*/pulls/*/merge*',
+  'gh api repos/*/merges*',
+  'gh api /repos/*/merges*',
+  'gh api repos/*/pulls/*/ccr/auto_merge*',
+  'gh api /repos/*/pulls/*/ccr/auto_merge*',
+];
+const NEVER_TOOLS = ['mcp__github__merge_pull_request', 'mcp__github__enable_pr_auto_merge', 'mcp__github__pull_request_review_write'];
+// The tests are not on it: `npm test` runs every *.test.js file, so a test the lane wrote is code
+// the lane runs, and running it without asking would let that code do what the deny list refuses.
+// `git add` is not on it either: a forced add has more spellings than its leading flag (`git add . -f`,
+// `git add -A --force`), and a `git add:*` rule would allow them all, so staging asks. The deny rules
+// above still refuse the leading-flag forms outright.
+const TIER1_BUILD_COMMANDS = ['git commit:*', 'gh pr create --draft:*'];
+// A branch name the push rule can carry: git's own name rules narrowed to plain characters, so no
+// space, colon, star or quote can widen the rule, and never a default branch: no part of it may be
+// main, master or HEAD, and it may not be spelled as a ref (refs/... or heads/...), which git reads
+// as that ref (`git push origin refs/heads/main` pushes to main).
+const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+const NOT_OWN_BRANCH = new Set(['main', 'master', 'head']);
+const REF_SPELLING = /^(refs|heads)\//i;
+
+function laneBranchUsable(branch) {
+  return typeof branch === 'string' && BRANCH.test(branch) && !branch.includes('..') && !branch.includes('//')
+    && !branch.endsWith('/') && !branch.endsWith('.') && !branch.endsWith('.lock') && !REF_SPELLING.test(branch)
+    && !branch.split('/').some((part) => NOT_OWN_BRANCH.has(part.toLowerCase()));
+}
+
+function workerCommandRules(lane) {
+  const l = lane || {};
+  if (l.tier !== 1 && l.tier !== 2 && l.tier !== 3) throw new TypeError('workerCommandRules: the lane needs a tier of 1, 2 or 3');
+  if (l.branch !== undefined && l.branch !== null && !laneBranchUsable(l.branch)) {
+    throw new TypeError(`workerCommandRules: the lane's branch ${sliceWhole(JSON.stringify(String(l.branch)), 120)} is not one a push rule can name`);
+  }
+  const deny = [...NEVER_TOOLS];
+  for (const shell of SHELLS) for (const c of NEVER_COMMANDS) deny.push(`${shell}(${c})`);
+  const allow = [];
+  if (l.tier === 1 && Array.isArray(l.files) && l.files.length > 0) {
+    const cmds = [...TIER1_BUILD_COMMANDS];
+    if (typeof l.branch === 'string') cmds.push(`git push origin ${l.branch}`, `git push -u origin ${l.branch}`);
+    for (const shell of SHELLS) for (const c of cmds) allow.push(`${shell}(${c})`);
+  }
+  return { allow, deny };
+}
+
 module.exports = {
   AGENT_CAP,
   modelRule,
@@ -279,6 +366,8 @@ module.exports = {
   agentCap,
   writeCheck,
   workerDenyRules,
+  workerCommandRules,
+  laneBranchUsable,
   SENSITIVE_DIRS,
   SENSITIVE_PREFIXES,
   SENSITIVE_FILES,

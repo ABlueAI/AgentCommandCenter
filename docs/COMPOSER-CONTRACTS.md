@@ -316,7 +316,19 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   and its worker's write to one is refused even if declared. `workerDenyRules(tier)` builds the
   Claude Code deny rules for a worker's `--settings` from the same list (a test checks every entry
   has one and that no glob is broader than the check; the short-name rule is check-only; the rule
-  syntax is not verified against a live Claude Code, S80 checks it).
+  syntax is not verified against a live Claude Code, S80 checks it). `workerCommandRules(lane)`
+  (S80 part 2c (g), docs/COMPOSER-V1.md "The tiers in full") gives every worker, Tier 3 included,
+  deny rules for merging, reviewing, pushing to `main` or `master` and force-pushing, in Bash and
+  PowerShell (they hold every rule of the repository's own `.claude/settings.json` deny list; a test
+  reads that file); and a Tier 1 lane that declares files gets the fixed list as allow rules:
+  `git commit`, `gh pr create --draft`, and `git push` to the lane's own branch, named exactly. No branch known: no push rule, so the push asks. A branch the rule can't carry (one with
+  a part named `main`, `master` or `HEAD`, one spelled as a ref such as `refs/heads/main`, or any
+  other name `laneBranchUsable` refuses): the launch refuses (`lane-receipt-failed`). Force-pushing
+  is denied by its leading flags (`--force`, `-f`, `--force-with-lease`, `--mirror`) and `+main` /
+  `+master`; other force-push forms match no allow rule, so they ask. `git add -f` and `git add --force` are denied only in that leading-flag form; a forced add
+  written another way (`git add . -f`) is not denied, but `git add` is not on the list at all, so
+  every `git add` asks. Running the tests still asks: a test file the lane wrote is code the lane
+  runs. Anything else asks. These match command text; the wall is GitHub's protection of `main`.
 - `send-path.js`: the checked send path. One send per pane at a time. A pane waiting on Blue or
   still working gets nothing typed: the brief is `queued_waiting_on_you` and delivered once its turn
   ends, but not while Pause all is on and never into a stopped lane (its queued brief is dropped
@@ -365,8 +377,10 @@ A lane's pane (part 2a): the adapter's `launch` keeps the lane's fields in main 
 request id (`composer/lane-launch.js`) and sends the window only that id (`composer-lane-open`); the
 renderer opens a plain Claude pane and calls `pty-start` with the terminal size and the id as its
 fourth argument (`laneRequestId`); main builds the launch from its own copy (`composer/lane-pty-opts.js`,
-`composer/lane-pty-start.js`). The lane's worker carries `workerDenyRules(tier)` and the receipt Stop
-hook in its `--settings`. Until main makes a git worktree per lane (part 2b), every lane is refused
+`composer/lane-pty-start.js`). The lane's worker carries `workerDenyRules(tier)`,
+`workerCommandRules(lane)` and the receipt Stop hook in its `--settings`. The launch passes only the
+lane's tier, so the fixed command list stays empty (every command asks) until the launch also
+carries the lane's files and branch. Until main makes a git worktree per lane (part 2b), every lane is refused
 as `lane-worktree-not-wired`; at Maximum every lane is refused by name, and no cloud session is
 opened for it. The detector's Try again is its own fixed IPC call (`composer-detector-retry`, with
 `composer-detector-status`).

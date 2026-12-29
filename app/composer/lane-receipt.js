@@ -16,6 +16,8 @@
 //                                       is kept, and none is replaced
 //   withDenyRules(settings, rules)      the same settings with a worker's deny rules added to
 //                                       permissions.deny, every rule already there kept
+//   withAllowRules(settings, rules)     the same with a Tier 1 build's fixed command list added to
+//                                       permissions.allow (S80 part 2c (g)); an empty list adds none
 //   receiptFileFor(receiptsDir, paneId) the file alone, or null when either part can't make one
 //
 // Every input is main's own: the receipts folder in the app's user data, the pane id pty-reserve
@@ -92,4 +94,26 @@ function withDenyRules(settings, rules) {
   return merged;
 }
 
-module.exports = { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER };
+// S80 part 2c (g): the launch's one --settings with the lane's fixed command list
+// (dispatch-policy.js workerCommandRules(lane).allow) added to permissions.allow. An empty list is a
+// lane that asks for every command, so the settings come back unchanged (a copy). A rule already on
+// the deny list is refused: a deny wins in Claude Code, so it would be a rule that silently does
+// nothing.
+function withAllowRules(settings, rules) {
+  if (settings !== undefined && settings !== null && !isPlainObject(settings)) throw new TypeError('lane receipt: the launch settings must be a plain object');
+  if (!Array.isArray(rules) || rules.some((r) => typeof r !== 'string' || !r)) throw new TypeError('lane receipt: the worker allow rules must be a list of rules');
+  const merged = settings ? JSON.parse(JSON.stringify(settings)) : {};
+  if (rules.length === 0) return merged;
+  if (merged.permissions !== undefined && !isPlainObject(merged.permissions)) throw new TypeError('lane receipt: the launch settings\' permissions must be a plain object');
+  const permissions = merged.permissions ? merged.permissions : {};
+  if (permissions.allow !== undefined && !Array.isArray(permissions.allow)) throw new TypeError('lane receipt: the launch settings\' allow rules must be a list');
+  const denied = new Set(Array.isArray(permissions.deny) ? permissions.deny : []);
+  if (rules.some((r) => denied.has(r))) throw new TypeError('lane receipt: an allow rule is also denied');
+  const allow = [...(permissions.allow || [])];
+  for (const r of rules) if (!allow.includes(r)) allow.push(r);
+  permissions.allow = allow;
+  merged.permissions = permissions;
+  return merged;
+}
+
+module.exports = { laneReceiptLaunch, withStopHook, withDenyRules, withAllowRules, receiptFileFor, RECEIPTS_FOLDER };
