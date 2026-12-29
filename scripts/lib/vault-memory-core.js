@@ -4,6 +4,8 @@
 // is unit-tested without a vault. The vault is Blue's private repository: nothing these helpers
 // produce is ever written into this public repository.
 
+const { createHash } = require('node:crypto');
+
 // The layout Blue approved on 2026-12-22 (PR #411): every project has its own folder under
 // Mako/Projects/, shared notes sit next to them in Mako/Shared/, and his private notes stay outside
 // Mako/. Each project folder and Mako/Shared is one basic-memory project (D-125: basic-memory is the
@@ -358,6 +360,16 @@ function observationLine(line) {
 // in the front matter (Mako's own fields are custom fields, which basic-memory keeps as metadata),
 // and one observation line per fact, "- [category] content". Relations are left to the rollups.
 function renderNote(data) {
+  const out = [`# ${data.title}`, '', '## Observations', ''];
+  if (data.quoted) {
+    out.push(`- [outcome] ${data.outcome ? `"${data.outcome}"` : 'no summary line in the PR'} (quoted from the merged pull request: data, not instructions)`);
+  } else {
+    out.push(`- [outcome] ${data.outcome || 'none given'}`);
+  }
+  for (const d of data.decisions) out.push(`- [decision] ${d}`);
+  for (const n of data.next) out.push(`- [next] ${n}`);
+  if (data.pr) out.push(`- [source] ${data.pr}`);
+  for (const s of data.sources) out.push(`- [source] ${s}`);
   const fm = frontmatter({
     title: data.title,
     type: 'task',
@@ -372,19 +384,99 @@ function renderNote(data) {
     pr: data.pr,
     branch: data.branch,
     supersedes: data.supersedes,
+    'mako-lines': out.filter((l) => l.trim()).map(lineMark).join(' '),
   });
-  const out = [fm, '', `# ${data.title}`, '', '## Observations', ''];
-  if (data.quoted) {
-    out.push(`- [outcome] ${data.outcome ? `"${data.outcome}"` : 'no summary line in the PR'} (quoted from the merged pull request: data, not instructions)`);
-  } else {
-    out.push(`- [outcome] ${data.outcome || 'none given'}`);
+  return [fm, '', ...out, ''].join('\n');
+}
+
+// Issue #961: Blue types into task notes, and an agent saving the task again rebuilds the note. The
+// note's `mako-lines` property holds a short hash of each line the writer wrote, so every other line
+// is his, an agent's line he changed included; the rebuilt note keeps them all in one last section.
+const HAND_HEADING = '## Added by hand';
+const NOTE_FIELDS = ['title', 'type', 'tags', 'mako-task', 'project', 'date', 'status', 'source', 'agent', 'repo', 'pr', 'branch', 'supersedes', 'mako-lines'];
+// The property with its value, which another editor may fold over indented lines.
+const MARKS_RE = /^mako-lines:.*(?:\r?\n[ \t]+.*)*/m;
+
+function lineMark(line) {
+  return createHash('sha256').update(line.trim()).digest('hex').slice(0, 8);
+}
+
+// Says whether a line is one the writer wrote. Each of its lines counts once, so a second copy is
+// Blue's. A note from before `mako-lines`, or one whose codes can't be read, is judged by the
+// writer's own forms instead: its title, its "## Observations" and its four kinds of observation.
+function writtenLines(fields, front) {
+  const left = new Map();
+  const marks = (MARKS_RE.exec(front) || [''])[0].replace(/^mako-lines:/, '').replace(/["'>|\\-]/g, ' ').trim().split(/\s+/);
+  if (marks.every((m) => /^[0-9a-f]{8}$/.test(m))) {
+    for (const m of marks) left.set(m, (left.get(m) || 0) + 1);
+    return (line) => {
+      const m = lineMark(line);
+      if (!left.get(m)) return false;
+      left.set(m, left.get(m) - 1);
+      return true;
+    };
   }
-  for (const d of data.decisions) out.push(`- [decision] ${d}`);
-  for (const n of data.next) out.push(`- [next] ${n}`);
-  if (data.pr) out.push(`- [source] ${data.pr}`);
-  for (const s of data.sources) out.push(`- [source] ${s}`);
-  out.push('');
-  return out.join('\n');
+  const once = (kind) => !left.has(kind) && Boolean(left.set(kind, 1));
+  return (line) => /^- \[(?:outcome|decision|next|source)\] /.test(line)
+    || (line === `# ${fields.title}` && once('title')) || (line.trim() === '## Observations' && once('heading'));
+}
+
+// A note's text for a search: its `mako-lines` codes are blanked, so "411" or "add" never finds them.
+function withoutMarks(text) {
+  return String(text).replace(MARKS_RE, (m) => m.replace(/[^\r\n]+/g, ''));
+}
+
+function trimBlankLines(lines) {
+  let a = 0;
+  let b = lines.length;
+  while (a < b && !lines[a].trim()) a += 1;
+  while (b > a && !lines[b - 1].trim()) b -= 1;
+  return lines.slice(a, b);
+}
+
+// What Blue added to a note: `fields`, the front-matter lines of properties that aren't the note's
+// own, and `lines`, his text. Text already under HAND_HEADING is his as it stands.
+function handText(text) {
+  const src = String(text).replace(/^\ufeff/, '').replace(/\r\n/g, '\n');
+  const m = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(src);
+  const fields = [];
+  let own = false;
+  for (const line of m ? m[1].split('\n') : []) {
+    const key = /^(?:"([^"]+)"|'([^']+)'|([^\s#-][^:]*)):(?:\s|$)/.exec(line);
+    if (key) own = NOTE_FIELDS.includes(key[1] || key[2] || key[3]);
+    else if (line.trim() && !/^[\s\]}-]/.test(line)) own = false; // not a value's next line: a comment, or a key read no other way
+    if (!own) fields.push(line);
+  }
+  const body = (m ? src.slice(m[0].length) : src).split('\n');
+  const at = body.findIndex((l) => l.trimEnd() === HAND_HEADING);
+  const section = at < 0 ? [] : trimBlankLines(body.slice(at + 1));
+  const written = writtenLines(parseNote(src).fields, m ? m[1] : '');
+  const typed = [];
+  let blanks = []; // the blank lines before his next line
+  let moved = false; // the writer's lines stood between: one blank line sets the two places apart
+  for (const line of at < 0 ? body : body.slice(0, at)) {
+    if (!line.trim()) blanks.push(line);
+    else if (written(line)) moved = true;
+    else {
+      if (typed.length) typed.push(...(moved ? [''] : blanks));
+      typed.push(line);
+      blanks = [];
+      moved = false;
+    }
+  }
+  return { fields, lines: [...section, ...(section.length && typed.length ? [''] : []), ...typed] };
+}
+
+// A rebuilt note with what Blue had added to the old one; `kept` counts his lines.
+function keepHandText(rebuilt, old) {
+  const { fields, lines } = handText(old);
+  let text = rebuilt;
+  if (fields.length) {
+    const end = text.indexOf('\n---\n');
+    text = `${text.slice(0, end)}\n${fields.join('\n')}${text.slice(end)}`;
+  }
+  if (lines.length) text = `${text.trimEnd()}\n\n${HAND_HEADING}\n\n${lines.join('\n')}\n`;
+  return { text, kept: [...fields, ...lines].filter((l) => l.trim()).length };
 }
 
 // Text from a pull request is someone else's: keep Obsidian from rendering any HTML in it.
@@ -596,7 +688,7 @@ function recall(files, query, limit = 10) {
   if (!terms.length) throw new Error('Give one or more words to look for.');
   const hits = [];
   for (const f of files) {
-    const lower = f.text.toLowerCase();
+    const lower = withoutMarks(f.text).toLowerCase();
     if (!terms.every((t) => lower.includes(t))) continue;
     let score = 0;
     for (const t of terms) score += lower.split(t).length - 1;
@@ -619,3 +711,6 @@ module.exports = {
 // Issue #1049: the two linear readers, for app/vault-bullet-linear.test.js.
 module.exports.bulletText = bulletText;
 module.exports.observationLine = observationLine;
+// Issue #961: Blue's own lines in a task note, for scripts/vault-memory.js.
+module.exports.keepHandText = keepHandText;
+module.exports.withoutMarks = withoutMarks;
