@@ -47,12 +47,15 @@ async function dictation(t, { decodeError, closeError, stopMode, model, emptyAud
     }
   };
   globalThis.dictationTestModel = t.mock.fn(model ?? (async () => ({ text: 'synthetic transcript' })));
+  // The pipeline's own dispose() frees its ONNX sessions; the fixture counts the calls.
+  globalThis.dictationDisposes = 0;
+  globalThis.dictationTestModel.dispose = async () => { globalThis.dictationDisposes++; if (globalThis.dictationDisposeFails) throw new Error('session busy'); };
   const stub = 'data:text/javascript,' + encodeURIComponent(
     'export const env = { backends: { onnx: { wasm: {} } } }; ' +
     'export const pipeline = async (_task, _id, opts) => { globalThis.dictationPipelineCalls = (globalThis.dictationPipelineCalls || 0) + 1; ' +
     'if (globalThis.dictationPipelineFailDevice && opts && opts.device === globalThis.dictationPipelineFailDevice) throw new Error("fixture " + opts.device + " failure"); ' +
     'if (globalThis.dictationPipelineHold) await globalThis.dictationPipelineHold; ' +
-    'if (globalThis.dictationPipelineFails) throw new Error("fixture model load failure"); return globalThis.dictationTestModel; };',
+    'if (globalThis.dictationPipelineFails) throw new Error("fixture model load failure"); globalThis.dictationLoads = (globalThis.dictationLoads || 0) + 1; return globalThis.dictationTestModel; };',
   );
   const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
@@ -200,6 +203,112 @@ test('microphone permission denial clears starting and reports the reason', asyn
   assert.equal(capture.stt.isRecording(), false);
   assert.equal(capture.statuses.at(-1).state, 'error');
   assert.match(capture.statuses.at(-1).detail, /microphone unavailable: permission denied/);
+});
+
+// Worker A item 3h: after a graphics driver reset the loaded model can keep failing until Mako
+// restarts, so a model that throws is dropped and the next run loads it again.
+test('a speech model that fails is dropped, so the next Dictate loads it again', async (t) => {
+  let calls = 0;
+  const capture = await dictation(t, { model: async () => {
+    calls++;
+    if (calls === 1) throw new Error('device lost');
+    return { text: 'synthetic transcript' };
+  } });
+  const logged = t.mock.method(console, 'error', () => {});
+  globalThis.dictationLoads = 0;
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), '');
+  assert.equal(capture.statuses.at(-1).state, 'error');
+  assert.match(capture.statuses.at(-1).detail, /transcription failed: device lost \(the speech model loads again on the next try\)/);
+  assert.equal(logged.mock.callCount(), 1);
+  assert.match(String(logged.mock.calls[0].arguments[0]), /speech model failed and was dropped/);
+  assert.equal(capture.stt.getBackend(), '', 'no backend is claimed once the model is dropped');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(globalThis.dictationDisposes, 1, 'the dropped pipeline is released through its own dispose(), once');
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), 'synthetic transcript');
+  assert.equal(globalThis.dictationLoads, 2, 'the next Dictate loaded the model again');
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), 'synthetic transcript');
+  assert.equal(globalThis.dictationLoads, 2, 'a model that worked is kept');
+  assert.equal(globalThis.dictationDisposes, 1, 'a model that worked is never disposed');
+});
+
+// Codex's P2 on 0c005e9: a pipeline dropped while a Video Scout window still runs on it is disposed
+// only once that run settles; a dispose() that fails is named in the console, never thrown.
+test('a dropped speech model is disposed only after its last run settles, and a failed dispose is logged', async (t) => {
+  let release;
+  let calls = 0;
+  const capture = await dictation(t, { model: async () => {
+    calls++;
+    if (calls === 1) return new Promise((_resolve, reject) => { release = () => reject(new Error('device lost')); });
+    throw new Error('device lost again');
+  } });
+  const logged = t.mock.method(console, 'error', () => {});
+  globalThis.dictationDisposeFails = true;
+  t.after(() => { globalThis.dictationDisposeFails = false; });
+  const video = capture.stt.transcribeVideoPcm(new Uint8Array(2), () => {});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(globalThis.dictationDisposes, 0, 'nothing is disposed while the run is going');
+  release();
+  const out = await video;
+  assert.equal(out.ok, false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(globalThis.dictationDisposes, 1, 'once the run settles, the dropped pipeline is disposed');
+  assert.ok(logged.mock.calls.some((c) => /releasing the dropped speech model failed: session busy/.test(String(c.arguments[0]))),
+    'a failed dispose is logged');
+});
+
+// Items 3h and 3f together: a model that fails while transcribing is dropped and the recording is
+// kept, so Try again loads a fresh model and delivers the same words, without a new recording.
+test('a model that fails mid-run is dropped, and Try again loads it again and delivers the kept words', async (t) => {
+  let calls = 0;
+  const capture = await dictation(t, { model: async () => {
+    calls++;
+    if (calls === 1) throw new Error('device lost');
+    return { text: 'synthetic transcript' };
+  } });
+  t.mock.method(console, 'error', () => {});
+  globalThis.dictationLoads = 0;
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), '');
+  assert.match(capture.statuses.at(-1).detail, /device lost \(the speech model loads again on the next try\)/);
+  assert.match(capture.statuses.at(-1).detail, /recording is kept in memory: press Try again/);
+  assert.equal(capture.stt.hasRetry(), true);
+  assert.deepEqual(await capture.stt.retryLast(), { ok: true });
+  assert.deepEqual(capture.results, ['synthetic transcript']);
+  assert.equal(globalThis.dictationLoads, 2, 'Try again loaded the dropped model again');
+  assert.equal(capture.stt.hasRetry(), false);
+});
+
+test('a failure that is not the model (no speech) keeps the model loaded', async (t) => {
+  let calls = 0;
+  const capture = await dictation(t, { model: async () => (++calls === 1 ? { text: ' ' } : { text: 'synthetic transcript' }) });
+  globalThis.dictationLoads = 0;
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), '');
+  assert.match(capture.statuses.at(-1).detail, /no speech was recognized/i);
+  assert.doesNotMatch(capture.statuses.at(-1).detail, /loads again/);
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), 'synthetic transcript');
+  assert.equal(globalThis.dictationLoads, 1);
+});
+
+test('a speech model that fails during Video Scout is dropped too', async (t) => {
+  let calls = 0;
+  const capture = await dictation(t, { model: async () => {
+    calls++;
+    if (calls === 1) throw new Error('device lost');
+    return { text: 'synthetic transcript' };
+  } });
+  t.mock.method(console, 'error', () => {});
+  globalThis.dictationLoads = 0;
+  const first = await capture.stt.transcribeVideoPcm(new Uint8Array(2), () => {});
+  assert.equal(first.ok, false);
+  assert.match(first.detail, /device lost \(the speech model loads again on the next try\)/);
+  const second = await capture.stt.transcribeVideoPcm(new Uint8Array(2), () => {});
+  assert.equal(second.ok, true);
+  assert.equal(globalThis.dictationLoads, 2);
 });
 
 // Item 3f (2026-12-25): dictated words survive a speech model that can't load.
