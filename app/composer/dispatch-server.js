@@ -42,6 +42,8 @@
 //                       Pause all skips a lane whose working status has aged out
 //   sleep(ms), now()    the clock (setTimeout and Date in the app; fakes in the tests)
 //   randomId()          a short lower-case hex id (crypto in the app)
+//   openQuestion(pane)  optional: false when that worker has no `ask` card waiting for Blue; else it
+//                       stays "needs you" (V7). main.js wires it with the ask broker's pending()
 //   onEvent(event)      optional: tells the brain tab (S81) about plans, approvals and red nodes
 //   watch               optional (S78): createLaneWatch() (lane-watch.js); one is made on the core's
 //                       clock when absent. It counts failed turns (V3a), notices a receipt that never
@@ -1011,19 +1013,51 @@ function createDispatchCore(deps) {
   // The adapter's receipt answer (receipt_state) as the lane watch reads it (state).
   const asWatched = (r) => ({ state: r && r.receipt_state, receipt: r && r.receipt, reason: r && r.reason, why: r && r.why });
 
-  // A lane-watch signal reaches Blue: the brain tab (onEvent), and, for a lane that failed twice,
-  // a state record in the event log, so the red node survives a restart.
+  // V7: a stall or a usage stop, written to the event log as the lane's state, because the brain tab
+  // draws a lane from the log alone. A lane already waiting on Blue (stopped, held, failed twice, or
+  // with an open question) keeps that state, and nothing late is written once its turn is over, except
+  // the usage stop that ended it.
+  const flagged = new Map(); // pane_id -> the state written here ('stalled', 'waiting_for_reset'), until 'working' is
+  const failedTwice = new Set(); // lane_failed is final for a pane (lane-watch.js)
+  const flaggable = (id) => !stopped.has(id) && !heldLanes.has(id) && !failedTwice.has(id) && !asksBlue(id);
+  function asksBlue(id) {
+    if (typeof d.openQuestion !== 'function') return false;
+    try { return d.openQuestion(id) !== false; } catch { return true; } // unread: "needs you" is never written over
+  }
+  const turnOver = (id) => (watch.view(id) || {}).turn_over === true;
+  function flag(id, to, reason) {
+    if (!flaggable(id) || (to !== 'waiting_for_reset' && turnOver(id))) return;
+    const p = panes.get(id);
+    const why = record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: id, to, ...(reason ? { reason } : { from: flagged.get(id) }) });
+    // Its own kind, because Logs name an event by its kind only.
+    if (why) onEvent({ type: 'lane_state_not_recorded', pane_id: id, state: to, reason: why });
+    else if (to === 'working') flagged.delete(id); // a write that failed is tried again at the next success
+    else flagged.set(id, to);
+  }
+  // "at 13:05" in the PC's time, with the day when it isn't today (a weekly limit).
+  function resetWords(iso) {
+    const w = new Date(iso);
+    const two = (n) => String(n).padStart(2, '0');
+    const day = w.toDateString() === now().toDateString() ? '' : ` on ${w.getFullYear()}-${two(w.getMonth() + 1)}-${two(w.getDate())}`;
+    return `at ${two(w.getHours())}:${two(w.getMinutes())}${day}`;
+  }
+
+  // A lane-watch signal reaches Blue: the brain tab (onEvent), and, for a lane that failed twice, a
+  // stall or a usage stop, a state record in the event log, so it shows and survives a restart.
   function signal(sig) {
     if (!sig) return;
     if (sig.type === 'rebrief_allowed' || sig.type === 'lane_failed') failTicks.set(sig.pane_id, ++tick);
     // S83: a Codex review lane is never re-briefed (lane_runs_once); its red card already says what failed.
     if (sig.type === 'rebrief_allowed' && panes.has(sig.pane_id) && panes.get(sig.pane_id).provider === 'codex') return;
     if (sig.type === 'lane_failed') {
+      failedTwice.add(sig.pane_id);
       const p = panes.get(sig.pane_id);
       const why = p ? record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: sig.pane_id, to: 'needs_you',
         reason: sliceWhole(`lane failed twice, no third brief: ${sig.reason}`, 300) }) : 'no lane owns this pane';
       if (why) sig = { ...sig, problems: [`lane failure not recorded: ${why}`] };
     }
+    if (sig.type === 'failed_tries') flag(sig.pane_id, 'stalled', `${sig.tries} failed tries in a row`);
+    if (sig.type === 'waiting_for_reset') flag(sig.pane_id, 'waiting_for_reset', `back ${resetWords(sig.reset_at)}`);
     onEvent(sig);
   }
 
@@ -1175,6 +1209,8 @@ function createDispatchCore(deps) {
       if (!panes.has(paneId)) return null;
       const sig = watch.onToolResult(paneId, ok === true);
       signal(sig);
+      // The lane got past its stall or its usage stop: it doesn't stay red.
+      if (ok === true && flagged.has(paneId)) flag(paneId, 'working');
       return sig;
     },
     // S78 (V7): a usage stop with its reset time: the node shows "waiting for reset at HH:MM".
