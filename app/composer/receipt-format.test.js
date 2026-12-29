@@ -148,6 +148,6 @@ async function startedLane() {
   });
 
   fs.rmSync(root, { recursive: true, force: true });
-  process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+  process.stdout.write(`\ncomposer-receipt-format: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 })();
