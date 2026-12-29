@@ -41,6 +41,9 @@ const BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
 // Credentials must never reach the vault repository, private or not (the vault's own AGENTS.md:
 // "No secrets here either"). Each pattern is a well-known token shape; a hit refuses the write.
 const SECRET_PATTERNS = [
+  // A PuTTY key file of any version ("PuTTY-User-Key-File-2: <algorithm>", or -3:, PuTTYgen's
+  // default since PuTTY 0.75), which the PEM pattern below never matches (issue #977).
+  { name: 'PuTTY key file', re: /PuTTY-User-Key-File-[0-9]+:/ },
   { name: 'GitHub token', re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b/ },
   { name: 'GitHub fine-grained token', re: /\bgithub_pat_[A-Za-z0-9_]{30,}\b/ },
   { name: 'Anthropic key', re: /\bsk-ant-[A-Za-z0-9_-]{20,}/ },
@@ -167,14 +170,21 @@ function isKey(key) {
 }
 
 // A project's folder name: one path part, no "..", so a project folder is never inside another.
+// Windows rewrites some names (#808): a trailing dot is dropped ("Mako." is the folder "Mako"),
+// and the device names (CON, PRN, AUX, NUL, COM0 to COM9, LPT0 to LPT9), with or without an
+// extension, name no folder at all. Such a project would land in another project's folder, or
+// nowhere, so it is refused on every PC.
+const WINDOWS_DEVICE_RE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
+
 function isProject(name) {
-  return PROJECT_RE.test(String(name)) && !String(name).includes('..');
+  const n = String(name);
+  return PROJECT_RE.test(n) && !n.includes('..') && !n.endsWith('.') && !WINDOWS_DEVICE_RE.test(n);
 }
 
 // The project a note belongs to: the one given, else the PR's repository name.
 function projectFor({ project, pr }) {
   if (project !== undefined && project !== null && project !== '') {
-    if (!isProject(project)) throw new Error('A project name may use letters, digits, ".", "_" and "-" only (at most 64, no "..").');
+    if (!isProject(project)) throw new Error('A project name may use letters, digits, ".", "_" and "-" only (at most 64, no "..", no "." at the end, and not a Windows device name such as CON or NUL).');
     return String(project);
   }
   const p = pr ? parsePrUrl(pr) : null;
@@ -187,6 +197,9 @@ function projectFor({ project, pr }) {
 
 function projectDir(project) { return `${PROJECTS_DIR}/${project}`; }
 function tasksDir(project) { return `${projectDir(project)}/Tasks`; }
+// The line every rollup the tidy writes carries: a Memory.md, Decisions.md or Handoff.md without it
+// is Blue's own and is never overwritten (scripts/vault-memory.js, writeRollup).
+const ROLLUP_MARK = 'Rebuilt by the nightly tidy';
 function memoryFile(project) { return `${projectDir(project)}/Memory.md`; }
 function decisionsFile(project) { return `${projectDir(project)}/Decisions.md`; }
 function handoffFile(project) { return `${projectDir(project)}/Handoff.md`; }
@@ -219,6 +232,25 @@ function frontmatter(fields) {
 // `_observation_category_match`): "[" a category without []() "]", a space, then the content.
 const OBSERVATION_RE = /^\s*[-*]\s+\[([^[\]()]+)\]\s+(.+)$/;
 
+// A "## " heading's name, as `/^##\s+(.+?)\s*$/` read it, in linear time (issue #1044): that
+// pattern took quadratic time on a heading with a long run of spaces before its last character.
+// Same answers on every line: the text after the spaces, trimmed at its end, and null when a line
+// break (which "." never matched) is left inside it. A heading of white space only gave the last
+// such character after the first one that "." can match, so that edge is kept too.
+const LINE_BREAK_RE = /[\n\r\u2028\u2029]/;
+function headingName(line) {
+  const head = /^##\s+/.exec(line);
+  if (!head) return null;
+  const rest = line.slice(head[0].length);
+  if (rest !== '') {
+    const name = rest.trimEnd();
+    return LINE_BREAK_RE.test(name) ? null : name;
+  }
+  const run = head[0].slice(2);
+  for (let i = run.length - 1; i >= 1; i--) if (!LINE_BREAK_RE.test(run[i])) return run[i];
+  return null;
+}
+
 function parseNote(text) {
   const src = String(text).replace(/^\ufeff/, '').replace(/\r\n/g, '\n');
   const m = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(src);
@@ -236,21 +268,54 @@ function parseNote(text) {
   const sections = {};
   let current = null;
   for (const line of body.split('\n')) {
-    const h = /^##\s+(.+?)\s*$/.exec(line);
-    if (h) { current = h[1].toLowerCase(); sections[current] = []; continue; }
+    const h = headingName(line);
+    if (h !== null) { current = h.toLowerCase(); sections[current] = []; continue; }
     if (current) sections[current].push(line);
   }
   const bullets = (name) => (sections[name] || [])
-    .map((l) => /^\s*[-*]\s+(.*)$/.exec(l)).filter(Boolean).map((b) => b[1].trim()).filter(Boolean);
+    .map(bulletText).filter((b) => b !== null).map((b) => b.trim()).filter(Boolean);
   // basic-memory's observation lines, "- [category] content", anywhere in the body (its
   // NOTE-FORMAT.md, "Observations"); `observations(category)` lists one category's contents.
   const obs = [];
   for (const line of body.split('\n')) {
-    const o = OBSERVATION_RE.exec(line);
-    if (o) obs.push({ category: o[1].trim().toLowerCase(), content: o[2].trim() });
+    const o = observationLine(line);
+    if (o) obs.push({ category: o.category.trim().toLowerCase(), content: o.content.trim() });
   }
   const observations = (category) => obs.filter((o) => o.category === category).map((o) => o.content);
   return { fields, hasFrontmatter: Boolean(m), body, bullets, observations };
+}
+
+// Issue #1049: a bullet, as /^\s*[-*]\s+(.*)$/ read it, and an observation line, as OBSERVATION_RE
+// reads it, in linear time. Each pattern's backtracking \s+ before a "." run that must reach the
+// end took quadratic time on a long run of spaces followed by a line break that "." never matches
+// (parseNote splits on "\n", so "\r", U+2028 and U+2029 can be left inside a line). These give the
+// same answers as the patterns on every line (app/vault-bullet-linear.test.js compares them).
+const DOT_STOP_RE = /[\n\r\u2028\u2029]/;
+
+// The text after "- " (or "* ") and its spaces, or null. The pattern's \s+ gave back spaces only to
+// let "." reach the end, which it never could once a line break is left in the rest.
+function bulletText(line) {
+  const head = /^\s*[-*]\s+/.exec(line);
+  if (!head) return null;
+  const rest = line.slice(head[0].length);
+  return DOT_STOP_RE.test(rest) ? null : rest;
+}
+
+// { category, content } of "- [category] content", untrimmed, or null. The head up to "]" reads
+// in linear time (its class stops at "]"). After it, the pattern's \s+ took every space and, when
+// nothing followed, gave its last one back to (.+), so a line ending "]" and two or more spaces
+// has that last space as its content (empty once trimmed), unless that last one is a line break.
+function observationLine(line) {
+  const head = /^\s*[-*]\s+\[([^[\]()]+)\]/.exec(line);
+  if (!head) return null;
+  const after = line.slice(head[0].length);
+  const gap = /^\s+/.exec(after);
+  if (!gap) return null;
+  const rest = after.slice(gap[0].length);
+  if (rest !== '') return DOT_STOP_RE.test(rest) ? null : { category: head[1], content: rest };
+  const last = gap[0][gap[0].length - 1];
+  if (gap[0].length < 2 || DOT_STOP_RE.test(last)) return null;
+  return { category: head[1], content: last };
 }
 
 // One task note. `data` is already validated by buildNoteData.
@@ -405,7 +470,7 @@ function indexNotes(files) {
 }
 
 function renderDecisions(idx, project) {
-  const out = [`# ${project}: decisions`, '', 'Rebuilt by the nightly tidy from each task note\'s "Decisions" list, newest first.',
+  const out = [`# ${project}: decisions`, '', `${ROLLUP_MARK} from each task note's "Decisions" list, newest first.`,
     'A decision from a task another note supersedes is struck through, with a link to the newer one.', ''];
   let any = false;
   for (const n of idx.notes) {
@@ -425,7 +490,7 @@ function renderDecisions(idx, project) {
 function renderHandoff(idx, today, project) {
   const since = addDays(today, -HANDOFF_DAYS);
   const out = [`# ${project}: handoff`, '', `Open next steps from task notes of the last ${HANDOFF_DAYS} days, newest first. A step drops off`,
-    'after that, or once a newer note supersedes its task. Rebuilt by the nightly tidy.', ''];
+    `after that, or once a newer note supersedes its task. ${ROLLUP_MARK}.`, ''];
   let any = false;
   for (const n of idx.notes) {
     if (n.date < since || !n.next.length || idx.supersededBy.has(n.key) || n.status === 'abandoned') continue;
@@ -440,7 +505,7 @@ function renderHandoff(idx, today, project) {
 // agent working on the project reads (docs/VAULT-MEMORY.md, "Who reads what").
 function renderMemory(idx, today, project) {
   const out = [`# ${project}: Mako memory`, '',
-    'Start here. Rebuilt by the nightly tidy (docs/VAULT-MEMORY.md in the Mako repository). This vault is',
+    `Start here. ${ROLLUP_MARK} (docs/VAULT-MEMORY.md in the Mako repository). This vault is`,
     'private: never copy its text into the public repository, a PR, an issue or a comment.', '',
     `- ${link(decisionsFile(project), 'Decisions')}: every recorded decision of this project, with its task.`,
     `- ${link(handoffFile(project), 'Handoff')}: this project's open next steps.`,
@@ -510,9 +575,12 @@ function recall(files, query, limit = 10) {
 
 module.exports = {
   MAKO_DIR, SHARED_DIR, PROJECTS_DIR, SYSTEM_DIR, NIGHTLY_DIR, STATE_DIR, TIDY_STATE_FILE, ROOT_FILES, SYNC_TYPES, UNSYNCED_DIRS, isSyncedFile,
-  HANDOFF_DAYS, MISSING_LOOKBACK_DAYS,
+  HANDOFF_DAYS, MISSING_LOOKBACK_DAYS, ROLLUP_MARK,
   isProject, projectFor, projectDir, tasksDir, memoryFile, decisionsFile, handoffFile,
   findSecrets, findSecretsInBuffer, isProtectedPath, stripComments, cleanLine, isDate, localDate, addDays, parsePrUrl, taskKey, isKey, notePath,
-  parseNote, renderNote, buildNoteData, prSummary, indexNotes, renderDecisions, renderHandoff,
+  headingName, parseNote, renderNote, buildNoteData, prSummary, indexNotes, renderDecisions, renderHandoff,
   renderMemory, missingNights, renderNightly, recall, queryTerms,
 };
+// Issue #1049: the two linear readers, for app/vault-bullet-linear.test.js.
+module.exports.bulletText = bulletText;
+module.exports.observationLine = observationLine;

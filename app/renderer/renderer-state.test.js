@@ -158,6 +158,7 @@ function setup(overrides = {}, windowExtras = {}) {
     onClaudeVideoScoutEvent: noop,
     onMainError: noop,
     onMainInfo: noop,
+    onWindowAway: noop,
     clipboardWrite: async (text) => { clipboard.push(text); return { ok: true }; },
     ...overrides,
   };
@@ -328,7 +329,7 @@ test('S73 a pane-status push moves its agent under "Needs you"', async () => {
   const paneStatus = {
     ccPaneStatus: { onView: (fn) => views.push(fn), onSetupState: noop },
     ccPaneStatusBadge: {
-      createPaneStatusBadge: () => ({ update: () => null }),
+      createPaneStatusBadge: () => ({ update: () => null, updateAndDiff: () => null }),
       createSetupControl: () => ({ render: noop, refresh: async () => ({}) }),
     },
   };
@@ -352,7 +353,7 @@ test('S47 x S73 a rebuilt row and card keep their branch status without a new gi
   const paneStatus = {
     ccPaneStatus: { onView: (fn) => views.push(fn), onSetupState: noop },
     ccPaneStatusBadge: {
-      createPaneStatusBadge: () => ({ update: () => null }),
+      createPaneStatusBadge: () => ({ update: () => null, updateAndDiff: () => null }),
       createSetupControl: () => ({ render: noop, refresh: async () => ({}) }),
     },
   };
@@ -393,7 +394,7 @@ test('S73 a repeated pane-status view rebuilds nothing, and a real change keeps 
   const paneStatus = {
     ccPaneStatus: { onView: (fn) => views.push(fn), onSetupState: noop },
     ccPaneStatusBadge: {
-      createPaneStatusBadge: () => ({ update: () => null }),
+      createPaneStatusBadge: () => ({ update: () => null, updateAndDiff: () => null }),
       createSetupControl: () => ({ render: noop, refresh: async () => ({}) }),
     },
   };
@@ -685,6 +686,21 @@ test('#234 failed repository and agent refreshes are visible', async () => {
   await env.evaluate('refreshAgents()');
   assert.match(list.textContent, /No agents yet/, 'the next successful refresh clears the failure');
   assert.match(grid.textContent, /No active agents/);
+
+  // Worker F queue item 8: a failure after a good list keeps that list and names the failure.
+  env.cc.listWorktrees = async () => [{ path: 'A', branch: 'main' }, { path: 'W/one', branch: 'agent/one' }];
+  await env.evaluate('refreshAgents()');
+  assert.doesNotMatch(list.textContent, /Could not list agents/, 'a good list has no failure note');
+  env.cc.listWorktrees = async () => { throw new Error('list-worktrees refused: exit-128'); };
+  await env.evaluate('refreshAgents()');
+  assert.match(list.textContent, /Could not list agents for A; see Logs/, 'the sidebar names the failure');
+  assert.match(list.textContent, /agent\/one/, 'and keeps the last good list');
+  assert.match(grid.textContent, /Could not list agents for A; see Logs/, 'the grid names the failure');
+  assert.match(grid.textContent, /agent\/one/, 'and keeps the last good cards');
+  assert.doesNotMatch(list.textContent + grid.textContent, /No agents yet|No active agents/);
+  env.cc.listWorktrees = async () => [{ path: 'A', branch: 'main' }, { path: 'W/one', branch: 'agent/one' }];
+  await env.evaluate('refreshAgents()');
+  assert.doesNotMatch(list.textContent + grid.textContent, /Could not list agents/, 'the next good refresh clears the note');
 });
 
 test('#235 long-running terminals do not render hidden history and SDK usage still reaches Logs', async () => {
@@ -860,6 +876,91 @@ test('#239 Copy Output ignores cleared selection memory but preserves live point
   copy.onclick(event({ detail: 0, pointerId: -1 }));
   await nextTurn();
   assert.equal(env.clipboard.at(-1), 'current buffer output', 'keyboard activation ignores an abandoned pointer snapshot');
+});
+
+test('worker D item 0 (c): a Claude Video Scout run saved to the Library shows there at once', async () => {
+  const runs = [{ runId: 'run-20261227-120000-000-1-aaaaaaaa', title: 'Old run', reportStatus: 'available' }];
+  let lists = 0;
+  let hold = null;
+  let reply = null;
+  const env = setup({
+    libraryList: async () => {
+      lists++;
+      if (hold) await hold.promise;
+      // Each scan hands out new handles, as main does (library-ipc.js).
+      const scan = lists;
+      return { ok: true, entries: runs.map((r, i) => ({ ...r, handle: 'h' + scan + '-' + i })), total: runs.length, invalidCount: 0 };
+    },
+    libraryAcceptList: () => ({ ok: true }),
+    libraryRead: async () => ({ ok: true, status: 'available', text: 'Saved report' }),
+    claudeVideoScoutRun: async () => reply,
+  });
+  const writes = [];
+  env.evaluate('terms').set('v1', { term: { write: (d) => writes.push(d) } });
+  env.evaluate('setupLibrary()');
+
+  // Library never opened: nothing is scanned now; its first open scans anyway.
+  reply = { ok: true, report: 'Report text', saved: { ok: true } };
+  await env.evaluate("runClaudeVideoInPane('v1', 'https://example.test/v', '', {})");
+  await nextTurn();
+  assert.equal(lists, 0, 'a Library never opened is not scanned behind the user');
+
+  await env.evaluate('refreshLibrary()');
+  assert.equal(lists, 1);
+  assert.equal(env.evaluate('libState.entries.length'), 1);
+
+  // A finished, saved run appears without pressing Refresh.
+  runs.push({ runId: 'run-20261227-130000-000-2-bbbbbbbb', title: 'New Claude run', reportStatus: 'available' });
+  await env.evaluate("runClaudeVideoInPane('v1', 'https://example.test/v', '', {})");
+  await nextTurn();
+  assert.equal(lists, 2, 'a saved run scans the Library again');
+  assert.equal(env.evaluate('libState.entries.length'), 2, 'the new run is listed at once');
+
+  // A failed run saved as an error is listed too; a run that was not saved scans nothing.
+  reply = { ok: false, error: 'boom', saved: { ok: true } };
+  await env.evaluate("runClaudeVideoInPane('v1', 'https://example.test/v', '', {})");
+  await nextTurn();
+  assert.equal(lists, 3, 'a failed run saved to the Library is shown too');
+  reply = { ok: false, error: 'boom', saved: { ok: false, error: 'disk full' } };
+  await env.evaluate("runClaudeVideoInPane('v1', 'https://example.test/v', '', {})");
+  await nextTurn();
+  assert.equal(lists, 3, 'a run that was not saved does not scan');
+
+  // A save that lands while a scan is going on is followed by one more scan.
+  hold = deferred();
+  const scanning = env.evaluate('refreshLibrary()');
+  assert.equal(lists, 4);
+  reply = { ok: true, report: 'Report text', saved: { ok: true } };
+  await env.evaluate("runClaudeVideoInPane('v1', 'https://example.test/v', '', {})");
+  assert.equal(lists, 4, 'no second scan starts while one is going on');
+  const lastHold = hold;
+  hold = null;
+  lastHold.resolve();
+  await scanning;
+  await nextTurn();
+  assert.equal(lists, 5, 'one more scan follows, so the run saved during the scan is listed');
+  await nextTurn();
+  assert.equal(lists, 5, 'and only one');
+  assert.ok(writes.some((d) => d.includes('Saved to the Library.')));
+  assert.ok(!writes.some((d) => d.includes('Press Refresh')), 'no Refresh note while nothing is open in the reader');
+
+  // A Library report open in the reader: every scan replaces main's handles, so a scan behind
+  // Blue's back would leave its Ask refused as stale. No scan; the pane says to press Refresh.
+  await env.evaluate('selectLibraryEntry(libState.entries[0])');
+  const handle = env.evaluate('libState.selectedHandle');
+  assert.ok(handle, 'a Library report is open');
+  assert.equal(env.document.querySelector('#libReportText').textContent, 'Saved report');
+  await env.evaluate("runClaudeVideoInPane('v1', 'https://example.test/v', '', {})");
+  await nextTurn();
+  assert.equal(lists, 5, 'no scan while a Library report is open');
+  assert.equal(env.evaluate('libState.selectedHandle'), handle, 'the open report keeps its handle');
+  assert.ok(writes.some((d) => d.includes('Press Refresh in the Library to list it')), 'the pane says to press Refresh');
+
+  // The same holds for a save that lands during a scan and then finds a report open.
+  env.evaluate('libState.rescanAfter = true');
+  await env.evaluate('refreshLibrary({ preserveReader: true })');
+  await nextTurn();
+  assert.equal(lists, 6, 'only the scan asked for; the follow-up scan skips an open Library report');
 });
 
 // runAsyncSuite fails the run if a case never settles, instead of Node exiting 0 with no summary.

@@ -164,6 +164,26 @@
     return { lines: lines.length > max ? lines.slice(-max) : lines, truncated };
   }
 
+  // S18 (brief 4.4): Peek, on the In-focus card of a working pane, shows its last lines as they are on
+  // its screen (screenLines' output: noise already dropped), read only, without opening the pane.
+  // input: a pane's input as readPane gives it ({ lines, linesTruncated }), or null for a closed pane.
+  // Returns { lines, cut } (each line at most PEEK_LINE_CHARS, cut with "…"; blank lines at either
+  // end dropped; cut says older lines were left out), or null when there is no pane to read.
+  const PEEK_LINES = 12;
+  const PEEK_LINE_CHARS = 200;
+  function peekLines(input) {
+    if (!input || typeof input !== 'object') return null;
+    const all = (Array.isArray(input.lines) ? input.lines : []).map((l) => {
+      const t = typeof l === 'string' ? l.trimEnd() : '';
+      return t.length > PEEK_LINE_CHARS ? `${t.slice(0, PEEK_LINE_CHARS - 1)}…` : t;
+    });
+    while (all.length && !all[all.length - 1].trim()) all.pop();
+    let start = Math.max(0, all.length - PEEK_LINES);
+    const cut = input.linesTruncated === true || start > 0;
+    while (start < all.length && !all[start].trim()) start += 1;
+    return { lines: all.slice(start), cut };
+  }
+
   // A stable signature of a prompt, so a click is checked against the prompt still on screen.
   function promptSignature(prompt) {
     if (!prompt) return '';
@@ -259,7 +279,12 @@
     const p = input || {};
     if (typeof p.id !== 'string' || !p.id) return null;
     const t = num(now) || Date.now();
-    const mapped = FROM_PANE_STATUS[p.status] || 'idle';
+    // A status that only aged out of working (no hook event for about 2 minutes on a long command)
+    // keeps its last trusted state, as the control room does (control-focus.js noteView): the node
+    // says Working and its Interrupt sends Esc, never "Status unknown" and "That pane isn't working".
+    const staleWorking = p.status === 'unknown' && p.staleFrom === 'working';
+    const status = staleWorking ? 'working' : p.status;
+    const mapped = FROM_PANE_STATUS[status] || 'idle';
     const since = num(p.statusSince);
     const task = {
       id: p.id,
@@ -271,17 +296,19 @@
       model: str(p.model, 40),
       authority: str(p.authority, 20),
       kind: str(p.role, 40) || 'shell',
-      status: typeof p.status === 'string' ? p.status : 'unknown',
+      status: typeof status === 'string' ? status : 'unknown',
       since,
       waitingMin: since === null ? 0 : minutes(t - since),
       state: mapped,
       word: STATE_INFO[mapped] ? STATE_INFO[mapped].word : '',
       stalled: false,
+      silent: false, // stalled by the silence rule (not by failed tries), for the Activity list's time
       prompt: null,
       latest: '',
+      lastOutputAt: num(p.lastOutputAt),
     };
     if (mapped === 'exited') { task.word = 'Exited'; return task; }
-    if (p.status === 'unknown' || !Object.prototype.hasOwnProperty.call(FROM_PANE_STATUS, p.status)) task.word = 'Status unknown';
+    if (status === 'unknown' || !Object.prototype.hasOwnProperty.call(FROM_PANE_STATUS, status)) task.word = 'Status unknown';
     if (p.status === 'failed') task.word = 'Failed';
     if (mapped === 'ended' && p.receiptOutcome === 'failed') { task.word = 'Failed'; task.receiptFailed = true; }
     if (p.held === true && mapped !== 'needs') { task.state = 'held'; task.word = STATE_INFO.held.word; }
@@ -292,7 +319,7 @@
     // failed, or still working until the new turn has clearly worked), or 20 minutes of silence.
     const reset = num(p.usageResetAt);
     const tries = num(p.failedTries) || 0;
-    const workingNow = task.state === 'working' || (p.status === 'unknown' && p.staleFrom === 'working');
+    const workingNow = task.state === 'working' || staleWorking;
     if (reset !== null && reset > t) {
       task.word = `Waiting for reset at ${clock(reset)}`;
     } else if (tries >= STALL_FAILED_TRIES && ((workingNow && p.recovered !== true) || p.status === 'failed')) {
@@ -302,9 +329,45 @@
       // stale) after about 2 minutes; the app passes staleFrom 'working' so the watch still runs.
       const last = num(p.lastOutputAt);
       const silent = last !== null && t - last >= STALL_SILENCE_MS;
-      if (silent) { task.state = 'needs'; task.stalled = true; task.word = 'Stalled'; }
+      if (silent) { task.state = 'needs'; task.stalled = true; task.silent = true; task.word = 'Stalled'; }
     }
     return task;
+  }
+
+  // S18 (docs/DESIGN-BRIEF-1.1.md 4.1, item 7): the right panel's Activity list, "an Activity list
+  // with times". Kept in memory only (a restart starts it again), at most ACTIVITY_KEPT entries.
+  const ACTIVITY_KEPT = 200;
+  const ACTIVITY_SHOWN = 8;
+
+  // A silence stall is worked out only when the panes are read, so its line takes the time the silence
+  // passed the limit (last output + STALL_SILENCE_MS), not the read's; every other change, the read's.
+  // Never before the last note (notedAt), which still saw the pane not stalled (a usage wait, say).
+  function changedAt(task, t, notedAt) {
+    const silentAt = task.silent === true && typeof task.lastOutputAt === 'number' ? task.lastOutputAt + STALL_SILENCE_MS : null;
+    return silentAt !== null && silentAt <= t ? Math.max(silentAt, num(notedAt) || 0) : t;
+  }
+  /**
+   * The changes between the last note of each task and this one, for the Activity list: a
+   * task that appears, or comes back after it closed ("New"), whose state word changes (Working,
+   * Needs you, Stalled, Turn ended, Failed, ...), or that is gone ("Closed"). A task still exited,
+   * or still closed, adds nothing, and neither does a quiet working pane's stale aging.
+   * prev: Map(id -> task), what was last noted; built: the tasks now (from buildTask); t: the time in
+   * ms. A new pane whose status isn't known yet is just "New". Returns [{ at, id, title, word }]. Pure.
+   */
+  function activityChanges(prev, built, t) {
+    const out = [];
+    const seen = new Set();
+    const before = prev instanceof Map ? prev : new Map();
+    for (const b of Array.isArray(built) ? built : []) {
+      if (!b || typeof b.id !== 'string') continue;
+      seen.add(b.id);
+      const old = before.get(b.id);
+      // A pane that comes back after it was closed is new again.
+      if (!old || (old.state === 'exited' && b.state !== 'exited')) out.push({ at: t, id: b.id, title: b.title, word: b.state === 'exited' ? b.word : b.word === 'Status unknown' ? 'New' : `New, ${b.word}` });
+      else if (old.word !== b.word) out.push({ at: changedAt(b, t, old.at), id: b.id, title: b.title, word: b.word });
+    }
+    for (const [id, old] of before) if (!seen.has(id) && old.state !== 'exited') out.push({ at: t, id, title: old.title, word: 'Closed' });
+    return out;
   }
 
   /**
@@ -416,6 +479,58 @@
   }
 
   /**
+   * Issue #873: where each node of one row sits, in pixels. Centred on its point, as the stage always
+   * drew it, a node near the stage's edge reached past the frame and was cut off (at x 0.06 on a
+   * 526-pixel stage, a 176-pixel node started 56 pixels left of it). packRow keeps the centred
+   * places and moves a node only as far as it must: a pass from the left pushes each node right of
+   * the edge and of its left neighbour (with a gap), and a pass from the right pulls each one left of
+   * the edge and of its right neighbour. Nodes that fitted apart stay apart, so no node covers
+   * another's label or catches its clicks (Codex on #883). Only a row whose nodes are wider than the
+   * stage altogether still overlaps, each step scaled to its node's width so each node shows part of
+   * itself, and even then every node stays inside the stage.
+   * items: [{ c, w }] in left-to-right order (centre and width, pixels). Returns each one's left.
+   */
+  function packRow(items, width, gap) {
+    const list = Array.isArray(items) ? items : [];
+    const W = num(width) !== null && width > 0 ? width : 0;
+    const g0 = num(gap) !== null && gap > 0 ? gap : 0;
+    const w = list.map((it) => Math.min(W, Math.max(0, num(it && it.w) || 0)));
+    const n = list.length;
+    const total = w.reduce((a, b) => a + b, 0);
+    // Nodes wider than the stage altogether (review runs 3 and 4 on #883): each step to the next
+    // node is its own width scaled down by one factor, so every step is above zero whatever the
+    // widths, every node stays inside the stage, and no node lies wholly under another.
+    const head = total - (n ? w[n - 1] : 0);
+    if (n > 1 && total > W && head > 0) {
+      // The factor is the smallest that keeps every node's right edge inside the stage, so no clamp
+      // ever moves a node back over the one before it (review run 5 on #883).
+      let scale = Infinity;
+      let prefix = 0;
+      for (let i = 1; i < n; i++) { prefix += w[i - 1]; if (prefix > 0) scale = Math.min(scale, (W - w[i]) / prefix); }
+      let at = 0;
+      return w.map((wi) => { const l = at; at += wi * scale; return Math.max(0, l); });
+    }
+    // Nodes that fit only with a smaller gap: shrink it (never below zero here).
+    const g = n > 1 ? Math.min(g0, Math.max(0, (W - total) / (n - 1))) : g0;
+    const left = list.map((it, i) => (num(it && it.c) !== null ? it.c : W / 2) - w[i] / 2);
+    for (let i = 0; i < left.length; i++) left[i] = Math.max(left[i], 0, i ? left[i - 1] + w[i - 1] + g : 0);
+    for (let i = left.length - 1; i >= 0; i--) left[i] = Math.min(left[i], W - w[i], i < left.length - 1 ? left[i + 1] - g - w[i] : Infinity);
+    return left.map((l, i) => Math.min(Math.max(0, l), W - w[i]));
+  }
+  const NODE_GAP = 8;
+
+  /**
+   * Issue #873: the widest each of n nodes may be so that the row, gaps included, fits a stage W
+   * pixels wide (whole pixels, rounded down; never below zero).
+   */
+  function fitWidth(n, width, gap) {
+    const k = Math.max(1, Math.floor(num(n) || 1));
+    const W = num(width) !== null && width > 0 ? width : 0;
+    const g = num(gap) !== null && gap > 0 ? gap : 0;
+    return Math.max(0, Math.floor((W - (k - 1) * g) / k));
+  }
+
+  /**
    * Ctrl+F: tasks whose title or content matches every word of the query, title matches first.
    * Content is the repo, branch, holder, latest line and the prompt's question. Exited tasks are
    * found too (nothing disappears).
@@ -499,8 +614,10 @@
    * deps: { doc, host (the frame's main area), log(line), now(), inFocus (ccInFocusCard),
    *         onKeys(paneId, keys) -> Promise<{ok, reason?}> (the only path to a pane),
    *         readPane(paneId) -> the pane's input for buildTask now (checked at every click),
+   *         onOpenPr(paneId) -> Promise<{ok, reason?, number?}> (optional: the finished card's Open PR),
    *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows"),
-   *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one) }
+   *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one),
+   *         onOpenReadyPr(number) (optional: a "Ready to merge" row opens that PR on GitHub) }
    * Returns { update(inputs), find(query), focusFind(), focusTask(id), state() }.
    */
   function refusal(kind) { const e = new Error(`brain-stage: ${kind}`); e.kind = kind; return e; }
@@ -547,8 +664,73 @@
     return !!e && e.isTrusted === true && e.type === 'click';
   }
 
+  // S18: the finished card's Open PR (docs/DESIGN-BRIEF-1.1.md 4.4). Which PR a pane's work is in,
+  // from what the control room's agent list already read: the selected project's worktree list
+  // (each agent's folder and branch) and its PR list (main.js agent-prs: gh, or git and GitHub's
+  // public API). Nothing new is fetched. The PR is the one on the pane's own branch: an open one
+  // first, then a merged one, then the newest; a fork's PR never counts. -> { ok: true, url, number }
+  // or { ok: false, reason, at? } with a reason from OPEN_PR_TEXT; `at` is the local time (HH:MM)
+  // the lists were read, which the words name ({at}) so a stale list is never read as the truth.
+  const OPEN_PR_TEXT = Object.freeze({
+    'pane-closed': 'The pane has closed.',
+    'no-folder': 'This pane has no folder of its own, so it has no PR.',
+    'no-repo-selected': 'No project is selected at the top, so its PRs are not read.',
+    'main-folder': 'This pane runs in the project\'s own folder, not on an agent\'s branch, so it has no PR of its own.',
+    'not-agent-folder': 'This pane\'s folder is not in the selected project\'s agent list read{at}: it may run in its own folder (a role pane, the Reviewer) or belong to another project.',
+    'worktrees-not-listed': 'Git could not list the selected project\'s folders (see Logs), so this pane\'s branch is unknown.',
+    'no-branch': 'This pane\'s folder is on no branch (detached), so no PR can be matched.',
+    'agents-not-read': 'The agent list could not be read for this project (see Logs), so the pane\'s branch is unknown.',
+    'prs-not-read': 'This project\'s agent list and PRs have not been read (yet, or at all: see Logs and the agent list\'s note).',
+    'no-pr': 'This pane\'s branch has no PR in the PR list Mako last got{at}, which can be up to about 20 minutes behind GitHub; check GitHub if you expect one.',
+    'prs-incomplete': 'The PR list is incomplete (see the agent list\'s note), so this pane\'s PR may be missing from it.',
+    'no-github-link': 'The project\'s GitHub link (its origin remote) has not been read or is not a GitHub repository, so the PR cannot be opened.',
+    'open-failed': 'The browser could not be opened (see Logs).',
+    'failed': 'Open PR failed inside Mako (see Logs).',
+    'not-blue': 'Only your own click opens a PR; click Open PR yourself.',
+    'view-paused': 'Resume the view, then open the PR.',
+  });
+  const GITHUB_REPO_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+  function folderKey(p) {
+    if (typeof p !== 'string' || !p) return '';
+    let s = p.replace(/\\/g, '/').replace(/\/+$/, '');
+    if (/^[A-Za-z]:\//.test(s) || s.startsWith('//')) s = s.toLowerCase();
+    return s;
+  }
+  function readClock(ms) {
+    if (!Number.isFinite(ms) || ms <= 0) return '';
+    const t = new Date(ms);
+    return `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+  }
+  function prLinkFor(input) {
+    const { worktree, repo, worktrees, worktreesListed, prs, prsNote, readAt, githubUrl } = input || {};
+    const key = folderKey(worktree);
+    if (!key) return { ok: false, reason: 'no-folder' };
+    if (!folderKey(repo)) return { ok: false, reason: 'no-repo-selected' };
+    if (key === folderKey(repo)) return { ok: false, reason: 'main-folder' };
+    const at = readClock(readAt);
+    // The PR list is asked for only after this project's worktree list was read (app.js
+    // refreshAgents), so until it is here the worktree list may be unread too: say so first.
+    if (!Array.isArray(prs)) return { ok: false, reason: 'prs-not-read' };
+    // The PR list is read even when git listed nothing; git always lists the project's own folder,
+    // so an empty answer means git failed (main logs why): say that, not that the pane is elsewhere.
+    if (worktreesListed === false) return { ok: false, reason: 'worktrees-not-listed' };
+    const wt = (Array.isArray(worktrees) ? worktrees : []).find((w) => w && folderKey(w.path) === key);
+    if (!wt) return { ok: false, reason: 'not-agent-folder', at };
+    if (typeof wt.branch !== 'string' || !wt.branch || wt.branch === '(detached)') return { ok: false, reason: 'no-branch' };
+    const mine = prs.filter((pr) => pr && pr.headRefName === wt.branch && pr.isCrossRepository !== true
+      && Number.isInteger(pr.number) && pr.number > 0).sort((a, b) => b.number - a.number);
+    const pr = mine.find((x) => x.state === 'OPEN') || mine.find((x) => x.state === 'MERGED') || mine[0];
+    // main notes when the list is short (signed out of gh and GitHub's public API not read): then a
+    // missing PR is "may be missing", never "none opened".
+    if (!pr) return typeof prsNote === 'string' && prsNote ? { ok: false, reason: 'prs-incomplete' } : { ok: false, reason: 'no-pr', at };
+    const base = typeof githubUrl === 'string' ? githubUrl.trim().replace(/\/+$/, '') : '';
+    if (!GITHUB_REPO_URL.test(base)) return { ok: false, reason: 'no-github-link' };
+    return { ok: true, url: `${base}/pull/${pr.number}`, number: pr.number };
+  }
+
   // S18: the right panel's helpers.
   const MERGES_SHOWN = 5;
+  const READY_SHOWN = MERGES_SHOWN; // S18: the marked-ready list shows as many before "Show all"
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const pad2 = (n) => String(n).padStart(2, '0');
   function localDay(ms) { const t = new Date(ms); return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`; }
@@ -565,6 +747,42 @@
   function localMs(stamp) {
     const [y, mo, dd, hh, mm] = stamp.split(/[- :]/).map(Number);
     return new Date(y, mo - 1, dd, hh, mm).getTime();
+  }
+
+  // S18: "PRs merged, last 7 days" with a small trend line (docs/DESIGN-BRIEF-1.1.md 4.1 item 7):
+  // the merges of each local calendar day, today and the 6 days before, from the week's listed
+  // merges. The week (brain-right.js) is the last 7 x 24 hours, so a merge on the day before those 7
+  // is counted in the total but not on the line. -> { days: [{ day, label, count }], max, partial,
+  // unread, outside }: `partial` when the store counted more than it listed (brain-right.js MAX_MERGES), so
+  // the oldest days may be short; `unread`, items whose time could not be read; `outside`, items
+  // whose time falls on none of the 7 days.
+  const TREND_DAYS = 7;
+  function mergeTrend(items, total, nowMs) {
+    const t = new Date(nowMs);
+    const days = [];
+    for (let i = TREND_DAYS - 1; i >= 0; i -= 1) {
+      const d = new Date(t.getFullYear(), t.getMonth(), t.getDate() - i);
+      days.push({ day: localDay(d.getTime()), label: i === 0 ? 'today' : `${DAYS[d.getDay()]} ${d.getDate()}`, count: 0 });
+    }
+    const index = new Map(days.map((x, i) => [x.day, i]));
+    const list = Array.isArray(items) ? items : [];
+    let unread = 0, outside = 0;
+    for (const it of list) {
+      const ms = Date.parse(it && it.mergedAt);
+      if (!Number.isFinite(ms)) { unread += 1; continue; }
+      const i = index.get(localDay(ms));
+      if (i !== undefined) days[i].count += 1;
+      else outside += 1; // the day before the 7, or a time after today (a clock ahead): said in words
+    }
+    return { days, max: Math.max(0, ...days.map((x) => x.count)), partial: Number.isInteger(total) && total > list.length, unread, outside };
+  }
+  // The trend's words, for the line under it and for a screen reader: "Sat 20 to today: 3, 0, 5".
+  function trendWords(trend) {
+    let words = `Per day, ${trend.days[0].label} to today: ${trend.days.map((x) => x.count).join(', ')}`;
+    if (trend.partial) words += ' (from the newest listed merges only; the oldest days may be short)';
+    if (trend.unread) words += ` (${trend.unread} with a time that could not be read, not counted)`;
+    if (trend.outside) words += ` (${trend.outside} not on these days: before ${trend.days[0].label} or after today)`;
+    return words;
   }
 
   // The shape brain-right.js read() answers, checked field by field. -> the model, or null.
@@ -602,7 +820,23 @@
     }
     const merges = { ok: m.ok, total: m.total, items, sources };
     if (!m.ok) merges.reason = textOk(m.reason, 80) ? m.reason : 'merges-not-read';
-    return { brief, merges };
+    // The PRs ready to merge (brain-ready.js), when main sent them; a malformed list refuses the
+    // whole answer, as a malformed brief or merge list does.
+    let ready = null;
+    if (data.ready !== undefined) {
+      const r = data.ready;
+      if (!r || typeof r.ok !== 'boolean' || !Number.isInteger(r.total) || r.total < 0 || !Array.isArray(r.items) || r.items.length > 100 || r.items.length > r.total) return null;
+      if (r.at !== null && typeof r.at !== 'string') return null;
+      if (r.ok && typeof r.at !== 'string') return null; // a good read always says when
+      const rItems = [];
+      for (const it of r.items) {
+        if (!it || !Number.isInteger(it.number) || it.number <= 0 || !textOk(it.title, 400)) return null;
+        rItems.push({ number: it.number, title: it.title });
+      }
+      ready = { ok: r.ok, at: r.at, total: r.total, items: rItems };
+      if (!r.ok) ready.reason = textOk(r.reason, 80) ? r.reason : 'ready-not-read';
+    }
+    return { brief, merges, ready };
   }
 
   function createBrainStage(deps) {
@@ -615,13 +849,19 @@
     if (typeof d.onKeys !== 'function' || typeof d.onOpenPane !== 'function') throw refusal('pane-bridge-missing');
 
     const st = {
+      placed: [], // issue #873: the nodes drawn and their points, for fitNodes
       tasks: [], history: new Map(), mode: 'repo', expanded: null, focusId: null, paused: false,
-      updatedAt: null, frozenAt: null, findQuery: '', findHits: [], notice: '', spent: new Map(),
+      updatedAt: null, frozenAt: null, findQuery: '', findHits: [], findKey: '', notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       archived: new Map(), // S18 Archive: pane id -> { since: its archived turn's start, idleSince: the idle reminder's time, once seen }
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
       right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
-      briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
+      briefOpen: false, mergesOpen: false, readyOpen: false, // S18: the "show the rest" toggles, kept across redraws
+      // S18: the Activity list's entries (activityChanges), and what was last noted of each pane (null
+      // until the first note). Its own record, not the stage's: it runs while the tab is hidden too.
+      activity: [], noted: null, activityOpen: false,
+      // S18: Peek (drawPeek): the task it shows, its last read, its log-once flag, and "show the newest line".
+      peekId: null, peekAt: null, peekLogged: false, peekPin: false,
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
@@ -846,6 +1086,26 @@
         }, () => { st.spent.delete(id); notice('Not sent: write-failed.'); return { ok: false, reason: 'write-failed' }; });
     }
 
+    // S18: Open PR, on Blue's own click only. The app opens the link through its vetted
+    // open-external path; this says which PR opened, or why none did, on the find line and in Logs.
+    function openPr(id, e) {
+      const title = (taskById(id) || { title: 'the task' }).title;
+      const refuse = (reason, at) => {
+        const when = typeof at === 'string' && /^\d{2}:\d{2}$/.test(at) ? ` at ${at}` : '';
+        notice(`Not opened: ${reason}. ${(OPEN_PR_TEXT[reason] || 'Open the pane.').replace('{at}', when)}`);
+        return { ok: false, reason };
+      };
+      if (!isBlueClick(e)) return Promise.resolve(refuse('not-blue'));
+      if (st.paused) return Promise.resolve(refuse('view-paused'));
+      return Promise.resolve()
+        .then(() => d.onOpenPr(id))
+        .then((r) => {
+          if (r && r.ok === true && Number.isInteger(r.number)) { notice(`Opening PR #${r.number} for ${title} in your browser.`); return { ok: true, number: r.number }; }
+          const reason = r && typeof r.reason === 'string' && Object.prototype.hasOwnProperty.call(OPEN_PR_TEXT, r.reason) ? r.reason : 'open-failed';
+          return refuse(reason, r && r.at);
+        }, (e) => { log(`[brain] REFUSED: Open PR failed (${str(e && e.message ? e.message : e, 120)})\n`); return refuse('failed'); });
+    }
+
     function openPane(id) {
       try { d.onOpenPane(id); } catch (e) { notice(`Could not open the pane: ${e && typeof e.kind === 'string' && /^[a-z0-9-]{1,40}$/.test(e.kind) ? e.kind : 'open-failed'}.`); }
     }
@@ -913,19 +1173,80 @@
       return card;
     }
 
+    // S18: the Peek box under the In-focus card. It reads the pane when Peek or Read again is
+    // clicked (st.peekAt), and on each redraw, and says when; pane text reaches the page as
+    // textContent only. A pane that can't be read says so, never an empty box.
+    function drawPeek(task) {
+      const box = h(doc, 'section', 'mk-card mk-peek', null, { id: 'makoPeek', 'aria-label': 'Peek' });
+      box.appendChild(h(doc, 'p', 'mk-overline', 'Peek'));
+      let fresh = null;
+      let failed = typeof d.readPane !== 'function';
+      let kind = 'readPane missing';
+      if (!failed) {
+        try { fresh = d.readPane(task.id); } catch (e) {
+          failed = true;
+          // A bounded word for the error, its class name only, never its message.
+          kind = e && typeof e.name === 'string' && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : 'Error';
+        }
+      }
+      const peek = failed ? null : peekLines(fresh);
+      if (failed) {
+        box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', 'Mako can\'t read this pane here (peek-failed); open the pane.', { 'data-peek': 'failed' }));
+        // Logged once per peek, not on every redraw.
+        if (!st.peekLogged) { st.peekLogged = true; log(`[brain] REFUSED: Peek could not read pane ${str(task.id, 60)} (peek-failed: ${kind})\n`); }
+      } else if (!peek) {
+        box.appendChild(h(doc, 'p', 'mk-meta', 'That pane is closed.', { 'data-peek': 'closed' }));
+      } else {
+        st.peekAt = now();
+        st.peekLogged = false; // a good read ends a failure run: the next failure is logged again
+        const at = new Date(st.peekAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+        box.appendChild(h(doc, 'p', 'mk-meta', `The pane's last lines, read at ${at}${peek.cut ? '; older lines are in the pane' : ''}. Read only: nothing is sent to it.`, { 'data-peek': 'read' }));
+        if (peek.lines.length) {
+          const pre = h(doc, 'div', 'mk-peek-lines', null, { id: 'makoPeekLines' });
+          for (const line of peek.lines) pre.appendChild(h(doc, 'p', 'mk-mono mk-prompt-detail', line || ' '));
+          box.appendChild(pre);
+          peekEl = pre;
+        } else {
+          box.appendChild(h(doc, 'p', 'mk-meta', 'Nothing on its screen yet since this turn started.', { 'data-peek': 'empty' }));
+        }
+      }
+      const actions = h(doc, 'div', 'mk-card-actions');
+      const again = h(doc, 'button', 'mk-btn', 'Read again', { type: 'button', 'data-action': 'peekAgain' });
+      again.addEventListener('click', () => { st.peekPin = true; render(); });
+      const hide = h(doc, 'button', 'mk-btn', 'Hide peek', { type: 'button', 'data-action': 'peekHide' });
+      hide.addEventListener('click', () => { st.peekId = null; render(); });
+      actions.appendChild(again);
+      actions.appendChild(hide);
+      box.appendChild(actions);
+      return box;
+    }
+
     // S18 (Codex P2 on b507ce0): the stage redraws every few seconds, so the panel's and the open
     // brief's scroll positions are kept across a redraw.
     let briefRestEl = null;
     let briefRestScroll = 0;
+    // S18: the Peek box keeps Blue's scroll across a redraw too; it opens, and Read again shows, at
+    // the newest line (st.peekPin), and a box scrolled to its end stays at the end as lines arrive.
+    let peekEl = null;
     function renderRight() {
       const panelScroll = right.scrollTop || 0;
       briefRestScroll = briefRestEl ? (briefRestEl.scrollTop || 0) : 0;
       briefRestEl = null;
+      const peekWas = peekEl ? { top: peekEl.scrollTop || 0, atEnd: (peekEl.scrollTop || 0) + (peekEl.clientHeight || 0) >= (peekEl.scrollHeight || 0) - 2 } : null;
+      peekEl = null;
       while (right.firstChild) right.removeChild(right.firstChild);
-      try { drawRight(); } finally { right.scrollTop = panelScroll; if (briefRestEl) briefRestEl.scrollTop = briefRestScroll; }
+      try { drawRight(); } finally {
+        right.scrollTop = panelScroll;
+        if (briefRestEl) briefRestEl.scrollTop = briefRestScroll;
+        if (peekEl) peekEl.scrollTop = st.peekPin || !peekWas || peekWas.atEnd ? (peekEl.scrollHeight || 0) : peekWas.top;
+        st.peekPin = false;
+      }
     }
     function drawRight() {
       const task = st.focusId ? taskById(st.focusId) : null;
+      // A peek belongs to the task in focus; a new focus (or none) closes it.
+      // It belongs to a working pane, as its button does: a pane that now asks or has finished closes it.
+      if (st.peekId && (!task || st.peekId !== task.id || focusState(task) !== 'working')) st.peekId = null;
       if (task) {
         const sig = promptSignature(task.prompt);
         let card;
@@ -940,16 +1261,22 @@
             interrupt: (_t, _a, e) => (isBlueClick(e) ? act('interrupt', task.id, '') : refuseNotBlue('interrupt')),
             openPane: () => openPane(task.id),
             terminal: () => openPane(task.id),
+            // S18: Peek reads the pane now (readPane), shows its last lines, and sends nothing.
+            peek: () => { st.peekId = st.peekId === task.id ? null : task.id; st.peekLogged = false; st.peekPin = true; render(); },
             backToRightNow: () => { st.focusId = null; render(); },
+            // S18: Open PR, only when the app gives the bridge (else the card shows it disabled).
+            ...(typeof d.onOpenPr === 'function' ? { openPr: (_t, _a, e) => openPr(task.id, e) } : {}),
           });
         } catch {
           card = h(doc, 'p', 'mk-meta', 'The In-focus card could not be drawn (card-refused). Open the pane from its node.');
           log('[brain] REFUSED: the In-focus card could not be drawn (card-refused)\n');
         }
         right.appendChild(card);
+        if (st.peekId === task.id) right.appendChild(drawPeek(task));
         return;
       }
       if (st.focusId && !task) st.focusId = null;
+      if (drawCategory()) return;
       const c = counts(st.tasks);
       right.appendChild(h(doc, 'p', 'mk-overline', 'Right now'));
       const dl = h(doc, 'dl', 'mk-props', null, { id: 'makoRightNow' });
@@ -967,6 +1294,8 @@
           right.appendChild(b);
         }
       }
+      renderReady();
+      renderActivity();
       // S84: the morning brief's and evening summary's states (done, late, failed, missed).
       right.appendChild(h(doc, 'p', 'mk-overline', 'Brief and summary'));
       const daily = h(doc, 'ul', 'mk-props', null, { id: 'makoRightNowDaily' });
@@ -976,6 +1305,72 @@
       renderBrief();
       renderMerges();
       right.appendChild(h(doc, 'p', 'mk-meta', 'Usage and its reset time are in the top bar.'));
+    }
+
+    // S18: the latest changes, newest first, each with its local time; a live task's line opens its
+    // In-focus card, as the "Waiting on you" list does.
+    function renderActivity() {
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Activity'));
+      const list = h(doc, 'ul', 'mk-props', null, { id: 'makoActivity' });
+      right.appendChild(list);
+      const entries = st.paused && st.frozenActivity ? st.frozenActivity : st.activity;
+      if (!entries.length) {
+        list.appendChild(h(doc, 'li', 'mk-meta', 'No changes since Mako opened. A pane that starts, waits on you, finishes or closes is listed here with its time.'));
+        return;
+      }
+      const shown = (st.activityOpen ? entries.slice() : entries.slice(-ACTIVITY_SHOWN)).reverse();
+      const today = new Date(now()).toDateString();
+      // A line from another day names it, so an overnight list doesn't read as today's.
+      const dayClock = (ms) => (new Date(ms).toDateString() === today ? clock(ms) : `${new Date(ms).toLocaleDateString([], { weekday: 'short' })} ${clock(ms)}`);
+      for (const a of shown) {
+        const line = `${dayClock(a.at)} · ${a.title}: ${a.word}`;
+        const li = h(doc, 'li', 'mk-activity-item');
+        if (st.tasks.some((t) => t.id === a.id)) {
+          const b = h(doc, 'button', 'mk-side-item', line, { type: 'button', 'data-task': a.id });
+          b.addEventListener('click', () => { st.focusId = a.id; render(); });
+          li.appendChild(b);
+        } else {
+          li.appendChild(h(doc, 'span', 'mk-meta', line, { 'data-task': a.id }));
+        }
+        list.appendChild(li);
+      }
+      if (entries.length > ACTIVITY_SHOWN) {
+        const more = h(doc, 'button', 'mk-btn mk-right-more', st.activityOpen ? 'Show fewer' : `Show all ${entries.length}`, { type: 'button', id: 'makoActivityMore', 'data-action': 'activityMore', 'aria-expanded': st.activityOpen ? 'true' : 'false', 'aria-controls': 'makoActivity' });
+        more.addEventListener('click', () => { st.activityOpen = !st.activityOpen; render(); });
+        right.appendChild(more);
+        if (st.activityOpen) right.appendChild(h(doc, 'p', 'mk-meta', `Kept until Mako restarts, at most the last ${ACTIVITY_KEPT}.`, { id: 'makoActivityNote' }));
+      }
+    }
+
+    /**
+     * S18 (brief 4.1, item 7): the right panel's Category state. While a "group by kind" group is
+     * fanned out on the stage (and no task is in focus), the panel lists that kind's tasks, most
+     * urgent first, each with its state dot and word; a click on one opens its In-focus card (the
+     * one action), and "Back to Right now" folds the group again. Returns true when it drew.
+     */
+    function categoryTasks() {
+      if (st.mode !== 'kind' || st.expanded === null || st.tasks.length <= MAX_NODES) return null;
+      const list = orderTasks(st.tasks).filter((t) => (t.kind || 'shell') === st.expanded);
+      return list.length ? list : null;
+    }
+    function drawCategory() {
+      const list = categoryTasks();
+      if (!list) return false;
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Category'));
+      right.appendChild(h(doc, 'h3', 'mk-card-title', `${str(st.expanded, 40)} · ${list.length} task${list.length === 1 ? '' : 's'}`, { id: 'makoCategoryTitle' }));
+      const box = h(doc, 'div', 'mk-cat-list', null, { id: 'makoCategory', 'data-kind': str(st.expanded, 40) });
+      for (const t of list) {
+        const b = h(doc, 'button', `mk-side-item mk-cat-item mk-node-${t.state}`, null, { type: 'button', 'data-task': t.id, 'data-state': t.state, title: hoverLine(t) });
+        b.appendChild(h(doc, 'span', 'mk-node-dot', null, { 'aria-hidden': 'true' }));
+        b.appendChild(h(doc, 'span', 'mk-cat-text', `${t.title} · ${t.word} · ${t.waitingMin} min`));
+        b.addEventListener('click', () => { st.focusId = t.id; render(); });
+        box.appendChild(b);
+      }
+      right.appendChild(box);
+      const back = h(doc, 'button', 'mk-btn', 'Back to Right now', { type: 'button', 'data-action': 'categoryBack' });
+      back.addEventListener('click', () => { st.expanded = null; render(); });
+      right.appendChild(back);
+      return true;
     }
 
     // S18: the morning brief's own first lines, the rest one click away (brain-right.js readBrief).
@@ -1043,6 +1438,56 @@
       box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Today's brief is missing: no note for ${localDay(now())} in Mako/Briefs, and it is past 7:30.`, { id: 'makoBriefMissing' }));
     }
 
+    // S18: the PRs ready to merge, with links (brief 4.1 item 7), from brain-ready.js: PR state and
+    // labels only, the same count as the evening summary, so the TLDR's READY TO MERGE line is
+    // still the one Blue checks. A failed read keeps the last list, marked with its time and reason.
+    function renderReady() {
+      // "Marked ready on GitHub", not "Ready to merge": GitHub's ready state is not Mako main's
+      // READY TO MERGE verdict. Five rows, then "Show all", as the merges list below it does.
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Marked ready on GitHub'));
+      const box = h(doc, 'div', 'mk-right-ready', null, { id: 'makoRightReady' });
+      right.appendChild(box);
+      const r = st.right ? st.right.ready : null;
+      if (!r || (!r.ok && r.at === null)) {
+        const why = r && r.reason && r.reason !== 'not-read-yet' ? r.reason : null;
+        box.appendChild(h(doc, 'p', why ? 'mk-meta mk-shark-error' : 'mk-meta', why ? `The PRs marked ready could not be read from GitHub (${why}).` : 'Marked ready on GitHub: not read yet.'));
+        return;
+      }
+      if (!r.ok) box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `GitHub: not read (${r.reason}); this list is from ${shortTime(r.at)}.`, { 'data-source': 'ready' }));
+      if (!r.total) {
+        box.appendChild(h(doc, 'p', 'mk-meta', 'No PR is marked ready on GitHub.'));
+      } else {
+        box.appendChild(h(doc, 'p', 'mk-meta', `${r.total} marked ready on GitHub. Each PR's TLDR says whether it is READY TO MERGE.`));
+        const ul = h(doc, 'ul', 'mk-right-list', null, { id: 'makoRightReadyList' });
+        const shown = st.readyOpen ? r.items : r.items.slice(0, READY_SHOWN);
+        for (const it of shown) {
+          const li = h(doc, 'li', 'mk-right-line');
+          const label = `#${it.number} ${it.title}`;
+          if (typeof d.onOpenReadyPr === 'function') {
+            const b = h(doc, 'button', 'mk-side-item', label, { type: 'button', 'data-pr': String(it.number), title: `Open #${it.number} on GitHub` });
+            b.addEventListener('click', () => {
+              Promise.resolve().then(() => d.onOpenReadyPr(it.number)).then((res) => {
+                if (res && res.ok === false) notice(`Could not open #${it.number}: ${typeof res.reason === 'string' && /^[a-z0-9-]{1,40}$/.test(res.reason) ? res.reason : 'open-failed'}.`);
+              }, () => notice(`Could not open #${it.number}: open-failed.`));
+            });
+            li.appendChild(b);
+          } else {
+            li.textContent = label;
+            li.setAttribute('data-pr', String(it.number));
+          }
+          ul.appendChild(li);
+        }
+        box.appendChild(ul);
+        if (r.total > r.items.length && shown.length === r.items.length) box.appendChild(h(doc, 'p', 'mk-meta', `and ${r.total - r.items.length} more on GitHub`));
+        if (r.items.length > READY_SHOWN) {
+          const more = h(doc, 'button', 'mk-btn mk-right-more', st.readyOpen ? 'Show fewer' : `Show all ${r.total}`, { type: 'button', id: 'makoReadyMore', 'data-action': 'readyMore', 'aria-expanded': st.readyOpen ? 'true' : 'false', 'aria-controls': 'makoRightReadyList' });
+          more.addEventListener('click', () => { st.readyOpen = !st.readyOpen; render(); });
+          box.appendChild(more);
+        }
+      }
+      if (r.ok) box.appendChild(h(doc, 'p', 'mk-meta', `GitHub: read ${shortTime(r.at)}`, { 'data-source': 'ready' }));
+    }
+
     // S18: what merged this week, from S62's store (merge-history.js), filled from git and GitHub.
     function renderMerges() {
       right.appendChild(h(doc, 'p', 'mk-overline', 'Merged this week'));
@@ -1057,6 +1502,7 @@
       }
       else {
         box.appendChild(h(doc, 'p', 'mk-meta', `${m.total} merged in the last 7 days, newest first`));
+        renderTrend(box, m);
         const shown = st.mergesOpen ? m.items : m.items.slice(0, MERGES_SHOWN);
         const ul = h(doc, 'ul', 'mk-right-list', null, { id: 'makoRightMergeList' });
         for (const it of shown) {
@@ -1077,6 +1523,18 @@
         if (s.ok) box.appendChild(h(doc, 'p', 'mk-meta', `${name}: read ${shortTime(s.at)}`, { 'data-source': key }));
         else box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `${name}: not read (${s.reason})${s.at ? `; last read ${shortTime(s.at)}` : ''}`, { 'data-source': key }));
       }
+    }
+
+    // S18: the week's merges per day as a small line, its words beside it (never the line alone).
+    function renderTrend(box, m) {
+      const trend = mergeTrend(m.items, m.total, now());
+      const words = trendWords(trend);
+      const last = TREND_DAYS - 1;
+      const points = trend.days.map((x, i) => `${((i * 100) / last).toFixed(2)},${(trend.max ? 22 - (x.count / trend.max) * 20 : 22).toFixed(2)}`).join(' ');
+      const line = svg('svg', { class: 'mk-right-trend', id: 'makoMergeTrend', viewBox: '0 0 100 24', preserveAspectRatio: 'none', role: 'img', 'aria-label': `PRs merged. ${words}` });
+      line.appendChild(svg('polyline', { points, 'data-max': String(trend.max) }));
+      box.appendChild(line);
+      box.appendChild(h(doc, 'p', 'mk-meta mk-right-trend-words', words, { id: 'makoMergeTrendWords', 'aria-hidden': 'true' }));
     }
 
     // render() rebuilds the nodes, the cards and the right panel, and it runs every few seconds; a
@@ -1134,6 +1592,47 @@
       try { draw(); } finally { restoreFocus(focused); }
     }
 
+    // Issue #873: once the nodes are drawn, each row is packed inside the stage (packRow) and
+    // each node held between the top and bottom edges, in pixels the browser measured, stored as
+    // percentages; each line from the shark then ends on its node's centre. Before the stage has a
+    // size (the brain tab hidden, or no layout, as in the unit tests) the CSS centring stands, and
+    // the ResizeObserver below packs again when the stage gets one or changes size.
+    function fitNodes() {
+      const W = field.clientWidth;
+      const H = field.clientHeight;
+      if (!(W > 0 && H > 0)) return;
+      const rows = new Map();
+      for (const p of st.placed) { if (!rows.has(p.y)) rows.set(p.y, []); rows.get(p.y).push(p); }
+      for (const row of rows.values()) {
+        row.sort((a, b) => a.x - b.x);
+        // Issue #873 (the E2E check on #883): a row wider than the stage never overlaps. Each of its
+        // nodes is narrowed to an equal share of the stage (fitWidth; the label is cut with an
+        // ellipsis and the full title stays in the tooltip), so each node's centre is its own and a
+        // click there reaches it. The narrowing is undone first, so a wider stage gets it back.
+        for (const p of row) p.b.style.maxWidth = '';
+        const measure = () => row.map((p) => ({ w: p.b.offsetWidth || 0, h: p.b.offsetHeight || 0 }));
+        let sizes = measure();
+        if (sizes.reduce((a, z) => a + z.w, 0) + (row.length - 1) * NODE_GAP > W) {
+          const fit = fitWidth(row.length, W, NODE_GAP);
+          for (const p of row) p.b.style.maxWidth = `${fit}px`;
+          sizes = measure();
+        }
+        const lefts = packRow(row.map((p, i) => ({ c: p.x * W, w: sizes[i].w })), W, NODE_GAP);
+        row.forEach((p, i) => {
+          const { w, h } = sizes[i];
+          const top = Math.min(Math.max(0, p.y * H - h / 2), Math.max(0, H - h));
+          p.b.style.left = `${((lefts[i] / W) * 100).toFixed(2)}%`;
+          p.b.style.top = `${((top / H) * 100).toFixed(2)}%`;
+          p.b.style.transform = 'none';
+          if (p.line) {
+            p.line.setAttribute('x2', ((((lefts[i] + w / 2) / W) * 100).toFixed(2)));
+            p.line.setAttribute('y2', ((((top + h / 2) / H) * 100).toFixed(2)));
+          }
+        });
+      }
+    }
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => fitNodes()).observe(field);
+
     function draw() {
       const t = now();
       // Live line and counts
@@ -1150,6 +1649,7 @@
       // Nodes, and the lines from the shark to them (brief 4.2; pending Blue's visual check,
       // question 3): solid faint blue = tracking, dashed red = waiting on Blue, none = queued.
       for (const n of Array.from(field.querySelectorAll('.mk-node'))) n.remove();
+      st.placed = [];
       while (lines.firstChild) lines.removeChild(lines.firstChild);
       const items = stageItems(st.tasks, st.mode, st.expanded);
       if (items.length === 0) {
@@ -1158,15 +1658,19 @@
       }
       for (const placed of layoutItems(items)) {
         const lineState = placed.item.type === 'task' ? placed.item.task.state : placed.item.state;
+        let l = null;
         if (lineState !== 'idle') {
-          const l = svg('line', { x1: '50', y1: '45', x2: (placed.x * 100).toFixed(2), y2: (placed.y * 100).toFixed(2), class: lineState === 'needs' ? 'mk-line mk-line-waiting' : 'mk-line mk-line-tracking', 'data-line': lineState });
+          l = svg('line', { x1: '50', y1: '45', x2: (placed.x * 100).toFixed(2), y2: (placed.y * 100).toFixed(2), class: lineState === 'needs' ? 'mk-line mk-line-waiting' : 'mk-line mk-line-tracking', 'data-line': lineState });
           lines.appendChild(l);
         }
         const b = nodeButton(placed.item);
         b.style.left = `${(placed.x * 100).toFixed(2)}%`;
         b.style.top = `${(placed.y * 100).toFixed(2)}%`;
+        b.setAttribute('data-x', placed.x.toFixed(3)); // its point, which fitNodes may move it from
         field.appendChild(b);
+        st.placed.push({ b, x: placed.x, y: placed.y, line: l });
       }
+      fitNodes();
 
       // Cards: one per pane waiting on a prompt, most urgent first.
       while (cards.firstChild) cards.removeChild(cards.firstChild);
@@ -1191,9 +1695,36 @@
       renderRight();
     }
 
+    /**
+     * S18: note every pane's state for the Activity list, without drawing anything: the app calls it
+     * at each status change and on its timer, whether or not the brain tab is on screen, so a change
+     * keeps the time it happened and none in between is lost. inputs: every open pane, as for
+     * update(); their lines are not needed. The first note only sets the starting point.
+     */
+    function noteActivity(inputs) {
+      const t = now();
+      recordActivity((Array.isArray(inputs) ? inputs : []).map((p) => buildTask(p, t)).filter(Boolean), t);
+    }
+    function recordActivity(built, t) {
+      if (st.noted) {
+        const changes = activityChanges(st.noted, built, t);
+        if (changes.length) {
+          st.activity.push(...changes);
+          // A silence stall takes the time its silence passed the limit, which can be before other lines.
+          st.activity.sort((a, b) => a.at - b.at);
+          if (st.activity.length > ACTIVITY_KEPT) st.activity.splice(0, st.activity.length - ACTIVITY_KEPT);
+        }
+      } else st.noted = new Map();
+      const open = new Set();
+      for (const b of built) { open.add(b.id); st.noted.set(b.id, { state: b.state, word: b.word, title: b.title, at: t }); }
+      // A closed pane needs no memory: it was listed as closed, and if it comes back it is new.
+      for (const id of st.noted.keys()) if (!open.has(id)) st.noted.delete(id);
+    }
+
     function update(inputs) {
       const t = now();
       const built = (Array.isArray(inputs) ? inputs : []).map((p) => buildTask(p, t)).filter(Boolean);
+      recordActivity(built, t);
       for (const b of built) {
         // #1046: remember the ended turn a needs-you report directly follows (and keep it while
         // that same report repeats), so its card can tell the idle reminder from other needs-you.
@@ -1218,9 +1749,57 @@
       if (st.paused) return false;
       st.tasks = built.filter((b) => b.state !== 'exited' && !isArchived(b));
       st.updatedAt = t;
-      if (st.findQuery) st.findHits = findTasks(st.tasks, st.findQuery).map((x) => x.id);
+      // An active find is searched again on every read; when its matches change (a pane that
+      // prints the word was read after Blue typed it), the find line says so too (#876).
+      // The comparison key holds each match's live state too, so a matching pane that closes
+      // changes the line from "showing <title>" even when the matches stay the same.
+      if (st.findQuery) {
+        const hits = findTasks(Array.from(st.history.values()), st.findQuery);
+        // A read refreshes the line and the hits, but moves the In-focus card only when nothing
+        // is in focus or the pane in focus has closed: a pane that prints the word never takes
+        // the focus from a node Blue clicked, so Interrupt or an answer can't reach the wrong
+        // agent. Typing in the box and Enter still move it (find()).
+        if (findKey(hits) !== st.findKey) {
+          const focusOpen = !!st.focusId && st.tasks.some((t) => t.id === st.focusId);
+          showFindHits(hits, !focusOpen);
+        }
+      }
       render();
       return true;
+    }
+
+    // The find line for an active find's hits, and (when moveFocus) the focus on the first live
+    // match, with its folded group opened. Returns the live match shown, or null.
+    function findKey(hits) {
+      return hits.map((x) => `${x.id}:${st.tasks.some((t) => t.id === x.id) ? 'live' : 'gone'}`).join('\n');
+    }
+    function showFindHits(hits, moveFocus) {
+      st.findHits = hits.map((x) => x.id);
+      st.findKey = findKey(hits);
+      const isLive = (x) => st.tasks.some((t) => t.id === x.id);
+      let live = hits.find(isLive) || null;
+      if (live && !moveFocus) {
+        const onFocus = hits.find((x) => x.id === st.focusId && isLive(x));
+        if (!onFocus) {
+          // The focus stays where Blue put it, so the line names the match without "showing".
+          findStatus.textContent = `${hits.length} found: ${live.title}; press Enter in the box to show it`;
+          return live;
+        }
+        live = onFocus;
+      }
+      if (live) {
+        if (moveFocus) {
+          st.focusId = live.id;
+          // Open the folded group that holds it.
+          if (st.tasks.length > MAX_NODES && st.mode !== 'none') st.expanded = st.mode === 'repo' ? (live.repo || 'No repo') : (live.kind || 'shell');
+        }
+        findStatus.textContent = `${hits.length} found; showing ${live.title}`;
+      } else if (hits.length) {
+        findStatus.textContent = `${hits.length} found, all finished: ${hits[0].title}`;
+      } else {
+        findStatus.textContent = 'No task matches.';
+      }
+      return live;
     }
 
     // Typing searches as you go and keeps keyboard focus in the find box; Enter (or a caller passing
@@ -1229,18 +1808,8 @@
       st.findQuery = str(query, 120);
       const hits = findTasks(Array.from(st.history.values()), st.findQuery);
       st.findHits = hits.map((x) => x.id);
-      if (!st.findQuery) { findStatus.textContent = ''; render(); return []; }
-      const live = hits.find((x) => st.tasks.some((t) => t.id === x.id));
-      if (live) {
-        st.focusId = live.id;
-        // Open the folded group that holds it.
-        if (st.tasks.length > MAX_NODES && st.mode !== 'none') st.expanded = st.mode === 'repo' ? (live.repo || 'No repo') : (live.kind || 'shell');
-        findStatus.textContent = `${hits.length} found; showing ${live.title}`;
-      } else if (hits.length) {
-        findStatus.textContent = `${hits.length} found, all finished: ${hits[0].title}`;
-      } else {
-        findStatus.textContent = 'No task matches.';
-      }
+      if (!st.findQuery) { st.findKey = ''; findStatus.textContent = ''; render(); return []; }
+      const live = showFindHits(hits, true);
       render();
       const node = live ? field.querySelector(`[data-task="${live.id.replace(/[^A-Za-z0-9_-]/g, '')}"]`) : null;
       if (opts && opts.focusNode === true && node && typeof node.focus === 'function') node.focus();
@@ -1281,6 +1850,7 @@
     pauseBtn.addEventListener('click', () => {
       st.paused = !st.paused;
       if (st.paused) st.frozenAt = st.updatedAt; else st.frozenAt = null;
+      st.frozenActivity = st.paused ? st.activity.slice() : null; // a paused view's list stays as it was
       // Pause freezes this view's motion too (the shark), never the agents.
       if (typeof d.onViewPaused === 'function') { try { d.onViewPaused(st.paused); } catch { log('[brain] the shark did not take the view\'s pause\n'); } }
       render();
@@ -1331,11 +1901,13 @@
         const shown = valid ? next : {
           brief: { state: 'error', reason: 'right-malformed', detail: '' },
           merges: { ok: false, reason: 'right-malformed', total: 0, items: [], sources: {} },
+          ready: { ok: false, at: null, total: 0, items: [], reason: 'right-malformed' },
         };
         if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
         return valid;
       },
-      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null, right: st.right }),
+      noteActivity,
+      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null, right: st.right, activity: st.activity.map((a) => Object.assign({}, a)) }),
       root, sharkHost, convoLogHost, knowsHost, sharkClicked,
     };
   }
@@ -1346,9 +1918,12 @@
   }
 
   return {
+    prLinkFor, OPEN_PR_TEXT,
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
-    readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems,
+    mergeTrend, trendWords, TREND_DAYS,
+    readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
-    SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow,
+    SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, peekLines, PEEK_LINES, PEEK_LINE_CHARS, activityChanges, ACTIVITY_KEPT, ACTIVITY_SHOWN,
+    READY_SHOWN,
   };
 });

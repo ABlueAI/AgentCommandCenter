@@ -27,6 +27,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripComments: sharedStripComments } = require('./test-helpers/strip-comments');
 const { after, test: runTest } = require('node:test');
 
 // Count each case so the gate's total includes this suite (app/test-summary-formats.test.js).
@@ -65,10 +66,21 @@ const ANY_REGISTRATION = /\b(?:ipcMain|\.ipc)\.(?:handle|on|once|handleOnce|addL
 const TRUSTED_HELPER = /^handleTrustedIpc\('([^']+)',/gm;
 
 // Drop comment lines so a channel named in a comment ("main's `ipcMain.on('pty-write')`") is not a
-// registration, and a gate named only in a comment never counts.
-function stripComments(src) {
-  return src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
-    .split('\n').map((line) => (/^\s*\/\//.test(line) ? '' : line)).join('\n');
+// registration, and a gate named only in a comment never counts. The source is read left to right,
+// so a `/*` or `//` inside a string, a template or a regex literal (a glob like 'logs/*') is code and
+// can't blank the code after it up to the next `*/` (#626). Block comments become spaces with their
+// line breaks kept; a whole-line `//` comment becomes an empty line; a comment after code on its line
+// stays, as before. A `/` starts a regex literal only where an operand is expected (at the start,
+// after an operator, an opening bracket, a comma, a semicolon or a keyword such as `return`). After
+// `)`, `]`, a name, or a postfix `++` or `--` it is read as division, and if a regex starting there
+// would close on the same line with a `/*` or `//` inside, the line reads two ways and the strip
+// refuses, naming the line: wrap such a regex in parentheses, `(/[/*]/).test(p)`, and it reads one way.
+// The strip is the shared one (app/test-helpers/strip-comments.js, #1011), with these options.
+const stripComments = (src) => sharedStripComments(src, { line: 'whole-line' });
+
+// The same, with the file named in a refusal, since the check strips every production file.
+function stripNamed(src, file) {
+  try { return stripComments(src); } catch (e) { throw new Error(`${file}: ${e.message}`); }
 }
 
 // Escape a name for use inside a RegExp (every special character, backslash included).
@@ -229,7 +241,7 @@ function mainHandlerGated(main, ctx, reg, readModule) {
     if (!obj || !ctx.objects.has(obj)) return `it hands the event to ${call.callee}, which is not a module built in main.js`;
     const target = ctx.objects.get(obj);
     if (!target.gated) return `${obj} is built in main.js without a trusted-sender gate`;
-    const src = stripComments(readModule(target.file));
+    const src = stripNamed(readModule(target.file), target.file);
     if (!moduleGateSource(src)) return `${target.file} has no trusted-sender gate of its own`;
     const why = moduleFunctionGated(src, method, call.args.indexOf(ev));
     return why ? `${target.file}: ${why}` : null;
@@ -242,7 +254,7 @@ function mainHandlerGated(main, ctx, reg, readModule) {
     if (ctx.gates.has(obj)) return refusesOnFailure(s1, s2) ? null : 'it checks the sender but does not refuse at once';
     const target = ctx.objects.get(obj);
     if (target && target.gated) {
-      const why = moduleFunctionGated(stripComments(readModule(target.file)), 'assess', 0);
+      const why = moduleFunctionGated(stripNamed(readModule(target.file), target.file), 'assess', 0);
       if (why) return `${target.file}: ${why}`;
       return refusesOnFailure(s1, s2) ? null : 'it checks the sender but does not refuse at once';
     }
@@ -268,7 +280,7 @@ function registrations(src) {
 function audit(sources) {
   const problems = [];
   const channels = [];
-  const main = stripComments(sources['main.js']);
+  const main = stripNamed(sources['main.js'], 'main.js');
   const ctx = mainContext(main);
   const readModule = (file) => {
     if (!(file in sources)) sources[file] = read(file);
@@ -291,7 +303,7 @@ function audit(sources) {
   }
 
   for (const file of Object.keys(sources).filter((f) => REGISTERING_FILES.includes(f))) {
-    const src = file === 'main.js' ? main : stripComments(sources[file]);
+    const src = file === 'main.js' ? main : stripNamed(sources[file], file);
     const parsed = registrations(src).length;
     const all = (src.match(ANY_REGISTRATION) || []).length;
     if (all !== parsed) {
@@ -348,7 +360,7 @@ function productionSources() {
 }
 
 function registeringFiles(readFile, files = productionSources()) {
-  return files.filter((f) => new RegExp(ANY_REGISTRATION.source).test(stripComments(readFile(f)))).sort();
+  return files.filter((f) => new RegExp(ANY_REGISTRATION.source).test(stripNamed(readFile(f), f))).sort();
 }
 
 test('only the listed files register IPC handlers in Mako', () => {
@@ -553,4 +565,43 @@ test('planted break: a gate whose .ok is never read, or a refusal the wrong way 
       'const trust = assessSender(event);\n    if (!trust || trust.ok !== true) {', 'const trust = assessSender(event);\n    if (!trust || trust.ok) {');
   });
   assert.ok(wrongWay.some((p) => p.includes('admission-ipc.js')), wrongWay.join('\n'));
+});
+
+test('planted break: a /* inside a string, template or regex does not hide a registration (#626)', () => {
+  const later = '\n/* a later comment */\n';
+  const handler = "ipcMain.handle('planted-hidden', (e, p) => {\n  fs.writeFileSync(p, 'x');\n});";
+  for (const opener of ["const glob = 'logs/*';", 'const glob = "logs/*";', 'const glob = `logs/*`;',
+    'const glob = `${dir}/*`;', 'const re = /^logs\\/*$/;', "const s = 'it\\'s /*';", '// see logs/*']) {
+    const problems = plantedAudit((s) => { s['main.js'] += `\n${opener}\n${handler}${later}`; });
+    assert.ok(problems.some((p) => p.includes("'planted-hidden'")), `${opener}\n${problems.join('\n')}`);
+  }
+  // The file list too: an unlisted file whose registration sits after a 'logs/*' still counts.
+  const planted = 'planted-glob-ipc.js';
+  const readFile = (f) => (f === planted ? `const glob = 'logs/*';\nipcMain.handle('x', (e) => 1);${later}` : read(f));
+  assert.ok(registeringFiles(readFile, [planted]).includes(planted), 'the registration after the glob is seen');
+});
+
+test('stripComments drops real comments and keeps strings, templates and regexes whole (#626)', () => {
+  // A registration named only in a real comment is still not one.
+  assert.equal(stripComments("/* ipcMain.handle('a', (e) => 1); */ x();").includes('ipcMain'), false);
+  assert.equal(stripComments("  // ipcMain.handle('a', (e) => 1);\nx();"), '\nx();');
+  // Block comments keep their line breaks, so line-based checks still line up.
+  assert.equal(stripComments('a();\n/* one\ntwo */\nb();').split('\n').length, 4);
+  for (const code of ["const g = 'logs/*'; f('*/');", 'const u = "https://x/*";', 'const t = `a ${`b/*`} c`;',
+    'const r = /[/*]/g;', 'if (x) return /\\/*/.test(y);', 'const d = a / b; const e = c / d;',
+    'if (x) (/[/*]/).test(y);', 'const t = `${ {a: 1}.a } /* x`;']) {
+    assert.equal(stripComments(code), code, code);
+  }
+  assert.throws(() => stripComments("const s = 'open\nx();"), /not closed/);
+  assert.throws(() => stripComments('x(); /* never closed'), /not closed/);
+  assert.throws(() => stripComments('const r = /abc;'), /regex literal is not closed/);
+  // A postfix ++ or -- before / is division, so the comment after it is still a comment.
+  assert.equal(stripComments('const m = i++ / n; const k = j-- / 2; f(); /* c */'), 'const m = i++ / n; const k = j-- / 2; f();        ');
+  assert.throws(() => stripComments('const t = `a ${b'), /not closed by the end/);
+  assert.throws(() => stripComments('const t = `open'), /not closed by the end/);
+  // A regex after `)` or a name holding a comment opener reads two ways: refused, and the advice works.
+  for (const two of ['if (x) /[/*]/.test(y);\nz(); /* c */', 'if (ok) /logs\\/*/.test(p);', 'f(x) /a[//]b/.test(y);']) {
+    assert.throws(() => stripComments(two), /two ways.*wrap the regex in parentheses/, two);
+  }
+  assert.throws(() => stripNamed('const r = /abc;', 'some/file.js'), /^Error: some\/file\.js: stripComments/);
 });

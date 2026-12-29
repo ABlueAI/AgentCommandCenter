@@ -340,7 +340,7 @@ test('an edited list can only narrow what Mako allows, never widen it', (t) => {
     ['an empty folder value', { ...drive, tools: [{ name: `${DRIVE}create_file`, action: 'draft', args: [{ name: 'parentId', equals: '' }] }] }],
     ['another server name', { ...drive, serverName: 'claude.ai Gmail' }],
     ['another source', { ...drive, source: 'user' }],
-    ['an unknown app', { ...drive, id: 'gmail' }],
+    ['an unknown app', { ...drive, id: 'dropbox' }],
     ['a prototype app id', { ...drive, id: '__proto__' }],
   ];
   for (const [label, app] of edits) {
@@ -370,6 +370,10 @@ test("the guard's ceiling is exactly the policy's read and draft tools", () => {
   assert.deepEqual(
     CEILING.flatMap((entry) => entry.requiredArgs.map((rule) => [rule.tool, [...rule.args]])),
     APPS.flatMap((app) => app.argRules.map((rule) => [app.toolPrefix + rule.tool, [rule.arg]])),
+  );
+  assert.deepEqual(
+    CEILING.flatMap((entry) => (entry.recipientTools || []).map((rule) => [rule.tool, [...rule.args], [...rule.otherArgs]])),
+    APPS.flatMap((app) => (app.recipientTools || []).map((rule) => [app.toolPrefix + rule.tool, [...rule.args], [...rule.otherArgs]])),
   );
   for (const app of APPS) {
     for (const tool of app.neverTools) {
