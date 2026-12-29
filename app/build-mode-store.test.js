@@ -52,6 +52,20 @@ process.stdout.write('\nBad requests are refused visibly\n');
   assert(!fs.existsSync(s.file), 'nothing was written for a refused request');
 }
 
+process.stdout.write('\nA repository folder with a space in its name\n');
+{
+  const s = createBuildModeStore({ file: freshFile(), now: () => new Date('2026-12-11T02:00:00Z') });
+  s.set('My Project', { mode: 'full_tilt', ends: '2026-12-16' });
+  const r = s.read('My Project');
+  assert(r && r.mode === 'full_tilt' && r.ends === '2026-12-16', 'a name with a space inside is saved and read back');
+  assert(JSON.stringify(s.names()) === '["My Project"]', 'and names() lists it as written');
+  assert(s.read('MyProject') === undefined, 'the same name without the space is another repository');
+  for (const bad of [' My Project', 'My Project ', ' ', 'My/Project', 'My\\Project', 'C:Project', 'a*b', 'a?b', 'a"b', 'a<b', 'a>b', 'a|b', 'a\tb', 'a\nb', '..', '.']) {
+    assert(throwsWith(() => s.set(bad, { mode: 'steady' }), /not a repository name/), `refused: ${JSON.stringify(bad)}`);
+  }
+  assert(throwsWith(() => s.read('x'.repeat(101)), /not a repository name/) && s.read('x'.repeat(100)) === undefined, 'still at most 100 characters');
+}
+
 process.stdout.write('\nA damaged file shows steady and is never overwritten\n');
 {
   const cases = [
