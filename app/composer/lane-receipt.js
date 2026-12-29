@@ -8,10 +8,11 @@
 //
 //   const r = laneReceiptLaunch({ receiptsDir, paneId, nodePath, hookPath });
 //   r.env       { MAKO_RECEIPT_FILE: <receiptsDir>/<paneId>.receipt.json }, for the pane's environment
-//   r.settings  the Stop hook, `"<node>" "<receipt-hook.js>"`, as receiptHookSettings gives it
+//   r.settings  the Stop hook, `"<node>" "<receipt-hook.js>"`, and the hook that notes a failed
+//               scripts/brain.js (V14 item 2), as receiptHookSettings gives them
 //   r.file      the same file, for receipt-store.js's fileFor
 //
-//   withStopHook(settings, r.settings)  the launch's one --settings with the Stop hook added: every
+//   withStopHook(settings, r.settings)  the launch's one --settings with those hooks added: every
 //                                       hook already there (the role's fence, the safe-phrase rules)
 //                                       is kept, and none is replaced
 //   withDenyRules(settings, rules)      the same settings with a worker's deny rules added to
@@ -67,11 +68,15 @@ function withStopHook(settings, hookSettings) {
   if (settings !== undefined && settings !== null && !isPlainObject(settings)) throw new TypeError('lane receipt: the launch settings must be a plain object');
   const stop = isPlainObject(hookSettings) && isPlainObject(hookSettings.hooks) && Array.isArray(hookSettings.hooks.Stop) ? hookSettings.hooks.Stop : null;
   if (!stop || stop.length !== 1) throw new TypeError('lane receipt: the receipt hook settings must hold exactly one Stop entry');
+  const failure = hookSettings.hooks.PostToolUseFailure;
+  if (failure !== undefined && (!Array.isArray(failure) || failure.length !== 1)) throw new TypeError('lane receipt: the receipt hook settings may hold at most one PostToolUseFailure entry');
   const merged = settings ? JSON.parse(JSON.stringify(settings)) : {};
   if (merged.hooks !== undefined && !isPlainObject(merged.hooks)) throw new TypeError('lane receipt: the launch settings\' hooks must be a plain object');
   const hooks = merged.hooks ? merged.hooks : {};
   if (hooks.Stop !== undefined && !Array.isArray(hooks.Stop)) throw new TypeError('lane receipt: the launch settings\' Stop hooks must be a list');
+  if (failure && hooks.PostToolUseFailure !== undefined && !Array.isArray(hooks.PostToolUseFailure)) throw new TypeError('lane receipt: the launch settings\' PostToolUseFailure hooks must be a list');
   hooks.Stop = [...(hooks.Stop || []), JSON.parse(JSON.stringify(stop[0]))];
+  if (failure) hooks.PostToolUseFailure = [...(hooks.PostToolUseFailure || []), JSON.parse(JSON.stringify(failure[0]))];
   merged.hooks = hooks;
   return merged;
 }
