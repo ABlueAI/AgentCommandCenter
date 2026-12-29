@@ -454,14 +454,16 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
 - The question card (`brain-conversation.js` `readQuestions`, `createQuestionCards`; `app.js`
   `brainQuestionsRefresh`): `composer-questions-read` answers `{ state, reason, questions }`, the
   listener's state and each open question with its `lane_id` (null when the core doesn't know the
-  pane). The brain tab reads it every 5 seconds while it is on screen and draws one card per question
+  pane). `app.js` reads it every 5 seconds and draws one card per question
   above the conversation, as text. Only Blue's own click answers. A card leaves by itself only once
   its answer reached the worker; an answer that came too late, a worker that stopped waiting or one
   that ended is said on the card, which stays until Blue closes it.
   A worker that still waits (`waiting`, with `asked_at`, ms) also counts under "Waiting on you": its
   node turns red and says "Asks you" (`brain-stage.js` `buildTask`, `asks`), unless the pane already
-  needs Blue or he holds it, and its In-focus card has "Go to the question". A failed read keeps the
-  last one, as the cards do.
+  needs Blue or he holds it, and its In-focus card has "Go to the question". The control room's
+  "Needs you" strip and F8 (`needs-you-strip.js` `setAsks`) show it too and lead to the card, so the
+  questions are read while the brain tab is hidden as well. A failed read keeps the last one, as the
+  cards do.
 
 The dispatch core takes the watch as `watch` (or makes one on its clock), feeds it from
 `send_brief`, `read_receipt`, `interrupt`, Pause all and `onPaneState`, and adds app-only

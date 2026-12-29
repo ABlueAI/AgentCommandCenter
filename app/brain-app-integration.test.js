@@ -70,6 +70,8 @@ eq(Q.gone, true, 'and the card leaves');
 eq([Q.typed, Q.focused], ['Save now', true], 'a refresh keeps his typing and the cursor');
 eq([Q.second && Q.second.answered, Q.second && Q.second.answer], [true, 'Save now'], 'a typed answer reaches the worker');
 assert(/^Waiting on you 1 · On agents 0/.test(Q.asksCounts || ''), `a worker that asks counts under Waiting on you (${Q.asksCounts})`);
+assert(Q.stripShown === true && /^Needs you \(1\).*asks you/.test(Q.stripText || ''), `the control room's strip shows it (${Q.stripText})`);
+eq(Q.stripTab, true, 'his click there opens the brain tab with the question card in focus');
 eq(Q.asksInView, true, 'his click on the node, then Go to the question, brings the card into view');
 eq([Q.third && Q.third.answer, /^Waiting on you 0/.test(Q.asksAfter || '')], ['Keep', true], 'once answered, it stops counting at once, before the next read');
 const convo = S.convo || [];

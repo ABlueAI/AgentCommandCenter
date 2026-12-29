@@ -114,6 +114,28 @@ try { strip.jumpNext(); } catch { threwOut = true; }
 assert(!threwOut && logs.some((l) => l.includes('pty-throw') && l.includes('focus-failed')), 'a focus that throws is logged and contained');
 strip.remove('pty-throw');
 
+process.stdout.write('\na worker that asked a question (S80 part 2c (d))\n');
+{
+  const h2 = new Node('div');
+  const went = [];
+  const lines = [];
+  let shows = true;
+  const s2 = N.createNeedsYouStrip({ doc, host: h2, now: () => 600000, getLabel: (id) => `Agent ${id}`, log: (l) => lines.push(l), onFocus: (id) => { went.push(`pane ${id}`); return true; }, onQuestion: (id) => { went.push(`question ${id}`); return shows; } });
+  s2.setAsks(new Map([['a', 60000], ['b', null]]));
+  assert(h2.hidden === false && /Needs you \(2\)/.test(h2.textContent) && /Agent a asks you9 min/.test(h2.textContent), 'it is counted, with how long it has waited');
+  eq(s2.jumpNext(), 'a', 'F8 goes to the oldest');
+  eq(went, ['question a'], 'and shows its question, not its pane');
+  s2.update({ paneId: 'a', state: 'attention' });
+  assert(!/Agent a asks you/.test(h2.textContent) && /Needs you \(2\)/.test(h2.textContent), "the pane's own prompt comes first, and it is counted once");
+  s2.update({ paneId: 'a', state: 'working' });
+  shows = false; went.length = 0;
+  s2.jumpNext(); s2.jumpNext();
+  assert(went.includes('pane a') && lines.some((l) => /question-not-shown/.test(l)), 'a card that is gone is logged, and the pane is shown instead');
+  assert(s2.remove('b') === true && s2.remove('b') === false, 'a closed pane leaves');
+  s2.setAsks(new Map());
+  assert(h2.hidden === true, 'once answered, the strip goes');
+}
+
 process.stdout.write('\nlimits and refusals\n');
 for (let i = 0; i < 40; i += 1) strip.update({ paneId: `p${i}`, state: 'attention' });
 eq(chips().length, N.MAX_CHIPS, `at most ${N.MAX_CHIPS} chips`);

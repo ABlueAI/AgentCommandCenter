@@ -302,6 +302,15 @@ async function scenarioQuestions() {
   out.asksCounts = await counts();
   const node = `#makoStageField [data-task="${paneId}"]`;
   const goTo = '[data-action="showQuestion"]';
+  // From the control room: the strip's chip brings the brain tab and the card.
+  await run(`document.getElementById('makoTab-control').click(); true`);
+  const chip = `#needsYouStrip [data-pane-id="${paneId}"]`;
+  out.stripText = await run(`document.getElementById('needsYouStrip').textContent`);
+  out.stripShown = await run(`window.__t.shown('${chip}')`);
+  await sleep(400); // the picture is of the new frame
+  await shot('worker-question-strip');
+  await clickUntil(chip, () => run(`document.activeElement === document.querySelector('[data-question]')`), 'the strip');
+  out.stripTab = await run(`window.__t.shown('[data-question]')`);
   await clickUntil(node, () => run(`!!document.querySelector('${goTo}')`), 'the node');
   await shot('worker-question-stage');
   await clickUntil(goTo, () => run(`document.activeElement === document.querySelector('[data-question]')`), 'Go to the question');

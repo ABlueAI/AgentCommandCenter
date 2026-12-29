@@ -2177,6 +2177,7 @@ function brainAskingNote(res) {
   const key = (m) => JSON.stringify([...m]);
   if (key(next) === key(brainAsking)) return;
   brainAsking = next;
+  if (needsYouStrip) needsYouStrip.setAsks(new Map([...next].map(([id, q]) => [id, q.at])));
   brainActivityNote();
   brainRefreshSoon();
 }
@@ -2189,6 +2190,14 @@ function brainQuestionShow(paneId) {
   card.tabIndex = -1; // the card, never an answer button: a stray Enter must not answer
   (card.querySelector('textarea') || card).focus({ preventScroll: true });
   return true;
+}
+// From the control room's "Needs you" strip or F8: the brain tab, then the card. False when there is no
+// brain tab to go to (the old layout) or the card is gone; the strip then shows the pane.
+function brainQuestionGoTo(paneId) {
+  if (!shell || shell.getState().layout !== 'tabs' || !brainAsking.has(paneId)) return false;
+  shell.closeSettings();
+  shell.setTab('brain');
+  return brainQuestionShow(paneId);
 }
 function brainQuestionAnswer(id, text) {
   return cc.composerQuestionAnswer({ question_id: id, answer: text }).then((r) => {
@@ -2232,9 +2241,10 @@ function brainQuestionsRefresh() {
     .catch((e) => brainQuestionsLog('failure-line-not-drawn', e))
     .finally(() => { brainQuestionsBusy = false; });
 }
-// Once, when the brain tab starts (startBrainStage).
+// Once, when the brain tab starts (startBrainStage). It reads while the tab is hidden too: a worker
+// waits 10 minutes at most, and the control room's "Needs you" strip shows its question.
 function brainQuestionsStart() {
-  setInterval(() => { if (brainStageOnScreen()) brainQuestionsRefresh(); }, 5000);
+  setInterval(brainQuestionsRefresh, 5000);
   window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) brainQuestionsRefresh(); });
   brainQuestionsRefresh();
 }
@@ -3186,6 +3196,7 @@ needsYouStrip = (window.ccNeedsYouStrip && needsYouHost)
         return name ? name.textContent : paneId;
       },
       onFocus: focusPaneFromStrip,
+      onQuestion: brainQuestionGoTo,
     })
   : null;
 // S19: the stall watch. Every 30 seconds it reads S11's usage figures (a usage stop is never

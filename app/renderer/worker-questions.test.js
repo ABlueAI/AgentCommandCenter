@@ -288,6 +288,11 @@ async function run() {
     const ctx = { Promise, document: doc, brainStage: { convoLogHost: log }, cc: { composerQuestionsRead: () => { reads += 1; return answer(); }, composerQuestionAnswer: async (a) => { sent.push(a); return { ok: true, delivered: true }; } }, appendLog: (l) => lines.push(l), setInterval: (f, ms) => ticks.push([f, ms]), brainStageOnScreen: () => onScreen, brainTabShowing: () => true, brainConvoErrorKind: (e) => e.name };
     const stage = { notes: 0, draws: 0 };
     ctx.brainActivityNote = () => { stage.notes += 1; };
+    const strip = [];
+    ctx.needsYouStrip = { setAsks: (m) => strip.push([...m]) };
+    const went = [];
+    let layout = 'tabs';
+    ctx.shell = { getState: () => ({ layout }), closeSettings: () => went.push('close'), setTab: (t) => went.push(t) };
     ctx.brainRefreshSoon = () => { stage.draws += 1; };
     vm.createContext(ctx);
     vm.runInContext(/\nlet brainAsking = new Map\(\);\n/.exec(src)[0], ctx);
@@ -304,12 +309,11 @@ async function run() {
     assert(lines.length === 1 && /read-failed: Error/.test(lines[0]) && !/secret/.test(lines[0]), 'a read that keeps failing is logged once, without its message');
     assert(col.children[0].id === 'makoWorkerQuestions' && col.children[1] === log, 'the cards sit above the conversation');
     answer = async () => ({ state: 'listening', reason: null, questions: [{ question_id: 'q-1', pane_id: 'pane-1', lane_id: 'login', question: 'Go?', options: ['Yes', 'No'], waiting: true, asked_at: 5 }] });
-    onScreen = false;
-    await tick();
-    assert(!/Go\?/.test(col.textContent), 'nothing is read while the tab is hidden');
-    onScreen = true;
+    onScreen = false; // it is read while the tab is hidden too, for the control room's strip
     const shown = vm.runInContext('brainQuestions', ctx).show;
     await tick();
+    assert(JSON.stringify(strip) === '[[["pane-1",5]]]', 'the control room\'s strip hears it, with the brain tab hidden');
+    onScreen = true;
     assert(/Go\?/.test(col.textContent) && !/can't be read/.test(col.textContent), 'the question shows and the failure line goes');
     assert(asking() === '[["pane-1",{"id":"q-1","at":5}]]' && stage.notes === 1 && stage.draws === 1, 'the stage hears which pane asks, and since when');
     await tick();
@@ -329,6 +333,12 @@ async function run() {
     ctx.document = { createElement: doc.createElement, querySelector: (s) => { look.asked = s; return look.card; } };
     look.card = { scrollIntoView: () => { look.scrolled = true; }, querySelector: () => null, focus: () => { look.focused = true; } };
     assert(vm.runInContext("brainQuestionShow('pane-1')", ctx) === true && look.scrolled && look.focused && look.asked === '#makoWorkerQuestions [data-question="q-1"]', 'Go to the question brings its card into view, on the card and not on a button');
+    const go = (id) => vm.runInContext(`brainQuestionGoTo('${id}')`, ctx);
+    assert(go('pane-1') === true && went.join() === 'close,brain', 'from the strip: the brain tab, then the card');
+    layout = 'classic';
+    assert(go('pane-1') === false && went.length === 2, 'the old layout has no brain tab, so the strip shows the pane');
+    layout = 'tabs';
+    assert(go('pane-9') === false && went.length === 2, 'a pane that asks nothing changes no tab');
     look.card = null;
     assert(vm.runInContext("brainQuestionShow('pane-1')", ctx) === false && vm.runInContext("brainQuestionShow('pane-9')", ctx) === false, 'a card that is gone is said');
     ctx.document = doc;
