@@ -770,6 +770,7 @@ input:focus { outline: none; border-color: var(--accent); }
 /* The brief's and summary's state lines are sentences, not name/value pairs: one per row, never cut
    off by .mk-props' max-content column (Mako main's look on aeea7b4). */
 #makoRightNowDaily { display: block; list-style: none; padding: 0; }
+#makoActivity { display: block; list-style: none; padding: 0; }
 .mk-right-merged { color: var(--mk-ink-muted, var(--muted)); font-style: italic; }
 /* S18: Right now's usage bars (brain-stage.js renderUsage): a thin track, filled to the figure. */
 .mk-usage-row { margin: 4px 0 8px; }
