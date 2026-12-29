@@ -990,6 +990,8 @@ function createDispatchCore(deps) {
       return true;
     },
     laneHeld: (paneId) => heldLanes.get(paneId) || null,
+    // The lanes held for Blue now, for his card (brain-held-lanes.js).
+    heldList: () => [...heldLanes].map(([id, reason]) => { const p = panes.get(id); return { pane_id: id, lane_id: p ? p.lane_id : null, task_id: p ? p.task_id : null, reason }; }),
     // Blue's own click: "start" (one lane, or every lane of the plan with lane_id null) or "max"
     // (Opus 5.5 at max for that lane).
     approve({ caller_id: caller, plan_id: planId, lane_id: laneId, kind }) {

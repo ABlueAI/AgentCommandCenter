@@ -3610,6 +3610,9 @@ handleTrustedIpc('composer-detector-status', () => composerApp.detectorStatus())
 // S80 part 2: Blue's approval from the plan card, its own fixed IPC call (sender checked first).
 // composerApp.approve checks every field and answers a refusal; nothing draws the card yet (S81).
 handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));
+// S97: the workers held for Blue, and his click that lets one go on; brain-held-lanes.js draws the card.
+handleTrustedIpc('composer-held-read', () => composerApp.heldLanes());
+handleTrustedIpc('composer-lane-release', (input) => composerApp.releaseHeld(input));
 // S80 part 2c (d): a worker's questions (composer/worker-wiring.js) and Blue's answer, each its own
 // fixed IPC call (sender checked first). The question is the worker's text: data for the card, never
 // logged. composerApp checks the answer's fields; nothing draws the card yet (d's next piece).

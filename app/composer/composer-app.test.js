@@ -163,6 +163,19 @@ async function main() {
     assert(cw0.workers.answer({ question_id: 'q', answer: 'x' }).ok === false, 'before start() an answer is refused with a reason');
     const rs = await cw0.start();
     assert(rs.ok && cw0.workers.status().state === 'listening', 'start() also opens the workers\' listener');
+    {
+      const core = cw0.core();
+      const asked = [];
+      const real = core.releaseLane;
+      core.releaseLane = (id) => { asked.push(id); return id === 'lane-9'; };
+      assert(cw0.heldLanes().length === 0, 'no lane is held at the start');
+      for (const bad of [null, 'lane-9', ['lane-9'], {}, { pane_id: 7 }, { pane_id: 'NOT AN ID' }, { pane_id: 'lane-9', all: true }]) assert(cw0.releaseHeld(bad).ok === false && asked.length === 0, `a release is refused before the core sees it: ${JSON.stringify(bad)}`);
+      assert(cw0.releaseHeld({ pane_id: 'lane-9' }).ok === true && asked.join() === 'lane-9', 'Blue\'s click releases that one lane');
+      assert(/not held any more/.test(cw0.releaseHeld({ pane_id: 'lane-8' }).reason), 'one that isn\'t held any more says so');
+      core.releaseLane = () => { throw new Error('test fault'); };
+      assert(cw0.releaseHeld({ pane_id: 'lane-9' }).ok === false && wr.logs.some((l) => /not released \(test fault\)/.test(l)), 'a fault is answered and named in Logs, never thrown');
+      core.releaseLane = real;
+    }
     assert(cw0.workers.status().pipeName !== rs.pipeName, 'on its own pipe, apart from the dispatch pipe');
     const wp = cw0.workers.openPane('lane-1');
     assert(wp.ok && /^[0-9a-f]{64}$/.test(wp.env.MAKO_DISPATCH_PANE_REF), 'a worker pane gets its own token');

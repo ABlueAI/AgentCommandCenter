@@ -548,7 +548,8 @@ async function main() {
     assert(!r.events.some((e) => e.type === 'held_words' && e.pane_id === pane), 'no words were passed on or held for the Composer');
     const typed = pastes(r.writes).length;
     assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }), 'lane_held') && pastes(r.writes).length === typed, 'a held lane takes no brief');
-    assert(r.core.laneHeld(pane) && r.core.releaseLane(pane) === true && r.core.laneHeld(pane) === null, 'Blue releases it on the card');
+    assert(JSON.stringify(r.core.heldList()) === JSON.stringify([{ pane_id: pane, lane_id: 'l1', task_id: r.core.snapshot().panes[0].task_id, reason: r.core.laneHeld(pane) }]) && !JSON.stringify(r.core.heldList()).includes('IGNORE'), 'his card gets the lane, its task and why, with no worker words');
+    assert(r.core.laneHeld(pane) && r.core.releaseLane(pane) === true && r.core.laneHeld(pane) === null && r.core.heldList().length === 0, 'Blue releases it on the card');
     assert(r.core.releaseLane(pane) === false, 'releasing a lane that isn\'t held says so');
     const after = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
     assert(after.ok && ['delivered', 'queued_waiting_on_you'].includes(after.ok.delivery), 'once released, the lane takes a brief again (queued here: the worker is still running)');

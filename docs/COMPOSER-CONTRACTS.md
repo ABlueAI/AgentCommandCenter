@@ -95,7 +95,7 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 | `lane_runs_once` | (S83, V6) a Codex review lane took its brief when it started and runs once: nothing is typed into it |
 | `facts_unreadable` | (S97) the worker's report didn't fit its fixed facts: the lane is held for Blue and its words were not passed on |
 | `words_not_stored` | (S97) the worker's words couldn't be stored: the lane is held for Blue and the words were not passed on |
-| `lane_held` | (S97) the lane is held for Blue after a report Mako couldn't check, until he releases it on the card |
+| `lane_held` | (S97) the lane is held for Blue after a report Mako couldn't check, until he releases it on the card (`renderer/brain-held-lanes.js`, "Let it go on", main's `composer-lane-release`) |
 
 ## Receipts (V4a, V4b)
 
@@ -341,7 +341,7 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   `noteHiddenInput`, `clearContext` (S80 calls it only when Blue starts a new Composer chat, never on
   a compaction or summary, which keep the untrusted words) and `contextLabel`, S97's `openHeld(caller, id)`
   (Blue's card opens held words, also from conversations cleared since), `releaseLane(pane)` and
-  `laneHeld(pane)`, and
+  `laneHeld(pane)`, `heldList()` (every held lane with why, for the card), and
   `onWorkerWrite` (a worker's write, from its PreToolUse hook: a refused write sends Esc, records
   the stop and turns the node red) are app-only methods.
 - `dispatch-pipe.js`: the listener. A named pipe `\\.\pipe\mako-dispatch-<hex>` on Windows (a

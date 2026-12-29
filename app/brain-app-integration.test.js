@@ -55,6 +55,14 @@ if (!report) {
 assert(report.ok === true, `every scenario ran (fatal: ${JSON.stringify(report.fatal)})`);
 const S = (report.scenarios || {}).stage || {};
 
+process.stdout.write('\nS97: a worker held for Blue\n');
+const HW = (report.scenarios || {}).held || {};
+assert(HW.shown === true && /build \(a worker on login-page\) gets no new work.*facts unreadable <img src=x/.test(HW.text || ''), 'its card is on the brain tab, with why, as text only');
+eq(HW.xss, false, 'no script ran from the reason');
+eq(HW.afterCodeClick, 1, 'a click from code lets nobody go on');
+eq(HW.afterRealClick, 0, 'his real click does');
+assert(/build can get new work again/.test(HW.done || ''), 'and the card says so');
+
 process.stdout.write('\nthe stage: nodes from live panes, more urgent higher\n');
 assert(S.mounted === true, 'stage, conversation and right panel are mounted in the brain frame');
 assert(/No live tasks/.test(S.emptyText || ''), 'with no panes the stage says so');

@@ -20,6 +20,8 @@
 //                        A throw or a rejected delivery is named in the log, never thrown to the caller
 //   composer.retryDetector(), detectorStatus()   S93's "Try again" button (its own IPC, step 5); one
 //                        reload at a time, and a throw is answered { ok: false, reason }
+//   composer.heldLanes(), releaseHeld({ pane_id })   the workers held for Blue, and his own click that lets
+//                        one go on: { ok: true } or { ok: false, reason }, never throws
 //   composer.workers     S80 part 2c (d): the workers' "ask" listener (worker-wiring.js), its own pipe and
 //                        tokens, started with the Composer: openPane(id), closePane(id), mcpConfig(input),
 //                        status(); questions() lists the open ones and answer({ question_id, answer }) is Blue's
@@ -207,6 +209,18 @@ function createComposerApp(deps) {
     return retrying;
   }
 
+  // S97: Blue lets a held lane go on (main.js's composer-lane-release, its own fixed IPC call, sender
+  // checked first). Only { pane_id }; the core forgets the hold, and types nothing. Named in Logs.
+  function releaseHeld(input) {
+    const no = (why2) => { log(`[composer] a held worker was not released (${why2})`); return { ok: false, reason: why2 }; };
+    if (!built) return no(reason || 'the Composer is not started');
+    const a = input && typeof input === 'object' && !Array.isArray(input) ? input : null;
+    if (!a || Object.keys(a).some((k) => k !== 'pane_id') || !Id.safeParse(a.pane_id).success) return no('the click names no worker');
+    let was;
+    try { was = built.composer.core.releaseLane(a.pane_id); } catch (e) { return no(why(e)); }
+    return was ? { ok: true } : no('this worker is not held any more');
+  }
+
   // S80 part 2, step 4c: pane-status's state changes for lane panes reach the core, which delivers a
   // queued brief once a lane's turn has ended. main.js calls it from pane-status's publishView, so a
   // failure is logged here and never stops the view reaching the renderer.
@@ -287,6 +301,8 @@ function createComposerApp(deps) {
       questions: () => (built ? built.broker.pending() : []),
       answer: answerQuestion,
     },
+    heldLanes: () => (built ? built.composer.core.heldList() : []),
+    releaseHeld,
     watchStatus: () => (watchHandle !== null ? 'on' : 'off'),
     tickWatch: tick,
     status: () => (built ? { state, reason, wiring: built.wiring.status() } : { state, reason }),
