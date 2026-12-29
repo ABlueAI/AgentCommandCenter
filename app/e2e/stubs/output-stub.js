@@ -23,8 +23,9 @@ function turn(n) {
   return `${s}  🦈 日本語 ✓ step ${n} finished\r\n`;
 }
 
+let unread = 0;
 let lastProblem = null;
-/** Said once each, for the scenario to print: a pane that stays silent must have a reason. */
+/** Said once, for the scenario to print: a pane that stays silent must have a reason. */
 function problem(what) {
   lastProblem = what;
   fs.appendFileSync(`${process.env.MAKO_E2E_CLAUDE_LOG}.problems`, `agent ${process.pid} could not read or play its turns: ${JSON.stringify(what)}\n`);
@@ -53,12 +54,16 @@ setInterval(() => {
   if (busy) return;
   let text;
   try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
-    // Not there yet, or Windows holds it for a moment: read again on the next tick.
-    if (e.code !== 'ENOENT' && e.code !== lastProblem) problem(e.code);
+    // Not there yet, or Windows holds it for a moment: read again on the next tick. Said only after
+    // two seconds of it.
+    unread = e.code === 'ENOENT' ? 0 : unread + 1;
+    if (unread === 10) problem(e.code);
     return;
   }
-  text = text.slice(0, text.lastIndexOf('\n')).split('\n').pop();
-  if (!text) return; // no whole line yet
+  unread = 0;
+  const end = text.lastIndexOf('\n');
+  if (end < 0) return; // no whole line yet
+  text = text.slice(0, end).split('\n').pop();
   const want = Number(text);
   if (!Number.isSafeInteger(want)) { if (lastProblem !== text) problem(text); return; }
   if (want > played) play(want).catch((e) => problem(e.message));

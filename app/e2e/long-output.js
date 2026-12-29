@@ -230,7 +230,7 @@ function scenario(planted) {
       }
       const last = await measure(`after ${BATCHES}`);
       const win = grown(warm, last, ['windowMB', 'listeners']);
-      check('output-window', '2: the window keeps no more after three times the output', !win, win);
+      check('output-window', '2: the window keeps no more after four times the output', !win, win);
       // How many elements a full screen needs depends on what is on it, so this has a limit of its own.
       const page = last.nodes - warm.nodes;
       check('output-elements', '2: nor are there more page elements than a screen full of colours needs', page <= OUTPUT_NODES, `${warm.nodes} to ${last.nodes}, limit +${OUTPUT_NODES}`);
