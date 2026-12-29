@@ -260,3 +260,24 @@ Describe 'stub hygiene: the global job shadows are gone after this file (P13)' {
         (Get-Command Start-Job).CommandType | Should Be 'Cmdlet'
     }
 }
+
+Describe 'Get-YtDlpPath: yt-dlp installed twice' {
+    It 'gives the first one on PATH, not both joined' {
+        $saved = $env:PATH
+        $dirs = foreach ($name in 'one', 'two') {
+            $dir = Join-Path $TestDrive "yt-dlp-$name"
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            [IO.File]::WriteAllText((Join-Path $dir 'yt-dlp.exe'), '')
+            $dir
+        }
+        try {
+            $env:PATH = ($dirs -join ';') + ';' + $saved
+            @(Get-Command yt-dlp -CommandType Application).Count -ge 2 | Should Be $true
+            $path = Get-YtDlpPath
+            @($path).Count | Should Be 1
+            $path | Should Be (Get-Command yt-dlp -CommandType Application | Select-Object -First 1).Source
+            Test-Path -LiteralPath $path | Should Be $true
+        }
+        finally { $env:PATH = $saved }
+    }
+}

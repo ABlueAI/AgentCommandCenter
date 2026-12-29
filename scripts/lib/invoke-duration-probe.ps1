@@ -42,8 +42,10 @@ function Get-SignInRefusalMessage {
     "it cannot read it. Use a video anyone can watch without signing in."
 }
 
+# Get-Command gives every match on PATH. Without "-First 1" a program installed twice became two paths
+# joined by a space, which Windows can't start (found by app\e2e\real-gemini-video-scout.js).
 function Get-YtDlpPath {
-    $p = (Get-Command yt-dlp -CommandType Application -ErrorAction SilentlyContinue).Source
+    $p = Get-Command yt-dlp -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
     if (-not $p) { throw "yt-dlp not found on PATH. Restart your terminal after install, or run: winget install yt-dlp.yt-dlp" }
     return $p
 }
@@ -53,9 +55,9 @@ function Invoke-VideoScoutDownload {
     param([string]$Executable, [string]$WorkingDirectory, [string[]]$Arguments, [ref]$ExitCode,
         [datetime]$Deadline = [datetime]::MaxValue, [switch]$DiscardStandardError, [ref]$StandardErrorTail)
     $flags = @('--ignore-config', '--no-plugin-dirs', '--no-cache-dir')
-    $deno = (Get-Command deno.exe -CommandType Application -ErrorAction SilentlyContinue).Source
+    $deno = Get-Command deno.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
     if ($deno) { $flags += @('--js-runtimes', "deno:$deno") }
-    $ffmpeg = (Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue).Source
+    $ffmpeg = Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
     if ($ffmpeg) { $flags += @('--ffmpeg-location', $ffmpeg) }
     # Passed on only when given: a [ref] parameter can't be bound to $null.
     $tail = @{}

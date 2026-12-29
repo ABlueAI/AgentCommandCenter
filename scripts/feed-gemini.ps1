@@ -746,7 +746,7 @@ try {
     $geminiJs = Join-Path $geminiDir 'node_modules\@google\gemini-cli\bundle\gemini.js'
     $nodeExe = Join-Path $geminiDir 'node.exe'
     if (-not (Test-Path -LiteralPath $nodeExe -PathType Leaf)) {
-        $nodeExe = (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue).Source
+        $nodeExe = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
     }
     $geminiArgs = @('-m', $Model, '--policy', $policyPath, '--extensions', 'none', '-p', "$Prompt @$($feedFile.Name)")
     if (Test-Path -LiteralPath $geminiJs -PathType Leaf) {
@@ -756,7 +756,7 @@ try {
     }
     else {
         $geminiExe = if ([IO.Path]::GetExtension($gemini) -eq '.exe') { $gemini }
-            else { (Get-Command gemini.exe -CommandType Application -ErrorAction SilentlyContinue).Source }
+            else { Get-Command gemini.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source }
         if (-not $geminiExe) {
             throw 'Video Scout Gemini CLI requires an npm bundle or native Gemini executable. Launch refused.'
         }

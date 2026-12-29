@@ -68,6 +68,7 @@ Install-VideoScoutNativeStub (Join-Path $commonBin 'yt-dlp.ps1')
 Set-Content -LiteralPath (Join-Path (Get-Location).Path 'gemini-was-called.txt') -Value 'called' -Encoding ASCII
 $mode = $env:VS_STUB_MODE
 $code = if ($env:VS_STUB_EXIT) { [int]$env:VS_STUB_EXIT } else { 0 }
+if ($mode -eq 'no-record') { Remove-Item -LiteralPath (Join-Path $env:GEMINI_CLI_HOME '.gemini\tmp\run\chats\session-stub.jsonl') }
 if ($mode -ne 'empty') { Write-Output 'CLI-ANALYSIS-MARKER: TLDR first.'; Write-Output 'More analysis.' }
 exit $code
 '@ | Set-Content -LiteralPath (Join-Path $fallbackBin 'gemini.ps1') -Encoding ASCII
@@ -307,6 +308,14 @@ Describe 'V5c2a CLI success cleanup — deletes the owned media, keeps the repor
         $r.Manifest.outcome | Should Be 'completed'
         Test-Path -LiteralPath (Join-Path $r.RunDir 'Fake_Audio.mp3') | Should Be $false
         (@($r.Manifest.mediaArtifacts))[0].state | Should Be 'deleted'
+    }
+    It 'a sound that cannot be shown to have reached Gemini: no report, and the .mp3 is kept' {
+        $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'audio'; RunId = (New-RunId) } -StubMode no-record
+        $r.Manifest.outcome | Should Be 'error'
+        $r.Manifest.reportFile | Should Be $null
+        $r.Manifest.reason | Should Match '^Mako could not check that the Gemini CLI sent the audio file'
+        Test-Path -LiteralPath $r.ReportPath | Should Be $false
+        Test-Path -LiteralPath (Join-Path $r.RunDir 'Fake_Audio.mp3') | Should Be $true
     }
     It 'an UNOWNED sibling in the run directory is never deleted (cleanup does not scan/glob)' {
         $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; RunId = (New-RunId) } -ExtraSibling

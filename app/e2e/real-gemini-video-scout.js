@@ -47,8 +47,8 @@ const FOCUS = 'Name the "made up" colours & 100% of them.'; // quotes, & and % s
 const YOUTUBE = 'https://www.youtube.com/watch?v=makomadeup1';
 const VIMEO = 'https://vimeo.com/100000001';
 const WRITTEN = 'written-by-the-model.txt';
-// What a terminal of Blue's could hold and the Gemini CLI must not get.
 const UNCHECKED = 'could not check that the Gemini CLI sent'; // scripts/feed-gemini.ps1's words
+// What a terminal of Blue's could hold and the Gemini CLI must not get.
 const DROPPED = { GOOGLE_API_KEY: 'made-up-other-key', GOOGLE_GEMINI_BASE_URL: 'http://127.0.0.1:1', GOOGLE_APPLICATION_CREDENTIALS: 'made-up.json', GITHUB_TOKEN: 'made-up-token' };
 
 const RUNS = [
@@ -250,6 +250,7 @@ async function play(run, tools, root) {
   try {
     makeHome(at.home, mark);
     makeGemini(at.npm, { note, planted: run.planted, real: path.join(INSTALL, BUNDLE), add: { GOOGLE_GEMINI_BASE_URL: service.url, ...(run.planted ? blueEnv(at.home) : {}) } });
+    // Node is on this PATH twice on GitHub's machine, as it can be on a PC: Mako must still start one.
     // USERPROFILE stays this machine's own: PowerShell's background jobs, which look up the video's
     // length, start in its Documents folder. The Gemini CLI looks in GEMINI_CLI_HOME first.
     const env = Object.fromEntries(Object.entries(cleanEnv()).filter(([k]) => k.toLowerCase() !== 'path'));

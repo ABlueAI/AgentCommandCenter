@@ -27,7 +27,9 @@ a general mock server would be one more package to pin. It listens on 127.0.0.1 
 From 0.70.0 on, the CLI leaves a sound file named with `@` out of its request without a word: it looks
 for the file under its full path, then compares that with the short name (`isAssetExplicitlyRequested`).
 Verified by running 0.73.0 and 0.74.1; read in the code of 0.70.0, 0.71.0 and 0.72.0. 0.49.0 and 0.68.0
-send it. Pictures of a video are not affected.
+send it. Pictures of a video are not affected. Mako's check (`scripts/lib/get-gemini-attachment-state.ps1`)
+reads the record of all four versions run: `sent` for captions, sound and video, `left-out` for the sound
+of 0.73.0 and 0.74.1 (verified 2026-12-29, its steps repeated in Node on Linux).
 
 ## When it is out of date
 
