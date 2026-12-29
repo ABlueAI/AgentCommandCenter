@@ -84,9 +84,29 @@ assert(!/ipcRenderer\.(send|invoke|sendSync)\('window-away'/.test(preload), 'the
 process.stdout.write('\nthe shark counts it as hidden\n');
 assert(/isHidden: \(\) => document\.hidden \|\| windowAway \|\| !brainTabShowing\(\),/.test(app), "the shark clock's isHidden includes windowAway");
 const bootAt = app.indexOf('async function boot() {');
-const listenAt = app.indexOf('cc.onWindowAway((away) => { windowAway = away; if (sharkClock) sharkClock.visibilityChanged(); });');
+const LISTENER = 'cc.onWindowAway((away) => { windowAway = away; if (sharkClock) sharkClock.visibilityChanged(); if (!away && brainStageStale && brainStageOnScreen()) brainRefresh(); });';
+const listenAt = app.indexOf(LISTENER);
 const firstAwait = app.indexOf('await ', bootAt);
 assert(bootAt > 0 && listenAt > bootAt && listenAt < firstAwait, 'boot listens before its first await, and a change wakes or stops the clock');
+
+// Last-look follow-up from PR #955: the brain tab's redraws count a minimized window as hidden
+// too, not only the shark. Before this, a minimized Mako on the brain tab still redrew every pane
+// on each heartbeat and every 5 seconds, because the check read only document.hidden.
+process.stdout.write('\nthe brain tab counts it as hidden\n');
+assert(/function brainStageOnScreen\(\) \{ return !document\.hidden && !windowAway && brainTabShowing\(\); \}/.test(app),
+  'brainStageOnScreen (every redraw and heartbeat check) counts a minimized window as hidden');
+assert(app.indexOf("setInterval(() => { if (brainStageOnScreen()) { brainRefresh(); brainConvoRefresh(); } }, 5000);") > 0,
+  "the 5-second timer goes through brainStageOnScreen, so it stops while minimized");
+assert(app.indexOf("setInterval(() => { if (brainStageOnScreen()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);") > 0,
+  "the 30-second timer goes through brainStageOnScreen too");
+assert(!/setInterval\(\(\) => \{ if \(!document\.hidden && brainTabShowing\(\)\)/.test(app),
+  'no brain timer is left on the old check');
+assert(listenAt > 0, 'a restore redraws a stage that went out of date while minimized, once');
+// windowAway is a let: a call to brainStageOnScreen before its line would throw. Every call is
+// inside a function or a listener, and the stage that guards each one is made in boot.
+const awayDecl = app.indexOf('let windowAway = false;');
+const brainStageMade = app.search(/\n\s+brainStage = /);
+assert(awayDecl > 0 && brainStageMade > awayDecl, 'windowAway is declared before the brain stage is made, so no redraw reads it early');
 
 process.stdout.write(`\nwindow-away: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exitCode = 1;

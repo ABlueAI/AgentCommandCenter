@@ -770,6 +770,7 @@ input:focus { outline: none; border-color: var(--accent); }
 /* The brief's and summary's state lines are sentences, not name/value pairs: one per row, never cut
    off by .mk-props' max-content column (Mako main's look on aeea7b4). */
 #makoRightNowDaily { display: block; list-style: none; padding: 0; }
+#makoActivity { display: block; list-style: none; padding: 0; }
 .mk-right-merged { color: var(--mk-ink-muted, var(--muted)); font-style: italic; }
 /* S18: "PRs merged, last 7 days" as a small trend line (brain-stage.js renderTrend); its words sit under it. */
 .mk-right-trend { display: block; width: 100%; height: 28px; margin: 4px 0 0; }
