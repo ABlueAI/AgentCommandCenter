@@ -757,8 +757,13 @@ input:focus { outline: none; border-color: var(--accent); }
 #claudeVideoSettingsHost { display: grid; grid-template-columns: 1fr 110px; gap: 4px 10px; align-items: center; margin: 6px 0; }
 
 /* ---- S18: the brain tab (brain-stage.js; docs/DESIGN-BRIEF-1.1.md section 4) ---------------------- */
-.mk-brain { display: flex; gap: 16px; min-height: 100%; }
-.mk-brain-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+/* The tab is as tall as its place in the window and each column scrolls by itself, so a long right
+   panel (the merged-work history, Activity) or "What Mako knows" never carries the shark out of
+   reach (#1050). The main column's inset keeps its focus outlines inside its scrolling box. */
+.mk-frame-main:has(> .mk-brain) { display: flex; flex-direction: column; }
+.mk-brain { display: flex; gap: 16px; flex: 1; min-height: 0; }
+.mk-brain-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; margin: -4px; padding: 4px; }
+.mk-brain-main > * { flex-shrink: 0; }
 .mk-brain-right { width: 272px; flex: none; display: flex; flex-direction: column; gap: 8px; border-left: 1px solid var(--mk-line); padding-left: 16px; }
 @media (max-width: 1280px) { .mk-brain-right { width: 228px; } }
 /* S18: the brief's own lines and this week's merges in "Right now" (brain-stage.js renderBrief, renderMerges). */

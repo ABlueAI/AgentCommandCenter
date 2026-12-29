@@ -625,6 +625,78 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     const m2 = byId(host, 'makoRightMerges');
     assert(m2.textContent.includes('Nothing merged in the last 7 days.') && m2.textContent.includes('(git): read '), 'with a source read, an empty week is "nothing merged", and the source says when it was read');
 
+    // S62 (issue #878): the merged-work history, every recorded merge by plan session (setHistory).
+    assert(byId(host, 'makoRightHistory').textContent.includes('Merged-work history: not read yet.'), 'before any read the history says it is not read yet');
+    const iso = (days) => new Date(NOW - days * 86400000).toISOString();
+    const hist = { ok: true, total: 14, sessionCount: 3, sessions: [
+      { id: 'S62', count: 12, lastMergedAt: iso(1), merges: Array.from({ length: 10 }, (_, i) => ({ number: 900 - i, title: `S62: part ${i}`, mergedAt: iso(1 + i) })) },
+      { id: 'other', count: 1, lastMergedAt: iso(3), merges: [{ number: 880, title: null, mergedAt: iso(3) }] },
+    ] };
+    eq(stage.setHistory(hist), true, 'setHistory takes brain-right.js\'s history');
+    let hb = byId(host, 'makoRightHistory');
+    assert(hb.textContent.includes('14 merges recorded: 13 in 2 plan sessions, 1 in none'), 'the folded history counts every merge and session, and "Other" is not a plan session');
+    // The line's words with one plan session, with none, and with nothing under "Other".
+    const line = (sessions) => { stage.setHistory({ ok: true, total: sessions.reduce((t, s) => t + s.count, 0), sessionCount: sessions.length, sessions }); return byId(host, 'makoRightHistory').children[0].textContent; };
+    const [s62, none] = [Object.assign({}, hist.sessions[0], { count: 10 }), hist.sessions[1]];
+    eq([line([s62]), line([s62, none]), line([none])], ['10 merges recorded, in 1 plan session', '11 merges recorded: 10 in 1 plan session, 1 in none', '1 merge recorded, in no plan session'], 'the count names only real plan sessions');
+    stage.setHistory(hist);
+    hb = byId(host, 'makoRightHistory');
+    eq([byId(host, 'makoRightHistoryList'), byId(host, 'makoHistoryMore').getAttribute('aria-expanded')], [null, 'false'], 'and is folded at first');
+    byId(host, 'makoHistoryMore').click();
+    let rows = byId(host, 'makoRightHistoryList').children;
+    eq(rows.map((r) => r.attrs['data-session'] || r.textContent), ['S62', 'other', 'and 1 older sessions'], 'opened, it lists the sessions newest first, and names the ones not sent');
+    assert(rows[0].textContent.startsWith('S62 · 12 merges · last ') && rows[1].textContent.startsWith('Other (no plan session) · 1 merge · last '), 'each session line says its count and its newest merge');
+    rows[0].children[0].click();
+    let inner = byId(host, 'makoRightHistorySession');
+    eq([inner.children.length, inner.children[0].textContent.startsWith('#900 S62: part 0'), inner.children[10].textContent], [11, true, 'and 2 older'], 'a session opens to its newest merges and counts the older ones');
+    byId(host, 'makoRightHistoryList').children[1].children[0].click();
+    inner = byId(host, 'makoRightHistorySession');
+    eq([inner.children.length, inner.children[0].textContent.startsWith('#880 (title not known)')], [1, true], 'opening another session closes the first');
+    stage.setRight(rightData);
+    const again = JSON.parse(JSON.stringify(hist)); again.total = 15; again.sessions[1].count = 2;
+    stage.setHistory(again);
+    eq([byId(host, 'makoHistoryMore').getAttribute('aria-expanded'), !!byId(host, 'makoRightHistorySession')], ['true', true], 'a later read keeps the history open where Blue left it');
+    // Merges with no title: how many, and whether Mako is still asking GitHub (brain-right.js fillTitles).
+    const said = (titles) => { stage.setHistory(Object.assign({}, again, { titles })); const p = byId(host, 'makoHistoryTitles'); return p && p.textContent; };
+    eq(said({ missing: 196, state: 'asking' }), '196 merges have no title here yet: Mako is asking GitHub.', 'missing titles are counted while Mako asks for them');
+    eq(said({ missing: 1, state: 'failed', reason: 'rate-limited' }), '1 merge has no title here yet: GitHub could not be read (rate-limited). Mako tries again within the hour.', 'a failure is named');
+    eq(said({ missing: 2, state: 'none' }), "2 merges have no title: GitHub's list has none for them.", 'and so is a listing without them');
+    eq(said({ missing: 0, state: 'done' }), null, 'with every title known there is no line');
+    eq([stage.setHistory(Object.assign({}, again, { titles: { missing: -1, state: 'asking' } })), stage.setHistory(Object.assign({}, again, { titles: { missing: 1, state: 'maybe' } }))], [false, false], 'a malformed count or state is refused');
+    stage.setHistory(again);
+    eq(stage.setHistory({ ok: false, reason: 'merge-history-invalid', total: 0, sessions: [] }), true, 'a history the store could not give is a valid answer');
+    assert(byId(host, 'makoRightHistory').textContent.includes('could not be read (merge-history-invalid)'), 'and is named as an error, not shown as empty');
+    stage.setHistory({ ok: false, total: 0, sessions: [] });
+    assert(byId(host, 'makoRightHistory').textContent.includes('could not be read (history-not-read)'), 'a failure with no reason still says it failed');
+    stage.setHistory({ ok: true, total: 0, sessionCount: 0, sessions: [] });
+    assert(byId(host, 'makoRightHistory').textContent.includes('No merges recorded yet.'), 'an empty store says so');
+    // The renderer's caps are main's (brain-right.js), and an answer right at them is taken.
+    const R = require('../brain-right');
+    const { MAX_RECORDS: MAX_MERGES } = require('../merge-history');
+    eq(stage.historyCaps(), { sessions: R.HISTORY_SESSIONS, merges: MAX_MERGES }, 'the renderer\'s history caps equal brain-right.js\'s and the store\'s');
+    const atCap = (sessions, per) => ({ ok: true, total: sessions * per, sessionCount: sessions, sessions: Array.from({ length: sessions }, (_, i) => ({ id: `S${i}`, count: per, lastMergedAt: iso(1), merges: Array.from({ length: per }, (_, j) => ({ number: i * 10000 + j + 1, title: 't', mergedAt: iso(1) })) })) });
+    eq([stage.setHistory(atCap(R.HISTORY_SESSIONS, 16)), stage.setHistory(atCap(1, MAX_MERGES))], [true, true], 'a history at either cap is taken');
+    const one = { id: 'S1', count: 1, lastMergedAt: iso(1), merges: [] };
+    for (const [label, bad] of [
+      ['one session over the cap', atCap(R.HISTORY_SESSIONS + 1, 1)],
+      ['one merge over the store\'s cap', atCap(1, MAX_MERGES + 1)],
+      ['more merges than the store holds, over several sessions', atCap(2, MAX_MERGES / 2 + 1)],
+      ['a session with no id', { ok: true, total: 1, sessions: [{ count: 1, lastMergedAt: iso(1), merges: [] }] }],
+      ['a session with no merges counted', { ok: true, total: 1, sessions: [Object.assign({}, one, { count: 0 })] }],
+      ['a session with no newest time', { ok: true, total: 1, sessions: [Object.assign({}, one, { lastMergedAt: 5 })] }],
+      ['more merges than the session counts', { ok: true, total: 1, sessions: [Object.assign({}, one, { merges: [{ number: 1, title: 'a', mergedAt: iso(1) }, { number: 2, title: 'b', mergedAt: iso(1) }] })] }],
+      ['a sessionCount below the sessions sent', { ok: true, total: 1, sessionCount: 0, sessions: [one] }],
+      ['a negative total', { ok: true, total: -1, sessions: [] }],
+      ['an ok that is not true or false', { ok: 'yes', total: 0, sessions: [] }],
+      ['a merge with no number', { ok: true, total: 1, sessions: [Object.assign({}, one, { merges: [{ title: 'a', mergedAt: iso(1) }] })] }],
+      ['an empty title', { ok: true, total: 1, sessions: [Object.assign({}, one, { merges: [{ number: 1, title: '', mergedAt: iso(1) }] })] }],
+    ]) {
+      eq(stage.setHistory(bad), false, `${label} is refused`);
+    }
+    assert(byId(host, 'makoRightHistory').textContent.includes('could not be read (history-malformed)'), 'and a refused history is shown as an error');
+    eq(stage.setHistory(undefined), true, 'an answer with no history is valid');
+    assert(byId(host, 'makoRightHistory').textContent.includes('Merged-work history: not read yet.'), 'and shows it as not read yet');
+
     // Ctrl+F finds a node and focuses it.
     eq(stage.find('store'), ['pty2'], 'Ctrl+F finds a node by title');
     eq(stage.state().focusId, 'pty2', 'and puts it in focus');
@@ -1051,7 +1123,7 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
   // page drops focus to nothing.
   const fdoc = { activeElement: null };
   class FNode extends Node {
-    focus() { super.focus(); fdoc.activeElement = this; }
+    focus(opts) { super.focus(); fdoc.activeElement = this; fdoc.focusOpts = opts; }
     removeChild(c) {
       const a = fdoc.activeElement;
       if (a && (a === c || c.all((n) => n === a).length)) fdoc.activeElement = null;
@@ -1081,6 +1153,7 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
   node.focus();
   push();
   assert(nodeOf('pty3') !== node && fdoc.activeElement === nodeOf('pty3'), 'a focused task node: the refresh rebuilds it and focus moves to the new node');
+  assert(!!fdoc.focusOpts && fdoc.focusOpts.preventScroll === true, 'and moving it scrolls nothing under Blue');
 
   cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-2')[0].focus();
   push();
@@ -1092,6 +1165,16 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
   push();
   assert(fdoc.activeElement === side(), 'a focused "Waiting on you" item: focus stays on that item, not the node with the same task');
 
+  // #1050: the panel scrolls by itself, so a card opens at its top, not at the scroll Right now had.
+  const panel = () => byId(host, 'makoBrainRight');
+  panel().scrollTop = 300;
+  nodeOf('pty2').click();
+  eq(panel().scrollTop, 0, 'a card opens at its top, however far Right now was scrolled');
+  panel().scrollTop = 50;
+  push();
+  eq(panel().scrollTop, 50, 'a refresh keeps the open card\'s scroll');
+  panel().all((n) => n.attrs['data-action'] === 'backToRightNow')[0].click();
+  eq(panel().scrollTop, 300, 'and Right now comes back where Blue left it');
   nodeOf('pty2').click();
   const answers = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'answer');
   eq(answers().length, 3, 'the In-focus card for the question has its three answers');
@@ -1184,6 +1267,78 @@ process.stdout.write('\nDOM: the right panel\'s Category state, after a "group b
   stage.update(Object.values(live));
   assert(byId(host, 'makoCategory') === null && byId(host, 'makoRightNow') !== null, '8 tasks or fewer: no groups, so Right now');
   eq(opened, [], 'nothing opened a pane by itself');
+}
+
+process.stdout.write('\nIssue #878: Ctrl+F finds merges in the merged-work history (findMerges)\n');
+{
+  const iso = (days) => new Date(NOW - days * 86400000).toISOString();
+  const hist = { ok: true, total: 15, sessionCount: 2, sessions: [
+    { id: 'S62', count: 12, lastMergedAt: iso(1), merges: [
+      { number: 1050, title: 'S62: the brain tab shows the merged-work history', mergedAt: iso(1) },
+      { number: 123, title: 'S62: the store keeps each merge once', mergedAt: iso(2) },
+    ] },
+    { id: 'other', count: 3, lastMergedAt: iso(3), merges: [
+      { number: 12, title: 'Fix the harbour report', mergedAt: iso(3) },
+      { number: 1234, title: null, mergedAt: iso(4) },
+    ] },
+  ] };
+  const ids = (hits) => hits.map((m) => `${m.session}#${m.number}`);
+  eq(ids(B.findMerges(hist, 'merged-work')), ['S62#1050'], 'a word of a title finds that merge');
+  eq(ids(B.findMerges(hist, 'S62')), ['S62#1050', 'S62#123'], 'a plan session\'s name finds its merges, newest first');
+  eq(ids(B.findMerges(hist, '#12')), ['other#12'], '#12 finds PR 12 only, never #123 or #1234');
+  eq(ids(B.findMerges(hist, '1234')), ['other#1234'], 'a number alone finds that PR, a merge with no known title included');
+  eq(ids(B.findMerges(hist, 'store once')), ['S62#123'], 'every word must match');
+  eq(ids(B.findMerges(hist, 'HARBOUR')), ['other#12'], 'case does not matter');
+  eq(B.findMerges(hist, '   '), [], 'an empty query finds nothing');
+  eq(B.findMerges({ ok: false, reason: 'merge-history-invalid', total: 0, sessions: [] }, 'S62'), [], 'a history that could not be read finds nothing');
+  eq(B.findMerges(null, 'S62'), [], 'nor does one not read yet');
+  assert(/could not be searched \(merge-history-invalid\)/.test(B.mergeFindWords({ ok: false, reason: 'merge-history-invalid', total: 0, sessions: [] }, [], 0)), 'the find line names a history it could not search, never "no merge"');
+  assert(/history here is not complete, so an older one may be missing/.test(B.mergeFindWords(hist, [], 0)), 'with no merge found in a cut history, the line says an older one may be missing');
+  const whole = { ok: true, total: 1, sessionCount: 1, sessions: [{ id: 'S62', count: 1, lastMergedAt: iso(1), merges: [{ number: 5, title: 'x', mergedAt: iso(1) }] }] };
+  eq(B.mergeFindWords(whole, [], 0), '', 'in a whole history, no match needs no such warning');
+
+  // In the running stage: a query no task matches opens the history at the merge it found.
+  const host = new Node('div');
+  const live = { pty1: pane('pty1', 'running', { title: 'Write the harbour report' }) };
+  const stage = B.createBrainStage({ doc, host, now: () => NOW, inFocus: F, readPane: (id) => live[id] || null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+  stage.update(Object.values(live));
+  const status = () => byId(host, 'makoStageFindStatus').textContent;
+  eq(stage.find('store'), [], 'no task matches "store" before the history is read');
+  eq(status(), 'No task matches. The merged-work history is not read yet.', 'and the line says the history was not searched');
+  stage.setHistory(hist);
+  eq(status(), 'No task matches. 1 merge found in the merged-work history; showing #123 S62: the store keeps each merge once (S62).', 'once the history is read, the line follows without a new keystroke');
+  eq(stage.find('store'), [], 'typing again still finds no task');
+  eq(byId(host, 'makoHistoryMore').getAttribute('aria-expanded'), 'true', 'the history opens');
+  const inner = byId(host, 'makoRightHistorySession');
+  assert(inner && inner.parentNode && inner.parentNode.attrs['data-session'] === 'S62', 'at the plan session that holds the merge');
+  const marked = inner.children.filter((n) => n.attrs['data-find-hit'] === 'true').map((n) => n.attrs['data-pr']);
+  eq(marked, ['123'], 'and only the found merge is marked');
+  eq(stage.findMergeHits(), ['S62#123'], 'the stage keeps the merge it found');
+  // Every merge can be reached: a long session opens step by step, and find goes straight to an old one.
+  const long = { ok: true, total: 120, sessionCount: 1, sessions: [{ id: 'other', count: 120, lastMergedAt: iso(0), merges: Array.from({ length: 120 }, (_, i) => ({ number: 2000 - i, title: i === 90 ? 'Fix the lighthouse' : `Merge ${i}`, mergedAt: iso(i * 4) })) }] };
+  stage.setHistory(long);
+  const lines = () => byId(host, 'makoRightHistorySession').children.filter((n) => n.attrs['data-pr']);
+  const older = () => byId(host, 'makoHistoryOlder');
+  byId(host, 'makoRightHistoryList').children[0].children[0].click();
+  eq([lines().length, older().textContent], [10, 'Show 50 older (110 left)'], 'a long session shows its newest 10 and offers the older ones');
+  older().click();
+  eq([lines().length, older().textContent], [60, 'Show 50 older (60 left)'], 'each click shows 50 more');
+  older().click(); older().click();
+  eq([lines().length, older()], [120, null], 'down to the very first merge');
+  const day = (n) => lines()[n].textContent.split(' · ').pop();
+  const far = new Date(iso(119 * 4));
+  assert(/^\w{3} \d+ \w{3}$/.test(day(0)) && day(119).endsWith(` ${far.getFullYear()}`), `a date has its month, and its year when that isn't this one (got ${day(0)} and ${day(119)})`);
+  stage.find('lighthouse');
+  eq([lines().length, lines()[90].attrs['data-find-hit']], [91, 'true'], 'Ctrl+F shows the list down to an old merge and marks it');
+  stage.setHistory(hist);
+  // A query that finds a task and a merge: the task keeps the focus; the line counts the merge.
+  eq(stage.find('harbour'), ['pty1'], 'a task match comes first');
+  eq(status(), '1 found; showing Write the harbour report; also 1 merge in the merged-work history.', 'and the line also counts the merge');
+  eq(stage.state().focusId, 'pty1', 'the focus goes to the task, not the history');
+  stage.find('');
+  eq([status(), stage.findMergeHits()], ['', []], 'clearing the box clears the merge marks too');
+  eq(stage.find('#999'), [], 'a PR no one merged');
+  assert(/^No task matches\. No merge matches either/.test(status()), 'says no merge matched, and that the history here is cut');
 }
 
 process.stdout.write('\nDOM: an In-focus answer acts only on Blue\'s own click (#716, #714)\n');

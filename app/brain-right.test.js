@@ -9,7 +9,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createBrainRight, stripFrontMatter, BRIEF_HEAD, BRIEF_REST, GIT_EVERY_MS, GITHUB_EVERY_MS } = require('./brain-right');
+const { createBrainRight, stripFrontMatter, BRIEF_HEAD, BRIEF_REST, GIT_EVERY_MS, GITHUB_EVERY_MS, HISTORY_SESSIONS } = require('./brain-right');
 const { createMergeHistoryStore, FILENAME } = require('./merge-history');
 
 let passed = 0, failed = 0;
@@ -481,6 +481,123 @@ function make(over) {
     eq([out.merges.sources.git.ok, m.store.list().records.length], [true, 1200], '1,200 merges are all recorded');
     eq(out.merges.total, 7 * 24 + 1, 'and the panel counts only the week\'s (one an hour, both ends counted)');
     assert(ms < 5000, `in one read of ${ms} ms (under 5 s)`);
+  }
+
+  section('the merged-work history: S62\'s tree, by plan session (issue #878)');
+  {
+    // Every recorded merge of this repository, older than a week too, grouped by session, newest first.
+    const store = createMergeHistoryStore({ userDataDir: freshDir() });
+    store.recordMerges([
+      { repo: REPO, number: 600, mergeSha: sha('a'), mergedAt: new Date(NOW - 40 * DAY).toISOString(), title: 'S62: the store', branch: null },
+      { repo: REPO, number: 601, mergeSha: sha('b'), mergedAt: new Date(NOW - 2 * DAY).toISOString(), title: 'S62: the tree', branch: null },
+      { repo: REPO, number: 602, mergeSha: sha('c'), mergedAt: new Date(NOW - 10 * DAY).toISOString(), title: 'Fix #9: a typo', branch: null },
+      { repo: 'someone/else', number: 603, mergeSha: sha('d'), mergedAt: new Date(NOW - DAY).toISOString(), title: 'S01: theirs', branch: null },
+    ]);
+    const h = (await make({ store }).r.read()).history;
+    eq([h.ok, h.total, h.sessionCount], [true, 3, 2], 'all three of this repository\'s merges are counted, old ones included, and the other repository\'s is left out');
+    eq(h.sessions.map((s) => [s.id, s.count]), [['S62', 2], ['other', 1]], 'sessions come newest first, a title with no "Sxx:" under "other"');
+    eq(h.sessions[0].merges.map((m) => m.number), [601, 600], 'and each session\'s merges newest first');
+    eq(h.sessions[0].lastMergedAt, new Date(NOW - 2 * DAY).toISOString(), 'a session says when its newest merge was');
+  }
+  {
+    // At real size: every merge of a session is sent, the sessions are cut, and the counts cover everything.
+    const store = createMergeHistoryStore({ userDataDir: freshDir() });
+    const many = [];
+    for (let i = 0; i < HISTORY_SESSIONS + 5; i++) many.push({ repo: REPO, number: 1000 + i, mergeSha: (1000 + i).toString(16).padStart(40, 'e'), mergedAt: new Date(NOW - (i + 1) * 60000).toISOString(), title: `S${100 + i}: row`, branch: null });
+    for (let i = 0; i < 260; i++) many.push({ repo: REPO, number: 2000 + i, mergeSha: (2000 + i).toString(16).padStart(40, 'f'), mergedAt: new Date(NOW - i * 1000).toISOString(), title: 'S62: part', branch: null });
+    store.recordMerges(many);
+    const h = (await make({ store }).r.read()).history;
+    eq([h.total, h.sessionCount, h.sessions.length], [many.length, HISTORY_SESSIONS + 6, HISTORY_SESSIONS], 'every merge and session is counted, at most HISTORY_SESSIONS sessions are sent');
+    const s62 = (await make({ store }).r.read()).history.sessions.find((s) => s.id === 'S62');
+    eq([s62 && s62.count, s62 && s62.merges.length, s62 && s62.merges[259].number], [260, 260, 2259], 'a long session sends every merge, the oldest last');
+  }
+  {
+    // A damaged store or one that throws is named in the history too, never shown as empty.
+    const dir = freshDir();
+    fs.writeFileSync(path.join(dir, FILENAME), '{ not json');
+    const h = (await make({ store: createMergeHistoryStore({ userDataDir: dir }) }).r.read()).history;
+    eq([h.ok, h.total, h.sessions], [false, 0, []], 'a damaged store gives no history');
+    assert(typeof h.reason === 'string' && h.reason.startsWith('merge-history-'), 'and names the store\'s reason');
+    const throws = { list: () => { throw Object.assign(new Error('x'), { code: 'EBUSY' }); }, recordMerges: () => ({ ok: true }), recordMerge: () => ({ ok: true }) };
+    const t = (await make({ store: throws }).r.read()).history;
+    eq([t.ok, t.reason], [false, 'store-failed (EBUSY)'], 'a store that throws is named as store-failed');
+    const blank = { list: () => ({ ok: true, records: [{ repo: REPO, number: 7, mergeSha: sha('9'), mergedAt: new Date(NOW - 30 * DAY).toISOString(), title: '\u0007 \u200b', branch: null, session: null }] }), recordMerges: () => ({ ok: true }), recordMerge: () => ({ ok: true }) };
+    eq((await make({ store: blank }).r.read()).history.sessions[0].merges[0].title, null, 'a title of only blanks and control characters is sent as unknown, not as an empty string');
+    const none = (await make({ store: createMergeHistoryStore({ userDataDir: freshDir() }) }).r.read()).history;
+    eq([none.ok, none.total, none.sessions], [true, 0, []], 'an empty store is an empty history, read ok');
+  }
+
+  section('older merges with no title get it from GitHub');
+  {
+    const { TITLE_PAGES } = require('./brain-right');
+    const old = (number, over) => Object.assign({ repo: REPO, number, mergeSha: String(number).padStart(40, '0'), mergedAt: new Date(NOW - 40 * DAY).toISOString(), title: null, branch: null }, over);
+    // GitHub's listing: `count` closed PRs, numbered down from count, 100 to a page. The week's
+    // reading (sort=updated) finds nothing recent.
+    const listing = (count, calls, over = {}) => async (url) => {
+      calls.push(url);
+      const page = Number(/[?&]page=(\d+)/.exec(url)[1]);
+      if (/sort=updated/.test(url)) return { status: 200, ok: true, headers: { get: () => null }, json: async () => [] };
+      if (over.fail && over.fail(page)) throw new TypeError('fetch failed');
+      const body = [];
+      for (let num = count - (page - 1) * 100; num > Math.max(0, count - page * 100); num -= 1) {
+        body.push(Object.assign({ number: num, merged_at: new Date(NOW - 40 * DAY).toISOString(), merge_commit_sha: String(num).padStart(40, '0'), title: `S62: [title] ${num}`, base: { ref: 'main' }, head: { ref: 'x' } }, over.pr ? over.pr(num) : {}));
+      }
+      return { status: 200, ok: true, headers: { get: () => null }, json: async () => body };
+    };
+    const titleCalls = (calls) => calls.filter((u) => /sort=created/.test(u));
+    const storeWith = (...records) => { const s = createMergeHistoryStore({ userDataDir: freshDir() }); const r = s.recordMerges(records); if (!r.ok) throw new Error(r.reason); return s; };
+    const byNumber = (s, num) => s.list().records.find((r) => r.number === num);
+
+    const calls = [];
+    const store = storeWith(old(5), old(205), old(250, { title: 'Kept as it is' }), old(150, { repo: 'someone/else' }));
+    const m = make({ store, fetch: listing(250, calls) });
+    const first = await m.r.read();
+    eq(first.history.titles, { missing: 2, state: 'asking' }, 'the first read answers at once and says how many titles are missing');
+    await m.r.fillTitles();
+    eq([byNumber(store, 5).title, byNumber(store, 5).session], ['S62: title 5', 'S62'], 'an old merge gets its title, cleaned, and with it its plan session');
+    eq(byNumber(store, 205).title, 'S62: title 205', 'on every page');
+    eq([byNumber(store, 250).title, byNumber(store, 150).title], ['Kept as it is', null], 'a merge that has a title, and another repository\'s, are left alone');
+    eq(store.list().records.length, 4, 'and no merge is added');
+    eq(titleCalls(calls).length, 3, 'three pages were read');
+    assert(titleCalls(calls).every((u) => /base=main/.test(u) && /state=closed/.test(u)), 'of closed PRs into main');
+    eq((await m.r.read()).history.titles, { missing: 0, state: 'done' }, 'the next read says none is missing');
+    m.advance(GITHUB_EVERY_MS); await m.r.read(); await m.r.fillTitles();
+    eq(titleCalls(calls).length, 3, 'and GitHub is not asked again');
+
+    // A different merge commit never gives its title; a whole pass that finds none stops asking.
+    const c2 = [];
+    const s2 = storeWith(old(7));
+    const m2 = make({ store: s2, fetch: listing(50, c2, { pr: () => ({ merge_commit_sha: sha('f') }) }) });
+    await m2.r.read(); await m2.r.fillTitles();
+    eq([byNumber(s2, 7).title, (await m2.r.read()).history.titles], [null, { missing: 1, state: 'none' }], 'a PR under another merge commit gives no title, and the panel is told GitHub has none');
+    m2.advance(GITHUB_EVERY_MS); await m2.r.read(); await m2.r.fillTitles();
+    eq(titleCalls(c2).length, 1, 'the same merges are not asked about again');
+    s2.recordMerge(old(8)); m2.advance(GITHUB_EVERY_MS); await m2.r.read(); await m2.r.fillTitles();
+    eq(titleCalls(c2).length, 2, 'until another merge has no title');
+
+    // At most TITLE_PAGES a round, then on from there; a failure is named and tried again.
+    const c3 = [];
+    const s3 = storeWith(old(5));
+    let down = false;
+    const m3 = make({ store: s3, fetch: listing((TITLE_PAGES + 2) * 100, c3, { fail: () => down }) });
+    await m3.r.read(); await m3.r.fillTitles();
+    eq([titleCalls(c3).length, (await m3.r.read()).history.titles.state], [TITLE_PAGES, 'asking'], `one round reads at most ${TITLE_PAGES} pages`);
+    await m3.r.fillTitles();
+    eq(titleCalls(c3).length, TITLE_PAGES, 'and the next waits for the interval');
+    down = true; m3.advance(GITHUB_EVERY_MS); await m3.r.read(); await m3.r.fillTitles();
+    eq((await m3.r.read()).history.titles, { missing: 1, state: 'failed', reason: 'network-error' }, 'a failed round is named with its reason');
+    eq(m3.logs.filter((l) => /titles could not be read/.test(l)).length, 1, 'and logged');
+    down = false; m3.advance(GITHUB_EVERY_MS); await m3.r.read(); await m3.r.fillTitles();
+    eq([byNumber(s3, 5).title, (await m3.r.read()).history.titles.state], ['S62: title 5', 'done'], 'the next round goes on from the page it stopped at and finds it');
+    eq(/[?&]page=(\d+)/.exec(titleCalls(c3)[TITLE_PAGES + 1])[1], String(TITLE_PAGES + 1), 'without starting over');
+
+    // A store that can't be written keeps the title missing, and says so.
+    const s4 = storeWith(old(5));
+    const broken = { list: s4.list, recordMerge: () => ({ ok: false, reason: 'merge-history-write-failed' }), recordMerges: () => ({ ok: false, reason: 'merge-history-write-failed' }) };
+    const m4 = make({ store: broken, fetch: listing(50, []) });
+    await m4.r.read(); await m4.r.fillTitles();
+    const t4 = (await m4.r.read()).history.titles;
+    assert(t4.state === 'failed' && /merge-history-write-failed/.test(t4.reason), 'a title that could not be stored is a named failure');
   }
 
   section('time limits');
