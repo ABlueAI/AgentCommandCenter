@@ -46,6 +46,7 @@
   const STALL_FAILED_TRIES = 5;
   const GROUP_MODES = Object.freeze(['repo', 'kind', 'none']);
   const MAX_PROMPT_LINES = 40;
+  const MAX_DETAIL_CHARS = 2000; // one line of a request on its card; a wide pane's line passes 200
   const MAX_OPTIONS = 6; // the In-focus card shows 6 answers; a longer menu is answered in the pane
 
   // Pane status (pane-status-protocol.js STATES) -> node state. `exited` leaves the stage (it stays
@@ -107,15 +108,17 @@
     for (let i = 0; i < options.length; i++) if (options[i].n !== i + 1) return null;
     const clean = (l) => l.replace(/^[\s│|╭╰─]+|[\s│|╮╯─]+$/g, '');
     let question = '';
+    let questionCut = false;
     let qAt = -1;
     for (let i = start - 1; i >= 0 && i >= start - 6; i--) {
       const t = clean(recent[i]);
-      if (t) { question = str(t, 200); qAt = i; break; }
+      if (t) { question = str(t, MAX_DETAIL_CHARS); questionCut = t.length > MAX_DETAIL_CHARS; qAt = i; break; }
     }
     // What the request is about: the lines above the question, back to the tool's header (Claude
     // Code draws "Bash command" or "● Bash(...)" and then the command). All of it is shown on the
     // card and is part of the signature, so two requests that differ only in their command differ.
-    // `complete` says the header was found and nothing older was dropped.
+    // `complete` says the header was found, nothing older was dropped, the prompt's top isn't cut off
+    // and no line is too long for the card. It can't know of a line screenLines dropped as noise.
     // Every line above the question is read, back to the start of what the app holds for this
     // pane (it forgets a pane's lines each time the pane starts working again), with no stop at a
     // blank line. The TOPMOST header wins, so a command or description line that looks like a
@@ -125,8 +128,13 @@
     for (let i = 0; i < qAt; i++) { const t = clean(recent[i]); if (t) block.push(t); }
     let top = -1;
     for (let k = 0; k < block.length; k++) if (TOOL_HEADER.test(block[k])) { top = k; break; }
-    const complete = top >= 0 && !truncated;
-    const detail = (top >= 0 ? block.slice(top) : block.slice(-12)).map((t) => str(t, 200));
+    // S74, from a real prompt: in a pane too low for it, Claude Code cuts the prompt's top off and
+    // says "↑ 7 more lines" under the menu. The header is then gone, and a line of the command that
+    // reads like one must not stand in for it. A line too long for the card is cut, so it counts too.
+    const topCut = recent.slice(end + 1).some((l) => /^[\s│|]*↑ \d+ more lines?\b/.test(l));
+    const shown = top >= 0 ? block.slice(top) : block.slice(-12);
+    const complete = top >= 0 && !truncated && !topCut && !questionCut && shown.every((t) => t.length <= MAX_DETAIL_CHARS);
+    const detail = shown.map((t) => str(t, MAX_DETAIL_CHARS));
     // Any menu that offers an approving choice ("Yes", "Allow", "Approve", "Proceed" ...) anywhere,
     // or asks "Do you want to ...", is treated as a permission request, whatever else the line above
     // it says (a wrapped question can hide "Do you want to"), so the brain tab never approves
@@ -244,8 +252,8 @@
     if (action === 'deny') return task.prompt.kind === 'permission' ? { ok: true, keys: '\u001b' } : { ok: false, reason: 'not-permission' };
     // Allow once is answered in the pane for now: the pane output Mako reads can miss a line of
     // the command (screenLines drops some lines as screen noise), so the brain tab never
-    // approves a command. allowOnceOption stays for the follow-up that brings it back once the
-    // real prompt layout is checked (BLUE-CHECKLIST.md step 86).
+    // approves a command. allowOnceOption stays for a follow-up; bringing it back is Blue's decision
+    // (issue #320), and needs those dropped lines solved first.
     if (action === 'allowOnce') return { ok: false, reason: 'allow-in-pane' };
     if (action === 'answer') {
       const m = /^opt-([1-9])$/.exec(String(answerId || ''));

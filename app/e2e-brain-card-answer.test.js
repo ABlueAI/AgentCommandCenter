@@ -52,6 +52,11 @@ async function runQuestionMode(home, log, stub) {
     assert(src.includes(`'${label.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`), `it checks "${label}"`);
   }
   assert(src.includes("'brain-card-answer.png'"), 'it takes the picture brain-card-answer.png');
+  // S74: the permission launches. The planted one is worth nothing if the wiped line isn't in the recording.
+  const [whole, cut, planted] = B.PERMISSION_SCENARIOS;
+  assert(B.PERMISSION_SCENARIOS.length === 3 && src.includes('for (const one of [SCENARIO, ...PERMISSION_SCENARIOS])'), 'the three permission launches run after it');
+  assert(whole.bytes.includes("printf 'two' > made-up-two.txt") && !planted.bytes.includes("printf 'two' > made-up-two.txt") && planted.bytes.length === whole.bytes.length, 'the planted one is the same screen with one line of the command wiped');
+  assert([whole, cut, planted].every((x) => !/[@]|scratchpad|mako-record|claude\.ai/i.test(x.bytes)), 'the recordings name no account and no folder of the recording session');
   // The menu the stub draws is one the brain tab's own prompt reader turns into a question card with
   // every choice as an answer (none approves or widens), so the e2e can't pass on a menu it ignores.
   const drawn = ['', B.QUESTION, '', ...B.OPTIONS.map((o, i) => `${i === 0 ? '❯' : ' '} ${i + 1}. ${o}`)];

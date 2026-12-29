@@ -1867,7 +1867,18 @@ Step 81 comes from PR #283.
   - *Done when:* you tell any agent "S66 PC check: OK" or what looked wrong; the agent ticks this
     with the date and your words, and anything wrong becomes a fix PR.
   - *Covered in CI by S74 (PR #423): `three-tab-shell` clicks the tabs (two since #728 hid the aquarium), opens Ctrl K, types "logs" and lands on Logs with Enter, closes it with Esc, switches repo from an emblem, and ticks "Use the old layout", which applies at once and holds after a restart. Not covered: Ctrl Space dictation on a real microphone, and whether it feels cramped. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
-- [ ] **86. PC check of the brain tab's permission card (S18).** **About 5 minutes**, at the first
+- **86. ~~PC check of the brain tab's permission card (S18).~~ Replaced by an automatic test.**
+  *Closed by the PR "S74: the permission card checked against a real Claude Code prompt" (2026-12-28;
+  builder's reading of Blue's words of 2026-12-27, "I want any test that can be automated to be
+  automated through VM/ sandbox or any other option available."; he did not name this step): every
+  PR's Windows e2e job runs `app/e2e/brain-card-answer.js`, which plays the screen a real Claude Code
+  drew into a pane, reads the card and clicks Deny. It is a recording, made on Linux: what Claude Code
+  does with the key is not tested. Not a passed PC check: no agent asks Blue for it. Bringing "Allow
+  once" back stays his decision (issue #320), whatever the old text below says.
+  Only this card check is closed: S18's row (docs/PLAN-1.1.md) still asks for one PC-check session. The
+  design brief (docs/DESIGN-BRIEF-1.1.md section 9) lists it: your look at the stage and its lines
+  (questions 3 and 4 of step 77) and the full-screen frame rate.
+  S18's PR adds that as its own step when the tab is finished.* Was: **about 5 minutes**, at the first
   Tuesday or Friday PC-check evening after the S18 PR (#311) merges. Pull `main` and fully restart
   Mako, then:
   1. Start two Claude panes in the control room. In one, ask for something that needs a permission
