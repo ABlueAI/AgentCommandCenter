@@ -115,6 +115,8 @@ contextBridge.exposeInMainWorld('cc', {
   ptyWrite: (id, data) => ipcRenderer.send('pty-write', { id, data }),
   ptyResize: (id, cols, rows) => ipcRenderer.send('pty-resize', { id, cols, rows }),
   ptyKill: (id) => ipcRenderer.send('pty-kill', id),
+  // The panes a reload left running, with no pane in this page (app/renderer/left-running.js).
+  ptyLeftRunning: () => ipcRenderer.invoke('pty-left-running'),
   onPtyData: (cb) => ipcRenderer.on('pty-data', (_e, p) => cb(p)),
   onPtyExit: (cb) => ipcRenderer.on('pty-exit', (_e, p) => cb(p)),
 
