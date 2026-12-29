@@ -514,6 +514,27 @@ test('the Dockview host gets the reserved pane id before main acknowledges the s
   await tick();
 });
 
+// Issue #1156: main holds a reservation back while it reads Claude Code's version, and the apps pane
+// must open within 3 seconds of Blue's click, so only a pane that starts Claude Code says so.
+test('only a pane that starts Claude Code with apps off asks main to check its version first', async () => {
+  const asked = [];
+  const app = ptyRenderer([], { ptyReserve: async (...args) => { asked.push(args); return { ok: false, error: 'synthetic refusal' }; } });
+  for (const [opts, want] of [
+    ["{ cli: 'claude' }", true],
+    ["{ worktree: '/synthetic/wt', role: 'builder', cli: 'claude' }", true],
+    [`{ cli: 'claude', title: 'Composer', laneRequestId: '${'a'.repeat(32)}' }`, true],
+    ["{ appsPane: { repo: '/synthetic/repo' }, title: 'Apps pane' }", false],
+    ['{}', false],
+    ["{ cli: 'codex' }", false],
+    ["{ cli: 'gemini' }", false],
+    ["{ role: 'video-scout', cli: 'gemini', videoScout: true }", false],
+    ["{ role: 'video-scout', cli: 'claude', claudeVideoScout: true }", false],
+  ]) {
+    await app.run(`openInAppTerminal(${opts})`);
+    assert.deepEqual(asked.pop(), [want], opts);
+  }
+});
+
 test('a refused reservation returns null and never calls onStarted', async () => {
   const starts = [];
   const app = ptyRenderer(starts, { ptyReserve: async () => ({ ok: false, error: 'synthetic refusal' }) });

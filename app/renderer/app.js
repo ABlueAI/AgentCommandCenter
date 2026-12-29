@@ -642,7 +642,9 @@ async function openInAppTerminal(opts = {}) {
     }
   };
   let reservation;
-  try { reservation = await cc.ptyReserve(); }
+  // Issue #1156: only a pane that starts Claude Code with apps off waits for main's version check.
+  const startsClaude = !appsPane && !claudeVideoScout && opts.videoScout !== true && (role !== null || cli === 'claude');
+  try { reservation = await cc.ptyReserve(startsClaude); }
   catch { appendLog('[pty] Pane reservation failed: IPC unavailable\n'); return null; }
   if (reservation?.ok !== true) {
     appendLog(`[pty] Pane reservation refused: ${reservation?.error || 'unexpected response'}\n`);

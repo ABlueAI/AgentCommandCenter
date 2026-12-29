@@ -510,6 +510,7 @@ for (const k of Object.keys(process.env)) if (/^BLUE_HELM_ADMISSION_/i.test(k)) 
 Module._load = function (request) {
   if (request === 'electron') return electronStub();
   if (request === '@lydell/node-pty') return ptyStub;
+  if (request === './claude-switch-check') return require('./test-helpers/new-enough-claude');
   return realLoad.apply(this, arguments);
 };
 
