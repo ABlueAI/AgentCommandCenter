@@ -3626,9 +3626,9 @@ const composerSend = createComposerSend({
   // The pane's only write site is the host's (it is not in `ptys`, so the admission boundary,
   // which writes only to panes in `ptys`, can't reach it, and it is enrolled in no admission budget).
   write: composerPaneHost.write, sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-  getSafePhrase, core: () => composerApp.core(), log: (line) => tlog(line, 'error'),
+  getSafePhrase, core: () => composerApp.core(), log: (line) => tlog(line, 'error'), repos: railRepoNames,
 });
-handleTrustedIpc('composer-send', (text) => composerSend.send(text));
+handleTrustedIpc('composer-send', (text, picks) => composerSend.send(text, picks));
 handleTrustedIpc('composer-pane-status', () => ({ state: composerPane.status().state }));
 
 // ---- S96: THE APPS PANE ----------------------------------------------------------------------

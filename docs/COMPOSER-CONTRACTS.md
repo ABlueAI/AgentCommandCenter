@@ -596,6 +596,13 @@ pane's turn state is known (part (f)); until then a tainted turn's Tier 2 start 
 click on the plan card. A failed write or Enter marks nothing; a mark that fails
 is said with the send. What the pane answers is drawn in part (f).
 
+What Blue picked under Repo, Tier and Model (S81; `renderer/message-choices.js`) goes along as
+`{ repo, tier, model }`. Main checks each pick (`composer/message-picks.js`: a repository on the rail,
+tier 1 to 3, a model the model rule allows), refuses the message by name (`bad_pick`) on any other,
+and adds one line under his words, in the pane and in the record alike. The safe-phrase check reads
+his words alone, before that line joins them, so a pick can't hide a phrase typed over two lines. A
+pick approves nothing: the dispatch core's tier, path and model checks are unchanged.
+
 ## The stand-in server
 
 `node app/composer/stand-in-server.js` runs a mock dispatch server over stdio, so S81's brain tab

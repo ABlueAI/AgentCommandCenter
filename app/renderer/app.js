@@ -1973,6 +1973,7 @@ function startShell(settings) {
 // answer goes back through `cc.ptyWrite`, main's one `pty-write` chokepoint, and brain-stage.js only
 // ever produces a digit the menu offered or Esc.
 let brainStage = null;
+let messageChoices = null; // S81: the message box's Repo, Tier and Model lists (message-choices.js)
 const brainStatus = new Map(); // paneId -> { state, since }
 // The latest usage figures (S11's usage read), kept by the control room's stall watch on its
 // 30-second read below, so a pane stopped by its usage window shows "Waiting for reset at hh:mm"
@@ -2530,13 +2531,20 @@ function startBrainStage() {
         savePreference('uiSharkView', view, 'the stage view');
       },
       // S80 part 2c (b): Send to the Composer pane, checked in main (composer/composer-send.js).
-      sendToComposer: (text) => cc.composerSend(text),
+      sendToComposer: (text) => (messageChoices ? messageChoices.send(text, (t, picks) => cc.composerSend(t, picks)) : cc.composerSend(text)),
     });
   } catch (e) {
     brainStage = null;
     appendLog(`[brain] REFUSED: the brain tab did not start (${refusalKind(e, 'start-failed')}); your agents are in the control room\n`);
     return;
   }
+  // S81: the box's Repo, Tier and Model lists (message-choices.js), usable while Send is.
+  try {
+    messageChoices = window.ccMessageChoices.attach({ doc: document, box: document.getElementById('makoMessageBox'), log: (line) => appendLog(line),
+      repos: () => Array.from($('#repoSelect').options).filter((o) => o.value).map((o) => o.value.split(/[\\/]/).filter(Boolean).pop()) });
+    if (!messageChoices) appendLog('[brain] REFUSED: the message box has no row for Repo, Tier and Model; they stay on auto\n');
+  } catch (e) { appendLog(`[brain] REFUSED: Repo, Tier and Model could not be drawn (${refusalKind(e, 'start-failed')}); they stay on auto\n`); }
+  const showComposerState = (s) => { brainStage.setComposerState(s); if (messageChoices) messageChoices.setRunning(s === 'running'); };
   // S80 part 2c (b): Send is enabled only while the Composer pane runs (off by default); read at
   // mount, and at focus and every 2 s while Blue is in the box (brain-stage.js watchWhileFocused),
   // so a pane that starts, restarts or stops while he types is seen. A failed read is logged once
@@ -2544,12 +2552,12 @@ function startBrainStage() {
   let composerReadFailure = null;
   const readComposerState = () => {
     if (!brainStage || typeof cc.composerPaneStatus !== 'function') return;
-    cc.composerPaneStatus().then((st) => { composerReadFailure = null; if (brainStage) brainStage.setComposerState(st && st.state); },
+    cc.composerPaneStatus().then((st) => { composerReadFailure = null; if (brainStage) showComposerState(st && st.state); },
       (e) => {
         const kind = refusalKind(e, 'read-failed');
         if (composerReadFailure !== kind) appendLog(`[brain] the Composer pane's state could not be read (${kind}); Send stays off\n`);
         composerReadFailure = kind;
-        if (brainStage) brainStage.setComposerState('unknown');
+        if (brainStage) showComposerState('unknown');
       });
   };
   readComposerState();

@@ -2,7 +2,7 @@
 
 // S80 part 2c (b): Send, the one path from the brain tab's message box to the Composer pane.
 //
-//   send(text)   checks Blue's message, refuses the safe phrase (safe-phrase.js checkOutgoingText),
+//   send(text, picks)   checks Blue's message, refuses the safe phrase (safe-phrase.js checkOutgoingText),
 //                types it into the running Composer pane as one bracketed paste, then Enter, and then
 //                marks it as Blue's in the dispatch core (core.noteBlueMessage: a `message` record
 //                from Blue in the Composer's event log; S77's taint is left as it is, since the
@@ -15,6 +15,8 @@
 //
 // Order: the words reach the pane first and are marked as Blue's after, so a write that fails
 // never records words the Composer never got. One send at a time.
+
+const { pickLine } = require('./message-picks');
 
 const MAX_CHARS = 8000; // contracts.js `message` record: Text(8000)
 // Nothing typed may end the bracketed paste (ESC [ 2 0 1 ~), press Enter or send another key: the
@@ -32,6 +34,7 @@ const REASONS = Object.freeze({
   too_long: `A message to the Composer is at most ${MAX_CHARS} characters`,
   control_characters: 'The message holds a control character, so it was not sent',
   busy: 'The last message is still being sent',
+  bad_pick: 'A pick under Repo, Tier or Model can\'t be used',
   phrase_in_talk_box: 'That looks like the safe phrase, so it was not sent to Mako. The phrase is typed only in the app\'s own phrase box.',
   phrase_check_failed: 'The safe-phrase check could not run, so the message was held',
   phrase_check_capped: 'The message is too long for the safe-phrase check to read in full, so it was held',
@@ -50,10 +53,11 @@ const OFF_STATES = new Set(['missing', 'changed', 'unreadable', 'unavailable']);
  *   getSafePhrase()          main's safe phrase (may throw when it could not be opened)
  *   core()                   the dispatch core, or null before the Composer is built
  *   log(line)                the app's log; never receives the text
+ *   repos()                  the repository names on the rail (only read when Blue picked one)
  */
 function createComposerSend(deps) {
   const d = deps || {};
-  for (const k of ['paneId', 'write', 'sleep', 'getSafePhrase', 'core', 'log']) {
+  for (const k of ['paneId', 'write', 'sleep', 'getSafePhrase', 'core', 'log', 'repos']) {
     if (typeof d[k] !== 'function') throw new TypeError(`composer-send: ${k} is required`);
   }
   const log = (line) => { try { d.log(line); } catch { /* the answer still says it */ } };
@@ -91,12 +95,18 @@ function createComposerSend(deps) {
     return { notice: `The safe-phrase check is off (${res.reason || res.state || 'no reason'}), so this message was not checked for it.` };
   }
 
-  async function send(text) {
+  // picks: what Blue chose on the box's chips, { repo, tier, model } (message-picks.js); optional.
+  async function send(text, picks) {
     if (typeof text !== 'string') return refuse('empty');
     const msg = text.replace(/\r\n?/g, '\n');
     if (!msg.trim()) return refuse('empty');
     if (msg.length > MAX_CHARS) return refuse('too_long');
     if (CONTROL.test(msg)) return refuse('control_characters');
+    const pick = pickLine(picks, d);
+    if (!pick.ok) return refuse('bad_pick', pick.detail);
+    // The safe-phrase check below reads Blue's words alone; the picks' line joins them after it.
+    const full = pick.line ? `${msg}\n\n${pick.line}` : msg;
+    if (full.length > MAX_CHARS) return refuse('too_long', 'your picks count too');
     const id = d.paneId();
     if (!id) return refuse('composer_off');
     if (leftoverIn === id) return refuse('leftover_text');
@@ -107,7 +117,7 @@ function createComposerSend(deps) {
       if (phrase.refusal) return phrase.refusal;
       if (d.paneId() !== id) return refuse('pane_changed');
       let wrote = false;
-      try { wrote = d.write(id, `${PASTE_START}${msg}${PASTE_END}`) === true; } catch (e) {
+      try { wrote = d.write(id, `${PASTE_START}${full}${PASTE_END}`) === true; } catch (e) {
         return refuse('write_failed', (e && e.code) || 'error');
       }
       if (!wrote) return refuse('write_failed', 'the pane has ended');
@@ -125,7 +135,7 @@ function createComposerSend(deps) {
       let why = null;
       if (!core || typeof core.noteBlueMessage !== 'function') why = 'the Composer is not built';
       else {
-        try { why = core.noteBlueMessage(id, msg); } catch (e) { why = (e && e.message) || 'error'; }
+        try { why = core.noteBlueMessage(id, full); } catch (e) { why = (e && e.message) || 'error'; }
       }
       if (why) {
         log(`[composer] Blue's message reached the Composer pane but was not marked as his: ${why}`);

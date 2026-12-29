@@ -92,7 +92,7 @@ contextBridge.exposeInMainWorld('cc', {
   // S80 part 2, step 5: LLM Guard's "Try again" button and its warning's state; no arguments.
   // S80 part 2c (b): Blue's message to the Composer pane (checked in main: composer/composer-send.js),
   // and whether that pane is running, so the brain tab enables Send only then.
-  composerSend: (text) => ipcRenderer.invoke('composer-send', typeof text === 'string' ? text : ''),
+  composerSend: (text, picks) => ipcRenderer.invoke('composer-send', typeof text === 'string' ? text : '', picks),
   composerPaneStatus: () => ipcRenderer.invoke('composer-pane-status'),
   composerDetectorRetry: () => ipcRenderer.invoke('composer-detector-retry'),
   composerDetectorStatus: () => ipcRenderer.invoke('composer-detector-status'),

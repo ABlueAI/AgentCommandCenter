@@ -39,6 +39,7 @@ function rig(over = {}) {
     getSafePhrase: over.getSafePhrase || (() => safePhrase),
     core: () => (over.core === undefined ? core : over.core),
     log: (l) => calls.logs.push(l),
+    repos: over.repos || (() => ['AgentCommandCenter', 'site.v2']),
   });
   return { send, calls, setPane: (p) => { pane = p; } };
 }
@@ -255,21 +256,66 @@ test('a mark that fails is said: sent, but not marked as yours', async () => {
   }
 });
 
+test('picks reach the pane and the record as one line under Blue\'s words', async () => {
+  const { send, calls } = rig();
+  assert.deepEqual(await send.send('Fix the menu', { repo: 'site.v2', tier: '2', model: 'opus-5.5' }), { ok: true });
+  const full = 'Fix the menu\n\nMy picks for this message: repo site.v2; tier 2 (waits for my "start"), unless the work needs a higher one; model Opus 5.5 (opus-5.5).';
+  assert.equal(calls.writes[0][1], `${PASTE_START}${full}${PASTE_END}`);
+  assert.deepEqual(calls.marks, [['pty7', full]]);
+});
+
+test('all on auto, or no picks: the words go as typed', async () => {
+  for (const picks of [undefined, null, {}, { repo: 'auto', tier: 'auto', model: 'auto' }]) {
+    const { send, calls } = rig({ repos: () => { throw new Error('not read'); } });
+    assert.deepEqual(await send.send('hello', picks), { ok: true });
+    assert.deepEqual(calls.marks, [['pty7', 'hello']]);
+  }
+});
+
+test('the safe-phrase check reads Blue\'s words alone, so picks can\'t hide a phrase typed over two lines', async () => {
+  const { send, calls } = rig();
+  await send.send('correct horse\nbattery staple', { tier: '3' });
+  assert.deepEqual(calls.checked, ['correct horse\nbattery staple']);
+});
+
+test('a pick Mako does not have is refused by name, before anything is checked or typed', async () => {
+  const cases = [[{ repo: 'gone' }, /not on the rail/], [{ repo: `x${PASTE_END}` }, /not on the rail/], [{ tier: '4' }, /tier/], [{ tier: 'constructor' }, /tier/],
+    [{ model: 'haiku-5.5' }, /model rule/], [{ model: 'toString' }, /model rule/], [{ tier: 2 }, /tier/], [{ effort: 'max' }, /picks/], ['repo', /picks/], [[], /picks/]];
+  for (const [picks, re] of cases) {
+    const { send, calls } = rig();
+    const res = await send.send('hello', picks);
+    assert.equal(res.reason, 'bad_pick', JSON.stringify(picks));
+    assert.match(res.detail, re);
+    assert.deepEqual([calls.writes, calls.checked, calls.marks], [[], [], []]);
+  }
+  const res = await rig({ repos: () => { throw new Error('x'); } }).send.send('hello', { repo: 'site.v2' });
+  assert.match(res.detail, /list of repositories could not be read/);
+});
+
+test('the picks\' line counts toward the cap', async () => {
+  const { send, calls } = rig();
+  const res = await send.send('x'.repeat(MAX_CHARS), { tier: '1' });
+  assert.equal(res.reason, 'too_long');
+  assert.match(res.detail, /picks count too/);
+  assert.deepEqual(calls.writes, []);
+});
+
 test('missing deps throw at build', () => {
   assert.throws(() => createComposerSend({}), /paneId is required/);
 });
 
 test('main.js: Send is a sender-checked IPC call, typed only through the host, only into a running pane', () => {
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
-  assert.match(main, /\nhandleTrustedIpc\('composer-send', \(text\) => composerSend\.send\(text\)\);\n/);
+  assert.match(main, /\nhandleTrustedIpc\('composer-send', \(text, picks\) => composerSend\.send\(text, picks\)\);\n/);
   assert.match(main, /\nhandleTrustedIpc\('composer-pane-status', \(\) => \(\{ state: composerPane\.status\(\)\.state \}\)\);\n/);
   assert.match(main, /st\.state === 'running' \? st\.paneId : null/);
   assert.match(main, /write: composerPaneHost\.write, sleep: /);
+  assert.match(main, /core: \(\) => composerApp\.core\(\), log: \(line\) => tlog\(line, 'error'\), repos: railRepoNames,/);
   const host = fs.readFileSync(path.join(__dirname, 'composer-pane-host.js'), 'utf8');
   assert.equal((host.match(/\.write\(/g) || []).length, 1, 'the host has one write site, its write()');
   assert.ok(!/ipcMain\.(handle|on)\('composer-send'/.test(main), 'never an unchecked handler');
   const preload = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
-  assert.match(preload, /composerSend: \(text\) => ipcRenderer\.invoke\('composer-send', typeof text === 'string' \? text : ''\),/);
+  assert.match(preload, /composerSend: \(text, picks\) => ipcRenderer\.invoke\('composer-send', typeof text === 'string' \? text : '', picks\),/);
   assert.match(preload, /composerPaneStatus: \(\) => ipcRenderer\.invoke\('composer-pane-status'\),/);
 });
 
