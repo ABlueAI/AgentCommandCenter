@@ -521,10 +521,13 @@ function readReport(result) {
   // CLI output can echo media or private account information. Match known failure classes
   // locally, and never forward stderr or arbitrary provider error text to the UI or Logs.
   const diagnostic = `${result.stderr}\n${final?.result ?? ''}\n${JSON.stringify(final?.errors ?? [])}`;
-  if (/not logged in|not authenticated|authentication failed|invalid.*(?:oauth|credentials)|please (?:run \/login|log in)/i.test(diagnostic)) {
+  if (/not logged in|not authenticated|authentication failed|failed to authenticate|invalid.*(?:oauth|credentials)|please (?:run \/login|log in)/i.test(diagnostic)) {
     throw new ScoutError('Claude Code sign-in failed during analysis. Run claude auth login and select Claude.ai.');
   }
-  if (/rate limit|usage limit|hit your limit|out of usage/i.test(diagnostic)) {
+  // Claude Code marks a reached limit with a field of its own, whatever words it uses ("hit your weekly
+  // limit", "hit your org's monthly spend limit"). The words are for a version without that field.
+  if (final?.api_error === 'usage_limit_reached' ||
+      /rate limit|usage limit|(?:hit|reached) your (?!context)(?:[\w.'’-]+ ){0,4}limit|out of (?:extra )?usage/i.test(diagnostic)) {
     throw new ScoutError('Claude Code reported a subscription usage or rate limit.');
   }
   const subtype = typeof final?.subtype === 'string' && /^[a-z_]{1,40}$/.test(final.subtype) ? `, ${final.subtype}` : '';
