@@ -60,6 +60,7 @@ async function fixture(t, opts = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'test-s54-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const calls = [];
+  const versionCalls = []; // apart from `calls`, so those keep their places
   const estimates = [];
   const candidates = opts.candidates ?? [0, 1, 2, 3].map((time) => ({ time, pixels: thumbnail(time) }));
   const isolateEnv = {
@@ -71,6 +72,10 @@ async function fixture(t, opts = {}) {
   let claudeCalls = 0;
   const fixtureLog = () => assert.fail('No helper stop is logged in a run that completes');
   const run = async (exe, args, options) => {
+    if (exe === 'claude' && args.includes('--version')) {
+      versionCalls.push({ exe, args, ...options, callsBefore: calls.length });
+      return opts.versionResult ?? { code: 0, stdout: '2.1.358 (Claude Code)\n', stderr: '' };
+    }
     calls.push({ exe, args, ...options });
     if (exe === 'claude') {
       if (args.includes('auth')) return opts.authResult ?? stdout(opts.auth ?? auth);
@@ -144,8 +149,36 @@ async function fixture(t, opts = {}) {
   });
   const analysisCalls = () => calls.filter(({ exe, args }) => exe === 'claude' && !args.includes('auth'));
   const extractions = () => calls.filter(({ exe, args }) => exe === 'ffmpeg' && args.includes('-frames:v') && !args.includes('-fps_mode'));
-  return { analyze, calls, root, estimates, analysisCalls, extractions, fixtureLog };
+  return { analyze, calls, versionCalls, root, estimates, analysisCalls, extractions, fixtureLog };
 }
+
+test('#1156: the version of the same Claude Code is read first, in the same environment', async (t) => {
+  const { analyze, calls, versionCalls } = await fixture(t);
+  assert.equal(await analyze(), report);
+  assert.equal(versionCalls.length, 1);
+  assert.deepEqual(versionCalls[0].args, ['--version']);
+  assert.equal(versionCalls[0].callsBefore, 0, 'before the sign-in check, the first call with a --settings');
+  assert.deepEqual(versionCalls[0].env, calls[0].env);
+  assert.equal(versionCalls[0].cwd, calls[0].cwd);
+});
+
+test('#1156: a Claude Code that may not keep connected apps off is refused before anything else runs', async (t) => {
+  const answer = (text, code = 0) => ({ code, stdout: text, stderr: '' });
+  for (const [versionResult, reason] of [
+    [answer('2.1.289 (Claude Code)\n'), /^Claude Code 2\.1\.289 is older than 2\.1\.290, .*Nothing was sent to Claude\. Run "claude update" in PowerShell, then start the run again\.$/],
+    [answer('made up'), /couldn't read the installed Claude Code's version \(its answer is not a version\).*Nothing was sent to Claude/],
+    [answer('2.1.358 (Claude Code)\n', 1), /couldn't read the installed Claude Code's version \(it ended with code 1\)/],
+    [{ ...answer(''), stopped: 'timed out' }, /^Claude Code's version check timed out\.$/],
+    [{ ...answer(''), stopped: 'cancelled' }, /cancelled/i],
+    [{ ...answer(''), error: Object.assign(new Error('made up'), { code: 'EACCES' }) }, /could not start/],
+  ]) {
+    const { analyze, calls, estimates, root } = await fixture(t, { versionResult });
+    await assert.rejects(analyze, (error) => error instanceof ScoutError && reason.test(error.message) || assert.fail(error.message));
+    assert.equal(calls.length, 0, String(reason));
+    assert.equal(estimates.length, 0);
+    assert.deepEqual(await fs.readdir(root), [], 'its work folder is removed');
+  }
+});
 
 test('runs both downloader calls with a minimal environment and a dedicated output folder', async (t) => {
   const { analyze, calls, root } = await fixture(t);

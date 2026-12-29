@@ -68,7 +68,7 @@
           }
           let outcome = false;
           let refusal = '';
-          try { outcome = await deps.launchOne(crew.panes[i], (why) => { refusal = typeof why === 'string' ? why.slice(0, 80) : ''; }); }
+          try { outcome = await deps.launchOne(crew.panes[i], (why) => { refusal = typeof why === 'string' ? why.slice(0, 600) : ''; }); }
           catch (error) {
             log(`[crew] ${paneLabel(crew.panes[i], i)} threw: ${(error && error.message) || String(error)}\n`);
             outcome = false;

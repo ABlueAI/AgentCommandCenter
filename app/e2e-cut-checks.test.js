@@ -246,6 +246,8 @@ assert(covered.has(73), 'step 73 has a scenario');
   assert(scout && scout.steps.join() === '73' && typeof scout.skipReason === 'function', 'step 73 is its own Windows-only scenario');
   assert(stub.includes('\\"authMethod\\":\\"claude.ai\\"') && stub.includes('\\"subscriptionType\\":\\"max\\"'),
     'the stub claude reports a Claude.ai subscription, as Video Scout requires');
+  const stubVersion = /args\[0\] == "--version"\)\s*\{\s*Console\.Out\.Write\("([^"]+)"\);/.exec(stub);
+  assert(stubVersion && require('./claude-switch-check').judge(stubVersion[1]).ok, 'the stub claude answers --version with one Video Scout accepts (#1156)');
   const runner = read('app/e2e/cut-checks.js');
   assert(runner.includes("Object.assign(env, { ProgramW6432: lo.programRoot, ProgramFiles: lo.programRoot, 'ProgramFiles(x86)': real });"),
     'ctx.launch puts a scenario\'s programRoot first among the Program Files roots and keeps the real one third');

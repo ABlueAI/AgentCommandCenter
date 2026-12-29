@@ -726,7 +726,7 @@ process.stdout.write('\nterminal IDs stay monotonic and are never reused\n');
 // ---------------------------------------------------------------------------
 {
   assert(/let nextPaneId = 0;/.test(mainSrc), 'the main-process terminal sequence starts at zero');
-  assert(/'pty' \+ \(\+\+nextPaneId\)/.test(mainSrc) && /reservation = await cc\.ptyReserve\(\)/.test(appCode),
+  assert(/'pty' \+ \(\+\+nextPaneId\)/.test(mainSrc) && /reservation = await cc\.ptyReserve\(startsClaude\)/.test(appCode),
     'every terminal takes the next sequence value from main');
   assert((mainSrc.match(/nextPaneId\s*=\s*0/g) || []).length === 1,
     'the terminal sequence is initialized once in main and survives a renderer reload');

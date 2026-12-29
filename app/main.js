@@ -91,6 +91,7 @@ const { channelFor, safePhraseKind } = require('./main-log-level');
 const { createRoleDefinitionResolver, encodeRoleArg, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
 // S96: connected apps off at every launch, and the apps pane (app/connector-launch.js).
 const connectorLaunch = require('./connector-launch');
+const { createClaudeSwitchCheck } = require('./claude-switch-check');
 const { assertFencedRoleDefinition, CLI_DENIED_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
 const { openFenceRefusalLog } = require('./fence-refusal-log');
 const { createPtyStartAuthority } = require('./pty-start-authority');
@@ -367,6 +368,18 @@ const FENCED_ROLES = new Set(['web-scout', 'operator', 'source-scout', 'page-rea
 const VALID_MODELS = new Set(['sonnet', 'opus', 'haiku', 'fable']);
 const VALID_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
+// Issue #1156: the installed Claude Code's version, read as a pane finds it (PowerShell, with the
+// profile) at start-up and in pty-reserve, never in pty-start, which stays synchronous.
+const claudeSwitches = createClaudeSwitchCheck({
+  readVersion: () => paneStatusVersionMod.createClaudeVersionResolver({
+    execFile: helpers.execFile,
+    resolvePowerShell: () => helpers.path('powershell'),
+    env: process.env,
+    commandName: AGENT_CMD.claude,
+  }).discover(),
+  stampFile: (file) => { const s = fs.statSync(file); return `${s.size}-${s.mtimeMs}`; },
+});
+
 let webScoutFenceLog;
 function webScoutFenceLogPrefix() {
   try {
@@ -387,6 +400,12 @@ function appsOffDefinition(launch, definition) {
   const claude = launch.videoScout !== true && (launch.kind === LAUNCH_KIND.ROLE
     || (launch.kind === LAUNCH_KIND.CLI && launch.cli === 'claude'));
   if (!claude) return definition || { ok: true };
+  // Issue #1156: no pane starts a Claude Code that may not honour the switches (claude-switch-check.js).
+  const switches = claudeSwitches.verdict();
+  if (!switches.ok) {
+    sendMainLog(switches.message, 'error');
+    return { ok: false, reason: switches.reason };
+  }
   try {
     const off = connectorLaunch.appsOffLaunch({
       settings: definition && definition.settings ? definition.settings : undefined,
@@ -897,6 +916,8 @@ app.whenReady().then(() => {
   else noteCredential(`apps pane: ${appsProfileBusy()} The connected apps' files were left as they are.`);
   // S84: the morning brief and evening summary check (start-up, then every minute).
   stopDailyNotes = dailyNotes.start();
+  // Issue #1156: read Claude Code's version now; it never rejects, and pty-reserve waits for it.
+  void claudeSwitches.refresh();
   // S79: the safe phrase reads its hash and checks it against the digest on record. A problem is
   // named in the log and refuses Tier 3; it never stops Mako.
   try { safePhrase = createAppSafePhrase(); }
@@ -3619,6 +3640,16 @@ handleTrustedIpc('composer-question-answer', (input) => composerApp.workers.answ
 // composer/composer-pane-host.js prepares and spawns). Off unless settings.json holds
 // "composerPaneOn": true. Its pane is not in `ptys`, so no pty-write from the window reaches it:
 // Send is part (b). Its output goes to the window as pty-data, which nothing draws yet.
+// What the program itself answers to --version, for the two panes that start it with no shell in
+// between: this one (issue #1156) and the apps pane below.
+function readClaudeVersion(exe) {
+  return new Promise((resolve, reject) => {
+    helpers.execFile(exe, ['--version'], {
+      timeout: 15000, windowsHide: true, maxBuffer: 4096,
+      env: { ...buildPtyEnv({ baseEnv: process.env, fencedRole: true, videoScout: false, paneStatusEnv: {} }) },
+    }, (error, stdout) => (error ? reject(error) : resolve(String(stdout))));
+  });
+}
 let composerRoleSource = null;
 let composerRoleError = null;
 try { composerRoleSource = fs.readFileSync(path.join(__dirname, 'composer', 'composer.md')); }
@@ -3627,7 +3658,7 @@ const composerPaneHost = createComposerPaneHost({
   fs, composerDir: path.join(__dirname, 'composer'), roleSource: composerRoleSource, roleSourceError: composerRoleError,
   userDataDir: () => app.getPath('userData'), makoDir: () => path.join(__dirname, '..'),
   vaultDir: () => loadSettings().vaultDir || '',
-  resolveNode: () => helpers.resolve('node'), resolveClaude: () => helpers.resolve('claude'),
+  resolveNode: () => helpers.resolve('node'), resolveClaude: () => helpers.resolve('claude'), readClaudeVersion,
   randomHex: () => crypto.randomBytes(8).toString('hex'), reserveId: () => 'pty' + (++nextPaneId),
   buildEnv: (dispatchEnv) => buildPtyEnv({ baseEnv: process.env, fencedRole: false, videoScout: false, paneStatusEnv: {}, composerDispatch: dispatchEnv }),
   spawn: (exe, args, opts) => pty.spawn(exe, args, opts),
@@ -3709,12 +3740,7 @@ function appsPaneController() {
     guardSource: connectorGuardSource,
     resolveNode: () => helpers.resolve('node'),
     resolveClaude: () => helpers.resolve('claude'),
-    readClaudeVersion: (exe) => new Promise((resolve, reject) => {
-      helpers.execFile(exe, ['--version'], {
-        timeout: 15000, windowsHide: true, maxBuffer: 4096,
-        env: { ...buildPtyEnv({ baseEnv: process.env, fencedRole: true, videoScout: false, paneStatusEnv: {} }) },
-      }, (error, stdout) => (error ? reject(error) : resolve(String(stdout))));
-    }),
+    readClaudeVersion,
     trustFolder: (dir) => pretrustFolder(dir),
     selectedRepo: () => loadSettings().selectedRepo || '',
     projectsRoot: () => loadSettings().projectsRoot || '',
@@ -3833,7 +3859,14 @@ handleTrustedIpc('apps-pane-open', async (id, req) => {
   return { ok: true, id, apps: prepared.labels.slice() };
 });
 
-ipcMain.handle('pty-reserve', (e) => {
+// Issue #1156: the window asks before it makes a folder and a branch for a Claude agent, so a refused
+// one leaves nothing behind. It is an early answer only: pty-start asks for the verdict itself.
+handleTrustedIpc('claude-version-check', async () => {
+  await claudeSwitches.refresh();
+  return claudeSwitches.verdict();
+});
+
+ipcMain.handle('pty-reserve', (e, startsClaude) => {
   if (ipcSenderRefusal('pty-reserve', e)) return { ok: false, error: 'untrusted-sender' };
   if (ptyRendererUnavailable) return refusePty('pty-reserve', 'renderer-navigating');
   if (pendingPaneIds.size >= MAX_PENDING_PANES || nextPaneId >= 999999) {
@@ -3841,7 +3874,16 @@ ipcMain.handle('pty-reserve', (e) => {
   }
   const id = 'pty' + (++nextPaneId);
   pendingPaneIds.add(id);
-  return { ok: true, id };
+  // Issue #1156: a Claude pane waits here for a version reading that holds. No other pane does, and
+  // nothing rests on the window's word: pty-start asks for the verdict itself.
+  const reading = startsClaude === true ? claudeSwitches.refresh() : null;
+  if (!reading) return { ok: true, id };
+  sendMainLog("Checking the installed Claude Code's version before the pane opens; this can take up to 15 seconds.", 'routine');
+  // `refusal` lets the window say why at the click and draw no pane.
+  return reading.then(() => {
+    const verdict = claudeSwitches.verdict();
+    return verdict.ok ? { ok: true, id } : { ok: true, id, refusal: { reason: verdict.reason, message: verdict.message } };
+  });
 });
 
 ipcMain.on('pty-release', (e, id) => {

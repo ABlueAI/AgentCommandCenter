@@ -1217,8 +1217,9 @@ const SCENARIOS = [
       if (!ctx.check('the run reached the download (the stub yt-dlp was started without --simulate)', !!download,
         `stub calls ${JSON.stringify(stubCalls())}; panes: ${await paneText()}`)) return;
       const calls = stubCalls();
-      ctx.check('Video Scout checked the Claude sign-in first (claude auth status --json)',
-        calls.some((c) => c.name === 'claude' && /\bauth status --json\b/.test(c.args)), JSON.stringify(calls));
+      const claudeCalls = calls.filter((c) => c.name === 'claude');
+      ctx.check('Video Scout checked the Claude Code version first, then the sign-in (claude auth status --json)',
+        claudeCalls.length === 2 && claudeCalls[0].args === '--version' && /\bauth status --json\b/.test(claudeCalls[1].args), JSON.stringify(calls));
       const folders = runFolders();
       ctx.check('one mako-claude-video- folder exists while it downloads', folders.length === 1, JSON.stringify(folders));
       ctx.check('the downloader works inside it', folders.length === 1 && samePath(download.cwd, path.join(temp, folders[0], 'download')), download.cwd);
@@ -1256,8 +1257,8 @@ const SCENARIOS = [
       ctx.check('no mako-claude-video- folder is left in the temporary folder', state && state.folders.length === 0, JSON.stringify(state));
       const panes = await scoutPanes.count();
       ctx.check('the pane is gone', panes === 0, `${panes} pane(s)`);
-      ctx.check('nothing was sent to Claude (claude ran only for its sign-in check)',
-        stubCalls().filter((c) => c.name === 'claude').every((c) => /\bauth status --json\b/.test(c.args)), JSON.stringify(stubCalls()));
+      ctx.check('nothing was sent to Claude (claude ran only for its version and sign-in checks)',
+        stubCalls().filter((c) => c.name === 'claude').every((c) => c.args === '--version' || /\bauth status --json\b/.test(c.args)), JSON.stringify(stubCalls()));
       // One line says the downloader's tree was stopped. On main today it is a [main error] line,
       // because "killed" is one of Logs' error words; #792 (issue #776) makes it a routine [main] line
       // that names Video Scout. Either form, exactly once, so this check holds whichever merges

@@ -600,6 +600,25 @@ function openComposerLane(msg) {
   return openInAppTerminal(laneOpts);
 }
 
+// Issue #1156: main reads Claude Code's version before a Claude pane opens. That is usually instant,
+// but can take up to 15 seconds: after one second a line on the screen says what the click waits for.
+// Returns the call that ends the wait.
+function noteClaudeVersionWait() {
+  let waiting = true;
+  setTimeout(() => {
+    if (waiting && shell) shell.showNotice('Checking your Claude Code version before the pane opens. This can take up to 15 seconds.', 8000);
+  }, 1000);
+  return () => { waiting = false; };
+}
+// Main's refusal, shown where Blue clicked and not only in Logs. True when there was one.
+function showClaudeRefusal(refusal) {
+  if (!refusal || typeof refusal.message !== 'string') return false;
+  const message = refusal.message.slice(0, 600);
+  appendLog(`[claude] ${message}\n`);
+  alert(message);
+  return true;
+}
+
 async function openInAppTerminal(opts = {}) {
   // S19: nothing new starts while Pause all is on (pause-all.js says so in Logs and the banner).
   // Every launch and resume path funnels through here (New agent, Resume and Start fresh, the
@@ -640,13 +659,23 @@ async function openInAppTerminal(opts = {}) {
     }
   };
   let reservation;
-  try { reservation = await cc.ptyReserve(); }
+  // Issue #1156: only a pane that starts Claude Code with apps off waits for main's version check.
+  const startsClaude = !appsPane && !claudeVideoScout && opts.videoScout !== true && (role !== null || cli === 'claude');
+  const versionWaitOver = startsClaude ? noteClaudeVersionWait() : null;
+  try { reservation = await cc.ptyReserve(startsClaude); }
   catch { appendLog('[pty] Pane reservation failed: IPC unavailable\n'); return null; }
+  finally { if (versionWaitOver) versionWaitOver(); }
   if (reservation?.ok !== true) {
     appendLog(`[pty] Pane reservation refused: ${reservation?.error || 'unexpected response'}\n`);
     return null;
   }
   const { id } = reservation;
+  // Issue #1156: no pane is drawn for a Claude Code that is too old. A Composer lane isn't Blue's
+  // click: it goes on, so pty-start refuses it by name and the lane hears why.
+  if (startsClaude && !laneRequestId && showClaudeRefusal(reservation.refusal)) {
+    cc.ptyRelease(id);
+    return null;
+  }
   // S19: Pause all may have been turned on while main reserved the id (the one wait above). Refuse
   // again and hand the id back, before any pane is built or a PTY requested: a pane started now
   // would also miss the pause's one Esc, since it was not open when the pause began.
@@ -5072,6 +5101,24 @@ async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name:
   if (input) request.name = input;
   if (agentTaskText) request.taskText = agentTaskText;
   const shown = input || agentTaskText || 'new agent';
+  // Issue #1156: ask before the folder and the branch are made, so a refusal leaves nothing behind.
+  // An answer that can't be had is no refusal here: main still checks at the pane's own start.
+  const claudeOpts = { role: role === 'plain' ? undefined : role, cli: role === 'plain' ? chosenCli : 'claude' };
+  if (claudeOpts.cli === 'claude' && window.ccAuthorityChoice.routeLaunch(claudeOpts, state.authority) !== 'cloud') {
+    let verdict = null;
+    const versionWaitOver = noteClaudeVersionWait();
+    try { verdict = await cc.claudeVersionCheck(); }
+    catch { appendLog("[agent] could not ask for Claude Code's version first; the pane checks it when it starts\n"); }
+    finally { versionWaitOver(); }
+    if (verdict && verdict.ok === false && typeof verdict.message === 'string') {
+      // A crew names its pane and main's reason in one alert of its own (launchPickedCrew).
+      if (typeof onRefused === 'function') onRefused(verdict.message.slice(0, 600).replace(/\.$/, ''));
+      else showClaudeRefusal(verdict);
+      return false;
+    }
+    // Pause all may have been turned on during the wait.
+    if (pauseAll && pauseAll.refuseStart('a new agent')) return false;
+  }
   appendLog(`\n[agent] new worktree agent (${description})…\n`);
   let res;
   try {

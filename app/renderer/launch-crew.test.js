@@ -144,13 +144,14 @@ async function main() {
       };
       const fields = { '#crewRow': el(), '#crewSelect': el({ value: 'trio' }), '#crewLaunch': el(), '#crewHint': el() };
       const context = vm.createContext({
-        window: { ccLaunchCrew: L }, $: (s) => fields[s] || null,
+        window: { ccLaunchCrew: L, ccAuthorityChoice: require('./authority-choice') }, $: (s) => fields[s] || null,
         document: { createElement: () => ({}) },
-        state: { repo: 'fixture-repo' },
+        state: { repo: 'fixture-repo', authority: 'medium' }, shell: null,
         ROLES: { builder: { label: 'Builder', cli: 'claude' } },
         pauseAll: opts.paused ? { refuseStart: () => true } : null,
         cc: {
           crewPresetsList: async () => (opts.list || { ok: true, crews: [CREW] }),
+          claudeVersionCheck: async () => opts.claudeCheck || { ok: true, version: '2.1.358' },
           newAgent: async (req) => { requests.push(req); return opts.newAgentFails === requests.length ? { ok: false, error: 'fixture refusal' } : { ok: true, worktree: `W${requests.length}`, id: `id${requests.length}` }; },
         },
         openInAppTerminal: async (o) => {
@@ -171,7 +172,10 @@ async function main() {
       });
       // app.js's own worktreeOk (it alerts with main's reason), so the test sees what Blue sees.
       const ok = js.slice(js.indexOf('function worktreeOk('), js.indexOf('\n}\n', js.indexOf('function worktreeOk(')) + 3);
-      vm.runInContext(ok + js.slice(start, end) + js.slice(crewStart, crewEnd), context);
+      // Issue #1156: the version check's own two helpers, as app.js has them.
+      const versionStart = js.indexOf('function noteClaudeVersionWait(');
+      const version = js.slice(versionStart, js.indexOf('async function openInAppTerminal('));
+      vm.runInContext(ok + version + js.slice(start, end) + js.slice(crewStart, crewEnd), context);
       return { context, requests, terminals, alerts, logs, fields };
     }
     {
@@ -226,6 +230,15 @@ async function main() {
       await vm.runInContext('refreshCrewPicker()', t.context);
       await vm.runInContext('launchPickedCrew()', t.context);
       assert(t.alerts.some((m) => m.includes('Main refused pane 1 (builder, opus/xhigh): fixture.')), 'a launch main refuses shows main\'s reason in the alert');
+    }
+    {
+      const OLD = require('../claude-switch-check').judge('2.1.200 (Claude Code)').message;
+      const t = makeContext({ claudeCheck: { ok: false, reason: 'claude-too-old', message: OLD } });
+      await vm.runInContext('refreshCrewPicker()', t.context);
+      await vm.runInContext('launchPickedCrew()', t.context);
+      eq([t.requests.length, t.terminals.length], [0, 0], 'a Claude Code that is too old stops the crew before any folder is made (#1156)');
+      eq(t.alerts.length, 1, 'with one alert');
+      assert(t.alerts[0].includes(`Main refused pane 1 (builder, opus/xhigh): ${OLD}`) && /claude update/.test(t.alerts[0]), 'that names the pane and what to do');
     }
     {
       const t = makeContext({ list: { ok: true, crews: [] } });

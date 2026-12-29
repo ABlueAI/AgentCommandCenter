@@ -90,6 +90,7 @@ async function bootMainHandler(userDataDir, projectsRoot) {
   Module._load = function (request) {
     if (request === 'electron') return stub;
     if (request === '@lydell/node-pty') return ptyStub;
+    if (request === './claude-switch-check') return require('./test-helpers/new-enough-claude');
     return realLoad.apply(this, arguments);
   };
   try {

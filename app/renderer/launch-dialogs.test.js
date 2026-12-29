@@ -508,6 +508,105 @@ test('the Dockview host gets the reserved pane id before main acknowledges the s
   await tick();
 });
 
+// Issue #1156: main holds a reservation back while it reads Claude Code's version, and the apps pane
+// must open within 3 seconds of Blue's click, so only a pane that starts Claude Code says so.
+test('only a pane that starts Claude Code with apps off asks main to check its version first', async () => {
+  const asked = [];
+  const app = ptyRenderer([], { ptyReserve: async (...args) => { asked.push(args); return { ok: false, error: 'synthetic refusal' }; } });
+  for (const [opts, want] of [
+    ["{ cli: 'claude' }", true],
+    ["{ worktree: '/synthetic/wt', role: 'builder', cli: 'claude' }", true],
+    [`{ cli: 'claude', title: 'Composer', laneRequestId: '${'a'.repeat(32)}' }`, true],
+    ["{ appsPane: { repo: '/synthetic/repo' }, title: 'Apps pane' }", false],
+    ['{}', false],
+    ["{ cli: 'codex' }", false],
+    ["{ cli: 'gemini' }", false],
+    ["{ role: 'video-scout', cli: 'gemini', videoScout: true }", false],
+    ["{ role: 'video-scout', cli: 'claude', claudeVideoScout: true }", false],
+  ]) {
+    await app.run(`openInAppTerminal(${opts})`);
+    assert.deepEqual(asked.pop(), [want], opts);
+  }
+});
+
+const TOO_OLD = { reason: 'claude-too-old', message: 'Claude Code 2.1.200 is older than 2.1.290. The pane stays closed. Run "claude update" in PowerShell, then open the pane again.' };
+
+test('a Claude Code that is too old is refused where Blue clicked, and no pane is drawn', async () => {
+  const starts = [];
+  const released = [];
+  const app = ptyRenderer(starts, { ptyReserve: async () => ({ ok: true, id: 'pty1', refusal: TOO_OLD }), ptyRelease: (id) => released.push(id) });
+  app.run('globalThis.acks = [];');
+  assert.equal(await app.run("openInAppTerminal({ cli: 'claude', onStarted: (r) => acks.push(r) })"), null);
+  assert.deepEqual(app.alerts, [TOO_OLD.message]);
+  assert.ok(app.control('#logView').textContent.includes(TOO_OLD.message), 'Logs keeps the reason');
+  assert.deepEqual(released, ['pty1'], 'the pane number goes back');
+  assert.equal(starts.length, 0, 'no start is asked for');
+  assert.equal(app.run('terms.size'), 0, 'no pane was made');
+  assert.equal(app.run('acks.length'), 0);
+});
+
+test('a Composer lane on a too old Claude Code still goes to main, which refuses it by name, with no alert', async () => {
+  const lanes = [];
+  const app = ptyRenderer([], {
+    ptyReserve: async () => ({ ok: true, id: 'pty1', refusal: TOO_OLD }),
+    ptyStartLane: async (id, request) => { lanes.push([id, request]); return { ok: false, error: 'claude-too-old' }; },
+  });
+  await app.run(`openInAppTerminal({ cli: 'claude', title: 'Composer', laneRequestId: '${'a'.repeat(32)}' })`);
+  await tick();
+  assert.deepEqual(lanes, [['pty1', 'a'.repeat(32)]]);
+  assert.deepEqual(app.alerts, []);
+});
+
+// Each row: what main answers, and whether the folder and the branch may be made.
+for (const [name, cli, role, authority, check, made, alerts] of [
+  ['a Plain Claude agent, too old', 'claude', 'plain', 'medium', async () => ({ ok: false, ...TOO_OLD }), false, [TOO_OLD.message]],
+  ['a Builder, too old', 'claude', 'builder', 'medium', async () => ({ ok: false, ...TOO_OLD }), false, [TOO_OLD.message]],
+  ['a Builder, new enough', 'claude', 'builder', 'medium', async () => ({ ok: true, version: '2.1.358' }), true, []],
+  ['a Builder whose early check fails (the pane still checks)', 'claude', 'builder', 'medium', async () => { throw new Error('synthetic IPC rejection'); }, true, []],
+  ['a Plain Codex agent, never asked', 'codex', 'plain', 'medium', null, true, []],
+  ['a Builder at Maximum, never asked (it goes to the cloud)', 'claude', 'builder', 'maximum', null, true, []],
+]) {
+  test('before a worktree is made: ' + name, async () => {
+    let asked = 0;
+    const requests = [];
+    const app = renderer({
+      claudeVersionCheck: () => { asked += 1; return check(); },
+      newAgent: async (request) => { requests.push(request); return { ok: true, worktree: '/synthetic/wt', id: 'a1' }; },
+    });
+    app.run(`state.authority = ${JSON.stringify(authority)};`);
+    const launched = await app.run(`launchWorktreeAgent({ repo: '/synthetic/repo', role: '${role}', cli: '${cli}', name: 'x' })`);
+    assert.equal(asked, check ? 1 : 0);
+    assert.equal(launched, made);
+    assert.equal(requests.length, made ? 1 : 0, 'the folder and the branch');
+    assert.equal(app.launches.length, made ? 1 : 0);
+    assert.deepEqual(app.alerts, alerts);
+  });
+}
+
+test('Pause all turned on during the version check stops the launch before a worktree is made', async () => {
+  const check = deferred();
+  const requests = [];
+  const app = renderer({ claudeVersionCheck: () => check.promise, newAgent: async (request) => { requests.push(request); return { ok: true }; } });
+  const launch = app.run("launchWorktreeAgent({ repo: '/synthetic/repo', role: 'builder', cli: 'claude' })");
+  app.run('pauseAll = { refuseStart: () => true };');
+  check.resolve({ ok: true, version: '2.1.358' });
+  assert.equal(await launch, false);
+  assert.equal(requests.length, 0);
+});
+
+test('a version check that takes more than a second says so on the screen; a quick one says nothing', async () => {
+  const app = renderer();
+  app.run(`globalThis.notices = []; shell = { showNotice: (text) => notices.push(text) };
+    globalThis.timers = []; globalThis.setTimeout = (fn, ms) => { timers.push([fn, ms]); };`);
+  app.run('noteClaudeVersionWait()()');
+  app.run('timers[0][0]()');
+  assert.equal(app.run('notices.length'), 0);
+  app.run('noteClaudeVersionWait(); 0');
+  assert.equal(app.run('timers[1][1]'), 1000);
+  app.run('timers[1][0]()');
+  assert.match(app.run('notices[0]'), /Checking your Claude Code version/);
+});
+
 test('a refused reservation returns null and never calls onStarted', async () => {
   const starts = [];
   const app = ptyRenderer(starts, { ptyReserve: async () => ({ ok: false, error: 'synthetic refusal' }) });

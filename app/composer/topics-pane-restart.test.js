@@ -71,6 +71,7 @@ function mako() {
     fs, composerDir, roleSource: ROLE, roleSourceError: null,
     userDataDir: () => userData, makoDir: () => root, vaultDir: () => settings.vaultDir || '',
     resolveNode: () => ({ ok: true, exe: '/usr/bin/node' }), resolveClaude: () => ({ ok: true, exe: '/usr/bin/claude' }),
+    readClaudeVersion: async () => '2.1.358 (Claude Code)',
     randomHex: () => `r${++n}`, reserveId: () => `pty${700 + n}`,
     buildEnv: (dispatchEnv) => ({ ...dispatchEnv }),
     spawn: (exe, args, opts) => { const c = fakeChild(++pid); spawned.push({ args, opts, child: c }); return c; },
