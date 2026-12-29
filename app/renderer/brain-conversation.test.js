@@ -59,10 +59,11 @@ process.stdout.write('\nThe conversation from the event log (V2)\n');
     ev(5, 4, { kind: 'message', from: 'stranger', text: 'not blue or composer' }),
     ev(6, 5, { kind: 'message', from: 'composer', text: 'ok' }),
     'not an object',
+    ev(7, 6, { kind: 'lane_pr', task_id: 'task-1', lane_id: 'a', number: 0 }),
   ]);
   eq(bad.filter((e) => e.type === 'message').map((e) => e.text), ['hi', 'ok'], 'only readable records are drawn');
   const last = bad[bad.length - 1];
-  eq([last.type, last.count], ['unreadable', 5], 'records left out are counted in one visible line, never dropped silently');
+  eq([last.type, last.count], ['unreadable', 6], 'records left out are counted in one visible line, never dropped silently');
 
   const many = [];
   for (let i = 1; i <= C.MAX_ENTRIES + 5; i++) many.push(ev(i, i, { kind: 'message', from: i % 2 ? 'blue' : 'composer', text: `m${i}` }));

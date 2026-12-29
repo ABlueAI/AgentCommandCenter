@@ -16,8 +16,8 @@ function assert(cond, label) {
 const eq = (a, b, label) => assert(JSON.stringify(a) === JSON.stringify(b), `${label}${JSON.stringify(a) === JSON.stringify(b) ? '' : ` (got ${JSON.stringify(a)})`}`);
 
 const REPO = 'ABlueAI/AgentCommandCenter';
-const A = { task_id: 'task-1', lane_id: 'a' };
-const LANE = { ...A, repo: REPO, branch: 'agent/mk-1' };
+const LANE = { task_id: 'task-1', lane_id: 'a', repo: REPO, branch: 'agent/mk-1' };
+const TWIN = { ...LANE, branch: 'agent/mk-2' }; // the same task and lane ids, from another plan
 const pr = (over = {}) => ({ number: 7, state: 'open', user: { login: 'ABlueAgent' }, head: { ref: 'agent/mk-1', repo: { full_name: REPO } }, base: { ref: 'main', repo: { full_name: REPO } }, ...over });
 const answer = (data, over = {}) => ({ status: 200, headers: {}, message: '', data, ...over });
 
@@ -39,27 +39,24 @@ async function threw(p) { try { await p; return null; } catch (e) { return e; } 
   process.stdout.write('\nThe one open PR of the lane\'s branch is the lane\'s\n');
   {
     const r = rig(answer([pr()]));
-    eq(r.prs.opened(LANE), { ok: true }, 'a lane with its repository and branch is followed');
-    eq(r.prs.prOf(A), null, 'it has no PR before GitHub was read');
-    eq(await r.prs.find(A), { ok: true, pr: { repo: REPO, number: 7, branch: 'agent/mk-1' } }, 'its PR is found');
+    eq(r.prs.prOf(LANE), null, 'it has no PR before GitHub was read');
+    eq(await r.prs.find(LANE), { ok: true, pr: { repo: REPO, number: 7, branch: 'agent/mk-1' } }, 'its PR is found');
     eq(r.calls, [`/repos/${REPO}/pulls?state=open&head=ABlueAI%3Aagent%2Fmk-1&per_page=100`], 'GitHub was asked for that branch only');
     const last = r.records().pop();
     eq([last.kind, last.task_id, last.lane_id, last.repo, last.branch, last.number], ['lane_pr', 'task-1', 'a', REPO, 'agent/mk-1', 7], 'the event log holds it');
     r.reply = answer([pr({ number: 8 })]);
-    eq((await r.prs.find(A)).pr.number, 7, 'a recorded number is never swapped for another PR of the branch');
+    eq((await r.prs.find(LANE)).pr.number, 7, 'a recorded number is never swapped for another PR of the branch');
     eq([r.calls.length, r.records().length], [1, 1], 'and GitHub is not asked, nor the log written, again');
-    eq(r.prs.forTask('task-1')('a').number, 7, 'forTask gives the lookup lane-pr-comment.js takes');
-    eq([r.prs.forTask('task-2')('a'), r.prs.prOf(null), r.prs.prOf({ task_id: 'task-1' })], [null, null, null], 'another task\'s lane "a" has none, nor has a lane without a name');
+    eq([r.prs.prOf({ ...LANE, repo: REPO.toLowerCase() }).number, r.prs.prOf(null), r.prs.prOf({ task_id: 'task-1', lane_id: 'a' })], [7, null, null], 'GitHub\'s names ignore case; a lane without its branch has none');
   }
   {
     const r = rig(answer([pr({ user: { login: 'mako-agents[bot]' }, head: { ref: 'agent/mk-1', repo: { full_name: REPO.toLowerCase() } } })]));
-    r.prs.opened(LANE);
-    assert((await r.prs.find(A)).ok, 'the GitHub App\'s PR counts, and GitHub\'s names ignore case');
+    assert((await r.prs.find(LANE)).ok, 'the GitHub App\'s PR counts, and GitHub\'s names ignore case');
   }
 
   process.stdout.write('\nAnything else is no PR, with the reason, and nothing is recorded\n');
   const fork = { ref: 'agent/mk-1', repo: { full_name: 'someone/AgentCommandCenter' } };
-  for (const [what, reply, code] of [
+  for (const [what, reply, code, detail] of [
     ['no open PR', answer([]), 'no_pr'],
     ['two open PRs', answer([pr(), pr({ number: 8 })]), 'several_prs'],
     ['a PR to another branch', answer([pr({ base: { ref: 'agent/mk-2', repo: { full_name: REPO } } })]), 'other_base'],
@@ -77,22 +74,22 @@ async function threw(p) { try { await p; return null; } catch (e) { return e; } 
     ['HTTP 500', answer([pr()], { status: 500 }), 'unread'],
     ['HTTP 403 without a limit', answer(undefined, { status: 403, message: 'Resource not accessible' }), 'unread'],
     ['nothing', undefined, 'unread'],
-    ['no answer', () => { throw Object.assign(new Error('secret words'), { code: 'no_answer' }); }, 'unread'],
+    ['no answer', () => { throw Object.assign(new Error('secret words'), { code: 'no_answer' }); }, 'unread', 'no answer: no_answer'],
+    ['a fault with words for a code', () => { throw Object.assign(new Error('x'), { code: 'secret words' }); }, 'unread', 'no answer: error'],
+    ['a fault of Mako\'s own', () => { throw new TypeError('secret'); }, 'unread', 'no answer: TypeError'],
+    ['a thrown 401', () => { throw Object.assign(new Error('secret'), { status: 401, headers: {} }); }, 'unread', 'GitHub answered 401'],
+    ['a thrown 403 without a limit', () => { throw Object.assign(new Error('Resource not accessible'), { status: 403, headers: {} }); }, 'unread', 'GitHub answered 403'],
   ]) {
     const r = rig(reply);
-    r.prs.opened(LANE);
-    const f = await r.prs.find(A);
-    assert(f.ok === false && f.code === code && f.reason.startsWith(REASONS[code]) && !/secret|hi\b/.test(f.reason), `${what}: ${code}${f.code === code ? '' : ` (got ${f.code})`}`);
-    assert(r.records().length === 0 && r.prs.prOf(A) === null, `${what}: nothing recorded`);
+    const f = await r.prs.find(LANE);
+    assert(f.ok === false && f.code === code && f.reason.startsWith(REASONS[code]) && !/secret|hi\b/.test(f.reason) && (!detail || f.reason.includes(detail)), `${what}: ${code}${f.code === code ? '' : ` (got ${f.code})`}`);
+    assert(r.records().length === 0 && r.prs.prOf(LANE) === null, `${what}: nothing recorded`);
   }
   {
     const r = rig(answer([]));
-    r.prs.opened(LANE);
-    await r.prs.find(A);
+    await r.prs.find(LANE);
     r.reply = answer([pr()]);
-    assert((await r.prs.find(A)).ok, 'a PR opened later is found at the next look');
-    eq((await r.prs.find({ task_id: 'task-1', lane_id: 'b' })).code, 'no_lane', 'a lane Mako made no branch for has no PR');
-    eq((await r.prs.find()).code, 'no_lane', 'nor has no lane at all');
+    assert((await r.prs.find(LANE)).ok, 'a PR opened later is found at the next look');
   }
 
   process.stdout.write('\nA rate limit is thrown, so that the write gate can stop\n');
@@ -104,76 +101,65 @@ async function threw(p) { try { await p; return null; } catch (e) { return e; } 
     ['a call that throws it', () => { throw Object.assign(new Error('rate limit'), { status: 429, headers: {} }); }],
   ]) {
     const r = rig(reply);
-    r.prs.opened(LANE);
-    const e = await threw(r.prs.find(A));
+    const e = await threw(r.prs.find(LANE));
     assert(e && (e.status === 429 || e.status === 403) && e.headers !== undefined, `${what}: thrown, with GitHub's status and headers`);
     r.reply = answer([pr()]);
-    assert((await r.prs.find(A)).ok, `${what}: a later look works`);
+    assert((await r.prs.find(LANE)).ok, `${what}: a later look works`);
   }
 
-  process.stdout.write('\nWhich lanes are followed\n');
+  process.stdout.write('\nWhich lanes have a PR at all\n');
   {
     const r = rig(answer([pr()]));
     for (const [what, over] of [['main', { branch: 'main' }], ['Master', { branch: 'Master' }], ['a branch that climbs', { branch: 'agent/../main' }], ['a branch with "&"', { branch: 'a&state=all' }],
       ['no branch', { branch: undefined }], ['the rail\'s name', { repo: 'AgentCommandCenter' }], ['a repository that climbs', { repo: 'ABlueAI/..' }], ['a bad lane id', { lane_id: 'A b' }], ['no task', { task_id: undefined }]]) {
-      eq(r.prs.opened({ ...LANE, ...over }).code, 'bad_lane', `${what} is refused`);
+      eq((await r.prs.find({ ...LANE, ...over })).code, 'bad_lane', `${what} is refused`);
     }
-    eq(r.prs.opened().code, 'bad_lane', 'nothing is refused');
-    r.prs.opened(LANE);
-    eq(r.prs.opened({ ...LANE, lane_id: 'b' }).code, 'branch_taken', 'two lanes never share a branch');
-    await r.prs.find(A);
-    r.prs.opened(LANE);
-    eq(r.prs.prOf(A).number, 7, 'the same branch told again keeps its PR');
-    r.prs.opened({ ...LANE, branch: 'agent/mk-2' });
-    eq(r.prs.prOf(A), null, 'another branch for the lane forgets the PR of the one before');
+    eq([(await r.prs.find()).code, r.calls.length], ['bad_lane', 0], 'so is no lane at all, and GitHub was never asked');
+  }
+  {
+    const r = rig((p) => answer(p.includes('mk-2') ? [pr({ number: 8, head: { ref: 'agent/mk-2', repo: { full_name: REPO } } })] : [pr()]));
+    await Promise.all([r.prs.find(LANE), r.prs.find(TWIN)]);
+    eq([r.prs.prOf(LANE).number, r.prs.prOf(TWIN).number], [7, 8], 'two plans with the same task and lane ids: each lane has its own branch\'s PR');
+    const other = { ...LANE, lane_id: 'b', repo: REPO.toLowerCase() };
+    eq([(await r.prs.find(other)).code, r.prs.prOf(other)], ['branch_taken', null], 'another lane never gets the PR of this one\'s branch');
   }
   {
     let let1;
     const r = rig(() => new Promise((res) => { let1 = () => res(answer([pr()])); }));
-    r.prs.opened(LANE);
-    const both = [r.prs.find(A), r.prs.find(A)];
+    const both = [r.prs.find(LANE), r.prs.find(LANE)];
+    eq([(await r.prs.find({ ...LANE, lane_id: 'b' })).code, r.prs.prOf(LANE)], ['branch_taken', null], 'nor while it is being read');
     let1();
     const got = await Promise.all(both);
     assert(got.every((g) => g.ok) && r.calls.length === 1 && r.records().length === 1, 'asked twice at once: one read, one record');
-    const s = rig(() => new Promise((res) => { let1 = () => res(answer([pr()])); }));
-    s.prs.opened(LANE);
-    const f = s.prs.find(A);
-    s.prs.opened({ ...LANE, branch: 'agent/mk-2' });
-    let1();
-    eq([(await f).code, s.records().length, s.prs.prOf(A)], ['moved', 0, null], 'a branch that changed during the read: the old PR is not recorded');
   }
 
   process.stdout.write('\nA record that can\'t be written is no record\n');
   for (const [what, append] of [['refused', () => ({ ok: false, reason: 'the event log could not be written (ENOSPC)' })], ['a throw', () => { throw Object.assign(new Error('x'), { code: 'EIO' }); }], ['no answer', () => undefined]]) {
     const r = rig(answer([pr()]));
     const prs = r.make(append);
-    prs.opened(LANE);
-    const f = await prs.find(A);
-    assert(f.code === 'not_saved' && prs.prOf(A) === null, `${what}: not_saved, and the lane has no PR`);
+    const f = await prs.find(LANE);
+    assert(f.code === 'not_saved' && prs.prOf(LANE) === null, `${what}: not_saved, and the lane has no PR`);
   }
 
   process.stdout.write('\nAfter a restart\n');
   {
     const r = rig(answer([pr()]));
-    r.prs.opened(LANE);
-    await r.prs.find(A);
-    const intent = (action, lane) => ({ kind: 'intent', action, task_id: 'task-1', lane_id: lane, provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1 });
+    await r.prs.find(LANE);
     const again = () => { const p = r.make(); p.restore(r.records()); return p; };
-    eq(again().prOf(A), { repo: REPO, number: 7, branch: 'agent/mk-1' }, 'the PR comes back from the event log');
-    assert(r.log.append(intent('start', 'b')).ok && r.log.append(intent('resume', 'a')).ok, '(another lane starts, this one resumes)');
-    eq(again().prOf(A).number, 7, 'another lane\'s start and the lane\'s own resume keep it');
-    const kept = again();
-    kept.opened(LANE);
-    eq(kept.prOf(A).number, 7, 'the same branch told again after the restart keeps it');
-    r.log.append(intent('start', 'a'));
-    eq(again().prOf(A), null, 'a lane started anew has a new branch, so no PR yet');
+    eq(again().prOf(LANE), { repo: REPO, number: 7, branch: 'agent/mk-1' }, 'the PR comes back from the event log');
+    eq([again().prOf(TWIN), (await again().find({ ...LANE, lane_id: 'b' })).code], [null, 'branch_taken'], 'only for that lane and that branch');
     r.log.append({ kind: 'lane_pr', ...LANE, number: 9 });
-    eq(again().prOf(A).number, 9, 'the newest record counts');
-    r.log.append({ kind: 'drop', ...A, by: 'blue' });
-    eq(again().prOf(A), null, 'a task Blue dropped is no longer followed');
+    eq(again().prOf(LANE).number, 7, 'the first record of a branch stays');
+    const s = rig(answer([]));
+    await s.prs.find(LANE);
+    s.reply = answer([pr()]);
+    const later = s.make();
+    later.restore(s.records());
+    assert((await later.find(LANE)).ok, 'a PR not found before the restart is found after it');
     const none = r.make();
     none.restore(undefined);
-    eq(none.prOf(A), null, 'no records at all: no PR');
+    none.restore([null, { kind: 'lane_pr' }, { kind: 'pause' }]);
+    eq(none.prOf(LANE), null, 'no records at all: no PR');
   }
   assert((() => { try { createLanePrRecord({ call() {} }); return false; } catch (e) { return e instanceof TypeError; } })(), 'a missing part is refused at once');
 
