@@ -91,6 +91,36 @@ async function realClick(selector) {
   win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
 }
 
+// S97: a worker Mako holds for Blue: its card, and his real click that lets it go on.
+const heldWorkers = new Map();
+async function scenarioHeld() {
+  heldWorkers.set('pty1', { pane_id: 'pty1', lane_id: 'build', task_id: 'login-page', reason: 'facts unreadable <img src=x onerror="window.__heldXss=1">', still: null });
+  await open('held', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain' });
+  const out = {};
+  const button = '[data-kind="held-worker"] [data-action="releaseWorker"]';
+  await run(`window.__t.waitFor(() => document.querySelector(${JSON.stringify(button)}))`);
+  await shot('held-worker');
+  out.shown = await run(`window.__t.shown('[data-kind="held-worker"]')`);
+  out.text = await run(`document.getElementById('makoHeldWorkers').textContent`);
+  await sleep(700); // a click right after a card appears is refused
+  await run(`document.querySelector(${JSON.stringify(button)}).click(); true`);
+  await sleep(200);
+  out.afterCodeClick = heldWorkers.size;
+  // The page can shift between measuring the button and the click landing: made again, as a person would.
+  out.clicks = 0;
+  for (let i = 0; i < 5 && heldWorkers.size; i++) {
+    await realClick(button);
+    out.clicks += 1;
+    for (let t = 0; t < 30 && heldWorkers.size; t++) await sleep(50);
+  }
+  out.afterRealClick = heldWorkers.size;
+  await run(`window.__t.waitFor(() => /can get new work\\./.test(document.getElementById('makoHeldWorkers').textContent))`);
+  out.done = await run(`document.getElementById('makoHeldWorkers').textContent`);
+  out.xss = await run(`window.__heldXss === 1`);
+  await shot('held-worker-goes-on');
+  return out;
+}
+
 async function open(name, settings) {
   progress(`${name}: loading`);
   control.settings = settings;
@@ -790,6 +820,8 @@ app.whenReady().then(async () => {
     saveVaultDir: () => {},
     chooseFolder: async () => null,
   });
+  ipcMain.handle('composer-held-read', () => [...heldWorkers.values()]);
+  ipcMain.handle('composer-lane-release', (_e, a) => (heldWorkers.delete(a.pane_id) ? { ok: true } : { ok: false, reason: 'this worker is not held any more' }));
   ipcMain.handle('knows-read', (e, what) => knowsIpc.handleRead(e, what));
   ipcMain.handle('knows-search', (e, query) => knowsIpc.handleSearch(e, query));
   ipcMain.handle('knows-open', (e, link) => knowsIpc.handleOpen(e, link));
@@ -810,6 +842,10 @@ app.whenReady().then(async () => {
   // On its own, before the others: the Activity list with the brain tab hidden.
   try { scenarios.away = await scenarioAway(); progress('away: done'); }
   catch (e) { fatal = { scenario: 'away', error: String((e && e.message) || e) }; progress(`away: FAILED ${fatal.error}`); }
+  if (!fatal) {
+    try { scenarios.held = await scenarioHeld(); progress('held: done'); }
+    catch (e) { fatal = { scenario: 'held', error: String((e && e.message) || e) }; progress(`held: FAILED ${fatal.error}`); }
+  }
   const watchdog = setTimeout(() => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);

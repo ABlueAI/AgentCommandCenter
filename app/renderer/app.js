@@ -2675,6 +2675,16 @@ function startBrainStage() {
     brainStage.setShark({ note: 'Shark shape refused (shape-module-missing)', error: true });
     appendLog('[shark] REFUSED: the shape module did not load\n');
   }
+  // S97: the workers Mako holds for Blue, as cards above the conversation (brain-held-lanes.js).
+  const heldLog = (reason, e) => appendLog(`[brain] REFUSED: a held worker's card (${reason}${e ? `: ${brainConvoErrorKind(e)}` : ''})\n`);
+  try {
+    window.ccBrainHeldLanes.start({
+      doc: document, logHost: brainStage.convoLogHost, isBlueClick: window.ccBrainConversation.isBlueClick,
+      read: () => cc.composerHeldRead(), release: (paneId) => cc.composerLaneRelease(paneId),
+      onScreen: brainStageOnScreen, every: (fn, ms) => setInterval(fn, ms), log: heldLog,
+      onShown: (fn) => window.addEventListener('mako-shell-change', fn),
+    });
+  } catch (e) { heldLog('not-started', e); }
   // Ctrl+F on the brain tab finds a node; elsewhere it is left alone (terminals keep their own).
   window.addEventListener('keydown', (e) => {
     if (brainStage && brainTabShowing() && window.ccBrainStage.isFindChord(e)) { e.preventDefault(); e.stopPropagation(); brainStage.focusFind(); }
