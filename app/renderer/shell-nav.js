@@ -50,7 +50,7 @@
   // later rows (S19's needs-you jump key) add their own entries here.
   const SHORTCUTS = Object.freeze([
     Object.freeze({ keys: 'Ctrl K', action: 'Open the command palette', scope: 'Every tab, both layouts' }),
-    Object.freeze({ keys: 'Ctrl Space (hold)', action: 'Push to talk: dictate into the last pane you used, typed when you let go (S18 points it at the message box)', scope: 'Every tab, both layouts' }),
+    Object.freeze({ keys: 'Ctrl Space (hold)', action: 'Push to talk: dictate into the brain tab\'s message box if the cursor is in it, otherwise into the last pane you used; typed when you let go', scope: 'Every tab, both layouts' }),
     Object.freeze({ keys: 'Esc', action: 'Close the palette or the Settings page', scope: 'While one is open' }),
     Object.freeze({ keys: 'Left / Right', action: 'Move between tabs', scope: 'Tab bar focused' }),
     Object.freeze({ keys: 'Home / End', action: 'First or last tab', scope: 'Tab bar focused' }),
