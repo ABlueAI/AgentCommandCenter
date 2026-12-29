@@ -41,6 +41,8 @@ const HOLD_LABELS = Object.freeze(['needs-blue', 'hold', 'waits-for-merge', 'bui
 const VERDICT = /^Review verdict: loop done on ([0-9a-f]{40}); open high or medium findings: (\d{1,3})[ \t]*$/gm;
 const REVIEW = /^[#*_>\s]*(?:Run \d+:\s*)?Independent review \(Opus\)/i;
 const SECOND = /^[#*_>\s]*Independent review \(Opus\), second review \d+ of 2 \(D-182\)/i;
+// A comment of its own only. In a review's comment one verdict line can't say which head the check read, so a
+// check named in that heading doesn't count.
 const SECURITY = /^[#*_>\s]*Final security check/i;
 const ASK = /^[#*_>\s]*@ABlueAI needs Blue:/i;
 const QUOTA = /^\s*You have reached your Codex usage limits for code reviews/i;
@@ -376,8 +378,14 @@ function codexLastWord(p) {
 // Hard rule 9: Codex's pass, or, while its quota is exhausted (D-091), Claude's second review (D-182).
 function codexProblem(p, ctx) {
   const comments = p.comments.filter(isCodex).map((c) => ({ c, says: codexSays(c), at: touched(c) }));
-  // A thumbs-up counts from the change on (later merges of `main` keep it); a comment must name the latest head.
-  const passes = [...thumbs(p).filter((t) => t > changeArrived(p)),
+  // A thumbs-up counts from the change on (later merges of `main` keep it), and only while Codex's newest
+  // comment is a pass on that change: a thumbs-up names no head, so by itself it can be a late one for an
+  // earlier head. A comment must name the latest head.
+  const last = comments.filter((x) => x.says.kind !== 'quota');
+  const newest = last.filter((x) => x.at === max(last.map((y) => y.at)));
+  const named = newest.length > 0 && newest.every((x) => x.says.kind === 'pass' && untouched(x.c)
+    && coveredHeads(p, 'conflict_sensitive').some((h) => x.says.names(h.sha)));
+  const passes = [...(named ? thumbs(p).filter((t) => t > changeArrived(p)) : []),
     ...comments.filter((x) => x.says.kind === 'pass' && x.says.names(p.head_sha) && untouched(x.c)).map((x) => x.at)];
   const pass = max(passes);
   // Anything Codex said after its pass that isn't a pass (findings, a review under way) takes it back.
@@ -439,7 +447,7 @@ function blueProblem(p) {
   // label's.
   const since = changeArrived(p);
   const unanswered = (his, theirs) => max(his) > Math.max(since, max(theirs));
-  const said = [...blues.map(touched), ...p.reviews.filter((r) => sameLogin(r.author, BLUE) && r.body.trim() && r.state !== 'APPROVED').map((r) => Date.parse(r.at))];
+  const said = [...blues.map(touched), ...p.reviews.filter((r) => sameLogin(r.author, BLUE) && r.body.trim()).map((r) => Date.parse(r.at))];
   const comments = p.comments.filter((c) => isAgentLogin(c.author) && !REVIEW.test(opening(c.body)) && !SECURITY.test(opening(c.body))).map((c) => Date.parse(c.at));
   const inThread = (t, who) => [t, ...t.replies].filter((x) => who(x.author)).map((x) => Date.parse(x.at));
   return unanswered(said, comments) || p.threads.some((t) => unanswered(inThread(t, (a) => sameLogin(a, BLUE)), inThread(t, isAgentLogin)))

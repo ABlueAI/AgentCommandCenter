@@ -32,12 +32,17 @@ const thumb = (min) => ({ author: CODEX, content: '+1', at: at(min) });
 const body = (ready = 'yes: READY TO MERGE', sensitive = 'no') => `## TLDR\n\n**Summary:** x\n\n- **Ready to merge:** ${ready}\n- **Sensitive:** ${sensitive}\n`;
 
 // A PR that meets every rule: pushed at minute 10, reviewed at 20, marked ready at 35, Codex's thumbs-up at 40.
+// Beside a thumbs-up Codex keeps its summary of the head it reviewed, as on every real PR; a test that gives its own comment by Codex gets only that.
 function pr(number, o = {}) {
   const head = sha(number);
-  return { number, state: 'open', draft: false, base: 'main', branch: 'claude/x', author: AGENT, labels: [], body: body(), files: [{ path: 'app/x.js', previous: null }], head_sha: head, pushed_by: AGENT,
+  const p = { number, state: 'open', draft: false, base: 'main', branch: 'claude/x', author: AGENT, labels: [], body: body(), files: [{ path: 'app/x.js', previous: null }], head_sha: head, pushed_by: AGENT,
     heads: [{ sha: head, pushed_at: at(10), then: null }], marked_ready_at: at(35),
     ci: { sha: head, required: ['App tests'], runs: [{ name: 'App tests', status: 'completed', conclusion: 'success' }, { name: 'Extra', status: 'completed', conclusion: 'skipped' }], statuses: [] },
     comments: [review(head)], reviews: [], threads: [], reactions: [thumb(40)], ...o };
+  const up = p.reactions.find((r) => r.author === CODEX && r.content === '+1');
+  if (!up || o.noSummary || p.comments.some((c) => c.author === CODEX)) return p;
+  const reviewed = p.heads.find((h) => h.pushed_at <= up.at);
+  return { ...p, comments: [...p.comments, summary(reviewed ? reviewed.sha : OLD, Math.round((Date.parse(up.at) - Date.parse(at(0))) / 60000))] };
 }
 // Every test-merge clean, apart from the PRs in `main` and the pairs in `conflicts`.
 function merges(prs, { main = [], conflicts = [] } = {}) {
@@ -129,6 +134,17 @@ isNot('the same words by an agent', onlyComment(said(AGENT, 40, `Didn't find any
 isNot('Codex\'s pass edited by someone else', onlyComment({ ...summary(H, 40), edited_at: at(41), editors: [CODEX, 'someone'] }), /no Codex pass/);
 isNot('Codex reviewed again after its pass', pr(1, { reviews: [{ author: CODEX, at: at(45), body: 'Here are some suggestions.', state: 'COMMENTED' }] }), /no Codex pass/);
 isNot('Codex started another review after its pass', pr(1, { comments: [review(H), summary(H, 30, { edited: 45, status: 'in_progress' })] }), /no Codex pass/);
+// A thumbs-up names no head. Codex's own comment says which one it reviewed.
+const late = (c, o) => pr(1, { heads: [{ sha: H, pushed_at: at(38), then: null }], comments: [review(H), ...c], ...o });
+isNot('a thumbs-up for an earlier head that came after the change was pushed', late([summary(OLD, 5, { edited: 39 })]), /no Codex pass/);
+isNot('the same, with the review of the new head already running', late([summary(H, 5, { edited: 39, status: 'in_progress' })]), /no Codex pass/);
+isNot('the same, after findings on the new head', late([summary(H, 5, { edited: 39, any: true })]), /no Codex pass/);
+isNot('a thumbs-up with no comment that says what Codex reviewed', late([], { noSummary: true }), /no Codex pass/);
+isNot('a thumbs-up beside a comment someone else edited', late([{ ...summary(H, 39), edited_at: at(39), editors: ['someone'] }]), /no Codex pass/);
+isNot('a thumbs-up when Codex\'s newest word is about an earlier head', pr(1, { ...merged('clean'), comments: [review(OLD), summary(OLD, 30), summary(OLDER, 39)] }), /no Codex pass/);
+isNot('a thumbs-up when two comments of the same second differ', pr(1, { ...merged('clean'), comments: [review(OLD), summary(OLD, 39), summary(OLDER, 39)] }), /no Codex pass/);
+isReady('a thumbs-up beside Codex\'s summary of the head before a merge of main', pr(1, { ...merged('clean'), comments: [review(OLD), summary(OLD, 5, { edited: 39 })] }));
+isNot('a thumbs-up older than the change, beside a summary that names it', pr(1, { ...merged('clean'), comments: [review(OLD), summary(OLD, 30)], reactions: [thumb(5)] }), /no Codex pass/);
 const finding = (o) => ({ threads: [{ author: CODEX, at: at(30), resolved: false, replies: [], ...o }] });
 isNot('a Codex finding nobody answered', pr(1, finding()), /1 of Codex's findings not answered/);
 isNot('a Codex finding only a stranger answered', pr(1, finding({ replies: [{ author: 'someone', at: at(31) }] })), /not answered/);
@@ -157,6 +173,9 @@ isNot('quota out, second review not kept through a conflict', out([second(OLD)],
 // ---------- the final security check on a sensitive PR ----------
 const sens = (extra, o) => pr(1, { labels: ['sensitive'], comments: [review(H), ...extra], ...o });
 isReady('sensitive, with its final security check', sens([security(H)]));
+for (const h of [': delta f4e545e3..62ced0b8, and final security check 4', ', run 2 of 5 (delta: fixes for Codex and final security check 2)']) {
+  isNot(`a check named only in a review's heading: "${h}"`, pr(1, { labels: ['sensitive'], comments: [said(AGENT, 20, `## Independent review (Opus)${h}\n\n${verdict(H)}\n`)] }), /final security check: none/);
+}
 isNot('sensitive by its label, no check', sens([]), /final security check: none/);
 isNot('sensitive by its TLDR, no check', pr(1, { body: body(undefined, 'yes (process control)') }), /final security check: none/);
 for (const f of ['.github/workflows/ci.yml', '.claude/settings.json', 'AGENTS.md', 'CLAUDE.md', 'app/process-tree.js', 'app/pty-env.js']) {
@@ -206,7 +225,9 @@ const blueReview = (state, body, min = 45) => ({ author: BLUE, at: at(min), body
 isNot('Blue\'s review comment', pr(1, { reviews: [blueReview('COMMENTED', 'hold this')] }), hold);
 isNot('Blue requested changes, with no words', pr(1, { reviews: [blueReview('CHANGES_REQUESTED', '')], comments: [review(H), reply(50)] }), /Blue requested changes/);
 isNot('his words in a review that was dismissed', pr(1, { reviews: [blueReview('DISMISSED', 'hold this')] }), hold);
-isReady('Blue approved after he requested changes', pr(1, { reviews: [blueReview('CHANGES_REQUESTED', ''), blueReview('APPROVED', 'ok', 50)] }));
+isReady('Blue approved after he requested changes', pr(1, { reviews: [blueReview('CHANGES_REQUESTED', ''), blueReview('APPROVED', '', 50)] }));
+isNot('Blue approved with words nobody has read', pr(1, { reviews: [blueReview('APPROVED', 'ok but wait for #9', 50)] }), /no agent has answered him/);
+isReady('Blue approved with words an agent answered', pr(1, { reviews: [blueReview('APPROVED', 'ok but wait for #9', 50)], comments: [review(H), said(AGENT, 55, '#9 is merged.')] }));
 
 // ---------- Dependabot ----------
 const bot = (o) => pr(1, { author: DEPENDABOT, pushed_by: DEPENDABOT, body: 'Bumps x.', files: [{ path: 'app/package.json', previous: null }], comments: [review(H), security(H)].map((c) => ({ ...c, body: c.body + byline })), ...o });
@@ -216,7 +237,7 @@ isNot('a Dependabot PR always needs the security check', bot({ comments: bot().c
 isNot('a Dependabot PR an agent pushed to', bot({ pushed_by: AGENT }), /not last pushed by Dependabot/);
 isNot('a Dependabot PR\'s review without its "Run by:" line', bot({ comments: [review(H), bot().comments[1]] }), /review loop: .*no "Run by:" line/);
 
-const bot3 = () => { const p = pr(3); return { ...p, author: DEPENDABOT, pushed_by: DEPENDABOT, body: 'Bumps x.', comments: [review(p.head_sha), security(p.head_sha)].map((c) => ({ ...c, body: c.body + byline })) }; };
+const bot3 = () => { const p = pr(3); return { ...p, author: DEPENDABOT, pushed_by: DEPENDABOT, body: 'Bumps x.', comments: [...[review(p.head_sha), security(p.head_sha)].map((c) => ({ ...c, body: c.body + byline })), summary(p.head_sha, 40)] }; };
 
 // ---------- merge order ----------
 {
