@@ -24,6 +24,14 @@ const MAX_TEXT_LENGTH = 1024;     // worktree path, role, cli
 const OWNERS = Object.freeze(['blue', 'composer', 'runner']);
 const DEFAULT_OWNER = 'blue';     // every pane today is one Blue opened from Mako's own UI
 const MAX_DONE_WHEN_LENGTH = 200;
+// The model and effort a Claude pane was started with (the New agent window's "Hard task" box sends
+// opus and xhigh), so Resume and Start fresh start it the same way. The same short names main's
+// pty-start accepts (VALID_MODELS and VALID_EFFORTS in main.js; a test keeps the two lists equal).
+// Both are optional: a record from before this change has neither and starts on the defaults.
+// A name once recorded must stay in these lists (or a file-version change must migrate it): a stored
+// value outside them makes the whole file invalid, and Mako then records nothing until it is fixed.
+const MODELS = Object.freeze(['sonnet', 'opus', 'haiku', 'fable']);
+const EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
 // eslint-disable-next-line no-control-regex
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
@@ -58,6 +66,8 @@ const REASON = Object.freeze({
   NOT_RESUMABLE: 'session-memory-not-resumable',
   BAD_OWNER: 'session-memory-bad-owner',
   BAD_DONE_WHEN: 'session-memory-bad-done-when',
+  BAD_MODEL: 'session-memory-bad-model',
+  BAD_EFFORT: 'session-memory-bad-effort',
   UNKNOWN_SESSION: 'session-memory-unknown-session',
 });
 
@@ -134,6 +144,9 @@ function validRecord(r) {
     const d = checkDoneWhen(r.doneWhen);
     if (!d.ok || d.doneWhen !== r.doneWhen) return false;
   }
+  // Optional, so older files stay valid; present, it is one of the names pty-start accepts.
+  if (r.model !== undefined && r.model !== null && !MODELS.includes(r.model)) return false;
+  if (r.effort !== undefined && r.effort !== null && !EFFORTS.includes(r.effort)) return false;
   for (const k of ['lastActiveAt', 'archivedAt']) if (r[k] !== undefined && r[k] !== null && !isIsoTime(r[k])) return false;
   if (r.stoppedAt === null) return r.stopReason === null;
   return isIsoTime(r.stoppedAt) && STOP_REASONS.has(r.stopReason);
@@ -207,9 +220,12 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
     return next;
   }
 
-  function recordStart({ sessionId, paneId, role, cli, worktree, owner = DEFAULT_OWNER } = {}) {
+  function recordStart({ sessionId, paneId, role, cli, worktree, owner = DEFAULT_OWNER, model, effort } = {}) {
     if (!isSessionId(sessionId)) return refuse(REASON.BAD_SESSION_ID);
     if (!OWNERS.includes(owner)) return refuse(REASON.BAD_OWNER);
+    // Refused, not dropped: a record that quietly lost "Hard task" would resume on the default model.
+    if (model !== undefined && model !== null && !MODELS.includes(model)) return refuse(REASON.BAD_MODEL);
+    if (effort !== undefined && effort !== null && !EFFORTS.includes(effort)) return refuse(REASON.BAD_EFFORT);
     const rec = {
       sessionId,
       paneId: boundedPaneId(paneId),
@@ -220,6 +236,8 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
       stoppedAt: null,
       stopReason: null,
       owner,
+      model: model || null,
+      effort: effort || null,
     };
     return update((records) => {
       if (records.some((r) => r.sessionId === sessionId)) return refuse(REASON.DUPLICATE_SESSION_ID);
@@ -356,5 +374,5 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
 
 module.exports = {
   acquireProfileLease, errorCause, createSessionMemoryStore, isSessionId, FILENAME, VERSION, MAX_RECORDS, STOP_REASON, RESUMABLE_STOPS, REASON,
-  OWNERS, DEFAULT_OWNER, MAX_DONE_WHEN_LENGTH, checkDoneWhen, isFinished,
+  OWNERS, DEFAULT_OWNER, MAX_DONE_WHEN_LENGTH, checkDoneWhen, isFinished, MODELS, EFFORTS,
 };

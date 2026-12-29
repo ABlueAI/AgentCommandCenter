@@ -414,6 +414,9 @@ runAsyncSuite('report-followup', async () => {
   }
   {
     assert(RF.followupErrorMessage('report-too-large-for-follow-up').indexOf('200,000') !== -1, 'the oversize refusal names the limit');
+    const claudeMsg = RF.followupErrorMessage('claude-report-not-sent-to-gemini');
+    assert(/Claude made this report/.test(claudeMsg) && /Gemini/.test(claudeMsg) && /nothing was asked/.test(claudeMsg),
+      'the Claude-report refusal says Claude made it, that the follow-up box uses Gemini, and that nothing was asked');
     assert(RF.followupErrorMessage('weird-new-code').indexOf('weird-new-code') !== -1, 'an unknown bounded code is still surfaced, not swallowed');
   }
 
