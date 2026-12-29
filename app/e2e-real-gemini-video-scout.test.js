@@ -32,7 +32,7 @@ function good(id) {
     asked[0].body.tools = [{ functionDeclarations: [{ name: 'read_file' }] }];
     return { ...seen, hookRan: true, manifest: {}, report: null };
   }
-  if (run.says) return { ...seen, code: 1, output: `Error: ${run.says.replace(' ', '\r\n')} here`, manifest: { outcome: 'error', reportFile: null }, report: null };
+  if (run.says) return { ...seen, code: 1, output: `Error: ${run.says.replace(/^(.{6})/, '$1\r\n')} here`, manifest: { outcome: 'error', reportFile: null }, report: null };
   return { ...seen, manifest: { outcome: 'completed', reportFile: 'analysis-output.txt' }, report: `${run.mode === 'transcript' ? 'Captions covered: all.\n\n' : ''}${e2e.answerText(asked.length)}` };
 }
 /** The labels that fail once `change` has broken something. */
@@ -97,6 +97,13 @@ async function main() {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 
   process.stdout.write('\nthe checks\n');
+  assert(e2e.RUNS.map((r) => r.id).join() === 'transcript,audio,video,tool,rejected,quota,no-key,planted', 'every run is there');
+  assert(e2e.shows('xx the-\r\nkey xx', 'the-key') && !e2e.shows('xx the-ky', 'the-key'), 'a word broken at the window\'s edge is still found, the key included');
+  const feed = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'feed-gemini.ps1'), 'utf8');
+  assert(feed.includes(e2e.UNCHECKED) && feed.includes('left the $Mode file out'), 'the words it looks for are the script\'s');
+  for (const id of ['transcript', 'video', 'tool']) assert(only(bad(id, (x) => { x.output = `Mako ${e2e.UNCHECKED} the file`; }), 'Mako could check'), `${id}: fails when Mako could not check that the file was sent`);
+  assert(only(bad('transcript', (x) => { x.state.asked.push(x.state.asked[0]); }), 'one request was enough'), 'fails when a second request is sent');
+  assert(only(bad('video', (x) => { x.passed = null; }), 'no other key'), 'fails when the CLI never started');
   for (const { id } of e2e.RUNS) {
     assert(bad(id, () => {}).length === 0, `${id}: all pass when everything is right`);
     assert(only(bad(id, (x) => { x.timedOut = true; }), 'it ended by itself') && only(bad(id, (x) => { x.state.problems = ['x']; }), 'it ended by itself'), `${id}: fails when it had to be stopped, or another key was used`);
@@ -139,10 +146,11 @@ async function main() {
   assert(fs.readFileSync(path.join(__dirname, '..', 'docs', 'decisions', 'OSS-ci-gemini-cli.md'), 'utf8').includes(version), 'the open-source record names that version');
   const flow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'real-gemini-video-scout.yml'), 'utf8');
   assert(/^permissions:\r?\n  contents: read\r?$/m.test(flow) && !/secrets\.|pull_request_target|: write/.test(flow), 'the workflow can only read, and has no secret');
-  assert([...flow.matchAll(/uses: (\S+)/g)].every((m) => /@[0-9a-f]{40}$/.test(m[1])) && flow.includes('npm ci --ignore-scripts --omit=optional'), 'its actions are pinned by commit, and no install script runs');
+  const uses = [...flow.matchAll(/uses: (\S+)/g)];
+  assert(uses.length === 2 && uses.every((m) => /@[0-9a-f]{40}$/.test(m[1])) && flow.includes('npm ci --ignore-scripts --omit=optional'), 'its actions are pinned by commit, and no install script runs');
   assert(flow.includes('node app/e2e/real-gemini-video-scout.js') && !/continue-on-error/.test(flow), 'it runs the test, and a failure turns it red');
 
-  process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+  process.stdout.write(`\ne2e-real-gemini-video-scout: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 }
 

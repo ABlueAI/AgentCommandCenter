@@ -115,6 +115,12 @@ if ($mode -ne 'empty') {
     Write-Output 'CLI-FALLBACK-ANALYSIS-MARKER: TLDR first.'
     Write-Output 'More CLI-fallback analysis.'
 }
+$record = Join-Path $env:GEMINI_CLI_HOME '.gemini\tmp\run\chats\session-stub.jsonl'
+if ($mode -eq 'left-out') {
+    # What Gemini CLI 0.73.0 records when it leaves the attached file out (and still exits 0).
+    Set-Content -LiteralPath $record -Encoding ASCII -Value '{"type":"user","content":[{"text":"\n--- Content from referenced files ---"},{"text":"No files matching the criteria were found or all were skipped."}]}'
+}
+if ($mode -eq 'no-record') { Remove-Item -LiteralPath $record }
 exit $code
 '@
 $geminiShim | Set-Content -LiteralPath (Join-Path $directBin 'gemini.ps1') -Encoding ASCII
@@ -294,6 +300,27 @@ Describe 'V5b1 CLI route report lifecycle' {
         $r.Failure | Should Match "^Refusing: 'Fake_Test_Video\.mp3' is 20\.1 MB, and the Gemini CLI attaches files only up to 20 MB"
         $r.Output | Should Not Match 'CLI-FALLBACK-ANALYSIS-MARKER'
         Test-Path -LiteralPath $r.ReportPath | Should Be $false
+    }
+
+    It 'the CLI exits cleanly but left the file out: no report, and the pane says so' {
+        $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; RunId = (New-RunId) } -StubMode left-out -StubExit 0
+        $r.Manifest.outcome | Should Be 'error'
+        $r.Manifest.reportFile | Should Be $null
+        $r.Failure | Should Match '^The Gemini CLI left the transcript file out of its request'
+        Test-Path -LiteralPath $r.ReportPath | Should Be $false
+    }
+
+    It 'no record of what was sent: captions keep their report, which says so first' {
+        $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; RunId = (New-RunId) } -StubMode no-record -StubExit 0
+        $r.Manifest.outcome | Should Be 'completed'
+        $r.Output | Should Match 'Mako could not check that the Gemini CLI sent the transcript file'
+        (Get-Content -LiteralPath $r.ReportPath -Raw) | Should Match '^Mako could not check that the Gemini CLI sent the transcript file[^\r\n]*\r?\n\r?\nCaptions covered: '
+    }
+
+    It 'a checked report does not carry that line' {
+        $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; RunId = (New-RunId) } -StubMode success -StubExit 0
+        $r.Output | Should Not Match 'could not check that the Gemini CLI sent'
+        (Get-Content -LiteralPath $r.ReportPath -Raw) | Should Match '^Captions covered: '
     }
 
     It 'CLI direct (node gemini.js) success: report first, then completed manifest pointer' {

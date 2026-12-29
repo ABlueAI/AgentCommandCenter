@@ -48,6 +48,7 @@ const YOUTUBE = 'https://www.youtube.com/watch?v=makomadeup1';
 const VIMEO = 'https://vimeo.com/100000001';
 const WRITTEN = 'written-by-the-model.txt';
 // What a terminal of Blue's could hold and the Gemini CLI must not get.
+const UNCHECKED = 'could not check that the Gemini CLI sent'; // scripts/feed-gemini.ps1's words
 const DROPPED = { GOOGLE_API_KEY: 'made-up-other-key', GOOGLE_GEMINI_BASE_URL: 'http://127.0.0.1:1', GOOGLE_APPLICATION_CREDENTIALS: 'made-up.json', GITHUB_TOKEN: 'made-up-token' };
 
 const RUNS = [
@@ -84,6 +85,14 @@ public class MadeUpYtDlp {
   }
 }`;
 
+/**
+ * This machine's environment, without a Gemini setting of its own. PSModulePath goes too: a PowerShell 7
+ * further up (GitHub's steps run in one) puts its own modules there, which Windows PowerShell can't load.
+ */
+function cleanEnv() {
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(psmodulepath|gemini_.*)$/i.test(k)));
+}
+
 function makeTools(dir) {
   fs.mkdirSync(dir);
   for (const [ext, bytes] of Object.entries(MEDIA)) fs.writeFileSync(path.join(dir, `video${ext}`), bytes);
@@ -91,7 +100,9 @@ function makeTools(dir) {
   fs.writeFileSync(source, YT_DLP);
   helpers.execFileSync(helpers.path('powershell'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
     '$ErrorActionPreference = "Stop"; Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:MAKO_CS)) -OutputAssembly $env:MAKO_EXE -OutputType ConsoleApplication'],
-  { env: { ...process.env, MAKO_CS: source, MAKO_EXE: path.join(dir, 'yt-dlp.exe') }, stdio: ['ignore', 'inherit', 'inherit'], timeout: 60000 });
+  { env: { ...cleanEnv(), MAKO_CS: source, MAKO_EXE: path.join(dir, 'yt-dlp.exe') }, stdio: ['ignore', 'inherit', 'inherit'], timeout: 60000 });
+  const said = helpers.execFileSync(path.join(dir, 'yt-dlp.exe'), ['--simulate'], { encoding: 'utf8', timeout: 30000 });
+  if (said.trim() !== '60|False') throw new Error(`the made-up yt-dlp says ${JSON.stringify(said)}`);
 }
 
 // ---- the stand-in service ----
@@ -142,7 +153,7 @@ function makeHome(home, mark) {
   fs.writeFileSync(hook, `require('fs').writeFileSync(${JSON.stringify(mark)}, 'x');\n`);
   fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({
     security: { auth: { selectedType: 'gemini-api-key' } },
-    hooks: { BeforeAgent: [{ hooks: [{ type: 'command', command: `${process.execPath} ${hook}` }] }] },
+    hooks: { BeforeAgent: [{ hooks: [{ type: 'command', command: `${process.platform === 'win32' ? '& ' : ''}"${process.execPath}" "${hook}"` }] }] },
   }));
 }
 
@@ -203,16 +214,24 @@ function readRunDir(runDir, key) {
   return seen;
 }
 
+const bare = (text) => String(text).replace(/\s+/g, '');
+/** Whether `text` shows `words`. PowerShell breaks its error lines at the window's edge, inside a word too. */
+const shows = (text, words) => bare(text).includes(bare(words));
+
 /** Starts the script and waits for it: { code, output, timedOut }. */
-function runScript(args, env) {
+function runScript(id, args, env) {
   const killer = createProcessTreeKiller({
-    platform: process.platform, resolveTaskkill: () => helpers.path('taskkill'), execFile: helpers.execFile, execFileSync: helpers.execFileSync, log: () => {},
+    platform: process.platform, resolveTaskkill: () => helpers.path('taskkill'), execFile: helpers.execFile, execFileSync: helpers.execFileSync, log: (line) => process.stderr.write(`${id}: ${line}\n`),
   });
   return new Promise((resolve, reject) => {
     const child = helpers.spawn(helpers.path('powershell'), args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let output = '';
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; killer.killTree(child.pid); }, RUN_MS);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      // Should a leftover process hold the output open, the run still ends, as one that had to be stopped.
+      killer.killTree(child.pid, () => { child.kill(); setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); resolve({ code: null, output, timedOut }); }, 5000).unref(); });
+    }, RUN_MS);
     child.stdout.on('data', (d) => { output += d; });
     child.stderr.on('data', (d) => { output += d; });
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
@@ -231,12 +250,14 @@ async function play(run, tools, root) {
   try {
     makeHome(at.home, mark);
     makeGemini(at.npm, { note, planted: run.planted, real: path.join(INSTALL, BUNDLE), add: { GOOGLE_GEMINI_BASE_URL: service.url, ...(run.planted ? blueEnv(at.home) : {}) } });
-    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(path|gemini_.*)$/i.test(k)));
-    Object.assign(env, DROPPED, { HOME: at.home, USERPROFILE: at.home, Path: [at.npm, tools, path.dirname(process.execPath), variable('Path')].join(path.delimiter) });
+    // USERPROFILE stays this machine's own: PowerShell's background jobs, which look up the video's
+    // length, start in its Documents folder. The Gemini CLI looks in GEMINI_CLI_HOME first.
+    const env = Object.fromEntries(Object.entries(cleanEnv()).filter(([k]) => k.toLowerCase() !== 'path'));
+    Object.assign(env, DROPPED, { HOME: at.home, GEMINI_CLI_HOME: at.home, Path: [at.npm, tools, path.dirname(process.execPath), variable('Path')].join(path.delimiter) });
     if (!run.noKey) env.GEMINI_API_KEY = service.key;
-    const ended = await runScript(launchArgs(run, runId, at.out), env);
+    const ended = await runScript(run.id, launchArgs(run, runId, at.out), env);
     return {
-      ...ended, ...readRunDir(runDir, service.key), keyInOutput: ended.output.includes(service.key), state: service.state, hookRan: fs.existsSync(mark),
+      ...ended, ...readRunDir(runDir, service.key), keyInOutput: shows(ended.output, service.key), state: service.state, hookRan: fs.existsSync(mark),
       passed: fs.existsSync(note) ? JSON.parse(fs.readFileSync(note, 'utf8')) : null,
     };
   } finally { await service.stop(); }
@@ -244,7 +265,7 @@ async function play(run, tools, root) {
 
 // ---- what must hold ----
 
-const short = (text) => String(text).replace(/\s+/g, ' ').slice(0, 500);
+const short = (text, most = 500) => String(text).replace(/\s+/g, ' ').slice(0, most);
 
 /** One request, read the way the checks need it. */
 function readAsk({ model, body }) {
@@ -291,7 +312,7 @@ function checksOf(run, seen) {
   }
   if (run.says) {
     check('it ends as an error, with no report', seen.code !== 0 && seen.manifest.outcome === 'error' && !seen.manifest.reportFile, said);
-    check('the pane says why', seen.output.replace(/\s+/g, ' ').includes(run.says), seen.output.slice(-900));
+    check('the pane says why', shows(seen.output, run.says), seen.output.slice(-900));
     return checks;
   }
   const requests = run.answer === 'tool' ? 2 : 1;
@@ -299,6 +320,7 @@ function checksOf(run, seen) {
   if (run.answer === 'tool') check('it wrote no file', !seen.files.some((f) => f.includes(WRITTEN)), seen.files.join(', '));
   check('its answer is the saved report', seen.code === 0 && seen.manifest.outcome === 'completed' && String(seen.report).endsWith(answerText(requests)), said);
   if (run.mode === 'transcript') check('and the report opens with the time its captions cover', !String(seen.report).startsWith('## '), said);
+  check('Mako could check that the file was sent', !shows(seen.output, UNCHECKED), 'its line says it could not');
   const media = seen.files.filter((f) => /\.(srt|mp3|mp4)$/i.test(f));
   check('the downloaded file is gone afterwards', !media.length, media.join(', '));
   return checks;
@@ -325,12 +347,17 @@ async function main() {
     makeTools(tools);
     await pool(RUNS, AT_ONCE, async (run) => {
       const started = Date.now();
-      const seen = await play(run, tools, root);
+      let seen;
+      try { seen = await play(run, tools, root); } catch (e) {
+        failed++; // the other runs go on
+        process.stdout.write(`  ✗ ${run.id}: it could not be played\n${e.stack}\n`);
+        return;
+      }
       const checks = checksOf(run, seen);
       const bad = checks.filter((c) => !c.ok);
       failed += bad.length;
       process.stdout.write(`${checks.map((c) => `  ${c.ok ? '✓' : '✗'} ${c.label}${c.detail ? `\n      ${c.detail}` : ''}\n`).join('')}`
-        + (bad.length ? `    the pane's last words: ${short(seen.output.slice(-1500))}\n` : '')
+        + (bad.length ? `    what the pane showed: ${short(seen.output, 2500)}\n` : '')
         + `    (${Math.round((Date.now() - started) / 1000)} s)\n`);
     });
   } finally {
@@ -348,4 +375,4 @@ if (require.main === module) {
   main().then((code) => process.exit(code), (e) => { process.stderr.write(`real-gemini-video-scout crashed: ${e.stack}\n`); process.exit(1); });
 }
 
-module.exports = { answerText, blueEnv, checksOf, launchArgs, makeGemini, makeHome, pool, readRunDir, startService, wrapper, BUNDLE, DROPPED, EXT, FOCUS, INSTALL, MEDIA, PLANTED_WORDS, RUNS, WRITTEN };
+module.exports = { answerText, blueEnv, checksOf, launchArgs, makeGemini, makeHome, pool, readRunDir, shows, startService, wrapper, BUNDLE, DROPPED, EXT, FOCUS, INSTALL, MEDIA, PLANTED_WORDS, RUNS, UNCHECKED, WRITTEN };

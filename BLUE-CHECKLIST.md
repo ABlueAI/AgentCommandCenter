@@ -1751,6 +1751,10 @@ Step 100 comes from PR #319. Step numbers 92, 94, 95 and 99 belong to open PRs.
     **transcript**, paste one short public YouTube video with speech and click **Create & Launch**.
     Wait for the report.
   - Run the same video again with the mode **audio** and wait for the report.
+    *Partly covered in CI by S74:* `app/e2e/real-gemini-video-scout.js` runs a real Gemini CLI
+    through Video Scout with a made-up video and service. From Gemini CLI 0.70 on, **audio** ends
+    with "The Gemini CLI left the audio file out": that is the CLI's fault, and counts as done. Your
+    run still shows the real download, your key and Google's answer.
   - Run one short public clip with **Claude Code (subscription)** as in step 73, then check that no
     `mako-claude-video-` folder is left in `%TEMP%` (in PowerShell:
     `Get-ChildItem $env:TEMP -Filter mako-claude-video-*`).
