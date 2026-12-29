@@ -2193,7 +2193,7 @@ function brainConvoShow(key, node) {
   brainStage.convoLogHost.replaceChildren(node);
   brainStage.convoLogHost.scrollTop = brainStage.convoLogHost.scrollHeight;
 }
-// S81 step 2 (V4a, V4d): each node's marks ("No receipt", "Receipt unreadable", "Long run") from
+// S81 step 2 (V4a, V4d): each node's marks ("No receipt", "Receipt unreadable", "Long run", "5 failed tries") from
 // the same log read, recomputed every refresh because "Long run" depends on the clock. A read that
 // fails clears them (the column says why), so no node keeps a stale mark.
 function brainMarksShow(conv, records, since) {
