@@ -1111,6 +1111,54 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
   eq(logs.filter((l) => /REFUSED/.test(l)), [], 'and nothing is refused along the way');
 }
 
+process.stdout.write('\n#1200: a folded group says its top task\'s own word, and a fanned-out one folds again\n');
+{
+  const host = new Node('div');
+  const live = {};
+  for (let i = 0; i < 9; i++) live[`u${i}`] = pane(`u${i}`, 'unknown', { title: `Shell ${i}`, repo: i < 6 ? 'RepoA' : 'RepoB' });
+  const stage = B.createBrainStage({
+    doc, host, log: () => {}, now: () => NOW, inFocus: F, readPane: (id) => live[id] || null,
+    onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+  });
+  const push = () => stage.update(Object.values(live));
+  const groupOf = (key) => host.all((n) => n.attrs['data-group'] === key)[0];
+  const wordOf = (key) => groupOf(key).all((n) => n.className === 'mk-node-sub')[0].textContent;
+  const fold = () => byId(host, 'makoStageFold');
+  const nodes = () => host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task']).map((n) => n.attrs['data-task']);
+  push();
+  eq([wordOf('RepoA'), wordOf('RepoB')], ['Status unknown', 'Status unknown'], 'panes Mako has no status for: the folded group says so, not "Queued"');
+  assert(/most urgent: Status unknown$/.test(groupOf('RepoA').attrs.title), 'and so does its hover line');
+  live.u0 = pane('u0', 'failed', { title: 'Shell 0', repo: 'RepoA' });
+  live.u6 = pane('u6', 'idle', { title: 'Shell 6', repo: 'RepoB', statusSince: NOW - 90 * MIN });
+  push();
+  eq([wordOf('RepoA'), wordOf('RepoB')], ['Failed', 'Queued'], 'a failed task on top says Failed, a queued one still says Queued');
+  assert(fold().hidden === true, 'nothing fanned out: no Fold button');
+  groupOf('RepoB').click();
+  assert(groupOf('RepoB') === undefined && nodes().length === 3, 'a click fans the repo out');
+  eq([fold().hidden, fold().textContent], [false, 'Fold RepoB'], 'and the Fold button names it');
+  push();
+  assert(fold().hidden === false, 'a refresh keeps the button');
+  fold().click();
+  assert(groupOf('RepoB') !== undefined && nodes().length === 0 && stage.state().expanded === null, 'one click folds it again');
+  assert(fold().hidden === true && groupOf('RepoB').focused === true && !groupOf('RepoA').focused, 'the button goes, and the keyboard is on the group it folded');
+  const sel = byId(host, 'makoStageGroup');
+  sel.value = 'kind'; sel.fire('change');
+  assert(fold().hidden === true, 'another grouping starts folded, with no button');
+  const kind = host.all((n) => n.attrs['data-group'])[0].attrs['data-group'];
+  groupOf(kind).click();
+  eq([fold().hidden, fold().textContent], [false, `Fold ${kind}`], 'a fanned-out kind has the button too');
+  fold().click();
+  assert(byId(host, 'makoCategory') === null && byId(host, 'makoRightNow') !== null, 'and folding it closes its Category list, as Back to Right now does');
+  sel.value = 'repo'; sel.fire('change');
+  groupOf('RepoB').click();
+  for (const id of ['u6', 'u7', 'u8']) delete live[id];
+  push();
+  assert(stage.state().tasks.length === 6 && fold().hidden === true, '8 tasks or fewer: nothing is folded, so no button');
+  const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
+  assert(/^\.mk-node-mark, \.mk-node-preview \{ grid-column: 2; \}/m.test(css), 'a node\'s mark and preview sit under its words, so they never widen the dot\'s column and cut the state off');
+  assert(/^#makoStageFold\[hidden\] \{ display: none; \}/m.test(css), 'a hidden Fold button is really hidden (.mk-btn sets a display)');
+}
+
 process.stdout.write('\nDOM: the right panel\'s Category state, after a "group by kind" group is clicked (brief 4.1)\n');
 {
   const host = new Node('div');

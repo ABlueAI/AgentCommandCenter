@@ -778,6 +778,7 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-stage { border: 1px solid var(--mk-line); border-radius: 12px; padding: 12px; background: var(--mk-surface-sunken); }
 .mk-stage-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .mk-stage-live { flex: 1 1 12em; }
+#makoStageFold[hidden] { display: none; }
 .mk-input, .mk-select, .mk-message-input { background: var(--mk-surface-sunken); color: var(--mk-ink); border: 1px solid var(--mk-line-strong); border-radius: 7px; padding: 4px 8px; font: 500 13.5px/20px var(--mk-sans); }
 .mk-input:focus-visible, .mk-select:focus-visible, .mk-message-input:focus-visible, .mk-node:focus-visible, .mk-shark-slot:focus-visible { outline: 2px solid var(--mk-focus); outline-offset: 2px; }
 /* The shark's canvas fills the stage, behind the lines, the nodes and the "Mako" label: the host is
@@ -796,6 +797,8 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-node-empty { position: absolute; left: 0; top: 4%; transform: none; width: 20%; border: none; background: none; text-align: left; cursor: default; }
 .mk-node-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--mk-status-idle); grid-row: span 2; }
 .mk-node > * { min-width: 0; }
+/* #1200: under the words, not under the dot, where they widened the dot's column and cut the state off. */
+.mk-node-mark, .mk-node-preview { grid-column: 2; }
 .mk-node-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mk-node-sub { font: 400 12.5px/18px var(--mk-sans); color: var(--mk-ink-muted); }
 .mk-node-mark { font: 500 12px/16px var(--mk-sans); color: var(--mk-status-needs); }
