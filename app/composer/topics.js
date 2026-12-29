@@ -26,6 +26,7 @@
 
 const nodePath = require('path');
 const { frontMatter, clean, localDate } = require('./vault-knows');
+const { RepoName } = require('./contracts').schemas;
 
 const TOPICS_DIR = 'Mako/Topics';
 const INDEX_FILE = 'Mako/Topics.md';
@@ -37,8 +38,10 @@ const MAX_NEXT = 300;
 const MAX_SESSIONS = 20;
 const MAX_TOPICS = 500;
 const SESSION_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const REPO_RE = /^[A-Za-z0-9_.-]{1,100}$/;
 const HOLDER_RE = /^[A-Za-z0-9 _.-]{1,40}$/;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+// A project's name by the Composer's own rule, so a topic takes every project a lane can have.
+const isRepo = (v) => RepoName.safeParse(v).success;
 
 const REASON = Object.freeze({
   NOT_A_PHRASE: 'not-a-topic-phrase',
@@ -130,17 +133,26 @@ function parseTopic(text, fileSlug) {
   const sessions = String(fields.sessions || '').split(',').map((s) => s.trim()).filter(Boolean);
   const bad = sessions.find((s) => !SESSION_RE.test(s));
   if (bad) return { problem: 'a session ID is not a lower-case UUID' };
+  if (sessions.length > MAX_SESSIONS) return { problem: `more than ${MAX_SESSIONS} sessions` };
+  // A value typed by hand that Mako can't use is a problem to name: read as empty, it would be erased
+  // from the note at the next save.
+  const { repo = '', holder = '', opened = '', closed = '' } = fields;
+  const typed = (v) => `"${clean(v, 60)}"`;
+  if (repo && !isRepo(repo)) return { problem: `the repo ${typed(repo)} is not a project folder's name` };
+  if (holder && !HOLDER_RE.test(holder)) return { problem: `the holder ${typed(holder)} has characters Mako does not use` };
+  if (opened && !DAY_RE.test(opened)) return { problem: `the opened date ${typed(opened)} is not written like 2026-12-31` };
+  if (closed && !DAY_RE.test(closed)) return { problem: `the closed date ${typed(closed)} is not written like 2026-12-31` };
   return {
     topic: {
       slug: fileSlug,
       name: clean(fields.name || fileSlug, MAX_NAME),
-      repo: REPO_RE.test(fields.repo || '') ? fields.repo : '',
+      repo,
       state,
       next: clean(fields.next || '', MAX_NEXT),
-      holder: HOLDER_RE.test(fields.holder || '') ? fields.holder : '',
-      opened: /^\d{4}-\d{2}-\d{2}$/.test(fields.opened || '') ? fields.opened : '',
-      closed: /^\d{4}-\d{2}-\d{2}$/.test(fields.closed || '') ? fields.closed : '',
-      sessions: sessions.slice(0, MAX_SESSIONS),
+      holder,
+      opened,
+      closed,
+      sessions,
       link: `${TOPICS_DIR}/${fileSlug}.md`,
     },
     body,
@@ -315,7 +327,7 @@ function createTopics(deps) {
     const o = opts || {};
     const name = cleanName(rawName);
     if (!name) return { ok: false, reason: REASON.NAME, detail: `a name of 1 to ${MAX_NAME} characters with a letter or digit` };
-    if (o.repo !== undefined && o.repo !== '' && !REPO_RE.test(o.repo)) return { ok: false, reason: REASON.FIELD, detail: 'repo' };
+    if (o.repo !== undefined && o.repo !== '' && !isRepo(o.repo)) return { ok: false, reason: REASON.FIELD, detail: 'repo' };
     const slug = slugOf(name);
     const p = prepare(true);
     if (!p.ok) return p;
@@ -367,7 +379,7 @@ function createTopics(deps) {
     if (c.state !== undefined) { if (!STATES.includes(c.state)) return { ok: false, reason: REASON.FIELD, detail: 'state' }; t.state = c.state; t.closed = c.state === 'done' ? (t.closed || localDate(d.now())) : ''; }
     if (c.next !== undefined) { if (typeof c.next !== 'string') return { ok: false, reason: REASON.FIELD, detail: 'next' }; t.next = clean(c.next, MAX_NEXT); }
     if (c.holder !== undefined) { if (!HOLDER_RE.test(c.holder)) return { ok: false, reason: REASON.FIELD, detail: 'holder' }; t.holder = c.holder; }
-    if (c.repo !== undefined) { if (c.repo !== '' && !REPO_RE.test(c.repo)) return { ok: false, reason: REASON.FIELD, detail: 'repo' }; t.repo = c.repo; }
+    if (c.repo !== undefined) { if (c.repo !== '' && !isRepo(c.repo)) return { ok: false, reason: REASON.FIELD, detail: 'repo' }; t.repo = c.repo; }
     if (c.addSession !== undefined) {
       if (!SESSION_RE.test(c.addSession)) return { ok: false, reason: REASON.FIELD, detail: 'session' };
       if (!t.sessions.includes(c.addSession)) {

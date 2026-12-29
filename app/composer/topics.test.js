@@ -152,6 +152,45 @@ process.stdout.write('topics: a bad note is named, never dropped\n');
   for (const f of ['broken.md', 'mismatch.md', 'badstate.md', 'Not A Slug.md']) fs.unlinkSync(path.join(dir, f));
 }
 
+process.stdout.write('topics: a hand-typed value Mako can not use is named, never erased (issue #974)\n');
+{
+  const V6 = path.join(TMP, 'Vault6');
+  fs.mkdirSync(V6);
+  const s6 = store({ getVaultDir: () => V6 });
+  assert(s6.create('Hand typed', { repo: 'AgentCommandCenter' }).ok, 'a topic to edit by hand');
+  const file = path.join(V6, 'Mako', 'Topics', 'hand-typed.md');
+  const good = fs.readFileSync(file, 'utf8');
+  for (const [field, line, bad, words] of [
+    ['repo', 'repo: AgentCommandCenter', 'repo: clients/acme', 'the repo "clients/acme" is not a project folder\'s name'],
+    ['holder', 'holder: mako', 'holder: Blue & Mako', 'the holder "Blue & Mako" has characters Mako does not use'],
+    ['opened', 'opened: 2026-12-09', 'opened: Dec 9', 'the opened date "Dec 9" is not written like 2026-12-31'],
+    ['closed', 'closed: ', 'closed: soon', 'the closed date "soon" is not written like 2026-12-31'],
+    ['sessions', 'sessions: ', `sessions: ${Array(21).fill(S1).join(', ')}`, 'more than 20 sessions'],
+  ]) {
+    const edited = good.replace(`\n${line}\n`, `\n${bad}\n`);
+    assert(edited !== good, `${field}: the note was edited`);
+    fs.writeFileSync(file, edited);
+    const l = s6.list();
+    eq([l.topics.length, l.problems], [0, [{ file: 'Mako/Topics/hand-typed.md', detail: words }]], `${field}: the note is named with what is wrong`);
+    for (const r of [s6.update('Hand typed', { next: 'x' }), s6.close('Hand typed'), s6.create('Hand typed')]) {
+      assert(!r.ok && String(r.detail).includes(words), `${field}: a change is refused with the same words`);
+    }
+    eq(fs.readFileSync(file, 'utf8'), edited, `${field}: and what was typed is still in the note`);
+  }
+  fs.writeFileSync(file, good.replace('\nrepo: AgentCommandCenter\n', '\nrepo:\n').replace('\nholder: mako\n', '\nholder:\n'));
+  eq([s6.list().topics.length, s6.list().problems], [1, []], 'empty values are fine');
+  // The Composer's own rule for a project's name (contracts.js), so the two can't drift apart again.
+  const { RepoName } = require('./contracts').schemas;
+  for (const name of ['AgentCommandCenter', 'my.repo_1-x', 'My Project', '.', '..', 'a/b', 'x'.repeat(100), 'x'.repeat(101)]) {
+    const takes = RepoName.safeParse(name).success;
+    const label = JSON.stringify(name).slice(0, 24);
+    fs.writeFileSync(file, good.replace('\nrepo: AgentCommandCenter\n', `\nrepo: ${name}\n`));
+    eq(s6.list().topics.map((t) => t.repo), takes ? [name] : [], `${label}: a note is read as the Composer's rule says`);
+    fs.writeFileSync(file, good);
+    eq(s6.update('Hand typed', { repo: name }).ok, takes, `${label}: and a change follows it too`);
+  }
+}
+
 process.stdout.write('topics: writes are atomic and refuse a linked folder\n');
 {
   const failFs = Object.assign(Object.create(fs), { renameSync: () => { const e = new Error('locked'); e.code = 'EPERM'; throw e; } });
