@@ -694,6 +694,19 @@ function createDispatchCore(deps) {
     }
     lastLaneState.set(p.pane_id, state);
   }
+  // A lane's pane changed state: recorded, and a pane gone before its turn ended is not finished. Blue
+  // is told that once per brief, and lanes waiting for it stay waiting. Gone after its turn ended, the
+  // turn's receipt is still read and counted (tickWatch), so nothing is told. Called before the lane
+  // watch gets the state, which ends the turn.
+  function noteLaneState(paneId, state) {
+    const p = panes.get(paneId);
+    if (!p) return;
+    const midTurn = state === 'gone' && p.provider !== 'codex' && watch.midTurn(paneId);
+    recordLaneState(p, state);
+    if (!midTurn || goneMidTurnTold.has(paneId)) return;
+    goneMidTurnTold.add(paneId);
+    onEvent({ type: 'warning', pane_id: paneId, warnings: [`lane ${p.lane_id}'s pane went away before its turn was counted, so it is not finished: lanes waiting for it stay waiting`] });
+  }
   // The core wrote a needs_you record for this pane (only a written one counts).
   function noteNeedsYou(p, problem) { if (p && !problem) { lastLaneState.set(p.pane_id, 'needs_you'); coreHeldState.add(p.pane_id); } }
   // A brief went in: a new turn, so a later loss mid-turn is told again.
@@ -1142,19 +1155,8 @@ function createDispatchCore(deps) {
     // Nothing queued is typed while Pause all is on (it waits for a state change after Resume all)
     // or into a stopped lane (its brief is dropped visibly when the lane stops).
     onPaneState(paneId, state) {
-      if (panes.has(paneId)) {
-        const p0 = panes.get(paneId);
-        const midTurn = state === 'gone' && p0.provider !== 'codex' && watch.midTurn(paneId);
-        watch.onState(paneId, state);
-        recordLaneState(p0, state);
-        // Worker C item 5 (2): a lane's pane gone before its turn ended is not finished; Blue is
-        // told once per brief, and lanes waiting for it stay waiting. Gone after its turn ended, the
-        // turn's receipt is still read and counted (tickWatch), so nothing is told.
-        if (midTurn && !goneMidTurnTold.has(paneId)) {
-          goneMidTurnTold.add(paneId);
-          onEvent({ type: 'warning', pane_id: paneId, warnings: [`lane ${p0.lane_id}'s pane went away before its turn was counted, so it is not finished: lanes waiting for it stay waiting`] });
-        }
-      }
+      noteLaneState(paneId, state); // before the lane watch hears of it
+      if (panes.has(paneId)) watch.onState(paneId, state);
       if (stopped.has(paneId)) return Promise.resolve(null);
       if (paused) return Promise.resolve(null);
       const p = panes.get(paneId);
