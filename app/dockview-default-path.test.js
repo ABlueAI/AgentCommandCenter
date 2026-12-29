@@ -21,7 +21,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { stripComments, stripCssComments, stripHtmlComments } = require('./test-helpers/strip-comments');
+const { stripComments, stripCssComments, stripHtmlComments, stripNamed } = require('./test-helpers/strip-comments');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -34,15 +34,16 @@ const read = (...p) => fs.readFileSync(path.join(APP_DIR, ...p), 'utf8');
 
 // Comments are stripped with the shared, literal-aware strip (app/test-helpers/strip-comments.js,
 // issue #1068): strings, templates and regex literals stay whole, and an unclosed comment refuses,
-// so "does the CODE do X" assertions cannot be satisfied, or falsified, by prose.
+// so "does the CODE do X" assertions cannot be satisfied, or falsified, by prose. A block comment
+// becomes one space (`block: 'space'`), so a check that looks N characters ahead counts code only.
 const mainSrc = read('main.js');
 const preloadSrc = read('preload.js');
 const appSrc = read('renderer', 'app.js');
-const appCode = stripComments(appSrc);
+const appCode = stripNamed(stripComments, appSrc, 'renderer/app.js', { block: 'space' });
 const indexSrc = read('renderer', 'index.html');
 const cssSrc = read('renderer', 'styles.css');
 const adapterSrc = read('renderer', 'dockview-prototype.js');
-const adapterCode = stripComments(adapterSrc);
+const adapterCode = stripNamed(stripComments, adapterSrc, 'renderer/dockview-prototype.js', { block: 'space' });
 const pkg = JSON.parse(read('package.json'));
 
 // ---------------------------------------------------------------------------
@@ -765,7 +766,7 @@ process.stdout.write('\nPHASE C: ONE validator, and the prototype evidence file 
     'renderer/app.js', 'renderer/dockview-prototype.js', 'renderer/dockview-fit-policy.js',
     'renderer/dockview-panel-policy.js']) {
     const parts = f.split('/');
-    if (/function validateLayout\s*\(/.test(stripComments(read(...parts)))) definers.push(f);
+    if (/function validateLayout\s*\(/.test(stripNamed(stripComments, read(...parts), f))) definers.push(f);
   }
   assert(JSON.stringify(definers) === JSON.stringify(['dockview-layout-policy.js']),
     `exactly ONE module defines validateLayout (saw ${JSON.stringify(definers)})`);
@@ -791,7 +792,7 @@ process.stdout.write('\nPHASE C: ONE validator, and the prototype evidence file 
   for (const f of ['dockview-layout-store.js', 'dockview-layout-policy.js', 'main.js', 'preload.js',
     'renderer/app.js', 'renderer/dockview-prototype.js']) {
     const parts = f.split('/');
-    assert(!stripComments(read(...parts)).includes(PROTOTYPE_FILE),
+    assert(!stripNamed(stripComments, read(...parts), f).includes(PROTOTYPE_FILE),
       `NEGATIVE CONTROL: ${f} contains no production read/write/delete path for ${PROTOTYPE_FILE}`);
   }
   assert(storeSrc.includes(PROTOTYPE_FILE),
@@ -996,7 +997,7 @@ process.stdout.write('\nthe browser bootstrap is fail-safe by CONSTRUCTION\n');
   // already owns a top-level `const api`; a second one anywhere is a parse-time collision that
   // takes BOTH scripts down. Checked on raw source: a top-level declaration is column-zero.
   for (const [name, src] of [['dockview-fit-policy.js', fitSrc], ['dockview-panel-policy.js', panelSrc], ['dockview-prototype.js', adapterSrc]]) {
-    assert(!/^(const|let|var|class|function)\s/m.test(stripComments(src).replace(/^'use strict';\r?\n/, '')),
+    assert(!/^(const|let|var|class|function)\s/m.test(stripNamed(stripComments, src, name).replace(/^'use strict';\r?\n/, '')),
       `${name} declares NOTHING at top level — it is fully enclosed, so no future name can collide`);
     assert(/^\(function \(\) \{/m.test(src), `${name} is wrapped in an IIFE`);
   }
