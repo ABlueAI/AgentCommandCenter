@@ -190,6 +190,8 @@ assert(SCENARIOS.every((s) => typeof s.run === 'function' && Array.isArray(s.ste
   const rowScenarios = SCENARIOS.filter((s) => Array.isArray(s.rows) && s.rows.length > 0);
   assert(rowScenarios.some((s) => s.id === 'merge-history-after-restart' && s.rows.join() === 'S62'),
     'S62 has its running-app scenario, merge-history-after-restart');
+  assert(rowScenarios.some((s) => s.id === 'open-agent-from-dialog' && s.rows.join() === 'S74' && typeof s.skipReason === 'function'),
+    'S74 has its New agent scenario, open-agent-from-dialog, Windows only (new-agent runs Windows PowerShell)');
   assert(rowScenarios.some((s) => s.id === 'type-to-a-pane' && s.rows.join() === 'S74'
     && s.run.toString().includes('keyboard.type') && s.run.toString().includes('calls.typed()')),
     'S74 has its typing scenario, type-to-a-pane, which types by key presses and reads what the stub received');
