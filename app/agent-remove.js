@@ -21,6 +21,7 @@
 //      which Windows refuses while a program has it or a file in it open (tried again for about two
 //      seconds, so a Git call Mako itself started a moment before has time to end).
 //
+// A commit the agent left behind on no branch is kept under refs/mako/kept/ (agent-remove-detached.js).
 // Then the link walk and the status check run once more (a file saved during the first walk over
 // node_modules is caught), main notes the remove as in progress (in its own store, never in a file
 // an agent can write), and every link or junction inside
@@ -63,6 +64,7 @@ const DISPOSABLE_IGNORED = new Set([
 const INTERRUPTED_NOTE = ' A remove of this folder was interrupted earlier (Mako closed or the PC restarted), so it may be half deleted and some of what is counted here may be files that remove deleted.';
 const HELD_RETRY_MS = 2000;           // how long the "no program holds it" rename is tried again
 const HELD_RETRY_STEP_MS = 250;
+const { keepDetachedCommits, KEPT_PREFIX } = require('./agent-remove-detached');
 // Mako's agent list reads merged PRs at most every 5 minutes, and GitHub's own data can lag behind.
 const MERGED_LIST_AGE_TEXT = 'Mako\'s list of merged PRs can be up to 20 minutes old: if its PR merged just now, try again later.';
 
@@ -288,7 +290,7 @@ function whatIsLeft(worktree, want, { listWorktrees, repoDir, folderKey, realpat
  * Returns { ok: true, worktree } or { ok: false, error, partly? } (never throws for a refusal).
  */
 async function removeRecordedAgent(deps) {
-  const progress = { unlinked: [] };
+  const progress = { unlinked: [], onKept: deps.onKept };   // onKept(text): one line for Logs when commits were kept
   try { return await run(deps, progress); }
   catch (e) {
     if (e instanceof PartlyRemoved) return { ok: false, partly: true, error: e.message };
@@ -402,6 +404,22 @@ async function refuseIfHidden(inTree, worktree, note = '') {
   if (hidden.length) {
     refuse(`Not removed: Git is told to look away from these tracked files (skip-worktree or assume-unchanged), so their local edits would be lost without a word: ${listed(hidden)}. Run "git update-index --no-skip-worktree --no-assume-unchanged <file>" for each, commit what changed, then remove it again.${note} Worktree: ${worktree}`);
   }
+}
+
+// Shared by both remove paths. `onKept(text)` gets one line for Logs when something was kept.
+async function keepOrRefuse(inTree, inRepo, worktree, onKept) {
+  // Every id is named: no branch list shows these refs, so this line is where Blue finds them.
+  const say = (kept) => {
+    if (!kept.length || typeof onKept !== 'function') return;
+    onKept(`kept ${kept.length === 1 ? '1 commit' : `${kept.length} commits`} the agent had left on no branch, under ${KEPT_PREFIX} in the repository: ${kept.join(', ')}. To get one back: git branch <name> <commit>`);
+  };
+  let kept;
+  try { kept = await keepDetachedCommits(inTree, inRepo); }
+  catch (e) {
+    say(e.kept || []);
+    refuse(`Not removed: Mako could not check for, or could not keep, commits this agent left on no branch (${errorText(e)}). Worktree: ${worktree}`);
+  }
+  say(kept);
 }
 
 function paneRefusal(worktree) {
@@ -561,6 +579,8 @@ async function run({
   };
   await walk();
   await checkNotHeld(worktree, Object.assign({ fsImpl, platform }, heldOptions || {}));
+  // Commits the agent left on no branch are kept in the repository before anything is deleted (#817, item 5).
+  await keepOrRefuse(inTree, (args) => git(args, repoDir), worktree, progress.onKept);
   // Once more, right before the first link is cut: the first walk over a real node_modules can take
   // a while, and a file saved meanwhile (an .env, an export) must be refused, not deleted.
   const { links, tracked } = await walk();
@@ -638,7 +658,7 @@ async function checkOldAgentFolder(deps) {
 
 async function checkOld({
   repoDir, task, git: rawGit, listWorktrees, folderKey, realpath, paneInFolder,
-  fsImpl = nodeFs, pathImpl = nodePath, env = process.env, platform = process.platform, heldOptions,
+  fsImpl = nodeFs, pathImpl = nodePath, env = process.env, platform = process.platform, heldOptions, onKept,
 }) {
   if (typeof paneInFolder !== 'function') refuse('Not removed: Mako could not check whether a pane is open in the folder.');
   if (typeof task !== 'string' || !task || /[\\/]/.test(task) || task.startsWith('.')) refuse('Not removed: the agent\'s task name is not one Mako removes.');
@@ -666,6 +686,7 @@ async function checkOld({
   // other program (a terminal, an editor) holds the folder or a file in it. Last, so every refusal
   // above comes first and the rename is tried only on a folder Remove would otherwise take.
   await checkNotHeld(worktree, Object.assign({ fsImpl, platform }, heldOptions || {}));
+  await keepOrRefuse(inTree, (args) => git(args, repoDir), worktree, onKept);
   return { ok: true, worktree, ignoredDigest: ignoredDigest(ignored), ignoredCount: ignored.length };
 }
 

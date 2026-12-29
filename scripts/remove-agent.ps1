@@ -21,6 +21,8 @@
   plain-words reason to stderr, naming the counts, and exits with code 3 (a check that cannot run
   throws, exit code 1). There is no force option: Git's own `worktree remove` runs without its
   force flag, so Git refuses too if the worktree changed after the checks.
+  Commits made while the folder was on no branch and then left are kept only when Mako runs the remove
+  (app/agent-remove-detached.js, refs/mako/kept/): run by hand, this script doesn't look for them.
   The branch agent/<task> is never deleted; delete it yourself with `git branch -d` when you are
   sure it is merged.
 .EXAMPLE

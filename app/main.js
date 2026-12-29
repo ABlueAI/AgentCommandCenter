@@ -2148,6 +2148,7 @@ handleTrustedIpc('remove-agent', async (req) => {
     folderKey,
     realpath: (p) => fs.realpathSync.native(p),
     paneInFolder,
+    onKept: (text) => tlog(`remove-agent: ${text}`),
   });
   if (!pre.ok) return { ok: false, error: reportIpcRefusal('remove-agent', sliceWhole(cleanLogLine(pre.error), REMOVE_RECORDED_REASON_MAX)) };
   // Never forced. remove-agent.ps1 removes a worktree only when that loses nothing (no uncommitted
@@ -2282,6 +2283,7 @@ async function removeRecordedAgentChecked(req, refuse, onWorktree) {
     folderKey,
     realpath: (p) => fs.realpathSync.native(p),
     paneInFolder,
+    onKept: (text) => tlog(`remove-agent: ${text}`),
     onWorktree,
     inProgress: removesInProgressStore(),
   });
