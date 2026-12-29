@@ -105,6 +105,7 @@ async function main() {
     assert(launches.length === 0, 'proposing starts nothing');
     assert(refused(await core.handle('composer-1', 'start_pane', { plan_id: r.ok.plan_id, lane_id: 'l1' }), 'lane_conflict'), 'a plan whose lane check failed starts nothing');
     assert(refused(await core.handle('composer-1', 'propose_plan', PLAN([LANE()], { repo: 'SomeoneElse' })), 'unknown_repo'), 'a repo not on the rail is refused');
+    assert(refused(await core.handle('composer-1', 'propose_plan', PLAN([LANE()], { repo: 'My Project' })), 'unknown_repo'), 'one with a space in its name is refused only for not being on the rail (issue #974)');
     assert(refused(await core.handle('composer-1', 'propose_plan', PLAN([LANE({ model: 'haiku-5.5' })])), 'model_not_allowed'), 'a plan with Haiku is refused');
     assert(refused(await core.handle('composer-1', 'propose_plan', PLAN([LANE({ model: 'fable-5.2' })])), 'model_not_allowed'), 'a plan with Fable is refused');
     assert(refused(await core.handle('composer-1', 'propose_plan', PLAN([LANE({ tier: 2, files: ['.claude/settings.json'] })])), 'launcher_guard_denied'), 'a Tier 2 lane writing .claude/ is refused at the plan');

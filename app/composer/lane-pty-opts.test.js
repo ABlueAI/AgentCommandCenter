@@ -94,6 +94,13 @@ test('the folder comes from main\'s repository lookup, never from the request', 
   }
 });
 
+test('a project folder with spaces in its name starts in that folder (issue #974)', () => {
+  const dir = `${path.dirname(ROOT)}${path.sep}My Project`;
+  const r = lanePtyOpts(fields({ repo: 'My Project' }), deps({ repoDir: (name) => (name === 'My Project' ? dir : null) }));
+  assert.equal(r.ok, true, r.reason);
+  assert.equal(r.opts.cwd, dir);
+});
+
 test('the session id is kept beside the opts; a resume needs one; a malformed one is refused', () => {
   const fresh = lanePtyOpts(fields({ session_id: null }), deps());
   assert.equal(fresh.ok, true);

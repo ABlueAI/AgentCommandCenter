@@ -40,9 +40,9 @@ const typed = (schema) => schema.refine((t) => !TYPED_CONTROL.test(t),
   'no control characters (only tab and newline) in text typed into a pane');
 const TypedText = (max) => typed(Text(max));
 
-// A repository on the rail, by name ("AgentCommandCenter"). Unknown names are refused by S77
-// (unknown_repo); the schema only checks the shape.
-const RepoName = z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/, 'a repository name on the rail')
+// A repository on the rail, by name ("AgentCommandCenter", "My Project"). Unknown names are refused by
+// S77 (unknown_repo); the schema only checks the shape: spaces inside it only, as build-mode-store.js.
+const RepoName = z.string().regex(/^(?=.{1,100}$)[A-Za-z0-9_.-](?:[A-Za-z0-9_. -]*[A-Za-z0-9_.-])?$/, 'a repository name on the rail')
   .refine((n) => n !== '.' && n !== '..', 'a repository name, not "." or ".."');
 
 // A path inside the lane's repository: relative, no drive letter or other colon (Windows alternate
