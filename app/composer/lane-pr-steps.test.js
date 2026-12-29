@@ -611,7 +611,7 @@ async function main() {
     assert(threw, `it refuses to be built without ${n}`);
   }
 
-  process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+  process.stdout.write(`\ncomposer-lane-pr-steps: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);
 }
 main().catch((e) => { console.error(e); process.exit(1); });
