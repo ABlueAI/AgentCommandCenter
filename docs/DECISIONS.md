@@ -42,6 +42,17 @@ not Blue's.
 |---|---|
 | **🤖 Claude decided: one merge test for the second review and Codex's pass.** A later commit that only merges `main` with no change beyond resolving a conflict keeps D-182's second review, the same test Codex's pass and the "Codex's quota" trigger use. It replaces one sentence of D-182's "how it counts and ends" row below ("A later commit that only merges `main` without a conflict keeps it."); the rest of D-182 is unchanged, and the final security check keeps its stricter test (no conflict resolved in a sensitive file, D-156). | none (Mako main's queue, 2026-12-25, quoted above) |
 
+## 2026-12-24: worker E's audit of S82, "What Mako knows" and Topics (proposed, pending Blue)
+
+Mako main's stored prompt for worker E (refilled 2026-12-24, 2:55 AM ET; not verified as Blue's own
+words) asks it to list what S82 promises that `main` lacks, and "If nothing is missing, say so in a
+small PR that corrects the row." PR #901 does that, as docs/PLAN-1.1.md "When the plan changes"
+asks. Merging PR #901 approves the line below. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **🤖 Claude decided: S82's last two parts land with S80.** On `main` bfbeaaf, S82's panel, search, Topics by phrase and dispatch log (#540) and each topic's sessions after a restart (#868) are built (builder's reading of the code and those PRs' TLDRs). The Composer pane picking up the Topics index when it starts, restarts or compacts, and the test that a topic survives a Composer pane restart, need the Composer pane's launch, so S80's row (#733, #839) now lists both "for S82". S82 stays `IN PROGRESS (#540)` and is `DONE` once they land. | none (builder's reading of the stored prompt above) |
+
 ## 2026-12-24: a second, fresh Claude review while Codex's quota is out (D-182)
 
 Blue said these to his main chat; Mako main relayed them, word for word, in the stored prompt of the
