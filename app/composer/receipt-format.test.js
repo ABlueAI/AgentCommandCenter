@@ -10,11 +10,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parseReceiptMessage, RECEIPT_FENCE, RECEIPT_MAX_BYTES, CERTAINTY_LABELS, BRIEF_MIN, BRIEF_MAX } = require('./contracts');
+const { schemas, parseReceiptMessage, RECEIPT_FENCE, RECEIPT_MAX_BYTES, CERTAINTY_LABELS, BRIEF_MIN, BRIEF_MAX } = require('./contracts');
 const { createEventLog } = require('./event-log');
 const { createClaudeAdapter, PASTE_START, PASTE_END, MAX_SEND_CHARS } = require('./adapters');
 const { buildRecord } = require('./receipt-hook');
-const { RECEIPT_FORMAT, EXAMPLE, withReceiptFormat } = require('./receipt-format');
+const { RECEIPT_FORMAT, EXAMPLE, OPTIONAL_RULES, NOT_TOLD, formatFor, withReceiptFormat } = require('./receipt-format');
 
 let passed = 0, failed = 0;
 async function test(name, fn) {
@@ -66,32 +66,58 @@ async function startedLane() {
     }
   });
 
-  await test('every value the rules name passes the check, and the check knows no other', () => {
-    const base = { ...EXAMPLE };
-    for (const outcome of ['done', 'failed']) {
-      assert.ok(RECEIPT_FORMAT.includes(`"${outcome}"`));
-      assert.equal(parseReceiptMessage(block({ ...base, outcome })).state, 'ok');
+  await test('every field the check knows is named to the worker, or left out for a written reason', () => {
+    const known = Object.keys(schemas.Receipt.shape);
+    for (const field of known) {
+      const told = field in EXAMPLE || (field in OPTIONAL_RULES && RECEIPT_FORMAT.includes(OPTIONAL_RULES[field]));
+      assert.ok(told !== (field in NOT_TOLD), `${field}: name it in the form (OPTIONAL_RULES), or say in NOT_TOLD why not`);
     }
-    for (const result of ['pass', 'fail', 'not_run']) {
-      assert.ok(RECEIPT_FORMAT.includes(`"${result}"`));
-      assert.equal(parseReceiptMessage(block({ ...base, tests: [{ command: 'npm test', result }] })).state, 'ok');
+    const item = (list) => Object.keys(schemas.Receipt.shape[list].element.shape).sort();
+    assert.deepEqual(item('tests'), Object.keys(EXAMPLE.tests[0]).sort());
+    assert.deepEqual(item('claims'), Object.keys(EXAMPLE.claims[0]).sort());
+  });
+
+  await test('an optional field is named only once the check knows it, never before', () => {
+    const base = Object.keys(EXAMPLE);
+    for (const [field, rule] of Object.entries(OPTIONAL_RULES)) {
+      assert.ok(!formatFor(base).includes(rule) && formatFor([...base, field]).includes(rule), field);
+      assert.match(rule, new RegExp(`^- ${field}\\b`));
     }
-    for (const certainty of CERTAINTY_LABELS) {
-      assert.ok(RECEIPT_FORMAT.includes(`"${certainty}"`));
-      assert.equal(parseReceiptMessage(block({ ...base, claims: [{ text: 'x', certainty }] })).state, 'ok');
+    for (const field of Object.keys(NOT_TOLD)) assert.ok(!formatFor([...base, field]).includes(field), field);
+  });
+
+  await test('every value the check knows is in the rules, and passes', () => {
+    const { outcome, tests, claims } = schemas.Receipt.shape;
+    const sets = [
+      [outcome.options, (v) => ({ outcome: v })],
+      [tests.element.shape.result.options, (v) => ({ tests: [{ command: 'npm test', result: v }] })],
+      [claims.element.shape.certainty.options, (v) => ({ claims: [{ text: 'x', certainty: v }] })],
+    ];
+    assert.deepEqual(claims.element.shape.certainty.options, CERTAINTY_LABELS);
+    for (const [values, put] of sets) {
+      assert.ok(values.length > 1);
+      for (const v of values) {
+        assert.ok(RECEIPT_FORMAT.includes(`"${v}"`), v);
+        assert.equal(parseReceiptMessage(block({ ...EXAMPLE, ...put(v) })).state, 'ok', v);
+      }
     }
   });
 
   await test('the limits it gives are inside the ones Mako checks', () => {
     const text = 'x'.repeat(300);
     assert.equal(parseReceiptMessage(block({ ...EXAMPLE, tests: [{ command: text, result: 'pass', summary: text }], open_questions: [text], claims: [{ text, certainty: 'verified' }] })).state, 'ok');
-    assert.ok(12000 < RECEIPT_MAX_BYTES, 'plain text of 12,000 characters is under the size cap');
-    assert.ok(RECEIPT_FORMAT.includes('12,000 characters') && RECEIPT_FORMAT.includes('300 characters'));
+    assert.ok(Buffer.byteLength('\u4e2d'.repeat(5000)) < RECEIPT_MAX_BYTES, '5,000 characters fit in the size cap in any script');
+    assert.ok(RECEIPT_FORMAT.includes('5,000 characters') && RECEIPT_FORMAT.includes('300 characters'));
+    const full = (files, n) => ({ ...EXAMPLE, files_changed: Array(files).fill('a.js'), tests: Array(n).fill({ command: 'x', result: 'pass' }), open_questions: Array(n).fill('x'), claims: Array(n).fill({ text: 'x', certainty: 'verified' }) });
+    assert.equal(parseReceiptMessage(block(full(200, 50))).state, 'ok');
+    assert.equal(parseReceiptMessage(block(full(201, 50))).state, 'unreadable');
+    assert.equal(parseReceiptMessage(block(full(200, 51))).state, 'unreadable');
+    assert.ok(RECEIPT_FORMAT.includes('At most 200 files in files_changed and 50 entries in any other list'));
   });
 
   await test('Mako\'s text can\'t end the paste, press Enter or carry a hidden character', () => {
-    assert.doesNotMatch(RECEIPT_FORMAT, /[^\n\x20-\x7e]/, 'printable ASCII and newlines only');
-    assert.ok(RECEIPT_FORMAT.length < 2500, `short enough to go with every brief (${RECEIPT_FORMAT.length})`);
+    assert.doesNotMatch(formatFor(Object.keys(OPTIONAL_RULES)), /[^\n\x20-\x7e]/, 'printable ASCII and newlines only');
+    assert.ok(formatFor(Object.keys(OPTIONAL_RULES)).length < 2500, `short enough to go with every brief (${RECEIPT_FORMAT.length})`);
   });
 
   await test('the real adapter types the brief, then the form, in one paste, with every brief', async () => {

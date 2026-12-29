@@ -215,12 +215,15 @@ the logged one for `--resume` (S09); `send` types one bracketed paste and
 Enter (S77 adds the checked send path on top); `interrupt` sends Esc only; `receipt` reads the
 Stop hook's message with `parseReceiptMessage()` and records the result. The adapter checks no tier,
 model or lane on `start`: those are S77's dispatch checks and the launcher's own guards, which run
-inside the launcher it is given. After every brief, in the same paste, the Claude adapter types the
-exact form of the worker's report (`receipt-format.js`, Mako's own fixed text; the event log keeps the
-brief without it), because a turn that ends without a readable report counts as failed; a field added
-to the receipt later must be named there too, or no worker fills it in. The Codex review lane is the exception on both counts (S83, below):
+inside the launcher it is given. The Codex review lane is the exception on both counts (S83, below):
 its `start` checks the launch line's model, effort and paths, its `send` always refuses, and its `resume` runs the review again from its stored brief (#656). The dispatch server (S77) is their only caller; S80 wires both to
 the app's launcher when it starts the Composer pane.
+
+After every brief, in the same paste, the Claude adapter types the exact form of the worker's report
+(`receipt-format.js`, Mako's own fixed text; the event log keeps the brief without it), because a turn
+that ends without a readable report counts as failed. A field added to the receipt must be named there,
+or listed with why workers aren't told of it (`receipt-format.test.js` fails otherwise). The Codex
+briefs carry their own copy of the form.
 
 ## The Codex review lane (S83, V6)
 
