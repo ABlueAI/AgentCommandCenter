@@ -231,11 +231,12 @@ assert(!c.schemas.AdapterStartSpec.safeParse({ task_id: 't', lane_id: 'l', repo:
   const storeTakes = (n) => { try { store.effective(n); return true; } catch { return false; } };
   const long = `a${' '.repeat(98)}b`;
   for (const [name, ok] of [['AgentCommandCenter', true], ['My Project', true], ['a  b', true], ['x', true], ['.config dir', true], [long, true], [`${long}c`, false],
-    [' My Project', false], ['My Project ', false], [' ', false], ['', false], ['a/b c', false], ['a\\b c', false], ['C: x', false], ['a\tb', false], ['a\nb', false], ['a\u00a0b', false], ['a b\n', false]]) {
+    [' My Project', false], ['My Project ', false], [' ', false], ['', false], ['.', false], ['..', false], ['a/b c', false], ['a\\b c', false], ['C: x', false], ['a\tb', false], ['a\nb', false], ['a\u00a0b', false], ['a b\n', false]]) {
     const takes = c.schemas.RepoName.safeParse(name).success;
     assert(takes === ok, `repository name ${JSON.stringify(name).slice(0, 30)} is ${ok ? 'taken' : 'refused'}`);
     assert(storeTakes(name) === ok, 'and the build modes say the same');
   }
+  assert(Object.values(c.TOOLS).every((t) => !JSON.stringify(c.toJsonSchema(t.input)).includes('(?=')), 'no tool schema holds a look-ahead');
 }
 
 process.stdout.write(`\ncomposer-contracts: ${passed} passed, ${failed} failed\n`);

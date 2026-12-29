@@ -42,7 +42,8 @@ const TypedText = (max) => typed(Text(max));
 
 // A repository on the rail, by name ("AgentCommandCenter", "My Project"). Unknown names are refused by
 // S77 (unknown_repo); the schema only checks the shape: spaces inside it only, as build-mode-store.js.
-const RepoName = z.string().regex(/^(?=.{1,100}$)[A-Za-z0-9_.-](?:[A-Za-z0-9_. -]*[A-Za-z0-9_.-])?$/, 'a repository name on the rail')
+// The length stands apart, so the tool's schema, which a model reads, holds no look-ahead.
+const RepoName = z.string().max(100).regex(/^[A-Za-z0-9_.-](?:[A-Za-z0-9_. -]*[A-Za-z0-9_.-])?$/, 'a repository name: letters, digits, _ . - and spaces inside it')
   .refine((n) => n !== '.' && n !== '..', 'a repository name, not "." or ".."');
 
 // A path inside the lane's repository: relative, no drive letter or other colon (Windows alternate
