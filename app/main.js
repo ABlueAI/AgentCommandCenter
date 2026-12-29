@@ -34,6 +34,8 @@ const pty = Object.freeze({
 // re-verified by hand every time this file changes.
 const { buildVideoScoutArgs } = require('./video-scout-args');
 const { createClaudeVideoScoutIpc } = require('./claude-video-scout-ipc');
+const claudeVideoScoutMod = require('./claude-video-scout');
+const claudeVideoLeftovers = require('./claude-video-scout-leftovers');
 // Item 3e: a Claude Video Scout run is saved as a Video Scout run (route 'claude') so the Library has it.
 const { createClaudeVideoRunSaver } = require('./claude-video-scout-save');
 // V5b1: MAIN-issued video-scout run identity. main generates the run ID (never the renderer, never
@@ -73,6 +75,7 @@ const { createTrustedSenderGate } = require('./trusted-ipc-sender');
 const pageReaderMod = require('./page-reader');
 const spotlight = require('./spotlight');
 const pageReaderBrowser = require('./page-reader-browser');
+const pageReaderLast = require('./page-reader-last');
 const { createUsageIpc } = require('./usage-ipc');
 const { defaultUsageFilePath } = require('./usage/usage-file');
 // FENCE COMPLETION — main-owned launch authority for `pty-start`. Classification happens ONCE here
@@ -203,6 +206,7 @@ const { createTopics } = require('./composer/topics');
 const { createKnowsIpc } = require('./composer/knows-ipc');
 const { createDailyNotes, readUsageFile } = require('./composer/daily-notes');
 const { createBrainRight } = require('./brain-right');
+const { createBrainReady } = require('./brain-ready');
 const { createMergeHistoryStore } = require('./merge-history');
 let stopDailyNotes = null; // S84: set when the jobs' check starts (app.whenReady below)
 const sessionResume = require('./session-resume');
@@ -476,6 +480,9 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
       + appsOffArgs(launch, definition, null) + ' --settings $env:' + ROLE_SETTINGS_ENV + sessionArg;
   }
   const bare = AGENT_CMD[launch ? launch.cli : (cli || agent)]; // undefined when unknown/falsy -> plain shell
+  // #750 follow-up: a Codex pane starts with Codex's own connected apps off too. Each pair from
+  // connector-launch is `--config '<key>=<value>'`, the value single-quoted for the PowerShell line.
+  if (bare === AGENT_CMD.codex) return bare + connectorLaunch.CODEX_APPS_OFF_ARGS.map((arg, i) => (i % 2 ? " '" + arg + "'" : ' ' + arg)).join('');
   return bare === AGENT_CMD.claude ? bare + ' --disallowedTools ' + safePhraseMod.phraseDenyList() + appsOffArgs(null) + sessionArg : bare;
 }
 
@@ -528,7 +535,7 @@ function validateVideoUrl(url) {
 const SETTING_KEYS = new Set([
   'projectsRoot', 'selectedRepo', 'theme', 'ttsVoice', 'ttsSpeed', 'authority',
   'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince', 'uiSharkFrameRate', 'uiSharkView', 'agentGroupsOpen',
-  'railFavourites', 'uiSharkGlow',
+  'railFavourites', 'uiSharkGlow', 'uiSharkLook',
 ]);
 // S73: which collapsed groups of the agent list are open (app/renderer/agent-list.js GROUP_ORDER).
 const AGENT_LIST_GROUPS = ['automatic', 'other', 'finished'];
@@ -553,6 +560,10 @@ function validSharkGlow(v) {
     && typeof v.deep === 'string' && /^#[0-9a-f]{6}$/.test(v.deep)
     && Number.isInteger(v.strength) && v.strength >= 0 && v.strength <= 200;
 }
+// S81: the shark's look, one of the colour family's ids (app/renderer/shell-nav.js SHARK_LOOKS; a
+// test keeps the two lists the same). Checked when it is saved, like uiSharkGlow; a bad hand edit
+// falls back to Dusk in the renderer.
+const SHARK_LOOK_IDS = ['dusk', 'duskneb', 'orion', 'carina', 'helix', 'veil', 'pillars', 'rosette'];
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 const defaultSettings = () => ({ projectsRoot: DEFAULT_PROJECTS_ROOT, selectedRepo: '' });
 function settingsError(message) {
@@ -1294,6 +1305,12 @@ app.whenReady().then(() => {
   createWindow();
   // S80 part 2c (a): the Composer pane starts with Mako when its setting is on (composerPane below).
   composerPane.start();
+  // A crashed Claude Video Scout run's temp folder: swept once, after the first page loads (Logs).
+  win.webContents.once('did-finish-load', () => {
+    claudeVideoLeftovers.sweepClaudeVideoLeftovers({ inUse: claudeVideoScoutMod.activeRunDirs })
+      .then((result) => { for (const { line, kind } of claudeVideoLeftovers.leftoverLogLines(result)) tlog(line, kind); })
+      .catch((err) => tlog(`[claude-video-scout] the leftover folder sweep failed (${(err && err.code) || 'unexpected error'})`, 'error'));
+  });
 });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 // TURN ADMISSION BUDGET — SHUTDOWN CLOSURE. node-pty's onExit is asynchronous, so a quit that kills the
@@ -1524,6 +1541,9 @@ handleTrustedIpc('save-settings', async (partial) => {
     throw new Error(reportIpcRefusal('save-settings', `unknown-setting ${name}${suffix}`));
   }
   if (Object.hasOwn(partial, 'uiSharkGlow') && !validSharkGlow(partial.uiSharkGlow)) {
+    throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
+  }
+  if (Object.hasOwn(partial, 'uiSharkLook') && !SHARK_LOOK_IDS.includes(partial.uiSharkLook)) {
     throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
   }
   const file = settingsPath();
@@ -2496,6 +2516,8 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
   preparedSandboxes.prepare(sandbox.dir, pageReaderMod.ROLE);
   pageReaderLaunchConfigs.set(sandbox.dir, cfgPath);
   lastPageReaderDir = sandbox.dir;
+  const savedLast = pageReaderLast.recordPrepared(app.getPath('userData'), sandbox.dir);
+  if (!savedLast.ok) tlog(`page-reader-prepare: the folder could not be saved for after a restart (${savedLast.error}); its report can be sent to the Reviewer only until Mako closes`, 'error');
   tlog('page-reader-prepare: ready');
   return { ok: true, dir: sandbox.dir };
 });
@@ -2507,8 +2529,31 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
 ipcMain.handle('page-report-to-reviewer', async (e) => {
   const sender = pageReaderGate.assess(e);
   if (!sender.ok) return { ok: false, error: sender.reason };
-  if (!lastPageReaderDir) return { ok: false, error: 'page-report-no-page-reader' };
-  const src = path.join(lastPageReaderDir, pageReaderMod.REPORT_FILE);
+  // Worker B item 8 (1): after a restart no folder was prepared in this run, so the newest saved one
+  // that really holds a report is used, checked to be inside the outputs folder (page-reader-last.js).
+  let reportDir = lastPageReaderDir;
+  if (!reportDir) {
+    let saved;
+    try {
+      saved = pageReaderLast.savedReportDir({
+        userDataDir: app.getPath('userData'),
+        outputsRoot: outputSandboxRoot(loadSettings().projectsRoot, false),
+        reportFile: pageReaderMod.REPORT_FILE,
+        role: pageReaderMod.ROLE,
+      });
+    } catch (err) {
+      tlog(`page-report-to-reviewer: the outputs folder could not be read (${(err && err.code) || (err && err.message) || 'error'})`, 'error');
+      return { ok: false, error: 'page-report-no-page-reader', hint: 'Mako could not read its outputs folder, so no earlier Page Reader report can be found.' };
+    }
+    for (const line of saved.notices) tlog(line, 'error');
+    if (!saved.ok) {
+      return { ok: false, error: saved.error, hint: saved.notices.length
+        ? 'A saved Page Reader folder was refused or could not be checked; Logs says why.'
+        : 'There is no Page Reader report yet: start the Page Reader on a page first.' };
+    }
+    reportDir = saved.dir;
+  }
+  const src = path.join(reportDir, pageReaderMod.REPORT_FILE);
   let text;
   try {
     const st = fs.lstatSync(src);
@@ -3109,7 +3154,8 @@ ipcMain.handle('topics-phrase', (e, text) => knowsIpc.handlePhrase(e, text));
 // minutes, GitHub's public API with no token; the merges are kept in S62's store (merge-history.js)
 // beneath userData, so the list works with gh signed out and survives a restart.
 let brainRight = null;
-handleTrustedIpc('brain-right-read', () => {
+let brainReady = null;
+handleTrustedIpc('brain-right-read', async () => {
   if (!brainRight) {
     brainRight = createBrainRight({
       fs,
@@ -3126,7 +3172,14 @@ handleTrustedIpc('brain-right-read', () => {
       log: (line) => console.log(line),
     });
   }
-  return brainRight.read();
+  // S18: the PRs marked ready (brain-ready.js), from GitHub's public API with no token, at most
+  // every 10 minutes; PR state and labels only, never a PR's body. The reply never waits for that
+  // read: peek() answers with the list as it stands and reads in the background, so a slow or failed
+  // GitHub read never holds back the brief and the merges (the list shows at the next refresh).
+  if (!brainReady) brainReady = createBrainReady({ fetch: globalThis.fetch, log: (line) => console.log(line) });
+  const ready = brainReady.peek();
+  const right = await brainRight.read();
+  return Object.assign({}, right, { ready });
 });
 
 // ---- IPC: ABlueAgent GitHub token (S06; safeStorage, same rules as the Gemini key) ---------------
@@ -3557,6 +3610,11 @@ handleTrustedIpc('composer-detector-status', () => composerApp.detectorStatus())
 // S80 part 2: Blue's approval from the plan card, its own fixed IPC call (sender checked first).
 // composerApp.approve checks every field and answers a refusal; nothing draws the card yet (S81).
 handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));
+// S80 part 2c (d): a worker's questions (composer/worker-wiring.js) and Blue's answer, each its own
+// fixed IPC call (sender checked first). The question is the worker's text: data for the card, never
+// logged. composerApp checks the answer's fields; nothing draws the card yet (d's next piece).
+handleTrustedIpc('composer-questions-read', () => composerApp.workers.questions());
+handleTrustedIpc('composer-question-answer', (input) => composerApp.workers.answer(input));
 // S80 part 2c (a): the one Composer pane (composer/composer-pane.js decides and restarts,
 // composer/composer-pane-host.js prepares and spawns). Off unless settings.json holds
 // "composerPaneOn": true. Its pane is not in `ptys`, so no pty-write from the window reaches it:
@@ -4094,6 +4152,9 @@ function startPtyPane(e, opts, id, lane) {
       ? sessionMemoryCall(() => sessionMemory().recordResume({ sessionId: claudeSessionId, paneId: id }))
       : sessionMemoryCall(() => sessionMemory().recordStart({
         sessionId: claudeSessionId, paneId: id, role: launch.role, cli: 'claude', worktree: cwd,
+        // The "Hard task" model and effort (already checked by ptyLaunchInputRefusal), so Resume and
+        // Start fresh start this pane the same way.
+        model: opts.model, effort: opts.effort,
       }));
     if (resumeSessionId) tlog(`pty-start: resumed a recorded Claude session (record ${rec.ok ? 'reopened' : 'not reopened'})`);
     if (rec.ok) preparedReviewerDirs.delete(cwd);

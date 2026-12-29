@@ -1781,5 +1781,83 @@ assert(fs.existsSync(path.join(REPO_ROOT, '.claude', 'hooks', 'account-guard.js'
     "the known-gaps list doesn't name `gh -R x api`, which the hook reads (issue #271)");
 }
 
+// Issue #840 (security, CRITICAL; title and severity only in public text). A `${...}` that holds a
+// quote can make the splitter end a string where bash doesn't, so such a script also gets the text
+// scan. Break-it cases: each runs the guarded command in bash 5.2, and the guard must report it.
+{
+  const hidden = [
+    [`echo "\${x#'"'}"; gh pr create #'`, 'gh pr create'],
+    [`echo "\${x#'"'}"; git push origin HEAD #'`, 'git push'],
+    [`echo "\${x%'"'}" && gh pr merge 5 #'`, 'gh pr merge'],
+    [`echo "\${x#\\}'"'}"; gh pr ready 3 #'`, 'gh pr ready'],
+    [`echo "\${x##'"'}"
+gh pr create #'`, 'gh pr create'],
+    [`bash -c 'echo "\${x#'"'"'"'"'"'}"; gh pr create #'"'"''`, 'gh pr create'],
+    [`echo "\${x:-\${y#'"'}}"; gh pr create #'`, 'gh pr create'],
+    [`eval 'echo "\${x#'"'"'"'"'"'}"; gh pr create #'"'"''`, 'gh pr create'],
+    ['echo ${x gh pr merge 5', 'gh pr merge'],
+  ];
+  for (const [cmd, want] of hidden) {
+    assert(guard.findGuardedCommand(cmd) === want, `#840: ${JSON.stringify(cmd)} -> ${want}`);
+  }
+  // A plain `${...}` with no quote inside keeps the parse alone (no text scan, so text in quotes
+  // stays text); a flagged one with no guarded command anywhere still finds nothing.
+  const plain = [
+    `echo "\${HOME}/a" 'gh pr merge 5' && ls`,
+    `git commit -m "\${MSG} (gh pr create later)"`,
+    `echo "\${x#'"'}"`,
+  ];
+  // The text scan also reads the words as bash does once it joins a line continuation and drops
+  // backslashes and quotes. Each form ends in an unclosed quote, which bash refuses to run.
+  const spelled = [
+    ['g\\h pr merge 5 "', 'gh pr merge'],
+    ['gh pr mer\\\nge 5 "', 'gh pr merge'],
+    ['g""h pr review 5 --approve \'', 'gh pr review'],
+    ['gi\'\'t pu' + 'sh origin HEAD "', 'git pu' + 'sh'],
+  ];
+  for (const [cmd, want] of spelled) {
+    assert(guard.findGuardedCommand(cmd) === want, `#840: the text scan reads ${JSON.stringify(cmd)} as ${want}`);
+  }
+  // The spelled words sit inside the unclosed quote, so the parser reads them as text and only the
+  // joined text scan finds them (each returns null with that scan removed; review run 3's MEDIUM).
+  // Bash refuses to run each of them (an unclosed double quote).
+  const joinedOnly = [
+    ['echo "a; g\\h pr merge 5', 'gh pr merge'],
+    ['echo "a; gh pr mer\\\nge 5', 'gh pr merge'],
+    ['echo "a; gi\'\'t pu' + 'sh origin HEAD', 'git pu' + 'sh'],
+  ];
+  for (const [cmd, want] of joinedOnly) {
+    assert(guard.findGuardedCommand(cmd) === want, `#840: only the joined text scan reads ${JSON.stringify(cmd)} as ${want}`);
+  }
+  // Each of the walk's conditions on its own.
+  const holds = [
+    [`\${x#'a}`, true], [`\${x#"a}`, true], ['${x#`a}', true], ['echo ${x', true],
+    ['${x#$(:)}', true], ['${x#$[1]}', true], [`\\\${x'`, false], [`\${x}'`, false], ['${HOME}/a', false],
+  ];
+  // A line continuation between `$` and `{` is joined first, as bash does: the text scan runs.
+  assert(guard.findGuardedCommand('echo "$\\\n{x\'}" \'gh pr merge 5\'') === 'gh pr merge', '#840: a `$`, a line continuation and `{` count as a `${`');
+  for (const [text, want] of holds) {
+    assert(guard.bracedExpansionHoldsQuote(text) === want, `#840: bracedExpansionHoldsQuote(${JSON.stringify(text)}) is ${want}`);
+  }
+  for (const cmd of plain) {
+    assert(guard.findGuardedCommand(cmd) === null, `#840: ${JSON.stringify(cmd)} -> not guarded`);
+  }
+  // The same cases in a real bash, where one is on PATH: bash runs the guarded command each time, so
+  // these are real misses on the code before this fix, not made-up ones.
+  const bash = process.platform === 'win32' ? null : spawnSync('bash', ['--version'], { encoding: 'utf8' });
+  if (bash && bash.status === 0) {
+    const stub = 'gh(){ echo "RAN gh $*"; }; git(){ echo "RAN git $*"; }; ';
+    for (const [cmd, want] of hidden) {
+      // The inner bash of `bash -c` has no stub functions; an unclosed `${` is a bash syntax error.
+      if (cmd.startsWith('bash -c') || cmd === 'echo ${x gh pr merge 5') continue;
+      const r = spawnSync('bash', ['-c', stub + cmd], { encoding: 'utf8', timeout: 10000 });
+      assert((r.stdout || '').includes(`RAN ${want}`),
+        `#840: bash runs ${want} in ${JSON.stringify(cmd)} (status ${r.status}${r.error ? `, ${r.error.message}` : ''}${r.stderr ? `, stderr: ${r.stderr.trim()}` : ''})`);
+    }
+  } else {
+    process.stdout.write('  - #840: no bash on PATH (or Windows), the bash cross-check is skipped\n');
+  }
+}
+
 process.stdout.write(`\naccount-guard: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

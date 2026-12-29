@@ -1352,13 +1352,6 @@ you upgrade (step 8).
     licence, year, holder and link; or, if the licence doesn't allow this use, has told you before
     changing any code. It ticks this with the date.
 
-- [ ] **124. Re-copy the agent roles after PR #1030 merges.** **About 2 minutes**, on each PC, the
-  first time you open Mako after the merge. Mako reads roles from the copy in your profile, so a
-  Builder pane keeps Sonnet until the copy is refreshed (D-187).
-  - In PowerShell, from the Mako checkout after pulling `main`: `.\scripts\sync-roles.ps1`.
-  - *Done when:* in a new Builder pane, `/model` shows Opus. An agent ticks this with the date once
-    you tell it what `/model` showed on each PC.
-
 ## From the Mako 1.1 decision sheet (2026-11-16)
 
 Steps 54 to 61 come from the sheet you signed on 2026-11-16, and steps 62 and 63 from your
@@ -1389,7 +1382,10 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date in
     S20's PR.
 - [ ] **56. Memory setup.** **About an hour over 2 days**, after step 54, once S48's PR (#411)
-  is merged (S48 builds the nightly tidy this step turns on). How it works:
+  is merged (S48 builds the nightly tidy this step turns on), and once #938 (vault pull: Blue's
+  edits are committed first, and an edit left in Git's stash stops the sync) is merged too: before
+  it, a pull during a save could take an unsynced edit out of its note and still report success
+  (worker E's queue, 2026-12-24). How it works:
   [docs/VAULT-MEMORY.md](docs/VAULT-MEMORY.md). Every line below is PowerShell and starts with
   the `cd` it needs, so each one can be pasted on its own. It assumes your Mako checkout is
   `D:\Workspace\agent-command-center` and your vault is `D:\Workspace\Mako-Vault` (step 31's
@@ -2393,6 +2389,29 @@ refusal until it is done.
     as a follow-up on the PR (D-095, both conditions).
   - *Done when:* you tell any agent "step 118 done" with what the two reports said, or an agent finds a
     fenced pane running with the new hook and both reports as above. It ticks this with the date.
+
+## From Blue's 5.6 and Opus decisions (PR #1030)
+
+- [ ] **124. Re-copy the agent roles after PR #1030 merges.** **About 2 minutes**, on each PC, the
+  first time you open Mako after the merge. Mako reads roles from the copy in your profile, so a
+  Builder pane keeps Sonnet until the copy is refreshed (D-187).
+  - In PowerShell, from the Mako checkout after pulling `main`: `.\scripts\sync-roles.ps1`.
+  - *Done when:* in a new Builder pane, `/model` shows Opus. An agent ticks this with the date once
+    you tell it what `/model` showed on each PC.
+
+## From the three small fixes PR (#1078, the Page Reader's cut-page line)
+
+- [ ] **127. Re-run `scripts\sync-roles.ps1` once after PR #1078 merges.** **About 2 minutes** (builder's
+  estimate), on every PC Mako runs on (H1 and the laptop). If step 113 or 118 is still open, one run
+  after all of those PRs have merged covers this step too.
+  - Pull `main`, run `scripts\sync-roles.ps1` in PowerShell, and restart Mako fully (close every
+    window). The PR changes the Page Reader's instructions, and Mako reads them from your Windows
+    profile, where only this script puts them.
+  - Until you do, the Page Reader works as before: it doesn't say when a very long page was cut, and
+    Mako shows no warning about it. The PR's other two fixes don't need this step.
+  - This is a set-up step, not a PC check (D-095).
+  - *Done when:* you tell any agent "step 127 done", or an agent finds the new instructions in your
+    profile. It ticks this with the date.
 
 ## From your Duet decision (2026-12-17, D-151)
 

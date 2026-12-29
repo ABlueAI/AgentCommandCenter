@@ -882,11 +882,13 @@ process.exitCode = 1;
     const SID = '5e55a0b1-0000-4000-8000-000000000009';
     const SID_BARE = '5e55a0b1-0000-4000-8000-00000000000b';
     const SID_GONE = '5e55a0b1-0000-4000-8000-00000000000c';
+    const SID_HARD = '5e55a0b1-0000-4000-8000-00000000000d';
     const stopped = { startedAt: '2026-10-27T09:00:00.000Z', stoppedAt: '2026-10-27T10:00:00.000Z', stopReason: 'mako-closed', cli: 'claude' };
     const mem = readMem();
     mem.records.push(Object.assign({ sessionId: SID, paneId: 'old1', role: 'builder', worktree: REPO }, stopped));
     mem.records.push(Object.assign({ sessionId: SID_BARE, paneId: 'old2', role: null, worktree: REPO }, stopped));
     mem.records.push(Object.assign({ sessionId: SID_GONE, paneId: 'old3', role: null, worktree: path.join(FIX, 'gone') }, stopped));
+    mem.records.push(Object.assign({ sessionId: SID_HARD, paneId: 'old4', role: 'builder', worktree: OTHER_REPO, model: 'opus', effort: 'xhigh' }, stopped));
     fs.writeFileSync(memPath, JSON.stringify(mem));
 
     const offerIpc = record.handled.get('session-resume-offer');
@@ -897,7 +899,9 @@ process.exitCode = 1;
       'both refuse an untrusted sender');
     const offer = await offerIpc(goodEvent);
     const ids = offer.ok ? offer.rows.map((r) => r.sessionId).sort() : [];
-    assert(offer.ok && ids.join() === [SID, SID_BARE, SID_GONE].sort().join(), 'the offer lists the panes open when Mako closed');
+    assert(offer.ok && ids.join() === [SID, SID_BARE, SID_GONE, SID_HARD].sort().join(), 'the offer lists the panes open when Mako closed');
+    const hardRow = offer.ok && offer.rows.find((x) => x.sessionId === SID_HARD);
+    assert(hardRow && hardRow.model === 'opus' && hardRow.effort === 'xhigh', 'a Hard task row in the offer carries its model and effort');
     const gone = offer.ok && offer.rows.find((r) => r.sessionId === SID_GONE);
     assert(gone && gone.worktreeMissing === true, 'a pane whose folder is gone is flagged');
 
@@ -933,6 +937,18 @@ process.exitCode = 1;
     assert(twice && twice.ok === false && record.ptySpawns === before + 1, 'the same session can\'t be resumed into a second pane');
     const after = await offerIpc(goodEvent);
     assert(after.ok && !after.rows.some((x) => x.sessionId === SID), 'and it leaves the offer');
+
+    // "Hard task" kept on Resume: the real handler, not the text of main.js.
+    const hardBefore = record.ptySpawns;
+    const hard = await startPane(goodEvent, { role: 'builder', cli: 'claude', cwd: OTHER_REPO, resumeSessionId: SID_HARD, model: 'opus', effort: 'xhigh' });
+    assert(hard && hard.ok === true && record.ptySpawns === hardBefore + 1, 'a Hard task session resumes with its model and effort');
+    assert(/ --model opus /.test(lastCmd()) && / --effort xhigh /.test(lastCmd()) && lastCmd().endsWith('--resume ' + SID_HARD),
+      'its command carries --model opus and --effort xhigh and still ends with --resume <the recorded ID>');
+    r = readMem().records.find((x) => x.sessionId === SID_HARD);
+    assert(r && r.paneId === hard.id && r.model === 'opus' && r.effort === 'xhigh', 'its record keeps the model and effort');
+    const hardFresh = await startPane(goodEvent, { role: 'builder', cli: 'claude', cwd: REPO, model: 'opus', effort: 'xhigh' });
+    r = hardFresh && hardFresh.ok && readMem().records.find((x) => x.paneId === hardFresh.id);
+    assert(r && r.model === 'opus' && r.effort === 'xhigh', 'a fresh Hard task builder start records model opus and effort xhigh');
 
     assert((await dismissIpc(goodEvent, SID_BARE)).ok === true, 'Start fresh marks a session answered');
     r = readMem().records.find((x) => x.sessionId === SID_BARE);
