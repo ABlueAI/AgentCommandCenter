@@ -16,9 +16,9 @@
 // in the config, a file, the command line or Logs. Each pane's token names that pane, so its questions
 // are its own (createAskBroker keys every question by the token's pane id).
 //
-// Not wired yet (the next piece of (d)): main.js giving a lane pane this env and config at its start,
-// and the question card on the brain tab (Blue's answer call is main.js's composer-question-answer,
-// through composer-app.js). Nothing here starts a process, and the
+// Not wired yet (the next piece of (d)): main.js giving a lane pane this env and config at its start.
+// Blue answers on the brain tab's question card (main.js's composer-question-answer, through
+// composer-app.js). Nothing here starts a process, and the
 // listener is started by start() alone, when the Composer starts (composer-app.js).
 //
 // `net` is injected (app/no-network-listener.test.js: main.js is the one file that loads it).

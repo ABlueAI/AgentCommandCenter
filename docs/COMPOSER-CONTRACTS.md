@@ -449,7 +449,14 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   `workers.status()`; the Composer still starts. Blue's answer is main's `composer-question-answer`;
   an answer that reaches a worker who has stopped waiting closes the card but is reported as not
   delivered (`ok: false`, named in Logs). The builder role lists `mcp__mako-worker__ask`. Not wired
-  yet: a lane pane's start giving it this token and config, and the question card.
+  yet: a lane pane's start giving it this token and config.
+- The question card (`brain-conversation.js` `readQuestions`, `createQuestionCards`; `app.js`
+  `brainQuestionsRefresh`): `composer-questions-read` answers `{ state, reason, questions }`, the
+  listener's state and each open question with its `lane_id` (null when the core doesn't know the
+  pane). The brain tab reads it every 5 seconds while it is on screen and draws one card per question
+  above the conversation, as text. Only Blue's own click answers. A card leaves by itself only once
+  its answer reached the worker; an answer that came too late, a worker that stopped waiting or one
+  that ended is said on the card, which stays until Blue closes it.
 
 The dispatch core takes the watch as `watch` (or makes one on its clock), feeds it from
 `send_brief`, `read_receipt`, `interrupt`, Pause all and `onPaneState`, and adds app-only
