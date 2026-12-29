@@ -3376,7 +3376,7 @@ function setupSTTControls() {
       // pane that was used last, which the brain tab hides.
       const box = messageBox();
       const forBox = !!box && document.activeElement === box;
-      if (!forBox && (!activeTermId || !terms.has(activeTermId))) { appendLog('[stt] click into an agent pane first, then 🎤.\n'); sttNotice('Dictation needs a pane: click into an agent pane in the control room first.', 8000); return false; }
+      if (!forBox && (!activeTermId || !terms.has(activeTermId))) { appendLog('[stt] click into an agent pane first, then 🎤.\n'); sttNotice('Dictation needs a pane or the message box: click into an agent pane in the control room, or into the message box on the brain tab.', 8000); return false; }
       // Item 3f: a new recording drops the kept one (stt.js start), so never silently. Ctrl Space
       // works on every tab while Try again sits on the control room's Terminals tab: the first press only says so,
       // and a second press within 10 seconds records the new one.
@@ -3415,6 +3415,11 @@ function setupSTTControls() {
       // Words spoken for the message box never move to an agent.
       let target = targetOpen(sttRetryTargetId) ? sttRetryTargetId : null;
       if (!target && !isBox(sttRetryTargetId) && activeTermId && terms.has(activeTermId)) target = activeTermId;
+      if (!target && isBox(sttRetryTargetId)) {
+        appendLog('[stt] try again refused: the message box is not there for the kept recording\n');
+        sttNotice('Try again needs the message box on the brain tab, and it is not there. The recording is still kept.', 8000);
+        return false;
+      }
       if (!target) {
         appendLog('[stt] try again refused: no pane is open for the kept recording\n');
         sttNotice('Try again needs a pane: click into an agent pane first.', 8000);
@@ -3435,10 +3440,17 @@ function setupSTTControls() {
       paneExists: targetOpen(targetId),
       charCount: (text || '').length,
     });
+    if (isBox(targetId)) {
+      let failure = '';
+      if (action.deliver) { try { lock.typeInto(messageBox(), text); } catch (e) { failure = (e && e.name) || 'Error'; } }
+      appendLog(failure ? `[stt] the message box did not take the ${(text || '').length}-char transcript (${failure}).\n` : action.log);
+      // Not taken: stt.js keeps the recording, and it stays the box's, so Try again can't give it to an agent.
+      if (!action.deliver || failure) { sttDictationTargetId = targetId; return false; }
+      return true;
+    }
     appendLog(action.log); // pane id + char count only, by construction — never the text
     if (!action.deliver) return false; // stt.js keeps the recording and shows Try again (item 3f)
-    if (isBox(targetId)) lock.typeInto(messageBox(), text);
-    else ptyWriteChunked(targetId, text + ' ');
+    ptyWriteChunked(targetId, text + ' ');
     return true;
   });
 }

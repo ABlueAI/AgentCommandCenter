@@ -118,7 +118,7 @@ function checks() {
     assert(o.writesForBox.length === 0, `the agent pane got nothing (got ${JSON.stringify(o.writesForBox)})`);
     assert(/^Recording for pane pty1\./.test(o.third.notice) && o.writesForPane === 'hello agent ', `with the cursor elsewhere, the words go to the agent pane, as before (got ${JSON.stringify([o.third.notice, o.writesForPane])})`);
     assert(o.boxAfter === o.box, 'and the box keeps what it had');
-    assert(/delivered to the message box \(18 chars\)/.test(o.log) && !/start the next row|hello agent/.test(o.log), 'Logs name the box and the length, never the words');
+    assert(/delivered to the message box \(18 chars\)/.test(o.log) && !/start the next row|and tell me|hello agent/.test(o.log), 'Logs name the box and the length, never the words');
   }
   process.stdout.write(`\nmessage-box-dictation: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);

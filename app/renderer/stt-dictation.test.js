@@ -567,6 +567,20 @@ test('S81: words spoken with the cursor in the message box go to the box, a retr
   assert.equal(retries, before);
   ctx.sttDictationTargetId = 'message-box';
   assert.equal(resultCb('lost?'), false, 'refused, so stt.js keeps the recording');
+  // stt.js then reports the kept recording: it is still the box's, so Try again refuses too.
+  statusCb({ state: 'error', detail: 'not delivered', kept: true });
+  assert.equal(retry.onclick(), false, 'no agent gets it');
+  assert.match(notices.at(-1), /needs the message box on the brain tab, and it is not there\. The recording is still kept/);
+  assert.equal(retries, before);
+  // The same when the box is there but won't take the words: named in Logs, kept, still the box's.
+  box = { ...realBox, setRangeText() { throw new Error('no'); } };
+  ctx.sttDictationTargetId = 'message-box';
+  assert.equal(resultCb('lost?'), false);
+  assert.match(logs.at(-1), /the message box did not take the 5-char transcript \(Error\)/);
+  assert.ok(!logs.some((l) => /delivered to the message box \(5 chars\)/.test(l)), 'Logs never call it delivered');
+  statusCb({ state: 'error', detail: 'not delivered', kept: true });
+  assert.equal(retry.onclick(), true);
+  assert.equal(ctx.sttDictationTargetId, 'message-box');
   assert.deepEqual(written, []);
   // The cursor anywhere else: an agent pane, as before.
   box = realBox;
