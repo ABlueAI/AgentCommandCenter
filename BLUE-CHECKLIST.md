@@ -79,9 +79,8 @@ push" or "one more review run", so those are not listed here.
   report open (10 minutes).
 - [Step 61](#from-the-mako-11-decision-sheet-2026-11-16): tell a local agent on your PC "do step 61"
   (2 minutes; you approved the delete on 2026-11-16).
-- [Step 95](#from-issue-85-merge-permissions): verify who can merge to `main` after approval,
-  before merging the issue #85 fix (about 5 minutes once a test PR has green CI), then, after
-  merging it, check that shell calls still run with the guard's fail-closed setting (5 minutes).
+- ~~[Step 95](#from-issue-85-merge-permissions), who can merge to `main`, and the guard's fail-closed
+  setting.~~ The first part you closed on 2026-12-17; the second is replaced by an automatic test.
 
 **On a date:**
 
@@ -116,8 +115,8 @@ push" or "one more review run", so those are not listed here.
 
 **PC-check evenings** (Tuesdays and Fridays; next: Friday 2026-11-27, then Tuesday 2026-12-01):
 
-- [Step 69](#from-s37-the-account-guard-and-the-powershell-tool) (3 minutes). Step 35 was ticked
-  2026-12-23 (PR #735), so the order no longer applies.
+- ~~[Step 69](#from-s37-the-account-guard-and-the-powershell-tool), the account guard and the
+  PowerShell tool.~~ Replaced by an automatic test. Step 35 was ticked 2026-12-23 (PR #735).
 - Proof checks only, once, for two steps you said on 2026-12-17 you've done:
   [step 49](#any-time-not-blocking)'s two login checks (a Claude chat on each PC runs them, a
   minute or two each) and [step 105](#from-your-decisions-of-2026-12-06-pr-439)'s "Verify" (5
@@ -1660,8 +1659,15 @@ open PRs (#206 and #208).
 
 Step 69 comes from S37 (PR #218, issue #217), not from the decisions above.
 
-- [ ] **69. Check that the account guard stops PR work through the PowerShell tool (S37, PR #218).**
-  **About 3 minutes**, on your PC after merging PR #218 and before step 49 removes your command-line
+- **69. ~~Check that the account guard stops PR work through the PowerShell tool (S37, PR #218).~~
+  Replaced by an automatic test.** *Closed 2026-12-28 by the PR that added
+  `app/e2e/real-claude-guard.js` (builder's reading of Blue's words
+  of 2026-12-27, "I want any test that can be automated to be automated through VM/ sandbox or any
+  other option available.", relayed; PR #1088 records it in docs/DECISIONS.md; he did not name this step, and on 2026-12-01 he kept it): on every PR,
+  `app/e2e/real-claude-guard.js` has a real Claude Code on GitHub's Windows machine ask its PowerShell
+  tool for this same command, with a made-up `gh` that says `ABlueAI`, and the guard must refuse it.
+  Not covered: the Claude Code version on your PC. Not a passed PC check: no agent asks Blue for it.* Was:
+  **about 3 minutes**, on your PC after merging PR #218 and before step 49 removes your command-line
   login (the check needs `gh` logged in as `ABlueAI`). CI tests the guard with the input Claude Code's
   docs describe, but only a real session shows that Claude Code starts it for its PowerShell tool.
   - Pull `main`, then start a **new** Claude Code chat in the Mako repo folder (hooks load when a
@@ -2130,7 +2136,13 @@ Step 88 comes from PR #315 (issue #219). Step numbers 86 and 87 belong to open P
 
 ## From issue #85 (merge permissions)
 
-- [ ] **95. Verify who can merge to `main` after approval (issue #85).** **About 5 minutes** once a
+- **95. ~~Verify who can merge to `main` after approval (issue #85).~~ Closed.** *Its first part was
+  closed by Blue (2026-12-17, below). Its second, the guard's fail-closed setting, is replaced by an
+  automatic test, as step 69 is (2026-12-28; builder's reading of the words of 2026-12-27 quoted in step 69;
+  he did not name this step, and on 2026-12-01 he kept it). On every PR, `app/e2e/real-claude-guard.js`
+  renames the guard's file away, as below, and a real Claude Code on GitHub's Windows machine must refuse
+  an ordinary command. Not covered: the Claude Code version on your PC. Not a passed PC check: no agent
+  asks Blue for it.* Was: **about 5 minutes** once a
   test PR has green CI, before merging the issue #85 fix. In GitHub's rulesets, confirm or configure
   the merge restriction using [Part C of the guardrail setup](docs/SETUP-GUARDRAILS.md#part-c-restrict-who-can-merge-issue-85).
   - *Done when:* you've confirmed that the agent account's merge control is disabled on an
@@ -2140,8 +2152,8 @@ Step 88 comes from PR #315 (issue #219). Step numbers 86 and 87 belong to open P
     switched off by him (it needed a bypass on every merge).* (Relayed by his main chat, not
     verified as his words; docs/DECISIONS.md, D-145.) GitHub's rules API for `main`, read as
     `ABlueAgent` on 2026-12-17, lists the rule types `deletion`, `non_fast_forward`,
-    `pull_request` and `required_status_checks` (verified). The fail-closed check below is
-    unchanged and still open, so the step's box stays open.
+    `pull_request` and `required_status_checks` (verified). The fail-closed check below
+    stayed open until its automatic test replaced it (above).
   - **Then, the guard's fail-closed setting** (this PR sets `onFailure: "block"`; Blue, 2026-12-03:
     "yes block"). **About 5 more minutes**, after merging this PR. Kept under D-095: it checks a
     merge and account guard, and CI can't run Claude Code on your PC. On your PC, pull `main` in

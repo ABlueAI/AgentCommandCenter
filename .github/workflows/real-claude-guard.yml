@@ -1,0 +1,41 @@
+# S74: a real Claude Code, on GitHub's Windows machines, is stopped by Mako's account guard, in the
+# PowerShell tool and in Bash, and refuses every shell call when the guard can't start
+# (app/e2e/real-claude-guard.js; checklist steps 69 and 95).
+# Nothing is signed in and nothing is paid for: Claude Code talks to a stand-in service on the same
+# machine, with a made-up login, and `gh` is a made-up program. The version is pinned in
+# app/e2e/real-claude/package-lock.json.
+# Its own file, so it is never one of main's required checks. Read-only token, no secret.
+name: Real Claude Code guard
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-claude-guard-${{ github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  guard:
+    name: Real Claude Code guard (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      - name: Install the pinned Claude Code
+        working-directory: app/e2e/real-claude
+        timeout-minutes: 5
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Mako's account guard, started by a real Claude Code
+        timeout-minutes: 9
+        run: node app/e2e/real-claude-guard.js
