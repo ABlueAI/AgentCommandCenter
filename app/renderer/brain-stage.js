@@ -938,24 +938,35 @@
     if (!p || typeof p.ok !== 'boolean' || !Number.isInteger(p.total) || p.total < 0 || !Array.isArray(p.items) || p.items.length > 200) return null;
     if (!p.ok) return { ok: false, total: 0, items: [], reason: textOk(p.reason, 200) ? p.reason : 'plan-reason-unreadable' };
     if (p.items.length > p.total || (p.at !== null && typeof p.at !== 'string')) return null;
+    if (p.asOf !== undefined && p.asOf !== null && !isoOk(p.asOf)) return null;
     const items = [];
     for (const it of p.items) {
       if (!it || typeof it.id !== 'string' || !PLAN_ID_RE.test(it.id) || !textOk(it.title, 200)) return null;
       items.push({ id: it.id, title: it.title });
     }
-    return { ok: true, total: p.total, items, at: p.at };
+    return { ok: true, total: p.total, items, at: p.at, asOf: p.asOf || null };
+  }
+
+  // How old the plan is: Mako reads the copy this checkout last fetched. -> { words, old }.
+  const PLAN_OLD_MS = 24 * 60 * 60 * 1000;
+  function planAge(plan, nowMs) {
+    if (!plan.asOf) return { words: 'When this copy of the plan is from could not be read.', old: false };
+    const age = nowMs - Date.parse(plan.asOf);
+    return { words: `The plan as this PC last fetched it: ${agoWords(age)} (${shortDay(plan.asOf)} ${shortTime(plan.asOf)}).`, old: age > PLAN_OLD_MS };
   }
 
   // The words under the Inbox count. -> { count, note, error, title }.
-  function inboxWords(plan) {
+  function inboxWords(plan, nowMs) {
     if (!plan || !plan.ok) {
       return { count: '–', note: `Plan not read${plan && plan.reason && plan.reason !== 'plan-not-read' ? ` (${plan.reason})` : ''}`, error: !!(plan && plan.reason !== 'plan-not-read'), title: '' };
     }
-    if (plan.total === 0) return { count: '0', note: 'No plan row is ready to start', error: false, title: '' };
+    const age = planAge(plan, nowMs);
+    const from = age.old ? ` (plan from ${agoWords(nowMs - Date.parse(plan.asOf))})` : '';
+    if (plan.total === 0) return { count: '0', note: `No plan row is ready to start${from}`, error: false, title: age.words };
     const ids = plan.items.slice(0, PLAN_SHOWN).map((it) => it.id);
     const more = plan.total - ids.length;
-    const note = `Ready to start: ${ids.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
-    const title = plan.items.map((it) => `${it.id}: ${it.title}`).join('\n') + (plan.total > plan.items.length ? `\nand ${plan.total - plan.items.length} more` : '');
+    const note = `Ready to start: ${ids.join(', ')}${more > 0 ? ` and ${more} more` : ''}${from}`;
+    const title = `${age.words}\n` + plan.items.map((it) => `${it.id}: ${it.title}`).join('\n') + (plan.total > plan.items.length ? `\nand ${plan.total - plan.items.length} more` : '');
     return { count: String(plan.total), note, error: false, title };
   }
 
@@ -989,6 +1000,7 @@
   // The Runner line's words. -> [{ text, error, key }]. A push older than RUNNER_QUIET_MS is said in
   // the error colour (the workers may be paused or out of usage), and so is no push on a page that
   // reaches that far back or holds the whole day; a page that reaches less far says only how far.
+  // Judged at the read's own time: a push since then can't be known, so waiting never turns it red.
   // After a failed read the numbers are the last good read's, said "as of" its time, and the read's
   // failure is the only cause given.
   function runnerWords(r, nowMs) {
@@ -999,11 +1011,11 @@
       const asOf = stale && r.at ? ` (as of the last read, ${shortTime(r.at)})` : '';
       if (r.lastPushAt) {
         const age = nowMs - Date.parse(r.lastPushAt);
-        const quiet = !stale && age > RUNNER_QUIET_MS;
+        const quiet = !stale && Date.parse(r.at) - Date.parse(r.lastPushAt) > RUNNER_QUIET_MS;
         lines.push({ text: `Last agent push ${agoWords(age)}${r.lastPushBranch ? ` (${r.lastPushBranch})` : ''}${quiet ? ': the workers may be paused or out of usage.' : asOf}`, error: quiet, key: 'last' });
       } else {
         const back = r.lookedBackTo ? ` since ${shortDay(r.lookedBackTo)} ${shortTime(r.lookedBackTo)}` : '';
-        const farEnough = r.wholePage === true || (r.lookedBackTo !== null && nowMs - Date.parse(r.lookedBackTo) >= RUNNER_QUIET_MS);
+        const farEnough = r.wholePage === true || (r.lookedBackTo !== null && Date.parse(r.at) - Date.parse(r.lookedBackTo) >= RUNNER_QUIET_MS);
         const quiet = !stale && farEnough;
         lines.push({ text: `No agent push in GitHub's activity list${back}${quiet ? ': the workers may be paused or out of usage.' : (stale ? asOf : ' (the page reaches only that far)')}`, error: quiet, key: 'last' });
       }
@@ -1268,7 +1280,7 @@
         // A folded group still says that a task inside it carries a mark, so none is hidden.
         const marked = (item.ids || []).filter((id) => (st.marks.get(id) || []).length).length;
         if (marked) b.appendChild(h(doc, 'span', 'mk-node-mark', `${marked} marked`, { 'data-marks': String(marked) }));
-        b.addEventListener('click', () => { st.expanded = st.expanded === label ? null : label; render(); });
+        b.addEventListener('click', () => { st.expanded = st.expanded === label ? null : label; if (st.mode === 'kind') st.flowView = null; render(); });
         return b;
       }
       const t = item.task;
@@ -1522,10 +1534,11 @@
       if (id === 'inbox') {
         // The rows the box counts (at most those the read lists; the rest are counted), then the panes.
         const plan = st.right && st.right.plan;
-        const words = inboxWords(plan);
+        const words = inboxWords(plan, now());
         right.appendChild(h(doc, 'p', 'mk-overline', `${box.label} · ${words.count}`));
         const rows = plan && plan.ok ? plan.items : [];
         right.appendChild(h(doc, 'p', words.error ? 'mk-meta mk-shark-error' : 'mk-meta', rows.length ? 'Plan rows ready to start.' : words.note));
+        if (plan && plan.ok) right.appendChild(h(doc, 'p', 'mk-meta', planAge(plan, now()).words, { id: 'makoPlanAge' }));
         const planList = h(doc, 'div', 'mk-flow-list', null, { id: 'makoFlowPlan' });
         for (const it of rows) planList.appendChild(h(doc, 'p', 'mk-meta', `${it.id}: ${it.title}`, { 'data-row': it.id }));
         if (rows.length && plan.total > rows.length) planList.appendChild(h(doc, 'p', 'mk-meta', `and ${plan.total - rows.length} more`));
@@ -1543,7 +1556,7 @@
       right.appendChild(ul);
       const back = h(doc, 'button', 'mk-btn', 'Back to Right now', { type: 'button', 'data-action': 'flowBack' });
       // Keyboard focus goes back to the box that was open, not to the top of the page.
-      back.addEventListener('click', () => { const was = st.flowView; st.flowView = null; render(); if (flowBtn[was]) flowBtn[was].focus(); });
+      back.addEventListener('click', () => { const was = st.flowView; st.flowView = null; if (st.mode === 'kind') st.expanded = null; render(); if (flowBtn[was]) flowBtn[was].focus(); });
       right.appendChild(back);
     }
 
@@ -1655,7 +1668,7 @@
           if (b.cut) words.push(`And ${b.cut} more line${b.cut === 1 ? '' : 's'} in the note itself.`);
           // Each click owns the read until the next one: a late answer from an older read is ignored.
           const mine = ++a.seq;
-          a.error = null; a.live = true; a.state = 'starting';
+          a.error = null; a.what = 'Not read aloud'; a.live = true; a.state = 'starting';
           const fail = (e) => {
             if (mine !== a.seq) return;
             const reason = refusalOf(e);
@@ -1664,9 +1677,12 @@
             log(`[brain] REFUSED: the brief was not read aloud (${reason})${reason === 'speak-failed' ? `: ${str(raw, 200)}` : ''}\n`);
             render();
           };
+          // speak() settles once its read is over. Still live here means no status said so: another
+          // read (a pane's) replaced it, and the statuses from now on are that one's.
+          const ended = () => { if (mine === a.seq && a.live) { a.live = false; a.state = 'idle'; render(); } };
           try {
             const r = d.onSpeak(words.join('\n\n'));
-            if (r && typeof r.then === 'function') r.then(() => {}, fail);
+            if (r && typeof r.then === 'function') r.then(ended, fail);
           } catch (e) { fail(e); return; }
           render();
         });
@@ -1678,7 +1694,14 @@
         row.appendChild(h(doc, 'span', '', ' '));
         const stop = h(doc, 'button', 'mk-btn mk-right-more', 'Stop', { type: 'button', id: 'makoBriefAloudStop', 'data-action': 'briefAloudStop' });
         if (typeof d.onStopSpeak !== 'function') { stop.disabled = true; stop.setAttribute('title', 'Stop isn\'t connected on this screen; use the voice controls.'); }
-        else stop.addEventListener('click', () => { a.live = false; try { d.onStopSpeak(); } catch (e) { a.error = refusalOf(e); a.announce = true; log(`[brain] REFUSED: the read-aloud did not stop (${a.error})\n`); } render(); });
+        else stop.addEventListener('click', () => {
+          // A Stop that fails keeps the read live, so Stop stays to try again.
+          try { d.onStopSpeak(); a.live = false; a.error = null; } catch (e) {
+            a.error = refusalOf(e); a.what = 'The voice did not stop'; a.announce = true;
+            log(`[brain] REFUSED: the read-aloud did not stop (${a.error}): ${str(e && typeof e.message === 'string' ? e.message : String(e), 200)}\n`);
+          }
+          render();
+        });
         row.appendChild(stop);
       }
       box.appendChild(row);
@@ -1688,7 +1711,7 @@
         const attrs = { id: 'makoBriefAloudNote' };
         if (a.announce) attrs.role = 'alert';
         a.announce = false;
-        box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Not read aloud (${a.error}). The log says more.`, attrs));
+        box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `${a.what || 'Not read aloud'} (${a.error}). The log says more.`, attrs));
       }
     }
     function refusalOf(e) {
@@ -1703,7 +1726,7 @@
       const state = v && typeof v.state === 'string' ? v.state : '';
       if (!a.live || !state) return false;
       if (state === 'error') {
-        a.live = false; a.error = 'voice-failed'; a.announce = true;
+        a.live = false; a.error = 'voice-failed'; a.what = 'Not read aloud'; a.announce = true;
         log(`[brain] REFUSED: the brief was not read aloud (voice-failed): ${str(v.detail, 200)}\n`);
       } else if (state === 'idle') { a.live = false; a.state = 'idle'; }
       else a.state = state;
@@ -1968,7 +1991,7 @@
       pauseBtn.setAttribute('aria-pressed', st.paused ? 'true' : 'false');
       const c = counts(st.tasks);
       countsLine.textContent = `Waiting on you ${c.waiting} · On agents ${c.onAgents} · Ready ${c.ready}`;
-      const inbox = inboxWords(st.right && st.right.plan);
+      const inbox = inboxWords(st.right && st.right.plan, now());
       flow.inbox.textContent = inbox.count;
       inboxNote.textContent = inbox.note;
       inboxNote.className = inbox.error ? 'mk-meta mk-flow-note mk-shark-error' : 'mk-meta mk-flow-note';
@@ -2260,7 +2283,7 @@
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, approves, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems, packRow, fitWidth, NODE_GAP,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
     SHARK_VIEWS, DEFAULT_SHARK_VIEW, normalizeSharkView, sharkViewShow, peekLines, PEEK_LINES, PEEK_LINE_CHARS, activityChanges, ACTIVITY_KEPT, ACTIVITY_SHOWN,
-    usageRows, USAGE_WARN_PERCENT,
+    usageRows, USAGE_WARN_PERCENT, USAGE_STALE_MS,
     planModel, inboxWords,
     runnerWords, RUNNER_QUIET_MS,
     READY_SHOWN,

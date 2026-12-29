@@ -56,7 +56,7 @@ function fakeFetch(answer) {
 const PLAN_HEAD = '# Plan\n## Sessions\n| # | Session | Done when | Auth | Lane | Needs | Status |\n|---|---|---|---|---|---|---|\n';
 const planRow = (id, title, status) => `| ${id} | **${title}.** More words. | Done. | High | cloud | none | ${status} |\n`;
 const PLAN_OK = PLAN_HEAD + planRow('S01', 'One', 'DONE (#1)') + planRow('S02', 'Two', 'READY') + planRow('S03', 'Three', 'IN PROGRESS (#5)') + planRow('S04', 'Four', 'READY');
-// The merges' own GitHub reads (the closed-PR listing), apart from the Runner line's events read.
+// The merges' own GitHub reads (the closed-PR listing), apart from the Runner line's activity read.
 const pulls = (f) => f.calls.filter((c) => /\/pulls\?/.test(c.url)).length;
 const mergeLogs = (m) => m.logs.filter((l) => /merges/.test(l)).length;
 function make(over) {
@@ -70,6 +70,7 @@ function make(over) {
     openVault: v.open,
     runGit: async (args) => { gitCalls.push(args); if (over.gitError) throw over.gitError; return over.gitText || ''; },
     readPlan: async () => PLAN_OK,
+    planDate: async () => '2026-12-18T09:00:00-05:00\n',
     fetch: over.fetch || fakeFetch({ body: [] }),
     store,
     now: () => t,
@@ -621,6 +622,15 @@ function make(over) {
     const mixed = [{ activity_type: 'push', actor: { login: 'ABlueAgent' }, timestamp: iso(NOW - 60000) }, { activity_type: 'push', actor: { login: 'ABlueAgent' }, timestamp: 'nope' }];
     const mx = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/activity\?/.test(url) ? mixed : []) }) }).r.read();
     eq([mx.runner.ok, mx.runner.pushesLastHour, mx.runner.hourCounted, mx.runner.wholePage], [true, 1, false, false], 'an unreadable event makes the count a floor and the page not whole');
+    const holed = reach.map((e, i) => (i === 5 ? Object.assign({}, e, { timestamp: 'nope' }) : e));
+    const hd = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/activity\?/.test(url) ? holed : []) }) }).r.read();
+    eq(hd.runner.hourCounted, false, 'nor is the hour whole on a full page with one such entry');
+    for (const bad of [{ activity_type: 'push', actor: null }, { actor: { login: 'ABlueAgent' } }]) {
+      const br = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/activity\?/.test(url) ? [Object.assign({ timestamp: iso(NOW - 60000) }, bad)] : []) }) }).r.read();
+      eq([br.runner.ok, br.runner.reason], [false, 'bad-response'], 'entries without a pusher or a kind are a bad answer, never "no push"');
+    }
+    const login = await make({ fetch: async (url) => ({ status: /\/activity\?/.test(url) ? 401 : 200, ok: !/\/activity\?/.test(url), headers: { get: () => null }, json: async () => [], text: async () => '' }) }).r.read();
+    eq(login.runner.reason, 'http-error 401', 'GitHub asking for a login is told apart by its status');
     // No agent push on the page: none, and the page's reach.
     const quiet = [{ activity_type: 'push', actor: { login: 'a-stranger' }, timestamp: iso(NOW - 3 * 3600000) }];
     const q = await make({ fetch: async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/activity\?/.test(url) ? quiet : []) }) }).r.read();
@@ -656,6 +666,30 @@ function make(over) {
     eq(noFetch.runner.reason, 'no-fetch', 'no fetch is named');
   }
 
+  section('the page takes what this file really answers');
+  {
+    const { rightModel } = require('./renderer/brain-stage');
+    const seen = async (m) => rightModel(JSON.parse(JSON.stringify(await m.r.read())));
+    const v = vault();
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Summaries'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Summaries', `${localDate(NOW)}.md`), 'Four merges today.');
+    writeBrief(v.root, localDate(NOW), 'First line.');
+    let down = false;
+    const f = async (url) => {
+      if (down) throw new TypeError('fetch failed');
+      return { status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/activity\?/.test(url) ? [{ activity_type: 'push', actor: { login: 'ABlueAgent' }, timestamp: new Date(NOW - 60000).toISOString(), ref: 'refs/heads/claude/a' }] : []) };
+    };
+    const m = make({ vault: v, fetch: f });
+    const good = await seen(m);
+    eq(good && [good.plan.total, good.plan.asOf, good.runner.pushesLastHour, good.summary.head, good.brief.head], [2, '2026-12-18T14:00:00.000Z', 1, ['Four merges today.'], ['First line.']], 'a good read: every part arrives');
+    down = true;
+    m.advance(60 * 60 * 1000);
+    const later = await seen(m);
+    eq(later && [later.runner.ok, later.runner.reason, later.runner.pushesLastHour], [false, 'network-error', 1], 'a Runner read that fails after a good one');
+    const none = await seen(make({ fetch: f, gitError: new Error('x'), deps: { readPlan: async () => { throw new Error('x'); } } }));
+    eq(none && [none.plan.ok, none.runner.ok, none.merges.sources.git.ok], [false, false, false], 'a first read where git, GitHub and the plan all fail');
+  }
+
   section('time limits');
   {
     const { withLimit } = require('./brain-right');
@@ -683,6 +717,11 @@ function make(over) {
     eq(PLAN_PATH, 'docs/PLAN-1.1.md', 'that path is the plan');
     eq([a.plan.ok, a.plan.total, a.plan.items], [true, 2, [{ id: 'S02', title: 'Two' }, { id: 'S04', title: 'Four' }]], 'only the READY rows are listed, in plan order, with their bold titles');
     eq(a.plan.at, new Date(NOW).toISOString(), 'with the time of the read');
+    eq(a.plan.asOf, '2026-12-18T14:00:00.000Z', 'and when the plan it read was committed, since nothing here fetches');
+    for (const planDate of [undefined, async () => 'nope', async () => { throw new Error('x'); }]) {
+      const n = await make({ deps: { planDate } }).r.read();
+      eq([n.plan.ok, n.plan.asOf], [true, null], 'an age that can\'t be read is unknown, and the rows still show');
+    }
     eq(m.gitCalls.some((c) => c[0] === 'show'), false, 'the merges\' git calls are not used for it');
     m.advance(60 * 1000);
     await m.r.read();

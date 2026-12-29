@@ -637,6 +637,27 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
         assert(!byId(hostS, 'makoBriefAloudStop') && !byId(hostS, 'makoBriefAloudState'), 'and the read is no longer shown as live');
         await_(() => { assert(!byId(hostS, 'makoBriefAloudNote'), 'an older read\'s late failure does not mark the newer read failed'); });
       }
+      {
+        // A pane's read replaces the brief's: speak() settles with no status, and what follows isn't ours.
+        const hostR = new Node('div');
+        const logsR = [];
+        let settle = null, stopFails = true;
+        const sR = B.createBrainStage({ doc, host: hostR, now: () => NOW, inFocus: F, log: (l) => logsR.push(l), onKeys: () => ({ ok: true }), onOpenPane: () => {},
+          onSpeak: () => ({ then: (ok) => { settle = ok; } }), onStopSpeak: () => { if (stopFails) throw new Error('Audio <gone>'); } });
+        sR.setRight(rightData);
+        byId(hostR, 'makoBriefAloud').click();
+        sR.setVoice({ state: 'speaking' });
+        byId(hostR, 'makoBriefAloudStop').click();
+        assert(byId(hostR, 'makoBriefAloudNote').textContent.startsWith('The voice did not stop (speak-failed)') && byId(hostR, 'makoBriefAloudStop'), 'a Stop that fails says so and stays, to try again');
+        assert(logsR.some((l) => l.includes('did not stop (speak-failed): Audio <gone>')), 'and the log has the cause');
+        settle();
+        assert(!byId(hostR, 'makoBriefAloudStop') && !byId(hostR, 'makoBriefAloudState'), 'a read another one replaced is no longer shown as the brief\'s');
+        eq(sR.setVoice({ state: 'error', detail: 'the pane\'s read' }), false, 'and that other read\'s failure is not called the brief\'s');
+        stopFails = false;
+        byId(hostR, 'makoBriefAloud').click();
+        byId(hostR, 'makoBriefAloudStop').click();
+        assert(!byId(hostR, 'makoBriefAloudNote') && !byId(hostR, 'makoBriefAloudStop'), 'a Stop that works clears both');
+      }
       const btnA = () => byId(hostA, 'makoBriefAloud');
       eq([btnA().disabled, btnA().textContent], [false, 'Read it aloud'], 'with a voice path the button is on');
       btnA().click();
@@ -703,7 +724,7 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
       const readFn = appSrc.slice(appSrc.indexOf('function brainReadAloud(text)'), appSrc.indexOf('function brainReadAloudStop()') + 200);
       assert(/throw new Error\(m && m\.phase === 'failed' \? 'voice-engine-failed' : 'voice-engine-starting'\)[\s\S]{0,80}?return window\.ccTTS\.speak\(text\);/.test(readFn), 'brainReadAloud: refused by name until the voice engine loads, then window.ccTTS.speak');
       assert(/function brainReadAloudStop\(\) \{[\s\S]{0,120}?window\.ccTTS\.stop\(\);/.test(readFn), 'brainReadAloudStop: window.ccTTS.stop');
-      assert(/tts\.onStatus\([\s\S]{0,900}?if \(brainStage\) brainStage\.setVoice\(\{ state: st, detail \}\);/.test(appSrc), 'the voice status reaches the brain tab (setVoice)');
+      assert(/tts\.onStatus\([\s\S]{0,900}?try \{ brainStage\.setVoice\(\{ state: st, detail \}\); \}\s+catch \(err\)[\s\S]{0,200}?sharkVoiceStatus\(st\);/.test(appSrc), 'the voice status reaches the brain tab (setVoice), and a failed redraw never keeps it from the shark');
     }
     // Codex P2 on b507ce0: a redraw keeps where Blue had scrolled the open brief and the panel.
     byId(host, 'makoBriefRest').scrollTop = 120;
@@ -740,12 +761,16 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     assert(!inboxNote().className.includes('mk-shark-error'), 'and that is not shown as a failure');
     const withPlan = (plan) => Object.assign(empty({ git: { ok: true, at: new Date(NOW).toISOString(), reason: null } }), { plan });
     const six = ['S24', 'S89', 'S90', 'S98', 'S101', 'S102', 'S103'].map((id) => ({ id, title: `Row ${id}` }));
-    eq(stage.setRight(withPlan({ ok: true, at: new Date(NOW).toISOString(), total: 9, items: six })), true, 'the plan\'s ready rows are taken');
+    eq(stage.setRight(withPlan({ ok: true, at: new Date(NOW).toISOString(), asOf: new Date(NOW - 3 * 3600000).toISOString(), total: 9, items: six })), true, 'the plan\'s ready rows are taken');
     eq(inboxCount(), '9', 'Inbox counts the ready rows, not idle panes');
     eq(inboxNote().textContent, 'Ready to start: S24, S89, S90, S98, S101, S102 and 3 more', 'the first six are named, the rest counted');
-    eq(inboxItem().getAttribute('title'), six.map((it) => `${it.id}: Row ${it.id}`).join('\n') + '\nand 2 more', 'every listed row\'s title is one hover away, and the unlisted ones are counted');
+    const agePart = /^The plan as this PC last fetched it: 3 hours ago \([^\n]+\)\.\n/;
+    assert(agePart.test(inboxItem().getAttribute('title')), `the hover says how old the plan is (got ${JSON.stringify(inboxItem().getAttribute('title').split('\n')[0])})`);
+    eq(inboxItem().getAttribute('title').replace(agePart, ''), six.map((it) => `${it.id}: Row ${it.id}`).join('\n') + '\nand 2 more', 'every listed row\'s title is one hover away, and the unlisted ones are counted');
     eq(stage.setRight(withPlan({ ok: true, at: new Date(NOW).toISOString(), total: 0, items: [] })), true, 'an empty inbox is a valid answer');
-    eq([inboxCount(), inboxNote().textContent, inboxItem().getAttribute('title')], ['0', 'No plan row is ready to start', ''], 'and says so, with no stale hover');
+    eq([inboxCount(), inboxNote().textContent, inboxItem().getAttribute('title')], ['0', 'No plan row is ready to start', 'When this copy of the plan is from could not be read.'], 'and says so, with no stale hover; an unread age is said, not guessed');
+    stage.setRight(withPlan({ ok: true, at: new Date(NOW).toISOString(), asOf: new Date(NOW - 3 * 86400000).toISOString(), total: 1, items: [{ id: 'S24', title: 'Watcher' }] }));
+    eq(inboxNote().textContent, 'Ready to start: S24 (plan from 3 days ago)', 'a plan more than a day old says so under the count');
     eq(stage.setRight(withPlan({ ok: false, at: null, total: 0, items: [], reason: 'plan-unreadable (unknown status "MAYBE")' })), true, 'a failed plan read is a valid answer');
     assert(inboxCount() === '–' && inboxNote().textContent === 'Plan not read (plan-unreadable (unknown status "MAYBE"))' && inboxNote().className.includes('mk-shark-error'), 'and is named as a failure, with its reason');
     stage.setRight(withPlan({ ok: true, at: null, total: 1, items: [{ id: 'X1', title: 'bad' }] }));
@@ -762,7 +787,7 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     // app.js's own refusal (brainRightRefresh's refused(): no plan, the same error in the brief and merges).
     stage.setRight({ ok: true, brief: { state: 'error', reason: 'read-failed: Error', detail: '' }, merges: { ok: false, reason: 'read-failed: Error', total: 0, items: [], sources: {} } });
     assert(inboxNote().textContent === 'Plan not read (read-failed: Error)' && inboxNote().className.includes('mk-shark-error'), 'a failed read of the whole panel is named in the Inbox too, in the error colour');
-    eq(B.inboxWords({ ok: true, total: 2, items: [{ id: 'S02', title: 'Two' }, { id: 'S04', title: 'Four' }] }), { count: '2', note: 'Ready to start: S02, S04', error: false, title: 'S02: Two\nS04: Four' }, 'inboxWords: a short list is named whole');
+    eq(B.inboxWords({ ok: true, total: 2, items: [{ id: 'S02', title: 'Two' }, { id: 'S04', title: 'Four' }] }), { count: '2', note: 'Ready to start: S02, S04', error: false, title: 'When this copy of the plan is from could not be read.\nS02: Two\nS04: Four' }, 'inboxWords: a short list is named whole');
     // S18, brief 4.1 item 7: the Runner line, whether the agent account is pushing.
     const runnerText = () => byId(host, 'makoRightRunner').textContent;
     const runnerLine = (key) => byId(host, 'makoRightRunner').all((n) => n.attrs['data-runner'] === key)[0];
@@ -828,6 +853,12 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     eq(runnerWords(Object.assign({}, good, { lastPushAt: iso(NOW - 30000) }), NOW)[0].text, 'Last agent push just now (claude/s18-runner-line)', 'under a minute is "just now"');
     eq(runnerWords(Object.assign({}, good, { lastPushAt: iso(NOW - 60000), pushesLastHour: 1 }), NOW).map((l) => l.text).slice(0, 2), ['Last agent push 1 minute ago (claude/s18-runner-line)', '1 agent push in the last hour'], 'one is singular');
     eq(runnerWords(Object.assign({}, good, { lastPushAt: iso(NOW - 3 * 86400000) }), NOW)[0].text.slice(0, 26), 'Last agent push 3 days ago', 'days past 48 hours');
+
+    const lateRead = Object.assign({}, good, { at: iso(NOW), lastPushAt: iso(NOW - 110 * 60000) });
+    eq(runnerWords(lateRead, NOW + 14 * 60000)[0].error, false, 'a push under 2 hours old when read never turns red by waiting for the next read');
+    eq(runnerWords(Object.assign({}, lateRead, { lastPushAt: iso(NOW - 121 * 60000) }), NOW)[0].error, true, 'one over 2 hours old when read does');
+    const usageView = require('./usage-view.js');
+    eq([B.USAGE_WARN_PERCENT, B.USAGE_STALE_MS], [usageView.WARN_PERCENT, usageView.STALE_MS], 'the usage bars and the top bar\'s chip share their limits');
 
     // Ctrl+F finds a node and focuses it.
     eq(stage.find('store'), ['pty2'], 'Ctrl+F finds a node by title');
@@ -1383,6 +1414,17 @@ process.stdout.write('\nDOM: the right panel\'s Category state, after a "group b
   eq(rightEl().children[0].getAttribute('data-state'), 'question', 'Ctrl+F opens the found task\'s In-focus card');
   rightEl().children[0].all((n) => n.attrs['data-action'] === 'backToRightNow')[0].click();
   eq(byId(host, 'makoCategory') && byId(host, 'makoCategory').getAttribute('data-kind'), 'reviewer', 'and Back from it lands on the Category of the kind Ctrl+F fanned out');
+  // An open strip box and a fanned-out kind: the latest click decides, and Back always means Right now.
+  rightEl().all((n) => n.attrs['data-action'] === 'categoryBack')[0].click();
+  const strip = (id) => byId(host, 'makoFlowStrip').all((n) => n.attrs['data-flow'] === id)[0];
+  strip('running').click();
+  assert(byId(host, 'makoFlowList') !== null, 'a strip box lists its tasks');
+  groupOf('reviewer').click();
+  assert(byId(host, 'makoCategory') !== null && byId(host, 'makoFlowList') === null, 'a kind group clicked while a box is open shows that kind');
+  strip('running').click();
+  assert(byId(host, 'makoFlowList') !== null && byId(host, 'makoCategory') === null, 'and a box clicked then shows the box');
+  rightEl().all((n) => n.attrs['data-action'] === 'flowBack')[0].click();
+  assert(byId(host, 'makoRightNow') !== null && byId(host, 'makoCategory') === null, 'whose Back to Right now shows Right now, not the kind');
   // Fewer than 9 tasks: no groups, so no Category state even in "by kind".
   for (let i = 0; i < 9; i++) delete live[`b${i}`];
   stage.update(Object.values(live));

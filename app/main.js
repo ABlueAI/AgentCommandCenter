@@ -3117,7 +3117,7 @@ ipcMain.handle('topics-phrase', (e, text) => knowsIpc.handlePhrase(e, text));
 // ---- S18: the brain tab's right panel: the brief's and summary's words, and this week's merges -
 // app/brain-right.js. Read-only, no arguments, trusted sender only. It reads the vault's
 // Mako/Briefs and Mako/Summaries notes, this checkout's origin/main merges with git (no fetch) and, at most every 30
-// minutes (the Runner line's events: every 15), GitHub's public API with no token; the merges are kept in S62's store (merge-history.js)
+// minutes (the Runner line's activity list: every 15), GitHub's public API with no token; the merges are kept in S62's store (merge-history.js)
 // beneath userData, so the list works with gh signed out and survives a restart.
 let brainRight = null;
 let brainReady = null;
@@ -3133,6 +3133,7 @@ handleTrustedIpc('brain-right-read', async () => {
       // S18: the plan as this checkout's origin/main holds it (no fetch), for the work-flow strip's
       // Inbox; the path is brain-right.js's own constant, never the page's.
       readPlan: async (path) => runHelper('git', ['show', `origin/main:${path}`], { cwd: __dirname, windowsHide: true, timeout: 30000, maxBuffer: 8 * 1024 * 1024 }),
+      planDate: async () => runHelper('git', ['log', '-1', '--format=%cI', 'origin/main'], { cwd: __dirname, windowsHide: true, timeout: 30000 }),
       fetch: globalThis.fetch,
       store: createMergeHistoryStore({ userDataDir: app.getPath('userData') }),
       // A source that can't be read is shown in the panel itself, by name and reason, and on

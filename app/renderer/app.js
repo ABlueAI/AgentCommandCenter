@@ -3479,7 +3479,11 @@ function setupTTSControls() {
     if (st === 'error' && detail) appendLog('[tts] ' + detail + '\n');
     if (st === 'ready' && detail) appendLog('[tts] engine ready: ' + detail + '\n');
     // S18: the brain tab's Read it aloud hears the same status, so a failure after the start shows there.
-    if (brainStage) brainStage.setVoice({ state: st, detail });
+    // Its redraw failing never keeps the status from the shark.
+    if (brainStage) {
+      try { brainStage.setVoice({ state: st, detail }); }
+      catch (err) { appendLog(`[brain] REFUSED: the read-aloud state could not be drawn (${refusalKind(err, 'voice-draw-failed')})\n`); }
+    }
     sharkVoiceStatus(st);
   });
 }

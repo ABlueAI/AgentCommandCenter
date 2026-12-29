@@ -37,9 +37,10 @@
 // (.github/scripts/plan-sync.js parsePlan), so the panel and the GitHub board read the table the
 // same way. The rows whose status is READY are listed by ID and title. A plan that can't be read
 // or parsed is named with its reason, never shown as an empty inbox; the last good list is not kept
-// past a failed read, so a stale count is never shown as today's.
+// past a failed read. Nothing here fetches, so the answer says when the plan it read was committed
+// (`asOf`, main.js planDate) and the page shows it: an old checkout's count is never shown as today's.
 //
-// Dependencies are passed in (fs, openVault, runGit, readPlan, fetch, store, clock), so brain-right.test.js
+// Dependencies are passed in (fs, openVault, runGit, readPlan, planDate, fetch, store, clock), so brain-right.test.js
 // runs it against a temporary vault, fake git output and fixture GitHub data.
 
 const nodePath = require('path');
@@ -377,10 +378,17 @@ function createBrainRight(deps) {
       // The parser's own words name the row or line it refused (plan-sync.js throws plain Errors).
       return setPlan({ ok: false, reason: `plan-unreadable (${oneLine(e && e.message ? e.message.replace(/^plan sync: /, '') : errCode(e), 140)})` });
     }
+    // When that plan's checkout last moved. Unread, it is null and the page says the age isn't known.
+    let asOf = null;
+    try {
+      const said = typeof d.planDate === 'function' ? Date.parse(String(await withLimit(GIT_TIMEOUT_MS, d.planDate())).trim()) : NaN;
+      if (Number.isFinite(said)) asOf = new Date(said).toISOString();
+    } catch (e) { log(`[brain] the plan's age could not be read (git-failed: ${errCode(e)})`); }
     const ready = rows.filter((r) => r.status && r.status.kind === 'ready');
     return setPlan({
       ok: true,
       at: new Date(t).toISOString(),
+      asOf,
       total: ready.length,
       items: ready.slice(0, MAX_READY).map((r) => ({ id: r.id, title: oneLine(r.title, 120) || r.id })),
     });
@@ -402,16 +410,19 @@ function createBrainRight(deps) {
     try {
       events = await commander.getJson(fetchImpl, `${commander.API}/activity?time_period=day&per_page=100`);
     } catch (e) {
-      return { ok: false, reason: e instanceof commander.ReadError ? e.code : 'internal-error' };
+      // The HTTP status tells "GitHub wants a login" (401, 403, 404) from a passing server error.
+      return { ok: false, reason: e instanceof commander.ReadError ? `${e.code}${e.code === 'http-error' && e.status ? ` ${e.status}` : ''}` : 'internal-error' };
     }
     const t = now();
     let lastPushAt = null, lastPushBranch = null, pushesLastHour = 0, oldest = Infinity, seen = 0, skipped = 0;
     for (const e of events) {
       const at = e && typeof e.timestamp === 'string' ? Date.parse(e.timestamp) : NaN;
-      if (!Number.isFinite(at)) { skipped += 1; continue; } // counted: the page is then not whole
+      const push = !!e && PUSH_KINDS.has(e.activity_type);
+      // Counted: with an entry whose time, kind or pusher can't be read, the page is not whole.
+      if (!Number.isFinite(at) || typeof e.activity_type !== 'string' || (push && !(e.actor && typeof e.actor.login === 'string'))) { skipped += 1; continue; }
       seen += 1;
       if (at < oldest) oldest = at;
-      if (!PUSH_KINDS.has(e.activity_type) || !(e.actor && isAgentLogin(e.actor.login))) continue;
+      if (!push || !isAgentLogin(e.actor.login)) continue;
       if (t - at <= HOUR_MS) pushesLastHour += 1;
       if (lastPushAt === null || at > lastPushAt) {
         lastPushAt = at;
@@ -472,18 +483,18 @@ function createBrainRight(deps) {
     if (busy) return busy;
     busy = (async () => {
       // The brief is a local file, read first so a git or network failure can't stop it. The answer
-      // still waits for both sources, at most GIT_TIMEOUT_MS and FETCH_TIMEOUT_MS, and the panel
-      // shows "not read yet" until then.
+      // waits for each source in turn (git's merges and the plan, then GitHub's merges and activity),
+      // each with its own time limit, and the panel shows "not read yet" until then.
       let brief;
       try { brief = readBrief(); } catch (e) { brief = { state: 'error', reason: 'internal-error', detail: errCode(e) }; }
       let summary;
       try { summary = readSummary(); } catch (e) { summary = { state: 'error', reason: 'internal-error', detail: errCode(e) }; }
       const since = now() - WEEK_MS;
       await refresh('git', GIT_EVERY_MS, fromGit, since);
-      await refresh('github', GITHUB_EVERY_MS, fromGitHub, since);
-      const merges = Object.assign(weekMerges(since), { since: new Date(since).toISOString(), sources: sources() });
       let planNow;
       try { planNow = await fromPlan(); } catch (e) { planNow = setPlan({ ok: false, reason: `internal-error (${errCode(e)})` }); }
+      await refresh('github', GITHUB_EVERY_MS, fromGitHub, since);
+      const merges = Object.assign(weekMerges(since), { since: new Date(since).toISOString(), sources: sources() });
       await refreshRunner();
       return { ok: true, brief, summary, merges, plan: planNow, runner: runnerAnswer() };
     })().finally(() => { busy = null; });
