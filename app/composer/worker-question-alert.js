@@ -1,0 +1,32 @@
+'use strict';
+
+// S80 part 2c (d), docs/COMPOSER-V1.md V7 ("Blocked on Blue: ... a Windows toast and taskbar badge
+// fire"): a worker's question reaches Blue while Mako is minimized. The pane-status hooks can't tell it:
+// a worker waiting in "ask" is still "working" there.
+//
+// It draws nothing itself: it hands the ask broker's events (worker-server.js, through
+// composer-app.js onWorkerQuestion) to Mako's one toast (pane-status-notifications.js, quiet hours
+// included) and its one taskbar badge (needs-you-taskbar.js). Both hold while the worker waits, and go
+// when Blue answers, the worker stops waiting or its pane closes. The question is the worker's text: it is
+// never read here, so it can't reach a toast, the badge or Logs.
+//
+//   const alert = createWorkerQuestionAlert({ notifications, taskbar, log })
+//   alert.observe(event)   never throws: a failed alert must not cost the worker its card
+
+const QUESTION_KEY = 'question:'; // no pane id has a colon, so a question never replaces a pane's own toast
+
+function createWorkerQuestionAlert({ notifications, taskbar, log }) {
+  const attempt = (what, run) => {
+    try { run(); } catch { try { log(`[composer] a worker's question could not be shown ${what}; its card is on the brain tab`); } catch { /* nowhere left to say it */ } }
+  };
+  function observe(event) {
+    if (!event || typeof event.question_id !== 'string' || typeof event.pane_id !== 'string') return;
+    const waiting = event.type === 'worker_question';
+    if (!waiting && event.type !== 'question_answered' && event.type !== 'question_expired') return;
+    attempt('on the taskbar', () => taskbar.observeQuestion(event.question_id, waiting ? event.pane_id : null));
+    attempt('as a Windows notification', () => notifications.observe({ paneId: QUESTION_KEY + event.question_id, state: waiting ? 'question' : 'exited', reason: null }));
+  }
+  return { observe };
+}
+
+module.exports = { createWorkerQuestionAlert };

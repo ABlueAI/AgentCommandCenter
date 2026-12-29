@@ -50,6 +50,8 @@
 //                        WATCH_TICK_MS, one tick at a time, so a receipt that never arrived (V4a) and a
 //                        long run (V4d) reach Blue. Without it the watch never ticks, and start() says
 //                        so in Logs. The file keeps no timer of its own: main passes it in.
+//   onWorkerQuestion(event)   optional: the ask broker's events only (worker-server.js onEvent), after
+//                        onEvent took them, for the toast and the taskbar badge (worker-question-alert.js)
 
 const { createComposerCore } = require('./composer-core');
 const { createComposerWiring } = require('./composer-wiring');
@@ -82,6 +84,17 @@ function createComposerApp(deps) {
     throw new TypeError('composer app: watchTimer must have set and clear');
   }
   const log = (line) => { try { d.log(line); } catch { /* status() still names it */ } };
+  // onEvent first: when it throws on a question, the ask is refused (its card couldn't be shown) and nothing
+  // is announced. Its throw on an answer or an end still clears the announcement. A failed announcement
+  // never refuses a question.
+  function brokerEvent(event) {
+    try { d.onEvent(event); } catch (e) {
+      if (event.type === 'worker_question') throw e;
+      log(`[composer] a worker's question ended, but the brain tab's side failed (${(e && e.name) || 'error'})`);
+    }
+    if (typeof d.onWorkerQuestion !== 'function') return;
+    try { d.onWorkerQuestion(event); } catch { log('[composer] a worker\'s question could not be announced; its card is on the brain tab'); }
+  }
 
   let built = null; // { guard, composer, wiring, broker, workers } once the build has passed
   let state = 'not_started'; // not_started | refused | built
@@ -139,7 +152,7 @@ function createComposerApp(deps) {
         randomBytes: d.randomBytes,
       });
       // The workers' broker logs a `state` record per question, never its text (worker-server.js).
-      const broker = createAskBroker({ log: ev.log, onEvent: d.onEvent });
+      const broker = createAskBroker({ log: ev.log, onEvent: brokerEvent });
       const workers = createWorkerWiring({ net: d.net, broker, log, platform: d.platform, socketDir: d.socketDir, randomBytes: d.randomBytes, now: d.now });
       built = { guard, composer, wiring, broker, workers };
       state = 'built';
