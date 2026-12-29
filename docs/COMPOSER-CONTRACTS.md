@@ -136,9 +136,9 @@ file), `at` and `kind`:
 
 | Kind | Fields |
 |---|---|
-| `intent` | `action` (`start`, `send`, `resume`, `interrupt`), `task_id`, `lane_id`, optional `pane_id`, `provider`, `model`, `effort`, `tier`, optional `brief`, and (S76) optional `session_id`, `role` and `repo` |
+| `intent` | `action` (`start`, `send`, `resume`, `interrupt`), `task_id`, `lane_id`, optional `pane_id`, `provider`, `model`, `effort`, `tier`, optional `brief`, (S76) optional `session_id`, `role` and `repo`, and (S80) optional `files`: the files the lane may write, with its `build_ahead_depth` and `issues`, on a `start` or `resume` |
 | `state` | optional `task_id`, `pane_id`, optional `from`, `to`, optional `reason`, and (S76) optional `session_id` |
-| `receipt` | `pane_id`, `receipt_state`, the `receipt` exactly when `ok`, a `reason` exactly when `unreadable` |
+| `receipt` | `pane_id`, `receipt_state`, the `receipt` exactly when `ok`, a `reason` exactly when `unreadable`; (S80) `counted_failed: true` on the core's own record of a missing or unreadable report it counted as a failed turn |
 | `refusal` | `tool`, optional `pane_id`, `code`, `message` |
 | `message` | `from` (`blue` or `composer`), `text` (8,000): the drawn conversation (V2) |
 | `pause`, `resume` | `by` (`button` or `phrase`) |
@@ -189,7 +189,7 @@ never had one). Tier 1 restarts on Blue's click; Tier 2 asks for "start" again; 
 safe phrase again (S79: an approval typed for that restart, used up by it; a start approval for the
 same lane doesn't count), and is refused with `phrase_check_unavailable` while the check can't run; nothing
 restarts while Pause all is on; a fenced role is never restarted. Resume all restarts Tier 1 tasks
-by itself and lists the rest as waiting. Restart resumes a session only if a pane ever ran it; a
+by itself, apart from the ones "Acting on the recovery card" names below, and lists the rest as waiting. Restart resumes a session only if a pane ever ran it; a
 Claude start killed before its launch starts fresh with the session id its intent minted. Drop
 writes a `drop` record. A state record names its lane (`lane_id`), and binds only to that lane, so
 a pane id reused by a later Mako run, or two launches that answer out of order, never move a pane
@@ -205,7 +205,7 @@ Claude and Codex plug into the same six async calls (re-scout item 1): `start`, 
 or has another function, its own or inherited from its class (a `kill`, for example), so a
 half-built adapter fails at start-up. `start`
 takes `AdapterStartSpec`: `task_id`, `lane_id`, `repo`, `provider`, `model`, `effort`, `tier`, and
-(S76) optional `role`. S76 builds the Claude half and Codex `start`
+(S76) optional `role` and (S80) optional `files`, `build_ahead_depth` and `issues` (kept in the event log, never sent to the launcher). S76 builds the Claude half and Codex `start`
 (`app/composer/adapters.js`); S83 the Codex review lane (below).
 
 Every call with a side effect writes its intent first and does nothing if that write fails. The
@@ -218,6 +218,26 @@ model or lane on `start`: those are S77's dispatch checks and the launcher's own
 inside the launcher it is given. The Codex review lane is the exception on both counts (S83, below):
 its `start` checks the launch line's model, effort and paths, its `send` always refuses, and its `resume` runs the review again from its stored brief (#656). The dispatch server (S77) is their only caller; S80 wires both to
 the app's launcher when it starts the Composer pane.
+
+## Acting on the recovery card (S80)
+
+`app/composer/recovery-actions.js` is what the card's buttons call:
+`restart`, `drop` and, after Resume all, `resumeAll`; nothing in the app calls it yet. A restart goes
+through the dispatch core's app-only `restartRecovered`, in the same queue as `start_pane`. The plan
+went with the old run, so the row's own facts from the event log stand in for it: Pause all, the
+rail, the model rule, the sensitive paths, the running lanes' files, the 3-agent count and the build
+mode's lane, build-ahead and bundle limits are checked again (the lane's `after` is not on record; it
+was checked when it first started), and its worker is held to the files its intent
+names. A lane with no files on record (started before they were kept) is refused: Drop it and plan it
+again. So is a lane that a plan made since Mako started also names. The worker's session comes back
+in a new pane that belongs to the open Composer pane; nothing is typed into it. The new pane's
+failure count starts at zero, which is why Resume all leaves out a lane that last waited on Blue
+(held, stopped, failed twice, or a question: `waits_on_blue`, until a new brief), one whose last
+report came in (`already_reported`) and one whose last counted turn failed (`failed_before`); only
+his click restarts those, and a restart that was tried and got no pane keeps the marks. A Pause all
+recorded before the stop refuses every restart until Resume all. A refused restart keeps its row,
+with the code and the reason. A drop waits for a start under way, and writes no record when this run already started a lane of the
+same task and name, whose own start took the old one's place in the log.
 
 ## The Codex review lane (S83, V6)
 
