@@ -108,6 +108,11 @@ function deps(record, over = {}) {
       // after the config read empties the filter the agent named in its worktree config.
       assert(gitCalls.length > 0 && gitCalls.every((c) => c.env && c.env.GIT_CONFIG_COUNT && c.env.GIT_OPTIONAL_LOCKS === '0'),
         'every Git call runs with the hardened environment');
+      // Issue #767: a successful Remove runs `git status` twice (the first check and the check again
+      // before the cut), and both skip submodules, never only the first one.
+      const statusCalls = gitCalls.filter((c) => c.args.includes('status'));
+      assert(statusCalls.length >= 2 && statusCalls.every((c) => c.args.includes('--ignore-submodules=all')),
+        `every status call of a successful Remove, the check again before the cut included, ignores submodules (got ${statusCalls.length} calls)`);
 
     }
 
@@ -191,8 +196,9 @@ function deps(record, over = {}) {
       assert(!statusRan, 'and no git status ran before the refusal');
       assert(res.error.includes(`cmd /c rmdir "${path.join(a.worktree, 'node_modules')}"`) && /git worktree prune/.test(res.error),
         'its "by hand" steps name the node_modules link to remove first');
-      const statusCall = gitCalls.find((c) => c.args.includes('status'));
-      assert(statusCall && statusCall.args.includes('--ignore-submodules=all'), 'every status call ignores submodules');
+      const statusCalls = gitCalls.filter((c) => c.args.includes('status'));
+      assert(statusCalls.length > 0 && statusCalls.every((c) => c.args.includes('--ignore-submodules=all')),
+        `every status call recorded so far ignores submodules, not only the first (got ${statusCalls.length} calls)`);
     }
 
     // A Git remove that fails while Git keeps the folder's record: Git's words are shown and the
@@ -777,6 +783,35 @@ function deps(record, over = {}) {
       for (const bad of ['..', '../x', 'a/b', '']) {
         r = await rm.checkOldAgentFolder(oldDeps(bad));
         assert(!r.ok && /task name is not one Mako removes/.test(r.error), `old path: task name ${JSON.stringify(bad)} is refused`);
+      }
+      // No other program holds the folder (Windows), as the new path checks (worker E's queue, 2026-12-24).
+      {
+        const held = makeOld();
+        const moves = [];
+        const busy = Object.assign({}, fs, {
+          lstatSync: (p) => (p === `${held.dir}.mako-remove-check` ? (() => { const e = new Error('no'); e.code = 'ENOENT'; throw e; })() : fs.lstatSync(p)),
+          renameSync: (f, t2) => { moves.push([f, t2]); const e = new Error('busy'); e.code = 'EBUSY'; throw e; },
+        });
+        r = await rm.checkOldAgentFolder(oldDeps(held.task, { fsImpl: busy, platform: 'win32', heldOptions: { retryMs: 0, sleep: async () => {} } }));
+        assert(!r.ok && /another program has the folder or a file in it open \(Windows said EBUSY\)/.test(r.error) && moves.length >= 1 && moves[0][0] === held.dir,
+          'old path: on Windows, a folder another program holds is refused, as on the new path');
+        assert(fs.existsSync(held.dir), 'old path: a held folder is kept');
+        const free = Object.assign({}, fs, {
+          lstatSync: (p) => (p === `${held.dir}.mako-remove-check` ? (() => { const e = new Error('no'); e.code = 'ENOENT'; throw e; })() : fs.lstatSync(p)),
+          renameSync: (f, t2) => moves.push(['ok', f, t2]),
+        });
+        moves.length = 0;
+        r = await rm.checkOldAgentFolder(oldDeps(held.task, { fsImpl: free, platform: 'win32' }));
+        assert(r.ok === true && moves.length === 2 && moves[0][1] === held.dir && moves[1][2] === held.dir,
+          'old path: on Windows, a folder no program holds is renamed aside and named back, then passes');
+        moves.length = 0;
+        let pane2 = 0;
+        r = await rm.checkOldAgentFolder(oldDeps(held.task, { fsImpl: busy, platform: 'win32', paneInFolder: () => { pane2 += 1; return true; } }));
+        assert(!r.ok && /Close its pane first/.test(r.error) && moves.length === 0 && pane2 === 1,
+          'old path: an open pane is refused before the folder is ever renamed');
+        moves.length = 0;
+        r = await rm.checkOldAgentFolder(oldDeps(held.task, { fsImpl: busy, platform: 'linux' }));
+        assert(r.ok === true && moves.length === 0, 'old path: off Windows nothing is renamed');
       }
       assert(fs.existsSync(path.join(mainCopy, 'keep-me.txt')), 'old path: the check never touches what a link points at');
     }

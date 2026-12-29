@@ -33,6 +33,9 @@ const FOLLOWUP_REPORT_CONTEXT_MAX = 200000;  // UTF-16 units — narrower than t
                                              // cap; a provider-cost bound, checked on the returned
                                              // text length. Fail closed, never truncate silently.
 const FOLLOWUP_MODEL = 'gemini-2.5-flash-lite'; // fixed in V3b; no selector by design
+// The Library routes whose reports Gemini made, and '' for a run with no route recorded. A Claude
+// Video Scout report (route 'claude') or any other value is never sent to Gemini.
+const GEMINI_REPORT_ROUTES = new Set(['sdk', 'cli', '']);
 
 // Stable child/runner failure codes main will forward to the renderer. Anything else collapses
 // to 'follow-up-failed' — an unexpected child cannot smuggle arbitrary text through the error slot.
@@ -41,6 +44,18 @@ const FOLLOWUP_CHILD_ERROR_CODES = new Set([
   'provider-unavailable', 'provider-terminal', 'empty-response', 'unexpected-failure',
   'child-spawn-failed', 'child-timeout', 'child-output-overflow', 'child-malformed-output',
 ]);
+
+// Why Gemini ended the answer (worker D 3c): a bounded word, never the provider's raw string. The
+// renderer says "Cut at the length limit" for MAX_TOKENS and that the answer may be incomplete for
+// any other ending; UNKNOWN when the child names none (never assumed to be a normal STOP).
+const FOLLOWUP_FINISH_REASONS = new Set([
+  'STOP', 'MAX_TOKENS', 'SAFETY', 'RECITATION', 'PROHIBITED_CONTENT', 'SPII',
+  'MALFORMED_FUNCTION_CALL', 'LANGUAGE', 'BLOCKLIST', 'OTHER',
+]);
+function boundFinishReason(v) {
+  if (typeof v !== 'string' || v.length === 0) return 'UNKNOWN';
+  return FOLLOWUP_FINISH_REASONS.has(v) ? v : 'UNRECOGNIZED';
+}
 
 // Normalize + validate the question (MAIN is the authority; renderer validation is convenience).
 // Order per the work order: CR/LF/tab -> spaces, trim + collapse repeated whitespace, THEN bound
@@ -137,6 +152,11 @@ function createFollowupIpc(deps) {
       if (!read || read.ok !== true || read.status !== 'available' || typeof read.text !== 'string' || read.text.length === 0) {
         return refuse('report-unavailable');
       }
+      // Last-look follow-up from PR #957: the box answers with Gemini, so a report Claude made
+      // (route 'claude') is refused here, before any provider work; Blue never asked for Gemini on
+      // one. Only the Gemini routes (sdk, cli) and a run with no route recorded go on; any other
+      // route value fails closed.
+      if (!GEMINI_REPORT_ROUTES.has(read.route == null ? '' : read.route)) return refuse('claude-report-not-sent-to-gemini');
       const report = read.text;
       if (report.length > FOLLOWUP_REPORT_CONTEXT_MAX) return refuse('report-too-large-for-follow-up');
 
@@ -163,12 +183,14 @@ function createFollowupIpc(deps) {
           totalTokens: num(u.totalTokens),
         };
         const attempts = num(child.attempts) === null ? 1 : child.attempts;
+        const finishReason = boundFinishReason(child.finishReason);
         // Bounded metadata ONLY (the allowlist in the work order) — never the texts.
         logUsage(`[followup] completed model=${FOLLOWUP_MODEL} questionChars=${q.question.length} ` +
           `reportChars=${report.length} attempts=${attempts} prompt=${usage.promptTokens == null ? '?' : usage.promptTokens} ` +
-          `output=${usage.outputTokens == null ? '?' : usage.outputTokens} total=${usage.totalTokens == null ? '?' : usage.totalTokens}`);
+          `output=${usage.outputTokens == null ? '?' : usage.outputTokens} total=${usage.totalTokens == null ? '?' : usage.totalTokens} ` +
+          `finish=${finishReason}`);
         // The answer is EPHEMERAL renderer memory only — it is never logged or persisted here.
-        return { ok: true, answer: child.answer, model: FOLLOWUP_MODEL, attempts, usage };
+        return { ok: true, answer: child.answer, model: FOLLOWUP_MODEL, attempts, usage, finishReason };
       }
 
       const code = (child && typeof child.error === 'string' && FOLLOWUP_CHILD_ERROR_CODES.has(child.error))
@@ -189,5 +211,6 @@ function createFollowupIpc(deps) {
 const api = {
   createFollowupIpc, normalizeFollowupQuestion, validateFollowupRequest,
   FOLLOWUP_QUESTION_MAX, FOLLOWUP_REPORT_CONTEXT_MAX, FOLLOWUP_MODEL, FOLLOWUP_CHILD_ERROR_CODES,
+  FOLLOWUP_FINISH_REASONS, boundFinishReason,
 };
 if (typeof module === 'object' && module.exports) module.exports = api;

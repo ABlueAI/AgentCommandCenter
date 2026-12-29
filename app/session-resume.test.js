@@ -35,8 +35,8 @@ section('offerView');
   assert(rows[1].role === 'builder' && rows[1].worktree === 'D:\\Workspace\\repo-wt' && rows[1].worktreeMissing === false
     && rows[1].stopReason === 'mako-closed' && rows[1].mayBeExpired === false, 'a row carries role, folder, stop and its warnings');
   assert(rows[0].worktreeMissing === true, 'a folder that no longer exists is flagged');
-  assert(Object.keys(rows[1]).sort().join() === 'mayBeExpired,role,sessionId,startedAt,stopReason,stoppedAt,worktree,worktreeMissing',
-    'no other field (pane ID, cli, offered) reaches the renderer');
+  assert(Object.keys(rows[1]).sort().join() === 'effort,mayBeExpired,model,role,sessionId,startedAt,stopReason,stoppedAt,worktree,worktreeMissing',
+    'no other field (pane ID, cli, offered) reaches the renderer; the model and effort do, for Resume and Start fresh');
   const later = () => new Date(Date.parse('2026-10-27T10:00:00.000Z') + (DEFAULT_RETENTION_DAYS + 1) * 86400000);
   assert(offerView([builderRec], { exists: () => true, now: later })[0].mayBeExpired === true,
     'a session stopped more than ' + DEFAULT_RETENTION_DAYS + ' days ago may have been cleaned up, and says so');

@@ -5,6 +5,7 @@ const $ = (sel) => document.querySelector(sel);
 const state = { repo: '', githubUrl: '', worktrees: [], chosenRole: 'builder', chosenCli: 'claude', hardTask: false, theme: 'obsidian', ttsVoice: '', ttsSpeed: 1, videoModel: 'gemini-2.5-flash-lite', mediaResolution: 'MEDIUM', analysisMode: 'transcript', authority: window.ccAuthorityChoice.DEFAULT_LEVEL };
 // S73: the selected repo's cached pull-request data, and which agent-list groups are open.
 state.agentPrs = null;
+state.agentPrsReadAt = 0; // S18 Open PR: when the PR list it reads was last read (ms)
 state.agentPrsNote = ''; // fix four, item 3: why PR data is incomplete, shown atop the agent list
 state.agentGroupsOpen = new Set();
 const pendingPreferenceSaves = new Map();
@@ -276,7 +277,7 @@ document.addEventListener('keydown', (e) => {
 // innerHTML/Markdown/URL attributes. Copy Report and Maximize REUSE the V1a clipboard consumer and
 // the pane-maximize controller (no duplicate implementations).
 const LV = window.ccLibraryView;
-const libState = { entries: [], selectedHandle: null, currentReportText: '', loaded: false, scanning: false, scanError: '' };
+const libState = { entries: [], selectedHandle: null, currentReportText: '', loaded: false, scanning: false, rescanAfter: false, scanError: '', rootExists: null, rootPath: null };
 const libClip = window.ccClipboardConsumer.createClipboardConsumer({
   invokeRead: () => cc.clipboardRead(),
   invokeWrite: (s) => cc.clipboardWrite(s),
@@ -310,7 +311,10 @@ function renderLibraryList() {
   if (filtered.length === 0) {
     listEl.appendChild(agentDom.el(document, 'div', {
       className: 'empty muted',
-      text: libState.scanError || (libState.entries.length ? 'No runs match the current filters.' : 'No Video Scout runs found yet.'),
+      text: LV.emptyListMessage({
+        scanError: libState.scanError, entryCount: libState.entries.length,
+        rootExists: libState.rootExists, rootPath: libState.rootPath,
+      }),
     }));
   } else {
     for (const entry of filtered) {
@@ -358,6 +362,9 @@ async function refreshLibrary({ preserveReader = false } = {}) {
       libState.scanError = 'Scan refused.';
     } else {
       libState.entries = res.entries;
+      libState.rootExists = res.rootExists !== false;
+      libState.rootPath = typeof res.rootPath === 'string' ? res.rootPath : null;
+      if (!libState.rootExists) appendLog('[library] the Video Scout folder is missing; the Library names it.\n');
       if (!preserveReader && libFollowup.isCurrent(readerEpoch)) {
         libState.selectedHandle = null;
         clearReader();
@@ -382,7 +389,28 @@ async function refreshLibrary({ preserveReader = false } = {}) {
     $('#libRefresh').disabled = false;
     renderLibraryList();
   }
+  // A run saved while this scan was going on may have been missed by it: scan once more for it.
+  if (libState.rescanAfter) {
+    libState.rescanAfter = false;
+    showNewLibraryRun();
+  }
   return outcome;
+}
+
+// Mako worker D, item 0 (c): a Claude Video Scout run saved to the Library shows there at once.
+// Returns false when it can't, so the pane can say to press Refresh:
+// - a Library never opened in this window scans when it is first opened, so it needs nothing (true);
+// - a Library report open in the reader holds a handle that every scan replaces in main
+//   (library-ipc.js), so a scan behind Blue's back would leave its Ask refused as stale: no scan;
+// - a scan already going on may have listed the folder before this run was saved, so it is
+//   followed by one more scan.
+// The reader stays as it is (preserveReader): it shows a Library report only in the case above.
+function showNewLibraryRun() {
+  if (!libState.loaded) return true;
+  if (libState.selectedHandle !== null) return false;
+  if (libState.scanning) { libState.rescanAfter = true; return true; }
+  refreshLibrary({ preserveReader: true });
+  return true;
 }
 
 function clearReader() {
@@ -948,7 +976,9 @@ async function openInAppTerminal(opts = {}) {
   // writes any of it back into a pane. Its output lines are read from this pane's own terminal
   // screen when the brain tab asks (brainScreenLines), so the pane keeps no parsed copy (#235).
   // The authority this pane was started at (the selector applies only to panes started after it).
-  paneData.brain = { label, repo: aquariumRepoLabel(), branch: worktree ? wtName : '', authority: state.authority || '', openedAt: Date.now(), lastOutputAt: Date.now(), workMarker: null };
+  // The project and branch come from the pane's own folder (as the header's branch tag does), not
+  // from whatever the repo picker shows: brainResolveProject fills them in, now and on later reads.
+  paneData.brain = { label, repo: '', branch: '', projectFixed: false, authority: state.authority || '', openedAt: Date.now(), lastOutputAt: Date.now(), workMarker: null };
   // The ONE close path for this pane. Extracted from the close button's handler (behaviour and
   // ordering are unchanged) and made IDEMPOTENT so that a second caller cannot double-kill a PTY or
   // double-dispose an xterm. On the Dockview prototype branch a panel-removal event is that second
@@ -990,7 +1020,7 @@ async function openInAppTerminal(opts = {}) {
     if (stallWatch) stallWatch.forget(id);
     if (controlFocus) controlFocus.forget(id);
     if (terms.size === 0) showTermEmpty();
-    brainRefresh();
+    brainRefresh({ force: true });
     aquariumRefresh();
     scheduleAgentRender();
   };
@@ -1012,7 +1042,7 @@ async function openInAppTerminal(opts = {}) {
     if (stallWatch) stallWatch.forget(id);
     if (controlFocus) controlFocus.forget(id);
     if (terms.size === 0) showTermEmpty();
-    brainRefresh();
+    brainRefresh({ force: true });
     aquariumRefresh();
     scheduleAgentRender();
   };
@@ -1025,7 +1055,9 @@ async function openInAppTerminal(opts = {}) {
   });
   term.textarea && term.textarea.addEventListener('focus', () => { activeTermId = id; if (controlFocus) controlFocus.select(id); });
   terms.set(id, paneData);
-  brainRefresh();
+  // The stage keeps a pane in its history only once it has drawn it, so a pane opened while the
+  // brain tab is hidden is drawn into it at once; a close then finds it and lists it as finished.
+  if (brainStageOnScreen()) brainRefreshSoon(); else brainRefresh({ force: true });
   aquariumRefresh();
   scheduleAgentRender();
 
@@ -1653,6 +1685,10 @@ function buildDockviewHost(container) {
 // (app/session-resume.js) and checks every Resume again in pty-start, so a row here is only a
 // suggestion. Resume reopens the same role in the same folder with `claude --resume`; Start fresh
 // opens it with a new conversation; either way main stops offering that session.
+// Worker F item 4b: the Resume offer waits for main's start-up status check (session-resume-view.js). Made
+// here, before offerResume, so it exists before any launch; the setup-state listener below feeds it.
+const statusWait = (window.ccSessionResumeView && window.ccPaneStatus && window.ccPaneStatusBadge)
+  ? window.ccSessionResumeView.createStatusWait() : null;
 // The first screen's "N panes to resume" button (#resumeBanner). Mako opens on the Agents screen
 // (or the brain tab), while the offer lives on the Terminals screen, so Blue saw "nothing to resume"
 // (2026-12-23). The banner sits outside the top bar, which the three-tab layout hides off the control
@@ -1698,6 +1734,13 @@ async function offerResume() {
     // S19: while Pause all is on nothing starts, and the row stays on offer (Start fresh dismisses
     // the session only after its pane started, so a refused one is still offered later).
     if (pauseAll && pauseAll.refuseStart(resume ? 'a resumed pane' : 'a fresh pane')) return false;
+    // Worker F item 4b: a pane started while main still checks Claude status at start-up never
+    // reports, so wait for that check (at most 20 s), then go on and say how to get its status.
+    if (statusWait) {
+      if (statusWait.waiting()) appendLog(window.ccSessionResumeView.WAITING_LOG);
+      const waited = await statusWait.whenSettled();
+      if (!waited.settled) appendLog(window.ccSessionResumeView.TIMED_OUT_LOG);
+    }
     if (resume) appendLog(`[resume] resuming a ${row.role || 'claude'} pane with claude --resume\n`);
     try {
       // openInAppTerminal returns the pane id; main's acknowledgement arrives through onStarted,
@@ -1706,6 +1749,9 @@ async function offerResume() {
       const started = new Promise((resolve) => { acknowledged = resolve; });
       const id = await openInAppTerminal({
         worktree: row.worktree, role: row.role || undefined, cli: 'claude',
+        // The model and effort the pane was started with ("Hard task": opus, xhigh), from main's
+        // record; main checks both again. None recorded: the defaults, as before.
+        model: row.model || undefined, effort: row.effort || undefined,
         ...(resume ? { resumeSessionId: row.sessionId } : {}),
         onStarted: acknowledged,
       });
@@ -1890,6 +1936,12 @@ function startShell(settings) {
   storedSharkView = settings ? settings.uiSharkView : undefined;
   // shell-nav.js reports a bad stored glow in Logs; here it only falls back to Dusk's.
   storedSharkGlow = window.ccShellNav && typeof window.ccShellNav.normalizeSharkGlow === 'function' ? window.ccShellNav.normalizeSharkGlow(settings ? settings.uiSharkGlow : undefined).glow : null;
+  // S81: the saved look (uiSharkLook), checked the same way; with no glow saved, the look's own glow.
+  storedSharkLook = window.ccShellNav && typeof window.ccShellNav.normalizeSharkLook === 'function' ? window.ccShellNav.normalizeSharkLook(settings ? settings.uiSharkLook : undefined).look : null;
+  // A bad saved glow also gives the look's own (shell-nav.js reports it), so drawing and Settings agree.
+  const glowFellBack = window.ccShellNav && typeof window.ccShellNav.normalizeSharkGlow === 'function' && settings && settings.uiSharkGlow !== undefined && settings.uiSharkGlow !== null
+    && window.ccShellNav.normalizeSharkGlow(settings.uiSharkGlow).fellBack;
+  if (storedSharkLook && (!settings || settings.uiSharkGlow === undefined || settings.uiSharkGlow === null || glowFellBack)) storedSharkGlow = window.ccShellNav.sharkLookGlow(storedSharkLook);
   try {
     shell = window.ccShellNav.createShell({
       doc: document, win: window, tokens: window.ccUiTokens,
@@ -1909,7 +1961,15 @@ function startShell(settings) {
       onSharkGlow: (glow) => {
         storedSharkGlow = glow;
         if (!sharkRenderer) return 'not-started';
-        return sharkRenderer.setLook(window.ccShellNav.sharkGlowLook(glow));
+        return sharkRenderer.setLook(window.ccShellNav.sharkGlowLook(glow, storedSharkLook));
+      },
+      // S81: the Settings page's look (the colour family), with that look's own glow: drawn at once
+      // on a running shark; one not started yet takes both when it starts.
+      onSharkLook: (look, glow) => {
+        storedSharkLook = look;
+        storedSharkGlow = glow;
+        if (!sharkRenderer) return 'not-started';
+        return sharkRenderer.setLook({ look, ...window.ccShellNav.sharkGlowLook(glow, look) });
       },
     });
   } catch (e) {
@@ -2006,14 +2066,45 @@ function brainNoteStatus(view) {
       if (t.brain.workMarker) t.brain.workMarker.dispose();
       t.brain.workMarker = t.term.registerMarker(0) || null;
     }
+    // Only a changed state or reason redraws the stage: a heartbeat that repeats the status (one per
+    // pane every 5 seconds) changes nothing on it, and the 5-second timer below moves the clocks.
+    // The Activity list records it now, tab shown or not, so the line has the time it happened.
+    brainActivityNote();
+    brainRefreshSoon();
   }
-  brainRefresh();
 }
-function brainInput(id) {
+// S18: what each open pane is doing, noted for the brain tab's Activity list. No screen is read and
+// nothing is drawn, so it runs while the tab is hidden too (brain-stage.js noteActivity).
+let brainActivityLogged = false;
+function brainActivityNote() {
+  if (!brainStage) return;
+  const facts = [];
+  for (const id of terms.keys()) { const p = brainInput(id, { screen: false }); if (p) facts.push(p); }
+  try { brainStage.noteActivity(facts); }
+  catch { if (!brainActivityLogged) { brainActivityLogged = true; appendLog('[brain] REFUSED: a change could not be noted for the Activity list (activity-failed)\n'); } }
+}
+// Which project and branch the brain tab names for a pane, from its own folder (pane-header.js
+// paneProject). Once found, a pane's project stays (its folder never moves). Until then it is asked
+// again on every read, so a pane opened while the worktree list was loading, or had failed, or
+// before its new worktree was listed, is named once the list has it. While the list is unread
+// the tab says the repo is unknown, never "No repo".
+const BRAIN_REPO_UNKNOWN = 'Repo unknown (agent list not read; see Logs)';
+function brainResolveProject(t) {
+  if (!t || !t.brain || t.brain.projectFixed) return;
+  if (!window.ccPaneHeader) { t.brain.repo = BRAIN_REPO_UNKNOWN; return; } // logged once at the pane's start
+  const p = window.ccPaneHeader.paneProject({ worktree: t.worktree, repoPath: state.repo, repoLabel: aquariumRepoLabel(),
+    worktrees: state.worktrees, primaryBranch: state.primaryBranch, listed: !!state.repo && worktreesListedFor === state.repo });
+  if (p.repo) { t.brain.repo = p.repo; t.brain.branch = p.branch; t.brain.projectFixed = true; return; }
+  t.brain.repo = p.known ? '' : BRAIN_REPO_UNKNOWN;
+  t.brain.branch = '';
+}
+// opts.screen false: everything but the pane's screen lines (brainActivityNote needs none).
+function brainInput(id, opts) {
   const t = terms.get(id);
   if (!t || !t.brain) return null;
+  brainResolveProject(t);
   const s = brainStatus.get(id);
-  const screen = brainScreenLines(t);
+  const screen = opts && opts.screen === false ? { lines: [], truncated: false } : brainScreenLines(t);
   return {
     id, title: t.brain.label, repo: t.brain.repo, branch: t.brain.branch, role: t.role || '', authority: t.brain.authority,
     status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
@@ -2032,18 +2123,40 @@ function brainOutputParsed(id) {
   if (!brainStage || brainOutputTimer !== null) return;
   const s = brainStatus.get(id);
   if (!s || s.state !== 'attention') return;
-  brainOutputTimer = setTimeout(() => { brainOutputTimer = null; brainRefresh(); }, 100);
+  brainOutputTimer = setTimeout(() => { brainOutputTimer = null; brainRefreshSoon(); }, 100);
 }
 function brainInputs() {
   const out = [];
   for (const id of terms.keys()) { const p = brainInput(id); if (p) out.push(p); }
   return out;
 }
-function brainRefresh() {
+// A redraw reads up to 400 screen rows per pane, so it runs only while the brain tab is on screen.
+// brainRefreshSoon joins the events of one 16 ms frame (status changes, a pane opened) into one
+// redraw; it uses a timer, not requestAnimationFrame, which stops while the window is covered though
+// the page still counts as shown. While the tab is hidden it only marks the stage out of date, and
+// showing the tab (mako-shell-change) or the window (visibilitychange) redraws it once.
+// brainRefresh() redraws at once (the timers, the tab being shown); { force: true } redraws even
+// while hidden, so a pane closed off-screen still joins the stage's finished list.
+let brainRefreshFrame = null;
+let brainStageStale = false;
+// A minimized window counts as hidden too (windowAway, issue #906): document.hidden misses it on
+// Windows, so without it a minimized Mako on the brain tab kept redrawing (last look on PR #955).
+function brainStageOnScreen() { return !document.hidden && !windowAway && brainTabShowing(); }
+function brainRefresh(opts) {
   if (!brainStage) return;
+  if (!(opts && opts.force) && !brainStageOnScreen()) { brainStageStale = true; return; }
+  if (brainRefreshFrame !== null) { clearTimeout(brainRefreshFrame); brainRefreshFrame = null; }
+  brainStageStale = false;
   try { brainStage.update(brainInputs()); }
   catch { appendLog('[brain] REFUSED: the stage could not update (update-failed)\n'); }
 }
+function brainRefreshSoon() {
+  if (!brainStage) return;
+  if (!brainStageOnScreen()) { brainStageStale = true; return; }
+  if (brainRefreshFrame !== null) return;
+  brainRefreshFrame = setTimeout(() => { brainRefreshFrame = null; brainRefresh(); }, 16);
+}
+document.addEventListener('visibilitychange', () => { if (brainStageStale && brainStageOnScreen()) brainRefresh(); });
 // S81: the drawn conversation (docs/COMPOSER-V1.md V2) from the Composer's event log, read through
 // `cc.composerLogRead` (read-only, main's app/composer/log-ipc.js) and drawn by
 // brain-conversation.js as text only. One read in flight at a time; the column is redrawn only
@@ -2074,11 +2187,11 @@ function brainConvoShow(key, node) {
 // S81 step 2 (V4a, V4d): each node's marks ("No receipt", "Receipt unreadable", "Long run") from
 // the same log read, recomputed every refresh because "Long run" depends on the clock. A read that
 // fails clears them (the column says why), so no node keeps a stale mark.
-function brainMarksShow(conv, records) {
+function brainMarksShow(conv, records, since) {
   if (!brainStage || typeof brainStage.setMarks !== 'function') return;
   const words = new Map();
   try {
-    for (const [id, mark] of conv.paneMarks(records, Date.now())) words.set(id, conv.markWords(mark));
+    for (const [id, mark] of conv.paneMarks(records, Date.now(), since)) words.set(id, conv.markWords(mark));
   } catch {
     brainStage.setMarks(new Map());
     appendLog('[brain] REFUSED: the node marks could not be read (marks-failed)\n');
@@ -2158,7 +2271,7 @@ function brainConvoRefresh() {
       const unreadable = Number.isInteger(res.unreadable) ? res.unreadable : 0;
       // Marks come from the reader's whole-log pane summary, so a pane's mark survives records
       // falling out of the tail; an answer without one falls back to the tail.
-      brainMarksShow(conv, Array.isArray(res.paneRecords) ? res.paneRecords : records);
+      brainMarksShow(conv, Array.isArray(res.paneRecords) ? res.paneRecords : records, Number.isFinite(res.marksSince) ? res.marksSince : undefined); // worker C item 6 (2): the tail, this run's records only
       sharkLogRecords = records;
       sharkStateApply();
       const last = records.length ? records[records.length - 1] : null;
@@ -2337,6 +2450,10 @@ function refusalKind(e, fallback) {
 }
 let sharkClock = null;
 let sharkRenderer = null;
+// The window listeners startShark adds are added once (a restart after a graphics reset reuses them),
+// and the restarts after a reset are counted (shark-shape.js createSharkRecovery).
+let sharkWired = false;
+let sharkRecovery = null;
 // Issue #906: true while main says the window is minimized or hidden, which document.hidden misses
 // on Windows; set by cc.onWindowAway in boot.
 let windowAway = false;
@@ -2346,13 +2463,44 @@ let storedSharkView;
 // The saved inner glow (uiSharkGlow, checked by shell-nav.js's normalizeSharkGlow), or null before
 // startShell has read it (the shark then draws Dusk's glow).
 let storedSharkGlow = null;
+// The saved look (uiSharkLook, a shark-renderer.js LOOKS id checked by shell-nav.js's
+// normalizeSharkLook), or null before startShell has read it (the shark then draws Dusk).
+let storedSharkLook = null;
 // The shark renderer's show switches for a stage view, or null for a value not on the list.
 function sharkViewShow(view) {
   return window.ccBrainStage ? window.ccBrainStage.sharkViewShow(view) : null;
 }
-function startShark(shape) {
+// The graphics came back after a reset (a driver update, sleep): the lost renderer is let go and a
+// new one starts through startShark, at most SHARK_RESTART_LIMIT times; past that the stage says so.
+function sharkRestored(shape) {
+  if (!sharkRecovery) {
+    sharkRecovery = window.ccSharkShape.createSharkRecovery({
+      // Answers startShark's 'started', 'waiting' or 'failed' (createSharkRecovery logs which).
+      restart: () => {
+        const old = sharkRenderer;
+        sharkRenderer = null;
+        sharkClock = null;
+        if (old) { try { old.dispose(); } catch (e) { appendLog(`[shark] REFUSED: the lost renderer did not close (${refusalKind(e, 'dispose-failed')}); starting a new one, and the old one's events are ignored\n`); } }
+        return startShark(shape, { restarted: true });
+      },
+      log: (line) => appendLog(line),
+    });
+  }
+  const r = sharkRecovery.restored();
+  if (!r.ok && brainStage) {
+    const why = r.reason === 'restart-limit' ? `it started again ${r.restarts} times, so it stays off until Mako restarts` : 'it did not start again';
+    brainStage.setShark({ note: `The shark stopped after a graphics reset; ${why}`, error: true });
+  }
+}
+// Answers 'started' (drawing now), 'waiting' (it starts once the brain tab shows or the renderer
+// module loads) or 'failed' (the stage already says why).
+function startShark(shape, opts) {
+  const o = opts || {};
   const begin = () => {
-    if (sharkRenderer || !brainStage) return;
+    if (sharkRenderer || !brainStage) return false;
+    // This start's own renderer: an event from an older one (a canvas a restart let go, whose WebGL
+    // context lives until it is collected) is ignored, so it can't stop or restart the new shark.
+    let mine = null;
     const sharkFailed = (kind) => {
       brainStage.setShark({ note: `The shark stopped (${kind})`, error: true });
       appendLog(`[shark] REFUSED: the shark stopped drawing (${kind})\n`);
@@ -2366,10 +2514,12 @@ function startShark(shape) {
         // The stage view Blue picked (brain-stage.js SHARK_VIEWS): the shark, or only its stars and glow.
         // and the inner glow set on the Settings page.
         look: {
-          ...(storedSharkGlow ? window.ccShellNav.sharkGlowLook(storedSharkGlow) : {}),
+          ...(storedSharkLook ? { look: storedSharkLook } : {}),
+          ...(storedSharkGlow ? window.ccShellNav.sharkGlowLook(storedSharkGlow, storedSharkLook) : {}),
           show: sharkViewShow(brainStage.sharkView()) || { shark: true, glow: true, stars: true },
         },
-        onError: (kind) => { if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); },
+        onError: (kind) => { if (mine !== null && sharkRenderer !== mine) return; if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); },
+        onRestored: () => { if (mine !== null && sharkRenderer === mine) sharkRestored(shape); },
         onView: () => { if (sharkClock) sharkClock.start(); },
         // S82: a click on the shark's body opens "What Mako knows", through brain-stage.js's
         // isBlueClick check, the same way the Mako button does.
@@ -2380,8 +2530,9 @@ function startShark(shape) {
       const reason = refusalKind(e, 'renderer-failed');
       brainStage.setShark({ note: `The shark can't draw here (${reason})`, error: true });
       appendLog(`[shark] REFUSED: the renderer did not start (${reason})\n`);
-      return;
+      return false;
     }
+    mine = sharkRenderer;
     const reduced = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
     sharkClock = window.ccSharkShape.createSharkClock({
       draw: (frame) => sharkRenderer.draw(frame),
@@ -2396,14 +2547,24 @@ function startShark(shape) {
     // S81: the frame rate chosen on the Settings page (30 fps unless Blue chose another).
     const rate = shell ? shell.getState().sharkFrameRate : null;
     if (rate && !sharkClock.setFrameRate(rate)) appendLog('[shark] the saved frame rate was refused; drawing at 30 fps\n');
-    const wake = () => { sharkClock.visibilityChanged(); };
-    document.addEventListener('visibilitychange', wake);
-    window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) sharkRenderer.resize(); wake(); });
-    // A resize clears the canvas (setSize), so wake the clock too: under reduced motion it has
-    // stopped after its still frame and would otherwise leave the stage blank.
-    window.addEventListener('resize', () => { if (brainTabShowing()) sharkRenderer.resize(); wake(); });
-    if (reduced && typeof reduced.addEventListener === 'function') reduced.addEventListener('change', wake);
+    if (!sharkWired) {
+      sharkWired = true;
+      // They read the current renderer and clock, so a restart after a graphics reset keeps them.
+      const wake = () => { if (sharkClock) sharkClock.visibilityChanged(); };
+      const fit = () => { if (sharkRenderer && brainTabShowing()) sharkRenderer.resize(); wake(); };
+      document.addEventListener('visibilitychange', wake);
+      window.addEventListener('mako-shell-change', fit);
+      // A resize clears the canvas (setSize), so wake the clock too: under reduced motion it has
+      // stopped after its still frame and would otherwise leave the stage blank.
+      window.addEventListener('resize', fit);
+      if (reduced && typeof reduced.addEventListener === 'function') reduced.addEventListener('change', wake);
+    }
+    // A new clock starts unpaused: if Blue paused the view (it still shows Resume), the shark stays
+    // still, also after a graphics reset or a start deferred until the brain tab shows.
+    if (brainStage.state().paused) sharkClock.pause();
     sharkClock.start();
+    if (o.restarted) brainStage.setShark({ note: 'The shark is drawing again' });
+    return true;
   };
   // The renderer starts the first time the brain tab shows, so a session spent in the control room
   // never creates a WebGL context.
@@ -2412,7 +2573,11 @@ function startShark(shape) {
     const onChange = () => { if (brainTabShowing()) { window.removeEventListener('mako-shell-change', onChange); fn(); } };
     window.addEventListener('mako-shell-change', onChange);
   };
-  if (window.ccSharkRenderer) { whenShown(begin); return; }
+  if (window.ccSharkRenderer) {
+    if (brainTabShowing()) return begin() ? 'started' : 'failed';
+    whenShown(begin);
+    return 'waiting';
+  }
   let done = false;
   window.addEventListener('mako-shark-renderer-ready', () => { if (!done) { done = true; whenShown(begin); } }, { once: true });
   setTimeout(() => {
@@ -2422,6 +2587,7 @@ function startShark(shape) {
     brainStage.setShark({ note: 'The shark can\'t draw here (renderer-module-missing)', error: true });
     appendLog('[shark] REFUSED: the renderer module did not load (renderer-module-missing)\n');
   }, 10000);
+  return 'waiting';
 }
 function startBrainStage() {
   const frame = $('#makoPanel-brain');
@@ -2443,9 +2609,31 @@ function startBrainStage() {
         cc.ptyWrite(id, keys);
         return { ok: true };
       },
+      // S18: the finished card's Open PR. The PR on the pane's own branch, from the agent list's
+      // worktree and PR lists of the selected project (nothing new is fetched), opened through the
+      // vetted open-external path; brain-stage.js says which PR opened, or why none did.
+      onOpenPr: (id) => {
+        const t = terms.get(id);
+        if (!t) return { ok: false, reason: 'pane-closed' };
+        // The last agent refresh failed: the lists may be empty or old, so no branch is trusted.
+        if (state.repo && agentRefreshFailedFor === state.repo) return { ok: false, reason: 'agents-not-read' };
+        const link = window.ccBrainStage.prLinkFor({ worktree: t.worktree, repo: state.repo, worktrees: state.worktrees, worktreesListed: worktreesListedFor === state.repo, prs: state.agentPrs, prsNote: state.agentPrsNote, readAt: state.agentPrsReadAt, githubUrl: state.githubUrl });
+        if (!link.ok) return link;
+        return Promise.resolve(cc.openExternal(link.url)).then((r) => {
+          if (r && r.ok === true) return { ok: true, number: link.number };
+          appendLog(`[brain] could not open PR #${link.number}: ${(r && r.reason) || 'unknown'}\n`);
+          return { ok: false, reason: 'open-failed' };
+        // The error's type only (this file never echoes an exception's message: dockview-default-path
+        // test (d)); main logs open-external's own refusal with its reason.
+        }, (e) => { appendLog(`[brain] could not open PR #${link.number}: open-external threw (${String((e && e.name) || 'error').replace(/[^A-Za-z]/g, '').slice(0, 40) || 'error'})\n`); return { ok: false, reason: 'open-failed' }; });
+      },
       // Open pane shows the pane itself: the control room's Terminals view, its docked tab brought
       // forward or another maximized pane restored, then focus (the aquarium's reveal path).
       onOpenPane: (id) => aquariumRevealPane(id, 'brain-open'),
+      // S18: a "Ready to merge" row opens its PR on GitHub, through open-external's URL check.
+      onOpenReadyPr: (n) => (Number.isInteger(n) && n > 0
+        ? cc.openExternal(`https://github.com/ABlueAI/AgentCommandCenter/pull/${n}`)
+        : { ok: false, reason: 'bad-pr-number' }),
       // S82: the shark opens "What Mako knows" (V9); brain-stage.js calls this on Blue's click only.
       onShark: () => knowsToggle(),
       // The stage view picker (the shark, stars and glow, or stars only): redraw a running shark at
@@ -2464,13 +2652,18 @@ function startBrainStage() {
     appendLog(`[brain] REFUSED: the brain tab did not start (${refusalKind(e, 'start-failed')}); your agents are in the control room\n`);
     return;
   }
+  // The Activity list's own notes, with their own timer, which runs while the tab is hidden too: a
+  // stall is time passing, not an event. This first one is the starting point: a pane opened from
+  // now on is a change.
+  brainActivityNote();
+  setInterval(brainActivityNote, 5000);
   // The shark's shape file (brief 7): checked strictly; a bad or missing file is shown and logged,
   // and the last good shape stays. shark-renderer.js draws it (startShark).
   if (window.ccSharkShape) {
     const loader = window.ccSharkShape.createShapeLoader({ log: (line) => appendLog(line) });
     loader.load(() => fetch('../assets/shark/shark-shape-B3.json').then((r) => { if (!r.ok) throw new Error('missing'); return r.text(); }))
       .then((res) => {
-        if (res.ok) brainStage.setShark({ note: `Shape ${res.shape.id} (${res.shape.name}) loaded` });
+        if (res.ok) brainStage.setShark({ note: 'The shark is ready' });
         else brainStage.setShark({ note: `Shark shape refused (${res.reason})${res.fellBack ? '; using the last good shape' : ''}`, error: true });
         if (res.shape) startShark(res.shape);
       })
@@ -2487,8 +2680,8 @@ function startBrainStage() {
     if (brainStage && brainTabShowing() && window.ccBrainStage.isFindChord(e)) { e.preventDefault(); e.stopPropagation(); brainStage.focusFind(); }
   }, true);
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
-  setInterval(() => { if (!document.hidden && brainTabShowing()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
-  setInterval(() => { if (!document.hidden && brainTabShowing()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);
+  setInterval(() => { if (brainStageOnScreen()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
+  setInterval(() => { if (brainStageOnScreen()) { brainDailyRefresh(); brainRightRefresh(); } }, 30000);
   window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainDailyRefresh(); brainRightRefresh(); } });
   brainRefresh();
   brainConvoRefresh();
@@ -2531,7 +2724,8 @@ function brainRightRefresh() {
   if (!brainStage || typeof brainStage.setRight !== 'function' || brainRightBusy) return;
   const refused = (reason) => ({ ok: true,
     brief: { state: 'error', reason, detail: '' },
-    merges: { ok: false, reason, total: 0, items: [], sources: {} } });
+    merges: { ok: false, reason, total: 0, items: [], sources: {} },
+    ready: { ok: false, at: null, total: 0, items: [], reason } });
   if (typeof cc.brainRightRead !== 'function') { brainStage.setRight(refused('right-module-missing')); return; }
   brainRightBusy = true;
   Promise.resolve().then(() => cc.brainRightRead())
@@ -2563,6 +2757,15 @@ function connectPauseAll() {
     pauseAll.setPaused(shell.getState().pausedSince || null);
   });
   shell.enableSwitch('pause');
+}
+
+// S19: turn on the shell's Quiet hours switch. Its effect lives in main: while uiQuietSince is set,
+// pane pop-ups are held and shown when it ends if their pane still waits (main.js isQuiet,
+// pane-status-notifications.js); the taskbar dot still shows. Read aloud and dictation are Blue's own
+// clicks and never read the quiet state, so they work as usual. A manual switch only; no schedule.
+function connectQuietHours() {
+  if (!shell) return;
+  if (!shell.enableSwitch('quiet')) appendLog('[shell] REFUSED: the Quiet hours switch could not be turned on\n');
 }
 
 // ---- S20: the aquarium tab (aquarium.js, on aquarium-engine.js) -----------------------------------
@@ -2718,7 +2921,7 @@ async function boot() {
   cc.onMainError((m) => appendLog('\n[main error] ' + m + '\n'));
   cc.onMainInfo((m) => appendLog('\n[main] ' + m + '\n'));
   // Issue #906: a minimized window stops the shark, and a restore starts it again.
-  cc.onWindowAway((away) => { windowAway = away; if (sharkClock) sharkClock.visibilityChanged(); });
+  cc.onWindowAway((away) => { windowAway = away; if (sharkClock) sharkClock.visibilityChanged(); if (!away && brainStageStale && brainStageOnScreen()) brainRefresh(); });
   // S82: the control room's Topics and dispatch log refresh while its Logs view shows. Started
   // before the settings read, so a refused settings file (which switches to Logs) still shows them.
   setInterval(() => { if (!document.hidden && logsTabShowing()) controlDispatchRefresh(); }, 10000);
@@ -2747,6 +2950,7 @@ async function boot() {
   // offerResume(), so a pause saved from the last run holds before any launch control can be used
   // (Codex, 270eeef).
   connectPauseAll();
+  connectQuietHours();
   bindPushToTalk();
   if (s && s.ttsVoice) state.ttsVoice = s.ttsVoice;
   if (s && s.ttsSpeed) state.ttsSpeed = s.ttsSpeed;
@@ -2972,8 +3176,9 @@ if (needsYouStrip) {
 if (paneStatusBadge) {
   window.ccPaneStatus.onView((view) => {
     // The stall watch counts a failed try first, so the brain tab's refresh below already sees it.
-    // A recovery repaints the headers at once, not on the next 30-second tick, so both tabs clear together.
-    if (stallWatch && stallWatch.noteView(view) && stallWatch.recovered(view.paneId)) stallWatch.tick();
+    // A recovery repaints the headers at once, not on the next 30-second tick, and redraws the brain
+    // tab (a recovery can come on a heartbeat that repeats "working"), so both tabs clear together.
+    if (stallWatch && stallWatch.noteView(view) && stallWatch.recovered(view.paneId)) { stallWatch.tick(); brainRefreshSoon(); }
     brainNoteStatus(view);
     aquariumNoteStatus(view);
     if (view && typeof view.paneId === 'string' && view.paneId) {
@@ -2988,23 +3193,30 @@ if (paneStatusBadge) {
     if (needsYouStrip) needsYouStrip.update(view);
     if (pauseAll) pauseAll.noteView(view);
     if (controlFocus) controlFocus.noteView(view);
-    const shown = paneStatusBadge.update(view);
-    if (shown && view && view.paneId) {
-      appendLog(`[pane-status] ${view.paneId} -> ${shown.label}${view.reason ? ` (${view.reason})` : ''}\n`);
+    // Log a pane's status only when its state or reason changed: the heartbeat repeats every view
+    // every few seconds, and logging each repeat pushed real errors out of the Logs tab.
+    const diff = paneStatusBadge.updateAndDiff(view);
+    if (diff && diff.changed && view && view.paneId) {
+      appendLog(`[pane-status] ${view.paneId} -> ${diff.shown.label}${view.reason ? ` (${view.reason})` : ''}\n`);
     }
   });
 }
 if (paneStatusSetup) {
   window.ccPaneStatus.onSetupState((setup) => {
+    if (statusWait) statusWait.note(setup);
     const shown = paneStatusSetup.render(setup);
     aquariumNoteSetup(shown && shown.state);
   });
   // Ask once at startup so the control is honest before main pushes anything.
   Promise.resolve(paneStatusSetup.refresh()).then((shown) => {
+    // A state main pushed meanwhile is newer than this first read, so it is kept.
+    // A failed read waits for nothing: the Resume would otherwise stall its full limit.
+    if (statusWait && !statusWait.current()) statusWait.note(shown || { state: 'unread' });
     if (shown) aquariumNoteSetup(shown.state);
     // An ok:false answer (or no bridge) resolves null: say so, as a rejection does below.
     else appendLog('[pane-status] could not read setup state at startup; the control shows "off" until it can.\n');
   }).catch(() => {
+    if (statusWait && !statusWait.current()) statusWait.note({ state: 'unread' });
     // A failed first read must be VISIBLE, not silent: the control stays at its "off" default and the
     // Logs tab says why. Fixed constant — no path, no settings content, no token.
     appendLog('[pane-status] could not read setup state at startup; the control shows "off" until it can.\n');
@@ -3095,17 +3307,38 @@ function installSTTUnavailableControl() {
 function setupSTTControls() {
   const stt = window.ccSTT; if (!stt) return;
   const micBtn = $('#sttMic');
-  const showStatus = ({ state: st, detail }) => {
+  // Item 3f: "Try again" transcribes the last recording stt.js kept in memory after the speech
+  // model failed, for the pane that recording was locked to.
+  const retryBtn = $('#sttRetry');
+  let sttRetryTargetId = null;
+  let sttReplaceKeptUntil = 0; // a first Dictate press over a kept recording only warns (item 3f)
+  const showRetry = (show) => { if (retryBtn) retryBtn.classList.toggle('hidden', !show); };
+  const showStatus = ({ state: st, detail, kept, log }) => {
+    if (st === 'error' && kept === true) {
+      // This failure just kept the recording: it belongs to the pane it was locked to.
+      sttRetryTargetId = sttDictationTargetId;
+      showRetry(true);
+    } else if (st === 'error' && typeof stt.hasRetry === 'function' && stt.hasRetry()) {
+      // Another failure (a new Dictate click refused before recording) while a recording is still
+      // kept: the kept words keep their own pane, never the pane of the click that failed.
+      showRetry(true);
+    } else if (st === 'recording' || st === 'idle' || st === 'error') {
+      sttRetryTargetId = null;
+      showRetry(false);
+    }
     if (st === 'recording') sttNotice(`Recording for pane ${sttDictationTargetId || '?'}. Let go of Ctrl Space (or press Stop) to type it.`, 0);
     else if (st === 'transcribing') sttNotice('Transcribing…', 0);
-    else if (st === 'error') sttNotice('Dictation failed. Details in Logs.', 8000);
+    else if (st === 'error' && typeof stt.hasRetry === 'function' && stt.hasRetry()) {
+      // Item 3f: the notice says plainly that the words are not lost, and where Try again is.
+      sttNotice('Dictation failed. Recording kept: press Try again on the Terminals tab of the control room. Details in Logs.', 15000);
+    } else if (st === 'error') sttNotice('Dictation failed. Details in Logs.', 8000);
     else if (st === 'idle') sttNotice('', 0);
     const el = $('#sttStatus'); if (el) el.textContent = (st && st !== 'idle') ? (st + (detail ? ' — ' + detail : '')) : '';
     if (micBtn) { micBtn.textContent = st === 'recording' ? '⏺ Stop' : '🎤 Dictate'; micBtn.classList.toggle('rec', st === 'recording'); }
     if (st === 'error') {
       sttDictationTargetId = null;
       if (detail) appendLog('[stt] ' + detail + '\n');
-    }
+    } else if (log === true && detail) appendLog('[stt] ' + detail + '\n'); // a recovered failure (Codex on bd6dfaa)
     // Last, and after this handler returns: a pending push-to-talk stop calls the engine, which
     // reports 'transcribing' at once; doing it here would let this 'recording' update overwrite it.
     if (pushToTalk) setTimeout(() => pushToTalk.onSttStatus(st), 0);
@@ -3135,13 +3368,51 @@ function setupSTTControls() {
       if (stt.isRecording()) return runToggle(); // second click: stop + one finalized transcript
       if (stt.isBusy()) { appendLog('[stt] still transcribing the previous dictation…\n'); sttNotice('Still typing the last dictation. Try again in a moment.', 6000); return false; }
       if (!activeTermId || !terms.has(activeTermId)) { appendLog('[stt] click into an agent pane first, then 🎤.\n'); sttNotice('Dictation needs a pane: click into an agent pane in the control room first.', 8000); return false; }
+      // Item 3f: a new recording drops the kept one (stt.js start), so never silently. Ctrl Space
+      // works on every tab while Try again sits on the control room's Terminals tab: the first press only says so,
+      // and a second press within 10 seconds records the new one.
+      if (typeof stt.hasRetry === 'function' && stt.hasRetry()) {
+        if (!(sttReplaceKeptUntil > Date.now())) {
+          sttReplaceKeptUntil = Date.now() + 10000;
+          appendLog('[stt] a new dictation was held: a recording is kept for Try again\n');
+          sttNotice('A recording is kept for Try again on the Terminals tab of the control room. Press Dictate or Ctrl Space again within 10 seconds to record a new one instead; the kept one is then dropped.', 10000);
+          return false;
+        }
+        appendLog('[stt] the kept recording is dropped for a new dictation (pressed again)\n');
+      }
+      sttReplaceKeptUntil = 0;
       // Lock the destination NOW, before the microphone is requested: however long the
       // permission prompt or model load takes, and whatever pane is clicked meanwhile, the
       // finished transcript goes here or is refused visibly.
       sttDictationTargetId = activeTermId;
       const paneRole = (terms.get(sttDictationTargetId) || {}).role || 'shell';
       appendLog(`[stt] dictation requested — locked to pane ${sttDictationTargetId} (${paneRole})\n`);
-      return runToggle(); // first click: recording starts once the microphone opens (model loads at stop time)
+      return runToggle(); // first click: recording starts once the microphone opens (item 3f: the model starts loading then too)
+    };
+  }
+  if (retryBtn && !retryBtn.dataset.sttWired && typeof stt.retryLast === 'function') {
+    retryBtn.dataset.sttWired = '1';
+    retryBtn.onclick = () => {
+      if (!stt.hasRetry()) { showRetry(false); return false; }
+      if (stt.isStarting() || stt.isRecording() || stt.isBusy()) {
+        appendLog('[stt] try again refused: dictation is busy\n');
+        sttNotice('Dictation is busy. Try again when it finishes.', 6000);
+        return false;
+      }
+      // The kept words go to the pane they were spoken for. If that pane has closed, Blue's own
+      // Try again click is the new lock: they go to the pane in focus now, and the log says so
+      // (an exception to stt-target-lock.js's "or nowhere", which applies to the recording itself).
+      let target = sttRetryTargetId && terms.has(sttRetryTargetId) ? sttRetryTargetId : null;
+      if (!target && activeTermId && terms.has(activeTermId)) target = activeTermId;
+      if (!target) {
+        appendLog('[stt] try again refused: no pane is open for the kept recording\n');
+        sttNotice('Try again needs a pane: click into an agent pane first.', 8000);
+        return false;
+      }
+      sttDictationTargetId = target;
+      appendLog(`[stt] trying the kept recording again — locked to pane ${target}${target === sttRetryTargetId ? '' : ' (its first pane has closed)'}\n`);
+      Promise.resolve(stt.retryLast()).catch(reportToggleFailure);
+      return true;
     };
   }
   stt.onStatus(showStatus);
@@ -3154,7 +3425,9 @@ function setupSTTControls() {
       charCount: (text || '').length,
     });
     appendLog(action.log); // pane id + char count only, by construction — never the text
-    if (action.deliver) ptyWriteChunked(targetId, text + ' ');
+    if (!action.deliver) return false; // stt.js keeps the recording and shows Try again (item 3f)
+    ptyWriteChunked(targetId, text + ' ');
+    return true;
   });
 }
 
@@ -3200,6 +3473,9 @@ let repoChangeGeneration = 0;
 let worktreeRefreshGeneration = 0;
 // The repo whose last agent refresh failed ('' when it succeeded); the cards show it, not "No agents".
 let agentRefreshFailedFor = '';
+// Which repo's worktree list state.worktrees holds (set only by a successful read), so the brain
+// tab can tell "not one of this repo's folders" from "the list isn't read yet".
+let worktreesListedFor = '';
 
 async function refreshRepos() {
   const generation = repoChangeGeneration;
@@ -3238,7 +3514,10 @@ async function onRepoChange(repo) {
     state.repo = repo;
     state.githubUrl = '';
     state.worktrees = [];
+    state.primaryBranch = '';
+    worktreesListedFor = '';
     state.agentPrs = null;
+    state.agentPrsReadAt = 0;
     state.agentPrsNote = '';
     agentRefreshFailedFor = '';
     renderAgents();
@@ -3290,6 +3569,10 @@ async function refreshAgents() {
   agentRefreshFailedFor = '';
   // Git lists the primary checkout first, regardless of its branch.
   state.worktrees = all.slice(1);
+  state.primaryBranch = all[0] && typeof all[0].branch === 'string' ? all[0].branch : '';
+  // main's list-worktrees answers [] when Git fails, and a real repo always lists its primary
+  // checkout, so an empty answer is an unread list: the brain tab keeps "Repo unknown" and asks again.
+  worktreesListedFor = all.length > 0 ? repo : '';
   renderAgents();
   requestAgentPrs(repo);
   refreshBranchStatuses();
@@ -3376,6 +3659,8 @@ function requestAgentPrs(repo) {
     if (prs) { agentPrsSeen.add(repo); if (agentPrsUnavailableFor === repo) agentPrsUnavailableFor = ''; }
     else agentPrsUnavailableFor = repo;
     if (repo !== state.repo) return;
+    // S18 Open PR names when Mako last got this list (main's caches can make it older than that).
+    if (prs) state.agentPrsReadAt = Date.now();
     // Fix four, item 3: what main could not read (no gh, no git history, GitHub not readable) is one
     // plain line at the top of the agent list, not only in Logs.
     const note = res && typeof res.note === 'string' ? res.note.slice(0, 300) : '';
@@ -3553,6 +3838,8 @@ function renderAgentList() {
     gap.textContent = state.agentPrsNote;
     list.appendChild(gap);
   }
+  // The last good list stays on screen after a failed refresh, under the failure's note.
+  if (agentRefreshFailedFor) list.appendChild(agentRefreshFailedNote('agent-prs-note muted'));
   const AL = window.ccAgentList;
   const model = agentListModel();
   const live = document.createElement('div');
@@ -3666,6 +3953,7 @@ function renderAgentGrid() {
   const AL = window.ccAgentList;
   const model = agentListModel();
   grid.style.setProperty('--agent-live-max', String(window.ccAgentList.MAX_VISIBLE_LIVE));
+  if (agentRefreshFailedFor) grid.appendChild(agentRefreshFailedNote('empty muted'));
   if (model.live.length === 0) {
     const none = document.createElement('div');
     none.className = 'empty muted';
@@ -4471,6 +4759,16 @@ async function runClaudeVideoInPane(id, url, focus, settings) {
   try {
     const result = await cc.claudeVideoScoutRun({ id, url, focus, settings });
     writeClaudeVideoPane(id, result.ok ? '\n' + result.report : `Claude Video Scout refused: ${result.error}`);
+    // Item 3e: the parts that finished before a later part failed, marked incomplete in their text.
+    if (!result.ok && typeof result.partial === 'string' && result.partial) writeClaudeVideoPane(id, '\n' + result.partial);
+    if (result.saved) {
+      writeClaudeVideoPane(id, result.saved.ok
+        ? (result.ok ? 'Saved to the Library.' : 'Saved to the Library as a failed run.')
+        : `Not saved to the Library: ${result.saved.error}`);
+      if (result.saved.ok && !showNewLibraryRun()) {
+        writeClaudeVideoPane(id, 'Press Refresh in the Library to list it (a report is open there).');
+      }
+    }
   } catch {
     writeClaudeVideoPane(id, 'Claude Video Scout could not communicate with Mako.');
   }
