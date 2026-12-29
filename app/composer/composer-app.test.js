@@ -157,9 +157,9 @@ async function main() {
   process.stdout.write('The workers\' ask listener starts with the Composer (part 2c (d))\n');
   {
     const events = [];
-    const wr = rig({ onEvent: (e) => events.push(e) });
+    const wr = rig({ onEvent: (e) => events.push(e), launch: async () => ({ ok: true, pane_id: 'lane-1' }) });
     const cw0 = createComposerApp(wr.deps);
-    assert(cw0.workers.openPane('lane-1').ok === false && cw0.workers.questions().length === 0, 'before start() no worker gets a token and no question is listed');
+    assert(cw0.workers.openPane('lane-1').ok === false && cw0.workers.questions().questions.length === 0 && cw0.workers.questions().state === 'not_started', 'before start() no worker gets a token and no question is listed');
     assert(cw0.workers.answer({ question_id: 'q', answer: 'x' }).ok === false, 'before start() an answer is refused with a reason');
     const rs = await cw0.start();
     assert(rs.ok && cw0.workers.status().state === 'listening', 'start() also opens the workers\' listener');
@@ -177,8 +177,12 @@ async function main() {
       assert(JSON.stringify((await wc.listTools()).tools.map((t) => t.name)) === JSON.stringify(['ask']), 'the worker sees only ask');
       const asking = wc.callTool({ name: 'ask', arguments: { question: 'Which folder?', options: ['app', 'docs'] } });
       let qs = [];
-      for (let i = 0; i < 80 && !qs.length; i++) { await new Promise((r) => setTimeout(r, 25)); qs = cw0.workers.questions(); }
+      for (let i = 0; i < 80 && !qs.length; i++) { await new Promise((r) => setTimeout(r, 25)); qs = cw0.workers.questions().questions; }
       assert(qs.length === 1 && qs[0].pane_id === 'lane-1' && events.some((e) => e.type === 'worker_question'), 'the question is listed and reaches onEvent');
+      assert(cw0.workers.questions().state === 'listening' && qs[0].lane_id === null && qs[0].waiting === true, 'with the listener\'s state, and no lane name for a pane the core didn\'t start');
+      const plan = await cw0.core().handle('composer-1', 'propose_plan', { task_id: 'task-a', title: 'A task', repo: 'AgentCommandCenter', lanes: [{ lane_id: 'login', does: 'build it', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build', files: ['app/a.js'], check: 'tests pass', tier: 1, context: 'the brief' }] });
+      const begun = await cw0.core().handle('composer-1', 'start_pane', { plan_id: plan.ok && plan.ok.plan_id, lane_id: 'login' });
+      assert(begun.ok && cw0.workers.questions().questions[0].lane_id === 'login', `once the core has started that pane as a lane, the question carries the lane's name (${JSON.stringify(begun.refusal || null)})`);
       const qid = qs[0].question_id;
       for (const [label, bad] of [['extra fields', { question_id: qid, answer: 'docs', pane_id: 'lane-1' }], ['no question', { answer: 'docs' }],
         ['a non-text answer', { question_id: qid, answer: 7 }], ['an answer that is not a button', { question_id: qid, answer: 'src' }],
@@ -186,7 +190,7 @@ async function main() {
         const r = cw0.workers.answer(bad);
         assert(r.ok === false && typeof r.reason === 'string', `an answer with ${label} is refused with a reason`);
       }
-      assert(cw0.workers.questions().length === 1, 'the refusals leave the question waiting');
+      assert(cw0.workers.questions().questions.length === 1, 'the refusals leave the question waiting');
       assert(cw0.workers.answer({ question_id: qid, answer: 'docs' }).ok === true, 'Blue\'s answer is taken');
       const res = await withTimeout(asking, 8000, 'ask');
       assert(res.structuredContent && res.structuredContent.answer === 'docs', 'the worker gets it back');
@@ -195,16 +199,17 @@ async function main() {
       const ac = new AbortController();
       const cancelled = wc.callTool({ name: 'ask', arguments: { question: 'Second?', options: ['a', 'b'] } }, undefined, { signal: ac.signal }).catch(() => null);
       let qs2 = [];
-      for (let i = 0; i < 80 && !qs2.length; i++) { await new Promise((r) => setTimeout(r, 25)); qs2 = cw0.workers.questions(); }
+      for (let i = 0; i < 80 && !qs2.length; i++) { await new Promise((r) => setTimeout(r, 25)); qs2 = cw0.workers.questions().questions; }
       assert(qs2.length === 1, 'a second question is waiting');
       ac.abort();
       await cancelled;
       for (let i = 0; i < 80 && !events.some((e) => e.type === 'question_expired' && e.question_id === qs2[0].question_id); i++) await new Promise((r) => setTimeout(r, 25));
       assert(events.some((e) => e.type === 'question_expired' && e.question_id === qs2[0].question_id), 'the worker stopped waiting (its ask was cancelled)');
+      assert(cw0.workers.questions().questions[0].waiting === false, 'its card says nobody waits');
       const late = cw0.workers.answer({ question_id: qs2[0].question_id, answer: 'a' });
       assert(late.ok === false && late.delivered === false && typeof late.reason === 'string', 'the late answer is reported as not delivered, never ok');
       assert(wr.logs.some((l) => l.startsWith('[composer] an answer to a worker was not delivered (')), 'and Logs say so');
-      assert(cw0.workers.questions().length === 0, 'its card is closed');
+      assert(cw0.workers.questions().questions.length === 0, 'its card is closed');
     } finally { try { await wc.close(); } catch { /* gone */ } }
     assert(!wr.logs.some((l) => l.includes('Which folder') || l.includes(wp.env.MAKO_DISPATCH_PANE_REF)), 'neither the question nor the token is in Logs');
     await cw0.stop();
@@ -230,6 +235,8 @@ async function main() {
       const rf = await cf.start();
       assert(rf.ok === true, 'start() still returns ok when only the workers\' listener fails');
       assert(listens === 2 && cf.workers.status().state === 'failed', 'workers.status() says the listener failed');
+      const fq = cf.workers.questions();
+      assert(fq.state === 'failed' && /EADDRINUSE/.test(fq.reason) && fq.questions.length === 0, 'and so does the question list, so an empty list is never mistaken for quiet workers');
       assert(fr.logs.some((l) => l.includes('EADDRINUSE')), 'the failure is named in Logs');
       const op = cf.workers.openPane('lane-1');
       assert(op.ok === false && op.reason === 'ask_not_listening', 'a worker pane then gets no token, with the reason');

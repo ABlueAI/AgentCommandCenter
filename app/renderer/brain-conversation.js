@@ -552,9 +552,191 @@
     return frag;
   }
 
+  // ---- A worker's question (V2b, S80 part 2c (d)) --------------------------------------------------
+  // A worker asks Blue through its one tool, "ask" (composer/worker-server.js). Main answers
+  // composer-questions-read with { state, reason, questions }; each question becomes a card whose
+  // buttons (or text box) answer it, on Blue's own click only. The question is the worker's text.
+
+  const QUESTION_ID_RE = /^[0-9a-z_-]{1,64}$/; // composer-app.js answerQuestion takes only this
+  const ANSWER_MAX = 1000; // worker-server.js answer()
+  const LISTENER_STATES = Object.freeze(['not_started', 'stopped', 'starting', 'listening', 'failed']); // worker-wiring.js, composer-app.js
+  const MOVE_GUARD_MS = 500; // a click this soon after a card came or went may have been meant for another
+  const QUESTION_WORDS = Object.freeze({
+    late: 'The worker had already stopped waiting, so your answer did not reach it.',
+    expired: 'The worker stopped waiting for an answer.',
+    ended: 'This question closed before you answered it: its worker ended or was replaced.',
+    cut: 'This question closed before you answered it: Mako\'s connection to its workers stopped.',
+    moved: 'The cards had just moved, so nothing was sent. Click again.',
+  });
+
+  /** Main's answer -> { ok, questions, unreadable, down } or { ok: false, reason }. */
+  function readQuestions(res) {
+    if (!isObj(res) || !Array.isArray(res.questions) || !LISTENER_STATES.includes(res.state)) return refuse('questions-malformed');
+    const questions = [];
+    let unreadable = 0;
+    for (const q of res.questions) {
+      const opts = isObj(q) ? q.options : undefined;
+      const good = isObj(q) && typeof q.question_id === 'string' && QUESTION_ID_RE.test(q.question_id)
+        && !questions.some((x) => x.question_id === q.question_id)
+        && typeof q.question === 'string' && !!q.question.trim() && typeof q.waiting === 'boolean'
+        && (opts === null || opts === undefined || (Array.isArray(opts) && opts.length > 0 && opts.every((o) => typeof o === 'string' && o.trim())));
+      if (!good) { unreadable++; continue; }
+      questions.push({ question_id: q.question_id, question: q.question, options: opts || null, waiting: q.waiting, who: isId(q.lane_id) ? q.lane_id : (isId(q.pane_id) ? q.pane_id : 'A worker') });
+    }
+    // Only a listener that failed is said: before the Composer starts there is no worker to ask.
+    const down = res.state === 'failed' ? (str(res.reason, 200) || 'no reason given') : null;
+    return { ok: true, questions, unreadable, down };
+  }
+
+  /**
+   * The question cards under `host`. deps: answer(questionId, text) -> Promise of main's answer
+   * ({ ok, delivered, reason }); log(reason, error?) for a failed send; now() (optional). show(readQuestions' answer) adds and
+   * updates cards and never redraws one that stands, so what Blue is typing survives a refresh. A
+   * card leaves by itself only once its answer has reached the worker; one that ended another way
+   * says so and stays until Blue closes it.
+   */
+  function createQuestionCards(doc, host, deps) {
+    const cards = new Map(); // question_id -> card
+    const now = typeof deps.now === 'function' ? deps.now : () => performance.now(); // never set back, as the PC's clock can be
+    let movedAt = -Infinity;
+    const justMoved = () => now() - movedAt < MOVE_GUARD_MS;
+    const line = h(doc, 'p', 'mk-meta mk-shark-error', '', { 'data-questions-note': '' });
+    let lineOn = false;
+    const note = (text) => {
+      if (line.textContent !== text) line.textContent = text;
+      if (!!text === lineOn) return;
+      if (text) host.appendChild(line); else line.remove();
+      lineOn = !!text;
+      movedAt = now();
+    };
+
+    function make(q) {
+      const el = h(doc, 'article', 'mk-card mk-card-alert', null, { 'data-kind': 'worker-question', 'data-question': q.question_id, 'aria-label': `Question from ${q.who}` });
+      const head = h(doc, 'div', 'mk-card-head');
+      head.appendChild(h(doc, 'span', 'mk-chip', 'Question'));
+      head.appendChild(h(doc, 'span', 'mk-meta', `${q.who} (a worker) asks:`));
+      el.appendChild(head);
+      el.appendChild(h(doc, 'p', 'mk-question mk-msg-text', str(q.question, 1000)));
+      const status = h(doc, 'p', 'mk-meta', '', { 'aria-live': 'polite', 'data-question-status': '' });
+      const acts = h(doc, 'div', 'mk-card-actions');
+      const controls = [];
+      const c = { el, state: 'open', busy: false, box: null };
+      const lock = (on) => { for (const x of controls) x.disabled = on; };
+
+      // It can't be answered any more: the buttons go, the reason and Close stay.
+      c.settle = (state, words) => {
+        c.state = state;
+        acts.replaceChildren();
+        if (c.box) c.box.readOnly = true; // what Blue typed stays, so he can copy it
+        status.textContent = words;
+        if (state === 'sent') return;
+        movedAt = now(); // Close takes the place of an answer button
+        const close = h(doc, 'button', 'mk-btn', 'Close', { type: 'button', 'data-action': 'closeQuestion' });
+        close.addEventListener('click', (e) => {
+          if (!isBlueClick(e)) { status.textContent = refusalWords('not-blue'); return; }
+          if (justMoved()) return; // the second half of a double click: the reason stays, to be read
+          if (c.state !== 'expired') { drop(q.question_id); return; }
+          // Main keeps an expired question until it is answered (and at most 3 per worker), so
+          // closing it sends an answer main drops: a worker that stopped waiting never gets one.
+          if (c.busy) return;
+          c.busy = true;
+          close.disabled = true;
+          Promise.resolve().then(() => deps.answer(q.question_id, q.options ? q.options[0] : 'closed')).then((r) => {
+            if (r && (r.ok === true || r.delivered === false || r.reason === 'no such question waiting')) { drop(q.question_id); return; }
+            c.busy = false;
+            close.disabled = false;
+            status.textContent = `Not closed: ${str(r && r.reason, 200) || 'Mako gave no reason'}. Try again.`;
+            deps.log('close-refused');
+          }).catch((err) => { c.busy = false; close.disabled = false; status.textContent = 'Not closed: Mako did not answer. Try again.'; deps.log('close-failed', err); });
+        });
+        acts.appendChild(close);
+      };
+
+      const send = (e, text) => {
+        if (!isBlueClick(e)) { status.textContent = refusalWords('not-blue'); return; }
+        if (c.busy || c.state !== 'open') return;
+        if (justMoved()) { status.textContent = QUESTION_WORDS.moved; return; }
+        if (!text.trim()) { status.textContent = 'Type an answer first.'; return; }
+        c.busy = true;
+        lock(true);
+        status.textContent = 'Sending…';
+        Promise.resolve().then(() => deps.answer(q.question_id, text)).then((r) => {
+          c.busy = false;
+          if (r && r.ok === true && r.delivered === true) { c.settle('sent', `Sent to ${q.who}: ${str(text, 80)}`); return; }
+          if (r && r.delivered === false) { c.settle('late', QUESTION_WORDS.late); return; }
+          lock(false);
+          status.textContent = `Not sent: ${str(r && r.reason, 200) || 'Mako gave no reason'}. Try again.`;
+          deps.log('answer-refused');
+        }).catch((err) => {
+          c.busy = false;
+          lock(false);
+          status.textContent = 'Not sent: Mako did not answer. Try again.';
+          deps.log('answer-failed', err);
+        });
+      };
+
+      if (q.options) {
+        for (const o of q.options) {
+          const b = h(doc, 'button', 'mk-btn', str(o, 80), { type: 'button', 'data-action': 'answer' });
+          b.addEventListener('click', (e) => send(e, o));
+          controls.push(b);
+          acts.appendChild(b);
+        }
+      } else {
+        const wrap = h(doc, 'div', 'mk-message-box');
+        c.box = h(doc, 'textarea', 'mk-message-input', null, { rows: '2', maxlength: String(ANSWER_MAX), placeholder: 'Your answer', 'aria-label': `Your answer to ${q.who}` });
+        wrap.appendChild(c.box);
+        el.appendChild(wrap);
+        const b = h(doc, 'button', 'mk-btn mk-btn-primary', 'Answer', { type: 'button', 'data-action': 'answer' });
+        b.addEventListener('click', (e) => send(e, c.box.value));
+        controls.push(b, c.box);
+        acts.appendChild(b);
+      }
+      el.appendChild(acts);
+      el.appendChild(status);
+      return c;
+    }
+
+    function drop(id) {
+      const c = cards.get(id);
+      if (c) { c.el.remove(); cards.delete(id); movedAt = now(); }
+    }
+
+    function show(res) {
+      if (!res || res.ok !== true) { note(`Workers' questions can't be read (${str(res && res.reason, 60) || 'read-failed'}).`); return; }
+      const listed = new Map(res.questions.map((q) => [q.question_id, q]));
+      for (const [id, c] of [...cards]) {
+        const q = listed.get(id);
+        if (c.busy) continue; // its own answer says how it ended
+        if (c.state === 'sent') { if (!q) drop(id); continue; }
+        if (!q && (c.state === 'open' || c.state === 'expired')) c.settle('ended', res.down ? QUESTION_WORDS.cut : QUESTION_WORDS.ended);
+        else if (q && !q.waiting && c.state === 'open') c.settle('expired', QUESTION_WORDS.expired);
+      }
+      let failed = null; // one card that can't be drawn doesn't keep the others from Blue
+      for (const [id, q] of listed) {
+        if (cards.has(id)) continue;
+        try {
+          const c = make(q);
+          if (!q.waiting) c.settle('expired', QUESTION_WORDS.expired);
+          host.appendChild(c.el);
+          cards.set(id, c);
+          movedAt = now();
+        } catch (err) { failed = err; }
+      }
+      const say = [];
+      if (res.down) say.push(`Workers can't ask you anything: ${res.down}. Restart Mako.`);
+      if (res.unreadable) say.push(`${res.unreadable} worker question${res.unreadable === 1 ? '' : 's'} couldn't be read.`);
+      note(say.join(' '));
+      if (failed) throw failed;
+    }
+
+    return { show, size: () => cards.size };
+  }
+
   return {
     CONTRACT_VERSION, EVENT_KINDS, PANE_STATES, EFFORTS, MAX_LANES, MAX_AGENTS, LONG_RUN_MS, MAX_ENTRIES, SHARK_STATES,
     readEvents, conversation, paneMarks, markWords, planCard, startCall, startAllCalls, editCall, whyAnswer,
     sharkState, isBlueClick, refusalWords, renderPlanCard, renderEntries,
+    readQuestions, createQuestionCards,
   };
 });
