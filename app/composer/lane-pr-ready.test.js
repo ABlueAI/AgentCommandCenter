@@ -23,6 +23,8 @@ const verdict = (sha, n) => `Review verdict: loop done on ${sha}; open high or m
 const review = (over) => ({ author: 'ABlueAgent', at: '2026-12-28T08:00:00Z', edited_at: null, editors: [], body: `## Independent review (Opus), run 2 of 5\n\nNo findings.\n\n${verdict(HEAD, 0)}\n`, ...over });
 const blue = (body, over) => ({ author: 'ABlueAI', at: '2026-12-28T09:00:00Z', edited_at: null, editors: [], body, ...over });
 const ask = (over) => ({ author: 'ABlueAgent', at: '2026-12-28T08:30:00Z', edited_at: null, editors: [], body: '@ABlueAI needs Blue: which one?', ...over });
+const SUMMARY = '<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {} -->';
+const codex = (over) => ({ author: 'chatgpt-codex-connector[bot]', at: '2026-12-28T08:30:00Z', edited_at: null, editors: [], body: '**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow)</sub></sub>  Keep the lane**', ...over });
 function good() {
   return {
     login: 'ABlueAgent',
@@ -106,7 +108,19 @@ const FAILS = {
     [/edited by someone else/, (f) => { f.comments = [review({ editors: ['ABlueAgent', 'someone'] })]; }],
     [/edit history could not be read/, (f) => { f.comments = [review({ editors: null })]; }],
   ],
-  findings: [[/2 are open/, (f) => { f.open_findings = 2; }]],
+  findings: [
+    [/2 are open/, (f) => { f.open_findings = 2; }],
+    // Its thread is off the count (an agent replied, or someone clicked Resolve), but no review has judged it.
+    [/posted after the latest review/, (f) => { f.comments.push(codex()); }],
+    [/posted after the latest review/, (f) => { f.comments.push(codex(), ask({ at: '2026-12-28T08:40:00Z', body: 'Not fixed yet.' })); }],
+    [/posted after the latest review/, (f) => { f.comments.unshift(codex({ at: '2026-12-28T08:00:00Z' })); }],
+    [/posted after the latest review/, (f) => { f.comments.unshift(codex({ at: '2026-12-28T07:00:00Z', edited_at: '2026-12-28T08:10:00Z' })); }],
+    [/posted after the latest review/, (f) => { f.comments.push(codex({ author: 'ChatGPT-Codex-Connector[bot]' })); }],
+    [/posted after the latest review/, (f) => { f.comments.push(codex({ body: 'Something new Codex says.' })); }],
+    [/posted after the latest review/, (f) => { f.comments.push(codex({ body: `Note\n${SUMMARY}` })); }],
+    // A newer security check only holds the PR; it says nothing of Codex's findings.
+    [/posted after the latest review/, (f) => { f.comments.push(codex(), review({ at: '2026-12-28T08:40:00Z', body: `Final security check 1 of 2\n${verdict(HEAD, 0)}` })); }],
+  ],
   tldr: [
     [/does not start with a TLDR/, (f) => { f.pr.body = `Hello\n${f.pr.body}`; }],
     [/no "Ready to merge" line/, (f) => { f.pr.body = '## TLDR\n'; }],
@@ -161,7 +175,7 @@ test('each fact that can\'t be read keeps the PR a draft and is named', () => {
     change(f);
     const d = decideReady(f);
     assert.equal(d.ready, false);
-    assert.deepEqual(d.checks.filter((c) => !c.ok).map((c) => c.id), ['review', 'blue']);
+    assert.deepEqual(d.checks.filter((c) => !c.ok).map((c) => c.id), ['review', 'findings', 'blue']);
   }
 });
 
@@ -204,6 +218,10 @@ test('what may vary without holding a PR back', () => {
     (f) => { f.comments.push(review({ at: '2026-12-28T08:20:00Z', body: `Final security check 1 of 2\n${verdict(HEAD, 0)}` })); },
     (f) => { f.comments.unshift(review({ at: '2026-12-28T07:20:00Z', body: 'Final security check 1 of 2\nOne HIGH, fixed since.' })); },
     (f) => { f.merge_order.by = 'files'; },
+    (f) => { f.comments.unshift(codex({ at: '2026-12-28T07:59:59Z' })); }, // the review came after it and judged it
+    (f) => { f.comments.push(codex(), review({ at: '2026-12-28T08:40:00Z' })); }, // a later review judged it
+    (f) => { f.comments.push(codex({ body: SUMMARY, edited_at: '2026-12-28T08:45:00Z' })); },
+    (f) => { f.comments.push(codex({ body: 'You have reached your Codex usage limits for code reviews. See your dashboard.' })); },
   ]) {
     const f = good();
     change(f);

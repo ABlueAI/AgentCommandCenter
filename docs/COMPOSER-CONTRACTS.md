@@ -603,6 +603,10 @@ from the SDK; a tool that doesn't exist is a tool error too.
 
   A finding answered in the PR isn't open. A newer "Final security check" comment must hold the line
   too; it can only hold the PR, never stand in for the loop.
+- **Codex's findings** hold the PR while one is open. A finding, or anything else Codex says, posted or
+  edited after the latest review also holds it, even when an agent has replied or its thread is resolved:
+  only a newer review, with its verdict line, judges it. Codex's summary comment and its usage-limit
+  notice are not findings.
 - **The "Ready to merge" line** of the TLDR must name the latest head's commit (7 or more of its hex
   digits), which shows the TLDR was updated for it, for example "NOT READY: waiting for Codex's pass on
   1a2b3c4".

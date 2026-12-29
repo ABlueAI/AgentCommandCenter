@@ -37,6 +37,9 @@ const HOLD_LABELS = Object.freeze(['needs-blue', 'hold', 'waits-for-merge', 'bui
 const REVIEW_HEADING = /^[#*_>\s]*(?:Run \d+:\s*)?Independent review \(Opus\)/i;
 const SECURITY_HEADING = /^[#*_>\s]*Final security check/i;
 const REVIEW_LINE = /^Review verdict: loop done on ([0-9a-f]{40}); open high or medium findings: (\d{1,3})\s*$/gm;
+const CODEX = 'chatgpt-codex-connector[bot]';
+// What Codex posts that is no finding: its one summary comment, and its usage-limit notice.
+const CODEX_NOTICE = /^(?:<!-- codex-pull-request-review-summary -->|You have reached your Codex usage limits\b)/;
 const ASK = /^[#*_>\s]*@ABlueAI needs Blue:/i;
 // Blue's comments are never interpreted: once he has said anything on the PR, a person reads it, unless
 // his newest comment is nothing but one of these.
@@ -151,7 +154,8 @@ async function byFiles(i, others, base, gitWhy) {
  *                  at: when it was posted; edited_at: its last edit, null when it was never edited
  *   same_content   SHAs of earlier heads after which only `main` was merged in, with no change beyond a
  *                  conflict (a review of one still counts, AGENTS.md "The review loop"); [] when none
- *   open_findings  how many of Codex's inline findings on the PR are neither fixed nor answered
+ *   open_findings  how many of Codex's inline findings on the PR are neither fixed nor answered. `comments`
+ *                  must hold Codex's own too: one newer than the latest review holds the PR
  *   app_hold       true when Blue asked in Mako, not on GitHub, for this PR to wait; else false
  *   merge_order    mergeOrder's answer, and main_sha: main's head when it was read
  */
@@ -209,7 +213,14 @@ const CHECKS = [
   }],
   ['findings', 'Codex\'s findings', (f) => {
     need(Number.isInteger(f.open_findings) && f.open_findings >= 0, 'how many are open');
-    return f.open_findings === 0 ? yes() : no(`${f.open_findings} are open`);
+    if (f.open_findings > 0) return no(`${f.open_findings} are open`);
+    // The count drops when an agent replies or a thread is resolved, whatever was said. The latest review's
+    // verdict line is what judges a finding, so one Codex posted since then has been judged by nobody.
+    const loop = comments(f).filter((c) => isAgentLogin(c.author) && REVIEW_HEADING.test(afterComments(c.body)));
+    if (!loop.length) return yes(); // the review check holds the PR
+    const judged = time(newest(loop).at, 'a comment\'s time');
+    return comments(f).some((c) => sameLogin(c.author, CODEX) && !CODEX_NOTICE.test(c.body) && lastTouched(c) >= judged)
+      ? no('Codex posted after the latest review, so a new review must judge what it said') : yes();
   }],
   ['tldr', 'the TLDR', (f) => {
     need(f.pr && SHA.test(f.pr.head_sha) && typeof f.pr.body === 'string', 'the PR\'s text');
