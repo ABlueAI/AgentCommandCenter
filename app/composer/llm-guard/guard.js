@@ -192,6 +192,9 @@ function receiptText(receipt) {
   for (const t of receipt.tests || []) { parts.push(t.command); if (t.summary) parts.push(t.summary); }
   for (const q of receipt.open_questions || []) parts.push(q);
   for (const c of receipt.claims || []) parts.push(c.text);
+  const pr = receipt.pr_comment || {};
+  if (pr.text) parts.push(pr.text);
+  for (const f of pr.findings || []) { parts.push(f.title); if (f.detail) parts.push(f.detail); }
   return parts.join('\n');
 }
 

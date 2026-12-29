@@ -273,6 +273,17 @@ const Receipt = z.strictObject({
     text: Text(500),
     certainty: Certainty,
   })).max(MAX_RECEIPT_ITEMS),
+  // S80 part 3 (lane-pr-comment.js): what the app posts on the lane's own PR. A finding marked
+  // `security` goes out as its title and severity only; no field names a PR.
+  pr_comment: z.strictObject({
+    text: Text(6000).optional(),
+    findings: z.array(z.strictObject({
+      title: Text(200).refine((t) => !/[\r\n]/.test(t), 'a title is one line'),
+      severity: z.enum(['critical', 'high', 'medium', 'low']),
+      security: z.boolean(),
+      detail: Text(2000).optional(),
+    })).max(30).optional(),
+  }).refine((c) => c.text !== undefined || (c.findings !== undefined && c.findings.length > 0), 'a comment has text or findings').optional(),
 });
 
 const ReadReceiptInput = z.strictObject({ pane_id: Id });
