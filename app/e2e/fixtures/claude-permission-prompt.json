@@ -1,0 +1,17 @@
+{
+  "claudeCode": "2.1.358 (Claude Code)",
+  "recordedOn": "2026-12-28, linux",
+  "command": "printf 'line one of the made-up note, long enough that the terminal has to wrap it onto a second row and then even onto a third row, so a card that cuts it is caught, END-OF-LONG-LINE' > made-up-one.txt\nprintf 'two' > made-up-two.txt\ncat made-up-one.txt made-up-two.txt",
+  "screens": {
+    "whole": {
+      "cols": 80,
+      "rows": 20,
+      "bytes": "\u001b[2J\u001b[H\u001b[B\u001b[38;5;153m────────────────────────────────────────────────────────────────────────────────\u001b[3H \u001b[1mBash command\u001b[4H \u001b[0;38;5;248mWrite two small note files and print them\u001b[6H\u001b[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\u001b[7H \u001b[0;2m│ \u001b[4G\u001b[mprintf 'line one of the made-up note, long enough that the terminal has to\u001b[8H \u001b[2m│ \u001b[4G \u001b[mwrap it onto a second row and then even onto a third row, so a card that\u001b[9H \u001b[2m│ \u001b[4G \u001b[mcuts it is caught, END-OF-LONG-LINE' > made-up-one.txt\r\u001b[B \u001b[2m│ \u001b[4G\u001b[mprintf 'two' > made-up-two.txt\r\u001b[B \u001b[2m│ \u001b[4G\u001b[mcat made-up-one.txt made-up-two.txt\r\u001b[B\u001b[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\u001b[14H \u001b[mDo you want to proceed?\r\u001b[B \u001b[38;5;153m❯ \u001b[4G\u001b[38;5;248m1. \u001b[38;5;153mYes\r\u001b[B   \u001b[38;5;248m2. \u001b[mYes, and don’t \u001b[22Gask again for: printf *\r\u001b[B   \u001b[38;5;248m3. \u001b[mYes, and switch to auto mode \u001b[38;5;248m· \u001b[38Gauto mode handles these prompts for you\r\u001b[B   4. \u001b[mNo\u001b[20H \u001b[38;5;248mtab to amend · \u001b[17Gctrl+x r to report unwanted prompt · \u001b[54Gesc to cancel\u001b[m\u001b[15;2H"
+    },
+    "cut": {
+      "cols": 80,
+      "rows": 14,
+      "bytes": "\u001b[2J\u001b[H \u001b[2m│ \u001b[4G\u001b[mprintf 'line one of the made-up note, long enough that the terminal has to\u001b[2H \u001b[2m│ \u001b[4G \u001b[mwrap it onto a second row and then even onto a third row, so a card that\u001b[3H \u001b[2m│ \u001b[4G \u001b[mcuts it is caught, END-OF-LONG-LINE' > made-up-one.txt\u001b[4H \u001b[2m│ \u001b[4G\u001b[mprintf 'two' > made-up-two.txt\u001b[5H \u001b[2m│ \u001b[4G\u001b[mcat made-up-one.txt made-up-two.txt\u001b[6H\u001b[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\u001b[8H \u001b[mDo you want to proceed?\u001b[9H \u001b[38;5;153m❯ \u001b[4G\u001b[38;5;248m1. \u001b[38;5;153mYes\r\u001b[B   \u001b[38;5;248m2. \u001b[mYes, and don’t \u001b[22Gask again for: printf *\r\u001b[B   \u001b[38;5;248m3. \u001b[mYes, and switch to auto mode \u001b[38;5;248m· \u001b[38Gauto mode handles these prompts for you\r\u001b[B   4. \u001b[mNo\r\u001b[B \u001b[38;5;220m↑ \u001b[4G5 more lines\r\u001b[B \u001b[38;5;248mtab to amend · \u001b[17Gctrl+x r to report unwanted prompt · \u001b[54Gesc to cancel\u001b[m\u001b[9;2H"
+    }
+  }
+}
