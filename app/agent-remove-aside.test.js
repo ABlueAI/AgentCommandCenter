@@ -34,7 +34,8 @@ const failure = async (fn) => { try { await fn(); return null; } catch (e) { ret
 const top = realpath(fs.mkdtempSync(path.join(os.tmpdir(), 'mako-remove-aside-')));
 const repo = path.join(top, 'repo');
 const root = path.join(top, 'worktrees');
-const quick = { retryMs: 40, stepMs: 5 };
+const quick = { retryMs: 40, stepMs: 5 };   // for a rename that never works: it must run out of time
+const patient = { stepMs: 5 };             // else the usual two seconds, so a slow PC can't fail a test
 
 function makeAgent(id) {
   const worktree = path.join(root, 'repo-12345678', id);
@@ -45,7 +46,7 @@ const notes = new Set();
 const inProgress = { has: (k) => notes.has(k), mark: (k) => { notes.add(k); }, clear: (k) => { notes.delete(k); } };
 const remove = (a, over = {}) => rm.removeRecordedAgent(Object.assign({
   id: a.id, repoDir: repo, records: [a], root, git, listWorktrees, mergedHeads: [], folderKey, realpath,
-  paneInFolder: () => false, inProgress, platform: 'win32', heldOptions: quick,
+  paneInFolder: () => false, inProgress, platform: 'win32', heldOptions: patient,
 }, over));
 // The file system, with the rename from the aside name failing for its first `times` tries.
 function stuckBack(times, code = 'EBUSY') {
@@ -90,7 +91,7 @@ function stuckBack(times, code = 'EBUSY') {
       assert(fs.existsSync(path.join(aside, 'work.txt')) && !fs.existsSync(a.worktree), 'the work is under the other name');
 
       // Still held on the next click: the same truth, never "no longer exists" or "git worktree prune".
-      msg = (await remove(a, { fsImpl: stuckBack(Infinity).fsImpl })).error;
+      msg = (await remove(a, { fsImpl: stuckBack(Infinity).fsImpl, heldOptions: quick })).error;
       assert(msg.includes(aside) && /EBUSY/.test(msg) && !/no longer exists/.test(msg) && /Don't run "git worktree prune"/.test(msg), `a second Remove that can't name it back says the same (got ${msg})`);
       assert(fs.existsSync(path.join(aside, 'work.txt')), 'and the work is still there');
 
@@ -139,6 +140,16 @@ function stuckBack(times, code = 'EBUSY') {
       res = await remove(a);
       assert(res.ok === false && /in the way of Mako's check/.test(res.error) && fs.existsSync(a.worktree) && fs.existsSync(aside), 'with both names taken nothing is renamed');
       fs.rmdirSync(aside);
+      // The work left aside, and a program that was using the folder made it anew.
+      fs.renameSync(a.worktree, aside);
+      fs.mkdirSync(a.worktree);
+      notes.add(folderKey(a.worktree));
+      res = await remove(a);
+      assert(res.ok === false && res.error.includes(`the agent's work is in ${aside}`) && /Don't run "git worktree prune"/.test(res.error) && !/half deleted/.test(res.error), `a new folder in the way: it says where the work is (got ${res.error})`);
+      assert(fs.existsSync(path.join(aside, 'README.md')) && fs.readdirSync(a.worktree).length === 0, 'and touches neither');
+      notes.clear();
+      fs.rmdirSync(a.worktree);
+      fs.renameSync(aside, a.worktree);
       const blind = Object.assign({}, fs, { lstatSync: (p, o) => { if (String(p).endsWith(ASIDE_SUFFIX)) throw err('EACCES'); return fs.lstatSync(p, o); } });
       fs.renameSync(a.worktree, aside);
       res = await remove(a, { fsImpl: blind });
@@ -161,15 +172,39 @@ function stuckBack(times, code = 'EBUSY') {
       fs.renameSync(aside, a.worktree);
     }
 
+    // 5b. Three more ways it can go, with a stand-in file system: how often it renames, and what it says.
+    {
+      const at = async (over) => {
+        let renames = 0;
+        const fsImpl = { lstatSync: (p) => { if (p === 'C:\\w\\a') throw err('ENOENT'); return { isSymbolicLink: () => false, isDirectory: () => true }; }, renameSync: () => {}, ...over };
+        const inner = fsImpl.renameSync;
+        fsImpl.renameSync = (...x) => { renames += 1; return inner(...x); };
+        let back = null;
+        const said = await failure(async () => { back = await takeBackAside('C:\\w\\a', { platform: 'win32', fsImpl, ...patient }); });
+        return { back, said, renames };
+      };
+      let t = await at({ lstatSync: () => { throw err('EACCES'); } });
+      assert(t.back === false && t.renames === 0, 'a folder that can\'t be read is not taken for missing: nothing is renamed');
+      t = await at({ lstatSync: (p) => { if (p === 'C:\\w\\a') throw err('ENOENT'); return { isSymbolicLink: () => false, isDirectory: () => false }; } });
+      assert(/is not a folder Mako can name back/.test(t.said) && t.renames === 0, `a file under the other name is refused (got ${t.said})`);
+      t = await at({ renameSync: () => { throw err('EXDEV'); } });
+      assert(/could not be named back \(EXDEV\)/.test(t.said) && t.renames === 1, `a failure that waiting won't cure is not tried again (got ${t.said}; ${t.renames} tries)`);
+      t = await at({ renameSync: () => { throw err('ENOENT'); } });
+      assert(/under neither of its names/.test(t.said) && !/Nothing in it is lost/.test(t.said), `a folder that vanished meanwhile is not called safe (got ${t.said})`);
+      let looks = 0;
+      t = await at({ renameSync: () => { throw err('ENOENT'); }, lstatSync: (p) => { if (p === 'C:\\w\\a' && (looks += 1) === 1) throw err('ENOENT'); return { isSymbolicLink: () => false, isDirectory: () => true }; } });
+      assert(t.said === null && t.back === true, `a folder someone else named back meanwhile counts as back (got ${t.said})`);
+    }
+
     // 6. An agent made before S73, in the sibling folder <repo>-<task>.
     {
       const dir = path.join(top, 'repo-oldtask');
       runGit(['worktree', 'add', '-q', '-b', 'agent/oldtask', dir, 'origin/main'], repo);
       fs.renameSync(dir, dir + ASIDE_SUFFIX);
       const old = (over) => rm.checkOldAgentFolder(Object.assign({
-        repoDir: repo, task: 'oldtask', git, listWorktrees, folderKey, realpath, paneInFolder: () => false, platform: 'win32', heldOptions: quick,
+        repoDir: repo, task: 'oldtask', git, listWorktrees, folderKey, realpath, paneInFolder: () => false, platform: 'win32', heldOptions: patient,
       }, over));
-      let res = await old({ fsImpl: stuckBack(Infinity).fsImpl });
+      let res = await old({ fsImpl: stuckBack(Infinity).fsImpl, heldOptions: quick });
       assert(res.ok === false && res.error.includes(dir + ASIDE_SUFFIX) && !/no worktree found/.test(res.error), `old path: still held, it says where the folder is (got ${res.error})`);
       res = await old();
       assert(res.ok === true && fs.existsSync(dir) && !fs.existsSync(dir + ASIDE_SUFFIX), `old path: the folder is named back and passes the checks (got ${res.error || 'ok'})`);

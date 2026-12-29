@@ -232,6 +232,7 @@ const SCENARIO = {
       const left = () => [asideReal, asideReal + ASIDE_SUFFIX].filter((d) => fs.existsSync(d));
       const end = Date.now() + STEP_MS;
       while (m.dialogs.length === before && (left().length || listed(asideReal)) && Date.now() < end) await new Promise((r) => setTimeout(r, 200));
+      await new Promise((r) => setTimeout(r, 500));   // a late alert, and main clearing its note
       const said = m.dialogs.length > before ? m.takeDialog().message : null;
       results.push(`${ASIDE_ID}: ${left().length ? `still there: ${left().map((d) => path.basename(d)).join(', ')}` : 'folder gone'}${said ? `, Mako said "${said.replace(/\s+/g, ' ').slice(0, 220)}"` : ', no alert'}`);
       ctx.check('an agent whose folder Mako had left under its other name is named back and removed in one click', !said && !left().length && !listed(asideReal), results[results.length - 1]);

@@ -45,7 +45,7 @@
 // worktree's config names emptied, so no program an agent named runs as Mako's main process. Dependencies are injected so every rule is tested in plain node (agent-remove.test.js).
 
 const nodePath = require('path');
-const { ASIDE_SUFFIX, renameWithRetry, asideText, takeBackAside } = require('./agent-remove-aside');
+const { ASIDE_SUFFIX, nameBack, takeBackAside } = require('./agent-remove-aside');
 // Electron's patched fs opens .asar files as folders and holds them open (see above); original-fs
 // is the plain one. Off Electron (plain node, the tests) there is only `fs`.
 const nodeFs = (process.versions && process.versions.electron) ? require('original-fs') : require('fs');
@@ -167,8 +167,8 @@ async function checkNotHeld(dir, {
     }
     refuse(`Not removed: Mako could not check that no program holds ${dir} (${code}).`);
   }
-  const notBack = await renameWithRetry(aside, dir, { fsImpl, retryMs, stepMs, sleep });
-  if (notBack !== null) refuse(asideText(dir, notBack));
+  const notBack = await nameBack(dir, { fsImpl, retryMs, stepMs, sleep });
+  if (notBack !== null) refuse(notBack);
 }
 
 /** A folder an earlier Remove left under its other name is named back first (#817, item 1). */
