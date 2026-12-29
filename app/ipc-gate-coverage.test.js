@@ -27,6 +27,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripComments: sharedStripComments } = require('./test-helpers/strip-comments');
 const { after, test: runTest } = require('node:test');
 
 // Count each case so the gate's total includes this suite (app/test-summary-formats.test.js).
@@ -74,81 +75,8 @@ const TRUSTED_HELPER = /^handleTrustedIpc\('([^']+)',/gm;
 // `)`, `]`, a name, or a postfix `++` or `--` it is read as division, and if a regex starting there
 // would close on the same line with a `/*` or `//` inside, the line reads two ways and the strip
 // refuses, naming the line: wrap such a regex in parentheses, `(/[/*]/).test(p)`, and it reads one way.
-const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void',
-  'throw', 'case', 'do', 'else', 'yield', 'await']);
-function regexEnd(src, i) {
-  // The index of the closing `/` of a regex body starting after src[i], on the same line, or -1.
-  let inClass = false;
-  for (let j = i + 1; j < src.length && src[j] !== '\n'; j++) {
-    if (src[j] === '\\') { j++; continue; }
-    if (src[j] === '[') inClass = true;
-    else if (src[j] === ']') inClass = false;
-    else if (src[j] === '/' && !inClass) return j;
-  }
-  return -1;
-}
-function stripComments(src) {
-  const lineAt = (at) => src.slice(0, at).split('\n').length;
-  let out = '';
-  let i = 0;
-  let quote = null; // the open string or template delimiter
-  let prev = ''; // the last character of code that is not a space
-  let before = ''; // the one before it
-  let word = ''; // the name that ends at prev, if any
-  let gap = false; // a space since prev, so the next name starts a new word
-  const templates = []; // for each open ${ of a template: the brace depth outside it
-  let depth = 0; // braces open inside the innermost ${
-  const postfix = () => (prev === '+' || prev === '-') && before === prev; // i++ / n is division
-  const operandExpected = () => prev === '' || (/[(,=:[!&|?{};+\-*%<>~^]/.test(prev) && !postfix()) || REGEX_AFTER_WORD.has(word);
-  while (i < src.length) {
-    const c = src[i];
-    const next = src[i + 1];
-    if (quote) {
-      if (c === '\\') { out += src.slice(i, i + 2); i += 2; continue; }
-      if (quote !== '`' && c === '\n') throw new Error(`stripComments: a string is not closed on its line (line ${lineAt(i)})`);
-      if (quote === '`' && c === '$' && next === '{') {
-        out += '${'; i += 2; templates.push(depth); depth = 0; quote = null; prev = '{'; word = '';
-        continue;
-      }
-      out += c; i++;
-      if (c === quote) { quote = null; prev = c; word = ''; }
-      continue;
-    }
-    if (c === '"' || c === "'" || c === '`') { quote = c; out += c; i++; continue; }
-    if (c === '}' && templates.length && depth === 0) { depth = templates.pop(); quote = '`'; out += c; i++; continue; }
-    if (c === '/' && next === '/') {
-      const end = src.indexOf('\n', i);
-      const stop = end < 0 ? src.length : end;
-      out += src.slice(i, stop); i = stop; continue; // kept as text; whole-line ones go below
-    }
-    if (c === '/' && next === '*') {
-      const end = src.indexOf('*/', i + 2);
-      if (end < 0) throw new Error(`stripComments: a block comment is not closed (line ${lineAt(i)})`);
-      out += src.slice(i, end + 2).replace(/[^\n]/g, ' '); i = end + 2; gap = true; continue;
-    }
-    if (c === '/') {
-      const j = regexEnd(src, i);
-      if (operandExpected()) {
-        if (j < 0) throw new Error(`stripComments: a regex literal is not closed on its line (line ${lineAt(i)})`);
-        out += src.slice(i, j + 1); i = j + 1; prev = '/'; word = ''; continue;
-      }
-      const body = j < 0 ? '' : src.slice(i + 1, j);
-      if (body.includes('/*') || body.includes('//')) {
-        throw new Error(`stripComments: line ${lineAt(i)} can be read two ways (a "/" after ")", "]" or a name may start a regex holding a comment opener); wrap the regex in parentheses, as in (/[/*]/).test(p)`);
-      }
-    }
-    if (templates.length && c === '{') depth++;
-    if (templates.length && c === '}') depth--;
-    out += c; i++;
-    if (/\s/.test(c)) { gap = true; continue; }
-    word = /[\w$]/.test(c) ? (!gap && /[\w$]/.test(prev) ? word + c : c) : '';
-    before = gap ? '' : prev;
-    prev = c;
-    gap = false;
-  }
-  if (quote !== null || templates.length) throw new Error(`stripComments: a string or template is not closed by the end of the file (line ${lineAt(src.length)})`);
-  return out.split('\n').map((line) => (/^\s*\/\//.test(line) ? '' : line)).join('\n');
-}
+// The strip is the shared one (app/test-helpers/strip-comments.js, #1011), with these options.
+const stripComments = (src) => sharedStripComments(src, { line: 'whole-line' });
 
 // The same, with the file named in a refusal, since the check strips every production file.
 function stripNamed(src, file) {
