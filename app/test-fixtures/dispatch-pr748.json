@@ -1,0 +1,159 @@
+{
+ "note": "PR #748 as GitHub's REST API gave it on 2026-12-23 (read by R4's builder, worker C), for the Merge list test (Blue, 2026-12-23, on #674). Trimmed to the fields dispatch.js reads; every comment, review, review comment and reaction is kept word for word, except that Codex's handle is written at-codex (AGENTS.md hard rule 7).",
+ "number": 748,
+ "title": "S99: App choice, tool list and guard",
+ "draft": false,
+ "state": "open",
+ "merged_at": "2026-12-23T01:36:48Z",
+ "body": "## TLDR\n\n**🔴 Decided for you (read first)**\n- 🔴 🤖 Claude decided: built S99 before #699, the plan PR that adds its row, merges.\n  - **What I decided:** I built S99 now rather than waiting for #699 or building on top of it, because this PR uses none of #699's files; only the plan row is missing.\n  - **What it changes for you:** Merge #699 first, then this PR; merging this PR is your approval of S99's scope.\n  - **Did you agree before:** Your main chat relayed \"we are moving the connectors into 1.1 now ... lets please set this up this week\" and \"Yes to all\" (2026-12-22; not verified as typed by you), and the task said to go on if S99 wasn't on `main`.\n  - **Why:** Building on #699's branch would hold every review until #699 merges, and you want this working this week.\n  - **If you don't agree:** Write \"S99: wait for #699\" on this PR; it stays a draft until #699 merges.\n- 🔴 🤖 Claude decided: a pane's app list only works in the pane it was made for, and only unchanged.\n  - **What I decided:** The guard refuses unless two values S96 (the launch settings row) writes into the pane's own hook command when the pane starts match the list: the pane's id and a fingerprint (sha256) of the list file.\n  - **What it changes for you:** A list copied from another pane, or edited after the pane started (to add a tool or move the drafts folder), refuses every call.\n  - **Did you agree before:** Your main chat relayed the test \"a list built for one pane never fitting another\" (2026-12-22); the fingerprint is New.\n  - **Why:** The agent runs as your Windows user and could otherwise rewrite its own list; the fingerprint and a fixed ceiling inside the guard stop that.\n  - **If you don't agree:** Write \"S99: bind the list some other way: <how>\" on this PR; the guard and docs/CONNECTED-APPS.md change together.\n- 🔴 🤖 Claude decided: Mako's own MCP servers are refused while the guard is on.\n  - **What I decided:** With S96's `mcp__.*` hook, the guard refuses every tool not on the list, which includes Mako's own page reader and Composer servers.\n  - **What it changes for you:** If S96 needs them in a pane with apps on, it asks on this PR to add them; until then they are refused.\n  - **Did you agree before:** New: we never discussed this.\n  - **Why:** Refusing is the safe default; letting a server through by name would be a hole the guard can't check.\n  - **If you don't agree:** Write \"S99: let Mako's own servers through the guard\" on this PR; the list gets a section for them.\n\n**Summary:** S99, the first half of connected apps: which apps a project may use (port of gsong/ccmcp), the exact Google Drive tools Mako allows (port of brendanlong/clawed-abode's tool filter, wrapped so an unknown app is refused), and the hook that allows only those calls and logs each one. docs/CONNECTED-APPS.md is the contract S96 builds against.\n\n**Before you merge**\n- 🔴 Merge #699 first: S99's plan row is only there. The pin-and-scan is in docs/decisions/OSS-connector-guard.md, a separate page from #699's record.\n- 🔴 The Drive address, server name, tool prefix, tool names and the `parentId` argument name come from public pages (not verified on a live connector). Your main chat confirms them on your PC before first use; they live in one entry in app/connector-policy.js.\n\n**Worth a look**\n- 🟡 🤖 Claude decided: how a refusal and a breakdown look to Claude Code.\n  - **What I decided:** A well-formed call that isn't allowed gets a \"deny\" answer and exit 0; broken input of any kind (bad, widened or changed list, wrong pane, unwritable log, no input in 5 seconds, a crash) exits 2, which Claude Code treats as a block.\n  - **What it changes for you:** Either way the call doesn't run and no pop-up shows.\n  - **Why:** Exit 2 blocks even without S96's onFailure setting; the deny answer gives the agent one plain sentence.\n- 🟡 🤖 Claude decided: a git failure never re-keys a project.\n  - **What I decided:** Only git's \"not a git repository\" answer uses the folder's own path; any other git failure is reported (no apps, with git's reason), and git starts from its fixed install folder through Mako's helper-programs boundary.\n  - **What it changes for you:** If git is broken, the apps pane says so instead of showing \"no apps chosen\".\n  - **Why:** Otherwise turning apps off could miss the real choice and leave them on.\n- 🟡 The scan of ccmcp's part covered only 33% (the scanner's TypeScript limit), so it is not a pass by itself; every ported line was read by hand and reviewed.\n\n**Routine**\n- 🟢 Licences in LICENSES/ and THIRD-PARTY-NOTICES.md; the 21 and 11 ported tests plus Mako's own (76 cases in three suites).\n- 🟢 Review: 4 Opus runs and 2 final security checks; nothing high or medium open. Follow-ups #749 (close the draft tool's argument list, LOW) and async git.\n- 🟢 No launch code touched (app/main.js, app/pty-env.js, app/preload.js, the renderer).\n\n### Full TLDR (for the reviewers)\n\n- **What and why:** S99: `app/connector-profiles.js` (port of gsong/ccmcp `src/selection-cache.ts` @ d95db761fc769f2a7efa97babd2a041a6bab465f), `app/connector-policy.js` (port of brendanlong/clawed-abode `src/lib/mcp-tool-filter.ts` @ 93c5610eea4bbc586e16886b1de5f1f31f14759e, zod schema as upstream, wrapped to refuse unlisted apps; app list; `buildPaneList`), `scripts/hooks/connector-guard.js` (PreToolUse hook with a fixed ceiling and a list fingerprint), contract `docs/CONNECTED-APPS.md`, OSS record `docs/decisions/OSS-connector-guard.md`, licences.\n- **Ready to merge:** yes (READY TO MERGE): CI green, Opus review loop done with no high or medium open, final security check passed, and Codex's 👍 on head 753093e (21:58 UTC, after the push). Merge order: #699, then #748; any order: #746, #745, #741, #674, #652 (test-merges clean).\n- **Decisions Blue must make:** none that stop the PR. The 🔴 items above, each with its default taken: build before #699 (recommend: keep, merge #699 first); the pane id and fingerprint binding (recommend: keep); Mako's own servers refused under the guard (recommend: keep until S96 asks); the Drive names confirmed on your PC before first use (recommend: your main chat checks them).\n- **Uncertainty to check:** the Drive names (above); the hook input shape `mcp_server: {name: \"claude.ai <App>\", source: \"claudeai\"}` and `onFailure: \"block\"` are verified on Blue's PC, Claude Code 2.1.355, 2026-12-22 (relayed by the main chat, not run here).\n- **Plan change:** none (S99's row comes from #699)\n- **Sensitive:** yes (credentials: which account apps a pane reaches; a guard hook)\n- **Tests:** CI green on 753093e (Windows app, PowerShell and E2E smoke, CodeQL); run 1's head had failed two checks (helper-programs boundary, repo-sanitizer), both fixed · local: connector-profiles 34/34, connector-policy 22/22, connector-guard 20/20, helper-programs, repo-sanitizer, third-party-notices, test-summary-formats, ci-hygiene, brain, test-reachability all pass (Linux) · not covered: a live Claude Code run with the hook (S96 wires it), and whether a worktree settings file's env reaches hooks (S96 checks it)\n- **Review:** latest: run 4, no findings (https://github.com/ABlueAI/AgentCommandCenter/pull/748#issuecomment-7968662379); run 1 found 3 high and 10 medium across the five reviewers, all fixed or answered; final security check 2 on 753093e: one LOW, filed as #749\n- **Follow-ups:** #749 draft tools get a closed list of argument names once the names are confirmed (LOW, security); git runs async in load and save (LOW)\n- **Where I stopped / what's next:** ready for your merge after #699; S96 builds against docs/CONNECTED-APPS.md; #749 before S96 wires the guard.\n\n## Depth check (AGENTS.md \"Depth check before plans and new builds\")\n\n- **What a top professional would add:** a default-deny allow list keyed on the exact tool id and the connector's origin (not a name match), argument checks for the one write it allows, an append-only audit log written before the decision, and fail-closed behaviour for every error path, proven by running the hook as a real process.\n- **Raw material:** the two named upstream parts (ccmcp's per-project selection cache; clawed-abode's MCP tool filter) and the hook input shape verified on Blue's PC (Claude Code 2.1.355, 2026-12-22, relayed by the main chat).\n- **Methods and tools:** whole-part ports with their own tests; Node built-ins only; Claude Code's PreToolUse `permissionDecision` and exit code 2.\n- **Outside evidence:** the ported upstream tests; the guard run as a child process against planted inputs (look-alike letters, path tricks, `__proto__`/`constructor`, wrong source, wrong pane, broken list, hung stdin, unwritable log); the independent reviewers; Windows CI.\n- **Questions for Blue:** none that block; the Drive names are confirmed on his PC by his main chat before first use.\n\n## Pin-and-scan\n\nRecorded in docs/decisions/OSS-connector-guard.md.\n\nhttps://claude.ai/code/session_01UWhuMHGZhZeiuE4qUfxvtv\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_",
+ "user": {
+  "login": "ABlueAgent"
+ },
+ "labels": [],
+ "head": {
+  "sha": "753093edecdca5eda1d1be241e36cd6ebb17a3af",
+  "ref": "claude/s99-app-choice-guard",
+  "repo": {
+   "full_name": "ABlueAI/AgentCommandCenter"
+  }
+ },
+ "mergeable": true,
+ "mergeable_state": "blocked",
+ "headDate": "2026-12-22T21:36:44Z",
+ "headPusher": "ABlueAgent",
+ "allChecks": [
+  {
+   "id": 158058919930,
+   "name": "CodeQL",
+   "app": {
+    "slug": "github-advanced-security"
+   },
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-22T21:37:22Z"
+  },
+  {
+   "id": 158058713270,
+   "name": "PowerShell tests (Windows)",
+   "app": {
+    "slug": "github-actions"
+   },
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-22T21:37:06Z"
+  },
+  {
+   "id": 158058712691,
+   "name": "E2E smoke (Windows)",
+   "app": {
+    "slug": "github-actions"
+   },
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-22T21:37:07Z"
+  },
+  {
+   "id": 158058712210,
+   "name": "App tests (Windows)",
+   "app": {
+    "slug": "github-actions"
+   },
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-22T21:37:05Z"
+  },
+  {
+   "id": 158058558545,
+   "name": "Analyze (actions)",
+   "app": {
+    "slug": "github-actions"
+   },
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-22T21:36:56Z"
+  },
+  {
+   "id": 158058558421,
+   "name": "Analyze (python)",
+   "app": {
+    "slug": "github-actions"
+   },
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-22T21:36:57Z"
+  },
+  {
+   "id": 158058557889,
+   "name": "Analyze (javascript-typescript)",
+   "app": {
+    "slug": "github-actions"
+   },
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-22T21:36:57Z"
+  }
+ ],
+ "comments": [
+  {
+   "id": 7968344645,
+   "user": {
+    "login": "ABlueAgent"
+   },
+   "created_at": "2026-12-22T21:27:58Z",
+   "body": "## Independent review (Opus), run 1\n\nRun 1 on head `dfd8858` (diff against `main`, whole PR). Reviewers: `pr-reviewer`, plus the pre-ready reviewers `security-reviewer`, `silent-failure-hunter`, `pr-test-analyzer` and `typescript-reviewer` (all loaded subagents, Claude Opus, read-only, given only the PR number, the TLDR and the diff file). Edits before posting: security findings are cut to their title and severity only (hard rule 6; details go to Blue privately); nothing else removed. Fixes are in `fa8f147` and `f8be291`.\n\n### pr-reviewer: 13 findings (0 critical, 1 high, 7 medium, 5 low)\n\n1. **HIGH** `app/connector-policy.js`: the stated reason for hand-writing the zod schema is false; zod 4.6.7 is already a direct dependency (`app/package.json`), and the TLDR's 🔴 item rested on it. **Fixed:** the schema is ported as upstream wrote it (`require('zod')`), the 🔴 item is removed.\n2. **MEDIUM** (security): the guard trusts the pane list file's contents. **Fixed** (`fa8f147`): a fixed ceiling in the guard that a list can only narrow, and the list must match a sha256 that S96 passes at launch (`MAKO_CONNECTOR_LIST_SHA256`); tests for both.\n3. **MEDIUM** (security): the contract's hook command form. **Fixed:** the contract names node by absolute path.\n4. **MEDIUM** (security): the crash or missing-script wall rests on an uncited setting. **Fixed:** the contract cites where `onFailure: \"block\"` was verified (Blue's PC, Claude Code 2.1.355, 2026-12-22, relayed by his main chat) and adds the deny rules as a second wall.\n5. **MEDIUM** (security): how git is started. **Fixed** (`f8be291`): git goes through `app/helper-programs.js` (fixed install folders, no PATH, no shell) with `-C` and no `cwd`; CI's helper-programs check required the same.\n6. **MEDIUM** rule (AGENTS.md \"How work flows\" step 2): S99's row is only in unmerged #699, and this PR is not a build-ahead. **Answered, not changed:** step 2 covers work that depends on another PR's changes; this PR uses none of #699's (no file in common, no code; #699 is docs). What it lacks is the plan row, which Blue's merge supplies: S99 was moved into 1.1 by Blue's main chat on 2026-12-22 (\"we are moving the connectors into 1.1 now ... lets please set this up this week\", \"Yes to all\", relayed, not verified as typed by Blue), and the task said to build it before #699 merges. The TLDR puts it first under \"Before you merge\" with the merge order \"#699, then #748\". 🤖 Claude decided, recorded in the TLDR.\n7. **MEDIUM** rule (OSS record): no `docs/decisions/OSS-*.md` file. **Fixed:** `docs/decisions/OSS-connector-guard.md` holds both verdicts and the pin-and-scan; the four notice rows link it. (A separate name, so it can't collide with #699's `OSS-connector-profiles.md`.)\n8. **MEDIUM** rule (TLDR): 🔴 items missing from the \"Ready to merge\" or \"Decisions Blue must make\" line. **Fixed** in the TLDR.\n9. **LOW** the notice row understated the changed ported tests. **Fixed:** the row lists each changed case.\n10. **LOW** (security): draft-tool arguments are not a closed set. Follow-up (needs the confirmed argument names).\n11. **LOW** `clean()` missed bare `host.tld/...` addresses. **Fixed.**\n12. **LOW** synchronous git under async functions. Follow-up.\n13. **LOW** (security): MCP resource tools outside the matcher. **Fixed in the contract** (named, S96 may add them to the matcher).\n\n### security-reviewer: 3 findings (0 critical, 0 high, 1 medium, 2 low)\n\n1. **MEDIUM** (security): the guard trusts the pane list file as its only authority. **Fixed** (same as pr-reviewer 2).\n2. **LOW** (security): draft-tool arguments are not a closed set. Follow-up (same as pr-reviewer 10).\n3. **LOW** (security): no second layer behind the guard for never-allowed tools. **Fixed in the contract:** S96 adds `mcpToolDenyRules(...)` as `permissions.deny`.\n\n### silent-failure-hunter: 5 findings (0 critical, 1 high, 1 medium, 3 low)\n\n1. **HIGH** `app/connector-profiles.js` `getProjectDir`: every git failure silently falls back to another key, so turning apps off could miss the real profile. **Fixed:** only git's \"not a git repository\" (exit 128) falls back; any other failure throws `GitError` (save) or gives `unreadable` with git's reason (load). Three ported cases changed to match, listed in the test header and the notice row.\n2. **MEDIUM** guard: unexpected errors drop their name. **Fixed:** stderr names the error class and its first line, cleaned.\n3. **LOW** `readList` reasons are generic. **Fixed** in part (missing / permission / not a small file; which part of the list is damaged).\n4. **LOW** the folder-rule reason is used for any argument rule. **Fixed:** built from the rule.\n5. **LOW** an uncommented best-effort cleanup. **Fixed:** comment added.\n\n### pr-test-analyzer: 5 findings (0 critical, 0 high, 1 medium, 4 low)\n\n1. **MEDIUM** the planted `__proto__` profile case passed for the wrong reason. **Fixed:** built on a valid file and asserts `damaged`.\n2. **LOW** no test for a symlinked profile file or the `unreadable` path. **Fixed:** both added.\n3. **LOW** no test for the failed-save cleanup. **Fixed.**\n4. **LOW** no test for the input and list size limits. **Fixed.**\n5. **LOW** no test that the contract's Drive table matches the code. **Fixed.**\n\n### typescript-reviewer: 4 findings (0 critical, 1 high, 0 medium, 3 low)\n\n1. **HIGH** (security): the guard trusts the pane list's tool names. **Fixed** (same as pr-reviewer 2), with a test whose list names `share_file`.\n2. **LOW** a process-wide handler installed at require time. **Fixed:** moved into `main()`, with a test.\n3. **LOW** synchronous git under async functions. Follow-up (same as pr-reviewer 12).\n4. **LOW** `isInside` misread a folder named `..mako`. **Fixed**, with a test.\n\nContract changes in this batch (docs/CONNECTED-APPS.md, announced here as the contract requires): the guard's ceiling; `MAKO_CONNECTOR_LIST_SHA256`; node by absolute path; the list file kept outside every folder the pane can write; deny rules as a second wall; `GitError` and the `unreadable` state from git failures; an optional test-only `executor` on `loadProfile` and `saveProfile`.\n\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+  },
+  {
+   "id": 7968496629,
+   "user": {
+    "login": "ABlueAgent"
+   },
+   "created_at": "2026-12-22T21:32:59Z",
+   "body": "## Independent review (Opus), run 2\n\nRun 2 by `pr-reviewer` (loaded subagent, Claude Opus, read-only) on the delta `dfd8858..f8be291`, with run 1's high and medium findings from every reviewer. Edits before posting: one security finding cut to its title and severity (hard rule 6).\n\n**Previous findings: 13 of 13 fixed or answered** (12 fixed; the rule finding about #699 answered acceptably: no file in common with #699, the TLDR's first 🔴 item covers it, and the merge order is \"#699, then #748\"). None still open.\n\n**New: 4 findings (0 critical, 0 high, 1 medium, 3 low)**\n\n1. **MEDIUM** `docs/decisions/OSS-connector-guard.md`: neither verdict quotes Blue or carries the builder's-default mark. **Fixed** (`d836311`): both are \"FORK, 🤖 builder's default (D-090)\", with Blue's words naming ccmcp quoted from his PR #699 comment of 2026-12-22.\n2. **LOW** (security): where the guard reads the pane id and fingerprint. **Fixed:** they are now hook-command arguments in the pane's own `--settings`, not environment variables; the guard reads no environment at all (a test checks).\n3. **LOW** `app/connector-profiles.js`: \"not a git repository\" is matched in English. **Fixed:** git runs with `LC_ALL=C` and `LANGUAGE=C`.\n4. **LOW** `docs/CONNECTED-APPS.md`: the deny-rule second wall was described too broadly and its input wasn't given. **Fixed:** `neverToolDenyRules()` is exported and named in the contract, which now says it covers only the never-allowed tools.\n\nContract changes in this batch (announced here, as docs/CONNECTED-APPS.md requires): the guard takes exactly three arguments (list file, pane id, sha256), replacing `MAKO_PANE_ID` and `MAKO_CONNECTOR_LIST_SHA256`; `policy.neverToolDenyRules()`.\n\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+  },
+  {
+   "id": 7968615520,
+   "user": {
+    "login": "ABlueAgent"
+   },
+   "created_at": "2026-12-22T21:36:58Z",
+   "body": "## Independent review (Opus), run 3, and final security check 1 of 2\n\nRun 3 by `pr-reviewer` on the delta `f8be291..d836311`, with run 2's findings; the final security check by `security-reviewer` over the whole diff at `d836311` (AGENTS.md \"How work flows\" step 3, D-156). Both loaded subagents, Claude Opus, read-only. Edits before posting: security findings cut to title and severity (hard rule 6).\n\n### pr-reviewer run 3: 3 findings (0 critical, 0 high, 1 medium, 2 low)\n\nPrevious findings: 4 of 4 fixed.\n\n1. **MEDIUM** (security): Node's own environment variables and the hook process. **Fixed in the contract** (`753093e`): S96 clears `NODE_OPTIONS` and `NODE_PATH` in the pane's own `--settings` and checks on the installed Claude Code whether a worktree settings file's `env` reaches hooks at all (not verified here).\n2. **LOW** stale `MAKO_PANE_ID` wording in the guard test header. **Fixed.**\n3. **LOW** no test for git's C locale. **Fixed:** the source test checks it.\n\n### Final security check 1: 2 findings (0 critical, 1 high, 0 medium, 1 low)\n\n1. **HIGH** (security): log cleaning on untrimmed input. **Fixed** (`753093e`), with a test: crafted titles and tool names of about 900 KB are answered at once.\n2. **LOW** (security): draft-tool arguments are not a closed set. Follow-up, as in run 1 (needs the confirmed argument names).\n\nThe PR stays a draft; the second (last) final security check runs on `753093e` with run 4.\n\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+  },
+  {
+   "id": 7968662379,
+   "user": {
+    "login": "ABlueAgent"
+   },
+   "created_at": "2026-12-22T21:38:33Z",
+   "body": "## Independent review (Opus), run 4, and final security check 2 of 2\n\nRun 4 by `pr-reviewer` on the delta `d836311..753093e`, with run 3's and the first final security check's findings; the second final security check by `security-reviewer` over the whole diff at `753093e`. Both loaded subagents, Claude Opus, read-only. Edits before posting: the security finding is cut to its title and severity (hard rule 6).\n\n### pr-reviewer run 4: no findings\n\nPrevious findings: 4 of 4 fixed (the Node environment variables in the contract, the stale test wording, the locale test, and the log-cleaning fix with its 900 KB test).\n\n### Final security check 2: 1 finding (0 critical, 0 high, 0 medium, 1 low)\n\n1. **LOW** (security): the draft tool's other arguments are not a closed list. Not open for this PR (LOW); filed as #749, to do once the Drive argument names are confirmed on Blue's PC and before S96 wires the guard.\n\nNo high or medium is open on head `753093e`, so the final security check passes on this head.\n\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+  },
+  {
+   "id": 7969200002,
+   "user": {
+    "login": "chatgpt-codex-connector[bot]"
+   },
+   "created_at": "2026-12-22T21:56:55Z",
+   "body": "<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {\"code_review\":{\"commit_sha\":\"753093edecdca5eda1d1be241e36cd6ebb17a3af\",\"has_any_findings\":false,\"has_unresolved_findings\":false,\"status\":\"completed\"},\"security_review\":{\"commit_sha\":null,\"has_any_findings\":null,\"has_unresolved_findings\":null,\"status\":null}} -->\n\n<details>\n<summary><strong>Codex Review Summary</strong>: ✅ Completed</summary>\n\nThis comment shows the latest Codex review activity on this pull request.\n\n| Review | Status | Commit | Review trigger |\n| --- | --- | --- | --- |\n| 📝 **Code Review** | ✅ **Completed** <relative-time datetime=\"2026-12-22T21:58:24.470694Z\">2026-12-22T21:58:24.470694Z</relative-time> | `753093e` | Draft marked ready |\n\n\n\n<details> <summary>ℹ️ About Codex in GitHub</summary>\n<br/>\n\n[Your team has set up Codex to review pull requests in this repo](https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you\n- Open a pull request for review\n- Mark a draft as ready\n- Comment \"at-codex review\" or \"at-codex security review\".\n\nCodex reacts with 👀 while any review is running, comments if it has suggestions, and reacts with 👍 once all reviews finish with no findings.\n\n</details>\n\n</details>"
+  }
+ ],
+ "reviews": [
+  {
+   "id": 6471711296,
+   "user": {
+    "login": "ABlueAI"
+   },
+   "submitted_at": "2026-12-23T01:36:27Z",
+   "body": "",
+   "state": "APPROVED"
+  }
+ ],
+ "reviewComments": [],
+ "reactions": [
+  {
+   "user": {
+    "login": "chatgpt-codex-connector[bot]"
+   },
+   "content": "+1",
+   "created_at": "2026-12-22T21:58:28Z"
+  }
+ ]
+}
