@@ -2147,8 +2147,9 @@ function brainRefresh(opts) {
   if (!(opts && opts.force) && !brainStageOnScreen()) { brainStageStale = true; return; }
   if (brainRefreshFrame !== null) { clearTimeout(brainRefreshFrame); brainRefreshFrame = null; }
   brainStageStale = false;
-  try { brainStage.update(brainInputs()); if (brainMapView) brainMapView.refreshTasks(); }
+  try { brainStage.update(brainInputs()); }
   catch { appendLog('[brain] REFUSED: the stage could not update (update-failed)\n'); }
+  if (brainMapView) brainMapView.refreshTasks(); // names its own fault
 }
 function brainRefreshSoon() {
   if (!brainStage) return;
@@ -2620,6 +2621,7 @@ function startBrainMap() {
     rings: window.ccBrainMapTasks,
     getTasks: () => brainStage.state().tasks,
     onKnows: (e) => brainStage.sharkClicked(e),
+    panel: brainStage.knowsHost,
     // The stage is taller while the map is open, and the shark's canvas follows its box.
     onChange: () => {
       if (sharkRenderer && brainTabShowing()) sharkRenderer.resize();

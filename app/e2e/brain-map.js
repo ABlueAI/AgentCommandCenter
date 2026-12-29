@@ -559,6 +559,12 @@ async function tab(ctx) {
   await m.page.click('#makoMapKnows');
   ctx.check('"What Mako knows" opens in one click from the map', await knowsShown() && await open());
   await m.page.click('#makoMapKnows'); ctx.check('and the same click closes it', !(await knowsShown()));
+  // By the keyboard: the Mako button lies hidden under the map, so the keyboard goes back to the map's own button.
+  await page(() => document.getElementById('makoMapKnows').focus()); await m.page.keyboard.press('Enter');
+  await m.page.waitForSelector('#makoKnows button[aria-label^="Close"]');
+  await page(() => document.querySelector('#makoKnows button[aria-label^="Close"]').focus()); await m.page.keyboard.press('Enter'); await k.pause(200);
+  const at1 = () => page(() => (document.activeElement ? document.activeElement.id || document.activeElement.tagName : 'none'));
+  ctx.check('closed from the keyboard: the keyboard is back on the map\'s button, and the map is still open', !(await knowsShown()) && await open() && (await at1()) === 'makoMapKnows', await at1());
 
   // ---- zoomed in: another size, another tab
   await k.hit('slot:head'); await k.settled(); await k.pause(1200); await k.shot('tab-3-project.png');

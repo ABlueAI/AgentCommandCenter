@@ -9,6 +9,7 @@
 //     load()    -> the map module ({ mountBrainMap }), loaded the first time only
 //     api       Mako's guarded calls: { data, save, file, addFolder, relink }
 //     onKnows   the "What Mako knows" button's click: still one click away
+//     panel     that panel's box: closed from the keyboard, it gives the keyboard back to that button
 //     onUnsaved a last change was not saved, known only after the map closed (app.js says it)
 //     onChange  the map opened or closed (app.js stops or wakes the shark under it)
 //     getTasks  -> brain-stage.js's tasks; rings: brain-map-tasks.js
@@ -134,6 +135,11 @@
     });
     back.addEventListener('click', () => close());
     knows.addEventListener('click', (e) => d.onKnows(e));
+    // Whatever closes the panel, the keyboard would be nowhere: its own button lies hidden under the map.
+    new win.MutationObserver(() => {
+      const at = doc.activeElement;
+      if (shown && d.panel.hidden && (!at || at === doc.body || d.panel.contains(at))) knows.focus({ preventScroll: true });
+    }).observe(d.panel, { attributes: true, attributeFilter: ['hidden'] });
 
     // The live tasks as rings, again whenever the tasks or the map's projects changed. They show as
     // soon as there are some; after that the map's own View > Tasks switch is Blue's.
