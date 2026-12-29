@@ -38,7 +38,7 @@
   // Kept equal to app/composer/contracts.js (brain-conversation.test.js checks both lists), so a
   // new record kind or pane state can't reach the brain tab unread.
   const CONTRACT_VERSION = 1;
-  const EVENT_KINDS = Object.freeze(['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume', 'drop']);
+  const EVENT_KINDS = Object.freeze(['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume', 'drop', 'waiting']);
   const PANE_STATES = Object.freeze(['starting', 'working', 'needs_you', 'turn_ended', 'paused', 'stalled', 'waiting_for_reset', 'gone']);
   const EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
   const MAX_LANES = 8;
@@ -140,6 +140,14 @@
       case 'drop':
         if (!isId(e.task_id) || !isId(e.lane_id)) return null;
         return Object.assign(base, { type: 'line', text: `You dropped ${e.lane_id} of ${e.task_id}` });
+      case 'waiting': {
+        if (!isId(e.task_id) || !isId(e.lane_id) || !Array.isArray(e.after) || !e.after.length || !e.after.every(isId)) return null;
+        const lane = `${e.lane_id} of ${e.task_id}`;
+        const on = str(e.after.join(', '), 300);
+        if (e.state === 'waiting') return Object.assign(base, { type: 'line', text: `${lane} starts after ${on}` });
+        if (e.state === 'lost') return Object.assign(base, { type: 'line', text: `${lane} never started: it was to start after ${on}, and Mako stopped first. Mako no longer has its plan, so ask for it again.` });
+        return null;
+      }
       default:
         return null;
     }

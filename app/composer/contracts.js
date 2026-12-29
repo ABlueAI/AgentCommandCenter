@@ -373,7 +373,7 @@ function parseReceiptMessage(message) {
 // The event log (V5): one JSON object per line (JSON Lines), append only, written before the side
 // effect it records (intent first). S76 writes and reads it; this is the record format.
 
-const EVENT_KINDS = ['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume', 'drop'];
+const EVENT_KINDS = ['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume', 'drop', 'waiting'];
 // The eight tool names, in the spec's order; TOOLS below must list exactly these (tested).
 const TOOL_NAME_LIST = ['propose_plan', 'start_pane', 'send_brief', 'read_status', 'wait', 'interrupt', 'pause_all', 'read_receipt'];
 const EventBase = {
@@ -441,6 +441,9 @@ const EventRecord = z.discriminatedUnion('kind', [
   // S76: Blue dropped a task from the "this was running when Mako stopped" card. It names the task
   // and lane, not a pane, because a task that never started has no pane.
   z.strictObject({ ...EventBase, kind: z.literal('drop'), task_id: Id, lane_id: Id, by: z.literal('blue') }),
+  // S80, V14 item 5 (waiting-lanes.js): a lane of a running plan waits for others, so it has no start
+  // yet. `lost`: Mako stopped before it could start, written once at the next start-up.
+  z.strictObject({ ...EventBase, kind: z.literal('waiting'), state: z.enum(['waiting', 'lost']), task_id: Id, lane_id: Id, after: z.array(Id).min(1).max(MAX_LANES) }),
 ]);
 
 // ---------------------------------------------------------------------------------------------
