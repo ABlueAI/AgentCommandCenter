@@ -806,6 +806,42 @@ process.stdout.write('\nThe stage view: hide the shark, keep its stars and glow,
   assert(logs4.some((l) => /stored shark view not recognised; showing the shark/.test(l)), 'a bad saved value is logged');
 }
 
+process.stdout.write('\nS81 absorb: which finished tasks leave the stage, and when\n');
+{
+  const host = new Node('div');
+  let clock = NOW;
+  const stage = B.createBrainStage({ doc, host, log: () => {}, now: () => clock, inFocus: F, absorb: require('./brain-absorb.js'), readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {} });
+  const ids = () => stage.state().tasks.map((t) => t.id).sort();
+  const flown = () => stage.state().activity.filter((a) => /into the shark/.test(a.word)).length;
+  const nodeOf = (id) => host.all((n) => n.attrs['data-task'] === id && n.className.split(' ').includes('mk-node'))[0];
+  const two = [pane('a1', 'turn ended'), pane('a2', 'working')];
+  stage.update(two);
+  nodeOf('a1').click();
+  stage.setDone(new Map([['a1', { number: 5, state: 'MERGED', readAt: NOW }]]));
+  stage.update(two);
+  eq([ids(), flown()], [['a1', 'a2'], 0], 'the task whose card is open stays');
+  nodeOf('a2').click();
+  byId(host, 'makoStagePause').click();
+  stage.update(two);
+  eq([ids(), flown()], [['a1', 'a2'], 0], 'a paused view lets nothing leave');
+  byId(host, 'makoStagePause').click();
+  stage.update(two);
+  eq([ids(), flown()], [['a2'], 1], 'with the card left and the view running, it goes, and Activity says so');
+  stage.update(two);
+  eq([ids(), flown()], [['a2'], 1], 'once');
+  // A follow-up in the same folder, noted while the tab is hidden: the old reading no longer counts.
+  clock += MIN; stage.noteActivity([pane('a1', 'working'), pane('a2', 'working')]);
+  clock += MIN; stage.update(two);
+  eq([ids(), flown()], [['a1', 'a2'], 1], 'it worked again and its turn ended: an answer from before that never takes it');
+  stage.setDone(new Map([['a1', { number: 5, state: 'MERGED', readAt: clock }]]));
+  stage.update(two);
+  eq([ids(), flown()], [['a2'], 2], 'a reading since then does');
+  const many = Array.from({ length: 12 }, (_, i) => pane(`m${i}`, 'turn ended'));
+  stage.setDone(new Map([['m3', { number: 6, state: 'CLOSED', readAt: clock }]]));
+  stage.update(many);
+  eq([ids().length, ids().includes('m3'), flown()], [11, false, 3], 'a task folded into a group leaves it too');
+}
+
 process.stdout.write('\nS81 node marks: setMarks shows the Composer log\'s words on nodes (V4a, V4d)\n');
 {
   const host = new Node('div');

@@ -859,6 +859,7 @@
       // S18: the Activity list's entries (activityChanges), and what was last noted of each pane (null
       // until the first note). Its own record, not the stage's: it runs while the tab is hidden too.
       activity: [], noted: null, activityOpen: false,
+      done: new Map(), absorbed: new Set(), quietSince: new Map(), // S81 absorb: the finished PRs with their note (setDone), the tasks off the stage for it, and since when each quiet pane has been quiet
       // S18: Peek (drawPeek): the task it shows, its last read, its log-once flag, and "show the newest line".
       peekId: null, peekAt: null, peekLogged: false, peekPin: false,
     };
@@ -1638,7 +1639,7 @@
       if (st.tasks.length && st.tasks.every((x) => x.status === 'unknown')) {
         cards.appendChild(h(doc, 'p', 'mk-meta mk-status-note', 'Pane status isn\'t reporting, so the stage can\'t show who needs you. Check "Claude status" in the control room\'s terminal bar.', { id: 'makoStatusNote' }));
       }
-      const finished = Array.from(st.history.values()).filter((x) => x.state === 'exited');
+      const finished = Array.from(st.history.values()).filter((x) => x.state === 'exited' || st.absorbed.has(x.id));
       if (finished.length) cards.appendChild(h(doc, 'p', 'mk-meta mk-finished-line', `${finished.length} finished: ${finished.slice(-4).map((x) => x.title).join(', ')}`));
       renderRight();
     }
@@ -1667,6 +1668,27 @@
       for (const b of built) { open.add(b.id); st.noted.set(b.id, { state: b.state, word: b.word, title: b.title, at: t }); }
       // A closed pane needs no memory: it was listed as closed, and if it comes back it is new.
       for (const id of st.noted.keys()) if (!open.has(id)) st.noted.delete(id);
+      // S81 absorb: when each pane went quiet, noted while the tab is hidden or paused too.
+      for (const b of built) if (!d.absorb || !d.absorb.quiet(b)) st.quietSince.delete(b.id); else if (!st.quietSince.has(b.id)) st.quietSince.set(b.id, t);
+      for (const id of st.quietSince.keys()) if (!open.has(id)) st.quietSince.delete(id);
+    }
+
+    // S81 (V8, absorb): brain-absorb.js decides which tasks leave the stage and draws the flight.
+    // They stay in the history, so Ctrl+F finds them. Runs before the redraw: the flight starts from
+    // where the task's node still stands (a task folded into a group just leaves its group).
+    function absorbInto(built, t) {
+      const A = d.absorb;
+      if (!A) return;
+      for (const b of built) {
+        if (!A.absorbs(b, st.done, st.focusId, st.quietSince.get(b.id))) { st.absorbed.delete(b.id); continue; }
+        if (st.absorbed.has(b.id)) continue;
+        st.absorbed.add(b.id);
+        st.activity.push({ at: t, id: b.id, title: b.title, word: A.absorbedWord(st.done.get(b.id)) });
+        const node = field.querySelector(`.mk-node[data-task="${b.id.replace(/[^A-Za-z0-9_-]/g, '')}"]`);
+        if (node) A.fly({ doc, field, node, reduced: typeof d.reducedMotion === 'function' && d.reducedMotion() === true });
+      }
+      const open = new Set(built.map((b) => b.id));
+      for (const id of st.absorbed) if (!open.has(id)) st.absorbed.delete(id);
     }
 
     function update(inputs) {
@@ -1678,7 +1700,8 @@
       const liveIds = new Set(built.map((b) => b.id));
       for (const [id, old] of st.history) if (!liveIds.has(id) && old.state !== 'exited') st.history.set(id, Object.assign({}, old, { state: 'exited', word: 'Closed' }));
       if (st.paused) return false;
-      st.tasks = built.filter((b) => b.state !== 'exited');
+      absorbInto(built, t);
+      st.tasks = built.filter((b) => b.state !== 'exited' && !st.absorbed.has(b.id));
       st.updatedAt = t;
       // An active find is searched again on every read; when its matches change (a pane that
       // prints the word was read after Blue typed it), the find line says so too (#876).
@@ -1838,6 +1861,8 @@
         return valid;
       },
       noteActivity,
+      // S81 absorb: Map(pane id -> { number, state }), the finished PRs whose vault note main found.
+      setDone: (done) => { st.done = done instanceof Map ? done : new Map(); },
       state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null, right: st.right, activity: st.activity.map((a) => Object.assign({}, a)) }),
       root, sharkHost, convoLogHost, knowsHost, sharkClicked,
     };
