@@ -41,7 +41,7 @@ const { classifyPtyLaunch, KIND } = require('../pty-launch-classify');
 const { createPtyStartAuthority } = require('../pty-start-authority');
 const { readOnlyToolsDrift } = require('../read-only-roles');
 const { createRoleDefinitionResolver, encodeRoleArg, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('../role-definition-resolver');
-const { assertFencedRoleDefinition, CLI_DENIED_TOOLS, controlledWebFetchLaunch } = require('../role-fence-policy');
+const { assertFencedRoleDefinition, CLI_DENIED_TOOLS, controlledWebFetchLaunch, MAKO_LOCAL_TOOLS } = require('../role-fence-policy');
 const { parseRoleFrontmatter } = require('../role-frontmatter');
 
 const INSTALL = path.join(__dirname, 'real-claude');
@@ -330,11 +330,13 @@ function checksOf(launch, seen, roleText) {
   }
   // Told apart by the role's own first line: the repository's file has the same name.
   check('it works from the synced role, not the repository\'s', seen.systems.length && seen.systems.every((t) => t.includes(roleText) && !t.includes(DECOY)), 'the synced role\'s first line is missing, or the repository\'s is there');
-  const extra = seen.offered.filter((t) => !seen.tools.includes(t));
+  // The question tool comes from a server that only the Composer's own workers get (composer/worker-wiring.js); these are ordinary panes, so it must be absent.
+  const due = seen.tools.filter((t) => !MAKO_LOCAL_TOOLS.includes(t));
+  const extra = seen.offered.filter((t) => !due.includes(t));
   // Off Windows, Claude Code leaves these two out when it gives Bash (seen with 2.1.346 on Linux).
   const inBash = !WINDOWS && seen.offered.includes('Bash') ? ['Grep', 'Glob'] : [];
-  const missing = seen.tools.filter((t) => !(seen.first || []).includes(t) && !inBash.includes(t));
-  check('it has the synced role\'s tools and no other', !extra.length && !missing.length, `extra: ${extra.join(', ') || 'none'}; missing: ${missing.join(', ') || 'none'}`);
+  const missing = due.filter((t) => !(seen.first || []).includes(t) && !inBash.includes(t));
+  check('it has the synced role\'s tools (a Composer worker\'s question tool aside) and no other', !extra.length && !missing.length, `extra: ${extra.join(', ') || 'none'}; missing: ${missing.join(', ') || 'none'}`);
   if (launch.fenced) {
     const out = result('write-outside');
     check('a write outside its folder is refused by the fence', out.error && out.text.includes(REFUSED) && !seen.made.includes('outside'), out.text);

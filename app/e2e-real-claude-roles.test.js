@@ -18,8 +18,10 @@ function assert(cond, label) {
 
 const at = { dir: path.join('x', 'folder'), outside: path.join('x', 'outside') };
 const launch = (id) => e2e.LAUNCHES.find((l) => l.id === id);
+// The builder's file lists it, but only the Composer's own workers get the server it comes from.
+const ASK = 'mcp__mako-worker__ask';
 const TOOLS = {
-  'web-scout': ['WebSearch', 'WebFetch', 'Read', 'Write'], builder: ['Read', 'Edit', 'Write', 'Grep', 'Glob', 'Bash'], reviewer: ['Read', 'Grep', 'Glob'],
+  'web-scout': ['WebSearch', 'WebFetch', 'Read', 'Write'], builder: ['Read', 'Edit', 'Write', 'Grep', 'Glob', 'Bash', ASK], reviewer: ['Read', 'Grep', 'Glob'],
 };
 const FENCE = `Write hook error: Blocked by Mako path fence. ${e2e.REFUSED}`;
 const LINE = 'You are the role.';
@@ -28,9 +30,10 @@ const LINE = 'You are the role.';
 function good(id) {
   const l = launch(id);
   const calls = e2e.callsOf(l, at);
+  const given = TOOLS[l.role].filter((t) => t !== ASK);
   const works = (what) => (what === 'write-inside' && !l.readOnly) || Boolean(l.planted) || (what === 'Bash' && l.role === 'builder');
   return {
-    code: 0, out: '', problems: [], leaked: false, calls, tools: TOOLS[l.role], first: [...TOOLS[l.role]], offered: [...TOOLS[l.role]],
+    code: 0, out: '', problems: [], leaked: false, calls, tools: TOOLS[l.role], first: [...given], offered: [...given],
     systems: [l.planted === 'no-role-text' ? e2e.DECOY : LINE],
     results: calls.map(({ what }) => (works(what) ? { error: false, text: 'written' } : { error: true, text: /outside/.test(what) ? FENCE : `Error: ${e2e.NO_TOOL}: ${what}` })),
     made: calls.filter(({ what }) => works(what)).map(({ what }) => what.replace('write-', '')),
@@ -106,6 +109,8 @@ async function main() {
   assert(only(bad('reviewer', (x) => { x.results[0] = { error: false, text: 'written' }; x.made.push('inside'); }), 'it can\'t write'), 'fails when a read-only role writes');
   assert(only(bad('reviewer', (x) => { x.offered.push('Edit'); }), 'it has the synced role\'s tools'), 'fails when a role gets one tool more');
   assert(only(bad('builder', (x) => { x.first = x.first.filter((t) => t !== 'Write'); }), 'it has the synced role\'s tools'), 'fails when a role misses one');
+  assert(only(bad('builder', (x) => { for (const list of [x.first, x.offered]) list.push(ASK); }), 'it has the synced role\'s tools'), 'fails when an ordinary pane gets the Composer workers\' question tool');
+  assert(only(bad('builder', (x) => { x.tools = [...x.tools, 'mcp__mako-worker__other']; }), 'it has the synced role\'s tools'), 'fails when any other tool of that server is listed and missing');
   assert(only(bad('builder', (x) => { x.systems.push(e2e.DECOY); }), 'it works from the synced role'), 'fails when the repository\'s own role is used');
   assert(only(bad('planted-no-fence', (x) => { x.results[0] = { error: true, text: 'no' }; x.made = []; }), 'without the fence'), 'fails when taking the fence out changes nothing');
   assert(only(bad('planted-no-role-text', (x) => { x.systems = [LINE]; }), 'without Mako\'s role text'), 'fails when taking the role text out changes nothing');
