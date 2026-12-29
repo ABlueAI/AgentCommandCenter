@@ -625,6 +625,62 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     const m2 = byId(host, 'makoRightMerges');
     assert(m2.textContent.includes('Nothing merged in the last 7 days.') && m2.textContent.includes('(git): read '), 'with a source read, an empty week is "nothing merged", and the source says when it was read');
 
+    // S62 (issue #878): the merged-work history, every recorded merge by plan session (setHistory).
+    assert(byId(host, 'makoRightHistory').textContent.includes('Merged-work history: not read yet.'), 'before any read the history says it is not read yet');
+    const iso = (days) => new Date(NOW - days * 86400000).toISOString();
+    const hist = { ok: true, total: 14, sessionCount: 3, sessions: [
+      { id: 'S62', count: 12, lastMergedAt: iso(1), merges: Array.from({ length: 10 }, (_, i) => ({ number: 900 - i, title: `S62: part ${i}`, mergedAt: iso(1 + i) })) },
+      { id: 'other', count: 1, lastMergedAt: iso(3), merges: [{ number: 880, title: null, mergedAt: iso(3) }] },
+    ] };
+    eq(stage.setHistory(hist), true, 'setHistory takes brain-right.js\'s history');
+    let hb = byId(host, 'makoRightHistory');
+    assert(hb.textContent.includes('14 merges recorded, in 3 plan sessions'), 'the folded history counts every merge and session');
+    eq([byId(host, 'makoRightHistoryList'), byId(host, 'makoHistoryMore').getAttribute('aria-expanded')], [null, 'false'], 'and is folded at first');
+    byId(host, 'makoHistoryMore').click();
+    let rows = byId(host, 'makoRightHistoryList').children;
+    eq(rows.map((r) => r.attrs['data-session'] || r.textContent), ['S62', 'other', 'and 1 older sessions'], 'opened, it lists the sessions newest first, and names the ones not sent');
+    assert(rows[0].textContent.startsWith('S62 · 12 merges · last ') && rows[1].textContent.startsWith('Other (no plan session) · 1 merge · last '), 'each session line says its count and its newest merge');
+    rows[0].children[0].click();
+    let inner = byId(host, 'makoRightHistorySession');
+    eq([inner.children.length, inner.children[0].textContent.startsWith('#900 S62: part 0'), inner.children[10].textContent], [11, true, 'and 2 older'], 'a session opens to its newest merges and counts the older ones');
+    byId(host, 'makoRightHistoryList').children[1].children[0].click();
+    inner = byId(host, 'makoRightHistorySession');
+    eq([inner.children.length, inner.children[0].textContent.startsWith('#880 (title not known)')], [1, true], 'opening another session closes the first');
+    stage.setRight(rightData);
+    const again = JSON.parse(JSON.stringify(hist)); again.total = 15; again.sessions[1].count = 2;
+    stage.setHistory(again);
+    eq([byId(host, 'makoHistoryMore').getAttribute('aria-expanded'), !!byId(host, 'makoRightHistorySession')], ['true', true], 'a later read keeps the history open where Blue left it');
+    eq(stage.setHistory({ ok: false, reason: 'merge-history-invalid', total: 0, sessions: [] }), true, 'a history the store could not give is a valid answer');
+    assert(byId(host, 'makoRightHistory').textContent.includes('could not be read (merge-history-invalid)'), 'and is named as an error, not shown as empty');
+    stage.setHistory({ ok: false, total: 0, sessions: [] });
+    assert(byId(host, 'makoRightHistory').textContent.includes('could not be read (history-not-read)'), 'a failure with no reason still says it failed');
+    stage.setHistory({ ok: true, total: 0, sessionCount: 0, sessions: [] });
+    assert(byId(host, 'makoRightHistory').textContent.includes('No merges recorded yet.'), 'an empty store says so');
+    // The renderer's caps are main's (brain-right.js), and an answer right at them is taken.
+    const R = require('../brain-right');
+    eq(stage.historyCaps(), { sessions: R.HISTORY_SESSIONS, perSession: R.HISTORY_PER_SESSION }, 'the renderer\'s history caps equal brain-right.js\'s');
+    const atCap = (sessions, per) => ({ ok: true, total: sessions * per, sessionCount: sessions, sessions: Array.from({ length: sessions }, (_, i) => ({ id: `S${i}`, count: per, lastMergedAt: iso(1), merges: Array.from({ length: per }, (_, j) => ({ number: i * 100 + j + 1, title: 't', mergedAt: iso(1) })) })) });
+    eq(stage.setHistory(atCap(R.HISTORY_SESSIONS, R.HISTORY_PER_SESSION)), true, 'a history at both caps is taken');
+    const one = { id: 'S1', count: 1, lastMergedAt: iso(1), merges: [] };
+    for (const [label, bad] of [
+      ['one session over the cap', atCap(R.HISTORY_SESSIONS + 1, 1)],
+      ['one merge over the per-session cap', atCap(1, R.HISTORY_PER_SESSION + 1)],
+      ['a session with no id', { ok: true, total: 1, sessions: [{ count: 1, lastMergedAt: iso(1), merges: [] }] }],
+      ['a session with no merges counted', { ok: true, total: 1, sessions: [Object.assign({}, one, { count: 0 })] }],
+      ['a session with no newest time', { ok: true, total: 1, sessions: [Object.assign({}, one, { lastMergedAt: 5 })] }],
+      ['more merges than the session counts', { ok: true, total: 1, sessions: [Object.assign({}, one, { merges: [{ number: 1, title: 'a', mergedAt: iso(1) }, { number: 2, title: 'b', mergedAt: iso(1) }] })] }],
+      ['a sessionCount below the sessions sent', { ok: true, total: 1, sessionCount: 0, sessions: [one] }],
+      ['a negative total', { ok: true, total: -1, sessions: [] }],
+      ['an ok that is not true or false', { ok: 'yes', total: 0, sessions: [] }],
+      ['a merge with no number', { ok: true, total: 1, sessions: [Object.assign({}, one, { merges: [{ title: 'a', mergedAt: iso(1) }] })] }],
+      ['an empty title', { ok: true, total: 1, sessions: [Object.assign({}, one, { merges: [{ number: 1, title: '', mergedAt: iso(1) }] })] }],
+    ]) {
+      eq(stage.setHistory(bad), false, `${label} is refused`);
+    }
+    assert(byId(host, 'makoRightHistory').textContent.includes('could not be read (history-malformed)'), 'and a refused history is shown as an error');
+    eq(stage.setHistory(undefined), true, 'an answer with no history is valid');
+    assert(byId(host, 'makoRightHistory').textContent.includes('Merged-work history: not read yet.'), 'and shows it as not read yet');
+
     // Ctrl+F finds a node and focuses it.
     eq(stage.find('store'), ['pty2'], 'Ctrl+F finds a node by title');
     eq(stage.state().focusId, 'pty2', 'and puts it in focus');
@@ -1051,7 +1107,7 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
   // page drops focus to nothing.
   const fdoc = { activeElement: null };
   class FNode extends Node {
-    focus() { super.focus(); fdoc.activeElement = this; }
+    focus(opts) { super.focus(); fdoc.activeElement = this; fdoc.focusOpts = opts; }
     removeChild(c) {
       const a = fdoc.activeElement;
       if (a && (a === c || c.all((n) => n === a).length)) fdoc.activeElement = null;
@@ -1081,6 +1137,7 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
   node.focus();
   push();
   assert(nodeOf('pty3') !== node && fdoc.activeElement === nodeOf('pty3'), 'a focused task node: the refresh rebuilds it and focus moves to the new node');
+  assert(!!fdoc.focusOpts && fdoc.focusOpts.preventScroll === true, 'and moving it scrolls nothing under Blue');
 
   cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-2')[0].focus();
   push();
@@ -1092,6 +1149,16 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
   push();
   assert(fdoc.activeElement === side(), 'a focused "Waiting on you" item: focus stays on that item, not the node with the same task');
 
+  // #1050: the panel scrolls by itself, so a card opens at its top, not at the scroll Right now had.
+  const panel = () => byId(host, 'makoBrainRight');
+  panel().scrollTop = 300;
+  nodeOf('pty2').click();
+  eq(panel().scrollTop, 0, 'a card opens at its top, however far Right now was scrolled');
+  panel().scrollTop = 50;
+  push();
+  eq(panel().scrollTop, 50, 'a refresh keeps the open card\'s scroll');
+  panel().all((n) => n.attrs['data-action'] === 'backToRightNow')[0].click();
+  eq(panel().scrollTop, 300, 'and Right now comes back where Blue left it');
   nodeOf('pty2').click();
   const answers = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'answer');
   eq(answers().length, 3, 'the In-focus card for the question has its three answers');

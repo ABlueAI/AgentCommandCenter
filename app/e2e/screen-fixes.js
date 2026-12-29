@@ -13,6 +13,9 @@
 //                                commit alone, and the one plain line saying GitHub could not be read;
 //   4. four-4-crew-task.png      a crew's Builder pane, whose stub `claude` prints the opening message
 //                                it was started with: the crew's task.
+// And the shark after the merged-work history was read (#1050): seven-history-open.png and
+// seven-history-closed.png, each after a real click on the shark's body.
+//
 // And the brain tab's stage view (Blue, 2026-12-23: "i need the ability to hid the shark"), picked in
 // the brain tab's own top bar, one picture of each choice:
 //   5. five-shark.png, five-glow.png, five-stars.png  the shark with its stars and glow, the stars and
@@ -99,6 +102,14 @@ const SCENARIO = {
         { role: 'plain', cli: 'claude', name: 'Plain', task: 'A plain pane task' },
       ] }] });
     ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo, vaultDir: vault, authority: 'medium' });
+    // Item 7's merges: twelve in S62's store (merge-history.json), with numbers no real merge has, so
+    // the brain tab's right panel has a history to open.
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    ctx.writeJson(path.join(ctx.userData(), 'merge-history.json'), { version: 1, records: Array.from({ length: 12 }, (_, i) => {
+      const at = new Date(now.getTime() - (12 - i) * DAY_MS).toISOString();
+      return { repo: 'ABlueAI/AgentCommandCenter', number: 9000101 + i, mergeSha: (i + 1).toString(16).repeat(40), mergedAt: at,
+        title: `S62: a made-up merge ${i + 1}`, branch: `claude/s62-e2e-shark-${i + 1}`, session: 'S62', recordedAt: at };
+    }) });
     // A Builder pane runs the deployed builder role, as on Blue's PC: deploy the roles into the
     // scenario's own profile with scripts/sync-roles.ps1, as cut-check-scenarios.js's page-reader
     // scenario does (Windows only, like item 4).
@@ -316,6 +327,52 @@ const SCENARIO = {
         ctx.check('2: a click on the shark\'s body opens "What Mako knows"', !!again && opened, JSON.stringify(again));
         await m.page.evaluate(() => { document.getElementById('makoKnows').scrollTop = 0; });
         await shot(m, 'four-2-shark-click.png');
+      }
+    }
+    // ---- 7. the merged-work history and the shark (#1050) ----
+    // The way Blue does it: open the history in the right panel, read on to its end with the wheel,
+    // then click the shark, with nothing scrolled back first. Then the same with the history folded.
+    if (drawn) {
+      const closeKnows = async () => {
+        if (await m.page.evaluate(() => document.getElementById('makoKnows').hidden)) return;
+        await m.page.click('#makoShark');
+        await m.waitFor(() => document.getElementById('makoKnows').hidden === true, null, 'the panel to close', STEP_MS);
+      };
+      const where = () => m.page.evaluate(() => {
+        const box = (sel) => { const n = document.querySelector(sel); if (!n) return null; const r = n.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); };
+        const scrolled = [];
+        for (let n = document.querySelector('.mk-shark-canvas'); n; n = n.parentElement) if (n.scrollTop) scrolled.push(`${n.id || n.className} ${Math.round(n.scrollTop)}`);
+        return JSON.stringify({ shark: box('.mk-shark-canvas'), right: box('#makoBrainRight'), scrolled });
+      });
+      await closeKnows();
+      const historyUp = await m.waitFor(() => !!document.getElementById('makoHistoryMore'), null, 'the merged-work history', 60000).then(() => true, () => false);
+      ctx.check('7: the right panel offers the merged-work history', historyUp, await m.page.evaluate(() => (document.getElementById('makoRightHistory') || {}).textContent || 'no history'));
+      for (const state of historyUp ? ['open', 'closed'] : []) {
+        await m.page.click('#makoHistoryMore');
+        if (state === 'open') await m.page.click('#makoRightHistoryList li[data-session="S62"] > button');
+        const shown = await m.page.evaluate(() => !!document.getElementById('makoRightHistorySession'));
+        ctx.check(`7 (history ${state}): it is ${state}`, shown === (state === 'open'));
+        const r = await m.page.evaluate(() => { const b = document.getElementById('makoBrainRight').getBoundingClientRect(); return { x: (b.left + b.right) / 2, y: (Math.max(b.top, 0) + Math.min(b.bottom, innerHeight)) / 2 }; });
+        await m.page.mouse.move(r.x, r.y);
+        // Wheel until the panel (or, before #1050's fix, the page) has settled: a redraw every 5 s can
+        // cut one smooth scroll short, so one wheel isn't enough.
+        for (let i = 0, last = null; i < 8; i += 1) {
+          await m.page.mouse.wheel(0, 5000);
+          await new Promise((done2) => setTimeout(done2, 500));
+          const at = await m.page.evaluate(() => { const b = document.getElementById('makoBrainRight'); return `${Math.round(b.scrollTop)} ${Math.round(b.parentElement.parentElement.scrollTop)} ${b.scrollHeight}`; });
+          if (at === last) break;
+          last = at;
+        }
+        const body = await findBody();
+        ctx.check(`7 (history ${state}): the shark's body is there to click after reading the panel to its end`, !!body, await where());
+        if (!body) continue;
+        const page = await m.page.evaluate(() => { const f = document.querySelector('.mk-brain').parentElement; const r = document.getElementById('makoBrainRight'); return { spill: f.scrollHeight - f.clientHeight, atEnd: r.scrollHeight - r.clientHeight - r.scrollTop <= 2, scrolls: r.scrollHeight > r.clientHeight }; });
+        ctx.check(`7 (history ${state}): the right panel scrolled by itself to its end, and the tab around it has nothing to scroll`, page.scrolls && page.atEnd && page.spill <= 0, JSON.stringify(page));
+        await m.page.mouse.click(body.x, body.y);
+        const opened = await m.waitFor(() => document.getElementById('makoKnows').hidden === false, null, 'the panel', 5000).then(() => true, () => false);
+        ctx.check(`7 (history ${state}): one click on it opens "What Mako knows"`, opened, JSON.stringify(body));
+        await shot(m, `seven-history-${state}.png`);
+        await closeKnows();
       }
     }
     // ---- 5. the stage view: hide the shark ----
