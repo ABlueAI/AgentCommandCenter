@@ -1,0 +1,220 @@
+'use strict';
+
+// S80 part 3 (docs/COMPOSER-V1.md V14, "Metrics"): time per task, tokens per lane, how often Blue had to
+// step in, and how many lanes fell back to the full brain files. Read from the event log's own records
+// (event-log.js readBack), and from nothing else. Nothing shows this yet.
+//
+//   laneMetrics(readBack) -> { ok: true, since, until, tasks, lanes, fallback, steps, gaps, lines }
+//                         or { ok: false, reason, lines } when the log could not be read
+//
+//   tasks     [{ task_id, started_at, last_receipt_at, ms, waiting_lanes, unreadable_lanes, steps }]: `ms` runs from the task's
+//             first start to its last readable receipt, waiting and pauses included; null, with `why`, when it
+//             has none. waiting_lanes: lanes with no readable receipt since their last brief, start or resume; unreadable_lanes: those of them whose report could not be read
+//   lanes     [{ task_id, lane_id, tokens, brain }]: tokens null when unknown (never 0); brain 'slim',
+//             'fallback' or null when no receipt said
+//   fallback  { count, known, lanes }
+//   steps     { total, needs_you, approvals, stalled, no_task }: at least this often. no_task are the ones the
+//             log ties to no task (a refused start names none, so two tasks' same-named lanes, or two lanes
+//             refused for max effort or after a receipt, can count as one, and so can one brief's outside text refused
+//             again after he allowed it). A start no refusal explains (needsHisWord) is one he allowed before Mako
+//             had to ask: once per task, because one "start all" allows every lane and the log doesn't say so;
+//             and not while any refusal is still open, because the same click may answer that one. Some stay open
+//             for good (a held brief, a second refusal of one start, any refusal with no lane after its task's
+//             first yes): then no later early yes is counted, and the same refusal again isn't either. So lanes
+//             that each wait for Blue after a report can count as fewer steps than he took.
+//             stalled is null, unknown, while the log holds none
+//   gaps      what the log could not give, named with its line: [{ kind, line?, reason }]. `reason`, here and
+//             in the refusal above, can quote the log or a path on this PC: `lines` never repeats it
+//
+// Two fields come from work that isn't on `main` yet, so on today's log every lane is "tokens unknown" and
+// no lane says which files it read: `tokens` on a receipt record (the lane's total so far, which the app
+// fills in, never the worker) and `receipt.brain` (V14 item 2). The record format takes neither yet. And
+// nothing writes a stall, a pane's own permission prompt or a long-run warning (V4d) to the log yet, so they
+// can't be counted; `lines` says so.
+
+const MINUTE = 60 * 1000;
+// Refusals that wait for Blue. runtime_mode_escalation_denied is what a Tier 2 or 3 start gets once the
+// Composer has read a receipt. The last two name no lane in their message; the others do.
+const ASKS_BLUE = new Set(['tier_needs_start', 'tier_needs_phrase', 'untrusted_needs_blue', 'model_needs_ask', 'runtime_mode_escalation_denied']);
+const laneKey = (taskId, laneId) => `${taskId}\u0000${laneId}`;
+
+function laneMetrics(readBack) {
+  const rb = readBack || {};
+  if (rb.state !== 'ok' || !Array.isArray(rb.records)) {
+    const reason = rb.state === 'unreadable' && rb.reason ? String(rb.reason) : 'the event log was not read';
+    return { ok: false, reason, lines: ['Metrics: unavailable (the event log could not be read).'] };
+  }
+  const gaps = (Array.isArray(rb.problems) ? rb.problems : []).map((p) => ({ kind: p.kind, ...(p.line ? { line: p.line } : {}), reason: p.reason }));
+  const { tasks, lanes, steps } = fold(rb.records, gaps);
+  const byTask = byTaskId([...lanes.values()]);
+  const taskRows = [...tasks.values()].map((t) => {
+    const mine = byTask.get(t.task_id) || [];
+    const ends = mine.map((l) => l.receiptAt).filter((x) => x !== null);
+    const waiting = mine.filter((l) => l.owes).length;
+    const last = ends.length ? Math.max(...ends) : null;
+    const row = { task_id: t.task_id, started_at: iso(t.startedAt), last_receipt_at: iso(last), ms: null, waiting_lanes: waiting, steps: t.steps,
+      unreadable_lanes: mine.filter((l) => l.owes && l.unreadable).length };
+    if (t.startedAt === null) row.why = 'its start is not in this log';
+    else if (last === null) row.why = mine.some((l) => l.unreadable) ? 'its report could not be read' : 'no receipt yet';
+    else if (last < t.startedAt) row.why = 'the PC\'s clock went back';
+    else row.ms = last - t.startedAt;
+    return row;
+  });
+  const laneRows = [...lanes.values()].map((l) => ({ task_id: l.task_id, lane_id: l.lane_id, tokens: l.tokens, brain: l.brain }));
+  const said = laneRows.filter((l) => l.brain !== null);
+  const fallback = { count: said.filter((l) => l.brain === 'fallback').length, known: said.length, lanes: laneRows.length };
+  const times = rb.records.map((r) => Date.parse(r.at)).filter(Number.isFinite);
+  const out = { ok: true, since: times.length ? iso(times[0]) : null, until: times.length ? iso(times[times.length - 1]) : null, tasks: taskRows, lanes: laneRows, fallback, steps, gaps };
+  return { ...out, lines: toLines(out) };
+}
+// Grouped once: a search per task would take minutes on a big log.
+function byTaskId(lanes) {
+  const out = new Map();
+  for (const l of lanes) { if (!out.has(l.task_id)) out.set(l.task_id, []); out.get(l.task_id).push(l); }
+  return out;
+}
+const iso = (ms) => (ms === null ? null : new Date(ms).toISOString());
+
+// One pass over the records. A receipt, and Blue's question to a worker, name only their pane, so panes are
+// tied to lanes as recovery.js foldTasks does it: a start or resume lets go of the lane's old pane, and the
+// lane's next state record names the new one (pane ids start again each time Mako does).
+function fold(records, gaps) {
+  const tasks = new Map();
+  const lanes = new Map();
+  const byPane = new Map();
+  const steps = { total: 0, needs_you: 0, approvals: 0, stalled: null, no_task: 0 };
+  let asked = []; // refusals Blue has not answered yet: the same one, tried again, asks him once
+  const taskOf = (id) => {
+    if (!tasks.has(id)) tasks.set(id, { task_id: id, startedAt: null, steps: 0, allowed: false });
+    return tasks.get(id);
+  };
+  const laneOf = (taskId, laneId) => {
+    const key = laneKey(taskId, laneId);
+    if (!lanes.has(key)) lanes.set(key, { task_id: taskId, lane_id: laneId, pane: null, oldPane: null, receiptAt: null, owes: true, unreadable: false, lastReceipt: null, tokens: null, brain: null, lastStep: null });
+    return lanes.get(key);
+  };
+  const step = (kind, taskId) => {
+    steps.total += 1;
+    steps[kind] = (steps[kind] || 0) + 1;
+    if (taskId) taskOf(taskId).steps += 1; else steps.no_task += 1;
+  };
+  // A lane is tied to one pane at most, its own `pane`, unless another lane has taken that pane since.
+  const drop = (lane) => { if (byPane.get(lane.pane) === lane) byPane.delete(lane.pane); };
+
+  for (const r of records) {
+    const at = Date.parse(r.at);
+    if (r.kind === 'intent') {
+      const lane = laneOf(r.task_id, r.lane_id);
+      const task = taskOf(r.task_id);
+      if (r.action !== 'interrupt') { // new work: its next report and its next question are new ones
+        lane.lastReceipt = null;
+        lane.lastStep = null;
+        lane.owes = true;
+        lane.unreadable = false;
+        const before = asked.length;
+        // A refused start names no task. So that another task's start doesn't use up its answer, a start answers
+        // one such refusal at most, and only as its own task's first yes.
+        let used = task.allowed;
+        asked = asked.filter((a) => {
+          if (!answers(r, lane, a)) return true;
+          if (a.lane) return false;
+          const keep = used;
+          used = true;
+          return keep;
+        });
+        // The same yes can cover the task's other lanes, and a start that failed and is tried again.
+        if (r.action === 'start' && needsHisWord(r)) {
+          if (!task.allowed && before === 0) step('approvals', r.task_id);
+          task.allowed = true;
+        }
+      }
+      if (r.action === 'start' && task.startedAt === null) task.startedAt = at;
+      if (r.action === 'start' || r.action === 'resume') {
+        drop(lane);
+        lane.oldPane = r.action === 'resume' ? r.pane_id || null : null; // no fallback: a new Mako can give the old id again
+        lane.pane = null;
+      }
+    } else if (r.kind === 'state') {
+      const named = r.task_id && r.lane_id ? laneOf(r.task_id, r.lane_id) : null;
+      if (named) taskOf(r.task_id); // a lane whose start was archived still has a task to show it under
+      if (named && named.pane === null && r.pane_id !== named.oldPane) { named.pane = r.pane_id; byPane.set(r.pane_id, named); }
+      const lane = named || byPane.get(r.pane_id) || null;
+      const kind = r.to === 'needs_you' ? 'needs_you' : r.to === 'stalled' ? 'stalled' : null;
+      // The same card written twice in a row is one step.
+      const card = kind && `${kind} ${r.reason || ''}`;
+      if (kind && !(lane && lane.lastStep === card)) step(kind, lane ? lane.task_id : r.task_id);
+      if (lane) lane.lastStep = card;
+    } else if (r.kind === 'refusal' && ASKS_BLUE.has(r.code)) {
+      const lane = byPane.get(r.pane_id) || null;
+      if (asked.some((a) => a.code === r.code && a.message === r.message && a.lane === lane)) continue;
+      asked.push({ code: r.code, message: r.message, lane });
+      step('approvals', lane ? lane.task_id : null);
+    } else if (r.kind === 'receipt') {
+      if (r.receipt_state === 'none') continue; // it says there is no receipt
+      const lane = byPane.get(r.pane_id);
+      if (!lane) { gaps.push({ kind: 'receipt_without_lane', ...(r.line ? { line: r.line } : {}), reason: 'a report names a pane the log ties to no lane' }); continue; }
+      // Some of these are Mako failing to read the file for a moment, so one never ends a lane's work.
+      if (r.receipt_state !== 'ok') { lane.unreadable = true; continue; }
+      lane.owes = false;
+      lane.unreadable = false;
+      const same = JSON.stringify([r.receipt, r.tokens]);
+      // After Mako restarts, a report it already logged can be read and logged again: its time is the first one's.
+      if (lane.lastReceipt === same) continue;
+      lane.lastReceipt = same;
+      lane.receiptAt = at;
+      lane.tokens = Number.isSafeInteger(r.tokens) && r.tokens > 0 ? r.tokens : null;
+      const brain = r.receipt && r.receipt.brain;
+      if (brain === 'fallback' || (brain === 'slim' && lane.brain === null)) lane.brain = brain; // once is enough
+    }
+  }
+  return { tasks, lanes, steps };
+}
+
+// A start that never goes in without Blue's "start", his safe phrase or his yes to Opus at max effort.
+const maxOpus = (r) => r.effort === 'max' && /^opus-/.test(r.model);
+const needsHisWord = (r) => r.tier === 2 || r.tier === 3 || maxOpus(r);
+
+// Whether this start, brief or resume shows that Blue answered a refusal, so that the same one after it is a
+// new question. Only work that could not go in without him does; when the log can't tell, it answers nothing,
+// and the count stays an "at least".
+function answers(r, lane, a) {
+  if (a.code === 'model_needs_ask') return r.action === 'start' && maxOpus(r);
+  if (r.tier === 1) return false; // it goes in by itself
+  // A brief with no outside text goes in by itself at any tier, and the log doesn't say which one this was.
+  if (a.lane) return a.lane === lane && !(a.code === 'untrusted_needs_blue' && r.action === 'send');
+  if (r.action !== 'start') return false;
+  return a.code === 'runtime_mode_escalation_denied' || new RegExp(`\\blane ${r.lane_id}(?![a-z0-9_-])`).test(a.message);
+}
+
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+function duration(ms) {
+  const min = Math.floor(ms / MINUTE);
+  if (min < 1) return 'under a minute';
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
+}
+
+const GAPS = { torn_last_record: 'the last record was cut off', corrupt_record: 'a record could not be read', receipt_without_lane: 'a report names a pane the log ties to no lane' };
+
+// The words to show, in the order V14 lists them. Task and lane ids are ids (contracts.js), never free text.
+function toLines(m) {
+  const lines = [];
+  if (!m.lanes.length) lines.push(m.gaps.length ? 'No lane could be read from the log.' : 'No lane has run yet.');
+  const byTask = byTaskId(m.lanes);
+  for (const t of m.tasks) {
+    const time = t.ms === null ? `time unknown (${t.why})` : `${duration(t.ms)}${t.waiting_lanes ? ` so far (${count(t.waiting_lanes, 'lane', 'lanes')} still out${t.unreadable_lanes ? `, ${t.unreadable_lanes} with a report that could not be read` : ''})` : ''}`;
+    lines.push(`Task ${t.task_id}: ${time}; you stepped in at least ${count(t.steps, 'time', 'times')}.`);
+    for (const l of byTask.get(t.task_id) || []) lines.push(`Lane ${l.lane_id} of task ${l.task_id}: ${l.tokens === null ? 'tokens unknown' : `${l.tokens.toLocaleString('en-US')} tokens at its last report`}.`);
+  }
+  if (m.lanes.length || m.steps.total) {
+    lines.push(`You stepped in at least ${count(m.steps.total, 'time', 'times')}${m.steps.no_task ? `, ${m.steps.no_task} of them with no task named in the log` : ''}. Permission prompts${m.steps.stalled === null ? ', stalls' : ''} and long-run warnings are not in the log, so they are not counted.`);
+  }
+  if (m.lanes.length) {
+    const silent = m.fallback.lanes - m.fallback.known;
+    lines.push(m.fallback.known === 0 ? 'Lanes that fell back to the full files: unknown (no lane said which it read).'
+      : `Lanes that fell back to the full files: ${m.fallback.count} of ${m.fallback.known}${silent ? `; ${count(silent, 'lane', 'lanes')} did not say` : ''}.`);
+  }
+  for (const g of m.gaps) lines.push(`Gap in the log${g.line ? `, line ${g.line}` : ''}: ${GAPS[g.kind] || 'a problem the log reported'}.`);
+  return lines;
+}
+
+module.exports = { laneMetrics };
