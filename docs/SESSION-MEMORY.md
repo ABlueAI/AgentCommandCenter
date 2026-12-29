@@ -20,6 +20,7 @@ Each record has:
 | `cli` | Always `claude` for now. |
 | `worktree` | The folder the pane started in. |
 | `startedAt`, `stoppedAt` | UTC times. `stoppedAt` is `null` while the pane runs. |
+| `lastAliveAt` | Only on a record stopped as `unknown`: the last time Mako knew the pane was alive (the latest of its start, its last activity and the session file's last write), or absent when no time is known. Resume clears it. |
 | `stopReason` | `exited` (the pane's shell exited; quitting Claude alone leaves the shell running, so the record stays open), `closed` (you closed the pane), `mako-closed` (Mako shut down with it open) or `unknown` (Mako found it still open at its next start, after a crash or a forced kill). |
 | `model`, `effort` | The model and effort the pane was started with, such as `opus` and `xhigh` for a "Hard task" pane, or `null` when it started on the defaults. Optional, so older files stay valid, and an older copy of Mako ignores them. A value outside pty-start's lists (`VALID_MODELS`, `VALID_EFFORTS` in `app/main.js`) makes the whole file invalid, as for every other field (see below). |
 
@@ -27,8 +28,9 @@ Each record has:
 
 `session-memory.json` in Mako's settings folder: `%APPDATA%\command-center` for the stable copy,
 `%APPDATA%\command-center-dev` for the dev copy (S07), so each copy has its own. It keeps at most
-200 records: when it is full, the oldest closed record makes room, and a still-running session is
-never dropped; if all 200 are open, a new session isn't recorded and Mako says so
+200 records: when it is full, the oldest finished record makes room first; only if none has
+finished does the oldest closed one still offered for Resume go, and the Logs tab says so as an
+error. A still-running session is never dropped; if all 200 are open, a new session isn't recorded and Mako says so
 (`session-memory-open-record-limit`). It holds folder paths and session IDs, never prompts, output
 or keys.
 
@@ -37,6 +39,11 @@ a lock on `session-memory-lock.sqlite` in the same folder, which the system rele
 crash. A second copy started on the same profile records nothing, offers no Resume, can't edit
 done-when and never marks the first copy's running sessions as interrupted; it says so once
 (`session-memory-profile-in-use`). Close the other copy and reopen to use session history there.
+A busy lock at start-up is first taken for the Mako that was just closed and is still stopping its
+panes: Mako tries again every 250 ms for up to 10 seconds while the window opens, refusing with
+`session-memory-profile-waiting` meanwhile (a Claude pane opened then isn't recorded, and the apps
+pane waits), then either goes on with session history, Resume and connected apps on, or says
+plainly that the old Mako is still closing or another Mako is open.
 
 If the file can't be read (for example it was edited by hand and is no longer valid), Mako leaves it
 exactly as it is, records nothing, and says so once in the Logs tab and the error banner. Panes still
@@ -55,7 +62,8 @@ start. Delete or fix the file to start recording again.
 When Mako starts, it looks for the Claude panes that were still open when it last went away:
 records stopped as `mako-closed` (you closed Mako) or `unknown` (Mako stopped unexpectedly). If
 there are any, the top of **Terminals** (under **Control room** in the three-tab layout) lists them,
-one row each, with the role, the folder and when Mako closed:
+one row each, with the role, the folder and when Mako closed (for a row stopped as `unknown`, the
+last time the pane was known to be alive, or "unknown time"):
 
 - **Resume** opens the same role in the same folder, with the same model and effort it started with, and runs `claude --resume <sessionId>`, so the
   conversation continues where it was. The pane starts at the authority level picked now. At
@@ -117,7 +125,7 @@ Each record now also carries, all optional so older files stay valid:
 A session's **state** is `running` (open in a pane), `waiting` (open when Mako went away, Resume or
 Start fresh not answered yet), `finished` (the shell exited, Blue closed the pane, or the offer was
 answered) or `archived`. Finished sessions archive themselves at startup and on each hourly check;
-archived records stay in the file until the 200-record limit drops them (closed records go
+archived records stay in the file until the 200-record limit drops them (finished records go
 first). Once a local day, the **Terminals** view (under **Control room** in the three-tab layout)
 lists the sessions idle 3 days or more (no input, stop or start for 3 days), with their owner,
 state and done-when. S19's control room takes the list over in its right panel.

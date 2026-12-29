@@ -438,12 +438,36 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     // Queue item 9: the profile lock is taken before start-up clears the apps' files, and a Mako
     // without it clears nothing, at start-up or on quit.
     const ready = main.slice(main.indexOf('app.whenReady().then(() => {'));
-    const leaseAt = ready.indexOf('sessionMemoryLease = sessionMemoryMod.acquireProfileLease(');
+    // The first try is `firstLease` (Mako start-up fix (1) waits for a lock the old Mako still holds).
+    const leaseAt = ready.indexOf('const firstLease = sessionMemoryMod.acquireProfileLease(');
     const clearAt = ready.indexOf('appsPaneController().clearLive()');
     assert(leaseAt !== -1 && clearAt !== -1 && leaseAt < clearAt && /if \(appsProfileHeld\(\)\) \{ const cleared = appsPaneController\(\)\.clearLive\(\);/.test(ready),
       'wiring: start-up takes the profile lock first and clears the apps\' files only while it holds it');
-    assert(/\n  else noteCredential\(`apps pane: \$\{appsProfileBusy\(\)\} The connected apps' files were left as they are\.`\);/.test(ready),
+    assert(/\n  else if \(leaseKnownAtStart\) noteCredential\(`apps pane: \$\{appsProfileBusy\(\)\} The connected apps' files were left as they are\.`\);/.test(ready),
       'wiring: start-up without the profile lock says why in main-error');
+    // While the lock is still being waited for, the clear runs once the wait ends, by the holder only.
+    const waitThen = ready.slice(ready.indexOf('.then((lease) => {'), ready.indexOf('.finally(() => { sessionMemoryLeaseWait = null; });'));
+    assert(/if \(appsProfileHeld\(\)\) \{ const cleared = appsPaneController\(\)\.clearLive\(\);/.test(waitThen)
+      && /\n        else sessionStartupNotice\(`apps pane: \$\{appsProfileBusy\(\)\} The connected apps' files were left as they are\.`\);/.test(waitThen)
+      && waitThen.indexOf('sessionMemoryLease = lease;') < waitThen.indexOf('clearLive()'),
+      'wiring: after a lock wait, the apps\' files are cleared only once the lock is known, and only while it is held');
+    // Run 1 MEDIUM (pr-test-analyzer): the owner's work runs inside the wait's handler, after the lease
+    // is set, and a throw there is caught before the wait settles, so the Resume offer still answers.
+    const setAt = waitThen.indexOf('sessionMemoryLease = lease;');
+    const ownerAt = waitThen.indexOf('startSessionMemoryOwner();');
+    assert(setAt !== -1 && ownerAt > setAt && ownerAt < waitThen.indexOf('clearLive()'),
+      'wiring: after a lock wait, the crash recovery runs once the lease is set, before the apps\' clean-up');
+    // Run 1 MEDIUM (pr-reviewer): the Composer pane, which needs the event log the owner opens, is
+    // held back at start-up during a wait and started by the wait, after the owner's work.
+    assert(waitThen.indexOf('composerPane.start();') > ownerAt && /\n  if \(!sessionMemoryLeaseWait\) composerPane\.start\(\);\n\}\);/.test(ready)
+      && (main.match(/composerPane\.start\(\);/g) || []).length === 2,
+      'wiring: after a lock wait, the Composer pane starts once its event log is open, not before');
+    const tail = ready.slice(ready.indexOf('.then((lease) => {'), ready.indexOf('.finally(() => { sessionMemoryLeaseWait = null; });'));
+    assert(/\n      \.catch\(\(error\) => \{\n        sessionStartupNotice\(/.test(tail.slice(tail.lastIndexOf('return lease;'))),
+      'wiring: a throw after the lock wait is said in main-error and still settles the wait');
+    const busyFn = main.slice(main.indexOf('function appsProfileBusy() {'), main.indexOf('function appsProfileHeld()'));
+    assert(/'session-memory-profile-waiting'\) \{\n    return 'Mako is still waiting for the Mako that was just closed/.test(busyFn),
+      'wiring: during the lock wait, apps are refused with "still waiting", not "another Mako is open"');
     assert((main.match(/acquireProfileLease\(/g) || []).length === 1, 'wiring: the profile lock is taken once');
     const quit = main.slice(main.indexOf("app.on('before-quit', () => {\n  if (!appsProfileHeld()) return;"));
     assert(quit.length > 0 && quit.indexOf('if (!appsProfileHeld()) return;') < quit.indexOf('clearLive()'), 'wiring: quitting without the profile lock clears nothing');

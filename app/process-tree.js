@@ -16,6 +16,18 @@
 // recorded in the S06 PR. Every outcome is logged; nothing is swallowed silently.
 function isPid(value) { return Number.isSafeInteger(value) && value > 0; }
 
+// Mako start-up fix (4): signal 0 only tests a PID. ESRCH means it is gone and EPERM that it exists
+// but isn't ours to signal; any other error is thrown, so the caller logs that the check failed
+// instead of reading it as "stopped".
+function pidIsRunning(pid, kill) {
+  try { kill(pid, 0); return true; }
+  catch (e) {
+    if (e && e.code === 'ESRCH') return false;
+    if (e && e.code === 'EPERM') return true;
+    throw e;
+  }
+}
+
 // ['/T', '/F', '/PID', '123', '/PID', '456'], or null when no valid PID is given.
 function taskkillArgs(pids) {
   const list = [...new Set((pids || []).filter(isPid))];
@@ -37,6 +49,9 @@ function createProcessTreeKiller(deps) {
   const execFile = deps && deps.execFile;
   const execFileSync = deps && deps.execFileSync;
   const log = (deps && deps.log) || (() => {});
+  // Mako start-up fix (4): whether a PID still names a live process (signal 0 only tests; it kills
+  // nothing). Injected in the tests.
+  const isRunning = (deps && deps.isRunning) || ((pid) => pidIsRunning(pid, process.kill));
   if (typeof platform !== 'string') throw new Error('process-tree: platform must be a string.');
   if (typeof execFile !== 'function' || typeof execFileSync !== 'function') {
     throw new Error('process-tree: execFile and execFileSync must be functions.');
@@ -108,11 +123,29 @@ function createProcessTreeKiller(deps) {
       execFileSync(resolveTaskkill(), p.args, Object.assign({ timeout: timeoutMs || 5000, stdio: 'ignore' }, opts));
       note('shutdown', count, null);
     } catch (err) {
-      note('shutdown', count, err);
+      if (count === 1) { note('shutdown', count, err); return; }
+      // Mako start-up fix (4): with several panes, taskkill's one exit code (128 when any PID was
+      // already gone) can't say whether the others stopped, so each shell is checked, and any still
+      // running is named by its PID. Only the shells are checked, not their child processes, and
+      // taskkill's own code stays in every failure line.
+      const code = typeof err.status === 'number' ? err.status : (err && err.code);
+      const codeText = String(code || 'error').slice(0, 40);
+      const pids = [];
+      for (let i = 3; i < p.args.length; i += 2) pids.push(Number(p.args[i]));
+      let still;
+      try { still = pids.filter((pid) => isRunning(pid)); }
+      catch (checkErr) {
+        log(`[process-tree] shutdown: taskkill FAILED (${codeText}) for ${count} pane(s) and they could not be checked (${String((checkErr && checkErr.code) || 'error').slice(0, 40)}); pty.kill() only`, 'error');
+        return;
+      }
+      if (still.length > 0) log(`[process-tree] shutdown: taskkill FAILED (${codeText}) for ${still.length} of ${count} pane(s); still running when checked: PID ${still.join(', PID ')}; falling back to pty.kill() only`, 'error');
+      // 128 (a PID already gone) with no shell left: taskkill's own clean answer, as before.
+      else if (code === 128) note('shutdown', count, err);
+      else log(`[process-tree] shutdown: taskkill FAILED (${codeText}) for ${count} pane(s); no pane's shell is still running, but their child processes were not checked; falling back to pty.kill() only`, 'error');
     }
   }
 
   return { killTree, killTreesSync };
 }
 
-module.exports = { createProcessTreeKiller, taskkillArgs, CALLERS };
+module.exports = { createProcessTreeKiller, taskkillArgs, pidIsRunning, CALLERS };

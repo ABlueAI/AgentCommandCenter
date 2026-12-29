@@ -156,6 +156,20 @@ function harness({ gesture = true, prepared = null, spawnThrows = null, closeDur
     assert(sm.REASON.PROFILE_BUSY === 'session-memory-profile-in-use' && main.includes(`sessionMemoryLease?.reason === '${sm.REASON.PROFILE_BUSY}'`),
       'the busy reason main.js checks is session memory\'s own PROFILE_BUSY');
   }
+  {
+    // Mako start-up fix (1): while start-up still waits for the lock the old Mako holds, the apps
+    // pane and a save are refused as "still waiting", never as "another Mako is open".
+    const w = harness({ lease: { ok: false, reason: 'session-memory-profile-waiting' } });
+    const r = await w.open();
+    assert(!r.ok && /still waiting for the Mako that was just closed/.test(r.error) && !/Another Mako/.test(r.error) && w.calls.spawn === 0,
+      'lock wait: the apps pane is refused as still waiting, and nothing starts');
+    const s = await w.save({ repo: 'C:\\p', apps: [] });
+    assert(!s.ok && /still waiting/.test(s.error) && /not saved/.test(s.error) && !w.calls.save,
+      'lock wait: the save is refused as still waiting');
+    const sm = require('./session-memory.js');
+    assert(sm.REASON.PROFILE_WAITING === 'session-memory-profile-waiting' && main.includes(`sessionMemoryLease?.reason === '${sm.REASON.PROFILE_WAITING}'`),
+      'the waiting reason main.js checks is session memory\'s own PROFILE_WAITING');
+  }
   process.stdout.write(`apps-pane-open-ipc: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exitCode = 1;
 })().catch((error) => {
