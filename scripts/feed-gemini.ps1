@@ -811,20 +811,16 @@ try {
     else {
         # Clean exit only past here: finalize the bounded text, write + rename the report, and ONLY
         # THEN complete the manifest pointing at it (atomic report-before-manifest ordering).
-        $report = Complete-BoundedReport -Collector $reportCollector
+        # An answer by another model than the chosen one is refused here, never saved as a report.
+        $modelNote = Assert-GeminiAnswerModel -GeminiHome $geminiHome -Model $Model
+        if ($modelNote) { Write-Host $modelNote -ForegroundColor Yellow }
+        $report = Complete-ModelCheckedReport -Collector $reportCollector -Note $modelNote
         if ([string]::IsNullOrWhiteSpace($report.Text)) {
             Complete-VideoScoutRunManifest -RunDir $runDir -Manifest $cliManifest -Outcome 'error' `
                 -Reason 'The Gemini CLI exited cleanly but produced no analysis output; no report was persisted.' -VideoTitle $videoTitle
             throw $cliManifest.reason
         }
         else {
-            # An answer by another model than the chosen one is refused here, never saved as a report.
-            $modelNote = Assert-GeminiAnswerModel -GeminiHome $geminiHome -Model $Model
-            if ($modelNote) {
-                Write-Host $modelNote -ForegroundColor Yellow
-                # The note ends the report; 600 characters stay free for it and the lines the report opens with.
-                $report.Text = (Get-SurrogateSafePrefix $report.Text ($script:BoundedReportDefaultLimit - 600)).TrimEnd() + "`n`n$modelNote`n"
-            }
             if ($report.Truncated) {
                 Write-Warning "Report truncated: persisted $($report.PersistedChars) of $($report.TotalChars) characters (kept the beginning; the full analysis streamed above)."
             }

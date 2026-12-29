@@ -22,7 +22,7 @@ Describe 'Assert-GeminiCliKeepsModel' {
     foreach ($v in '0.45.0', '0.61.0', '0.74.1', '1.49.0', 'odd') {
         It "lets gemini-2.5-flash through with Gemini CLI $v" {
             $cli = New-Cli "{`"version`":`"$v`"}"
-            { Assert-GeminiCliKeepsModel -Gemini $cli -Model 'gemini-2.5-flash' } | Should Not Throw
+            { Assert-GeminiCliKeepsModel -Gemini $cli -Model 'gemini-2.5-flash' 3>$null } | Should Not Throw
         }
     }
     It 'lets the two models through that no version seen swaps' {
@@ -32,7 +32,8 @@ Describe 'Assert-GeminiCliKeepsModel' {
     }
     It 'leaves a version it cannot read to the check after the run' {
         { Assert-GeminiCliKeepsModel -Gemini (New-Cli 'not json') -Model 'gemini-2.5-flash' 3>$null } | Should Not Throw
-        { Assert-GeminiCliKeepsModel -Gemini (Join-Path $TestDrive 'none\gemini.exe') -Model 'gemini-2.5-flash' } | Should Not Throw
+        Assert-GeminiCliKeepsModel -Gemini (Join-Path $TestDrive 'none\gemini.exe') -Model 'gemini-2.5-flash' 3>&1 |
+            Should Match 'Mako checks after the run which model answered'
     }
 }
 
@@ -62,12 +63,45 @@ Describe 'Assert-GeminiAnswerModel' {
         $record = New-Record (Answer 'gemini-3.5-flash'), '{"type":"gemini","model":'
         { Assert-GeminiAnswerModel -GeminiHome $record -Model 'gemini-2.5-flash' 3>$null } | Should Throw 'asked gemini-3.5-flash'
     }
+    It 'does not take a record it could read only in part for a checked one' {
+        foreach ($rest in '{"type":"gemini","model":', '{"type":"gemini","content":"x"}') {
+            $record = New-Record $asked, (Answer 'gemini-2.5-flash'), $rest
+            Assert-GeminiAnswerModel -GeminiHome $record -Model 'gemini-2.5-flash' 3>$null | Should Match '^Mako could not check that gemini-2\.5-flash wrote this whole answer'
+        }
+    }
     It 'does not show an odd name as it stands' {
         $record = New-Record (Answer 'x\u001b[31m y')
         { Assert-GeminiAnswerModel -GeminiHome $record -Model 'gemini-2.5-flash' } | Should Throw 'asked an unreadable name'
     }
     It 'says it could not check when no record names a model' {
-        Assert-GeminiAnswerModel -GeminiHome (New-Record $asked) -Model 'gemini-2.5-pro' | Should Match '^Mako could not check that gemini-2\.5-pro wrote this answer'
+        Assert-GeminiAnswerModel -GeminiHome (New-Record $asked) -Model 'gemini-2.5-pro' | Should Match '^Mako could not check that gemini-2\.5-pro wrote this whole answer'
         Assert-GeminiAnswerModel -GeminiHome (Join-Path $TestDrive 'none') -Model 'gemini-2.5-pro' | Should Match '^Mako could not check'
+    }
+}
+
+Describe 'the note in a report that is too long' {
+    . (Join-Path $here 'get-bounded-report.ps1')
+    It 'keeps the truncation marker, the note and the limit' {
+        $c = New-BoundedReportCollector -Limit 1000
+        Add-BoundedReportLine -Collector $c -Line ('x' * 5000)
+        $report = Complete-ModelCheckedReport -Collector $c -Note 'Mako could not check it.'
+        $report.Truncated | Should Be $true
+        $report.Text | Should Match 'report truncated: kept the first \d+ of 5001 characters[^\n]*\n\nMako could not check it\.\n$'
+        ($report.Text.Length -le 1000) | Should Be $true
+        $report.PersistedChars | Should Be $report.Text.Length
+    }
+    It 'marks a report that only the note makes too long' {
+        $c = New-BoundedReportCollector -Limit 1000
+        Add-BoundedReportLine -Collector $c -Line ('x' * 990)
+        $report = Complete-ModelCheckedReport -Collector $c -Note 'Mako could not check it.'
+        $report.Truncated | Should Be $true
+        $report.Text | Should Match 'report truncated'
+        ($report.Text.Length -le 1000) | Should Be $true
+    }
+    It 'leaves an empty answer empty, and a checked one as it is' {
+        (Complete-ModelCheckedReport -Collector (New-BoundedReportCollector -Limit 1000) -Note 'Note.').Text | Should Be ''
+        $c = New-BoundedReportCollector -Limit 1000
+        Add-BoundedReportLine -Collector $c -Line 'Answer'
+        (Complete-ModelCheckedReport -Collector $c -Note '').Text | Should Be "Answer`n"
     }
 }

@@ -344,8 +344,8 @@ Describe 'V5b1 CLI route report lifecycle' {
     It 'nothing shows which model answered: the pane says so, and the report ends with it' {
         $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; Model = 'gemini-2.5-flash'; RunId = (New-RunId) } -StubMode success
         $r.Manifest.outcome | Should Be 'completed'
-        $r.Output | Should Match 'Mako could not check that gemini-2\.5-flash wrote this answer'
-        (Get-Content -LiteralPath $r.ReportPath -Raw) | Should Match 'analysis\.\r?\n\r?\nMako could not check that gemini-2\.5-flash wrote this answer[^\r\n]*\s*$'
+        $r.Output | Should Match 'Mako could not check that gemini-2\.5-flash wrote this whole answer'
+        (Get-Content -LiteralPath $r.ReportPath -Raw) | Should Match 'analysis\.\r?\n\r?\nMako could not check that gemini-2\.5-flash wrote this whole answer[^\r\n]*\s*$'
     }
 
     It 'a Gemini CLI version known to swap the model: refused before the download' {
@@ -357,6 +357,10 @@ Describe 'V5b1 CLI route report lifecycle' {
         $r.Failure | Should Match '^Refusing: Gemini CLI 0\.49\.0 asks gemini-3\.5-flash when gemini-2\.5-flash is chosen'
         $r.Output | Should Not Match 'ANALYSIS-MARKER'
         Test-Path -LiteralPath (Join-Path $r.RunDir 'Fake_Test_Video.en.srt') | Should Be $false
+        # A download without an analysis asks no model, so it still works with that version.
+        $r = Invoke-Feed -ExtraPathBins @($oldBin) -Params @{ Url = $YT; Mode = 'transcript'; Model = 'gemini-2.5-flash'; NoFeed = $true }
+        $r.Failure | Should Be $null
+        $r.Manifest.outcome | Should Be 'completed'
     }
 
     It 'allows a download exactly at the preflight duration cap' {
