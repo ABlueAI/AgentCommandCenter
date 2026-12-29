@@ -208,11 +208,27 @@ async function run() {
     r.clock.step = 1000;
     await click(r.button('Yes'));
     assert(r.main.sent.join() === 'Yes', 'the next one does');
+  }
+  {
+    const r = rig();
+    r.broker.ask('pane-1', { question: 'First?', options: ['Yes', 'No'] });
     r.broker.ask('pane-2', { question: 'Second?', options: ['Up', 'Down'] });
     r.refresh();
+    await click(r.button('Yes'));
+    r.refresh(); // the first card leaves, nothing is added
     r.clock.step = 0;
     await click(r.button('Up'));
-    assert(r.main.sent.join() === 'Yes', 'nor does one right after another card left, when this one moved into its place');
+    assert(!/First/.test(r.host.textContent) && r.main.sent.join() === 'Yes', 'nor does one right after another card left, when this one moved into its place');
+  }
+  {
+    const r = rig();
+    r.broker.ask('pane-1', { question: 'Go on?', options: ['Yes', 'No'] });
+    r.refresh();
+    r.expire();
+    await click(r.button('Yes'));
+    r.clock.step = 0;
+    await click(r.button('Close')); // the second half of a double click
+    assert(/did not reach it/.test(r.host.textContent), 'a double click on a late answer doesn\'t close the card before he can read it');
   }
 
   process.stdout.write('\nReading the list\n');

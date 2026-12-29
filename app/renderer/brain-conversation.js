@@ -597,15 +597,17 @@
    */
   function createQuestionCards(doc, host, deps) {
     const cards = new Map(); // question_id -> card
-    const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
+    const now = typeof deps.now === 'function' ? deps.now : () => performance.now(); // never set back, as the PC's clock can be
     let movedAt = -Infinity;
     const justMoved = () => now() - movedAt < MOVE_GUARD_MS;
     const line = h(doc, 'p', 'mk-meta mk-shark-error', '', { 'data-questions-note': '' });
     let lineOn = false;
     const note = (text) => {
       if (line.textContent !== text) line.textContent = text;
-      if (text && !lineOn) { host.appendChild(line); lineOn = true; }
-      if (!text && lineOn) { line.remove(); lineOn = false; }
+      if (!!text === lineOn) return;
+      if (text) host.appendChild(line); else line.remove();
+      lineOn = !!text;
+      movedAt = now();
     };
 
     function make(q) {
@@ -628,10 +630,11 @@
         if (c.box) c.box.readOnly = true; // what Blue typed stays, so he can copy it
         status.textContent = words;
         if (state === 'sent') return;
+        movedAt = now(); // Close takes the place of an answer button
         const close = h(doc, 'button', 'mk-btn', 'Close', { type: 'button', 'data-action': 'closeQuestion' });
         close.addEventListener('click', (e) => {
           if (!isBlueClick(e)) { status.textContent = refusalWords('not-blue'); return; }
-          if (justMoved()) { status.textContent = QUESTION_WORDS.moved; return; }
+          if (justMoved()) return; // the second half of a double click: the reason stays, to be read
           if (c.state !== 'expired') { drop(q.question_id); return; }
           // Main keeps an expired question until it is answered (and at most 3 per worker), so
           // closing it sends an answer main drops: a worker that stopped waiting never gets one.

@@ -80,7 +80,7 @@ async function main() {
     const { b: bc, timers: tc } = broker({ cardFails: true });
     let cardErr = null;
     try { bc.ask('pane-9', { question: 'Which folder?' }); } catch (e) { cardErr = e; }
-    assert(cardErr && cardErr.name === 'AskError' && /could not be shown to Blue/.test(cardErr.message) && /not ready/.test(cardErr.message), 'a card that can\'t be shown refuses the ask with the reason, so the worker never waits on a question Blue can\'t see');
+    assert(cardErr && cardErr.name === 'AskError' && /could not be shown to Blue/.test(cardErr.message) && /not ready/.test(cardErr.message), 'an onEvent that throws refuses the ask with the reason');
     assert(bc.pending().length === 0 && tc.every((t) => t.cleared), 'and leaves no open question or timer behind');
   }
   {

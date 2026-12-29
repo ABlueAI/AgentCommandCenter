@@ -256,10 +256,21 @@ let askBroker = null;
 async function scenarioQuestions() {
   await open('questions', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain' });
   const out = {};
+  // The page can shift between measuring a button and the click landing, so a click that hit nothing
+  // is made again, as a person would. A sent answer leaves no button, so none is sent twice.
+  const clickUntil = async (selector, done, label) => {
+    for (let i = 0; i < 5; i++) {
+      if (await run(`!!document.querySelector(${JSON.stringify(selector)})`)) await realClick(selector);
+      const end = Date.now() + 1500;
+      while (Date.now() < end) { if (await done()) return; await sleep(50); }
+    }
+    throw new Error(`${label}: the card says ${JSON.stringify(await text())}`);
+  };
+  const track = (p) => { const t = { got: null }; p.then((a) => { t.got = a; }); return t; };
   const text = () => run(`document.getElementById('makoWorkerQuestions') ? document.getElementById('makoWorkerQuestions').textContent : null`);
   await run(`window.__t.waitFor(() => document.getElementById('makoWorkerQuestions'))`);
   out.quiet = await text();
-  const first = askBroker.ask('pane-1', { question: 'Which store? <img src=x onerror="window.__askXss=1">', options: ['Adapter', 'Port'] });
+  const first = track(askBroker.ask('pane-1', { question: 'Which store? <img src=x onerror="window.__askXss=1">', options: ['Adapter', 'Port'] }));
   await run(`window.__t.waitFor(() => document.querySelector('[data-question]'))`);
   await shot('worker-question');
   out.shown = await run(`window.__t.shown('[data-question]')`);
@@ -267,20 +278,20 @@ async function scenarioQuestions() {
   await run(`document.querySelector('[data-question] [data-action="answer"]').click(); true`);
   await sleep(700); // a click right after a card appears is refused
   out.afterCodeClick = askBroker.pending().length;
-  await realClick('[data-question] [data-action="answer"]:nth-child(2)');
-  out.first = await withTimeout(first, 5000, 'the first answer');
+  await clickUntil('[data-question] [data-action="answer"]:nth-child(2)', () => first.got, 'the first answer');
+  out.first = first.got;
   await run(`window.__t.waitFor(() => !document.querySelector('[data-question]'))`);
   out.gone = await run(`!document.querySelector('[data-question]')`);
-  const second = askBroker.ask('pane-1', { question: 'What should the button say?' });
+  const second = track(askBroker.ask('pane-1', { question: 'What should the button say?' }));
   await run(`window.__t.waitFor(() => document.querySelector('[data-question] textarea'))`);
-  await realClick('[data-question] textarea');
+  await clickUntil('[data-question] textarea', () => run(`document.activeElement === document.querySelector('[data-question] textarea')`), 'the text box');
   await win.webContents.insertText('Save now');
   await sleep(6000); // a refresh happens while he types
   out.typed = await run(`document.querySelector('[data-question] textarea').value`);
   out.focused = await run(`document.activeElement === document.querySelector('[data-question] textarea')`);
   await shot('worker-question-typed');
-  await realClick('[data-question] [data-action="answer"]');
-  out.second = await withTimeout(second, 5000, 'the typed answer');
+  await clickUntil('[data-question] [data-action="answer"]', () => second.got, 'the typed answer');
+  out.second = second.got;
   out.xss = await run(`window.__askXss === 1`);
   return out;
 }
