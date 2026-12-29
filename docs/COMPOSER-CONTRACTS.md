@@ -219,6 +219,12 @@ inside the launcher it is given. The Codex review lane is the exception on both 
 its `start` checks the launch line's model, effort and paths, its `send` always refuses, and its `resume` runs the review again from its stored brief (#656). The dispatch server (S77) is their only caller; S80 wires both to
 the app's launcher when it starts the Composer pane.
 
+After every brief, in the same paste, the Claude adapter types the exact form of the worker's report
+(`receipt-format.js`, Mako's own fixed text; the event log keeps the brief without it), because a turn
+that ends without a readable report counts as failed. A field added to the receipt must be named there,
+or listed with why workers aren't told of it (`receipt-format.test.js` fails otherwise). The Codex
+briefs carry their own copy of the form.
+
 ## The Codex review lane (S83, V6)
 
 In v1 every Codex lane is the review lane "Second review · Codex review · read-only"

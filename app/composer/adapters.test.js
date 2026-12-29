@@ -19,6 +19,7 @@ const { foldTasks, recoveryCard } = require('./recovery');
 const { assertAdapter, ADAPTER_METHODS, REFUSAL_CODES } = require('./contracts');
 const { createClaudeAdapter, createCodexAdapter, AdapterError, PASTE_START, PASTE_END } = require('./adapters');
 const { createReviewFiles, CODEX_PIN } = require('./codex-review');
+const { withReceiptFormat } = require('./receipt-format');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -104,7 +105,7 @@ async function main() {
     const brief = 'Fix the voice delay: the transcript shows up long after the key is released. '.repeat(4);
     const sent = await a.send('pane-1', brief);
     const w = calls.filter((c) => c[0] === 'write').pop();
-    assert(sent.delivery === 'delivered' && w[2] === PASTE_START + brief + PASTE_END + '\r', 'send types one bracketed paste and Enter');
+    assert(sent.delivery === 'delivered' && w[2] === PASTE_START + withReceiptFormat(brief) + PASTE_END + '\r', 'send types the brief and the report\'s form as one bracketed paste, and Enter');
     assert(readAll().some((r) => r.kind === 'intent' && r.action === 'send' && r.brief === brief), 'the send intent records the brief');
     await a.send('pane-1', 'short');
     assert(readAll().filter((r) => r.action === 'send').pop().brief === undefined, 'a text outside the brief limits is sent but not copied into the record');
