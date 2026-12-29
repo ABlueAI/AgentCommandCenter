@@ -35,6 +35,20 @@ assert(src.includes("'six-stage-nodes.png'"), 'it takes the picture six-stage-no
 assert(JSON.stringify(S.NODE_WIDTHS) === JSON.stringify([1280, 1600, 1920]) && /b\.left < f\.left - 1 \|\| b\.right > f\.right \+ 1 \|\| b\.top < f\.top - 1 \|\| b\.bottom > f\.bottom \+ 1/.test(src),
   'issue #873: item 6 checks every node\'s box against the stage\'s field on all four sides, at 1280, 1600 and 1920 wide');
 assert(/no node covers another/.test(src) && /getAttribute\('data-x'\)/.test(src), 'item 6 also checks that no two nodes overlap, and reads each node\'s point from its data-x');
+// Issue #1120: a crew's next pane waits for the last one's shell, not for the `claude` in it, so either can
+// reach the stub's log first.
+{
+  const builder = { argv: ['--agent', 'builder', '--permission-mode', 'acceptEdits', S.CREW_TASK] };
+  const noTask = { argv: ['--agent', 'builder', '--permission-mode', 'acceptEdits'] };
+  const plain = { argv: ['--allowedTools', 'Read(/**)', '--permission-mode', 'acceptEdits'] };
+  for (const [order, two] of [['Builder first', [builder, plain]], ['Plain first', [plain, builder]]]) {
+    const got = S.crewCalls(two);
+    assert(got.builder === builder && got.plain === plain, `issue #1120: ${order}: each pane's launch is found by its role`);
+  }
+  assert(S.crewCalls([plain, noTask]).builder === noTask, 'issue #1120: a Builder pane without its task is still taken as the Builder, so its check fails');
+  assert(S.crewCalls([plain, plain]).builder === undefined && S.crewCalls([builder, builder]).plain === undefined && S.crewCalls([]).builder === undefined, 'issue #1120: a pane that never started is missing, not swapped for the other');
+  assert(/const \{ builder, plain \} = crewCalls\(two\);/.test(src) && !/two\[[01]\]/.test(src), 'issue #1120: the scenario uses it');
+}
 const ci = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8');
 const e2e = ci.slice(ci.indexOf('\n  e2e:'), ci.indexOf('\n  pester:'));
 assert(/run: node e2e\/screen-fixes\.js --artifacts e2e-artifacts/.test(e2e), 'CI\'s Windows e2e job runs it');
