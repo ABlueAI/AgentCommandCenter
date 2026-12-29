@@ -60,7 +60,7 @@ const formatFor = (fields) => [
   `- claims: what Blue should know, each with certainty ${CERTAINTY_LABELS.map((c) => `"${c}"`).join(', ')}: "verified" only if you checked it yourself, "builders_reading" if you worked it out, "not_verified" if you did not check.`,
   ...Object.keys(OPTIONAL_RULES).filter((f) => fields.includes(f)).map((f) => OPTIONAL_RULES[f]),
   '- At most 200 files in files_changed and 50 entries in any other list; if there are more, give the most important ones and say so in open_questions.',
-  '- Keep each text to one or two short sentences (300 characters at most), no text empty, and no password, key or token anywhere. Keep the whole final message under 5,000 characters.',
+  '- Keep each text to one or two short sentences (300 characters at most), no text empty, and no password, key or token anywhere. Keep the whole final message under 5,000 characters, not counting the paths in files_changed.',
 ].join('\n');
 
 const RECEIPT_FORMAT = formatFor(Object.keys(schemas.Receipt.shape));
