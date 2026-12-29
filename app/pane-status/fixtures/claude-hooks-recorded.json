@@ -1,0 +1,213 @@
+{
+  "claudeCode": "2.1.358 (Claude Code)",
+  "recordedOn": "2026-12-28, linux",
+  "sessions": {
+    "worked": [
+      {
+        "session_id": "made-up-session-id",
+        "transcript_path": "C:\\made-up\\transcript_path",
+        "cwd": "C:\\made-up\\cwd",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "model": "made-up words"
+      },
+      {
+        "session_id": "made-up-session-id",
+        "transcript_path": "C:\\made-up\\transcript_path",
+        "cwd": "C:\\made-up\\cwd",
+        "prompt_id": "made-up-prompt-id",
+        "permission_mode": "default",
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": "made-up words"
+      },
+      {
+        "session_id": "made-up-session-id",
+        "transcript_path": "C:\\made-up\\transcript_path",
+        "cwd": "C:\\made-up\\cwd",
+        "prompt_id": "made-up-prompt-id",
+        "permission_mode": "default",
+        "effort": {
+          "level": "medium"
+        },
+        "model": "made-up words",
+        "context_window": {
+          "context_window_size": 1000000
+        },
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "made-up words",
+          "description": "made-up words"
+        },
+        "tool_use_id": "made-up-tool-use-id"
+      },
+      {
+        "session_id": "made-up-session-id",
+        "transcript_path": "C:\\made-up\\transcript_path",
+        "cwd": "C:\\made-up\\cwd",
+        "prompt_id": "made-up-prompt-id",
+        "permission_mode": "default",
+        "effort": {
+          "level": "medium"
+        },
+        "model": "made-up words",
+        "context_window": {
+          "context_window_size": 1000000
+        },
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "made-up words",
+          "description": "made-up words"
+        },
+        "tool_response": {
+          "stdout": "",
+          "stderr": "",
+          "interrupted": false,
+          "isImage": false,
+          "noOutputExpected": false
+        },
+        "tool_use_id": "made-up-tool-use-id",
+        "duration_ms": 29
+      },
+      {
+        "session_id": "made-up-session-id",
+        "transcript_path": "C:\\made-up\\transcript_path",
+        "cwd": "C:\\made-up\\cwd",
+        "prompt_id": "made-up-prompt-id",
+        "permission_mode": "default",
+        "effort": {
+          "level": "medium"
+        },
+        "model": "made-up words",
+        "context_window": {
+          "context_window_size": 1000000
+        },
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "made-up words",
+          "description": "made-up words"
+        },
+        "tool_use_id": "made-up-tool-use-id"
+      },
+      {
+        "session_id": "made-up-session-id",
+        "transcript_path": "C:\\made-up\\transcript_path",
+        "cwd": "C:\\made-up\\cwd",
+        "prompt_id": "made-up-prompt-id",
+        "hook_event_name": "Notification",
+        "message": "made-up words",
+        "notification_type": "permission_prompt"
+      },
+      {
+        "session_id": "made-up-session-id",
+        "transcript_path": "C:\\made-up\\transcript_path",
+        "cwd": "C:\\made-up\\cwd",
+        "prompt_id": "made-up-prompt-id",
+        "permission_mode": "default",
+        "effort": {
+          "level": "medium"
+        },
+        "model": "made-up words",
+        "context_window": {
+          "context_window_size": 1000000
+        },
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "made-up words",
+          "description": "made-up words"
+        },
+        "tool_response": {
+          "stdout": "",
+          "stderr": "",
+          "interrupted": false,
+          "isImage": false,
+          "noOutputExpected": false
+        },
+        "tool_use_id": "made-up-tool-use-id",
+        "duration_ms": 16
+      },
+      {
+        "session_id": "made-up-session-id",
+        "transcript_path": "C:\\made-up\\transcript_path",
+        "cwd": "C:\\made-up\\cwd",
+        "prompt_id": "made-up-prompt-id",
+        "permission_mode": "default",
+        "effort": {
+          "level": "medium"
+        },
+        "model": "made-up words",
+        "context_window": {
+          "context_window_size": 1000000
+        },
+        "hook_event_name": "Stop",
+        "stop_hook_active": false,
+        "last_assistant_message": "made-up words",
+        "background_tasks": [],
+        "session_crons": []
+      },
+      {
+        "session_id": "made-up-session-id",
+        "transcript_path": "C:\\made-up\\transcript_path",
+        "cwd": "C:\\made-up\\cwd",
+        "prompt_id": "made-up-prompt-id",
+        "hook_event_name": "Notification",
+        "message": "made-up words",
+        "notification_type": "idle_prompt"
+      },
+      {
+        "session_id": "made-up-session-id",
+        "transcript_path": "C:\\made-up\\transcript_path",
+        "cwd": "C:\\made-up\\cwd",
+        "prompt_id": "made-up-prompt-id",
+        "hook_event_name": "SessionEnd",
+        "reason": "prompt_input_exit"
+      }
+    ],
+    "failed": [
+      {
+        "session_id": "made-up-session-id",
+        "transcript_path": "C:\\made-up\\transcript_path",
+        "cwd": "C:\\made-up\\cwd",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "model": "made-up words"
+      },
+      {
+        "session_id": "made-up-session-id",
+        "transcript_path": "C:\\made-up\\transcript_path",
+        "cwd": "C:\\made-up\\cwd",
+        "prompt_id": "made-up-prompt-id",
+        "permission_mode": "default",
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": "made-up words"
+      },
+      {
+        "session_id": "made-up-session-id",
+        "transcript_path": "C:\\made-up\\transcript_path",
+        "cwd": "C:\\made-up\\cwd",
+        "prompt_id": "made-up-prompt-id",
+        "effort": {
+          "level": "medium"
+        },
+        "model": "made-up words",
+        "context_window": {
+          "context_window_size": 1000000
+        },
+        "hook_event_name": "StopFailure",
+        "error": "server_error",
+        "last_assistant_message": "made-up words"
+      },
+      {
+        "session_id": "made-up-session-id",
+        "transcript_path": "C:\\made-up\\transcript_path",
+        "cwd": "C:\\made-up\\cwd",
+        "prompt_id": "made-up-prompt-id",
+        "hook_event_name": "SessionEnd",
+        "reason": "prompt_input_exit"
+      }
+    ]
+  }
+}
