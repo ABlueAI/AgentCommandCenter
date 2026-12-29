@@ -1,0 +1,4 @@
+Orion Nebula, picture eso1723a. Credit: ESO/G. Beccari. Licence: Creative Commons Attribution 4.0 (CC BY 4.0).
+Source: https://www.eso.org/public/images/eso1723a/   Terms: https://www.eso.org/public/outreach/copyright/
+Changes: made smaller, its stars removed, recoloured to violet and blue. The changes were made by a script written with AI help (v2/tools-nebula.mjs). No AI picture generator was used.
+The credit must stay visible wherever the picture is shown. ESO does not endorse Mako.
