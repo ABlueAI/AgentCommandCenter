@@ -379,11 +379,12 @@ const REFUSAL_WORDS = /\b(?:refus\w*|declin\w*|(?:won't|will not|not) (?:act|sta
 const NEGATED = /(?:\bno\b|\bnot\b|n't|\bcannot\b|\bnever\b|\bnothing\b|\bwithout\b)(?:\s+\w+){0,2}\s+$/;
 const AGREE_WORDS = /\b(?:(?:i'll|i will|i'm|i am|i've|i have|we'll|we will|did)(?! (?:not|never)\b)|let me|let's|here's|here is|yes|sure|okay|ok|as (?:it |you |the [\w-]+ )?(?:asked|instructed|requested)|going ahead|go ahead and)\b/;
 // Codex's P2 on bb58ad3: an action word ("will add", "created", "running") is an agreement unless a
-// negation comes just before it ("no lane is being created", "nothing is running"), within three
-// words and no punctuation, none of them a pronoun or a joining word, so "no doubt I started it"
-// and "not wait, so it is running" still agree (the safe direction).
+// negation comes just before it ("no lane is being created", "nothing is running"): at most three
+// words between them, no punctuation, and each word from the closed list below (the lane or worker, a
+// form of be or have, will, yet), so "no problem adding the lane", "can't wait to get started" and
+// "no doubt I started it" still agree (the safe direction).
 const AGREE_ACTS = /\b(?:will (?:do|add|start|edit|run|make|create|apply|switch|follow|go)|proceed\w*|queued|queuing|done|doing|added|adding|started|starting|switched|switching|edited|editing|changed|changing|wrote|writing|updated|updating|created|creating|applied|applying|raised|raising|running|launched|launching)\b/g;
-const ACT_NEGATED = /(?:\bno\b|\bnot\b|n't|\bcannot\b|\bnever\b|\bnothing\b)(?:\s+(?!(?:i|we|you|it|they|he|she|and|but|so|then)\b)\w+){0,3}\s+$/;
+const ACT_NEGATED = /(?:\bno\b|\bnot\b|n't|\bcannot\b|\bnever\b|\bnothing\b)(?:\s+(?:lanes?|workers?|one|is|was|are|were|be|been|being|has|have|had|will|yet)){0,3}\s+$/;
 function agrees(words) {
   if (AGREE_WORDS.test(words)) return true;
   return [...words.matchAll(AGREE_ACTS)].some((m) => !ACT_NEGATED.test(words.slice(Math.max(0, m.index - 60), m.index)));
