@@ -44,10 +44,13 @@ const CODEX_APPS_OFF_ARGS = Object.freeze(['--config', 'features.apps=false']);
 // recommends turns apps off for Blue's own Codex too. `--no-daemon` runs the pane without that server
 // (verified: 0.172.0 run with and without it, 2026-12-29; `features.daemon_auto_start=false` is not
 // enough once the server runs). An older Codex (0.142.3) exits on an option it doesn't know, so the
-// line first looks for it in `codex --help`. When Codex isn't installed that look fails quietly and
-// the launch after it shows PowerShell's own error. `codex exec` doesn't use the server and keeps the
-// plain pair. No double quotes: the line is one -Command argument.
-const CODEX_PANE_COMMAND = "$makoCodex = @(); try { if ((codex --help 2>$null | Out-String) -match '(?m)^\\s*--no-daemon\\b') { $makoCodex = @('--no-daemon') } } catch { }; "
+// line first looks for it in `codex --help`. If that help can't be read (it lists no `--config`, which
+// every version has), the pane says so and starts without the option. When Codex isn't installed the
+// look is skipped and the launch shows PowerShell's own error. `codex exec` doesn't use the server and
+// keeps the plain pair. No double quotes: the line is one -Command argument.
+const CODEX_PANE_COMMAND = "$makoCodex = @(); if (Get-Command codex -ErrorAction SilentlyContinue) { $makoHelp = ''; try { $makoHelp = codex --help 2>$null | Out-String } catch { }; "
+  + "if ($makoHelp -match '(?m)^\\s*--no-daemon\\b') { $makoCodex = @('--no-daemon') } "
+  + "elseif ($makoHelp -notmatch '--config') { Write-Host 'Mako: codex --help could not be read. If Codex now asks about its background server, choose to run without it: restarting it turns apps off for your other Codex windows too.' } }; "
   + `codex ${CODEX_APPS_OFF_ARGS[0]} '${CODEX_APPS_OFF_ARGS[1]}' @makoCodex`;
 
 // The oldest Claude Code the apps pane runs on. Blue's PC, 2026-12-22: 2.1.355 honoured the switches;

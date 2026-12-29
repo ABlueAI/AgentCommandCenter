@@ -54,14 +54,15 @@ async function main() {
   assert(await ask(`${s.url}/responses`, { login: s.login }).then(() => false, () => true), 'once stopped, nothing listens there');
 
   process.stdout.write('\nthe pane\'s environment and Codex\'s config\n');
-  const env = e2e.codexEnv({ Path: 'C:\\old', OPENAI_API_KEY: 'real', codex_home: 'C:\\real', HTTPS_PROXY: 'http://real', KEEP: 'kept' }, { login: 'made-up-x' }, 'C:\\pinned');
+  const env = e2e.codexEnv({ Path: 'C:\\old', OPENAI_API_KEY: 'real', codex_home: 'C:\\real', HTTPS_PROXY: 'http://real', KEEP: 'kept' }, { login: 'made-up-x' }, 'C:\\pinned', 'C:\\run\\.codex');
   assert(!Object.values(env).some((v) => /real/.test(v)), 'no login, folder or proxy of this machine is passed on, whatever its spelling');
+  assert(env.CODEX_HOME === 'C:\\run\\.codex' && !('codex_home' in env), 'Codex is told this run\'s own folder, in the panes too');
   assert(env[e2e.LOGIN_KEY] === 'made-up-x' && env.KEEP === 'kept', 'only the made-up login is added');
   assert(Object.keys(env).filter((k) => /^path$/i.test(k)).length === 1 && env.PATH === `C:\\pinned${path.delimiter}C:\\old`, 'the pinned Codex comes first on the one PATH');
   const config = e2e.codexConfig('http://127.0.0.1:1/v1', ['C:\\A', 'C:\\A', 'c:\\a']);
   assert(config.split("[projects.'").length === 3 && config.includes("[projects.'C:\\A']") && config.includes('base_url = "http://127.0.0.1:1/v1"'), 'each folder is trusted once, and the service is the stand-in');
   let refused = false;
-  try { e2e.codexConfig('u', ["it's"]); } catch { refused = true; }
+  try { e2e.codexConfig('u', ["it's"]); } catch (e) { refused = /does not fit a TOML literal/.test(e.message); }
   assert(refused, 'a folder name that would break the config is refused');
   assert(e2e.appsFeature('apps_x   stable  false\napps     stable             true\r\n') === true && e2e.appsFeature('apps  stable  false\n') === false && e2e.appsFeature('plugins stable true') === null, 'the "apps" line is read, and a missing one is not taken for off');
 

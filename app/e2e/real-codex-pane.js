@@ -4,7 +4,8 @@
 //
 // S74 (b), a Codex pane: the older checks only compare the command Mako writes. This opens a REAL
 // Codex CLI in a pane of the real Mako, in one run of the app:
-//   1. this Codex reads Mako's apps-off option as "apps off" (its own `features list`);
+//   1. this Codex reads Mako's apps-off option as "apps off" (its own `features list`; that the pane's
+//      line holds the option is pinned in app/fence-launch-flags.test.js);
 //   2. in a + Shell pane, Codex started with that option alone, as Mako did before this check, stops at
 //      a question about its shared background server. This is the planted break: were the question
 //      gone, the fix below would no longer be needed, and the run fails to say so. It also leaves the
@@ -95,15 +96,16 @@ async function startService() {
 
 /**
  * The environment Mako is started with, and so its panes. Every OpenAI or Codex name and every proxy
- * this machine has is left out first (a builder's own login must never reach the pane or a real service).
+ * this machine has is left out first (a builder's own login must never reach the pane or a real service),
+ * and Codex's own folder is named outright: Windows may not look for it under a changed USERPROFILE.
  */
-function codexEnv(base, service, binDir) {
+function codexEnv(base, service, binDir, codexHome) {
   const env = {};
   for (const [k, v] of Object.entries(base)) {
     if (!/^(OPENAI|CODEX)|^(PATH|HTTPS?_PROXY|ALL_PROXY|NO_PROXY)$/i.test(k)) env[k] = v;
   }
   const pathNow = Object.entries(base).find(([k]) => /^PATH$/i.test(k));
-  return Object.assign(env, { PATH: [binDir, pathNow ? pathNow[1] : ''].filter(Boolean).join(path.delimiter), [LOGIN_KEY]: service.login });
+  return Object.assign(env, { PATH: [binDir, pathNow ? pathNow[1] : ''].filter(Boolean).join(path.delimiter), [LOGIN_KEY]: service.login, CODEX_HOME: codexHome });
 }
 
 /** Codex's config: the stand-in as its service, and its first-run questions already answered. Pure. */
@@ -125,14 +127,21 @@ function appsFeature(text) {
   return m ? m[1] === 'true' : null;
 }
 
-/** Ends this run's own background server, and its updater, which `daemon stop` leaves running. */
-function stopServer(codex, codexHome) {
-  codex(['app-server', 'daemon', 'stop']);
-  const file = path.join(codexHome, 'app-server-daemon', 'daemon-updater.pid');
-  if (!fs.existsSync(file)) return;
-  const { pid } = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (!Number.isInteger(pid) || pid < 2) throw new Error('the updater\'s process number could not be read');
-  try { process.kill(pid); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+/**
+ * Ends this run's own background server, and its updater, which `daemon stop` leaves running.
+ */
+function stopServer(ctx, codex, codexHome) {
+  const dir = path.join(codexHome, 'app-server-daemon');
+  if (!fs.existsSync(dir)) return; // none was started
+  const step = (label, fn) => { try { fn(); } catch (e) { ctx.check(label, false, oneLine(e)); } };
+  step('the background server this run started was stopped', () => codex(['app-server', 'daemon', 'stop']));
+  step('and so was its updater', () => {
+    const file = path.join(dir, 'daemon-updater.pid');
+    if (!fs.existsSync(file)) return;
+    const { pid } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!Number.isInteger(pid) || pid < 2) throw new Error('its process number could not be read');
+    try { process.kill(pid); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+  });
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -142,21 +151,28 @@ const scenario = {
   id: 'real-codex-pane',
   steps: [],
   rows: ['S74'],
-  title: 'a real Codex opens in a pane with its apps off, asks nothing and answers',
+  title: 'a real Codex opens in a pane with Mako\'s apps-off option, asks nothing and answers',
   async run(ctx) {
+    const { opts } = ctx;
     const launcher = codexLauncher();
     const service = await startService();
     const before = { ...process.env };
     const codexHome = path.join(ctx.paths.home, '.codex');
     try {
-      const env = codexEnv(before, service, path.join(INSTALL, 'node_modules', '.bin'));
+      const env = codexEnv(before, service, path.join(INSTALL, 'node_modules', '.bin'), codexHome);
+      fs.mkdirSync(codexHome, { recursive: true });
       // The harness starts Mako with this process's own environment.
       for (const k of Object.keys(process.env)) delete process.env[k];
       Object.assign(process.env, env);
-      const codex = (args) => helpers.execFileSync(process.execPath, [launcher, ...args], { env: { ...env, CODEX_HOME: codexHome }, encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] });
-      try { await drive(ctx, service, codex, codexHome); } finally {
+      const codex = (args) => helpers.execFileSync(process.execPath, [launcher, ...args], { env, encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] });
+      let threw = true;
+      try { await drive(ctx, service, codex, codexHome); threw = false; } finally {
+        // Closing takes Mako from the harness, which then has no window to photograph.
+        if (opts.artifactsDir && (threw || ctx.checks.some((c) => !c.ok))) {
+          try { fs.mkdirSync(opts.artifactsDir, { recursive: true }); await ctx.screenshotAll(opts.artifactsDir); } catch (e) { process.stdout.write(`    (no picture of the failure: ${oneLine(e)})\n`); }
+        }
         // The background server outlives its panes, and would hold this run's folder.
-        try { await ctx.closeAll(); stopServer(codex, codexHome); } catch (e) { ctx.check('the background server this run started was stopped', false, oneLine(e)); }
+        try { await ctx.closeAll(); } finally { stopServer(ctx, codex, codexHome); }
       }
     } finally {
       process.stdout.write(`    the stand-in was also asked for: ${[...new Set(service.other)].join(', ') || 'nothing else'}\n`);
@@ -176,7 +192,6 @@ async function drive(ctx, service, codex, codexHome) {
   const main = ctx.repo('alpha');
   ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: main, authority: 'medium' });
   const work = ctx.agentWorktree(main, 'real-task');
-  fs.mkdirSync(codexHome, { recursive: true });
   fs.writeFileSync(path.join(codexHome, 'config.toml'), codexConfig(service.url, [main, work].flatMap((f) => [f, fs.realpathSync.native(f)])));
 
   // ---- 1. what this Codex makes of Mako's option ----
@@ -184,7 +199,7 @@ async function drive(ctx, service, codex, codexHome) {
   const version = codex(['--version']).trim();
   ctx.check(`1: this is the pinned Codex, ${pinned}`, version === `codex-cli ${pinned}`, version);
   const plain = appsFeature(codex(['features', 'list']));
-  const off = appsFeature(codex([...CODEX_APPS_OFF_ARGS, 'features', 'list']));
+  const off = appsFeature(codex([...CODEX_APPS_OFF_ARGS, '--no-daemon', 'features', 'list']));
   ctx.check('1: its apps are on by default, and Mako\'s option turns them off', plain === true && off === false, `default ${plain}, with the option ${off}`);
 
   const m = await ctx.launch();
@@ -217,6 +232,7 @@ async function drive(ctx, service, codex, codexHome) {
   await sleep(4000); // the question comes a moment after the first drawing of the input box
   const now = await screen();
   ctx.check('3: Codex waits for a prompt there and asks nothing', ready && now.includes('Ask Codex to do anything') && !now.includes(QUESTION), now);
+  if (!now.includes('Ask Codex to do anything') || now.includes(QUESTION)) return; // never type a prompt into a question
   await type(TURN.prompt);
   ctx.check('4: the prompt is answered in the pane', await shows(TURN.answer), `${await screen()} | ${JSON.stringify(service.problems)}`);
   ctx.check('4: it reached the service once, from the agent\'s own folder', service.turns.length === 1 && same(service.turns[0] || '', work), JSON.stringify(service.turns));
