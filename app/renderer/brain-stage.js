@@ -1595,7 +1595,7 @@
       if (a && regionOf(a)) return; // focus is still on a live control
       const like = controlsIn(REGIONS[saved.name], saved.key);
       const target = like[Math.max(0, Math.min(saved.index, like.length - 1))];
-      if (target) target.focus();
+      if (target) target.focus({ preventScroll: true }); // a redraw must not move the list under Blue
     }
 
     function render() {
