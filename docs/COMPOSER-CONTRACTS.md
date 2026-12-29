@@ -143,6 +143,7 @@ file), `at` and `kind`:
 | `message` | `from` (`blue` or `composer`), `text` (8,000): the drawn conversation (V2) |
 | `pause`, `resume` | `by` (`button` or `phrase`) |
 | `drop` (S76) | `task_id`, `lane_id`, `by: "blue"`: Blue dropped the task from the recovery card |
+| `lane_pr` (S80 part 3) | `task_id`, `lane_id`, `repo` (GitHub's `owner/name`), `branch`, `number`: the lane's own PR, found by the app from the branch Mako made for the lane (`lane-pr-record.js`), never named by a worker. A later `start` intent or `drop` of the same lane ends it |
 
 S76 added the optional fields and the `drop` kind, all within version 1 (no existing record
 changes meaning). `session_id` is a lower-case UUID: a Claude start mints it before the launch and
