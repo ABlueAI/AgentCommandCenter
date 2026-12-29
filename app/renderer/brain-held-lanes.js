@@ -23,6 +23,7 @@
   const STILL = Object.freeze({
     stopped: 'It was also stopped for writing outside its files, so it gets no new work either way.',
     review: 'A Codex review runs only once, so it gets no new work either way. Ask Mako for a new review.',
+    failed: 'It failed twice, so it gets no new work either way. Ask Mako for a new worker.',
     gone: 'It has ended. Ask Mako for a new worker.',
   });
   const isId = (v) => typeof v === 'string' && ID_RE.test(v);

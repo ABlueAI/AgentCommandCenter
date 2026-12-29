@@ -653,7 +653,7 @@ function createDispatchCore(deps) {
   // S97: holds a lane for Blue (facts unreadable, words not stored): no brief goes in until he
   // releases it on the card. Told to the brain tab and recorded, never silent.
   function holdLane(p, code, why, r) {
-    const report = JSON.stringify([r.receipt_state, r.receipt, r.review_card]);
+    const report = JSON.stringify([r.receipt_state, r.receipt, r.reason, r.review_card]); // no claim check: it can change between two reads of one report
     if (releasedReport.get(p.pane_id) === report) return; // its words still go nowhere: the caller refuses them
     heldReport.set(p.pane_id, report);
     const reason = sliceWhole(why, 300);
@@ -1000,7 +1000,7 @@ function createDispatchCore(deps) {
     // `still`: why the lane gets no new work even once he lets it go, or null.
     heldList: () => Promise.all([...heldLanes].map(async ([id, reason]) => {
       const p = panes.get(id);
-      const still = stopped.has(id) ? 'stopped' : p.provider === 'codex' ? 'review' : (await liveState(p)) === 'gone' ? 'gone' : null;
+      const still = stopped.has(id) ? 'stopped' : p.provider === 'codex' ? 'review' : (await liveState(p)) === 'gone' ? 'gone' : watch.mayBrief(id) ? 'failed' : null;
       return { pane_id: id, lane_id: p.lane_id, task_id: p.task_id, reason, still };
     })),
     // Blue's own click: "start" (one lane, or every lane of the plan with lane_id null) or "max"

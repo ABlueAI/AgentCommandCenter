@@ -582,6 +582,34 @@ async function main() {
     r.adapter.receipt = real;
   }
   {
+    // the store fails on every write: a failed first report holds the lane, Blue lets it go, its one
+    // retry fails too. A worker that failed twice, or whose pane has gone, says it gets no work.
+    const r = rig();
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    const pane = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    const failTurn = async (text) => {
+      r.clock.t += 1000;
+      await r.endTurn(pane, fenced(RECEIPT({ outcome: 'failed', claims: [{ text, certainty: 'verified' }] })));
+      return r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    };
+    const real = labels.ContentVariableStore.prototype.store;
+    labels.ContentVariableStore.prototype.store = () => { throw new Error('the store is full'); };
+    try {
+      await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+      await failTurn('first');
+      assert((await r.core.heldList())[0].still === null && r.core.releaseLane(pane), 'one failure: he can let it go on');
+      await failTurn('another report');
+      assert(r.core.laneHeld(pane) !== null && r.core.releaseLane(pane), 'a different report, of a turn Mako did not brief, holds it again');
+      await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+      await failTurn('second');
+    } finally { labels.ContentVariableStore.prototype.store = real; }
+    assert((await r.core.heldList())[0].still === 'failed', 'a held worker that failed twice says so');
+    const status = r.adapter.status;
+    r.adapter.status = async () => ({ state: 'gone' });
+    assert((await r.core.heldList())[0].still === 'gone', 'and so does one whose pane has gone');
+    r.adapter.status = status;
+  }
+  {
     // a brief queued while the worker ran, then a report whose facts can't be read: the hold comes
     // first, so the queued brief is dropped visibly and never typed (the pane-state path, not read_receipt)
     const r = rig();

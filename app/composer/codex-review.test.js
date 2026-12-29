@@ -789,6 +789,10 @@ async function main() {
     t.codex.receipt = async () => { throw new Error('the review folder is locked'); };
     try { await t.core.tickWatch(); } finally { t.codex.receipt = realReceipt; }
     assert(!t.events.some((e) => e.type === 'lane_held'), 'S97: a receipt read that throws holds no lane (Mako\'s own read error, not Codex\'s report)');
+    // S97: a review whose card's facts don't fit is held, and says that a review runs only once.
+    t.codex.receipt = async () => ({ receipt_state: 'none', review_card: { state: 'clean', findings: [], more: 0 } });
+    try { await t.core.handle('c1', 'read_receipt', { pane_id: 'pane-1' }); } finally { t.codex.receipt = realReceipt; }
+    assert((await t.core.heldList()).map((x) => x.still).join() === 'review', 'S97: a held review lane says it gets no new work');
     const u = rig();
     await startReview(u);
     const running = await u.core.handle('c1', 'read_receipt', { pane_id: 'pane-1' });

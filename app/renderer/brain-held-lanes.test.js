@@ -69,7 +69,7 @@ async function main() {
     assert(/words not stored/.test(r.host.textContent) && r.button() !== null, 'held again right after: a new card with its button and the new reason');
   }
   process.stdout.write('A worker that gets no work either way\n');
-  for (const [still, words] of [['stopped', /stopped for writing outside its files/], ['review', /runs only once/], ['gone', /has ended/]]) {
+  for (const [still, words] of [['stopped', /stopped for writing outside its files/], ['review', /runs only once/], ['failed', /failed twice/], ['gone', /has ended/]]) {
     const r = rig(async () => ({ ok: true }));
     r.show([HELD()]);
     r.show([HELD({ still })]);
