@@ -2390,6 +2390,15 @@ refusal until it is done.
   - *Done when:* you tell any agent "step 118 done" with what the two reports said, or an agent finds a
     fenced pane running with the new hook and both reports as above. It ticks this with the date.
 
+## From Blue's 5.6 and Opus decisions (PR #1030)
+
+- [ ] **124. Re-copy the agent roles after PR #1030 merges.** **About 2 minutes**, on each PC, the
+  first time you open Mako after the merge. Mako reads roles from the copy in your profile, so a
+  Builder pane keeps Sonnet until the copy is refreshed (D-187).
+  - In PowerShell, from the Mako checkout after pulling `main`: `.\scripts\sync-roles.ps1`.
+  - *Done when:* in a new Builder pane, `/model` shows Opus. An agent ticks this with the date once
+    you tell it what `/model` showed on each PC.
+
 ## From the three small fixes PR (#1078, the Page Reader's cut-page line)
 
 - [ ] **127. Re-run `scripts\sync-roles.ps1` once after PR #1078 merges.** **About 2 minutes** (builder's
