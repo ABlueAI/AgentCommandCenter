@@ -48,13 +48,16 @@
   });
 
   const RULE = /^\s*─{20,}\s*$/;
-  const PROMPT = /^\s*❯(\s|$)/;
-  // A dialog (trust this folder, a numbered choice, a selection list) also uses ❯; never press into
-  // one. 2.1.339's trust dialog is "❯ No, exit / Yes, I trust this folder / Enter to confirm · Esc to
+  // The input box's mark: ❯, or > where Claude Code takes the terminal for one that can't draw it, as on
+  // GitHub's Windows machines (2.1.346, #1154). A > counts only at the very start of the line, where the
+  // box draws it: a quote or a diff in the conversation is indented.
+  const PROMPT = /^(\s*❯|>)(\s|$)/;
+  // A dialog (trust this folder, a numbered choice, a selection list) uses the same mark; never press
+  // into one. 2.1.339's trust dialog is "❯ No, exit / Yes, I trust this folder / Enter to confirm · Esc to
   // cancel" (seen 2026-12-08 in a never-trusted folder).
-  const DIALOG = /^\s*❯\s*\d+\.|\btrust (the files in )?this folder\b|\bEnter to confirm\b|\bEsc to cancel\b/i;
+  const DIALOG = /^\s*[❯>]\s*\d+\.|\btrust (the files in )?this folder\b|\bEnter to confirm\b|\bEsc to cancel\b/i;
 
-  // Where the prompt line is: the last ❯ line drawn just under a horizontal rule (the input box), or -1.
+  // Where the prompt line is: the last line with the box's mark drawn just under a horizontal rule (the input box), or -1.
   function promptLine(lines) {
     for (let i = lines.length - 1; i > 0; i -= 1) {
       if (PROMPT.test(lines[i]) && RULE.test(lines[i - 1])) return i;
