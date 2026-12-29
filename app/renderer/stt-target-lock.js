@@ -15,15 +15,24 @@
   const MESSAGE_BOX = 'message-box';
   const targetWords = (targetId) => (targetId === MESSAGE_BOX ? 'the message box' : `pane ${targetId}`);
 
-  // Put dictated words in a text box at its cursor. Selected text is kept (the words go after it),
-  // because words set this way can't be undone with Ctrl Z. The input event is what typing sends.
+  // Put dictated words in a text box at its cursor. Selected text is kept: the words go after it.
+  // With the cursor in the box they go in as typing does, so Ctrl Z takes them out again. Without it
+  // (Blue clicked elsewhere meanwhile) they are set directly, with the input event typing sends.
+  // Either way the newest words are scrolled into view: a browser does that only for real key
+  // presses and when a box takes the cursor, so the box gives it up and takes it back at once.
   function typeInto(box, text) {
     const at = Number.isInteger(box.selectionEnd) ? box.selectionEnd : box.value.length;
     const before = box.value.slice(0, at);
     const after = box.value.slice(at);
     const words = `${before && !/\s$/.test(before) ? ' ' : ''}${text}${/^\s/.test(after) ? '' : ' '}`;
+    const doc = box.ownerDocument;
+    if (doc.activeElement === box) {
+      box.setSelectionRange(at, at);
+      if (doc.execCommand('insertText', false, words)) { box.blur(); box.focus(); return; }
+    }
     box.setRangeText(words, at, at, 'end');
-    box.dispatchEvent(new box.ownerDocument.defaultView.Event('input', { bubbles: true }));
+    if (!after) box.scrollTop = box.scrollHeight;
+    box.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true }));
   }
 
   function resolveTranscriptDelivery({ targetId, paneExists, charCount }) {

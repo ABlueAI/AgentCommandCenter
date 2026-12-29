@@ -119,6 +119,27 @@ const UP = { code: 'Space', key: ' ' };
   assert(log.presses === 2 && m.state().stopWhenStarted === false, 'the stop is sent as soon as recording starts');
 }
 {
+  // Ctrl up first: the keyboard repeats a plain Space until Space comes up. Those are this hold's.
+  const REPEAT = { code: 'Space', key: ' ', repeat: true };
+  const PRESS = { code: 'Space', key: ' ' };
+  const { m, o, log } = ptt();
+  assert(m.keydown(REPEAT) === false, 'a held Space with no push to talk before it is typing');
+  m.keydown(DOWN); o.recording = true; m.onSttStatus('recording');
+  m.keyup({ key: 'Control' });
+  assert(log.presses === 2 && m.keydown(REPEAT) === true && m.keydown(REPEAT) === true && log.presses === 2, 'Ctrl let go first: the Space repeats are consumed and press nothing');
+  assert(m.keydown({ code: 'KeyA', key: 'a' }) === false, 'another key is not');
+  m.keyup(UP);
+  assert(m.keydown(PRESS) === false && m.keydown(REPEAT) === false, 'after Space comes up, Space is typing again, held or not');
+}
+{
+  const REPEAT = { code: 'Space', key: ' ', repeat: true };
+  const { m, o } = ptt();
+  m.keydown(DOWN); o.recording = true; m.onSttStatus('recording');
+  m.blur();
+  assert(m.keydown(REPEAT) === true, 'the window left and came back with Space still down: consumed');
+  assert(m.keydown({ code: 'Space', key: ' ' }) === false && m.keydown(REPEAT) === false, 'a new press after a keyup another window got: typed, and so are its repeats');
+}
+{
   // A slow permission prompt: the stop is kept until the microphone request settles, with no
   // timeout, so the microphone never keeps recording after the keys were let go.
   const { m, o, log } = ptt();

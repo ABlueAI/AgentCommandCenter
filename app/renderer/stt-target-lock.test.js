@@ -72,6 +72,21 @@ section('S81: the message box as the destination');
   is(type('Start', 5, 5, 'S19'), ['Start S19 ', 1], 'a space is added after a word');
   is(type('ab cd', 2, 2, 'x'), ['ab x cd', 1], 'in the middle, at the cursor, with single spaces');
   is(type('keep this', 0, 4, 'and'), ['keep and this', 1], 'selected text is kept; the words go after it');
+  // With the cursor in the box the browser's own typing is used; when it refuses, the words are set.
+  const typed = (takes) => {
+    const calls = [];
+    const box = {
+      value: 'keep this', selectionStart: 0, selectionEnd: 4,
+      setSelectionRange(a, b) { calls.push(['select', a, b]); },
+      setRangeText(t, a, b) { calls.push(['set', t, a, b]); },
+      dispatchEvent() {}, blur() { calls.push('blur'); }, focus() { calls.push('focus'); },
+    };
+    box.ownerDocument = { activeElement: box, execCommand(...a) { calls.push(a); return takes; }, defaultView: { Event: class {} } };
+    typeInto(box, 'and');
+    return calls;
+  };
+  is(typed(true), [['select', 4, 4], ['insertText', false, ' and'], 'blur', 'focus'], 'the cursor is put after the selection, the words are typed once, and the box scrolls to them');
+  is(typed(false), [['select', 4, 4], ['insertText', false, ' and'], ['set', ' and', 4, 4]], 'refused typing falls back to setting them');
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
