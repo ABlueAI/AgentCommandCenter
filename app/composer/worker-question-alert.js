@@ -16,15 +16,17 @@
 const QUESTION_KEY = 'question:'; // no pane id has a colon, so a question never replaces a pane's own toast
 
 function createWorkerQuestionAlert({ notifications, taskbar, log }) {
+  // Only the error's name goes to Logs: its message could quote the worker.
   const attempt = (what, run) => {
-    try { run(); } catch { try { log(`[composer] a worker's question could not be shown ${what}; its card is on the brain tab`); } catch { /* nowhere left to say it */ } }
+    try { run(); } catch (e) { try { log(`[composer] ${what} (${(e && e.name) || 'error'})`); } catch { /* nowhere left to say it */ } }
   };
   function observe(event) {
     if (!event || typeof event.question_id !== 'string' || typeof event.pane_id !== 'string') return;
     const waiting = event.type === 'worker_question';
     if (!waiting && event.type !== 'question_answered' && event.type !== 'question_expired') return;
-    attempt('on the taskbar', () => taskbar.observeQuestion(event.question_id, waiting ? event.pane_id : null));
-    attempt('as a Windows notification', () => notifications.observe({ paneId: QUESTION_KEY + event.question_id, state: waiting ? 'question' : 'exited', reason: null }));
+    const failed = (where) => (waiting ? `a worker's question could not be shown ${where}; its card is on the brain tab` : `an ended worker's question could not be taken away ${where}`);
+    attempt(failed('on the taskbar'), () => taskbar.observeQuestion(event.question_id, waiting ? event.pane_id : null));
+    attempt(failed('as a Windows notification'), () => notifications.observe({ paneId: QUESTION_KEY + event.question_id, state: waiting ? 'question' : 'exited', reason: null }));
   }
   return { observe };
 }

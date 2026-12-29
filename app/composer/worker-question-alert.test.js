@@ -131,7 +131,9 @@ async function main() {
     const b = broker(d);
     b.ask('pty1', { question: QUESTION });
     assert(b.pending().length === 1, 'the question still waits for Blue');
-    assert(d.logs.length === 2 && !d.logs.join().includes('PRIVATE'), 'Logs name both failures, without the error\'s words');
+    assert(d.logs.length === 2 && d.logs.every((l) => /could not be shown .*\(Error\)$/.test(l)), 'Logs name both failures');
+    b.answer('q-id1', 'app');
+    assert(d.logs.length === 4 && d.logs.slice(2).every((l) => /could not be taken away .*\(Error\)$/.test(l)) && !d.logs.join().includes('PRIVATE'), 'and an end that fails is named as that, without the error\'s words');
     const e = desktop();
     for (const x of [null, {}, { type: 'lane_started', pane_id: 'pty1' }, { type: 'claim_check', pane_id: 'pty1', question_id: 'q' }]) e.alert.observe(x);
     assert(e.toasts.length === 0 && e.badges.length === 0, 'any other event is ignored');
@@ -173,6 +175,7 @@ async function main() {
       c.workers.answer({ question_id: c.workers.questions()[0].question_id, answer: 'a' });
       await third;
       assert(d.toasts.length === 2 && d.openToasts().length === 0 && d.taskbar.waiting() === 0, 'an answer the other listener fails on still takes them away');
+      assert(logs.some((l) => /brain tab's side failed \(Error\)/.test(l)), 'and Logs name that failure');
       refuse = 'worker_question';
       const refused = await client.callTool({ name: 'ask', arguments: { question: QUESTION } });
       assert(refused.isError === true && d.toasts.length === 2 && d.taskbar.waiting() === 0, 'a question that could not be shown to Blue is not announced');

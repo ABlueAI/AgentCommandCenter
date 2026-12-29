@@ -93,7 +93,9 @@ function createComposerApp(deps) {
       log(`[composer] a worker's question ended, but the brain tab's side failed (${(e && e.name) || 'error'})`);
     }
     if (typeof d.onWorkerQuestion !== 'function') return;
-    try { d.onWorkerQuestion(event); } catch { log('[composer] a worker\'s question could not be announced; its card is on the brain tab'); }
+    try { d.onWorkerQuestion(event); } catch (e) {
+      log(`[composer] ${event.type === 'worker_question' ? 'a worker\'s question could not be announced; its card is on the brain tab' : 'the notice of a worker\'s ended question could not be taken away'} (${(e && e.name) || 'error'})`);
+    }
   }
 
   let built = null; // { guard, composer, wiring, broker, workers } once the build has passed
