@@ -157,8 +157,8 @@ The rules for notes come from the pattern-mined projects (OSS-memory.md, "Build 
 Failures are never silent:
 
 - **A task note that fails** returns exit code 1 and the reason. That covers a credential in it, a
-  push that fails, a conflict, a refused pull, a busy lock (after about 30 seconds of retries), a
-  missing or refused vault folder, and a config file that can't be read. It shows a Windows toast,
+  decision, next step, supersedes key or source over 600 characters, a push that fails, a conflict,
+  a refused pull, a busy lock (after about 30 seconds of retries), a missing or refused vault folder, and a config file that can't be read. It shows a Windows toast,
   and, once the vault folder is usable, it adds a line to `Mako/System/state/note-failures-<pc>.jsonl`,
   which the next nightly report lists as a problem. The agent puts the exit code and message in
   its final message.
@@ -188,9 +188,11 @@ Toasts carry fixed text only, never a path, a title or vault text.
 ## Guards
 
 - **Credentials.** Every write is checked for credential-shaped text: GitHub, Anthropic, OpenAI,
-  Google, AWS and Slack tokens, and private keys. A note with one is refused before anything is
-  written. A sync or tidy refuses to commit a file with one, and pushes nothing. Every changed
-  file is read in full, whatever its size or encoding (UTF-8, UTF-16 and binary).
+  Google, AWS and Slack tokens, and private keys (every header the Composer's secret scan knows:
+  PEM, PGP key blocks and SSH2 key files), and PuTTY key files of any version. A header written with
+  its dashes (a PuTTY one with its colon) is refused even in a sentence; its bare name is not. A note with
+  one is refused before anything is written. A sync or tidy refuses to commit a file with one, and
+  pushes nothing. Every changed file is read in full, whatever its size or encoding (UTF-8, UTF-16 and binary).
 - **Commits made by hand.** Before every pull and again before every push, the commits waiting to
   go up are checked: a file the sync never carries, a link or a submodule refuses the run, and
   every version of a file that an outgoing commit adds or changes is scanned for credentials, so a
@@ -294,7 +296,9 @@ node scripts/vault-memory.js note --title "S48: Vault memory" --pr https://githu
 The note goes in the PR's project (its repository's name, or the folder the config's `projects`
 map gives it). Use `--task <branch or plan row> --project <name>` when there is no PR. Use
 `--json <file>` for longer notes; it takes the same fields: `title`, `pr`, `task`, `project`,
-`outcome`, `decisions`, `next`, `supersedes`, `sources`, `agent`, `branch` and `status`. To look
+`outcome`, `decisions`, `next`, `supersedes`, `sources`, `agent`, `branch` and `status`. Each
+decision, next step, supersedes key and source is at most 600 characters: a longer one is refused,
+never cut, so split it in two. To look
 something up, `node scripts/vault-memory.js recall <words> --project <name>` searches `Mako/Shared/`
 and your project's folder only. If it exits with anything but 0, put the exit code and
 its message in your final message. Exit code 3 means vault memory isn't set up on this PC; the
