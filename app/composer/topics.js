@@ -129,11 +129,10 @@ function newBody(t) {
 // the indented or "- " lines that belong to them. One of the app's fields spread over several lines is
 // `spread`, since only its first line is ever read. The keys read as vault-knows.js frontMatter reads them.
 const OWN_FIELDS = new Set(['mako-topic', 'name', 'repo', 'state', 'next', 'holder', 'opened', 'closed', 'sessions']);
-function extraFront(text) {
-  const m = /^\ufeff?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+function extraFront(front) {
   const extra = [];
   let own = null;
-  for (const line of m ? m[1].split(/\r?\n/) : []) {
+  for (const line of front.split(/\r?\n/)) {
     const key = /^([A-Za-z][\w-]*):/.exec(line);
     if (key) own = OWN_FIELDS.has(key[1]) ? key[1] : null;
     else if (own && /^(?:\s+\S|-\s)/.test(line)) return { extra, spread: own };
@@ -145,10 +144,10 @@ function extraFront(text) {
 
 // Front matter -> a topic, or { problem } naming what is wrong.
 function parseTopic(text, fileSlug) {
-  const { fields, body } = frontMatter(text);
+  const { fields, front, body } = frontMatter(text);
   if (!fields['mako-topic']) return { problem: 'no mako-topic field' };
   if (fields['mako-topic'] !== fileSlug) return { problem: 'mako-topic does not match the file name' };
-  const { extra, spread } = extraFront(text);
+  const { extra, spread } = extraFront(front);
   if (spread) return { problem: `"${spread}" is written over more than one line` };
   const state = STATES.includes(fields.state) ? fields.state : null;
   if (!state) return { problem: `unknown state "${clean(fields.state || '', 30)}"` };

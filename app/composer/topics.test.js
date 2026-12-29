@@ -198,6 +198,14 @@ process.stdout.write('topics: a hand-typed value Mako can not use is named, neve
     }
     eq([s6.list().topics.length, s6.list().problems], [1, []], 'and the note still reads');
   }
+  // A closing "---" with a space after it still ends the properties, also with a "---" line below.
+  for (const below of ['', '\nmy own text\n\n---\n\nmore of it\n']) {
+    fs.writeFileSync(file, `${good.replace('\nsessions: \n---\n', `\nsessions: \n${mine}\n--- \n`)}${below}`);
+    for (const next of ['a', 'b']) assert(s6.update('Hand typed', { next }).ok, 'a loosely closed note takes a change');
+    const text = fs.readFileSync(file, 'utf8');
+    assert(text.includes(`\n${mine}\n---\n`) && text.split('- client').length === 2, 'its added properties are kept, once');
+    assert(text.endsWith(below) && text.split('# Hand typed').length === 2 && text.split('my own text').length === (below ? 2 : 1), 'and its text is there once');
+  }
   fs.writeFileSync(file, good.replace('\nrepo: AgentCommandCenter\n', '\nrepo:\n').replace('\nholder: mako\n', '\nholder:\n'));
   eq([s6.list().topics.length, s6.list().problems], [1, []], 'empty values are fine');
   // A topic filled to its limit by Mako itself still reads, and can be closed.

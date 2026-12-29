@@ -244,7 +244,7 @@ process.stdout.write('vault-knows: text is cleaned\n');
   eq(V.clean('a\u0000b\u202ec\u200bd\n e'), 'abcd e', 'control and direction characters removed, whitespace folded');
   eq(V.clean('x'.repeat(400)).length, 300, 'long text is cut');
   eq(V.plainLinks('see [[Mako/A|the A note]] and [b](http://x)'), 'see the A note and b', 'wiki and Markdown links become their labels');
-  eq(V.frontMatter('\ufeff---\ntitle: x\n---\nbody'), { fields: { title: 'x' }, body: 'body' }, 'front matter with a byte-order mark');
+  eq(V.frontMatter('\ufeff---\ntitle: x\n---\nbody'), { fields: { title: 'x' }, front: 'title: x', body: 'body' }, 'front matter with a byte-order mark');
 }
 
 process.stdout.write('vault-knows: a whole note, never cut short without saying so\n');
