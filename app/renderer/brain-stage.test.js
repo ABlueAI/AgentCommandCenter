@@ -1107,7 +1107,7 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
   // page drops focus to nothing.
   const fdoc = { activeElement: null };
   class FNode extends Node {
-    focus() { super.focus(); fdoc.activeElement = this; }
+    focus(opts) { super.focus(); fdoc.activeElement = this; fdoc.focusOpts = opts; }
     removeChild(c) {
       const a = fdoc.activeElement;
       if (a && (a === c || c.all((n) => n === a).length)) fdoc.activeElement = null;
@@ -1137,6 +1137,7 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
   node.focus();
   push();
   assert(nodeOf('pty3') !== node && fdoc.activeElement === nodeOf('pty3'), 'a focused task node: the refresh rebuilds it and focus moves to the new node');
+  assert(!!fdoc.focusOpts && fdoc.focusOpts.preventScroll === true, 'and moving it scrolls nothing under Blue');
 
   cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-2')[0].focus();
   push();
@@ -1148,6 +1149,16 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
   push();
   assert(fdoc.activeElement === side(), 'a focused "Waiting on you" item: focus stays on that item, not the node with the same task');
 
+  // #1050: the panel scrolls by itself, so a card opens at its top, not at the scroll Right now had.
+  const panel = () => byId(host, 'makoBrainRight');
+  panel().scrollTop = 300;
+  nodeOf('pty2').click();
+  eq(panel().scrollTop, 0, 'a card opens at its top, however far Right now was scrolled');
+  panel().scrollTop = 50;
+  push();
+  eq(panel().scrollTop, 50, 'a refresh keeps the open card\'s scroll');
+  panel().all((n) => n.attrs['data-action'] === 'backToRightNow')[0].click();
+  eq(panel().scrollTop, 300, 'and Right now comes back where Blue left it');
   nodeOf('pty2').click();
   const answers = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'answer');
   eq(answers().length, 3, 'the In-focus card for the question has its three answers');

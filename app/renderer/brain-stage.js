@@ -1205,15 +1205,21 @@
     // S18: the Peek box keeps Blue's scroll across a redraw too; it opens, and Read again shows, at
     // the newest line (st.peekPin), and a box scrolled to its end stays at the end as lines arrive.
     let peekEl = null;
+    // What the panel shows: 'home' (Right now), a task's card or a kind's list. Another view opens at its
+    // top, and Right now comes back where Blue left it (#1050: the panel scrolls by itself).
+    let rightView = 'home';
+    let homeScroll = 0;
     function renderRight() {
       const panelScroll = right.scrollTop || 0;
+      const viewWas = rightView;
+      if (viewWas === 'home') homeScroll = panelScroll;
       briefRestScroll = briefRestEl ? (briefRestEl.scrollTop || 0) : 0;
       briefRestEl = null;
       const peekWas = peekEl ? { top: peekEl.scrollTop || 0, atEnd: (peekEl.scrollTop || 0) + (peekEl.clientHeight || 0) >= (peekEl.scrollHeight || 0) - 2 } : null;
       peekEl = null;
       while (right.firstChild) right.removeChild(right.firstChild);
       try { drawRight(); } finally {
-        right.scrollTop = panelScroll;
+        right.scrollTop = rightView === viewWas ? panelScroll : (rightView === 'home' ? homeScroll : 0);
         if (briefRestEl) briefRestEl.scrollTop = briefRestScroll;
         if (peekEl) peekEl.scrollTop = st.peekPin || !peekWas || peekWas.atEnd ? (peekEl.scrollHeight || 0) : peekWas.top;
         st.peekPin = false;
@@ -1225,6 +1231,7 @@
       // It belongs to a working pane, as its button does: a pane that now asks or has finished closes it.
       if (st.peekId && (!task || st.peekId !== task.id || focusState(task) !== 'working')) st.peekId = null;
       if (task) {
+        rightView = `card:${task.id}`;
         const sig = promptSignature(task.prompt);
         let card;
         try {
@@ -1250,7 +1257,8 @@
         return;
       }
       if (st.focusId && !task) st.focusId = null;
-      if (drawCategory()) return;
+      if (drawCategory()) { rightView = `kind:${st.expanded}`; return; }
+      rightView = 'home';
       const c = counts(st.tasks);
       right.appendChild(h(doc, 'p', 'mk-overline', 'Right now'));
       const dl = h(doc, 'dl', 'mk-props', null, { id: 'makoRightNow' });

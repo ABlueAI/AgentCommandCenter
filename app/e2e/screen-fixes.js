@@ -354,8 +354,15 @@ const SCENARIO = {
         ctx.check(`7 (history ${state}): it is ${state}`, shown === (state === 'open'));
         const r = await m.page.evaluate(() => { const b = document.getElementById('makoBrainRight').getBoundingClientRect(); return { x: (b.left + b.right) / 2, y: (Math.max(b.top, 0) + Math.min(b.bottom, innerHeight)) / 2 }; });
         await m.page.mouse.move(r.x, r.y);
-        await m.page.mouse.wheel(0, 5000);
-        await new Promise((done2) => setTimeout(done2, 700));
+        // Wheel until the panel (or, before #1050's fix, the page) has settled: a redraw every 5 s can
+        // cut one smooth scroll short, so one wheel isn't enough.
+        for (let i = 0, last = null; i < 8; i += 1) {
+          await m.page.mouse.wheel(0, 5000);
+          await new Promise((done2) => setTimeout(done2, 500));
+          const at = await m.page.evaluate(() => { const b = document.getElementById('makoBrainRight'); return `${Math.round(b.scrollTop)} ${Math.round(b.parentElement.parentElement.scrollTop)} ${b.scrollHeight}`; });
+          if (at === last) break;
+          last = at;
+        }
         const body = await findBody();
         ctx.check(`7 (history ${state}): the shark's body is there to click after reading the panel to its end`, !!body, await where());
         if (!body) continue;
