@@ -4,7 +4,7 @@
 //
 // Claude Code runs this as a `Stop` hook command in a WORKER pane only: the worker's own
 // `--settings` carry it (receiptHookSettings below; S80 writes those settings when it wires the
-// adapters to the launcher). It reads the hook payload from stdin and takes exactly two fields out
+// adapters to the launcher). At the turn's end it reads the hook payload from stdin and takes exactly two fields out
 // of it: `hook_event_name` (must be "Stop") and `last_assistant_message` (the turn's final message,
 // where the worker's ```mako-receipt``` block is). Nothing else in the payload is read, kept or
 // written: no prompt, no tool input, no transcript path.
@@ -18,6 +18,16 @@
 // `.receipt.json` (isReceiptFile). The record is written to a temporary file next to it and renamed
 // over it, so the app never reads half a record. The app (receipt-store.js) reads it, size-capped,
 // and checks the receipt's fixed fields with parseReceiptMessage() before Mako sees anything.
+//
+// A FAILED scripts/brain.js (V14 item 2): the same file also runs as a `PostToolUseFailure` hook, with
+// BRAIN_FAILED_ARG as its argument, after a shell command of the worker fails. When that command only
+// ran `node scripts/brain.js brief` or `pack` (isBrainFailure: only hook_event_name, tool_name,
+// is_interrupt and the command are read), it writes a note next to the record, `<pane>.brain.json`,
+// holding a version and a time and nothing from the command. While the note is there,
+// receipt-store.js makes the pane's receipts say brain "fallback", whatever the worker wrote; the app
+// removes it when it starts the pane. NOT SEEN, so there only the worker's own word counts: a failure
+// the shell hides (`... | head`, `...; echo`: Claude Code reports a success), a line with any other
+// command in it, and a note that can't be written (no folder, a full disk), as nothing may be printed.
 //
 // SIZE: a message larger than RECEIPT_MAX_BYTES (16 KiB) is never written; the record says
 // "oversize" with its byte count, so the node shows "receipt unreadable" with the reason instead of
@@ -38,6 +48,15 @@ const TOTAL_BUDGET_MS = 2000;
 // loads nothing but node's own modules (it runs on every worker turn); a test checks they match.
 const RECEIPT_MAX_BYTES = 16 * 1024;
 const FILE_RE = /[\\/]mako-receipts[\\/][a-z0-9][a-z0-9_-]{0,63}\.receipt\.json$/;
+
+const BRAIN_FAILED_ARG = '--brain-failed';
+// Every command in the line is a brief or pack read by node, joined by `&&` or a new line, after at most
+// one `cd` (a `cd` that fails counts too: the brief wasn't read then either). With any other command,
+// that one may be what failed. The patterns run on short text only.
+const COMMAND_MAX = 2000;
+const CD_FIRST = /^cd (?:"[^"]*"|'[^']*'|[^\s"';&|]+)\s*(?:&&|;|\n)\s*/;
+const READS_BRAIN = /^(?:& )?(?:node(?:\.exe)?|"[^"]*[\\/]node(?:\.exe)?") (?:"(?:[^"]*[\\/])?scripts[\\/]brain\.js"|'(?:[^']*[\\/])?scripts[\\/]brain\.js'|(?:[^\s"';&|]*[\\/])?scripts[\\/]brain\.js) (?:brief|pack)(?=\s|$)(.*)$/;
+const OTHER_COMMAND = /[;|]|(?<!>)&(?!>)/; // `2>&1` and `&>` are not a second command
 
 function isReceiptFile(p) {
   if (typeof p !== 'string' || p.length > 1000 || /[\u0000-\u001F]/.test(p)) return false;
@@ -63,6 +82,21 @@ function buildRecord(payloadText, at) {
   if (bytes > RECEIPT_MAX_BYTES) return { ...base, state: 'oversize', bytes };
   return { ...base, state: 'text', message: m };
 }
+
+// Whether a PostToolUseFailure payload says that reading the brief or a pack failed. Never throws.
+function isBrainFailure(parsed) {
+  if (!parsed || typeof parsed !== 'object' || parsed.hook_event_name !== 'PostToolUseFailure' || parsed.is_interrupt === true) return false;
+  if (parsed.tool_name !== 'Bash' && parsed.tool_name !== 'PowerShell') return false;
+  const command = parsed.tool_input && typeof parsed.tool_input === 'object' ? parsed.tool_input.command : null;
+  if (typeof command !== 'string' || command.length > COMMAND_MAX) return false;
+  return command.trim().replace(CD_FIRST, '').split(/&&|\r?\n/).every((part) => {
+    const m = READS_BRAIN.exec(part.trim());
+    return !!m && !OTHER_COMMAND.test(m[1]);
+  });
+}
+
+// The note's file, next to the pane's record.
+function brainFileFor(file) { return file.replace(/\.receipt\.json$/, '.brain.json'); }
 
 // On Windows a rename over a file the app (or antivirus) has open fails for a moment with one of
 // these; the rename is tried again a few times, inside the hook's 2-second budget.
@@ -92,11 +126,14 @@ function writeRecord(fs, file, record, opts) {
   }
 }
 
-// The worker's --settings entry that runs this hook. `command` is the full command line the
+// The worker's --settings entries that run this hook, at the turn's end and after a failed command. `command` is the full command line the
 // launcher builds (on Windows, Electron as node, as the pane-status reporter is run).
 function receiptHookSettings(command) {
   if (typeof command !== 'string' || !command.trim() || /[\r\n]/.test(command)) throw new TypeError('receiptHookSettings needs a one-line command');
-  return { hooks: { Stop: [{ hooks: [{ type: 'command', command, timeout: 5 }] }] } };
+  return { hooks: {
+    Stop: [{ hooks: [{ type: 'command', command, timeout: 5 }] }],
+    PostToolUseFailure: [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: `${command} ${BRAIN_FAILED_ARG}`, timeout: 5 }] }],
+  } };
 }
 
 function main() {
@@ -104,6 +141,7 @@ function main() {
   // Not a worker pane (or a malformed variable): read nothing, write nothing.
   if (!isReceiptFile(file)) { process.exitCode = 0; return; }
   const fs = require('fs');
+  const brainMode = process.argv[2] === BRAIN_FAILED_ARG;
   const watchdog = setTimeout(() => { try { process.exit(0); } catch { /* leaving */ } }, TOTAL_BUDGET_MS);
   if (typeof watchdog.unref === 'function') watchdog.unref();
   let chunks = [];
@@ -119,6 +157,15 @@ function main() {
   process.stdin.on('end', () => {
     process.exitCode = 0;
     const at = new Date().toISOString(); // with milliseconds: the app compares it with the turn's start
+    if (brainMode) {
+      // Never a receipt record here: the turn is still running. A payload past the stdin cap, one that
+      // isn't JSON or a note that can't be written leaves the worker's own word in its receipt.
+      let parsed = null;
+      try { parsed = over ? null : JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* not a payload */ }
+      chunks = [];
+      if (isBrainFailure(parsed)) { try { fs.writeFileSync(brainFileFor(file), JSON.stringify({ v: RECORD_VERSION, at }), { mode: 0o600 }); } catch { /* exit 0, nothing printed */ } }
+      return;
+    }
     // A payload past the stdin cap still ends a turn: record it as oversize (its message can't be
     // smaller than the cap allows), so the app shows "receipt unreadable", not "no receipt".
     const record = over ? { v: RECORD_VERSION, at, state: 'oversize', bytes: total } : buildRecord(Buffer.concat(chunks).toString('utf8'), at);
@@ -133,4 +180,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { FILE_ENV, RECORD_VERSION, RECEIPT_MAX_BYTES, STDIN_LIMIT_BYTES, RENAME_TRIES, isReceiptFile, buildRecord, writeRecord, receiptHookSettings };
+module.exports = { FILE_ENV, RECORD_VERSION, RECEIPT_MAX_BYTES, STDIN_LIMIT_BYTES, RENAME_TRIES, BRAIN_FAILED_ARG, isReceiptFile, buildRecord, isBrainFailure, brainFileFor, writeRecord, receiptHookSettings };

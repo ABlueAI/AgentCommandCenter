@@ -168,6 +168,9 @@ const int = (max) => Object.freeze({ type: 'int', min: 0, max });
 const choice = (...of) => Object.freeze({ type: 'choice', of: Object.freeze(of) });
 const bool = Object.freeze({ type: 'boolean' });
 
+// What a worker read at its start (docs/COMPOSER-V1.md V14 item 2); contracts.js's Receipt uses it too.
+const BRAIN_READS = Object.freeze(['slim', 'fallback']);
+
 // The facts a receipt gives the Composer (docs/COMPOSER-CONTRACTS.md "Receipts": the limits are the
 // Receipt schema's own, contracts.js).
 const RECEIPT_FACTS = Object.freeze({
@@ -181,6 +184,7 @@ const RECEIPT_FACTS = Object.freeze({
   claims: int(50),
   claim_check: choice('match', 'mismatch', 'not_checked', 'not_wired'),
   claim_mismatches: int(400),
+  brain: choice(...BRAIN_READS, 'not_said'),
 });
 // A worker's "ask" (V2b): only that it asked and how many answer buttons it gave.
 const ASK_FACTS = Object.freeze({ asked: bool, options: int(4) });
@@ -221,6 +225,7 @@ function receiptFacts(r) {
     claims: rc ? count(rc.claims, 'claims') : 0,
     claim_check: cc ? cc.state : 'not_wired',
     claim_mismatches: cc ? count(cc.mismatches, 'claim_check.mismatches') : 0,
+    brain: rc && rc.brain !== undefined ? rc.brain : 'not_said',
   };
   if (rc && facts.tests_pass + facts.tests_fail + facts.tests_not_run !== tests.length) throw new FactsError('a test result is not pass, fail or not run');
   return checkFacts(RECEIPT_FACTS, facts);
@@ -261,6 +266,7 @@ module.exports = {
   createHeldStore,
   heldPlaceholder,
   checkFacts,
+  BRAIN_READS,
   RECEIPT_FACTS,
   ASK_FACTS,
   CODEX_FINDING_FACTS,

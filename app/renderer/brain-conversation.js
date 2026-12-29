@@ -128,7 +128,7 @@
         const questions = (Array.isArray(r.open_questions) ? r.open_questions : []).map((q) => str(q, 500));
         return Object.assign(base, {
           type: 'receipt', pane_id: e.pane_id, receipt_state: 'ok', outcome: r.outcome, claims, questions,
-          text: `${e.pane_id}: ${r.outcome === 'done' ? 'done' : 'failed'} · ${files} file${files === 1 ? '' : 's'} changed · ${tests.length} test${tests.length === 1 ? '' : 's'}${failing ? `, ${failing} failing` : ''}`,
+          text: `${e.pane_id}: ${r.outcome === 'done' ? 'done' : 'failed'} · ${files} file${files === 1 ? '' : 's'} changed · ${tests.length} test${tests.length === 1 ? '' : 's'}${failing ? `, ${failing} failing` : ''}${r.brain === 'fallback' ? ' · a short-brief command failed' : ''}`,
         });
       }
       case 'refusal':
