@@ -104,7 +104,7 @@ const PERMISSION_LINES = [
     const card = events.find((e) => e.type === 'worker_question');
     assert.ok(card, 'the question became a card for Blue');
     // The event's exact fields: it carries no kind, tier or approval a renderer could read as a
-    // permission (no renderer draws it yet; S81's worker question cards are still to build).
+    // permission (brain-conversation.js createQuestionCards draws the question; its buttons only answer the ask).
     assert.deepEqual(Object.keys(card).sort(), ['options', 'pane_id', 'question', 'question_id', 'type']);
     // The broker is given no pane write at all (its deps above): its answer can only be the
     // worker's tool result.

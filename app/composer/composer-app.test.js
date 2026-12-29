@@ -157,7 +157,7 @@ async function main() {
   process.stdout.write('The workers\' ask listener starts with the Composer (part 2c (d))\n');
   {
     const events = [];
-    const wr = rig({ onEvent: (e) => events.push(e) });
+    const wr = rig({ onEvent: (e) => events.push(e), launch: async () => ({ ok: true, pane_id: 'lane-1' }) });
     const cw0 = createComposerApp(wr.deps);
     assert(cw0.workers.openPane('lane-1').ok === false && cw0.workers.questions().questions.length === 0 && cw0.workers.questions().state === 'not_started', 'before start() no worker gets a token and no question is listed');
     assert(cw0.workers.answer({ question_id: 'q', answer: 'x' }).ok === false, 'before start() an answer is refused with a reason');
@@ -180,6 +180,9 @@ async function main() {
       for (let i = 0; i < 80 && !qs.length; i++) { await new Promise((r) => setTimeout(r, 25)); qs = cw0.workers.questions().questions; }
       assert(qs.length === 1 && qs[0].pane_id === 'lane-1' && events.some((e) => e.type === 'worker_question'), 'the question is listed and reaches onEvent');
       assert(cw0.workers.questions().state === 'listening' && qs[0].lane_id === null && qs[0].waiting === true, 'with the listener\'s state, and no lane name for a pane the core didn\'t start');
+      const plan = await cw0.core().handle('composer-1', 'propose_plan', { task_id: 'task-a', title: 'A task', repo: 'AgentCommandCenter', lanes: [{ lane_id: 'login', does: 'build it', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build', files: ['app/a.js'], check: 'tests pass', tier: 1, context: 'the brief' }] });
+      const begun = await cw0.core().handle('composer-1', 'start_pane', { plan_id: plan.ok && plan.ok.plan_id, lane_id: 'login' });
+      assert(begun.ok && cw0.workers.questions().questions[0].lane_id === 'login', `once the core has started that pane as a lane, the question carries the lane's name (${JSON.stringify(begun.refusal || null)})`);
       const qid = qs[0].question_id;
       for (const [label, bad] of [['extra fields', { question_id: qid, answer: 'docs', pane_id: 'lane-1' }], ['no question', { answer: 'docs' }],
         ['a non-text answer', { question_id: qid, answer: 7 }], ['an answer that is not a button', { question_id: qid, answer: 'src' }],

@@ -559,15 +559,19 @@
 
   const QUESTION_ID_RE = /^[0-9a-z_-]{1,64}$/; // composer-app.js answerQuestion takes only this
   const ANSWER_MAX = 1000; // worker-server.js answer()
+  const LISTENER_STATES = Object.freeze(['not_started', 'stopped', 'starting', 'listening', 'failed']); // worker-wiring.js, composer-app.js
+  const MOVE_GUARD_MS = 500; // a click this soon after a card came or went may have been meant for another
   const QUESTION_WORDS = Object.freeze({
     late: 'The worker had already stopped waiting, so your answer did not reach it.',
     expired: 'The worker stopped waiting for an answer.',
     ended: 'This question closed before you answered it: its worker ended or was replaced.',
+    cut: 'This question closed before you answered it: Mako\'s connection to its workers stopped.',
+    moved: 'The cards had just moved, so nothing was sent. Click again.',
   });
 
   /** Main's answer -> { ok, questions, unreadable, down } or { ok: false, reason }. */
   function readQuestions(res) {
-    if (!isObj(res) || !Array.isArray(res.questions) || typeof res.state !== 'string') return refuse('questions-malformed');
+    if (!isObj(res) || !Array.isArray(res.questions) || !LISTENER_STATES.includes(res.state)) return refuse('questions-malformed');
     const questions = [];
     let unreadable = 0;
     for (const q of res.questions) {
@@ -586,13 +590,16 @@
 
   /**
    * The question cards under `host`. deps: answer(questionId, text) -> Promise of main's answer
-   * ({ ok, delivered, reason }); log(reason) for a failed send. show(readQuestions' answer) adds and
+   * ({ ok, delivered, reason }); log(reason, error?) for a failed send; now() (optional). show(readQuestions' answer) adds and
    * updates cards and never redraws one that stands, so what Blue is typing survives a refresh. A
    * card leaves by itself only once its answer has reached the worker; one that ended another way
    * says so and stays until Blue closes it.
    */
   function createQuestionCards(doc, host, deps) {
     const cards = new Map(); // question_id -> card
+    const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
+    let movedAt = -Infinity;
+    const justMoved = () => now() - movedAt < MOVE_GUARD_MS;
     const line = h(doc, 'p', 'mk-meta mk-shark-error', '', { 'data-questions-note': '' });
     let lineOn = false;
     const note = (text) => {
@@ -607,7 +614,7 @@
       head.appendChild(h(doc, 'span', 'mk-chip', 'Question'));
       head.appendChild(h(doc, 'span', 'mk-meta', `${q.who} (a worker) asks:`));
       el.appendChild(head);
-      el.appendChild(h(doc, 'p', 'mk-msg-text', str(q.question, 1000)));
+      el.appendChild(h(doc, 'p', 'mk-question mk-msg-text', str(q.question, 1000)));
       const status = h(doc, 'p', 'mk-meta', '', { 'aria-live': 'polite', 'data-question-status': '' });
       const acts = h(doc, 'div', 'mk-card-actions');
       const controls = [];
@@ -624,6 +631,7 @@
         const close = h(doc, 'button', 'mk-btn', 'Close', { type: 'button', 'data-action': 'closeQuestion' });
         close.addEventListener('click', (e) => {
           if (!isBlueClick(e)) { status.textContent = refusalWords('not-blue'); return; }
+          if (justMoved()) { status.textContent = QUESTION_WORDS.moved; return; }
           if (c.state !== 'expired') { drop(q.question_id); return; }
           // Main keeps an expired question until it is answered (and at most 3 per worker), so
           // closing it sends an answer main drops: a worker that stopped waiting never gets one.
@@ -631,9 +639,12 @@
           c.busy = true;
           close.disabled = true;
           Promise.resolve().then(() => deps.answer(q.question_id, q.options ? q.options[0] : 'closed')).then((r) => {
-            if (!r || (r.ok !== true && r.delivered !== false && r.reason !== 'no such question waiting')) throw new Error('refused');
-            drop(q.question_id);
-          }).catch(() => { c.busy = false; close.disabled = false; status.textContent = 'Not closed. Try again.'; deps.log('close-failed'); });
+            if (r && (r.ok === true || r.delivered === false || r.reason === 'no such question waiting')) { drop(q.question_id); return; }
+            c.busy = false;
+            close.disabled = false;
+            status.textContent = `Not closed: ${str(r && r.reason, 200) || 'Mako gave no reason'}. Try again.`;
+            deps.log('close-refused');
+          }).catch((err) => { c.busy = false; close.disabled = false; status.textContent = 'Not closed: Mako did not answer. Try again.'; deps.log('close-failed', err); });
         });
         acts.appendChild(close);
       };
@@ -641,22 +652,23 @@
       const send = (e, text) => {
         if (!isBlueClick(e)) { status.textContent = refusalWords('not-blue'); return; }
         if (c.busy || c.state !== 'open') return;
+        if (justMoved()) { status.textContent = QUESTION_WORDS.moved; return; }
         if (!text.trim()) { status.textContent = 'Type an answer first.'; return; }
         c.busy = true;
         lock(true);
         status.textContent = 'Sending…';
         Promise.resolve().then(() => deps.answer(q.question_id, text)).then((r) => {
           c.busy = false;
-          if (r && r.ok === true) { c.settle('sent', `Sent to ${q.who}: ${str(text, 80)}`); return; }
+          if (r && r.ok === true && r.delivered === true) { c.settle('sent', `Sent to ${q.who}: ${str(text, 80)}`); return; }
           if (r && r.delivered === false) { c.settle('late', QUESTION_WORDS.late); return; }
           lock(false);
           status.textContent = `Not sent: ${str(r && r.reason, 200) || 'Mako gave no reason'}. Try again.`;
           deps.log('answer-refused');
-        }).catch(() => {
+        }).catch((err) => {
           c.busy = false;
           lock(false);
           status.textContent = 'Not sent: Mako did not answer. Try again.';
-          deps.log('answer-failed');
+          deps.log('answer-failed', err);
         });
       };
 
@@ -684,30 +696,35 @@
 
     function drop(id) {
       const c = cards.get(id);
-      if (c) { c.el.remove(); cards.delete(id); }
+      if (c) { c.el.remove(); cards.delete(id); movedAt = now(); }
     }
 
     function show(res) {
       if (!res || res.ok !== true) { note(`Workers' questions can't be read (${str(res && res.reason, 60) || 'read-failed'}).`); return; }
-      const now = new Map(res.questions.map((q) => [q.question_id, q]));
+      const listed = new Map(res.questions.map((q) => [q.question_id, q]));
       for (const [id, c] of [...cards]) {
-        const q = now.get(id);
+        const q = listed.get(id);
         if (c.busy) continue; // its own answer says how it ended
         if (c.state === 'sent') { if (!q) drop(id); continue; }
-        if (!q && (c.state === 'open' || c.state === 'expired')) c.settle('ended', QUESTION_WORDS.ended);
+        if (!q && (c.state === 'open' || c.state === 'expired')) c.settle('ended', res.down ? QUESTION_WORDS.cut : QUESTION_WORDS.ended);
         else if (q && !q.waiting && c.state === 'open') c.settle('expired', QUESTION_WORDS.expired);
       }
-      for (const [id, q] of now) {
+      let failed = null; // one card that can't be drawn doesn't keep the others from Blue
+      for (const [id, q] of listed) {
         if (cards.has(id)) continue;
-        const c = make(q);
-        cards.set(id, c);
-        host.appendChild(c.el);
-        if (!q.waiting) c.settle('expired', QUESTION_WORDS.expired);
+        try {
+          const c = make(q);
+          if (!q.waiting) c.settle('expired', QUESTION_WORDS.expired);
+          host.appendChild(c.el);
+          cards.set(id, c);
+          movedAt = now();
+        } catch (err) { failed = err; }
       }
       const say = [];
       if (res.down) say.push(`Workers can't ask you anything: ${res.down}. Restart Mako.`);
       if (res.unreadable) say.push(`${res.unreadable} worker question${res.unreadable === 1 ? '' : 's'} couldn't be read.`);
       note(say.join(' '));
+      if (failed) throw failed;
     }
 
     return { show, size: () => cards.size };

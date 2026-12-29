@@ -265,7 +265,7 @@ async function scenarioQuestions() {
   out.shown = await run(`window.__t.shown('[data-question]')`);
   out.text = await text();
   await run(`document.querySelector('[data-question] [data-action="answer"]').click(); true`);
-  await sleep(200);
+  await sleep(700); // a click right after a card appears is refused
   out.afterCodeClick = askBroker.pending().length;
   await realClick('[data-question] [data-action="answer"]:nth-child(2)');
   out.first = await withTimeout(first, 5000, 'the first answer');
@@ -799,7 +799,7 @@ app.whenReady().then(async () => {
   // S80 part 2c (d): the real ask broker; main's two calls answer in composer-app.js's shape.
   askBroker = createAskBroker({ log: { append: () => ({ ok: true }) }, onEvent: () => {} });
   ipcMain.handle('composer-questions-read', () => ({ state: 'listening', reason: null, questions: askBroker.pending().map((q) => ({ ...q, lane_id: 'login-page' })) }));
-  ipcMain.handle('composer-question-answer', (_e, a) => askBroker.answer(a.question_id, a.answer));
+  ipcMain.handle('composer-question-answer', (_e, a) => { const r = askBroker.answer(a.question_id, a.answer); return r.ok && !r.delivered ? { ok: false, delivered: false, reason: r.reason } : r; });
   // S82: the knows-* and topics-phrase channels, as main.js wires them (knows-ipc.js).
   const knows = createVaultKnows({ fs, now: () => new Date(), getVaultDir: () => knowsFixture.dir, getRepoDecisionsFile: () => path.join(__dirname, '..', 'docs', 'DECISIONS.md') });
   const topics = createTopics({ fs, now: () => new Date(), openVault: () => knows.openVault() });

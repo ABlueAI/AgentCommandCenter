@@ -434,8 +434,9 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   worker hears `answered: false` and the card stays up; a cancelled request stops waiting the same
   way. One open question per pane, and at most 3 unanswered cards a pane (waited for or not): past
   that, `ask` refuses until Blue answers one or the pane ends. The event log
-  gets a `state` record that the pane asked Blue, without the worker's text, so a card that can't
-  be shown refuses the `ask` with the reason rather than leaving the worker to wait. It runs on the same
+  gets a `state` record that the pane asked Blue, without the worker's text. An `onEvent` that throws,
+  or a question or option with no words in it, refuses the `ask` with the reason; a card the brain tab
+  can't draw is said there and in Logs, and the worker hears `answered: false` after its wait. It runs on the same
   listener and shim as the dispatch server (`dispatch-pipe.js`, `dispatch-shim.js`), as a second
   listener with its own token registry, minted with `role: "worker"`; the dispatch server refuses a
   worker token and the worker server refuses any other.

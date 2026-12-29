@@ -52,10 +52,11 @@ function rig(o = {}) {
   };
   const host = el('div');
   const logs = [];
-  const cards = C.createQuestionCards(doc, host, { answer: (...a) => (o.answer || main.answer)(...a), log: (r) => logs.push(r) });
+  const clock = { t: 0, step: 1000 }; // each look at it is a second later, so no click counts as "just moved"
+  const cards = C.createQuestionCards(doc, host, { answer: (...a) => (o.answer || main.answer)(...a), log: (r, e) => logs.push(e ? `${r}:${e.name}` : r), now: () => { clock.t += clock.step; return clock.t; } });
   const refresh = () => cards.show(C.readQuestions(main.read()));
   const buttons = () => host.all((n) => n.tag === 'button');
-  return { broker, main, host, cards, logs, refresh, buttons, expire: () => timers.forEach((f) => f()), button: (t) => buttons().find((b) => b.textContent === t), box: () => host.all((n) => n.tag === 'textarea')[0] };
+  return { clock, broker, main, host, cards, logs, refresh, buttons, expire: () => timers.forEach((f) => f()), button: (t) => buttons().find((b) => b.textContent === t), box: () => host.all((n) => n.tag === 'textarea')[0] };
 }
 
 async function run() {
@@ -141,18 +142,21 @@ async function run() {
     assert(/Not sent: the Composer is not started/.test(r.host.textContent) && !r.button('Yes').disabled, 'a refusal is shown with its reason, and he can try again');
     mode = 'throw';
     await click(r.button('Yes'));
-    assert(/Not sent: Mako did not answer/.test(r.host.textContent) && r.logs.join() === 'answer-refused,answer-failed', 'so is a call that fails; both are logged without the text');
+    assert(/Not sent: Mako did not answer/.test(r.host.textContent) && r.logs.join() === 'answer-refused,answer-failed:Error', 'so is a call that fails; both are logged without the text');
     mode = 'ok';
     await click(r.button('Yes'));
     assert(/Sent to login/.test(r.host.textContent), 'and the next try goes through');
   }
   {
-    let done;
-    const r = rig({ answer: () => new Promise((res) => { done = res; }) });
+    let done; let calls = 0;
+    const r = rig({ answer: () => { calls += 1; return new Promise((res) => { done = res; }); } });
     r.broker.ask('pane-1', { question: 'Go?', options: ['Yes', 'No'] });
     r.refresh();
     await click(r.button('Yes'));
     assert(r.buttons().every((b) => b.disabled) && /Sending/.test(r.host.textContent), 'while it is being sent no second answer can be pressed');
+    const before = calls;
+    await click(r.button('No'));
+    assert(calls === before && calls === 1, 'and a second click sends nothing');
     r.broker.dropPane('pane-1');
     r.refresh();
     done({ ok: true, delivered: true });
@@ -160,7 +164,83 @@ async function run() {
     assert(/Sent to login/.test(r.host.textContent), 'a refresh in between doesn\'t overrule the answer\'s own result');
   }
 
+  {
+    let mode = 'refuse';
+    const r = rig({ answer: async (...a) => { if (mode === 'throw') throw new TypeError('x'); if (mode === 'refuse') return { ok: false, reason: 'busy' }; return r.main.answer(...a); } });
+    const asked = r.broker.ask('pane-2', { question: 'Name?' });
+    r.expire();
+    r.refresh();
+    assert((await asked).answered === false && r.buttons().map((b) => b.textContent).join() === 'Close', 'a question first seen after the wait offers only Close');
+    await click(r.button('Close'));
+    assert(/Not closed: busy\. Try again/.test(r.host.textContent) && !r.button('Close').disabled && r.logs.join() === 'close-refused', 'a refused close keeps the card and gives the reason');
+    mode = 'throw';
+    await click(r.button('Close'));
+    assert(/Not closed: Mako did not answer/.test(r.host.textContent) && !r.button('Close').disabled && r.logs[1] === 'close-failed:TypeError', 'so does one that fails');
+    mode = 'ok';
+    await click(r.button('Close'));
+    assert(r.broker.pending().length === 0 && r.host.children.length === 0, 'the next try closes it here and in main');
+  }
+  {
+    const r = rig();
+    r.broker.ask('pane-2', { question: 'Name?' });
+    r.expire();
+    r.refresh();
+    r.broker.dropPane('pane-2');
+    await click(r.button('Close')); // main has dropped it already: "no such question waiting"
+    assert(r.host.children.length === 0, 'a question main no longer has closes too');
+    r.broker.ask('pane-2', { question: 'Again?' });
+    r.expire();
+    r.refresh();
+    r.main.sent.length = 0;
+    r.broker.dropPane('pane-2');
+    r.refresh();
+    assert(/closed before you answered/.test(r.host.textContent), 'a worker that ends after the wait: the card says that');
+    await click(r.button('Close'));
+    assert(r.host.children.length === 0 && r.main.sent.length === 0, 'and its Close sends nothing');
+  }
+  {
+    const r = rig();
+    r.broker.ask('pane-1', { question: 'First?', options: ['Yes', 'No'] });
+    r.refresh();
+    r.clock.step = 100;
+    await click(r.button('Yes'));
+    assert(r.main.sent.length === 0 && /had just moved, so nothing was sent/.test(r.host.textContent), 'a click right after a card came sends nothing and says so');
+    r.clock.step = 1000;
+    await click(r.button('Yes'));
+    assert(r.main.sent.join() === 'Yes', 'the next one does');
+    r.broker.ask('pane-2', { question: 'Second?', options: ['Up', 'Down'] });
+    r.refresh();
+    r.clock.step = 0;
+    await click(r.button('Up'));
+    assert(r.main.sent.join() === 'Yes', 'nor does one right after another card left, when this one moved into its place');
+  }
+
   process.stdout.write('\nReading the list\n');
+  {
+    const r = rig();
+    r.broker.ask('pane-2', { question: 'Name?' });
+    r.refresh();
+    r.box().value = 'half';
+    r.cards.show({ ok: false, reason: 'read-failed' });
+    assert(r.box().value === 'half' && r.button('Answer') && /can't be read/.test(r.host.textContent), 'a failed read keeps the open card and his words');
+    r.main.state = 'failed'; r.main.reason = 'EPIPE';
+    r.broker.dropPane('pane-2');
+    r.refresh();
+    assert(/connection to its workers stopped/.test(r.host.textContent) && !/worker ended/.test(r.host.textContent), 'when the connection failed, the card doesn\'t blame the worker');
+  }
+  {
+    const broken = { createElement: (t) => { const n = el(t); if (t === 'article') { const set = n.setAttribute; n.setAttribute = (k, v) => { if (v === 'q-bad') throw new TypeError('x'); set(k, v); }; } return n; } };
+    const host = el('div');
+    const cards = C.createQuestionCards(broken, host, { answer: async () => ({}), log: () => {} });
+    let threw = null;
+    try { cards.show({ ok: true, unreadable: 0, down: null, questions: [{ question_id: 'q-bad', question: 'a', options: null, waiting: true, who: 'a' }, { question_id: 'q-good', question: 'Good?', options: null, waiting: true, who: 'b' }] }); } catch (e) { threw = e; }
+    assert(threw instanceof TypeError && /Good\?/.test(host.textContent), 'a card that can\'t be drawn is told, and the others still show');
+  }
+  for (const bad of [{ question: ' ' }, { question: 'Go?', options: ['Yes', ' '] }]) {
+    let why = '';
+    try { rig().broker.ask('pane-1', bad); } catch (e) { why = e.message; }
+    assert(/need words/.test(why), 'a question or button with no words is refused to the worker at once');
+  }
   {
     const r = rig();
     r.main.state = 'failed'; r.main.reason = 'the pipe could not be opened (EADDRINUSE)';
@@ -175,7 +255,7 @@ async function run() {
     assert(bad.unreadable === 3 && bad.questions.length === 1, 'an entry that can\'t be read is counted, the others are drawn');
     r.cards.show(bad);
     assert(/3 worker questions couldn't be read/.test(r.host.textContent) && /ok\?/.test(r.host.textContent), 'and the count is shown');
-    for (const x of [undefined, [], { questions: [] }, { state: 'listening' }]) assert(C.readQuestions(x).ok === false, `a malformed answer is refused (${JSON.stringify(x)})`);
+    for (const x of [undefined, [], { questions: [] }, { state: 'listening' }, { state: 'odd', questions: [] }]) assert(C.readQuestions(x).ok === false, `a malformed answer is refused (${JSON.stringify(x)})`);
   }
 
   process.stdout.write('\napp.js brainQuestionsRefresh, run as written\n');
@@ -186,10 +266,10 @@ async function run() {
     assert(from > 0 && to > from, 'app.js has the question code before the conversation\'s');
     const col = el('section'); const log = el('div'); col.appendChild(log);
     let answer = async () => { throw new Error('secret text'); };
-    const lines = []; const ticks = []; const sent = [];
+    const lines = []; const ticks = []; const sent = []; const heard = {}; let reads = 0;
     let onScreen = true;
-    const ctx = { Promise, document: doc, brainStage: { convoLogHost: log }, cc: { composerQuestionsRead: () => answer(), composerQuestionAnswer: async (a) => { sent.push(a); return { ok: true, delivered: true }; } }, appendLog: (l) => lines.push(l), setInterval: (f, ms) => ticks.push([f, ms]), brainStageOnScreen: () => onScreen, brainTabShowing: () => true };
-    ctx.window = { ccBrainConversation: C, addEventListener: () => {} };
+    const ctx = { Promise, document: doc, brainStage: { convoLogHost: log }, cc: { composerQuestionsRead: () => { reads += 1; return answer(); }, composerQuestionAnswer: async (a) => { sent.push(a); return { ok: true, delivered: true }; } }, appendLog: (l) => lines.push(l), setInterval: (f, ms) => ticks.push([f, ms]), brainStageOnScreen: () => onScreen, brainTabShowing: () => true, brainConvoErrorKind: (e) => e.name };
+    ctx.window = { ccBrainConversation: C, addEventListener: (t, f) => { heard[t] = f; } };
     vm.createContext(ctx);
     vm.runInContext(src.slice(from, to), ctx);
     const starter = /\nfunction startBrainStage\(\) \{[\s\S]*?\n\}/.exec(src);
@@ -199,7 +279,7 @@ async function run() {
     assert(ticks.length === 1 && ticks[0][1] === 5000, 'it reads at once, then every 5 seconds');
     const tick = async () => { ticks[0][0](); await settle(); };
     await tick(); await tick();
-    assert(lines.length === 1 && /read-failed/.test(lines[0]) && !/secret/.test(lines[0]), 'a read that keeps failing is logged once, without its message');
+    assert(lines.length === 1 && /read-failed: Error/.test(lines[0]) && !/secret/.test(lines[0]), 'a read that keeps failing is logged once, without its message');
     assert(col.children[0].id === 'makoWorkerQuestions' && col.children[1] === log, 'the cards sit above the conversation');
     answer = async () => ({ state: 'listening', reason: null, questions: [{ question_id: 'q-1', pane_id: 'pane-1', lane_id: 'login', question: 'Go?', options: ['Yes', 'No'], waiting: true }] });
     onScreen = false;
@@ -208,6 +288,23 @@ async function run() {
     onScreen = true;
     await tick();
     assert(/Go\?/.test(col.textContent) && !/can't be read/.test(col.textContent), 'the question shows and the failure line goes');
+    const realShow = vm.runInContext('brainQuestions', ctx).show;
+    lines.length = 0;
+    vm.runInContext('brainQuestions', ctx).show = (r) => { if (r.ok) throw new TypeError('secret'); realShow(r); };
+    await tick(); await tick();
+    assert(lines.length === 1 && /draw-failed: TypeError/.test(lines[0]) && /can't be read \(draw-failed\)/.test(col.textContent), 'a drawing that keeps failing is shown on the tab and logged once');
+    vm.runInContext('brainQuestions', ctx).show = realShow;
+    await tick();
+    assert(!/draw-failed/.test(col.textContent), 'and the line goes once it draws again');
+    reads = 0;
+    let free; const good = answer;
+    answer = () => new Promise((r) => { free = () => good().then(r); });
+    heard['mako-shell-change']();
+    await settle();
+    ticks[0][0](); await settle();
+    assert(reads === 1, 'coming back to the tab reads at once, and only one read runs at a time');
+    answer = good; free(); await settle(); await settle();
+    await new Promise((r) => setTimeout(r, 600)); // past the just-moved guard
     await click(col.all((n) => n.tag === 'button')[0]);
     assert(JSON.stringify(sent) === JSON.stringify([{ question_id: 'q-1', answer: 'Yes' }]), 'his click sends the question\'s id and the answer, nothing else');
   }

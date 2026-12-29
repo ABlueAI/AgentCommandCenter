@@ -2164,7 +2164,7 @@ document.addEventListener('visibilitychange', () => { if (brainStageStale && bra
 let brainQuestions = null;
 let brainQuestionsBusy = false;
 let brainQuestionsLogged = '';
-function brainQuestionsLog(reason) { appendLog(`[brain] REFUSED: a worker's question (${reason})\n`); }
+function brainQuestionsLog(reason, e) { appendLog(`[brain] REFUSED: a worker's question (${reason}${e ? `: ${brainConvoErrorKind(e)}` : ''})\n`); }
 function brainQuestionsRefresh() {
   const conv = window.ccBrainConversation;
   const log = brainStage && brainStage.convoLogHost;
@@ -2179,14 +2179,19 @@ function brainQuestionsRefresh() {
   brainQuestionsBusy = true;
   Promise.resolve()
     .then(() => cc.composerQuestionsRead())
-    .then((res) => conv.readQuestions(res), () => ({ ok: false, reason: 'read-failed' }))
+    .then((res) => conv.readQuestions(res), (e) => ({ ok: false, reason: 'read-failed', error: e }))
     .then((res) => {
-      const bad = res.ok ? (res.unreadable ? 'question-unreadable' : '') : res.reason;
-      if (bad && bad !== brainQuestionsLogged) brainQuestionsLog(bad);
-      brainQuestionsLogged = bad;
       brainQuestions.show(res);
+      const bad = res.ok ? (res.unreadable ? 'question-unreadable' : '') : res.reason;
+      if (bad && bad !== brainQuestionsLogged) brainQuestionsLog(bad, res.error);
+      brainQuestionsLogged = bad;
     })
-    .catch(() => { if (brainQuestionsLogged !== 'draw-failed') brainQuestionsLog('draw-failed'); brainQuestionsLogged = 'draw-failed'; })
+    .catch((e) => {
+      if (brainQuestionsLogged !== 'draw-failed') brainQuestionsLog('draw-failed', e);
+      brainQuestionsLogged = 'draw-failed';
+      brainQuestions.show({ ok: false, reason: 'draw-failed' });
+    })
+    .catch((e) => brainQuestionsLog('failure-line-not-drawn', e))
     .finally(() => { brainQuestionsBusy = false; });
 }
 // Once, when the brain tab starts (startBrainStage).
