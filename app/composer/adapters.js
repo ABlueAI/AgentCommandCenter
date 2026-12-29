@@ -405,8 +405,8 @@ function createClaudeAdapter(deps) {
 //   write(pane_id, data)   the PTY write path (Esc for interrupt)
 //   review                 codex-review.js createReviewFiles({ root }): prepare(), ended(), read(),
 //                          lastBrief() (a restart re-runs the lane's last brief, #656)
-//   codexVersion()         the installed Codex CLI's version ("0.142.3"), or a promise of it (it may
-//                          be read once and cached); the lane is pinned to it
+//   codexVersion()         the installed Codex CLI's version ("0.142.3"), or a promise of it; the
+//                          lane is pinned to it, so it is read at each start, never cached
 //   launch(req)            as for Claude, and for a review lane it must run req.codex_review.command
 //                          and answer codex_review: true; any other answer is refused (fail closed)
 //   worktreeState(lane)    #658: the lane's worktree state, claim-check.js readWorktreeState() for
