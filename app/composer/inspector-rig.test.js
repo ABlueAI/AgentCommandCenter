@@ -74,7 +74,7 @@ async function main() {
     await withTimeout(client.connect(transport), 10000, 'connect');
     const tools = await withTimeout(client.listTools(), 10000, 'tools/list');
     const names = tools.tools.map((t) => t.name).sort();
-    assert(names.join(' ') === 'interrupt pause_all propose_plan read_receipt read_status send_brief start_pane wait', `the eight tools are listed (${names.join(', ')})`);
+    assert(names.join(' ') === 'interrupt pause_all propose_plan read_note read_receipt read_status send_brief start_pane wait', `the nine tools are listed (${names.join(', ')})`);
     const call = (name, args) => withTimeout(client.callTool({ name, arguments: args }), 10000, name).then(answer);
     const p = await call('propose_plan', PLAN([LANE(), LANE({ lane_id: 'l2', files: ['app/b.js'], tier: 2 })]));
     assert(p.ok && /^plan-/.test(p.ok.plan_id), 'a plan is proposed');

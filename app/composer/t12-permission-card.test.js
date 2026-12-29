@@ -42,11 +42,11 @@ const PERMISSION_LINES = [
     // The Composer's whole tool list. A new tool fails this test until its author says here why
     // it can't answer a prompt.
     assert.deepEqual([...contracts.TOOL_NAMES].sort(), [
-      'interrupt', 'pause_all', 'propose_plan', 'read_receipt', 'read_status', 'send_brief', 'start_pane', 'wait',
+      'interrupt', 'pause_all', 'propose_plan', 'read_note', 'read_receipt', 'read_status', 'send_brief', 'start_pane', 'wait',
     ].sort());
     // interrupt sends only Esc (T16, and the next test): on a pane waiting on a permission prompt
     // that is a Deny, never an approval. pause_all sends Esc to working panes only, never to one
-    // waiting on Blue.
+    // waiting on Blue. read_note (S97) reads one vault note and types nothing.
     for (const name of contracts.TOOL_NAMES) {
       assert.doesNotMatch(name, /answer|approve|allow|permission|key|confirm/i, `${name} is not a prompt-answering tool`);
     }

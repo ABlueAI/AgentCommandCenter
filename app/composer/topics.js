@@ -6,9 +6,9 @@
 // "new topic: ..." opens one and "close topic ..." ends it (parsePhrase). Each topic is one vault
 // note, Mako/Topics/<slug>.md, with its state, next step and its panes' session IDs in front
 // matter and Decisions, Next and Unsure sections below it. The index, Mako/Topics.md, lists every
-// open topic and is rewritten on every change: the Composer reads it whenever its own pane starts,
-// restarts or compacts (S80's launch reads it; builder's reading), so a new conversation picks up
-// every open topic by itself. Nothing here belongs to the Composer pane, so replacing it closes no
+// open topic and is rewritten on every change: the Composer checks it whenever its own pane
+// starts, restarts or compacts, through read_note, which holds the text for Blue (S97), and Blue
+// says which topic to pick up. Nothing here belongs to the Composer pane, so replacing it closes no
 // topic; after a PC restart the run ledger (S76's recovery card) brings the panes back, and
 // withLedger() shows each session's true state from it.
 //

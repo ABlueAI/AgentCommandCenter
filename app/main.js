@@ -222,8 +222,8 @@ const { createHelloVerifier } = require('./composer/windows-hello');
 const { createLaneLauncher } = require('./composer/lane-launch');
 const { createLanePtyStart } = require('./composer/lane-pty-start');
 const { createLanePaneCalls } = require('./composer/lane-pane-calls');
-const { createComposerPane } = require('./composer/composer-pane');
-const { createComposerPaneHost } = require('./composer/composer-pane-host');
+const { createComposerPane, isOn: isComposerPaneOn } = require('./composer/composer-pane');
+const { createComposerPaneHost, vaultLocationProblem } = require('./composer/composer-pane-host');
 const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
 const { workerDenyRules } = require('./composer/dispatch-policy');
 const { createReceiptStore } = require('./composer/receipt-store');
@@ -3097,6 +3097,11 @@ function saveVaultDir(dir) {
   const current = readSettings(file);
   const settings = { ...(current ?? defaultSettings()), vaultDir: dir };
   if (!validSettingsShape(settings)) throw settingsError(settingsFile.MESSAGES.invalid(file));
+  // S97: the running Composer pane reads Mako's folder, so a vault chosen inside it is refused here too.
+  // The pane can still run after its setting was turned off, so its own state counts as well.
+  const paneUp = ['starting', 'running', 'waiting-to-restart'].includes(composerPane.status().state);
+  const problem = isComposerPaneOn(settings) || paneUp ? vaultLocationProblem(fs, path.join(__dirname, '..'), dir) : null;
+  if (problem) throw new Error(problem);
   writeSettings(file, settings, !!current);
 }
 // ---- S84: the morning brief (7:30) and the evening summary (22:00) -----------------------------
@@ -3589,6 +3594,7 @@ const composerApp = createComposerApp({
   fencedRoles: FENCED_ROLES,
   repos: railRepoNames,
   buildMode: (repo) => getBuildModeStore().effective(repo),
+  readNote: (note) => vaultKnows.readNote(note), // S97: its text is held for Blue, never handed to the Composer
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   // Until S81 draws them in the brain tab, Logs name each warning and event by its kind only: their
   // text can quote a worker, so it stays in the Composer's event log, never in Logs.

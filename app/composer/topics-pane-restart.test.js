@@ -6,11 +6,13 @@
 // This drives the real start chain main.js builds: composer-pane.js through composer-pane-host.js,
 // with the real composer.md as the role file, a real temp vault, the real Topics store on that
 // vault, and stand-ins only for the PTY, the resolvers and the Composer's listeners. It checks that
-// the pane that starts again after a crash is pointed at the same vault, carries a role file that
-// tells it where the Topics index is, and that the index it would read there lists every open topic
-// (and no closed one), including a topic opened while the pane was down.
+// the pane that starts again after a crash carries a role file that tells it where the Topics index
+// is and to ask for it through read_note, that it has no direct way to the vault, and that the index
+// held for Blue there lists every open topic (and no closed one), including a topic opened while the
+// pane was down. S97: the pane itself learns only that the index is there and how long it is
+// (planted-vault-note.test.js has the hold's own tests).
 //
-// Not covered here: the live Claude Code reading the index (a model's behaviour; S80's live check).
+// Not covered here: the live Claude Code asking for the index (a model's behaviour; S80's live check).
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -18,6 +20,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createComposerPaneHost } = require('./composer-pane-host');
 const { createComposerPane } = require('./composer-pane');
+const { createDispatchCore } = require('./dispatch-server');
 const T = require('./topics');
 const { createVaultKnows } = require('./vault-knows');
 
@@ -50,7 +53,8 @@ function mako() {
   roots.push(root);
   const userData = path.join(root, 'userData');
   const vault = path.join(root, 'Mako-Vault');
-  const composerDir = path.join(root, 'app', 'composer');
+  const makoDir = path.join(root, 'AgentCommandCenter'); // beside the vault: a vault inside it refuses the start (S97)
+  const composerDir = path.join(makoDir, 'app', 'composer');
   for (const d of [userData, vault, composerDir]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(composerDir, 'dispatch-shim.js'), '// shim');
   const settings = { composerPaneOn: true, vaultDir: vault };
@@ -69,7 +73,7 @@ function mako() {
   let pane = null;
   const host = createComposerPaneHost({
     fs, composerDir, roleSource: ROLE, roleSourceError: null,
-    userDataDir: () => userData, makoDir: () => root, vaultDir: () => settings.vaultDir || '',
+    userDataDir: () => userData, makoDir: () => makoDir, vaultDir: () => settings.vaultDir || '',
     resolveNode: () => ({ ok: true, exe: '/usr/bin/node' }), resolveClaude: () => ({ ok: true, exe: '/usr/bin/claude' }),
     randomHex: () => `r${++n}`, reserveId: () => `pty${700 + n}`,
     buildEnv: (dispatchEnv) => ({ ...dispatchEnv }),
@@ -91,18 +95,34 @@ function mako() {
     fs, now: () => NOW,
     openVault: createVaultKnows({ fs, now: () => NOW, getVaultDir: () => settings.vaultDir || '', isWin: process.platform === 'win32' }).openVault,
   });
+  // The dispatch core reads notes from the same vaultDir setting; one core outlives the pane's restarts.
+  const never = async () => { throw new Error('nothing starts here'); };
+  const core = createDispatchCore({
+    unguardedAdaptersForTests: true, log: { append: () => ({ ok: true }) },
+    adapters: { claude: { start: never, send: never, status: async () => ({ state: 'gone' }), receipt: async () => ({ receipt_state: 'none' }), resume: never, interrupt: never } },
+    repos: () => ['AgentCommandCenter'], buildMode: () => null, sleep: async () => {}, onEvent: () => {},
+    sendPath: { send: never, deliverQueued: async () => null, dropQueued() {}, isQueued: () => false, queuedPanes: () => [] },
+    readNote: (rel) => createVaultKnows({ fs, now: () => NOW, getVaultDir: () => settings.vaultDir || '', isWin: process.platform === 'win32' }).readNote(rel),
+  });
   const arg = (i, flag) => spawned[i].args[spawned[i].args.indexOf(flag) + 1];
-  return { root, vault, settings, spawned, timers, logs, pane, topics, arg };
+  return { root, vault, settings, spawned, timers, logs, pane, topics, core, arg };
 }
 
-// What the restarted pane would read: the index at the path its role file names, inside its --add-dir.
-function indexSeenBy(m, i) {
-  const addDir = m.arg(i, '--add-dir');
+// The index as the restarted pane gets at it: its role file names the path and read_note, its start
+// command gives it no folder but its own, and read_note answers facts only. Returns the held text.
+async function indexHeldFor(m, i) {
   const role = fs.readFileSync(m.arg(i, '--append-system-prompt-file'), 'utf8');
   assert.ok(role.includes(`\`${T.INDEX_FILE}\``), `the role file this pane runs names ${T.INDEX_FILE}`);
-  // The app writes the index under settings.vaultDir; the pane may read only its --add-dir.
-  assert.equal(addDir, m.settings.vaultDir, 'the folder the pane may read is the vault the app writes topics to');
-  return fs.readFileSync(path.join(addDir, ...T.INDEX_FILE.split('/')), 'utf8');
+  assert.match(role, /call read_note with its path/, 'and how to ask for it');
+  assert.ok(!m.spawned[i].args.includes('--add-dir'), 'no direct way to the vault');
+  assert.ok(!m.spawned[i].args.some((a) => a.includes(m.vault)), 'and the start command does not name it');
+  const caller = m.pane.status().paneId;
+  const res = await m.core.handle(caller, 'read_note', { note: T.INDEX_FILE });
+  assert.ok(res.ok, JSON.stringify(res));
+  assert.equal(res.ok.facts.present, true, 'the pane learns that the index is there');
+  const text = m.core.openHeld(caller, res.ok.words.variable_id).content;
+  for (const t of m.topics().list().topics) assert.ok(!JSON.stringify(res).includes(t.name), 'no topic name reaches the pane');
+  return text;
 }
 
 test('composer.md\'s <on_start> names the Topics index and the topics folder by their real vault paths', () => {
@@ -110,10 +130,11 @@ test('composer.md\'s <on_start> names the Topics index and the topics folder by 
   assert.match(ON_START, /When you start, restart or compact/);
   assert.ok(ON_START.includes(`\`${T.INDEX_FILE}\` in the vault folder`), `it names ${T.INDEX_FILE} in the vault folder`);
   assert.ok(ON_START.includes(`\`${T.TOPICS_DIR}/\``), `it names ${T.TOPICS_DIR}/`);
-  assert.match(ON_START, /pick up every open topic/);
+  assert.match(ON_START, /with read_note/, 'the index is asked for through the hold (S97)');
+  assert.doesNotMatch(ON_START, /pick up every open topic/, 'the pane can\'t see which topics are open');
 });
 
-test('a topic survives a Composer pane crash and restart: same vault, the role file again, the index lists it', async () => {
+test('a topic survives a Composer pane crash and restart: the role file again, and the index held for Blue lists it', async () => {
   const m = mako();
   const opened = m.topics().create('Video Scout captions', { repo: 'AgentCommandCenter' });
   assert.equal(opened.ok, true, JSON.stringify(opened));
@@ -124,8 +145,7 @@ test('a topic survives a Composer pane crash and restart: same vault, the role f
   const first = await m.pane.start();
   assert.equal(first.ok, true, JSON.stringify(first));
   assert.equal(m.spawned.length, 1);
-  assert.equal(m.arg(0, '--add-dir'), m.vault, 'the first pane may read the vault');
-  const before = indexSeenBy(m, 0);
+  const before = await indexHeldFor(m, 0);
   assert.match(before, /Video Scout captions/);
 
   // The pane crashes; while it is down Blue opens another topic through the app.
@@ -139,12 +159,11 @@ test('a topic survives a Composer pane crash and restart: same vault, the role f
   const again = m.pane.status();
   assert.equal(again.state, 'running');
   assert.notEqual(again.paneId, first.paneId, 'a new pane');
-  assert.notEqual(m.arg(1, '--session-id'), m.arg(0, '--session-id'), 'a new conversation, so it must read the vault to know the topics');
-  assert.equal(m.arg(1, '--add-dir'), m.vault, 'the restarted pane may read the same vault');
+  assert.notEqual(m.arg(1, '--session-id'), m.arg(0, '--session-id'), 'a new conversation, so it must ask for the index again');
   assert.notEqual(m.arg(1, '--append-system-prompt-file'), m.arg(0, '--append-system-prompt-file'), 'a fresh copy of the role file');
   assert.equal(fs.readFileSync(m.arg(1, '--append-system-prompt-file'), 'utf8'), ROLE.toString('utf8'), 'the copy is composer.md as Mako read it');
 
-  const after = indexSeenBy(m, 1);
+  const after = await indexHeldFor(m, 1);
   assert.match(after, /\[\[Mako\/Topics\/video-scout-captions\|Video Scout captions\]\] · working · AgentCommandCenter · next: check the captions file · held by mako · 1 session/,
     'the topic opened before the crash, with its next step and its session');
   assert.match(after, /\[\[Mako\/Topics\/gmail-drafts\|Gmail drafts\]\]/, 'the topic opened while the pane was down');
@@ -159,7 +178,7 @@ test('a topic survives a Composer pane crash and restart: same vault, the role f
   m.pane.stop();
 });
 
-test('three crashes in a row: each restart gets the same vault and a role file naming the index, and the topic is still open there', async () => {
+test('three crashes in a row: each restart gets a role file naming the index, and the topic is still open there', async () => {
   const m = mako();
   assert.equal(m.topics().create('Vault sync').ok, true);
   await m.pane.start();
@@ -168,7 +187,7 @@ test('three crashes in a row: each restart gets the same vault and a role file n
     m.timers.shift().fn();
     await tick(); await tick();
     assert.equal(m.spawned.length, i + 2, `restart ${i + 1}`);
-    assert.match(indexSeenBy(m, i + 1), /\[\[Mako\/Topics\/vault-sync\|Vault sync\]\] · working/, `restart ${i + 1} reads the open topic`);
+    assert.match(await indexHeldFor(m, i + 1), /\[\[Mako\/Topics\/vault-sync\|Vault sync\]\] · working/, `restart ${i + 1} finds the open topic`);
   }
   const t = m.topics().list().topics.find((x) => x.slug === 'vault-sync');
   assert.equal(t.state, 'working', 'still open after three restarts');
@@ -201,7 +220,8 @@ test('main.js gives the Composer pane and the Topics store the same vault folder
   assert.match(block('const vaultTopics = createTopics({', '});'), /openVault: \(\) => vaultKnows\.openVault\(\),/,
     'the Topics store writes through that vault reader');
   assert.match(block('const composerPaneHost = createComposerPaneHost({', 'const composerPane = createComposerPane({'), /vaultDir: \(\) => loadSettings\(\)\.vaultDir \|\| '',/,
-    'the Composer pane\'s --add-dir is the same vaultDir setting');
+    'the folder check before a start (S97) looks at the same vaultDir setting');
+  assert.match(main, /readNote: \(\w+\) => vaultKnows\.readNote\(\w+\)/, 'read_note reads through that same vault reader');
 });
 
 (async () => {

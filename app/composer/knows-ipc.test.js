@@ -271,9 +271,12 @@ const OTHER = { trusted: false };
     const src = /^function saveVaultDir\(dir\) \{[\s\S]*?^\}$/m.exec(main);
     assert(!!src, 'main.js has saveVaultDir');
     const { runInNewContext } = require('vm');
-    const run = (current, shapeOk) => {
+    const run = (current, shapeOk, location = null, paneState = 'off') => {
       const writes = [];
       const ctx = {
+        fs, path, __dirname: path.join(__dirname, '..'),
+        isComposerPaneOn: require('./composer-pane').isOn, vaultLocationProblem: () => location,
+        composerPane: { status: () => ({ state: paneState }) },
         settingsPath: () => 'S.json',
         readSettings: () => current,
         defaultSettings: () => ({ projectsRoot: 'D:\\P', selectedRepo: '' }),
@@ -292,6 +295,13 @@ const OTHER = { trusted: false };
     eq(kept.writes.map((w) => [w.saved, w.flag]), [[{ theme: 'obsidian', projectsRoot: 'E:\\W', selectedRepo: 'r', vaultDir: 'D:\\Vault' }, 'w']], 'saveVaultDir keeps the other settings and adds vaultDir');
     const fresh = run(null, true);
     eq(fresh.writes.map((w) => [w.saved.vaultDir, w.saved.projectsRoot, w.flag]), [['D:\\Vault', 'D:\\P', 'wx']], 'with no settings file it starts from the defaults and creates the file only if none exists (wx)');
+    const inside = run({ composerPaneOn: true }, true, 'the vault folder is inside Mako\'s own folder');
+    assert(inside.err && /inside Mako's own folder/.test(inside.err.message) && inside.writes.length === 0, 'S97: with the Composer pane on, a vault inside Mako\'s folder is refused and not saved');
+    for (const state of ['off', 'stopped', 'failed']) assert(run({}, true, 'the vault folder is inside Mako\'s own folder', state).writes.length === 1, `with the setting off and the pane ${state}, the choice stands`);
+    for (const state of ['starting', 'running', 'waiting-to-restart']) {
+      const up = run({}, true, 'the vault folder is inside Mako\'s own folder', state);
+      assert(up.err && up.writes.length === 0, `S97: the setting is off but the pane is still ${state}: refused and not saved`);
+    }
     const bad = run({ theme: 'obsidian' }, false);
     assert(bad.err && /Invalid settings\.json/.test(bad.err.message) && bad.writes.length === 0, 'a bad settings shape is refused and nothing is written');
     assert(pre.includes("knowsChooseVault: () => ipcRenderer.invoke('knows-choose-vault'),"), 'preload: knowsChooseVault takes no path');

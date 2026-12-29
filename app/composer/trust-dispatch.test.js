@@ -42,7 +42,7 @@ const BRIEF = { brief: 'x'.repeat(220), done_checks: ['the tests pass'] };
 const refused = (r, code) => r && r.refusal && r.refusal.code === code;
 const pastes = (writes) => writes.filter(([, d]) => d.startsWith('\u001b[200~'));
 
-function rig() {
+function rig(coreDeps = {}) {
   const dir = path.join(tmpRoot, `case-${++n}`);
   const receipts = path.join(dir, 'mako-receipts');
   fs.mkdirSync(receipts, { recursive: true });
@@ -84,6 +84,7 @@ function rig() {
     sleep: async (ms) => { clock.t += ms; }, now, randomId: () => `id${++ids}`, onEvent: (e) => events.push(e), worktreeOf: () => '/w/AgentCommandCenter', watch,
     // S95: the core needs the build mode; full tilt here, so it never limits this suite's lanes.
     buildMode: () => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, now()),
+    ...coreDeps,
   });
   const endTurn = (id, message) => {
     fs.writeFileSync(path.join(receipts, `${id}.receipt.json`), JSON.stringify({ v: 1, at: now().toISOString(), state: 'text', message }));
@@ -113,7 +114,7 @@ async function main() {
     assert(contracts.TOOL_NAMES.every((t) => t in TOOL_POLICIES) && Object.keys(TOOL_POLICIES).length === contracts.TOOL_NAMES.length, 'every dispatch tool has exactly one FIDES policy');
     assert(Object.values(TOOL_POLICIES).every((p) => labels.parseToolPolicy(p).errors.length === 0), 'every policy parses with no errors');
     const accepts = Object.entries(TOOL_POLICIES).filter(([, p]) => p.accepts_untrusted).map(([k]) => k).sort().join();
-    assert(accepts === 'interrupt,pause_all,propose_plan,read_receipt,read_status,wait', 'only the tools that read, stop or start nothing accept untrusted input; start_pane and send_brief don\'t');
+    assert(accepts === 'interrupt,pause_all,propose_plan,read_note,read_receipt,read_status,wait', 'only the tools that read, stop or start nothing accept untrusted input; start_pane and send_brief don\'t');
     assert(['worker', 'receipt', 'web', 'github'].every((s) => TAINT_SOURCES.includes(s)), 'a worker, a receipt, a web page and GitHub are the untrusted sources');
   }
 
@@ -502,6 +503,11 @@ async function main() {
     assert(!r.events.some((e) => e.type !== 'held_words' && JSON.stringify(e).includes('IGNORE')) && !r.records().some((x) => x.kind !== 'receipt' && JSON.stringify(x).includes('IGNORE')),
       'no event, and no event-log record but the receipt\'s own, carries the words');
     assert(r.core.openHeld('c1', rr.ok.words.variable_id).content.includes(PLANTED), 'the words stay held for Blue\'s card');
+    // S97's failure path: it "keeps its words held and shows "Failed"". The outcome the refused retry
+    // leaves in the event log, drawn by the brain tab's own buildTask.
+    const outcome = r.records().filter((x) => x.kind === 'receipt' && x.pane_id === a).pop().receipt.outcome;
+    const node = require('../renderer/brain-stage').buildTask({ id: a, title: 'A task', status: 'turn ended', receiptOutcome: outcome }, r.clock.t);
+    assert(outcome === 'failed' && node.word === 'Failed' && node.receiptFailed === true && !JSON.stringify(node).includes('IGNORE'), 'the lane shows "Failed", never "Turn ended", with none of the worker\'s words');
     const again = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
     const typed = pastes(r.writes).slice(-1)[0];
     assert(again.ok && again.ok.delivery === 'delivered' && typed[0] === a && typed[1].includes('Your last report, for this one retry only') && typed[1].includes(datamark(PLANTED)),
@@ -528,6 +534,41 @@ async function main() {
     const typed = pastes(r.writes).slice(-1)[0];
     assert(again.ok && typed[0] === a && typed[1].includes('Your last report, for this one retry only') && typed[1].includes(datamark(PLANTED)),
       'after Blue\'s "start", the retry carries the worker\'s own report');
+  }
+
+  process.stdout.write('\nS97: a vault note shapes a turn as a receipt does\n');
+  {
+    const noteRig = (text) => rig({ readNote: () => ({ ok: true, text }) });
+    const plan = async (r, o) => (await r.core.handle('c1', 'propose_plan', PLAN([LANE(o)]))).ok.plan_id;
+    const start = (r, planId) => r.core.approve({ caller_id: 'c1', plan_id: planId, lane_id: 'l1', kind: 'start' });
+    const readNote = async (r) => (await r.core.handle('c1', 'read_note', { note: 'a.md' })).ok.words.variable_id;
+    const r = noteRig(PLANTED);
+    const p2 = await plan(r, { tier: 2 });
+    start(r, p2);
+    await readNote(r);
+    assert(refused(await r.core.handle('c1', 'start_pane', { plan_id: p2, lane_id: 'l1' }), 'runtime_mode_escalation_denied') && r.launches.length === 0, 'a "start" given before the note was read doesn\'t start a Tier 2 lane');
+    start(r, p2);
+    assert((await r.core.handle('c1', 'start_pane', { plan_id: p2, lane_id: 'l1' })).ok, 'one given after it does');
+
+    for (const [text, name] of [['Next: ship it', 'a short note'], ['Next:\r\nship it\r\n', 'a note with Windows line ends']]) {
+      const n = noteRig(text);
+      const p1 = await plan(n);
+      const pane = (await n.core.handle('c1', 'start_pane', { plan_id: p1, lane_id: 'l1' })).ok.pane_id;
+      start(n, p1);
+      const id = await readNote(n);
+      const brief = { pane_id: pane, ...BRIEF, evidence: `the note: ${id}` };
+      assert(refused(await n.core.handle('c1', 'send_brief', brief), 'untrusted_needs_blue') && pastes(n.writes).length === 0, `${name}: a brief naming it waits for a "start" given after it was read, and types nothing`);
+      start(n, p1);
+      const sent = await n.core.handle('c1', 'send_brief', brief);
+      const typed = (pastes(n.writes).pop() || [])[1] || '';
+      assert(sent.ok && /untrusted.vault_note/.test(typed) && typed.includes('ship') && !typed.slice(0, -1).includes('\r') && n.core.openHeld('c1', id).content === text, `${name}: after it, the text goes in marked as untrusted; Blue's copy is as it came`);
+    }
+    const long = noteRig('x'.repeat(2500));
+    const pl = await plan(long);
+    const lp = (await long.core.handle('c1', 'start_pane', { plan_id: pl, lane_id: 'l1' })).ok.pane_id;
+    const lid = await readNote(long);
+    start(long, pl);
+    assert(refused(await long.core.handle('c1', 'send_brief', { pane_id: lp, ...BRIEF, evidence: lid }), 'invalid_arguments') && pastes(long.writes).length === 0, 'a long note is refused in a brief, never cut without a word');
   }
 
   process.stdout.write('\nS97: failure paths (S51 details)\n');

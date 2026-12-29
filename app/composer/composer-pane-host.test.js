@@ -37,7 +37,7 @@ function setup(over = {}) {
   let pid = 100;
   const deps = {
     fs, composerDir, roleSource: Buffer.from('# role v3\n'), roleSourceError: null,
-    userDataDir: () => userData, makoDir: () => root, vaultDir: () => vault,
+    userDataDir: () => userData, makoDir: () => path.join(root, 'app'), vaultDir: () => vault,
     resolveNode: () => ({ ok: true, exe: '/usr/bin/node' }), resolveClaude: () => ({ ok: true, exe: '/usr/bin/claude' }),
     randomHex: () => `r${++n}`, reserveId: () => `pty${900 + n}`,
     buildEnv: (dispatchEnv) => { calls.env.push(dispatchEnv); return { SCRUBBED: '1', ...dispatchEnv }; },
@@ -62,7 +62,7 @@ test('prepare writes the locked settings and a copy of the role file in a fresh 
   assert.equal(fs.readFileSync(prep.roleFile, 'utf8'), '# role v3\n');
   assert.equal(path.dirname(prep.roleFile), path.dirname(prep.settingsFile));
   assert.equal(prep.vault, vault);
-  assert.equal(prep.cwd, root);
+  assert.equal(prep.cwd, path.join(root, 'app'));
   assert.equal(prep.nodePath, '/usr/bin/node');
   assert.equal(prep.shimPath, path.join(composerDir, 'dispatch-shim.js'));
 });
@@ -72,6 +72,7 @@ test('prepare refuses with the reason when anything it needs is missing, and lea
     [{ roleSource: null, roleSourceError: 'ENOENT' }, /composer\.md could not be read at start-up \(ENOENT\)/],
     [{ vaultDir: () => '' }, /no vault folder is set/],
     [{ vaultDir: () => '/nowhere/at/all' }, /vault folder does not exist/],
+    [{ makoDir: () => '/nowhere/at/all' }, /Mako's own folder could not be checked \(ENOENT\)/],
     [{ resolveNode: () => ({ ok: false, reason: 'not-found' }) }, /node was not found \(not-found\)/],
     [{ resolveClaude: () => ({ ok: false, reason: 'not-found' }) }, /Claude Code was not found/],
   ];

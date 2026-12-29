@@ -4,7 +4,7 @@
 // Run: node app/composer/stand-in-server.js   (MCP over stdio; nothing else)
 //
 // A mock of the real dispatch server (S77) for building and testing the brain tab (S81) and the
-// replay harness (S85) before S77 exists. It registers the eight dispatch tools with the exact
+// replay harness (S85) before S77 exists. It registers the nine dispatch tools with the exact
 // schemas in contracts.js and answers each from fixtures/valid.json, echoing the ids it was given.
 // It starts nothing, types into nothing, reads no pane and opens no port: stdio only. The app never
 // launches it; only tests and builders do.
@@ -81,6 +81,7 @@ function makeHandlers(fixtures) {
     interrupt: (args) => ok({ pane_id: args.pane_id, sent: 'esc' }),
     pause_all: () => ok(out('pause_all')),
     read_receipt: (args) => ok({ ...out('read_receipt'), pane_id: args.pane_id }),
+    read_note: (args) => ok({ ...out('read_note'), note: args.note }),
   };
 }
 

@@ -3,7 +3,7 @@
 //
 // S75: the Composer contracts (app/composer/contracts.js) accept every valid fixture and refuse
 // every malformed one at the expected place (fixtures/valid.json, fixtures/malformed.json); the
-// tool list is exactly the eight dispatch tools; no tool takes its caller's identity as an
+// tool list is exactly the nine dispatch tools; no tool takes its caller's identity as an
 // argument (V4: identity comes from the per-pane token); the refusal codes and certainty labels
 // are closed lists; a receipt is read from its fenced block and refused visibly when it doesn't
 // fit; and an adapter must answer exactly the six calls.
@@ -54,9 +54,9 @@ function schemaFor(name) {
   return m ? c.TOOLS[m[1]] && c.TOOLS[m[1]][m[2]] : undefined;
 }
 
-process.stdout.write('\nThe eight dispatch tools (V4)\n');
-const EXPECTED_TOOLS = ['propose_plan', 'start_pane', 'send_brief', 'read_status', 'wait', 'interrupt', 'pause_all', 'read_receipt'];
-assert(JSON.stringify(c.TOOL_NAMES) === JSON.stringify(EXPECTED_TOOLS), 'TOOLS is exactly the eight dispatch tools, in the spec\'s order');
+process.stdout.write('\nThe nine dispatch tools (V4, and S97\'s read_note)\n');
+const EXPECTED_TOOLS = ['propose_plan', 'start_pane', 'send_brief', 'read_status', 'wait', 'interrupt', 'pause_all', 'read_receipt', 'read_note'];
+assert(JSON.stringify(c.TOOL_NAMES) === JSON.stringify(EXPECTED_TOOLS), 'TOOLS is exactly the nine dispatch tools, in the spec\'s order');
 assert(JSON.stringify(Object.keys(valid.tools)) === JSON.stringify(EXPECTED_TOOLS), 'valid.json has an input and output fixture for each tool');
 for (const name of EXPECTED_TOOLS) {
   assert(typeof c.TOOLS[name].description === 'string' && c.TOOLS[name].description.length > 10, `${name} has a description`);
