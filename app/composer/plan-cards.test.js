@@ -379,7 +379,7 @@ async function main() {
     assert(/try \{ composerPlanCards\.note\(event\); \} catch/.test(mainSrc) && mainSrc.indexOf('composerPlanCards.note(event)') > mainSrc.indexOf('const composerApp = createComposerApp({'), 'main.js: the Composer\'s events reach the plan cards, and a failure is caught');
     assert(/composerPlansRead: \(\) => ipcRenderer\.invoke\('composer-plans-read'\),/.test(preloadSrc), 'preload.js: the read sends nothing');
     assert(/conv\.planCardFrom\(rec, \(a\) => cc\.composerApprove\(a\),/.test(appSrc) && /conv\.renderPlanCard\(document, view\.card, view\.handlers, view\.started\)/.test(appSrc), 'app.js draws the newest card with the approve call');
-    assert(/brainConvoRefresh\(\); brainPlanRefresh\(\); \} \}, 5000\);/.test(appSrc), 'app.js redraws it on the brain tab\'s 5-second refresh');
+    assert(appSrc.includes('setInterval(() => { if (brainStageOnScreen()) brainPlanRefresh(); }, 5000);'), 'app.js redraws it on the brain tab\'s 5-second refresh');
     const pFrom = appSrc.indexOf('let brainPlanBusy'), pTo = appSrc.indexOf('// S82: "What Mako knows"');
     assert(pFrom > 0 && pTo - pFrom > 500, 'app.js\'s plan card code is found where the innerHTML check reads it');
     assert(!/innerHTML/.test(appSrc.slice(pFrom, pTo)), 'app.js\'s plan card code uses no innerHTML');

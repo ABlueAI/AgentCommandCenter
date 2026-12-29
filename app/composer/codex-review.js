@@ -34,6 +34,7 @@ const path = require('path');
 const { parseReceiptMessage, RECEIPT_MAX_BYTES, RECEIPT_FENCE, schemas } = require('./contracts');
 const policy = require('./dispatch-policy');
 const { sliceWhole } = require('../slice-whole');
+const { CODEX_APPS_OFF_ARGS } = require('../connector-launch');
 
 const CODEX_PIN = '0.142.3'; // docs/COMPOSER-V1.md "V6": no update now (re-scout item 15 was No)
 const CARD_TITLE = 'Second review · Codex review · read-only';
@@ -136,7 +137,8 @@ function reviewCommand(spec) {
   const briefFile = absolutePath(s.briefFile, 'brief file');
   const outputFile = absolutePath(s.outputFile, 'output file');
   const exitFile = absolutePath(s.exitFile, 'exit file');
-  const argv = ['exec', '--sandbox', 'read-only', '--model', s.model, '--config', `model_reasoning_effort=${s.effort}`,
+  // Codex's own connected apps off, as in every Codex launch Mako makes (app/connector-launch.js).
+  const argv = ['exec', '--sandbox', 'read-only', ...CODEX_APPS_OFF_ARGS, '--model', s.model, '--config', `model_reasoning_effort=${s.effort}`,
     '--output-last-message', outputFile, promptFor(briefFile)];
   // The code goes to a temporary file first and is then moved into place, so the exit file never
   // exists half-written: once Mako sees it, it holds the whole code (or nothing, when codex never set one).
@@ -289,7 +291,7 @@ function compareWorktree(before, after) {
   if (!ok(before) || !ok(after)) return `${WORKTREE_CHANGED}, or Mako could not tell: its state before or after the review is not on record`;
   if (before.fingerprint === after.fingerprint) return null;
   if (before.head !== after.head) return `${WORKTREE_CHANGED}: HEAD moved from ${sliceWhole(String(before.head), 12)} to ${sliceWhole(String(after.head), 12)}`;
-  if (before.gitdir !== after.gitdir) return `${WORKTREE_CHANGED}: the repository's git folder changed (its refs, config, excludes, attributes or hooks)`;
+  if (before.gitdir !== after.gitdir) return `${WORKTREE_CHANGED}: the repository's git folder changed (its location, refs, config, excludes, attributes or hooks)`;
   const own = (o, k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
   const keys = [...new Set([...Object.keys(before.paths), ...Object.keys(after.paths)])].sort();
   const changed = keys.filter((k) => own(before.paths, k) !== own(after.paths, k));

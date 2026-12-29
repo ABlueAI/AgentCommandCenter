@@ -138,6 +138,9 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
       assert(!r.args[r.args.indexOf('--tools') + 1].includes(tool) && settings.permissions.deny.includes(tool), `open: ${tool} is absent and denied`);
     }
     assert(!r.args.some((a) => /git|powershell|--dangerously|bypass/i.test(a) && a !== JSON.stringify(settings)), 'open: no git, shell or bypass on the launch line');
+    assert(r.args.indexOf('--settings') === r.args.length - 3 && r.args.at(-1).startsWith("Mako's check before anything else.")
+      && r.args.at(-1).includes('Google Drive (tools named mcp__claude_ai_Google_Drive__') && !r.args.at(-1).startsWith('-'),
+      'open: the launch line ends with the opening check of the ticked app, after --settings');
     const room = r.cwd;
     assert(room.startsWith(path.join(userData, 'connected-apps', 'rooms') + path.sep) && fs.readdirSync(room).length === 0,
       'open: it runs in a fresh, empty Mako-owned folder');
@@ -160,11 +163,11 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     const again = await t.pane.prepare(req(), 'apps-pty7');
     assert(!again.ok && /already open/.test(again.error), 'open: one pane id opens once');
 
-    // A changed choice file turns nothing on: an edited profile is damaged, so nothing opens.
+    // A changed choice file turns nothing on: a profile edited to name an app Mako doesn't know opens nothing.
     const [pf] = fs.readdirSync(path.join(userData, 'connected-apps')).filter((f) => f.startsWith('profile-'));
     const pfPath = path.join(userData, 'connected-apps', pf);
     const goodProfile = fs.readFileSync(pfPath);
-    const edited = JSON.parse(goodProfile); edited.apps = ['google-drive', 'gmail']; edited.extra = 1;
+    const edited = JSON.parse(goodProfile); edited.apps = ['google-drive', 'dropbox']; edited.extra = 1;
     fs.writeFileSync(pfPath, JSON.stringify(edited));
     const tampered = await t.pane.prepare(req(), 'apps-pty8');
     assert(!tampered.ok && typeof tampered.error === 'string' && tampered.error.length > 5, `open: a changed choice file refuses (${tampered.error})`);

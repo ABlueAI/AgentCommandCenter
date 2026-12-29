@@ -98,6 +98,10 @@ contextBridge.exposeInMainWorld('cc', {
   }),
   // S80 part 2c (c): the plan cards to draw, newest first; no argument.
   composerPlansRead: () => ipcRenderer.invoke('composer-plans-read'),
+  // S80 part 2c (d): a worker's open questions (no argument) and Blue's answer to one; only these two
+  // fields are sent.
+  composerQuestionsRead: () => ipcRenderer.invoke('composer-questions-read'),
+  composerQuestionAnswer: (a) => ipcRenderer.invoke('composer-question-answer', { question_id: a && a.question_id, answer: a && a.answer }),
   // S96: connected apps. Main checks every call; the open needs Blue's own click in this window.
   appsChoiceGet: (repo) => ipcRenderer.invoke('apps-choice-get', repo),
   appsChoiceSave: (req) => ipcRenderer.invoke('apps-choice-save', req),

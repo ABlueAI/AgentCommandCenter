@@ -52,6 +52,52 @@ eq([log.rows[2].role, log.rows[2].repo], ['builder', 'AgentCommandCenter'], 'rol
 eq(log.rows.map((r) => r.now), ['working', 'needs you', 'pane gone'], "each row's latest state from its own pane; the old pane's late report doesn't move the resumed row");
 eq(log.skipped, 0, 'nothing skipped');
 
+process.stdout.write('dispatch-log: a Claude lane\'s why comes from its first brief (worker C item 6 (3))\n');
+{
+  // A Claude start carries no brief (adapters.js start): its words go in with the lane's first send.
+  const recs = [
+    intent(1, 'start', 'lane-c', {}),
+    rec(2, { kind: 'state', task_id: 'video', lane_id: 'lane-c', pane_id: 'pane-7', to: 'starting' }),
+    intent(3, 'send', 'lane-c', { pane_id: 'pane-7', brief: `# Fix the empty transcript case\nFiles: app/a.js${PAD}` }),
+    intent(4, 'send', 'lane-c', { pane_id: 'pane-7', brief: `A second brief, not the lane's reason${PAD}` }),
+    intent(5, 'start', 'lane-d', {}),
+    intent(6, 'send', 'lane-d', { pane_id: 'pane-8' }), // a send whose brief didn't fit the record schema
+  ];
+  for (const r of recs) assert(schemas.EventRecord.safeParse(r).success, `record ${r.seq} fits the event record schema`);
+  const lg = L.buildDispatchLog(recs);
+  const c = lg.rows.find((r) => r.lane === 'lane-c');
+  const dd = lg.rows.find((r) => r.lane === 'lane-d');
+  eq(c.why, 'Fix the empty transcript case', 'a start with no brief takes the first line of the lane\'s first send');
+  eq(dd.why, 'no brief recorded', 'a send with no brief words leaves "no brief recorded"');
+  const lg2 = L.buildDispatchLog([intent(1, 'start', 'lane-e', { brief: BRIEF_A }), intent(2, 'send', 'lane-e', { pane_id: 'pane-9', brief: `Something else${PAD}` })]);
+  eq(lg2.rows[0].why, 'Add SRT captions to Video Scout', 'a start that carries its brief keeps it');
+  // A send from another pane is not this lane's reason.
+  const lg3 = L.buildDispatchLog([
+    intent(1, 'start', 'lane-f', {}),
+    rec(2, { kind: 'state', task_id: 'video', lane_id: 'lane-f', pane_id: 'pane-7', to: 'starting' }),
+    intent(3, 'send', 'lane-f', { pane_id: 'pane-9', brief: `Another pane's words${PAD}` }),
+  ]);
+  eq(lg3.rows[0].why, 'no brief recorded', 'a send from a pane other than the lane\'s current one doesn\'t fill its why');
+  // A resume with no brief takes the next send's words; the start row keeps its own.
+  const lg4 = L.buildDispatchLog([
+    intent(1, 'start', 'lane-g', { brief: BRIEF_A }),
+    intent(2, 'resume', 'lane-g', { pane_id: 'pane-1' }),
+    rec(3, { kind: 'state', task_id: 'video', lane_id: 'lane-g', pane_id: 'pane-2', to: 'starting' }),
+    intent(4, 'send', 'lane-g', { pane_id: 'pane-2', brief: `Pick up where the last pane stopped${PAD}` }),
+  ]);
+  eq(lg4.rows.map((r) => [r.action, r.why]), [['resume', 'Pick up where the last pane stopped'], ['start', 'Add SRT captions to Video Scout']], 'a resume with no brief takes the next send\'s words; the start row keeps its own');
+}
+
+process.stdout.write('dispatch-log: the time is shown in local time (worker C item 6 (3))\n');
+{
+  const d = new Date('2026-12-09T09:05:00.000Z');
+  const p2 = (n) => String(n).padStart(2, '0');
+  const local = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  eq(L.localTime('2026-12-09T09:05:00.000Z'), local, 'an ISO time is shown in the PC\'s local time');
+  eq(L.localTime('not a time'), 'not a time', 'a time that can\'t be read is shown as it came');
+  assert(!/UTC/.test(L.localTime('2026-12-09T09:05:00Z')), 'no "UTC" on a local time');
+}
+
 process.stdout.write('dispatch-log: a resumed lane never binds back to the pane it left\n');
 {
   // The resume names its old pane whenever this run started it (adapters.js); one that names none
@@ -119,6 +165,8 @@ process.stdout.write('dispatch-log: the list is text only\n');
   assert(li.textContent.includes('Why: <img src=x onerror=alert(1)>'), 'markup in a brief is shown as text');
   assert(!Object.prototype.hasOwnProperty.call(li, 'innerHTML'), 'no innerHTML is ever set');
   eq(li.attrs['data-lane'], 'lane-x', 'the row names its lane');
+  const when = li.children.find((c) => c.className === 'mk-dispatch-when');
+  assert(when && when.textContent === L.localTime(evil.rows[0].at) && !/UTC/.test(when.textContent), `worker C item 6 (3): the row's time is drawn in local time (got ${when && when.textContent})`);
   const empty = L.renderRows(doc, { rows: [], skipped: 2, more: 0 });
   eq(empty.children.map((c) => c.textContent), ['Nothing started yet.', "2 log records couldn't be read for this list."], 'an empty list says so, and names unread records');
   const fromRead = L.renderRows(doc, { rows: [], skipped: 0, more: 0 }, { ok: true, unreadable: 3, truncated: true });

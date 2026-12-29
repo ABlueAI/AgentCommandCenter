@@ -75,7 +75,8 @@ approval. Part C covers who can merge after that approval.
 | Someone opening a PR from a fork | No | No |
 | Blue (ABlueAI) | No (PR required for everyone) | Yes, after CI passes, approving the agent's PR |
 
-The merge audit workflow opens a `security-alert` issue if anything reaches main any other way.
+The merge audit workflow opens a `security-alert` issue if anything reaches main any other way, and
+another if it can't check a push to main (issue #967).
 
 ## Part C: restrict who can merge (issue #85)
 

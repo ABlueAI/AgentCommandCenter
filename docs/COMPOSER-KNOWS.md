@@ -80,11 +80,11 @@ The page acts only on Blue's own click or submit (`isTrusted`). An Open or a fol
 
 The control room's Logs view lists each start and resume from S76's event log, newest first:
 
-- when it started;
+- when it started, in the PC's local time;
 - who started it: Tier 1 by itself, Tier 2 after Blue's "start", Tier 3 after his phrase;
 - what it is: task and lane, role and repo;
 - the model and effort;
-- why: the brief's first line;
+- why: the brief's first line, from the lane's first send when its start or resume carries none (a Claude start never does);
 - its lane's latest state.
 
 A record it can't read is counted, never dropped. So are the event-log lines the read couldn't parse, and a read that began after the log's start.

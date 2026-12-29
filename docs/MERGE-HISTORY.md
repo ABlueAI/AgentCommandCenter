@@ -1,8 +1,11 @@
 # Merged-work history and tree (S62)
 
 `app/merge-history.js` keeps one record per pull request merged into a repository's `main`, and
-builds the tree the brain tab's history and Ctrl+F read (docs/DESIGN-BRIEF-1.1.md: finished work
-"stays in the history and in Ctrl+F"). It is data only: no IPC, no UI, and it starts no process.
+builds a tree of that history meant for the brain tab's history and Ctrl+F (docs/DESIGN-BRIEF-1.1.md:
+finished work "stays in the history and in Ctrl+F"). The tree is not shown yet: no app file calls
+`tree()`, so the brain tab lists only "Merged this week" from `list()`, and Ctrl+F doesn't search
+merges (issue #878; `app/merge-history.test.js` fails if this line stays once an app file reads it).
+It is data only: no IPC, no UI, and it starts no process.
 
 ## Where it lives
 
@@ -62,6 +65,6 @@ caller: app/brain-right.js (S18, behind the `brain-right-read` channel) runs it 
 
 ## The tree
 
-`tree()` returns repositories, then plan sessions (merges with no `Sxx:` title go under `other`),
+Not shown in the app yet (issue #878). `tree()` returns repositories, then plan sessions (merges with no `Sxx:` title go under `other`),
 then merges, newest first at every level. Each repository and session node carries its merge count
 and newest merge time, so a folded node still says how much is under it.
