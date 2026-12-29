@@ -5,7 +5,6 @@
 // clone and time limits. GitHub is the reader test's stand-in, and a repository on this disk.
 
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { execFile, path: helperPath } = require('../helper-programs.js');
 const { createMergeListRun, onlyReads, LIMITS } = require('./merge-list-run.js');
@@ -36,7 +35,8 @@ function start(prs, o = {}) {
     gitPath: o.gitPath || (() => helperPath('git')),
     execFile: (file, args, options, done) => {
       seen.git.push({ file, args, options });
-      const next = () => execFile(file, args, options, done);
+      // What git itself said when it failed, for this test's output only.
+      const next = () => execFile(file, args, options, (err, stdout, stderr) => { if (err && stderr) console.log(`    git ${args[0]}: ${stderr.trim().split('\n')[0]}`); done(err, stdout, stderr); });
       return o.git ? o.git(args, next, done, options) : next();
     },
   });
@@ -90,7 +90,7 @@ async function none(label, s, code, why) {
     must(s.dir, ['config', 'remote.origin.url', path.join(tmp, 'clone')]);
     await none('a clone that names another repository', s, 'internal-error', /of another repository/);
     const file = path.join(tmp, 'a-file'); fs.writeFileSync(file, 'x');
-    await none('a folder that is a file', start([pull(1)], { dir: file }), 'internal-error', /could not be read/);
+    await none('a folder that is a file', start([pull(1)], { dir: file }), 'internal-error', /could not be (read|made)/);
     await none('a repository that isn\'t there', start([pull(1)], { originUrl: path.join(tmp, 'nowhere') }), 'internal-error', /^git fetch answered 128$/);
   }
 
@@ -99,6 +99,7 @@ async function none(label, s, code, why) {
   const version = (v) => start([pull(1)], { git: answers('--version', `git version ${v}\n`) });
   await none('a git before 2.38', version('2.37.9.windows.1'), 'internal-error', /^git 2\.37 is too old: the merge list needs git 2\.38 or later$/);
   await none('a git 1', version('1.99.0'), 'internal-error', /too old/);
+  await none('git fails at once', start([pull(1)], { git: answers('--version', '', Object.assign(new Error('secret words'), { code: 128 })) }), 'internal-error', /^git --version answered 128$/);
   await none('something else named git', version('?'), 'internal-error', /didn't say its version/);
   for (const v of ['2.38.0.windows.1', '3.0.0']) assert((await version(v).read()).ok, `git ${v} is new enough`);
   const gone = (args, next, done) => setImmediate(done, Object.assign(new Error('secret words'), { code: 'ENOENT' }), '');
@@ -124,7 +125,7 @@ async function none(label, s, code, why) {
     assert(net.GIT_ALLOW_PROTOCOL === 'https' && local.GIT_ALLOW_PROTOCOL === 'none', 'git\'s fetch may use https only, every other command no network');
     const c = settings(net);
     assert(c['remote.origin.url'] === `https://github.com/${REPO}.git` && c['http.https://github.com/.extraHeader'] === `Authorization: Basic ${BASIC}` && c['http.followRedirects'] === 'false', 'it goes to this repository on github.com with the token, and follows no redirect');
-    assert(c['credential.helper'] === '' && net.GIT_CONFIG_GLOBAL === os.devNull && net.GIT_TERMINAL_PROMPT === '0', 'Blue\'s own login is never asked for, and nothing waits at a prompt');
+    assert(c['credential.helper'] === '' && net.GIT_CONFIG_GLOBAL === path.join(s.dir, 'no-settings') && !fs.existsSync(net.GIT_CONFIG_GLOBAL) && net.GIT_TERMINAL_PROMPT === '0', 'Blue\'s own login is never asked for, and nothing waits at a prompt');
     assert(!JSON.stringify(local).includes(BASIC) && !JSON.stringify(local).includes('a1B2'), 'the other commands don\'t get the token');
   }
 

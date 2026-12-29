@@ -25,6 +25,7 @@
 
 const fs = require('node:fs');
 const os = require('node:os');
+const path = require('node:path');
 const { mergeList, unavailable, isRepo } = require('./merge-list');
 const { createMergeListReader, QUERIES } = require('./merge-list-read');
 const { isAgentToken } = require('../agent-git-env');
@@ -79,9 +80,10 @@ function createMergeListRun(deps) {
   // ---------- git ----------
 
   // Blue's own git settings and his stored login stay out of it. The machine's stay in: Git for Windows keeps
-  // the certificates it trusts there.
+  // the certificates it trusts there. A file that doesn't exist stands for "none": Git for Windows can't open
+  // the null device by the name Node gives it.
   function envFor(network, token) {
-    const out = { ...gitEnv(d.env), GIT_CONFIG_GLOBAL: os.devNull };
+    const out = { ...gitEnv(d.env), GIT_CONFIG_GLOBAL: path.join(dir, 'no-settings') };
     const more = [['remote.origin.url', url], ['credential.helper', '']];
     if (network) {
       out.GIT_ALLOW_PROTOCOL = d.originUrl ? 'file' : 'https';
@@ -97,7 +99,7 @@ function createMergeListRun(deps) {
   const gitWith = (token, signal, fault) => (args, { cwd = dir, limit } = {}) => new Promise((resolve, reject) => {
     const network = args[0] === 'fetch';
     const failed = (why) => { fault(why); reject(new Stop(why)); };
-    const what = `git ${args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '-c')}`;
+    const what = `git ${args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '-c') || args[0]}`;
     let exe;
     try { exe = d.gitPath(); } catch { failed('git was not found'); return; }
     try {
@@ -118,7 +120,8 @@ function createMergeListRun(deps) {
   async function prepare(git) {
     const v = await git(['--version'], { cwd: os.tmpdir() });
     const m = /^git version (\d+)\.(\d+)/.exec(v.stdout);
-    need(v.status === 0 && m, 'git didn\'t say its version');
+    need(v.status === 0, `git --version answered ${v.status}`);
+    need(m, 'git didn\'t say its version');
     const [major, minor] = [Number(m[1]), Number(m[2])];
     need(major > GIT_NEEDED[0] || (major === GIT_NEEDED[0] && minor >= GIT_NEEDED[1]), `git ${major}.${minor} is too old: the merge list needs git ${GIT_NEEDED.join('.')} or later`);
     let there = [];
