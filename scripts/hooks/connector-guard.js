@@ -75,6 +75,7 @@ const CEILING = Object.freeze([
     tools: Object.freeze([
       'mcp__claude_ai_Gmail__search_threads',
       'mcp__claude_ai_Gmail__get_thread',
+      'mcp__claude_ai_Gmail__get_message',
       'mcp__claude_ai_Gmail__list_drafts',
       'mcp__claude_ai_Gmail__list_labels',
       'mcp__claude_ai_Gmail__create_draft',
@@ -316,6 +317,13 @@ function decide(list, input) {
       recipients: found.recipients,
       allowed: true,
       reason: `Draft allowed (${shown}). It stays in your Gmail drafts until you send it yourself.`,
+      // Shown in the pane itself (Claude Code's systemMessage, documented as shown to the user), so
+      // Blue sees who a draft is for before he opens it; whether an allow's reason alone is shown
+      // in the pane is not verified (issue #885). The hook runs before the call, so the line says
+      // the draft is allowed, not that it was made: Google may still refuse it.
+      paneNote: found.recipients.length
+        ? `Gmail draft allowed for: ${shown}. If it is made, it stays in your Gmail drafts until you send it yourself.`
+        : 'Gmail draft allowed with no recipients. If it is made, it stays in your Gmail drafts until you send it yourself.',
     };
   }
   return { ...record, allowed: true, reason: 'Allowed by this pane\'s connected-apps list.' };
@@ -348,6 +356,7 @@ function respond(result) {
         permissionDecision: result.allowed ? 'allow' : 'deny',
         permissionDecisionReason: result.reason,
       },
+      ...(result.allowed && result.paneNote ? { systemMessage: result.paneNote } : {}),
     })}\n`,
   );
 }
