@@ -191,7 +191,7 @@ function createLanePrSteps(deps) {
   function commentsOf(pr) {
     const key = `${pr.repo.toLowerCase()}#${pr.number}`;
     if (!comments.has(key)) {
-      const c = { may: null, doubt: false, last: Promise.resolve() }; // doubt: whether a comment of this PR was posted is not known
+      const c = { may: null, doubt: false, known: new Set(), last: Promise.resolve() }; // doubt: whether some comment of this PR was posted is not known; known: those that were
       c.step = d.commentsFor(Object.freeze({ repo: pr.repo, number: pr.number }), async () => (c.may ? c.may() : false));
       comments.set(key, c);
     }
@@ -252,9 +252,10 @@ function createLanePrSteps(deps) {
       const a = (await answer) || { code: 'outcome_unknown' };
       if (a.told === false && a.code !== 'no_comment') { t.shown = false; fault('what a comment left out could not be shown', null); }
       if (a.code === 'outcome_unknown' && !bar1) c.doubt = true;
+      if (a.code === 'posted') c.known.add(comment); // two reports can make one comment, so "already sent" alone doesn't say which
       if (a.code !== 'outcome_unknown' && !POSTED.has(a.code) && e.turn !== t) e.missed = true;
       if (bar1 && a.code !== 'posted') { bar(e, t, bar1); return; }
-      if (a.code === 'outcome_unknown' || (a.code === 'already_sent' && c.doubt)) {
+      if (a.code === 'outcome_unknown' || (a.code === 'already_sent' && c.doubt && !c.known.has(comment))) {
         e.unsure = t; // said from the next turn on, until a comment is posted
         end(e, t, 'needs_you', 'whether the worker\'s comment was posted is not known: look at the PR; Mako does not mark it ready');
         return;

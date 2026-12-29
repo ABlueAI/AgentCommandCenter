@@ -468,6 +468,23 @@ async function main() {
     assert(/Whether an earlier comment/.test(q.last().text), 'and still in the next one');
   }
   {
+    // Codex's P2 on c7d2423: the doubt is about that one comment, not about every later one.
+    const said = (pr_comment) => OK({ receipt: { v: 1, outcome: 'done', pr_comment } });
+    const r = rig({ receipt: said('A'), post: async () => no('outcome_unknown') });
+    const next = async (text, post) => { r.receipt = said(text); r.post = post; r.work(); await r.tick(); r.end(); await r.tick(); };
+    r.end();
+    await r.tick();
+    await next('B', async () => POST);
+    assert(r.last().state === 'ready', 'a comment that was posted is marked ready after one whose outcome is unknown');
+    await next('B', async () => no('already_sent'));
+    assert(r.last().state === 'ready' && !/is not known/.test(r.last().text), 'also when a later turn repeats it');
+    r.did();
+    await next('A', async () => no('already_sent'));
+    assert(r.last().state === 'needs_you' && /is not known/.test(r.last().text) && r.did() === 'post', 'the unknown one stays unknown when it is repeated');
+    await next('A, worded otherwise in a part that is not posted', async () => no('already_sent'));
+    assert(r.last().state === 'needs_you' && r.did() === 'post', 'also when another report makes the same comment');
+  }
+  {
     const r = rig();
     let free;
     r.find = () => new Promise((z) => { free = () => z({ ok: true, pr: { repo: 'ABlueAI/AgentCommandCenter', number: 7, branch: 'b' } }); });
