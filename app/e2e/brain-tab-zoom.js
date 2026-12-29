@@ -7,7 +7,7 @@
 // profile through cut-checks.js's harness, with nine real shell panes in two made-up repositories,
 // one more than the stage shows one by one:
 //   1. the nine tasks fold into one node per repo, each with its count and a short preview;
-//   2. a click on a repo's node fans its tasks out on the same stage, and the other repo stays folded;
+//   2. a click on a repo's node fans its tasks out on the same stage, and the other repo folds;
 //   3. Ctrl+F, then a word only a pane inside the folded repo printed, opens that repo and marks that
 //      one node; Enter moves the keyboard to it;
 //   4. "Group by kind" folds all nine into one node, and "No grouping" shows nine separate nodes,
@@ -101,14 +101,28 @@ const SCENARIO = {
     await shot(m, 'brain-zoom-folded.png');
 
     // ---- 2. a click fans one repo out ----
+    // beta first, until the card of its newest pane shows the word as that pane's latest line: a match
+    // the stage reads only after the search was typed is named on the find line but opens nothing
+    // (#876), and a PowerShell on a busy machine can take seconds to print it.
+    await m.page.click(`${FIELD} [data-group="beta"]`);
+    const betaUp = await drawn(1, PANES.beta);
+    s = await stage();
+    ctx.check('2: a click on beta shows its four tasks, and alpha stays folded', betaUp && !!group(s, 'alpha'), JSON.stringify(s));
+    if (!betaUp) return;
+    const newest = s.tasks.map((t) => t.id).sort((x, y) => Number(x.replace(/\D/g, '')) - Number(y.replace(/\D/g, ''))).pop();
+    await m.page.click(`${FIELD} [data-task="${newest}"]`);
+    const cardText = () => m.page.evaluate(() => (document.querySelector('#makoBrainRight .mk-infocus') || {}).textContent || '');
+    const printed = await settled((w) => ((document.querySelector('#makoBrainRight .mk-infocus') || {}).textContent || '').includes(w), FIND_WORD, 'the printed word', 40000);
+    ctx.check('2: the newest one\'s card shows the word its pane printed', printed, (await cardText()).slice(0, 300));
+    if (!printed) return;
     await m.page.click(`${FIELD} [data-group="alpha"]`);
     const fanned = await drawn(1, PANES.alpha);
     s = await stage();
-    ctx.check('2: a click on alpha shows its five tasks, and beta stays folded', fanned && !!group(s, 'beta'), JSON.stringify(s));
+    ctx.check('2: a click on alpha shows its five tasks and folds beta', fanned && !!group(s, 'beta'), JSON.stringify(s));
     if (!fanned) return;
     const alphaIds = s.tasks.map((t) => t.id);
     await m.page.click(`${FIELD} [data-task="${alphaIds[0]}"]`);
-    const card = await m.page.evaluate(() => (document.querySelector('#makoBrainRight .mk-infocus') || {}).textContent || '');
+    const card = await cardText();
     ctx.check('2: a click on one of them opens its card, which names alpha', card.includes('alpha') && !card.includes('beta'), card.slice(0, 200));
 
     // ---- 3. Ctrl+F reaches into the folded repo ----

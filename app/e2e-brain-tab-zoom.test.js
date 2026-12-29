@@ -20,7 +20,7 @@ const runner = read('e2e', 'brain-tab.js');
 
 process.stdout.write('\nthe zoom scenario\n');
 assert(Z.SCENARIO.id === 'brain-tab-zoom' && typeof Z.SCENARIO.run === 'function', 'the scenario is defined');
-assert(/for \(const s of \[SCENARIO, buttons\.SCENARIO, zoom\.SCENARIO\]\) results\.push\(await runScenario\(s, opts\)\);/.test(runner)
+assert(/for \(const s of \[SCENARIO, buttons\.SCENARIO, zoom\.SCENARIO, actions\.SCENARIO\]\) results\.push\(await runScenario\(s, opts\)\);/.test(runner)
   && /const zoom = require\('\.\/brain-tab-zoom\.js'\);/.test(runner), 'brain-tab.js, which CI runs, runs it too');
 assert(!/skipReason|\.skip\b/.test(src), 'it never skips itself');
 const sum = Object.values(Z.PANES).reduce((a, b) => a + b, 0);

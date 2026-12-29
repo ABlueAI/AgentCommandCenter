@@ -27,7 +27,7 @@ const lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').spl
   process.stdout.write('\nthe scenario\n');
   const src = read('e2e', 'brain-tab-buttons.js');
   assert(B.SCENARIO.id === 'brain-tab-buttons' && typeof B.SCENARIO.run === 'function', 'the scenario is defined');
-  assert(/for \(const s of \[SCENARIO, buttons\.SCENARIO, zoom\.SCENARIO\]\) results\.push\(await runScenario\(s, opts\)\);/.test(read('e2e', 'brain-tab.js')), 'brain-tab.js, which CI runs, runs it too');
+  assert(/for \(const s of \[SCENARIO, buttons\.SCENARIO, zoom\.SCENARIO, actions\.SCENARIO\]\) results\.push\(await runScenario\(s, opts\)\);/.test(read('e2e', 'brain-tab.js')), 'brain-tab.js, which CI runs, runs it too');
   const replaced = src.indexOf('shell.openExternal = record;');
   assert(replaced > 0 && replaced < src.indexOf('.click('), 'links are recorded from before the first click');
   for (const click of ['data-action="peek"]`);', 'page.click(OPEN_PR);', "page.click('#makoReadyMore');"]) assert(src.includes(click), `it makes a real click: ${click}`);
