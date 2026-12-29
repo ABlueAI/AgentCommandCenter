@@ -21,6 +21,10 @@
 //   * GitHub's public REST API with no token (commander-read.js getJson, as daily-notes.js reads it):
 //     one page of recently closed PRs, at most once every GITHUB_EVERY_MS, so the 60-an-hour
 //     unauthenticated limit is never near. A clone that hasn't fetched still sees the newest merges.
+// The Runner line (brief 4.1 item 7): whether the agent account is building, from one page of the
+// repository's public events (same API, no token), at most every RUNNER_EVERY_MS: its newest push and
+// its pushes in the last hour. The scheduled workers that replaced the runner (D-129) carry no lock
+// marker, so their pushes are the sign that they run.
 // A failed source is named in the result with its reason, never dropped; the store's own refusal
 // (a damaged file) is shown as one, and the list is then empty with that reason.
 //
@@ -32,6 +36,7 @@ const { GIT_LOG_FORMAT, parseGitMergeLog } = require('./merge-history');
 const commander = require('./commander-read');
 const { safeTitle } = require('./composer/daily-notes');
 const { sliceWhole } = require('./slice-whole');
+const { isAgentLogin } = require('../.github/scripts/agent-logins.js');
 
 const MINUTE = 60 * 1000;
 const DAY = 24 * 60 * MINUTE;
@@ -48,6 +53,10 @@ const GITHUB_EVERY_MS = 30 * MINUTE;
 const GITHUB_PAGES = 3; // at most 3 of the 60 unauthenticated requests an hour, every 30 minutes
 const FETCH_TIMEOUT_MS = 20 * 1000;
 const GIT_TIMEOUT_MS = 30 * 1000; // a git that hangs (a slow drive, a stuck helper) becomes a named failure
+// The Runner line (brief 4.1 item 7): one page of the repository's public events, at most every
+// RUNNER_EVERY_MS, so 4 of the 60 unauthenticated requests an hour.
+const RUNNER_EVERY_MS = 15 * MINUTE;
+const HOUR_MS = 60 * MINUTE;
 
 // A promise that refuses with code ETIMEDOUT after `ms`, so a hung call can't hold every later read.
 function withLimit(ms, promise) {
@@ -102,6 +111,8 @@ function createBrainRight(deps) {
     git: { ok: null, at: null, reason: null, lastTry: -Infinity },
     github: { ok: null, at: null, reason: null, lastTry: -Infinity },
   };
+  // The Runner line's own source: the last good read is kept, so a later failure shows it with its age.
+  const runner = { ok: null, at: null, reason: null, lastTry: -Infinity, data: null };
   let busy = null;
   // The newest commit of the last git read that recorded everything it found; null until then, so
   // the first read (and the next one after any failure) takes the whole merge log.
@@ -318,13 +329,80 @@ function createBrainRight(deps) {
     };
   }
 
+  // S18, brief 4.1 item 7 "Runner": is the agent account building? The scheduled workers replaced
+  // the runner (D-129) and carry no lock marker, so the sign is the agent account's pushes in the
+  // repository's public events (newest first, one page of 100). -> { ok, data?, reason? }
+  async function fromEvents() {
+    if (!fetchImpl) return { ok: false, reason: 'no-fetch' };
+    let events;
+    try {
+      events = await commander.getJson(fetchImpl, `${commander.API}/events?per_page=100&page=1`);
+    } catch (e) {
+      return { ok: false, reason: e instanceof commander.ReadError ? e.code : 'internal-error' };
+    }
+    const t = now();
+    let lastPushAt = null, lastPushBranch = null, pushesLastHour = 0, oldest = Infinity, seen = 0, skipped = 0;
+    for (const e of events) {
+      const at = e && typeof e.created_at === 'string' ? Date.parse(e.created_at) : NaN;
+      if (!Number.isFinite(at)) { skipped += 1; continue; } // counted: the page is then not whole
+      seen += 1;
+      if (at < oldest) oldest = at;
+      if (e.type !== 'PushEvent' || !(e.actor && isAgentLogin(e.actor.login))) continue;
+      if (t - at <= HOUR_MS) pushesLastHour += 1;
+      if (lastPushAt === null || at > lastPushAt) {
+        lastPushAt = at;
+        const ref = e.payload && typeof e.payload.ref === 'string' ? e.payload.ref.replace(/^refs\/heads\//, '') : '';
+        // A branch name is text anyone who can push writes: one line, cleaned, capped.
+        lastPushBranch = oneLine(ref, 120) || null;
+      }
+    }
+    if (events.length && !seen) return { ok: false, reason: 'bad-response' };
+    return {
+      ok: true,
+      data: {
+        lastPushAt: lastPushAt === null ? null : new Date(lastPushAt).toISOString(),
+        lastPushBranch,
+        pushesLastHour,
+        // The hour's count is whole only when the page reaches an event an hour old, or holds
+        // every event GitHub has (fewer than 100), and no event on it was unreadable.
+        hourCounted: skipped === 0 && (events.length < 100 || t - oldest > HOUR_MS),
+        // The page holds every event GitHub lists (fewer than 100, all readable), so "no push"
+        // on it means none in all of them, however recent the oldest is.
+        wholePage: skipped === 0 && events.length < 100,
+        // How far back the page reaches, so "no push" says how long it looked.
+        lookedBackTo: seen ? new Date(oldest).toISOString() : null,
+      },
+    };
+  }
+
+  async function refreshRunner() {
+    const t = now();
+    if (t - runner.lastTry < RUNNER_EVERY_MS) return;
+    runner.lastTry = t;
+    let r;
+    try { r = await fromEvents(); } catch (e) { r = { ok: false, reason: `internal-error (${errCode(e)})` }; }
+    runner.ok = r.ok;
+    if (r.ok) { runner.at = new Date(t).toISOString(); runner.reason = null; runner.data = r.data; }
+    else {
+      if (runner.reason !== r.reason) log(`[brain] REFUSED: the Runner line's GitHub events could not be read (${r.reason})`);
+      runner.reason = r.reason;
+    }
+  }
+
+  function runnerAnswer() {
+    const out = { ok: runner.ok, at: runner.at, reason: runner.reason };
+    if (runner.data) Object.assign(out, runner.data);
+    return out;
+  }
+
   function sources() {
     const out = {};
     for (const k of Object.keys(src)) out[k] = { ok: src[k].ok, at: src[k].at, reason: src[k].reason };
     return out;
   }
 
-  // -> { ok: true, brief, merges: { ok, total, items, since, sources, reason? } }. One read at a time:
+  // -> { ok: true, brief, merges: { ok, total, items, since, sources, reason? }, runner: { ok, at,
+  // reason, lastPushAt?, lastPushBranch?, pushesLastHour?, hourCounted?, wholePage?, lookedBackTo? } }. One read at a time:
   // a second call while one runs gets the same answer.
   function read() {
     if (busy) return busy;
@@ -338,7 +416,8 @@ function createBrainRight(deps) {
       await refresh('git', GIT_EVERY_MS, fromGit, since);
       await refresh('github', GITHUB_EVERY_MS, fromGitHub, since);
       const merges = Object.assign(weekMerges(since), { since: new Date(since).toISOString(), sources: sources() });
-      return { ok: true, brief, merges };
+      await refreshRunner();
+      return { ok: true, brief, merges, runner: runnerAnswer() };
     })().finally(() => { busy = null; });
     return busy;
   }
@@ -356,5 +435,5 @@ function withTimeout(fetchImpl) {
 
 module.exports = {
   createBrainRight, stripFrontMatter, noteLine,
-  BRIEF_DIR, BRIEF_DAYS, BRIEF_HEAD, BRIEF_REST, BRIEF_MAX_BYTES, MAX_MERGES, GIT_EVERY_MS, GIT_TIMEOUT_MS, GITHUB_PAGES, withLimit, GITHUB_EVERY_MS, WEEK_MS,
+  BRIEF_DIR, BRIEF_DAYS, BRIEF_HEAD, BRIEF_REST, BRIEF_MAX_BYTES, MAX_MERGES, GIT_EVERY_MS, GIT_TIMEOUT_MS, GITHUB_PAGES, withLimit, GITHUB_EVERY_MS, WEEK_MS, RUNNER_EVERY_MS,
 };
