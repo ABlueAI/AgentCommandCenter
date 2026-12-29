@@ -260,7 +260,8 @@ Before deciding, it appends one line to the list's `logFile` (section 5). If it 
   a missing script, exits 1, which Claude Code alone would not treat as a block; S96's
   `onFailure: "block"` covers that (verified on Blue's PC, Claude Code 2.1.355, 2026-12-22, in
   print-mode sessions: with `onFailure` block, a missing or crashing hook script refused the call;
-  relayed by Blue's main chat, not run in this session). The deny rules above are a second wall for
+  relayed by Blue's main chat, not run in this session). `app/e2e/real-claude-apps.js` checks it on
+  every PR, in print mode on one pinned Claude Code, older than the apps pane's minimum. The deny rules above are a second wall for
 the never-allowed tools only.
 
 Claude Code's `ListMcpResourcesTool` and `ReadMcpResourceTool` don't match `mcp__.*`, so a
