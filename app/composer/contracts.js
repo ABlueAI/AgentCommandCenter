@@ -45,6 +45,11 @@ const TypedText = (max) => typed(Text(max));
 const RepoName = z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/, 'a repository name on the rail')
   .refine((n) => n !== '.' && n !== '..', 'a repository name, not "." or ".."');
 
+// S80 part 3: GitHub's own name of a repository ('owner/name'; RepoName is the rail's), and a branch as
+// Mako names one. Both go into a web address, so only plain characters.
+const GithubRepo = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/, 'a repository as GitHub names it');
+const GitBranch = z.string().max(200).regex(/^[A-Za-z0-9_][A-Za-z0-9_-]*(?:[./][A-Za-z0-9_-]+)*$/, 'a branch name in plain characters');
+
 // A path inside the lane's repository: relative, no drive letter or other colon (Windows alternate
 // data streams), no "..", no segment ending in a dot or a space (Windows trims those, so ".. " can
 // act as ".."), no control characters. Both slash directions are allowed (Windows first).
@@ -373,7 +378,7 @@ function parseReceiptMessage(message) {
 // The event log (V5): one JSON object per line (JSON Lines), append only, written before the side
 // effect it records (intent first). S76 writes and reads it; this is the record format.
 
-const EVENT_KINDS = ['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume', 'drop'];
+const EVENT_KINDS = ['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume', 'drop', 'lane_pr'];
 // The eight tool names, in the spec's order; TOOLS below must list exactly these (tested).
 const TOOL_NAME_LIST = ['propose_plan', 'start_pane', 'send_brief', 'read_status', 'wait', 'interrupt', 'pause_all', 'read_receipt'];
 const EventBase = {
@@ -441,6 +446,8 @@ const EventRecord = z.discriminatedUnion('kind', [
   // S76: Blue dropped a task from the "this was running when Mako stopped" card. It names the task
   // and lane, not a pane, because a task that never started has no pane.
   z.strictObject({ ...EventBase, kind: z.literal('drop'), task_id: Id, lane_id: Id, by: z.literal('blue') }),
+  // S80 part 3: the PR the app found for a lane, by the branch Mako made for it (lane-pr-record.js).
+  z.strictObject({ ...EventBase, kind: z.literal('lane_pr'), task_id: Id, lane_id: Id, repo: GithubRepo, branch: GitBranch, number: z.number().int().min(1) }),
 ]);
 
 // ---------------------------------------------------------------------------------------------
@@ -605,7 +612,7 @@ module.exports = {
   MAX_ASSUMPTIONS,
   WAIT_MAX_SECONDS,
   schemas: {
-    Id, SessionId, RepoName, RepoPath, Tier, Provider, Model, Effort, Certainty, PaneState,
+    Id, SessionId, RepoName, GithubRepo, GitBranch, RepoPath, Tier, Provider, Model, Effort, Certainty, PaneState,
     Refusal, Lane, PaneStatus, Receipt, ReceiptAnswer, HeldRef, ClaimCheck, EventRecord, AdapterStartSpec,
   },
   TOOLS,
