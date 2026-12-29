@@ -5,31 +5,34 @@
 Written by the PR sweeper's Job D (docs/SWEEPER.md) on every status PR, at most 3K tokens; the
 history below stays the record. The Log below is the coverage record Job D reads, not this section.
 
-- **Merged since the last status (verified: GitHub's REST API, read 2026-12-24 about 16:40 UTC,
-  PR sweeper):** 21 PRs, merged 2026-12-24 between 16:22 and 16:33 UTC by ABlueAI: #411 (S48,
-  vault memory), #750 (S96, apps off everywhere), #764 (Fix #405, Remove, sensitive), #821, #830
-  (Decisions D-176 to D-180), #831, #832, #833, #835, #837 (hide the shark), #847, #850, #853,
-  #857, #859 (S77's last part), #860 (S94 marked DONE), #861, #863, #864, #866 and #868. S48 and
-  S96 stay `IN PROGRESS` on `main`: this fire didn't check their "Done when" (not verified).
-- **Ready (draft state verified by REST this fire; READY TO MERGE not re-checked):** #886, #884,
-  #879, #871, #869, #865, #856 and #674.
-- **Moved by this fire (verified: its pushes):** `main` merged into #804, #874, #844, #881 and #875,
-  and their `waits-for-merge` labels removed (blockers merged); each needs CI, then its builder's
-  remaining steps (#881 and #875 also a final security check, and they conflict with each other).
-  #842's builder merged `main` itself. #757 (S47 part 2) now conflicts with S96 in PTY launch
-  code: asked on the PR (`needs-blue`), with a default its builder can take.
-- **Left for the next fire:** #839 (S80 part 2) and #870 (builds ahead) conflict with `main` in
-  app code; #880's wait for #850 is over, but it needs its planned test edit, not only a merge.
-- **Asks for Blue (verified: their latest "@ABlueAI needs Blue:" comments):** #862 and #849 ask
-  for another final security check; #852 and #838 carry CRITICAL-finding notices (titles in the
-  PRs); #826, #770 and #733 stay open as before. Older asks stay open on #632, #546, #545, #544,
-  #342, #226, #170, #169 and #134; #676 (R6) stays parked (D-158).
+- **Merged since the last status (verified: GitHub's REST API, read 2026-12-29 about 13:00 UTC,
+  PR sweeper):** 9 PRs, merged 2026-12-28 between 22:43 and 22:45 UTC by ABlueAI: #899 (S74, type
+  to a pane by real key presses), #1084 (the shark's restart after a graphics reset), #1085 (Remove
+  test, submodules), #1078 (three small fixes; adds checklist step 127), #1072 (Codex panes start
+  with connected apps off, sensitive), #1004 (S18, the Activity list), #1059 (S82, a topic survives
+  a Composer restart), #1067 (Fix #1011, one shared comment strip) and #1036 (the lost-account
+  guide). This PR also carries #1086 (the status PR of 2026-12-28, marked ready, not merged) and
+  replaces it. S18, S74 and S82 stay as they are on `main`: this fire didn't check their "Done
+  when" (not verified).
+- **Open PRs (verified: REST, this fire):** 144 open, 69 of them marked ready (READY TO MERGE not
+  re-checked this fire), 44 with `waits-for-merge`, 18 with `builds-ahead`, 7 with `needs-blue`.
+- **Moved by this fire (verified: its pushes and edits):** `main` 88c7a45 merged into #849, #910,
+  #1118, #984, #1023, #1022 and #1054 (each conflicted with `main`: the S74 plan row in the first
+  four, plus a test assertion in #910; one export or state line in `app/renderer/brain-stage.js` in
+  the last three; both sides kept). The waits of #849 and #910 on #899 are over and their
+  `waits-for-merge` labels are removed; #1023, #1022 and #1054 now wait for ready #1050 instead of
+  #1004. Each needs CI on its new head, then its builder's remaining steps.
+- **Left for the next fire (verified: `git merge-tree` on every open head, this fire):** drafts
+  #1151, #1097, #1070, #1047, #1024, #1014, #995, #971 and #826 still conflict with `main` in app
+  code (most in `app/renderer/brain-stage.js`, after #1004); #676 and #134 conflict but are older.
+  No ready PR conflicts with `main`. Job E took no PR this fire (the 8-PR limit).
+- **Asks for Blue (not re-read this fire):** `needs-blue` is on #1109, #1106, #979, #838, #826,
+  #676 (R6, parked, D-158) and #134 (S24); #1012 and #804 both fix #768 (worker F recommends
+  keeping #1012; Blue picks).
 - **Build mode:** full tilt for the scheduled workers until 2026-12-30 1 PM Eastern (D-174,
   D-175), ended by hand at that time.
-- **PR sweeper schedule:** this fire started at 11:35 Eastern, outside the 6-hour default, and no
-  full-tilt read-back is recorded under docs/SWEEPER.md "Build modes" (verified: its clock and a
-  search of `main` and open PRs), so its report carries the schedule NOT READY line.
-- **Blue's newest open steps:** BLUE-CHECKLIST.md steps 120, 119 and 118 (builder's reading of
+- **PR sweeper schedule:** this fire started at 07:37 Eastern, a default hour (verified: its clock).
+- **Blue's newest open steps:** BLUE-CHECKLIST.md steps 127, 122 and 120 (builder's reading of
   the checklist).
 - **How to read the brain:** `node scripts/brain.js brief`, then `node scripts/brain.js pack
   <kind> <id>` for the task; the full masters only on AGENTS.md "The shared brain" triggers.
@@ -38,6 +41,126 @@ history below stays the record. The Log below is the coverage record Job D reads
 
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
+
+Updated 2026-12-29 by the PR sweeper's first status PR of the day (covers main up to 88c7a45: PR
+#899: S74: type to a pane by real key presses in the running app, then close it; PR #1084: Issue
+#974 part 1: the shark's restart after a graphics reset, tested in the running app (worker F item
+8); PR #1085: Part of #767: the Remove test checks every git status call skips submodules; PR
+#1078: Three small fixes: the Page Reader says a long page was cut; Video Scout's audio fits longer
+videos; a Claude Video Scout run shows in the Library at once (adds BLUE-CHECKLIST.md step 127); PR
+#1072: Codex panes and Codex review lanes start with Codex's connected apps off (audit fix, Blue's
+57 yes) (sensitive); PR #1004: S18: the brain tab's right panel lists the latest changes with their
+times (Activity); PR #1059: S82: a topic survives a Composer pane restart, tested at the pane; PR
+#1067: Fix #1011: one shared comment strip that keeps strings whole, for the eight tests that read
+source; PR #1036: Lost-account guide: the runbook for a lost agent account, from #169, brought up
+to date. No plan row becomes `DONE` (summaries: each PR's title; verified: GitHub's REST API, read
+2026-12-29 about 13:00 UTC, shows them merged on 2026-12-28 between 22:43 and 22:45 UTC by
+ABlueAI). It also carries the entry of #1086, the status PR of 2026-12-28, which it replaces.)
+The sweeper merged `main` 88c7a45 into #849, #910, #1118, #984, #1023, #1022 and #1054 on
+2026-12-29 about 12:50 UTC, keeping both sides of each conflict; #849 and #910 no longer wait, and
+#1023, #1022 and #1054 now wait for #1050 (verified: `git merge-tree` against `main` 88c7a45 and
+the 69 ready PRs, PR sweeper).
+
+Updated 2026-12-28 by the PR sweeper's first status PR of the day (covers main up to 6aa229b: PR
+#933: Fix #930: the injection detector's false-flag ceiling is the highest count measured on any
+machine; PR #935: Read aloud: wrapped lines join into whole sentences; "Mako 1.1" and "app/main.js"
+stay whole; PR #955: Brain tab: redrawn only when a pane's status changed, never while hidden
+(worker F item 5); PR #957: Claude Video Scout: runs are saved to the Library; a late failure keeps
+the finished parts (worker A item 3e); PR #890: S99: Gmail joins the connected apps (read and draft
+tools; each draft's recipients shown) (sensitive); PR #962: Dictate: the speech model loads when
+recording starts; a failed load keeps the recording for Try again (worker A item 3f); PR #980:
+Composer log and marks: no old mark on a new pane; the dispatch log names a Claude lane's brief, in
+local time (worker C item 6); PR #992: S18: Peek on the brain tab's In-focus card shows a working
+pane's last lines; PR #985: Page Reader: a very long page is cut in place, not saved where the fence
+cannot read it (worker F item 4c) (sensitive); PR #997: Sweeper READY TEST: a main merge keeps the
+second review only as AGENTS.md says (part 1 of #983); PR #1007: Fix #1006: the guard-wiring check
+reads strings, templates and regexes before dropping comments; PR #1009: Fix #626: the IPC
+gate-coverage check reads strings, templates and regexes before dropping comments; PR #1008: Fix
+#977: a PuTTY version 3 key file is caught by the Composer's secret scan and the vault check
+(sensitive); PR #852: Fix #840: the account guard text-scans a command whose ${...} holds a quote
+(sensitive); PR #892: S74: Pause all and Resume all, clicked for real in the running app; PR #938:
+Vault pull: Blue's edits are committed first, and an edit left in Git's stash stops the sync; PR
+#946: Quiet hours: the top bar's switch can be clicked on (worker D item 3b) (sensitive); PR #969:
+Vault sync: a stuck sync tells you again when its kind of failure changes, and once a day (worker E
+item 8); PR #998: S18: Open PR on the brain tab's finished card opens that pane's own PR; PR #1010:
+S18: Right now lists the PRs ready to merge, each a link to its PR; PR #1021: S18: Right now draws
+"PRs merged, last 7 days" as a small trend line; PR #1043: S89: the brain checker reads a fact line
+in linear time (follow-up from #882); PR #1048: Fix #1044: vault memory reads a note heading in
+linear time; PR #1051: Vault memory: a bullet or observation line is read in linear time (Fixes
+#1049); PR #1055: S89: a seeded sample of 20 facts, each said to carry a source and dates, with no
+content; PR #1058: Merge audit: keep alerts found before a failed lookup; a push it can't check
+opens an issue (#966, #967) (sensitive); PR #960: Vault tidy: a Memory.md, Decisions.md or
+Handoff.md Blue wrote himself is left as it is (worker E item 7); PR #1002: Part of #878: the
+merge-history doc says the tree is not shown yet; PR #1073: Read aloud: lettered choices are their
+own sentences; "e.g." and initials stay whole (audit fix (a), Blue's 57 yes); PR #973: Shark after a
+graphics reset, the year on the build mode button, project names with spaces (worker D item 3f)
+(sensitive); PR #867: Fix #801 (part 2): the git folder's location counts in the worktree check;
+Pause all during the read is tested (sensitive); PR #975: Remove: the bash script that skipped the
+PowerShell checks is gone (worker E item 10); PR #926: Connected apps: the agents' own account for
+Canva too; no Drive link for Canva alone; the pane names an app with no tools (sensitive); PR #922:
+Brain tab: a pane on a long command stays Working, and its Interrupt works, as in the control room
+(sensitive); PR #900: S81: the Settings page's Colours list picks the shark's look; PR #927: Old
+Remove: refuse a folder another program holds; put the cut links back when Git's remove fails
+(sensitive) (titles as GitHub gives them; verified: GitHub's REST API, read 2026-12-28 about 06:45
+UTC, shows all thirty-six merged 2026-12-27 07:32 UTC to 2026-12-28 06:14 UTC by ABlueAI). S18, S74,
+S81, S89 and S99 stay as they are, their "Done when" not checked by this fire. It also covers the
+merges of #1063, the first status PR of 2026-12-27 (marked ready, not merged), whose entry below it
+carries over and which it replaces.
+
+Updated 2026-12-27 by the PR sweeper's first status PR of the day (covers main up to aa575db:
+PR #934: plan rows past S99, the plan sync and the brain read three-digit row IDs (sensitive); PR
+#904: Fix #808, vault memory refuses links before staging, pulling and reading (sensitive); PR
+#905: S74, the shark hidden and shown by real clicks and a real minimize; PR #923: the vault check
+says "couldn't check" when a laptop wakes before its Wi-Fi; PR #928: the recall test's plain search
+leaves out the sorted notes; PR #932: S18, the right panel lists a kind's tasks (Category); PR
+#937: settings.json is saved whole; PR #939: a pane's status is logged only when it changes; PR
+#940: the brain tab takes a pane's project and branch from its own folder; PR #941: Video Scout's
+Gemini CLI reads the whole captions file; PR #947: S80 part 2c (a), the Composer pane's locked
+start command and its restart, off by default; PR #956: connected apps, a second Mako on the same
+profile leaves them alone (sensitive); PR #958: Quick Links says what is wrong; PR #943: the
+morning brief and evening summary are written at once when GitHub fails; PR #945: an agent's record
+survives Windows briefly holding the file; PR #949: the agent list shows a Git failure; PR #950:
+Pause all counts the panes it left alone (sensitive); PR #952: a cut Library answer says so; PR
+#953: Claude Code's trust file and the pane-status ID are not overwritten wrongly (sensitive); PR
+#964: plain words on four screens, Resume shows local time; PR #965: the merge-ready list names
+D-182's second review (plan change); PR #959: the merge audit alerts on a push that takes commits
+off `main`, and CI on `main` never cancels (sensitive) (summaries: builder's reading of their
+titles; verified: GitHub's REST API, read 2026-12-27 about 06:45 UTC, shows all twenty-two merged
+2026-12-26 between 19:22 and 19:49 UTC by ABlueAI). S18, S74 and S80 stay `IN PROGRESS`, their
+"Done when" not checked by this fire. It also covers the merges of #1029, the first status PR of
+2026-12-26 (marked ready, not merged), whose entry below it carries over and which it replaces.
+
+Updated 2026-12-26 by the PR sweeper's first status PR of the day (covers main up to e84b9c5:
+PR #918: Fix #911, the Video Scout process suite runs alone in CI; PR #912: Fix #894, a vault git
+listing too large to read says so; PR #908: S99, the connected-apps guard answers the same in every
+permission mode; PR #907: part of #817, Remove stays disabled while the agent list redraws; PR
+#903: the shark's four follow-ups, the noise licence still not confirmed; PR #915: Fix #913, a
+failed tracked-files listing says git's reason; PR #897: Remove on an old agent refuses ignored
+files, an open pane and a lock (sensitive); PR #882: S89, the brain's note format, its checker and
+the recall test's runner (part 1); PR #733: S80, the Composer pane (sensitive, plan change); PR
+#839: S80 part 2a, the Composer pane wired into the app (sensitive); PR #844: Q43, the second,
+fresh Claude review while Codex's quota is out (D-182, sensitive); PR #856: S62, the merge
+history's restart check, the row stays `IN PROGRESS`; PR #865: S93, the injection detector's false
+flags measured (sensitive); PR #869 and PR #871: S97's planted attack runs (a worker's ask; a
+pane's last message, sensitive); PR #870: the shark glow on the Settings page; PR #874: S95 marked
+DONE with its evidence; PR #875: S18, live panes as live nodes, end to end (sensitive); PR #879:
+Fix #877, the merge history records every merge; PR #880: Fix #851, a failed write to an open pane
+says so; PR #884: S99, Canva joins the connected apps (sensitive); PR #886: Fix #872, the In-focus
+card says Queued or Status unknown; PR #888: Fix #836, the pause hold follows the shell's state
+(sensitive); PR #893: Fix #814, the vault push scans every outgoing version (sensitive); PR #896:
+Fix #743, What Mako knows reads this app's project folder; PR #898: Fix #812, #744 and #823, the
+vault's morning check and one-branch push (sensitive); PR #891: S93, the detector measured on
+made-up receipts (sensitive); PR #881: S18, a card's answer reaches the pane, end to end
+(sensitive); PR #883: Fix #873, every brain tab node inside the stage; PR #887: Fix #876, the find
+line follows a later read; PR #909: Fix #906, the shark stops while the window is minimized; PR
+#925: Fix #895, a git replace ref can't hide a file from the push scan (sensitive); PR #929: part
+of #817, Remove says when its note can't be cleared (summaries: builder's reading of their titles;
+verified: GitHub's REST API, read 2026-12-26 about 06:40 UTC, shows twenty-six merged 2026-12-25
+between 01:47 and 03:03 UTC and seven merged 2026-12-26 between 06:22 and 06:25 UTC, all by
+ABlueAI). S80, S99, S18, S93, S97 and S62 stay `IN PROGRESS`, and S89 stays `READY` after its
+part 1 (#882), their "Done when" not checked by this fire. #889, the second status PR of 2026-12-24, merged and is not counted; #931, the third,
+never merged and is replaced by this PR. This fire also merged `main` into #1022, #1021, #946 and
+#973 (Job B) and removed the waits on #1021, #946 and #973.
 
 Updated 2026-12-24 by the PR sweeper's second status PR of the day (covers main up to bfbeaaf:
 PR #411: S48, vault memory; PR #750: S96, apps off everywhere, and the apps pane; PR #764: Fix
