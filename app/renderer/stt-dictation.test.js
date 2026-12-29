@@ -409,7 +409,7 @@ test('3f: a recording is dropped only after its words reach a pane; a refused de
   assert.equal(last.state, 'error');
   assert.equal(last.kept, true, 'Try again is shown');
   assert.match(last.detail, /no longer open/);
-  assert.match(last.detail, /press Try again in the control room/);
+  assert.match(last.detail, /press Try again on the Terminals tab of the control room/);
   assert.equal(capture.stt.isBusy(), false);
   // Try again with a pane that takes the words: delivered once, then dropped.
   capture.delivery.reaches = true;
@@ -472,7 +472,7 @@ test('3f: app.js says the recording is kept, refuses a closed pane so it stays k
   // (b) the notice names Try again and where it is.
   kept = true;
   statusCb({ state: 'error', detail: 'model failed', kept: true });
-  assert.match(notices.at(-1), /Recording kept: press Try again in the control room/);
+  assert.match(notices.at(-1), /Recording kept: press Try again on the Terminals tab of the control room/);
   kept = false;
   statusCb({ state: 'error', detail: 'no speech' });
   assert.equal(notices.at(-1), 'Dictation failed. Details in Logs.');
@@ -487,7 +487,7 @@ test('3f: app.js says the recording is kept, refuses a closed pane so it stays k
   const before = toggles;
   assert.equal(mic.onclick(), false, 'the first press is held');
   assert.equal(toggles, before, 'no new recording started');
-  assert.match(notices.at(-1), /A recording is kept for Try again in the control room\. Press Dictate or Ctrl Space again within 10 seconds/);
+  assert.match(notices.at(-1), /A recording is kept for Try again on the Terminals tab of the control room\. Press Dictate or Ctrl Space again within 10 seconds/);
   now += 5000;
   assert.equal(mic.onclick(), true, 'a second press within 10 seconds records');
   assert.equal(toggles, before + 1);
