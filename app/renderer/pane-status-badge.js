@@ -138,6 +138,14 @@
   const UNVERIFIED_READY_TITLE = 'Pane status is active on a Claude Code version newer than the last one '
     + 'tested with Mako. Status is shown; if badges look wrong, report it. Choose Remove to uninstall the Claude Code hooks.';
 
+  // Main couldn't read its own installation id at start-up, even after trying for about a second
+  // (app/pane-status-install-id.js, ID_UNREADABLE). Nothing is broken on disk and nothing was
+  // changed, so the general "unreadable" text, which sends Blue to hand recovery, is the wrong help.
+  const ID_UNREADABLE_DETAIL = 'install-id-unreadable';
+  const ID_UNREADABLE_TITLE = 'Mako could not read its own pane-status id file at start-up (Windows may have '
+    + 'held it for a moment), so Claude status is off for this run and nothing was changed. Restart Mako. '
+    + "Don't edit, move or delete any file by hand. If it shows again after a restart, report the line "
+    + 'in Logs that names the error code.';
   // Worker F item 4b. The 20 is session-resume-view.js's WAIT_LIMIT_MS; resume-before-ready.test.js
   // keeps them equal.
   const STARTING_TITLE = 'Mako is checking Claude status at start-up. A pane you resume now waits for it, at most 20 seconds.';
@@ -158,7 +166,9 @@
     if (key === 'malformed' && detail === 'start-failed') {
       return { state: key, detail, label: base.label, title: START_FAILED_TITLE, className: SETUP_CLASS[key], action: null };
     }
-    const baseTitle = key === 'ready' && detail === 'version-unverified' ? UNVERIFIED_READY_TITLE : base.title;
+    const baseTitle = key === 'ready' && detail === 'version-unverified' ? UNVERIFIED_READY_TITLE
+      : key === 'malformed' && detail === ID_UNREADABLE_DETAIL ? ID_UNREADABLE_TITLE
+        : base.title;
     // A detail is a bounded constant from main; it is appended so a person can quote it into the
     // recovery document without hunting through logs.
     const title = detail ? `${baseTitle} (${detail})` : baseTitle;
