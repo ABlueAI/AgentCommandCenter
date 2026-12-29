@@ -11,7 +11,8 @@
 // Both answer one of:
 //   { ok: true, repo, read_at, main_sha, ready: [number], last_look_no: [number], not_ready: [{ number, why: [text] }],
 //     order, lines, text }
-//   { ok: false, code, text: 'merge list unavailable (<code>)', detail }
+//   { ok: false, code, text: 'merge list unavailable (<code>)', detail, resets_at? }   resets_at: when GitHub's
+//                       limit ends, if it was one and GitHub said so
 //
 // `last_look_no` names the ready PRs that a worker's last look says NO to. AGENTS.md has no rule on last looks, so
 // they stay ready; their line says it.
@@ -69,15 +70,15 @@ const list = (v, what) => { need(Array.isArray(v), what); return v; };
 const time = (v, what) => { const t = isStr(v) ? Date.parse(v) : NaN; need(Number.isFinite(t), what); return t; };
 const max = (all) => all.reduce((a, b) => Math.max(a, b), -Infinity);
 
-const unavailable = (code, detail) => {
+const unavailable = (code, detail, resetAt) => {
   const c = ERRORS.includes(code) ? code : 'internal-error';
-  return { ok: false, code: c, text: `merge list unavailable (${c})`, detail };
+  return { ok: false, code: c, text: `merge list unavailable (${c})`, detail, ...(resetAt ? { resets_at: new Date(resetAt).toISOString() } : {}) };
 };
 
 // What a caught error says: a ReadError's status, this file's own words, or only an unexpected error's kind.
 function failure(e) {
   if (e instanceof Unread) return unavailable('bad-response', e.message);
-  if (e instanceof ReadError) return unavailable(e.code, `GitHub answered ${e.status || 'nothing'}${e.resetAt ? `; its limit resets at ${new Date(e.resetAt).toISOString()}` : ''}`);
+  if (e instanceof ReadError) return unavailable(e.code, `GitHub answered ${e.status || 'nothing'}${e.resetAt ? `; its limit resets at ${new Date(e.resetAt).toISOString()}` : ''}`, e.resetAt);
   return unavailable('internal-error', `a fault in the merge list (${(e && e.name) || 'error'})`);
 }
 
@@ -560,4 +561,4 @@ function mergeOrder(counted, passing, m) {
   return { chains, any, notes, waits, text: `${chainText}; any order: ${any.map((x) => `#${x}`).join(', ') || 'none'}` };
 }
 
-module.exports = { mergeList, compute, codexSays, isRepo, sameRepo, HOLD_LABELS };
+module.exports = { mergeList, compute, unavailable, codexSays, isRepo, sameRepo, HOLD_LABELS };
