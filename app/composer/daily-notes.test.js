@@ -74,6 +74,7 @@ function make(opts) {
     fs, now: () => now, clock: UTC, openVault: opts.openVault || v.open, fetch: opts.fetch || fakeFetch(),
     readUsage: opts.readUsage || (() => USAGE), log: (l) => logs.push(l),
     ...(opts.retryFile ? { retryFile: opts.retryFile } : {}),
+    ...(opts.claimSample ? { claimSample: opts.claimSample } : {}),
   });
   return { notes, v, logs, setNow: (t) => { now = t; } };
 }
@@ -515,7 +516,21 @@ function make(opts) {
     assert(text.includes('#30 "PR 30": asks you a question') && text.includes('#31 "PR 31": held by you'), 'still blocked, with reasons');
     assert(text.includes('## Proposals\n- none from Mako yet'), 'D-113 Proposals section, saying where ideas will come from');
     assert(text.includes('## How adopted OSS landed\n- #25 "PR 25" changed docs/decisions/OSS-thing.md'), 'D-113 OSS section');
-    assert(text.includes('## Claim sample\n- not scored:') && text.includes(dn.NOT_CROSS_CHECKED), 'the summary names the unscored claim sample and the missing cross-check (issue #666)');
+    assert(text.includes('## Claim sample\n- Claim sample: not drawn (not connected)\n') && text.includes(dn.NOT_CROSS_CHECKED), 'the summary names the unscored claim sample and the missing cross-check (issue #666)');
+  }
+
+  // --- S91: the weekly claim sample's own line is in the summary; one that couldn't be drawn is logged -
+  for (const line of ['Claim sample 2026-W50: 20 of 20 scored, 18 right, 2 wrong; none disputed', 'Claim sample 2026-W50: unreadable (the sample file is not JSON)']) {
+    const asked = [];
+    const { notes, v, logs } = make({ now: T('2026-12-18T22:03:00'), claimSample: (at) => { asked.push(at); return line; } });
+    await notes.tick();
+    assert(read(v.root, 'Mako/Summaries/2026-12-18.md').includes(`## Claim sample\n- ${line}\n`), `the summary shows "${line}"`);
+    eq(JSON.stringify(asked), JSON.stringify([T('2026-12-18T22:00:00')]), 'asked once, for the summary\'s own time');
+    eq(logs.some((l) => l.includes(line)), line.includes('unreadable'), 'a damaged sample file goes to the log too');
+  }
+  {
+    const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+    assert(main.includes('  claimSample: (now) => claimSample.line(now),') && main.includes("logDir: () => path.join(app.getPath('userData'), 'composer'),"), 'main connects the sample to the summary and to the folder the event log is in');
   }
 
   // --- missed while Mako was closed: the latest runs late, older ones show as missed --------------
