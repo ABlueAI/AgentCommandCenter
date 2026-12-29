@@ -161,6 +161,36 @@ process.stdout.write('\nHow often Blue had to step in\n');
   assert(twins.tasks.map((t) => t.steps).join() === '1,1', 'same-named lanes of two tasks are told apart by their panes', twins.tasks);
 }
 
+{
+  // Blue's yes before Mako had to ask writes no refusal: only the start itself is in the log.
+  const up = (o, lane = 'one') => intent('start', lane, o);
+  for (const [o, what] of [[{ tier: 2 }, 'a Tier 2 start'], [{ tier: 3 }, 'a Tier 3 start'], [{ effort: 'max' }, 'Opus at max effort']]) {
+    const m = metrics([[0, up(o)]]);
+    assert(m.steps.approvals === 1 && m.tasks[0].steps === 1 && has(m, 'you stepped in at least 1 time.'), `${what} allowed before Mako asked is one step, on its task`, m.lines);
+  }
+  assert(metrics([[0, up({})], [1, up({ model: 'sonnet-5.5', effort: 'max' }, 'two')]]).steps.approvals === 0, 'a start that needs no word of his is none');
+  const gate = refused('tier_needs_start', 'lane one is Tier 2: waits for Blue to say "start"');
+  assert(metrics([[0, gate], [1, up({ tier: 2 })]]).steps.approvals === 1, 'a start he allowed after a refusal is counted once, not twice');
+  const gateTwo = refused('tier_needs_start', 'lane two is Tier 2: waits for Blue to say "start"');
+  assert(metrics([[0, gateTwo], [1, up({ tier: 2 })], [2, up({ tier: 2 }, 'two')]]).steps.approvals === 1, 'also when another lane was refused than the one that starts first');
+  const held = refused('untrusted_needs_blue', 'send_brief for lane one: x', { tool: 'send_brief', pane_id: 'p1' });
+  assert(metrics([...plain, [20, held], [21, up({ tier: 2 }, 'two')]]).steps.approvals === 1, 'also when a held brief is what he was asked about');
+  const all = metrics([[0, up({ tier: 2 })], [0, state('one', 'p1', 'starting')], [1, up({ tier: 2 }, 'two')], [1, state('two', 'p2', 'starting')], [2, up({ tier: 2 }, 'three')]]);
+  assert(all.steps.approvals === 1, '"start all" is one click, so its starts are one step', all.steps);
+  const first = [[0, up({ tier: 2 })], [0, state('one', 'p1', 'starting')]];
+  assert(metrics([...first, [1, intent('send', 'one', { tier: 2, pane_id: 'p1' })], [2, up({ tier: 2 }, 'two')]]).steps.approvals === 1, 'also with a brief between its starts');
+  assert(metrics([...first, [30, receipt('p1')], [31, up({ tier: 2 }, 'two')]]).steps.approvals === 1, 'also when a lane waited for the first one\'s report');
+  assert(metrics([[0, gate], ...first, [1, up({ tier: 2 }, 'two')]]).steps.approvals === 1, 'also when the first lane had been refused before it');
+  assert(metrics([[0, gate], [1, up({ tier: 2 })], [1, state('one', 'p1', 'gone')], [2, up({ tier: 2 })]]).steps.approvals === 1, 'a refused start that then failed and is tried again is one yes');
+  assert(metrics([[0, up({ tier: 2 })], [1, up({ tier: 2, task_id: 'task-b' })]]).steps.approvals === 2, 'the starts of two tasks are two steps');
+  // A refused start names no task, so another task's start can look like its answer.
+  const b = { tier: 2, task_id: 'task-b' };
+  assert(metrics([[0, up(b, 'zero')], [1, gate], [2, up(b)], [3, up({ tier: 2 })]]).steps.approvals === 2, 'two yeses to two tasks with same-named lanes are two steps, not three');
+  const taint = refused('runtime_mode_escalation_denied', 'the newest input came from a receipt; Tier 2 waits for Blue');
+  assert(metrics([[0, gate], [1, taint], [2, up(b)], [3, up({ tier: 2 })]]).steps.approvals === 2, 'one start answers one refusal at most');
+  assert(metrics([[0, up({ tier: 2 })], [0, state('one', 'p1', 'gone')], [1, refused('paused', 'Pause all is on')], [2, up({ tier: 2 })]]).steps.approvals === 1, 'a start that failed and is tried again is still the one yes');
+}
+
 process.stdout.write('\nLanes that fell back to the full files\n');
 {
   assert(has(metrics(plain), 'fell back to the full files: unknown'), 'no lane said: unknown, not 0');

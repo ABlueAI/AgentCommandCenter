@@ -16,7 +16,13 @@
 //   steps     { total, needs_you, approvals, stalled, no_task }: at least this often. no_task are the ones the
 //             log ties to no task (a refused start names none, so two tasks' same-named lanes, or two lanes
 //             refused for max effort or after a receipt, can count as one, and so can one brief's outside text refused
-//             again after he allowed it). stalled is null, unknown, while the log holds none
+//             again after he allowed it). A start no refusal explains (needsHisWord) is one he allowed before Mako
+//             had to ask: once per task, because one "start all" allows every lane and the log doesn't say so;
+//             and not while any refusal is still open, because the same click may answer that one. Some stay open
+//             for good (a held brief, a second refusal of one start, any refusal with no lane after its task's
+//             first yes): then no later early yes is counted, and the same refusal again isn't either. So lanes
+//             that each wait for Blue after a report can count as fewer steps than he took.
+//             stalled is null, unknown, while the log holds none
 //   gaps      what the log could not give, named with its line: [{ kind, line?, reason }]. `reason`, here and
 //             in the refusal above, can quote the log or a path on this PC: `lines` never repeats it
 //
@@ -79,7 +85,7 @@ function fold(records, gaps) {
   const steps = { total: 0, needs_you: 0, approvals: 0, stalled: null, no_task: 0 };
   let asked = []; // refusals Blue has not answered yet: the same one, tried again, asks him once
   const taskOf = (id) => {
-    if (!tasks.has(id)) tasks.set(id, { task_id: id, startedAt: null, steps: 0 });
+    if (!tasks.has(id)) tasks.set(id, { task_id: id, startedAt: null, steps: 0, allowed: false });
     return tasks.get(id);
   };
   const laneOf = (taskId, laneId) => {
@@ -105,7 +111,22 @@ function fold(records, gaps) {
         lane.lastStep = null;
         lane.owes = true;
         lane.unreadable = false;
-        asked = asked.filter((a) => !answers(r, lane, a));
+        const before = asked.length;
+        // A refused start names no task. So that another task's start doesn't use up its answer, a start answers
+        // one such refusal at most, and only as its own task's first yes.
+        let used = task.allowed;
+        asked = asked.filter((a) => {
+          if (!answers(r, lane, a)) return true;
+          if (a.lane) return false;
+          const keep = used;
+          used = true;
+          return keep;
+        });
+        // The same yes can cover the task's other lanes, and a start that failed and is tried again.
+        if (r.action === 'start' && needsHisWord(r)) {
+          if (!task.allowed && before === 0) step('approvals', r.task_id);
+          task.allowed = true;
+        }
       }
       if (r.action === 'start' && task.startedAt === null) task.startedAt = at;
       if (r.action === 'start' || r.action === 'resume') {
@@ -149,11 +170,15 @@ function fold(records, gaps) {
   return { tasks, lanes, steps };
 }
 
+// A start that never goes in without Blue's "start", his safe phrase or his yes to Opus at max effort.
+const maxOpus = (r) => r.effort === 'max' && /^opus-/.test(r.model);
+const needsHisWord = (r) => r.tier === 2 || r.tier === 3 || maxOpus(r);
+
 // Whether this start, brief or resume shows that Blue answered a refusal, so that the same one after it is a
 // new question. Only work that could not go in without him does; when the log can't tell, it answers nothing,
 // and the count stays an "at least".
 function answers(r, lane, a) {
-  if (a.code === 'model_needs_ask') return r.action === 'start' && r.effort === 'max' && /^opus-/.test(r.model);
+  if (a.code === 'model_needs_ask') return r.action === 'start' && maxOpus(r);
   if (r.tier === 1) return false; // it goes in by itself
   // A brief with no outside text goes in by itself at any tier, and the log doesn't say which one this was.
   if (a.lane) return a.lane === lane && !(a.code === 'untrusted_needs_blue' && r.action === 'send');
