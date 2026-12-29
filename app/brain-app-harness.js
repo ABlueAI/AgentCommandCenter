@@ -652,6 +652,43 @@ async function scenarioAway() {
   await park();
   return out;
 }
+// S80: the Composer pane's raw terminal (composer-terminal.js), in the real app with real clicks.
+const composerRaw = { state: 'off', out: null };
+composerRaw.out = require('./composer/composer-output').createComposerOutput({ status: () => ({ state: composerRaw.state }) });
+async function scenarioRawTerminal() {
+  await open('raw', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain' });
+  const out = {};
+  const hidden = `(() => { const n = document.querySelector('.mk-raw'); return n ? getComputedStyle(n).display === 'none' : null; })()`;
+  const screen = `(() => { if (!composerXterm) return null; const b = composerXterm.buffer.active; let s = ''; for (let i = 0; i < b.length; i++) s += b.getLine(i).translateToString(true) + '\\n'; return s; })()`;
+  out.hiddenWhileOff = await run(hidden);
+  composerRaw.state = 'running';
+  for (let i = 1; i <= 40; i++) composerRaw.out.add('pty1', `old line ${i}\r\n`);
+  composerRaw.out.add('pty1', 'the last words');
+  // The pane that starts after a crash clears its screen first, as Claude Code's does on Windows.
+  composerRaw.out.add('pty2', `\x1b[2J\x1b[3J\x1b[H\x1b[cnew pane ${'x'.repeat(110)}E\r\n`);
+  await run(`window.__t.waitFor(() => !document.querySelector('.mk-raw').hidden, 8000)`); // its own 5-second look
+  out.hiddenWhileOn = await run(hidden);
+  await realClick('.mk-raw-toggle');
+  await run(`window.__t.waitFor(() => composerXterm && composerXterm.buffer.active.length > 60)`);
+  await sleep(300);
+  out.text = await run(screen);
+  out.note = await run(`document.querySelector('.mk-raw-note').textContent`);
+  out.sideways = await run(`(() => { const b = document.querySelector('.mk-raw-box'); const s = b.querySelector('.xterm-screen').getBoundingClientRect(); b.scrollLeft = 1e6; return { fits: b.querySelector('.mk-raw-screen').getBoundingClientRect().width >= s.width - 1, endShown: b.querySelector('.xterm-screen').getBoundingClientRect().right <= b.getBoundingClientRect().right + 1 }; })()`);
+  const writes = ipc.ptyWrite.length;
+  await realClick('.mk-raw-box .xterm-screen');
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'h' });
+  win.webContents.sendInputEvent({ type: 'char', keyCode: 'h' });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'h' });
+  composerRaw.out.add('pty2', 'AFTER');
+  await sleep(1200);
+  out.followed = /AFTER/.test(await run(screen));
+  out.writes = ipc.ptyWrite.length - writes;
+  await shot('brain-tab-raw-terminal');
+  await realClick('.mk-raw-toggle');
+  out.closed = await run(`getComputedStyle(document.querySelector('.mk-raw-box')).display`);
+  composerRaw.state = 'off';
+  return out;
+}
 async function scenarioKnows() {
   makeKnowsVault();
   // S84: one check writes each job's latest note (the brief, if today's isn't in the fixture yet,
@@ -761,6 +798,9 @@ app.whenReady().then(async () => {
       { v: 1, seq: 3, at: '2026-12-08T12:00:09Z', kind: 'receipt', pane_id: 'pane-a', receipt_state: 'none' },
     ],
   }));
+  // S80: the Composer pane is off, as in Mako by default, so its raw terminal shows nothing;
+  // scenarioRawTerminal switches it on, over main's real composer-output.js.
+  ipcMain.handle('composer-output-read', (_e, since) => composerRaw.out.read(since));
   // S82: the knows-* and topics-phrase channels, as main.js wires them (knows-ipc.js).
   const knows = createVaultKnows({ fs, now: () => new Date(), getVaultDir: () => knowsFixture.dir, getRepoDecisionsFile: () => path.join(__dirname, '..', 'docs', 'DECISIONS.md') });
   const topics = createTopics({ fs, now: () => new Date(), openVault: () => knows.openVault() });
@@ -814,7 +854,7 @@ app.whenReady().then(async () => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);
   }, 3 * 60 * 1000);
-  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView], ['sharkLookSaved', scenarioSharkLookSaved], ['sharkRestart', scenarioSharkRestart]]) {
+  for (const [name, fn] of [['stage', scenarioStage], ['raw', scenarioRawTerminal], ['knows', scenarioKnows], ['sharkView', scenarioSharkView], ['sharkLookSaved', scenarioSharkLookSaved], ['sharkRestart', scenarioSharkRestart]]) {
     try { scenarios[name] = await fn(); progress(`${name}: done`); }
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
   }

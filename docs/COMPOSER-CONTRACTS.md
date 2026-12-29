@@ -573,8 +573,15 @@ in user data, spawns Claude Code itself with no shell, in the Mako folder, with 
 environment and the pane's dispatch reference, and removes the folder at the exit (and, at its first
 start, any start folder an earlier run left). main starts it
 with Mako and stops it before quit. The pane is not one of the window's panes: no `pty-write`
-reaches it, and its output goes to the window as `pty-data`, which nothing draws yet (Send is part
-(b)).
+reaches it (Send is part (b)).
+
+**The raw terminal (V1).** `composer/composer-output.js` keeps the newest million characters of the
+pane's output in memory, across restarts, never in a file or in Logs. The window's `composer-output-read`
+call takes one number, the place it has read up to, and answers the pane's state and what came after.
+`renderer/composer-terminal.js` puts a "Raw terminal" button under the conversation while the pane's
+setting is on: a read-only terminal of the pane's own size, with input off and no links, so nothing
+in it reaches the pane. When older output is gone, from main's
+memory or from the terminal's own 10,000 lines, the line above it says so.
 
 ## The stand-in server
 

@@ -12,7 +12,8 @@
 //                 throws with the reason, so composer-pane.js refuses the start visibly.
 //   startPane()   spawns Claude Code itself, with no shell in between (the Composer has none), in
 //                 the Mako folder, with the scrubbed environment and the pane's dispatch reference
-//                 (pty-env.js composerDispatch); its output goes to the window as any pane's does.
+//                 (pty-env.js composerDispatch); its output is kept in main (composer-output.js)
+//                 for the brain tab's read-only raw terminal.
 //   endPane(id)   kills a Composer pane's process tree (used when a stop came in while it started).
 //                 On quit, main's one synchronous tree kill takes pids() instead.
 //
@@ -45,7 +46,7 @@ const ROWS = 32;
  *   reserveId()             a new pane id from main's counter
  *   buildEnv(dispatchEnv)   main's buildPtyEnv for this pane, with the dispatch reference
  *   spawn(exe, args, opts)  pty.spawn
- *   track(id, child)        main records the pane (ptys) and forwards its output to the window
+ *   track(id, child)        main keeps the pane's output (composer-output.js)
  *   killTree(child, isAlive)  main's process-tree kill; isAlive() is false once the pane's exit
  *                           has arrived, so main's own kill after the tree kill skips a pane already gone
  *   exited(id, code)        main's onExit for this pane (composer-pane.js onExit)
@@ -155,4 +156,4 @@ function createComposerPaneHost(deps) {
   return { prepare, startPane, endPane, reservePaneId, isComposerPane, pids };
 }
 
-module.exports = { createComposerPaneHost, FOLDER, SHIM_FILE, ROLE_FILE };
+module.exports = { createComposerPaneHost, FOLDER, SHIM_FILE, ROLE_FILE, COLS, ROWS };

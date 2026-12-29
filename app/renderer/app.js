@@ -195,6 +195,7 @@ function applyTheme(name) {
   const sel = $('#themeSelect'); if (sel) sel.value = name;
   const t = xtermTheme();
   for (const x of terms.values()) { x.term.options.theme = t; } // re-theme live terminals
+  if (composerXterm) composerXterm.options.theme = t;
 }
 function changeTheme(name) {
   applyTheme(name);
@@ -2573,6 +2574,40 @@ function startShark(shape, opts) {
   }, 10000);
   return 'waiting';
 }
+// S80 (docs/COMPOSER-V1.md V1): the Composer pane's own terminal, to read only, under the
+// conversation (composer-terminal.js). Nothing shows while the Composer pane is off.
+let composerXterm = null; // the one it made, for applyTheme
+function startComposerTerminal() {
+  const host = $('#makoConvo');
+  const missing = !host ? 'no conversation on the brain tab' : !window.ccComposerTerminal ? 'composer-terminal.js did not load'
+    : typeof cc.composerOutputRead !== 'function' ? 'preload has no composerOutputRead' : null;
+  if (missing) { appendLog(`[composer] REFUSED: the raw terminal is not available (${missing})\n`); return; }
+  const view = window.ccComposerTerminal.createComposerTerminal({
+    doc: document, host, visible: brainStageOnScreen, log: (line) => appendLog(line),
+    read: (since) => cc.composerOutputRead(since),
+    copy: async (text) => {
+      let why = 'ipc-failed';
+      try { const r = await cc.clipboardWrite(text); if (r && r.ok === true) return true; why = (r && r.error) || 'no-answer'; } catch { /* said below */ }
+      appendLog(`[composer] the raw terminal's selection was not copied (${why})\n`);
+      return false;
+    },
+    // Input off, and no link opens from it: what it shows can quote a worker or a web page.
+    makeTerminal: ({ cols, rows, scrollback }) => {
+      composerXterm = new Terminal({
+        cols, rows, scrollback, disableStdin: true, cursorBlink: false, allowProposedApi: true,
+        theme: xtermTheme(), fontFamily: "'Cascadia Code','Consolas',monospace", fontSize: 13, linkHandler: { activate: () => {} },
+      });
+      // Glyph widths as in every other pane.
+      try { composerXterm.loadAddon(new Unicode11Addon.Unicode11Addon()); composerXterm.unicode.activeVersion = '11'; } catch { appendLog('[composer] the raw terminal uses older glyph widths (unicode11 did not load)\n'); }
+      return composerXterm;
+    },
+  });
+  // Its own timer: whether the button shows, while the terminal is closed.
+  const refresh = () => { if (brainStageOnScreen()) view.refresh(); };
+  setInterval(refresh, 5000);
+  window.addEventListener('mako-shell-change', refresh);
+  refresh();
+}
 function startBrainStage() {
   const frame = $('#makoPanel-brain');
   const host = frame && frame.querySelector('.mk-frame-main');
@@ -2641,6 +2676,7 @@ function startBrainStage() {
   // now on is a change.
   brainActivityNote();
   setInterval(brainActivityNote, 5000);
+  startComposerTerminal();
   // The shark's shape file (brief 7): checked strictly; a bad or missing file is shown and logged,
   // and the last good shape stays. shark-renderer.js draws it (startShark).
   if (window.ccSharkShape) {
