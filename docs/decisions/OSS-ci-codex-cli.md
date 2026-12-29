@@ -27,15 +27,18 @@ only, never in Mako.
 
 ## What the pin showed
 
-0.172.0 shares one background server between every Codex on the PC and starts it with apps on. A Codex
-started with `features.apps=false` alone stops at "Background server has incompatible feature settings",
-and the choice it recommends restarts that server with apps off for everyone. `--no-daemon` avoids it;
-`features.daemon_auto_start=false` avoids it only while no server runs. 0.142.3 has no such server and
-exits on `--no-daemon`. `codex exec` doesn't use the server. (Verified by running both versions on Linux,
-2026-12-29.)
+- On GitHub's Windows machine (2026-12-29) a Codex pane started by Mako goes straight to its input box and
+  answers; Codex starts no background server there.
+- On Linux the same version shares one background server between every Codex on the machine and starts it
+  with apps on. A Codex started with `features.apps=false` then stops at "Background server has
+  incompatible feature settings", and the choice it recommends turns apps off for every other Codex.
+  `--no-daemon` avoids that; `features.daemon_auto_start=false` does only while no server runs. 0.142.3 has
+  no such server and exits on `--no-daemon`. `codex exec` doesn't use it. Mako runs on Windows, so its
+  launch is unchanged; a launch line that adds `--no-daemon` when Codex knows it, tested in PowerShell, is
+  in PR #1216's history (4d5c39ac), should a Codex version for Windows start the server too.
 
 ## When it is out of date
 
 The pin doesn't follow Blue's PCs. To move it: change the version in `app/e2e/real-codex/package.json`,
 run `npm install --package-lock-only --ignore-scripts` there, name the version here, and let the check
-run. If its step 2 then fails because Codex asks nothing, the option may no longer be needed.
+run. If its step 3 then shows the background server's question, see above.
