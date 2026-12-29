@@ -477,7 +477,7 @@ function tldrProblem(p, open) {
 
 // Whether a text names this PR of this repository: "#12", its long form, its address, or "PR 12".
 function names(text, n, repo) {
-  const long = repo.replace(/\./g, '\\.');
+  const long = repo.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
   return new RegExp(`(?:(?<![\\w/#-])(?:${long})?#|github\\.com/${long}/(?:pull|issues)/|\\bPRs?\\s+)${n}(?!\\w)`, 'i').test(text);
 }
 
