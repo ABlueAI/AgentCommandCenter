@@ -41,6 +41,9 @@ If the file can't be read (for example it was edited by hand and is no longer va
 exactly as it is, records nothing, and says so once in the Logs tab and the error banner. Panes still
 start. Delete or fix the file to start recording again.
 
+If another program, such as a virus scanner, holds the file for a moment, Mako tries again before it
+says so, for about half a second at most. This also covers the save made while Mako closes.
+
 ## Limits
 
 - The record is the session Mako started. If you type `/clear` in the pane, or exit Claude and run

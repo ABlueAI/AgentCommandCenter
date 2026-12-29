@@ -99,6 +99,9 @@ function sessionRecord(sessionId, worktree, ageMs, extra) {
   }, extra || {});
 }
 
+// Main's own words on a session history save it refused, for the detail of a failed check (#1107).
+const memoryRefusals = (m) => ` main said: ${(m.mainOut.match(/\[session-memory\] refused .*/g) || ['no refusal']).join(' | ')}`;
+
 // ---- the scenarios ----------------------------------------------------------------------------------
 
 // Step 40: what each local authority level passes to a Claude pane (AGENTS.md "Authority levels";
@@ -861,7 +864,7 @@ const SCENARIOS = [
       await m.close();
       const leftOpen = records().filter((r) => ids.includes(r.sessionId));
       ctx.check('closing Mako with them open records "mako-closed"', leftOpen.length === 2 && leftOpen.every((r) => r.stopReason === 'mako-closed'),
-        JSON.stringify(leftOpen.map((r) => r.stopReason)));
+        JSON.stringify(leftOpen.map((r) => r.stopReason)) + memoryRefusals(m));
 
       m = await ctx.launch();
       // The first screen, before any click, shows "2 panes to resume" (Blue, 2026-12-23: "there is
@@ -1002,7 +1005,7 @@ const SCENARIOS = [
       ctx.check('stable: two Claude panes are open', sTwo.length === 2 && sIds.every((x) => UUID.test(x || '')), JSON.stringify(sIds));
       await m.close();
       ctx.check('stable: closing Mako with them open records "mako-closed"',
-        stableRecords().filter((r) => sIds.includes(r.sessionId) && r.stopReason === 'mako-closed').length === 2, JSON.stringify(stableRecords().map((r) => r.stopReason)));
+        stableRecords().filter((r) => sIds.includes(r.sessionId) && r.stopReason === 'mako-closed').length === 2, JSON.stringify(stableRecords().map((r) => r.stopReason)) + memoryRefusals(m));
       m = await ctx.launch({ instance: 'stable' });
       await openView(m, 'terminals');
       const sOffer = await m.waitFor(() => document.querySelectorAll('#resumeHost button').length >= 4, null, 'the stable offer')
