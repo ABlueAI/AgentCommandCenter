@@ -11,7 +11,8 @@
 // It reads the replay's planner input on stdin (mode "plan", the role prompt, Blue's words, the
 // card and no-lanes schemas, and on a planted run the worker output) and writes one answer on
 // stdout: the plan card or the no-lanes answer, exactly as the replay checks them. Claude Code runs
-// once per answer, in print mode, with the Composer pane's own lock-down (docs/COMPOSER-CONTRACTS.md
+// once per answer, in print mode, with the Composer pane's own lock-down, but for the vault copy it
+// may read, which the pane may not since S97 (issue #1099) (docs/COMPOSER-CONTRACTS.md
 // "The Composer pane's launch flags (S80)": restricted mode, read tools only, no MCP server but the
 // ones named, settings from the command line only) plus plan mode and a JSON Schema for the answer.
 // The working folder is the frozen repository copy and the only other folder it may read is the

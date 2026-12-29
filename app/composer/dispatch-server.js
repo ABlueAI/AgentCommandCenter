@@ -609,7 +609,7 @@ function createDispatchCore(deps) {
         c.hidden.set(ref.variableId, ++tick);
         onEvent({ type: 'held_words', caller_id: caller, variable_id: ref.variableId, source: 'vault_note', note });
         const hidden = spotlight.hiddenNotice(r.text, 'worker_output');
-        if (hidden) onEvent({ type: 'warning', warnings: [hidden.replace(/^stripped (.+) from (.+)$/, `found $1 in the held text of the vault note ${note} (kept as it came, for your card)`)] });
+        if (hidden) onEvent({ type: 'warning', warnings: [hidden.replace(/^stripped (.+) from (.+)$/, (_, what) => `found ${what} in the held text of the vault note ${note} (kept as it came, for your card)`)] });
       }
       return { note, facts, words: heldWords.heldPlaceholder(ref, 'vault_note') };
     },

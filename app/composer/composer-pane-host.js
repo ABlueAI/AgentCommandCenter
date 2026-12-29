@@ -31,6 +31,18 @@ const ROLE_FILE = 'composer.md';
 const COLS = 120;
 const ROWS = 32;
 
+// Why the Composer pane may not run with this vault, or null (S97). realpathSync.native, so a link, a
+// Windows short name or a substituted drive is compared as the folder it really is.
+function vaultLocationProblem(fs, makoDir, vault) {
+  const real = {};
+  for (const [name, dir] of [['Mako\'s own folder', makoDir], ['the vault folder', vault]]) {
+    try { real[name] = fs.realpathSync.native(dir); } catch (e) { return `${name} could not be checked (${(e && e.code) || 'error'})`; }
+  }
+  const rel = path.relative(real['Mako\'s own folder'], real['the vault folder']);
+  const outside = rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+  return outside ? null : 'the vault folder is inside Mako\'s own folder, where the Composer could read it directly; move the vault';
+}
+
 /**
  * deps:
  *   fs                      node's fs (mkdirSync, writeFileSync, existsSync, rmSync)
@@ -51,18 +63,6 @@ const ROWS = 32;
  *   exited(id, code)        main's onExit for this pane (composer-pane.js onExit)
  *   log(line)               the app's error log; never receives a token or the role text
  */
-// Why the Composer pane may not run with this vault, or null (S97). realpathSync.native, so a link, a
-// Windows short name or a substituted drive is compared as the folder it really is.
-function vaultLocationProblem(fs, makoDir, vault) {
-  const real = {};
-  for (const [name, dir] of [['Mako\'s own folder', makoDir], ['the vault folder', vault]]) {
-    try { real[name] = fs.realpathSync.native(dir); } catch (e) { return `${name} could not be checked (${(e && e.code) || 'error'})`; }
-  }
-  const rel = path.relative(real['Mako\'s own folder'], real['the vault folder']);
-  const outside = rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
-  return outside ? null : 'the vault folder is inside Mako\'s own folder, where the Composer could read it directly; move the vault';
-}
-
 function createComposerPaneHost(deps) {
   const d = deps || {};
   for (const k of ['userDataDir', 'makoDir', 'vaultDir', 'resolveNode', 'resolveClaude', 'randomHex', 'reserveId', 'buildEnv', 'spawn', 'track', 'killTree', 'exited', 'log']) {

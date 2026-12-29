@@ -132,11 +132,11 @@ test('a missing or empty note is a fact; a note that can\'t be read or held is r
 
 test('Blue is told of hidden characters in a held note', async () => {
   const r = rig();
-  r.put('a.md', 'fine\u200B\u200Btext');
-  assert.ok((await r.read('a.md')).ok);
+  r.put('Costs $1.md', 'fine\u200B\u200Btext');
+  assert.ok((await r.read('Costs $1.md')).ok);
   const w = r.events.filter((e) => e.type === 'warning');
   assert.equal(w.length, 1);
-  assert.match(w[0].warnings[0], /^found .+ in the held text of the vault note a\.md/);
+  assert.match(w[0].warnings[0], /^found .+ in the held text of the vault note Costs \$1\.md/);
 });
 
 test('a held note opens only for the Composer it was held for', async () => {
@@ -174,7 +174,7 @@ test('the direct way is closed: the vault is not a folder of the pane, and never
 
 test('main.js connects the reader, and composer.md sends every vault read to read_note', () => {
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
-  assert.match(main, /isComposerPaneOn\(settings\) \? vaultLocationProblem\(fs, path\.join\(__dirname, '\.\.'\), dir\) : null;\s+if \(problem\) throw new Error\(problem\);\s+writeSettings\(/, 'a vault inside Mako\'s folder can\'t be chosen while the pane is on');
+  assert.match(main, /const paneUp = \['starting', 'running', 'waiting-to-restart'\]\.includes\(composerPane\.status\(\)\.state\);\s+const problem = isComposerPaneOn\(settings\) \|\| paneUp \? vaultLocationProblem\(fs, path\.join\(__dirname, '\.\.'\), dir\) : null;\s+if \(problem\) throw new Error\(problem\);\s+writeSettings\(/, 'a vault inside Mako\'s folder can\'t be chosen while the pane is on');
   assert.match(main, /readNote: \(note\) => vaultKnows\.readNote\(note\),/);
   const role = fs.readFileSync(path.join(__dirname, 'composer.md'), 'utf8');
   assert.match(role, /<vault_notes>[\s\S]*call read_note with its path[\s\S]*<\/vault_notes>/);

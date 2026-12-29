@@ -314,7 +314,11 @@ S18 builds the stage, the shark and the task nodes; S81 adds what S18 leaves out
   (Esc); a finished one shows its READY TO MERGE or NOT READY line, Open PR, What next? and Archive.
   Hover shows one line.
 
-## V9. "What Mako knows" (click the shark)
+## V9. "What Mako knows" (the Mako button)
+
+It opens from the Mako button on the brain tab's stage. A click on the shark's body opens the star
+map's nebula instead, once row S98's part 2 moves it (D-181; Blue, 2026-12-25: "yes clicking should
+open the nebula").
 
 A panel over the right side: today's brief, recent decisions with dates, recent session notes, a vault
 search box (plain text search), and **"What Mako is unsure of"**: things it can't confirm, so a guess
@@ -373,8 +377,8 @@ use Playwright, on S72's set-up (merged in PR #306).
   waiting, done), next step, who holds it, open sessions. It stays until Blue closes it.
 - "new topic: ..." or Mako proposes one when a task grows; "close topic ..." ends it.
 - Each topic is one vault note with its state, next step, decisions and its panes' session IDs. Mako
-  reads the Topics index whenever its own pane starts, restarts or compacts, so a new conversation picks
-  up every open topic by itself. Topic panes run on their own; replacing the Composer pane never closes
+  checks the Topics index whenever its own pane starts, restarts or compacts, and Blue says which topic
+  to pick up (S97; the design first had Mako pick up every open topic by itself). Topic panes run on their own; replacing the Composer pane never closes
   them; after a PC restart the run ledger brings them back. Fields shared with S46's session hygiene.
   Since S97 the index's text is held for Blue: Mako learns only that it is there and how long it is
   (`read_note`, docs/COMPOSER-CONTRACTS.md).
