@@ -141,6 +141,7 @@ const { isAgentToken, isAgentPane, normalizeAgentToken } = require('./agent-git-
 const { createProcessTreeKiller } = require('./process-tree');
 // node-pty beta.19 ends a failed ConPTY start as an exit: name it (app/pane-exit-note.js).
 const { paneExitBeforeOutputLine } = require('./pane-exit-note');
+const { createWindowCrash } = require('./window-crash');
 const processTree = createProcessTreeKiller({
   platform: process.platform, resolveTaskkill: () => helpers.path('taskkill'),
   execFile: helpers.execFile, execFileSync: helpers.execFileSync,
@@ -784,6 +785,19 @@ const claudeScout = createClaudeVideoScoutIpc({
   },
 });
 
+// The window's page process died: Mako asks, in a native dialog, whether to restart (window-crash.js).
+const windowCrash = createWindowCrash({
+  showMessageBox: (options) => dialog.showMessageBox(win, options),
+  showErrorBox: (title, text) => dialog.showErrorBox(title, text),
+  windowOpen: () => !!win && !win.isDestroyed(),
+  // The Composer pane is not in `ptys` (composerPaneHost below), and a quit stops it too.
+  running: () => ({ panes: ptys.size, composer: composerPaneHost.pids().length > 0 }),
+  relaunch: () => app.relaunch(),
+  quit: () => app.quit(),
+  log: (line) => tlog(line, 'error'),
+});
+app.on('before-quit', () => { windowCrash.quitting(); });
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1320, height: 860, minWidth: 980, minHeight: 640,
@@ -818,10 +832,11 @@ function createWindow() {
   });
   // A reload or a renderer crash leaves the main-process PTYs alive (#331). Only the departing
   // page's unused pane reservations are dropped; main's pane-ID sequence keeps counting.
-  win.webContents.on('render-process-gone', () => {
+  win.webContents.on('render-process-gone', (_event, details) => {
     ptyRendererUnavailable = true;
     pendingPaneIds.clear();
-    claudeScout.shutdown();
+    const scoutStopped = claudeScout.shutdown(); // a promise only when a run was going
+    windowCrash.gone(details, scoutStopped);
   });
   win.webContents.on('destroyed', () => { claudeScout.shutdown(); });
   // Issue #906: a minimize on Windows leaves the page's document.hidden false, so the page can't
