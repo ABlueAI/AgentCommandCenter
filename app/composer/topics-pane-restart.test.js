@@ -53,6 +53,7 @@ function mako() {
   const composerDir = path.join(root, 'app', 'composer');
   for (const d of [userData, vault, composerDir]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(composerDir, 'dispatch-shim.js'), '// shim');
+  fs.writeFileSync(path.join(composerDir, 'reply-hook.js'), '// reply hook');
   const settings = { composerPaneOn: true, vaultDir: vault };
   const spawned = [];
   const timers = [];
