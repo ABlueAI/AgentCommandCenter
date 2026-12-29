@@ -96,9 +96,9 @@ or Dismiss, or when a newer batch replaces the record's. S08's copy of Mako igno
 Resume works only while Claude Code still has the conversation's transcript. Claude Code deletes
 transcripts older than `cleanupPeriodDays`, a setting in `~/.claude/settings.json`; the default is
 30 days. Mako doesn't read or change it. A row for a session that stopped more than 30 days ago
-says the conversation may have been deleted. If it has, `claude --resume` is expected to say it
-can't find the conversation and leave the pane at a PowerShell prompt in that folder (not yet
-checked on Windows); close it and use Start fresh. To keep transcripts longer, raise `cleanupPeriodDays` in `~/.claude/settings.json`, for
+says the conversation may have been deleted. If it has, `claude --resume` says "No
+conversation found" (checked on GitHub's Windows machine by `app/e2e/real-claude-resume.js`) and is
+expected to leave the pane at a PowerShell prompt in that folder (not yet checked); close it and use Start fresh. To keep transcripts longer, raise `cleanupPeriodDays` in `~/.claude/settings.json`, for
 example `"cleanupPeriodDays": 90`.
 
 Transcripts live under `~/.claude/projects/`, in a folder named after the worktree's path, which
