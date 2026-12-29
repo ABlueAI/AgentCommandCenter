@@ -571,7 +571,14 @@ try {
             $pattern = '*.srt'
         }
         'audio' {
-            $modeArgs = @('-x', '--audio-format', 'mp3')
+            # Mako worker D, item 0 (c): speech-sized audio, so a longer video fits under the Gemini
+            # CLI's 20 MB attach limit (Assert-GeminiCliFileSize below). yt-dlp's default MP3 (quality
+            # 5, about 130 kbps stereo) fills 20 MB in about 20 minutes; 32 kbps mono at 16 kHz fills it
+            # in about 87 (20 MiB x 8 / 32,000 bits a second = 5,243 seconds). Gemini mixes audio down
+            # to one channel at 16 kbps anyway (builder's reading of Google's audio docs, not measured
+            # in a real run), so the smaller file loses nothing it would use.
+            $modeArgs = @('-x', '--audio-format', 'mp3', '--audio-quality', '32K',
+                '--postprocessor-args', 'ExtractAudio:-ac 1 -ar 16000')
             $pattern = '*.mp3'
         }
         'video' {

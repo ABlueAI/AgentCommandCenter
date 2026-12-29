@@ -260,6 +260,23 @@ async function main() {
     finally { P.shaderSource = source; console.error = say; }
     return { errors, said };
   })()`);
+
+  // A graphics reset, by the browser's own WEBGL_lose_context: the loss is reported as
+  // webgl-context-lost, and the return of the graphics reaches onRestored (app.js then starts the
+  // shark again through startShark).
+  out.contextRestore = await run(`new Promise((resolve) => {
+    const errors = [], said = { restored: 0 };
+    window.__h.make({ onError: (k) => errors.push(k), onRestored: () => { said.restored += 1; } });
+    window.__r.draw({ state: 'idle', dt: 0, motion: false });
+    const ext = window.__r.canvas.getContext('webgl2').getExtension('WEBGL_lose_context');
+    if (!ext) { window.__r.dispose(); resolve({ ext: false, errors, restored: said.restored }); return; }
+    const c = window.__r.canvas;
+    const end = (why) => { window.__r.dispose(); resolve({ ext: true, errors, restored: said.restored, why }); };
+    const timer = setTimeout(() => end('timeout'), 10000);
+    c.addEventListener('webglcontextlost', () => setTimeout(() => ext.restoreContext(), 50), { once: true });
+    c.addEventListener('webglcontextrestored', () => setTimeout(() => { clearTimeout(timer); end('restored'); }, 0), { once: true });
+    ext.loseContext();
+  })`);
   return out;
 }
 
