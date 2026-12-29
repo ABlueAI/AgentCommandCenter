@@ -119,8 +119,16 @@ const OTHER = { trusted: false };
     eq((await rig({ chooseFolder: async () => null }).ipc.handleChooseVault(BLUE)).reason, 'cancelled', 'a cancelled picker changes nothing');
     eq((await rig({ chooseFolder: async () => { throw new Error('no window'); } }).ipc.handleChooseVault(BLUE)).reason, 'picker-failed', 'a picker that fails is named');
     eq((await rig({ saveVaultDir: () => { throw new Error('Cannot save settings.json.'); } }).ipc.handleChooseVault(BLUE)).reason, 'settings-write-failed', 'a failed save is named');
-    const bad = await rig({ chooseFolder: async () => path.join(TMP, 'nope') }).ipc.handleChooseVault(BLUE);
+    const badRig = rig({ chooseFolder: async () => path.join(TMP, 'nope') });
+    const vaultBefore = badRig.state.vault;
+    const bad = await badRig.ipc.handleChooseVault(BLUE);
     eq([bad.ok, bad.reason], [false, 'vault-not-readable'], 'a folder that can not be read is named at once');
+    eq([badRig.state.saved, badRig.state.vault], [[], vaultBefore], 'a folder that can not be read is never saved: the old vault folder stays');
+    const fileRig = rig({ chooseFolder: async () => path.join(VAULT, 'Notes', 'Planted.md') });
+    const notDir = await fileRig.ipc.handleChooseVault(BLUE);
+    eq([notDir.ok, notDir.reason, fileRig.state.saved], [false, 'vault-not-readable', []], 'a file picked as the vault is refused and not saved');
+    const relRig = rig({ chooseFolder: async () => 'relative/vault' });
+    eq([(await relRig.ipc.handleChooseVault(BLUE)).ok, relRig.state.saved], [false, []], 'a relative folder is refused and not saved');
   }
 
   process.stdout.write('knows-ipc: topic phrases\n');

@@ -483,15 +483,16 @@ withSecureStore(({ file, startup, logs, dialogs, getKey, getToken, flushNotices 
   assert((app.match(/cc\.getGeminiKeyStatus\(\)/g) || []).length === 1 && helper.includes('cc.getGeminiKeyStatus()'),
     'renderer: every Gemini status call goes through that helper');
   const ci2 = app.indexOf("$('#geminiKeyClear').onclick");
-  const clear = ci2 < 0 ? '' : app.slice(ci2, app.indexOf('\n  };', ci2));
-  assert(/const r = await cc\.clearGeminiKey\(\);/.test(clear) &&
-    /if \(r && r\.ok\) updateKeyBanner\(\{ hasKey: false \}\);/.test(clear) &&
-    /else appendLog\(`\[key\] clear failed: /.test(clear) &&
+  const clear = ci2 < 0 ? '' : app.slice(ci2, app.indexOf('\n  });', ci2));
+  // Item 3a (2026-12-25): the refusal also shows beside Clear; click-refusal.test.js drives clearSecret.
+  assert(/remove: \(\) => cc\.clearGeminiKey\(\)/.test(clear) && /clickRefusal\.clearSecret\(/.test(clear) &&
+    /onCleared: \(\) => updateKeyBanner\(\{ hasKey: false \}\)/.test(clear) && /log: appendLog, tag: 'key'/.test(clear) &&
     (clear.match(/updateKeyBanner/g) || []).length === 1,
     'renderer: Clear shows "no key" only after main says ok, and logs a refusal');
-  const tokenClear = app.match(/\$\('#agentTokenClear'\)\.onclick = async \(\) => \{[\s\S]*?\n  \};/)[0];
-  assert(/if \(r && r\.ok\) agentTokenStatusCheck\.update\(\{ ok: true, hasToken: false \}\)/.test(tokenClear) &&
-    /else appendLog\(.*clear failed: .*r\.error/.test(tokenClear),
+  const tokenAt = app.indexOf("$('#agentTokenClear').onclick");
+  const tokenClear = tokenAt < 0 ? '' : app.slice(tokenAt, app.indexOf('\n  });', tokenAt));
+  assert(/clickRefusal\.clearSecret\(/.test(tokenClear) && /remove: \(\) => cc\.clearAgentToken\(\)/.test(tokenClear) &&
+    /onCleared: \(\) => agentTokenStatusCheck\.update\(\{ ok: true, hasToken: false \}\)/.test(tokenClear) && /tag: 'agent token'/.test(tokenClear),
     'renderer: token Clear displays the refusal and keeps the stored banner');
   // Startup credential notices go out on main-error as soon as the page has loaded, so boot() must
   // listen before its first await (ipcRenderer drops a message that arrives with no listener).
