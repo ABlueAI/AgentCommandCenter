@@ -125,9 +125,9 @@ push" or "one more review run", so those are not listed here.
 - [Step 24](#any-time-not-blocking), optional, a few minutes. Steps 23 and 31 were ticked
   2026-12-23 (PR #735).
 - [Step 57](#from-the-mako-11-decision-sheet-2026-11-16) (10 minutes).
-- [Step 93](#from-pr-334-terminal-clipboard-paste-and-links), terminal paste and clipboard (10
-  minutes; in neither of your 2026-12-01 lists, so still open). Steps 88, 90, 91 and 96, which you
-  did on 2026-12-01, were ticked by PR #386.
+- ~~[Step 93](#from-pr-334-terminal-clipboard-paste-and-links), terminal paste and clipboard.~~
+  Replaced by an automatic test (PR #1095). Steps 88, 90, 91 and 96, which you did on 2026-12-01,
+  were ticked by PR #386.
 - [Step 98](#any-time-not-blocking), re-install the page reader's browser after PR #346 (5
   minutes; a set-up step, which the PC-check rule leaves alone).
 - **Cut by you on 2026-12-01, not tested (D-095):** steps 15, 29, 38, 39, 40, 41, 44, 45, 48, 73,
@@ -1954,8 +1954,13 @@ behind both steps are in the private report from the S38 session, not in this pu
 
 Step 93 comes from PR #334 (issue #273). Step numbers 86, 87 and 90 to 92 belong to open PRs.
 
-- [ ] **93. Check terminal paste and clipboard on Windows (PR #334).** **About 10 minutes**, on the
-  next Tuesday or Friday PC-check evening after merging PR #334, after fully restarting Mako.
+- **93. ~~Check terminal paste and clipboard on Windows (PR #334).~~ Replaced by an automatic test.**
+  *Closed by PR #1095 (2026-12-28; builder's reading of Blue's words of 2026-12-27, "I want any test
+  that can be automated to be automated through VM/ sandbox or any other option available."; he did
+  not name this step): every PR's Windows e2e job runs `app/e2e/terminal-paste.js`, which pastes, copies and answers in the real Mako. It uses
+  a stand-in for Claude Code, and Gemini's plain-text paste is only unit tested
+  (`app/renderer/clipboard-consumer.test.js`). Not a passed PC check: no agent asks Blue for it.* Was:
+  **about 10 minutes**, on a PC-check evening after merging PR #334, after fully restarting Mako.
   - Paste one line, then two lines, into a Gemini Video Scout pane and a Claude pane (Ctrl+V and
     right-click): the text arrives whole in both, with no confirmation prompt.
   - In a plain PowerShell pane, paste two lines: Mako asks before pasting; Cancel pastes nothing.
