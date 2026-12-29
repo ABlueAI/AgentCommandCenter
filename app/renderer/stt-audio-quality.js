@@ -2,6 +2,9 @@
 // constraints, recording format, and aggregate signal quality. It never stores,
 // returns, or logs recorded content beyond the caller-owned Float32Array.
 
+// A capture softer than this on average is refused; the brain tab's mic meter warns at the same limit.
+export const NEAR_SILENT_RMS = 0.002;
+
 export const MIC_CONSTRAINTS = Object.freeze({
   audio: Object.freeze({
     channelCount: 1,
@@ -42,7 +45,7 @@ export function analyzePcm(samples, sampleRate = 16000) {
   const clippedFraction = clipped / samples.length;
   let quality = 'good';
   if (durationSeconds < 0.25) quality = 'too short';
-  else if (rms < 0.002) quality = 'near silent';
+  else if (rms < NEAR_SILENT_RMS) quality = 'near silent';
   else if (clippedFraction > 0.01) quality = 'clipping';
   return { durationSeconds, rms, peak, clippedFraction, quality };
 }
