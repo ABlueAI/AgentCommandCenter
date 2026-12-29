@@ -37,7 +37,7 @@ function stripAnsi(s) {
 // we let the line through as 'unclassified'. False positives (noise shown) are
 // a better failure mode than false negatives (content silently dropped).
 
-// U+2500–U+259F: box-drawing + block elements (same range as cleanText in tts.js).
+// U+2500–U+259F: box-drawing + block elements (same range as cleanText in tts-text.js).
 // A line made up entirely of these is a visual border or separator, not content.
 const RE_ALL_BOX = /^[─-▟\s]*$/;
 

@@ -170,15 +170,19 @@
    * unreadable", "no receipt"; V4a) and "long run" when its last state is working and began 90
    * minutes or more ago (V4d). Returns Map(pane_id -> { receipt, longRun, workingSince }).
    */
-  function paneMarks(records, now) {
+  function paneMarks(records, now, since) {
     const { events } = readEvents(records);
+    // Worker C item 6 (2): with `since` (the time this Mako started), only this run's records mark
+    // a pane: pane ids restart with every launch, so an earlier run's mark is not this pane's.
+    const thisRun = (e) => typeof since !== 'number' || timeOf(e.at) >= since;
     const marks = new Map();
     const get = (id) => { if (!marks.has(id)) marks.set(id, { receipt: null, longRun: false, workingSince: null }); return marks.get(id); };
     for (const e of events) {
-      if (!isId(e.pane_id)) continue;
+      if (!isId(e.pane_id) || !thisRun(e)) continue;
       if (e.kind === 'receipt' && ['ok', 'unreadable', 'none'].includes(e.receipt_state)) get(e.pane_id).receipt = e.receipt_state;
       if (e.kind === 'state' && PANE_STATES.includes(e.to)) {
         const m = get(e.pane_id);
+        if (e.to === 'starting') m.receipt = null; // a pane that starts has no mark yet
         // A new turn starts: the last turn's receipt no longer describes this one.
         if (e.to === 'working' && m.workingSince === null) m.receipt = null;
         m.workingSince = e.to === 'working' ? (m.workingSince === null ? timeOf(e.at) : m.workingSince) : null;

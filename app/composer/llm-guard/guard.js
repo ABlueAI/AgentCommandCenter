@@ -272,8 +272,15 @@ function guardAdapter(adapter, guard, notify) {
     return out;
   };
 
+  // Worker C item 6: the adapter runs this check before it writes the receipt record (opts.vet), so
+  // the record holds what the Composer gets: held words never reach the event log. An adapter that
+  // doesn't run it (a fake, or an early answer) still gets it here, after: never an unchecked receipt.
   wrapped.receipt = async (paneId) => {
-    const r = await adapter.receipt(paneId);
+    let ran = false;
+    const out = await adapter.receipt(paneId, { vet: (r) => { ran = true; return vetReceipt(paneId, r); } });
+    return ran ? out : vetReceipt(paneId, out);
+  };
+  async function vetReceipt(paneId, r) {
     if (!r) return r;
     // An unreadable receipt's reason can quote what the worker wrote (an unknown key, a bad value):
     // it is checked as well, so no worker text reaches the Composer unchecked.
@@ -313,7 +320,7 @@ function guardAdapter(adapter, guard, notify) {
       ? { review_card: reviewCard({ lane_id: r.review_card && r.review_card.lane_id, result: { receipt_state: 'unreadable', why: 'read_error' } }) }
       : {};
     return { ...rest, ...runningCard, receipt_state: 'unreadable', why: 'read_error', reason, warnings };
-  };
+  }
 
   GUARDED.add(wrapped);
   return wrapped;

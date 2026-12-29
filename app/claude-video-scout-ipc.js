@@ -49,6 +49,9 @@ function videoTranscriptTimeoutMs(durationSeconds) {
 function createClaudeVideoScoutIpc({
   trustedSenderGate, validateVideoUrl, baseEnv, killTree, verifyPolicy, log, analyze = analyzeVideo, logCause = console.error,
   transcriptTimeoutMs = videoTranscriptTimeoutMs, confirmTimeoutMs = CONFIRM_TIMEOUT_MS,
+  // Item 3e: saves a run that reached Claude as a Video Scout run, so the Library lists it.
+  // saveRun(record) resolves { ok: true } or { ok: false, error }; null keeps runs in the pane only.
+  saveRun = null, newRunId = null, now = () => new Date(),
 }) {
   let active = null;
 
@@ -71,7 +74,10 @@ function createClaudeVideoScoutIpc({
     const settings = normalizeClaudeVideoSettings(req.settings);
     if (!settings.ok) return { ok: false, error: settings.error };
 
-    const job = { id: req.id, token: randomUUID(), controller: new AbortController(), pending: null };
+    const job = {
+      id: req.id, token: randomUUID(), controller: new AbortController(), pending: null,
+      startedAt: now().toISOString(), title: null, sent: false,
+    };
     active = job;
     const send = (data) => {
       event.sender.send('claude-video-scout-event', { id: job.id, token: job.token, ...data });
@@ -83,7 +89,9 @@ function createClaudeVideoScoutIpc({
       transcribe: (pcm, { durationSeconds }) => askRenderer(job, 'transcript', { pcm: new Uint8Array(pcm) },
         transcriptTimeoutMs(durationSeconds), 'Local Whisper transcription timed out.', send),
       confirm: (estimate) => askRenderer(job, 'confirm', { estimate }, confirmTimeoutMs,
-        'No answer to the estimate within 30 minutes. Nothing was sent to Claude.', send),
+        'No answer to the estimate within 30 minutes. Nothing was sent to Claude.', send)
+        .then((answer) => { if (answer === true) job.sent = true; return answer; }),
+      info: ({ title } = {}) => { if (typeof title === 'string') job.title = title; },
     })).then((report) => {
       const clean = cleanVideoScoutPaneText(report);
       if (!clean.trim()) throw new ScoutError('Claude Code did not return readable analysis text.');
@@ -96,9 +104,40 @@ function createClaudeVideoScoutIpc({
       // An unexpected error keeps its original for the developer console, never for the UI.
       const cause = error instanceof ScoutError ? error.cause : error;
       if (cause) logCause('[claude-video-scout] unexpected error:', cause);
-      return { ok: false, error: reason };
-    }).finally(() => { active = null; });
+      const partial = typeof error?.partial === 'string' ? cleanVideoScoutPaneText(error.partial) : '';
+      return partial.trim() ? { ok: false, error: reason, partial } : { ok: false, error: reason };
+    }).then((result) => save(job, parsed.href, result))
+      .finally(() => { active = null; });
     return job.done;
+  }
+
+  // Item 3e: only a run that reached Claude (the estimate was accepted) is saved; one stopped
+  // before that sent nothing and cost nothing, as the Gemini route records no run before its call.
+  async function save(job, url, result) {
+    if (!saveRun || !job.sent) return result;
+    // A run the window's closing or reloading stopped (shutdown below) has no pane to show its parts.
+    const partsNote = job.windowGone
+      ? ' Its finished parts were lost: Mako\'s window closed or reloaded before they could be shown.'
+      : ' The finished parts were shown in the Video Scout pane, not saved.';
+    let saved;
+    try {
+      // Built inside the try: a run ID that can't be made is a failed save, never a lost report.
+      const record = {
+        runId: newRunId(), url, title: job.title, startedAt: job.startedAt,
+        outcome: result.ok ? 'completed' : 'error',
+        report: result.ok ? result.report : null,
+        reason: result.ok ? null : result.partial ? `${result.error}${partsNote}` : result.error,
+      };
+      saved = await saveRun(record);
+    } catch (err) {
+      saved = { ok: false, error: `Mako could not start the Library save (${errorLabel(err)}).` };
+    }
+    if (!saved || saved.ok !== true) {
+      const why = typeof saved?.error === 'string' && saved.error ? saved.error : 'the save gave no answer.';
+      log(`Claude Video Scout: the run was not saved to the Library: ${why}`);
+      return { ...result, saved: { ok: false, error: why } };
+    }
+    return { ...result, saved: { ok: true } };
   }
 
   function pendingFor(event, req, kind) {
@@ -143,8 +182,12 @@ function createClaudeVideoScoutIpc({
     active.controller.abort();
   }
 
+  // Called when the window closes, reloads or Mako quits. A run past the estimate is still saved
+  // as an error (its Claude usage was spent), so quitting waits for that save, at most the
+  // saver's timeout (30 seconds, app/claude-video-scout-save.js).
   function shutdown() {
     if (!active) return null;
+    active.windowGone = true;
     active.controller.abort();
     return active.done;
   }

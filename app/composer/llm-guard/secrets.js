@@ -32,12 +32,18 @@ const { DATAMARK } = require('../../spotlight');
 // Mako's own detectors (not from upstream; docs/decisions/OSS-llm-guard.md): the keys Mako itself
 // handles that upstream's patterns miss. Anthropic's keys (sk-ant-api03-..., sk-ant-admin01-...)
 // have no upstream pattern, and upstream's OpenAI pattern (sk-<20>T3BlbkFJ<20>) misses the
-// project, service-account and admin keys (sk-proj-..., sk-svcacct-..., sk-admin-...).
+// project, service-account and admin keys (sk-proj-..., sk-svcacct-..., sk-admin-...). Upstream's
+// private-key list knows a PuTTY key file only by its version 2 header ("PuTTY-User-Key-File-2");
+// PuTTY's version 3 files (the format PuTTYgen writes by default since PuTTY 0.75) start
+// "PuTTY-User-Key-File-3: <algorithm>", so a header of any version but 2 (upstream's) is masked here,
+// whole to the end of the text like upstream's PuTTY header (issue #977).
 const MAKO_DETECTORS = [
   { class: 'MakoAnthropicKeyDetector', type: 'Anthropic API Key', source: 'Mako (S93)',
     patterns: [{ source: '(?<![A-Za-z0-9])sk-ant-[a-z]{2,10}[0-9]{2}-[A-Za-z0-9_\\-]{20,}', flags: '', groups: 0 }] },
   { class: 'MakoOpenAIProjectKeyDetector', type: 'OpenAI API Key', source: 'Mako (S93)',
     patterns: [{ source: '(?<![A-Za-z0-9])sk-(?:proj|svcacct|admin)-[A-Za-z0-9_\\-]{20,}', flags: '', groups: 0 }] },
+  { class: 'MakoPuttyKeyFileDetector', type: 'Private Key', source: 'Mako (issue #977)', block: true,
+    patterns: [{ source: 'PuTTY-User-Key-File-(?!2:)[0-9]+:', flags: '', groups: 0 }] },
 ];
 
 const MAX_MASK_CHARS = 256 * 1024;
@@ -119,7 +125,7 @@ function compileDetectors(detectors, withEntropy) {
         throw new MaskerError(`the ${det.class} pattern ${i} does not compile (${e.message})`);
       }
     });
-    out.push({ class: det.class, type: det.type, patterns, jwt: det.class === 'JwtTokenDetector', block: det.class === 'PrivateKeyDetector' });
+    out.push({ class: det.class, type: det.type, patterns, jwt: det.class === 'JwtTokenDetector', block: det.class === 'PrivateKeyDetector' || det.block === true });
   }
   const entropy = (withEntropy ? ENTROPY : []).map((e) => ({ ...e, rx: new RegExp(`(['"])([${escapeForClass(e.charset)}]+)(\\1)`, 'gd') }));
   return { regex: out, entropy };

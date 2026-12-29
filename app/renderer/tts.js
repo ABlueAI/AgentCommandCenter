@@ -16,6 +16,7 @@ import { getKokoroLoadOptions, getKokoroModelLoadOptions } from './tts-device-co
 import { validateKokoroAudio } from './tts-audio-contract.js';
 import { encodeWavBytes } from './wav-encode.js';
 import { createPlaybackQueue } from './tts-playback-queue.js';
+import { cleanText, chunksOf } from './tts-text.js';
 
 // --- runtime config -----------------------------------------------------------
 // The model is fetched from Hugging Face on first run and cached by the browser
@@ -66,30 +67,7 @@ function setStatus(state, detail) {
   catch (e) { console.error(`[tts] status listener failed on "${state}": ${(e && e.message) || e}`); }
 }
 
-// --- text cleaning: turn rendered terminal text into speakable prose ----------
-// Strips ANSI, box-drawing, spinners, and tool/bullet markers; drops noise lines;
-// keeps substantive content (light cleaning, per the design — completeness > brevity).
-function cleanText(raw) {
-  if (!raw) return '';
-  const stripped = String(raw)
-    .replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '')      // ANSI CSI escapes
-    .replace(/[─-▟]/g, ' ')                 // box-drawing + block elements
-    .replace(/[⠀-⣿]/g, '')                  // braille (spinner frames)
-    .replace(/[⌀-⏿■-◿⬀-⯿]/g, ''); // technical/geometric markers (●⏺⎿…)
-  const lines = stripped.split(/\r?\n/)
-    .map((l) => l.replace(/^[\s>#•*\-–—]+/, '').replace(/[ \t]+/g, ' ').trim())
-    .filter((l) => /[A-Za-z0-9]/.test(l));            // keep only lines with real content
-  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-}
-
-// Split cleaned text into sentence-ish chunks for responsive, gap-less playback.
-function chunksOf(text) {
-  return text
-    .split(/\n+/)
-    .flatMap((para) => para.match(/[^.!?]+[.!?]*\s*/g) || [para])
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
+// --- text cleaning and sentence chunks: tts-text.js (pure, tested on its own) ---
 
 // --- model load (lazy; webgpu with wasm fallback) -----------------------------
 async function ensureModel() {

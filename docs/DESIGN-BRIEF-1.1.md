@@ -82,7 +82,7 @@ heavy shadows, small type. Blue on the old dashboard: "I just think there's a lo
 | Quiet-hours toggle in the tab bar | Same; a manual switch only in 1.1 (a schedule is 1.2) | Sheet 6.6 |
 | No Ctrl+F | **Ctrl+F finds a node** by title or content | 2026-11-11 |
 | No plan card | **Plan cards** in the conversation | Scope V3 |
-| No "What Mako knows" | **Clicking the shark opens it** | Scope V9 |
+| No "What Mako knows" | **The Mako button opens it** (a click on the shark opens the star map's nebula: D-181, Blue, 2026-12-25) | Scope V9 |
 | Message box with attach and Send | Add chips for **repo, tier and model** (each "auto" by default) and **push-to-talk** (Ctrl Space) | Scope V2 |
 | Permission card with an amber border | **Red card** (question 16) | Scope V2 |
 
@@ -257,8 +257,9 @@ command palette. Each has a focus ring (2 px `focus`), a hover state and a disab
   a usage stop shows "waiting for reset at hh:mm" and is never called stalled.
 - **Ctrl+F finds a node** by title or content, and the matching node is focused on the stage (folded
   groups open to show it).
-- **The shark shows only Mako's own state, never a task's** (section 7). Clicking the shark opens
-  **"What Mako knows"** (V9; pending Blue's visual check, question 3).
+- **The shark shows only Mako's own state, never a task's** (section 7). The Mako button opens
+  **"What Mako knows"** (V9; pending Blue's visual check, question 3); a click on the shark opens the star
+  map's nebula (D-181; Blue, 2026-12-25: "yes clicking should open the nebula").
 
 ### 4.3 Cards in the conversation
 

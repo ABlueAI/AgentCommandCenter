@@ -120,9 +120,11 @@ const GOOGLE_DRIVE = deepFreeze({
 // comes from public pages, not from Blue's PC (not verified on a live connector): Canva's own MCP
 // server names its tools with hyphens, and the claude.ai connector is assumed to be called
 // "Canva". Blue's main chat confirms them on his PC before first use; a wrong name only refuses.
-// Canva has no folder rule: a design made from a candidate goes into Blue's own Canva projects,
-// which only he sees until he shares it (not verified: a Canva team account may differ;
-// Blue's main chat checks it with the names). Editing, moving, commenting, exporting and importing are
+// Canva has no folder rule: a design made from a candidate goes into the projects of the Canva
+// account linked in Claude, an account only for the agents, never Blue's own (D-180, "Separate
+// account", is for the Google account; applying it to Canva is a builder's reading of Mako main's
+// queue of 2026-12-24, not verified as Blue's words); nobody else sees a design until it is shared (not verified: a Canva team account
+// may differ; Blue's main chat checks it with the names). Editing, moving, commenting, exporting and importing are
 // never allowed: they change a design others may see, put a copy outside Canva or bring outside
 // content in.
 const CANVA = deepFreeze({
@@ -161,7 +163,54 @@ const CANVA = deepFreeze({
   ],
 });
 
-const APPS = Object.freeze([GOOGLE_DRIVE, CANVA]);
+// Gmail (S99's third app; D-172 "Google Drive first, then Canva, then Gmail"). Its sign-in also
+// allows sending, so Gmail came with its own test first (app/connector-gmail.test.js). The names
+// come from Google's public reference for its Gmail MCP server (gmailmcp.googleapis.com), read
+// through a web search's summary: the page itself could not be opened from the cloud session that
+// wrote this, and the claude.ai connector is assumed to be called "Gmail" (not verified on a live
+// connector). Blue's main chat confirms them on his PC before first use; a wrong name only refuses.
+// Google lists no send tool; any tool named here or later that sends, or isn't listed, is refused.
+// create_draft is the only tool that names a recipient: the guard checks each address is a plain
+// one, at most MAX_DRAFT_RECIPIENTS in all, and its answer and log line show Blue every recipient.
+// Labelling and unlabelling are never allowed: they move or hide mail in Blue's own inbox.
+const GMAIL = deepFreeze({
+  id: 'gmail',
+  label: 'Gmail',
+  serverUrl: 'https://gmailmcp.googleapis.com/mcp/v1',
+  serverName: 'claude.ai Gmail',
+  source: 'claudeai',
+  toolPrefix: 'mcp__claude_ai_Gmail__',
+  readTools: ['search_threads', 'get_thread', 'list_drafts', 'list_labels'],
+  draftTools: ['create_draft'],
+  argRules: [],
+  // The draft tools whose recipient arguments (args) the guard checks and shows Blue; otherArgs are
+  // the only other arguments such a call may carry (the guard refuses any other by name).
+  recipientTools: [{ tool: 'create_draft', args: ['to', 'cc', 'bcc'], otherArgs: ['subject', 'body'] }],
+  neverTools: ['label_message', 'label_thread', 'unlabel_message', 'unlabel_thread'],
+});
+
+// Google Calendar (S99's fourth app, read only; the row: "Calendar (read only) comes after Canva",
+// by the main chat's task, not by Blue's words). Like Drive, every name below comes from public
+// pages (Google's MCP reference for calendarmcp.googleapis.com, read through a web search's summary
+// on 2026-12-24; the page itself could not be opened from the cloud session), not from Blue's PC
+// (not verified on a live connector), and the claude.ai connector is assumed to be called "Google
+// Calendar". Blue's main chat confirms them on his PC before first use; a wrong name only refuses.
+// Read only: no draft tool. Making, changing, deleting or answering an event is never allowed: each
+// one changes Blue's calendar, and making or answering one emails other people.
+const GOOGLE_CALENDAR = deepFreeze({
+  id: 'google-calendar',
+  label: 'Google Calendar',
+  serverUrl: 'https://calendarmcp.googleapis.com/mcp/v1',
+  serverName: 'claude.ai Google Calendar',
+  source: 'claudeai',
+  toolPrefix: 'mcp__claude_ai_Google_Calendar__',
+  readTools: ['list_calendars', 'list_events', 'search_events', 'get_event', 'suggest_time'],
+  draftTools: [],
+  argRules: [],
+  neverTools: ['create_event', 'update_event', 'delete_event', 'respond_to_event'],
+});
+
+const APPS = Object.freeze([GOOGLE_DRIVE, CANVA, GMAIL, GOOGLE_CALENDAR]);
 
 const PANE_LIST_VERSION = 1;
 const PANE_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;

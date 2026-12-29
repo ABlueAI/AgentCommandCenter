@@ -192,7 +192,7 @@ function ConvertTo-VideoScoutLibraryEntry {
         dateKind     = $date.kind
         sortMs       = $date.sortMs
         mode         = $Manifest.appliedMode        # null | transcript | audio | video
-        route        = $Manifest.route              # sdk | cli
+        route        = $Manifest.route              # sdk | cli | claude
         outcome      = $Manifest.outcome            # null (incomplete) | completed | refused | error
         totalTokens  = $totalTokens
         startOffsetSeconds = $startOff

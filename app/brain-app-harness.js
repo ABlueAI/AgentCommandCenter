@@ -43,7 +43,7 @@ async function shot(name) {
   shots.push(`${name}: written`);
 }
 
-const ipc = { ptyStart: [], ptyWrite: [], ptyKill: [] };
+const ipc = { ptyStart: [], ptyWrite: [], ptyKill: [], openExternal: [] };
 let paneSequence = 0;
 const control = { settings: {}, gate: null, release: () => {}, saves: [], failSave: false };
 const remote = [];
@@ -113,6 +113,12 @@ async function scenarioSharkView() {
   out.glowSetRunning = await run(`shell ? shell.setSharkGlow({ strength: 150 }) : 'no-shell'`);
   out.glowAfterSet = out.started ? await run(`(() => { const s = sharkRenderer.settings(); return { hot: s.hot, deep: s.deep, core: s.core }; })()`) : null;
   out.glowStatusRunning = await run(`document.getElementById('makoSharkGlowStatus').textContent`);
+  // S81: a look picked on the Settings page reaches the running drawing with its own glow.
+  out.lookSetRunning = await run(`shell ? shell.setSharkLook('rosette') : 'no-shell'`);
+  out.lookAfterSet = out.started ? await run(`(() => { const s = sharkRenderer.settings(); return { name: s.name, shell: s.shell, hot: s.hot, deep: s.deep, core: s.core }; })()`) : null;
+  out.lookStatusRunning = await run(`document.getElementById('makoSharkLookStatus').textContent`);
+  out.lookGlowRunning = await run(`shell ? shell.setSharkGlow({ strength: 50 }) : 'no-shell'`);
+  out.lookGlowAfter = out.started ? await run(`(() => { const s = sharkRenderer.settings(); return { name: s.name, core: s.core }; })()`) : null;
   out.pickerAtStart = await run(`document.getElementById('makoStageLook').value`);
   out.showAtStart = out.started ? await run(`sharkRenderer.settings().show`) : null;
   control.saves = [];
@@ -126,6 +132,103 @@ async function scenarioSharkView() {
   control.failSave = false;
   out.failBanner = await run(`(() => { const b = document.getElementById('preferenceSaveErrors'); return { hidden: b.classList.contains('hidden'), text: b.textContent }; })()`);
   out.failLog = await run(`window.__t.waitFor(() => /could not save uiSharkView/.test(window.__t.log()), 5000)`);
+  await park();
+  return out;
+}
+// S81: a look saved earlier comes back after a restart: the drawing, the Colours list and the
+// shell's state all start on it, with its own glow when none is saved; a bad saved glow also gives
+// the look's own; an unknown saved look falls back to Dusk with a Logs line.
+async function scenarioSharkLookSaved() {
+  const out = {};
+  const read = async () => ({
+    started: await run(`window.__t.waitFor(() => typeof sharkRenderer !== 'undefined' && !!sharkRenderer, 15000)`),
+    drawn: await run(`(() => { if (typeof sharkRenderer === 'undefined' || !sharkRenderer) return null; const s = sharkRenderer.settings(); return { name: s.name, hot: s.hot, deep: s.deep, core: s.core }; })()`),
+    list: await run(`(() => { const n = document.getElementById('makoSharkColours'); return n ? n.value : null; })()`),
+    state: await run(`shell ? shell.getState().sharkLook : null`),
+    glow: await run(`shell ? shell.getState().sharkGlow : null`),
+    ownGlow: await run(`window.ccShellNav.sharkLookGlow(shell ? shell.getState().sharkLook : 'dusk')`),
+    log: await run(`window.__t.log()`),
+  });
+  await open('sharkLookSaved', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain', uiSharkLook: 'orion' });
+  out.orion = await read();
+  await park();
+  await open('sharkLookBadGlow', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain', uiSharkLook: 'veil', uiSharkGlow: { hot: 'red', deep: 7, strength: 'x' } });
+  out.badGlow = await read();
+  await park();
+  await open('sharkLookUnknown', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain', uiSharkLook: 'blend' });
+  out.unknown = await read();
+  await park();
+  for (const k of Object.keys(out)) {
+    out[k].lookLine = /stored shark look not recognised; using Dusk/.test(out[k].log);
+    out[k].glowLine = /stored shark glow not recognised; using the look's own glow/.test(out[k].log);
+    delete out[k].log;
+  }
+  return out;
+}
+// Issue #974 (from #973): a real graphics reset in the running app. WEBGL_lose_context loses and
+// restores the shark canvas's own context, so the renderer's webglcontextlost and
+// webglcontextrestored events reach app.js's startShark and sharkRestored, not a stand-in. Four
+// resets in one session (three restarts, then the limit), then a fresh session where the canvas a
+// restart let go sends its own events, which must be ignored.
+const SHARK_PAGE = `(() => {
+  window.__shark = {
+    canvases() { return document.querySelectorAll('#makoSharkHost .mk-shark-canvas').length; },
+    canvas() { return document.querySelector('#makoSharkHost .mk-shark-canvas'); },
+    ext(c) { const gl = c && (c.getContext('webgl2') || c.getContext('webgl')); return gl ? gl.getExtension('WEBGL_lose_context') : null; },
+    note() { const n = document.getElementById('makoSharkNote'); return { text: n.textContent, error: n.classList.contains('mk-shark-error') }; },
+    // One reset: lose, wait for the stop note, restore, wait for the stage to answer.
+    async reset(want) {
+      const c = window.__shark.canvas(); const ext = window.__shark.ext(c); const before = sharkRenderer;
+      if (!ext) return { ext: false };
+      ext.loseContext();
+      await window.__t.waitFor(() => /The shark stopped/.test(window.__shark.note().text), 5000);
+      const lostNote = window.__shark.note();
+      ext.restoreContext();
+      await window.__t.waitFor(() => want.test(window.__shark.note().text), 8000);
+      const now = window.__shark.canvas();
+      return { ext: true, lostNote, note: window.__shark.note(), canvases: window.__shark.canvases(), newCanvas: !!now && now !== c, newRenderer: !!sharkRenderer && sharkRenderer !== before };
+    },
+  };
+  return true;
+})()`;
+async function scenarioSharkRestart() {
+  const settings = { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain' };
+  const out = { rounds: [] };
+  await open('sharkRestart', settings);
+  await run(SHARK_PAGE);
+  out.started = await run(`window.__t.waitFor(() => typeof sharkRenderer !== 'undefined' && !!sharkRenderer && window.__shark.canvases() === 1, 15000)`);
+  out.loseContext = out.started ? await run(`!!window.__shark.ext(window.__shark.canvas())`) : false;
+  out.plainColour = await run(`(() => { const n = document.getElementById('makoSharkNote'); n.classList.remove('mk-shark-error'); return getComputedStyle(n).color; })()`);
+  if (out.loseContext) {
+    for (let i = 1; i <= 4; i++) {
+      const want = i <= 3 ? '/The shark is drawing again/' : '/stays off until Mako restarts/';
+      const r = await run(`window.__shark.reset(${want})`);
+      const line = i <= 3 ? `the shark started again \\(${i} of 3\\)` : 'already started again 3 times; it stays stopped until Mako restarts';
+      r.logLine = await run(`new RegExp(${JSON.stringify(line)}).test(window.__t.log())`);
+      out.rounds.push(r);
+    }
+    out.errorColour = await run(`getComputedStyle(document.getElementById('makoSharkNote')).color`);
+  }
+  await park();
+  // A fresh session: one reset, then the canvas it let go sends "lost" and "restored" itself.
+  await open('sharkRestartOld', settings);
+  await run(SHARK_PAGE);
+  const O = {};
+  O.started = await run(`window.__t.waitFor(() => typeof sharkRenderer !== 'undefined' && !!sharkRenderer && window.__shark.canvases() === 1, 15000)`);
+  if (O.started) {
+    await run(`(() => { window.__oldCanvas = window.__shark.canvas(); return true; })()`);
+    O.firstNote = (await run(`window.__shark.reset(/The shark is drawing again/)`)).note.text;
+    await run(`(() => { window.__kept = sharkRenderer; window.__oldCanvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true })); return true; })()`);
+    await sleep(300);
+    O.afterOldLost = await run(`(() => { const n = window.__shark.note(); return { text: n.text, error: n.error, sameRenderer: sharkRenderer === window.__kept, clock: !!sharkClock }; })()`);
+    await run(`(() => { window.__oldCanvas.dispatchEvent(new Event('webglcontextrestored')); return true; })()`);
+    await sleep(300);
+    O.afterOldRestored = await run(`({ sameRenderer: sharkRenderer === window.__kept, restarts: sharkRecovery ? sharkRecovery.count() : null })`);
+    O.secondNote = (await run(`window.__shark.reset(/The shark is drawing again/)`)).note.text;
+    O.restartsAfter = await run(`sharkRecovery ? sharkRecovery.count() : null`);
+    O.canvases = await run(`window.__shark.canvases()`);
+  }
+  out.oldCanvas = O;
   await park();
   return out;
 }
@@ -399,9 +502,99 @@ async function scenarioStage() {
   out.triedOut = await run(`(() => { const id = [...terms.keys()][2]; const t = brainStage.state().tasks.find((x) => x.id === id); return t ? { state: t.state, stalled: t.stalled, word: t.word, silentMs: Date.now() - terms.get(id).brain.lastOutputAt } : null; })()`);
   send('pane-status-view', { paneId: ids[2], state: 'turn ended' });
   await sleep(50);
+  // S18: the finished card's Open PR, by Blue's real clicks. A + Shell pane runs in the project's
+  // own folder, so it is refused in words; on an agent's worktree with a PR on its branch, the PR's
+  // link goes out through open-external. The lists are set in the page as the agent list would read
+  // them, then put back.
+  {
+    const pid = JSON.stringify(ids[2]);
+    await realClick(`.mk-node[data-task=${pid}]`);
+    await sleep(100);
+    out.openPrDisabled = await run(`(() => { const b = document.querySelector('#makoBrainRight [data-action=openPr]'); return b ? b.disabled : null; })()`);
+    const o0 = ipc.openExternal.length;
+    await realClick('#makoBrainRight [data-action=openPr]');
+    await sleep(150);
+    out.openPrShellNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
+    out.openPrShellOpened = ipc.openExternal.slice(o0);
+    await run(`(() => { window.__openPrSaved = { wts: state.worktrees, prs: state.agentPrs, url: state.githubUrl, wt: terms.get(${pid}).worktree };
+      state.worktrees = [{ path: 'D:\\\\Workspace\\\\acc-wt\\\\s18-open-pr', branch: 'claude/s18-open-pr', head: '' }];
+      state.agentPrs = [{ number: 77, title: 'S18: Open PR', state: 'OPEN', isDraft: true, headRefName: 'claude/s18-open-pr', headRefOid: '', isCrossRepository: false }];
+      state.githubUrl = 'https://github.com/ABlueAI/AgentCommandCenter';
+      terms.get(${pid}).worktree = 'D:\\\\Workspace\\\\acc-wt\\\\s18-open-pr'; window.__openPrSaved.unl = worktreesListedFor; return true; })()`);
+    // The harness's list-worktrees answers [] (git listed nothing), as main does when git fails:
+    // Open PR says git failed, never "another project". Then the list is taken as read.
+    const oU = ipc.openExternal.length;
+    await realClick('#makoBrainRight [data-action=openPr]');
+    await sleep(150);
+    out.openPrUnlistedNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
+    out.openPrUnlistedOpened = ipc.openExternal.slice(oU);
+    await run(`(() => { worktreesListedFor = state.repo; return true; })()`);
+    const o1 = ipc.openExternal.length;
+    await realClick('#makoBrainRight [data-action=openPr]');
+    await sleep(150);
+    out.openPrNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
+    out.openPrOpened = ipc.openExternal.slice(o1);
+    ipc.openExternalRefuse = true;
+    await realClick('#makoBrainRight [data-action=openPr]');
+    await sleep(150);
+    ipc.openExternalRefuse = false;
+    out.openPrRefusedNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
+    out.openPrRefusedLog = (await run(`window.__t.log()`)).split('\n').filter((l) => /could not open PR #77/.test(l));
+    await run(`(() => { const s = window.__openPrSaved; state.worktrees = s.wts; state.agentPrs = s.prs; state.githubUrl = s.url; terms.get(${pid}).worktree = s.wt; worktreesListedFor = s.unl; return true; })()`);
+    await run(`document.querySelector('#makoBrainRight [data-action=backToRightNow]') && document.querySelector('#makoBrainRight [data-action=backToRightNow]').click(); true`);
+  }
   send('pane-status-view', { paneId: ids[2], state: 'working' });
   await sleep(50);
   out.triesCleared = await run(`(() => { const t = brainStage.state().tasks.find((x) => x.id === [...terms.keys()][2]); return t ? { stalled: t.stalled } : null; })()`);
+
+  // Queue item 5 (Mako main's read of main 60eff540): the stage is redrawn only on a change, never
+  // while the brain tab is hidden, and the events of one frame join into one redraw. Counted at
+  // brainStage.update, with the screen rows each redraw read, so the same step measures main too.
+  await run(`(() => { const real = brainStage.update; window.__redraws = { n: 0, rows: 0 }; brainStage.update = (inputs) => { window.__redraws.n++; for (const p of inputs) window.__redraws.rows += (p.lines || []).length; return real(inputs); }; window.__unwrapRedraws = () => { brainStage.update = real; }; return true; })()`);
+  const statesNow = { [ids[0]]: 'attention', [ids[1]]: 'attention', [ids[2]]: 'working' };
+  // Spaced past the 16 ms join, so only the change-only rule (not the join) can keep them from redrawing.
+  for (let beat = 0; beat < 10; beat++) { for (const id of ids) send('pane-status-view', { paneId: id, state: statesNow[id] }); await sleep(40); }
+  await sleep(300);
+  out.repeatHeartbeats = await run(`({ ...window.__redraws })`);
+  await run(`window.__redraws = { n: 0, rows: 0 }; document.getElementById('makoTab-control').click(); true`);
+  await sleep(100);
+  await run(`window.__redraws = { n: 0, rows: 0 }; true`);
+  for (let beat = 0; beat < 10; beat++) for (const id of ids) send('pane-status-view', { paneId: id, state: statesNow[id] });
+  send('pane-status-view', { paneId: ids[2], state: 'turn ended' });
+  await sleep(300);
+  out.hiddenChanges = await run(`({ ...window.__redraws, stale: typeof brainStageStale === 'undefined' ? null : brainStageStale })`);
+  await run(`window.__redraws = { n: 0, rows: 0 }; document.getElementById('makoTab-brain').click(); true`);
+  await sleep(300);
+  out.shownAgain = await run(`(() => { const t = brainStage.state().tasks.find((x) => x.id === [...terms.keys()][2]); return { ...window.__redraws, state: t ? t.status : null, stale: typeof brainStageStale === 'undefined' ? null : brainStageStale }; })()`);
+  await run(`window.__redraws = { n: 0, rows: 0 }; true`);
+  send('pane-status-view', { paneId: ids[2], state: 'working' });
+  send('pane-status-view', { paneId: ids[0], state: 'working' });
+  send('pane-status-view', { paneId: ids[1], state: 'working' });
+  await sleep(300);
+  out.burst = await run(`(() => { const ids = ${JSON.stringify(ids)}; return { ...window.__redraws, states: ids.map((id) => { const t = brainStage.state().tasks.find((x) => x.id === id); return t ? t.status : null; }) }; })()`);
+  send('pane-status-view', { paneId: ids[0], state: 'attention' });
+  send('pane-status-view', { paneId: ids[1], state: 'attention' });
+  await sleep(300);
+  // The window hidden (document.hidden): a change marks the stage out of date and the window coming
+  // back (visibilitychange) redraws it once.
+  await run(`window.__redraws = { n: 0, rows: 0 }; Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); true`);
+  send('pane-status-view', { paneId: ids[2], state: 'turn ended' });
+  await sleep(200);
+  out.windowHidden = await run(`({ ...window.__redraws, stale: brainStageStale })`);
+  await run(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); true`);
+  await sleep(100);
+  out.windowShown = await run(`(() => { const t = brainStage.state().tasks.find((x) => x.id === [...terms.keys()][2]); const r = { ...window.__redraws, state: t ? t.status : null, stale: brainStageStale }; delete document.hidden; return r; })()`);
+  send('pane-status-view', { paneId: ids[2], state: 'working' });
+  await sleep(100);
+  await run(`window.__unwrapRedraws(); true`);
+  // A pane opened and closed while the brain tab is hidden still joins its finished line.
+  const [hiddenPane] = await openPanes(1);
+  out.hiddenPaneLabel = await run(`(() => { const t = terms.get(${JSON.stringify(hiddenPane)}); return t && t.brain ? t.brain.label : null; })()`);
+  await run(`terms.get(${JSON.stringify(hiddenPane)}).closePane(); true`);
+  await sleep(100);
+  await run(`document.getElementById('makoTab-brain').click(); true`);
+  await sleep(300);
+  out.finishedLine = await run(`(document.querySelector('#makoConvoCards .mk-finished-line, .mk-finished-line') || {}).textContent || ''`);
 
   // Open pane goes to the control room and shows the pane, even when the control room was left on
   // its Logs view.
@@ -437,6 +630,28 @@ function makeKnowsVault() {
 }
 const DISPATCH_BRIEF = `Add captions to Video Scout\n${'Context for the worker, long enough for the brief schema. '.repeat(5)}`;
 
+// S18, the Activity list while Blue is elsewhere: Mako opens on the control room, a pane asks and is
+// answered there, and only then the brain tab is shown. Each change must be listed with its own time.
+async function scenarioAway() {
+  await open('away', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'control' });
+  const out = {};
+  const [id] = await openPanes(1);
+  out.sent = [];
+  for (const state of ['working', 'attention', 'working']) {
+    await sleep(700);
+    out.sent.push(Date.now());
+    send('pane-status-view', { paneId: id, state });
+  }
+  await sleep(700);
+  out.tabHidden = await run(`document.getElementById('makoPanel-brain').hidden || !brainTabShowing()`);
+  out.shownAt = Date.now();
+  await run(`document.getElementById('makoTab-brain').click(); window.__t.waitFor(() => document.querySelectorAll('#makoActivity .mk-activity-item').length >= 1)`);
+  await sleep(200);
+  out.entries = await run(`(brainStage.state().activity || []).map((a) => ({ word: a.word, at: a.at }))`);
+  out.lines = await run(`Array.from(document.querySelectorAll('#makoActivity .mk-activity-item')).map((n) => n.textContent)`);
+  await park();
+  return out;
+}
 async function scenarioKnows() {
   makeKnowsVault();
   // S84: one check writes each job's latest note (the brief, if today's isn't in the fixture yet,
@@ -533,7 +748,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('library-list', () => ({ ok: true, entries: [], total: 0, invalidCount: 0, invalid: [], capExceeded: false }));
   ipcMain.handle('clipboard-read', () => ({ ok: true, text: '' }));
   ipcMain.handle('clipboard-write', () => ({ ok: true }));
-  ipcMain.handle('open-external', () => ({ ok: true }));
+  ipcMain.handle('open-external', (_e, url) => { if (ipc.openExternalRefuse) return { ok: false, reason: 'url-not-allowed' }; ipc.openExternal.push(url); return { ok: true }; });
   // S81: the Composer's event log as main's composer-log-read answers it (app/composer/log-ipc.js).
   // The Composer's reply carries markup, which must be drawn as text; one line could not be read.
   ipcMain.handle('composer-log-read', () => (control.logRecords ? { ok: true, unreadable: 0, truncated: false, records: control.logRecords } : {
@@ -592,11 +807,14 @@ app.whenReady().then(async () => {
 
   const scenarios = {};
   let fatal = null;
+  // On its own, before the others: the Activity list with the brain tab hidden.
+  try { scenarios.away = await scenarioAway(); progress('away: done'); }
+  catch (e) { fatal = { scenario: 'away', error: String((e && e.message) || e) }; progress(`away: FAILED ${fatal.error}`); }
   const watchdog = setTimeout(() => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);
   }, 3 * 60 * 1000);
-  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView]]) {
+  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView], ['sharkLookSaved', scenarioSharkLookSaved], ['sharkRestart', scenarioSharkRestart]]) {
     try { scenarios[name] = await fn(); progress(`${name}: done`); }
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
   }
