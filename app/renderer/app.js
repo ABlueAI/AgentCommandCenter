@@ -2157,8 +2157,10 @@ function brainRefresh(opts) {
   if (!brainStage) return;
   if (!(opts && opts.force) && !brainStageOnScreen()) { brainStageStale = true; return; }
   if (brainRefreshFrame !== null) { clearTimeout(brainRefreshFrame); brainRefreshFrame = null; }
-  brainStageStale = false;
-  try { brainStage.update(brainInputs()); }
+  // A forced redraw off screen leaves the stage due for one more when it shows (S81: its pulses wait).
+  const onScreen = brainStageOnScreen();
+  brainStageStale = !onScreen;
+  try { brainStage.update(brainInputs(), { onScreen }); }
   catch { appendLog('[brain] REFUSED: the stage could not update (update-failed)\n'); }
 }
 function brainRefreshSoon() {
