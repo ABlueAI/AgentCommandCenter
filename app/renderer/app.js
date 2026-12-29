@@ -3091,6 +3091,15 @@ function focusPaneFromStrip(paneId) {
   try { t.term.focus(); } catch { return false; }
   return true;
 }
+// S18 (COMPOSER-V1 V7): on the brain tab the jump key goes to the oldest red node, not away to the
+// control room. False (a frozen view, no red node, or another tab) leaves the key to the strip.
+function jumpToRedNode() {
+  if (!brainStage || !brainTabShowing()) return false;
+  brainRefresh(); // a pane that turned red a moment ago is on the stage before the key looks
+  if (!brainStage.jumpToRed()) return false;
+  if (knowsOpen) knowsToggle(false); // "What Mako knows" lies over the card
+  return true;
+}
 const needsYouHost = document.getElementById('needsYouStrip');
 needsYouStrip = (window.ccNeedsYouStrip && needsYouHost)
   ? window.ccNeedsYouStrip.createNeedsYouStrip({
@@ -3168,7 +3177,8 @@ if (needsYouStrip) {
   window.addEventListener('keydown', (e) => {
     if (!window.ccNeedsYouStrip.isJumpKey(e)) return;
     e.preventDefault(); e.stopPropagation();
-    needsYouStrip.jumpNext();
+    if (jumpToRedNode()) return;
+    if (needsYouStrip.jumpNext() === null && brainStage && brainTabShowing()) brainStage.notice('Nothing is waiting on you.');
   }, true);
   // Keep the waiting minutes current.
   setInterval(() => needsYouStrip.render(), 30000);

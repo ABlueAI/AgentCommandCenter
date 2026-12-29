@@ -618,7 +618,7 @@
    *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows"),
    *         sharkView (the saved SHARK_VIEWS value), onSharkView(value) (Blue picked another one),
    *         onOpenReadyPr(number) (optional: a "Ready to merge" row opens that PR on GitHub) }
-   * Returns { update(inputs), find(query), focusFind(), focusTask(id), state() }.
+   * Returns { update(inputs), find(query), focusFind(), focusTask(id), jumpToRed(), state() }.
    */
   function refusal(kind) { const e = new Error(`brain-stage: ${kind}`); e.kind = kind; return e; }
 
@@ -1704,6 +1704,8 @@
     function findKey(hits) {
       return hits.map((x) => `${x.id}:${st.tasks.some((t) => t.id === x.id) ? 'live' : 'gone'}`).join('\n');
     }
+    // The key of the folded group a task is in, as stageItems groups it.
+    function groupOf(x) { return st.mode === 'repo' ? (x.repo || 'No repo') : (x.kind || 'shell'); }
     function showFindHits(hits, moveFocus) {
       st.findHits = hits.map((x) => x.id);
       st.findKey = findKey(hits);
@@ -1722,7 +1724,7 @@
         if (moveFocus) {
           st.focusId = live.id;
           // Open the folded group that holds it.
-          if (st.tasks.length > MAX_NODES && st.mode !== 'none') st.expanded = st.mode === 'repo' ? (live.repo || 'No repo') : (live.kind || 'shell');
+          if (st.tasks.length > MAX_NODES && st.mode !== 'none') st.expanded = groupOf(live);
         }
         findStatus.textContent = `${hits.length} found; showing ${live.title}`;
       } else if (hits.length) {
@@ -1745,6 +1747,26 @@
       const node = live ? field.querySelector(`[data-task="${live.id.replace(/[^A-Za-z0-9_-]/g, '')}"]`) : null;
       if (opts && opts.focusNode === true && node && typeof node.focus === 'function') node.focus();
       return hits.map((x) => x.id);
+    }
+
+    /**
+     * V7 (docs/COMPOSER-V1.md): "the jump key goes to the oldest red node". Shows the red node that
+     * has waited longest, with its In-focus card, and puts the keyboard on it; from a red node that
+     * is already in focus it goes on to the next, and round again. Nothing is sent to a pane.
+     * Returns the pane id, or null when there is no red node here or the view is frozen (its nodes
+     * may be out of date, so the app goes to the pane instead).
+     */
+    function jumpToRed() {
+      if (st.paused) return null;
+      const red = orderTasks(st.tasks).filter((x) => x.state === 'needs');
+      if (!red.length) return null;
+      const next = red[(red.findIndex((x) => x.id === st.focusId) + 1) % red.length];
+      st.focusId = next.id;
+      if (st.tasks.length > MAX_NODES && st.mode !== 'none') st.expanded = groupOf(next);
+      render();
+      const node = Array.from(field.querySelectorAll('.mk-node')).find((n) => n.getAttribute('data-task') === next.id);
+      if (node) node.focus();
+      return next.id;
     }
 
     findBox.addEventListener('input', () => find(findBox.value));
@@ -1793,6 +1815,7 @@
       sharkView: () => st.sharkView,
       focusFind: () => { findBox.focus(); if (typeof findBox.select === 'function') findBox.select(); },
       focusTask: (id) => { st.focusId = id; render(); },
+      jumpToRed, notice,
       // The shark slot's words: Mako's own state (never a task's) and the shape file's load
       // result; an error is shown in the needs-you colour, with its reason.
       setShark: (info) => {

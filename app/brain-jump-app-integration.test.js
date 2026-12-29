@@ -1,0 +1,72 @@
+'use strict';
+// Run: node app/brain-jump-app-integration.test.js   (Linux: under xvfb-run -a)
+//
+// S18: docs/COMPOSER-V1.md V7, "the jump key goes to the oldest red node", in the real renderer with
+// real F8 presses (brain-jump-app-harness.js; only main is replaced): on the brain tab F8 shows the
+// red node that has waited longest, with its card and the keyboard on it, then the next one; it
+// opens a folded repo, says when nothing waits, and sends nothing to any agent. A frozen view and
+// the control room keep the key's old meaning: the pane itself.
+//
+// Not covered: a stalled node (red by the same state, tested in brain-stage.test.js); real agents.
+
+const { spawnSync } = require('child_process');
+const path = require('path');
+const { parseHarnessReports, describeReport } = require('./harness-report');
+
+if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+  process.stdout.write('brain-jump-app-integration: SKIPPED (Linux with no display; run it under xvfb-run -a). It runs on Windows CI.\n');
+  process.exit(0);
+}
+
+let passed = 0, failed = 0;
+function assert(cond, label) {
+  if (cond) { process.stdout.write(`  ✓ ${label}\n`); passed++; }
+  else { process.stderr.write(`  ✗ FAIL: ${label}\n`); failed++; }
+}
+const eq = (a, b, label) => assert(JSON.stringify(a) === JSON.stringify(b), `${label} (got ${JSON.stringify(a)})`);
+
+const childEnv = Object.assign({}, process.env);
+delete childEnv.ELECTRON_RUN_AS_NODE;
+const args = [path.join(__dirname, 'brain-jump-app-harness.js')];
+// Linux containers run Electron as root without a sandbox; Windows CI needs neither switch.
+if (process.platform === 'linux') args.unshift('--no-sandbox');
+const run = spawnSync(require('electron'), args, { cwd: __dirname, env: childEnv, encoding: 'utf8', timeout: 180000 });
+const parsed = parseHarnessReports(run.stdout);
+const report = parsed.reports[0] || null;
+const ranWhole = report !== null && report.ok === true && run.status === 0;
+assert(ranWhole, 'the harness ran to its end');
+if (!ranWhole) {
+  process.stderr.write(`harness exit ${run.status} signal ${run.signal} ${run.error ? run.error.message : ''}\n${report ? describeReport(report) : `no report: ${parsed.error}`}\nfatal: ${JSON.stringify(report && report.fatal)}\n${String(run.stderr || '').slice(-3000)}\n`);
+}
+const J = (report && report.scenarios && report.scenarios.jump) || {};
+const [a, b, c] = J.ids || [];
+// On the brain tab, that agent in focus, its card open and the keyboard on its node.
+const onNode = (id) => ({ tab: 'brain', focusId: id, node: id, card: true, terminal: null });
+const onPane = (s) => [s && s.tab, !!(s && s.terminal)];
+
+process.stdout.write('\nF8 on the brain tab\n');
+eq([J.none && J.none.tab, J.none && J.none.focusId, J.noneSaid], ['brain', null, 'Nothing is waiting on you.'], 'nothing waits: the stage says so, and Blue stays where he is');
+eq(J.first, onNode(b), 'it goes to the agent that has waited longest, with its card, and the keyboard is on its node');
+eq(J.afterRedraw, onNode(b), 'and stays there when the stage redraws');
+eq(J.second, onNode(a), 'pressed again, to the next one');
+eq(J.wraps, onNode(b), 'and round again; the working agent is never a stop');
+eq(J.ctrl, onNode(b), 'Ctrl+F8 does nothing');
+eq(J.afterAnswer, onNode(a), 'once one is answered, it goes to the oldest that still waits');
+eq([J.knowsWasOpen, J.fromKnows, J.knowsOpen], [true, onNode(a), false], '"What Mako knows" closes, as it would lie over the card');
+eq(J.fresh, { before: 0, drawn: 0, focusId: c }, 'an agent that turned red before the stage redrew is found');
+
+process.stdout.write('\nwhere it still goes to the pane\n');
+eq(onPane(J.frozen), ['control', true], 'a frozen view may be out of date: F8 opens the pane itself');
+eq(onPane(J.control), ['control', true], 'and so it does in the control room, as before');
+
+process.stdout.write('\nmore than 8 agents\n');
+eq(J.foldedBefore, 0, 'they are folded into one node');
+eq(J.folded, onNode(J.last), 'F8 opens it and lands on the agent that waits');
+
+process.stdout.write('\nthe run itself\n');
+eq(report && report.writes, [], 'nothing was sent to any agent');
+eq(report && report.remote, [], 'nothing asked the network');
+eq(report && report.consoleErrors, [], 'no page errors');
+
+process.stdout.write(`\nbrain-jump-app-integration: ${passed} passed, ${failed} failed\n`);
+process.exit(failed ? 1 : 0);

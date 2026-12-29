@@ -55,7 +55,7 @@
     Object.freeze({ keys: 'Left / Right', action: 'Move between tabs', scope: 'Tab bar focused' }),
     Object.freeze({ keys: 'Home / End', action: 'First or last tab', scope: 'Tab bar focused' }),
     Object.freeze({ keys: 'Up / Down, Enter', action: 'Pick and run a palette command', scope: 'Palette open' }),
-    Object.freeze({ keys: 'F8', action: 'Jump to the next pane that needs you, oldest first', scope: 'Every tab, both layouts' }),
+    Object.freeze({ keys: 'F8', action: 'Jump to the next agent that needs you, oldest first: its node on the brain tab, else its pane', scope: 'Every tab, both layouts' }),
     Object.freeze({ keys: 'F or right-click', action: 'Favourite or unfavourite a repo on the rail (favourites stay first, in your order)', scope: 'Rail emblem focused' }),
     Object.freeze({ keys: 'Alt Up / Alt Down', action: 'Move a favourite repo up or down the rail', scope: 'Rail emblem focused' }),
   ]);
