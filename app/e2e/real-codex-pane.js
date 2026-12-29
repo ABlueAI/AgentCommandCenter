@@ -10,7 +10,7 @@
 //      sign-in screen, and must not be taken for ready;
 //   3. Agents > Codex on an agent's card: the pane asks nothing and waits for a prompt;
 //   4. one prompt reaches the service once, from the agent's own folder, and its answer shows.
-// Last, it prints whether Codex's shared background server can be started on this machine. On Linux,
+// Last, on GitHub's machine, it prints whether Codex's shared background server can be started there. On Linux,
 // Codex 0.172.0 starts it by itself with apps on, and a pane with apps off then stops at QUESTION; on
 // Windows it started none (2026-12-29). docs/decisions/OSS-ci-codex-cli.md has the rest.
 //
@@ -112,15 +112,21 @@ function codexEnv(base, service, binDir, codexHome) {
   return Object.assign(env, { PATH: [binDir, pathNow ? pathNow[1] : ''].filter(Boolean).join(path.delimiter), [LOGIN_KEY]: service.login, CODEX_HOME: codexHome });
 }
 
+/** The settings every Codex of this run gets: no update check, no usage reports. Pure. */
+function quietConfig(windows) {
+  return { top: ['check_for_update_on_startup = false'], tables: ['[analytics]', 'enabled = false', ...(windows ? [] : ['[features]', 'daemon_auto_start = false'])] };
+}
+
 /** Codex's config: the stand-in as its service, and its first-run questions already answered. Pure. */
 function codexConfig(url, folders, windows) {
   const names = [...new Set(folders.flatMap((f) => [f, f.toLowerCase()]))];
   if (names.some((f) => /['\r\n]/.test(f))) throw new Error('a folder name does not fit a TOML literal');
+  const quiet = quietConfig(windows);
   return [
-    'model = "gpt-5.5"', 'model_provider = "standin"', 'check_for_update_on_startup = false',
+    'model = "gpt-5.5"', 'model_provider = "standin"', ...quiet.top,
     '[notice.model_migrations]', '"gpt-5.5" = "gpt-6-sol"',
     '[model_providers.standin]', 'name = "standin"', `base_url = "${url}"`, `env_key = "${LOGIN_KEY}"`, 'wire_api = "responses"', 'request_max_retries = 0', 'stream_max_retries = 0',
-    '[analytics]', 'enabled = false', ...(windows ? [] : ['[features]', 'daemon_auto_start = false']), '[windows]', 'sandbox = "unelevated"',
+    ...quiet.tables, '[windows]', 'sandbox = "unelevated"',
     ...names.flatMap((f) => [`[projects.'${f}']`, 'trust_level = "trusted"']), '',
   ].join('\n');
 }
@@ -220,7 +226,8 @@ async function drive(ctx, service, codex, codexHome) {
   // ---- 2. the planted break ----
   const empty = path.join(ctx.paths.root, 'empty-codex');
   fs.mkdirSync(empty);
-  if (!ctx.isWindows) fs.writeFileSync(path.join(empty, 'config.toml'), '[features]\ndaemon_auto_start = false\n'); // as codexConfig
+  const quiet = quietConfig(ctx.isWindows); // and no service, so it asks for a sign-in
+  fs.writeFileSync(path.join(empty, 'config.toml'), [...quiet.top, ...quiet.tables, ''].join('\n'));
   await m.page.click('.tab[data-tab="terminals"]');
   await m.page.click('#newTermShell');
   ctx.check('2: a + Shell pane opened', await shows('PS '), await screen());
@@ -240,9 +247,12 @@ async function drive(ctx, service, codex, codexHome) {
   ctx.check('4: it reached the service once, from the agent\'s own folder', service.turns.length === 1 && same(service.turns[0] || '', work), JSON.stringify(service.turns));
   ctx.check('4: and the stand-in refused nothing', service.problems.length === 0, service.problems.join(' | '));
 
-  let server;
-  try { server = `can be started: ${oneLine(codex(['app-server', 'daemon', 'start']))}`; } catch (e) { server = `could not be started: ${oneLine(String((e && e.stderr) || (e && e.message)).trim().split(/\r?\n/).pop())}`; }
-  process.stdout.write(`    Codex's shared background server on this machine: ${server}\n`);
+  // Information, not a check, and only on GitHub's throwaway machine: starting the server starts Codex's updater too.
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    let server;
+    try { server = `can be started: ${oneLine(codex(['app-server', 'daemon', 'start']))}`; } catch (e) { server = `could not be started: ${oneLine(String((e && e.stderr) || (e && e.message)).trim().split(/\r?\n/).pop())}`; }
+    process.stdout.write(`    Codex's shared background server on this machine: ${server}\n`);
+  }
 
   ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
   if (!ctx.isWindows) ctx.check('the pane was started as Blue\'s is (Windows only: Windows PowerShell)', false, `this is ${process.platform}; everything above it ran`);
@@ -269,4 +279,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { readRequest, streamEvents, startService, codexEnv, codexConfig, appsFeature, ready, TURN, INSTALL, LOGIN_KEY };
+module.exports = { readRequest, streamEvents, startService, codexEnv, codexConfig, quietConfig, appsFeature, ready, TURN, INSTALL, LOGIN_KEY };

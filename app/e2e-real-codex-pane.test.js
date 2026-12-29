@@ -60,7 +60,8 @@ async function main() {
   assert(env[e2e.LOGIN_KEY] === 'made-up-x' && env.KEEP === 'kept', 'only the made-up login is added');
   assert(Object.keys(env).filter((k) => /^path$/i.test(k)).length === 1 && env.PATH === `C:\\pinned${path.delimiter}C:\\old`, 'the pinned Codex comes first on the one PATH');
   const config = e2e.codexConfig('http://127.0.0.1:1/v1', ['C:\\A', 'C:\\A', 'c:\\a'], true);
-  assert(config.includes('[analytics]\nenabled = false'), 'Codex\'s own usage reports are off');
+  const quiet = e2e.quietConfig(true);
+  assert(quiet.top.join() === 'check_for_update_on_startup = false' && quiet.tables.join() === '[analytics],enabled = false' && [...quiet.top, quiet.tables.join('\n')].every((l) => config.includes(l)), 'every Codex of the run has its update check and usage reports off, the planted break\'s too');
   assert(config.split("[projects.'").length === 3 && config.includes("[projects.'C:\\A']") && config.includes('base_url = "http://127.0.0.1:1/v1"'), 'each folder is trusted once, and the service is the stand-in');
   assert(!config.includes('daemon_auto_start') && e2e.codexConfig('u', [], false).includes('[features]\ndaemon_auto_start = false'), 'nothing about the background server is changed on Windows, the machine that counts');
   assert(e2e.ready('› Ask Codex to do anything ? for shortcuts') && ['', 'Ask Codex to do anything Background server has incompatible feature settings', 'Ask Codex to do anything Update available', '1. Sign in with ChatGPT'].every((t) => !e2e.ready(t)), 'an input box with a question over it is not ready');
