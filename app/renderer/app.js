@@ -4282,6 +4282,13 @@ function wireUi() {
       updateModalHint();
     };
   });
+  // S100 (c): Enter starts, through Create & Launch's own click.
+  newAgentKeys = createNewAgentKeys({
+    modal: $('#modal'), isOpen: () => !$('#modal').classList.contains('hidden'),
+    start: () => { const create = $('#modalCreate'); return create.disabled ? undefined : create.onclick(); },
+  });
+  document.addEventListener('keydown', newAgentKeys.onKeydown);
+  $('#modal').addEventListener('click', newAgentKeys.markChosen);
   $('#hardTask').onchange = (e) => { state.hardTask = e.target.checked; };
   $('#videoProviderSelect').onchange = syncVideoProvider;
   $('#claudeVideoSettingsReset').onclick = () => {
@@ -4511,6 +4518,50 @@ function syncVideoProvider() {
   updateModalHint();
 }
 
+// ---- S100 (c): Enter in the New Agent window ----
+// wireUi makes it and openModal calls opened(). Create & Launch stays the only thing that starts an
+// agent: Enter runs that button's own click, with all its checks.
+// What an Enter does, from where the cursor is: 'start', or 'leave' (the control's own Enter).
+function enterMeans(event, target, inside) {
+  if (event.key !== 'Enter' || event.defaultPrevented) return 'leave';
+  // A held Enter also opened this window from "+ New Agent"; it must not go on to start an agent.
+  if (event.repeat || event.isComposing || event.keyCode === 229) return 'leave';
+  if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return 'leave';
+  const tag = String((target && target.tagName) || '').toUpperCase();
+  // A click on the window's empty space leaves the cursor on the page itself.
+  if (tag === 'BODY' || tag === 'HTML') return 'start';
+  if (!inside) return 'leave';
+  // A new line in the notes box; a dropdown's Enter picks from its list.
+  if (tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'SUMMARY' || tag === 'A') return 'leave';
+  // On a button Enter presses it. The role (or CLI) already chosen has nothing left to press, and
+  // the cursor stays on it after a click, so there Enter starts.
+  if (tag === 'BUTTON') return target.classList.contains('choice') && target.classList.contains('active') ? 'start' : 'leave';
+  return 'start';
+}
+
+// d.modal: the window's backdrop element; d.isOpen(); d.start(): Create & Launch, may return a promise.
+function createNewAgentKeys(d) {
+  let running = null; // one start at a time per opening, so a second Enter can't start a second agent
+  function onKeydown(event) {
+    if (!d.isOpen()) return;
+    const target = event.target;
+    if (enterMeans(event, target, d.modal.contains(target)) !== 'start') return;
+    event.preventDefault();
+    if (running) return;
+    const mine = {};
+    running = mine;
+    const release = () => { if (running === mine) running = null; };
+    let result;
+    try { result = d.start(); } catch (error) { release(); throw error; }
+    Promise.resolve(result).then(release, (error) => { release(); throw error; });
+  }
+  function markChosen() {
+    for (const b of d.modal.querySelectorAll('.choice')) b.setAttribute('aria-pressed', String(b.classList.contains('active')));
+  }
+  return { onKeydown, markChosen, opened() { running = null; markChosen(); } };
+}
+// ---- end of S100 (c) ----
+
 // Reflect what the modal will actually launch.
 function updateModalHint() {
   const hint = $('#modalHint');
@@ -4546,6 +4597,7 @@ function populateTargets() {
 // A pending video submission belongs to this opening of the dialog. Closing or reopening it
 // invalidates the submission so a late key check cannot launch from, or close, the next dialog.
 let videoSubmission = null;
+let newAgentKeys = null; // S100 (c); made in wireUi
 function releaseVideoSubmission() {
   videoSubmission = null;
   $('#modalCreate').disabled = false;
@@ -4597,6 +4649,7 @@ function openModal() {
   updateAnalysisFocusCounter();
   updateModalHint();
   refreshCrewPicker();
+  if (newAgentKeys) newAgentKeys.opened();
   // Belt-and-suspenders: disable pointer events on the terminal grid so
   // xterm's WebGL compositing layer can't intercept modal clicks, and
   // blur any active terminal so keystrokes reach the name input.
