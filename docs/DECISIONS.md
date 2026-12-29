@@ -167,6 +167,17 @@ them. 🤖 marks lines that are the builder's, not Blue's.
 | **D-168: an IN PROGRESS row whose PR merged or closed, with no open PR, is ready for its unfinished "Done when" parts.** A worker builds them in a new PR, or marks the row DONE with evidence. | "Treat a plan row marked IN PROGRESS whose PR has merged or closed, with no open PR, as ready for its unfinished Done-when parts: build them in a new PR, or mark the row DONE with evidence." |
 | **🤖 Claude decided: Worker D's verdicts.** S14 and S40 are `DONE`, and S34 is `DONE` once PR #736 (merged 2026-12-22) recorded Blue's verdict and ticked checklist step 22. S03, S05, S06, S13 and S31 are `DONE` as well (corrected 2026-12-23): Blue did their checklist steps weeks ago, but the results stayed on his PC and never reached BLUE-CHECKLIST.md, so the first audit read them as open. Mako main relayed them on 2026-12-23 from his words and a check on his PC: step 23 (S05) passed 2026-11-08 on a build that contains #152; step 31 (S13) passed by 2026-11-03; step 25 (S03) was Blue's part done 2026-11-02, and worker D verified the board's sync in the Plan sync run of 2026-12-23 17:13 UTC (verified: its log and result, Actions run 51391480048); step 35 (S06): the token and identity checks passed 2026-10-29, and its draft-PR test, leftover-process check and link click need no PC check under D-095 (the passed identity checks, `gh api user` and `git credential fill` showing `ABlueAgent`, cover the credential the draft-PR test would check; CI runs the process-tree and link tests); step 24 is optional and doesn't hold S31. S04 stays `IN PROGRESS`. S14's UI UX Pro Max install, which isn't in its "Done when", stays 1.1 work as issue #734. | Builder's reading of D-168. |
 
+## 2026-12-29: the star map's shark-click test belongs to S98's part 2 (proposed, pending Blue)
+
+From issue #948 (filed from PR #842's last review run). It sits below newer entries so that it merges
+beside the open PRs that add theirs at the top. Merging PR #1192 approves it. 🤖 marks lines that are
+the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **🤖 Claude decided: part 2 tests the moved click.** Row S98's test that a click on the shark's body no longer opens "What Mako knows", and that the Mako button still does, moves from the part 1 tests to the part 2 tests. Part 2 moves the click and part 1 touches no brain-tab file, so part 1 could never pass it. What gets built is unchanged. | none (builder's reading of D-181, "yes clicking should open the nebula", 2026-12-25) |
+| **🤖 Claude decided: S98 stays one row, for another reason.** D-181's line "S98 stays one row with two parts" says that row IDs have two digits. That is out of date: `scripts/brain.js` reads three-digit IDs since commit 33d933e (2026-12-25; verified: git log). S98 stays one row because both parts share one design and one finish line. | none (builder's reading) |
+
 ## 2026-12-22: worker F's rows audited against their "Done when" (D-167)
 
 Blue wrote this on 2026-12-22 in a comment on PR #674 (by `ABlueAI`, not edited; verified: GitHub's
