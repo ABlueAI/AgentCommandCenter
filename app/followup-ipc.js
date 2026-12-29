@@ -33,6 +33,9 @@ const FOLLOWUP_REPORT_CONTEXT_MAX = 200000;  // UTF-16 units — narrower than t
                                              // cap; a provider-cost bound, checked on the returned
                                              // text length. Fail closed, never truncate silently.
 const FOLLOWUP_MODEL = 'gemini-2.5-flash-lite'; // fixed in V3b; no selector by design
+// The Library routes whose reports Gemini made, and '' for a run with no route recorded. A Claude
+// Video Scout report (route 'claude') or any other value is never sent to Gemini.
+const GEMINI_REPORT_ROUTES = new Set(['sdk', 'cli', '']);
 
 // Stable child/runner failure codes main will forward to the renderer. Anything else collapses
 // to 'follow-up-failed' — an unexpected child cannot smuggle arbitrary text through the error slot.
@@ -149,6 +152,11 @@ function createFollowupIpc(deps) {
       if (!read || read.ok !== true || read.status !== 'available' || typeof read.text !== 'string' || read.text.length === 0) {
         return refuse('report-unavailable');
       }
+      // Last-look follow-up from PR #957: the box answers with Gemini, so a report Claude made
+      // (route 'claude') is refused here, before any provider work; Blue never asked for Gemini on
+      // one. Only the Gemini routes (sdk, cli) and a run with no route recorded go on; any other
+      // route value fails closed.
+      if (!GEMINI_REPORT_ROUTES.has(read.route == null ? '' : read.route)) return refuse('claude-report-not-sent-to-gemini');
       const report = read.text;
       if (report.length > FOLLOWUP_REPORT_CONTEXT_MAX) return refuse('report-too-large-for-follow-up');
 
