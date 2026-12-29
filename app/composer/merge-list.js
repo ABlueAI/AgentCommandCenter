@@ -114,10 +114,11 @@ function compute(input) {
     const codexSpoke = max([i.codex_last_word_at === null ? -Infinity : time(i.codex_last_word_at, 'when Codex last spoke'),
       ...prs.map(codexLastWord)]);
 
+    const open = new Set(prs.map((p) => p.number));
     const passing = [];
     const notReady = [];
     for (const p of prs) {
-      const why = reasons(p, { now, codexSpoke });
+      const why = reasons(p, { now, codexSpoke, open });
       if (!m.withMain.get(p.number)) why.push('it conflicts with main, which must be merged in first');
       if (why.length) notReady.push({ number: p.number, why });
       else passing.push(p);
@@ -252,7 +253,7 @@ function reasons(p, ctx) {
   if (sensitive === null) no('its TLDR does not say whether it touches a sensitive area');
   else no(sensitive ? verdictProblem(p, newestBy(p, SECURITY), 'conflict', 'the final security check') : openIn(p, SECURITY, 'the final security check'));
   // A Dependabot PR has no builder and no TLDR; its reviews and Codex's pass decide.
-  if (!dependabot) no(tldrProblem(p));
+  if (!dependabot) no(tldrProblem(p, ctx.open));
   no(blueProblem(p));
   return why;
 }
@@ -422,13 +423,38 @@ function isSensitive(p) {
   // "no / yes" are not a no.
   return !/^(?:no|none)\s*(?:[.,;:(]|$)/i.test(said) || /\b(?:but|except|apart from|however|although|yes)\b/i.test(said);
 }
-function tldrProblem(p) {
+// The PRs its own line says go in first: a wait no test-merge shows, such as another PR's change to a shared
+// test. Said in words it counts until the line is changed; an order ("#2, then #1") while that PR is `open`.
+function saidWaits(p, said, open) {
+  const me = `(?:this(?: one| PR)?|it|#${p.number})`;
+  const found = new Set();
+  for (const clause of said.split(/[.;](?:\s+|$)/)) {
+    for (const m of clause.matchAll(/\b(?:waits?|waiting)\s+(?:only\s+)?(?:for|on)\b[^#]{0,60}#(\d+)\b/gi)) {
+      const before = clause.slice(0, m.index);
+      const subject = /#(\d+)\s*$/.exec(before);
+      if (/(?:\bno longer|\bnot|n['\u2019]t|\bnever)\s*$/i.test(before) || (subject && Number(subject[1]) !== p.number)) continue;
+      found.add(Number(m[1]));
+    }
+    for (const re of [`(?:not|n['\u2019]t|never)\\s+merge\\s+(?:${me}\\s+)?before\\s+#(\\d+)`, `\\bmerge\\s+(?:${me}\\s+)?(?:only\\s+)?after\\s+#(\\d+)`, '\\bmerge\\s+#(\\d+)\\s+first\\b']) {
+      for (const m of clause.matchAll(new RegExp(re, 'gi'))) found.add(Number(m[1]));
+    }
+  }
+  for (const [chain] of said.matchAll(/#\d+(?:\s*,?\s*then\s+#\d+)+/gi)) {
+    const numbers = chain.match(/\d+/g).map(Number);
+    for (const n of numbers.slice(0, Math.max(0, numbers.indexOf(p.number)))) if (open.has(n)) found.add(n);
+  }
+  found.delete(p.number);
+  return [...found].sort((a, b) => a - b);
+}
+function tldrProblem(p, open) {
   if (!/^##\s*(?:Pictures|TLDR)\b/.test(opening(p.body)) || !/^## TLDR\b/m.test(p.body)) return 'it has no TLDR at its top';
   const said = tldrLine(p, 'Ready to merge');
   if (said === null) return 'its TLDR has no "Ready to merge" line';
   // The words themselves, with no condition: not "yes / no", and not "READY TO MERGE once #12 merges".
   const says = new RegExp(`^(?:yes\\b(?:(?!\\b${IF})[^/])*?)?\\bREADY TO MERGE\\b(?![\\s(,;:.\u2013\u2014-]*(?:(?:but|only)\\s+)*${IF})`, 'i');
-  return says.test(said) && !/\bNOT READY\b/i.test(said) ? null : 'its TLDR does not say READY TO MERGE';
+  if (!says.test(said) || /\bNOT READY\b/i.test(said)) return 'its TLDR does not say READY TO MERGE';
+  const waits = saidWaits(p, said, open);
+  return waits.length ? `its own "Ready to merge" line says it waits for ${waits.map((n) => `#${n}`).join(' and ')}` : null;
 }
 
 function blueProblem(p) {

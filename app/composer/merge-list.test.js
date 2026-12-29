@@ -202,6 +202,21 @@ isNot('the TLDR says NOT READY', pr(1, { body: body('`NOT READY: no Codex pass`'
 isNot('the TLDR says yes and NOT READY', pr(1, { body: body('yes, but NOT READY: no Codex pass') }), /does not say READY TO MERGE/);
 isNot('the template\'s own "yes / no"', pr(1, { body: body('yes / no (why)') }), /does not say READY TO MERGE/);
 for (const c of ['yes: READY TO MERGE once #12 merges', 'READY TO MERGE (once #12 merges)', 'READY TO MERGE, but only after #12 merges', 'READY TO MERGE \u2014 once #12 merges', 'yes, once #12 merges: READY TO MERGE']) isNot(`a condition: ${c}`, pr(1, { body: body(c) }), /does not say READY TO MERGE/);
+// Its own line can name a PR that must go in first: a wait no test-merge shows (#1090 needed #1168's test line).
+const READY = 'yes: `READY TO MERGE` on 0101010';
+for (const c of [`${READY}. It waits for #12.`, `${READY}; waits for the test line in #12`, `${READY}. Do not merge before #12.`, `${READY}. Don't merge this before #12 is in.`, `${READY}. Merge it after #12.`, `${READY}. Merge #1 only after #12.`, `${READY}. Merge #12 first.`, `${READY}. It no longer waits for #8. It waits for #12.`, `${READY}. This one waits on #12.`]) isNot(`its own line waits: ${c.slice(READY.length)}`, pr(1, { body: body(c) }), /its own "Ready to merge" line says it waits for #12$/);
+for (const c of [`${READY}. It no longer waits for #12.`, `${READY}. Draft #12 waits for this one.`, `${READY}. #12 waits for #1.`, `${READY}. Merge it before #12.`, `${READY}. It doesn't wait for #12.`, `${READY}. #12 merged 2026-12-29. Merge order: any order.`, `${READY}. #12 waits for #13. Merge order: #12, then #13; any order: #1.`]) isReady(`its own line does not wait: ${c.slice(READY.length)}`, pr(1, { body: body(c) }));
+{ // "Merge order: #2, then #1" counts while #2 is an open, finished PR, and no longer
+  const line = `${READY}. Merge order: #2, then #1; any order: #3.`;
+  let r = compute(input([pr(1, { body: body(line) }), pr(2)]));
+  assert(r.ok && r.ready.join() === '2' && /says it waits for #2$/.test(r.not_ready[0].why.join()), 'its own merge order puts an open PR first', r);
+  r = compute(input([pr(1, { body: body(line) }), pr(3)]));
+  assert(r.ok && r.ready.join() === '1,3', 'and one that is no longer open holds nothing', r);
+  r = compute(input([pr(1, { body: body(`${READY}. Merge order: #1, then #2.`) }), pr(2)]));
+  assert(r.ok && r.ready.join() === '1,2', 'nor does one that comes after it', r);
+  r = compute(input([pr(1, { body: body(`${READY}. Merge order: #2, then #3, then #1.`) }), pr(2)]));
+  assert(r.ok && r.ready.join() === '2' && /#2$/.test(r.not_ready[0].why.join()), 'every PR before it in the chain counts', r);
+}
 isNot('text before the TLDR', pr(1, { body: `Intro\n\n${body()}` }), /no TLDR at its top/);
 isReady('a marker before the TLDR', pr(1, { body: `<!-- marker -->\n${body()}` }));
 isNot('no "Ready to merge" line', pr(1, { body: '## TLDR\n\n- **Sensitive:** no\n' }), /no "Ready to merge" line/);
