@@ -226,6 +226,7 @@ const { createComposerPane, isOn: composerPaneIsOn } = require('./composer/compo
 const { createPauseLink } = require('./composer/pause-link');
 const { createComposerPaneHost } = require('./composer/composer-pane-host');
 const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
+const { brainFileFor } = require('./composer/receipt-hook');
 const { workerDenyRules } = require('./composer/dispatch-policy');
 const { createReceiptStore } = require('./composer/receipt-store');
 const { createComposerApp } = require('./composer/composer-app');
@@ -3549,7 +3550,7 @@ function laneReceiptPart(lane, launch, id, definition) {
     const dir = laneReceiptsDir();
     fs.mkdirSync(dir, { recursive: true });
     const r = laneReceiptLaunch({ receiptsDir: dir, paneId: id, nodePath: node.exe, hookPath: receiptHookPath() });
-    try { fs.unlinkSync(r.file); } catch (error) { if (!error || error.code !== 'ENOENT') throw error; }
+    for (const old of [r.file, brainFileFor(r.file)]) { try { fs.unlinkSync(old); } catch (error) { if (!error || error.code !== 'ENOENT') throw error; } }
     // The lane's tier picks its worker's deny rules (dispatch-policy.js workerDenyRules): the
     // safe-phrase file for every tier, and the sensitive paths for Tier 1 and 2.
     const settings = withDenyRules(

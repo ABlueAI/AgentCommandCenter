@@ -54,7 +54,9 @@ process.stdout.write('The hook (receipt-hook.js)\n');
   const big = hook.buildRecord(payload({ last_assistant_message: 'é'.repeat(9000) }), at);
   assert(big.state === 'oversize' && big.bytes === 18000 && !('message' in big), 'a message over 16 KiB in UTF-8 is never written, only its size');
   const s = hook.receiptHookSettings('"C:\\Mako\\Mako.exe" "C:\\Mako\\resources\\app\\composer\\receipt-hook.js"');
-  assert(s.hooks.Stop[0].hooks[0].type === 'command' && Object.keys(s.hooks).join() === 'Stop', 'the worker\'s settings entry is one Stop command hook');
+  assert(s.hooks.Stop[0].hooks[0].type === 'command' && s.hooks.Stop.length === 1 && Object.keys(s.hooks).join() === 'Stop,PostToolUseFailure', 'the worker\'s settings hold one Stop command hook, and the hook that notes a failed scripts/brain.js');
+  const bf = s.hooks.PostToolUseFailure;
+  assert(bf.length === 1 && bf[0].matcher === 'Bash|PowerShell' && bf[0].hooks.length === 1 && bf[0].hooks[0].command === `${s.hooks.Stop[0].hooks[0].command} ${hook.BRAIN_FAILED_ARG}`, 'the second hook runs the same file with its own argument, for failed shell commands only');
   let threw = false; try { hook.receiptHookSettings('a\nb'); } catch { threw = true; }
   assert(threw, 'a command with a line break is refused');
 
@@ -198,6 +200,92 @@ process.stdout.write('The store (receipt-store.js)\n');
   let readerErr = null;
   try { receiptReader({ read() {} }, {}); } catch (e) { readerErr = e; }
   assert(readerErr instanceof TypeError, 'receiptReader refuses to be built without a lane watch');
+}
+
+process.stdout.write('S80, V14 item 2: the receipt\'s brain field (slim or fallback)\n');
+{
+  const at = '2026-12-08T10:00:05.000Z';
+  const T0 = '2026-12-08T10:00:00.000Z';
+  const parse = (o) => contracts.parseReceiptMessage(fenced({ ...RECEIPT, ...o }));
+  for (const b of ['slim', 'fallback']) assert(parse({ brain: b }).receipt.brain === b, `brain "${b}" is accepted`);
+  assert(!('brain' in parse({}).receipt), 'a receipt that doesn\'t say stays without the field: never taken for "slim"');
+  for (const b of ['full', 'Slim', '', null, true, ['slim']]) {
+    const x = parse({ brain: b });
+    assert(x.state === 'unreadable' && /brain/.test(x.reason), `any third value is refused: ${JSON.stringify(b)}`);
+  }
+
+  // A real failed call as Claude Code 2.1.358 sent it to a PostToolUseFailure hook (recorded
+  // 2026-12-28 with this command; ids and paths replaced).
+  const failure = (command, o) => ({ session_id: 'secret-session', transcript_path: 'C:/Users/blue/secret.jsonl', cwd: 'C:/secret', permission_mode: 'default',
+    hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command }, tool_use_id: 'toolu_x', error: 'Exit code 1\nbrain: no such row', is_interrupt: false, duration_ms: 42, ...o });
+  const yes = ['node scripts/brain.js brief', 'node scripts/brain.js pack row S80 --part 2', 'node scripts\\brain.js brief', 'node ./scripts/brain.js brief 2>&1', 'node.exe "C:\\repo dir\\scripts\\brain.js" brief',
+    '"C:\\Program Files\\nodejs\\node.exe" scripts/brain.js brief', '& "C:\\Program Files\\nodejs\\node.exe" scripts/brain.js brief', 'cd /repo && node scripts/brain.js brief', 'cd "C:\\my repo"; node scripts/brain.js brief', '  node scripts/brain.js brief > /tmp/b.md\n',
+    'node scripts/brain.js brief && node scripts/brain.js pack row S80', 'cd /repo\nnode scripts/brain.js brief\nnode scripts/brain.js pack row S80', 'node scripts/brain.js brief &> /tmp/b.md'];
+  for (const c of yes) assert(hook.isBrainFailure(failure(c)), `a failed brain.js call is noticed: ${c.trim()}`);
+  assert(hook.isBrainFailure(failure(yes[0], { tool_name: 'PowerShell' })), 'also from the PowerShell tool');
+  const no = ['npm test', 'grep -n foo scripts/brain.js', 'node scripts/brain.js brief && npm test', 'node scripts/brain.js brief; false', 'npm test && node scripts/brain.js brief', 'node scripts/brain.json', 'node scripts/brain.js.old brief', 'node app/brain.test.js', 'node other-scripts/brain.js', 'echo node scripts/brain.js', '',
+    'node scripts/brain.js brief | grep x', 'node scripts/brain.js brief || false', 'node scripts/brain.js brief &', 'node scripts/brain.js brief & npm test', 'node scripts/brain.js check', 'node scripts/brain.js', 'node scripts/brain.js briefly'];
+  for (const c of no) assert(!hook.isBrainFailure(failure(c)), `not counted, since another command may be what failed: ${c || '(empty)'}`);
+  assert(!hook.isBrainFailure(failure(yes[0], { is_interrupt: true })), 'a call that was stopped is not a failed script');
+  assert(!hook.isBrainFailure({ ...failure(yes[0]), hook_event_name: 'PostToolUse' }) && !hook.isBrainFailure(failure(yes[0], { tool_name: 'Write' })), 'another event or another tool is not counted');
+  for (const bad of [null, [], 'x', {}, failure(42), failure(yes[0], { tool_input: null })]) assert(!hook.isBrainFailure(bad), `a payload with no command is not counted: ${JSON.stringify(bad).slice(0, 40)}`);
+  const upTo = (n, head, piece) => head + piece.repeat(Math.floor((n - head.length) / piece.length));
+  const t0 = Date.now();
+  for (const [head, piece] of [['cd ', ' '], ['cd "', 'a '], ['node ', 'a/'], ['node ', 'scripts/'], ['"', '\\'], ['"', '/node'], ['node "', 'scripts/'], ['node scripts/brain.js brief ', '>&']]) {
+    for (let i = 0; i < 20; i++) hook.isBrainFailure(failure(upTo(1999, head, piece)));
+  }
+  assert(Date.now() - t0 < 1000, 'no pattern is slow on the longest command they are run on');
+  const long = (n) => `node scripts/brain.js brief --x ${'y'.repeat(n - 32)}`;
+  assert(long(2000).length === 2000 && hook.isBrainFailure(failure(long(2000))) && !hook.isBrainFailure(failure(long(2001))), 'a command over 2,000 characters is not read');
+
+  // The real hook process, then the store, on one pane.
+  const run = (pane, input, args) => spawnSync(process.execPath, [path.join(__dirname, 'receipt-hook.js'), ...(args || [])], { input: typeof input === 'string' ? input : JSON.stringify(input), env: { PATH: process.env.PATH, MAKO_RECEIPT_FILE: fileOf(pane) }, encoding: 'utf8', timeout: 10000 });
+  const store = createReceiptStore({ fs, fileFor: fileOf });
+  const stop = (pane, o) => run(pane, payload({ last_assistant_message: fenced({ ...RECEIPT, ...o }) }));
+  const start = new Date(Date.now() - 1000).toISOString();
+  let p = run('b-fail', failure(yes[0]), [hook.BRAIN_FAILED_ARG]);
+  const mark = hook.brainFileFor(fileOf('b-fail'));
+  assert(p.status === 0 && p.stdout === '' && p.stderr === '' && fs.existsSync(mark), 'the hook notes the failure, exits 0 and prints nothing');
+  assert(Object.keys(JSON.parse(fs.readFileSync(mark, 'utf8'))).join() === 'v,at', 'the note holds only its version and time, nothing from the command');
+  assert(!fs.existsSync(fileOf('b-fail')), 'and it writes no receipt record');
+  stop('b-fail', { brain: 'slim' });
+  assert(store.read('b-fail', start).receipt.brain === 'fallback', 'a failed scripts/brain.js makes the receipt say "fallback", even when the worker wrote "slim"');
+  stop('b-fail', {});
+  assert(store.read('b-fail', start).receipt.brain === 'fallback', 'and when the worker left the field out');
+  assert(store.read('b-fail', start).receipt.claims[0].certainty === 'verified', 'the rest of the receipt is as the worker gave it');
+
+  run('b-other', failure('npm test'), [hook.BRAIN_FAILED_ARG]);
+  stop('b-other', { brain: 'slim' });
+  assert(!fs.existsSync(hook.brainFileFor(fileOf('b-other'))) && store.read('b-other', start).receipt.brain === 'slim', 'another failed command leaves "slim" as it is');
+  stop('b-said', { brain: 'fallback' });
+  assert(store.read('b-said', start).receipt.brain === 'fallback', 'the worker\'s own "fallback" counts with no note');
+  stop('b-quiet', {});
+  assert(!('brain' in store.read('b-quiet', start).receipt), 'no note and no word: the field stays out');
+
+  p = run('b-big', JSON.stringify(failure(yes[0], { error: 'x'.repeat(1024 * 1024 + 10) })), [hook.BRAIN_FAILED_ARG]);
+  assert(p.status === 0 && p.stdout === '' && p.stderr === '' && !fs.existsSync(fileOf('b-big')) && !fs.existsSync(hook.brainFileFor(fileOf('b-big'))), 'an oversized failure payload never leaves an "oversize" receipt in the middle of a turn');
+  p = run('b-json', '{', [hook.BRAIN_FAILED_ARG]);
+  assert(p.status === 0 && p.stdout === '' && p.stderr === '' && !fs.existsSync(hook.brainFileFor(fileOf('b-json'))), 'a malformed failure payload exits 0, prints nothing and notes nothing');
+  p = spawnSync(process.execPath, [path.join(__dirname, 'receipt-hook.js'), hook.BRAIN_FAILED_ARG], { input: JSON.stringify(failure(yes[0])), env: { PATH: process.env.PATH, MAKO_RECEIPT_FILE: path.join(root, 'gone', 'mako-receipts', 'b.receipt.json') }, encoding: 'utf8', timeout: 10000 });
+  assert(p.status === 0 && p.stdout === '' && p.stderr === '', 'a missing receipts folder: still exit 0 and nothing printed');
+  p = run('b-plain', failure(yes[0]));
+  assert(p.status === 0 && !fs.existsSync(fileOf('b-plain')) && !fs.existsSync(hook.brainFileFor(fileOf('b-plain'))), 'without its argument the hook takes only a Stop event');
+  p = run('b-plain', payload({ last_assistant_message: 'x' }), [hook.BRAIN_FAILED_ARG]);
+  assert(p.status === 0 && !fs.existsSync(fileOf('b-plain')), 'and with it, never a Stop event');
+
+  // The store alone: the note counts for the pane's whole run, and is only looked at, never read.
+  const put = (pane, o) => fs.writeFileSync(fileOf(pane), JSON.stringify({ v: 1, at, state: 'text', message: fenced({ ...RECEIPT, ...o }) }));
+  put('b-later', { brain: 'slim' });
+  fs.writeFileSync(hook.brainFileFor(fileOf('b-later')), JSON.stringify({ v: 1, at: '2026-12-08T09:30:00.000Z' }));
+  assert(store.read('b-later', T0).receipt.brain === 'fallback', 'a failure in an earlier turn of the same run still counts: the brief is read once, at the start');
+  const noteFs = (o) => createReceiptStore({ fs: { statSync: (f) => { if (f.endsWith('.brain.json') && o.code) { const e = new Error(o.code); e.code = o.code; throw e; } return fs.statSync(f); }, readFileSync: (f, enc) => { if (f.endsWith('.brain.json')) throw new Error('the note must not be read'); return fs.readFileSync(f, enc); } }, fileFor: fileOf });
+  assert(noteFs({}).read('b-later', T0).receipt.brain === 'fallback', 'the note\'s content is never read, so its size or a lock on it can\'t matter');
+  assert(noteFs({ code: 'EACCES' }).read('b-later', T0).receipt.brain === 'fallback', 'a note Mako can\'t look at counts as a failure');
+  assert(noteFs({ code: 'ENOENT' }).read('b-later', T0).receipt.brain === 'slim', 'no note: the worker\'s word stands');
+  fs.writeFileSync(fileOf('b-none'), JSON.stringify({ v: 1, at, state: 'missing' }));
+  fs.writeFileSync(hook.brainFileFor(fileOf('b-none')), JSON.stringify({ v: 1, at }));
+  assert(store.read('b-none', T0).state === 'none', 'a note never turns "no receipt" into a receipt');
+  assert(hook.brainFileFor('C:\\x\\mako-receipts\\pty3.receipt.json') === 'C:\\x\\mako-receipts\\pty3.brain.json', 'the note sits next to the record');
 }
 
 try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* temp */ }
