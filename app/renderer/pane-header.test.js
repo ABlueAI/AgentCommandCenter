@@ -140,7 +140,8 @@ process.stdout.write('\nwhich project and branch a pane works in (the brain tab,
     { path: 'C:/Projects/mako-wt/nobranch' },
   ];
   const base = { repoPath: 'C:\\Projects\\Mako', repoLabel: 'Mako', worktrees, primaryBranch: 'main', listed: true };
-  const yes = (repo, branch) => ({ repo, branch, known: true });
+  const yes = (repo, branch) => ({ repo, branch, known: true, other: false });
+  const other = { repo: '', branch: '', known: true, other: true };
   eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs' }), yes('Mako', 'claude/fix-logs'),
     'a worktree of the selected repo: its repo and the worktree list\'s branch, not the folder name');
   eq(H.paneProject({ ...base, worktree: 'c:\\projects\\MAKO-WT\\fix-logs\\' }), yes('Mako', 'claude/fix-logs'),
@@ -150,17 +151,18 @@ process.stdout.write('\nwhich project and branch a pane works in (the brain tab,
   eq(H.paneProject({ ...base, worktree: 'C:/Projects/Mako' }), yes('Mako', 'main'),
     'the primary checkout (the New terminal button\'s shell) belongs to the repo, with the primary\'s branch from the list');
   eq(H.paneProject({ ...base, worktree: 'C:/Projects/Mako', primaryBranch: undefined }), yes('Mako', ''), 'no primary branch known: none shown');
-  eq(H.paneProject({ ...base, worktree: 'C:/Projects/other-wt/x' }), yes('', ''),
-    'a folder that is not one of the selected repo\'s: "No repo", never the picker\'s name');
-  eq(H.paneProject({ ...base, worktree: 'C:/Projects/Mako-old' }), yes('', ''), 'a sibling whose name starts with the repo\'s is not the repo');
-  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs-2' }), yes('', ''), 'a sibling whose name starts with a worktree\'s is not that worktree');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/other-wt/x' }), other,
+    'a folder that is not one of the selected repo\'s: "Another repo", never the picker\'s name nor "No repo" (item 3i (4))');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/Mako-old' }), other, 'a sibling whose name starts with the repo\'s is not the repo');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs-2' }), other, 'a sibling whose name starts with a worktree\'s is not that worktree');
   eq(H.paneProject({ ...base, worktree: null }), yes('', ''), 'a pane with no folder (the Dockview layout\'s new pane): "No repo"');
-  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs', repoLabel: '' }), yes('', ''), 'no repo selected: "No repo"');
-  eq(H.paneProject({ ...base, worktree: 'C:/Projects/Mako', repoPath: '' }), yes('', ''), 'no repo path: "No repo"');
-  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs', worktrees: [null, { path: 7 }] }), yes('', ''), 'bad list entries are skipped');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs', repoLabel: '' }), { repo: '', branch: '', known: false, other: false },
+    'a repo selected while the picker has no name for it yet: unknown, never "Another repo" (review run 1 on #1056)');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/Mako', repoPath: '' }), other, 'no repo path: "Another repo"');
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs', worktrees: [null, { path: 7 }] }), other, 'bad list entries are skipped');
   eq(H.paneProject(), yes('', ''), 'no options: "No repo"');
   // The list not read yet (loading, or its read failed) is not the same as "not in the list".
-  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs', listed: false }), { repo: '', branch: '', known: false },
+  eq(H.paneProject({ ...base, worktree: 'C:/Projects/mako-wt/fix-logs', listed: false }), { repo: '', branch: '', known: false, other: false },
     'while the worktree list is unread, a pane with a folder is not known: never "No repo"');
   eq(H.paneProject({ ...base, worktree: 'C:/Projects/Mako', listed: undefined }).known, false, 'nor is the primary checkout');
   eq(H.paneProject({ ...base, worktree: null, listed: false }).known, true, 'a pane with no folder is "No repo" whatever the list');
@@ -174,15 +176,52 @@ process.stdout.write('\nwhich project and branch a pane works in (the brain tab,
   const r = src.indexOf('function brainResolveProject(t)');
   assert(r !== -1, 'brainResolveProject exists');
   const body = src.slice(r, src.indexOf('\n}\n', r));
-  assert(/if \(!t \|\| !t\.brain \|\| t\.brain\.projectFixed\) return;/.test(body), 'a found project stays');
+  assert(/if \(t\.brain\.projectFixed && \(!listed \|\| t\.brain\.repoPath !== state\.repo\)\) return;/.test(body), 'a found project stays, read again only from a new list of its own repo');
+  assert(/t\.brain\.projectFixed = true; t\.brain\.repoPath = state\.repo; return;/.test(body), 'which repo it was found in is kept');
+  assert(/\/\/ A found pane whose folder has left the list[^\n]*\n\s*if \(t\.brain\.projectFixed\) return;/.test(body), 'a found pane not in the new list keeps what it had');
+  assert(/p\.other \? BRAIN_REPO_OTHER : p\.known \? '' : BRAIN_REPO_UNKNOWN/.test(body) && /const BRAIN_REPO_OTHER = 'Another repo';/.test(src), 'a folder of another repo says "Another repo" (item 3i (4))');
   assert(/ccPaneHeader\.paneProject\(\{ worktree: t\.worktree, repoPath: state\.repo/.test(body), 'it asks paneProject with the pane\'s own folder');
-  assert(/listed: !!state\.repo && worktreesListedFor === state\.repo/.test(body), 'and whether the list was read for the selected repo');
+  assert(/const listed = !!state\.repo && worktreesListedFor === state\.repo;/.test(body) && /primaryBranch: state\.primaryBranch, listed \}/.test(body), 'and whether the list was read for the selected repo');
   assert(/p\.known \? '' : BRAIN_REPO_UNKNOWN/.test(body), 'an unread list says "Repo unknown", not "No repo"');
   const bi = src.indexOf('function brainInput(id');
   assert(bi !== -1 && /brainResolveProject\(t\);/.test(src.slice(bi, bi + 200)), 'every brain read asks again until found');
   assert(/state\.worktrees = all\.slice\(1\);\n\s*state\.primaryBranch = [^\n]+\n(?:\s*\/\/[^\n]*\n)*\s*worktreesListedFor = all\.length > 0 \? repo : '';/.test(src),
     'only a successful list read marks the list as read, and an empty answer (main\'s answer when Git fails) does not');
   assert((src.match(/worktreesListedFor = repo;/g) || []).length === 0, 'nothing else marks the list as read');
+
+  // Item 3i (4), run for real: app.js's brainResolveProject with made-up state and the real paneProject.
+  const start = src.indexOf('const BRAIN_REPO_UNKNOWN');
+  const fn = src.slice(start, src.indexOf('\n}\n', r) + 2);
+  const make = new Function('window', 'state', 'aquariumRepoLabel', 'getListed', `let worktreesListedFor; ${fn}
+    return (t) => { worktreesListedFor = getListed(); brainResolveProject(t); return t.brain; };`);
+  const st = { repo: 'C:\\Projects\\Mako', worktrees: [{ path: 'C:/Projects/mako-wt/a', branch: 'claude/a' }], primaryBranch: 'main' };
+  let listedFor = st.repo;
+  let label = 'Mako';
+  const resolve = make({ ccPaneHeader: H }, st, () => label, () => listedFor);
+  const pane = (worktree) => ({ worktree, brain: { repo: '', branch: '', projectFixed: false } });
+  const a = pane('C:/Projects/mako-wt/a');
+  eq([resolve(a).repo, a.brain.branch], ['Mako', 'claude/a'], 'a pane in the selected repo is named, with its branch');
+  st.worktrees = [{ path: 'C:/Projects/mako-wt/a', branch: 'claude/a-2' }];
+  eq(resolve(a).branch, 'claude/a-2', 'a new worktree list with another branch in its folder shows that branch (item 3i (4))');
+  st.worktrees = [];
+  eq([resolve(a).repo, a.brain.branch], ['Mako', 'claude/a-2'], 'a list that no longer has its folder keeps what it had');
+  listedFor = '';
+  st.worktrees = [{ path: 'C:/Projects/mako-wt/a', branch: 'claude/other' }];
+  eq(resolve(a).branch, 'claude/a-2', 'an unread list changes nothing');
+  const b = pane('D:/Elsewhere/other-wt/x');
+  listedFor = st.repo;
+  eq(resolve(b).repo, 'Another repo', 'a resumed pane of a repo the picker doesn\'t show says "Another repo", not "No repo"');
+  eq(b.brain.projectFixed, false, 'and is asked again, so it is named once its repo is picked');
+  const otherRepo = 'D:\\Elsewhere\\other';
+  st.repo = otherRepo; listedFor = otherRepo; label = 'other';
+  st.worktrees = [{ path: 'D:/Elsewhere/other-wt/x', branch: 'feature/x' }];
+  eq([resolve(b).repo, b.brain.branch], ['other', 'feature/x'], 'picking its repo names it');
+  eq([resolve(a).repo, a.brain.branch], ['Mako', 'claude/a-2'], 'and a pane found in the first repo keeps its name and branch while another repo is picked');
+  const c = pane(null);
+  eq(resolve(c).repo, '', 'a pane with no folder is still "No repo"');
+  const d = pane('C:/Projects/mako-wt/a');
+  listedFor = '';
+  eq(resolve(d).repo, 'Repo unknown (agent list not read; see Logs)', 'an unread list still says "Repo unknown"');
   assert(/state\.worktrees = \[\];\n\s*state\.primaryBranch = '';\n\s*worktreesListedFor = '';/.test(src), 'and a repo change clears it');
 }
 

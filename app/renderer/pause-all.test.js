@@ -39,7 +39,8 @@ process.stdout.write('\npausing\n');
   eq(r.noStatus, ['pty6'], 'a pane with no Claude status is not interrupted, and is counted');
   eq(r.waiting, ['pty2', 'pty3'], 'the panes waiting on Blue (needs you, turn ended) are counted apart; idle is not');
   assert(logs.some((l) => l.includes('3 not working, left as they are (2 waiting on you: pty2, pty3)')), 'Logs names the waiting panes');
-  assert(notes.some((n) => n.includes('2 panes are waiting on you, so they were left as they are.')), 'the notice counts them in plain words');
+  assert(notes.some((n) => n.includes('2 panes are marked as waiting on you; not interrupted.')), 'the notice counts them in plain words');
+  assert(notes.every((n) => !/are waiting on you|left as they are/.test(n)), 'and never says they wait: a long command Blue approved may be running (item 3i (2))');
   assert(p.isPaused(), 'paused');
   assert(logs.some((l) => l.includes('Esc requested for 2 working pane(s)') && l.includes('delivery not confirmed') && l.includes('nothing killed')), 'the log says what was requested, that delivery isn\'t confirmed, and that nothing was killed');
   assert(logs.some((l) => l.includes('1 with no Claude status, not interrupted (pty6)')), 'and names the pane with no status');
@@ -62,7 +63,7 @@ process.stdout.write('\none pane waiting, none waiting\n');
   one.p.noteView({ paneId: 'pty1', state: 'working' });
   one.p.noteView({ paneId: 'pty2', state: 'attention' });
   one.p.setPaused('2026-11-26T08:30:00.000Z');
-  assert(one.notes.some((n) => n.includes('1 pane is waiting on you, so it was left as it is.')), 'one waiting pane is said in the singular');
+  assert(one.notes.some((n) => n.includes('1 pane is marked as waiting on you; not interrupted.')), 'one waiting pane is said in the singular');
   eq(one.durations, [10000], 'and the notice stays up 10 seconds when a pane waits on Blue');
   const none = setup();
   none.setLive(['pty1', 'pty4']);
@@ -72,6 +73,22 @@ process.stdout.write('\none pane waiting, none waiting\n');
   eq(r.waiting, [], 'an idle pane is not waiting on Blue');
   assert(none.notes.every((n) => !n.includes('waiting on you')) && none.logs.every((l) => !l.includes('waiting on you')), 'and nothing says so when none waits');
   eq(none.durations, [6000], 'and the notice stays its usual 6 seconds');
+}
+
+process.stdout.write('\na failed pane counts as waiting on Blue, as on the brain tab (item 3i (2))\n');
+{
+  const f = setup();
+  f.setLive(['pty1', 'pty2', 'pty3']);
+  f.p.noteView({ paneId: 'pty1', state: 'working' });
+  f.p.noteView({ paneId: 'pty2', state: 'failed' });
+  f.p.noteView({ paneId: 'pty3', state: 'attention' });
+  const r = f.p.setPaused('2026-11-26T08:30:00.000Z');
+  eq(f.writes, [['pty1', '\u001b']], 'a failed pane gets no Esc');
+  eq(r.waiting, ['pty2', 'pty3'], 'and is counted with the panes waiting on Blue');
+  assert(f.notes.some((n) => n.includes('2 panes are marked as waiting on you; not interrupted.')), 'the notice counts it');
+  assert(f.logs.some((l) => l.includes('(2 waiting on you: pty2, pty3)')), 'Logs names it');
+  const stage = require('fs').readFileSync(require('path').join(__dirname, 'brain-stage.js'), 'utf8');
+  assert(/attention: 'needs', failed: 'needs'/.test(stage), 'the brain tab counts `failed` as needing Blue too (the source this follows)');
 }
 
 process.stdout.write('\na restored pause and failures\n');

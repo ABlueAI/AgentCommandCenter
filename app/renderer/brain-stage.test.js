@@ -1144,6 +1144,14 @@ process.stdout.write('\nDOM: the right panel\'s Category state, after a "group b
   assert(rows.every((r) => r.children[0].className === 'mk-node-dot' && r.className.includes(`mk-node-${r.attrs['data-state']}`)), 'each row has a state dot in the node\'s colours');
   assert(rows[0].textContent.includes('Needs you') && rows[1].textContent.includes('Stalled') && rows[2].textContent.includes('Queued'), 'each row says its state in words');
   assert(rows.every((r) => !/builder|Build /.test(r.textContent)), 'only that kind\'s tasks are listed');
+  // Item 3i (3): the state word and minutes sit on their own line, apart from the title that may be cut.
+  const parts = rows[0].children[1] && rows[0].children[1].children;
+  assert(rows[0].children[1].className === 'mk-cat-text' && parts.length === 2 && parts[0].className === 'mk-cat-title' && parts[1].className === 'mk-cat-state mk-meta',
+    'each row\'s words are a title line and a state line');
+  assert(/^Needs you · \d+ min$/.test(parts[1].textContent) && !parts[0].textContent.includes('Needs you'), `the state line holds the state and its minutes, the title line neither (${parts[1].textContent})`);
+  const css = require('fs').readFileSync(require('path').join(__dirname, 'styles.css'), 'utf8');
+  assert(/\.mk-cat-text \{ display: flex; flex-direction: column;/.test(css) && /\.mk-cat-title, \.mk-cat-state \{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/.test(css),
+    'the two lines stack, and each is cut on its own');
   // The one action: open the task's In-focus card.
   rows[0].click();
   const card = rightEl().children[0];
