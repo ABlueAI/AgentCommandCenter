@@ -761,6 +761,8 @@ app.whenReady().then(async () => {
       { v: 1, seq: 3, at: '2026-12-08T12:00:09Z', kind: 'receipt', pane_id: 'pane-a', receipt_state: 'none' },
     ],
   }));
+  // S80: the Composer pane is off, as in Mako by default, so its raw terminal shows nothing.
+  ipcMain.handle('composer-output-read', () => ({ ok: true, state: 'off', next: 0 }));
   // S82: the knows-* and topics-phrase channels, as main.js wires them (knows-ipc.js).
   const knows = createVaultKnows({ fs, now: () => new Date(), getVaultDir: () => knowsFixture.dir, getRepoDecisionsFile: () => path.join(__dirname, '..', 'docs', 'DECISIONS.md') });
   const topics = createTopics({ fs, now: () => new Date(), openVault: () => knows.openVault() });

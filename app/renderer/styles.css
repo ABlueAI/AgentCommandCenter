@@ -819,6 +819,13 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-convo-cards { display: flex; flex-direction: column; gap: 12px; }
 /* S81: the drawn conversation (brain-conversation.js renderEntries). */
 .mk-convo-history { max-height: 420px; overflow-y: auto; }
+/* S80: the Composer pane's raw terminal under the conversation (composer-terminal.js). */
+.mk-raw { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.mk-raw[hidden], .mk-raw-note[hidden], .mk-raw-box[hidden] { display: none; }
+.mk-raw-note { margin: 0; }
+/* One width for the box and the terminal's own: the pane's columns, scrolled sideways when they don't fit. */
+.mk-raw-screen { width: max-content; }
+.mk-raw-box { max-width: 100%; overflow-x: auto; border: 1px solid var(--mk-line); border-radius: 7px; padding: 8px; }
 /* S82: "What Mako knows" over the right side of the brain tab, and the control room's Topics and
    dispatch log (knows-panel.js, dispatch-log.js). */
 .mk-brain { position: relative; }

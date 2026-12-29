@@ -1,0 +1,142 @@
+'use strict';
+
+// S80 (docs/COMPOSER-V1.md V1): "Raw terminal", one click away under the brain tab's conversation.
+// It shows the Composer pane's own terminal, to read only: a reply too long for the conversation, or
+// one that could not be read, is here in full. Publishes window.ccComposerTerminal; app.js creates it.
+//
+//   createComposerTerminal({ doc, host, read, makeTerminal, copy, visible, log })
+//     host            the element the button and the terminal go under
+//     read(since)     main's composer-output.js read, over IPC
+//     makeTerminal({ cols, rows })  a new xterm with input off; its onData is never listened to, so
+//                     nothing typed, pasted or answered by the terminal itself can reach the pane
+//     copy(text)      puts Blue's selection on the clipboard (Ctrl+C)
+//     visible()       whether the brain tab is on screen; nothing is read while it isn't
+//     log(line)       Logs; never receives the terminal's words
+//   -> { refresh(), toggle(), isOpen() }
+//
+// While the Composer pane is off (the default) nothing shows, the button included. refresh() is the
+// brain tab's own 5-second redraw. While it is open, new output is read every READ_MS. The terminal
+// has the pane's fixed size and scrolls inside its box, so opening it never resizes the pane.
+
+(function (root) {
+  const READ_MS = 500;
+  const CUT_NOTE = '[Older output is no longer kept.]\r\n';
+  const SAYS = {
+    starting: 'Mako\'s pane is starting.',
+    'waiting-to-restart': 'Mako\'s pane stopped and starts again in a moment.',
+    stopped: 'Mako\'s pane has stopped.',
+    failed: 'Mako\'s pane is not running. The reason is in Logs.',
+    unknown: 'Mako can\'t say whether its pane is running.',
+  };
+
+  function createComposerTerminal(opts) {
+    const o = opts || {};
+    for (const k of ['read', 'makeTerminal', 'copy', 'visible', 'log']) if (typeof o[k] !== 'function') throw new TypeError(`composer-terminal: ${k} is required`);
+    if (!o.doc || !o.host) throw new TypeError('composer-terminal: doc and host are required');
+    const setTimer = o.setTimer || ((fn, ms) => setTimeout(fn, ms));
+    const clearTimer = o.clearTimer || ((t) => clearTimeout(t));
+
+    const make = (tag, cls) => { const e = o.doc.createElement(tag); e.className = cls; return e; };
+    const wrap = make('div', 'mk-raw');
+    wrap.hidden = true;
+    const button = make('button', 'mk-btn mk-raw-toggle');
+    button.setAttribute('type', 'button');
+    button.setAttribute('aria-controls', 'makoRawTerminal');
+    const note = make('p', 'mk-meta mk-raw-note');
+    note.setAttribute('role', 'status');
+    const box = make('div', 'mk-raw-box');
+    box.id = 'makoRawTerminal';
+    // As wide as the terminal itself, so a pane wider than the conversation scrolls inside the box.
+    const screen = make('div', 'mk-raw-screen');
+    box.appendChild(screen);
+    for (const e of [button, note, box]) wrap.appendChild(e);
+    o.host.appendChild(wrap);
+
+    let open = false;
+    let term = null;
+    let next = 0;
+    let busy = false;
+    let timer = null;
+    let failed = '';
+
+    function draw() {
+      button.textContent = open ? 'Hide raw terminal' : 'Raw terminal';
+      button.setAttribute('aria-expanded', String(open));
+      box.hidden = !open || !term;
+      note.hidden = !open;
+    }
+    const say = (text) => { if (note.textContent !== text) note.textContent = text; };
+    // A lasting fault is logged once, by its kind only, and shown while the terminal is open.
+    function fault(kind) {
+      say('The raw terminal can\'t be shown right now.');
+      if (failed !== kind) o.log(`[composer] REFUSED: the raw terminal could not be shown (${kind})\n`);
+      failed = kind;
+    }
+
+    async function load() {
+      if (busy) return;
+      busy = true;
+      const wanted = open;
+      try {
+        let res;
+        try { res = await o.read(wanted ? next : null); } catch { fault('read-failed'); return; }
+        if (!res || res.ok !== true) {
+          // A place main no longer knows: start again from what it keeps.
+          if (res && res.reason === 'bad-request' && next > 0) { next = 0; if (term) term.reset(); return; }
+          fault('read-refused');
+          return;
+        }
+        wrap.hidden = res.state === 'off';
+        if (!wanted || !open) { if (!wanted) failed = ''; return; }
+        try {
+          if (!term) {
+            const t = o.makeTerminal({ cols: res.cols, rows: res.rows });
+            box.hidden = false; // xterm measures its box when it opens
+            t.open(screen);
+            // Every key is left to the window, so Tab still moves on; Ctrl+C copies a selection.
+            t.attachCustomKeyEventHandler((e) => {
+              if (e.type === 'keydown' && e.ctrlKey && e.code === 'KeyC' && t.getSelection()) {
+                e.preventDefault();
+                o.copy(t.getSelection());
+              }
+              return false;
+            });
+            term = t;
+          }
+          if (res.cut) { term.reset(); term.write(CUT_NOTE); }
+          if (res.text) term.write(res.text);
+        } catch { fault('draw-failed'); return; }
+        next = res.next;
+        failed = '';
+        say(SAYS[res.state] || (next === 0 ? 'Nothing has been written here yet.' : 'To read only: nothing you type here reaches Mako.'));
+      } finally {
+        busy = false;
+        draw();
+      }
+    }
+
+    function tick() {
+      timer = null;
+      if (!open) return;
+      const again = () => { if (open && timer === null) timer = setTimer(tick, READ_MS); };
+      if (!o.visible()) { again(); return; }
+      load().then(again, again);
+    }
+
+    function toggle() {
+      open = !open;
+      if (timer !== null) { clearTimer(timer); timer = null; }
+      if (open) say('');
+      draw();
+      if (open) tick();
+    }
+    button.addEventListener('click', toggle);
+    draw();
+
+    return { refresh: () => (open ? Promise.resolve() : load()), toggle, isOpen: () => open };
+  }
+
+  const api = { createComposerTerminal, READ_MS, CUT_NOTE };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.ccComposerTerminal = api;
+})(typeof window !== 'undefined' ? window : globalThis);

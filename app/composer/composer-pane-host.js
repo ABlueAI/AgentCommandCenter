@@ -155,4 +155,4 @@ function createComposerPaneHost(deps) {
   return { prepare, startPane, endPane, reservePaneId, isComposerPane, pids };
 }
 
-module.exports = { createComposerPaneHost, FOLDER, SHIM_FILE, ROLE_FILE };
+module.exports = { createComposerPaneHost, FOLDER, SHIM_FILE, ROLE_FILE, COLS, ROWS };

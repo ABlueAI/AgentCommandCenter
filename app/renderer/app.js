@@ -2235,6 +2235,7 @@ function brainConvoRefused(reason) {
   brainConvoShow(`refused:${reason}`, p);
 }
 function brainConvoRefresh() {
+  if (composerTerminal) composerTerminal.refresh();
   if (!brainStage || !brainStage.convoLogHost || brainConvoBusy) return;
   const conv = window.ccBrainConversation;
   if (!conv || typeof cc.composerLogRead !== 'function') {
@@ -2573,6 +2574,29 @@ function startShark(shape, opts) {
   }, 10000);
   return 'waiting';
 }
+// S80 (docs/COMPOSER-V1.md V1): the Composer pane's own terminal, to read only, under the
+// conversation (composer-terminal.js). Nothing shows while the Composer pane is off.
+let composerTerminal = null;
+function startComposerTerminal() {
+  const host = $('#makoConvo');
+  if (!host || !window.ccComposerTerminal || typeof cc.composerOutputRead !== 'function') {
+    appendLog('[composer] REFUSED: the raw terminal is not available (terminal-module-missing)\n');
+    return;
+  }
+  composerTerminal = window.ccComposerTerminal.createComposerTerminal({
+    doc: document, host, visible: brainStageOnScreen, log: (line) => appendLog(line),
+    read: (since) => cc.composerOutputRead(since),
+    copy: (text) => {
+      const failed = () => appendLog('[composer] the raw terminal\'s selection was not copied\n');
+      cc.clipboardWrite(text).then((r) => { if (!r || r.ok !== true) failed(); }, failed);
+    },
+    // Input off, and no link opens from it: what it shows can quote a worker or a web page.
+    makeTerminal: ({ cols, rows }) => new Terminal({
+      cols, rows, disableStdin: true, cursorBlink: false, scrollback: 5000, allowProposedApi: true,
+      theme: xtermTheme(), fontFamily: "'Cascadia Code','Consolas',monospace", fontSize: 13, linkHandler: { activate: () => {} },
+    }),
+  });
+}
 function startBrainStage() {
   const frame = $('#makoPanel-brain');
   const host = frame && frame.querySelector('.mk-frame-main');
@@ -2641,6 +2665,7 @@ function startBrainStage() {
   // now on is a change.
   brainActivityNote();
   setInterval(brainActivityNote, 5000);
+  startComposerTerminal();
   // The shark's shape file (brief 7): checked strictly; a bad or missing file is shown and logged,
   // and the last good shape stays. shark-renderer.js draws it (startShark).
   if (window.ccSharkShape) {

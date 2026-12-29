@@ -66,6 +66,8 @@ contextBridge.exposeInMainWorld('cc', {
   usageRead: () => ipcRenderer.invoke('usage-read'),
   // S81: the brain tab's conversation; read-only, no arguments (app/composer/log-ipc.js).
   composerLogRead: () => ipcRenderer.invoke('composer-log-read'),
+  // S80: the Composer pane's own output, to read only (app/composer/composer-output.js).
+  composerOutputRead: (since) => ipcRenderer.invoke('composer-output-read', since),
   // S82: "What Mako knows" and Topics (app/composer/knows-ipc.js). No path is ever sent: a link is
   // one the panel was shown, and the vault folder is chosen in main's own folder picker.
   knowsRead: () => ipcRenderer.invoke('knows-read'),

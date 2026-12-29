@@ -221,6 +221,7 @@ const { createLanePtyStart } = require('./composer/lane-pty-start');
 const { createLanePaneCalls } = require('./composer/lane-pane-calls');
 const { createComposerPane } = require('./composer/composer-pane');
 const { createComposerPaneHost } = require('./composer/composer-pane-host');
+const { createComposerOutput } = require('./composer/composer-output');
 const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
 const { workerDenyRules } = require('./composer/dispatch-policy');
 const { createReceiptStore } = require('./composer/receipt-store');
@@ -3579,7 +3580,9 @@ handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));
 // S80 part 2c (a): the one Composer pane (composer/composer-pane.js decides and restarts,
 // composer/composer-pane-host.js prepares and spawns). Off unless settings.json holds
 // "composerPaneOn": true. Its pane is not in `ptys`, so no pty-write from the window reaches it:
-// Send is part (b). Its output goes to the window as pty-data, which nothing draws yet.
+// Send is part (b). Its output is kept here for the brain tab's read-only "Raw terminal"
+// (composer/composer-output.js), which asks for it; it is not sent as pty-data, which only the
+// window's own panes draw.
 let composerRoleSource = null;
 let composerRoleError = null;
 try { composerRoleSource = fs.readFileSync(path.join(__dirname, 'composer', 'composer.md')); }
@@ -3592,7 +3595,7 @@ const composerPaneHost = createComposerPaneHost({
   randomHex: () => crypto.randomBytes(8).toString('hex'), reserveId: () => 'pty' + (++nextPaneId),
   buildEnv: (dispatchEnv) => buildPtyEnv({ baseEnv: process.env, fencedRole: false, videoScout: false, paneStatusEnv: {}, composerDispatch: dispatchEnv }),
   spawn: (exe, args, opts) => pty.spawn(exe, args, opts),
-  track: (id, child) => child.onData((data) => { if (win && !win.isDestroyed()) win.webContents.send('pty-data', { id, data }); }),
+  track: (id, child) => child.onData((data) => composerOutput.add(id, data)),
   // As finishPendingPaneKill: the tree kill first, then the pane's own kill, a failure logged,
   // and skipped when the pane's exit arrived first (isAlive false).
   killTree: (child, isAlive) => processTree.killTree(child.pid, () => {
@@ -3609,6 +3612,8 @@ const composerPane = createComposerPane({
   endPane: (id) => composerPaneHost.endPane(id),
   log: (line) => tlog(line, 'error'), info: (line) => tlog(line),
 });
+const composerOutput = createComposerOutput({ status: () => composerPane.status() });
+handleTrustedIpc('composer-output-read', (since) => composerOutput.read(since));
 // The tree kill on quit (killPaneTreesOnShutdown) ends its process; this runs before that exit
 // arrives, so a closing Mako never restarts it.
 app.on('before-quit', () => { composerPane.stop(); });
