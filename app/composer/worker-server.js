@@ -3,7 +3,7 @@
 // S78: the workers' own tool server (docs/COMPOSER-V1.md "V2b"): exactly one tool, "ask".
 //
 // A worker pane asks Blue a question through "ask" instead of typing it into its terminal. The
-// question becomes a card with buttons on the brain tab (S81 draws it, from onEvent); only Blue's own
+// question becomes a card with buttons on the brain tab (it reads pending() every 5 seconds); only Blue's own
 // click answers it (answer(), an app-only method no pane can reach), and the answer goes back to the
 // worker as the tool's result. Nothing is ever typed into a pane here, and the question is the
 // worker's text: data for Blue to read, never an instruction to Mako or the Composer.
@@ -16,7 +16,7 @@
 //
 // deps for createAskBroker:
 //   log            the event log (event-log.js): { append }
-//   onEvent(e)     tells the brain tab: worker_question, question_answered, question_expired
+//   onEvent(e)     tells the app: worker_question, question_answered, question_expired
 //   now(), randomId()   clock and ids (fakes in the tests)
 //   setTimer(fn, ms), clearTimer(t)   optional (setTimeout and clearTimeout by default)
 //   waitMs         optional: how long an ask waits for Blue before answering { answered: false }
@@ -59,6 +59,7 @@ function createAskBroker(deps) {
     if (!contracts.schemas.Id.safeParse(paneId).success) throw new AskError('not a pane id');
     const parsed = contracts.WORKER_TOOLS.ask.input.safeParse(args === undefined ? {} : args);
     if (!parsed.success) throw new AskError(`ask: ${contracts.describeIssues(parsed.error)}`);
+    if ([parsed.data.question, ...(parsed.data.options || [])].some((t) => !t.trim())) throw new AskError('ask: the question and each option need words, not only spaces');
     const mine = [...open.values()].filter((q) => q.pane_id === paneId && !q.expired);
     if (mine.length >= MAX_OPEN_PER_PANE) throw new AskError(`this pane already has a question waiting for Blue (${[...open.entries()].find(([, q]) => q === mine[0])[0]}); wait for its answer`);
     const cards = [...open.values()].filter((q) => q.pane_id === paneId).length;
@@ -68,7 +69,7 @@ function createAskBroker(deps) {
     // The question text is the worker's: it goes to Blue's card and the log's reason as data only.
     const res = d.log.append({ kind: 'state', pane_id: paneId, to: 'needs_you', reason: `asked Blue a question (${questionId})` });
     const problems = res && res.ok === true ? [] : [`question not recorded: ${(res && res.reason) || 'no answer from the event log'}`];
-    const q = { pane_id: paneId, question: parsed.data.question, options: parsed.data.options || null, resolve: null, timer: null, expired: false };
+    const q = { pane_id: paneId, question: parsed.data.question, options: parsed.data.options || null, at: Date.now(), resolve: null, timer: null, expired: false };
     const answered = new Promise((resolve) => { q.resolve = resolve; });
     // The worker stops waiting (the wait ran out, or its request was cancelled): the card stays up
     // for Blue; the worker is told it isn't answered yet, never given a guess.
@@ -87,8 +88,9 @@ function createAskBroker(deps) {
       signal.addEventListener('abort', stopWaiting, { once: true });
     }
     open.set(questionId, q);
-    // The card is the only place the question reaches Blue (the log holds only its id), so a card
-    // that can't be shown is the worker's refusal, never a silent 10-minute wait.
+    // The card is the only place the question reaches Blue (the log holds only its id). An onEvent that
+    // throws refuses the ask. The brain tab draws the card later, from pending(): if it can't, it says so
+    // there and in Logs, and the worker hears `answered: false` once its wait ends.
     try {
       d.onEvent({ type: 'worker_question', pane_id: paneId, question_id: questionId, question: q.question, ...(q.options ? { options: q.options } : {}), ...(problems.length ? { problems } : {}) });
     } catch (e) {
@@ -127,7 +129,7 @@ function createAskBroker(deps) {
     }
   }
 
-  const pending = () => [...open.entries()].map(([id, q]) => ({ question_id: id, pane_id: q.pane_id, question: q.question, options: q.options, waiting: !q.expired }));
+  const pending = () => [...open.entries()].map(([id, q]) => ({ question_id: id, pane_id: q.pane_id, question: q.question, options: q.options, waiting: !q.expired, asked_at: q.at }));
 
   return { ask, answer, dropPane, pending };
 }

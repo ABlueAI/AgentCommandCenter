@@ -59,6 +59,21 @@ process.stdout.write('\nthe stage: nodes from live panes, more urgent higher\n')
 assert(S.mounted === true, 'stage, conversation and right panel are mounted in the brain frame');
 assert(/No live tasks/.test(S.emptyText || ''), 'with no panes the stage says so');
 process.stdout.write('\nS81: the drawn conversation from the event log\n');
+// S80 part 2c (d): a worker's question, on the real ask broker, answered by real mouse and typing.
+const Q = (report.scenarios && report.scenarios.questions) || {};
+eq(Q.quiet, '', 'no worker question: nothing is drawn');
+assert(Q.shown === true && /login-page \(a worker\) asks:Which store\? <img src=x/.test(Q.text || ''), "a worker's question shows as a card, as text only");
+eq(Q.xss, false, 'no script ran from the question');
+eq(Q.afterCodeClick, 1, 'a click from code answers nothing');
+eq([Q.first && Q.first.answered, Q.first && Q.first.answer], [true, 'Port'], 'his real click reaches the waiting worker');
+eq(Q.gone, true, 'and the card leaves');
+eq([Q.typed, Q.focused], ['Save now', true], 'a refresh keeps his typing and the cursor');
+eq([Q.second && Q.second.answered, Q.second && Q.second.answer], [true, 'Save now'], 'a typed answer reaches the worker');
+assert(/^Waiting on you 1 · On agents 0/.test(Q.asksCounts || ''), `a worker that asks counts under Waiting on you (${Q.asksCounts})`);
+assert(Q.stripShown === true && /^Needs you \(1\).*asks you/.test(Q.stripText || ''), `the control room's strip shows it (${Q.stripText})`);
+eq(Q.stripTab, true, 'his click there opens the brain tab with the question card in focus');
+eq(Q.asksInView, true, 'his click on the node, then Go to the question, brings the card into view');
+eq([Q.third && Q.third.answer, /^Waiting on you 0/.test(Q.asksAfter || '')], ['Keep', true], 'once answered, it stops counting at once, before the next read');
 const convo = S.convo || [];
 eq(convo.map((c) => c.entry), ['message', 'message', 'receipt', 'unreadable'], 'the log draws as two messages, a receipt mark and the unreadable count');
 assert(convo[0] && convo[0].from === 'blue' && /Fix the login page/.test(convo[0].text), "Blue's message is drawn as his");
