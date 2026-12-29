@@ -2,6 +2,7 @@
 // S96: CONNECTED APPS AT LAUNCH. One pure module that every place Mako starts Claude Code asks for
 // the flags, environment and settings of that launch (pty-start in main.js through
 // appsOffDefinition, the hidden Claude Video Scout in claude-video-scout.js, and the apps pane).
+// It also holds CODEX_APPS_OFF_ARGS, the pair every Codex launch passes (below).
 //
 // Off is all three switches together, because each covers a different source (verified on Blue's PC,
 // Claude Code 2.1.355, 2026-12-22, in print-mode sessions, relayed by his main chat):
@@ -27,6 +28,15 @@ const OFF_ENV = Object.freeze({ [OFF_ENV_KEY]: 'false' });
 const OFF_SETTINGS = Object.freeze({ disableClaudeAiConnectors: true, syncClaudeAiPlugins: false });
 const STRICT_FLAG = '--strict-mcp-config';
 const OFF_FLAGS = Object.freeze([STRICT_FLAG]);
+// Codex's own connected apps ("apps", ChatGPT's connectors in Codex) are off in every Codex launch
+// Mako makes: a Codex pane (app/main.js buildAgentCommand), a Codex review lane
+// (app/composer/codex-review.js) and the replay's Codex grader (app/composer/replay/grader-codex.js).
+// `apps` is a key of Codex's `[features]` table, stage Stable, on by default (verified: Codex's own
+// source at tag rust-v0.142.3, the pinned CODEX_PIN, codex-rs/features/src/lib.rs, `Feature::Apps`,
+// key "apps", read 2026-12-27; a `false` value disables it, and an unknown key would only be
+// warned about, so the key's name matters). A `--config` override on the command line wins over
+// Blue's config.toml, and `--ignore-user-config` alone leaves it on, since its default is on.
+const CODEX_APPS_OFF_ARGS = Object.freeze(['--config', 'features.apps=false']);
 
 // The oldest Claude Code the apps pane runs on. Blue's PC, 2026-12-22: 2.1.355 honoured the switches;
 // the main chat's design named 2.1.352. It is 2.1.357 because the deny list below drops four tool
@@ -268,6 +278,7 @@ module.exports = {
   APPS_PANE_RETIRED,
   APPS_PANE_SETTINGS,
   APPS_PANE_TOOLS,
+  CODEX_APPS_OFF_ARGS,
   ConnectorLaunchError,
   GUARD_MATCHER,
   MIN_CLAUDE_VERSION,
