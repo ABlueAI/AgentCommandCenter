@@ -41,6 +41,21 @@ it.
 | **D-179: CI keeps pictures only for failed runs.** The e2e job keeps its pictures and reports only when a check fails. PR #798 built it (merged 2026-12-23, verified: GitHub's REST API). | "yes, only save failures" (2026-12-23; verified as quoted in PR #798's TLDR) |
 | **D-180: connected apps use a separate Google account.** Connected apps sign in with a Google account made only for the agents, not Blue's own. | "Separate account" |
 
+## 2026-12-24: S96's open gap, issue #756 (proposed, pending Blue)
+
+Issue #756 (opened by `ABlueAgent` from PR #750's review run 1), "S96 follow-up: a Claude Code
+started by hand inside a pane still loads user, project and plugin MCP servers", MEDIUM. Row S96
+closes a security gap, so this record gives only the finding's title and severity (AGENTS.md "Hard
+rules" item 6, Blue, 2026-12-27, on PR #914: "trim it as recommended"); how it closes is Blue's
+choice, asked on issue #756, which stays open for it. docs/PLAN-1.1.md row S96 carries the gap.
+Merging this PR records it; it decides nothing for Blue. 🤖 marks lines that are the builder's, not
+Blue's. This entry sits below the D-176 to D-180 entry so that it merges alongside open PRs that add
+theirs at the top.
+
+| Decision | Blue's words |
+|---|---|
+| **🤖 Open for Blue: how issue #756's gap closes.** Until Blue chooses on issue #756, or drops that part of row S96's test, row S96 isn't `DONE`. | None yet on the choice; on keeping this record to the title and severity: "#914: one more push and one review run; trim it as recommended." (2026-12-27, on PR #914) |
+
 ## 2026-12-23: full tilt for the scheduled workers, until 2026-12-30 1 PM Eastern (D-174, D-175)
 
 Blue said these in his main Mako chat on 2026-12-22 and 2026-12-23. They reached PR #667 (S95, the
