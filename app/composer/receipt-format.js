@@ -37,7 +37,7 @@ const FENCE = '```';
 // the PR that adds one needs no change here. A field in neither list fails receipt-format.test.js.
 const OPTIONAL_RULES = Object.freeze({
   // docs/COMPOSER-V1.md V14 item 2 (PR #1111).
-  brain: '- brain, which you may leave out: "slim" if you read the brief and the pack with scripts/brain.js, "fallback" if that script failed and you read the full files. Leave it out if you did neither.',
+  brain: '- brain (optional): "slim" if you read the brief and the pack with scripts/brain.js, "fallback" if that script failed and you read the full files. Omit it if you did neither.',
 });
 // Fields the check may know and no worker is told of yet, with why.
 const NOT_TOLD = Object.freeze({
