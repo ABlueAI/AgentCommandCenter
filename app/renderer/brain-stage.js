@@ -961,6 +961,12 @@
     const box = h(doc, 'form', 'mk-message-box', null, { id: 'makoMessageBox', 'aria-label': 'Message box' });
     const chips = h(doc, 'div', 'mk-chips');
     for (const label of ['Repo: auto', 'Tier: auto', 'Model: auto']) chips.appendChild(h(doc, 'span', 'mk-chip mk-chip-mode', label));
+    // S81 (design brief 4.1, item 6): push to talk with the mouse, and Try again for words meant for
+    // this box. app.js wires both to dictation (bindMessageBoxMic) and keeps their words current.
+    const boxRetry = h(doc, 'button', 'mk-btn mk-message-voice hidden', '↻ Try again', { type: 'button', id: 'makoMessageRetry', title: 'Transcribe the last recording again (kept in memory only, never saved)' });
+    const boxMic = h(doc, 'button', 'mk-btn mk-message-voice', '🎤 Dictate', { type: 'button', id: 'makoMessageMic', title: 'Dictate into this box (or hold Ctrl Space with the cursor in it)' });
+    chips.appendChild(boxMic);
+    chips.appendChild(boxRetry);
     const input = h(doc, 'textarea', 'mk-message-input', null, { id: 'makoMessageInput', rows: '2', placeholder: 'Talk to Mako, or give it a job', 'aria-label': 'Message to Mako' });
     const send = h(doc, 'button', 'mk-btn mk-btn-primary', 'Send', { type: 'submit', id: 'makoMessageSend' });
     send.disabled = true;

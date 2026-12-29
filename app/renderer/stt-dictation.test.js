@@ -590,6 +590,26 @@ test('S81: words spoken with the cursor in the message box go to the box, a retr
   assert.deepEqual(written, [['pane-b', 'hello ']]);
 });
 
+test('S81: the message box\'s Dictate button puts the cursor in the box first, and says so when dictation is not up yet', () => {
+  const app = require('node:fs').readFileSync(require('node:path').join(__dirname, 'app.js'), 'utf8');
+  const src = app.slice(app.indexOf('function bindMessageBoxMic()'), app.indexOf('function installSTTUnavailableControl()'));
+  const steps = [];
+  const els = { '#makoMessageMic': {}, '#makoMessageRetry': {}, '#makoMessageInput': { focus: () => steps.push('focus') }, '#sttMic': {}, '#sttRetry': {} };
+  const ctx = { $: (s) => els[s], appendLog: (l) => steps.push(l), sttNotice: (t) => steps.push(t) };
+  require('node:vm').runInNewContext(`${src}\nbindMessageBoxMic();`, ctx);
+  els['#makoMessageMic'].onclick();
+  assert.match(steps.at(-1), /^Dictation is still starting/, 'never a dead click');
+  els['#sttMic'].onclick = () => steps.push('dictate');
+  els['#sttRetry'].onclick = () => steps.push('retry');
+  steps.length = 0;
+  els['#makoMessageMic'].onclick();
+  els['#makoMessageRetry'].onclick();
+  assert.deepEqual(steps, ['focus', 'dictate', 'focus', 'retry']);
+  delete els['#makoMessageMic'];
+  require('node:vm').runInNewContext(`${src}\nbindMessageBoxMic();`, ctx);
+  assert.match(steps.at(-1), /the message box has no Dictate button/);
+});
+
 test('3f: the kept recording is never written anywhere', () => {
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, 'stt.js'), 'utf8');
   for (const sink of ['localStorage', 'indexedDB', 'sessionStorage', 'caches.open', 'window.cc.', 'fetch(', 'writeFile']) {

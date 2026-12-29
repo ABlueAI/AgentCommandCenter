@@ -58,18 +58,22 @@ function harness() {
       await win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
       out.booted = await until(`document.getElementById('makoMessageInput') && document.getElementById('sttMic').onclick && window.ccSTT`);
       await run(`(() => {
-        let status = () => {}, result = () => {}, rec = false;
+        let status = () => {}, result = () => {}, rec = false, kept = false;
+        window.__fail = false;
         Object.assign(window.ccSTT, {
           onStatus: (cb) => { status = cb; }, onResult: (cb) => { result = cb; },
-          isStarting: () => false, isBusy: () => false, isRecording: () => rec, hasRetry: () => false,
+          isStarting: () => false, isBusy: () => false, isRecording: () => rec, hasRetry: () => kept,
+          retryLast: () => { kept = false; result(window.__words); status({ state: 'idle' }); window.__delivered = window.__words; return Promise.resolve({ ok: true }); },
           toggle: () => {
             rec = !rec;
             if (rec) { status({ state: 'recording' }); return Promise.resolve(); }
             status({ state: 'transcribing' });
+            if (window.__fail) { kept = true; status({ state: 'error', detail: 'model failed', kept: true }); return Promise.resolve(); }
             return new Promise((r) => setTimeout(r, 50)).then(() => { result(window.__words); status({ state: 'idle' }); window.__delivered = window.__words; });
           },
         });
         delete document.getElementById('sttMic').dataset.sttWired;
+        delete document.getElementById('sttRetry').dataset.sttWired;
         setupSTTControls();
         return true;
       })()`);
@@ -89,6 +93,48 @@ function harness() {
       out.third = await say('hello agent');
       out.boxAfter = await run(`document.getElementById('makoMessageInput').value`);
       out.writesForPane = writes.map((w) => w.data).join('');
+      // The box's own Dictate button, with real clicks and the cursor elsewhere at first.
+      const seen = (id) => run(`(() => { const e = document.getElementById('${id}'); return { text: e.textContent, shown: e.getBoundingClientRect().height > 0 }; })()`);
+      const sayByMouse = async (words) => {
+        await run(`window.__words = ${JSON.stringify(words)}; document.activeElement.blur(); true`);
+        await click('#makoMessageMic');
+        const recorded = await until('window.ccSTT.isRecording()');
+        const during = await seen('makoMessageMic');
+        await click('#makoMessageMic');
+        await until('!window.ccSTT.isRecording()');
+        return { recorded, during };
+      };
+      writes.length = 0;
+      out.micBefore = await seen('makoMessageMic');
+      out.retryBefore = await seen('makoMessageRetry');
+      out.mouse = await sayByMouse('by mouse');
+      out.mouseDone = await until('window.__delivered === window.__words');
+      out.micAfter = await seen('makoMessageMic');
+      out.cursorBack = await run(`document.activeElement.id`);
+      // The speech model fails: Try again shows beside it, and its click brings the words.
+      await run('window.__fail = true');
+      await sayByMouse('kept words');
+      out.retryShown = await seen('makoMessageRetry');
+      out.retryNotice = await run(`document.getElementById('makoNotice').textContent`);
+      await click('#makoMessageRetry');
+      out.retryDone = await until('window.__delivered === window.__words');
+      out.retryAfter = await seen('makoMessageRetry');
+      out.boxByMouse = await run(`document.getElementById('makoMessageInput').value`);
+      out.writesByMouse = writes.slice();
+      // Words kept for an agent pane: Try again is on the control room, never under this box.
+      await run(`document.activeElement.blur(); window.__words = 'for the pane'; true`);
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Space', modifiers: ['control'] });
+      await until('window.ccSTT.isRecording()');
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Space', modifiers: ['control'] });
+      out.paneKept = await until('window.ccSTT.hasRetry()');
+      out.retryForPane = await seen('makoMessageRetry');
+      out.paneNotice = await run(`document.getElementById('makoNotice').textContent`);
+      if (process.env.MAKO_SHOT) {
+        await run(`document.getElementById('makoMessageBox').scrollIntoView({ block: 'center' }); true`);
+        await new Promise((r) => setTimeout(r, 300));
+        const b = await run(`(() => { const r = document.getElementById('makoMessageBox').getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) }; })()`);
+        require('fs').writeFileSync(process.env.MAKO_SHOT, (await win.webContents.capturePage(b)).toPNG());
+      }
       out.log = await run(`document.getElementById('logView').textContent`);
       finish({ ok: true, out });
     } catch (e) { finish({ ok: false, error: String((e && e.stack) || e) }); }
@@ -118,7 +164,14 @@ function checks() {
     assert(o.writesForBox.length === 0, `the agent pane got nothing (got ${JSON.stringify(o.writesForBox)})`);
     assert(/^Recording for pane pty1\./.test(o.third.notice) && o.writesForPane === 'hello agent ', `with the cursor elsewhere, the words go to the agent pane, as before (got ${JSON.stringify([o.third.notice, o.writesForPane])})`);
     assert(o.boxAfter === o.box, 'and the box keeps what it had');
-    assert(/delivered to the message box \(18 chars\)/.test(o.log) && !/start the next row|and tell me|hello agent/.test(o.log), 'Logs name the box and the length, never the words');
+    assert(o.micBefore.shown && /Dictate/.test(o.micBefore.text) && !o.retryBefore.shown, 'the box has a Dictate button, and no Try again while nothing is kept');
+    assert(o.mouse.recorded && /Stop/.test(o.mouse.during.text) && o.mouseDone && /Dictate/.test(o.micAfter.text), `a click records, the button says Stop, the next click delivers (got ${JSON.stringify([o.mouse, o.micAfter])})`);
+    assert(o.cursorBack === 'makoMessageInput', 'the cursor is in the box afterwards, to go on typing');
+    assert(o.retryShown.shown && /press Try again in the message box on the brain tab/.test(o.retryNotice), `a failure for the box shows Try again there and says so (got ${JSON.stringify(o.retryNotice)})`);
+    assert(o.retryDone && !o.retryAfter.shown, 'Try again brings the words, then goes away');
+    assert(o.boxByMouse === `${o.boxAfter}by mouse kept words ` && o.writesByMouse.length === 0, `both landed in the box and no agent got anything (got ${JSON.stringify([o.boxByMouse, o.writesByMouse])})`);
+    assert(o.paneKept && !o.retryForPane.shown && /on the Terminals tab of the control room/.test(o.paneNotice), 'words kept for an agent pane never show Try again under the box');
+    assert(/delivered to the message box \(18 chars\)/.test(o.log) && !/start the next row|and tell me|hello agent|by mouse|kept words|for the pane/.test(o.log), 'Logs name the box and the length, never the words');
   }
   process.stdout.write(`\nmessage-box-dictation: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
