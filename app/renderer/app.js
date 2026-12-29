@@ -2300,6 +2300,7 @@ function brainConvoRefresh() {
 // checks isTrusted before calling these). A refusal is drawn with its reason, never a blank panel.
 let knowsOpen = false;
 let knowsBusy = false;
+let knowsOpener = null; // what had the keyboard when the panel opened (the Mako button)
 function knowsRefusedLine(where, r) {
   const reason = r && typeof r.reason === 'string' && /^[a-z0-9-]{1,60}$/.test(r.reason) ? r.reason : 'read-failed';
   const detail = r && typeof r.detail === 'string' && r.detail ? `: ${r.detail.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 200)}` : '';
@@ -2346,7 +2347,19 @@ function knowsShow(node) {
   if (!brainStage || !brainStage.knowsHost) return;
   // Keep the search results and the typed phrase while the panel stays open: redraw only on open
   // or after an action, not on the 5-second refresh.
-  brainStage.knowsHost.replaceChildren(node);
+  const host = brainStage.knowsHost;
+  const hadKeyboard = host.contains(document.activeElement);
+  host.replaceChildren(node);
+  if (hadKeyboard && !host.contains(document.activeElement)) host.focus({ preventScroll: true });
+}
+// Design brief 3.6: Esc closes the panel, from anywhere in it. In a box with words in it, Esc is for
+// the words first: the search box clears itself, and a topic phrase is kept, out of the box.
+function knowsKeydown(e) {
+  if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+  const box = e.target;
+  if (box.tagName === 'INPUT' && box.value) { if (box.type !== 'search') brainStage.knowsHost.focus({ preventScroll: true }); return; }
+  e.preventDefault();
+  knowsToggle(false);
 }
 function knowsRefresh() {
   if (!knowsOpen || knowsBusy || !brainStage || !brainStage.knowsHost) return;
@@ -2366,8 +2379,16 @@ function knowsRefresh() {
 }
 function knowsToggle(force) {
   if (!brainStage || !brainStage.knowsHost) return;
+  const host = brainStage.knowsHost;
+  const wasOpen = knowsOpen;
+  const hadKeyboard = host.contains(document.activeElement);
   knowsOpen = typeof force === 'boolean' ? force : !knowsOpen;
-  brainStage.knowsHost.hidden = !knowsOpen;
+  if (knowsOpen && !wasOpen) knowsOpener = document.activeElement;
+  host.hidden = !knowsOpen;
+  // The keyboard goes into the panel as it opens, so the next Tab is its Close button and not the
+  // stage behind it, and back to where it was as the panel closes.
+  if (knowsOpen && !wasOpen) { host.tabIndex = -1; host.onkeydown = knowsKeydown; host.focus({ preventScroll: true }); }
+  if (!knowsOpen && hadKeyboard && knowsOpener && knowsOpener.isConnected) knowsOpener.focus({ preventScroll: true });
   if (knowsOpen) knowsRefresh();
 }
 // S82: the control room's Topics list and dispatch log (V5), in its Logs view. The dispatch log is
