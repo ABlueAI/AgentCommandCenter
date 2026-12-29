@@ -265,27 +265,32 @@ function frontmatter(fields) {
   return lines.join('\n');
 }
 
-// basic-memory's category pattern (src/basic_memory/markdown/plugins.py at 51c2f26,
-// `_observation_category_match`): "[" a category without []() "]", a space, then the content.
-const OBSERVATION_RE = /^\s*[-*]\s+\[([^[\]()]+)\]\s+(.+)$/;
-
 // A "## " heading's name, as `/^##\s+(.+?)\s*$/` read it, in linear time (issue #1044): that
 // pattern took quadratic time on a heading with a long run of spaces before its last character.
 // Same answers on every line: the text after the spaces, trimmed at its end, and null when a line
 // break (which "." never matched) is left inside it. A heading of white space only gave the last
-// such character after the first one that "." can match, so that edge is kept too.
+// such character after the first one that "." can match, so that edge is kept too. Another level's
+// `head` (its "#" marks and spaces) is read the same way (issue #1052).
 const LINE_BREAK_RE = /[\n\r\u2028\u2029]/;
-function headingName(line) {
-  const head = /^##\s+/.exec(line);
+function headingName(line, head = /^##\s+/.exec(line)) {
   if (!head) return null;
   const rest = line.slice(head[0].length);
   if (rest !== '') {
     const name = rest.trimEnd();
     return LINE_BREAK_RE.test(name) ? null : name;
   }
-  const run = head[0].slice(2);
+  const run = head[0].replace(/^#+/, '');
   for (let i = run.length - 1; i >= 1; i--) if (!LINE_BREAK_RE.test(run[i])) return run[i];
   return null;
+}
+
+// A front-matter line's { key, value }, as /^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)$/ read it, or null, in
+// linear time (issue #1052). A line break left in the value never matched ".".
+function fieldLine(line) {
+  const head = /^([A-Za-z][A-Za-z0-9_-]*):\s*/.exec(line);
+  if (!head) return null;
+  const value = line.slice(head[0].length);
+  return LINE_BREAK_RE.test(value) ? null : { key: head[1], value };
 }
 
 function parseNote(text) {
@@ -294,11 +299,11 @@ function parseNote(text) {
   const fields = {};
   if (m) {
     for (const line of m[1].split('\n')) {
-      const kv = /^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)$/.exec(line);
+      const kv = fieldLine(line);
       if (!kv) continue;
-      let value = kv[2].trim();
+      let value = kv.value.trim();
       try { value = JSON.parse(value); } catch { /* a plain YAML scalar: keep the text */ }
-      fields[kv[1]] = value;
+      fields[kv.key] = value;
     }
   }
   const body = m ? src.slice(m[0].length) : src;
@@ -322,8 +327,9 @@ function parseNote(text) {
   return { fields, hasFrontmatter: Boolean(m), body, bullets, observations };
 }
 
-// Issue #1049: a bullet, as /^\s*[-*]\s+(.*)$/ read it, and an observation line, as OBSERVATION_RE
-// reads it, in linear time. Each pattern's backtracking \s+ before a "." run that must reach the
+// Issue #1049: a bullet, as /^\s*[-*]\s+(.*)$/ read it, and an observation line, as basic-memory's
+// category pattern reads it (src/basic_memory/markdown/plugins.py at 51c2f26,
+// `_observation_category_match`: /^\s*[-*]\s+\[([^[\]()]+)\]\s+(.+)$/), in linear time. Each pattern's backtracking \s+ before a "." run that must reach the
 // end took quadratic time on a long run of spaces followed by a line break that "." never matches
 // (parseNote splits on "\n", so "\r", U+2028 and U+2029 can be left inside a line). These give the
 // same answers as the patterns on every line (app/vault-bullet-linear.test.js compares them).
@@ -705,7 +711,7 @@ module.exports = {
   HANDOFF_DAYS, MISSING_LOOKBACK_DAYS, ROLLUP_MARK,
   isProject, projectFor, projectDir, tasksDir, memoryFile, decisionsFile, handoffFile,
   findSecrets, findSecretsInBuffer, isProtectedPath, stripComments, cleanLine, isDate, localDate, addDays, parsePrUrl, taskKey, isKey, notePath,
-  headingName, parseNote, renderNote, buildNoteData, prSummary, indexNotes, renderDecisions, renderHandoff,
+  headingName, fieldLine, parseNote, renderNote, buildNoteData, prSummary, indexNotes, renderDecisions, renderHandoff,
   renderMemory, missingNights, renderNightly, recall, queryTerms,
 };
 // Issue #1049: the two linear readers, for app/vault-bullet-linear.test.js.
