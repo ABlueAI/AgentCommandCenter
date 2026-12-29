@@ -559,7 +559,8 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
         const p = { onExit: (cb) => cb() };
         s.panes.set('pty1', p);
         // #815: a pane that printed, so the exit handler's "ended before it printed" line stays off.
-        runMain(mainExit, { p, claudeSessionId: null, paneHasPrinted: true });
+        // S80 part 2b: not a lane pane, so no write token to revoke (not under test here).
+        runMain(mainExit, { p, claudeSessionId: null, paneHasPrinted: true, laneWriter: null, laneAsker: null });
       } else {
         terms.delete('pty1');
         // PR #325 moved the close work into retirePtyPane, which pty-kill calls for a started pane.
@@ -567,6 +568,7 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
           ipcMain: { on: (_channel, cb) => cb(null, 'pty1') }, processTree: { killTree() {} },
           videoScoutRunIds: { remove() {} }, stopPaneSession() {}, sessionMemoryMod: { STOP_REASON },
           releaseAppsPane() {}, // S96: an apps pane's files go on close (not under test here)
+          composerApp: { closeLaneWriter: () => false, closeLaneAsker: () => false }, // S80 part 2b: a lane pane's write and ask tokens (not under test here)
           ipcSenderRefusal: () => false, refusePty() { throw new Error('the close was refused'); },
           startedPaneIds: new Set(['pty1']), pendingPaneIds: new Set(),
         });

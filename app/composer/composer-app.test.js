@@ -314,6 +314,192 @@ async function main() {
     assert(/paneCalls: \{ write: lanePaneCalls\.write, status: lanePaneCalls\.status, readReceipt: lanePaneCalls\.readReceipt \},/.test(fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8')), 'main.js passes exactly that shape');
   }
 
+  process.stdout.write('The write route starts and stops with the dispatch listener (S80 part 2b)\n');
+  {
+    const { spawn } = require('child_process');
+    const wh = require('./write-hook');
+    const runHook = (env) => new Promise((resolve) => {
+      const child = spawn(process.execPath, [path.join(__dirname, 'write-hook.js')], { env: { PATH: process.env.PATH, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+      let err = '';
+      child.stderr.on('data', (x) => { err += x; });
+      child.on('close', (code) => resolve({ code, err }));
+      child.stdin.end(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: 'a.js', content: '' } }));
+    });
+    const early = createComposerApp(rig().deps);
+    const e1 = early.openLaneWriter('pty7');
+    assert(e1.ok === false && e1.reason === 'write_route_not_listening', 'no write token before start()');
+    assert(early.closeLaneWriter('pty7') === false, 'and nothing to close');
+
+    const wr = rig();
+    const cw2 = createComposerApp(wr.deps);
+    assert((await cw2.start()).ok === true, 'start() opens both listeners');
+    const st = cw2.status();
+    assert(st.wiring.state === 'listening' && st.writes.state === 'listening' && st.writes.pipeName !== st.wiring.pipeName, 'status names both, on two different pipes');
+    const w = cw2.openLaneWriter('pty7');
+    assert(w.ok === true && w.env[wh.PIPE_ENV] === st.writes.pipeName && /^[0-9a-f]{64}$/.test(w.env[wh.REF_ENV]), 'a lane pane gets the write pipe\'s name and its own token');
+    const asked = await runHook(w.env);
+    assert(asked.code === 2 && /\[unknown_pane\]/.test(asked.err), 'the real hook reaches the core\'s onWorkerWrite, which refuses a pane no lane owns');
+    assert(!JSON.stringify(cw2.status()).includes(w.env[wh.REF_ENV]) && !wr.logs.some((l) => l.includes(w.env[wh.REF_ENV])), 'the token is in no status or log');
+    assert(cw2.closeLaneWriter('pty7') === true, 'the pane\'s token is revoked when it ends');
+    const after = await runHook(w.env);
+    assert(after.code === 2 && /\[write_route_closed\]/.test(after.err), 'and its hook is then refused before the core');
+    await cw2.stop();
+    assert(cw2.status().wiring.state === 'stopped' && cw2.status().writes.state === 'stopped', 'stop() stops both');
+
+    // Test review run 1 on #917 (pr-test-analyzer, MEDIUM): a worker's absolute Windows path goes
+    // through the real hook, the real route and the real core, with worktreeOf from a real
+    // lane-pane-calls.js as main.js passes it, and becomes a path inside the lane's worktree.
+    {
+      const { createLanePaneCalls } = require('./lane-pane-calls');
+      const WT = 'C:\\Users\\blue\\mako\\worktrees\\a1b2c3';
+      const lpc = createLanePaneCalls({ writeDirect: () => ({ ok: true }), viewFor: () => null });
+      const ab = rig({
+        paneCalls: { write: lpc.write, status: lpc.status, lastMessage: () => undefined },
+        worktreeOf: (paneId) => lpc.worktreeOf(paneId),
+        launch: async (req) => { lpc.noteLanePane('pty9', req, { worktree: WT }); return { ok: true, pane_id: 'pty9' }; },
+      });
+      const ca2 = createComposerApp(ab.deps);
+      assert((await ca2.start()).ok === true, 'a Composer with a lane pane\'s worktree starts');
+      const pr = await ca2.core().handle('c1', 'propose_plan', { task_id: 'task-w', title: 'A task', repo: 'AgentCommandCenter',
+        lanes: [{ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build',
+          files: ['src/a.js'], check: 'tests pass', tier: 1, context: 'the brief' }] });
+      assert(pr && pr.ok, `the plan is proposed (${JSON.stringify(pr && pr.refusal)})`);
+      const sp = pr && pr.ok ? await ca2.core().handle('c1', 'start_pane', { plan_id: pr.ok.plan_id, lane_id: 'l1' }) : null;
+      assert(sp && sp.ok, `the lane starts in pane pty9 (${JSON.stringify(sp && sp.refusal)})`);
+      const lw = ca2.openLaneWriter('pty9');
+      assert(lw.ok === true, 'the lane pane gets its write token');
+      const hook = (file) => new Promise((resolve) => {
+        const child = spawn(process.execPath, [path.join(__dirname, 'write-hook.js')], { env: { PATH: process.env.PATH, ...lw.env }, stdio: ['pipe', 'pipe', 'pipe'] });
+        let err = '';
+        child.stderr.on('data', (x) => { err += x; });
+        child.on('close', (code) => resolve({ code, err }));
+        child.stdin.end(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: file, content: '' } }));
+      });
+      const inside = await hook(`${WT}\\src\\a.js`);
+      assert(inside.code === 0, `an absolute path inside the worktree, to a declared file, is allowed (${inside.code} ${inside.err.trim()})`);
+      const escape = await hook(`${WT}\\..\\other\\src\\a.js`);
+      assert(escape.code === 2 && /\[write_outside_lane\]/.test(escape.err), 'a ".." escape out of the worktree is refused');
+      await ca2.stop();
+
+      const ab2 = rig({
+        paneCalls: { write: lpc.write, status: lpc.status, lastMessage: () => undefined },
+        worktreeOf: (paneId) => lpc.worktreeOf(paneId),
+        launch: async (req) => { lpc.noteLanePane('pty10', req, { worktree: WT }); return { ok: true, pane_id: 'pty10' }; },
+      });
+      const ca3 = createComposerApp(ab2.deps);
+      await ca3.start();
+      const pr3 = await ca3.core().handle('c1', 'propose_plan', { task_id: 'task-x', title: 'A task', repo: 'AgentCommandCenter',
+        lanes: [{ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build',
+          files: ['src/a.js'], check: 'tests pass', tier: 1, context: 'the brief' }] });
+      await ca3.core().handle('c1', 'start_pane', { plan_id: pr3.ok.plan_id, lane_id: 'l1' });
+      const lw3 = ca3.openLaneWriter('pty10');
+      lw.env = lw3.env;
+      const outside = await hook('C:\\Users\\blue\\elsewhere\\src\\a.js');
+      assert(outside.code === 2 && /\[write_outside_lane\]/.test(outside.err), 'an absolute path outside the worktree is refused');
+      await ca3.stop();
+    }
+
+    // A write route that can't open: the dispatch listener is stopped again and start() refuses.
+    let servers = 0;
+    const halfNet = {
+      ...net,
+      createServer: (...args) => {
+        servers += 1;
+        if (servers === 1) return net.createServer(...args);
+        const { EventEmitter } = require('events');
+        const srv = new EventEmitter();
+        srv.listen = () => { setImmediate(() => srv.emit('error', Object.assign(new Error('denied'), { code: 'EACCES' }))); return srv; };
+        srv.close = (cb) => { if (cb) cb(); return srv; };
+        return srv;
+      },
+    };
+    const hr = rig({ net: halfNet });
+    const ch = createComposerApp(hr.deps);
+    const hs = await ch.start();
+    assert(hs.ok === false && hs.reason === 'write_route_not_listening' && /EACCES/.test(hs.detail), 'start() refuses with the write route\'s reason');
+    assert(ch.status().wiring.state === 'stopped' && ch.watchStatus() === 'off', 'the dispatch listener is stopped again, and no watch runs');
+    assert(ch.openPane('composer-1').ok === false && ch.openLaneWriter('pty7').ok === false, 'so neither a Composer pane nor a lane pane gets a token');
+    assert(hr.logs.some((l) => /dispatch listener is stopped again: the write route's listener did not open/.test(l)), 'Logs say why');
+    await ch.stop();
+  }
+
+  process.stdout.write('The workers\' ask listener starts and stops with the other two (S80 part 2b, step 4)\n');
+  {
+    const aw = require('./ask-wiring');
+    const { SERVER_NAME: WORKER_SERVER } = require('./worker-server');
+    const early = createComposerApp(rig().deps);
+    const e1 = early.openLaneAsker('pty8');
+    assert(e1.ok === false && e1.reason === 'ask_not_listening', 'no worker token before start()');
+    assert(early.closeLaneAsker('pty8') === false, 'and nothing to close');
+    assert(throws(() => early.workerMcpConfig({ nodePath: NODE, shimPath: SHIM })), 'no worker --mcp-config before start()');
+    assert(early.answerQuestion('q-1', 'yes').ok === false, 'an answer before start() is refused, not thrown');
+
+    const events = [];
+    const ar = rig({ onEvent: (e) => events.push(e) });
+    const ca = createComposerApp(ar.deps);
+    assert((await ca.start()).ok === true, 'start() opens all three listeners');
+    const st = ca.status();
+    const pipes = new Set([st.wiring.pipeName, st.writes.pipeName, st.asks.pipeName]);
+    assert(st.asks.state === 'listening' && pipes.size === 3, 'status names the ask listener, on a third pipe of its own');
+    const cfg = ca.workerMcpConfig({ nodePath: NODE, shimPath: SHIM });
+    const srv = cfg.mcpServers[WORKER_SERVER];
+    assert(srv && srv.env.MAKO_DISPATCH_PIPE === st.asks.pipeName && srv.env.MAKO_DISPATCH_TOKEN === '${' + aw.ASK_PANE_REF_ENV + '}', 'the lane\'s --mcp-config names the ask pipe and only the pane\'s variable');
+    const o = ca.openLaneAsker('pty8');
+    assert(o.ok === true && Object.keys(o.env).join() === aw.ASK_PANE_REF_ENV && /^[0-9a-f]{64}$/.test(o.env[aw.ASK_PANE_REF_ENV]), 'a lane pane gets its own worker token, under the one pane-side name');
+
+    // The worker asks through the real shim, as Claude Code would start it from the config.
+    const env = { PATH: process.env.PATH || '' };
+    for (const [k, v] of Object.entries(srv.env)) env[k] = v.replace(/\$\{([A-Z_]+)\}/g, (_, n) => (o.env[n] || ''));
+    const client = new Client({ name: 'composer-app-ask', version: '1' });
+    await withTimeout(client.connect(new StdioClientTransport({ command: process.execPath, args: srv.args, env, stderr: 'pipe' })), 8000, 'connect');
+    const tools = await withTimeout(client.listTools(), 8000, 'listTools');
+    assert(tools.tools.map((t) => t.name).join() === 'ask', 'the worker sees one tool, ask');
+    const call = client.callTool({ name: 'ask', arguments: { question: 'Keep the old flag?', options: ['keep', 'drop'] } });
+    for (let i = 0; i < 150 && !events.some((e) => e.type === 'worker_question'); i++) await new Promise((r) => setTimeout(r, 20));
+    const q = events.find((e) => e.type === 'worker_question');
+    assert(q && q.pane_id === 'pty8' && q.question === 'Keep the old flag?', 'the question reaches Blue\'s card through onEvent, for the pane the token names');
+    assert(ca.answerQuestion(q.question_id, 'maybe').ok === false, 'an answer that is not one of its buttons is refused');
+    const ans = ca.answerQuestion(q.question_id, 'keep');
+    assert(ans.ok === true && ans.delivered === true, 'Blue\'s answer is delivered');
+    const res = await withTimeout(call, 8000, 'ask');
+    assert(res.structuredContent && res.structuredContent.answered === true && res.structuredContent.answer === 'keep', 'and the worker gets it');
+    assert(!JSON.stringify(ca.status()).includes(o.env[aw.ASK_PANE_REF_ENV]) && !ar.logs.some((l) => l.includes(o.env[aw.ASK_PANE_REF_ENV])), 'the token is in no status or log');
+
+    // Closing the pane revokes the token, ends the connection and closes a question still open.
+    const call2 = client.callTool({ name: 'ask', arguments: { question: 'Still there?' } }).then((r) => r, (e) => ({ err: e }));
+    for (let i = 0; i < 150 && events.filter((e) => e.type === 'worker_question').length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+    assert(ca.closeLaneAsker('pty8') === true, 'the pane\'s token is revoked when it ends');
+    const r2 = await withTimeout(call2, 8000, 'ask after close');
+    assert(r2.err || (r2.structuredContent && r2.structuredContent.answered === false), 'its open question ends unanswered');
+    assert(events.some((e) => e.type === 'question_expired' && e.pane_id === 'pty8'), 'and Blue\'s card says so');
+    try { await client.close(); } catch { /* the pipe may have ended it */ }
+    await ca.stop();
+    assert(ca.status().asks.state === 'stopped' && ca.status().writes.state === 'stopped' && ca.status().wiring.state === 'stopped', 'stop() stops all three');
+
+    // An ask listener that can't open: the other two are stopped again and start() refuses.
+    let servers = 0;
+    const thirdNet = {
+      ...net,
+      createServer: (...args) => {
+        servers += 1;
+        if (servers <= 2) return net.createServer(...args);
+        const { EventEmitter } = require('events');
+        const srv2 = new EventEmitter();
+        srv2.listen = () => { setImmediate(() => srv2.emit('error', Object.assign(new Error('denied'), { code: 'EACCES' }))); return srv2; };
+        srv2.close = (cb) => { if (cb) cb(); return srv2; };
+        return srv2;
+      },
+    };
+    const tr = rig({ net: thirdNet });
+    const ct = createComposerApp(tr.deps);
+    const ts = await ct.start();
+    assert(ts.ok === false && ts.reason === 'ask_not_listening' && /EACCES/.test(ts.detail), 'start() refuses with the ask listener\'s reason');
+    assert(ct.status().wiring.state === 'stopped' && ct.status().writes.state === 'stopped' && ct.watchStatus() === 'off', 'the dispatch listener and the write route are stopped again, and no watch runs');
+    assert(ct.openPane('composer-1').ok === false && ct.openLaneWriter('pty8').ok === false && ct.openLaneAsker('pty8').ok === false, 'so no pane gets a token of any kind');
+    assert(tr.logs.some((l) => /stopped again: the workers' ask listener did not open/.test(l)), 'Logs say why');
+    await ct.stop();
+  }
+
   process.stdout.write('The file\n');
   const src = fs.readFileSync(path.join(__dirname, 'composer-app.js'), 'utf8');
   assert(!/require\(\s*['"](?:node:)?net['"]\s*\)/.test(src), 'composer-app.js loads no network module (net is injected)');

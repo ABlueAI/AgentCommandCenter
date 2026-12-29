@@ -27,6 +27,8 @@ function main() {
   delete process.env.MAKO_DISPATCH_TOKEN;
   // S80: the pane's own copy, which the --mcp-config expands into MAKO_DISPATCH_TOKEN (composer-wiring.js).
   delete process.env.MAKO_DISPATCH_PANE_REF;
+  // S80 part 2b: a lane worker's copy, which its --mcp-config expands the same way (ask-wiring.js).
+  delete process.env.MAKO_ASK_PANE_REF;
   if (!isPipeName(pipeName)) fail('MAKO_DISPATCH_PIPE is missing or not a Mako dispatch pipe');
   if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) fail('MAKO_DISPATCH_TOKEN is missing or malformed');
   const socket = net.connect(pipeName);

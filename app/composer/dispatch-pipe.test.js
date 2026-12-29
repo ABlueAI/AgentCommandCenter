@@ -264,6 +264,47 @@ async function main() {
     await pipe.stop();
   }
 
+  // S80 part 2b (Codex's P2 on f527ac2): the write route's per-write hooks may overlap within one
+  // lane, so its pipe lets one caller hold a few connections; the Composer's pipe keeps one.
+  process.stdout.write('A few connections per caller (maxPerCaller)\n');
+  for (const bad of [0, 9, 1.5, '2']) {
+    let t = null;
+    try { createDispatchPipe({ net, pipeName, tokens: createTokenRegistry(), serve: () => null, log: () => {}, maxPerCaller: bad }); } catch (e) { t = e; }
+    assert(t && /maxPerCaller/.test(t.message), `maxPerCaller ${JSON.stringify(bad)} is refused at creation`);
+  }
+  const suffix2 = crypto.randomBytes(8).toString('hex');
+  const pipeName2 = process.platform === 'win32' ? buildPipeName(suffix2, { platform: 'win32' }) : buildPipeName(suffix2, { platform: 'linux', socketDir: dir });
+  const core2 = fakeCore();
+  let pipe2 = null;
+  const tokens2 = createTokenRegistry({ onRevoke: (id) => pipe2 && pipe2.dropCaller(id) });
+  const logs2 = [];
+  pipe2 = createDispatchPipe({ net, pipeName: pipeName2, tokens: tokens2, serve: (id) => createDispatchMcpServer(core2, id), log: (l) => logs2.push(l), handshakeMs: 500, maxPerCaller: 2 });
+  assert((await pipe2.start()).ok === true, 'a listener with maxPerCaller 2 starts');
+  const tC = tokens2.mint({ caller_id: 'composer-a' });
+  const opened = [];
+  try {
+    const c1 = shimClient({ MAKO_DISPATCH_PIPE: pipeName2, MAKO_DISPATCH_TOKEN: tC });
+    const c2 = shimClient({ MAKO_DISPATCH_PIPE: pipeName2, MAKO_DISPATCH_TOKEN: tC });
+    opened.push(c1, c2);
+    await withTimeout(Promise.all([c1.client.connect(c1.transport), c2.client.connect(c2.transport)]), 8000, 'connect two of one caller');
+    const both = await Promise.all([c1, c2].map((c) => c.client.callTool({ name: 'read_status', arguments: { pane_id: 'pane-of-composer-a' } })));
+    assert(both.every((r) => !r.isError && r.structuredContent.state === 'working'), 'two live connections of one caller are both served at once');
+    const c3 = shimClient({ MAKO_DISPATCH_PIPE: pipeName2, MAKO_DISPATCH_TOKEN: tC });
+    opened.push(c3);
+    let c3Failed = false;
+    try { await withTimeout(c3.client.connect(c3.transport), 4000, 'connect a third'); } catch { c3Failed = true; }
+    assert(c3Failed && logs2.some((l) => /already has 2 live connections/.test(l)), 'a third live connection of that caller gets no server, and the log says why');
+    const ended = [c1, c2].map((c) => new Promise((r) => { c.transport.onclose = () => r(true); }));
+    tokens2.revoke(tC);
+    const allEnded = await withTimeout(Promise.all(ended).then(() => true), 4000, 'revoke ends both').catch(() => false);
+    assert(allEnded, 'revoking the caller\'s token ends every one of its live connections');
+    await new Promise((r) => setTimeout(r, 100));
+    assert(pipe2.counters().live === 0, 'every slot is released once they end');
+  } finally {
+    for (const c of opened) await c.transport.close().catch(() => {});
+    await pipe2.stop();
+  }
+
   process.stdout.write(`\ncomposer-dispatch-pipe: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);
   process.exit(0);
