@@ -337,8 +337,15 @@ input:focus { outline: none; border-color: var(--accent); }
 .role-badge[data-role="source-scout"]   { color: #22B8CF; border-color: #22B8CF66; background: #22B8CF1a; }
 .role-badge[data-role="operator"]       { color: #9775FA; border-color: #9775FA66; background: #9775FA1a; }
 .role-badge[data-role="video-scout"]    { color: #E64980; border-color: #E6498066; background: #E649801a; }
-.role-choices { flex-wrap: wrap; }
-.role-choices .choice { font-size: 12px; padding: 8px 6px; flex: 1 1 30%; }
+/* S100 (c): one plain line per role. */
+.agent-choices.role-choices { flex-direction: column; gap: 2px; }
+.role-choices .choice { flex: none; justify-content: flex-start; gap: 10px; font-size: 12.5px; padding: 4px 10px; text-align: left; }
+.role-choices .role-name { flex: 0 0 108px; font-weight: 600; }
+.role-choices .role-line { color: var(--muted); }
+.role-choices .choice.active .role-line { color: var(--text); }
+/* The buttons stay in sight when the window is taller than Mako's. */
+#modal .modal-actions { position: sticky; bottom: -22px; margin-top: 4px; padding: 8px 0; background: var(--panel); }
+.modal-actions .modal-enter { margin-right: auto; align-self: center; }
 .modal-opt { margin-top: 4px; }
 /* S47 piece 1: the crew picker row in the New Agent dialog. */
 .crew-pick { display: flex; gap: 8px; align-items: center; }

@@ -16,6 +16,7 @@ each piece does, and the signals it reads:
 | Pane header tags | The branch, and for Claude panes the authority it started at (read-only for fenced roles) | the worktree list, the launch | `app/renderer/pane-header.js` |
 | Right panel | In the three-tab layout, on a window at least 1280 px wide (hidden below, so the panes keep the room): S66's In-focus card for the selected pane; Open pane, Terminal and Interrupt (one Esc) are wired, the rest stay disabled with their reason | pane status | `app/renderer/control-focus.js` |
 | Cheat sheet | The "?" button and a palette command list S66's one shortcut list; spoken phrases come with the Composer; sensitive phrases never appear | `SHORTCUTS` in `shell-nav.js` | `app/renderer/cheat-sheet.js` |
+| New Agent window (S100, part c) | One plain line per role. Enter starts the agent, as a click on Create & Launch does; it is left alone in the notes box, on a dropdown and on any other button, and a held Enter starts nothing | the window's own controls | `createNewAgentKeys` in `app/renderer/app.js` |
 
 Builder's reading of the signals (no Blue decision behind them):
 

@@ -344,15 +344,15 @@
       </div>
       <label>Role</label>
       <div class="agent-choices role-choices">
-        <button class="choice active" data-role="builder">🔨 Builder</button>
-        <button class="choice" data-role="reviewer">🔎 Reviewer</button>
-        <button class="choice" data-role="codebase-scout">🧭 Codebase</button>
-        <button class="choice" data-role="web-scout">🌐 Web Scout</button>
-        <button class="choice" data-role="source-scout">🔍 Source</button>
-        <button class="choice" data-role="operator">📣 Operator</button>
-        <button class="choice" data-role="video-scout">🎥 Video</button>
-        <button class="choice" data-role="page-reader">📄 Page</button>
-        <button class="choice" data-role="plain">▶ Plain</button>
+        <button class="choice active" data-role="builder"><span class="role-name">Builder</span><span class="role-line">Writes code in its own copy of the project and opens a pull request.</span></button>
+        <button class="choice" data-role="reviewer"><span class="role-name">Reviewer</span><span class="role-line">Reads a change and lists what is wrong with it. Never edits.</span></button>
+        <button class="choice" data-role="codebase-scout"><span class="role-name">Codebase Scout</span><span class="role-line">Finds and explains things in this project's code. Never edits.</span></button>
+        <button class="choice" data-role="web-scout"><span class="role-name">Web Scout</span><span class="role-line">Searches the web on a topic and writes a report.</span></button>
+        <button class="choice" data-role="source-scout"><span class="role-name">Source Scout</span><span class="role-line">Finds open-source projects and docs to use before you build.</span></button>
+        <button class="choice" data-role="operator"><span class="role-name">Operator</span><span class="role-line">Does marketing work and saves the results in its own folder.</span></button>
+        <button class="choice" data-role="video-scout"><span class="role-name">Video Scout</span><span class="role-line">Goes through a video from its link and writes a report.</span></button>
+        <button class="choice" data-role="page-reader"><span class="role-name">Page Reader</span><span class="role-line">Reads one web page from its link and writes a report.</span></button>
+        <button class="choice" data-role="plain"><span class="role-name">Plain</span><span class="role-line">Claude, Codex or Gemini with no role, in its own copy of the project.</span></button>
       </div>
       <div id="builderOpts" class="modal-opt">
         <label class="check"><input type="checkbox" id="hardTask" /> Hard task — launch on Opus (xhigh effort)</label>
@@ -439,6 +439,7 @@
         <p id="crewHint" class="muted small"></p>
       </div>
       <div class="modal-actions">
+        <span class="muted small modal-enter">Enter starts the agent</span>
         <button id="modalCancel" class="ghost">Cancel</button>
         <button id="modalCreate" class="action accent">Create &amp; Launch</button>
       </div>
