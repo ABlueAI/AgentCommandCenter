@@ -8,10 +8,11 @@
 // mode below, which reads the pane's keys itself).
 // It reads nothing else and talks to no network. Only the scenarios put it on PATH.
 //
-// Two more behaviours, for S18's card-answer check (app/e2e/brain-card-answer.js):
+// Two more behaviours, for S18's card-answer check (app/e2e/brain-card-answer.js) and, through
+// away-stub.js, the minimized-window check (app/e2e/minimized.js):
 //   * `claude --version` prints a made-up Claude Code version line and exits, without logging, so
 //     pane status's version probe (app/pane-status/pane-status-version.js) can pass in a scenario
-//     that sets pane status up. No other scenario sets it up, so no other scenario probes.
+//     that sets pane status up. No scenario but those two sets it up, so no other probes.
 //   * Question mode, only when the scenario wrote `<log>.menu.json` ({ question, options }): the stub
 //     draws a numbered menu as Claude Code does ("❯ 1. ..."), then runs the Notification hook that
 //     pane status installed in the profile's ~/.claude/settings.json, as Claude Code runs a hook when

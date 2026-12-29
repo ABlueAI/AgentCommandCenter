@@ -6,7 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { SCENARIOS, PLANTED, WANT, WANT_WINDOWS, readReport, plantedProblem } = require('./e2e/minimized.js');
+const { SCENARIOS, PLANTED, WANT, WANT_WINDOWS, readReport, plantedProblem, missingChecks } = require('./e2e/minimized.js');
 
 let passed = 0;
 let failed = 0;
@@ -26,6 +26,9 @@ const run = (bad) => WANT.map((id) => ({ id, ok: !bad.includes(id) }));
 check('the planted run is right when exactly the named check fails', plantedProblem(run(PLANTED)) === null);
 check('a planted fault nobody noticed is said', plantedProblem(run([])) === 'failed: nothing; should fail: behind');
 check('and so is any other failure', plantedProblem(run(['slowed', 'behind'])) === 'failed: slowed, behind; should fail: behind');
+const all = [...WANT, ...WANT_WINDOWS].map((id) => ({ id }));
+check('a run that made every check misses none, and off Windows it needs fewer', !missingChecks(all, true).length && !missingChecks(all.slice(0, WANT.length), false).length);
+check('one that ended early, or left out the notification, does', missingChecks(all.filter((c) => c.id !== 'back'), false).join() === 'back' && missingChecks(all.filter((c) => c.id !== 'toast'), true).join() === 'toast');
 check('there is one real run and one planted run', SCENARIOS.map((s) => s.id).join() === 'minimized,minimized-planted');
 
 const driver = fs.readFileSync(path.join(__dirname, 'e2e', 'minimized-driver.js'), 'utf8');
@@ -37,4 +40,4 @@ check('CI runs it on every pull request, on Windows, both runs', /^ {2}pull_requ
 check('no step may fail quietly, and it can only read', !/continue-on-error|secrets\./.test(yml) && /^permissions:\r?\n {2}contents: read\r?$/m.test(yml));
 
 process.stdout.write(`\ne2e-minimized: ${passed} passed, ${failed} failed\n`);
-if (failed || passed !== 10) process.exit(1);
+if (failed || passed !== 12) process.exit(1);

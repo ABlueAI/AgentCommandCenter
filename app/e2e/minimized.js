@@ -21,10 +21,10 @@ const { runScenario, verdict, oneLine, PRELOAD } = require('./cut-checks.js');
 
 const APP_DIR = path.resolve(__dirname, '..');
 const DRIVER = path.join(__dirname, 'minimized-driver.js');
-const RUN_MS = 235000; // under cut-checks.js's 240 seconds, so its report is still read
+const RUN_MS = 210000; // leaves cut-checks.js's 240 seconds room for the set-up, so the report is still read
 const PLANTED = Object.freeze(['behind']);
 // Every check a run must have made, so one that ends early can't pass.
-const WANT = Object.freeze(['before', 'hidden', 'slowed', 'minute', 'behind', 'back', 'bounded']);
+const WANT = Object.freeze(['before', 'awake', 'hidden', 'slowed', 'minute', 'behind', 'flowing', 'back', 'kept', 'bounded']);
 const WANT_WINDOWS = Object.freeze(['dot', 'toast', 'still', 'card']);
 
 /** The driver's report from Mako's output: { checks, notes, done }. A line that can't be read throws. */
@@ -37,6 +37,11 @@ function readReport(out) {
 function plantedProblem(checks) {
   const failed = checks.filter((c) => !c.ok).map((c) => c.id);
   return failed.join() === PLANTED.join() ? null : `failed: ${failed.join(', ') || 'nothing'}; should fail: ${PLANTED.join(', ')}`;
+}
+
+/** The checks a real run should have made and didn't. */
+function missingChecks(checks, isWindows) {
+  return [...WANT, ...(isWindows ? WANT_WINDOWS : [])].filter((id) => !checks.some((c) => c.id === id));
 }
 
 function environment(ctx, planted, picture) {
@@ -63,19 +68,25 @@ function installStub(ctx) {
   }
 }
 
-/** Starts Mako with the driver in it and waits for it to end: { out, ended, code }. */
+/** Starts Mako with the driver in it and waits for it to end: { out, err, ended, code }. */
 function runMako(env) {
   return new Promise((resolve, reject) => {
     const args = ['-r', PRELOAD, '-r', DRIVER, APP_DIR];
     if (process.platform === 'linux') args.unshift('--no-sandbox');
     const child = helpers.spawn(require('electron'), args, { cwd: APP_DIR, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const stop = () => child.kill();
+    process.on('exit', stop); // never leaves this Mako behind
     let out = '';
+    let err = '';
     let ended = true;
-    child.stdout.on('data', (b) => { out += b; });
-    child.stderr.on('data', (b) => { out += b; });
-    const timer = setTimeout(() => { ended = false; child.kill(); }, RUN_MS);
-    child.on('error', (e) => { clearTimeout(timer); reject(e); });
-    child.on('exit', (code) => { clearTimeout(timer); resolve({ out, ended, code }); });
+    child.stdout.setEncoding('utf8').on('data', (s) => { out += s; });
+    child.stderr.setEncoding('utf8').on('data', (s) => { err += s; });
+    const timer = setTimeout(() => { ended = false; stop(); }, RUN_MS);
+    const finish = (code) => { clearTimeout(timer); process.off('exit', stop); resolve({ out, err, ended, code }); };
+    child.on('error', (e) => { clearTimeout(timer); process.off('exit', stop); reject(e); });
+    // `close` comes once all output is read; a program left behind may hold it open, so not for ever.
+    child.on('close', finish);
+    child.on('exit', (code) => { setTimeout(finish, 5000, code).unref(); });
   });
 }
 
@@ -93,8 +104,11 @@ function scenario(planted) {
       for (const task of ['asks', 'works']) ctx.agentWorktree(repo, task);
       const dir = ctx.opts.artifactsDir;
       if (dir) fs.mkdirSync(dir, { recursive: true });
-      const { out, ended, code } = await runMako(environment(ctx, planted, dir && path.join(dir, `${this.id}.png`)));
-      const { checks, notes, done } = readReport(out);
+      const { out, err, ended, code } = await runMako(environment(ctx, planted, dir && path.join(dir, `${this.id}.png`)));
+      const tail = () => process.stdout.write([out, err].flatMap((t) => t.split(/\r?\n/).slice(-30)).map((l) => `        ${l.slice(0, 300)}\n`).join(''));
+      let report;
+      try { report = readReport(out); } catch (e) { tail(); throw e; }
+      const { checks, notes, done } = report;
       for (const n of notes) process.stdout.write(`    . ${n}\n`);
       if (planted) {
         for (const c of checks) process.stdout.write(`    . ${c.ok ? 'holds' : 'fails'}: ${c.label}${c.ok ? '' : ` (${c.detail})`}\n`);
@@ -102,12 +116,11 @@ function scenario(planted) {
         ctx.check('exactly the check the planted fault should trip failed', wrong === null, wrong);
       } else {
         for (const c of checks) ctx.check(c.label, c.ok, c.detail);
-        const missing = [...WANT, ...(ctx.isWindows ? WANT_WINDOWS : [])].filter((id) => !checks.some((c) => c.id === id));
+        const missing = missingChecks(checks, ctx.isWindows);
         ctx.check('every check was made', missing.length === 0, missing.join(', '));
       }
-      if (!ctx.check('Mako then closed by itself', done && ended && code === 0, `report ended: ${done}, closed in time: ${ended}, exit code ${code}`)) {
-        process.stdout.write(out.split(/\r?\n/).slice(-30).map((l) => `        ${l.slice(0, 300)}\n`).join(''));
-      }
+      ctx.check('Mako then closed by itself', done && ended && code === 0, `report ended: ${done}, closed in time: ${ended}, exit code ${code}`);
+      if (ctx.checks.some((c) => !c.ok)) tail();
     },
   };
 }
@@ -139,4 +152,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { SCENARIOS, PLANTED, WANT, WANT_WINDOWS, readReport, plantedProblem };
+module.exports = { SCENARIOS, PLANTED, WANT, WANT_WINDOWS, readReport, plantedProblem, missingChecks };
