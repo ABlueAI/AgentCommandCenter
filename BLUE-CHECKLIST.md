@@ -2024,7 +2024,18 @@ Step 93 comes from PR #334 (issue #273). Step numbers 86, 87 and 90 to 92 belong
 
 Step 94 comes from PR #330 (issues #259 and #264). Step numbers 86, 87 and 90 to 92 belong to open PRs.
 
-- [ ] **94. Check role launches on Windows BEFORE merging PR #330.** **About 15 minutes**, on the
+- **94. ~~Check role launches on Windows BEFORE merging PR #330.~~ Replaced by an automatic test.**
+  *Closed 2026-12-28 by the PR that added `app/e2e/real-claude-roles.js`. This changes what you chose on
+  2026-12-01 ("Keep, 6 checks cut the rest", D-095, which kept this step). It is the builder's reading
+  of your later words of 2026-12-27, "I want any test that can be automated to be automated through
+  VM/ sandbox or any other option available." (relayed; open PR #1088 records them), which don't name
+  this step. PR #330 merged on 2026-12-04. On every PR a real Claude Code on GitHub's Windows machine
+  is started with Mako's own launch line: Web Scout is refused outside its folder and can write inside
+  it, and Builder and Reviewer have the synced roles' tools although the repository has its own. The
+  new worktree is made by the crew check in `app/e2e/screen-fixes.js`: through the New agent dialog's
+  crew button, with a Builder pane, not a Reviewer, and a stand-in for Claude Code. Not covered:
+  the Claude Code version on your PC. Not a passed PC check: no agent asks Blue for it.* Was: **about
+  15 minutes**, on the
   next Tuesday or Friday PC-check evening. This one comes before the merge: PR #330 changes how
   every role pane gets its definition and its fence, and only a real Claude Code pane shows that it
   works.
