@@ -217,7 +217,7 @@ test('main.js wires it: one host, one pane, started with Mako, stopped before qu
   assert.equal((main.match(/createComposerPane\(\{/g) || []).length, 1);
   // Started with Mako, right after the window; during a profile lock wait (Mako start-up fix (1)),
   // the wait starts it once the event log is open, after startSessionMemoryOwner.
-  assert.match(main, /createWindow\(\);\n(?:\s*\/\/[^\n]*\n){1,3}\s*if \(!sessionMemoryLeaseWait\) composerPane\.start\(\);/);
+  assert.match(main, /createWindow\(\);\n(?:\s*\/\/[^\n]*\n)\s*win\.webContents\.once\('did-finish-load', \(\) => \{\n\s*claudeVideoLeftovers\.(?:[^\n]*\n){3}\s*\}\);\n(?:\s*\/\/[^\n]*\n){1,3}\s*if \(!sessionMemoryLeaseWait\) composerPane\.start\(\);/);
   assert.match(main, /startSessionMemoryOwner\(\);\n\s*composerPane\.start\(\);/);
   assert.match(main, /app\.on\('before-quit', \(\) => \{ composerPane\.stop\(\); \}\);/);
   assert.match(main, /killTree: \(child, isAlive\) => processTree\.killTree\(child\.pid, \(\) => \{\n\s*if \(!isAlive\(\)\) return;\n\s*try \{ child\.kill\(\); \}/, 'endPane follows the tree kill with the pane\'s own kill, only while it is alive');
