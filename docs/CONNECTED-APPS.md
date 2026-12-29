@@ -131,14 +131,18 @@ allows sending, so it has its own test, `app/connector-gmail.test.js`:
 | `serverName` | `claude.ai Gmail` (the hook input's `mcp_server.name`) |
 | `source` | `claudeai` |
 | `toolPrefix` | `mcp__claude_ai_Gmail__` |
-| `readTools` | `search_threads`, `get_thread`, `list_drafts`, `list_labels` |
+| `readTools` | `search_threads`, `get_thread`, `get_message`, `list_drafts`, `list_labels` |
 | `draftTools` | `create_draft` |
 | `argRules` | none |
 | `recipientTools` | `create_draft`: `to`, `cc` and `bcc` are checked; `subject` and `body` are its only other arguments (below) |
-| never allowed | `label_message`, `label_thread`, `unlabel_message`, `unlabel_thread`, and every tool not listed above, any send, reply, forward, update or delete tool included |
+| never allowed (`neverTools`) | `send_message`, `reply`, `forward`, `update_draft`, `get_draft`, `list_filters`, `label_message`, `label_thread`, `unlabel_message`, `unlabel_thread`, `update_message_labels`, `apply_sensitive_message_label`, `apply_sensitive_thread_label`, `trash_message`, `trash_thread`, `untrash_message`, `untrash_thread`, `mark_message_spam`, `mark_thread_spam`, `unmark_message_spam`, `unmark_thread_spam`, `create_label`, `update_label`, `create_filter`; and every tool not listed above |
 
-- **No send tool.** Google's public tool list for its Gmail MCP server names none; a send, reply,
-  forward, update or delete tool it adds later isn't on the list, so the guard refuses it.
+- **Send tools: Google has them, Mako refuses them.** Google's Gmail MCP server lists
+  `send_message`, `reply` and `forward` (its answer to `tools/list`, read on 2026-12-27). Mako
+  refuses all three, and every other tool not in `readTools` or `draftTools`, twice: the guard
+  allows only listed tools, and `neverTools`, which names every other tool on Google's list, becomes
+  the pane's deny rules. A tool Google adds later isn't on the allow list, so the guard refuses it.
+- **`get_message`** opens one message by its id to read it. It changes nothing.
 - **Recipients.** `create_draft` is the only allowed tool, of any app, that names a recipient. The
   guard reads `to`, `cc` and `bcc` from its own fixed copy of this rule, never from the pane list:
   each may be left out, or be one address or a list of them; each address must be a plain one
@@ -147,15 +151,21 @@ allows sending, so it has its own test, `app/connector-gmail.test.js`:
   raw message, a `To` key) could name a recipient the check never reads, so it is refused by name.
   A subject must be one plain line of text (no line break or other control character, which could
   start a header line with a hidden recipient), and a body must be text.
-  Anything else is refused. An allowed draft's answer, which Claude Code shows in the pane, names
-  every recipient ("Draft allowed (to: …, cc: …). It stays in your Gmail drafts until you send it
-  yourself."), and its log line carries them in a `recipients` field. A draft's body is never
+  Anything else is refused. An allowed draft shows Blue every recipient in the pane itself, as
+  the hook's `systemMessage`, which Claude Code's hook docs describe as shown to the user ("Gmail
+  draft allowed for: to: …, cc: …. If it is made, it stays in your Gmail drafts until you send it
+  yourself."), so he sees who it is for before he opens it. The hook runs before the call, so the
+  line says "allowed", not "made": Google may still refuse the draft. The allow's reason says the
+  same (whether Claude Code shows that reason in the pane is not verified; issue #885), and its
+  log line carries them in a `recipients` field. A draft's body is never
   logged; its subject is the log line's `file`.
-- **Never allowed, and why:** adding or removing a label moves or hides mail in Blue's own inbox
-  (removing `INBOX` archives it).
-- The names come from Google's public reference for the Gmail MCP server, read through a web
-  search's summary (the page itself could not be opened from the cloud session that wrote this),
-  and the claude.ai connector is assumed to be called "Gmail" (not verified on a live connector).
+- **Never allowed, and why:** sending, replying and forwarding are Blue's alone; changing a
+  draft, trashing, marking spam, labelling (removing `INBOX` archives a message) and making labels
+  or filters change his mail; reading a draft and listing filters are reads he didn't ask for
+  (only `get_message` was added).
+- The names are Google's own: the answer of `https://gmailmcp.googleapis.com/mcp/v1` to
+  `tools/list`, read with no sign-in on 2026-12-27 (30 tools). The claude.ai connector is assumed
+  to be called "Gmail" (not verified on a live connector).
   As for Drive and Canva, Blue's main chat confirms them on his PC before first use; a wrong name
   is refused, never widened.
 
@@ -243,14 +253,16 @@ For each call it reads the hook input (JSON on stdin) and allows it only when al
 4. every argument rule for that tool holds (`tool_input[name]` is a string equal to the value).
 5. for a recipient tool (Gmail's `create_draft`, section 2), from the guard's own fixed copy:
    every argument is one of its recipient arguments (`to`, `cc`, `bcc`) or other arguments
-   (`subject`, `body`), and each recipient is a plain address, at most 20 in all; the answer and the
-   log line name every recipient (`app/connector-gmail.test.js`).
+   (`subject`, `body`), and each recipient is a plain address, at most 20 in all; the answer, the
+   log line and a `systemMessage` shown in the pane name every recipient
+   (`app/connector-gmail.test.js`).
 
 Before deciding, it appends one line to the list's `logFile` (section 5). If it can't, it refuses.
 
 - **Allowed:** prints
   `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"..."}}`
-  and exits 0, so the tool runs with no prompt.
+  and exits 0, so the tool runs with no prompt. An allowed Gmail draft also carries a top-level
+  `"systemMessage"` naming its recipients (section 2).
 - **Refused (a well-formed call that isn't allowed):** prints the same shape with
   `"permissionDecision":"deny"` and one plain sentence as the reason, and exits 0. No pop-up.
 - **Broken (bad input, a missing, damaged or widened list, an unknown version, a pane mismatch, a
