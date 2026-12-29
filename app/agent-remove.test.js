@@ -173,6 +173,14 @@ function deps(record, over = {}) {
       } }));
       assert(late.ok === false && /1 commit no merged PR holds/.test(late.error) && /A new commit was made while Mako asked GitHub/.test(late.error) && fs.existsSync(a.worktree),
         `a commit made while GitHub was asked is not covered by its answer (got ${late.error})`);
+      const hidden = await rm.removeRecordedAgent(deps(a, { askMerged: async () => {
+        fs.appendFileSync(path.join(a.worktree, '.gitignore'), '# edited while GitHub was asked\n');
+        runGit(['update-index', '--skip-worktree', '.gitignore'], a.worktree);
+        return { ok: true, merged: true };
+      } }));
+      assert(hidden.ok === false && /\.gitignore/.test(hidden.error) && fs.existsSync(a.worktree), `an edit hidden from Git while GitHub was asked is refused by name (got ${hidden.error})`);
+      runGit(['update-index', '--no-skip-worktree', '.gitignore'], a.worktree);
+      runGit(['checkout', '--', '.gitignore'], a.worktree);
       const yes = await rm.removeRecordedAgent(deps(a, { askMerged: says({ ok: true, merged: true }) }));
       assert(yes.ok === true && !fs.existsSync(a.worktree), `GitHub says it is merged: removed at once (got ${JSON.stringify(yes)})`);
       const clean = makeAgent();

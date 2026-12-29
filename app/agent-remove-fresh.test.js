@@ -62,12 +62,16 @@ const asker = (answer, calls = []) => F.createMergedCommitAsker({ fetch: async (
   same(await limited.ask(REPO, SHA), no, 'an hour later it asks again');
 
   assert(!/20 minutes/.test(F.askText(no)) && /asked GitHub just now/.test(F.askText(no)), 'an answer says GitHub was asked');
-  for (const error of ['rate-limited', 'network-error', 'http-error', 'bad-response', 'not-shown', 'other-repository', 'not-github', 'origin-unreadable', 'ask-limit']) {
+  for (const error of ['rate-limited', 'network-error', 'http-error', 'bad-response', 'not-github', 'origin-unreadable', 'ask-limit']) {
     assert(/20 minutes old/.test(F.askText({ ok: false, error })) && !/an error in Mako/.test(F.askText({ ok: false, error })), `${error} has its own words, and the list's age is said`);
+  }
+  for (const error of ['not-shown', 'other-repository']) {
+    const text = F.askText({ ok: false, error });
+    assert(/^Mako asked GitHub just now, but/.test(text) && /git fetch/.test(text) && !/try again later/.test(text), `${error}: says GitHub was asked and what to do, not to wait`);
   }
   assert(/an error in Mako/.test(F.askText(undefined)), 'anything else is said to be an error in Mako');
 
-  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace(/\r\n/g, '\n');
   assert(/askMerged: \(sha\) => askMergedCommit\(repo\.dir, sha\),/.test(main), 'main gives Remove this question, for the agent\'s own repository');
   const fn = main.slice(main.indexOf('function askMergedCommit('), main.indexOf('async function removeRecordedAgentChecked('));
   assert(/return agentRemoveFresh\.askAboutCommit\(\{/.test(fn) && /env: gitHardening\.gitEnv\(process\.env\)/.test(fn), 'the origin is read with hardened git, and the answer is returned');

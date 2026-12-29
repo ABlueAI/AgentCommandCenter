@@ -36,7 +36,7 @@ function createMergedCommitAsker({ fetch, now = () => Date.now() } = {}) {
       // GitHub answers 422 for a commit it doesn't have: one that was never pushed, so never merged.
       if (e instanceof commander.ReadError && e.status === 422) return { ok: true, merged: false };
       if (!(e instanceof commander.ReadError)) return { ok: false, error: 'internal-error', detail: String((e && e.message) || e).split(/\r?\n/)[0].slice(0, 200) };
-      // 404: a private or renamed repository, which asking again later won't change.
+      // 404: a private repository, or none at this address, which asking again later won't change.
       return { ok: false, error: e.status === 404 ? 'not-shown' : e.code, detail: e.status ? `HTTP ${e.status}` : '' };
     }
     const prs = list.map((pr) => fromApi(pr, repo.owner, repo.name));
@@ -72,15 +72,20 @@ const WHY_NOT = Object.freeze({
   'network-error': 'GitHub could not be reached',
   'http-error': 'GitHub refused the request',
   'bad-response': 'GitHub\'s answer was not readable',
-  'not-shown': 'GitHub shows no public repository at this address',
-  'other-repository': 'its merged PR came from a fork, or from another name of this repository',
   'not-github': 'the repository\'s origin is not a github.com address Mako reads',
   'origin-unreadable': 'git could not read the repository\'s origin',
   'ask-limit': `Mako asks at most ${ASK_LIMIT} times an hour`,
 });
+// GitHub was reached, and asking again later won't change its answer.
+const NO_USE = Object.freeze({
+  'not-shown': 'GitHub shows no public repository at this address',
+  'other-repository': 'the merged PR it names came from a fork, or from another name of this repository',
+});
 // The sentence a refusal adds about what GitHub just said.
 function askText(res) {
   if (res && res.ok === true) return 'Mako asked GitHub just now: its newest commit is not the last commit of a merged PR. If its PR is merged and got more commits on GitHub, fetch the repository (git fetch) and remove it again.';
+  const noUse = res && NO_USE[res.error];
+  if (noUse) return `Mako asked GitHub just now, but ${noUse}. If its PR is merged, fetch the repository (git fetch) and remove it again.`;
   return `Mako's list of merged PRs can be up to 20 minutes old, and it could not ask GitHub just now (${WHY_NOT[res && res.error] || 'an error in Mako'}): if its PR merged just now, try again later.`;
 }
 
