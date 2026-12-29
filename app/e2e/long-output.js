@@ -8,14 +8,16 @@
 //      they were after the first WARM_CYCLES;
 //   2. PANES agents print at once, in batches (TARGETS). A pane keeps 5,000 lines, so after the first
 //      batches every pane is full and memory must stay where it is;
-//   3. while they print, a line Blue types reaches its agent once, and the tabs still answer;
-//   4. every pane ends on its agent's last line, whole.
-// A second run plants three leaks (PLANTED) and must fail exactly the checks they should trip: the window
-// keeps every piece of output, main keeps every message it sends, and the window keeps each closed pane.
+//   3. while they all print, a line Blue types reaches its agent, once, and the tabs still answer;
+//   4. every pane ends on its agent's last line, whole, and closing the full panes gives their memory back.
+// A second run plants leaks and must fail exactly the checks they should trip (PLANTED): the window keeps
+// every piece of output and adds page elements for it, main keeps every message it sends, and the window
+// keeps each closed pane.
 //
 // It plays the output of a long session fast. It is not a long session: what goes wrong only after
 // hours on the clock (a timer, a login, the PC going to sleep) is not covered, nor are pane status's hooks,
-// the shark (GitHub's machines have no graphics card) and a real Claude Code.
+// the shark (GitHub's machines have no graphics card) and a real Claude Code. The memory is what the page and
+// main's JavaScript hold: graphics memory and Windows' own console programs aren't measured.
 
 const fs = require('fs');
 const path = require('path');
@@ -26,18 +28,22 @@ const WARM_CYCLES = 5;
 const CYCLES = 20;
 // How many turns each agent has played after each batch; a turn is about 4 KB (stubs/output-stub.js).
 // The third is long, so Blue's typing and clicks fall in the middle of it.
-const TARGETS = Object.freeze([1200, 2400, 6000, 7200]);
+const TARGETS = Object.freeze([1200, 2400, 8400, 9600]);
 const WARM_BATCHES = 2; // the first fills every pane's 5,000 lines, the second settles the engine
 const BATCHES = TARGETS.length;
 const TURNS = TARGETS[BATCHES - 1];
 const STEP_MS = 20000;
-const BATCH_MS = 45000;
+const BATCH_MS = 40000;
 const TAB_MS = 5000;
 const TYPED = 'a line typed while the agents are busy';
 const MB = 1024 * 1024;
-// How much may be left over, after a garbage collection. Each planted leak keeps far more.
-const LIMITS = Object.freeze({ windowMB: 10, mainMB: 10, nodes: 400, listeners: 30 });
-const PLANTED = Object.freeze(['cycle-elements', 'output-window', 'output-main']);
+// How much may be left over, after a garbage collection. Less than CYCLES elements and listeners, so one
+// left behind by each closed pane is noticed.
+const LIMITS = Object.freeze({ windowMB: 10, mainMB: 10, nodes: 18, listeners: 10 });
+const OUTPUT_NODES = 2000;
+// Four full panes hold about 25 MB, and the engine keeps some 6 MB of what it built to draw them.
+const CLOSED = Object.freeze(Object.assign({}, LIMITS, { windowMB: 16 }));
+const PLANTED = Object.freeze(['cycle-elements', 'output-window', 'output-elements', 'output-main', 'closed-memory']);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(pred, ms) {
@@ -50,7 +56,7 @@ async function until(pred, ms) {
 /** What is kept now: { windowMB, mainMB, nodes, listeners }. */
 function kept(raw) {
   const out = {
-    windowMB: (raw.heap.usedSize + raw.heap.backingStorageSize) / MB, mainMB: (raw.main.heapUsed + raw.main.external) / MB,
+    windowMB: (raw.heap.usedSize + raw.heap.backingStorageSize + raw.heap.embedderHeapUsedSize) / MB, mainMB: (raw.main.heapUsed + raw.main.external) / MB,
     nodes: raw.dom.nodes, listeners: raw.dom.jsEventListeners,
   };
   // A number that isn't there must not pass as "no growth".
@@ -58,9 +64,9 @@ function kept(raw) {
   return out;
 }
 /** Which of `keys` grew past their limit from `a` to `b`: null, or a sentence with the numbers. */
-function grown(a, b, keys) {
-  const over = keys.filter((k) => b[k] - a[k] > LIMITS[k]);
-  return over.length ? over.map((k) => `${k} ${a[k].toFixed(1)} to ${b[k].toFixed(1)}, limit +${LIMITS[k]}`).join('; ') : null;
+function grown(a, b, keys, limits = LIMITS) {
+  const over = keys.filter((k) => b[k] - a[k] > limits[k]);
+  return over.length ? over.map((k) => `${k} ${a[k].toFixed(1)} to ${b[k].toFixed(1)}, limit +${limits[k]}`).join('; ') : null;
 }
 
 /** Did the planted run fail exactly the checks it should? Returns null, or what is wrong. */
@@ -81,10 +87,16 @@ function installStub(ctx) {
     fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec node "${stub}" "$@"\n`, { mode: 0o755 });
     fs.writeFileSync(path.join(bin, 'powershell.exe'), '#!/bin/sh\nfor last; do :; done\nexec /bin/sh -c "$last"\n', { mode: 0o755 });
   }
-  // Written beside it and renamed, so an agent never reads half a number.
+  // One line added per batch: an agent takes the last whole line, so it never reads half a number, and
+  // nothing is replaced while the agents read it, which Windows can refuse.
   const file = path.join(root, 'claude-stub.log.turns');
-  const play = (turns) => { fs.writeFileSync(`${file}.new`, String(turns)); fs.renameSync(`${file}.new`, file); };
-  return { calls, play };
+  const play = (turns) => fs.appendFileSync(file, `${turns}\n`);
+  // Lines the agents wrote down themselves (stubs/output-stub.js): none when the file isn't there.
+  const notes = (name) => { try { return fs.readFileSync(path.join(root, `claude-stub.log.${name}`), 'utf8').split('\n').filter(Boolean); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
+  const problems = () => notes('problems').join('; ');
+  // How many agents have printed all of a batch, by their own word, whatever the panes show.
+  const finished = (batch) => notes('batches').filter((l) => l === String(batch)).length;
+  return { calls, play, problems, finished };
 }
 
 function scenario(planted) {
@@ -103,7 +115,7 @@ function scenario(planted) {
         process.stdout.write(`    . ${ok ? 'holds' : 'fails'}: ${label}${ok ? '' : ` (${detail})`}\n`);
         return !!ok;
       };
-      const { calls, play } = installStub(ctx);
+      const { calls, play, problems, finished } = installStub(ctx);
       const repo = ctx.repo('busy');
       ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo });
       for (let i = 0; i < PANES; i += 1) ctx.agentWorktree(repo, `task-${i}`);
@@ -161,7 +173,10 @@ function scenario(planted) {
       await view('terminals');
       if (!ctx.check(`2: ${PANES} agents are open`, await m.page.evaluate(() => terms.size) === PANES)) return;
       if (planted) {
-        await m.page.evaluate(() => { window.plantedOutput = []; window.cc.onPtyData(({ data }) => window.plantedOutput.push(data)); });
+        await m.page.evaluate(() => { window.plantedOutput = []; window.cc.onPtyData(({ data }) => {
+            window.plantedOutput.push(data);
+            for (let i = 0; i < 10; i += 1) document.body.appendChild(document.createElement('i')).hidden = true;
+          }); });
         await m.app.evaluate(({ BrowserWindow }) => {
           const wc = BrowserWindow.getAllWindows()[0].webContents;
           const send = wc.send.bind(wc);
@@ -185,6 +200,15 @@ function scenario(planted) {
         play(TARGETS[batch - 1]);
         if (batch === WARM_BATCHES + 1) {
           // 3. In the middle of it: the first pane's agent gets a typed line, and the views change.
+          const printing = await until(() => m.page.evaluate((after) => [...terms.values()].every((t) => {
+            const b = t.term.buffer.active;
+            for (let i = b.length - 1; i >= Math.max(0, b.length - 120); i -= 1) {
+              const s = /step (\d+)/.exec(b.getLine(i).translateToString(true));
+              if (s) return Number(s[1]) > after;
+            }
+            return false;
+          }), TARGETS[batch - 2]));
+          ctx.check('3: every agent is printing', printing, JSON.stringify(await ends('step ')));
           const at = Date.now();
           await view('agents');
           await view('terminals');
@@ -193,18 +217,23 @@ function scenario(planted) {
           await m.page.locator('.xterm-screen:visible').first().click();
           await m.page.keyboard.type(TYPED);
           await m.page.keyboard.press('Enter');
-          const over = await ends(`batch ${batch} done`);
-          ctx.check('3: the agents were still printing then', !over.some(Boolean), JSON.stringify(over));
+          const got = await until(() => calls.typed().length > 0);
+          const over = finished(batch);
+          // The leaks slow the planted run down, so only the real one is held to this.
+          if (!planted) ctx.check('3: a typed line reached its agent while all of them were still printing', got && over === 0, `arrived: ${!!got}; agents already done: ${over}`);
+          process.stdout.write(`    . tabs took ${took} ms, the line arrived ${Date.now() - at} ms after the first click\n`);
         }
         const all = await until(async () => (await ends(`batch ${batch} done`)).every(Boolean), BATCH_MS);
-        if (!ctx.check(`2: batch ${batch} of ${BATCHES} is on every pane`, all, `not after ${BATCH_MS / 1000} seconds: ${JSON.stringify(await ends(`batch ${batch} done`))}`)) return;
+        if (!ctx.check(`2: batch ${batch} of ${BATCHES} is on every pane`, all, `not after ${BATCH_MS / 1000} seconds: ${JSON.stringify(await ends(`batch ${batch} done`))}; agents say: ${problems() || 'nothing'}`)) return;
         process.stdout.write(`    . batch ${batch} took ${((Date.now() - started) / 1000).toFixed(1)} s\n`);
         if (batch === WARM_BATCHES) warm = await measure(`after ${batch} batches`);
       }
       const last = await measure(`after ${BATCHES}`);
-      // Not the page elements: how many a full screen needs depends on what is on it.
       const win = grown(warm, last, ['windowMB', 'listeners']);
       check('output-window', '2: the window keeps no more after three times the output', !win, win);
+      // How many elements a full screen needs depends on what is on it, so this has a limit of its own.
+      const page = last.nodes - warm.nodes;
+      check('output-elements', '2: nor are there more page elements than a screen full of colours needs', page <= OUTPUT_NODES, `${warm.nodes} to ${last.nodes}, limit +${OUTPUT_NODES}`);
       const main = grown(warm, last, ['mainMB']);
       check('output-main', '2: nor does Mako\'s main program', !main, main);
       if (!planted) {
@@ -213,13 +242,20 @@ function scenario(planted) {
         ctx.check('2: the panes really got that output', seen > PANES * TURNS * 500, `${seen} characters`);
         process.stdout.write(`    . the window was sent ${(seen / 1e6).toFixed(0)} million characters\n`);
       }
-      await until(() => calls.typed().length > 0);
-      check('typed', '3: the line typed meanwhile reached one agent, once and whole', JSON.stringify(calls.typed().map((t) => t.text)) === JSON.stringify([TYPED]), JSON.stringify(calls.typed()));
+      check('typed', '3: it reached one agent, once and whole', JSON.stringify(calls.typed().map((t) => t.text)) === JSON.stringify([TYPED]), JSON.stringify(calls.typed()));
 
       // 4. What Blue finds when he comes back.
       const held = await ends(`step ${TURNS} finished`);
       check('last-line', '4: every pane ends on its agent\'s last step', held.length === PANES && held.every(Boolean), JSON.stringify(held));
       check('bounded', '4: and holds a full history of 5,000 lines and its screen, no more', held.every((n) => n > 5000 && n < 5200), JSON.stringify(held));
+      for (let left = PANES - 1; left >= 0; left -= 1) {
+        await m.page.locator(PANE_X).locator('visible=true').first().click();
+        await m.waitFor((n) => terms.size === n, left, 'a full pane to close');
+      }
+      const after = await measure('after the full panes were closed');
+      const back = grown(many, after, ['windowMB', 'mainMB', 'nodes', 'listeners'], CLOSED);
+      check('closed-memory', '4: closing the full panes gives their memory back', !back, back);
+      ctx.check('no agent reported a problem', problems() === '', problems());
       ctx.check('no uncaught error in the page', m.pageErrors.length === 0, m.pageErrors.join(' | '));
       if (planted) {
         const wrong = plantedProblem(failed, PLANTED);
@@ -256,4 +292,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { SCENARIOS, PLANTED, LIMITS, kept, grown, plantedProblem };
+module.exports = { SCENARIOS, PLANTED, LIMITS, CYCLES, kept, grown, plantedProblem };

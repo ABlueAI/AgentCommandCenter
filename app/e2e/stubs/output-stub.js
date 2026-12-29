@@ -1,9 +1,10 @@
 'use strict';
 // S74: the stand-in `claude` of app/e2e/long-output.js. It behaves as claude-stub.js does, and each
-// time the scenario raises the number in $MAKO_E2E_CLAUDE_LOG.turns it plays that many turns of made-up
-// agent work into its pane, as fast as the pane takes them: a spinner line drawn over itself with
+// time the scenario adds a higher number to $MAKO_E2E_CLAUDE_LOG.turns it plays up to that many turns of made-up
+// agent work into its pane, several megabytes a second: a spinner line drawn over itself with
 // carriage returns, a status block redrawn in place with cursor moves, prose, a coloured diff, and a
-// line with emoji and wide characters. After each batch it prints "batch <n> done" on a line of its own.
+// line with emoji and wide characters. After each batch it prints "batch <n> done" on a line of its
+// own and adds the number to $MAKO_E2E_CLAUDE_LOG.batches. What is typed meanwhile is read meanwhile.
 const fs = require('fs');
 
 require('./claude-stub.js');
@@ -22,6 +23,13 @@ function turn(n) {
   return `${s}  🦈 日本語 ✓ step ${n} finished\r\n`;
 }
 
+let lastProblem = null;
+/** Said once each, for the scenario to print: a pane that stays silent must have a reason. */
+function problem(what) {
+  lastProblem = what;
+  fs.appendFileSync(`${process.env.MAKO_E2E_CLAUDE_LOG}.problems`, `agent ${process.pid} could not read or play its turns: ${JSON.stringify(what)}\n`);
+}
+
 let played = 0;
 let batches = 0;
 let busy = false;
@@ -32,16 +40,28 @@ async function play(target) {
     let s = '';
     for (let i = 0; i < 8 && played < target; i += 1) s += turn(played += 1);
     await flush(s);
+    // A short breath. A terminal write is done at once, so without one the loop would never let the
+    // typing in, and the agent would be done long before its pane has shown it all.
+    await new Promise((resolve) => setTimeout(resolve, 4));
   }
   batches += 1;
   await flush(`batch ${batches} done\r\n`);
+  fs.appendFileSync(`${process.env.MAKO_E2E_CLAUDE_LOG}.batches`, `${batches}\n`);
   busy = false;
 }
 setInterval(() => {
   if (busy) return;
-  let want = 0;
-  try { want = Number(fs.readFileSync(file, 'utf8')) || 0; } catch (e) { if (e.code !== 'ENOENT') throw e; }
-  if (want > played) play(want);
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
+    // Not there yet, or Windows holds it for a moment: read again on the next tick.
+    if (e.code !== 'ENOENT' && e.code !== lastProblem) problem(e.code);
+    return;
+  }
+  text = text.slice(0, text.lastIndexOf('\n')).split('\n').pop();
+  if (!text) return; // no whole line yet
+  const want = Number(text);
+  if (!Number.isSafeInteger(want)) { if (lastProblem !== text) problem(text); return; }
+  if (want > played) play(want).catch((e) => problem(e.message));
 }, 200);
 
 module.exports = { turn };

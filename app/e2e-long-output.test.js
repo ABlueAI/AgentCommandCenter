@@ -6,7 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { SCENARIOS, PLANTED, LIMITS, kept, grown, plantedProblem } = require('./e2e/long-output.js');
+const { SCENARIOS, PLANTED, LIMITS, CYCLES, kept, grown, plantedProblem } = require('./e2e/long-output.js');
 
 let passed = 0;
 let failed = 0;
@@ -16,10 +16,10 @@ function check(label, ok, detail) {
 }
 
 const MB = 1024 * 1024;
-const raw = () => ({ heap: { usedSize: 10 * MB, backingStorageSize: 20 * MB }, main: { heapUsed: 15 * MB, external: 3 * MB }, dom: { nodes: 2500, jsEventListeners: 300 } });
+const raw = () => ({ heap: { usedSize: 10 * MB, backingStorageSize: 18 * MB, embedderHeapUsedSize: 2 * MB }, main: { heapUsed: 15 * MB, external: 3 * MB }, dom: { nodes: 2500, jsEventListeners: 300 } });
 const base = kept(raw());
 check('memory is the heap and the buffers beside it', base.windowMB === 30 && base.mainMB === 18 && base.nodes === 2500 && base.listeners === 300, base);
-for (const [part, key, name] of [['heap', 'backingStorageSize', 'windowMB'], ['main', 'external', 'mainMB'], ['dom', 'nodes', 'nodes'], ['dom', 'jsEventListeners', 'listeners']]) {
+for (const [part, key, name] of [['heap', 'backingStorageSize', 'windowMB'], ['heap', 'embedderHeapUsedSize', 'windowMB'], ['main', 'external', 'mainMB'], ['dom', 'nodes', 'nodes'], ['dom', 'jsEventListeners', 'listeners']]) {
   const r = raw();
   delete r[part][key];
   let said = '';
@@ -33,6 +33,8 @@ for (const key of Object.keys(LIMITS)) {
   const said = grown(base, plus(key, LIMITS[key] + 1), Object.keys(LIMITS));
   check(`and by no more, with the numbers said`, !!said && said.startsWith(`${key} `) && said.includes(`limit +${LIMITS[key]}`), said);
 }
+check('one element or listener left by each closed pane is over the limit', LIMITS.nodes < CYCLES && LIMITS.listeners < CYCLES, LIMITS);
+check('a check may bring its own limits', grown(base, plus('windowMB', 12), ['windowMB'], { windowMB: 16 }) === null && /limit \+16$/.test(grown(base, plus('windowMB', 17), ['windowMB'], { windowMB: 16 })));
 check('less than before is not growth', grown(base, plus('windowMB', -20), ['windowMB']) === null);
 
 check('the planted run is right when exactly the named checks fail', plantedProblem(PLANTED.slice().reverse(), PLANTED) === null);
@@ -45,4 +47,4 @@ check('CI runs it on every pull request, on Windows, both runs', /^ {2}pull_requ
 check('and no step may fail quietly', !/continue-on-error/.test(yml));
 
 process.stdout.write(`\ne2e-long-output: ${passed} passed, ${failed} failed\n`);
-if (failed || passed !== 20) process.exit(1);
+if (failed || passed !== 23) process.exit(1);

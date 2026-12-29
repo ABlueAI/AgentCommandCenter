@@ -35,7 +35,7 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Busy agents print for a long time
         working-directory: app
-        timeout-minutes: 8
+        timeout-minutes: 10
         run: node e2e/long-output.js --artifacts e2e-artifacts
       # Only made-up names and this run's temporary folders show on them. Kept only after a failure.
       - name: Keep the pictures
