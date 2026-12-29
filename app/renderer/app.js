@@ -2057,10 +2057,15 @@ function brainScreenLines(t) {
 function brainNoteStatus(view) {
   if (!view || typeof view.paneId !== 'string' || !view.paneId) return;
   // A stale unknown keeps the working history; another unknown reason drops it (nextStatus).
+  const prev = brainStatus.get(view.paneId);
   const next = window.ccBrainStage.nextStatus(brainStatus.get(view.paneId), view);
   if (next) {
     const state = next.state;
-    brainStatus.set(view.paneId, { state, reason: next.reason, since: Date.now(), staleFrom: next.staleFrom });
+    // An attention straight after a turn ended (audit fix (b)) also keeps the turn's end, which
+    // buildTask uses as the time only when it reads the attention as Claude's idle reminder.
+    const afterEndSince = next.afterEnd === true && prev && typeof prev.since === 'number' ? prev.since : null;
+    brainStatus.set(view.paneId, { state, reason: next.reason, since: Date.now(), staleFrom: next.staleFrom,
+      afterEnd: next.afterEnd === true, afterEndFrom: next.afterEndFrom || '', afterEndSince });
     // Working again means any menu on screen was answered: from now on only rows from the cursor's
     // line down are read, so a later "needs you" never shows a card for a menu that is gone.
     const t = terms.get(view.paneId);
@@ -2111,11 +2116,12 @@ function brainInput(id, opts) {
     id, title: t.brain.label, repo: t.brain.repo, branch: t.brain.branch, role: t.role || '', authority: t.brain.authority,
     status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
     staleFrom: s && s.staleFrom ? s.staleFrom : '',
+    afterEnd: !!(s && s.afterEnd), afterEndFrom: s && s.afterEndFrom ? s.afterEndFrom : '', afterEndSince: s ? s.afterEndSince : null,
     failedTries: stallWatch ? stallWatch.failedTries(id) : 0, // issue #463: the control room's count
     recovered: stallWatch ? stallWatch.recovered(id) : false, // its new turn clearly worked since
     usageResetAt: window.ccBrainStage.usageResetAt({ status: s ? s.state : 'unknown', staleFrom: s && s.staleFrom ? s.staleFrom : '', lastOutputAt: t.brain.lastOutputAt },
       brainUsage, Date.now(), window.ccStallWatch),
-    lines: screen.lines, linesTruncated: screen.truncated,
+    lines: screen.lines, linesTruncated: screen.truncated, inputAt: screen.inputAt,
   };
 }
 // Output can reach the screen after its pane's "needs you" status (xterm parses writes in batches),
