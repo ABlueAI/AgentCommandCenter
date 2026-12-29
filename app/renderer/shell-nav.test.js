@@ -83,6 +83,7 @@ assert(!N.isPushToTalkChord({ ctrlKey: true, shiftKey: true, code: 'Space', key:
 assert(!N.isPushToTalkChord({ ctrlKey: false, code: 'Space', key: ' ' }), 'plain Space is typing');
 assert(!N.isPushToTalkChord({ ctrlKey: true, code: 'KeyK', key: 'k' }), 'Ctrl+K is not');
 assert(N.SHORTCUTS.some((x) => x.keys.startsWith('Ctrl Space')), 'Ctrl Space is in the one shortcut list');
+assert(N.SHORTCUTS.some((x) => x.keys.startsWith('Ctrl Space') && /message box if the cursor is in it, otherwise into the last pane/.test(x.action)), 'S81: the shortcut list says where push to talk types');
 assert(N.SHORTCUTS.some((x) => x.keys === 'F8' && /needs you/.test(x.action)), 'S19: F8, the needs-you jump key, is in the one shortcut list');
 assert(N.SHORTCUTS.some((x) => x.keys === 'F or right-click' && /[Ff]avourite/.test(x.action)), 'S73: the rail\'s favourite key is in the one shortcut list');
 assert(N.SHORTCUTS.some((x) => x.keys === 'Alt Up / Alt Down' && /favourite/.test(x.action)), 'S73: moving a favourite is in the one shortcut list');
@@ -116,6 +117,27 @@ const UP = { code: 'Space', key: ' ' };
   assert(log.notices.length === 1 && /before the microphone opened/.test(log.notices[0]), 'and it says so');
   o.recording = true; m.onSttStatus('recording');
   assert(log.presses === 2 && m.state().stopWhenStarted === false, 'the stop is sent as soon as recording starts');
+}
+{
+  // Ctrl up first: the keyboard repeats a plain Space until Space comes up. Those are this hold's.
+  const REPEAT = { code: 'Space', key: ' ', repeat: true };
+  const PRESS = { code: 'Space', key: ' ' };
+  const { m, o, log } = ptt();
+  assert(m.keydown(REPEAT) === false, 'a held Space with no push to talk before it is typing');
+  m.keydown(DOWN); o.recording = true; m.onSttStatus('recording');
+  m.keyup({ key: 'Control' });
+  assert(log.presses === 2 && m.keydown(REPEAT) === true && m.keydown(REPEAT) === true && log.presses === 2, 'Ctrl let go first: the Space repeats are consumed and press nothing');
+  assert(m.keydown({ code: 'KeyA', key: 'a' }) === false, 'another key is not');
+  m.keyup(UP);
+  assert(m.keydown(PRESS) === false && m.keydown(REPEAT) === false, 'after Space comes up, Space is typing again, held or not');
+}
+{
+  const REPEAT = { code: 'Space', key: ' ', repeat: true };
+  const { m, o } = ptt();
+  m.keydown(DOWN); o.recording = true; m.onSttStatus('recording');
+  m.blur();
+  assert(m.keydown(REPEAT) === true, 'the window left and came back with Space still down: consumed');
+  assert(m.keydown({ code: 'Space', key: ' ' }) === false && m.keydown(REPEAT) === false, 'a new press after a keyup another window got: typed, and so are its repeats');
 }
 {
   // A slow permission prompt: the stop is kept until the microphone request settles, with no

@@ -50,7 +50,7 @@
   // later rows (S19's needs-you jump key) add their own entries here.
   const SHORTCUTS = Object.freeze([
     Object.freeze({ keys: 'Ctrl K', action: 'Open the command palette', scope: 'Every tab, both layouts' }),
-    Object.freeze({ keys: 'Ctrl Space (hold)', action: 'Push to talk: dictate into the last pane you used, typed when you let go (S18 points it at the message box)', scope: 'Every tab, both layouts' }),
+    Object.freeze({ keys: 'Ctrl Space (hold)', action: 'Push to talk: dictate into the brain tab\'s message box if the cursor is in it, otherwise into the last pane you used; typed when you let go', scope: 'Every tab, both layouts' }),
     Object.freeze({ keys: 'Esc', action: 'Close the palette or the Settings page', scope: 'While one is open' }),
     Object.freeze({ keys: 'Left / Right', action: 'Move between tabs', scope: 'Tab bar focused' }),
     Object.freeze({ keys: 'Home / End', action: 'First or last tab', scope: 'Tab bar focused' }),
@@ -213,15 +213,26 @@
    * A refused start (press() returns false) leaves nothing pending, and 'error' or 'idle' clears
    * it, so neither can stop a later recording Blue starts with the mouse. A second press while a
    * start is still pending reuses that start instead of sending another.
+   * Letting go of Ctrl before Space stops the dictation while Space is still down, and the keyboard
+   * then repeats a plain Space. Those repeats are the tail of this hold, so they are taken too:
+   * they would type spaces, or press a button that has the keyboard, Dictate included.
    */
   function createPushToTalk(deps) {
     const notify = typeof deps.notify === 'function' ? deps.notify : () => {};
     // starting: a start was sent and the microphone request hasn't settled yet.
-    const st = { held: false, starting: false, stopWhenStarted: false };
+    // spaceDown: the Space of this hold hasn't come up yet, as far as this window has seen.
+    const st = { held: false, starting: false, stopWhenStarted: false, spaceDown: false };
+    const isSpace = (e) => !!e && (e.code === 'Space' || e.key === ' ');
 
     function keydown(e) {
-      if (!isPushToTalkChord(e)) return false;
+      if (!isPushToTalkChord(e)) {
+        if (!st.spaceDown || !isSpace(e)) return false;
+        if (e.repeat) return true;
+        st.spaceDown = false; // a new press: its keyup went to another window
+        return false;
+      }
       if (e.repeat || st.held) return true;
+      st.spaceDown = true;
       st.held = true;
       if (deps.isRecording()) return true;          // already recording (started with the mouse)
       st.stopWhenStarted = false;
@@ -243,7 +254,8 @@
       return true;
     }
     function keyup(e) {
-      if (!st.held || !e || !(e.code === 'Space' || e.key === ' ' || e.key === 'Control')) return false;
+      if (isSpace(e)) st.spaceDown = false;
+      if (!st.held || !e || !(isSpace(e) || e.key === 'Control')) return false;
       return release();
     }
     function onSttStatus(state) {

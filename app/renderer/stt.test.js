@@ -127,7 +127,7 @@ const uiStt = {
   },
 };
 const ui = {
-  window: { ccSTT: uiStt },
+  window: { ccSTT: uiStt, ccSttTargetLock: { MESSAGE_BOX: 'message-box', targetWords: (id) => `pane ${id}` } },
   $: (selector) => ({ '#sttMic': mic, '#sttStatus': status })[selector],
   terms: new Map([['first', {}], ['second', {}]]),
   activeTermId: 'first',
