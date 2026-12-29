@@ -40,6 +40,7 @@ const { runScenario, verdict, oneLine } = require('./cut-checks.js');
 const agentStorage = require('../agent-storage.js');
 
 const STEP_MS = 30000;
+const SETTLE_MS = 500;
 // `old`: an agent made before S73, in the sibling folder alpha-<id> (its id is its task name).
 const CASES = Object.freeze([
   { id: 'cleanagt', want: 'removed' },
@@ -57,6 +58,21 @@ const CASES = Object.freeze([
   { id: 'oldenv', old: true, want: 'refused', says: /files Git ignores that Remove would delete: \.env/ },
   { id: 'oldout', old: true, want: 'refused', says: /files Git ignores that Remove would delete: out\// },
 ]);
+// Waits until a pressed Remove has ended: an alert says why (a refusal), or the folder is gone (a removal) and
+// still gone SETTLE_MS later, which also catches a late alert. One look isn't enough: Mako's check that no program
+// holds the folder names it aside and back at once (app/agent-remove.js), so a look in that moment misses it while
+// the remove still runs. False when STEP_MS ran out first; the caller's own checks say what is on disk.
+async function removeSettled({ alerted, present, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  const end = now() + STEP_MS;
+  while (now() < end) {
+    if (alerted() || !present()) {
+      await sleep(SETTLE_MS);
+      if (alerted() || !present()) return true;
+    }
+    await sleep(200);
+  }
+  return false;
+}
 const DUMMY_FILES = Object.freeze(['a.txt', 'b.txt', path.join('sub', 'c.txt')]);
 
 const SCENARIO = {
@@ -197,16 +213,13 @@ const SCENARIO = {
       }
       const dialogsBefore = m.dialogs.length;
       await clickIn(c.id, 'rm');
-      // Done when an alert says why (a refusal) or the folder is gone (a removal).
-      const end = Date.now() + STEP_MS;
-      while (m.dialogs.length === dialogsBefore && fs.existsSync(folders[c.id]) && Date.now() < end) await new Promise((r) => setTimeout(r, 200));
-      await new Promise((r) => setTimeout(r, 500));   // a late alert after a removal is caught too
+      const settled = await removeSettled({ alerted: () => m.dialogs.length > dialogsBefore, present: () => fs.existsSync(folders[c.id]) });
       const said = m.dialogs.length > dialogsBefore ? m.takeDialog().message : null;
       while (m.dialogs.length > dialogsBefore) m.takeDialog();
       const gone = !fs.existsSync(folders[c.id]);
       const stillListed = listed(folders[c.id]);
       const n = CASES.indexOf(c) + 1;
-      results.push(`${n}. ${c.id}: ${gone ? 'folder gone' : 'folder kept'}, ${stillListed ? 'Git lists it' : 'Git does not list it'}${said ? `, Mako said "${said.replace(/\s+/g, ' ').slice(0, 220)}"` : ', no alert'}`);
+      results.push(`${n}. ${c.id}: ${gone ? 'folder gone' : 'folder kept'}, ${stillListed ? 'Git lists it' : 'Git does not list it'}${said ? `, Mako said "${said.replace(/\s+/g, ' ').slice(0, 220)}"` : ', no alert'}${settled ? '' : `, still not over after ${STEP_MS / 1000} s`}`);
       if (c.want === 'removed') {
         ctx.check(`${n}: ${c.id} is removed: no alert, its folder is gone and Git no longer lists it`, !said && gone && !stillListed, results[results.length - 1]);
       } else {
@@ -263,4 +276,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { SCENARIO, CASES };
+module.exports = { SCENARIO, CASES, removeSettled };
