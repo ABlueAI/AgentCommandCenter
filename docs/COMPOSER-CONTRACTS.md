@@ -622,6 +622,32 @@ id `pane-waiting-on-you` is a pane waiting on Blue: `send_brief` refuses it with
 `thread_not_sendable`, and `read_status` shows it as `needs_you`. A malformed call is a tool error
 from the SDK; a tool that doesn't exist is a tool error too.
 
+## May the app mark a lane's PR ready? (S80 part 3, V14 item 3)
+
+`composer/lane-pr-ready.js` decides, and calls nothing on GitHub; nothing in the app calls it yet.
+
+- `decideReady(facts)` runs one named check for each condition of AGENTS.md "How work flows" step 5:
+  `account`, `lane_pr`, `authors`, `ci`, `review`, `findings` (Codex's inline ones), `tldr`, `merge_order`, `labels`, `blue`, `draft`. One that fails,
+  or whose facts are missing, gives "stays a draft: <which>: <why>". Blue's own login is always refused.
+  Codex's pass and the final security check gate READY TO MERGE (V14 item 4), not this step.
+- `mergeOrder(input)` runs AGENTS.md's test-merges through a `git` function the caller passes in, or, when
+  they can't run, compares the files both PRs change.
+- **The verdict line.** The review loop counts as done only when the newest "Independent review (Opus)"
+  comment (D-182's second review included), by an agent login and edited by no one else, holds this line once, on a line of its own:
+
+  `Review verdict: loop done on <40-digit head SHA>; open high or medium findings: 0`
+
+  A finding answered in the PR isn't open. A newer "Final security check" comment must hold the line
+  too; it can only hold the PR, never stand in for the loop.
+- **The "Ready to merge" line** of the TLDR must name the latest head's commit (7 or more of its hex
+  digits), which shows the TLDR was updated for it, for example "NOT READY: waiting for Codex's pass on
+  1a2b3c4".
+- **Blue's word** is never interpreted. Once he has said anything on the PR, it stays a draft for a person
+  to read, unless his newest comment, never edited, is nothing but "go ahead", "mark it ready" or
+  "release it" ("OK, go ahead" too). A hold he gives in Mako counts the same (`app_hold`).
+- The answer names the PR and commit it is about. The caller reads every fact again, and
+  runs `decideReady` again, just before it acts.
+
 ## Fixtures and tests
 
 - `app/composer/fixtures/valid.json`: a valid input and output for each tool, a refusal, and an
