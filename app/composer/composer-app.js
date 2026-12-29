@@ -18,6 +18,11 @@
 //   composer.onPaneState(paneId, state)   a lane pane's new state (lane-pane-calls.js stateChange), fed
 //                        to the core; before the build there is no core and no lane, so it is ignored.
 //                        A throw or a rejected delivery is named in the log, never thrown to the caller
+//   composer.openHeld(input)  S97: Blue opens a worker's held words on the card (main.js's
+//                        composer-open-held, its own fixed IPC call): { caller_id, variable_id } checked
+//                        here, then the core's openHeld; answers { ok: true, source, content } or
+//                        { ok: false, code, reason }, never throws. The words go only to Blue's window,
+//                        never to the Composer, and its Logs line names the code only
 //   composer.retryDetector(), detectorStatus()   S93's "Try again" button (its own IPC, step 5); one
 //                        reload at a time, and a throw is answered { ok: false, reason }
 //   composer.workers     S80 part 2c (d): the workers' "ask" listener (worker-wiring.js), its own pipe and
@@ -28,11 +33,6 @@
 //   composer.approve(input)   Blue's own click on the plan card (main.js's composer-approve, its own
 //                        fixed IPC call): { caller_id, plan_id, lane_id, kind } checked here, then the
 //                        core's approve; answers { ok: true } or { ok: false, code, reason }, never throws
-//   composer.openHeld(input)  S97: Blue opens a worker's held words on the card (main.js's
-//                        composer-open-held, its own fixed IPC call): { caller_id, variable_id } checked
-//                        here, then the core's openHeld; answers { ok: true, source, content } or
-//                        { ok: false, code, reason }, never throws. The words go only to Blue's window,
-//                        never to the Composer, and its Logs line names the code only
 //
 // Nothing here runs at Mako's start-up: main.js calls start() only when the Composer pane is about to
 // start: composer-pane.js (S80 part 2c; #733 merged without a launch line). A build that fails is named in status() and
@@ -61,9 +61,9 @@ const { createComposerWiring } = require('./composer-wiring');
 const { createDispatchMcpServer } = require('./dispatch-server');
 const { createAskBroker } = require('./worker-server');
 const { createWorkerWiring } = require('./worker-wiring');
+const { VAR_ID_RE } = require('./trust-labels');
 const { sliceWhole } = require('../slice-whole');
 const { schemas: { Id } } = require('./contracts');
-const { VAR_ID_RE } = require('./trust-labels');
 
 const REQUIRED = ['log', 'makeGuard', 'getEventLog', 'getSafePhrase', 'launch', 'mintSessionId', 'repos', 'buildMode', 'sleep', 'notify', 'onEvent', 'onNotDelivered'];
 const REASONS = Object.freeze({
@@ -322,10 +322,10 @@ function createComposerApp(deps) {
     watchStatus: () => (watchHandle !== null ? 'on' : 'off'),
     tickWatch: tick,
     status: () => (built ? { state, reason, wiring: built.wiring.status() } : { state, reason }),
+    openHeld,
     core: () => (built ? built.composer.core : null),
     onPaneState,
     approve,
-    openHeld,
     retryDetector,
     detectorStatus: () => (built ? built.composer.detectorStatus() : { state: 'not_started', reason }),
   };
