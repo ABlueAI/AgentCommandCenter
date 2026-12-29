@@ -12,7 +12,8 @@
 // GitHub's public REST API with no token (commander-read.js getAll), at most once every
 // EVERY_MS: one request a page of 100 open PRs, so 12 an hour with 117 open (2026-12-25). The same 60-an-hour
 // unauthenticated limit (docs/COMMANDER.md) is shared with brain-right.js's merges (at most 3 every
-// 30 minutes), agent-prs-fallback.js (2 a repository every 15 minutes) and the daily notes. A failed read keeps the last good list, says it
+// 30 minutes), agent-prs-fallback.js (2 a repository every 15 minutes), agent-remove-fresh.js (at most 20 an
+// hour, one a Remove that needs it) and the daily notes. A failed read keeps the last good list, says it
 // is old and names the reason; it is never shown as "nothing ready".
 //
 // Dependencies are passed in (fetch, clock, log), so brain-ready.test.js runs on fixture data.

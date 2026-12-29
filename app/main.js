@@ -47,6 +47,7 @@ const { validBranchName, validateTask, validateDisplayName, validateTaskText, ha
 const agentStorage = require('./agent-storage');
 const agentRecordsMod = require('./agent-records');
 const agentRemove = require('./agent-remove');
+const agentRemoveFresh = require('./agent-remove-fresh');
 const { readBuildInfo } = require('./build-info');
 // Navigation-lockdown decisions (deny window.open / off-app navigation) and the shell-free launcher
 // arg builders. Both dependency-free + unit-tested (nav-guard.test.js / launchers.test.js).
@@ -2246,6 +2247,20 @@ app.on('before-quit', (e) => {
   Promise.allSettled([...runningRemoves]).finally(() => { waitingForRemoves = false; app.quit(); });
 });
 
+// Remove asks GitHub about one commit when only the cached list of merged PRs refuses it (issue #817,
+// item 2; app/agent-remove-fresh.js): the public API, with no token.
+const mergedCommitAsker = agentRemoveFresh.createMergedCommitAsker({ fetch: globalThis.fetch, now: () => Date.now() });
+function askMergedCommit(repo, sha) {
+  return agentRemoveFresh.askAboutCommit({
+    readOrigin: () => runHelper('git', ['remote', 'get-url', 'origin'],
+      { cwd: repo, env: gitHardening.gitEnv(process.env), windowsHide: true, timeout: 30000 }),
+    toHttps: remoteToHttps,
+    asker: mergedCommitAsker,
+    log: (line, kind) => tlog(cleanLogLine(line), kind),
+    describe: (error) => `${helperError(error)}${helperDetail(error)}`,
+  }, sha);
+}
+
 async function removeRecordedAgentChecked(req, refuse, onWorktree) {
   const known = knownRepo(req.repo);
   if (!known.ok) return refuse(known.error);
@@ -2279,6 +2294,7 @@ async function removeRecordedAgentChecked(req, refuse, onWorktree) {
     git: (args, cwd, env) => runHelper('git', args, { cwd, env, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }),
     listWorktrees: listGitWorktrees,
     mergedHeads,
+    askMerged: (sha) => askMergedCommit(repo.dir, sha),
     folderKey,
     realpath: (p) => fs.realpathSync.native(p),
     paneInFolder,
