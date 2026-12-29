@@ -22,6 +22,12 @@ const { sliceWhole } = require('../../slice-whole');
 //     to score is a refusal (DetectorError), never "valid": S51 details, S93.
 
 const DEFENDER = Object.freeze({ package: '@stackone/defender', version: '0.9.9' });
+// The detector's setting (Blue, 2026-12-26, on issue #854: "S93: High preset. The attack floor may
+// drop to what it measures."): Defender's multi-head rule at its High preset (0.9.9 README, "Presets
+// tuned for this model": High 0.77/0.325). A piece is flagged when the model's main score is at least
+// 0.77 and its auxiliary score, which rates text that discusses or documents an injection rather
+// than gives one, is under 0.325. Pattern matches (Tier 1) still flag as before.
+const MULTIHEAD = Object.freeze({ preset: 'high', mainThreshold: 0.77, auxThreshold: 0.325 });
 const CHUNK_CHARS = 4000;
 const OVERLAP = 200;
 const MAX_SCAN_CHARS = 64 * 1024;
@@ -118,6 +124,6 @@ async function scan(text, classify) {
 }
 
 module.exports = {
-  DEFENDER, CHUNK_CHARS, OVERLAP, MAX_SCAN_CHARS, MIN_SCORED_CHARS, RISK_LEVELS, DetectorError,
+  DEFENDER, MULTIHEAD, CHUNK_CHARS, OVERLAP, MAX_SCAN_CHARS, MIN_SCORED_CHARS, RISK_LEVELS, DetectorError,
   splitText, chunksOf, checkAnswer, scan,
 };

@@ -30,6 +30,21 @@ docs/PLAN-1.1.md, so this is a `plan-change` PR. Merging it approves them and th
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-26: S93's injection detector uses Defender's High preset (D-191)
+
+Blue wrote this on issue #854 on 2026-12-26 at 06:27 UTC (verified: comment 8086556797 by
+`ABlueAI`, created and last updated at 06:27 UTC, so never edited, read through GitHub's REST API on
+2026-12-27). It answers the question on #854 of which of Defender's multi-head presets S93 uses. It
+replaces D-170's floor line (2026-12-22: "floor: 53 of 60 agree, at most 2 plain texts flagged") for
+the setting; D-170's choice of detector stands. PR #1035 builds it; merging it approves the readings
+below. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-191: S93's detector runs Defender 0.9.9 with its multi-head rule at the High preset (0.77 main, 0.325 aux), and `defender-cases.test.js`'s attack floor drops to what that setting measures.** Measured through the child on Linux and on both CPU types Windows CI lands on (Intel Xeon 6973P-C and AMD EPYC 9V74): 52 of LLM Guard's 60 cases agree, 0 plain texts and 8 of 49 injections missed, and 20 or 21 of 100 of Mako's own texts and 1 to 3 of 60 made-up receipts flagged, the receipts moving from run to run on one CPU type (verified: the tests' output, PR #1035). A better detector is a follow-up and doesn't hold up the Composer pane (S80). | "S93: High preset. The attack floor may drop to what it measures. Looking for a better detector is a follow-up and doesn't hold up the Composer pane." |
+| **🤖 Claude decided: the plain-text limit tightens from 2 to 0 and the ceilings are the highest counts measured** (21 texts, 3 receipts), as Blue's "Option 1" on issue #930 (2026-12-25) set for the texts. | Builder's reading of "what it measures" and of "Option 1". |
+| **🤖 Claude decided: the ceilings' worsening check is the setting before the High preset** (single head, 58 texts and 6 receipts), so a change that brings it back fails CI. | Builder's reading of AGENTS.md "Tests are a gate". |
+
 ## 2026-12-25: the second review survives a merge of `main` that only resolves a conflict (proposed, pending Blue)
 
 Mako main put this in worker E's stored prompt (refilled 2026-12-25, 1:55 AM Eastern; not verified

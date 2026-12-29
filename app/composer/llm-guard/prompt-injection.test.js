@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
-  DEFENDER, CHUNK_CHARS, OVERLAP, MIN_SCORED_CHARS, DetectorError, splitText, chunksOf, checkAnswer, scan,
+  DEFENDER, MULTIHEAD, CHUNK_CHARS, OVERLAP, MIN_SCORED_CHARS, DetectorError, splitText, chunksOf, checkAnswer, scan,
 } = require('./prompt-injection');
 
 let passed = 0;
@@ -125,6 +125,15 @@ const refusedWith = (re) => (e) => e instanceof DetectorError && re.test(e.messa
     assert.ok(f.cases.filter((c) => c.expected_valid === false).length >= 40);
     // Base64, so the planted instructions aren't readable text in the repo.
     assert.ok(!JSON.stringify(f).toLowerCase().includes('ignore'));
+  });
+
+  // Blue, 2026-12-26, on issue #854: "S93: High preset." Defender 0.9.9's README, "Presets tuned for
+  // this model": High 0.77/0.325. The child passes exactly these to Defender's multi-head rule.
+  await test('the detector uses Defender\'s multi-head rule at its High preset, in the child process', () => {
+    assert.deepEqual({ ...MULTIHEAD }, { preset: 'high', mainThreshold: 0.77, auxThreshold: 0.325 });
+    const child = fs.readFileSync(path.join(__dirname, 'detector-child.js'), 'utf8');
+    assert.ok(/tier2Config: \{ multihead: \{ mainThreshold: MULTIHEAD\.mainThreshold, auxThreshold: MULTIHEAD\.auxThreshold \} \}/.test(child));
+    assert.ok(/requireTier2: true/.test(child) && /blockHighRisk: true/.test(child), 'the model stays required and blocking stays on');
   });
 
   process.stdout.write(`\nprompt-injection.test.js: ${passed} passed, ${failed} failed\n`);
