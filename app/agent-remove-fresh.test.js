@@ -5,8 +5,8 @@
 const fs = require('fs');
 const path = require('path');
 const F = require('./agent-remove-fresh');
-let failed = 0;
-const assert = (ok, name) => { process.stdout.write(`${ok ? 'ok' : 'FAIL'} - ${name}\n`); if (!ok) failed += 1; };
+let passed = 0; let failed = 0;
+const assert = (ok, name) => { process.stdout.write(`${ok ? 'ok' : 'FAIL'} - ${name}\n`); if (ok) passed += 1; else failed += 1; };
 const same = (a, b, name) => assert(JSON.stringify(a) === JSON.stringify(b), `${name} (got ${JSON.stringify(a)})`);
 
 const SHA = 'a'.repeat(40);
@@ -95,6 +95,7 @@ const asker = (answer, calls = []) => F.createMergedCommitAsker({ fetch: async (
     await F.askAboutCommit(Object.assign({ readOrigin: async () => 'https://github.com/a/b' }, base), SHA);
     assert(/no answer from GitHub about aaaaaaaa \(not-shown, HTTP 404\)/.test(lines[2][0]), 'a failure is logged with its status');
   }
-  if (failed) { process.stdout.write(`${failed} failed\n`); process.exit(1); }
-  process.stdout.write('agent-remove-fresh: all passed\n');
-})().catch((e) => { process.stdout.write(`FAIL - ${e && e.stack}\n`); process.exit(1); });
+})().catch((e) => { process.stdout.write(`FAIL - threw ${e && e.stack}\n`); failed += 1; }).then(() => {
+  process.stdout.write(`\nagent-remove-fresh: ${passed} passed, ${failed} failed\n`);
+  process.exit(failed ? 1 : 0);
+});
