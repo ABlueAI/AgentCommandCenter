@@ -1,0 +1,54 @@
+# S74 (issue #1154): a pane started at High reaches auto mode in a real Claude Code, in the real Mako
+# on GitHub's Windows machines (app/e2e/real-claude-mode.js).
+# Nothing is signed in and nothing is paid for: Claude Code gets a made-up login and an address on the
+# same machine. The version is pinned in app/e2e/real-claude/package-lock.json.
+# Its own file, so it is never one of main's required checks. Read-only token, no secret.
+name: Real Claude Code auto mode
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-claude-mode-${{ github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mode:
+    name: Real Claude Code auto mode (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install app dependencies
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - name: Install the pinned Claude Code
+        working-directory: app/e2e/real-claude
+        timeout-minutes: 5
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: A High pane, with a real Claude Code
+        working-directory: app
+        timeout-minutes: 6
+        run: node e2e/real-claude-mode.js --artifacts e2e-artifacts
+      # Only made-up words and this run's temporary folders show on them. Kept only after a failure.
+      - name: Keep the pictures
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-claude-mode-artifacts
+          path: app/e2e-artifacts/
+          retention-days: 14
+          if-no-files-found: warn
