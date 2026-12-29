@@ -31,6 +31,12 @@ send it. Pictures of a video are not affected. Mako's check (`scripts/lib/get-ge
 reads the record of all four versions run: `sent` for captions, sound and video, `left-out` for the sound
 of 0.73.0 and 0.74.1 (verified 2026-12-29, its steps repeated in Node on Linux).
 
+It also skips the settings file Mako names in `GEMINI_CLI_SYSTEM_SETTINGS_PATH` when no administrator owns
+that file's folder, as in a checkout; with no sign-in type it then exits with code 41 and sends nothing.
+Seen on GitHub's Windows machine with 0.73.0, and on Linux with 0.68.0, 0.73.0 and 0.74.1, not with 0.49.0.
+Mako therefore puts the same settings in the run's own profile too (`scripts/feed-gemini.ps1`). The file
+given with `--policy` gets no such check (read in the code of 0.73.0).
+
 ## When it is out of date
 
 The pin doesn't follow Blue's PCs. To move it: change the version in `app/e2e/real-gemini/package.json`,

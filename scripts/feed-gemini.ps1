@@ -770,6 +770,12 @@ try {
     if (-not $settings) { throw 'Video Scout Gemini settings are empty. CLI launch refused.' }
     $geminiHome = Join-Path $runDir '.gemini-home'
     New-Item -ItemType Directory -Path $geminiHome | Out-Null
+    # Newer Gemini CLIs (0.68 and later seen) skip the settings file named by GEMINI_CLI_SYSTEM_SETTINGS_PATH
+    # when no administrator owns its folder, as in a checkout. Without it they have no sign-in type and exit.
+    # So this run's own profile gets the same settings; older CLIs still read the named file first.
+    $profileSettings = Join-Path $geminiHome '.gemini'
+    New-Item -ItemType Directory -Path $profileSettings | Out-Null
+    Copy-Item -LiteralPath $settingsPath -Destination (Join-Path $profileSettings 'settings.json') -ErrorAction Stop
     $geminiEnv = Get-VideoScoutProcessEnvironment $runDir
     foreach ($key in @('HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'GEMINI_CLI_HOME')) {
         $geminiEnv[$key] = $geminiHome
