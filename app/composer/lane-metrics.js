@@ -29,6 +29,8 @@
 //             first yes): then no later early yes is counted, and the same refusal again isn't either. So lanes
 //             that each wait for Blue after a report can count as fewer steps than he took.
 //             stalled is null, unknown, while the log holds none
+//   parts     the same words in groups, for a view that must stay short (day-metrics.js):
+//             { tasks: [{ task_id, line, lanes: [line] }], totals: [line], gaps: [line] }
 //   gaps      what the log could not give, named with its line: [{ kind, line?, reason }]. `reason`, here and
 //             in the refusal above, can quote the log or a path on this PC: `lines` never repeats it
 //
@@ -77,7 +79,8 @@ function laneMetrics(readBack, window) {
   const fallback = { count: said.filter((l) => l.brain === 'fallback').length, known: said.length, lanes: laneRows.length };
   const times = rb.records.map((r) => Date.parse(r.at)).filter((x) => x >= from && x < to);
   const out = { ok: true, since: times.length ? iso(times[0]) : null, until: times.length ? iso(times[times.length - 1]) : null, tasks: taskRows, lanes: laneRows, fallback, steps, gaps };
-  return { ...out, lines: toLines(out, window !== undefined) };
+  const parts = toParts(out);
+  return { ...out, parts, lines: toLines(out, parts, window !== undefined) };
 }
 // Grouped once: a search per task would take minutes on a big log.
 function byTaskId(lanes) {
@@ -227,28 +230,39 @@ function duration(ms) {
 
 const GAPS = { torn_last_record: 'the last record was cut off', corrupt_record: 'a record could not be read', receipt_without_lane: 'a report names a pane the log ties to no lane' };
 
-// The words to show, in the order V14 lists them. Task and lane ids are ids (contracts.js), never free text.
-function toLines(m, windowed) {
-  const lines = [];
-  if (!m.lanes.length) lines.push(m.gaps.length ? 'No lane could be read from the log.' : windowed ? 'No lane ran in this time.' : 'No lane has run yet.');
+// The words to show. Task and lane ids are ids (contracts.js), never free text.
+function toParts(m) {
   const byTask = byTaskId(m.lanes);
-  for (const t of m.tasks) {
+  const tasks = m.tasks.map((t) => {
     const out = [t.waiting_lanes ? `${count(t.waiting_lanes, 'lane', 'lanes')} still out` : '',
       t.ended_lanes ? `${count(t.ended_lanes, 'lane', 'lanes')} ended without a report` : '',
       t.unreadable_lanes ? `${t.unreadable_lanes} with a report that could not be read` : ''].filter(Boolean).join(', ');
     const time = t.ms === null ? `time unknown (${t.why})` : `${duration(t.ms)}${t.waiting_lanes ? ' so far' : ''}${out ? ` (${out})` : ''}`;
-    lines.push(`Task ${t.task_id}: ${time}; you stepped in at least ${count(t.steps, 'time', 'times')}.`);
-    for (const l of byTask.get(t.task_id) || []) lines.push(`Lane ${l.lane_id} of task ${l.task_id}: ${l.tokens === null ? 'tokens unknown' : `${l.tokens.toLocaleString('en-US')} tokens at its last report`}.`);
-  }
+    return {
+      task_id: t.task_id,
+      line: `Task ${t.task_id}: ${time}; you stepped in at least ${count(t.steps, 'time', 'times')}.`,
+      lanes: (byTask.get(t.task_id) || []).map((l) => `Lane ${l.lane_id} of task ${l.task_id}: ${l.tokens === null ? 'tokens unknown' : `${l.tokens.toLocaleString('en-US')} tokens at its last report`}.`),
+    };
+  });
+  const totals = [];
   if (m.lanes.length || m.steps.total) {
-    lines.push(`You stepped in at least ${count(m.steps.total, 'time', 'times')}${m.steps.no_task ? `, ${m.steps.no_task} of them with no task named in the log` : ''}. Permission prompts${m.steps.stalled === null ? ', stalls' : ''} and long-run warnings are not in the log, so they are not counted.`);
+    totals.push(`You stepped in at least ${count(m.steps.total, 'time', 'times')}${m.steps.no_task ? `, ${m.steps.no_task} of them with no task named in the log` : ''}. Permission prompts${m.steps.stalled === null ? ', stalls' : ''} and long-run warnings are not in the log, so they are not counted.`);
   }
   if (m.lanes.length) {
     const silent = m.fallback.lanes - m.fallback.known;
-    lines.push(m.fallback.known === 0 ? 'Lanes that fell back to the full files: unknown (no lane said which it read).'
+    totals.push(m.fallback.known === 0 ? 'Lanes that fell back to the full files: unknown (no lane said which it read).'
       : `Lanes that fell back to the full files: ${m.fallback.count} of ${m.fallback.known}${silent ? `; ${count(silent, 'lane', 'lanes')} did not say` : ''}.`);
   }
-  for (const g of m.gaps) lines.push(`Gap in the log${g.line ? `, line ${g.line}` : ''}: ${GAPS[g.kind] || 'a problem the log reported'}.`);
+  return { tasks, totals, gaps: m.gaps.map((g) => `Gap in the log${g.line ? `, line ${g.line}` : ''}: ${GAPS[g.kind] || 'a problem the log reported'}.`) };
+}
+
+// All of it, in the order V14 lists them.
+function toLines(m, parts, windowed) {
+  const lines = [];
+  if (!m.lanes.length) lines.push(m.gaps.length ? 'No lane could be read from the log.' : windowed ? 'No lane ran in this time.' : 'No lane has run yet.');
+  for (const t of parts.tasks) { lines.push(t.line); for (const l of t.lanes) lines.push(l); }
+  for (const l of parts.totals) lines.push(l);
+  for (const g of parts.gaps) lines.push(g);
   return lines;
 }
 
