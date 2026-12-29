@@ -238,7 +238,8 @@ assert(plain.length === 1 && brain.length === 1 && smokeRuns.indexOf(plain[0]) <
   'the plain check runs before the brain-tab check (the brain-tab click is remembered by the dev copy)');
 const stepTimeouts = [...job.matchAll(/^        timeout-minutes: (\d+)$/gm)];
 // S74 adds its cut-check step (app/e2e-cut-checks.test.js pins it); it needs its own timeout too.
-const cutRuns = runs.filter((r) => r.includes('e2e/cut-checks.js'));
+// So does S74's dictation step (app/e2e-dictation-phrase.test.js pins it).
+const cutRuns = runs.filter((r) => /e2e\/(cut-checks|dictation-phrase)\.js/.test(r));
 // Fix four adds its screen-fixes step (app/e2e-screen-fixes.test.js pins it); it has its own timeout too.
 const screenRuns = runs.filter((r) => r.includes('e2e/screen-fixes.js'));
 // Issue #405 adds its Remove step (app/e2e-remove-agent.test.js pins it); it has its own timeout too.
