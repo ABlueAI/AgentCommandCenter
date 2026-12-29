@@ -426,7 +426,12 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   with no `done` receipt gives `long_run`, once, and only while the lane works: never for a lane
   that is idle, waits on Blue, is paused or stopped, is gone, or has failed twice. **V7:** 5 failed tool calls in a row give
   `failed_tries`, once per run; a usage stop gives `waiting_for_reset` with "waiting for reset at
-  HH:MM", and while it waits neither warning fires. None of them stops anything.
+  HH:MM", and while it waits neither warning fires. None of them stops anything. The core writes both to
+  the event log as the lane's state (`stalled`, `waiting_for_reset`, the reason naming the tries or the
+  time), which is what the brain tab draws, and `working` with `from` at the next tool call that succeeds.
+  A lane that is stopped, held, failed twice or has an open question (`openQuestion(pane)`, which the
+  wiring takes from the ask broker's `pending()`) keeps `needs_you`. A record that can't be written gives a
+  `lane_state_not_recorded` event.
 - `worker-server.js`: the workers' own tool server (V2b), exactly one tool, `ask` (`question` up to
   1,000 characters, optional 2 to 4 `options`; answers `question_id`, `answered`, and the `answer`
   exactly when answered). The question becomes a `worker_question` card; only `answer()`, an

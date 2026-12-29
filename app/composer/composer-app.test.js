@@ -123,6 +123,21 @@ async function main() {
   assert(phraseThrows.logs.some((l) => /safe phrase could not be read.*Tier 3 is refused/.test(l)), 'and Logs say Tier 3 is refused');
   await c5.stop();
 
+  // V7: the open-question check goes through both constructors to the core that uses it.
+  const asked = [];
+  const pasted = { state: 'starting', since: '2026-12-24T11:59:00Z', model: 'opus-5.5', effort: 'high', tier: 1, pane_id: 'pane-1' };
+  const oq = rig({ openQuestion: (id) => { asked.push(id); return true; }, launch: async () => ({ ok: true, pane_id: 'pane-1' }),
+    paneCalls: { write: () => ({ ok: true }), status: () => pasted, lastMessage: () => undefined } });
+  const c6 = createComposerApp(oq.deps);
+  await c6.start();
+  const plan = await c6.core().handle('c1', 'propose_plan', { task_id: 'task-a', title: 'A task', repo: 'AgentCommandCenter', lanes: [{ lane_id: 'l1', does: 'build the thing', provider: 'claude',
+    model: 'opus-5.5', effort: 'high', model_reason: 'a build', files: ['app/a.js'], check: 'tests pass', tier: 1, context: 'the brief' }] });
+  const lane = await c6.core().handle('c1', 'start_pane', { plan_id: plan.ok.plan_id, lane_id: 'l1' });
+  for (let i = 0; i < 5; i++) c6.core().onToolResult(lane.ok.pane_id, false);
+  const seen6 = oq.deps.getEventLog().records;
+  assert(asked.includes('pane-1') && !seen6.some((x) => x.to === 'stalled'), 'a worker with an open question is not written as stalled');
+  await c6.stop();
+
   process.stdout.write('Built once, end to end through the pipe\n');
   const live = rig();
   const c = createComposerApp(live.deps);

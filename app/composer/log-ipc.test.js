@@ -195,13 +195,15 @@ process.stdout.write('\nThe whole-log pane summary keeps node marks past the tai
   // The fold gives the same marks as the whole log for any order of events (a seeded walk).
   let seed = 7;
   const rand = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
-  const states = ['starting', 'working', 'needs_you', 'turn_ended', 'paused', 'stalled', 'gone'];
+  const states = ['starting', 'working', 'needs_you', 'turn_ended', 'paused', 'stalled', 'waiting_for_reset', 'gone'];
   let allSame = true;
   for (let trial = 0; trial < 200; trial += 1) {
     const recs = [];
     for (let s = 1; s <= 40; s += 1) {
       const pane = `p${rand(3)}`;
       recs.push(JSON.parse(rand(3) === 0 ? receiptRec(s, pane, ['unreadable', 'none'][rand(2)]) : stateRec(s, pane, states[rand(states.length)])));
+      const last = recs[recs.length - 1];
+      if (last.kind === 'state' && last.to === 'working' && rand(2)) last.from = ['stalled', 'waiting_for_reset'][rand(2)];
     }
     const f = createPaneFold();
     for (const r of recs) f.add(r);

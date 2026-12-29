@@ -114,13 +114,25 @@ process.stdout.write('\nNode marks: receipt unreadable, no receipt, long run (V4
   eq(C.markWords(C.paneMarks(log.concat([ev(7, 40, { kind: 'state', pane_id: 'p-c', to: 'starting' })]), T0 + 41 * MIN).get('p-c')), [], 'a pane that starts again loses the last run\'s receipt mark');
   eq(C.markWords(C.paneMarks(log, T0 + 95 * MIN, T0 + 25 * MIN).get('p-b')), [], 'records from before this run (its start passed in) mark nothing');
   eq(C.markWords(C.paneMarks(log, T0 + 95 * MIN, T0 + 25 * MIN).get('p-c')), ['Receipt unreadable'], 'this run\'s records still mark');
+  // V7: five failed tries show on the node until the lane's next state or report.
+  const flagOf = (at, ...more) => C.markWords(C.paneMarks([ev(1, 0, { kind: 'state', pane_id: 'p-a', to: 'working' }), ev(2, 50, { kind: 'state', pane_id: 'p-a', to: 'stalled' }), ...more], T0 + at * MIN).get('p-a'));
+  eq(flagOf(60), ['5 failed tries'], 'a stalled lane says so');
+  eq(flagOf(95), ['5 failed tries', 'Long run'], 'a stall stops nothing: the 90 minutes go on');
+  eq(flagOf(60, ev(3, 55, { kind: 'state', pane_id: 'p-a', to: 'working' })), [], 'it goes once the lane works again');
+  eq(flagOf(95, ev(3, 55, { kind: 'state', pane_id: 'p-a', to: 'working' })), ['Long run'], 'and the run still counts from its start');
+  eq(flagOf(60, ev(3, 55, { kind: 'receipt', pane_id: 'p-a', receipt_state: 'ok' })), [], 'or once its report is in');
+  eq(flagOf(60, ev(3, 55, { kind: 'receipt', pane_id: 'p-a', receipt_state: 'none' })), ['5 failed tries', 'No receipt'], 'not when a read in mid-turn finds no report');
+  const stop = ev(3, 55, { kind: 'state', pane_id: 'p-a', to: 'waiting_for_reset' });
+  eq(flagOf(95, stop), [], 'a usage stop is not a stall or a long run (the stage shows it from the usage figures)');
+  eq(flagOf(95, stop, ev(4, 60, { kind: 'state', pane_id: 'p-a', from: 'waiting_for_reset', to: 'working' })), ['Long run'], 'after it the run still counts from its start');
+  eq(C.markWords(C.paneMarks([ev(1, 0, { kind: 'state', pane_id: 'p-a', to: 'stalled' }), ev(2, 1, { kind: 'state', pane_id: 'p-a', from: 'stalled', to: 'working' })], T0 + 200 * MIN).get('p-a')), [], 'getting past a stall starts no run of its own');
   const stay = C.paneMarks([ev(1, 0, { kind: 'state', pane_id: 'p-a', to: 'working' }), ev(2, 50, { kind: 'state', pane_id: 'p-a', to: 'working' })], T0 + 91 * MIN);
   eq(C.markWords(stay.get('p-a')), ['Long run'], 'a repeated working report keeps the run\'s first start');
 
   // S81 step 2: the stage takes these words through setMarks, which refuses more than 4 words or
   // a word outside 1 to 40 characters. Every mark markWords can make stays inside that.
   const combos = [];
-  for (const receipt of [null, 'ok', 'none', 'unreadable']) for (const longRun of [false, true]) combos.push({ receipt, longRun, workingSince: null });
+  for (const receipt of [null, 'ok', 'none', 'unreadable']) for (const longRun of [false, true]) for (const flag of [null, 'stalled', 'waiting_for_reset']) combos.push({ receipt, longRun, flag, workingSince: null });
   assert(combos.every((mk) => { const w = C.markWords(mk); return w.length <= 4 && w.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 40); }),
     'every mark markWords can make fits the stage\'s setMarks limits');
 
