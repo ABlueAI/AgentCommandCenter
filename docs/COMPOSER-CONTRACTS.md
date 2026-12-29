@@ -456,6 +456,33 @@ workers' listener and their tokens, and the `onToolResult` and `onUsageLimit` fe
 `PostToolUseFailure`, if it has one) and where a usage stop's reset time can be read; S80 checks
 both against the installed Claude Code before wiring them.
 
+### Workers' subagents and the 3-agent count (S80, V3 and V14 item 3)
+
+`app/composer/lane-subagents.js` keeps the subagents each worker has running. `start_pane` counts
+them with the task's lanes, and `agent_cap_reached` says how many of the agents are subagents.
+
+- **What Claude Code reports** (verified live on 2.1.358, Linux, 2026-12-28; not on Windows):
+  `SubagentStart` and `SubagentStop` carry `agent_id` and `agent_type`; the main `Stop` carries
+  `background_tasks`, what still runs (`type` `subagent`, or `shell`). `SubagentStop`'s own `background_tasks` still lists
+  the one that just ended, so it isn't read.
+- **App-only:** `onSubagent(pane, readSubagentEvent(payload))` takes one event. Past 3 agents it gives
+  one `agents_over_cap` event (a hook can't stop a subagent), again only after the task was back at 3.
+  `subagentView(pane)` is for the card; `fed: false` there means "not counted", never "none". A worker
+  that ended a turn and reported nothing readable gives one `warning` at the task's next start.
+- **Reviewers don't count** only when `reviewersOf(pane)` names them: the five reviewers, with only
+  Read, Grep and Glob, and only while the lane's whole `.claude/agents` equals `main`'s (an added file
+  could take a reviewer's name). Without it every subagent counts. Whoever wires it answers an empty
+  Set when the lane has another source of agents: `--agents` on its launch line, managed settings, or a
+  `.claude/agents` in a subfolder.
+- **An end that never arrived** (after Esc, for one) keeps the subagent counted until the pane's next
+  readable `Stop`. A `Stop` whose list can't be read, or holds a type Mako doesn't know, lowers nothing
+  and sets `unreadable`, which the refusal names. While a pane is gone, it and its subagents are left
+  out of the 3; a new session in it, as after `/clear`, brings it back with its count. `subagentView`
+  still gives the kept count of a gone pane, so the card reads the pane's state first.
+
+Not wired: no hook relays these events from a worker's pane yet, nothing passes `reviewersOf`, and
+nothing draws the warning.
+
 ## The safe phrase (S79)
 
 Tier 3's approval (docs/COMPOSER-V1.md "The safe phrase"). Four files:
