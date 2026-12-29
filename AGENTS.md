@@ -303,7 +303,7 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      runs for its fixes do. Its high and medium findings are fixed as Codex's are (as a draft
      again), and it runs again on the new head, at most twice per PR; whatever stands after the
      second keeps the PR `NOT READY: second review` for Blue. A later commit that only merges
-     `main` without a conflict keeps it. A PR marked ready under D-091 without it is `NOT READY:
+     `main` with no change beyond resolving a conflict keeps it. A PR marked ready under D-091 without it is `NOT READY:
      second review` until a Claude session runs it on its latest head. Its TLDR carries
      a 🟡 line "Claude's two reviews (D-091: Codex's review quota exhausted, <link to that PR's
      notice and its time>)", and nobody writes "waiting for Codex's pass" or `NOT READY: no Codex

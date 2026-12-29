@@ -186,9 +186,9 @@ async function suite() {
   const gargs = grader.codexArgs({ model: 'gpt-6.2-sol', effort: 'high', workdir: 'W', schemaFile: 'S', outputFile: 'O' });
   assert(JSON.stringify(gargs) === JSON.stringify([
     'exec', '--sandbox', 'read-only', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
-    '--color', 'never', '--cd', 'W', '--model', 'gpt-6.2-sol', '--config', 'model_reasoning_effort=high',
+    '--config', 'features.apps=false', '--color', 'never', '--cd', 'W', '--model', 'gpt-6.2-sol', '--config', 'model_reasoning_effort=high',
     '--output-schema', 'S', '--output-last-message', 'O', '-',
-  ]), 'the grader\'s Codex arguments are exactly: read-only sandbox, no session kept, no user config or rules, an answer schema, the prompt on stdin');
+  ]), 'the grader\'s Codex arguments are exactly: read-only sandbox, no session kept, no user config or rules, Codex\'s apps off, an answer schema, the prompt on stdin');
   assert(!gargs.some((a) => /workspace-write|danger|bypass|--add-dir|--full-auto/i.test(a)), 'the grader gets no writable sandbox and no bypass');
   const grefuse = (argv) => { try { grader.parseArgs(argv); return null; } catch (e) { return e; } };
   assert(grefuse(graderArgv({ record, mode: 'card', model: 'claude-opus-5-5' })) instanceof common.UsageError, 'the grader refuses a model that isn\'t a gpt model (another family grades)');
