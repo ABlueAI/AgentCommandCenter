@@ -147,7 +147,9 @@ function foldTasks(records) {
     }
     if (r.kind === 'receipt') {
       const t = byPane.get(r.pane_id);
-      if (t) { t.receipt_state = r.receipt_state; t.reported = r.receipt_state === 'ok'; t.last_at = r.at;
+      if (t) { t.receipt_state = r.receipt_state; t.last_at = r.at;
+        // Until a new brief: a later read of the same report that fails doesn't undo that it came in.
+        if (r.receipt_state === 'ok') t.reported = true;
         // Only a turn that counted as failed (V3a): a "failed" receipt, or the core's own record of a
         // missing or unreadable one. A done report ends the episode; any other read changes nothing.
         if (r.receipt_state === 'ok') t.failed_before = !!(r.receipt && r.receipt.outcome === 'failed');

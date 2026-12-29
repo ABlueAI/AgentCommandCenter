@@ -458,6 +458,21 @@ async function afterCrash(lanes, during, o) {
     assert.equal((await two.actions.resumeAll()).restarted.length, 1);
   });
 
+  await test('a report that came in still counts after a later read of it fails; a new brief clears it', async () => {
+    const lanes = [LANE(), LANE({ lane_id: 'l2', files: ['docs/2.md'] })];
+    const { two } = await afterCrash(lanes, async (one, panes) => {
+      for (const p of panes) {
+        await turn(one, p, 'done');
+        one.st.log.append({ kind: 'receipt', pane_id: p, receipt_state: 'unreadable', reason: 'EBUSY' });
+        one.st.log.append({ kind: 'receipt', pane_id: p, receipt_state: 'none' });
+      }
+      assert.ok((await one.core.handle('composer-1', 'send_brief', { pane_id: panes[1], ...BRIEF })).ok);
+    });
+    const r = await two.actions.resumeAll();
+    assert.deepEqual(r.restarted.map((x) => x.lane_id), ['l2']);
+    assert.deepEqual(r.waiting.map((x) => [x.lane_id, x.code]), [['l1', 'already_reported']]);
+  });
+
   await test('a restart that got no pane keeps the marks after yet another stop', async () => {
     const lanes = ['l1', 'l2', 'l3'].map((id) => LANE({ lane_id: id, files: [`docs/${id}.md`] }));
     const { two, dir } = await afterCrash(lanes, async (one, panes) => {
