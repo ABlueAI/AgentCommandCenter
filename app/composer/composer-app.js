@@ -18,6 +18,11 @@
 //   composer.onPaneState(paneId, state)   a lane pane's new state (lane-pane-calls.js stateChange), fed
 //                        to the core; before the build there is no core and no lane, so it is ignored.
 //                        A throw or a rejected delivery is named in the log, never thrown to the caller
+//   composer.openHeld(input)  S97: Blue opens a worker's held words on the card (main.js's
+//                        composer-open-held, its own fixed IPC call): { caller_id, variable_id } checked
+//                        here, then the core's openHeld; answers { ok: true, source, content } or
+//                        { ok: false, code, reason }, never throws. The words go only to Blue's window,
+//                        never to the Composer, and its Logs line names the code only
 //   composer.retryDetector(), detectorStatus()   S93's "Try again" button (its own IPC, step 5); one
 //                        reload at a time, and a throw is answered { ok: false, reason }
 //   composer.workers     S80 part 2c (d): the workers' "ask" listener (worker-wiring.js), its own pipe and
@@ -56,6 +61,7 @@ const { createComposerWiring } = require('./composer-wiring');
 const { createDispatchMcpServer } = require('./dispatch-server');
 const { createAskBroker } = require('./worker-server');
 const { createWorkerWiring } = require('./worker-wiring');
+const { VAR_ID_RE } = require('./trust-labels');
 const { sliceWhole } = require('../slice-whole');
 const { schemas: { Id } } = require('./contracts');
 
@@ -245,6 +251,32 @@ function createComposerApp(deps) {
     return { ok: true };
   }
 
+  // S97: Blue opens a worker's held words (the core's openHeld, app-only). The renderer is the
+  // trusted window (main.js checks the sender first), but the two fields are still checked before
+  // the core sees them. The words are a worker's own, so they are answered to Blue's window only and
+  // never written to Logs: a refusal is named there by its code, never by the words or the id.
+  const OPEN_HELD_KEYS = ['caller_id', 'variable_id'];
+  function openHeld(input) {
+    const no = (code, why2) => {
+      log(`[composer] held words could not be opened (${code})`);
+      return { ok: false, code, reason: why2 };
+    };
+    if (!built) return no('not_started', reason || 'the Composer is not started');
+    const a = input && typeof input === 'object' && !Array.isArray(input) ? input : null;
+    if (!a || Object.keys(a).some((k) => !OPEN_HELD_KEYS.includes(k))) return no('bad_request', 'opening held words takes caller_id and variable_id only');
+    if (!Id.safeParse(a.caller_id).success) return no('bad_request', 'the request names no Composer pane');
+    if (typeof a.variable_id !== 'string' || !VAR_ID_RE.test(a.variable_id)) return no('bad_request', 'the request names no held words');
+    let held;
+    try {
+      held = built.composer.core.openHeld(a.caller_id, a.variable_id);
+    } catch (e) {
+      return no(typeof (e && e.code) === 'string' ? sliceWhole(e.code, 40) : 'open_failed', why(e));
+    }
+    if (!held || typeof held.content !== 'string') return no('open_failed', 'the store gave no words for that reference');
+    if (typeof held.source !== 'string') return no('open_failed', 'the store gave no source for those words');
+    return { ok: true, source: held.source, content: held.content };
+  }
+
   // S80 part 2c (d): Blue's answer to a worker's question (main.js's composer-question-answer, its own
   // fixed IPC call, sender checked first). Only { question_id, answer }; the broker checks the answer
   // against the question's buttons. A refusal is named in Logs by its reason only, never the text.
@@ -290,6 +322,7 @@ function createComposerApp(deps) {
     watchStatus: () => (watchHandle !== null ? 'on' : 'off'),
     tickWatch: tick,
     status: () => (built ? { state, reason, wiring: built.wiring.status() } : { state, reason }),
+    openHeld,
     core: () => (built ? built.composer.core : null),
     onPaneState,
     approve,

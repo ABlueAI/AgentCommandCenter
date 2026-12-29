@@ -96,6 +96,11 @@ contextBridge.exposeInMainWorld('cc', {
   composerApprove: (a) => ipcRenderer.invoke('composer-approve', {
     caller_id: a && a.caller_id, plan_id: a && a.plan_id, lane_id: a && a.lane_id, kind: a && a.kind,
   }),
+  // S97: Blue opens a worker's held words on the card; only these two fields are sent. The answer
+  // is a worker's own text: show it as text, never as markup.
+  composerOpenHeld: (a) => ipcRenderer.invoke('composer-open-held', {
+    caller_id: a && a.caller_id, variable_id: a && a.variable_id,
+  }),
   // S80 part 2c (d): a worker's open questions (no argument) and Blue's answer to one; only these two
   // fields are sent.
   composerQuestionsRead: () => ipcRenderer.invoke('composer-questions-read'),
