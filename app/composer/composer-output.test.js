@@ -6,7 +6,8 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createComposerOutput, NEW_PANE } = require('./composer-output');
+const { createComposerPane } = require('./composer-pane');
+const { createComposerOutput, NEW_PANE, STATES } = require('./composer-output');
 
 let passed = 0;
 let failed = 0;
@@ -52,6 +53,8 @@ test('a restarted pane follows the old one, below a line that says so', () => {
   out.add('pty9', 'new');
   out.add('pty9', '!');
   assert.equal(out.read(0).text, `old${NEW_PANE}new!`);
+  assert.ok(NEW_PANE.startsWith('\x1b[?1049l')); // the old pane may have died in full-screen mode
+  assert.match(NEW_PANE, /\[Mako's pane started again here\](\r\n){32}$/);
 });
 
 test('a place that is not one is refused; output that is not text is left out', () => {
@@ -61,6 +64,14 @@ test('a place that is not one is refused; output that is not text is left out', 
   out.add('p', '');
   assert.equal(out.read(0).next, 0);
   for (const bad of [-1, 1.5, NaN, Infinity, '0', {}, [], true, 1]) assert.deepEqual(out.read(bad), { ok: false, reason: 'bad-request' }, String(bad));
+});
+
+test('every state composer-pane.js can be in is passed on', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'composer-pane.js'), 'utf8');
+  const named = [...src.matchAll(/\bstate = '([a-z-]+)'/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(named)].sort(), [...STATES].sort());
+  assert.equal(typeof createComposerPane, 'function');
+  for (const state of STATES) assert.equal(make({ status: () => ({ state }) }).read(null).state, state);
 });
 
 test('a state that cannot be read, or that is no known one, is "unknown"', () => {

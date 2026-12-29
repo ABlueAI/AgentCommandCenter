@@ -580,7 +580,8 @@ pane's output in memory, across restarts, never in a file or in Logs. The window
 call takes one number, the place it has read up to, and answers the pane's state and what came after.
 `renderer/composer-terminal.js` puts a "Raw terminal" button under the conversation while the pane's
 setting is on: a read-only terminal of the pane's own size, with input off and no links, so nothing
-in it reaches the pane. Output no longer kept is named as such.
+in it reaches the pane. When older output is gone, from main's
+memory or from the terminal's own 10,000 lines, the line above it says so.
 
 ## The stand-in server
 

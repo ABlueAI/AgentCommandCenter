@@ -7,9 +7,9 @@
 //   createComposerTerminal({ doc, host, read, makeTerminal, copy, visible, log })
 //     host            the element the button and the terminal go under
 //     read(since)     main's composer-output.js read, over IPC
-//     makeTerminal({ cols, rows })  a new xterm with input off; its onData is never listened to, so
+//     makeTerminal({ cols, rows, scrollback })  a new xterm with input off; its onData is never listened to, so
 //                     nothing typed, pasted or answered by the terminal itself can reach the pane
-//     copy(text)      puts Blue's selection on the clipboard (Ctrl+C)
+//     copy(text)      puts Blue's selection on the clipboard (Ctrl+C); resolves true, or logs why not
 //     visible()       whether the brain tab is on screen; nothing is read while it isn't
 //     log(line)       Logs; never receives the terminal's words
 //   -> { refresh(), toggle(), isOpen() }
@@ -20,7 +20,8 @@
 
 (function (root) {
   const READ_MS = 500;
-  const CUT_NOTE = '[Older output is no longer kept.]\r\n';
+  const SCROLLBACK = 10000; // lines; past it, or past what main keeps, the note says some is gone
+  const NOTE_READS = 8; // about 4 seconds
   const SAYS = {
     starting: 'Mako\'s pane is starting.',
     'waiting-to-restart': 'Mako\'s pane stopped and starts again in a moment.',
@@ -58,6 +59,8 @@
     let busy = false;
     let timer = null;
     let failed = '';
+    let lost = false; // some older output is not in the terminal any more
+    let held = 0; // reads a "not copied" note still stands for
 
     function draw() {
       button.textContent = open ? 'Hide raw terminal' : 'Raw terminal';
@@ -66,11 +69,43 @@
       note.hidden = !open;
     }
     const say = (text) => { if (note.textContent !== text) note.textContent = text; };
-    // A lasting fault is logged once, by its kind only, and shown while the terminal is open.
-    function fault(kind) {
-      say('The raw terminal can\'t be shown right now.');
-      if (failed !== kind) o.log(`[composer] REFUSED: the raw terminal could not be shown (${kind})\n`);
+    // A lasting fault is logged once, by its kind and the error's class only, and shown while it
+    // lasts. The button shows too, so a first read that fails doesn't look like a pane that is off.
+    function fault(kind, e) {
+      const name = e && typeof e.name === 'string' && /^[A-Za-z]{1,40}$/.test(e.name) ? `: ${e.name}` : '';
+      wrap.hidden = false;
+      say('The raw terminal can\'t be shown right now. The reason is in Logs.');
+      if (failed !== kind) o.log(`[composer] REFUSED: the raw terminal could not be shown (${kind}${name})\n`);
       failed = kind;
+    }
+
+    async function copySelection(text) {
+      let ok = false;
+      try { ok = (await o.copy(text)) === true; } catch { /* said below */ }
+      if (ok) return;
+      held = NOTE_READS;
+      say('Not copied. The reason is in Logs.');
+    }
+
+    function makeTerm(res) {
+      const t = o.makeTerminal({ cols: res.cols, rows: res.rows, scrollback: SCROLLBACK });
+      try {
+        box.hidden = false; // xterm measures its box when it opens
+        t.open(screen);
+        // Every key is left to the window, so Tab still moves on; Ctrl+C copies a selection.
+        t.attachCustomKeyEventHandler((e) => {
+          if (e.type === 'keydown' && e.ctrlKey && e.code === 'KeyC' && t.getSelection()) {
+            e.preventDefault();
+            copySelection(t.getSelection());
+          }
+          return false;
+        });
+      } catch (e) {
+        try { t.dispose(); } catch { /* the first error is the one named */ }
+        screen.replaceChildren();
+        throw e;
+      }
+      return t;
     }
 
     async function load() {
@@ -79,36 +114,36 @@
       const wanted = open;
       try {
         let res;
-        try { res = await o.read(wanted ? next : null); } catch { fault('read-failed'); return; }
+        try { res = await o.read(wanted ? next : null); } catch (e) { fault('read-failed', e); return; }
         if (!res || res.ok !== true) {
           // A place main no longer knows: start again from what it keeps.
-          if (res && res.reason === 'bad-request' && next > 0) { next = 0; if (term) term.reset(); return; }
+          if (res && res.reason === 'bad-request' && next > 0) {
+            o.log('[composer] the raw terminal lost its place and is read again from the start\n');
+            next = 0;
+            if (term) term.reset();
+            return;
+          }
           fault('read-refused');
           return;
         }
         wrap.hidden = res.state === 'off';
-        if (!wanted || !open) { if (!wanted) failed = ''; return; }
+        // Closed, or opened while a read without words was under way: the next read has them.
+        if (!wanted) { failed = ''; return; }
+        if (!open) return;
+        let step = 'terminal-not-made';
         try {
-          if (!term) {
-            const t = o.makeTerminal({ cols: res.cols, rows: res.rows });
-            box.hidden = false; // xterm measures its box when it opens
-            t.open(screen);
-            // Every key is left to the window, so Tab still moves on; Ctrl+C copies a selection.
-            t.attachCustomKeyEventHandler((e) => {
-              if (e.type === 'keydown' && e.ctrlKey && e.code === 'KeyC' && t.getSelection()) {
-                e.preventDefault();
-                o.copy(t.getSelection());
-              }
-              return false;
-            });
-            term = t;
-          }
-          if (res.cut) { term.reset(); term.write(CUT_NOTE); }
+          if (!term) term = makeTerm(res);
+          step = 'draw-failed';
+          if (res.cut) { term.reset(); lost = true; }
           if (res.text) term.write(res.text);
-        } catch { fault('draw-failed'); return; }
+          // xterm itself drops its oldest lines once its own history is full.
+          if (term.buffer.normal.length >= SCROLLBACK + res.rows) lost = true;
+        } catch (e) { fault(step, e); return; }
         next = res.next;
         failed = '';
-        say(SAYS[res.state] || (next === 0 ? 'Nothing has been written here yet.' : 'To read only: nothing you type here reaches Mako.'));
+        if (held > 0) { held -= 1; return; }
+        say((SAYS[res.state] || (next === 0 ? 'Nothing has been written here yet.' : 'To read only: nothing you type here reaches Mako.'))
+          + (lost ? ' Older output is no longer kept.' : ''));
       } finally {
         busy = false;
         draw();
@@ -136,7 +171,7 @@
     return { refresh: () => (open ? Promise.resolve() : load()), toggle, isOpen: () => open };
   }
 
-  const api = { createComposerTerminal, READ_MS, CUT_NOTE };
+  const api = { createComposerTerminal, READ_MS, SCROLLBACK, SAYS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ccComposerTerminal = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -195,6 +195,7 @@ function applyTheme(name) {
   const sel = $('#themeSelect'); if (sel) sel.value = name;
   const t = xtermTheme();
   for (const x of terms.values()) { x.term.options.theme = t; } // re-theme live terminals
+  if (composerXterm) composerXterm.options.theme = t;
 }
 function changeTheme(name) {
   applyTheme(name);
@@ -2235,7 +2236,6 @@ function brainConvoRefused(reason) {
   brainConvoShow(`refused:${reason}`, p);
 }
 function brainConvoRefresh() {
-  if (composerTerminal) composerTerminal.refresh();
   if (!brainStage || !brainStage.convoLogHost || brainConvoBusy) return;
   const conv = window.ccBrainConversation;
   if (!conv || typeof cc.composerLogRead !== 'function') {
@@ -2576,26 +2576,37 @@ function startShark(shape, opts) {
 }
 // S80 (docs/COMPOSER-V1.md V1): the Composer pane's own terminal, to read only, under the
 // conversation (composer-terminal.js). Nothing shows while the Composer pane is off.
-let composerTerminal = null;
+let composerXterm = null; // the one it made, for applyTheme
 function startComposerTerminal() {
   const host = $('#makoConvo');
-  if (!host || !window.ccComposerTerminal || typeof cc.composerOutputRead !== 'function') {
-    appendLog('[composer] REFUSED: the raw terminal is not available (terminal-module-missing)\n');
-    return;
-  }
-  composerTerminal = window.ccComposerTerminal.createComposerTerminal({
+  const missing = !host ? 'no conversation on the brain tab' : !window.ccComposerTerminal ? 'composer-terminal.js did not load'
+    : typeof cc.composerOutputRead !== 'function' ? 'preload has no composerOutputRead' : null;
+  if (missing) { appendLog(`[composer] REFUSED: the raw terminal is not available (${missing})\n`); return; }
+  const view = window.ccComposerTerminal.createComposerTerminal({
     doc: document, host, visible: brainStageOnScreen, log: (line) => appendLog(line),
     read: (since) => cc.composerOutputRead(since),
-    copy: (text) => {
-      const failed = () => appendLog('[composer] the raw terminal\'s selection was not copied\n');
-      cc.clipboardWrite(text).then((r) => { if (!r || r.ok !== true) failed(); }, failed);
+    copy: async (text) => {
+      let why = 'ipc-failed';
+      try { const r = await cc.clipboardWrite(text); if (r && r.ok === true) return true; why = (r && r.error) || 'no-answer'; } catch { /* said below */ }
+      appendLog(`[composer] the raw terminal's selection was not copied (${why})\n`);
+      return false;
     },
     // Input off, and no link opens from it: what it shows can quote a worker or a web page.
-    makeTerminal: ({ cols, rows }) => new Terminal({
-      cols, rows, disableStdin: true, cursorBlink: false, scrollback: 5000, allowProposedApi: true,
-      theme: xtermTheme(), fontFamily: "'Cascadia Code','Consolas',monospace", fontSize: 13, linkHandler: { activate: () => {} },
-    }),
+    makeTerminal: ({ cols, rows, scrollback }) => {
+      composerXterm = new Terminal({
+        cols, rows, scrollback, disableStdin: true, cursorBlink: false, allowProposedApi: true,
+        theme: xtermTheme(), fontFamily: "'Cascadia Code','Consolas',monospace", fontSize: 13, linkHandler: { activate: () => {} },
+      });
+      // Glyph widths as in every other pane.
+      try { composerXterm.loadAddon(new Unicode11Addon.Unicode11Addon()); composerXterm.unicode.activeVersion = '11'; } catch { appendLog('[composer] the raw terminal uses older glyph widths (unicode11 did not load)\n'); }
+      return composerXterm;
+    },
   });
+  // Its own timer: whether the button shows, while the terminal is closed.
+  const refresh = () => { if (brainStageOnScreen()) view.refresh(); };
+  setInterval(refresh, 5000);
+  window.addEventListener('mako-shell-change', refresh);
+  refresh();
 }
 function startBrainStage() {
   const frame = $('#makoPanel-brain');

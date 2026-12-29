@@ -20,8 +20,10 @@
 const { COLS, ROWS } = require('./composer-pane-host');
 
 const MAX_CHARS = 1000 * 1000;
-// Leaves the old pane's full-screen mode, resets its colours and modes, then says what follows.
-const NEW_PANE = '\x1b[?1049l\x1b[!p\x1b[0m\r\n\r\n[Mako\'s pane started again here]\r\n\r\n';
+// Leaves the old pane's full-screen mode, resets its colours, modes and mouse reporting, says what
+// follows on the bottom row, then scrolls a whole screen up: a new pane starts by clearing the screen,
+// which would otherwise wipe the old pane's last rows and this line.
+const NEW_PANE = `\x1b[?1049l\x1b[!p\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[${ROWS};1H\r\n[Mako's pane started again here]${'\r\n'.repeat(ROWS)}`;
 const STATES = new Set(['off', 'starting', 'running', 'waiting-to-restart', 'stopped', 'failed']);
 
 function createComposerOutput(deps) {
@@ -59,4 +61,4 @@ function createComposerOutput(deps) {
   return { add, read };
 }
 
-module.exports = { createComposerOutput, MAX_CHARS, NEW_PANE };
+module.exports = { createComposerOutput, MAX_CHARS, NEW_PANE, STATES };
