@@ -108,6 +108,30 @@ async function propose(core, lane) {
     assert.throws(() => createComposerCore(rig({ log: { readBack() {} } }).deps), /the event log/);
     assert.throws(() => createComposerCore(rig({ guard: { checkIncoming() {}, maskOutgoing() {} } }).deps), /LLM Guard with retryDetector and detectorStatus/);
     assert.throws(() => createComposerCore(rig({ safePhrase: { gate() {} } }).deps), /safePhrase must be the app's safe phrase/);
+    // S80 part 2c (f): the wake notice's Composer pane calls come whole or not at all.
+    assert.throws(() => createComposerCore(rig({ composerPaneCalls: { write() {} } }).deps), /composerPaneCalls needs write and status/);
+  });
+
+  await test('S80 part 2c (f): with the Composer pane\'s calls, a lane\'s counted turn wakes that pane', async () => {
+    const composerWrites = [];
+    const cstate = { pane_id: 'composer-1', state: 'turn_ended', since: '2026-12-24T07:59:00Z', model: 'opus-5.5', effort: 'high', tier: 1 };
+    const receipt = 'done\n```mako-receipt\n{"v":1,"outcome":"done","files_changed":[],"tests":[],"open_questions":[],"claims":[]}\n```';
+    const r = rig({ lastMessage: () => receipt, composerPaneCalls: { write: (id, data) => { composerWrites.push([id, data]); cstate.state = 'working'; return { ok: true }; }, status: (id) => (id === 'composer-1' ? { ...cstate } : null) } });
+    const { core } = createComposerCore(r.deps);
+    const p = await core.handle('composer-1', 'propose_plan', { task_id: 'task-a', title: 'A task', repo: 'AgentCommandCenter', lanes: [{ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build', files: ['app/a.js'], check: 'tests pass', tier: 1, context: 'the brief' }] });
+    const s = await core.handle('composer-1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' });
+    const b = await core.handle('composer-1', 'send_brief', { pane_id: s.ok.pane_id, brief: 'x'.repeat(220), done_checks: ['the tests pass'] });
+    assert.ok(b.ok, 'the brief is sent');
+    r.live.get(s.ok.pane_id).state = 'turn_ended';
+    r.live.get(s.ok.pane_id).since = '2026-12-24T08:30:00Z';
+    await core.onPaneState(s.ok.pane_id, 'turn_ended');
+    const rr = await core.handle('composer-1', 'read_receipt', { pane_id: s.ok.pane_id });
+    assert.ok(rr.ok && rr.ok.receipt_state === 'ok', 'the receipt is read, which counts the turn');
+    await core.wakeSettled();
+    const pastes = composerWrites.filter((w) => w[1].startsWith('\u001b[200~'));
+    assert.strictEqual(pastes.length, 1, 'the Composer pane gets one notice');
+    assert.ok(pastes[0][0] === 'composer-1' && /Mako wake notice/.test(pastes[0][1]) && /lane l1/.test(pastes[0][1]), 'it is the wake notice for lane l1, typed into the Composer pane');
+    assert.ok(!r.writes.some((w) => /Mako wake notice/.test(w[1])), 'no notice goes through a lane\'s write');
   });
 
   await test('the Claude adapter is wrapped in LLM Guard, and the core accepts it', async () => {

@@ -77,7 +77,7 @@ function makeHandlers(fixtures) {
       ? refusal('thread_not_sendable')
       : ok({ ...out('send_brief'), pane_id: args.pane_id })),
     read_status: (args) => ok(statusFor(args.pane_id)),
-    wait: (args) => ok({ timed_out: false, statuses: args.pane_ids.map(statusFor) }),
+    wait: (args) => ok({ timed_out: false, blue_spoke: false, statuses: args.pane_ids.map(statusFor) }),
     interrupt: (args) => ok({ pane_id: args.pane_id, sent: 'esc' }),
     pause_all: () => ok(out('pause_all')),
     read_receipt: (args) => ok({ ...out('read_receipt'), pane_id: args.pane_id }),

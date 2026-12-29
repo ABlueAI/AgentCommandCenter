@@ -22,6 +22,9 @@
 //
 // deps for createDispatchCore:
 //   log                 the event log (event-log.js): { append }
+//   wake                optional (S80 part 2c (f)): wake-path.js createWakePath's { sendPath, adapter }
+//                       for the Composer pane itself; without it every wake notice is refused
+//                       not_wired, as a wake_not_delivered event
 //   adapters            { claude, codex }: six-call adapters (adapters.js)
 //   repos()             the repository names on the rail; anything else is unknown_repo
 //   buildMode(repo)     S95: the repository's build mode in force, as build-mode.js effectiveMode()
@@ -87,6 +90,9 @@ const { isGuarded } = require('./llm-guard/guard');
 
 const SERVER_NAME = 'mako-dispatch';
 const WAIT_POLL_MS = 500;
+// S80 part 2c (f), V14 item 1: lanes named in one wake notice. Each line is short and built from
+// checked fields only, so the notice stays well under the send path's paste.
+const WAKE_MAX_LANES = 8;
 const TAINT_SOURCES = Object.freeze(['worker', 'receipt', 'web', 'github']);
 
 // S92: each tool's FIDES policy (trust-labels.js parseToolPolicy). A tool that accepts untrusted
@@ -216,7 +222,7 @@ function createDispatchCore(deps) {
   function callerState(id) {
     if (!callers.has(id)) {
       const store = new labels.ContentVariableStore();
-      callers.set(id, { plans: new Map(), panes: new Set(), taint: null, untrusted: null, store, hidden: new Map(), held: heldWords.createHeldStore({ store, now }) });
+      callers.set(id, { plans: new Map(), panes: new Set(), taint: null, untrusted: null, store, hidden: new Map(), held: heldWords.createHeldStore({ store, now }), blueSaid: 0, wakes: [], wakeInFlight: null });
     }
     return callers.get(id);
   }
@@ -312,6 +318,12 @@ function createDispatchCore(deps) {
   }
   // A pane whose status can't be read is 'unknown', which every guard treats as running: it counts
   // toward the 3-agent cap and the lane check and holds the lanes waiting for it. Never 'gone'.
+  // V14 item 1: the Composer pane's own send path (wake-path.js), or null until the app wires the
+  // Composer pane's write and state (then every notice is refused as not_wired, visibly).
+  const wakePath = d.wake && d.wake.sendPath && d.wake.adapter ? d.wake : null;
+  async function composerState(caller) {
+    try { const st = await wakePath.adapter.status(caller); return st && typeof st.state === 'string' ? st.state : 'unknown'; } catch { return 'unknown'; }
+  }
   async function liveState(p) {
     try {
       const st = await adapterFor(p.provider).status(p.pane_id);
@@ -522,16 +534,23 @@ function createDispatchCore(deps) {
       return adapterFor(p.provider).status(p.pane_id);
     },
 
+    // V14 item 1: `wait` also ends, before its timeout, as soon as Blue sends a message (noteInput
+    // 'blue', which Send calls), with blue_spoke true, so the Composer is never stuck in a long wait
+    // while Blue talks. Only a message sent after the wait began counts.
     async wait(caller, args) {
       const list = args.pane_ids.map((id) => ownPane(caller, id));
+      const c = callerState(caller);
+      const said = c.blueSaid;
       const read = () => Promise.all(list.map((p) => adapterFor(p.provider).status(p.pane_id)));
       const first = await read();
       const deadline = now().getTime() + args.timeout_seconds * 1000;
       for (;;) {
+        if (c.blueSaid !== said) return { timed_out: false, blue_spoke: true, statuses: await read() };
         await d.sleep(WAIT_POLL_MS);
         const next = await read();
-        if (next.some((s, i) => s.state !== first[i].state)) return { timed_out: false, statuses: next };
-        if (now().getTime() >= deadline) return { timed_out: true, statuses: next };
+        const spoke = c.blueSaid !== said;
+        if (spoke || next.some((s, i) => s.state !== first[i].state)) return { timed_out: false, blue_spoke: spoke, statuses: next };
+        if (now().getTime() >= deadline) return { timed_out: true, blue_spoke: false, statuses: next };
       }
     },
 
@@ -609,7 +628,7 @@ function createDispatchCore(deps) {
   // stays until clearContext.
   function noteInput(caller, source) {
     const c = callerState(caller);
-    if (source === 'blue') { c.taint = null; return; }
+    if (source === 'blue') { c.taint = null; c.blueSaid++; return; }
     if (!TAINT_SOURCES.includes(source)) {
       c.taint = { source: `unknown source (${sliceWhole(source, 40)})`, tick: ++tick };
       c.untrusted = { ...c.taint };
@@ -792,6 +811,8 @@ function createDispatchCore(deps) {
   // review lane's findings card goes to the brain tab (Blue's screen, never the Composer's turn).
   // Returns the signals.
   function afterReceipt(p, r) {
+    const wasOpen = watch.unsettled(p.pane_id); // V14 item 1: a turn counted by this read wakes the Composer
+    let wakeFacts = null;
     if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
     // S97: whichever path read it, a report whose facts don't fit holds the lane before any queued
     // brief could go in (the queued brief is dropped visibly).
@@ -802,10 +823,11 @@ function createDispatchCore(deps) {
         if (!(e instanceof heldWords.FactsError)) throw e;
         if (!heldLanes.has(p.pane_id)) holdLane(p, 'facts_unreadable', e.message);
       }
-      if (read) rememberRetry(p, r, read.facts);
+      if (read) { rememberRetry(p, r, read.facts); wakeFacts = read.facts; }
     }
     const sigs = watch.onReceipt(p.pane_id, asWatched(r));
     for (const sig of sigs) signal(sig);
+    if (wasOpen && !watch.unsettled(p.pane_id)) queueWake(p, wakeFacts);
     // S91 (V4c): the receipt's check against git and CI marks the node (red on a mismatch, amber
     // when a part couldn't be checked, with the reason), told to the brain tab when it changes.
     if (r.claim_check) {
@@ -830,6 +852,120 @@ function createDispatchCore(deps) {
       }
     }
     return sigs;
+  }
+
+  // S80 part 2c (f), V14 item 1: the wake notice. When a lane's turn has ended and its receipt is
+  // counted, whichever path counted it, the Composer pane that owns the lane gets one notice, typed
+  // through the checked send path (send-path.js: queued while that pane works or waits on Blue,
+  // refused when its state can't be read, never typed during Pause all). It is built only from
+  // checked fields: the ids (contracts.js Id), the receipt state, done or failed, and the counts;
+  // never the receipt's words, which the Composer still reads as facts through read_receipt. Lanes
+  // that end while a notice is queued or paused wait in the caller's list and go in one notice at
+  // the next chance. A notice is worker-origin input (S77's taint, as read_receipt sets it), so the
+  // turn it starts can't start or raise anything above Tier 1 without Blue. A notice that can't go
+  // in reaches Blue as a `wake_not_delivered` event; nothing is retried in a loop.
+  const OUTCOME_WORDS = Object.freeze({ done: 'done', failed: 'failed', no_receipt: 'no receipt' });
+  function wakeLine(n) {
+    if (!n.facts) return `- lane ${n.lane_id} (pane ${n.pane_id}, task ${n.task_id}): turn ended; its report could not be read, so the lane is held for Blue.`;
+    const f = n.facts;
+    return `- lane ${n.lane_id} (pane ${n.pane_id}, task ${n.task_id}): turn ended, ${OUTCOME_WORDS[f.outcome] || 'no receipt'}; receipt ${f.receipt_state}; `
+      + `${f.files_changed} file${f.files_changed === 1 ? '' : 's'} changed; tests ${f.tests_pass} passed, ${f.tests_fail} failed, ${f.tests_not_run} not run.`;
+  }
+  function wakeText(list) {
+    const shownList = list.slice(-WAKE_MAX_LANES);
+    const more = list.length - shownList.length;
+    return ['Mako wake notice (Mako\'s own words, from checked fields only):', ...shownList.map(wakeLine),
+      ...(more ? [`- and ${more} earlier lane end${more === 1 ? '' : 's'}; read_status and read_receipt name them.`] : []),
+      'Read each lane\'s facts with read_receipt.'].join('\n');
+  }
+  function wakeFail(caller, list, code, reason) {
+    onEvent({ type: 'wake_not_delivered', caller_id: caller, lanes: list.map((n) => ({ pane_id: n.pane_id, lane_id: n.lane_id, plan_id: n.plan_id })), code, reason: sliceWhole(String(reason), 300) });
+  }
+  function queueWake(p, facts) {
+    const c = callerState(p.caller_id);
+    c.wakes.push({ pane_id: p.pane_id, lane_id: p.lane_id, plan_id: p.plan_id, task_id: p.task_id, facts: facts ? { ...facts } : null });
+    wakeChain = wakeChain.then(() => flushWake(p.caller_id)).catch((e) => wakeFail(p.caller_id, [], 'wake_failed', (e && e.message) || e));
+  }
+  let wakeChain = Promise.resolve();
+  // One at a time, in order (wakeChain), so two lane ends never race for the one queued paste.
+  async function flushWake(caller) {
+    const c = callerState(caller);
+    if (!c.wakes.length || paused) return null;
+    if (!wakePath) {
+      const list = c.wakes.splice(0);
+      wakeFail(caller, list, 'not_wired', 'the Composer pane\'s own write and state are not wired yet, so no wake notice can be typed');
+      return null;
+    }
+    if (wakePath.sendPath.isQueued(caller)) return null; // goes in at the next chance
+    const list = c.wakes.splice(0);
+    // Tainted before any key can go in: the Composer's turn may begin before the submit is
+    // confirmed, and a tool call in that window must already see the taint (fail closed).
+    const undo = taintFor(caller);
+    let out;
+    try {
+      out = await wakePath.sendPath.send(wakePath.adapter, caller, wakeText(list));
+    } catch (e) {
+      // Pause all came on during the send: nothing was typed, so the notice waits for Resume all.
+      if (e && e.code === 'paused') { undo(); c.wakes.unshift(...list); return null; }
+      // Refused before any key went in (the pane's state can't be read, is gone or not sendable):
+      // the taint is taken back. Any other failure may have left the paste in the box, so it stays.
+      // A wake record the event log refused (launcher_guard_denied, wake-path.js) also typed nothing.
+      if (e && (e.code === 'thread_not_sendable' || e.code === 'launcher_guard_denied')) undo();
+      wakeFail(caller, list, (e && e.code) || 'wake_failed', (e && e.message) || e);
+      return null;
+    }
+    out = shown(caller, out);
+    // Queued to be typed: its lanes are kept, so a later failed delivery can name them.
+    if (out && out.delivery === 'queued_waiting_on_you') c.wakeInFlight = list;
+    if (!out || (out.delivery !== 'delivered' && out.delivery !== 'queued_waiting_on_you')) wakeFail(caller, list, 'wake_failed', `the send path answered ${out && out.delivery}`);
+    return out;
+  }
+  // Taints the caller's turn now; the returned undo takes that taint back only if nothing has
+  // changed it since (no word of Blue's, no other worker-origin input), for a refusal made before
+  // any key went in.
+  function taintFor(caller) {
+    const c = callerState(caller);
+    const before = c.taint;
+    noteTaint(caller, 'receipt');
+    const mine = c.taint;
+    return () => { if (c.taint === mine) c.taint = before; };
+  }
+  // V14 item 1: a queued wake notice goes in once the Composer pane's turn has ended, on wakeChain,
+  // so no other notice can reach the send path while it is being typed and confirmed. It taints
+  // again before the paste (after any word of Blue's while it waited). A delivery that fails names
+  // its lanes to Blue; one that may have left the paste in the box keeps the taint (fail closed).
+  // Then any lane ends that waited behind it go in.
+  function deliverWake(caller, state) {
+    wakeChain = wakeChain.then(async () => {
+      if (!wakePath || !wakePath.sendPath.isQueued(caller)) {
+        if (callers.has(caller)) await flushWake(caller);
+        return null;
+      }
+      const c = callerState(caller);
+      const undo = state === 'turn_ended' && !paused ? taintFor(caller) : () => {};
+      const res = await wakePath.sendPath.deliverQueued(caller, state);
+      if (!res) { undo(); await flushWake(caller); return null; } // nothing typed: still queued
+      const list = c.wakeInFlight || [];
+      c.wakeInFlight = null;
+      if (res.delivery === 'dropped') { undo(); wakeFail(caller, list, 'dropped', 'the Composer pane ended while the wake notice was queued'); }
+      else if (res.delivery !== 'delivered') {
+        // A wake record the event log refused (launcher_guard_denied, wake-path.js) typed nothing, so
+        // its taint is taken back, as on the direct send (Codex's P2 on 0b89221). Any other failure
+        // may have left the paste in the box, so the taint stays (fail closed).
+        if (res.code === 'launcher_guard_denied') undo();
+        wakeFail(caller, list, res.code || 'wake_failed', `the queued wake notice was not delivered (${res.code || res.delivery})`);
+      }
+      await flushWake(caller);
+      return res;
+    }).catch((e) => { wakeFail(caller, [], 'wake_failed', (e && e.message) || e); return null; });
+    return wakeChain;
+  }
+  // Called after the Composer pane's own state changed or Pause all was lifted: a queued notice
+  // went in (or was dropped), so the next ones may go.
+  function wakeAgain(caller) {
+    if (!callers.has(caller) || !callers.get(caller).wakes.length) return wakeChain;
+    wakeChain = wakeChain.then(() => flushWake(caller)).catch((e) => wakeFail(caller, [], 'wake_failed', (e && e.message) || e));
+    return wakeChain;
   }
 
   // Feeds the lane watch a Codex review pane's state when it changed (Codex has no pane-status hooks).
@@ -1021,9 +1157,16 @@ function createDispatchCore(deps) {
         delivered.push(await deliverHeld(p, await liveState(p)));
       }
       if (problem) onEvent({ type: 'warning', warnings: [`resume not recorded: ${problem}`] });
+      // V14 item 1: wake notices held during the pause go in now (one each per Composer).
+      for (const caller of callers.keys()) {
+        if (wakePath) await deliverWake(caller, await composerState(caller));
+        else await wakeAgain(caller);
+      }
       return { problem, delivered };
     },
     isPaused: () => paused,
+    // V14 item 1: resolves once every wake notice asked for so far has been sent or refused.
+    wakeSettled: () => wakeChain,
     // A pane's state changed (pane-status): deliver a queued brief once its turn has ended.
     // Nothing queued is typed while Pause all is on (it waits for a state change after Resume all)
     // or into a stopped lane (its brief is dropped visibly when the lane stops).
@@ -1032,7 +1175,12 @@ function createDispatchCore(deps) {
       if (stopped.has(paneId)) return Promise.resolve(null);
       if (paused) return Promise.resolve(null);
       const p = panes.get(paneId);
-      if (!p) return Promise.resolve(d.sendPath.deliverQueued(paneId, state));
+      if (!p) {
+        // A Composer pane's own state (it is no lane): its queued wake notice goes in once its turn
+        // has ended, then any lane ends that waited behind it (V14 item 1).
+        if (!wakePath) return Promise.resolve(d.sendPath.deliverQueued(paneId, state));
+        return deliverWake(paneId, state);
+      }
       return deliverHeld(p, state);
     },
     // S78, on a timer (S80 wires it): reads the receipt of a pane idle past the grace time without

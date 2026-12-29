@@ -38,7 +38,7 @@
   // Kept equal to app/composer/contracts.js (brain-conversation.test.js checks both lists), so a
   // new record kind or pane state can't reach the brain tab unread.
   const CONTRACT_VERSION = 1;
-  const EVENT_KINDS = Object.freeze(['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume', 'drop']);
+  const EVENT_KINDS = Object.freeze(['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume', 'drop', 'wake']);
   const PANE_STATES = Object.freeze(['starting', 'working', 'needs_you', 'turn_ended', 'paused', 'stalled', 'waiting_for_reset', 'gone']);
   const EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
   const MAX_LANES = 8;
@@ -140,6 +140,12 @@
       case 'drop':
         if (!isId(e.task_id) || !isId(e.lane_id)) return null;
         return Object.assign(base, { type: 'line', text: `You dropped ${e.lane_id} of ${e.task_id}` });
+      case 'wake': {
+        // S80 part 2c (f): Mako told the Composer that lanes ended; one line, counting them.
+        if (!isId(e.pane_id) || typeof e.text !== 'string' || !e.text) return null;
+        const ends = e.text.split('\n').filter((l) => l.startsWith('- lane ')).length;
+        return Object.assign(base, { type: 'line', text: `Mako told ${e.pane_id} that ${ends === 1 ? 'a lane\'s turn' : `${ends} lanes' turns`} ended` });
+      }
       default:
         return null;
     }
