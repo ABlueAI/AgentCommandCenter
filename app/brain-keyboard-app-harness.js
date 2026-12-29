@@ -20,7 +20,7 @@ app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 const STEP_TIMEOUT_MS = 30000;
 const MAX_TABS = 120;
 let paneSequence = 0;
-let writes = [];
+const writes = []; // every key sent to an agent, never cleared
 const started = [];
 const remote = [];
 const consoleErrors = [];
@@ -93,14 +93,18 @@ async function walk() {
   for (let i = 0; i < MAX_TABS; i++) {
     await press('Tab');
     const inTab = await run('window.__k.inTab()');
-    if (!inTab) { if (entered) break; continue; }
+    if (!inTab) { if (entered) return out; continue; }
     entered = true;
     out.push(await run('window.__k.seen()'));
   }
-  return out;
+  throw new Error(`Tab ${entered ? 'never left' : 'never got into'} the brain tab in ${MAX_TABS} presses`);
 }
-// The app's own refresh, as its 5-second timer runs it.
-const refresh = () => run('brainRefresh(); true');
+// The app's own refresh, as its 5-second timer runs it. It must really have drawn the stage again:
+// a refresh that was skipped or failed takes the keyboard from nothing and would prove nothing.
+async function refresh() {
+  const drawn = await run(`(() => { const old = Array.from(document.querySelectorAll('#makoStageField .mk-node')); brainRefresh(); return old.length > 0 && old.every((n) => !n.isConnected); })()`);
+  if (!drawn) throw new Error('the refresh did not draw the stage again');
+}
 
 const PERMISSION = ['● Bash(npm test)', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. Yes, and don\'t ask again for npm test commands in this project', '   3. No, and tell Claude what to do differently (esc)', ''].join('\r\n');
 const QUESTION = ['Which store should the history use?', '❯ 1. Adapter', '  2. Port', ''].join('\r\n');
@@ -112,6 +116,16 @@ async function openPanes(n) {
   }
   await run(`document.getElementById('makoTab-brain').click(); true`);
   return started.slice();
+}
+
+/** Press a key that sends something to an agent: what was sent since just before it. */
+async function sent(keyCode) {
+  await settle();
+  const from = writes.length;
+  await press(keyCode);
+  await until(() => writes.length > from, 3000);
+  await sleep(200);
+  return writes.slice(from);
 }
 
 async function scenarioReach(_ids, out) {
@@ -143,13 +157,11 @@ async function scenarioWork(ids, out) {
   out.afterPeek = await focused();
   await refresh();
   out.afterPeekRefresh = await focused();
+  // The same walk with the agent's card and its Peek box open.
+  out.controls = await run('window.__k.controls()');
+  out.walk = await walk();
   out.interruptAt = await tabTo('right|interrupt||');
-  await settle();
-  writes = [];
-  await press('Enter');
-  await until(() => writes.length > 0, 3000);
-  await sleep(200);
-  out.interrupted = writes.slice();
+  out.interrupted = await sent('Enter');
   out.backAt = await tabTo('right|backToRightNow||');
   await press('Enter');
   out.closed = await run(`brainStage.state().focusId === null`);
@@ -165,29 +177,21 @@ async function scenarioWork(ids, out) {
   out.findCleared = await run(`document.getElementById('makoStageFind').value`);
   // A question, answered from its card.
   out.answerAt = await tabTo(`card|answer|opt-2|${ask}`);
-  await settle();
-  writes = [];
-  await press('Enter');
-  await until(() => writes.length > 0, 3000);
-  await sleep(200);
-  out.answered = writes.slice();
+  out.answered = await sent('Enter');
   send('pane-status-view', { paneId: ask, state: 'working' });
-  await until(() => run(`!document.querySelector('#makoConvoCards [data-task="${ask}"]')`));
+  if (!await until(() => run(`!document.querySelector('#makoConvoCards [data-task="${ask}"]')`))) throw new Error('the answered card did not go away');
   out.tabAfterAnswer = await press('Tab');
   // A permission: Deny sends Esc.
   out.denyAt = await tabTo(`card|deny||${perm}`);
-  await settle();
-  writes = [];
-  await press('Space');
-  await until(() => writes.length > 0, 3000);
-  await sleep(200);
-  out.denied = writes.slice();
+  out.denied = await sent('Space');
   // Grouping, by the arrow keys.
   out.groupAt = await tabTo('tab|makoStageGroup||');
   const mode = () => run('brainStage.state().mode');
   out.modeBefore = await mode();
   await press('Down');
   out.modeAfter = await mode();
+  // All that any agent got in the whole run, before a terminal has the keyboard.
+  out.allSent = writes.slice();
   // Open pane brings the pane forward and its terminal takes the keyboard.
   await tabTo(node);
   await press('Enter');
@@ -234,10 +238,11 @@ app.whenReady().then(async () => {
   const scenarios = {};
   let fatal = null;
   let reported = false;
+  let refused = null;
   const done = () => {
     if (reported) return;
     reported = true;
-    process.stdout.write(JSON.stringify({ ok: fatal === null, fatal, scenarios, remote, consoleErrors: consoleErrors.slice(0, 50) }) + '\n');
+    process.stdout.write(JSON.stringify({ ok: fatal === null, fatal, scenarios, remote, consoleErrors: consoleErrors.slice(0, 50), refused }) + '\n');
     app.exit(fatal === null ? 0 : 1);
   };
   win.webContents.on('render-process-gone', (_e, d) => { fatal = { scenario: 'render-process-gone', error: String(d && d.reason) }; done(); });
@@ -254,10 +259,13 @@ app.whenReady().then(async () => {
       await sleep(150);
       send('pane-status-view', { paneId: id, state });
     }
-    if (!await until(async () => { await refresh(); return run(`document.querySelectorAll('#makoConvoCards [data-action="answer"]').length === 2 && !!document.querySelector('#makoConvoCards [data-action="deny"]')`); })) throw new Error('the cards did not show');
+    if (!await until(async () => { await run('brainRefresh(); true'); return run(`document.querySelectorAll('#makoConvoCards [data-action="answer"]').length === 2 && !!document.querySelector('#makoConvoCards [data-action="deny"]')`); })) throw new Error('the cards did not show');
     scenarios.ids = ids;
     for (const [name, fn] of [['reach', scenarioReach], ['work', scenarioWork]]) { at = name; scenarios[name] = {}; await fn(ids, scenarios[name]); progress(`${name}: done`); }
   } catch (e) { fatal = { scenario: at, error: String((e && e.message) || e) }; progress(`${at}: FAILED ${fatal.error}`); }
+  // A redraw that failed says so only in Mako's own Logs. (What main would have been
+  // asked for, such as the brief, can't be read here, and Logs rightly say that too: read-failed.)
+  try { refused = await run(`(document.getElementById('logView').textContent.match(/\\[brain\\] REFUSED[^\\n]*/g) || []).filter((l) => !/\\(read-failed/.test(l)).slice(0, 10)`); } catch (e) { fatal = fatal || { scenario: 'logs', error: String((e && e.message) || e) }; }
   clearTimeout(watchdog);
   done();
 });
