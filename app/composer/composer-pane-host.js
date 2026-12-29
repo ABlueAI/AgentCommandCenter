@@ -23,9 +23,9 @@
 // app/node_modules, so a lone copy could not run.
 
 const path = require('path');
+const { judge, unread } = require('../claude-switch-check');
 const { composerSettings } = require('./composer-pane');
 const { appsOffLaunch } = require('../connector-launch');
-const { judge, unread } = require('../claude-switch-check');
 
 const FOLDER = 'mako-composer-pane';
 const SHIM_FILE = 'dispatch-shim.js';

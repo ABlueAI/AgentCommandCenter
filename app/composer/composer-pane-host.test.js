@@ -32,9 +32,10 @@ function setup(over = {}) {
   fs.mkdirSync(vault, { recursive: true });
   fs.mkdirSync(composerDir, { recursive: true });
   fs.writeFileSync(path.join(composerDir, 'dispatch-shim.js'), '// shim');
-  const calls = { spawn: [], tracked: [], killed: [], exited: [], logs: [], env: [], versions: [] };
+  const calls = { spawn: [], tracked: [], killed: [], exited: [], logs: [], env: [] };
   let n = 0;
   let pid = 100;
+  calls.versions = [];
   const deps = {
     fs, composerDir, roleSource: Buffer.from('# role v3\n'), roleSourceError: null,
     userDataDir: () => userData, makoDir: () => root, vaultDir: () => vault,
@@ -90,18 +91,6 @@ test('prepare refuses with the reason when anything it needs is missing, and lea
   await assert.rejects(host.prepare(), /dispatch-shim\.js is missing/);
 });
 
-test('#1156: each start reads the version of the program it will spawn, and a refusal leaves nothing to spawn', async () => {
-  let version = '2.1.358 (Claude Code)';
-  const { host, calls } = setup({ readClaudeVersion: async (exe) => { calls.versions.push(exe); return version; } });
-  await host.prepare();
-  assert.deepEqual(calls.versions, ['/usr/bin/claude']);
-  version = '2.1.200 (Claude Code)'; // changed before a restart
-  await assert.rejects(host.prepare(), /older than 2\.1\.290/);
-  assert.equal(calls.versions.length, 2);
-  assert.deepEqual(await host.startPane({ paneId: 'pty8', args: [], env: {}, cwd: '/' }), { ok: false, reason: 'prepare did not run' });
-  assert.equal(calls.spawn.length, 0);
-});
-
 test('startPane spawns Claude Code itself, no shell, with the scrubbed env and the dispatch reference', async () => {
   const { host, calls } = setup();
   const prep = await host.prepare();
@@ -128,6 +117,18 @@ test('a spawn that throws answers a reason, never a pane', async () => {
   assert.ok(!host.isComposerPane('pty1'));
   const fresh = setup().host;
   assert.deepEqual(await fresh.startPane({ paneId: 'pty2', args: [], env: {}, cwd: '/' }), { ok: false, reason: 'prepare did not run' });
+});
+
+test('#1156: each start reads the version of the program it will spawn, and a refusal leaves nothing to spawn', async () => {
+  let version = '2.1.358 (Claude Code)';
+  const { host, calls } = setup({ readClaudeVersion: async (exe) => { calls.versions.push(exe); return version; } });
+  await host.prepare();
+  assert.deepEqual(calls.versions, ['/usr/bin/claude']);
+  version = '2.1.200 (Claude Code)'; // changed before a restart
+  await assert.rejects(host.prepare(), /older than 2\.1\.290/);
+  assert.equal(calls.versions.length, 2);
+  assert.deepEqual(await host.startPane({ paneId: 'pty8', args: [], env: {}, cwd: '/' }), { ok: false, reason: 'prepare did not run' });
+  assert.equal(calls.spawn.length, 0);
 });
 
 test('an exit is reported with its code, removes the start folder and forgets the pane', async () => {
