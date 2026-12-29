@@ -50,6 +50,12 @@ process.stdout.write('\nprompt reader: permission and question menus\n');
   eq(B.readPrompt(['Pick one', '❯ 1. A']), null, 'a single option is not a menu');
   eq(B.readPrompt(['Do you want to proceed?', '❯ 1. Yes', '   wrapped continuation', '2. No']), null, 'a menu split by a wrapped line is refused, never guessed');
   eq(B.readPrompt(['Options:', '1. Adapter', '2. Port']), null, 'a numbered list with no cursor is not a menu');
+  // S74: on GitHub's Windows machine a real Claude Code 2.1.346 draws its cursor as ">" (app/e2e/real-claude-stop.js).
+  const onWindows = [' Bash command', '   node -e "made up"', '   A made-up command', ' Do you want to proceed?', ' > 1. Yes', '   2. Yes, and don\u2019t ask again for: node *', '   3. Yes, and switch to auto mode \u00b7 auto mode handles these prompts for you', '   4. No', '', ' Esc to cancel \u00b7 Tab to amend'];
+  const wp = B.readPrompt(B.screenLines(onWindows.map((text) => ({ text })), { isChrome: require('./pty-parser').isChrome }).lines);
+  eq(wp && [wp.kind, wp.question, wp.complete, wp.options.length], ['permission', 'Do you want to proceed?', true, 4], 'a permission whose cursor is ">" is read whole, so its card has Deny');
+  eq((B.readPrompt(['Pick one', '  1. Red', '> 2. Blue', '  3. Green']) || {}).options, [{ n: 1, label: 'Red' }, { n: 2, label: 'Blue' }, { n: 3, label: 'Green' }], 'and so is a question, wherever the cursor is');
+  eq(B.readPrompt(['He wrote:', '> 1. Adapter', '> 2. Port']), null, 'a quoted list, with ">" on every line, is not a menu');
   eq(B.readPrompt(QUESTION_LINES.concat(['Then I went on to say more', 'and more', 'and more', 'and more'])), null, 'a menu with other output after it is not live');
   const widened = { kind: 'permission', question: 'Do you want to proceed?', options: [{ n: 1, label: 'Yes, and don\'t ask again' }, { n: 2, label: 'No' }] };
   eq(B.allowOnceOption(widened), null, 'no plain Yes: Allow once has no option and refuses');
