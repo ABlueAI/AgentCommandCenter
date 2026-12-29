@@ -40,7 +40,7 @@
   // Kept equal to app/composer/contracts.js (brain-conversation.test.js checks both lists), so a
   // new record kind or pane state can't reach the brain tab unread.
   const CONTRACT_VERSION = 1;
-  const EVENT_KINDS = Object.freeze(['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume', 'drop']);
+  const EVENT_KINDS = Object.freeze(['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume', 'drop', 'lane_pr']);
   const PANE_STATES = Object.freeze(['starting', 'working', 'needs_you', 'turn_ended', 'paused', 'stalled', 'waiting_for_reset', 'gone']);
   const EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
   const MAX_LANES = 8;
@@ -142,6 +142,9 @@
       case 'drop':
         if (!isId(e.task_id) || !isId(e.lane_id)) return null;
         return Object.assign(base, { type: 'line', text: `You dropped ${e.lane_id} of ${e.task_id}` });
+      case 'lane_pr':
+        if (!isId(e.task_id) || !isId(e.lane_id) || !Number.isInteger(e.number) || e.number < 1) return null;
+        return Object.assign(base, { type: 'line', text: `${e.lane_id} of ${e.task_id} opened PR #${e.number}` });
       default:
         return null;
     }

@@ -43,11 +43,11 @@ process.stdout.write('\nKept equal to contracts.js\n');
 process.stdout.write('\nThe conversation from the event log (V2)\n');
 {
   const entries = C.conversation(FIXTURES.events);
-  eq(entries.map((e) => e.type), ['message', 'worker', 'worker', 'refusal', 'receipt', 'line', 'line', 'line'], 'every fixture record becomes one entry, in order');
+  eq(entries.map((e) => e.type), ['message', 'worker', 'worker', 'refusal', 'receipt', 'line', 'line', 'line', 'line'], 'every fixture record becomes one entry, in order');
   eq([entries[0].from, entries[0].text], ['blue', 'the transcript shows up way after I let go of the key'], 'Blue\'s message is drawn as he wrote it');
   assert(/^Starting lane-1 on opus-5\.5 high, Tier 1$/.test(entries[1].text), 'a start intent names the lane, model, effort and tier');
   assert(/thread_not_sendable/.test(entries[3].text), 'a refusal names its code');
-  eq(entries.slice(5).map((e) => e.text), ['Pause all on (button)', 'Resume all (by phrase)', 'You dropped lane-1 of task-voice-fix'], 'Pause all, Resume all and a drop are lines');
+  eq(entries.slice(5).map((e) => e.text), ['Pause all on (button)', 'Resume all (by phrase)', 'You dropped lane-1 of task-voice-fix', 'lane-1 of task-voice-fix opened PR #1234'], 'Pause all, Resume all, a drop and a lane\'s PR are lines');
   eq(entries[4].receipt_state, 'unreadable', 'an unreadable receipt is its own entry');
   assert(/receipt unreadable \(claims\.0\.certainty/.test(entries[4].text), 'and says why');
 
@@ -59,10 +59,11 @@ process.stdout.write('\nThe conversation from the event log (V2)\n');
     ev(5, 4, { kind: 'message', from: 'stranger', text: 'not blue or composer' }),
     ev(6, 5, { kind: 'message', from: 'composer', text: 'ok' }),
     'not an object',
+    ev(7, 6, { kind: 'lane_pr', task_id: 'task-1', lane_id: 'a', number: 0 }),
   ]);
   eq(bad.filter((e) => e.type === 'message').map((e) => e.text), ['hi', 'ok'], 'only readable records are drawn');
   const last = bad[bad.length - 1];
-  eq([last.type, last.count], ['unreadable', 5], 'records left out are counted in one visible line, never dropped silently');
+  eq([last.type, last.count], ['unreadable', 6], 'records left out are counted in one visible line, never dropped silently');
 
   const many = [];
   for (let i = 1; i <= C.MAX_ENTRIES + 5; i++) many.push(ev(i, i, { kind: 'message', from: i % 2 ? 'blue' : 'composer', text: `m${i}` }));
