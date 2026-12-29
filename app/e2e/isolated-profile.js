@@ -54,12 +54,22 @@ const appData = checkedDir('MAKO_E2E_APPDATA');
 const home = checkedDir('MAKO_E2E_HOME');
 // Checked before anything is changed, like the two folders (S62's fixture, below).
 const pullsFile = process.env.MAKO_E2E_GITHUB_PULLS ? checkedFile('MAKO_E2E_GITHUB_PULLS') : null;
+const audioFile = process.env.MAKO_E2E_FAKE_AUDIO ? checkedFile('MAKO_E2E_FAKE_AUDIO') : null;
 app.setPath('appData', appData);
 app.setPath('home', home);
 // The stable copy keeps Electron's default userData, which Electron computed from the real appData
 // before this file ran; point it into the scenario folder too. The dev copy overrides this in main.
 app.setPath('userData', path.join(appData, 'command-center'));
 if (process.env.MAKO_E2E_FAKE_MEDIA === '1') app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+// With MAKO_E2E_FAKE_AUDIO naming a WAV file inside a mako-e2e- folder (app/e2e/dictation-phrase.js),
+// that fake microphone plays the file once, then silence, instead of its beep. Chromium's audio
+// service opens the file itself and its sandbox would refuse to, so that one sandbox is off for such
+// a launch; the renderer's is not touched. Any feature list already on the command line is kept.
+if (audioFile) {
+  app.commandLine.appendSwitch('use-file-for-fake-audio-capture', `${audioFile}%noloop`);
+  const off = app.commandLine.getSwitchValue('disable-features');
+  app.commandLine.appendSwitch('disable-features', off ? `${off},AudioServiceSandbox` : 'AudioServiceSandbox');
+}
 // With MAKO_E2E_SOFTWARE_GL=1 (app/e2e/screen-fixes.js), Chromium's software WebGL, so the shark draws
 // on a machine with no GPU.
 if (process.env.MAKO_E2E_SOFTWARE_GL === '1') app.commandLine.appendSwitch('enable-unsafe-swiftshader');
