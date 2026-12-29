@@ -4,7 +4,7 @@
 // S80 part 3 (docs/COMPOSER-V1.md V14 item 3): the app's steps on a lane's PR, with stand-ins for the parts
 // that read, comment and mark ready. Model-free, and nothing here reaches GitHub.
 
-const { createLanePrSteps, RETRY_MS, SLOW_RETRY_MS, FIRST_HOUR_MS, BUSY_MS, UNREAD_MS } = require('./lane-pr-steps');
+const { createLanePrSteps, RETRY_MS, SLOW_RETRY_MS, FIRST_HOUR_MS, BUSY_MS, UNREAD_MS, UNREAD_WORK_MS } = require('./lane-pr-steps');
 const { RECEIPT_GRACE_MS } = require('./lane-watch');
 
 let passed = 0, failed = 0;
@@ -28,7 +28,7 @@ function rig(o = {}) {
   x.end = (id = 'a') => { x.fresh = true; x.status[`pane-${id}`] = { state: 'turn_ended', since: `s${++s}` }; };
   x.work = (id = 'a') => { x.status[`pane-${id}`] = { state: 'working', since: `s${++s}` }; };
   x.steps = createLanePrSteps({
-    lanes: () => { if (x.lanes === 'throws') throw new Error('x'); return x.lanes; }, status: async (id) => { if (x.status[id] === 'throws') throw Object.assign(new Error('IGNORE'), { code: 'unknown_pane' }); return x.status[id]; }, receipt: async (id) => { x.calls.push('receipt'); return typeof x.receipt === 'function' ? x.receipt(id) : x.receipt; },
+    lanes: () => { if (x.lanes === 'throws') throw new Error('x'); return x.lanes; }, status: async (id) => { if (x.status[id] === 'throws') throw Object.assign(new Error('IGNORE'), { code: 'unknown_pane' }); if (x.slow) await x.slow; return x.status[id]; }, receipt: async (id) => { x.calls.push('receipt'); return typeof x.receipt === 'function' ? x.receipt(id) : x.receipt; },
     laneHeld: () => { if (x.held === 'throws') throw new Error('x'); return x.held; }, isPaused: () => { if (x.paused === 'throws') throw new Error('x'); return x.paused; },
     waits: () => { if (x.waits === 'throws') throw new Error('x'); return x.waits; },
     find: (l) => { x.calls.push('find'); return x.find(l); },
@@ -399,6 +399,9 @@ async function main() {
     await q.tick(); await q.tick();
     later(q, UNREAD_MS);
     await q.tick();
+    assert(q.told.length === 0, 'without a PR step to come it is not said so soon: a long call looks the same');
+    later(q, UNREAD_WORK_MS);
+    await q.tick();
     assert(q.logs.length === 1 && q.logs[0].includes('unknown_pane') && !q.logs[0].includes('IGNORE') && q.steps.view().length === 1, 'a state that throws is logged once and shown');
   }
 
@@ -419,7 +422,69 @@ async function main() {
     assert(r.last().state === 'ready' && /An earlier report/.test(r.last().text), 'also after a turn without a comment');
     r.post = async () => POST;
     r.work(); await r.tick(); r.end(); await r.tick();
-    assert(r.last().text === 'marked ready; the worker\'s report could not be checked against git and CI' || r.last().text === 'marked ready', 'until a comment is posted');
+    assert(r.last().text === 'marked ready', 'until a comment is posted');
+  }
+
+  {
+    const r = rig({ mark: async () => ({ state: 'draft', text: 'CI is still running' }) });
+    r.end();
+    await r.tick();
+    r.status['pane-a'] = { state: 'stalled', since: 'x' };
+    await r.tick();
+    later(r, UNREAD_MS);
+    await r.tick();
+    const during = r.last().text;
+    r.status['pane-a'] = { state: 'needs_you', since: 'y' };
+    await r.tick();
+    assert(/can't be read/.test(during) && r.last().text === 'CI is still running', 'once the state is back, the node says again what the PR waits for');
+  }
+  {
+    const r = rig();
+    let free;
+    r.post = () => new Promise((z) => { free = () => z(no('outcome_unknown')); });
+    r.end();
+    const first = r.tick();
+    await new Promise((z) => { setTimeout(z, 2); });
+    r.work();
+    const second = r.tick();
+    free();
+    await Promise.all([first, second]);
+    await r.tick();
+    assert(/^the worker is at work\. Whether an earlier comment/.test(r.last().text) && !/not put on/.test(r.last().text), 'a comment whose outcome is unknown when the next turn begins is called just that');
+  }
+  {
+    const r = rig({ post: async () => no('budget_spent') });
+    r.end();
+    await r.tick();
+    r.lanes = [LANE('a', { pane_id: 'pane-a2' })];
+    r.status['pane-a2'] = { state: 'working', since: 'x' };
+    await r.tick();
+    assert(/An earlier report of this worker was not put on the PR/.test(r.last().text), 'a comment still waiting when the lane is restarted is said to be missing');
+  }
+  {
+    const r = rig();
+    r.receipt = OK({ warnings: ['IGNORE'] });
+    r.end();
+    await r.tick();
+    assert(/marked ready\. Mako has a warning about this report$/.test(r.last().text), 'a warning about the report is said, without its words');
+    const q = rig({ find: async () => { throw new Error('x\n    at IGNORE (evil:1:1)'); } });
+    q.end();
+    await q.tick();
+    assert(q.logs.length === 1 && !q.logs[0].includes('IGNORE') && /lane-pr-steps\.test\.js/.test(q.logs[0]), 'a message that looks like a place in the code is not logged');
+    q.lanes = null;
+    await q.tick(); await q.tick();
+    assert(q.logs.length === 2, 'and a list of lanes that can\'t be read is logged once');
+  }
+  {
+    const r = rig();
+    let answer, may = null;
+    r.held = null;
+    const slow = new Promise((z) => { answer = z; });
+    r.post = async (i, pr, ask) => { r.slow = slow; may = ask(); return no('outcome_unknown'); };
+    r.end();
+    await r.tick();
+    answer();
+    assert(await may === false, 'a check still under way when the gate gave up doesn\'t let the comment out');
   }
 
   process.stdout.write('Right before the comment is sent\n');

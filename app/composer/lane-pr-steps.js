@@ -35,7 +35,7 @@
 //                       pane has closed, until Blue drops it. `pane_id` is of this run of Mako: pane ids begin
 //                       anew at each start. A Codex review lane has no PR of its own: left out
 //   status(pane_id)     the adapter's status: { state, since }
-//   receipt(pane_id)    the adapter's receipt answer. Its claim check may take minutes
+//   receipt(pane_id)    the guarded adapter's receipt answer, with LLM Guard's `warnings`. Its claim check may take minutes
 //   laneHeld(pane_id)   the core's: why the lane is held for Blue, or null
 //   isPaused()          the core's; a throw counts as paused
 //   waits(lane)         true when Blue asked in Mako for this PR to wait, else false; anything else counts as a wait
@@ -59,11 +59,14 @@ const SLOW_RETRY_MS = 30 * 60 * 1000;
 const FIRST_HOUR_MS = 60 * 60 * 1000;
 const BUSY_MS = 5 * 60 * 1000; // a round that takes longer is said on the node
 
-const UNREAD_MS = 60 * 1000; // a state that can't be read for this long is said on the node
+// A state that can't be read for this long is said on the node: soon when a PR waits for its next step. A worker
+// in a long call looks the same for minutes (lane-watch.js, V4a), so without one much later.
+const UNREAD_MS = 60 * 1000;
+const UNREAD_WORK_MS = 30 * 60 * 1000;
+const UNREAD = 'the lane\'s state can\'t be read; its PR stays as it is';
 // No report because Mako itself lost track: not the worker's doing (receipt-store.js, lane-watch.js).
 const MAKO_LOST = new Set(['no_turn', 'no_receipt_file', 'no_receipts_folder']);
 // Answers of the comment step after which there is nothing left to post.
-const UNREAD = 'the lane\'s state can\'t be read; its PR stays as it is';
 const POSTED = new Set(['posted', 'no_comment', 'already_sent']);
 // Refusals that can pass by themselves. Any other is about the text, and the same text fails again.
 const PASSING = new Set(['account_unread', 'budget_unread', 'budget_spent', 'not_saved', 'refused_by_github', 'writes_stopped', 'rate_limited', 'lane_pr_unread', 'no_lane_pr']);
@@ -81,11 +84,15 @@ function createLanePrSteps(deps) {
 
   // Logs get a fault's code or name and where it arose, never its message: that can quote anything.
   const wordOf = (e) => { const w = e && (e.code || e.name); return typeof w === 'string' && /^\w{1,40}$/.test(w) ? w : 'error'; };
-  const placeOf = (e) => (/^\s+at .*$/m.exec(String((e && e.stack) || '')) || [''])[0].trim();
+  const placeOf = (e) => {
+    const stack = String((e && e.stack) || ''), msg = String((e && e.message) || '');
+    const i = stack.indexOf(msg);
+    return i < 0 ? '' : (/^\s+at .+:\d+:\d+\)?$/m.exec(stack.slice(i + msg.length)) || [''])[0].trim();
+  };
   const fault = (what, e) => { try { d.log(`[composer] lane-pr-steps: ${what} (${sliceWhole(`${wordOf(e)} ${placeOf(e)}`.trim(), 300)})`); } catch { /* the text on the node still says it */ } };
   const keyOf = (l) => JSON.stringify([l.repo, l.branch, l.task_id, l.lane_id]);
-  const entryOf = (l) => ({ lane: l, turn: null, number: null, state: null, text: null, untold: false, busy: null, dropped: false, step: null, unreadSince: null, logged: null, missed: false });
-  const turnOf = (id) => ({ id, since: d.now(), next: 0, commented: null, mismatch: false, checked: false, shown: true, over: false });
+  const entryOf = (l) => ({ lane: l, turn: null, number: null, state: null, text: null, untold: false, busy: null, dropped: false, step: null, unreadSince: null, logged: null, missed: false, unsure: false, posting: false, under: null });
+  const turnOf = (id) => ({ id, since: d.now(), next: 0, commented: null, mismatch: false, checked: false, shown: true, warned: false, over: false });
   const viewOf = (e) => ({ task_id: e.lane.task_id, lane_id: e.lane.lane_id, pane_id: e.lane.pane_id, number: e.number, state: e.state, text: e.text });
 
   function send(e) {
@@ -95,8 +102,18 @@ function createLanePrSteps(deps) {
     if (e.dropped || (e.state === state && e.text === text)) return;
     e.state = state;
     e.text = text;
+    e.under = null;
     e.untold = true;
     send(e);
+  }
+  // A text that holds only for now, over the one that says what the PR waits for.
+  function cover(e, text, busy) {
+    const under = { ...(e.under || { state: e.state, text: e.text }), busy };
+    set(e, 'waiting', text);
+    e.under = under;
+  }
+  function uncover(e) {
+    if (e.under) set(e, e.under.state || 'waiting', e.under.text || 'the worker has not finished');
   }
 
   function onEvent(ev) {
@@ -105,7 +122,7 @@ function createLanePrSteps(deps) {
 
   // A turn whose comment was not posted yet is said to be lost when the worker begins anew.
   function begun(e) {
-    if (e.turn && e.turn.commented === null && !e.turn.over) e.missed = true;
+    if (e.turn && e.turn.commented === null && !e.turn.over && !e.posting) e.missed = true; // one on its way is judged by its answer
     e.turn = null;
   }
   function onState(paneId, state) {
@@ -156,8 +173,10 @@ function createLanePrSteps(deps) {
   }
 
   const later = (t) => { t.next = d.now() + (d.now() - t.since < FIRST_HOUR_MS ? RETRY_MS : SLOW_RETRY_MS); };
-  const MISSED = '. An earlier report of this worker was not put on the PR, because it began anew at once';
-  const told = (e, t, text) => (t.shown ? text : `${text}. What the comment left out could not be shown to you: it is in the worker's report`) + (e.missed ? MISSED : '');
+  const noteOf = (e) => (e.missed ? '. An earlier report of this worker was not put on the PR: its next turn began first' : '')
+    + (e.unsure ? '. Whether an earlier comment of this worker was posted is not known: look at the PR' : '');
+  const told = (e, t, text) => text + (t.shown ? '' : '. What the comment left out could not be shown to you: it is in the worker\'s report')
+    + (t.warned ? '. Mako has a warning about this report' : '') + noteOf(e);
   function wait(e, t, text) { later(t); if (e.turn === t) set(e, 'waiting', told(e, t, text)); }
   function end(e, t, state, text) { t.over = true; if (e.turn === t) set(e, state, told(e, t, text)); }
   function bar(e, t, b) {
@@ -172,7 +191,7 @@ function createLanePrSteps(deps) {
   function commentsOf(pr) {
     const key = `${pr.repo.toLowerCase()}#${pr.number}`;
     if (!comments.has(key)) {
-      const c = { may: null, doubt: false }; // doubt: whether a comment of this PR was posted is not known
+      const c = { may: null, doubt: false, last: Promise.resolve() }; // doubt: whether a comment of this PR was posted is not known
       c.step = d.commentsFor(Object.freeze({ repo: pr.repo, number: pr.number }), async () => (c.may ? c.may() : false));
       comments.set(key, c);
     }
@@ -190,6 +209,7 @@ function createLanePrSteps(deps) {
       return;
     }
     if (r.receipt_state !== 'ok' || !r.receipt) { end(e, t, 'needs_you', 'the worker\'s report is unreadable; its PR stays as it is'); return; }
+    t.warned = Array.isArray(r.warnings) && r.warnings.length > 0; // never repeated here
     const claims = r.claim_check && r.claim_check.state;
     if (claims === 'mismatch') t.mismatch = true;
     else if (claims === 'match') t.mismatch = false;
@@ -221,15 +241,24 @@ function createLanePrSteps(deps) {
       e.step = 'posting the worker\'s comment';
       const c = commentsOf(found.pr);
       let bar1 = null;
-      c.may = async () => { bar1 = await barred(e, t); return bar1 === null; };
-      let a;
-      try { a = await c.step.post({ lane_id: e.lane.lane_id, receipt: r.receipt }); } catch (err) { fault('the comment', err); }
-      if (!a) a = { code: 'outcome_unknown' };
-      c.may = null; // a send that comes later than its answer writes nothing
+      const may = async () => { bar1 = await barred(e, t); return bar1 === null && c.may === may; }; // not after the answer
+      const post = async () => {
+        c.may = may;
+        e.posting = true;
+        try { return await c.step.post({ lane_id: e.lane.lane_id, receipt: r.receipt }); } catch (err) { fault('the comment', err); return null; } finally { c.may = null; e.posting = false; }
+      };
+      const answer = c.last.then(post); // one at a time: `may` is this post's own
+      c.last = answer;
+      const a = (await answer) || { code: 'outcome_unknown' };
       if (a.told === false && a.code !== 'no_comment') { t.shown = false; fault('what a comment left out could not be shown', null); }
       if (a.code === 'outcome_unknown' && !bar1) c.doubt = true;
+      if (a.code !== 'outcome_unknown' && !POSTED.has(a.code) && e.turn !== t) e.missed = true;
       if (bar1 && a.code !== 'posted') { bar(e, t, bar1); return; }
-      if (a.code === 'outcome_unknown' || (a.code === 'already_sent' && c.doubt)) { end(e, t, 'needs_you', 'whether the worker\'s comment was posted is not known: look at the PR; Mako does not mark it ready'); return; }
+      if (a.code === 'outcome_unknown' || (a.code === 'already_sent' && c.doubt)) {
+        if (e.turn !== t) e.unsure = true; // the new turn's texts say it
+        end(e, t, 'needs_you', 'whether the worker\'s comment was posted is not known: look at the PR; Mako does not mark it ready');
+        return;
+      }
       if (POSTED.has(a.code)) {
         t.commented = comment;
         if (a.code === 'posted') e.missed = false;
@@ -284,11 +313,13 @@ function createLanePrSteps(deps) {
     const n = await observe(e);
     if (n === 'unread') {
       if (e.unreadSince === null) e.unreadSince = d.now();
-      if (d.now() - e.unreadSince >= UNREAD_MS && !(e.turn && e.turn.over)) set(e, 'waiting', UNREAD);
+      const next = e.turn && !e.turn.over;
+      if (d.now() - e.unreadSince >= (next ? UNREAD_MS : UNREAD_WORK_MS) && !(e.turn && e.turn.over)) cover(e, UNREAD, false);
       return;
     }
     e.unreadSince = null;
-    if (n === 'at_work' && (e.state !== null || e.missed)) set(e, 'waiting', `the worker is at work${e.missed ? MISSED : ''}`);
+    uncover(e);
+    if (n === 'at_work' && (e.state !== null || noteOf(e))) set(e, 'waiting', `the worker is at work${noteOf(e)}`);
     if (!e.turn) return;
     const t = e.turn;
     if (t.over || d.now() - t.since < RECEIPT_GRACE_MS) return; // the report can land after the state: not the last turn's
@@ -299,32 +330,43 @@ function createLanePrSteps(deps) {
     try { await round(e, t); } catch (err) { fault(`the PR of ${e.lane.lane_id}`, err); wait(e, t, `Mako met a fault while ${e.step}; it looks again later`); }
   }
 
+  let badLanes = null; // logged once, not at each tick
   function tick() {
     let all;
     try {
       all = d.lanes();
       if (!Array.isArray(all)) throw new TypeError('no list');
-    } catch (err) { fault('the lanes', err); return Promise.resolve(); }
+    } catch (err) {
+      if (badLanes !== 'list') fault('the lanes', err);
+      badLanes = 'list';
+      return Promise.resolve();
+    }
+    let bad = null;
     const seen = new Set();
     const runs = [];
     for (const l of all) {
-      if (!l || ['task_id', 'lane_id', 'pane_id', 'repo', 'branch'].some((k) => typeof l[k] !== 'string')) { fault('a lane without its names', null); continue; }
+      if (!l || ['task_id', 'lane_id', 'pane_id', 'repo', 'branch'].some((k) => typeof l[k] !== 'string')) {
+        if (badLanes !== 'entry') fault('a lane without its names', null);
+        badLanes = bad = 'entry';
+        continue;
+      }
       const key = keyOf(l);
       seen.add(key);
       if (!kept.has(key)) kept.set(key, entryOf(l));
       const e = kept.get(key);
       const moved = e.lane.pane_id !== l.pane_id; // a restarted lane has another pane
-      if (moved) e.turn = null;
+      if (moved) begun(e);
       if (e.busy !== null) {
         if (!moved) runs.push(observe(e).then(() => {})); // a new turn is seen during a long round too
-        if (d.now() - e.busy >= BUSY_MS) set(e, 'waiting', `Mako is still ${e.step}`);
+        if (d.now() - e.busy >= BUSY_MS) cover(e, `Mako is still ${e.step}`, true);
         continue;
       }
       e.lane = l;
       e.busy = d.now();
       e.step = 'reading the lane\'s state';
-      runs.push(one(e).catch((err) => fault(`lane ${l.lane_id}`, err)).then(() => { e.busy = null; }));
+      runs.push(one(e).catch((err) => fault(`lane ${l.lane_id}`, err)).then(() => { e.busy = null; if (e.under && e.under.busy) uncover(e); }));
     }
+    badLanes = bad;
     for (const [key, e] of kept) if (!seen.has(key)) { e.turn = null; e.dropped = true; kept.delete(key); } // dropped: a round under way writes no more
     return Promise.all(runs).then(() => {});
   }
@@ -332,4 +374,4 @@ function createLanePrSteps(deps) {
   return { onEvent, onState, tick, view: () => [...kept.values()].filter((e) => e.state !== null).map(viewOf) };
 }
 
-module.exports = { createLanePrSteps, RETRY_MS, SLOW_RETRY_MS, FIRST_HOUR_MS, BUSY_MS, UNREAD_MS };
+module.exports = { createLanePrSteps, RETRY_MS, SLOW_RETRY_MS, FIRST_HOUR_MS, BUSY_MS, UNREAD_MS, UNREAD_WORK_MS };
