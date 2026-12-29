@@ -376,7 +376,11 @@
      ""
     ],
     [
-     "!gone && !$('menu').querySelector('input')) closeMenu(); if (!$('hits').hidden) find(); else hits = []; // a menu or Find list held the old stars (S98, #848)\n  if (",
+     " if (!$('menu').hidden) return false; /* an open menu stays under Blue's hand: the next read brings the new list (S98, #1097) */",
+     ""
+    ],
+    [
+     "!$('hits').hidden) find(); else hits = []; // the Find list held the old stars (S98, #848)\n  if (",
      ""
     ],
     [

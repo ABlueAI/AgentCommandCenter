@@ -227,9 +227,9 @@ requestAnimationFrame(tick);
 // ---- the list of files is read again while the map is open; you stay where you are
 async function refresh() {
   let next; try { next = await api.data(); if (next?.ok !== true) throw new Error(next?.error || 'Mako did not answer'); } catch (e) { toast('Could not read the projects again: ' + e.message); return false; }
-  if (page.closed() || next.stamp === data.stamp) return false; data = next; const at = focus?.id, open1 = chosen?.id, top = $('file').scrollTop, text = $('file').dataset.is === 'text'; hover = null; rebuild();
+  if (page.closed() || next.stamp === data.stamp) return false; if (!$('menu').hidden) return false; /* an open menu stays under Blue's hand: the next read brings the new list (S98, #1097) */ data = next; const at = focus?.id, open1 = chosen?.id, top = $('file').scrollTop, text = $('file').dataset.is === 'text'; hover = null; rebuild();
   for (const [id, t] of tags) { const s = byId.get(id); if (!s || tagKey(s) !== t.key) { t.remove(); tags.delete(id); } }
-  if (!gone && !$('menu').querySelector('input')) closeMenu(); if (!$('hits').hidden) find(); else hits = []; // a menu or Find list held the old stars (S98, #848)
+  if (!$('hits').hidden) find(); else hits = []; // the Find list held the old stars (S98, #848)
   if (at && !byId.get(at)) { go(outside ? 'shark' : null); return true; } focus = at ? byId.get(at) : null; chosen = open1 ? byId.get(open1) || null : null; if (!text) { showList(); $('file').scrollTop = top; } relight(); trail(); return true;
 }
 page.every(30000, refresh); hint();

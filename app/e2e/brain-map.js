@@ -363,13 +363,16 @@ async function restart(ctx) {
   // ---- a menu that still offers a folder the map took meanwhile: closing "Where should ... go?" puts the picked folder at the first
   // free place (above), and the menu opened by that same click was made just before. place() and link() must refuse it (S98, #848).
   const placesOf = () => page(() => window.brain.slots && Object.entries(window.brain.slots).filter(([, u]) => u?.root === 'just-a-folder').map(([key]) => key).join());
+  // Every message, also one soon replaced: on a slow machine "just-a-folder is on the map." comes after the refusal.
+  const listen = () => page(() => { window.said = []; if (window.saidBy) window.saidBy.disconnect(); const box = window.brain.page.root.querySelector('#toast'); window.saidBy = new MutationObserver(() => window.said.push(box.textContent)); window.saidBy.observe(box, { childList: true, characterData: true, subtree: true }); });
+  const refused = () => k.until(() => window.said.some((t) => /on the map already/.test(t)), undefined, 'the refusal'), said = () => page(() => window.said.join(' | '));
   const askWhere = async () => { await k.choose(at.plain); await k.until(() => !!window.brain.page.root.querySelector('#menu input'), undefined, 'the name box'); await k.m.page.keyboard.press('Enter'); await k.until(() => /^Where should/.test(window.brain.page.root.querySelector('#menu small')?.textContent || ''), undefined, 'the place menu'); };
-  await askWhere(); await k.click('#add'); await k.click('#menu button', 'just-a-folder'); const first = await placesOf(); await k.place();
-  ctx.check('a folder the map took while its menu was open is not added twice', first === 'top' && (await placesOf()) === 'top' && /on the map already/.test(await k.toast()), `${first} / ${await placesOf()} / ${await k.toast()}`);
+  await askWhere(); await k.click('#add'); await k.click('#menu button', 'just-a-folder'); const first = await placesOf(); await listen(); await k.place();
+  ctx.check('a folder the map took while its menu was open is not added twice', (await refused()) && first === 'top' && (await placesOf()) === 'top', `${first} / ${await placesOf()} / ${await said()}`);
   await k.esc(3); await k.hit('slot:top', 'right'); await k.click('#menu button', 'Take off the map'); await k.pause(500);
   await k.hit('slot:fin'); await k.settled(); await askWhere(); await page(() => window.brain.page.root.querySelector('#dots').focus()); await k.m.page.keyboard.press('Enter'); await k.until(() => [...window.brain.page.root.querySelectorAll('#menu button')].some((b) => /^Link a folder/.test(b.textContent)), undefined, 'the project\'s own menu'); // by keyboard: the place menu lies over the dots
-  await k.click('#menu button', 'Link a folder'); await k.click('#menu button', 'just-a-folder'); await k.pause(300);
-  ctx.check('nor linked to a second project', (await placesOf()) === 'top' && /on the map already/.test(await k.toast()), `${await placesOf()} / ${await k.toast()}`);
+  await k.click('#menu button', 'Link a folder'); await listen(); await k.click('#menu button', 'just-a-folder');
+  ctx.check('nor linked to a second project', (await refused()) && (await placesOf()) === 'top', `${await placesOf()} / ${await said()}`);
   await k.esc(3);
   // ---- the settings file
   await k.pause(600); await page(() => { window.brain.dispose(); window.brain = null; });
@@ -423,6 +426,7 @@ async function edges(ctx) {
     const real = { data: window.cc.brainMapData, save: window.cc.brainMapSave, file: window.cc.brainMapFile, addFolder: window.cc.brainMapAddFolder, relink: window.cc.brainMapRelink };
     if (change === 'unsaved') real.save = async () => ({ ok: false, error: 'the disk is full' });
     let reads = 0;
+    if (change === 'moving') real.data = async () => { const r = await window.cc.brainMapData(); if (window.gate) await window.gate; return window.newer ? { ...r, stamp: r.stamp + window.newer } : r; };
     if (change === 'unread') real.data = async () => (reads++ ? { ok: false, error: 'the list is locked' } : window.cc.brainMapData());
     const { mountBrainMap } = await import('./brain-map/map.js');
     const host = document.getElementById('e2eMap'); Object.assign(host.style, css);
@@ -450,6 +454,21 @@ async function edges(ctx) {
     ctx.check(`a project that could not be ${what} never says it is on the map, or empty`, opened === 'opened' && said.some((t) => reason.test(t)) && !said.some((t) => /is on the map/.test(t)) && !!star.error && !star.empty, JSON.stringify([opened, said, star]));
     if (how === 'unread') { await k.hit('slot:head', 'right'); await k.click('#menu button', 'Take off the map'); await k.pause(400); }
   }
+  // ---- the 30-second re-read finds something new while a menu is open: the menu stays under Blue's hand, and the
+  // list comes in with the first re-read after it (CI of b5a7912: the menu closed between two clicks)
+  await mount({}, 'moving'); await k.settled();
+  const shown = (id) => page((i) => window.brain.page.root.querySelector(i).getClientRects().length > 0, id);
+  await k.click('#add'); const menuBefore = (await all('#menu button')).join();
+  const early = await page(() => { window.newer = '-1'; return window.brain.refresh(); });
+  ctx.check('a re-read that finds something new leaves an open menu open', early === false && (await shown('#menu')) && (await all('#menu button')).join() === menuBefore && /Lighthouse/.test(menuBefore), JSON.stringify([early, menuBefore, await all('#menu button')]));
+  await k.esc();
+  ctx.check('and its list comes in once the menu is closed', !(await shown('#menu')) && await page(() => window.brain.refresh()));
+  await page(() => { window.newer = '-2'; window.gate = new Promise((go) => { window.openGate = go; }); window.reading = window.brain.refresh(); });
+  await k.hit('slot:fin', 'right'); const late = await page(() => { window.openGate(); window.gate = null; return window.reading; });
+  ctx.check('so does a re-read that began before the menu opened', late === false && (await shown('#menu')) && (await all('#menu button')).includes('Link a folder'), JSON.stringify([late, await all('#menu button')]));
+  await k.esc(); await k.click('#view'); const seen = await page(() => window.brain.refresh());
+  ctx.check('the View menu stays open too, and the list comes in under it', seen === true && await shown('#viewmenu'), String(seen));
+  await k.esc();
   // ---- a key file, at its star; a damaged settings file, on the screen
   await page(() => { window.old = window.brain; });
   const o2 = await mount({}); await k.settled();
