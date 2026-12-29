@@ -1,0 +1,258 @@
+'use strict';
+
+// S80 part 3 (docs/COMPOSER-V1.md V14 item 3): the app's own steps on a lane's PR, in order, once the
+// lane's turn has ended: find the PR, post the worker's comment on it, mark it ready. Nothing calls this
+// yet: main.js will, once lanes have their own worktrees (PR #917). It asks GitHub nothing itself and
+// holds no rule of its own about a PR: the parts it is given do, each in its own file.
+//
+//   const steps = createLanePrSteps(deps)
+//   steps.onEvent(event)   every event the dispatch core sends: a lane stopped for writing outside its files
+//   await steps.tick()     on the app's timer, every few seconds: a finished pane left alone for a minute no longer
+//                          says that its turn ended. Each lane goes on by itself, so a slow one holds no other;
+//                          only marking ready goes one PR at a time.
+//                          Never rejects; a fault is told like any other reason
+//   steps.view()           [{ task_id, lane_id, pane_id, number, state, text }]
+//     state  'waiting'    not yet, and `text` says why; Mako looks again by itself
+//            'paused'     Pause all is on
+//            'stopped'    GitHub named a rate limit: nothing goes on before Blue lets the app write again
+//            'ready'      the PR is no draft any more
+//            'needs_you'  Mako does no more for this turn; the lane's next turn begins anew
+//
+// One turn, one round of steps. The comment comes first, because the line that says the review loop is done
+// stands in it: when a worker's comment could not be posted, its PR is not marked ready. A comment that was
+// posted, or may have been, is never sent again. Marking ready is asked again every RETRY_MS, and every
+// SLOW_RETRY_MS after the first hour, since CI, a wait for another PR or a hold of Blue's ends without a word.
+// Looked at again right before each write: Pause all, a hold, a stopped lane, and whether the worker has begun
+// a new turn. A claim check that found a mismatch once stands for that turn until a check matches.
+// Texts are fixed words and those of the parts below, never a worker's or GitHub's.
+//
+// deps:
+//   lanes()             the worker lanes to follow: [{ task_id, lane_id, pane_id, repo, branch }]. `repo` is
+//                       GitHub's 'owner/name', `branch` the one Mako made. A lane keeps its entry after its
+//                       pane has closed, until Blue drops it. A Codex review lane has no PR of its own: left out
+//   status(pane_id)     the adapter's status: { state, since }
+//   receipt(pane_id)    the adapter's receipt answer. Its claim check may take minutes
+//   laneHeld(pane_id)   the core's: why the lane is held for Blue, or null
+//   isPaused()          the core's; a throw counts as paused
+//   waits(lane)         true when Blue asked in Mako for this PR to wait; a throw counts as true
+//   find(lane)          lane-pr-record.js (PR #1184): { ok, pr: { repo, number, branch } } or { ok: false, reason }.
+//                       Throws, with GitHub's `status`, only for a rate limit
+//   commentsFor(pr)     lane-pr-comment.js (PR #1103) made for this one PR, so `lanePr: () => pr`. A lane id
+//                       alone doesn't name a lane: two tasks may both have a lane "a". Made once per PR
+//   mark(input)         lane-pr-mark-ready.js (PR #1139): { repo, lane: { pr_number, branch }, held }
+//   gate                app-write-gate.js (PR #1103): stopped(), and limited(answer), which stops every write
+//   tell(entry)         { type: 'lane_pr', ...one view() entry }, only when it changed. One that throws is
+//                       told again at the next tick
+//   log(line)           Logs: a caught error, with what was being done
+//   now()               ms
+
+const { sliceWhole } = require('../slice-whole');
+const { RECEIPT_GRACE_MS } = require('./lane-watch');
+
+const RETRY_MS = 5 * 60 * 1000;
+const SLOW_RETRY_MS = 30 * 60 * 1000;
+const FIRST_HOUR_MS = 60 * 60 * 1000;
+const BUSY_MS = 5 * 60 * 1000; // a round that takes longer is said on the node
+
+const AT_WORK = new Set(['working', 'stalled']);
+// Answers of the comment step after which there is nothing left to post.
+const POSTED = new Set(['posted', 'no_comment', 'already_sent']);
+// Refusals that can pass by themselves. Any other is about the text, and the same text fails again.
+const PASSING = new Set(['account_unread', 'budget_unread', 'budget_spent', 'not_saved', 'refused_by_github', 'writes_stopped', 'rate_limited', 'lane_pr_unread', 'no_lane_pr']);
+
+function createLanePrSteps(deps) {
+  const d = deps || {};
+  for (const n of ['lanes', 'status', 'receipt', 'laneHeld', 'isPaused', 'waits', 'find', 'commentsFor', 'mark', 'tell', 'log', 'now']) {
+    if (typeof d[n] !== 'function') throw new TypeError(`the steps on a lane's PR need ${n}`);
+  }
+  if (!d.gate || typeof d.gate.stopped !== 'function' || typeof d.gate.limited !== 'function') throw new TypeError('the steps on a lane\'s PR need the write gate');
+
+  const kept = new Map(); // lane key -> what is known of the lane; see entryOf
+  const stoppedPanes = new Set(); // stopped for writing outside their files
+  const comments = new Map(); // 'repo#number' -> its comment step, which remembers what it sent
+
+  const fault = (what, e) => { try { d.log(`[composer] lane-pr-steps: ${what} (${sliceWhole(String((e && (e.stack || e.message)) || e), 400)})`); } catch { /* the text on the node still says it */ } };
+  const keyOf = (l) => JSON.stringify([l.repo, l.branch, l.task_id, l.lane_id]);
+  const entryOf = (l) => ({ lane: l, turn: null, number: null, state: null, text: null, untold: false, busy: null, dropped: false });
+  const viewOf = (e) => ({ task_id: e.lane.task_id, lane_id: e.lane.lane_id, pane_id: e.lane.pane_id, number: e.number, state: e.state, text: e.text });
+
+  function send(e) {
+    try { d.tell({ type: 'lane_pr', ...viewOf(e) }); e.untold = false; } catch (err) { fault('a change could not be shown', err); }
+  }
+  function set(e, state, text) {
+    if (e.dropped || (e.state === state && e.text === text)) return;
+    e.state = state;
+    e.text = text;
+    e.untold = true;
+    send(e);
+  }
+
+  function onEvent(ev) {
+    if (ev && ev.type === 'lane_stopped') stoppedPanes.add(ev.pane_id);
+  }
+
+  const paused = () => { try { return d.isPaused() !== false; } catch (err) { fault('Pause all', err); return true; } };
+
+  // Which turn the pane is in now: { at_work }, { turn }, or { unread }. A finished pane left alone turns to
+  // `needs_you` by itself and a closed one to `gone`; neither is a new turn, nor the end of one never seen.
+  async function turnNow(e) {
+    let st;
+    try { st = await d.status(e.lane.pane_id); } catch (err) { fault(`the state of pane ${e.lane.pane_id}`, err); }
+    if (!st || typeof st.state !== 'string' || st.state === 'unknown') return { unread: true };
+    if (AT_WORK.has(st.state)) return { at_work: true };
+    if (st.state === 'turn_ended') return { turn: `${e.lane.pane_id}|${st.since}` };
+    if (st.state === 'gone' && !(e.turn && e.turn.id)) return { turn: `${e.lane.pane_id}|gone` };
+    return { turn: e.turn ? e.turn.id : null };
+  }
+
+  // Why nothing may be written for this turn now, or null: { state, text }.
+  async function barred(e, t) {
+    if (paused()) return { state: 'paused', text: 'Pause all is on' };
+    if (stoppedPanes.has(e.lane.pane_id)) return { state: 'needs_you', text: 'the lane was stopped for writing outside its files; its PR stays as it is', end: true };
+    if (d.laneHeld(e.lane.pane_id)) return { state: 'waiting', text: 'the lane is held for you; its PR stays as it is' };
+    const n = await turnNow(e);
+    if (n.unread) return { state: 'waiting', text: 'the lane\'s state can\'t be read; its PR stays as it is' };
+    if (n.at_work || n.turn !== t.id || e.turn !== t) return { state: 'waiting', text: 'the worker has begun a new turn' };
+    return null;
+  }
+
+  const later = (t) => { t.next = d.now() + (d.now() - t.since < FIRST_HOUR_MS ? RETRY_MS : SLOW_RETRY_MS); };
+  function wait(e, t, text) { later(t); set(e, 'waiting', text); }
+  function end(e, t, state, text) { t.over = true; set(e, state, text); }
+  function bar(e, t, b) {
+    if (b.end) t.over = true;
+    else if (b.state === 'waiting') later(t);
+    set(e, b.state, b.text);
+  }
+  const stopText = 'GitHub named a rate limit; every write by Mako has stopped until you resume them';
+
+  function commentsOf(pr) {
+    const key = `${pr.repo.toLowerCase()}#${pr.number}`;
+    if (!comments.has(key)) comments.set(key, d.commentsFor(Object.freeze({ repo: pr.repo, number: pr.number })));
+    return comments.get(key);
+  }
+
+  async function round(e, t) {
+    const now = d.now();
+    // 1. The report. Read again each round: a claim can be checked later that could not be before.
+    let r;
+    try { r = await d.receipt(e.lane.pane_id); } catch (err) { fault(`the receipt of pane ${e.lane.pane_id}`, err); }
+    if (!r || r.why === 'read_error') { wait(e, t, 'the worker\'s report can\'t be read now; its PR stays as it is'); return; }
+    if (r.receipt_state === 'none') {
+      if (now - t.since >= RECEIPT_GRACE_MS) end(e, t, 'needs_you', 'the worker left no report; its PR stays as it is');
+      return; // it has a moment to arrive
+    }
+    if (r.receipt_state !== 'ok' || !r.receipt) { end(e, t, 'needs_you', 'the worker\'s report is unreadable; its PR stays as it is'); return; }
+    const claims = r.claim_check && r.claim_check.state;
+    if (claims === 'mismatch') t.mismatch = true;
+    else if (claims === 'match') t.mismatch = false;
+    if (t.mismatch) { wait(e, t, 'the worker\'s report does not match git or CI; its PR stays as it is'); return; }
+
+    // 2. The PR.
+    let found;
+    try { found = await d.find({ task_id: e.lane.task_id, lane_id: e.lane.lane_id, repo: e.lane.repo, branch: e.lane.branch }); } catch (err) {
+      if (err && Number.isInteger(err.status)) { // as a 429: which answers name a limit was settled there
+        await d.gate.limited({ status: 429, headers: err.headers, message: err.message });
+        set(e, 'stopped', stopText);
+        return;
+      }
+      throw err;
+    }
+    const failed = r.receipt.outcome !== 'done';
+    if ((!found || found.ok !== true) && failed) { end(e, t, 'needs_you', 'the worker says its work failed, and Mako found no PR of it'); return; }
+    if (!found || found.ok !== true) { wait(e, t, `no PR to work on: ${(found && found.reason) || 'it could not be read'}`); return; }
+    e.number = found.pr.number;
+
+    // 3. The comment, once.
+    if (!t.commented) {
+      const b = await barred(e, t);
+      if (b) { bar(e, t, b); return; }
+      const c = await commentsOf(found.pr).post({ lane_id: e.lane.lane_id, receipt: r.receipt });
+      if (POSTED.has(c.code)) t.commented = true;
+      else if (c.code === 'outcome_unknown') { end(e, t, 'needs_you', 'whether the worker\'s comment was posted is not known: look at the PR; Mako does not mark it ready'); return; }
+      else if (d.gate.stopped()) { set(e, 'stopped', stopText); return; }
+      else {
+        // GitHub's own words stand in the reason of its refusal, so that one is said in fixed words.
+        const why = c.code === 'refused_by_github' ? 'GitHub refused it' : sliceWhole(String(c.reason), 300);
+        const text = `the worker's comment was not posted, so its PR is not marked ready: ${why}`;
+        if (PASSING.has(c.code)) wait(e, t, text); else end(e, t, 'needs_you', text);
+        return;
+      }
+    }
+    if (failed) { end(e, t, 'needs_you', 'the worker says its work failed; its PR stays as it is'); return; }
+
+    await inTurn(() => ready(e, t, found.pr));
+  }
+
+  // One PR at a time: two lanes' PRs that conflict would each still see the other as a draft.
+  let marking = Promise.resolve();
+  function inTurn(fn) {
+    const p = marking.then(fn);
+    marking = p.catch(() => {});
+    return p;
+  }
+
+  // 4. Marked ready, or why not. held() is asked again inside the write gate, just before the write.
+  async function ready(e, t, pr) {
+    const b = await barred(e, t);
+    if (b) { bar(e, t, b); return; }
+    let stop = null;
+    const held = async () => {
+      stop = await barred(e, t);
+      if (stop) return true;
+      try { return (await d.waits({ ...e.lane })) !== false; } catch (err) { fault('what Blue asked for', err); return true; }
+    };
+    const m = await d.mark({ repo: pr.repo, lane: { pr_number: pr.number, branch: pr.branch }, held });
+    if (m.state === 'ready' || m.state === 'already') end(e, t, 'ready', m.text);
+    else if (m.state === 'unknown') end(e, t, 'needs_you', m.text);
+    else if (d.gate.stopped()) set(e, 'stopped', stopText);
+    else if (stop) bar(e, t, stop); // its own reason, not "Blue asked for it to wait"
+    else wait(e, t, m.text);
+  }
+
+  async function one(e) {
+    if (e.untold) send(e);
+    const n = await turnNow(e);
+    if (n.unread) return; // the pane's own state is shown elsewhere; nothing is done on a guess
+    if (n.at_work) {
+      e.turn = null;
+      if (e.state !== null) set(e, 'waiting', 'the worker is at work');
+      return;
+    }
+    if (n.turn === null) return;
+    if (!e.turn || e.turn.id !== n.turn) e.turn = { id: n.turn, since: d.now(), next: 0, commented: false, mismatch: false, over: false };
+    const t = e.turn;
+    if (t.over) return;
+    if (paused()) { set(e, 'paused', 'Pause all is on'); return; }
+    if (d.gate.stopped()) { set(e, 'stopped', stopText); return; }
+    if (d.now() < t.next && e.state === 'waiting') return;
+    try { await round(e, t); } catch (err) { fault(`the PR of ${e.lane.lane_id}`, err); wait(e, t, 'Mako met a fault; the PR stays as it is'); }
+  }
+
+  function tick() {
+    let all;
+    try { all = d.lanes(); } catch (err) { fault('the lanes', err); return Promise.resolve(); }
+    const seen = new Set();
+    const runs = [];
+    for (const l of all) {
+      const key = keyOf(l);
+      seen.add(key);
+      if (!kept.has(key)) kept.set(key, entryOf(l));
+      const e = kept.get(key);
+      if (e.busy !== null) {
+        if (d.now() - e.busy >= BUSY_MS) set(e, 'waiting', 'Mako is still busy with this lane\'s report or PR');
+        continue;
+      }
+      if (e.lane.pane_id !== l.pane_id) e.turn = null; // a restarted lane has another pane
+      e.lane = l;
+      e.busy = d.now();
+      runs.push(one(e).catch((err) => fault(`lane ${l.lane_id}`, err)).then(() => { e.busy = null; }));
+    }
+    for (const [key, e] of kept) if (!seen.has(key)) { e.turn = null; e.dropped = true; kept.delete(key); } // dropped: a round under way writes no more
+    return Promise.all(runs).then(() => {});
+  }
+
+  return { onEvent, tick, view: () => [...kept.values()].filter((e) => e.state !== null).map(viewOf) };
+}
+
+module.exports = { createLanePrSteps, RETRY_MS, SLOW_RETRY_MS, FIRST_HOUR_MS, BUSY_MS, POSTED, PASSING };
