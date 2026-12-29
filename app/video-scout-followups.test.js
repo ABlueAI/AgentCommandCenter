@@ -61,6 +61,7 @@ for (const code of [0, 1]) check(`uses the download filter refusal for yt-dlp st
       url, tempRoot: root, baseEnv: {}, signal: new AbortController().signal,
       verifyPolicy: () => ({ ok: true }), locate: (name) => name, progress: () => {},
       run: async (exe, args) => {
+        if (exe === 'claude' && args.includes('--version')) return { code: 0, stdout: '2.1.358 (Claude Code)', stderr: '' };
         calls.push(exe);
         if (exe === 'claude' && args.includes('auth')) {
           return success({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'max' });

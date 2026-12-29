@@ -32,13 +32,14 @@ function setup(over = {}) {
   fs.mkdirSync(vault, { recursive: true });
   fs.mkdirSync(composerDir, { recursive: true });
   fs.writeFileSync(path.join(composerDir, 'dispatch-shim.js'), '// shim');
-  const calls = { spawn: [], tracked: [], killed: [], exited: [], logs: [], env: [] };
+  const calls = { spawn: [], tracked: [], killed: [], exited: [], logs: [], env: [], versions: [] };
   let n = 0;
   let pid = 100;
   const deps = {
     fs, composerDir, roleSource: Buffer.from('# role v3\n'), roleSourceError: null,
     userDataDir: () => userData, makoDir: () => root, vaultDir: () => vault,
     resolveNode: () => ({ ok: true, exe: '/usr/bin/node' }), resolveClaude: () => ({ ok: true, exe: '/usr/bin/claude' }),
+    readClaudeVersion: async (exe) => { calls.versions.push(exe); return '2.1.358 (Claude Code)\n'; },
     randomHex: () => `r${++n}`, reserveId: () => `pty${900 + n}`,
     buildEnv: (dispatchEnv) => { calls.env.push(dispatchEnv); return { SCRUBBED: '1', ...dispatchEnv }; },
     spawn: (exe, args, opts) => { const c = fakeChild(++pid); calls.spawn.push({ exe, args, opts, child: c }); return c; },
@@ -74,6 +75,10 @@ test('prepare refuses with the reason when anything it needs is missing, and lea
     [{ vaultDir: () => '/nowhere/at/all' }, /vault folder does not exist/],
     [{ resolveNode: () => ({ ok: false, reason: 'not-found' }) }, /node was not found \(not-found\)/],
     [{ resolveClaude: () => ({ ok: false, reason: 'not-found' }) }, /Claude Code was not found/],
+    [{ readClaudeVersion: async () => '2.1.289 (Claude Code)' }, /^Error: Claude Code 2\.1\.289 is older than 2\.1\.290, .*Run "claude update" in PowerShell, then restart Mako\.$/],
+    [{ readClaudeVersion: async () => 'made up' }, /couldn't read the installed Claude Code's version \(its answer is not a version\).*then restart Mako\.$/],
+    [{ readClaudeVersion: async () => { throw Object.assign(new Error('C:\\made-up\\secret'), { code: 'EACCES' }); } }, /version \(EACCES\)/],
+    [{ readClaudeVersion: async () => { throw Object.assign(new Error('C:\\made-up\\secret'), { killed: true }); } }, /version \(it took too long\)/],
   ];
   for (const [over, re] of cases) {
     const { host, userData } = setup(over);
@@ -83,6 +88,18 @@ test('prepare refuses with the reason when anything it needs is missing, and lea
   const { host, composerDir } = setup();
   fs.rmSync(path.join(composerDir, 'dispatch-shim.js'));
   await assert.rejects(host.prepare(), /dispatch-shim\.js is missing/);
+});
+
+test('#1156: each start reads the version of the program it will spawn, and a refusal leaves nothing to spawn', async () => {
+  let version = '2.1.358 (Claude Code)';
+  const { host, calls } = setup({ readClaudeVersion: async (exe) => { calls.versions.push(exe); return version; } });
+  await host.prepare();
+  assert.deepEqual(calls.versions, ['/usr/bin/claude']);
+  version = '2.1.200 (Claude Code)'; // changed before a restart
+  await assert.rejects(host.prepare(), /older than 2\.1\.290/);
+  assert.equal(calls.versions.length, 2);
+  assert.deepEqual(await host.startPane({ paneId: 'pty8', args: [], env: {}, cwd: '/' }), { ok: false, reason: 'prepare did not run' });
+  assert.equal(calls.spawn.length, 0);
 });
 
 test('startPane spawns Claude Code itself, no shell, with the scrubbed env and the dispatch reference', async () => {
@@ -225,6 +242,7 @@ test('main.js wires it: one host, one pane, started with Mako, stopped before qu
   assert.ok(!/ptys\.set/.test(block), 'the Composer pane is never put in ptys, so no pty-write reaches it');
   assert.match(block, /composerDispatch: dispatchEnv/);
   assert.match(block, /fencedRole: false/);
+  assert.match(block, /resolveClaude: \(\) => helpers\.resolve\('claude'\), readClaudeVersion,/, '#1156: the real version reader');
 });
 
 (async () => {

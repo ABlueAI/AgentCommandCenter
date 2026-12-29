@@ -244,8 +244,12 @@ its own, higher limit). An older version, or one Mako can't read, refuses the pa
 says why and what to do. Shell and Codex panes are not affected. The version is read in PowerShell, as
 a pane finds `claude`: at start-up, and again before a Claude pane opens when the program changed, the
 last answer is 10 minutes old or it was a refusal, so updating Claude Code needs no restart of Mako.
-No other pane waits for it, the apps pane included: that one must open within 3 seconds of the click. Claude Video Scout and the Composer pane
-start Claude Code on their own paths and are not checked yet (issue #1156).
+No other pane waits for it, the apps pane included: that one must open within 3 seconds of the click.
+
+Claude Video Scout and the Composer pane start the Claude Code program itself, with no PowerShell in
+between, so each asks that program for its version right before every start, with the same limit. A
+Video Scout run that is refused says so in its pane and has sent nothing to Claude. A refused Composer
+pane (off by default) says so in the Logs tab and starts again with Mako.
 
 ## 4. The pane list (version 1)
 

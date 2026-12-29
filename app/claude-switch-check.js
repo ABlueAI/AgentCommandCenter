@@ -18,6 +18,10 @@
 // refusal is never kept: the next Claude pane reads again, so updating Claude Code is enough and Mako
 // needs no restart.
 //
+// Claude Video Scout (claude-video-scout.js) and the Composer pane (composer/composer-pane-host.js)
+// start the program itself, with no PowerShell in between, so each asks that program for its version
+// right before it starts and uses judge() and unread() with its own words.
+//
 // Pure: the reading, the file's stamp and the clock are injected.
 
 const { compareVersions, parseClaudeVersion } = require('./connector-launch');
@@ -42,25 +46,28 @@ const ADVICE = Object.freeze({
   'version-probe-timeout': 'PowerShell took longer than 15 seconds. Try again; if it keeps happening, look for something slow in your PowerShell profile.',
 });
 
-function unread(why) {
+// The words of a refusal: what stays closed, and what to do once Claude Code is updated.
+const PANE_WORDS = Object.freeze({ closed: 'The pane stays closed.', again: 'open the pane again' });
+
+function unread(why, words = PANE_WORDS) {
   return {
     ok: false,
     reason: REASON.UNREAD,
     message: `Mako couldn't read the installed Claude Code's version (${why}), so it can't confirm that connected apps stay off. `
-      + `The pane stays closed. ${Object.hasOwn(ADVICE, why) ? ADVICE[why] : 'Check that "claude --version" works in PowerShell, then try again.'}`,
+      + `${words.closed} ${Object.hasOwn(ADVICE, why) ? ADVICE[why] : `Check that "claude --version" works in PowerShell, then ${words.again}.`}`,
   };
 }
 
 /** The verdict on what `claude --version` printed. */
-function judge(raw) {
+function judge(raw, words = PANE_WORDS) {
   const version = parseClaudeVersion(raw);
-  if (!version) return unread('its answer is not a version');
+  if (!version) return unread('its answer is not a version', words);
   if (compareVersions(version, MIN_PANE_VERSION) < 0) {
     return {
       ok: false,
       reason: REASON.TOO_OLD,
       message: `Claude Code ${version} is older than ${MIN_PANE_VERSION}, the oldest one that keeps connected apps off. `
-        + 'The pane stays closed. Run "claude update" in PowerShell, then open the pane again.',
+        + `${words.closed} Run "claude update" in PowerShell, then ${words.again}.`,
     };
   }
   return { ok: true, version };
@@ -113,4 +120,4 @@ function createClaudeSwitchCheck({ readVersion, stampFile, now = () => Date.now(
   return { refresh, verdict };
 }
 
-module.exports = { MIN_PANE_VERSION, REASON, KEEP_MS, createClaudeSwitchCheck, judge };
+module.exports = { MIN_PANE_VERSION, REASON, KEEP_MS, createClaudeSwitchCheck, judge, unread };

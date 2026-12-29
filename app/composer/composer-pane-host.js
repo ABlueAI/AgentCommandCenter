@@ -9,7 +9,8 @@
 //                 connected-apps off switches of connector-launch.js appsOffLaunch) and a copy
 //                 of the role file read at Mako's start-up, both in a fresh folder in user data,
 //                 and resolves Node, Claude Code, the dispatch shim and the vault. Anything missing
-//                 throws with the reason, so composer-pane.js refuses the start visibly.
+//                 throws with the reason, so composer-pane.js refuses the start visibly. So does a
+//                 Claude Code too old to keep connected apps off (issue #1156, claude-switch-check.js).
 //   startPane()   spawns Claude Code itself, with no shell in between (the Composer has none), in
 //                 the Mako folder, with the scrubbed environment and the pane's dispatch reference
 //                 (pty-env.js composerDispatch); its output goes to the window as any pane's does.
@@ -24,12 +25,15 @@
 const path = require('path');
 const { composerSettings } = require('./composer-pane');
 const { appsOffLaunch } = require('../connector-launch');
+const { judge, unread } = require('../claude-switch-check');
 
 const FOLDER = 'mako-composer-pane';
 const SHIM_FILE = 'dispatch-shim.js';
 const ROLE_FILE = 'composer.md';
 const COLS = 120;
 const ROWS = 32;
+// A Composer pane that was refused starts again only with Mako.
+const VERSION_WORDS = Object.freeze({ closed: 'The Composer pane stays closed.', again: 'restart Mako' });
 
 /**
  * deps:
@@ -41,6 +45,7 @@ const ROWS = 32;
  *   makoDir()               the folder the pane runs in (the Mako repo folder)
  *   vaultDir()              Blue's vault folder (the vaultDir setting); empty refuses the start
  *   resolveNode(), resolveClaude()   helpers.resolve: { ok, exe } or { ok: false, reason }
+ *   readClaudeVersion(exe)  resolves what `<exe> --version` printed; rejects when it can't be read
  *   randomHex()             a short random name for this start's folder
  *   reserveId()             a new pane id from main's counter
  *   buildEnv(dispatchEnv)   main's buildPtyEnv for this pane, with the dispatch reference
@@ -53,7 +58,7 @@ const ROWS = 32;
  */
 function createComposerPaneHost(deps) {
   const d = deps || {};
-  for (const k of ['userDataDir', 'makoDir', 'vaultDir', 'resolveNode', 'resolveClaude', 'randomHex', 'reserveId', 'buildEnv', 'spawn', 'track', 'killTree', 'exited', 'log']) {
+  for (const k of ['userDataDir', 'makoDir', 'vaultDir', 'resolveNode', 'resolveClaude', 'readClaudeVersion', 'randomHex', 'reserveId', 'buildEnv', 'spawn', 'track', 'killTree', 'exited', 'log']) {
     if (typeof d[k] !== 'function') throw new TypeError(`composer-pane-host: ${k} is required`);
   }
   if (!d.fs || typeof d.fs.writeFileSync !== 'function') throw new TypeError('composer-pane-host: fs is required');
@@ -81,6 +86,17 @@ function createComposerPaneHost(deps) {
     return res.exe;
   }
 
+  // Asked at every start, a restart after a crash included: Claude Code may have changed since.
+  async function requireAppsOffVersion(exe) {
+    let raw;
+    try { raw = await d.readClaudeVersion(exe); } catch (e) {
+      const code = e && /^[A-Z][A-Z_]{1,39}$/.test(e.code) ? e.code : 'the check failed';
+      throw new Error(unread(e && e.killed ? 'it took too long' : code, VERSION_WORDS).message);
+    }
+    const verdict = judge(raw, VERSION_WORDS);
+    if (!verdict.ok) throw new Error(verdict.message);
+  }
+
   function removeFolder(dir) {
     if (!dir) return;
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {
@@ -96,7 +112,10 @@ function createComposerPaneHost(deps) {
     const shimPath = path.join(d.composerDir, SHIM_FILE);
     if (!fs.existsSync(shimPath)) throw new Error(`${SHIM_FILE} is missing`);
     const nodePath = need(d.resolveNode(), 'node');
-    claudeExe = need(d.resolveClaude(), 'Claude Code');
+    claudeExe = null;
+    const exe = need(d.resolveClaude(), 'Claude Code');
+    await requireAppsOffVersion(exe);
+    claudeExe = exe;
     sweepStale();
     const dir = path.join(d.userDataDir(), FOLDER, `start-${d.randomHex()}`);
     removeFolder(lastFolder);

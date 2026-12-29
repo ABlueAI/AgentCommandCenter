@@ -3601,6 +3601,16 @@ handleTrustedIpc('composer-approve', (input) => composerApp.approve(input));
 // composer/composer-pane-host.js prepares and spawns). Off unless settings.json holds
 // "composerPaneOn": true. Its pane is not in `ptys`, so no pty-write from the window reaches it:
 // Send is part (b). Its output goes to the window as pty-data, which nothing draws yet.
+// What the program itself answers to --version, for the two panes that start it with no shell in
+// between: this one (issue #1156) and the apps pane below.
+function readClaudeVersion(exe) {
+  return new Promise((resolve, reject) => {
+    helpers.execFile(exe, ['--version'], {
+      timeout: 15000, windowsHide: true, maxBuffer: 4096,
+      env: { ...buildPtyEnv({ baseEnv: process.env, fencedRole: true, videoScout: false, paneStatusEnv: {} }) },
+    }, (error, stdout) => (error ? reject(error) : resolve(String(stdout))));
+  });
+}
 let composerRoleSource = null;
 let composerRoleError = null;
 try { composerRoleSource = fs.readFileSync(path.join(__dirname, 'composer', 'composer.md')); }
@@ -3609,7 +3619,7 @@ const composerPaneHost = createComposerPaneHost({
   fs, composerDir: path.join(__dirname, 'composer'), roleSource: composerRoleSource, roleSourceError: composerRoleError,
   userDataDir: () => app.getPath('userData'), makoDir: () => path.join(__dirname, '..'),
   vaultDir: () => loadSettings().vaultDir || '',
-  resolveNode: () => helpers.resolve('node'), resolveClaude: () => helpers.resolve('claude'),
+  resolveNode: () => helpers.resolve('node'), resolveClaude: () => helpers.resolve('claude'), readClaudeVersion,
   randomHex: () => crypto.randomBytes(8).toString('hex'), reserveId: () => 'pty' + (++nextPaneId),
   buildEnv: (dispatchEnv) => buildPtyEnv({ baseEnv: process.env, fencedRole: false, videoScout: false, paneStatusEnv: {}, composerDispatch: dispatchEnv }),
   spawn: (exe, args, opts) => pty.spawn(exe, args, opts),
@@ -3691,12 +3701,7 @@ function appsPaneController() {
     guardSource: connectorGuardSource,
     resolveNode: () => helpers.resolve('node'),
     resolveClaude: () => helpers.resolve('claude'),
-    readClaudeVersion: (exe) => new Promise((resolve, reject) => {
-      helpers.execFile(exe, ['--version'], {
-        timeout: 15000, windowsHide: true, maxBuffer: 4096,
-        env: { ...buildPtyEnv({ baseEnv: process.env, fencedRole: true, videoScout: false, paneStatusEnv: {} }) },
-      }, (error, stdout) => (error ? reject(error) : resolve(String(stdout))));
-    }),
+    readClaudeVersion,
     trustFolder: (dir) => pretrustFolder(dir),
     selectedRepo: () => loadSettings().selectedRepo || '',
     projectsRoot: () => loadSettings().projectsRoot || '',

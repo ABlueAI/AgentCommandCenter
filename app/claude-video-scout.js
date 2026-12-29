@@ -8,6 +8,7 @@ const { copyAllowedWindowsEnv } = require('./pty-env');
 const { normalizeClaudeVideoSettings } = require('./renderer/claude-video-settings');
 const spotlight = require('./spotlight');
 const connectorLaunch = require('./connector-launch');
+const claudeSwitchCheck = require('./claude-switch-check');
 
 // S54, Blue's approved design (D-065): sample by scene change plus a maximum gap, downscale
 // (640 px by default, 1280 px in detail mode), drop near-duplicates, cap frames per video and per
@@ -233,6 +234,15 @@ function readJson(text) {
     if (!(err instanceof SyntaxError)) throw err;
     return null;
   }
+}
+
+// Issue #1156: an older Claude Code can ignore APPS_OFF without a word (claude-switch-check.js).
+const VERSION_WORDS = Object.freeze({ closed: 'Nothing was sent to Claude.', again: 'start the run again' });
+function requireAppsOffVersion(result) {
+  processRefusal(result, "Claude Code's version check");
+  const verdict = result.code === 0 ? claudeSwitchCheck.judge(result.stdout, VERSION_WORDS)
+    : claudeSwitchCheck.unread(`it ended with code ${result.code}`, VERSION_WORDS);
+  if (!verdict.ok) throw new ScoutError(verdict.message);
 }
 
 function requireSubscription(result) {
@@ -573,6 +583,8 @@ async function analyzeVideo({ url, focus, settings: rawSettings, signal, progres
   const askClaude = async (input) =>
     readReport(await invoke(claude, ANALYSIS_ARGS, { input, childEnv: claudeEnv, timeoutMs: 600000 }));
   const work = async () => {
+    progress('Checking Claude Code version…');
+    requireAppsOffVersion(await invoke(claude, ['--version'], { childEnv: claudeEnv, timeoutMs: 15000 }));
     progress('Checking Claude Code subscription sign-in…');
     requireSubscription(await invoke(claude, AUTH_ARGS, { childEnv: claudeEnv, timeoutMs: 15000 }));
 

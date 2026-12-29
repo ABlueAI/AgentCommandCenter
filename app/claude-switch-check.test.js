@@ -6,7 +6,7 @@ const { test: nodeTest, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { MIN_PANE_VERSION, REASON, KEEP_MS, createClaudeSwitchCheck, judge } = require('./claude-switch-check');
+const { MIN_PANE_VERSION, REASON, KEEP_MS, createClaudeSwitchCheck, judge, unread } = require('./claude-switch-check');
 const { MIN_CLAUDE_VERSION, compareVersions } = require('./connector-launch');
 
 let passed = 0;
@@ -41,6 +41,16 @@ test('the limit: 2.1.290 and later pass, older and unreadable versions refuse wi
   }
   for (const raw of ['', 'made up', '2.1.358-beta (Claude Code)', '2.1.358.1', `${line('2.1.358')} extra`, null, undefined, 5]) {
     assert.equal(judge(raw).reason, REASON.UNREAD, String(raw));
+  }
+});
+
+test('Claude Video Scout and the Composer pane say their own words, with the same limit', () => {
+  const words = { closed: 'Made up: nothing started.', again: 'try the made-up thing again' };
+  assert.deepEqual(judge(line(MIN_PANE_VERSION), words), { ok: true, version: MIN_PANE_VERSION });
+  for (const r of [judge(line('2.1.289'), words), judge('made up', words), unread('it took too long', words)]) {
+    assert.equal(r.ok, false);
+    assert.ok(r.message.includes(words.closed) && r.message.endsWith(`then ${words.again}.`), r.message);
+    assert.ok(!r.message.includes('pane'), r.message);
   }
 });
 
