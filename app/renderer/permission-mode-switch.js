@@ -112,6 +112,10 @@
     return !liveLines(lines).some((l) => DIALOG.test(l));
   }
 
+  // S100 (a): the same screen readers for first-task.js, so both agree on what "ready" is.
+  const isRule = (line) => RULE.test(line);
+  const dialogShown = (lines) => liveLines(lines).some((l) => DIALOG.test(l));
+
   /**
    * createPermissionModeSwitch(deps) -> { start(), noteUserInput(), noteExit(), state() }
    * deps: { target, readLines, write, onDone, setInterval, clearInterval, now, limits }
@@ -242,7 +246,7 @@
     return `[authority] Mako could NOT put the pane in ${want}: ${(r && r.reason) || 'unknown reason'}${now}. Press Shift+Tab in the pane yourself.\n`;
   }
 
-  const api = { SHIFT_TAB, LIMITS, MODE_NAME, createPermissionModeSwitch, describeResult, modeOnScreen, promptReady };
+  const api = { SHIFT_TAB, LIMITS, MODE_NAME, createPermissionModeSwitch, describeResult, modeOnScreen, promptReady, promptLine, isRule, dialogShown };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccPermissionModeSwitch = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);
