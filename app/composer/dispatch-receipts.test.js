@@ -107,6 +107,9 @@ const LANE = (o) => ({ lane_id: 'l1', does: 'build the thing', provider: 'claude
 const PLAN = (lanes) => ({ task_id: 'task-a', title: 'A task', repo: 'AgentCommandCenter', lanes });
 const BRIEF = { brief: 'x'.repeat(220), done_checks: ['the tests pass'] };
 const refused = (r, code) => r && r.refusal && r.refusal.code === code;
+// S80 part 3: Blue's "start" for the brief he was shown last (its brief_waiting event).
+const approveShown = (core, events, planId, laneId = 'l1') => core.approveBrief({ caller_id: 'c1', plan_id: planId, lane_id: laneId,
+  brief_id: events.filter((e) => e.type === 'brief_waiting' && e.lane_id === laneId).slice(-1)[0].brief_id });
 const pastes = (writes) => writes.filter(([, d]) => d.startsWith('\u001b[200~')).length;
 
 async function started(r, lanes) {
@@ -183,7 +186,7 @@ async function main() {
     r.core.noteInput('c1', 'blue'); // Blue spoke: the injection guard is not what holds it
     const pasted = pastes(r.writes);
     assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }), 'tier_needs_start') && pastes(r.writes) === pasted, 'Tier 2: the re-brief waits for Blue\'s "start" and types nothing');
-    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'l1', kind: 'start' });
+    approveShown(r.core, r.events, p.ok.plan_id);
     assert((await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF })).ok, 'after "start" the re-brief goes in');
   }
   {
@@ -231,7 +234,6 @@ async function main() {
     await r.endTurn(pane, fenced(RECEIPT({ outcome: 'failed' })));
     await r.core.handle('c1', 'read_receipt', { pane_id: pane });
     r.core.noteInput('c1', 'blue');
-    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'l1', kind: 'start' }); // S92: and his "start"
     approved.add(key);
     const pasted = pastes(r.writes);
     const both = await Promise.all([
@@ -254,7 +256,6 @@ async function main() {
     await r.endTurn(pane, fenced(RECEIPT({ outcome: 'failed' })));
     await r.core.handle('c1', 'read_receipt', { pane_id: pane });
     r.core.noteInput('c1', 'blue');
-    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'l1', kind: 'start' }); // S92: and his "start"
     throwNow = true;
     const pasted = pastes(r.writes);
     const rb = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
@@ -274,7 +275,7 @@ async function main() {
     const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE({ tier: 2 }), LANE({ lane_id: 'l2', files: ['app/b.js'], tier: 2 })]));
     r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'l1', kind: 'start' });
     const pane = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
-    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: null, kind: 'start' }); // "start all", for l2, also marks the running l1
+    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: null, kind: 'start' }); // "start all", for l2; the running l1 is skipped
     await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
     r.clock.t += 1000;
     await r.endTurn(pane, fenced(RECEIPT({ outcome: 'failed' })));
@@ -282,8 +283,8 @@ async function main() {
     await r.core.tickWatch();
     r.core.noteInput('c1', 'blue');
     const pasted = pastes(r.writes);
-    assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }), 'tier_needs_start') && pastes(r.writes) === pasted, 'Tier 2: a "start" Blue gave before the failure doesn\'t cover the re-brief');
-    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'l1', kind: 'start' });
+    assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }), 'tier_needs_start') && pastes(r.writes) === pasted, 'Tier 2: a "start all" names no brief, so it doesn\'t cover the re-brief');
+    approveShown(r.core, r.events, p.ok.plan_id);
     const both = await Promise.all([r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }), r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF })]);
     assert(both.filter((x) => x.ok).length === 1 && both.some((x) => refused(x, 'tier_needs_start')) && pastes(r.writes) === pasted + 1, 'one fresh "start" covers one re-brief, even with two sent at once');
   }

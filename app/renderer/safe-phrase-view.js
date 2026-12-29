@@ -136,7 +136,7 @@
       const cancel = el(doc, 'button', { className: 'mk-btn', type: 'button', text: 'Cancel' });
       const msg = el(doc, 'p', { className: 'mk-meta', role: 'status', 'aria-live': 'polite' });
       dlg.appendChild(el(doc, 'h2', { className: 'mk-title', id: 'makoSafePhraseAskTitle', text: 'Safe phrase for a Tier 3 lane' }));
-      dlg.appendChild(el(doc, 'p', { className: 'mk-meta', text: `${String(label || 'This lane').slice(0, 200)}. One approval covers this lane once; a restart asks again.` }));
+      dlg.appendChild(el(doc, 'p', { className: 'mk-meta', text: `${String(label || 'This lane').slice(0, 200)}. One approval covers this once; another text or a restart asks again.` }));
       dlg.appendChild(input);
       dlg.appendChild(ok);
       dlg.appendChild(cancel);
