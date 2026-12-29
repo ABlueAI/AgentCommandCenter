@@ -182,7 +182,7 @@ test('end to end with composer-pane.js: off by default; on, it starts, a crash r
   pane = createComposerPane({
     readSettings: () => settings, composerApp, platform: process.platform === 'win32' ? 'win32' : 'linux',
     reservePaneId: () => host.reservePaneId(), mintSessionId: () => '0f8fad5b-d9cb-469f-a165-70867728950e',
-    prepare: () => host.prepare(), startPane: (r) => host.startPane(r), endPane: (id) => host.endPane(id),
+    prepare: () => host.prepare(), startPane: (r) => host.startPane(r), endPane: (id) => host.endPane(id), isPaused: () => false,
     log: (l) => calls.logs.push(l), now: () => 0, setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimer: () => {},
   });
   assert.deepEqual(await pane.start(), { ok: false, reason: 'off' });

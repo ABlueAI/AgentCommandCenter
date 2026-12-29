@@ -706,8 +706,9 @@
       emitChange();
       return state.quietSince;
     }
-    function setPaused(on) {
-      state.pausedSince = on ? (state.pausedSince || new Date(now()).toISOString()) : null;
+    // since: when a pause made elsewhere (the Composer's, app.js) began; Blue's own click passes none.
+    function setPaused(on, since) {
+      state.pausedSince = on ? (state.pausedSince || normalizeSince(since).since || new Date(now()).toISOString()) : null;
       render();
       save({ uiPausedSince: state.pausedSince });
       emitChange();
