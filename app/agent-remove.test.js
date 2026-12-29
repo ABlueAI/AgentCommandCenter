@@ -171,7 +171,7 @@ function deps(record, over = {}) {
         runGit(['commit', '-q', '--allow-empty', '-m', 'made while GitHub was asked'], a.worktree);
         return { ok: true, merged: true };
       } }));
-      assert(late.ok === false && /1 commit no merged PR holds/.test(late.error) && fs.existsSync(a.worktree),
+      assert(late.ok === false && /1 commit no merged PR holds/.test(late.error) && /A new commit was made while Mako asked GitHub/.test(late.error) && fs.existsSync(a.worktree),
         `a commit made while GitHub was asked is not covered by its answer (got ${late.error})`);
       const yes = await rm.removeRecordedAgent(deps(a, { askMerged: says({ ok: true, merged: true }) }));
       assert(yes.ok === true && !fs.existsSync(a.worktree), `GitHub says it is merged: removed at once (got ${JSON.stringify(yes)})`);

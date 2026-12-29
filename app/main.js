@@ -2250,18 +2250,15 @@ app.on('before-quit', (e) => {
 // Remove asks GitHub about one commit when only the cached list of merged PRs refuses it (issue #817,
 // item 2; app/agent-remove-fresh.js): the public API, with no token.
 const mergedCommitAsker = agentRemoveFresh.createMergedCommitAsker({ fetch: globalThis.fetch, now: () => Date.now() });
-async function askMergedCommit(repo, sha) {
-  let res;
-  try {
-    const origin = await runHelper('git', ['remote', 'get-url', 'origin'],
-      { cwd: repo, env: gitHardening.gitEnv(process.env), windowsHide: true, timeout: 30000 });
-    res = await mergedCommitAsker.ask(agentPrsFallback.githubRepoOf(remoteToHttps(origin.trim())), sha);
-  } catch (error) {
-    tlog(`remove-agent: git could not read the origin of ${path.basename(repo)} (${helperError(error)}${helperDetail(error)})`, 'error');
-    return { ok: false, error: 'origin-unreadable' };
-  }
-  tlog(`remove-agent: asked GitHub whether ${sha.slice(0, 8)} is a merged PR's last commit: ${res.ok ? (res.merged ? 'yes' : 'no') : `no answer (${res.error})`}`, res.ok ? undefined : 'error');
-  return res;
+function askMergedCommit(repo, sha) {
+  return agentRemoveFresh.askAboutCommit({
+    readOrigin: () => runHelper('git', ['remote', 'get-url', 'origin'],
+      { cwd: repo, env: gitHardening.gitEnv(process.env), windowsHide: true, timeout: 30000 }),
+    toHttps: remoteToHttps,
+    asker: mergedCommitAsker,
+    log: (line, kind) => tlog(cleanLogLine(line), kind),
+    describe: (error) => `${helperError(error)}${helperDetail(error)}`,
+  }, sha);
 }
 
 async function removeRecordedAgentChecked(req, refuse, onWorktree) {

@@ -288,7 +288,9 @@ function whatIsLeft(worktree, want, { listWorktrees, repoDir, folderKey, realpat
  * Remove a recorded agent's worktree.
  * deps: { id, repoDir, records, root, git(args, cwd, env) -> Promise<stdout>, listWorktrees(repoDir) -> [{path}],
  *         mergedHeads: string[] | null, folderKey(p), realpath(p), paneInFolder(worktree) -> boolean,
- *         fsImpl, pathImpl, platform }
+ *         fsImpl, pathImpl, platform,
+ *         askMerged(sha) -> Promise<{ ok: true, merged } | { ok: false, error }> (agent-remove-fresh.js;
+ *         a `merged: true` lets check 5 pass for that commit and those below it) }
  * Returns { ok: true, worktree } or { ok: false, error, partly? } (never throws for a refusal).
  */
 async function removeRecordedAgent(deps) {
@@ -548,6 +550,7 @@ async function run({
     const res = await askMerged(head);
     age = askText(res);
     if (res && res.ok === true && res.merged === true) {
+      await refuseIfHidden(inTree, worktree, note);   // again: asking took time
       const left = await inTree(['rev-list', '--count', 'HEAD', '--not', defaultRef, head]);
       unheld = Number.parseInt(left.trim(), 10);
       if (!Number.isInteger(unheld)) refuse('Not removed: Mako could not read the count of commits no merged PR holds.');

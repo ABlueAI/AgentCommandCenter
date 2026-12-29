@@ -33,16 +33,21 @@ const asker = (answer, calls = []) => F.createMergedCommitAsker({ fetch: async (
   same(await asker(reply(200, [pr({ state: 'open', merged_at: null })])).ask(REPO, SHA), no, 'an open PR: not merged');
   same(await asker(reply(200, [pr({ merged_at: null })])).ask(REPO, SHA), no, 'a PR closed without merging: not merged');
   same(await asker(reply(200, [pr({}, { sha: 'b'.repeat(40) })])).ask(REPO, SHA), no, 'a merged PR that ends at another commit: not taken');
-  same(await asker(reply(200, [pr({}, { repo: { full_name: 'someone/AgentCommandCenter' } })])).ask(REPO, SHA), no, 'a fork\'s PR: not taken');
-  same(await asker(reply(200, [pr({}, { repo: null })])).ask(REPO, SHA), no, 'a deleted fork\'s PR: not taken');
-  same(await asker(reply(200, [null, 7, {}, { head: null }])).ask(REPO, SHA), no, 'entries that are not PRs: not taken');
+  const other = { ok: false, error: 'other-repository' };
+  same(await asker(reply(200, [pr({}, { repo: { full_name: 'someone/AgentCommandCenter' } })])).ask(REPO, SHA), other, 'a fork\'s PR, or an older repository name: not taken, and named');
+  same(await asker(reply(200, [pr({}, { repo: null })])).ask(REPO, SHA), other, 'a deleted fork\'s PR: not taken');
+  for (const odd of [null, 7, {}, { head: null }, pr({ state: 'done' }), pr({}, { sha: 7 })]) {
+    same(await asker(reply(200, [odd])).ask(REPO, SHA), { ok: false, error: 'bad-response' }, 'an entry that is not a PR: no answer, never a "no"');
+  }
+  same(await asker(reply(200, [null, pr()])).ask(REPO, SHA), { ok: true, merged: true }, 'an odd entry beside the merged PR does not hide it');
   same(await asker(reply(422, { message: 'No commit found' })).ask(REPO, SHA), no, 'a commit GitHub does not have: not merged');
 
-  same(await asker(reply(404, {})).ask(REPO, SHA), { ok: false, error: 'http-error' }, 'a repository GitHub won\'t show: no answer');
-  same(await asker(reply(403, {}, { 'x-ratelimit-remaining': '0' })).ask(REPO, SHA), { ok: false, error: 'rate-limited' }, 'the hourly limit: no answer');
-  same(await asker(reply(200, undefined)).ask(REPO, SHA), { ok: false, error: 'bad-response' }, 'not JSON: no answer');
-  same(await asker(() => { throw new Error('offline'); }).ask(REPO, SHA), { ok: false, error: 'network-error' }, 'no network: no answer');
-  same(await F.createMergedCommitAsker({}).ask(REPO, SHA), { ok: false, error: 'internal-error' }, 'no fetch: no answer');
+  same(await asker(reply(404, {})).ask(REPO, SHA), { ok: false, error: 'not-shown', detail: 'HTTP 404' }, 'a repository GitHub won\'t show: no answer, by its own name');
+  same(await asker(reply(500, {})).ask(REPO, SHA), { ok: false, error: 'http-error', detail: 'HTTP 500' }, 'a GitHub fault: no answer, with its status');
+  same(await asker(reply(403, {}, { 'x-ratelimit-remaining': '0' })).ask(REPO, SHA), { ok: false, error: 'rate-limited', detail: 'HTTP 403' }, 'the hourly limit: no answer');
+  same(await asker(reply(200, undefined)).ask(REPO, SHA), { ok: false, error: 'bad-response', detail: 'HTTP 200' }, 'not JSON: no answer');
+  same(await asker(() => { throw new Error('offline'); }).ask(REPO, SHA), { ok: false, error: 'network-error', detail: '' }, 'no network: no answer');
+  same(await F.createMergedCommitAsker({}).ask(REPO, SHA), { ok: false, error: 'internal-error', detail: '' }, 'no fetch: no answer');
   const none = [];
   same(await asker(reply(200, [pr()]), none).ask(null, SHA), { ok: false, error: 'not-github' }, 'not a github.com repository: not asked');
   same(await asker(reply(200, [pr()]), none).ask(REPO, `${SHA}/../x`), { ok: false, error: 'internal-error' }, 'not a commit id: not asked');
@@ -57,15 +62,35 @@ const asker = (answer, calls = []) => F.createMergedCommitAsker({ fetch: async (
   same(await limited.ask(REPO, SHA), no, 'an hour later it asks again');
 
   assert(!/20 minutes/.test(F.askText(no)) && /asked GitHub just now/.test(F.askText(no)), 'an answer says GitHub was asked');
-  for (const error of ['rate-limited', 'network-error', 'http-error', 'bad-response', 'not-github', 'origin-unreadable', 'ask-limit']) {
+  for (const error of ['rate-limited', 'network-error', 'http-error', 'bad-response', 'not-shown', 'other-repository', 'not-github', 'origin-unreadable', 'ask-limit']) {
     assert(/20 minutes old/.test(F.askText({ ok: false, error })) && !/an error in Mako/.test(F.askText({ ok: false, error })), `${error} has its own words, and the list's age is said`);
   }
   assert(/an error in Mako/.test(F.askText(undefined)), 'anything else is said to be an error in Mako');
 
   const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   assert(/askMerged: \(sha\) => askMergedCommit\(repo\.dir, sha\),/.test(main), 'main gives Remove this question, for the agent\'s own repository');
-  const fn = main.slice(main.indexOf('async function askMergedCommit('), main.indexOf('async function removeRecordedAgentChecked('));
-  assert(/env: gitHardening\.gitEnv\(process\.env\)/.test(fn) && /tlog\(`remove-agent: asked GitHub/.test(fn), 'the origin is read with hardened git, and the answer goes to Logs');
+  const fn = main.slice(main.indexOf('function askMergedCommit('), main.indexOf('async function removeRecordedAgentChecked('));
+  assert(/return agentRemoveFresh\.askAboutCommit\(\{/.test(fn) && /env: gitHardening\.gitEnv\(process\.env\)/.test(fn), 'the origin is read with hardened git, and the answer is returned');
+  // main's own remoteToHttps, run for real, so an SSH origin reaches GitHub's address too.
+  const src = /\nfunction remoteToHttps\([\s\S]*?\n\}\n/.exec(main);
+  assert(!!src, 'main\'s remoteToHttps is found');
+  const toHttps = new Function(`${src[0]}; return remoteToHttps;`)();
+  for (const origin of ['git@github.com:ABlueAI/AgentCommandCenter.git\r\n', 'https://github.com/ABlueAI/AgentCommandCenter.git\n']) {
+    const sent = []; const lines = [];
+    const res = await F.askAboutCommit({ readOrigin: async () => origin, toHttps, asker: asker(reply(200, [pr()]), sent), log: (l) => lines.push(l), describe: String }, SHA);
+    assert(res.ok === true && res.merged === true && sent.length === 1 && sent[0].url.includes('/repos/ABlueAI/AgentCommandCenter/commits/'), `${origin.trim()}: asked, and the answer comes back`);
+    assert(lines.length === 1 && /asked GitHub whether aaaaaaaa .*: yes$/.test(lines[0]), 'one line in Logs');
+  }
+  {
+    const lines = []; const sent = [];
+    const base = { toHttps, asker: asker(reply(404, {}), sent), log: (l, k) => lines.push([l, k]), describe: (e) => e.message };
+    const bad = await F.askAboutCommit(Object.assign({ readOrigin: async () => { throw new Error('no remote'); } }, base), SHA);
+    assert(bad.error === 'origin-unreadable' && sent.length === 0 && /no remote/.test(lines[0][0]) && lines[0][1] === 'error', 'an unreadable origin: GitHub is not asked, and Logs says why');
+    const elsewhere = await F.askAboutCommit(Object.assign({ readOrigin: async () => 'https://token@example.com/x/y.git' }, base), SHA);
+    assert(elsewhere.error === 'not-github' && sent.length === 0 && !lines[1][0].includes('token'), 'an origin elsewhere: not asked, and its address is not logged');
+    await F.askAboutCommit(Object.assign({ readOrigin: async () => 'https://github.com/a/b' }, base), SHA);
+    assert(/no answer from GitHub about aaaaaaaa \(not-shown, HTTP 404\)/.test(lines[2][0]), 'a failure is logged with its status');
+  }
   if (failed) { process.stdout.write(`${failed} failed\n`); process.exit(1); }
   process.stdout.write('agent-remove-fresh: all passed\n');
 })().catch((e) => { process.stdout.write(`FAIL - ${e && e.stack}\n`); process.exit(1); });
