@@ -34,12 +34,15 @@ const RECEIPT_STATES = Object.freeze(['ok', 'unreadable', 'none']);
 
 // The per-pane fold, the same rules as brain-conversation.js paneMarks: a receipt record sets the
 // receipt in effect; a 'starting' state clears it (a pane that starts has no mark); a 'working'
-// state that starts a run clears it and starts the run; any other state ends the run. With
-// `since`, a record from before it (or with no readable time) is not folded. Replaying a pane's kept records (at most two) gives the same marks as
+// state that starts a run clears it and starts the run; any other state ends it, except a stall, a
+// usage stop and the 'working' that says the lane got past one: those leave the run as it is. The last
+// stall or usage stop is kept until another state or a report ('none' is no report). With
+// `since`, a record from before it (or with no readable time) is not folded. Replaying a pane's kept records (at most three) gives the same marks as
 // replaying the whole log.
+const isFlag = (state) => state === 'stalled' || state === 'waiting_for_reset';
 function createPaneFold(opts) {
   const since = opts && typeof opts.since === 'number' ? opts.since : null;
-  const panes = new Map(); // pane_id -> { receiptRec, workRec }
+  const panes = new Map(); // pane_id -> { receiptRec, workRec, flagRec }
   function add(r) {
     if (!r || typeof r.pane_id !== 'string' || !r.pane_id) return;
     // Worker C item 6 (2): pane ids restart with every launch, so only this run's records mark a
@@ -50,12 +53,16 @@ function createPaneFold(opts) {
     if (!isReceipt && !isState) return;
     let p = panes.get(r.pane_id);
     if (!p) {
-      p = { receiptRec: null, workRec: null };
+      p = { receiptRec: null, workRec: null, flagRec: null };
       panes.set(r.pane_id, p);
       if (panes.size > MAX_PANES) panes.delete(panes.keys().next().value);
     }
-    if (isReceipt) p.receiptRec = r;
-    if (isState) {
+    if (isReceipt) {
+      p.receiptRec = r;
+      if (r.receipt_state !== 'none') p.flagRec = null;
+    }
+    if (isState) p.flagRec = isFlag(r.to) ? r : null;
+    if (isState && !isFlag(r.to) && !(r.to === 'working' && isFlag(r.from))) {
       if (r.to === 'starting') p.receiptRec = null; // a pane that starts has no mark yet
       if (r.to === 'working' && p.workRec === null) p.receiptRec = null;
       p.workRec = r.to === 'working' ? (p.workRec || r) : null;
@@ -63,7 +70,7 @@ function createPaneFold(opts) {
   }
   function records() {
     const out = [];
-    for (const p of panes.values()) { if (p.receiptRec) out.push(p.receiptRec); if (p.workRec) out.push(p.workRec); }
+    for (const p of panes.values()) { if (p.receiptRec) out.push(p.receiptRec); if (p.workRec) out.push(p.workRec); if (p.flagRec) out.push(p.flagRec); }
     return out.sort((a, b) => a.seq - b.seq);
   }
   return { add, records };
