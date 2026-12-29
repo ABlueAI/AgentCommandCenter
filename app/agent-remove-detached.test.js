@@ -8,7 +8,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const rm = require('./agent-remove');
-const { keepDetachedCommits, KEPT_PREFIX } = require('./agent-remove-detached');
+const { keepDetachedCommits, KEPT_PREFIX, MAX_KEPT } = require('./agent-remove-detached');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -18,8 +18,11 @@ function assert(cond, label) {
 
 const runGit = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
 let failOn = null;
+const refWrites = [];
+let failAfter = 0;   // this many calls with failOn still work
 const git = async (args, cwd, env) => {
-  if (failOn && args.includes(failOn)) throw Object.assign(new Error('Command failed'), { code: 128, stderrExcerpt: `fatal: planted ${failOn} failure` });
+  if (args.includes('update-ref')) refWrites.push(args);
+  if (failOn && args.includes(failOn) && failAfter-- <= 0) throw Object.assign(new Error('Command failed'), { code: 128, stderrExcerpt: `fatal: planted ${failOn} failure` });
   try { return execFileSync('git', args, { cwd, env, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
   catch (e) { throw Object.assign(new Error(`Command failed: git ${args.join(' ')}`), { code: e.status, stderrExcerpt: String(e.stderr || '').slice(0, 2000) }); }
 };
@@ -89,6 +92,8 @@ const reset = () => { said = []; for (const l of keptRefs()) runGit(['update-ref
       try { text = runGit(['show', `${sha}:left-behind.txt`], repo); } catch { text = ''; }
       assert(text === 'left-behind', 'its commit, and the file in it, are still there after Git cleans up');
       assert(keptRefs().join() === `${KEPT_PREFIX}${sha} ${sha}`, `one ref keeps it (got ${keptRefs().join()})`);
+      // The hardening turns off the hooks the folder's own config names, so the one write must run there.
+      assert(refWrites.length === 1 && refWrites[0][refWrites[0].indexOf('-C') + 1] === a.worktree, 'the mark is written from the agent\'s folder, whose config Mako hardened');
       assert(!runGit(['branch', '-a'], repo).includes(sha), 'no branch list shows it');
       assert(said.length === 1 && said[0].includes('kept 1 commit') && said[0].includes(sha) && said[0].includes('git branch <name> <commit>'),
         `Logs get one line with the commit and how to get it back (got ${JSON.stringify(said)})`);
@@ -130,7 +135,7 @@ const reset = () => { said = []; for (const l of keptRefs()) runGit(['update-ref
       failOn = 'update-ref';
       const res = await rm.removeRecordedAgent(deps(a));
       failOn = null;
-      assert(res.ok === false && /could not keep the commits this agent left on no branch/.test(res.error) && /planted update-ref failure/.test(res.error)
+      assert(res.ok === false && /could not keep, commits this agent left on no branch/.test(res.error) && /planted update-ref failure/.test(res.error)
         && fs.existsSync(a.worktree) && notes.size === 0, `a commit that can't be kept stops Remove, with Git's words (got ${JSON.stringify(res)})`);
       failOn = '--walk-reflogs';
       const unread = await rm.removeRecordedAgent(deps(a));
@@ -138,6 +143,52 @@ const reset = () => { said = []; for (const l of keptRefs()) runGit(['update-ref
       assert(unread.ok === false && fs.existsSync(a.worktree), 'and so does a HEAD log Git can\'t read');
       const again = await rm.removeRecordedAgent(deps(a));
       assert(again.ok === true && keptRefs().join().includes(sha), 'the next Remove keeps it and goes on');
+      reset();
+    }
+
+    // The second of two marks fails: the first is still named, and the next click names the second.
+    {
+      const a = makeAgent();
+      const ids = [leaveBehind(a, 'first'), leaveBehind(a, 'second')];
+      failOn = 'update-ref'; failAfter = 1;
+      const res = await rm.removeRecordedAgent(deps(a));
+      failOn = null; failAfter = 0;
+      assert(res.ok === false && fs.existsSync(a.worktree) && said.length === 1 && said[0].includes('kept 1 commit'), 'a failure part way stops Remove and still names what was kept');
+      const again = await rm.removeRecordedAgent(deps(a));
+      assert(again.ok === true && ids.every((s) => said.join().includes(s)), 'after the next Remove every commit has been named');
+      reset();
+    }
+
+    // Logs name every id, however many.
+    {
+      const a = makeAgent();
+      const ids = ['w', 'x', 'y', 'z'].map((name) => leaveBehind(a, name));
+      const res = await rm.removeRecordedAgent(deps(a));
+      assert(res.ok === true && said.length === 1 && ids.every((s) => said[0].includes(s)), 'four commits: all four ids are in the line');
+      reset();
+    }
+
+    // Another agent's folder on the same commit, on no branch, doesn't count as holding it.
+    {
+      const a = makeAgent();
+      const b = makeAgent();
+      const sha = leaveBehind(a, 'shared');
+      runGit(['checkout', '-q', sha], b.worktree);
+      const res = await rm.removeRecordedAgent(deps(a));
+      assert(res.ok === true && keptRefs().join().includes(sha), 'a commit only another folder\'s HEAD is on is kept');
+      reset();
+    }
+
+    // A symbolic ref planted at the mark's name is replaced, never written through.
+    {
+      const a = makeAgent();
+      const sha = leaveBehind(a, 'planted-ref');
+      runGit(['branch', 'victim', 'main'], repo);
+      const before = runGit(['rev-parse', 'victim'], repo);
+      runGit(['symbolic-ref', `${KEPT_PREFIX}${sha}`, 'refs/heads/victim'], repo);
+      const res = await rm.removeRecordedAgent(deps(a));
+      assert(res.ok === true && runGit(['rev-parse', 'victim'], repo) === before && keptRefs().join() === `${KEPT_PREFIX}${sha} ${sha}`,
+        `the branch it pointed at doesn't move (got ${keptRefs().join()})`);
       reset();
     }
 
@@ -186,7 +237,12 @@ const reset = () => { said = []; for (const l of keptRefs()) runGit(['update-ref
       const dir = path.join(top, `repo-${task}`);
       runGit(['worktree', 'add', '-q', '-b', `agent/${task}`, dir, 'origin/main'], repo);
       const sha = leaveBehind({ worktree: dir, branch: `agent/${task}` }, 'old-left-behind');
-      const res = await rm.checkOldAgentFolder({ repoDir: repo, task, git, listWorktrees, folderKey, realpath, paneInFolder: () => false, onKept: (t) => said.push(t) });
+      const oldDeps = { repoDir: repo, task, git, listWorktrees, folderKey, realpath, paneInFolder: () => false, onKept: (t) => said.push(t) };
+      failOn = 'update-ref';
+      const no = await rm.checkOldAgentFolder(oldDeps);
+      failOn = null;
+      assert(no.ok === false && /could not keep, commits/.test(no.error), 'old path: a mark that can\'t be written refuses, so the script never starts');
+      const res = await rm.checkOldAgentFolder(oldDeps);
       assert(res.ok === true && keptRefs().join() === `${KEPT_PREFIX}${sha} ${sha}` && said.length === 1, `old path: the commit is kept before the script runs (got ${JSON.stringify(res)})`);
       reset();
     }
@@ -197,14 +253,27 @@ const reset = () => { said = []; for (const l of keptRefs()) runGit(['update-ref
       const asked = [];
       const written = [];
       const kept = await keepDetachedCommits(
-        async () => ids.map((s) => `checkout: moving from ${s} to main`).join('\r\n'),
         async (args) => {
-          if (args[0] === 'update-ref') { written.push(args[1]); return ''; }
+          if (args[0] === 'update-ref') { written.push(args[2]); return ''; }
+          return ids.map((s) => `checkout: moving from ${s} to main`).join('\r\n');
+        },
+        async (args) => {
           const some = args.filter((x) => /^[0-9a-f]{40}$/.test(x));
           asked.push(some.length);
           return some.join('\n');
         });
       assert(asked.join() === '200,200,50' && kept.length === 450 && new Set(written).size === 450, `450 commits are asked in groups of 200 and all kept (got ${asked.join()})`);
+    }
+
+    {
+      const ids = Array.from({ length: MAX_KEPT + 1 }, (_, i) => i.toString(16).padStart(40, '0'));
+      let wrote = 0;
+      let error = null;
+      try {
+        await keepDetachedCommits(async (args) => { if (args[0] === 'update-ref') wrote += 1; return ids.map((s) => `checkout: moving from ${s} to main`).join('\n'); },
+          async (args) => args.join('\n'));
+      } catch (e) { error = e; }
+      assert(error && /1001 of them, more than the 1000/.test(error.message) && wrote === 0, 'more than the limit: it stops before the first mark');
     }
 
     // Main sends the line to Logs on both paths.

@@ -407,12 +407,19 @@ async function refuseIfHidden(inTree, worktree, note = '') {
 }
 
 // Shared by both remove paths. `onKept(text)` gets one line for Logs when something was kept.
-async function keepOrRefuse(inTree, inRepo, onKept) {
+async function keepOrRefuse(inTree, inRepo, worktree, onKept) {
+  // Every id is named: no branch list shows these refs, so this line is where Blue finds them.
+  const say = (kept) => {
+    if (!kept.length || typeof onKept !== 'function') return;
+    onKept(`kept ${kept.length === 1 ? '1 commit' : `${kept.length} commits`} the agent had left on no branch, under ${KEPT_PREFIX} in the repository: ${kept.join(', ')}. To get one back: git branch <name> <commit>`);
+  };
   let kept;
   try { kept = await keepDetachedCommits(inTree, inRepo); }
-  catch (e) { refuse(`Not removed: Mako could not keep the commits this agent left on no branch (${errorText(e)}).`); }
-  if (!kept.length || typeof onKept !== 'function') return;
-  onKept(`kept ${kept.length === 1 ? '1 commit' : `${kept.length} commits`} the agent had left on no branch, under ${KEPT_PREFIX} in the repository: ${listed(kept)}. To get one back: git branch <name> <commit>`);
+  catch (e) {
+    say(e.kept || []);
+    refuse(`Not removed: Mako could not check for, or could not keep, commits this agent left on no branch (${errorText(e)}). Worktree: ${worktree}`);
+  }
+  say(kept);
 }
 
 function paneRefusal(worktree) {
@@ -573,7 +580,7 @@ async function run({
   await walk();
   await checkNotHeld(worktree, Object.assign({ fsImpl, platform }, heldOptions || {}));
   // Commits the agent left on no branch are kept in the repository before anything is deleted (#817, item 5).
-  await keepOrRefuse(inTree, (args) => git(args, repoDir), progress.onKept);
+  await keepOrRefuse(inTree, (args) => git(args, repoDir), worktree, progress.onKept);
   // Once more, right before the first link is cut: the first walk over a real node_modules can take
   // a while, and a file saved meanwhile (an .env, an export) must be refused, not deleted.
   const { links, tracked } = await walk();
@@ -679,7 +686,7 @@ async function checkOld({
   // other program (a terminal, an editor) holds the folder or a file in it. Last, so every refusal
   // above comes first and the rename is tried only on a folder Remove would otherwise take.
   await checkNotHeld(worktree, Object.assign({ fsImpl, platform }, heldOptions || {}));
-  await keepOrRefuse(inTree, (args) => git(args, repoDir), onKept);
+  await keepOrRefuse(inTree, (args) => git(args, repoDir), worktree, onKept);
   return { ok: true, worktree, ignoredDigest: ignoredDigest(ignored), ignoredCount: ignored.length };
 }
 
