@@ -522,11 +522,11 @@ function deps(record, over = {}) {
       const moves = [];
       msg = '';
       try {
-        await rm.checkNotHeld('C:\\w\\a', { platform: 'win32', fsImpl: Object.assign({}, base, {
+        await rm.checkNotHeld('C:\\w\\a', { platform: 'win32', retryMs: 0, fsImpl: Object.assign({}, base, {
           renameSync: (from, to) => { moves.push([from, to]); if (moves.length === 2) throw err('EPERM'); },
         }) });
       } catch (e) { msg = e.message; }
-      assert(/could not name it back/.test(msg) && /Rename it back to C:\\w\\a by hand/.test(msg), `a failed rename back says where the folder is (got ${msg})`);
+      assert(/could not be named back \(EPERM\)/.test(msg) && /rename it back to C:\\w\\a by hand/.test(msg), `a failed rename back says where the folder is (got ${msg})`);
       moves.length = 0;
       await rm.checkNotHeld('C:\\w\\a', { platform: 'win32', fsImpl: Object.assign({}, base, { renameSync: (f, t) => moves.push([f, t]) }) });
       assert(JSON.stringify(moves) === JSON.stringify([['C:\\w\\a', 'C:\\w\\a.mako-remove-check'], ['C:\\w\\a.mako-remove-check', 'C:\\w\\a']]), 'a free folder is renamed aside and back');
