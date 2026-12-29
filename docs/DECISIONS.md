@@ -80,6 +80,21 @@ it.
 | **D-179: CI keeps pictures only for failed runs.** The e2e job keeps its pictures and reports only when a check fails. PR #798 built it (merged 2026-12-23, verified: GitHub's REST API). | "yes, only save failures" (2026-12-23; verified as quoted in PR #798's TLDR) |
 | **D-180: connected apps use a separate Google account.** Connected apps sign in with a Google account made only for the agents, not Blue's own. | "Separate account" |
 
+## 2026-12-26: the agents' Google account is made (D-189)
+
+Blue said these to his main chat on 2026-12-26; Mako main relayed them, word for word, in the stored
+prompt of the scheduled cloud worker F (refilled 2026-12-26, 10:35 PM Eastern), so they are quoted as
+relayed (not verified as typed in this session). His second message also gave the account's address;
+it is left out here on purpose, and no agent writes or guesses it anywhere in this public repository.
+This entry records what he did and adds no rule. D-183 to D-188 are held by open PRs #862, #944,
+#984 and #1030 (verified: their heads' docs/DECISIONS.md, read 2026-12-27 about 04:10 UTC), so this
+takes D-189. Merging this PR approves it.
+
+| Decision | Blue's words |
+|---|---|
+| **D-189: the agents' Google account exists, and it is the one agents use for connected apps.** It is the separate account of D-180 (2026-12-23, "connected apps use a separate Google account"). Blue made it himself on 2026-12-26. Its address and password are not in this repository: Blue keeps the password, and no agent asks him for it (as Mako main relayed it in worker F's prompt; not Blue's quoted words). A private "Agent drafts" folder exists in its Drive, the one folder agents add files to (D-178; as Mako main reported it, not verified). Linking that Drive in Claude is Blue's next step and is not done yet: BLUE-CHECKLIST.md step 126. | "ill work to create the agents google account here soon" (12:43 PM Eastern); "959 merged, mako updated, google account created. you will use [address left out]" (6:54 PM Eastern) |
+| **🤖 Claude decided: the folder and the account are on Blue's word.** No agent has signed in to the account or seen its Drive, so the account is recorded on Blue's relayed words and its "Agent drafts" folder as Mako main reported it (neither verified by an agent). BLUE-CHECKLIST.md step 125 records the account as done on his word. | Builder's reading of the relayed words and worker F's prompt. |
+
 ## 2026-12-23: full tilt for the scheduled workers, until 2026-12-30 1 PM Eastern (D-174, D-175)
 
 Blue said these in his main Mako chat on 2026-12-22 and 2026-12-23. They reached PR #667 (S95, the
