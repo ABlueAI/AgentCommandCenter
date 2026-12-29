@@ -25,6 +25,7 @@ const control = { settings: {}, gate: null, release: () => {}, worktrees: [], pr
 const remote = [];
 const consoleErrors = [];
 let paneSequence = 0;
+const starts = [];
 let win = null;
 
 function withTimeout(p, ms, label) {
@@ -151,6 +152,63 @@ async function scenario(name, statuses, openGroups) {
   return out;
 }
 
+// S100 (b): real clicks on the list's rows, with the page's own layout engine. A row is found by its
+// task text; the front pane is read from the screen (what sits at the middle of the panes' area).
+async function clickScenario() {
+  const f = fixture(['idle', 'idle', 'idle', 'idle']);
+  control.worktrees = f.trees; control.prs = f.prs; control.settings = { theme: 'obsidian', projectsRoot: 'D:\\Workspace', selectedRepo: REPO, uiLayout: 'tabs', uiTab: 'control', agentGroupsOpen: ['automatic', 'other', 'finished'] }; control.gate = null;
+  await withTimeout(win.loadFile(INDEX_FILE), 20000, 'load');
+  const agents = f.trees.slice(1, 5).map((t) => t.path);
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (src) => { const end = Date.now() + 10000; while (Date.now() < end) { if (await run(src)) return true; await pause(50); } return false; };
+  if (!(await until(`document.querySelectorAll('#agentList .agent-live .agent-row').length === 4 && typeof layoutInstance !== 'undefined'`))) throw new Error('clicks: the rows never appeared');
+  await pause(500);
+  const click = async (text, part) => {
+    const p = await run(`(() => { const r = [...document.querySelectorAll('#agentList .agent-row')].find((x) => x.textContent.includes(${JSON.stringify(text)})); if (!r) return null; r.scrollIntoView({ block: 'center' }); const q = r.querySelector(${JSON.stringify(part || '.name')}).getBoundingClientRect(); return { x: Math.round(q.left + Math.min(20, q.width / 2)), y: Math.round(q.top + q.height / 2) }; })()`);
+    if (!p) throw new Error(`clicks: no row says ${text}`);
+    for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) win.webContents.sendInputEvent({ type, x: p.x, y: p.y, button: 'left', clickCount: type === 'mouseMove' ? 0 : 1 });
+    await pause(400);
+  };
+  // Which panes are drawn on screen, by folder, and which is active.
+  const seen = () => run(`(() => { const out = { active: (terms.get(activeTermId) || {}).worktree || null, shown: [], count: terms.size, view: (document.querySelector('.tab.active') || {}).dataset ? document.querySelector('.tab.active').dataset.tab : null };
+    for (const [, t] of terms) { const q = t.pane.getBoundingClientRect(); if (q.width > 50 && q.height > 50) { const hit = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); if (hit && t.pane.contains(hit)) out.shown.push(t.worktree); } } return out; })()`);
+  const agentsView = () => run(`document.querySelector('.tab[data-tab="agents"]').click(); true`);
+  const out = { agents, engine: await run('!!layoutInstance') };
+  const n0 = starts.length;
+  await click('Task number 1'); await pause(600);
+  out.closed = { starts: starts.slice(n0), seen: await seen() };
+  await run(`openInAppTerminal({ worktree: ${JSON.stringify(agents[1])}, cli: 'claude' }).then(() => true)`); await pause(600);
+  const n1 = starts.length;
+  await agentsView(); await click('Task number 1');
+  out.otherTab = { starts: starts.length - n1, seen: await seen() };
+  // Enlarge the second agent's pane by its own button, then click the first agent.
+  await click('Task number 2');
+  await run(`[...terms.values()].find((t) => t.worktree === ${JSON.stringify(agents[1])}).pane.querySelector('.max').click(); true`); await pause(400);
+  out.enlarged = await seen();
+  await click('Task number 1');
+  out.behindEnlarged = { starts: starts.length - n1, seen: await seen() };
+  // The first agent's process ends; its pane stays.
+  win.webContents.send('pty-exit', { id: starts[n0].id });
+  await pause(300); await agentsView(); await click('Task number 1');
+  out.ended = { starts: starts.length - n1, state: await run(`[...terms.values()].find((t) => t.worktree === ${JSON.stringify(agents[0])}).ptyState`), seen: await seen() };
+  // Its pane is closed: a double click opens exactly one again.
+  await run(`[...terms.values()].find((t) => t.worktree === ${JSON.stringify(agents[0])}).pane.querySelector('.x').click(); true`); await pause(300);
+  const n2 = starts.length;
+  await run(`(() => { const r = [...document.querySelectorAll('#agentList .agent-row')].find((x) => x.textContent.includes('Task number 1')); r.click(); r.click(); return true; })()`); await pause(700);
+  out.reopened = { starts: starts.slice(n2), seen: await seen() };
+  // A worktree Mako didn't make: its card, and nothing starts.
+  const n3 = starts.length;
+  await click('sweeper-status');
+  out.notMakos = { starts: starts.length - n3, seen: await seen(), focused: await run(`(document.activeElement.closest('#agentGrid [data-group]') || { getAttribute: () => null }).getAttribute('data-group')`) };
+  // Enter on a focused name does the same as a click.
+  await run(`[...document.querySelectorAll('#agentList .agent-row')].find((x) => x.textContent.includes('Task number 2')).querySelector('.name').focus(); true`);
+  for (const type of ['keyDown', 'char', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: type === 'char' ? '\r' : 'Return' });
+  await pause(400);
+  out.keyboard = { starts: starts.length - n3, seen: await seen() };
+  try { await withTimeout(win.loadURL('about:blank'), 10000, 'park'); } catch { /* the result stands */ }
+  return out;
+}
+
 app.whenReady().then(async () => {
   const ses = session.fromPartition('agent-list-app-harness', { cache: false });
   ses.webRequest.onBeforeRequest((details, callback) => {
@@ -173,7 +231,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('tlog-reset', () => ({ ok: true }));
   ipcMain.handle('pty-reserve', () => ({ ok: true, id: 'pty' + (++paneSequence) }));
   ipcMain.on('pty-release', () => {});
-  ipcMain.handle('pty-start', (_e, _opts, id) => ({ ok: true, id }));
+  ipcMain.handle('pty-start', (_e, a, b) => { const id = typeof a === 'string' ? a : b; const opts = typeof a === 'string' ? b : a; starts.push({ id, cwd: opts && opts.cwd, cli: opts && opts.cli }); return { ok: true, id }; });
   ipcMain.on('pty-kill', () => {});
   ipcMain.on('pty-write', () => {});
   ipcMain.on('pty-resize', () => {});
@@ -217,6 +275,10 @@ app.whenReady().then(async () => {
   for (const [name, statuses, openGroups] of plan) {
     try { scenarios[name] = await scenario(name, statuses, openGroups); progress(`${name}: done`); }
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
+  }
+  if (!fatal) {
+    try { scenarios.clicks = await clickScenario(); progress('clicks: done'); }
+    catch (e) { fatal = { scenario: 'clicks', error: String((e && e.message) || e) }; progress(`clicks: FAILED ${fatal.error}`); }
   }
   clearTimeout(watchdog);
   process.stdout.write(JSON.stringify({ ok: fatal === null, fatal, scenarios, remote, consoleErrors: consoleErrors.slice(0, 50) }) + '\n');
