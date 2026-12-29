@@ -7,7 +7,8 @@
 // package (speech-runtime-paths.js), never from a CDN.
 //
 // This is an ES module; it exposes a small API on window.ccTTS for the classic
-// app.js to call. Nothing here speaks automatically — the UI drives it.
+// app.js to call. Nothing here speaks by itself: Blue's clicks do, and app.js's one line when an agent
+// is blocked on him (blocked-voice.js).
 
 import { KokoroTTS, env as kokoroEnv } from './vendor/kokoro.web.js';
 import { configureTtsRuntime } from './speech-runtime-paths.js';
@@ -123,7 +124,8 @@ function makeQueue(mine) {
 }
 
 // --- speak / stop -------------------------------------------------------------
-async function speak(rawText) {
+// stillWanted (optional): asked once the voice model is loaded; false drops the read.
+async function speak(rawText, stillWanted) {
   const text = cleanText(rawText);
   // Text that cleans to nothing (only box-drawing or spinner characters) says "nothing to speak"
   // only when nothing is reading: a read still loading, synthesizing or playing keeps going and
@@ -131,11 +133,11 @@ async function speak(rawText) {
   if (!text) { if (liveRequest === 0) setStatus('idle', 'nothing to speak'); return; }
   const mine = ++requestId;
   liveRequest = mine;
-  try { await speakText(text, mine); }
+  try { await speakText(text, mine, stillWanted); }
   finally { if (liveRequest === mine) liveRequest = 0; }
 }
 
-async function speakText(text, mine) {
+async function speakText(text, mine, stillWanted) {
   disposeActiveQueue(); // latest request wins: silence and settle the old queue now
   speaking = false;
   try {
@@ -146,6 +148,7 @@ async function speakText(text, mine) {
   }
 
   if (mine !== requestId) return;
+  if (typeof stillWanted === 'function' && !stillWanted()) { setStatus('idle'); return; }
   const options = getKokoroLoadOptions(activeDevice);
   setStatus('synthesizing', `English · ${voice} · ${activeDevice}/${options.dtype}`);
   const queue = makeQueue(mine);
@@ -184,6 +187,14 @@ async function speakText(text, mine) {
   if (outcome === 'completed') setStatus('idle');
 }
 
+// Is the voice model on this PC (loaded, or in the browser cache the loader keeps its files in)?
+async function isDownloaded() {
+  if (tts) return true;
+  if (typeof caches === 'undefined' || !(await caches.has('transformers-cache'))) return false;
+  const files = await (await caches.open('transformers-cache')).keys();
+  return files.some((r) => r.url.includes(`/${MODEL_ID}/`) && r.url.endsWith('.onnx'));
+}
+
 function stop() {
   requestId++;
   liveRequest = 0;
@@ -196,6 +207,7 @@ function stop() {
 window.ccTTS = {
   speak,
   stop,
+  isDownloaded,
   cleanText,
   voices: VOICES,
   setVoice: (v) => { if (v) voice = v; },

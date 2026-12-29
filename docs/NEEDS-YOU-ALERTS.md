@@ -38,6 +38,17 @@ room's "Needs you" strip and the F8 jump key (S19) show the same waiting panes i
 Toasts are silent (sound off, S19). While any pane needs you, Mako's taskbar button carries a red
 dot whose description gives the count; quiet hours never hold the dot.
 
+**The spoken line (S81, docs/COMPOSER-V1.md V7).** When an agent is blocked on you, Mako also says one
+short line, once for each wait: "<pane name> has a question for you", "asks for your permission" or
+"needs you"; several that stop together are "3 agents need you". It uses the brain tab's reading of
+the pane, so Claude's idle reminder a minute after a turn ends says nothing. It never reads out
+what is on the screen. It is silent during quiet hours (and not said later), for the pane your cursor
+is in, and with the Settings switch off; it waits while you dictate or while Mako reads something
+aloud. It never downloads the voice: until you have read something aloud once on this PC, Logs say
+why it is silent (`app/renderer/blocked-voice.js`). A stalled agent (20 silent minutes, or 5 failed
+tries in a row) is said once too, "<pane name> has stalled", also when your cursor is in its pane, and
+not again until its turn has ended or it asks you something; a stop at the usage limit is never a stall.
+
 Windows must allow notifications for Mako (or Electron when running from the source checkout).
 Do not disturb can suppress banners. Mako already sets the Windows AppUserModelID
 `ABlueAI.Mako` before opening a window; use the existing Mako shortcut. The pinned Electron

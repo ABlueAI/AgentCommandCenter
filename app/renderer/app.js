@@ -1604,6 +1604,7 @@ let pauseAll = null;
 let cheatSheet = null;
 // S19: the stall watch in the pane headers (stall-watch.js); the PTY data and close paths reach it.
 let stallWatch = null;
+let stallWatchTick = null; // its 30-second check
 // S19: the control room's right panel (control-focus.js); pane focus, views and closes reach it.
 let controlFocus = null;
 
@@ -1914,11 +1915,22 @@ function fillGeneralSettings() {
   folder.id = 'makoChangeRoot';
   folder.textContent = 'Change projects folder';
   folder.onclick = () => root.click();
+  const say = document.createElement('label');
+  say.className = 'mk-check';
+  const sayBox = document.createElement('input');
+  sayBox.type = 'checkbox';
+  sayBox.id = 'makoSayNeedsYou';
+  sayBox.checked = sayNeedsYou;
+  sayBox.onchange = () => { sayNeedsYou = sayBox.checked; return savePreference('uiSayNeedsYou', sayNeedsYou, 'the spoken alert'); };
+  say.appendChild(sayBox);
+  say.appendChild(document.createTextNode(' Say one short line out loud when an agent needs you (never during quiet hours)'));
   body.appendChild(label);
   body.appendChild(folder);
+  body.appendChild(say);
   window.addEventListener('mako-shell-change', () => { pick.value = theme.value; });
 }
 function startShell(settings) {
+  sayNeedsYou = !(settings && settings.uiSayNeedsYou === false);
   storedSharkView = settings ? settings.uiSharkView : undefined;
   // shell-nav.js reports a bad stored glow in Logs; here it only falls back to Dusk's.
   storedSharkGlow = window.ccShellNav && typeof window.ccShellNav.normalizeSharkGlow === 'function' ? window.ccShellNav.normalizeSharkGlow(settings ? settings.uiSharkGlow : undefined).glow : null;
@@ -2041,10 +2053,15 @@ function brainScreenLines(t) {
 function brainNoteStatus(view) {
   if (!view || typeof view.paneId !== 'string' || !view.paneId) return;
   // A stale unknown keeps the working history; another unknown reason drops it (nextStatus).
+  const prev = brainStatus.get(view.paneId);
   const next = window.ccBrainStage.nextStatus(brainStatus.get(view.paneId), view);
   if (next) {
     const state = next.state;
-    brainStatus.set(view.paneId, { state, reason: next.reason, since: Date.now(), staleFrom: next.staleFrom });
+    // An attention straight after a turn ended (audit fix (b)) also keeps the turn's end, which
+    // buildTask uses as the time only when it reads the attention as Claude's idle reminder.
+    const afterEndSince = next.afterEnd === true && prev && typeof prev.since === 'number' ? prev.since : null;
+    brainStatus.set(view.paneId, { state, reason: next.reason, since: Date.now(), staleFrom: next.staleFrom,
+      afterEnd: next.afterEnd === true, afterEndFrom: next.afterEndFrom || '', afterEndSince });
     // Working again means any menu on screen was answered: from now on only rows from the cursor's
     // line down are read, so a later "needs you" never shows a card for a menu that is gone.
     const t = terms.get(view.paneId);
@@ -2057,6 +2074,7 @@ function brainNoteStatus(view) {
     // The Activity list records it now, tab shown or not, so the line has the time it happened.
     brainActivityNote();
     brainRefreshSoon();
+    if (blockedVoice) blockedVoice.observe(view.paneId, state, next.reason);
   }
 }
 // S18: what each open pane is doing, noted for the brain tab's Activity list. No screen is read and
@@ -2095,11 +2113,12 @@ function brainInput(id, opts) {
     id, title: t.brain.label, repo: t.brain.repo, branch: t.brain.branch, role: t.role || '', authority: t.brain.authority,
     status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
     staleFrom: s && s.staleFrom ? s.staleFrom : '',
+    afterEnd: !!(s && s.afterEnd), afterEndFrom: s && s.afterEndFrom ? s.afterEndFrom : '', afterEndSince: s ? s.afterEndSince : null,
     failedTries: stallWatch ? stallWatch.failedTries(id) : 0, // issue #463: the control room's count
     recovered: stallWatch ? stallWatch.recovered(id) : false, // its new turn clearly worked since
     usageResetAt: window.ccBrainStage.usageResetAt({ status: s ? s.state : 'unknown', staleFrom: s && s.staleFrom ? s.staleFrom : '', lastOutputAt: t.brain.lastOutputAt },
       brainUsage, Date.now(), window.ccStallWatch),
-    lines: screen.lines, linesTruncated: screen.truncated,
+    lines: screen.lines, linesTruncated: screen.truncated, inputAt: screen.inputAt,
   };
 }
 // Output can reach the screen after its pane's "needs you" status (xterm parses writes in batches),
@@ -2938,6 +2957,7 @@ async function boot() {
   bindPushToTalk();
   if (s && s.ttsVoice) state.ttsVoice = s.ttsVoice;
   if (s && s.ttsSpeed) state.ttsSpeed = s.ttsSpeed;
+  if (!blockedVoice) appendLog('[voice] blocked-voice.js is missing; Mako won\'t say when an agent needs you\n');
   {
     // S10: the remembered authority level. An unknown stored value falls back to the default, visibly.
     const a = window.ccAuthorityChoice.normalizeLevel(s ? s.authority : undefined);
@@ -3103,7 +3123,7 @@ try {
 if (stallWatch) {
   let stallBusy = false;
   let usageFailLogged = false;
-  setInterval(async () => {
+  stallWatchTick = async () => {
     if (stallBusy) return;
     stallBusy = true;
     try {
@@ -3112,9 +3132,12 @@ if (stallWatch) {
       catch { if (!usageFailLogged) { usageFailLogged = true; appendLog('[stall-watch] usage figures unreadable (usage-read-failed); a usage stop may show as stalled\n'); } }
       brainUsage = usage && usage.ok !== false ? usage : null; // the brain tab's usage stop (S18)
       stallWatch.setUsage(usage);
-      stallWatch.tick();
+      const shown = stallWatch.tick();
+      // S81 (V7): a stall is told once out loud too; a silent pane sends no status to hear it from.
+      if (blockedVoice) blockedVoice.stalled([...shown].filter(([, s]) => s && s.kind === 'stalled').map(([id]) => id));
     } finally { stallBusy = false; }
-  }, 30000);
+  };
+  setInterval(stallWatchTick, 30000);
 }
 // S19: the right panel: S66's In-focus card for the selected pane. Open pane and Terminal focus it;
 // Interrupt sends one Esc to that pane through cc.ptyWrite (process control); nothing is killed.
@@ -3325,6 +3348,7 @@ function setupSTTControls() {
     // S81: otherwise it thinks while Blue's newest message has no reply (sharkStateApply).
     sharkListening = st === 'recording';
     sharkStateApply();
+    if (sharkListening && blockedVoice) blockedVoice.hush();
   };
   // start() and stopAndTranscribe() report their expected failures themselves; anything that
   // still throws or rejects here is unexpected, so its reason is shown, never swallowed.
@@ -3444,9 +3468,29 @@ function setupTTSControls() {
     if (stopBtn) stopBtn.classList.toggle('hidden', st !== 'speaking' && st !== 'synthesizing' && st !== 'loading');
     if (st === 'error' && detail) appendLog('[tts] ' + detail + '\n');
     if (st === 'ready' && detail) appendLog('[tts] engine ready: ' + detail + '\n');
+    voiceInUse = st !== 'idle' && st !== 'error';
     sharkVoiceStatus(st);
   });
 }
+
+// S81 (V2, V7): when an agent is blocked on Blue, Mako says one short line, once (blocked-voice.js).
+// Whether it is blocked is the brain tab's own reading, on any tab and also while Mako is minimized.
+// Silent during quiet hours, with the Settings switch off, and for the pane Blue has the cursor in.
+let sayNeedsYou = true;
+let voiceInUse = false; // tts.js is loading, synthesizing or speaking
+const dictating = () => !!window.ccSTT && (window.ccSTT.isStarting() || window.ccSTT.isRecording());
+const blockedVoice = window.ccBlockedVoice ? window.ccBlockedVoice.createBlockedVoice({
+  read: (id) => { const p = brainInput(id); return p ? window.ccBrainStage.buildTask(p, Date.now()) : null; },
+  hasVoice: async () => !!window.ccTTS && window.ccTTS.isDownloaded(),
+  speak: (text, stillWanted) => window.ccTTS.speak(text, stillWanted),
+  stop: () => window.ccTTS.stop(),
+  isOn: () => sayNeedsYou,
+  shellState: () => (shell ? shell.getState() : null),
+  isDictating: dictating,
+  isBusy: () => voiceInUse,
+  isLookingAt: (id) => { const t = terms.get(id); return !!t && document.hasFocus() && t.pane.contains(document.activeElement); },
+  log: (line) => appendLog(line),
+}) : null;
 
 let repoChangeGeneration = 0;
 let worktreeRefreshGeneration = 0;

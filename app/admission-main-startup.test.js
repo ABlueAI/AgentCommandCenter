@@ -1446,6 +1446,13 @@ const LEDGER = 'admission-ledger.json';
         }
         const okGlow = await saveSettings(trusted, { uiSharkGlow: { hot: '#000000', deep: '#ffffff', strength: 0 } });
         assert(JSON.stringify(okGlow.uiSharkGlow) === '{"hot":"#000000","deep":"#ffffff","strength":0}', 'a valid glow saves');
+        // S81: the spoken alert's switch is true or false, nothing else.
+        for (const value of ['false', 0, null]) {
+          let err;
+          try { await saveSettings(trusted, { uiSayNeedsYou: value }); } catch (e) { err = e; }
+          assert(err && /invalid-setting-value/.test(err.message), `uiSayNeedsYou: ${JSON.stringify(value)} is refused`);
+        }
+        assert((await saveSettings(trusted, { uiSayNeedsYou: false })).uiSayNeedsYou === false, 'uiSayNeedsYou saves');
         const okOther = await saveSettings(trusted, { theme: 'obsidian' });
         assert(okOther.theme === 'obsidian', 'a later save of another key keeps working with a glow stored');
         fs.writeFileSync(settingsPath, JSON.stringify(Object.assign(JSON.parse(savedText), { uiSharkGlow: { ...g, hot: '#FFB04A' } })));

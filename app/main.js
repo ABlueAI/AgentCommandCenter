@@ -532,7 +532,7 @@ function validateVideoUrl(url) {
 const SETTING_KEYS = new Set([
   'projectsRoot', 'selectedRepo', 'theme', 'ttsVoice', 'ttsSpeed', 'authority',
   'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince', 'uiSharkFrameRate', 'uiSharkView', 'agentGroupsOpen',
-  'railFavourites', 'uiSharkGlow', 'uiSharkLook',
+  'railFavourites', 'uiSharkGlow', 'uiSharkLook', 'uiSayNeedsYou',
 ]);
 // S73: which collapsed groups of the agent list are open (app/renderer/agent-list.js GROUP_ORDER).
 const AGENT_LIST_GROUPS = ['automatic', 'other', 'finished'];
@@ -1532,6 +1532,9 @@ handleTrustedIpc('save-settings', async (partial) => {
     throw new Error(reportIpcRefusal('save-settings', `unknown-setting ${name}${suffix}`));
   }
   if (Object.hasOwn(partial, 'uiSharkGlow') && !validSharkGlow(partial.uiSharkGlow)) {
+    throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
+  }
+  if (Object.hasOwn(partial, 'uiSayNeedsYou') && typeof partial.uiSayNeedsYou !== 'boolean') {
     throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
   }
   if (Object.hasOwn(partial, 'uiSharkLook') && !SHARK_LOOK_IDS.includes(partial.uiSharkLook)) {

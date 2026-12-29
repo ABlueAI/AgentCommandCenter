@@ -135,6 +135,72 @@ async function scenarioSharkView() {
   await park();
   return out;
 }
+// S81 (V7): Mako's one spoken line when a pane is blocked on Blue. The real app.js, brain-stage.js and
+// blocked-voice.js; only the voice itself is a stand-in that records what it is asked to say. The
+// control room stays on screen throughout, since the line must not need the brain tab.
+async function scenarioSpokenLine() {
+  await open('spokenLine', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'control' });
+  const out = {};
+  await run(`window.__t.waitFor(() => !!window.ccTTS)`);
+  await run(`window.__said = []; Object.assign(window.ccTTS, { isDownloaded: async () => true, speak: async (t) => { window.__said.push(t); } }); true`);
+  const ids = await openPanes(3);
+  const said = () => run(`window.__said.splice(0)`);
+  const blur = () => run(`document.activeElement && document.activeElement.blur(); true`);
+  const RULE = '─'.repeat(60);
+  await blur();
+  // A finished pane: Claude's idle reminder arrives with its input box on screen.
+  send('pane-status-view', { paneId: ids[0], state: 'working' });
+  await sleep(50);
+  send('pty-data', { id: ids[0], data: ['● All done.', '', RULE, '❯ ', RULE, '  ? for shortcuts', ''].join('\r\n') });
+  await sleep(200);
+  send('pane-status-view', { paneId: ids[0], state: 'turn ended' });
+  send('pane-status-view', { paneId: ids[0], state: 'attention' });
+  await sleep(2200);
+  out.idleReminder = await said();
+  // A real question, on a pane that was working.
+  send('pane-status-view', { paneId: ids[1], state: 'working' });
+  await sleep(50);
+  send('pty-data', { id: ids[1], data: QUESTION });
+  send('pane-status-view', { paneId: ids[1], state: 'attention' });
+  await sleep(2200);
+  out.label = await run(`terms.get(${JSON.stringify(ids[1])}).brain.label`);
+  out.question = await said();
+  // Five failed tries in a row stall a pane; the stall watch's own 30-second check finds it (run here at once).
+  for (let i = 0; i < 5; i++) {
+    send('pane-status-view', { paneId: ids[2], state: 'working' });
+    send('pane-status-view', { paneId: ids[2], state: 'failed' });
+  }
+  await sleep(100);
+  await run(`stallWatchTick().then(() => true)`);
+  await sleep(1800);
+  out.stallLabel = await run(`terms.get(${JSON.stringify(ids[2])}).brain.label`);
+  out.stall = await said();
+  await run(`stallWatchTick().then(() => true)`);
+  await sleep(1800);
+  out.stallAgain = await said();
+  send('pane-status-view', { paneId: ids[2], state: 'turn ended' });
+  // Quiet hours.
+  out.quietOn = await run(`!!shell.setQuiet(true)`);
+  send('pane-status-view', { paneId: ids[2], state: 'working' });
+  send('pane-status-view', { paneId: ids[2], state: 'attention' });
+  await sleep(2200);
+  out.quiet = await said();
+  await run(`shell.setQuiet(false); true`);
+  // The Settings switch.
+  control.saves = [];
+  out.switchAtStart = await run(`document.getElementById('makoSayNeedsYou').checked`);
+  await run(`(() => { const b = document.getElementById('makoSayNeedsYou'); b.click(); return true; })()`);
+  await sleep(100);
+  out.saves = control.saves.slice();
+  send('pane-status-view', { paneId: ids[2], state: 'working' });
+  send('pane-status-view', { paneId: ids[2], state: 'attention' });
+  await sleep(2200);
+  out.off = await said();
+  await run(`document.getElementById('makoSettingsOpen').click(); true`);
+  await sleep(300); await shot('settings-spoken-line');
+  await park();
+  return out;
+}
 // S81: a look saved earlier comes back after a restart: the drawing, the Colours list and the
 // shell's state all start on it, with its own glow when none is saved; a bad saved glow also gives
 // the look's own; an unknown saved look falls back to Dusk with a Logs line.
@@ -814,7 +880,7 @@ app.whenReady().then(async () => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);
   }, 3 * 60 * 1000);
-  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView], ['sharkLookSaved', scenarioSharkLookSaved], ['sharkRestart', scenarioSharkRestart]]) {
+  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows], ['sharkView', scenarioSharkView], ['sharkLookSaved', scenarioSharkLookSaved], ['sharkRestart', scenarioSharkRestart], ['spokenLine', scenarioSpokenLine]]) {
     try { scenarios[name] = await fn(); progress(`${name}: done`); }
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
   }
