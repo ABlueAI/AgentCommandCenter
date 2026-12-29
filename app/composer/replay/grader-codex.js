@@ -25,6 +25,7 @@ const crypto = require('node:crypto');
 const common = require('./wrapper-common');
 const spotlight = require('../../spotlight');
 const { sliceWhole } = require('../../slice-whole');
+const { CODEX_APPS_OFF_ARGS } = require('../../connector-launch');
 
 const { WrapperError, UsageError } = common;
 
@@ -121,6 +122,7 @@ function codexArgs({ model, effort, workdir, schemaFile, outputFile }) {
     '--skip-git-repo-check',
     '--ignore-user-config',
     '--ignore-rules',
+    ...CODEX_APPS_OFF_ARGS, // Codex's own connected apps off (app/connector-launch.js); on by default
     '--color', 'never',
     '--cd', workdir,
     '--model', model,

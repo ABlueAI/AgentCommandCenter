@@ -67,9 +67,9 @@ async function main() {
   process.stdout.write('\nThe launch line\n');
   {
     const { argv, command } = cr.reviewCommand(CMD());
-    assert(JSON.stringify(argv.slice(0, 9)) === JSON.stringify(['exec', '--sandbox', 'read-only', '--model', 'gpt-5.5', '--config', 'model_reasoning_effort=high', '--output-last-message', WIN.out]),
-      'codex exec --sandbox read-only --model --config effort --output-last-message <file>');
-    assert(argv[9] === `Read the review brief in the file ${WIN.brief} and follow it. It is your whole task: review only, change nothing.`, 'the prompt is a fixed sentence naming the brief file');
+    assert(JSON.stringify(argv.slice(0, 11)) === JSON.stringify(['exec', '--sandbox', 'read-only', '--config', 'features.apps=false', '--model', 'gpt-5.5', '--config', 'model_reasoning_effort=high', '--output-last-message', WIN.out]),
+      'codex exec --sandbox read-only --config features.apps=false --model --config effort --output-last-message <file>');
+    assert(argv[11] === `Read the review brief in the file ${WIN.brief} and follow it. It is your whole task: review only, change nothing.`, 'the prompt is a fixed sentence naming the brief file');
     assert(command === `try { & 'codex' ${argv.map((a) => `'${a}'`).join(' ')} } finally { Set-Content -LiteralPath '${WIN.exit}.tmp' -Value $LASTEXITCODE -Encoding ascii -NoNewline; Move-Item -LiteralPath '${WIN.exit}.tmp' -Destination '${WIN.exit}' -Force }`,
       'the PowerShell line runs codex with single-quoted literals, then, in finally, writes its exit code to a temporary file and moves it into place');
     const short = 'C:\\PROGRA~2\\Mako\\r\\run-1\\';
@@ -384,6 +384,20 @@ async function main() {
       assert(rq.records().some((r) => r.kind === 'refusal' && r.code === 'paused'), `${label}: the refusal is recorded`);
       assert(!rq.records().some((r) => r.kind === 'intent' && r.action === 'resume') || rq.records().some((r) => r.kind === 'refusal' && r.code === 'paused'), `${label}: the resume intent is followed by its refusal`);
     }
+    // #801: the same for Pause all pressed while a restart's worktree read waits.
+    for (const [isPaused, label] of [[() => true, 'Pause all pressed during a restart\'s worktree read'], [() => { throw new Error('store gone'); }, 'a pause check that throws after a restart\'s worktree read'], [() => undefined, 'a pause check with no clear answer after a restart\'s worktree read']]) {
+      let pausedNow = false;
+      let reads = 0;
+      const rq = rig({ worktreeState: async () => { if (++reads > 1) { await new Promise((ok) => setTimeout(ok, 1)); pausedNow = true; } return WT(); } });
+      const cq = createCodexAdapter(rq.deps);
+      const pq = await cq.start(SPEC, { brief: BRIEF });
+      rq.live.delete(pq.pane_id);
+      rq.deps.isPaused = () => (pausedNow ? isPaused() : false);
+      await rejects(cq.resume({ task_id: 'task-a', lane_id: 'review' }), /paused|Pause all/, `${label} stops it`);
+      assert(pausedNow, `${label}: the pause came during the restart's worktree read`);
+      assert(rq.calls.filter((x) => x[0] === 'launch').length === 1, `${label}: nothing launched`);
+      assert(rq.records().some((r) => r.kind === 'refusal' && r.code === 'paused'), `${label}: the refusal is recorded`);
+    }
     // A Tier 3 review lane with no brief to re-run is refused before Blue's typed safe phrase is used.
     {
       const r3 = rig({});
@@ -453,6 +467,15 @@ async function main() {
       const rq = rig({ codexVersion: async () => { pausedNow = true; return '0.142.3'; } });
       const real = isPaused;
       rq.deps.isPaused = () => (pausedNow ? real() : false);
+      await rejects(createCodexAdapter(rq.deps).start(SPEC, { brief: BRIEF }), /paused/, `${label} stops the start`);
+      assert(!rq.calls.some((x) => x[0] === 'launch') && rq.records().length === 0, `${label}: nothing launched or recorded`);
+    }
+    // #801: Pause all pressed while the worktree read waits (the read runs several git calls, so it
+    // can take a while on a large worktree): the start is refused the same way, nothing recorded.
+    for (const [isPaused, label] of [[() => true, 'Pause all pressed during the worktree read'], [() => { throw new Error('store gone'); }, 'a pause check that throws after the worktree read'], [() => undefined, 'a pause check with no clear answer after the worktree read']]) {
+      let pausedNow = false;
+      const rq = rig({ worktreeState: async () => { await new Promise((ok) => setTimeout(ok, 1)); pausedNow = true; return WT(); } });
+      rq.deps.isPaused = () => (pausedNow ? isPaused() : false);
       await rejects(createCodexAdapter(rq.deps).start(SPEC, { brief: BRIEF }), /paused/, `${label} stops the start`);
       assert(!rq.calls.some((x) => x[0] === 'launch') && rq.records().length === 0, `${label}: nothing launched or recorded`);
     }
@@ -871,7 +894,7 @@ async function main() {
     fs.writeFileSync(path.join(stubDir, 'codex.cmd'), `@echo off\r\n"${process.execPath}" "%~dp0stub.js" %*\r\nexit /b %ERRORLEVEL%\r\n`);
     const a = runLine(fresh(), `${stubDir};${sys32}`);
     const args = JSON.parse(fs.readFileSync(path.join(stubDir, 'args.json'), 'utf8'));
-    const want = ['exec', '--sandbox', 'read-only', '--model', 'gpt-5.5', '--config', 'model_reasoning_effort=high', '--output-last-message', a.files.output_file,
+    const want = ['exec', '--sandbox', 'read-only', '--config', 'features.apps=false', '--model', 'gpt-5.5', '--config', 'model_reasoning_effort=high', '--output-last-message', a.files.output_file,
       `Read the review brief in the file ${a.files.brief_file} and follow it. It is your whole task: review only, change nothing.`];
     assert(JSON.stringify(args) === JSON.stringify(want), `codex gets the flags and one intact prompt argument (got ${JSON.stringify(args)})`);
     assert(fs.readFileSync(a.files.exit_file, 'utf8').trim() === '3' && !fs.existsSync(a.files.exit_file + '.tmp'), 'the exit file holds codex\'s exit code 3, moved into place');
@@ -885,7 +908,7 @@ async function main() {
     fs.writeFileSync(path.join(psDir, 'codex.ps1'), `& "${process.execPath}" "$PSScriptRoot\\stub.js" @args\r\nexit $LASTEXITCODE\r\n`);
     const c = runLine(fresh(), `${psDir};${sys32}`);
     const psArgs = fs.existsSync(path.join(psDir, 'args.json')) ? JSON.parse(fs.readFileSync(path.join(psDir, 'args.json'), 'utf8')) : null;
-    assert(psArgs && psArgs.length === 10 && psArgs[9].startsWith('Read the review brief in the file '), `a codex.ps1 shim gets the flags and one intact prompt argument (got ${JSON.stringify(psArgs)}; powershell said ${String(c.res.stderr).slice(0, 200)})`);
+    assert(psArgs && psArgs.length === 12 && psArgs[11].startsWith('Read the review brief in the file '), `a codex.ps1 shim gets the flags and one intact prompt argument (got ${JSON.stringify(psArgs)}; powershell said ${String(c.res.stderr).slice(0, 200)})`);
     assert(fs.existsSync(c.files.exit_file) && fs.readFileSync(c.files.exit_file, 'utf8').trim() === '4', 'a codex.ps1 shim\'s exit code 4 reaches the exit file');
 
     // No codex on PATH: the line still writes an exit file, and the review says it may not have started.

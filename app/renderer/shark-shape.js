@@ -24,6 +24,9 @@
   const STATES = Object.freeze(['idle', 'listening', 'thinking', 'speaking']);
   const FRAME_RATES = Object.freeze(['30', '60', '120', '144', 'max', 'auto']);
   const DEFAULT_FRAME_RATE = '30';
+  // How many times a session starts the shark again after the graphics come back from a reset
+  // (createSharkRecovery): enough for a driver update or a sleep, never a loop on a failing GPU.
+  const SHARK_RESTART_LIMIT = 3;
 
   const fin = (v) => typeof v === 'number' && Number.isFinite(v);
   const inRange = (v, lo, hi) => fin(v) && v >= lo && v <= hi;
@@ -260,8 +263,46 @@
     return { down, move, up, click, cancelPress, dblclick, over, pending: () => pending !== null };
   }
 
+  /**
+   * What happens when the graphics come back after a reset (the canvas's webglcontextrestored,
+   * after webglcontextlost stopped the clock): the shark is started again through `restart()`, at
+   * most `limit` times a session (SHARK_RESTART_LIMIT), each logged as what really happened.
+   * restart() answers 'started' (drawing again) or 'waiting' (it starts when the brain tab shows);
+   * anything else, or a throw, is restart-failed. Past the limit, or on restart-failed, it answers
+   * { ok: false, reason } and logs why, so app.js can say so on the stage.
+   * deps: { restart(), limit (tests), log(line) }
+   */
+  function createSharkRecovery(deps) {
+    const d = deps || {};
+    if (typeof d.restart !== 'function') throw new Error('shark-recovery: deps-missing');
+    const limit = Number.isInteger(d.limit) && d.limit > 0 ? d.limit : SHARK_RESTART_LIMIT;
+    const log = typeof d.log === 'function' ? d.log : () => {};
+    let used = 0;
+    function restored() {
+      if (used >= limit) {
+        log(`[shark] REFUSED: the graphics came back, but the shark already started again ${limit} times; it stays stopped until Mako restarts\n`);
+        return { ok: false, reason: 'restart-limit', restarts: used };
+      }
+      used += 1;
+      let how;
+      try { how = d.restart(); } catch { how = null; }
+      if (how === 'started') {
+        log(`[shark] the graphics came back; the shark started again (${used} of ${limit})\n`);
+        return { ok: true, restarts: used, how };
+      }
+      if (how === 'waiting') {
+        log(`[shark] the graphics came back; the shark starts again when the brain tab shows (${used} of ${limit})\n`);
+        return { ok: true, restarts: used, how };
+      }
+      log(`[shark] REFUSED: the graphics came back, but the shark did not start again (restart-failed, ${used} of ${limit})\n`);
+      return { ok: false, reason: 'restart-failed', restarts: used };
+    }
+    return { restored, limit, count: () => used };
+  }
+
   return {
-    FORMAT, MAX_BYTES, FIN_KEYS, STATES, FRAME_RATES, DEFAULT_FRAME_RATE,
+    FORMAT, MAX_BYTES, FIN_KEYS, STATES, FRAME_RATES, DEFAULT_FRAME_RATE, SHARK_RESTART_LIMIT,
     validateShape, parseShape, createShapeLoader, frameInterval, createSharkClock, createSharkTap,
+    createSharkRecovery,
   };
 });
