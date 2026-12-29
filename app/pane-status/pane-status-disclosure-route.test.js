@@ -275,6 +275,8 @@ async function driveRealRoute(execFileStub, baseline) {
   Module._load = function (request) {
     if (request === 'electron') return electronStub;
     if (request === '@lydell/node-pty') return ptyStub;
+    // main's own version check (issue #1156) would start a second program at boot; this suite counts pane status's.
+    if (request === './claude-switch-check') return require('../test-helpers/new-enough-claude');
     if (request === 'child_process' || request === 'node:child_process') return childProcessMock;
     if (request === './helper-programs' && process.platform !== 'win32') {
       const real = realLoad.apply(this, arguments);
