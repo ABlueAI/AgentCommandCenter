@@ -4,13 +4,16 @@
 // in the merged-work history. Nothing here closes a pane, sends a key or writes a file.
 //
 // THE RULE. A task leaves the stage when all of these hold:
-//   * the newest PR on its own branch is merged or closed, and no PR on that branch is open;
+//   * the newest PR on its own branch is merged or closed at the folder's current commit (as the agent
+//     list's "Finished"), and no PR on that branch is open: newer commits mean unfinished work;
 //   * main found that PR's note in the vault (vault-task-notes.js). A vault that can't be read, or no
 //     note yet, keeps the task on the stage;
 //   * its pane has nothing going on: its turn ended, or it is idle. Working, needing Blue, held,
 //     stalled, failed or unknown keeps it;
 //   * Blue isn't looking at it: the task whose In-focus card is open stays until he leaves the card.
-// It comes back by itself when its pane works, asks or fails again.
+// It comes back by itself when its pane works, asks or fails again. A read that fails, or a PR list
+// main says is short (an open PR may be missing), changes nothing: no task leaves on it, and one that
+// already left doesn't come back only to fly a second time.
 (function (root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -22,6 +25,8 @@
   const FADE_MS = 400; // reduced motion: the node fades where it stands
   const SHARK_AT = { x: 0.5, y: 0.45 }; // where the stage's lines start: the middle of the shark
   const QUIET = new Set(['idle', 'turn ended']); // pane-status words (brain-stage.js FROM_PANE_STATUS)
+
+  const SHA = /^[0-9a-f]{40}$/;
 
   function folderKey(p) { return typeof p === 'string' ? p.trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() : ''; }
 
@@ -36,7 +41,38 @@
     const mine = prs.filter((p) => p && p.headRefName === wt.branch && p.isCrossRepository !== true && Number.isInteger(p.number) && p.number > 0);
     if (!mine.length || mine.some((p) => p.state === 'OPEN')) return null;
     const newest = mine.reduce((a, b) => (b.number > a.number ? b : a));
+    if (!SHA.test(newest.headRefOid) || newest.headRefOid !== wt.head) return null;
     return newest.state === 'MERGED' || newest.state === 'CLOSED' ? { number: newest.number, state: newest.state } : null;
+  }
+
+  // What one read asks for. panes: [[pane id, its folder]]. -> { found: Map(pane id -> { number, state }),
+  // why: '' or the reason nothing may be decided now, quiet: true when that is only "not read yet" }.
+  function finished(input) {
+    const { panes, repo, worktrees, worktreesListed, prs, prsNote, refreshFailed, name } = input || {};
+    const found = new Map();
+    for (const [id, worktree] of Array.isArray(panes) ? panes : []) {
+      const pr = donePrFor({ worktree, repo, worktrees, prs });
+      if (pr) found.set(id, pr);
+    }
+    if (refreshFailed) return { found, why: 'agents-not-read', quiet: false };
+    if (!worktreesListed || !Array.isArray(prs)) return { found, why: 'not-read-yet', quiet: true };
+    if (typeof prsNote === 'string' && prsNote) return { found, why: 'prs-incomplete', quiet: false };
+    if (!name) return { found, why: 'no-github-link', quiet: false };
+    return { found, why: '', quiet: false };
+  }
+
+  // The finished tasks after a good read. kept: the last answer; noted: the PR numbers with a note, or
+  // [] when none was asked for. The selected project's panes take the new answer; an open pane of
+  // another project keeps its last one, so picking another project brings nothing back.
+  function settle(input) {
+    const { kept, panes, worktrees, found, noted } = input;
+    const here = new Set((Array.isArray(worktrees) ? worktrees : []).map((w) => folderKey(w && w.path)));
+    const next = new Map();
+    for (const [id, worktree] of panes) {
+      if (found.has(id)) { if (noted.includes(found.get(id).number)) next.set(id, found.get(id)); }
+      else if (kept.has(id) && !here.has(folderKey(worktree))) next.set(id, kept.get(id));
+    }
+    return next;
   }
 
   // "owner/name" from the project's GitHub address, as vault-task-notes.js takes it, or ''.
@@ -86,5 +122,5 @@
     return copy;
   }
 
-  return { donePrFor, repoName, absorbs, absorbedWord, fly, FLY_MS, FADE_MS };
+  return { donePrFor, finished, settle, repoName, absorbs, absorbedWord, fly, FLY_MS, FADE_MS };
 });

@@ -2702,33 +2702,42 @@ function brainDailyRefresh() {
 
 // S81 (absorb): the open panes whose branch's PR is merged or closed, and which of those PRs have
 // their vault note; brain-absorb.js then lets those tasks fly into the shark. Asked every 30 seconds
-// while the brain tab is on screen, and only when there is such a pane. A read that fails keeps every
-// task on the stage and is logged once until a read works again.
+// while the brain tab is on screen, and only when there is such a pane. A read that fails, or a PR list
+// main says is short, changes nothing on the stage and is logged once until a read works again.
 let brainAbsorbBusy = false;
 let brainAbsorbLogged = '';
+let brainAbsorbProblems = '';
+let brainAbsorbDone = new Map(); // the last good answer: pane id -> its finished PR with a note
 function brainAbsorbRefresh() {
+  if (!brainStage || brainAbsorbBusy || !brainStageOnScreen()) return;
   const A = window.ccBrainAbsorb;
-  if (!A || !brainStage || brainAbsorbBusy || !brainStageOnScreen()) return;
+  const refused = (why) => {
+    if (brainAbsorbLogged !== why) appendLog(`[brain] no finished task leaves the stage for now: its pull request or vault note could not be checked (${why})\n`);
+    brainAbsorbLogged = why;
+  };
+  if (!A) { refused('absorb-module-missing'); return; }
   const repo = state.repo;
   const name = A.repoName(state.githubUrl);
-  const found = new Map();
-  for (const [id, t] of terms) {
-    const pr = name && worktreesListedFor === repo ? A.donePrFor({ worktree: t.worktree, repo, worktrees: state.worktrees, prs: state.agentPrs }) : null;
-    if (pr) found.set(id, pr);
-  }
-  if (!found.size) { brainStage.setDone(new Map()); return; }
-  const refused = (why) => {
-    if (brainAbsorbLogged !== why) appendLog(`[brain] finished tasks stay on the stage: their vault notes could not be checked (${why})\n`);
-    brainAbsorbLogged = why;
-    brainStage.setDone(new Map());
+  const panes = Array.from(terms, ([id, t]) => [id, t.worktree]);
+  const worktrees = state.worktrees;
+  const { found, why, quiet } = A.finished({ panes, repo, worktrees, worktreesListed: worktreesListedFor === repo, prs: state.agentPrs, prsNote: state.agentPrsNote, refreshFailed: !!repo && agentRefreshFailedFor === repo, name });
+  if (why) { if (!quiet && found.size) refused(why); return; }
+  const settle = (noted) => {
+    brainAbsorbDone = A.settle({ kept: brainAbsorbDone, panes, worktrees, found, noted });
+    brainStage.setDone(brainAbsorbDone);
   };
+  if (!found.size) { settle([]); return; }
   brainAbsorbBusy = true;
   Promise.resolve().then(() => cc.brainTaskNotes(name, Array.from(new Set(Array.from(found.values(), (p) => p.number))).slice(0, 50)))
     .then((r) => {
       if (repo !== state.repo) return; // another project was picked meanwhile; the next read asks for it
       if (!r || r.ok !== true || !Array.isArray(r.noted)) { refused(String((r && r.reason) || 'malformed').slice(0, 80)); return; }
       brainAbsorbLogged = '';
-      brainStage.setDone(new Map(Array.from(found).filter(([, p]) => r.noted.includes(p.number))));
+      // Notes and folders main skipped (a link, a note too large): named once, as long as they stay.
+      const problems = (Array.isArray(r.problems) ? r.problems : []).map((x) => String(x).slice(0, 200)).join('; ');
+      if (problems && problems !== brainAbsorbProblems) appendLog(`[brain] vault notes skipped, so their finished tasks stay on the stage: ${problems}\n`);
+      brainAbsorbProblems = problems;
+      settle(r.noted);
       brainRefresh();
     })
     .catch((e) => refused(`read-failed: ${String((e && e.name) || 'Error').replace(/[^A-Za-z]/g, '').slice(0, 40)}`))
