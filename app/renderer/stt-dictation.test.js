@@ -5,7 +5,7 @@ const { registerHooks } = require('node:module');
 const { after, test: runTest } = require('node:test');
 
 // Load the real Dictate module with browser audio and the model pipeline stubbed.
-async function dictation(t, { decodeError, closeError, stopMode, model, emptyAudio } = {}) {
+async function dictation(t, { decodeError, closeError, stopMode, model, emptyAudio, level = 0.1 } = {}) {
   let grantMic;
   let denyMic;
   let recorder;
@@ -24,7 +24,7 @@ async function dictation(t, { decodeError, closeError, stopMode, model, emptyAud
   globalThis.window = win;
   globalThis.OfflineAudioContext = class {
     createBufferSource() { return { connect() {}, start() {} }; }
-    async startRendering() { return { getChannelData: () => new Float32Array(16000).fill(0.1) }; }
+    async startRendering() { return { getChannelData: () => new Float32Array(16000).fill(level) }; }
   };
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
     getUserMedia: () => new Promise((resolve, reject) => {
@@ -75,6 +75,7 @@ async function dictation(t, { decodeError, closeError, stopMode, model, emptyAud
     grant: () => grantMic(),
     deny: () => denyMic(),
     finishRecorder: () => recorder.finish(),
+    dropRecorder: () => { recorder.state = 'inactive'; queueMicrotask(() => recorder.finish()); },
     async start() {
       const pending = stt.toggle();
       grantMic();
@@ -103,11 +104,67 @@ function test(name, run) {
 }
 after(() => process.stdout.write(`stt-dictation: ${passed} passed, ${failed} failed\n`));
 
-test('a recorder that stops by itself clears Dictate and releases the microphone', async (t) => {
+// Lets the short decode of a dropped microphone's recording finish.
+async function settle(stt) { for (let i = 0; i < 20 && stt.isBusy(); i++) await new Promise(setImmediate); }
+
+test('a microphone that drops out keeps the words it heard, and Try again delivers them', async (t) => {
   const capture = await dictation(t);
   await capture.start();
   capture.finishRecorder();
-  assertRefused(capture, /microphone stopped/i);
+  assert.equal(capture.stt.isRecording(), false);
+  assert.equal(capture.track.stop.mock.callCount(), 1, 'the microphone is released at once');
+  assert.notEqual(capture.statuses.at(-1).state, 'recording', 'the button no longer says Stop');
+  void capture.stt.toggle();
+  assert.equal(capture.stt.isStarting(), false, 'a press meanwhile starts nothing');
+  await settle(capture.stt);
+  assertRefused(capture, /microphone stopped before dictation ended\. The 1 s it heard is kept in memory: press Try again/);
+  assert.equal(capture.statuses.at(-1).kept, true, 'app.js shows Try again for the pane it was locked to');
+  assert.equal(capture.stt.hasRetry(), true);
+  assert.equal(globalThis.dictationTestModel.mock.callCount(), 0, 'nothing is typed without a click');
+  assert.deepEqual(await capture.stt.retryLast(), { ok: true });
+  assert.deepEqual(capture.results, ['synthetic transcript']);
+  assert.equal(capture.stt.hasRetry(), false);
+});
+
+test('Stop pressed just after the microphone dropped out keeps the words too', async (t) => {
+  const capture = await dictation(t);
+  await capture.start();
+  capture.dropRecorder(); // inactive, its data and stop events still queued
+  assert.equal(await capture.stt.toggle(), '');
+  assertRefused(capture, /microphone stopped before dictation ended.*press Try again/);
+  assert.equal(capture.stt.hasRetry(), true);
+  assert.deepEqual(await capture.stt.retryLast(), { ok: true });
+  assert.deepEqual(capture.results, ['synthetic transcript']);
+});
+
+for (const [name, opts, reason] of [
+  ['no audio data', { emptyAudio: true }, /microphone stopped before dictation ended\. Nothing could be kept: the recorder delivered no audio data/],
+  ['audio that can\'t be decoded', { decodeError: 'could not decode' }, /microphone stopped before dictation ended\. Nothing could be kept: could not decode/],
+  ['near silence', { level: 0 }, /microphone stopped before dictation ended\. Nothing could be kept: microphone capture was nearly silent/],
+]) test(`a microphone that drops out with ${name} says why nothing is kept`, async (t) => {
+  const capture = await dictation(t, opts);
+  await capture.start();
+  capture.finishRecorder();
+  await settle(capture.stt);
+  assertRefused(capture, reason);
+  assert.equal(capture.statuses.at(-1).kept, false);
+  assert.equal(capture.stt.hasRetry(), false);
+});
+
+test('a dropped microphone keeps the words when the speech model could not load either', async (t) => {
+  await loadFails(t, true);
+  const capture = await dictation(t);
+  await capture.start();
+  for (let i = 0; i < 10; i++) await new Promise(setImmediate);
+  capture.finishRecorder();
+  await settle(capture.stt);
+  assert.equal(capture.stt.hasRetry(), true);
+  assert.deepEqual(await capture.stt.retryLast(), { ok: false, reason: 'failed' });
+  assert.match(capture.statuses.at(-1).detail, /fixture model load failure/);
+  assert.equal(capture.stt.hasRetry(), true, 'still kept');
+  globalThis.dictationPipelineFails = false;
+  assert.deepEqual(await capture.stt.retryLast(), { ok: true });
+  assert.deepEqual(capture.results, ['synthetic transcript']);
 });
 
 // S18: the brain tab's own line (mic-meter.js). `sound` is what an audio context gives the meter.
