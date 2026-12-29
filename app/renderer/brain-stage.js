@@ -448,6 +448,14 @@
   }
 
   /**
+   * #1200: the word a folded group shows: its most urgent task's own ("Status unknown", "Failed",
+   * "Stalled"), not the general word of the colour, which called a pane with no status "Queued".
+   */
+  function groupWord(item) {
+    return (item.top && item.top.word) || STATE_INFO[item.state].word;
+  }
+
+  /**
    * Where each item sits, as fractions of the stage (x, y in 0..1). Higher = more urgent: one row
    * per state present, in urgency order; left and right only spread the row out, they carry no
    * meaning. The middle column is left for the shark.
@@ -876,6 +884,17 @@
     for (const [v, label] of [['repo', 'Group by repo'], ['kind', 'Group by kind'], ['none', 'No grouping']]) {
       const o = h(doc, 'option', null, label); o.value = v; groupSel.appendChild(o);
     }
+    // #1200: folds the fanned-out repo or kind again; in the stage's top bar only while one is
+    // fanned out (draw puts it there and takes it away).
+    const foldBtn = h(doc, 'button', 'mk-btn', 'Fold', { type: 'button', id: 'makoStageFold' });
+    foldBtn.addEventListener('click', () => {
+      const key = st.expanded;
+      st.expanded = null;
+      render();
+      // The button is gone now: the keyboard goes on from the group it folded.
+      const node = Array.from(field.querySelectorAll('.mk-node-group')).find((n) => n.getAttribute('data-group') === key);
+      if (node && typeof node.focus === 'function') node.focus();
+    });
     const findBox = h(doc, 'input', 'mk-input mk-stage-find', null, { id: 'makoStageFind', type: 'search', placeholder: 'Find a task (Ctrl F)', 'aria-label': 'Find a task', 'aria-keyshortcuts': 'Control+F' });
     // What the stage shows behind the nodes: the shark, or only its stars and glow (SHARK_VIEWS).
     const viewChoice = normalizeSharkView(d.sharkView);
@@ -1064,10 +1083,10 @@
     function nodeButton(item) {
       if (item.type === 'group') {
         const label = item.key;
-        const b = h(doc, 'button', `mk-node mk-node-group mk-node-${item.state}`, null, { type: 'button', 'data-group': label, 'data-state': item.state, title: `${label}: ${item.count} tasks; most urgent ${STATE_INFO[item.state].word.toLowerCase()}` });
+        const b = h(doc, 'button', `mk-node mk-node-group mk-node-${item.state}`, null, { type: 'button', 'data-group': label, 'data-state': item.state, title: `${label}: ${item.count} tasks; most urgent: ${groupWord(item)}` });
         b.appendChild(h(doc, 'span', 'mk-node-dot', null, { 'aria-hidden': 'true' }));
         b.appendChild(h(doc, 'span', 'mk-node-label', `${str(label, 40)} · ${item.count}`));
-        b.appendChild(h(doc, 'span', 'mk-node-sub', STATE_INFO[item.state].word));
+        b.appendChild(h(doc, 'span', 'mk-node-sub', groupWord(item)));
         // S81 (V8, zoom web): a folded level keeps a short preview, its most urgent task's title,
         // so nothing in it is out of sight before it is fanned out.
         if (item.top && item.top.title) b.appendChild(h(doc, 'span', 'mk-node-preview', `Top: ${str(item.top.title, 60)}`, { 'data-preview': item.top.id }));
@@ -1600,6 +1619,16 @@
       st.placed = [];
       while (lines.firstChild) lines.removeChild(lines.firstChild);
       const items = stageItems(st.tasks, st.mode, st.expanded);
+      const open = items.find((it) => it.type === 'task' && it.group !== undefined);
+      if (open) {
+        const text = `Fold ${str(open.group, 40)}`;
+        if (foldBtn.textContent !== text) foldBtn.textContent = text;
+        if (!foldBtn.parentNode) stageTop.appendChild(foldBtn);
+      } else if (foldBtn.parentNode) {
+        // A refresh that takes the button away hands its keyboard focus to the grouping list.
+        if (doc.activeElement === foldBtn) groupSel.focus();
+        foldBtn.remove();
+      }
       if (items.length === 0) {
         const empty = h(doc, 'p', 'mk-node mk-node-empty mk-meta', 'No live tasks. Start an agent from the control room.');
         field.appendChild(empty);

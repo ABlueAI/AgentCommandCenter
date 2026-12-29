@@ -796,6 +796,8 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-node-empty { position: absolute; left: 0; top: 4%; transform: none; width: 20%; border: none; background: none; text-align: left; cursor: default; }
 .mk-node-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--mk-status-idle); grid-row: span 2; }
 .mk-node > * { min-width: 0; }
+/* #1200: under the words, not under the dot, where they widened the dot's column and cut the state off. */
+.mk-node-mark, .mk-node-preview { grid-column: 2; }
 .mk-node-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mk-node-sub { font: 400 12.5px/18px var(--mk-sans); color: var(--mk-ink-muted); }
 .mk-node-mark { font: 500 12px/16px var(--mk-sans); color: var(--mk-status-needs); }
