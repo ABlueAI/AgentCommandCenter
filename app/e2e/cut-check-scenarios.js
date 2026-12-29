@@ -817,7 +817,11 @@ const SCENARIOS = [
         ctx.check(`${level}: session-memory.json records the open pane (Claude, in that worktree)`,
           !!open && open.cli === 'claude' && samePath(open.worktree, repo), JSON.stringify(open || records()));
         await openView(m, 'terminals');
+        // S100 (e): this profile has no pane status, so Mako asks before it closes the agent.
+        m.acceptNext = /Close it anyway\?/;
         await m.page.click('#terminalGrid .term-pane .x, #terminalDock .term-pane .x');
+        const question = m.takeDialog();
+        ctx.check(`${level}: closing an agent whose status Mako can't see asks first`, !!question && /may still be working/.test(question.message), JSON.stringify(question));
         const closed = await waitRecord((r) => r.sessionId === sid && r.stoppedAt !== null);
         ctx.check(`${level}: closing the pane records it as closed`, !!closed && closed.stopReason === 'closed', JSON.stringify(closed || records().find((r) => r.sessionId === sid)));
       }
@@ -1116,7 +1120,11 @@ const SCENARIOS = [
       // Read again after the answer, so a repeated key that lands a moment later is counted too.
       ctx.check('it received that line once and nothing else (no lost or repeated keys)',
         JSON.stringify(calls.typed().map((t) => t.text)) === JSON.stringify([AGENT_LINE]), JSON.stringify(calls.typed()));
+      // S100 (e): this profile has no pane status, so Mako asks before it closes the agent.
+      m.acceptNext = /Close it anyway\?/;
       await m.page.click('#terminalGrid .term-pane .x, #terminalDock .term-pane .x');
+      const question = m.takeDialog();
+      ctx.check('closing an agent whose status Mako can\'t see asks first', !!question && /may still be working/.test(question.message), JSON.stringify(question));
       ctx.check('its ✕ closes the Claude pane', !!(await until(async () => (await panes()) === 0)), `${await panes()} pane(s)`);
       const closed = await until(async () => records().find((r) => r.sessionId === sid && r.stoppedAt !== null));
       ctx.check('session-memory.json records the Claude pane as closed', !!closed && closed.stopReason === 'closed', JSON.stringify(closed || records()));
@@ -1245,7 +1253,14 @@ const SCENARIOS = [
       await openView(m, 'terminals');
       const scoutPanes = m.page.locator('.term-pane', { has: m.page.locator('.term-head', { hasText: 'Video Scout' }) });
       if (!ctx.check('one Video Scout pane is open', (await scoutPanes.count()) === 1, await paneText())) return;
+      // S100 (e): it is still running, so Mako asks first. No keeps it; yes closes it.
       await scoutPanes.first().locator('.term-head .x').first().click();
+      const asked = m.takeDialog();
+      ctx.check('closing it while it works asks first, and No keeps it running', !!asked && asked.type === 'confirm' && /Close it anyway\?/.test(asked.message)
+        && (await scoutPanes.count()) === 1 && alive(download.pid), JSON.stringify(asked));
+      m.acceptNext = /Close it anyway\?/;
+      await scoutPanes.first().locator('.term-head .x').first().click();
+      m.takeDialog();
       let state = null;
       for (const until = Date.now() + STEP_MS; Date.now() < until;) {
         state = { folders: runFolders(), downloaderAlive: alive(download.pid) };
