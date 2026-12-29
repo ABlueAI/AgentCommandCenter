@@ -143,6 +143,7 @@ file), `at` and `kind`:
 | `message` | `from` (`blue` or `composer`), `text` (8,000): the drawn conversation (V2) |
 | `pause`, `resume` | `by` (`button` or `phrase`) |
 | `drop` (S76) | `task_id`, `lane_id`, `by: "blue"`: Blue dropped the task from the recovery card |
+| `waiting` (S80) | `state` (`waiting`: the lane waits for the lanes in `after`; `lost`: Mako stopped before it could start), `task_id`, `lane_id`, `after` |
 
 S76 added the optional fields and the `drop` kind, all within version 1 (no existing record
 changes meaning). `session_id` is a lower-case UUID: a Claude start mints it before the launch and
@@ -218,6 +219,11 @@ in the app calls it yet.
 - `lane_after` events and `view()` carry `state` (`waiting`, `not_started`, `needs_you`, `paused`,
   `starting` when a start is slow, `started`), a `reason` in Mako's own words, and `note`, which the card shows: the lane doesn't get the
   other lane's work yet (PR #1025).
+- A plan lives in memory only, so a waiting lane would be forgotten when Mako stops. `composer/waiting-lanes.js`
+  writes a `waiting` record when such a lane begins to wait (nothing in the app calls that half yet). At the
+  next start-up `startup.js` writes one `lost` record for each that never started, which the brain tab's
+  conversation draws, and a line in the error log. It is told once and nothing is started again: the brief
+  went with the plan. A lane on the recovery card is left to the card.
 
 ## The six-call adapter
 

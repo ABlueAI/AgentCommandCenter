@@ -15,10 +15,14 @@
 // never reaches the read limit that would refuse Restart recovery. While the card shows anything, or a
 // pause is recorded, the log is left alone, because the card and the pause are built from the current
 // file only, and the error log says so (issue #618).
+//
+// S80: a lane that waited for another one when Mako stopped has no start on record, so the card can't show
+// it. It is named once, in the brain tab's conversation and the error log (waiting-lanes.js).
 
 const path = require('path');
 const { createEventLog, ROTATE_AT_BYTES, PROBLEM } = require('./event-log');
 const { recoveryCard } = require('./recovery');
+const { waitingAtStop, tellLost } = require('./waiting-lanes');
 
 const COMPOSER_DIR = 'composer';
 
@@ -51,6 +55,8 @@ function composerStartup(options) {
   const live = o.livePanes instanceof Map ? o.livePanes : new Map();
   let card = recoveryCard(rb, live, ctx);
   if (card.tasks.length) say(`[composer] ${card.tasks.length} task(s) were running when Mako stopped`);
+  // Read before the log may be archived below, written after it, so the brain tab shows them either way.
+  const lost = rb.state === 'ok' ? waitingAtStop(rb.records, card) : [];
   const rotateAt = Number.isInteger(o.rotateAtBytes) && o.rotateAtBytes > 0 ? o.rotateAtBytes : ROTATE_AT_BYTES;
   if (log && rb.state === 'ok' && rb.size >= rotateAt) {
     const mib = (rb.size / (1024 * 1024)).toFixed(1);
@@ -80,6 +86,7 @@ function composerStartup(options) {
       }
     }
   }
+  if (log && lost.length) tellLost(lost, { append: (e) => log.append(e), say });
   return { log, readBack: rb, card };
 }
 
