@@ -63,7 +63,7 @@ async function open(name, settings, beforeBoot, repos, worktrees) {
     { path: 'D:\\Workspace\\AgentCommandCenter-search-bar', branch: 'agent/search-bar' },
   ] : []);
   control.gate = new Promise((r) => { control.release = r; });
-  ipc.saves = []; ipc.ptyStart = 0; ipc.reserves = 0; ipc.ptyIds = []; ipc.writes = []; ipc.kills = []; ipc.dismissed = []; ipc.terminals = [];
+  ipc.saves = []; ipc.ptyStart = 0; ipc.reserves = 0; ipc.ptyIds = []; ipc.writes = []; ipc.kills = []; ipc.dismissed = []; ipc.terminals = []; ipc.composerPause = [];
   await withTimeout(win.loadFile(INDEX_FILE), STEP_TIMEOUT_MS, `${name}: loadFile`);
   await run(PRELUDE);
   if (beforeBoot) await run(beforeBoot);
@@ -695,6 +695,55 @@ async function scenarioPauseAll() {
     await pressEnter('makoResumeAll');
     out.keyboardResumed = await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000)`);
     out.keyboardRefusals = (await run(`window.__t.log().split('not-blue-click').length`)) - refusalsBefore;
+    // Issue #1153: a pane that asked while it worked, then Blue's real keys in it. The question stays on
+    // its screen first (no Esc), then is gone, as when the command he allowed runs (one Esc).
+    const answerThenPause = async (screen) => {
+      win.webContents.send('pane-status-view', { paneId: waiting, state: 'working', reason: null });
+      win.webContents.send('pane-status-view', { paneId: waiting, state: 'attention', reason: null });
+      win.webContents.send('pty-data', { id: waiting, data: `\u001b[2J\u001b[H${screen.join('\r\n')}` });
+      await run(`window.__t.sleep(300)`);
+      win.focus();
+      win.webContents.focus();
+      await run(`terms.get(${JSON.stringify(waiting)}).term.focus()`);
+      ipc.writes = [];
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: '1' });
+      win.webContents.sendInputEvent({ type: 'char', keyCode: '1' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: '1' });
+      await run(`window.__t.sleep(200)`);
+      const typed = ipc.writes.slice();
+      ipc.writes = [];
+      await trustedClick('#makoPauseAll');
+      await run(`window.__t.waitFor(() => window.__t.shown('#makoPausedBanner'), 3000)`);
+      await run(`window.__t.sleep(100)`);
+      const escs = ipc.writes.slice();
+      await trustedClick('#makoResumeAll');
+      await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000)`);
+      return { typed, escs };
+    };
+    const clicksBefore = ipc.composerPause.length;
+    out.waiting = waiting;
+    out.stillAsking = await answerThenPause(['Do you want to proceed?', '❯ 1. Yes', '  2. No']);
+    out.ranOn = await answerThenPause(['● Bash(npm test)', '  ⎿  Running…']);
+    win.webContents.send('pane-status-view', { paneId: waiting, state: 'idle', reason: null });
+    ipc.composerPause.length = clicksBefore; // counted below for the clicks above only
+    // S80 part 3: the clicks above were passed on; a pause the Composer makes shows the same banner, and
+    // Blue's own click lifts it. A Composer that won't resume puts the banner back.
+    out.composerClicks = ipc.composerPause.slice();
+    ipc.composerPause = [];
+    ipc.writes = [];
+    win.webContents.send('composer-paused', { on: true, handled: true, paused: true, since: '2026-12-28T08:30:00Z', reason: null });
+    out.composerBanner = await run(`window.__t.waitFor(() => window.__t.shown('#makoPausedBanner'), 3000)`);
+    out.composerSince = await run(`shell.getState().pausedSince`);
+    await run(`window.__t.sleep(100)`);
+    out.composerWrites = ipc.writes.slice();
+    control.composerPause = () => ({ ok: false, handled: true, paused: true, since: '2026-12-28T08:30:00Z', problem: 'harness' });
+    await trustedClick('#makoResumeAll');
+    out.composerStuck = await run(`window.__t.waitFor(() => window.__t.shown('#makoPausedBanner') && document.getElementById('makoNotice').textContent.includes('stays paused'), 3000)`);
+    control.composerPause = null;
+    await trustedClick('#makoResumeAll');
+    out.composerResumed = await run(`window.__t.waitFor(() => !window.__t.shown('#makoPausedBanner'), 3000)`);
+    await run(`window.__t.sleep(100)`);
+    out.composerCalls = ipc.composerPause.slice();
     // S19: the stall watch paints the real pane header: five failed turns in a row read "stalled".
     for (let i = 0; i < 5; i += 1) {
       win.webContents.send('pane-status-view', { paneId: working, state: 'failed', reason: null });
@@ -726,6 +775,30 @@ async function scenarioPauseAll() {
     }
   } finally {
     control.ptyOk = false;
+  }
+  await park();
+  return out;
+}
+
+// S80 part 3: Mako opens while the Composer is paused, and while only Blue's saved button says paused.
+async function scenarioComposerPausedOpen() {
+  const out = {};
+  const settings = { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'control' };
+  try {
+    control.composerState = { on: true, handled: false, paused: true, since: '2026-12-28T08:30:00Z', reason: 'HARNESS-WHY' };
+    await open('composerPausedOpen', settings);
+    out.banner = await run(`window.__t.waitFor(() => window.__t.shown('#makoPausedBanner') && document.getElementById('makoNotice').textContent.includes('HARNESS-WHY'), 5000)`);
+    await run(`window.__t.sleep(100)`);
+    out.calls = ipc.composerPause.slice();
+    out.writes = ipc.writes.slice();
+    control.composerState = { on: true, handled: true, paused: false, since: null, reason: null };
+    await open('composerPausedOpen', { ...settings, uiPausedSince: '2026-12-28T07:00:00.000Z' });
+    await run(`window.__t.waitFor(() => window.__t.shown('#makoPausedBanner'), 5000)`);
+    const end = Date.now() + 5000;
+    while (!ipc.composerPause.length && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+    out.told = ipc.composerPause.slice();
+  } finally {
+    control.composerState = null;
   }
   await park();
   return out;
@@ -950,6 +1023,9 @@ app.whenReady().then(async () => {
   // launch reserved nothing.
   ipcMain.handle('pty-reserve', () => { ipc.reserves += 1; return { ok: true, id: `pty${ipc.reserves}` }; });
   ipcMain.on('pty-release', () => {});
+  // S80 part 3: Pause all is passed on to the Composer; off, as by default, unless a scenario says so.
+  ipcMain.handle('composer-pause-state', () => control.composerState || ({ on: false, handled: false, paused: false, since: null, reason: null }));
+  ipcMain.handle('composer-pause-set', (_e, on) => { ipc.composerPause.push(on); return control.composerPause ? control.composerPause(on) : { ok: true, handled: false, paused: on, since: null }; });
   ipcMain.handle('pty-start', (_e, _o, id) => { ipc.ptyStart += 1; ipc.ptyIds.push(id); return control.ptyOk ? { ok: true, id } : { ok: false, error: 'harness' }; });
   ipcMain.on('pty-kill', (_e, id) => { ipc.kills.push(id); });
   // S19: a Resume offer only for the scenario that sets one; otherwise the invoke is unhandled, as before.
@@ -989,7 +1065,7 @@ app.whenReady().then(async () => {
   }, 4 * 60 * 1000);
   for (const [name, fn] of [
     ['firstRun', scenarioFirstRun], ['palette', scenarioPalette], ['settings', scenarioSettingsAndOldLayout],
-    ['restartOld', scenarioRestartOld], ['topBar', scenarioTopBar], ['buildModeWidth', scenarioBuildModeWidth], ['needsYou', scenarioNeedsYou], ['pauseAll', scenarioPauseAll],
+    ['restartOld', scenarioRestartOld], ['topBar', scenarioTopBar], ['buildModeWidth', scenarioBuildModeWidth], ['needsYou', scenarioNeedsYou], ['pauseAll', scenarioPauseAll], ['composerPausedOpen', scenarioComposerPausedOpen],
     ['pausedResume', scenarioPausedResume], ['refusal', scenarioRefusal], ['saveFails', scenarioSaveFails],
     ['startupSaveFails', scenarioStartupSaveFails], ['preferenceSaves', scenarioPreferenceSaves], ['primaryCheckout', scenarioPrimaryCheckout],
   ]) {

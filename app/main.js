@@ -219,7 +219,8 @@ const { createHelloVerifier } = require('./composer/windows-hello');
 const { createLaneLauncher } = require('./composer/lane-launch');
 const { createLanePtyStart } = require('./composer/lane-pty-start');
 const { createLanePaneCalls } = require('./composer/lane-pane-calls');
-const { createComposerPane } = require('./composer/composer-pane');
+const { createComposerPane, isOn: composerPaneIsOn } = require('./composer/composer-pane');
+const { createPauseLink } = require('./composer/pause-link');
 const { createComposerPaneHost } = require('./composer/composer-pane-host');
 const { laneReceiptLaunch, withStopHook, withDenyRules, receiptFileFor, RECEIPTS_FOLDER } = require('./composer/lane-receipt');
 const { workerDenyRules } = require('./composer/dispatch-policy');
@@ -3537,6 +3538,21 @@ function laneReceiptStore() {
   }
   return laneReceiptStoreInstance;
 }
+// S80 part 3: Pause all and the Composer's own pause are one (composer/pause-link.js).
+const pauseLink = createPauseLink({
+  composerOn: () => composerPaneIsOn(loadSettings()),
+  core: () => composerApp.core(),
+  readBack: () => composerRecovery && composerRecovery.readBack,
+  append: (event) => (composerRecovery && composerRecovery.log ? composerRecovery.log.append(event) : { ok: false, reason: 'the event log is not open' }),
+  savedPause: () => loadSettings().uiPausedSince,
+  resumed: () => { composerPane.resumed(); },
+  send: (state) => { if (win && !win.isDestroyed()) win.webContents.send('composer-paused', state); },
+  log: (line) => tlog(line, 'error'),
+});
+// S80 part 3: Blue's Pause all and Resume all clicks reach the Composer, and the window reads its real
+// state as it opens. Sender checked first; pauseLink.set takes only true or false.
+handleTrustedIpc('composer-pause-set', (on) => pauseLink.set(on));
+handleTrustedIpc('composer-pause-state', () => pauseLink.state());
 const composerApp = createComposerApp({
   net: nodeNet,
   platform: process.platform,
@@ -3559,7 +3575,8 @@ const composerApp = createComposerApp({
   // Until S81 draws them in the brain tab, Logs name each warning and event by its kind only: their
   // text can quote a worker, so it stays in the Composer's event log, never in Logs.
   notify: (event) => tlog(`[composer] LLM Guard: ${composerEventKind(event)}`, 'error'),
-  onEvent: (event) => tlog(`[composer] event: ${composerEventKind(event)}`),
+  onEvent: (event) => { tlog(`[composer] event: ${composerEventKind(event)}`); pauseLink.onCoreEvent(event); },
+  startPaused: () => pauseLink.startPaused(), lastState: lanePaneCalls.lastState,
   onNotDelivered: () => tlog('[composer] a brief was not delivered (the event log has the details)', 'error'),
   // S80 part 2, step 4: the lane watch's tick (composer-app.js WATCH_TICK_MS), only while the Composer
   // runs; unref'd, so it never keeps Mako open.
@@ -3606,7 +3623,7 @@ const composerPane = createComposerPane({
   readSettings: () => loadSettings(), composerApp, platform: process.platform,
   reservePaneId: () => composerPaneHost.reservePaneId(), mintSessionId: () => crypto.randomUUID(),
   prepare: () => composerPaneHost.prepare(), startPane: (req) => composerPaneHost.startPane(req),
-  endPane: (id) => composerPaneHost.endPane(id),
+  endPane: (id) => composerPaneHost.endPane(id), isPaused: () => pauseLink.isPaused(),
   log: (line) => tlog(line, 'error'), info: (line) => tlog(line),
 });
 // The tree kill on quit (killPaneTreesOnShutdown) ends its process; this runs before that exit
