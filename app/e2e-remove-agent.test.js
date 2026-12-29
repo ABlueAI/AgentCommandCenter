@@ -56,5 +56,30 @@ const ci = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'c
 const e2e = ci.slice(ci.indexOf('\n  e2e:'), ci.indexOf('\n  pester:'));
 assert(/run: node e2e\/remove-agent\.js --artifacts e2e-artifacts/.test(e2e), 'CI\'s Windows e2e job runs it');
 
-process.stdout.write(`\ne2e-remove-agent: ${passed} passed, ${failed} failed\n`);
-if (failed) process.exit(1);
+// When a pressed Remove counts as ended (seen once in CI: case 10's wait ended after 1.7 s with the
+// folder still there, most likely because its one look fell in Mako's rename-and-back check).
+// `gone` and `alert` are functions of a made-up clock, in milliseconds after the click. With `aside`, the third look
+// at the folder misses it, whenever that look comes: Mako's rename-and-back.
+async function settledAt({ gone = () => false, alert = () => false, aside = false }) {
+  let t = 0, looks = 0;
+  const present = () => { looks += 1; return !gone(t) && !(aside && looks === 3); };
+  const settled = await R.removeSettled({ alerted: () => alert(t), present, now: () => t, sleep: async (ms) => { t += ms; } });
+  return { t, settled };
+}
+(async () => {
+  const aside = await settledAt({ aside: true, gone: (t) => t >= 3000 });
+  assert(aside.settled === true && aside.t >= 3500 && aside.t < 4500, `a folder named aside for a moment is not taken for a removal: the wait goes on to the real one (${aside.t} ms)`);
+  const removed = await settledAt({ gone: (t) => t >= 1000 });
+  assert(removed.settled === true && removed.t >= 1500 && removed.t < 2000, `a removal ends the wait half a second after the folder is gone (${removed.t} ms)`);
+  const refused = await settledAt({ alert: (t) => t >= 1000 });
+  assert(refused.settled === true && refused.t >= 1500 && refused.t < 2000, `so does an alert (${refused.t} ms)`);
+  const late = await settledAt({ aside: true, alert: (t) => t >= 800 });
+  assert(late.settled === true && late.t >= 800 && late.t < 1500, `an alert that comes just after the folder was named back ends it too (${late.t} ms)`);
+  const never = await settledAt({});
+  assert(never.settled === false && never.t >= 30000 && never.t < 31000, `a Remove that does nothing ends the wait after 30 seconds, and it says so (${never.t} ms)`);
+  assert(/await clickIn\(c\.id, 'rm'\);\s*const settled = await removeSettled\(\{ alerted: \(\) => m\.dialogs\.length > dialogsBefore, present: \(\) => fs\.existsSync\(folders\[c\.id\]\) \}\);/.test(src), 'each pressed Remove is waited for that way');
+  assert(/\$\{settled \? '' : `, still not over after \$\{STEP_MS \/ 1000\} s`\}/.test(src), 'a wait that ran out is named in the result line');
+
+  process.stdout.write(`\ne2e-remove-agent: ${passed} passed, ${failed} failed\n`);
+  if (failed) process.exit(1);
+})().catch((e) => { process.stderr.write(`e2e-remove-agent crashed: ${(e && e.stack) || e}\n`); process.exit(1); });
