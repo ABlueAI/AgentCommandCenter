@@ -153,7 +153,27 @@ async function main() {
   m = map({ deps: { vaultDepth: 1 } }); seed(m, [{ id: 'garden', dir: vault, kind: 'vault' }]); d = await m.data();
   assert(names(d).join() === 'Hello.md,Roses/red.md' && /^1 folder is too many levels down/.test(d.roots[0].note), 'folders too deep are left off, and called that', d.roots[0]);
   m = map({ deps: { vaultMax: 2 } }); seed(m, [{ id: 'garden', dir: vault, kind: 'vault' }]); d = await m.data();
-  assert(/more than 2 notes/.test(d.roots[0].error), 'a vault with too many notes says so', d.roots[0]);
+  assert(!d.roots[0].error && names(d).includes('Hello.md') && /more than 2 notes/.test(d.roots[0].note), 'a vault with too many notes shows the ones Mako counted, and says it stopped', [names(d), d.roots[0]]);
+  { // untracked notes of a git project never reach the map through a vault (#848's last look)
+    put('garden2/top.md'); put('garden2/.obsidian/app.json'); repo('garden2/code', ['README.md']); put('garden2/code/private.md'); put('garden2/code/Sub/also-private.md');
+    const g2 = path.join(top, 'garden2');
+    m = map(); seed(m, [{ id: 'g2', dir: g2, kind: 'vault' }]); d = await m.data();
+    assert(names(d).join() === 'top.md' && /1 git project inside it is left off/.test(d.roots[0].note), 'a git project inside a vault is left off, and named', [names(d), d.roots[0]]);
+    assert(!(await m.file('g2/code/private.md')).ok, 'and none of its files opens through the vault');
+    for (const [vaultDir, how] of [[null, 'an Obsidian vault'], [g2, 'the vault Mako is set to']]) for (const sub of ['code', 'code/Sub']) {
+      m = map({ vault: vaultDir }); m.next = path.join(g2, ...sub.split('/')); r = await m.addFolder();
+      assert(r.ok && r.kind === 'git', `a git project, or a folder in it, picked inside ${how} is a git project (${sub})`, r);
+    }
+    const noted = repo('noted', ['README.md']); put('noted/.obsidian/app.json'); put('noted/private.md'); put('noted/docs/.obsidian/app.json'); put('noted/docs/x.md');
+    m = map(); m.next = noted; r = await m.addFolder();
+    assert(r.ok && r.kind === 'git', 'a git project opened in Obsidian stays a git project', r);
+    m.save({ slots: { head: { root: 'noted' } }, places: {}, names: {} });
+    assert(names(await m.data()).join() === 'README.md', 'so only its tracked files show');
+    m = map(); m.next = path.join(noted, 'docs'); r = await m.addFolder();
+    assert(r.ok && r.kind === 'git', 'and so does a notes folder inside a git project', r);
+    m = map({ vault: noted }); m.next = noted; r = await m.addFolder();
+    assert(r.ok && r.kind === 'vault', 'but the vault Mako is set to is a vault, also when git keeps it', r);
+  }
 
   // ---- what can't be read says so
   const plain = path.join(top, 'plain'); put('plain/a.txt');
@@ -171,7 +191,12 @@ async function main() {
     m = map({ deps: { vaultDepth: 1 } }); seed(m, [{ id: 'plain', dir: plain, kind: 'folder' }]); d = await m.data();
     assert(!names(d).includes('Sub/Deeper/c.log') && /too many levels down/.test(d.roots[0].note), 'the depth cap holds for it', d.roots[0]);
     m = map({ deps: { vaultMax: 1 } }); seed(m, [{ id: 'plain', dir: plain, kind: 'folder' }]); d = await m.data();
-    assert(/more than 1 files/.test(d.roots[0].error), 'and the count cap', d.roots[0]);
+    assert(!d.roots[0].error && names(d).includes('a.txt') && /more than 1 files/.test(d.roots[0].note), 'and the count cap: it shows what it counted and says so', [names(d), d.roots[0]]);
+    { // past the count, the least buried files are the ones kept (#848's last look)
+      for (const f of ['A/B/C/1.txt', 'A/B/C/2.txt', 'A/B/C/3.txt', 'A/x.txt', 'Z/y.txt', 'z.txt']) put(`buried/${f}`);
+      m = map({ deps: { vaultMax: 4, maxFiles: 3 } }); seed(m, [{ id: 'b', dir: path.join(top, 'buried'), kind: 'folder' }]); d = await m.data();
+      assert(names(d).sort().join() === 'A/x.txt,Z/y.txt,z.txt' && /more than 4 files/.test(d.roots[0].note) && /3 least buried/.test(d.roots[0].note), 'a folder past the count shows its least buried files, not "cannot be read"', [names(d), d.roots[0]]);
+    }
     if (lk) fs.unlinkSync(path.join(plain, 'Linked'));
     { // a git project inside a plain folder is left off, named; one that became a git project is an error
       const holder = path.join(top, 'holder'); put('holder/top.txt'); repo('holder/inner', ['tracked.txt']); put('holder/inner/ignored-secret.txt');
@@ -205,6 +230,13 @@ async function main() {
     // other git failures are still named, not taken for a plain folder
     m = map({ deps: { execFile: (f, a, o, cb) => cb(Object.assign(new Error('x'), { killed: true })) } }); m.next = plain; r = await m.addFolder();
     assert(!r.ok && /too long/.test(r.error), 'git failing for another reason is named, not read as a plain folder', r);
+  }
+  { // full of files git doesn't track is not "nothing in it yet" (#848's last look)
+    const inner = path.join(repo('half', ['kept.txt']), 'drafts'); put('half/drafts/one.txt');
+    m = map(); seed(m, [{ id: 'drafts', dir: inner, kind: 'git' }]); d = await m.data();
+    assert(d.files.length === 0 && /git tracks no file in it/.test(d.roots[0].error), 'a folder whose files git does not track says so', d.roots[0]);
+    fs.mkdirSync(path.join(top, 'bare-new')); const bareRepo = repo('bare-new', []); m = map(); seed(m, [{ id: 'new', dir: bareRepo, kind: 'git' }]); d = await m.data();
+    assert(!d.roots[0].error, 'a git project with nothing in it is still just empty', d.roots[0]);
   }
   { // the place each folder last held is kept, checked like the rest
     m = map(); seed(m, [{ id: 'light', dir: light, kind: 'git' }]);

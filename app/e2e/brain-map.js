@@ -367,7 +367,7 @@ async function restart(ctx) {
   await askWhere(); await k.click('#add'); await k.click('#menu button', 'just-a-folder'); const first = await placesOf(); await k.place();
   ctx.check('a folder the map took while its menu was open is not added twice', first === 'top' && (await placesOf()) === 'top' && /on the map already/.test(await k.toast()), `${first} / ${await placesOf()} / ${await k.toast()}`);
   await k.esc(3); await k.hit('slot:top', 'right'); await k.click('#menu button', 'Take off the map'); await k.pause(500);
-  await k.hit('slot:fin'); await k.settled(); await askWhere(); await page(() => window.brain.page.root.querySelector('#dots').focus()); await k.m.page.keyboard.press('Enter'); await k.pause(300); // by keyboard: the place menu lies over the dots
+  await k.hit('slot:fin'); await k.settled(); await askWhere(); await page(() => window.brain.page.root.querySelector('#dots').focus()); await k.m.page.keyboard.press('Enter'); await k.until(() => [...window.brain.page.root.querySelectorAll('#menu button')].some((b) => /^Link a folder/.test(b.textContent)), undefined, 'the project\'s own menu'); // by keyboard: the place menu lies over the dots
   await k.click('#menu button', 'Link a folder'); await k.click('#menu button', 'just-a-folder'); await k.pause(300);
   ctx.check('nor linked to a second project', (await placesOf()) === 'top' && /on the map already/.test(await k.toast()), `${await placesOf()} / ${await k.toast()}`);
   await k.esc(3);
@@ -460,7 +460,7 @@ async function edges(ctx) {
   ctx.check('a key file\'s star says why it does not open', kept, (await all('#file pre')).join());
   // ---- all places taken
   await k.esc(3);
-  for (const name of ['One', 'Two', 'Three']) { await k.click('#add'); await k.click('#menu button', 'New empty project'); await k.m.page.keyboard.type(name); await k.m.page.keyboard.press('Enter'); await k.place(); await k.pause(400); }
+  for (const name of ['One', 'Two', 'Three']) { await k.click('#add'); await k.click('#menu button', 'New empty project'); await k.m.page.keyboard.type(name); await k.m.page.keyboard.press('Enter'); await k.place(); await k.until((n) => window.brain.stars.some((s) => s.kind === 'project' && s.name === n), name, 'the new star'); }
   await k.click('#add');
   ctx.check('a ninth project is refused, with the reason', (await page(() => window.brain.stars.filter((s) => s.kind === 'project').length)) === 8 && /All 8 places are taken/.test((await all('#menu')).join()), (await all('#menu')).join());
   await k.esc();

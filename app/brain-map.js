@@ -16,7 +16,7 @@
 // Limits, kept from the trial's server and added to:
 //   * a file opens only if it is in the current list of a project that is on the map now. The list
 //     is git's tracked files (git ls-files), or a vault's .md notes; never links, submodules,
-//     node_modules or .git;
+//     node_modules, .git, or a note inside a git project that sits in the vault;
 //   * a plain folder (neither git nor a vault: Blue, 2026-12-23, Q40, any folder is a project) shows
 //     its files' names only, under the vault's limits (no link followed, no dot-folder or
 //     node_modules, the depth and count caps); none of its files opens from the map;
@@ -241,21 +241,23 @@ function createBrainMap(deps) {
       catch (e) { reject(new Error(`git could not start (${why(e)})`)); }
     });
   }
-  // A vault's .md notes, or (every = true) a plain folder's files: names only, the same limits.
+  // A vault's .md notes, or (every = true) a plain folder's files: names only, the same limits. Folder
+  // level by folder level, so the names found before the count runs out are the least buried ones.
   async function notes(dir, every = false) {
     const out = [];
-    const stack = [{ rel: '', deep: 0 }];
-    let unread = 0, tooDeep = 0, links = 0, repos = 0;
-    // A plain folder never shows names from inside a git project: not its own (it became one after it
-    // was added), and not one inside it, so no untracked or ignored file's name reaches the map.
+    const queue = [{ rel: '', deep: 0 }];
+    let more = false, unread = 0, tooDeep = 0, links = 0, repos = 0;
+    // No name from inside a git project one level or more below, so no untracked or ignored file's name
+    // reaches the map. A plain folder isn't one itself either (it became one after it was added); a
+    // vault may be: git keeps Blue's.
     const isRepo = async (rel) => !!(await there(path.join(dir, ...rel.split('/').filter(Boolean), '.git')));
     if (every) {
       let repo;
       try { repo = await isRepo(''); } catch (e) { throw new Error(`it cannot be checked for a git project (${why(e)})`); }
       if (repo) throw new Error('it is a git project now: take it off the map and add it again');
     }
-    while (stack.length) {
-      const { rel, deep } = stack.pop();
+    for (let i = 0; i < queue.length && !more; i++) {
+      const { rel, deep } = queue[i];
       let entries;
       try { entries = await fsp.readdir(path.join(dir, ...rel.split('/').filter(Boolean)), { withFileTypes: true }); }
       catch (e) { if (!rel) throw new Error(`the folder cannot be read (${why(e)})`); unread++; continue; }
@@ -267,18 +269,18 @@ function createBrainMap(deps) {
         if (ent.isDirectory()) {
           let repo = false;
           // Can't tell whether it is a git project: left off and counted, never listed.
-          if (every) { try { repo = await isRepo(child); } catch { unread++; continue; } }
-          if (repo) repos++; else if (deep < vaultDepth) stack.push({ rel: child, deep: deep + 1 }); else tooDeep++;
+          try { repo = await isRepo(child); } catch { unread++; continue; }
+          if (repo) repos++; else if (deep < vaultDepth) queue.push({ rel: child, deep: deep + 1 }); else tooDeep++;
         }
         else if (ent.isFile() && (every || /\.md$/i.test(ent.name))) out.push(child);
-        if (out.length > vaultMax) throw new Error(`it holds more than ${vaultMax} ${every ? 'files' : 'notes'}`);
+        if (out.length > vaultMax) { more = true; break; }
       }
     }
     // Nothing found but something left out is not an empty vault.
     if (!out.length && unread) throw new Error(`none of its ${every ? 'files' : 'notes'} could be read`);
-    if (!out.length && (links || tooDeep || repos)) throw new Error(`no ${every ? 'file' : 'note'} in it can be reached: links to other places, ${every ? 'very deep folders and git projects' : 'and very deep folders'} are left out`);
+    if (!out.length && (links || tooDeep || repos)) throw new Error(`no ${every ? 'file' : 'note'} in it can be reached: links to other places, very deep folders and git projects are left out`);
     const n = (count, one, many) => (count ? [`${count} ${count === 1 ? one : many}`] : []);
-    return { names: out, notes: [...n(unread, 'folder in it could not be read.', 'folders in it could not be read.'),
+    return { names: out, more, notes: [...n(unread, 'folder in it could not be read.', 'folders in it could not be read.'),
       ...n(tooDeep, 'folder is too many levels down and is left off.', 'folders are too many levels down and are left off.'),
       ...n(links, 'link to another place is not followed.', 'links to other places are not followed.'),
       ...n(repos, 'git project inside it is left off: add it as a project of its own.', 'git projects inside it are left off: add each as a project of its own.')] };
@@ -294,7 +296,12 @@ function createBrainMap(deps) {
   async function listRoot(root) {
     const dir = await realFolder(root.dir);
     if (path.relative(root.dir, dir) !== '') throw new Error('its folder is now a link to another place');
-    const { names, notes: said } = root.kind === 'vault' ? await notes(dir) : root.kind === 'folder' ? await notes(dir, true) : { names: parseLsFiles(await git(dir), isWin), notes: [] };
+    const { names, more, notes: said } = root.kind === 'vault' ? await notes(dir) : root.kind === 'folder' ? await notes(dir, true) : { names: parseLsFiles(await git(dir), isWin), more: false, notes: [] };
+    if (root.kind === 'git' && !names.length) { // files git doesn't track are not "nothing in it yet"
+      let inside;
+      try { inside = await fsp.readdir(dir); } catch (e) { throw new Error(`the folder cannot be read (${why(e)})`); }
+      if (inside.some((n) => n !== '.git')) throw new Error('git tracks no file in it that the map can show: files git does not track are left off');
+    }
     const all = names.sort(shallowFirst);
     const kept = all.slice(0, maxFiles);
     const files = new Map();
@@ -307,7 +314,8 @@ function createBrainMap(deps) {
       part.forEach((rel, k) => { if (stats[k] && stats[k].isFile()) files.set(rel, Math.floor(stats[k].mtimeMs / 1000)); });
     }
     const left = all.length - kept.length;
-    const note = [...(left ? [`${left} more files are left off the map, to keep it fast.`] : []), ...said].join(' ');
+    const what = root.kind === 'vault' ? 'notes' : 'files';
+    const note = [...(more ? [`It holds more than ${vaultMax} ${what}: Mako stopped counting there and shows the ${kept.length} least buried.`] : left ? [`${left} more files are left off the map, to keep it fast.`] : []), ...said].join(' ');
     return { dir, kind: root.kind, files, note, error: '' };
   }
   const onMap = (state) => { const ids = new Set(Object.values(state.slots).map((u) => u && u.root)); return state.roots.filter((r) => ids.has(r.id)); };
@@ -409,21 +417,27 @@ function createBrainMap(deps) {
 
   // ---- a new folder, only from the folder window
   async function kindOf(dir) {
-    const vault = d.getVaultDir();
-    if (vault) {
-      const rel = path.relative(await fsp.realpath(vault).catch(() => vault), dir);
-      if (rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`))) return 'vault';
-    }
-    for (let at = dir; ; at = path.dirname(at)) { // an Obsidian vault, or a topic folder inside one
-      let st;
-      try { st = await there(path.join(at, '.obsidian')); } catch (e) {
-        // The picked folder itself must be known; one above it that can't be looked into is no vault of Blue's.
-        if (at === dir) throw new Error(`it cannot be checked for a vault (${why(e)})`);
-        st = null;
+    // Up from the picked folder: the nearest git project decides before a vault around it does, so a git
+    // project in a vault, or one opened in Obsidian, shows its tracked files only. The vault Mako is set
+    // to is a vault even though git keeps it.
+    const set = d.getVaultDir();
+    const vault = set ? await fsp.realpath(set).catch(() => set) : '';
+    const look = async (at, name, what) => {
+      try { return await there(path.join(at, name)); } catch (e) {
+        // The picked folder itself must be known; one above it that can't be looked into stops nothing.
+        if (at === dir) throw new Error(`it cannot be checked for a ${what} (${why(e)})`);
+        return null;
       }
-      if (st && st.isDirectory()) return 'vault';
+    };
+    let obsidian = false;
+    for (let at = dir; ; at = path.dirname(at)) { // a vault, or a topic folder inside one
+      if (vault && path.relative(vault, at) === '') return 'vault';
+      if (await look(at, '.git', 'git project')) { obsidian = false; break; }
+      const st = await look(at, '.obsidian', 'vault');
+      if (st && st.isDirectory()) obsidian = true;
       if (path.dirname(at) === at) break;
     }
+    if (obsidian) return 'vault';
     try { parseLsFiles(await git(dir), isWin); } catch (e) {
       // Blue, 2026-12-23 (Q40): any folder is a project. Only git's own "not a git repository" makes it
       // a plain folder; any other git failure (git missing, an untrusted owner) is still named.
