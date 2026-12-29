@@ -68,19 +68,22 @@ marks lines that are the builder's, not Blue's.
 | **🤖 Claude decided: S62 and S18 are left as they are on `main`** (corrected 2026-12-23, twice; the PR first proposed S62 `DONE` and S18 `NEEDS BLUE`). When this audit ran, S62's unit test passed (`app/merge-history.test.js`) but no app file loaded `app/merge-history.js`, and S18's brain tab still said the brief and the merged-PR history were to come. #769 (S18, merged 2026-12-23) has since wired both: `app/main.js` now loads S62's store and the brain tab shows the brief and this week's merges. This PR changes neither row's status (S18 `IN PROGRESS (#769)`, S62 `IN PROGRESS (#288)` on `main`); a later audit judges them against their "Done when" in the running app, not only by a passing test. | Blue's main chat, checking PR #738 on 2026-12-22, relayed in worker E's prompt (not verified as Blue's own words): S62 is not done because "no file in the app loads app/merge-history.js"; worker E's prompt, 2026-12-23: "Keep S62 and S18 IN PROGRESS until #769, which loads app/merge-history.js, has merged." |
 | **🤖 Claude decided: S98's Needs and region count.** S98 (the star map on the shark) waits for all three S80 PRs (the Composer pane; #733 is part 1 of 3, then the wiring and the app's PR steps), not only #733. Its 8 to 16 regions may include empty ones: Blue need not have a project for every region, and a region with no project shows empty, not refused. | worker E's prompt, 2026-12-23 (not verified as Blue's own words): "S98's Needs say that it waits for all three S80 PRs, not only #733, and its region count allows empty regions." |
 
-## 2026-12-28: automatic tests, ready for testing, full tilt to Wednesday 9 PM (D-192)
+## 2026-12-28 to 2026-12-29: automatic tests, ready for testing, full tilt to Wednesday 7 AM, no virtual machine for now (D-192)
 
 Blue said these to Mako main on 2026-12-27 and 2026-12-28; they reached this PR through worker F's
 stored prompt, which quotes him (relayed: not verified as typed here). What questions 68 and 69 asked,
 and that Mako main is the one who turns full tilt on again, are that prompt's summary, not his own
-words (not verified; the questions are in his chat with Mako main).
+words (not verified; the questions are in his chat with Mako main). His words of 2026-12-29, also to
+Mako main, came through worker D's stored prompt (relayed: not verified as typed here), and so did
+what question 79 asked and what its choice 1 was (that prompt's summary, not verified).
 
 | Decision | Blue's words |
 |---|---|
 | **Every test that can be automated is automated.** Blue does the full working day with Mako himself and says what needs changing. | "I want any test that can be automated to be automated through VM/ sandbox or any other option available. I will complete the daily driver full day exhaustive use of mako and provide feedback on what needs changed." (2026-12-27) |
-| **Where the automatic tests run.** On GitHub's Windows machines plus a virtual machine, with no new spending. Which machine hosts the virtual machine is still open. Row S74 (the sandboxed test lane, D-103) holds the design so far. | "1" (his answer to question 68) |
+| **Where the automatic tests run.** On GitHub's Windows machines, with no new spending. As the prompt summed it up, his answer also included a virtual machine; the next line replaces that part. | "1" (his answer to question 68) |
+| **No virtual machine for now.** Blue opted out of it on 2026-12-29. No agent asks him for it again unless he raises it. Row S74 (automated testing, D-103) stays as it is: whether its part (b), the sandboxed test lane, changes is a question Mako main raises with him when S74 is the last row open. | "if my full day of use will be checking these items anyway, i don't see a reason we should invest in the VM yet. if it were absolutely necessary and a huge time savings i would, but that does not appear to be the case at this moment and since i don't have other items i am requiring a VM for, i will be opting out of that option for now." (2026-12-29) · earlier that day, asked whether to set up the test virtual machine now or leave it until after his full day of use (choice 1): "Q79 - 1" |
 | **What "ready for testing" means.** Every 1.1 row is done except his full working day (S86, the Composer's acceptance day). | "yes" (his answer to question 69) |
-| **Full tilt ends Wednesday 2026-12-30 at 9:00 PM Eastern**, instead of 1:00 PM (D-175). Mako main may turn it on again when he says so. | "keep wednesday but change it to 9pm. id like to also be able to turn it on again if usage wasnt used quite as fast as i need it to be" (2026-12-28, on D-175) |
+| **Full tilt ends Wednesday 2026-12-30 at 7:00 AM Eastern**, instead of 1:00 PM (D-175) and of the 9:00 PM he chose on 2026-12-28. Mako main may turn it on again when he says so. | "one change we need to make is full tilt is currently on until tomorrow night. at our current pace that is going to exceed the weekly amount id like to stay within. can we change that to Wednesday 12/30 @ 7am to avoid this?" (2026-12-29) · earlier: "keep wednesday but change it to 9pm. id like to also be able to turn it on again if usage wasnt used quite as fast as i need it to be" (2026-12-28, on D-175) |
 
 ## 2026-12-22: every PR shows its depth check, and every reviewer checks it (D-171)
 
