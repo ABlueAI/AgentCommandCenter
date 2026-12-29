@@ -387,7 +387,7 @@ const modes = [
   ['The PR sweeper runs hourly in full tilt, else every 6 hours (docs/SWEEPER.md "Schedule").', 'the sweeper\'s schedule follows the mode'],
   ['The mode in force caps every lane count, build-ahead level and bundle size in this file.', 'the mode caps every other number'],
   ['a mode it can\'t read, or hasn\'t applied, is a `NOT READY` line and starts no new lane.', 'an unreadable or unapplied mode is a NOT READY line and starts no lane'],
-  ['The scheduled cloud workers run in full tilt until Wednesday 2026-12-30, 1:00 PM Eastern (D-174, D-175), then in the mode their stored prompt names, else steady.', 'the scheduled workers run in full tilt until 2026-12-30 1 PM, then their prompt\'s mode, else steady'],
+  ['The scheduled cloud workers run in full tilt until Wednesday 2026-12-30, 9:00 PM Eastern (D-174, D-192), then in the mode their stored prompt names, else steady.', 'the scheduled workers run in full tilt until 2026-12-30 9 PM, then their prompt\'s mode, else steady'],
   ['main chat may start lanes without asking within the build mode ("Build modes" below).', 'the lane count follows the mode'],
 ];
 for (const [text, label] of modes) assert(rulesFlat.includes(text), `AGENTS.md build modes: ${label}`);
@@ -398,6 +398,8 @@ assert(rulesFlat.includes('`app/build-mode-read.js` (its header says how)') && f
 const decisionsModes = read('docs', 'DECISIONS.md');
 assert(decisionsModes.includes('"we run full tilt till wednesday 12/30 at 1pm EST"') && decisionsModes.includes('"we need to be in full tilt running as hard as we can"'),
   'docs/DECISIONS.md records D-174 and D-175 in Blue\'s words');
+assert(/^## .*\(D-192\)$/m.test(decisionsModes) && decisionsModes.includes('"keep wednesday but change it to 9pm.'),
+  'docs/DECISIONS.md records D-192, the new end of full tilt, in Blue\'s words');
 assert(read('docs', 'SWEEPER.md').replace(/\s+/g, ' ').includes('**Build modes (S95; AGENTS.md "Build modes").** Once S95 is merged, this schedule follows the build mode of this repository: hourly at :37 Eastern in full tilt, the default above in off and steady.'),
   'docs/SWEEPER.md "Schedule" follows the build mode');
 const decisionsText = read('docs', 'DECISIONS.md');
